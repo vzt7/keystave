@@ -1814,6 +1814,32 @@
     </form>
   </div>
 
+  <!-- Secondary Confirmation Modal for Canvas Node & High-Risk Mutations (#ks-action-confirm-modal) -->
+  <div class="ks-modal-backdrop" id="ks-action-confirm-modal" data-action-confirm-dialog="true" data-confirm-tone="warning">
+    <div class="ks-modal-card ks-action-confirm-card" role="dialog" aria-modal="true" aria-labelledby="action-confirm-modal-title">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" id="action-confirm-modal-title" data-i18n="confirm.defaultTitle">确认执行此操作</span>
+          <span class="ks-modal-subtitle" id="action-confirm-modal-subtitle" data-i18n="confirm.defaultSubtitle">此操作将修改当前项目的文档或推演状态，请确认目标信息无误后继续。</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-action-confirm-modal-btn" title="Close (Esc)" aria-label="Close">
+          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="ks-action-confirm-target-well" id="action-confirm-modal-target">
+        <div class="ks-action-confirm-target-head">
+          <span class="ks-action-confirm-dot" id="action-confirm-modal-dot"></span>
+          <span class="ks-action-confirm-badge" id="action-confirm-modal-badge">#node</span>
+        </div>
+        <div class="ks-action-confirm-detail" id="action-confirm-modal-detail"></div>
+      </div>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-action-confirm-modal-btn"><span id="cancel-action-confirm-modal-label" data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="button" class="ks-modal-submit-btn" id="submit-action-confirm-modal-btn"><span id="submit-action-confirm-modal-label" data-i18n="confirm.confirmBtn">确认执行</span></button>
+      </div>
+    </div>
+  </div>
+
   <!-- Micro-Animated Toast Container -->
   <div class="ks-toast-container" id="ks-toast-container"></div>
 

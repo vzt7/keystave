@@ -1,6 +1,8 @@
 // Settings: installed plugins manager.
 import { resolveLocalizedText } from "../../pluginSystem.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 
 export function renderSettingsPluginsManager() {
@@ -216,12 +218,27 @@ export function renderSettingsPluginsManager() {
       ev.stopPropagation();
       const pid = btn.dataset.pluginSettingsReset;
       if (!pid || !wb.pluginHost) return;
-      wb.pluginHost.resetPluginSettings(pid);
-      renderSettingsPluginsManager();
-      showToast(
-        zh ? `已恢复插件 ${pid} 默认设置` : `Reset ${pid} settings to defaults`,
-        "PLUGIN",
-      );
+      const rec = wb.pluginHost.getInstalledPlugins().find((r) => r.definition.manifest.id === pid);
+      const pluginTitle = rec
+        ? resolveLocalizedText(rec.definition.manifest.name, wb.currentLang === "en" ? "en" : "zh")
+        : pid;
+      openActionConfirmModal({
+        actionKey: `reset-plugin-settings::${pid}`,
+        tone: "warning",
+        title: t("confirm.resetPluginTitle"),
+        description: t("confirm.resetPluginDesc"),
+        targetBadge: `${pluginTitle} (${pid})`,
+        confirmLabel: t("confirm.resetPluginConfirmBtn"),
+        onConfirm: () => {
+          if (!wb.pluginHost) return;
+          wb.pluginHost.resetPluginSettings(pid);
+          renderSettingsPluginsManager();
+          showToast(
+            zh ? `已恢复插件 ${pid} 默认设置` : `Reset ${pid} settings to defaults`,
+            "PLUGIN",
+          );
+        },
+      });
     };
   });
 }

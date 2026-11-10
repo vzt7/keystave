@@ -1,10 +1,12 @@
 import { setAgentSubView } from "../agent/agentSkills.ts";
 import { resetCameraViewAndFit, restoreOrFitProjectCanvasViewport } from "../canvas/cameraFocus.ts";
+import { hasCustomDraggedPositionsForActiveLayout } from "../canvas/customPositions.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
 import { toggleCanvasDocScope } from "../core/hudModels.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
+import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type {
   CanvasDocScopeMode,
@@ -16,6 +18,7 @@ import type {
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
 import { syncWorkspaceUi } from "../workspaceSync.ts";
+import { getLayoutDisplayLabel } from "./toolbarUi.ts";
 import {
   applyViewPreset,
   applyVisualTheme,
@@ -41,6 +44,20 @@ export function wireToolbarControls(): void {
         ev.stopPropagation();
         const algo = btn.getAttribute("data-layout-opt") as LayoutAlgorithmId | null;
         if (algo) {
+          if (algo === wb.activeLayoutAlgo && hasCustomDraggedPositionsForActiveLayout()) {
+            openActionConfirmModal({
+              actionKey: `reset-layout-pos::${algo}`,
+              tone: "warning",
+              title: t("confirm.resetLayoutPosTitle"),
+              description: t("confirm.resetLayoutPosDesc"),
+              targetBadge: getLayoutDisplayLabel(algo),
+              confirmLabel: t("confirm.resetLayoutPosConfirmBtn"),
+              onConfirm: () => {
+                setSpatialLayoutAlgorithm(algo, true);
+              },
+            });
+            return;
+          }
           setSpatialLayoutAlgorithm(algo, true);
         }
       };

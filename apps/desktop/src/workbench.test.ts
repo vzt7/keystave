@@ -7615,7 +7615,8 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.equal(bare.sections.some((s) => s.id === "causal"), false);
   assert.ok(bare.peekHeight >= 60 && bare.peekHeight < bare.inspectHeight);
 
-  // Stale nodes expose 1-click "Re-validate" (`#10b981`) and "Invalidate" (`#f43f5e`) actions on live head
+  // Stale nodes expose clear "恢复为有效" (`#10b981`) and "标记为已证伪" (`#f43f5e`) actions on live head,
+  // with tooltips and secondary confirmation before mutating
   const staleNode = { ...mk("stale-1", "待复核决策节点"), status: "stale" };
   const staleModel = buildNodeDetailCardModel({
     node: staleNode,
@@ -7627,12 +7628,126 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
     fileRelPath: "cases/2026-q1-pricing-reset.md",
   });
   assert.deepEqual(
-    staleModel.pluginActions.map((a) => [a.key, a.accentHex]),
+    staleModel.pluginActions.map((a) => [a.key, a.label, a.accentHex]),
     [
-      ["revalidate-stale", "#10b981"],
-      ["cascade-invalidate", "#f43f5e"],
+      ["revalidate-stale", "恢复为有效", "#10b981"],
+      ["cascade-invalidate", "标记为已证伪", "#f43f5e"],
     ],
   );
+  assert.ok(
+    staleModel.pluginActions.every((a) => Boolean(a.tooltip && a.tooltip.includes("二次确认"))),
+    "both stale review actions include clear confirmation tooltips",
+  );
+  const staleLayout = layoutNodeDetailCard(staleModel, measure);
+  const actionBtnTooltips = staleLayout.buttons.filter((b) => b.key.startsWith("plugin-chip::")).map((b) => b.tooltip);
+  assert.equal(actionBtnTooltips.length, 2);
+  assert.ok(actionBtnTooltips.every((tip) => Boolean(tip && tip.includes("二次确认"))));
+
+  // Activating a stale node action opens the secondary confirmation modal without mutating immediately
+  const {
+    closeActionConfirmModal,
+    confirmActionConfirmModal,
+    requestUndoMutationWithConfirm,
+    setHeadlessTestSnapshot,
+    stepActionConfirmModalState,
+    createInitialActionConfirmModalState,
+  } = await import("./index.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+  setHeadlessTestSnapshot({
+    active_project_id: "proj-confirm-test",
+    active_dimension: "2.5d",
+    active_theme_id: "cosmos",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/2026-q1-pricing-reset.md",
+    active_file_content: "",
+    entity_names: [],
+    projects: [],
+    vault_files: [],
+    overview: {
+      total_cases: 1,
+      active_nodes: 0,
+      falsified_nodes: 0,
+      stale_nodes: 1,
+      total_edges: 0,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [
+        {
+          mutation_id: "mut-99",
+          case_id: "2026-q1-pricing-reset",
+          file_path: "cases/2026-q1-pricing-reset.md",
+          source_channel: "ui",
+          summary: "Invalidate node #stale-1",
+          undone: false,
+          created_at: "2026-11-10T04:00:00Z",
+        },
+      ],
+    },
+    latest_frame: {
+      frame_time_micros: 0,
+      node_count: 1,
+      edge_count: 0,
+      active_visible_nodes_at_scrubber: 1,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+    scene: {
+      nodes: [{ ...staleNode }],
+      edges: [],
+      entity_ribbons: {},
+    },
+  });
+
+  await staleModel.pluginActions[1].onActivate();
+  assert.equal(wb.actionConfirmModalState.isOpen, true, "clicking 标记为已证伪 opens confirmation modal first");
+  assert.equal(wb.actionConfirmModalState.tone, "danger");
+  assert.equal(
+    wb.SNAP?.scene.nodes[0]?.status,
+    "stale",
+    "node status is NOT mutated before the user confirms in the dialog",
+  );
+  closeActionConfirmModal("cancel");
+  assert.equal(wb.actionConfirmModalState.isOpen, false);
+  assert.equal(wb.SNAP?.scene.nodes[0]?.status, "stale", "canceling leaves the node status untouched");
+
+  await staleModel.pluginActions[0].onActivate();
+  assert.equal(wb.actionConfirmModalState.isOpen, true, "clicking 恢复为有效 opens confirmation modal first");
+  assert.equal(wb.actionConfirmModalState.tone, "valid");
+  assert.equal(wb.SNAP?.scene.nodes[0]?.status, "stale");
+  await confirmActionConfirmModal();
+  assert.equal(wb.actionConfirmModalState.isOpen, false);
+  assert.equal(wb.SNAP?.scene.nodes[0]?.status, "active", "confirming executes the status update");
+
+  let undoConfirmedCount = 0;
+  requestUndoMutationWithConfirm({
+    mutationId: "mut-99",
+    onConfirm: () => {
+      undoConfirmedCount += 1;
+    },
+  });
+  assert.equal(wb.actionConfirmModalState.isOpen, true);
+  assert.equal(wb.actionConfirmModalState.actionKey, "undo-mutation::mut-99");
+  assert.equal(undoConfirmedCount, 0);
+  await confirmActionConfirmModal();
+  assert.equal(undoConfirmedCount, 1);
+
+  const initConfirm = createInitialActionConfirmModalState();
+  const openedConfirm = stepActionConfirmModalState(initConfirm, {
+    type: "open",
+    actionKey: "test-op",
+    tone: "danger",
+    title: "确认",
+    description: "描述",
+    targetBadge: "#n-1",
+    confirmLabel: "确定",
+    cancelLabel: "取消",
+  });
+  assert.equal(openedConfirm.isOpen, true);
+  assert.equal(stepActionConfirmModalState(openedConfirm, { type: "dismiss" }).isOpen, false);
+  assert.ok(INDEX_HTML.includes('id="ks-action-confirm-modal"'), "index.html contains #ks-action-confirm-modal");
+
   const staleScrubbedModel = buildNodeDetailCardModel({
     node: staleNode,
     effectiveStatus: "stale",

@@ -227,3 +227,70 @@ export function evaluateCanvasDocScopeItem(
     isSelectable,
   };
 }
+
+export type ActionConfirmTone = "danger" | "warning" | "valid";
+
+export interface ActionConfirmModalState {
+  isOpen: boolean;
+  actionKey: string | null;
+  tone: ActionConfirmTone;
+  title: string;
+  description: string;
+  targetBadge: string;
+  targetDetail: string;
+  confirmLabel: string;
+  cancelLabel: string;
+}
+
+export type ActionConfirmModalAction =
+  | {
+      type: "open";
+      actionKey: string;
+      tone?: ActionConfirmTone;
+      title: string;
+      description: string;
+      targetBadge?: string;
+      targetDetail?: string;
+      confirmLabel: string;
+      cancelLabel: string;
+    }
+  | { type: "confirm" }
+  | { type: "cancel" }
+  | { type: "dismiss" };
+
+export function createInitialActionConfirmModalState(): ActionConfirmModalState {
+  return {
+    isOpen: false,
+    actionKey: null,
+    tone: "warning",
+    title: "",
+    description: "",
+    targetBadge: "",
+    targetDetail: "",
+    confirmLabel: "",
+    cancelLabel: "",
+  };
+}
+
+export function stepActionConfirmModalState(
+  prev: ActionConfirmModalState,
+  action: ActionConfirmModalAction,
+): ActionConfirmModalState {
+  if (action.type === "open") {
+    return {
+      isOpen: true,
+      actionKey: action.actionKey,
+      tone: action.tone ?? "warning",
+      title: action.title,
+      description: action.description,
+      targetBadge: action.targetBadge ?? "",
+      targetDetail: action.targetDetail ?? "",
+      confirmLabel: action.confirmLabel,
+      cancelLabel: action.cancelLabel,
+    };
+  }
+  if (action.type === "confirm" || action.type === "cancel" || action.type === "dismiss") {
+    return createInitialActionConfirmModalState();
+  }
+  return prev;
+}

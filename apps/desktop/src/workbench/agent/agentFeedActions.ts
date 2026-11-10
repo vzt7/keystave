@@ -3,6 +3,7 @@ import { centerCameraOnTerritory, focusEntityThreadOnCanvas, focusWhatIfScenario
 import { cleanNodeIdOf, escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
+import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
@@ -130,11 +131,18 @@ export async function onAgentFeedClick(ev: MouseEvent) {
   const card = msg.card;
 
   if (action.dataset.cardAction === "undo" && card.mutationId && !card.undone) {
-    await callIpc("undo_last_mutation", { mutation_id: card.mutationId });
-    card.undone = true;
-    bumpAgentFeed();
-    renderAgentChatFeed(true);
-    showToast(t("agent.undone"), "UNDO");
+    requestUndoMutationWithConfirm({
+      mutationId: card.mutationId,
+      summary: card.title,
+      relPath: card.meta,
+      onConfirm: async () => {
+        await callIpc("undo_last_mutation", { mutation_id: card.mutationId });
+        card.undone = true;
+        bumpAgentFeed();
+        renderAgentChatFeed(true);
+        showToast(t("agent.undone"), "UNDO");
+      },
+    });
     return;
   }
   if (action.dataset.cardAction === "toggle-source" && card.draft) {
@@ -329,7 +337,13 @@ export async function onAgentActivityClick(ev: MouseEvent) {
   }
   const undoBtn = target.closest<HTMLElement>("[data-act-undo]");
   if (undoBtn) {
-    await callIpc("undo_last_mutation", { mutation_id: undoBtn.dataset.actUndo });
-    showToast(t("agent.undone"), "UNDO");
+    const mutId = undoBtn.dataset.actUndo;
+    requestUndoMutationWithConfirm({
+      mutationId: mutId,
+      onConfirm: async () => {
+        await callIpc("undo_last_mutation", { mutation_id: mutId });
+        showToast(t("agent.undone"), "UNDO");
+      },
+    });
   }
 }

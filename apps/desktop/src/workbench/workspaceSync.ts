@@ -30,6 +30,7 @@ import {
 } from "./core/dom.ts";
 import { t, tf } from "./core/i18n.ts";
 import { callIpc } from "./core/ipc.ts";
+import { requestUndoMutationWithConfirm } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import type { RuntimeSnapshot } from "./core/types.ts";
 import { formatTimelineItemSummary, renderAeonTimelineRuler } from "./dock/timeline.ts";
@@ -687,15 +688,20 @@ export function syncWorkspaceUi() {
         };
       });
       mutList.querySelectorAll<HTMLElement>(".mut-undo-btn").forEach((btn) => {
-        btn.onclick = async (ev) => {
+        btn.onclick = (ev) => {
           ev.stopPropagation();
           const mutId = btn.dataset.mutId;
-          if (mutId && mutId === wb.activeDiffMutationId) {
-            closeMutationDiffInDrawer();
-          }
-          await callIpc("undo_last_mutation", { mutation_id: mutId });
-          renderWhatIfBottomDock(true);
-          showToast(t("top.undo"), "UNDO");
+          requestUndoMutationWithConfirm({
+            mutationId: mutId,
+            onConfirm: async () => {
+              if (mutId && mutId === wb.activeDiffMutationId) {
+                closeMutationDiffInDrawer();
+              }
+              await callIpc("undo_last_mutation", { mutation_id: mutId });
+              renderWhatIfBottomDock(true);
+              showToast(t("top.undo"), "UNDO");
+            },
+          });
         };
       });
     }

@@ -8,6 +8,7 @@ import { getCanvasTheme, listCanvasThemes } from "../canvas/theme/themeRegistry.
 import type { CanvasThemeManifest, CanvasThemeParam } from "../canvas/theme/themeTypes.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
+import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import { getCanvasThemeLabel } from "../toolbar/toolbarUi.ts";
@@ -594,12 +595,24 @@ export function wireCanvasThemeSettings(): void {
   resetActionBtn?.addEventListener("click", () => {
     const active = getCanvasTheme(wb.SNAP?.active_theme_id);
     if (!isBuiltinThemeId(active.id) || active.source !== "vault") return;
-    void runThemeCommand(
-      resetActionBtn,
-      "delete_canvas_theme",
-      { theme_id: active.id },
-      tf("themeCustom.restored", { id: getCanvasThemeLabel(active.id) }),
-    );
+    const themeLabel = getCanvasThemeLabel(active.id);
+    openActionConfirmModal({
+      actionKey: `reset-canvas-theme::${active.id}`,
+      tone: "warning",
+      title: t("confirm.resetThemeTitle"),
+      description: t("confirm.resetThemeDesc"),
+      targetBadge: `${themeLabel} (${active.id})`,
+      targetDetail: `.keystave/themes/${active.id}.json`,
+      confirmLabel: t("confirm.resetThemeConfirmBtn"),
+      onConfirm: async () => {
+        await runThemeCommand(
+          resetActionBtn,
+          "delete_canvas_theme",
+          { theme_id: active.id },
+          tf("themeCustom.restored", { id: themeLabel }),
+        );
+      },
+    });
   });
   byId("theme-custom-new-btn")?.addEventListener("click", () => {
     startNewCustomTheme();

@@ -3,6 +3,7 @@ import type { SystemTrayStatusSnapshot, TrayIconStatusMode } from "../../types.t
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { setActiveSettingsTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
@@ -413,21 +414,25 @@ export function initSystemTrayAndLightweightInteractions() {
     };
   }
 
-  const undoLastMcpMutation = async () => {
-    await callIpc("undo_last_mutation", {});
-    showToast(t("top.undo"), "UNDO");
+  const undoLastMcpMutation = () => {
+    requestUndoMutationWithConfirm({
+      onConfirm: async () => {
+        await callIpc("undo_last_mutation", {});
+        showToast(t("top.undo"), "UNDO");
+      },
+    });
   };
 
   if (trayUndoMcpBtn) {
     trayUndoMcpBtn.onclick = (ev) => {
       ev.stopPropagation();
-      void undoLastMcpMutation();
+      undoLastMcpMutation();
     };
   }
   if (lwUndoBtn) {
     lwUndoBtn.onclick = (ev) => {
       ev.stopPropagation();
-      void undoLastMcpMutation();
+      undoLastMcpMutation();
     };
   }
 

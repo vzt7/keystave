@@ -205,7 +205,7 @@ Clicking a `.mutation-card` in the left sidebar calls `openMutationDiffInDrawer(
 
 - `#diff-mut-title` (readable summary), `#diff-mut-meta` (document, channel, time) and `#diff-mut-stats` (`+N / -M`).
 - `#doc-mutation-diff-body`: one row per line with old and new line numbers and `diff-line-add` / `diff-line-del` / `diff-line-ctx`; the first change scrolls into view.
-- `#diff-revert-mutation-btn` (还原到此变更前 / Revert to Before) closes the view and calls `undo_last_mutation` with the mutation id; `#diff-close-btn` (返回编辑 / Back to Editor) closes it.
+- `#diff-revert-mutation-btn` (还原到此变更前 / Revert to Before) confirms through `#ks-action-confirm-modal` (`requestUndoMutationWithConfirm`), then closes the view and calls `undo_last_mutation` with the mutation id; `#diff-close-btn` (返回编辑 / Back to Editor) closes it.
 
 It also expands the drawer on the document view (leaving `preview` mode), marks the card `.active-diff`, and frames the change on the canvas: the what-if branch named in the summary when it is shown, else the `#node` it names, else the case's territory. The view closes when a file-list item or a canvas node is selected, when the card's own undo runs, and when the mutation leaves `recent_mutations`.
 

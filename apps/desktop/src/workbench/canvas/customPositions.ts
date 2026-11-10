@@ -268,6 +268,18 @@ export function hitTestSwimlaneHeaderBox(
   );
 }
 
+export function hasCustomDraggedPositionsForActiveLayout(): boolean {
+  const projId = wb.SNAP?.active_project_id ?? "default";
+  const prefix = `${projId}::${wb.activeLayoutAlgo}::`;
+  for (const key of wb.customNodePosMap.keys()) {
+    if (key.startsWith(prefix)) return true;
+  }
+  for (const key of wb.customTerritoryOffsetMap.keys()) {
+    if (key.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
 export function resetCustomDraggedPositions(announce = true) {
   const projId = wb.SNAP?.active_project_id ?? "default";
   const prefix = `${projId}::${wb.activeLayoutAlgo}::`;

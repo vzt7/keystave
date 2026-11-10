@@ -5,6 +5,7 @@ import type { WhatIfBranchDetail } from "../../../types.ts";
 import { showToast } from "../../core/dom.ts";
 import { t } from "../../core/i18n.ts";
 import { callIpc } from "../../core/ipc.ts";
+import { openActionConfirmModal } from "../../core/modals.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout } from "../../core/types.ts";
 import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../../editor/citationModel.ts";
@@ -305,6 +306,7 @@ export interface CardPluginAction {
   key: string;
   label: string;
   accentHex: string;
+  tooltip?: string;
   onActivate: () => void | Promise<void>;
 }
 
@@ -353,45 +355,72 @@ export function resolveStaleReviewActions(params: {
   cleanId: string;
   caseId: string;
   branchId: string;
+  content?: string;
 }): CardPluginAction[] {
   const { cleanId, caseId, branchId } = params;
+  const snippet = stripInlineSourceTokens(params.content ?? "").slice(0, 72);
+  const targetBadge = `#${cleanId} · cases/${caseId}.md`;
   return [
     {
       key: "revalidate-stale",
       label: t("card.revalidateStale"),
       accentHex: "#10b981",
-      onActivate: async () => {
-        if (wb.SNAP?.scene?.nodes) {
-          const target = wb.SNAP.scene.nodes.find(
-            (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
-          );
-          if (target) target.status = "active";
-        }
-        await callIpc("revalidate_stale_node", {
-          case_id: caseId,
-          node_id: cleanId,
-          branch_id: branchId,
+      tooltip: t("card.revalidateTooltip"),
+      onActivate: () => {
+        openActionConfirmModal({
+          actionKey: `revalidate-stale::${cleanId}::${branchId}`,
+          tone: "valid",
+          title: t("confirm.revalidateNodeTitle"),
+          description: t("confirm.revalidateNodeDesc"),
+          targetBadge,
+          targetDetail: snippet,
+          confirmLabel: t("confirm.revalidateNodeConfirmBtn"),
+          onConfirm: async () => {
+            if (wb.SNAP?.scene?.nodes) {
+              const target = wb.SNAP.scene.nodes.find(
+                (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
+              );
+              if (target) target.status = "active";
+            }
+            await callIpc("revalidate_stale_node", {
+              case_id: caseId,
+              node_id: cleanId,
+              branch_id: branchId,
+            });
+            showToast(t("card.revalidatedToast").replace("{id}", `#${cleanId}`));
+          },
         });
-        showToast(t("card.revalidatedToast").replace("{id}", `#${cleanId}`));
       },
     },
     {
       key: "cascade-invalidate",
       label: t("card.cascadeInvalidate"),
       accentHex: "#f43f5e",
-      onActivate: async () => {
-        if (wb.SNAP?.scene?.nodes) {
-          const target = wb.SNAP.scene.nodes.find(
-            (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
-          );
-          if (target) target.status = "falsified";
-        }
-        await callIpc("invalidate_node", {
-          case_id: caseId,
-          target_node_id: cleanId,
-          branch_id: branchId,
+      tooltip: t("card.invalidateTooltip"),
+      onActivate: () => {
+        openActionConfirmModal({
+          actionKey: `cascade-invalidate::${cleanId}::${branchId}`,
+          tone: "danger",
+          title: t("confirm.invalidateNodeTitle"),
+          description: t("confirm.invalidateNodeDesc"),
+          targetBadge,
+          targetDetail: snippet,
+          confirmLabel: t("confirm.invalidateNodeConfirmBtn"),
+          onConfirm: async () => {
+            if (wb.SNAP?.scene?.nodes) {
+              const target = wb.SNAP.scene.nodes.find(
+                (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
+              );
+              if (target) target.status = "falsified";
+            }
+            await callIpc("invalidate_node", {
+              case_id: caseId,
+              target_node_id: cleanId,
+              branch_id: branchId,
+            });
+            showToast(t("card.invalidatedToast").replace("{id}", `#${cleanId}`));
+          },
         });
-        showToast(t("card.invalidatedToast").replace("{id}", `#${cleanId}`));
       },
     },
   ];
@@ -404,7 +433,7 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
   const status = resolveStatus(input.effectiveStatus);
   const staleActions =
     input.effectiveStatus === "stale" && !input.isHistoricalScrub
-      ? resolveStaleReviewActions({ cleanId, caseId: node.case_id, branchId })
+      ? resolveStaleReviewActions({ cleanId, caseId: node.case_id, branchId, content: node.content })
       : [];
   const customActions = (input.pluginActions ?? []).filter(
     (a) => !staleActions.some((s) => s.key === a.key),

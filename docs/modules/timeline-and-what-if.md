@@ -137,7 +137,7 @@ Clicking a card selects its branch and frames it; hovering a card sets `wb.hover
 
 ### 4.7 Sandbox bar in the document drawer
 
-`#doc-whatif-sandbox-bar` sits in the document drawer's markup; `renderWhatIfSandboxDrawerBar` (`whatIfDock.ts`) fills it, and it shows only in single-branch mode. It shows the branch name, 独立沙盒试算 · 原文档未改动, the overlay impact pills, the actions `+ 继续推演`, 合入主线 and 主线 (return to mainline), and one row per step: type, id, relation to its target (`<-`, `->`, `!`, `~`) and content. Clicking a row centers and selects the step; 编辑 opens the step modal on it; 删除 (shown only when the branch has more than one step) calls `delete_what_if_node`. The bar's 合入主线 promotes at once, without the confirm popover.
+`#doc-whatif-sandbox-bar` sits in the document drawer's markup; `renderWhatIfSandboxDrawerBar` (`whatIfDock.ts`) fills it, and it shows only in single-branch mode. It shows the branch name, 独立沙盒试算 · 原文档未改动, the overlay impact pills, the actions `+ 继续推演`, 合入主线 and 主线 (return to mainline), and one row per step: type, id, relation to its target (`<-`, `->`, `!`, `~`) and content. Clicking a row centers and selects the step; 编辑 opens the step modal on it; 删除 (shown only when the branch has more than one step) and the bar's 合入主线 each confirm through `#ks-action-confirm-modal` before calling `delete_what_if_node` or `promote_what_if_branch`.
 
 ### 4.8 Other entry points
 

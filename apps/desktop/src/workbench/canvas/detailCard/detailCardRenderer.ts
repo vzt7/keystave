@@ -66,7 +66,7 @@ function cardLayoutSignature(model: NodeDetailCardModel): string {
     model.badges,
     model.whatIf.key,
     model.whatIf.label,
-    model.pluginActions.map((a) => [a.key, a.label, a.accentHex]),
+    model.pluginActions.map((a) => [a.key, a.label, a.accentHex, a.tooltip ?? null]),
     model.locationLabel,
   ]);
 }
@@ -112,8 +112,9 @@ export function resolveNodeDetailCard(
     }),
     pluginActions: (wb.pluginHost?.evaluateCardActionChips(node) ?? []).map((chip) => ({
       key: chip.key,
-      label: chip.label,
+      label: chip.ctaText?.trim() ? chip.ctaText : chip.label,
       accentHex: chip.accentHex,
+      tooltip: chip.ctaText?.trim() && chip.ctaText !== chip.label ? chip.label : undefined,
       onActivate: () => chip.onClick(node),
     })),
   });

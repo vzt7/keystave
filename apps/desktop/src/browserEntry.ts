@@ -258,18 +258,30 @@ export {
   showToast,
 } from "./workbench/core/dom.ts";
 export {
+  createInitialActionConfirmModalState,
   evaluateCanvasDocScopeItem,
   resolveActiveCanvasDocMatch,
   resolveOverviewCardHoverPlacement,
+  stepActionConfirmModalState,
   stepBottomDockOpenState,
   stepProjectOverviewOpenState,
   toggleCanvasDocScope,
+  type ActionConfirmModalAction,
+  type ActionConfirmModalState,
+  type ActionConfirmTone,
   type BottomDockOpenAction,
   type BottomDockOpenState,
   type OverviewCardHoverPlacement,
   type OverviewCardHoverPlacementInput,
   type ProjectOverviewOpenState,
 } from "./workbench/core/hudModels.ts";
+export {
+  closeActionConfirmModal,
+  confirmActionConfirmModal,
+  openActionConfirmModal,
+  requestUndoMutationWithConfirm,
+  type ActionConfirmDialogSpec,
+} from "./workbench/core/modals.ts";
 export { I18N } from "./workbench/core/i18n.ts";
 export {
   areRevisionsEqual,

@@ -22,6 +22,7 @@ import {
 } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
+import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
 import { openCreateWhatIfModal, openWhatIfStepModal } from "./whatIfModals.ts";
@@ -607,15 +608,26 @@ function renderWhatIfSandboxDrawerBar() {
     openWhatIfStepModal({ branchId: activeBranch });
   });
 
-  barEl.querySelector<HTMLElement>('[data-wi-sb-action="promote"]')?.addEventListener("click", async (ev) => {
+  barEl.querySelector<HTMLElement>('[data-wi-sb-action="promote"]')?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    await callIpc("promote_what_if_branch", {
-      branch_id: activeBranch,
-      case_id: detail?.case_id,
+    openActionConfirmModal({
+      actionKey: `whatif-promote::${activeBranch}`,
+      tone: "valid",
+      title: t("confirm.promoteWhatIfTitle"),
+      description: t("confirm.promoteWhatIfDesc"),
+      targetBadge: `${friendlyName} (${activeBranch})`,
+      targetDetail: detail?.case_id ? `cases/${detail.case_id}.md` : "",
+      confirmLabel: t("confirm.promoteWhatIfConfirmBtn"),
+      onConfirm: async () => {
+        await callIpc("promote_what_if_branch", {
+          branch_id: activeBranch,
+          case_id: detail?.case_id,
+        });
+        wb.showAllWhatIfBranches = false;
+        renderWhatIfBottomDock(true);
+        showToast(`${friendlyName} · ${t("whatif.promotedToast")}`, "PROMOTED");
+      },
     });
-    wb.showAllWhatIfBranches = false;
-    renderWhatIfBottomDock(true);
-    showToast(`${friendlyName} · ${t("whatif.promotedToast")}`, "PROMOTED");
   });
 
   barEl.querySelector<HTMLElement>('[data-wi-sb-action="return-main"]')?.addEventListener("click", async (ev) => {
@@ -650,16 +662,27 @@ function renderWhatIfSandboxDrawerBar() {
   });
 
   barEl.querySelectorAll<HTMLElement>("[data-wi-delete-node]").forEach((btn) => {
-    btn.addEventListener("click", async (ev) => {
+    btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const cid = btn.dataset.wiDeleteNode;
       if (!cid) return;
-      await callIpc("delete_what_if_node", {
-        branch_id: activeBranch,
-        node_id: cid,
+      openActionConfirmModal({
+        actionKey: `whatif-delete-node::${activeBranch}::${cid}`,
+        tone: "danger",
+        title: t("confirm.deleteWhatIfNodeTitle"),
+        description: t("confirm.deleteWhatIfNodeDesc"),
+        targetBadge: `#${cid} · ${activeBranch}`,
+        targetDetail: formatNodeHumanSummary(`#${cid}`, 64),
+        confirmLabel: t("confirm.deleteWhatIfNodeConfirmBtn"),
+        onConfirm: async () => {
+          await callIpc("delete_what_if_node", {
+            branch_id: activeBranch,
+            node_id: cid,
+          });
+          renderWhatIfBottomDock(true);
+          showToast(`#${cid} · ${t("whatif.stepDeletedToast")}`, "WHAT-IF");
+        },
       });
-      renderWhatIfBottomDock(true);
-      showToast(`#${cid} · ${t("whatif.stepDeletedToast")}`, "WHAT-IF");
     });
   });
 }

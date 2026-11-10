@@ -545,12 +545,19 @@ function layoutButtons(
   top: number,
   measure: DetailCardMeasure,
 ): DetailCardButton[] {
-  const specs: Array<{ key: string; label: string; dotHex: string | null; hit: DetailCardButtonHit }> = [
+  const specs: Array<{
+    key: string;
+    label: string;
+    dotHex: string | null;
+    tooltip?: string;
+    hit: DetailCardButtonHit;
+  }> = [
     { key: model.whatIf.key, label: model.whatIf.label, dotHex: null, hit: { kind: "what-if", whatIf: model.whatIf } },
     ...model.pluginActions.map((a) => ({
       key: `plugin-chip::${model.cleanId}::${a.key}`,
       label: a.label,
       dotHex: a.accentHex,
+      tooltip: a.tooltip,
       hit: { kind: "plugin" as const, action: a },
     })),
   ];
@@ -561,7 +568,7 @@ function layoutButtons(
   for (const spec of specs) {
     const chromeW = BUTTON_PAD_X * 2 + BUTTON_DOT_W;
     const label = fitTextToWidth(spec.label, maxRowW - chromeW, DETAIL_CARD_FONTS.button, measure);
-    const tooltip = label !== spec.label ? spec.label : undefined;
+    const tooltip = spec.tooltip ?? (label !== spec.label ? spec.label : undefined);
     const w = chromeW + measure(label, DETAIL_CARD_FONTS.button);
     if (x > PAD_X && x + w > DETAIL_CARD_WIDTH - PAD_X) {
       x = PAD_X;

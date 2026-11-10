@@ -39,7 +39,12 @@ import type {
   SidebarFolderTier,
 } from "../sidebar/fileTreeModel.ts";
 import { createInitialSystemTrayRuntimeState, type SystemTrayRuntimeUiState } from "../tray/trayModel.ts";
-import { SIDEBAR_DEFAULT_WIDTH, type BottomDockOpenState } from "./hudModels.ts";
+import {
+  createInitialActionConfirmModalState,
+  SIDEBAR_DEFAULT_WIDTH,
+  type ActionConfirmModalState,
+  type BottomDockOpenState,
+} from "./hudModels.ts";
 import {
   isVolumetric3DLayoutAlgo,
   isVolumetric3DViewPreset,
@@ -236,6 +241,8 @@ export class WorkbenchState {
   showAllWhatIfBranches = false;
   hoveredWhatIfBranchId: string | null = null;
   whatIfConfirmPopoverState: WhatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+  actionConfirmModalState: ActionConfirmModalState = createInitialActionConfirmModalState();
+  actionConfirmPendingCallback: (() => void | Promise<void>) | null = null;
 
   rightPanelView: RightPanelView = "doc";
   agentSubView: AgentPanelSubView = "chat";

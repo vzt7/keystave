@@ -1251,6 +1251,60 @@
     background: #e8e0d2;
     transform: scale(0.985);
   }
+  .ks-action-confirm-card {
+    width: min(460px, 94vw);
+  }
+  .ks-action-confirm-target-well {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #060608;
+    border: 1px solid #1e1e26;
+  }
+  .ks-action-confirm-target-well[hidden],
+  .ks-action-confirm-badge[hidden],
+  .ks-action-confirm-detail[hidden] {
+    display: none;
+  }
+  .ks-action-confirm-target-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .ks-action-confirm-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #f59e0b;
+    flex-shrink: 0;
+  }
+  #ks-action-confirm-modal[data-confirm-tone="danger"] .ks-action-confirm-dot {
+    background: #f43f5e;
+  }
+  #ks-action-confirm-modal[data-confirm-tone="valid"] .ks-action-confirm-dot {
+    background: #10b981;
+  }
+  #ks-action-confirm-modal[data-confirm-tone="warning"] .ks-action-confirm-dot {
+    background: #f59e0b;
+  }
+  .ks-action-confirm-badge {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #f4f4f8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-action-confirm-detail {
+    font-size: 12px;
+    color: #9696a3;
+    line-height: 1.5;
+    word-break: break-word;
+  }
 
   /* Micro-Animated Restrained Luxury Toast Notifications */
   .ks-toast-container {

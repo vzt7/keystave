@@ -158,7 +158,6 @@ export function wireCanvasMouseDown(
     if (dragKind === "orbit") {
       pointer.isOrbitDragging = true;
       pointer.isDragging = false;
-      wb.orbitPivotLock = null;
     } else {
       pointer.isDragging = true;
       pointer.isOrbitDragging = false;

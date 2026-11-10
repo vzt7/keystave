@@ -263,8 +263,12 @@ export function wireCanvasMouseMove(
       }
       if (!pointer.dragMoved) {
         pointer.dragMoved = true;
-        pointer.dragStartX = e.clientX;
-        pointer.dragStartY = e.clientY;
+        const deadzoneRatio = 5 / Math.max(5, totalDist);
+        pointer.dragStartX =
+          pointer.orbitDownClientX + (e.clientX - pointer.orbitDownClientX) * deadzoneRatio;
+        pointer.dragStartY =
+          pointer.orbitDownClientY + (e.clientY - pointer.orbitDownClientY) * deadzoneRatio;
+        wb.isCameraResettingOrbit = false;
         // Lock 3D orbit pivot at start of gesture: prioritize selected node if visible, else viewport center
         if (wb.activeViewMode === "3d") {
           const leftInset = leftSidebarVisibleWidth(rect.width);
@@ -303,16 +307,22 @@ export function wireCanvasMouseMove(
           if (!lockedToSelected) {
             const centerCanvasX = (visCenterX - wb.panX) / wb.zoom;
             const centerCanvasY = (visCenterY - wb.panY) / wb.zoom;
-            const gPt = wb.activeSandboxCameraRig.unprojectPointToGround(
+            const pivotPt = wb.activeSandboxCameraRig.unprojectOrbitPivot(
               centerCanvasX,
               centerCanvasY,
+              wb.activeSandboxLookAtZ,
+            );
+            const pivotProj = wb.activeSandboxCameraRig.projectPoint(
+              pivotPt.wx,
+              pivotPt.wy,
+              pivotPt.wz,
             );
             wb.orbitPivotLock = {
-              wx: gPt.wx,
-              wy: gPt.wy,
-              wz: 0,
-              anchorScreenX: visCenterX,
-              anchorScreenY: visCenterY,
+              wx: pivotPt.wx,
+              wy: pivotPt.wy,
+              wz: pivotPt.wz,
+              anchorScreenX: pivotProj.x * wb.zoom + wb.panX,
+              anchorScreenY: pivotProj.y * wb.zoom + wb.panY,
             };
           }
         }
@@ -353,6 +363,15 @@ export function wireCanvasMouseMove(
       }
       if (!pointer.dragMoved) {
         pointer.dragMoved = true;
+        const deadzoneRatio = deadzone / Math.max(deadzone, totalDist);
+        pointer.dragStartX =
+          pointer.orbitDownClientX + (e.clientX - pointer.orbitDownClientX) * deadzoneRatio;
+        pointer.dragStartY =
+          pointer.orbitDownClientY + (e.clientY - pointer.orbitDownClientY) * deadzoneRatio;
+        wb.orbitPivotLock = null;
+        wb.isCameraResettingOrbit = false;
+        wb.targetCameraYaw = wb.cameraYaw;
+        wb.targetCameraPitch = wb.cameraPitch;
       }
       const dx = e.clientX - pointer.dragStartX;
       const dy = e.clientY - pointer.dragStartY;

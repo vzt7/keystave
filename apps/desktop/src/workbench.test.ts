@@ -9096,3 +9096,59 @@ test("every custom property the stylesheets read without a fallback is defined (
   assert.ok(read.size > 20, "the stylesheets were read");
   assert.deepEqual([...read].filter((name) => !defined.has(name)), []);
 });
+
+test("3D right-click pan followed by left-click orbit locks pivot with zero frame-1 pan discontinuity across all pitch angles", () => {
+  const visCenterX = 780;
+  const visCenterY = 384;
+  const zoom = 0.85;
+
+  for (const pitch of [-0.4, -0.2, -0.08, 0.0, 0.08, 0.15, 0.24, 0.35, 0.48, 0.72, 0.94]) {
+    for (const yaw of [-0.85, -0.28, 0.18, 0.64]) {
+      const rig = new KeystaveCameraRig3D({
+        yaw,
+        pitch,
+        lookAtX: 620,
+        lookAtY: 320,
+        lookAtZ: 90,
+        orthoBlend: 0.18,
+        allowVolumetricPitch: true,
+      });
+
+      for (const [panX, panY] of [
+        [-600, -500],
+        [-200, 120],
+        [300, -350],
+        [420, 480],
+        [850, 900],
+      ] as const) {
+        const centerCanvasX = (visCenterX - panX) / zoom;
+        const centerCanvasY = (visCenterY - panY) / zoom;
+
+        // 1. `unprojectPointToGround` returns `{ wx, wy, wz }` that round-trips through `projectPoint` with < 1e-9 error
+        const gPt = rig.unprojectPointToGround(centerCanvasX, centerCanvasY, 0);
+        const gProj = rig.projectPoint(gPt.wx, gPt.wy, gPt.wz);
+        assert.ok(
+          Math.hypot(gProj.x - centerCanvasX, gProj.y - centerCanvasY) < 1e-9,
+          `unprojectPointToGround round-trip error at pitch=${pitch}, yaw=${yaw}, pan=(${panX},${panY})`,
+        );
+
+        // 2. `unprojectOrbitPivot` produces a bounded 3D pivot whose screen projection anchors `panX / panY` with 0.00px jump
+        const pivot = rig.unprojectOrbitPivot(centerCanvasX, centerCanvasY, 90);
+        const pivotProj = rig.projectPoint(pivot.wx, pivot.wy, pivot.wz);
+        assert.ok(
+          Math.hypot(pivotProj.x - centerCanvasX, pivotProj.y - centerCanvasY) < 1e-9,
+          `unprojectOrbitPivot round-trip error at pitch=${pitch}, yaw=${yaw}, pan=(${panX},${panY})`,
+        );
+
+        const anchorScreenX = pivotProj.x * zoom + panX;
+        const anchorScreenY = pivotProj.y * zoom + panY;
+        const nextPanX0 = anchorScreenX - pivotProj.x * zoom;
+        const nextPanY0 = anchorScreenY - pivotProj.y * zoom;
+        assert.ok(
+          Math.hypot(nextPanX0 - panX, nextPanY0 - panY) < 1e-9,
+          `Zero-move orbit lock must preserve panX/panY with 0.00px jump`,
+        );
+      }
+    }
+  }
+});

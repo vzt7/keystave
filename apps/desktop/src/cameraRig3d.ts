@@ -329,13 +329,17 @@ export class KeystaveCameraRig3D {
   }
 
   /**
-   * Unprojects an absolute 2D world-canvas coordinate `(cx, cy)` to its exact `(wx, wy)` point
+   * Unprojects an absolute 2D world-canvas coordinate `(cx, cy)` to its exact `(wx, wy, wz)` point
    * on the horizontal plane `Z = targetZ` (`0` by default), inverting the perspective-blended
    * projection in `projectPoint` (`wClip = clamp(1 + perspK * camDepth, 0.42, 2.2)`).
    * At grazing/horizon camera pitch (`|depthAxis[2]| < 0.18`), falls back smoothly to the
    * camera-facing plane passing through `(lookAtX, lookAtY, targetZ)` to avoid horizon blowup.
    */
-  unprojectPointToGround(cx: number, cy: number, targetZ = 0): { wx: number; wy: number } {
+  unprojectPointToGround(
+    cx: number,
+    cy: number,
+    targetZ = 0,
+  ): { wx: number; wy: number; wz: number } {
     const uvX = cx - this.lookAtX;
     const uvY = cy - this.lookAtY;
     const offX = uvX * this.rightAxis[0] + uvY * this.screenDownAxis[0];
@@ -350,25 +354,103 @@ export class KeystaveCameraRig3D {
       return {
         wx: this.lookAtX + clampedWClip * offX + camDepth * this.depthAxis[0],
         wy: this.lookAtY + clampedWClip * offY + camDepth * this.depthAxis[1],
+        wz: this.lookAtZ + clampedWClip * offZ + camDepth * this.depthAxis[2],
       };
     }
 
-    const denom = this.depthAxis[2] + perspK * offZ;
-    const safeDenom =
-      Math.abs(denom) > 1e-6 ? denom : denom >= 0 ? 1e-6 : -1e-6;
-    const rawCamDepth = (dzTarget - offZ) / safeDenom;
-    const clampedWClip = Math.max(0.42, Math.min(2.2, 1.0 + perspK * rawCamDepth));
-    const safeDepthZ =
-      Math.abs(this.depthAxis[2]) > 1e-6
-        ? this.depthAxis[2]
-        : this.depthAxis[2] >= 0
-          ? 1e-6
-          : -1e-6;
-    const camDepth = (dzTarget - clampedWClip * offZ) / safeDepthZ;
+    const safeDepthZ = this.depthAxis[2];
+    const denom = safeDepthZ + perspK * offZ;
+    let camDepth: number | undefined;
+    let clampedWClip: number | undefined;
+
+    if (Math.abs(denom) > 1e-6) {
+      const rawCamDepth = (dzTarget - offZ) / denom;
+      const rawW = 1.0 + perspK * rawCamDepth;
+      if (rawW >= 0.42 && rawW <= 2.2) {
+        camDepth = rawCamDepth;
+        clampedWClip = rawW;
+      }
+    }
+    if (camDepth === undefined || clampedWClip === undefined) {
+      const camDepthLow = (dzTarget - 0.42 * offZ) / safeDepthZ;
+      const camDepthHigh = (dzTarget - 2.2 * offZ) / safeDepthZ;
+      if (1.0 + perspK * camDepthLow <= 0.42) {
+        camDepth = camDepthLow;
+        clampedWClip = 0.42;
+      } else if (1.0 + perspK * camDepthHigh >= 2.2) {
+        camDepth = camDepthHigh;
+        clampedWClip = 2.2;
+      } else {
+        camDepth = Math.max(-this.focalDistance, Math.min(this.focalDistance, dzTarget * safeDepthZ));
+        clampedWClip = Math.max(0.42, Math.min(2.2, 1.0 + perspK * camDepth));
+      }
+    }
 
     return {
       wx: this.lookAtX + clampedWClip * offX + camDepth * this.depthAxis[0],
       wy: this.lookAtY + clampedWClip * offY + camDepth * this.depthAxis[1],
+      wz: this.lookAtZ + clampedWClip * offZ + camDepth * this.depthAxis[2],
+    };
+  }
+
+  /**
+   * Unprojects a 2D world-canvas coordinate `(cx, cy)` to a bounded 3D orbit pivot `(wx, wy, wz)`
+   * along the exact projection ray of `(cx, cy)` so `this.projectPoint(wx, wy, wz)` always equals
+   * `(cx, cy)` (`< 1e-12` error) while keeping `camDepth` within `[-maxCamDepth, maxCamDepth]`
+   * and smoothly blending from the horizontal `Z = targetZ` plane to the camera-facing plane near
+   * the horizon (`|depthAxis[2]| < 0.38`).
+   */
+  unprojectOrbitPivot(
+    cx: number,
+    cy: number,
+    targetZ = this.lookAtZ,
+    maxCamDepth = 1200,
+  ): { wx: number; wy: number; wz: number } {
+    const uvX = cx - this.lookAtX;
+    const uvY = cy - this.lookAtY;
+    const offX = uvX * this.rightAxis[0] + uvY * this.screenDownAxis[0];
+    const offY = uvX * this.rightAxis[1] + uvY * this.screenDownAxis[1];
+    const offZ = uvX * this.rightAxis[2] + uvY * this.screenDownAxis[2];
+    const perspK = (1.0 - this.orthoBlend) / this.focalDistance;
+    const dzTarget = targetZ - this.lookAtZ;
+    const absDepthZ = Math.abs(this.depthAxis[2]);
+
+    let camDepth = dzTarget * this.depthAxis[2];
+    if (absDepthZ >= 0.18) {
+      const safeDepthZ = this.depthAxis[2];
+      const denom = safeDepthZ + perspK * offZ;
+      let planeDepth: number | undefined;
+      if (Math.abs(denom) > 1e-6) {
+        const rawCamDepth = (dzTarget - offZ) / denom;
+        const rawW = 1.0 + perspK * rawCamDepth;
+        if (rawW >= 0.42 && rawW <= 2.2) {
+          planeDepth = rawCamDepth;
+        }
+      }
+      if (planeDepth === undefined) {
+        const camDepthLow = (dzTarget - 0.42 * offZ) / safeDepthZ;
+        const camDepthHigh = (dzTarget - 2.2 * offZ) / safeDepthZ;
+        if (1.0 + perspK * camDepthLow <= 0.42) {
+          planeDepth = camDepthLow;
+        } else if (1.0 + perspK * camDepthHigh >= 2.2) {
+          planeDepth = camDepthHigh;
+        } else {
+          planeDepth = dzTarget * safeDepthZ;
+        }
+      }
+      const tPlane = Math.max(0, Math.min(1, (absDepthZ - 0.18) / 0.20));
+      const smoothT = tPlane * tPlane * (3 - 2 * tPlane);
+      const blendedDepth = camDepth + (planeDepth - camDepth) * smoothT;
+      camDepth = Math.max(-maxCamDepth, Math.min(maxCamDepth, blendedDepth));
+    } else {
+      camDepth = Math.max(-maxCamDepth, Math.min(maxCamDepth, camDepth));
+    }
+
+    const clampedWClip = Math.max(0.42, Math.min(2.2, 1.0 + perspK * camDepth));
+    return {
+      wx: this.lookAtX + clampedWClip * offX + camDepth * this.depthAxis[0],
+      wy: this.lookAtY + clampedWClip * offY + camDepth * this.depthAxis[1],
+      wz: this.lookAtZ + clampedWClip * offZ + camDepth * this.depthAxis[2],
     };
   }
 

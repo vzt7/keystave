@@ -184,12 +184,24 @@ export function startCanvasFrameLoop(
       wb.volumetric3DMix = targetVolMix;
     }
     wb.activeSandboxLookAtZ += (wb.targetSandboxLookAtZ - wb.activeSandboxLookAtZ) * orbitAlpha;
-    wb.cameraYaw = isMorphDrivingCamera
-      ? morphCamera.yaw
-      : wb.cameraYaw + (wb.targetCameraYaw - wb.cameraYaw) * orbitAlpha;
-    wb.cameraPitch = isMorphDrivingCamera
-      ? morphCamera.pitch
-      : wb.cameraPitch + (wb.targetCameraPitch - wb.cameraPitch) * orbitAlpha;
+    if (Math.abs(wb.targetSandboxLookAtZ - wb.activeSandboxLookAtZ) < 1e-4) {
+      wb.activeSandboxLookAtZ = wb.targetSandboxLookAtZ;
+    }
+    if (isMorphDrivingCamera) {
+      wb.cameraYaw = morphCamera.yaw;
+      wb.cameraPitch = morphCamera.pitch;
+    } else {
+      wb.cameraYaw += (wb.targetCameraYaw - wb.cameraYaw) * orbitAlpha;
+      wb.cameraPitch += (wb.targetCameraPitch - wb.cameraPitch) * orbitAlpha;
+      if (
+        !pointer.isOrbitDragging &&
+        Math.abs(wb.targetCameraYaw - wb.cameraYaw) < 1e-4 &&
+        Math.abs(wb.targetCameraPitch - wb.cameraPitch) < 1e-4
+      ) {
+        wb.cameraYaw = wb.targetCameraYaw;
+        wb.cameraPitch = wb.targetCameraPitch;
+      }
+    }
 
     const nextRig = isMorphDrivingCamera
       ? morphCamera.rig
@@ -208,7 +220,12 @@ export function startCanvasFrameLoop(
       Math.abs(wb.cameraYaw - prevYaw) > 1e-6 || Math.abs(wb.cameraPitch - prevPitch) > 1e-6;
     if (isMorphDrivingCamera) {
       wb.orbitPivotLock = null;
-    } else if (wb.activeViewMode === "3d" && isOrbitMoving && !wb.isCameraResettingOrbit) {
+    } else if (
+      wb.activeViewMode === "3d" &&
+      isOrbitMoving &&
+      !wb.isCameraResettingOrbit &&
+      !(pointer.isDragging && pointer.dragMoved)
+    ) {
       if (wb.orbitPivotLock) {
         const nextProj = nextRig.projectPoint(
           wb.orbitPivotLock.wx,
@@ -224,20 +241,13 @@ export function startCanvasFrameLoop(
       } else {
         const centerCanvasX = (visCenterX - wb.panX) / wb.zoom;
         const centerCanvasY = (visCenterY - wb.panY) / wb.zoom;
-        const rawGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+        const pivot = wb.activeSandboxCameraRig.unprojectOrbitPivot(
           centerCanvasX,
           centerCanvasY,
+          wb.activeSandboxLookAtZ,
         );
-        const clampedWx = Math.max(
-          wb.activeSandboxLookAtX - 1400,
-          Math.min(wb.activeSandboxLookAtX + 1400, rawGround.wx),
-        );
-        const clampedWy = Math.max(
-          wb.activeSandboxLookAtY - 1400,
-          Math.min(wb.activeSandboxLookAtY + 1400, rawGround.wy),
-        );
-        const prevProj = wb.activeSandboxCameraRig.projectPoint(clampedWx, clampedWy, 0);
-        const nextProj = nextRig.projectPoint(clampedWx, clampedWy, 0);
+        const prevProj = wb.activeSandboxCameraRig.projectPoint(pivot.wx, pivot.wy, pivot.wz);
+        const nextProj = nextRig.projectPoint(pivot.wx, pivot.wy, pivot.wz);
         const dxScreen = (nextProj.x - prevProj.x) * wb.zoom;
         const dyScreen = (nextProj.y - prevProj.y) * wb.zoom;
         wb.panX -= dxScreen;
@@ -245,7 +255,8 @@ export function startCanvasFrameLoop(
         wb.targetPanX -= dxScreen;
         wb.targetPanY -= dyScreen;
       }
-    } else if (
+    }
+    if (
       !pointer.isOrbitDragging &&
       Math.abs(wb.targetCameraYaw - wb.cameraYaw) < 1e-4 &&
       Math.abs(wb.targetCameraPitch - wb.cameraPitch) < 1e-4

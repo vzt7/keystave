@@ -1,6 +1,7 @@
 import { Icons } from "../icons.ts";
 import type { WorkbenchSnapshot } from "../types.ts";
 import {
+  type CanvasNodeDecoratorResult,
   type KeystavePluginDefinition,
   type NodeRiskAssessment,
   type RiskEvaluationThresholds,
@@ -21,6 +22,49 @@ export {
   type NodeRiskAssessment,
   type RiskEvaluationThresholds,
 };
+
+/** The fixed node status colors (`docs/modules/canvas-themes.md` §1 rule 4). */
+const RISK_STATUS_HEX = { stale: "#F59E0B", falsified: "#F43F5E" } as const;
+/** Marks that are not a node status (hubs, unverified nodes): the HUD's secondary zinc. */
+const RISK_NEUTRAL_HEX = "#A1A1AA";
+/** A critical node that is still active: a bright neutral, never a status hue. */
+const RISK_CRITICAL_NEUTRAL_HEX = "#E4E4E7";
+
+/** The node's own status color, else the bright neutral. */
+function riskStatusTone(item: NodeRiskAssessment): string {
+  if (item.node.status === "falsified") return RISK_STATUS_HEX.falsified;
+  if (item.node.status === "stale") return RISK_STATUS_HEX.stale;
+  return RISK_CRITICAL_NEUTRAL_HEX;
+}
+
+/** A badge with a solid ring: on the canvas, dashes mean negative relations and what-if branches. */
+function riskRing(badgeText: string, colorHex: string, item: NodeRiskAssessment): CanvasNodeDecoratorResult {
+  return { badgeText, colorHex, ringPulse: true, ring: { dashed: false }, tooltip: item.reasons[0] };
+}
+
+/**
+ * The canvas mark for a node while no risk filter is active (`docs/modules/canvas-themes.md` §2.5):
+ * critical risk takes the node's own status color, so the radar never paints an active node in the
+ * stale amber or the falsified rose; hubs get a neutral badge without a ring.
+ */
+export function resolveRiskRadarNodeDecoration(
+  item: NodeRiskAssessment,
+  hubMinDownstream: number,
+): CanvasNodeDecoratorResult | null {
+  if (item.level === "healthy") return null;
+  if (item.level === "critical") {
+    return riskRing(`RISK ${item.riskScore}`, riskStatusTone(item), item);
+  }
+  if (item.downstreamIds.length >= hubMinDownstream) {
+    return {
+      badgeText: `HUB · ${item.downstreamIds.length}E`,
+      colorHex: RISK_NEUTRAL_HEX,
+      ringPulse: false,
+      tooltip: item.reasons[0],
+    };
+  }
+  return null;
+}
 
 export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
   type RiskFilterMode = "all" | "stale" | "falsified" | "unverified" | "hubs";
@@ -840,75 +884,33 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           // Filter-specific spotlight badges when a Bottom Dock Risk Spotlight filter is active
           if (activeRiskFilter === "stale") {
             if (item.node.status === "stale") {
-              return {
-                badgeText: `STALE · ${item.riskScore}`,
-                colorHex: "#F59E0B",
-                ringPulse: true,
-                tooltip: item.reasons[0],
-              };
+              return riskRing(`STALE · ${item.riskScore}`, RISK_STATUS_HEX.stale, item);
             }
             return null;
           }
           if (activeRiskFilter === "falsified") {
             if (item.node.status === "falsified") {
-              return {
-                badgeText: `FALSIFIED · ${item.riskScore}`,
-                colorHex: "#F43F5E",
-                ringPulse: true,
-                tooltip: item.reasons[0],
-              };
+              return riskRing(`FALSIFIED · ${item.riskScore}`, RISK_STATUS_HEX.falsified, item);
             }
             if (item.node.status === "stale" || item.level === "critical") {
-              return {
-                badgeText: `IMPACT · ${item.riskScore}`,
-                colorHex: "#F59E0B",
-                ringPulse: true,
-                tooltip: item.reasons[0],
-              };
+              return riskRing(`IMPACT · ${item.riskScore}`, riskStatusTone(item), item);
             }
             return null;
           }
           if (activeRiskFilter === "unverified") {
             if (!item.hasSourceCitation && item.riskScore >= 38) {
-              return {
-                badgeText: `NO @SRC · ${item.riskScore}`,
-                colorHex: "#38BDF8",
-                ringPulse: true,
-                tooltip: item.reasons[0],
-              };
+              return riskRing(`NO @SRC · ${item.riskScore}`, RISK_NEUTRAL_HEX, item);
             }
             return null;
           }
           if (activeRiskFilter === "hubs") {
             if (item.downstreamIds.length >= hubMin) {
-              return {
-                badgeText: `HUB · ${item.downstreamIds.length}E`,
-                colorHex: "#A855F7",
-                ringPulse: true,
-                tooltip: item.reasons[0],
-              };
+              return riskRing(`HUB · ${item.downstreamIds.length}E`, RISK_NEUTRAL_HEX, item);
             }
             return null;
           }
 
-          if (item.level === "healthy") return null;
-          if (item.level === "critical") {
-            return {
-              badgeText: `RISK ${item.riskScore}`,
-              colorHex: "#F43F5E",
-              ringPulse: true,
-              tooltip: item.reasons[0],
-            };
-          }
-          if (item.downstreamIds.length >= hubMin) {
-            return {
-              badgeText: `HUB · ${item.downstreamIds.length}E`,
-              colorHex: "#F59E0B",
-              ringPulse: false,
-              tooltip: item.reasons[0],
-            };
-          }
-          return null;
+          return resolveRiskRadarNodeDecoration(item, hubMin);
         },
       });
 

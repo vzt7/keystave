@@ -47,12 +47,13 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 - `normalizeCognitiveLayerRank` clamps a number to 1–5 and maps English types (`principle`, `guardrail`, `rule`, ... to 5; `decision`, `adr`, `fix`, ... to 4; `idea`, `hypothesis`, `proposal`, ... to 3; `note`, `reference`, `context`, ... to 2); anything else is Layer 1.
 - The 2D cards (`workflow2d/scene2d.ts`, `sceneStatic.ts`), the 3D scene (`sandbox3d/scene3d.ts`), node captions and fallback meshes pass the layer. Territory captions use the plain active accent; the timeline and plugin decorators pass no accent and get the default theme's `accent.primary`.
 
-### 2.5 Status and relations on edges
+### 2.5 Status and relations on edges, plugin marks
 
 The rules live in [`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts), read by the 2D and 3D edge passes in both renderer modes ([`canvas.md`](canvas.md) §7.3):
 - **Status hue stays at its node**: when exactly one endpoint of a positive edge is `stale` or `falsified`, `resolveEdgeEndpointColors` sets `colorHold` to ±`EDGE_STATUS_COLOR_HOLD` (0.3), so the status color covers only the nearest 30% of the wire and the rest takes the other endpoint's color (`edgeColorMixAt`; the edge shader reads the hold from the strip's fourth extra parameter). Both or neither endpoint carrying a status keeps the even gradient; negative, what-if and dimmed edges keep their single color.
 - **Associative links rest quietly**: `isAssociativeEdgeRelation` matches `links`. Unless the edge intensity is `full`, a resting link has no idle highlight and no particles, starts at alpha 0.14 instead of 0.26 and draws at half width (`widthScale`); hovering, spotlighting or selecting either endpoint brings it back to a normal edge. Links are mostly long cross-document arcs to principles and would otherwise outweigh the causal chains inside a document.
 - **`packet` marches only when highlighted**: `packetStreamAlpha` fades the packet stream in between highlight 0.56 and 0.85, so a resting `packet` wire stays solid and never reads as the dashes of a negative relation or a what-if branch.
+- **Plugin marks keep the status hues for statuses**: the risk radar's `resolveRiskRadarNodeDecoration` colors a critical node with its own status color (`stale`, `falsified`) or a bright neutral `#E4E4E7` when it is active, and a hub badge in the neutral `#A1A1AA`; its rings are solid, since dashes mean negative relations and what-if branches on the canvas.
 
 ## 3. Adding a theme
 
@@ -273,7 +274,7 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 
 ### 7.1 Principles
 
-1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent, principle, layer or branch color sits near them (§2.4, §2.5).
+1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent, principle, layer, branch or plugin color sits near them (§2.4, §2.5).
 2. **Identity axes**: ground, `backdrop3d` world, `sculpture3d` kit, `edge` style. Each built-in differs from every other on at least two; the near-black grounds are close (`cosmos` vs `metropolis` ΔE_OK 0.020), so the ground is never the only difference.
 3. **Accent** is distinct per theme, but recognition comes from the world and the sculptures.
 4. **Shared base**: status colors, `tier.principle`, the `DESIGN.md` ink ladder, the branch rule, switch duration and accent mix (§4.1).

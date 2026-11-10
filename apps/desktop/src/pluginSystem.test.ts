@@ -41,6 +41,9 @@ import { render2DWorkflowScene } from "./workbench/canvas/render2d.ts";
 import { render3DIsometricSandboxScene } from "./workbench/canvas/render3d.ts";
 import { stepFrameTheme } from "./workbench/canvas/theme/frameTheme.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "./types.ts";
+import type { NodeRiskAssessment } from "./plugins/pluginContracts.ts";
+import { resolveRiskRadarNodeDecoration } from "./plugins/riskRadarPlugin.ts";
+import { hexToOklab } from "./workbench/canvas/theme/themeColor.ts";
 
 function createMockSnapshot(): WorkbenchSnapshot {
   const nodeA: NodeSpatialLayout = {
@@ -3021,4 +3024,53 @@ test("T2.6 plugin under-nodes texture path has zero cost without under-nodes ove
     wb.pluginHost = prevHost;
     wb.SNAP = prevSnap;
   }
+});
+
+test("Risk radar canvas marks keep the status hues for statuses (canvas-themes.md §2.5)", () => {
+  const STALE = "#F59E0B";
+  const FALSIFIED = "#F43F5E";
+  const deltaE = (a: string, b: string): number => {
+    const [l1, a1, b1] = hexToOklab(a);
+    const [l2, a2, b2] = hexToOklab(b);
+    return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+  };
+  const chroma = (hex: string): number => {
+    const [, a, b] = hexToOklab(hex);
+    return Math.hypot(a, b);
+  };
+  const assessment = (
+    status: string,
+    level: NodeRiskAssessment["level"],
+    downstream = 0,
+  ): NodeRiskAssessment => ({
+    node: { node_id: "#n-1", status, branch_id: "main" } as unknown as NodeSpatialLayout,
+    cleanId: "n-1",
+    riskScore: level === "critical" ? 82 : level === "warning" ? 45 : 5,
+    level,
+    reasons: ["reason"],
+    downstreamIds: Array.from({ length: downstream }, (_, i) => `d-${i}`),
+    upstreamIds: [],
+    hasSourceCitation: true,
+  });
+
+  // Critical risk takes the node's own status color, with a solid ring (dashes mean negative / what-if)
+  const falsified = resolveRiskRadarNodeDecoration(assessment("falsified", "critical"), 2);
+  assert.equal(falsified?.colorHex, FALSIFIED);
+  assert.equal(falsified?.ring?.dashed, false);
+  const stale = resolveRiskRadarNodeDecoration(assessment("stale", "critical"), 2);
+  assert.equal(stale?.colorHex, STALE);
+  assert.equal(stale?.ring?.dashed, false);
+  const active = resolveRiskRadarNodeDecoration(assessment("active", "critical"), 2);
+  assert.ok(active?.badgeText?.startsWith("RISK"));
+  assert.equal(active?.ring?.dashed, false);
+  for (const status of [STALE, FALSIFIED]) {
+    assert.ok(deltaE(active!.colorHex, status) >= 0.15, `active risk must not read as ${status}`);
+  }
+
+  // Hubs get a neutral badge; healthy nodes and small fan-outs get none
+  const hub = resolveRiskRadarNodeDecoration(assessment("active", "warning", 5), 2);
+  assert.ok(hub?.badgeText?.startsWith("HUB"));
+  assert.ok(chroma(hub!.colorHex) <= 0.04, `hub badge ${hub!.colorHex} is neutral`);
+  assert.equal(resolveRiskRadarNodeDecoration(assessment("active", "warning", 1), 2), null);
+  assert.equal(resolveRiskRadarNodeDecoration(assessment("active", "healthy", 5), 2), null);
 });

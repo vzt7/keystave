@@ -20,7 +20,8 @@ let isResizingDrawer = false;
  * appends to `body` joins the second group.
  */
 const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
-  "#ks-custom-select-portal",
+  // Every body-level select menu: the shared custom-select portal and the BYOK model list.
+  ".ks-custom-select-portal",
   ".ks-modal-backdrop",
   "#stage-toggle-preview",
   "#sidebar-chronicle-toggle-btn",

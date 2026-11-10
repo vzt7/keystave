@@ -7,6 +7,7 @@ import type { RuntimeSnapshot } from "../core/types.ts";
 import { wb } from "../core/state.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
 import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
+import { closeByokModelCombobox, initByokModelCombobox } from "../settings/byokModelCombobox.ts";
 import { initCodeMirrorEditor } from "./codeMirrorSetup.ts";
 import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
 
@@ -41,6 +42,9 @@ beforeAll(() => {
     </div>
     <div class="source-extract-confirm-popover" id="source-extract-confirm-popover" role="dialog">
       <button type="button" data-extract-popover-action="cancel">Cancel</button>
+    </div>
+    <div class="ks-modal-backdrop" id="settings-modal">
+      <input type="text" id="settings-byok-model-input" value="" />
     </div>`;
   const host = document.getElementById("cm6-editor-host");
   if (!host) throw new Error("editor host missing");
@@ -48,6 +52,7 @@ beforeAll(() => {
   initCodeMirrorEditor(host, "");
   initPureDocumentDrawerInteractions();
   wireGlobalShortcuts(CLOSED_AI_CONVERT);
+  initByokModelCombobox(() => {});
   if (!wb.editorView) throw new Error("editor not mounted");
   view = wb.editorView;
 });
@@ -171,6 +176,18 @@ test.each(["#agent-conversation-menu .ap-conv-item", "#source-extract-confirm-po
     expect(wb.canvasDrawerState).toBe("expanded");
   },
 );
+
+test("a mousedown in the BYOK model list keeps a temporary drawer open", () => {
+  // The settings modal's model combobox opens its list as its own body-level portal.
+  document.getElementById("settings-byok-model-input")?.dispatchEvent(new FocusEvent("focus"));
+  const portal = document.querySelector(".ks-byok-model-portal.open");
+  if (!portal) throw new Error("BYOK model list did not open");
+
+  mousedownOn(portal.querySelector("[data-model-id]") ?? portal);
+
+  expect(wb.canvasDrawerState).toBe("expanded");
+  closeByokModelCombobox();
+});
 
 test("a mousedown on the canvas still closes a temporary drawer and spares a pinned one", () => {
   const canvas = document.getElementById("test-canvas-surface");

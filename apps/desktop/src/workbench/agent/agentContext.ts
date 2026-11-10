@@ -91,12 +91,6 @@ export function computeAgentContextItems(): AgentContextItem[] {
   return items.filter((it) => !wb.agentDismissedContext.has(it.key));
 }
 
-function getAgentContextNodeIds(): string[] {
-  return computeAgentContextItems()
-    .filter((c) => c.kind === "node")
-    .map((c) => c.value);
-}
-
 export function contextChipIcon(kind: AgentContextItem["kind"]): string {
   switch (kind) {
     case "project":

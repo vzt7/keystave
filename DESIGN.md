@@ -251,8 +251,10 @@ Key traits:
 
 [`tokens.css`](apps/desktop/src/styles/tokens.css) defines two sets of variables on `:root`; read it for the full list instead of copying it here.
 
-- **Chrome variables** (`--bg-*`, `--text-*`, `--border-*`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text and white-alpha hairlines. The legacy HUD uses them for the page and ribbon (`--bg-app`), the sidebar (`--bg-sidebar`), the right drawer and editor gutter (`--bg-drawer`), body and list text (`--text-primary` to `--text-faint`) and structural dividers (`--border-hairline`).
+- **Chrome variables** (`--bg-*`, `--text-*`, `--border-*`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text and white-alpha hairlines. The legacy HUD uses them for the page and ribbon (`--bg-app`, also the plugin sidebar's search well), the sidebar (`--bg-sidebar`), the right drawer, its assistant view in preview mode and the editor gutter (`--bg-drawer`), body and list text (`--text-primary` to `--text-faint`) and structural dividers (`--border-hairline`).
 - **shadcn ladder** (`--background`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--radius: 8px`): warm charcoal surfaces and ivory ink. Only React components read it, through Tailwind names that [`react-islands.css`](apps/desktop/src/styles/react-islands.css) maps with `@theme inline` (`--color-*`, and a radius scale derived from `--radius`).
+
+A stylesheet `var(--name)` without a fallback names a variable that is defined somewhere (CSS, `index.html`, or HUD code that sets it); an undefined one drops the whole declaration. `workbench.test.ts` "every custom property the stylesheets read without a fallback is defined" guards this.
 
 Most component CSS writes colors as literal hex values in one of two families, listed in the YAML front matter:
 - **Dialog family** (cool): every `.ks-modal-card` dialog, the settings modal and the assistant panel. Card `#0b0b0e` with a `#1f1f27` border, wells `#060608` with `#1e1e26` borders that turn `#30303d` on hover and focus, dividers `#1c1c23`, text `#f4f4f8` / `#9696a3` / `#70707c`.

@@ -1504,7 +1504,7 @@
     flex: 1;
     margin: 0;
     border: none;
-    background: var(--bg-canvas);
+    background: var(--bg-drawer);
   }
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-feed,
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-activity {

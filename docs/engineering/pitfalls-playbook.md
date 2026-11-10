@@ -275,8 +275,8 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-37] A write with no target lands in the starter sample
 - **Cause**: Untargeted writes fell back to the sample's ids (`2025-w-partnership`, `#f-101`, `#prin-001`), recreating a deleted sample.
-- **Rule**: `WorkbenchController::implicit_target_case` (open case, first case, inbox) is the only fallback; a missing pivot, derivation or citation stays empty, in host and HUD. A HUD form with nothing to target asks or sends nothing, never the scene's first node, and the assistant reports only ids the host wrote ([storage-and-schema.md](../architecture/storage-and-schema.md)).
-- **Guard**: `implicit_targets.rs`; `workbench.test.ts` "HUD runtime code never falls back to the starter sample's ids (PIT-37)" and "writes with no target stay empty instead of using a sample id or the first node (PIT-37)".
+- **Rule**: `WorkbenchController::implicit_target_case` (open case, first case, inbox) is the only fallback; a missing pivot, derivation or citation stays empty, in host and HUD. A HUD form with nothing to target asks or sends nothing, never the scene's first node; a host what-if command with no branch is refused; and the assistant reports only ids the host wrote ([storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `implicit_targets.rs`; `lib.rs` `what_if_commands_that_name_no_branch_are_refused`; `workbench.test.ts` "HUD runtime code never falls back to the starter sample's ids (PIT-37)" and "writes with no target stay empty instead of using a sample id or the first node (PIT-37)".
 
 ### [PIT-38] A file saved in another editor never reaches the canvas
 - **Cause**: Nothing started the vault watcher, `sync_all` kept deleted files indexed, and an empty principles file re-indexed on every sync.

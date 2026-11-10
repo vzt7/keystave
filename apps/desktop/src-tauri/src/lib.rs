@@ -335,11 +335,7 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "promote_what_if_branch" => {
-                let branch_id = payload
-                    .get("branch_id")
-                    .or_else(|| payload.get("branch_slug"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("what-if/accept-offer");
+                let branch_id = required_branch_id(&payload)?;
                 let case_id = payload
                     .get("case_id")
                     .and_then(|v| v.as_str())
@@ -348,20 +344,12 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "discard_what_if_branch" => {
-                let branch_id = payload
-                    .get("branch_id")
-                    .or_else(|| payload.get("branch_slug"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("what-if/accept-offer");
+                let branch_id = required_branch_id(&payload)?;
                 let snap = wb.discard_what_if_branch(branch_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "upsert_what_if_node" => {
-                let branch_id = payload
-                    .get("branch_id")
-                    .or_else(|| payload.get("branch_slug"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("what-if/accept-offer");
+                let branch_id = required_branch_id(&payload)?;
                 let case_id = payload
                     .get("case_id")
                     .and_then(|v| v.as_str())
@@ -403,11 +391,7 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "delete_what_if_node" => {
-                let branch_id = payload
-                    .get("branch_id")
-                    .or_else(|| payload.get("branch_slug"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("what-if/accept-offer");
+                let branch_id = required_branch_id(&payload)?;
                 let node_id = payload
                     .get("node_id")
                     .and_then(|v| v.as_str())
@@ -721,6 +705,17 @@ impl TauriHostBridge {
     }
 }
 
+/// The `what-if/*` branch an IPC command acts on: `branch_id`, or `branch_slug` as older callers
+/// send it. A call that names none is refused, never pointed at a sample branch (PIT-37).
+fn required_branch_id(payload: &Value) -> Result<&str> {
+    payload
+        .get("branch_id")
+        .or_else(|| payload.get("branch_slug"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .context("Missing 'branch_id' string: name the what-if branch")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -982,6 +977,78 @@ mod tests {
         let after =
             std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
         assert_eq!(before, after, "mainline Markdown is untouched");
+    }
+
+    #[test]
+    fn what_if_commands_that_name_no_branch_are_refused() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+        // A branch with the id the host used to fall back to (PIT-37).
+        bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "accept-offer",
+                    "pivot_node_id": "d-401",
+                    "title": "接受报价",
+                    "hypothesis": "对方补偿",
+                    "decision_content": "接受 10% 占股"
+                }),
+            )
+            .expect("branch");
+        let steps_of = |snap: &Value| {
+            snap["scene"]["nodes"]
+                .as_array()
+                .map(|nodes| nodes.len())
+                .unwrap_or(0)
+        };
+        bridge
+            .dispatch_ipc_command(
+                "set_active_branch",
+                json!({ "branch_id": "what-if/accept-offer" }),
+            )
+            .expect("switch");
+        let before = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot");
+        assert!(steps_of(&before) > 0, "the branch scene has nodes");
+        let case_before =
+            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+
+        for (command, payload) in [
+            ("upsert_what_if_node", json!({ "content": "补充推演步骤" })),
+            ("delete_what_if_node", json!({ "node_id": "d-401" })),
+            (
+                "promote_what_if_branch",
+                json!({ "case_id": "2025-w-partnership" }),
+            ),
+            ("discard_what_if_branch", json!({ "branch_id": "  " })),
+        ] {
+            let err = bridge
+                .dispatch_ipc_command(command, payload)
+                .expect_err(command);
+            assert!(err.to_string().contains("branch_id"), "{command}: {err}");
+        }
+
+        let after = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot");
+        assert!(
+            after["overview"]["branches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b.as_str() == Some("what-if/accept-offer")),
+            "the branch is neither promoted nor discarded"
+        );
+        assert_eq!(
+            steps_of(&before),
+            steps_of(&after),
+            "no step added or removed"
+        );
+        let case_after =
+            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+        assert_eq!(case_before, case_after, "mainline Markdown is untouched");
     }
 
     #[test]
@@ -1260,6 +1327,11 @@ mod tests {
             )
             .expect("ipc 16 create_source_file");
         assert_eq!(r16["active_file_path"], "sources/2026-07-01-board-notes.md");
+        // `content` is the file as written (the create dialog sends its first note here).
+        assert_eq!(
+            r16["active_file_content"],
+            "2026-07-01 @老张 在投委会上确认：所有新合资主体必须先完成穿透尽调与共管开户。"
+        );
         assert!(
             r16["vault_files"]
                 .as_array()

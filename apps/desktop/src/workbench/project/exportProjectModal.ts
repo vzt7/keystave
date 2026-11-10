@@ -1,4 +1,4 @@
-import { showToast } from "../core/dom.ts";
+import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { cacheProjectFileContent } from "./projectAssets.ts";
@@ -54,7 +54,8 @@ export function wireExportProjectModal(): void {
             : f.category === "non_md_asset"
               ? "is-asset"
               : "is-case";
-        return `<div class="ks-export-file-row"><span>${f.relPath}</span><span class="ks-file-badge ${badgeCls}">${badgeLabel}</span></div>`;
+        // Vault paths are file names from disk: any character a file system allows can reach here.
+        return `<div class="ks-export-file-row"><span>${escapeHtml(f.relPath)}</span><span class="ks-file-badge ${badgeCls}">${badgeLabel}</span></div>`;
       })
       .join("");
   };

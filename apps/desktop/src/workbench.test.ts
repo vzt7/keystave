@@ -8172,7 +8172,19 @@ test("the HUD offers no simulated external-agent write", () => {
 
 test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", () => {
   // `ipc.ts` keeps its browser-preview mock snapshot; tests and comments may name sample ids.
-  const SAMPLE_LITERALS = ['"f-101"', '"#f-101"', '"#d-401"', '"#prin-001"', '"2025-w-partnership"', '"sources/2026-06-17-w-meeting.md"'];
+  const SAMPLE_LITERALS = [
+    '"f-101"',
+    '"#f-101"',
+    '"#d-401"',
+    '"#prin-001"',
+    '"2025-w-partnership"',
+    '"sources/2026-06-17-w-meeting.md"',
+    '"w-supply-crisis"',
+    '"2026-q4-strategy"',
+    '"d-new"',
+    '"#prin-new"',
+    '"2026-06-17"',
+  ];
   const root = new URL("./", import.meta.url);
   const offenders: string[] = [];
   const walk = (dir: URL) => {
@@ -8190,6 +8202,33 @@ test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", (
         if (code.includes(literal) || code.includes(literal.replace(/"/g, "`"))) {
           offenders.push(`${fileUrl.pathname.split("/src/")[1]}: ${literal}`);
         }
+      }
+    }
+  };
+  walk(root);
+  assert.deepEqual(offenders, []);
+});
+
+test("HUD runtime code dates writes locally and never targets the scene's first node (PIT-35, PIT-37)", () => {
+  const FORBIDDEN = [
+    { what: "a UTC calendar day", pattern: /toISOString\(\)\.slice\(0,\s*10\)/ },
+    { what: "the scene's first node", pattern: /scene\.nodes\[0\]/ },
+  ];
+  const root = new URL("./", import.meta.url);
+  const offenders: string[] = [];
+  const walk = (dir: URL) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        walk(new URL(`${entry.name}/`, dir));
+        continue;
+      }
+      if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name) || entry.name === "ipc.ts") continue;
+      const fileUrl = new URL(entry.name, dir);
+      const code = readFileSync(fileUrl, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:])\/\/.*$/gm, "$1");
+      for (const { what, pattern } of FORBIDDEN) {
+        if (pattern.test(code)) offenders.push(`${fileUrl.pathname.split("/src/")[1]}: ${what}`);
       }
     }
   };
@@ -8288,6 +8327,100 @@ test("timeline points come from the scene alone: no sample dates, real live coun
 
   const i18nSource = readFileSync(new URL("./workbench/core/i18n.ts", import.meta.url), "utf8");
   assert.doesNotMatch(i18nSource, /TIMELINE_SUMMARIES_I18N|2026-06-/, "no summaries keyed to sample dates");
+});
+
+test("HUD dates follow the local calendar, not UTC (PIT-35)", async (t) => {
+  const { localDateString } = await import("./lib/localDate.ts");
+  const { createDocDefaults } = await import("./workbench/editor/createDocModel.ts");
+  const previousTz = process.env.TZ;
+  try {
+    // UTC+14: noon UTC on 2026-11-10 is already the 11th locally.
+    process.env.TZ = "Pacific/Kiritimati";
+    const noonUtc = Date.parse("2026-11-10T12:00:00Z");
+    assert.equal(new Date(noonUtc).toISOString().slice(0, 10), "2026-11-10");
+    assert.equal(localDateString(new Date(noonUtc)), "2026-11-11");
+
+    t.mock.timers.enable({ apis: ["Date"], now: noonUtc });
+    assert.equal(localDateString(), "2026-11-11");
+    const atItems = resolveKeystaveEditorCompletions({ linePrefix: "- [fact] @", modeId: "decision_os" });
+    assert.equal(atItems[0]?.label, "@2026-11-11", "the editor's @today offers the local day");
+    t.mock.timers.reset();
+  } finally {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  }
+
+  // The create-document defaults are dated by the caller's local day; no fixed year or sample slug.
+  assert.deepEqual(createDocDefaults("case", "en", "2027-01-02", 3), {
+    title: "2027-01-02 Case Review #3",
+    slug: "2027-01-02-case-3",
+    fallbackSlug: "2027-01-02-case",
+  });
+  assert.deepEqual(createDocDefaults("source", "zh", "2027-01-02", 1), {
+    title: "2027-01-02 随写与会议原始记录 #1",
+    slug: "2027-01-02-note-1",
+    fallbackSlug: "2027-01-02-field-note",
+  });
+  for (const [file, pattern] of [
+    ["workbench/editor/createDocModal.ts", /localDateString\(\)/],
+    ["workbench/agent/agentFeedActions.ts", /today: localDateString\(\)/],
+    ["workbench/project/projectImport.ts", /const today = localDateString\(\)/],
+  ] as const) {
+    assert.match(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), pattern, file);
+  }
+});
+
+test("writes with no target stay empty instead of using a sample id or the first node (PIT-37)", async () => {
+  const { addedNodeIds, buildAgentNoteSource, distilledPrincipleId } = await import("./workbench/agent/agentWriteModel.ts");
+  const { vaultPathLabel } = await import("./workbench/editor/createDocModel.ts");
+  const { resolveWhatIfFormPivot } = await import("./diffAndWhatIf.ts");
+
+  // Save as Note links the open case, else none (the host decides), never a sample case.
+  const note = buildAgentNoteSource({ topic: "Pricing", reply: "Hold", lang: "en", today: "2026-11-10", stamp: "ab12" });
+  assert.equal(note.source_id, "2026-11-10-agent-note-ab12");
+  assert.equal("linked_case_id" in note, false);
+  assert.match(note.content, /^## 讨论摘录 \(2026-11-10\)/);
+  assert.equal(
+    buildAgentNoteSource({ topic: "Pricing", reply: "Hold", lang: "en", today: "2026-11-10", stamp: "ab12", openCaseId: "q4-plan" })
+      .linked_case_id,
+    "q4-plan",
+  );
+
+  // The assistant reports the ids the host wrote, or none, never `d-new` / `#prin-new`.
+  assert.deepEqual(addedNodeIds(new Set(["a-1"]), [{ node_id: "#a-1" }, { node_id: "#b-2" }, { node_id: "b-2" }]), ["b-2"]);
+  assert.deepEqual(addedNodeIds(new Set(["a-1"]), [{ node_id: "a-1" }]), []);
+  assert.equal(distilledPrincipleId("Distilled principle #prin-007 (Wait it out)"), "#prin-007");
+  assert.equal(distilledPrincipleId("Distilled principle #rule-pricing (Hold)"), "#rule-pricing");
+  assert.equal(distilledPrincipleId("Upserted 1 node(s) into q4-plan"), null);
+  assert.equal(distilledPrincipleId(undefined), null);
+
+  // Paths show no invented project when the snapshot names none.
+  assert.equal(vaultPathLabel("proj-a", "cases/x.md"), "proj-a/cases/x.md");
+  assert.equal(vaultPathLabel("", "cases/x.md"), "cases/x.md");
+  assert.equal(vaultPathLabel(undefined, "sources/"), "sources/");
+
+  // The create-what-if form starts on the given or focused mainline node, else asks.
+  assert.equal(resolveWhatIfFormPivot("#d-2", "f-1", ["#f-1", "#d-2"]), "d-2");
+  assert.equal(resolveWhatIfFormPivot(undefined, "#f-1", ["#f-1", "#d-2"]), "f-1");
+  assert.equal(resolveWhatIfFormPivot("w-hyp-01", "gone", ["#f-1", "#d-2"]), "", "not the first mainline node");
+  assert.equal(resolveWhatIfFormPivot(undefined, null, []), "");
+
+  // A branch whose steps link nowhere outside it has no pivot, not the scene's first mainline node.
+  const inferred = resolveWhatIfBranchesByPivot(["what-if/loose"], undefined, [
+    { node_id: "f-1", branch_id: "main", case_id: "c" },
+    { node_id: "w-hyp-01", branch_id: "what-if/loose", case_id: "c" },
+  ]);
+  assert.equal(inferred.details.find((d) => d.branch_id === "what-if/loose")?.pivot_node_id, "");
+  assert.equal(inferred.byPivotNodeId.size, 0);
+
+  // The forms send what they show: no first-node fallback, no sample decision text.
+  const controls = readFileSync(new URL("./workbench/dock/whatIfControls.ts", import.meta.url), "utf8");
+  const modals = readFileSync(new URL("./workbench/dock/whatIfModals.ts", import.meta.url), "utf8");
+  for (const code of [controls, modals]) {
+    assert.doesNotMatch(code, /分阶段签署里程碑协议|Sign staged milestone contract|mainNodes\[0\]/);
+  }
+  assert.match(controls, /t\("whatif\.pivotRequired"\)/);
+  assert.match(modals, /t\("whatif\.pivotPlaceholder"\)/);
 });
 
 test("agent conversation bar and menu: one switcher, one new button, a body-level menu", async () => {

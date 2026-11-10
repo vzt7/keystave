@@ -34,6 +34,8 @@ import {
   syncFollowSettingSelect,
 } from "./agentSkills.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip } from "./agentTypes.ts";
+import { buildAgentNoteSource } from "./agentWriteModel.ts";
+import { localDateString } from "../../lib/localDate.ts";
 import { applyViewPreset } from "../toolbar/viewControls.ts";
 
 /** The composer's follow-canvas button: canvas selection becomes context, or the current node stays. */
@@ -256,26 +258,23 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   }
   if (kind === "save_to_source") {
     if (!wb.SNAP) return;
-    const dateStr = new Date().toISOString().slice(0, 10);
-    const slug = `${dateStr}-agent-note-${Date.now().toString(36).slice(-4)}`;
-    const title =
-      wb.currentLang === "zh"
-        ? `助理对话随写落档 · ${val.slice(0, 18)}`
-        : `Agent Discussion Note · ${val.slice(0, 22)}`;
-    const linkedCase =
-      wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case") ??
-      wb.SNAP.vault_files.find((f) => f.kind === "case");
+    const openCase = wb.SNAP.vault_files.find(
+      (f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case",
+    );
     const lastAgentMsg = [...wb.agentChatHistory].reverse().find((m) => m.role === "agent" && m.kind !== "notice");
     const plainReply = lastAgentMsg
       ? (lastAgentMsg.markdownBody ?? lastAgentMsg.htmlBody).replace(/<[^>]+>/g, "").trim()
       : val;
-    const body = `## 讨论摘录 (${dateStr})\n\n- **议题**：${val}\n- **要点记录**：${plainReply.slice(0, 320)}\n`;
-    await callIpc("create_source_file", {
-      source_id: slug,
-      title,
-      content: body,
-      linked_case_id: linkedCase?.id ?? "w-supply-crisis",
+    const note = buildAgentNoteSource({
+      topic: val,
+      reply: plainReply,
+      lang: wb.currentLang,
+      today: localDateString(),
+      stamp: Date.now().toString(36).slice(-4),
+      openCaseId: openCase?.id,
     });
+    await callIpc("create_source_file", note);
+    const slug = note.source_id;
     const relPath = `sources/${slug}.md`;
     pushAgentMessage({
       role: "agent",

@@ -62,10 +62,10 @@ The runtime registers these tools ([`piAgentRuntime.ts`](../../apps/desktop/src/
 | `keystave_overview` | read | Cases, tracks, top entities, node counts by status, recent changes. Host only. |
 | `keystave_read_document` | read | A project document's Markdown (the model sees at most 30,000 characters, `DOCUMENT_CHARS`). Host only. |
 | `keystave_edit_document` | write | Exact-text replacement (`old_text` must match once unless `replace_all`); undoable; refused on a what-if branch. Host only. |
-| `keystave_upsert` | write | `nodes` → host upsert into a case (default: the open case); an existing id is rewritten whole and a rewrite that drops its edges is refused ([PIT-34](../engineering/pitfalls-playbook.md)). `raw_text` on main → `submit_cmd_k_dump`. On a what-if branch each node becomes one `upsert_what_if_node` step with at most one edge. |
+| `keystave_upsert` | write | `nodes` → host upsert into a case (default: the open case); an existing id is rewritten whole and a rewrite that drops its edges is refused ([PIT-34](../engineering/pitfalls-playbook.md)). `raw_text` on main → `submit_cmd_k_dump` with the given `case_id`; the result names the node the scene gained (`addedNodeIds`), or none when the text rewrote an existing one. On a what-if branch each node becomes one `upsert_what_if_node` step with at most one edge. |
 | `keystave_invalidate` | read; write with `apply: true` | Without `apply`, an audit of falsified / stale nodes from the snapshot; with it, a non-destructive falsification through the host (needs the desktop host). |
 | `keystave_branch_what_if` | read; write with `auto_execute: true` | A what-if proposal card, or with `auto_execute` the branch itself (`create_what_if_branch`). |
-| `keystave_distill_principle` | read; write with `commit_immediately: true` | An editable principle draft card, or with `commit_immediately` the principle itself (`distill_principle`). |
+| `keystave_distill_principle` | read; write with `commit_immediately: true` | An editable principle draft card, or with `commit_immediately` the principle itself (`distill_principle`), reported by the id its mutation names (`distilledPrincipleId`), or by none. |
 | `keystave_navigate` | view | `open_document`, `focus_node`, `set_time_slice`, `highlight_entity`, `switch_branch`, `set_view` (`2d` / `3d`), through `hooks.runAgentNavigation` → `navigateForAgent`, the handlers the feed's reference chips use. No IPC write. |
 | `keystave_create_document` | write | An empty case or source note. |
 | `keystave_extract_source` | write | A source note (or one passage) into a case node citing it. |
@@ -114,7 +114,7 @@ A declined or blocked call reaches the model as a tool error telling it not to r
 - **References**: backticked `#node-id`, `@YYYY-MM-DD`, `what-if/<slug>` and `cases|principles|sources/<file>.md`, and bold `@entity`, become `.ap-ref` buttons that focus, scrub, switch branch, open or highlight.
 - **Result card**: a turn with `write_diff` details shows `已写入 <targets>` (gold) with the diff; its undo button reverts the turn's last recorded mutation (`undo_last_mutation`). Sandbox steps carry no mutation id, so they have no undo.
 - A what-if proposal card (indigo) has a create-branch button; a principle draft card (emerald) has editable title, content and source chips, and writes with `distill_principle`.
-- **Follow-ups**: chips per entry point. Discussion gets "write into the open file", 保存为随写素材 (`Save as Note`, a new source note) and 诊断; a write gets locate-node and open-doc; quick skills get their next steps.
+- **Follow-ups**: chips per entry point. Discussion gets "write into the open file", 保存为随写素材 (`Save as Note`, a new source note dated by the local calendar and linked to the open case, if any: `buildAgentNoteSource`) and 诊断; a write gets locate-node (only when it names a node) and open-doc; quick skills get their next steps.
 
 ## 9. Conversations and branches
 
@@ -168,6 +168,7 @@ The pane (`data-settings-pane="byok"`; wiring in [`agentInteractions.ts`](../../
 | `workbench/agent/agentSkills.ts` | Turns, quick skills, extraction, external-write follow |
 | `workbench/agent/agentConversations.ts`, `agentConversationModel.ts`, `agentTranscriptFeed.ts` | Conversation menu, feed scroll rule, restored feeds and branch notices |
 | `workbench/agent/agentFeedActions.ts`, `agentConfirm.ts`, `agentMarkdown.ts` | Feed / chip / activity clicks, confirmation text, reply Markdown |
+| `workbench/agent/agentWriteModel.ts` | Pure: the ids a HUD-side write added, the Save as Note payload ([PIT-37](../engineering/pitfalls-playbook.md)) |
 | `workbench/agent/agentInteractions.ts`, `agentPanel.ts`, `agentTypes.ts` | DOM wiring (panel and BYOK pane), open / toggle, types and slash commands |
 | `workbench/settings/byokSettings.ts`, `byokModel.ts`, `byokProbe.ts`, `byokModelCombobox.ts` | Snapshot → UI and runtime sync, pure BYOK rules, probes, model picker |
 | `byok_proxy.rs` | Host relay: key attach, endpoint URLs, SSE forwarding, cancellation, probes |

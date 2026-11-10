@@ -6,6 +6,8 @@ import { closeAllKsModals } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { closeActiveCustomSelect, refreshAllCustomSelects } from "../toolbar/customSelect.ts";
+import { localDateString } from "../../lib/localDate.ts";
+import { createDocDefaults, vaultPathLabel } from "./createDocModel.ts";
 
 export function wireCreateDocModal(): void {
   // Unified Create Case / Source Document Dialog (`#create-doc-modal`)
@@ -38,17 +40,19 @@ export function wireCreateDocModal(): void {
     return cleaned || fallback;
   };
 
+  const docCount = (kind: "case" | "source") =>
+    (wb.SNAP?.vault_files.filter((f) => f.kind === kind).length ?? 0) + 1;
+
   const syncDocPathPreview = () => {
-    const dateStr = new Date().toISOString().slice(0, 10);
-    const fallback = activeDocModalKind === "source" ? `${dateStr}-field-note` : "2026-q4-strategy";
-    const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallback);
-    const projId = wb.SNAP?.active_project_id || "proj-2025-venture";
+    const { fallbackSlug } = createDocDefaults(activeDocModalKind, wb.currentLang, localDateString(), 1);
+    const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallbackSlug);
+    const projId = wb.SNAP?.active_project_id;
     const prefix = activeDocModalKind === "source" ? "sources" : "cases";
     if (docPathPrefix) {
-      docPathPrefix.textContent = `${projId}/${prefix}/`;
+      docPathPrefix.textContent = vaultPathLabel(projId, `${prefix}/`);
     }
     if (docPathPreview) {
-      docPathPreview.textContent = `${projId}/${prefix}/${slug}.md`;
+      docPathPreview.textContent = vaultPathLabel(projId, `${prefix}/${slug}.md`);
     }
   };
 
@@ -101,32 +105,15 @@ export function wireCreateDocModal(): void {
 
     if (resetDefaults) {
       docSlugManuallyEdited = false;
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const existingCount =
-        (wb.SNAP?.vault_files.filter((f) => f.kind === kind).length ?? 0) + 1;
-      if (kind === "source") {
-        if (docTitleInput) {
-          docTitleInput.value =
-            wb.currentLang === "zh"
-              ? `${dateStr} 随写与会议原始记录 #${existingCount}`
-              : `${dateStr} Field & Meeting Note #${existingCount}`;
-        }
-        if (docSlugInput) {
-          docSlugInput.value = `${dateStr}-note-${existingCount}`;
-        }
-        if (docBodyTextarea) {
-          docBodyTextarea.value = "";
-        }
-      } else {
-        if (docTitleInput) {
-          docTitleInput.value =
-            wb.currentLang === "zh"
-              ? `2026 关键决策与因果复盘 #${existingCount}`
-              : `2026 Strategic Case Review #${existingCount}`;
-        }
-        if (docSlugInput) {
-          docSlugInput.value = `${dateStr}-case-${existingCount}`;
-        }
+      const defaults = createDocDefaults(kind, wb.currentLang, localDateString(), docCount(kind));
+      if (docTitleInput) {
+        docTitleInput.value = defaults.title;
+      }
+      if (docSlugInput) {
+        docSlugInput.value = defaults.slug;
+      }
+      if (kind === "source" && docBodyTextarea) {
+        docBodyTextarea.value = "";
       }
     }
     syncDocPathPreview();
@@ -155,7 +142,7 @@ export function wireCreateDocModal(): void {
 
   docTitleInput?.addEventListener("input", () => {
     if (!docSlugManuallyEdited && docSlugInput) {
-      const dateStr = new Date().toISOString().slice(0, 10);
+      const dateStr = localDateString();
       const rawTitle = docTitleInput.value.trim();
       const asciiWords = rawTitle
         .toLowerCase()
@@ -164,8 +151,7 @@ export function wireCreateDocModal(): void {
       if (asciiWords.length >= 3) {
         docSlugInput.value = asciiWords.slice(0, 40);
       } else {
-        const count = (wb.SNAP?.vault_files.filter((f) => f.kind === activeDocModalKind).length ?? 0) + 1;
-        docSlugInput.value = `${dateStr}-${activeDocModalKind}-${count}`;
+        docSlugInput.value = `${dateStr}-${activeDocModalKind}-${docCount(activeDocModalKind)}`;
       }
     }
     syncDocPathPreview();
@@ -189,12 +175,11 @@ export function wireCreateDocModal(): void {
     createDocForm.onsubmit = async (ev) => {
       ev.preventDefault();
       closeActiveCustomSelect();
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const fallbackSlug =
-        activeDocModalKind === "source" ? `${dateStr}-field-note` : "2026-q4-strategy";
+      const dateStr = localDateString();
+      const { fallbackSlug } = createDocDefaults(activeDocModalKind, wb.currentLang, dateStr, 1);
       const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallbackSlug);
       const title = docTitleInput?.value.trim() || slug;
-      const projId = wb.SNAP?.active_project_id || "proj-2025-venture";
+      const projId = wb.SNAP?.active_project_id;
       createDocModal.classList.remove("open");
 
       if (activeDocModalKind === "source") {
@@ -210,12 +195,12 @@ export function wireCreateDocModal(): void {
           linked_case_id: linkedCaseId,
         });
         expandRightDrawer({ view: "doc" });
-        showToast(`${projId}/sources/${slug}.md`, "SOURCE");
+        showToast(vaultPathLabel(projId, `sources/${slug}.md`), "SOURCE");
       } else {
         await callIpc("create_markdown_file", { case_id: slug, title });
         expandRightDrawer({ view: "doc" });
         centerCameraOnTerritory(slug);
-        showToast(`${projId}/cases/${slug}.md`, "NEW DOC");
+        showToast(vaultPathLabel(projId, `cases/${slug}.md`), "NEW DOC");
       }
     };
   }

@@ -133,3 +133,37 @@ fn a_distilled_principle_without_cases_derives_from_nothing() {
         "derivation should be empty, not the sample case:\n{block}"
     );
 }
+
+#[test]
+fn switching_to_a_project_without_documents_opens_the_inbox_not_a_sample_case() {
+    let tmp = TempDir::new().expect("tempdir");
+    let mut wb = WorkbenchController::new(Vault::init(tmp.path()).expect("init"), 640, 360)
+        .expect("init workbench");
+    let project_root = tmp.path().join(".keystave/projects/empty-proj");
+    drop(Vault::init(&project_root).expect("init project"));
+    fs::remove_file(project_root.join("cases/getting-started.md")).expect("rm tutorial");
+    fs::remove_file(project_root.join("principles/core-principles.md")).expect("rm principles");
+    for name in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
+        let _ = fs::remove_file(project_root.join(".keystave").join(name));
+    }
+
+    let snap = wb.switch_project("empty-proj").expect("switch project");
+    assert!(snap.vault_files.is_empty(), "{:?}", snap.vault_files);
+    assert_eq!(snap.active_file_path, "cases/inbox-dump.md");
+}
+
+#[test]
+fn extracting_without_any_source_note_cites_no_sample_note() {
+    let (tmp, mut wb) = workbench_without_cases(true);
+    let err = wb
+        .extract_from_source_to_case(None, None, None, None)
+        .expect_err("nothing to extract from");
+    assert!(err.to_string().contains("no source note"), "{err:#}");
+    assert!(
+        fs::read_dir(tmp.path().join("cases"))
+            .expect("cases dir")
+            .next()
+            .is_none(),
+        "a case was written without a source"
+    );
+}

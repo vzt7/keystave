@@ -325,10 +325,7 @@ impl WorkbenchController {
         let current_scene = vault.compute_layout(show_what_if_overlay, true)?;
         let last_frame = view.step(&current_scene, 0.0);
 
-        let default_file = list_markdown_files_in_vault(&vault)
-            .first()
-            .map(|f| f.rel_path.clone())
-            .unwrap_or_else(|| format!("cases/{INBOX_CASE_ID}.md"));
+        let default_file = default_active_file(&vault);
 
         let (persisted_scope, _, persisted_icon_mode, persisted_menu_status) =
             read_workspace_mcp_tray_config(&primary_root);
@@ -1025,10 +1022,7 @@ impl WorkbenchController {
         };
         let _ = next_vault.sync_all();
         let next_scene = next_vault.compute_layout(self.show_what_if_overlay, true)?;
-        let default_file = list_markdown_files_in_vault(&next_vault)
-            .first()
-            .map(|f| f.rel_path.clone())
-            .unwrap_or_else(|| "cases/initial-case.md".to_string());
+        let default_file = default_active_file(&next_vault);
 
         self.active_project_id = clean_id;
         self.vault = next_vault;
@@ -1520,20 +1514,17 @@ impl WorkbenchController {
         raw_excerpt: Option<String>,
         line_range: Option<String>,
     ) -> Result<WorkbenchHudSnapshot> {
-        let resolved_source_path =
-            source_path
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| {
-                    if self.active_file_path.starts_with("sources/") {
-                        self.active_file_path.clone()
-                    } else {
-                        list_markdown_files_in_vault(&self.vault)
-                            .into_iter()
-                            .find(|f| f.kind == "source")
-                            .map(|f| f.rel_path)
-                            .unwrap_or_else(|| "sources/2026-06-17-w-meeting.md".to_string())
-                    }
-                });
+        // The named source, else the open one, else the vault's first; a vault without source
+        // notes has nothing to cite, so the write is refused rather than citing a sample note.
+        let resolved_source_path = match source_path.filter(|s| !s.trim().is_empty()) {
+            Some(path) => path,
+            None if self.active_file_path.starts_with("sources/") => self.active_file_path.clone(),
+            None => list_markdown_files_in_vault(&self.vault)
+                .into_iter()
+                .find(|f| f.kind == "source")
+                .map(|f| f.rel_path)
+                .context("no source note to extract from: name one with `source_path`")?,
+        };
 
         let clean_source_path = if resolved_source_path.starts_with("sources/") {
             resolved_source_path
@@ -1674,10 +1665,7 @@ impl WorkbenchController {
         }
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
         if !root.join(&self.active_file_path).exists() {
-            self.active_file_path = list_markdown_files_in_vault(&self.vault)
-                .first()
-                .map(|f| f.rel_path.clone())
-                .unwrap_or_else(|| format!("cases/{INBOX_CASE_ID}.md"));
+            self.active_file_path = default_active_file(&self.vault);
         }
         self.revisions.scene += 1;
         self.revisions.files += 1;
@@ -2119,10 +2107,7 @@ impl WorkbenchController {
         if vault_pid != self.active_project_id {
             self.active_project_id = vault_pid;
             self.active_branch_id = "main".to_string();
-            self.active_file_path = list_markdown_files_in_vault(&self.vault)
-                .first()
-                .map(|f| f.rel_path.clone())
-                .unwrap_or_else(|| "cases/initial-case.md".to_string());
+            self.active_file_path = default_active_file(&self.vault);
             self.view.set_scrubber_timestamp(None);
             self.view.set_highlighted_entity(None);
             self.bump_all_revisions();
@@ -2188,10 +2173,7 @@ impl WorkbenchController {
                             next_vault.compute_layout(self.show_what_if_overlay, true)
                         {
                             self.active_project_id = ext_pid;
-                            self.active_file_path = list_markdown_files_in_vault(&next_vault)
-                                .first()
-                                .map(|f| f.rel_path.clone())
-                                .unwrap_or_else(|| "cases/initial-case.md".to_string());
+                            self.active_file_path = default_active_file(&next_vault);
                             self.vault = next_vault;
                             self.current_scene = next_scene;
                             self.active_branch_id = "main".to_string();
@@ -2315,6 +2297,15 @@ fn validate_safe_rel_path(rel_path: &str) -> Result<()> {
         bail!("Invalid vault markdown path: {rel_path}");
     }
     Ok(())
+}
+
+/// The document a workbench opens on a vault: its first file, else the inbox case a write would
+/// create. Never a starter-sample path ([PIT-37]).
+fn default_active_file(vault: &Vault) -> String {
+    list_markdown_files_in_vault(vault)
+        .first()
+        .map(|f| f.rel_path.clone())
+        .unwrap_or_else(|| format!("cases/{INBOX_CASE_ID}.md"))
 }
 
 fn list_markdown_files_in_vault(vault: &Vault) -> Vec<VaultFileEntry> {

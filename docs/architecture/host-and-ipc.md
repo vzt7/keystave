@@ -49,13 +49,13 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | :--- | :--- | :--- |
 | `snapshot_revisions` | `{}` | Checks whether the active project was switched externally, runs a 30 s periodic safety `sync_all()` (in addition to event-driven `VaultWatcher` batches) plus `.keystave/themes/` catalog reload, and returns `WorkbenchRevisions { scene, files, mutations, config, tray }` (`~60 B` JSON) without building `WorkbenchHudSnapshot` |
 | `snapshot_state` | `{}` | Returns `revisions` (`WorkbenchRevisions`), projects, active project file tree (`cases`, `sources`, `principles`), nodes, edges, scrubber state, and `canvas_theme_catalog` (`{ themes, diagnostics, revision }`; it first reloads `.keystave/themes/` if a file there changed) |
-| `switch_project` | `{ project_id: string }` | Switches active project Vault |
+| `switch_project` | `{ project_id: string }` | Switches active project Vault and opens its first document, else `cases/inbox-dump.md` (also after an MCP or external project switch) |
 | `create_project` | `{ project_id, name, mode, description }` | Creates an isolated Vault directory at `<primary_root>/.keystave/projects/<project_id>/` and seed files. `mode` must be a built-in (`ModeSchema::require_builtin`); anything else is refused and nothing is created |
 | `open_markdown_file` | `{ rel_path: string }` | Opens target `cases/*.md`, `sources/*.md`, or `principles/*.md` |
 | `save_markdown_file` | `{ rel_path: string, content: string }` | Saves Markdown and syncs SQLite + layout in `<5ms` |
 | `create_markdown_file`| `{ case_id: string, title: string }` | Creates `cases/<case_id>.md` in active project Vault, with one starter node (the mode's layer-1 tag) dated today |
 | `create_source_file` | `{ source_id: string, title: string, content?: string, linked_case_id?: string }` | Creates `sources/<source_id>.md` (slug-sanitized, default `source-note`) in the active project and opens it. Without `content` it writes a dated note template that names the linked case: `linked_case_id`, else the open case, else the first case, else none |
-| `extract_from_source_to_case` | `{ source_path: string, case_id: string, raw_excerpt?: string, line_range?: string }` | Extracts causal nodes from a source file into `cases/<target_case_id>.md` with `- @source:` citation; like `submit_cmd_k_dump`, a clause without a date is dated today |
+| `extract_from_source_to_case` | `{ source_path: string, case_id: string, raw_excerpt?: string, line_range?: string }` | Extracts causal nodes from a source file into `cases/<target_case_id>.md` with `- @source:` citation; like `submit_cmd_k_dump`, a clause without a date is dated today. Without `source_path` it uses the open source note, else the vault's first; a vault without source notes is refused |
 | `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | Updates viewport dimension state |
 | `set_scrubber_timestamp` | `{ timestamp: string \| null }` | Sets historical scrubber timestamp (`null` = `LIVE`) |
 | `highlight_entity_thread`| `{ entity_name: string \| null }` | Toggles `@entity` trajectory highlight |

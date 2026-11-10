@@ -1,7 +1,7 @@
 # Timeline & What-If
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: `workbench.test.ts`: dock markup and open-state machine, timeline points from the scene, timeline tick mapping and playhead, the canvas's scrubber filter, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
+- **Tests**: `workbench.test.ts`: dock markup and open-state machine, timeline points from the scene, timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
 - **Related**:
   - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
   - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
@@ -96,7 +96,7 @@ Edges take the lower presence and the higher pulse of their endpoints (`edgeStyl
 
 ### 4.1 Branch list
 
-`getResolvedWhatIfDetails` (`whatIfModel.ts`) returns the host's `overview.what_if_details`, plus an inferred entry for any branch in `overview.branches` that has none (pivot: the first node a step links to outside the branch, else the scene's first mainline node; title: the slug). `getOrderedWhatIfBranchIds` orders branches as `overview.branches`, then the details, then node branch ids; that order sets colors (§5.1) and lane order (§5.3).
+`getResolvedWhatIfDetails` (`whatIfModel.ts`) returns the host's `overview.what_if_details`, plus an inferred entry for any branch in `overview.branches` that has none (pivot: the first node a step links to outside the branch, else none, so it gets no `⑂ N` badge; title: the slug). `getOrderedWhatIfBranchIds` orders branches as `overview.branches`, then the details, then node branch ids; that order sets colors (§5.1) and lane order (§5.3).
 
 ### 4.2 View modes
 
@@ -131,8 +131,9 @@ Clicking a card selects its branch and frames it; hovering a card sets `wb.hover
 
 ### 4.6 Modals
 
-- `#create-whatif-modal` (`openCreateWhatIfModal(pivot?)`, submit in `wireCreateWhatIfModal`): pivot select of mainline nodes (`#whatif-pivot-select`, preselecting the given node, else the focused one, else the first mainline node), slug (`#whatif-slug-input`, default `plan-<pivot>-<n>`, reduced to lowercase letters, digits, CJK, `_` and `-`, previewed in `#whatif-branch-preview`), and prefilled hypothesis and decision fields. Submit calls `create_what_if_branch` (title = slug), selects the `what-if` tab, opens and pins the dock, and frames the new branch.
-- `#whatif-step-modal` (`openWhatIfStepModal({ branchId, editNodeId, defaultTargetNodeId, defaultRelation })`): uses the given branch, else the active one, else the first; with no branch at all it opens the create modal instead. The target select lists the branch's steps ([沙盒]) and then the case's mainline nodes ([主线]); relation is `causes` / `supports` / `depends_on` / `falsifies` / `supersedes` (an edited step's own relation comes from `resolveCounterfactualStepRelation`); type defaults to `outcome`. Submit calls `upsert_what_if_node`.
+- `#create-whatif-modal` (`openCreateWhatIfModal(pivot?)`, submit in `wireCreateWhatIfModal`): pivot select of mainline nodes (`#whatif-pivot-select`, preselecting the given node, else the focused one when it is a mainline node, `resolveWhatIfFormPivot`; else an empty 选择分叉起点节点… option), slug (`#whatif-slug-input`, default `plan-<pivot>-<n>`, or `plan-<n>` without a pivot, reduced to lowercase letters, digits, CJK, `_` and `-`, previewed in `#whatif-branch-preview`), and empty hypothesis and decision fields whose placeholders show examples. Submit calls `create_what_if_branch` (title = slug), selects the `what-if` tab, opens and pins the dock, and frames the new branch.
+  - With no pivot chosen while mainline nodes exist, submit toasts `whatif.pivotRequired` and keeps the modal open; with none to choose it sends no `pivot_node_id`. An empty decision sends 平行分支行动结论 (`whatif.decisionFallback`).
+- `#whatif-step-modal` (`openWhatIfStepModal({ branchId, editNodeId, defaultTargetNodeId, defaultRelation })`): uses the given branch, else the active one, else the first; with no branch at all it opens the create modal instead. The target select lists the branch's steps ([沙盒]) and then the case's mainline nodes ([主线]); relation is `causes` / `supports` / `depends_on` / `falsifies` / `supersedes` (an edited step's own relation comes from `resolveCounterfactualStepRelation`); type defaults to `outcome`. Submit calls `upsert_what_if_node` with the selected target, else the branch's pivot, else no target (an unlinked step).
 
 ### 4.7 Sandbox bar in the document drawer
 

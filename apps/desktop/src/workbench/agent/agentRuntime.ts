@@ -15,6 +15,7 @@ import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottom
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { setSaveStatus } from "../editor/editorCore.ts";
 import { computeAgentContextItems, ensureCanvasStageForAgentAction } from "./agentContext.ts";
+import { addedNodeIds, distilledPrincipleId } from "./agentWriteModel.ts";
 
 type RelayEvent = { kind: "data"; data: string } | { kind: "end" };
 
@@ -186,18 +187,22 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       })),
     };
   },
-  executeUpsert: async (rawText: string) => {
+  executeUpsert: async (rawText: string, caseId?: string) => {
     setSaveStatus(t("top.syncing"), "syncing");
-    const snap = await callIpc("submit_cmd_k_dump", { raw_text: rawText.trim() });
+    const knownIds = new Set((wb.SNAP?.scene.nodes ?? []).map((n) => n.node_id.replace(/^#/, "")));
+    const snap = await callIpc("submit_cmd_k_dump", {
+      raw_text: rawText.trim(),
+      ...(caseId?.trim() ? { case_id: caseId.trim() } : {}),
+    });
     setSaveStatus(t("top.synced"), "synced");
     const latestMut = snap.overview.recent_mutations[0];
-    const nodeMatch = latestMut?.summary.match(/#([a-z]+-\d+)/i);
-    const newNodeId = nodeMatch ? nodeMatch[1] : "d-new";
+    // The host's summary names no node, so the new node is the one the scene did not have before.
+    const newNodeId = addedNodeIds(knownIds, snap.scene.nodes).at(-1) ?? null;
     wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
-    const newNode = findSnapNode(newNodeId);
+    const newNode = newNodeId ? findSnapNode(newNodeId) : undefined;
     return {
       node_id: newNodeId,
-      node_type: newNode?.node_type ?? "decision",
+      node_type: newNode?.node_type ?? null,
       file_path: snap.active_file_path,
       markdown_line: `+ ${rawText.trim()}`,
       mutation_id: latestMut?.mutation_id,
@@ -238,11 +243,9 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       linked_nodes: params.derived_from,
     });
     const latestMut = snap.overview.recent_mutations[0];
-    const prinMatch = latestMut?.summary.match(/#(prin-\d+)/);
-    const newPrinId = prinMatch ? `#${prinMatch[1]}` : "#prin-new";
     wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
     return {
-      principle_id: newPrinId,
+      principle_id: distilledPrincipleId(latestMut?.summary),
       title: params.title,
       content: params.content,
       derived_from: params.derived_from,

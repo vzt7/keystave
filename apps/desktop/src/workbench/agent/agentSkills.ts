@@ -30,6 +30,7 @@ import {
   syncAgentUnreadBadge,
 } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
+import { distilledPrincipleId } from "./agentWriteModel.ts";
 import type {
   AgentActionChip,
   AgentChatMessage,
@@ -579,26 +580,30 @@ export async function executeDistillPrincipleWrite(title: string, content: strin
   setSaveStatus(t("top.synced"), "synced");
 
   const latestMut = snap.overview.recent_mutations[0];
-  const prinMatch = latestMut?.summary.match(/#(prin-\d+)/);
-  const newPrinId = prinMatch ? `#${prinMatch[1]}` : "#prin-new";
+  const newPrinId = distilledPrincipleId(latestMut?.summary);
   wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
 
+  const savedAs = newPrinId
+    ? wb.currentLang === "zh"
+      ? `，新节点 <code>${escapeHtml(newPrinId)}</code>`
+      : ` as <code>${escapeHtml(newPrinId)}</code>`
+    : "";
   pushAgentMessage({
     role: "agent",
     htmlBody:
       wb.currentLang === "zh"
-        ? `<p>原则已写入 <code>principles/core-principles.md</code>，新节点 <code>${escapeHtml(newPrinId)}</code>。</p>`
-        : `<p>Saved to <code>principles/core-principles.md</code> as <code>${escapeHtml(newPrinId)}</code>.</p>`,
+        ? `<p>原则已写入 <code>principles/core-principles.md</code>${savedAs}。</p>`
+        : `<p>Saved to <code>principles/core-principles.md</code>${savedAs}.</p>`,
     card: {
       kind: "principle_written",
       tone: "emerald",
       title: `${t("agent.cardWritten")} core-principles.md`,
-      meta: newPrinId,
+      meta: newPrinId ?? "principles/core-principles.md",
       mutationId: latestMut?.mutation_id,
-      code: `+ - [principle] ${newPrinId} 【${title.trim()}】${content.trim()}\n${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`,
+      code: `+ - [principle]${newPrinId ? ` ${newPrinId}` : ""} 【${title.trim()}】${content.trim()}\n${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`,
     },
   });
-  showToast(`${newPrinId} → principles/core-principles.md`, "PRINCIPLE");
+  showToast(`${newPrinId ? `${newPrinId} → ` : ""}principles/core-principles.md`, "PRINCIPLE");
 }
 
 export async function executeSemanticWeaveToMarkdown(rawText: string) {
@@ -609,23 +614,27 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
   });
   if (!turn) return;
   const writeDet = turn.piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
-  const newNodeId = writeDet?.nodeId ?? "d-new";
+  const newNodeId: string | undefined = writeDet?.nodeId || undefined;
   const filePath = writeDet?.filePath ?? wb.SNAP.active_file_path;
 
   finishStreamingAgentTurn(turn, [
-    {
-      kind: "focus_node",
-      label: wb.currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
-      value: newNodeId,
-      accent: "gold",
-    },
+    ...(newNodeId
+      ? [
+          {
+            kind: "focus_node" as const,
+            label: wb.currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
+            value: newNodeId,
+            accent: "gold" as const,
+          },
+        ]
+      : []),
     {
       kind: "open_doc",
       label: wb.currentLang === "zh" ? "查看文档" : "Open doc",
       value: filePath,
     },
   ]);
-  if (writeDet) showToast(`#${newNodeId} → ${fileBaseName(filePath)}`, "WEAVE");
+  if (writeDet) showToast(`${newNodeId ? `#${newNodeId} → ` : ""}${fileBaseName(filePath)}`, "WEAVE");
 }
 
 export function syncFollowSettingSelect() {

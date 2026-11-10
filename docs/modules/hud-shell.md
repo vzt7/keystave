@@ -1,6 +1,6 @@
 # HUD Shell
 
-- **Owns**: [`apps/desktop/index.html`](../../apps/desktop/index.html); in `apps/desktop/src/`, everything no other doc owns: `main.tsx`, `browserEntry.ts`, `index.ts`, `types.ts`, `entityAvatar.ts`, `lib/portal.ts`, and in `workbench/`: `core/` (except `ipc.ts`), `sidebar/`, `overview/`, `project/` (except `projectModes.ts`), the settings shell (`settings/settingsControls.ts`, `settings/settingsModal.ts`), `ui/`, `hudRoot.tsx`, `workspaceSync.ts`, `globalInput.ts`, `language.ts`
+- **Owns**: [`apps/desktop/index.html`](../../apps/desktop/index.html); in `apps/desktop/src/`, everything no other doc owns: `main.tsx`, `browserEntry.ts`, `index.ts`, `types.ts`, `entityAvatar.ts`, `lib/portal.ts`, `lib/localDate.ts`, and in `workbench/`: `core/` (except `ipc.ts`), `sidebar/`, `overview/`, `project/` (except `projectModes.ts`), the settings shell (`settings/settingsControls.ts`, `settings/settingsModal.ts`), `ui/`, `hudRoot.tsx`, `workspaceSync.ts`, `globalInput.ts`, `language.ts`
 - **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (markup asserted against `index.html` as `INDEX_HTML`, window chrome, sidebar filter pills and chronicle, i18n coverage, no starter-sample ids), [`reactHouseRules.test.ts`](../../apps/desktop/src/reactHouseRules.test.ts), [`islandGuards.test.tsx`](../../apps/desktop/src/workbench/islandGuards.test.tsx), [`hudRoot.test.tsx`](../../apps/desktop/src/workbench/hudRoot.test.tsx), [`hudStore.test.tsx`](../../apps/desktop/src/workbench/core/hudStore.test.tsx), [`PluginSlot.test.tsx`](../../apps/desktop/src/workbench/ui/PluginSlot.test.tsx), [`dialog.test.tsx`](../../apps/desktop/src/components/ui/dialog.test.tsx)
 - **Related**:
   - [`drawer-and-editor.md`](drawer-and-editor.md): the right drawer, its toggle button, the stage mode, the editor, the mutation diff and source extraction.
@@ -211,6 +211,7 @@ The header shows the project mode, name and description and a KPI strip (documen
 | [`src/browserEntry.ts`](../../apps/desktop/src/browserEntry.ts) | Hooks, `bootWorkbench()`, public re-exports |
 | [`src/index.ts`](../../apps/desktop/src/index.ts), [`src/types.ts`](../../apps/desktop/src/types.ts) | Module barrel the tests import; shared renderer-facing types |
 | [`src/lib/portal.ts`](../../apps/desktop/src/lib/portal.ts) | `hudPortalContainer()` |
+| [`src/lib/localDate.ts`](../../apps/desktop/src/lib/localDate.ts) | `localDateString()`: today on the local calendar, the HUD's `local_today()`; every date the HUD writes or suggests comes from it, never `toISOString()` ([PIT-35](../engineering/pitfalls-playbook.md)) |
 | [`src/entityAvatar.ts`](../../apps/desktop/src/entityAvatar.ts) | DiceBear Gaze entity avatars |
 | [`workbench/core/`](../../apps/desktop/src/workbench/core) | `wb`, hooks, store, island guard, modal helpers, DOM helpers, i18n, HUD state machines, window chrome, types (`ipc.ts`: [`host-and-ipc.md`](../architecture/host-and-ipc.md)) |
 | [`workbench/hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx), [`workbench/ui/`](../../apps/desktop/src/workbench/ui) | React root; `useHudStore`, `PluginSlot` |

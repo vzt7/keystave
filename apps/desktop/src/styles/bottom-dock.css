@@ -1,6 +1,6 @@
   /* ── Item 2: Two-Layer Authoritative Chronograph Bottom Dock (.aeon-scrubber-dock) ──
    * STRICTLY ZERO GRADIENTS & ZERO LEFT-BORDER HIGHLIGHTS.
-   * Layer 1 (36px header): Left-side flat tiled feature tabs (.aeon-dock-tabs) + Center live preview (.aeon-dock-preview) + Right-side feature summary (.aeon-dock-summary).
+   * Layer 1 (36px header): Left-side flat tiled feature tabs (.aeon-dock-tabs) + Right-side feature summary (.aeon-dock-summary).
    * Layer 2 (slide-up expandable content): Expands upward on hover into #aeon-scrubber-dock, auto-closes on mouse leave when unclicked,
    * stays open & pinned on any click inside #aeon-scrubber-dock, and closes on click outside #aeon-scrubber-dock or Esc.
    */

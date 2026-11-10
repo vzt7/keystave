@@ -116,7 +116,7 @@ const sessionStore: PiSessionStore = {
   },
 };
 
-// ── Pi Agent Runtime (`@earendil-works/pi-agent-core` + 5 Bi-Temporal Causal Tools) ──
+// ── Pi Agent Runtime (`@earendil-works/pi-agent-core` + the Keystave tools, assistant.md §5) ──
 export const piAgentRuntime = new KeystavePiAgentRuntime({
   // Inside the desktop shell the host attaches the BYOK key; the browser preview has no relay.
   relayLlmStream: getTauriInvoke() && getTauriChannelCtor() ? relayLlmStream : undefined,

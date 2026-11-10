@@ -10,7 +10,7 @@ export interface LodDetailAlphas {
   fullAlpha: number;
 }
 
-/** Duration in seconds for smooth alpha transitions between LOD tiers (spec §5.3). */
+/** Duration in seconds for smooth alpha transitions between LOD tiers (canvas.md §9.5). */
 export const LOD_FADE_DURATION_SEC = 0.15;
 
 const lodAlphaStateByKey = new Map<string, { reducedAlpha: number; fullAlpha: number }>();
@@ -21,7 +21,7 @@ export function resetLodAlphaState() {
 }
 
 /**
- * Resolves the 2D workflow card LOD tier from `zoom`, `restCardW`, and emphasis state (spec §5.3):
+ * Resolves the 2D workflow card LOD tier from `zoom`, `restCardW`, and emphasis state (canvas.md §9.5):
  * - Highlighted, selected, hovered, or expanding (`expandMix > 0.01`) cards always return `"full"`.
  * - `screenWidth >= 120px`: `"full"` (ports, category band, 2-line preview, badges, footer).
  * - `48px <= screenWidth < 120px`: `"reduced"` (title row + status dot, no ports or footer badges).
@@ -40,7 +40,7 @@ export function resolve2DCardLodTier(
 }
 
 /**
- * Resolves the 3D node caption pill LOD tier from `zoom`, `nodeWeight`, and emphasis state (spec §5.3):
+ * Resolves the 3D node caption pill LOD tier from `zoom`, `nodeWeight`, and emphasis state (canvas.md §9.5):
  * - Highlighted, selected, hovered, or expanding (`expandMix > 0.01`) nodes always return `"full"`.
  * - `screenFontPx >= 7.0px`: `"full"` (pill + status dot + 1-line title + what-if badge).
  * - `5.0px <= screenFontPx < 7.0px`: `"reduced"` (compact pill + status dot + greyed bar placeholder, no text).
@@ -60,7 +60,7 @@ export function resolve3DCaptionLodTier(
 }
 
 /**
- * Resolves the edge LOD tier from `zoom` and highlight state (spec §5.3):
+ * Resolves the edge LOD tier from `zoom` and highlight state (canvas.md §9.5):
  * - Highlighted (`smoothHighlight > 0.22`), selected, or hovered edges always return `"full"`.
  * - `zoom >= 0.68`: `"full"` (ribbon + aura + core + chevron + particles).
  * - `0.35 <= zoom < 0.68`: `"reduced"` (no aura/ribbon; particles only on highlighted edges).
@@ -74,7 +74,7 @@ export function resolveEdgeLodTier(zoom: number, isHighlighted = false): CanvasL
 }
 
 /**
- * Resolves the territory caption LOD tier from `zoom` and focus/hover state (spec §5.3):
+ * Resolves the territory caption LOD tier from `zoom` and focus/hover state (canvas.md §9.5):
  * - Focused, hovered, or dragged territories always return `"full"`.
  * - `zoom >= 0.55`: `"full"` (badge/dot + title + count badge + chronological time bands).
  * - `0.28 <= zoom < 0.55`: `"reduced"` (dot + title only, no count badge or time bands).

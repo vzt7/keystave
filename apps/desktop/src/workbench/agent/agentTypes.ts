@@ -3,7 +3,7 @@ import { Icons } from "../../icons.ts";
 
 // ── Keystave AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
 //
-// Design (docs/gui-workbench.md §6):
+// Design (docs/modules/assistant.md):
 // - Lives in the same fixed-width right container as the document drawer, so the canvas stays visible
 //   and every reference click drives the canvas WITHOUT closing the conversation.
 // - One composer: intent is detected automatically (ask vs. weave), with a non-blocking hint the user can flip.

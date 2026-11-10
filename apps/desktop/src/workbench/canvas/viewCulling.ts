@@ -23,13 +23,13 @@ export interface VisibleGroundQuad3D {
   minWClip: number;
 }
 
-/** Default 2D world-space padding: `max(CARD_W, DETAIL_CARD_WIDTH) + 48` world units (spec §5.2). */
+/** Default 2D world-space padding: `max(CARD_W, DETAIL_CARD_WIDTH) + 48` world units (canvas.md §9.4). */
 export const DEFAULT_2D_CULL_PAD_WORLD = Math.max(228, DETAIL_CARD_WIDTH) + 48;
 
 /** Default 3D projected-canvas padding (sculpture crown + shadow + rest caption pill). */
 export const DEFAULT_3D_CANVAS_CULL_PAD = 196;
 
-/** Default 3D ground-plane padding (`120 * maxScale3d` sculpture elevation + caption height, spec §5.2). */
+/** Default 3D ground-plane padding (`120 * maxScale3d` sculpture elevation + caption height, canvas.md §9.4). */
 export const DEFAULT_3D_GROUND_CULL_PAD = Math.ceil(120 * 1.35 + 64);
 
 /** Minimum perspective divisor `wClip` before the horizon cut (PIT-16). */
@@ -77,7 +77,7 @@ export function computeVisibleCanvasRect3D(
 
 /**
  * Unprojects the four viewport corners onto the `Z = 0` ground plane and returns both the ground quad
- * and its padded AABB (padded by the tallest sculpture `Z <= 120 * scale3d` and caption height, spec §5.2).
+ * and its padded AABB (padded by the tallest sculpture `Z <= 120 * scale3d` and caption height, canvas.md §9.4).
  */
 export function computeVisibleGroundQuad3D(
   rig: KeystaveCameraRig3D,
@@ -125,7 +125,7 @@ export function isPointBeyondHorizon3D(
 
 /**
  * Selected, focused, hovered, actively dragged, or expanding (`expandMix > 0.01`) nodes must never be culled
- * (spec §5.2).
+ * (canvas.md §9.4).
  */
 export function shouldKeepNodeUnculled(params: {
   isSelected?: boolean;

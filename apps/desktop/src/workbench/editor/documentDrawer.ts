@@ -16,6 +16,34 @@ import {
 
 let isResizingDrawer = false;
 
+/**
+ * A mousedown here never counts as outside the drawer (drawer-and-editor.md §4): controls that open or
+ * feed the drawer, then the body-level popovers that belong to its content. A new popover the drawer
+ * appends to `body` joins the second group.
+ */
+const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
+  "#ks-custom-select-portal",
+  ".ks-modal-backdrop",
+  "#stage-toggle-preview",
+  "#sidebar-chronicle-toggle-btn",
+  "#vault-file-list .tree-item",
+  ".tree-scope-pill",
+  ".tree-view-mode-btn",
+  "#vault-file-list .chronicle-node-item",
+  "#vault-file-list .chronicle-date-group-header",
+  "#vault-file-list .tree-folder-row",
+  ".tree-vault-root",
+  "#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)",
+  ".ks-plugin-list-card",
+  "#aeon-scrubber-dock",
+  "#canvas-zoom-hud",
+  ".pane-tab-bar",
+  ".proj-doc-card-slot",
+  ".cm-ks-autocomplete-menu",
+  "#source-extract-confirm-popover",
+  "#agent-conversation-menu",
+].join(", ");
+
 // ── Item 1: Real-Width Content Container Drawer & Persistent Top-Right Toggle Interactions ──
 export function initPureDocumentDrawerInteractions() {
   const editorPane = document.getElementById("ks-editor-pane");
@@ -199,27 +227,7 @@ export function initPureDocumentDrawerInteractions() {
       const target = ev.target as HTMLElement | null;
       if (!target) return;
       if (editorPane?.contains(target) || topRightToggleBtn?.contains(target)) return;
-      if (
-        target.closest("#ks-custom-select-portal") ||
-        target.closest(".ks-modal-backdrop") ||
-        target.closest("#stage-toggle-preview") ||
-        target.closest("#sidebar-chronicle-toggle-btn") ||
-        target.closest("#vault-file-list .tree-item") ||
-        target.closest(".tree-scope-pill") ||
-        target.closest(".tree-view-mode-btn") ||
-        target.closest("#vault-file-list .chronicle-node-item") ||
-        target.closest("#vault-file-list .chronicle-date-group-header") ||
-        target.closest("#vault-file-list .tree-folder-row") ||
-        target.closest(".tree-vault-root") ||
-        target.closest("#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)") ||
-        target.closest(".ks-plugin-list-card") ||
-        target.closest("#aeon-scrubber-dock") ||
-        target.closest("#canvas-zoom-hud") ||
-        target.closest(".pane-tab-bar") ||
-        target.closest(".proj-doc-card-slot")
-      ) {
-        return;
-      }
+      if (target.closest(DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT)) return;
       clearRightDrawerHoverCloseTimer();
       applyRightDrawerState("click_outside");
     },

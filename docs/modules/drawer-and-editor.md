@@ -1,7 +1,7 @@
 # Right Drawer & Editor
 
 - **Owns**: `apps/desktop/src/workbench/drawer/`, `apps/desktop/src/workbench/editor/`, `apps/desktop/src/codemirrorKeystavePlugin.ts`, `apps/desktop/src/frontmatterParser.ts`
-- **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (drawer markup and `stepRightDrawerState` assertions; "expanded drawer leaves the canvas room for its toolbar beside the pinned sidebar"; "Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles losslessly"; "CodeMirror 6 Live-Preview scanner tokenizes Keystave pills and resolves cursor node ID"; "resolveKeystaveEditorCompletions suggests ..."; "Three-Tier Epistemic Funnel ..."; "Mutation History Diff View ..."), [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) ("Right drawer transition canvas jitter prevention (PIT-44)")
+- **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (drawer markup and `stepRightDrawerState` assertions; "expanded drawer leaves the canvas room for its toolbar beside the pinned sidebar"; "Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles losslessly"; "CodeMirror 6 Live-Preview scanner tokenizes Keystave pills and resolves cursor node ID"; "resolveKeystaveEditorCompletions suggests ..."; "Three-Tier Epistemic Funnel ..."; "Mutation History Diff View ..."), [`drawerInput.test.tsx`](../../apps/desktop/src/workbench/editor/drawerInput.test.tsx) (Vitest: editor keys, outside mousedown), [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) ("Right drawer transition canvas jitter prevention (PIT-44)")
 - **Related**:
   - [hud-shell.md](hud-shell.md): top bar (stage toggle, save badge), left sidebar (file list, mutation cards, source extraction status), global input wiring, create-doc modal markup.
   - [assistant.md](assistant.md): the assistant view (`#agent-panel-view`) that shares this drawer, and the extraction run it starts.
@@ -107,11 +107,12 @@ The button reflects the state in `data-drawer-open`, `data-drawer-mode` (`closed
 | `#toggle-right-drawer-btn` | Becomes `pinned` (hover preview: becomes `temporary`) | Closes |
 | `Cmd+K` / `Cmd+J` | Closes when the assistant view is shown, otherwise opens the assistant | Same: closes a `pinned` drawer that shows the assistant |
 
-**Outside mousedown** is one capture-phase `mousedown` listener on `document` (`initPureDocumentDrawerInteractions`), active only in `canvas` mode. Any canvas mousedown counts as outside, a node hit or the start of a pan included. Exempt, because they open or feed the drawer: `#ks-custom-select-portal`, `.ks-modal-backdrop`, `#stage-toggle-preview`, `#sidebar-chronicle-toggle-btn`, the file list's rows, pills and mode buttons, `.mutation-card`, `.ks-plugin-list-card`, `#aeon-scrubber-dock`, `#canvas-zoom-hud`, `.pane-tab-bar` and `.proj-doc-card-slot`.
+**Outside mousedown** is one capture-phase `mousedown` listener on `document` (`initPureDocumentDrawerInteractions`), active only in `canvas` mode. Any canvas mousedown counts as outside, a node hit or the start of a pan included. `DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT` in [`documentDrawer.ts`](../../apps/desktop/src/workbench/editor/documentDrawer.ts) lists what never counts:
 
-Body-level popovers that belong to the drawer's content (`.cm-ks-autocomplete-menu`, `#source-extract-confirm-popover`, `#agent-conversation-menu`) are not exempt.
+- Controls that open or feed the drawer: `#ks-custom-select-portal`, `.ks-modal-backdrop`, `#stage-toggle-preview`, `#sidebar-chronicle-toggle-btn`, the file list's rows, pills and mode buttons, `.mutation-card`, `.ks-plugin-list-card`, `#aeon-scrubber-dock`, `#canvas-zoom-hud`, `.pane-tab-bar` and `.proj-doc-card-slot`.
+- Body-level popovers that belong to the drawer's content: `.cm-ks-autocomplete-menu`, `#source-extract-confirm-popover` and `#agent-conversation-menu`. The listener runs in the capture phase, before a popover's own handlers, so their `stopPropagation()` cannot protect them. A new popover the drawer appends to `body` joins this group.
 
-**`Esc`** is layered in `wireGlobalShortcuts` ([`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts)): the tray menu, the AI-convert popover, the conversation menu, the source-extraction popover, the what-if confirmation, the project overview, the bottom dock, the canvas help popover and open modals close first. Next, `preview` mode on the assistant view returns to `canvas` with the drawer open. Only then does `Esc` close a `temporary` drawer or hover preview; otherwise it clears the canvas selection.
+**`Esc`** is layered in `wireGlobalShortcuts` ([`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts)), which ignores a press an earlier listener already `defaultPrevented` (§6.2): the tray menu, the AI-convert popover, the conversation menu, the source-extraction popover, the what-if confirmation, the project overview, the bottom dock, the canvas help popover and open modals close first. Next, `preview` mode on the assistant view returns to `canvas` with the drawer open. Only then does `Esc` close a `temporary` drawer or hover preview; otherwise it clears the canvas selection.
 
 **`Cmd+K` and `Cmd+J`** both call `toggleAgentPanel` ([assistant.md](assistant.md)): if the assistant view is visible (drawer expanded on it, or `preview` mode on it) the drawer closes and the stage returns to `canvas`; otherwise `openAgentPanel` expands the drawer on the assistant view.
 
@@ -141,7 +142,7 @@ Body-level popovers that belong to the drawer's content (`.cm-ks-autocomplete-me
 
 - **Saving**: each body change sets the save badge to editing and saves 380 ms after the last keystroke through `save_markdown_file`, with the frontmatter prepended (`saveMarkdownNow` in [`editorCore.ts`](../../apps/desktop/src/workbench/editor/editorCore.ts); the badge then shows the elapsed milliseconds). `Mod-s` saves at once.
 - **Snapshots**: when the snapshot's active file or content differs from what was last loaded, [`workspaceSync.ts`](../../apps/desktop/src/workbench/workspaceSync.ts) replaces the editor body under `wb.isApplyingRemoteDoc` (no save, no completion). New `- [` lines in the same file get the `cm-ks-ai-woven-line` highlight.
-- **Keys**: the editor keymap binds `Mod-k` (open the assistant) and `Mod-j` (toggle it); CodeMirror does not stop these keys, so they also reach the window-level shortcuts of §4.
+- **Keys**: CodeMirror calls `preventDefault()` on a key its keymap handles, and the window-level shortcuts skip such a press ([hud-shell.md §4](hud-shell.md#4-react-and-legacy-coexistence) rule 4). So `Escape` that closes the autocomplete menu or collapses a selection leaves the drawer open, and `Shift-Mod-k` deletes the line without toggling the assistant. The keymap leaves `Mod-k` and `Mod-j` unbound, so they reach the window handler and toggle the assistant as they do elsewhere (§4); an `Escape` the editor does not handle closes a `temporary` drawer.
 - **Clicks**: a mousedown on empty space below the text puts the cursor at the end of the document.
 
 `jumpToEditorLine(fileLine, nodeId?, focusEditor?)` converts a file line to a body line, selects it, scrolls it to the center and gives it the woven-line highlight. It focuses the editor only when `focusEditor` is true or in `preview` mode, because focusing a drawer that is still `0px` wide makes the browser scroll its ancestors ([PIT-44](../engineering/pitfalls-playbook.md)).
@@ -171,7 +172,7 @@ When the selection moves, `extractNodeIdAtCursorLine` finds the nearest `- [type
 - `#` after a space, `:` or `(` → node ids of the current scene, matched on id or content, with a 34-character content snippet.
 - `@` → today's date on the local calendar (`localDateString`, not UTC), `@source: sources/` (only on an indented line) and the project's entity names.
 
-The menu (`.cm-ks-autocomplete-menu`, 284px, appended to `body`) sits under the replaced text. `ArrowUp` / `ArrowDown` move, `Enter` or `Tab` accept, `Escape` closes it (the key still reaches the window-level `Esc` handler), and a mousedown on an item accepts it.
+The menu (`.cm-ks-autocomplete-menu`, 284px, appended to `body`) sits under the replaced text. `ArrowUp` / `ArrowDown` move, `Enter` or `Tab` accept, `Escape` closes only the menu (§6.2), and a mousedown on an item accepts it without closing a `temporary` drawer (§4).
 
 ## 7. Source citations and extraction
 

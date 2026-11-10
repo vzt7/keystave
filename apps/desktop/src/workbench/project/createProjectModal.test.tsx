@@ -14,12 +14,30 @@ test("new project modal theme tabs switch cleanly without mismatch between strat
         <button type="button" class="ks-proj-theme-tab" data-proj-theme-tab="creative">专题与叙事</button>
       </div>
       <div id="new-proj-mode-cards">
-        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="universal_core" data-proj-theme-group="universal"></button>
-        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="adr_architect" data-proj-theme-group="strategy" hidden></button>
-        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="venture_decision" data-proj-theme-group="strategy" hidden></button>
-        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="research_inquiry" data-proj-theme-group="humanistic" hidden></button>
-        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="decision_os" data-proj-theme-group="humanistic" hidden></button>
-        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="knowledge_inquiry" data-proj-theme-group="creative" hidden></button>
+        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="universal_core" data-proj-theme-group="universal" data-i18n-title="mode.universalDesc" title="通用全景描述">
+          <span class="ks-proj-mode-title" data-i18n="mode.universalCore" data-i18n-title="mode.universalCore" title="全维通用 · 个人万象记录">全维通用</span>
+          <div class="ks-proj-mode-card-desc" data-i18n="mode.universalDesc" data-i18n-title="mode.universalDesc" title="通用全景描述">通用全景描述</div>
+        </button>
+        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="adr_architect" data-proj-theme-group="strategy" data-i18n-title="mode.adrDesc" title="系统架构描述" hidden>
+          <span class="ks-proj-mode-title" data-i18n="mode.adrArchitect" data-i18n-title="mode.adrArchitect" title="系统架构 · 决策与排障复盘">系统架构</span>
+          <div class="ks-proj-mode-card-desc" data-i18n="mode.adrDesc" data-i18n-title="mode.adrDesc" title="系统架构描述">系统架构描述</div>
+        </button>
+        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="venture_decision" data-proj-theme-group="strategy" data-i18n-title="mode.ventureDesc" title="筹划博弈描述" hidden>
+          <span class="ks-proj-mode-title" data-i18n="mode.ventureDecision" data-i18n-title="mode.ventureDecision" title="筹划博弈 · 商业与财富操盘">筹划博弈</span>
+          <div class="ks-proj-mode-card-desc" data-i18n="mode.ventureDesc" data-i18n-title="mode.ventureDesc" title="筹划博弈描述">筹划博弈描述</div>
+        </button>
+        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="research_inquiry" data-proj-theme-group="humanistic" data-i18n-title="mode.researchDesc" title="抽丝剥茧描述" hidden>
+          <span class="ks-proj-mode-title" data-i18n="mode.researchInquiry" data-i18n-title="mode.researchInquiry" title="抽丝剥茧 · 深度背调与求真">抽丝剥茧</span>
+          <div class="ks-proj-mode-card-desc" data-i18n="mode.researchDesc" data-i18n-title="mode.researchDesc" title="抽丝剥茧描述">抽丝剥茧描述</div>
+        </button>
+        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="decision_os" data-proj-theme-group="humanistic" data-i18n-title="mode.decisionOsDesc" title="知行破局描述" hidden>
+          <span class="ks-proj-mode-title" data-i18n="mode.decisionOs" data-i18n-title="mode.decisionOs" title="知行破局 · 习惯与心智重塑">知行破局</span>
+          <div class="ks-proj-mode-card-desc" data-i18n="mode.decisionOsDesc" data-i18n-title="mode.decisionOsDesc" title="知行破局描述">知行破局描述</div>
+        </button>
+        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="knowledge_inquiry" data-proj-theme-group="creative" data-i18n-title="mode.inquiryDesc" title="格物致知描述" hidden>
+          <span class="ks-proj-mode-title" data-i18n="mode.knowledgeInquiry" data-i18n-title="mode.knowledgeInquiry" title="格物致知 · 读书与思想碰撞">格物致知</span>
+          <div class="ks-proj-mode-card-desc" data-i18n="mode.inquiryDesc" data-i18n-title="mode.inquiryDesc" title="格物致知描述">格物致知描述</div>
+        </button>
       </div>
       <select id="new-proj-mode">
         <option value="universal_core">universal_core</option>
@@ -80,4 +98,10 @@ test("new project modal theme tabs switch cleanly without mismatch between strat
   expect(tabUniversal.classList.contains("active")).toBe(true);
   expect(tabStrategy.classList.contains("active")).toBe(false);
   expect(tabHumanistic.classList.contains("active")).toBe(false);
+
+  // Verify title tooltip attributes are present on cards and descriptions
+  expect(adrCard?.getAttribute("title")).toBe("系统架构描述");
+  expect(adrCard?.querySelector(".ks-proj-mode-card-desc")?.getAttribute("title")).toBe("系统架构描述");
+  expect(researchCard?.getAttribute("title")).toBe("抽丝剥茧描述");
+  expect(researchCard?.querySelector(".ks-proj-mode-card-desc")?.getAttribute("title")).toBe("抽丝剥茧描述");
 });

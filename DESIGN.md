@@ -399,7 +399,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 **Settings groups** (`.ks-settings-group-head` > `.ks-settings-group-title` + `.ks-settings-group-desc`): the one section header in every settings pane, a 12px / 600 `#9696a3` title with an optional 12px `#70707c` description and no box. Groups are separated by `.ks-settings-group + .ks-settings-group` (20px margin, 18px padding, `#1c1c23` hairline). Lists inside a pane are hairline-divided rows. The modal's tabs and their content are in [`hud-shell.md`](docs/modules/hud-shell.md) §9.
 
-**Create-project form** (`#create-project-modal`): name and id side by side (`.ks-form-row`, the id in mono), the summary, a four-column scenario switch, scenario cards, then the import well. Scenario cards (`.ks-proj-mode-card`, 1px `#1e1e26`, 8px radius; active `#14141a` with a `#4a4a5a` border) carry the only border, and their layer chain is dot + text. The import well (`.ks-import-md-bar`) is a dashed line that turns solid with `.has-files`; its file list is flat rows with dot-only badges.
+**Create-project form** (`#create-project-modal`): name and id side by side (`.ks-form-row`, the id in mono), the summary, a four-column scenario switch, scenario cards, then the import well. Scenario cards (`.ks-proj-mode-card`, unified 106px height, 1px `#1e1e26`, 8px radius; active `#14141a` with a `#4a4a5a` border; descriptions clamped at 2 lines with native title tooltip) carry the only border, and their layer chain is dot + text. The import well (`.ks-import-md-bar`) is a dashed line that turns solid with `.has-files`; its file list is flat rows with dot-only badges.
 
 ### Assistant panel
 

@@ -5103,6 +5103,36 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
     "creative (4th tab) slider must translate by 300%",
   );
 
+  // Unified card height and clamped text with ellipsis in WORKBENCH_CSS
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ks-proj-mode-card\s*\{[^}]*height:\s*106px;/,
+    "scenario cards must have a unified fixed height of 106px across tabs",
+  );
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ks-proj-mode-card-desc\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*text-overflow:\s*ellipsis;[^}]*height:\s*34px;/,
+    "scenario descriptions must clamp at 2 lines with ellipsis and fixed 34px height",
+  );
+
+  // Verify each card and description in new-proj-mode-cards has data-i18n-title and title attributes for hover tooltips
+  const newProjGridHtml = INDEX_HTML.slice(
+    INDEX_HTML.indexOf('id="new-proj-mode-cards"'),
+    INDEX_HTML.indexOf('id="new-proj-mode"'),
+  );
+  const cardButtons = [...newProjGridHtml.matchAll(/<button[^>]+class="ks-proj-mode-card[^"]*"[^>]*>/g)];
+  assert.equal(cardButtons.length, 7, "expected 7 scenario cards in #new-proj-mode-cards");
+  for (const [cardTag] of cardButtons) {
+    assert.ok(cardTag.includes("data-i18n-title="), `card button missing data-i18n-title: ${cardTag}`);
+    assert.ok(cardTag.includes("title="), `card button missing title: ${cardTag}`);
+  }
+  const descDivs = [...newProjGridHtml.matchAll(/<div class="ks-proj-mode-card-desc"[^>]*>/g)];
+  assert.equal(descDivs.length, 7, "expected 7 scenario card descriptions in #new-proj-mode-cards");
+  for (const [descTag] of descDivs) {
+    assert.ok(descTag.includes("data-i18n-title="), `desc missing data-i18n-title: ${descTag}`);
+    assert.ok(descTag.includes("title="), `desc missing title: ${descTag}`);
+  }
+
   assert.equal(switchCreateProjectThemeTab("universal", false), "universal");
   assert.equal(switchCreateProjectThemeTab("strategy", false), "strategy");
   assert.equal(switchCreateProjectThemeTab("humanistic", false), "humanistic");

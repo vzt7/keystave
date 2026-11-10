@@ -1260,6 +1260,11 @@ mod tests {
             )
             .expect("ipc 16 create_source_file");
         assert_eq!(r16["active_file_path"], "sources/2026-07-01-board-notes.md");
+        // `content` is the file as written (the create dialog sends its first note here).
+        assert_eq!(
+            r16["active_file_content"],
+            "2026-07-01 @老张 在投委会上确认：所有新合资主体必须先完成穿透尽调与共管开户。"
+        );
         assert!(
             r16["vault_files"]
                 .as_array()

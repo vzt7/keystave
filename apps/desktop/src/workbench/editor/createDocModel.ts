@@ -29,3 +29,35 @@ export function createDocDefaults(
 export function vaultPathLabel(projectId: string | null | undefined, relPath: string): string {
   return projectId ? `${projectId}/${relPath}` : relPath;
 }
+
+/** What the source tab of the dialog submits. */
+export interface CreateSourceInput {
+  slug: string;
+  title: string;
+  /** The local date, `YYYY-MM-DD`. */
+  today: string;
+  /** The optional first note, as typed. */
+  body: string;
+  linkedCaseId?: string;
+}
+
+/**
+ * The `create_source_file` payload of the dialog's source tab. The host writes `content` as the
+ * whole file, so a typed first note travels inside a full note: the title, the linked case and the
+ * note under a dated heading. Without a note, `content` is left out and the host writes its template.
+ */
+export function buildCreateSourcePayload(input: CreateSourceInput): {
+  source_id: string;
+  title: string;
+  content?: string;
+  linked_case_id?: string;
+} {
+  const body = input.body.trim();
+  const linkLine = input.linkedCaseId ? `> 关联卷宗：\`cases/${input.linkedCaseId}.md\`\n\n` : "";
+  return {
+    source_id: input.slug,
+    title: input.title,
+    ...(body ? { content: `# ${input.title}\n\n${linkLine}## ${input.today} 原始记录\n\n${body}\n` } : {}),
+    ...(input.linkedCaseId ? { linked_case_id: input.linkedCaseId } : {}),
+  };
+}

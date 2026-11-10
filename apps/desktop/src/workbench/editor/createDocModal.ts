@@ -7,7 +7,7 @@ import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { closeActiveCustomSelect, refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import { localDateString } from "../../lib/localDate.ts";
-import { createDocDefaults, vaultPathLabel } from "./createDocModel.ts";
+import { buildCreateSourcePayload, createDocDefaults, vaultPathLabel } from "./createDocModel.ts";
 
 export function wireCreateDocModal(): void {
   // Unified Create Case / Source Document Dialog (`#create-doc-modal`)
@@ -187,13 +187,16 @@ export function wireCreateDocModal(): void {
           docLinkedCaseSelect?.value ||
           wb.SNAP?.vault_files.find((f) => f.kind === "case")?.id ||
           undefined;
-        const rawBody = docBodyTextarea?.value.trim();
-        await callIpc("create_source_file", {
-          source_id: slug,
-          title,
-          body_markdown: rawBody && rawBody.length > 0 ? `## ${dateStr} 原始记录\n\n${rawBody}\n` : undefined,
-          linked_case_id: linkedCaseId,
-        });
+        await callIpc(
+          "create_source_file",
+          buildCreateSourcePayload({
+            slug,
+            title,
+            today: dateStr,
+            body: docBodyTextarea?.value ?? "",
+            linkedCaseId,
+          }),
+        );
         expandRightDrawer({ view: "doc" });
         showToast(vaultPathLabel(projId, `sources/${slug}.md`), "SOURCE");
       } else {

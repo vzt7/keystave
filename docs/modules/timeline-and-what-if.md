@@ -1,0 +1,205 @@
+# Timeline & What-If
+
+- **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
+- **Tests**: `workbench.test.ts`: dock markup and open-state machine, timeline tick mapping and playhead, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
+- **Related**:
+  - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
+  - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
+  - [canvas.md](canvas.md): the render pipeline, hit tests and saved node positions that the encoding in §5 plugs into.
+  - [canvas-themes.md §6](canvas-themes.md): `branch.palette`, the source of branch colors.
+  - [drawer-and-editor.md](drawer-and-editor.md): the document drawer that hosts the sandbox bar and the Diff view that uses the line diff in `diffAndWhatIf.ts`.
+  - [hud-shell.md](hud-shell.md): global click and `Esc` routing (`globalInput.ts`), i18n.
+  - [plugin-kernel.md §3](plugin-kernel.md): the `bottomDock.tab` slot and the `temporalChange` event.
+  - [assistant.md](assistant.md) and [mcp.md](../architecture/mcp.md): agents that create and edit branches.
+
+The bottom dock under the canvas has two tabs. **Timeline** (时间轴) replays what the vault showed at a past date; **What-If** (平行推演) creates, compares, promotes and discards counterfactual sandbox branches. This doc also covers how the canvas draws what-if branches and animates nodes when the scrubber moves; the canvas pipeline itself belongs to [canvas.md](canvas.md).
+
+## 1. Rules
+
+1. **No CSS gradients** (`linear-gradient` / `radial-gradient`) anywhere in `#aeon-scrubber-dock`, including inline styles set from `workbench/dock/`. `bottom-dock.css` has none; `workbench.test.ts` only asserts the `data-timeline-gradients="none"` marker, so check new dock CSS by hand.
+2. **The dock never resizes the canvas.** `#aeon-scrubber-dock` is a fixed 36px row and `.aeon-dock-sheet` is absolutely positioned at its bottom, so Layer 2 grows upward over the canvas. Camera framing subtracts `BOTTOM_DOCK_OPEN_INSET_PX` (68px, `sceneBounds.ts`) while Layer 2 is open ([PIT-23](../engineering/pitfalls-playbook.md)).
+3. **Open and close only through `applyBottomDockOpenState`**, which steps the pure `stepBottomDockOpenState` (`workbench/core/hudModels.ts`) and mirrors the result to the DOM (§2.2). Never set `data-dock-open` directly.
+4. **Branch view changes go through `stepWhatIfViewState`**: a single branch and compare-all are mutually exclusive. Then call `set_active_branch` (with `compare_with_main: true`), `renderWhatIfBottomDock(true)` and `focusWhatIfScenarioOnCanvas`, in that order.
+5. **Mainline positions never depend on branches.** `computeTerritoryNodeOffsets` solves `main` nodes on their own and only then places branch nodes in swimlanes below, so creating, switching or comparing branches never moves a mainline node.
+6. **The HUD never edits `main` to show a branch.** The status overlay (`filterAndOverlayCounterfactualScene`) returns copies of the nodes; the branch rules themselves (SQLite only, never written to `.md`) are in [storage-and-schema.md](../architecture/storage-and-schema.md).
+7. **Branch colors stay apart from status colors and mainline accents.** They come from the theme's `branch.palette` ([canvas-themes.md §6.2–6.3](canvas-themes.md)); `workbench.test.ts` checks the fallback `WHAT_IF_BRANCH_PALETTES` against the status colors, the mainline accents and each other with the §6.2 thresholds.
+8. **Timeline cells map 1:1 to pointer position**: index `resolveTimelineTickIndexFromRatio` (`floor(ratio * N)`), playhead at the cell center (`computeTimelinePlayheadLeftPct`), columns `repeat(N, minmax(0, 1fr))`, track fixed at 52px with summaries clamped to two lines ([PIT-18](../engineering/pitfalls-playbook.md)).
+9. **Dialogs are `.ks-modal-backdrop` modals or the confirm popover**, never native prompts (AGENTS.md §1).
+
+## 2. Bottom dock
+
+Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bottomDockControls.ts`) wires it at boot from `browserEntry.ts`.
+
+### 2.1 Layers and tabs
+
+- **Layer 1** (`#bottom-dock-header`, 36px): tabs in `#bottom-dock-tabs` with a sliding indicator (`syncBottomDockTabSlider`, [motion-and-interactions.md §2.1](../design/motion-and-interactions.md)); a vertical wheel scrolls the tabs sideways. On the right, `#bottom-dock-summary` holds one `[data-bottom-dock-summary-for]` slot per tab; `data-has-summary="false"` hides it when the active slot is empty.
+- **Layer 2** (`#bottom-dock-content-drawer`): one `[data-bottom-dock-panel]` per tab, 66px tall. It collapses with `grid-template-rows: 0fr -> 1fr` plus an 8px `translate3d`.
+
+`setActiveBottomDockTab(tabId)` sets `data-active-dock-tab`, toggles tab buttons (`aria-selected`) and panels (`hidden`), recomputes `data-has-summary`, closes the confirm popover when leaving `what-if`, and sends `close` / `open` / `activate` lifecycle events for the `bottomDock.tab` slot. The core tabs are `timeline` (order 10) and `what-if` (order 20); plugins can add more ([plugin-kernel.md §3](plugin-kernel.md)).
+
+### 2.2 Open and pin
+
+| Action | Trigger | Result |
+| :--- | :--- | :--- |
+| `hover_enter` | pointer enters the dock | open; pin unchanged |
+| `hover_leave_timeout` | 130 ms after the pointer leaves (`scheduleBottomDockHoverClose`) | stays open only if pinned |
+| `click_inside` | mousedown or click in the dock, a tab click, a canvas what-if chip or swimlane header, a created branch, an assistant what-if action | open and pinned |
+| `click_outside` | a document click outside the dock (`globalInput.ts`) | closed, pin cleared |
+| `dismiss` | `Esc`, after an open confirm popover has been closed by an earlier `Esc` | closed, pin cleared |
+
+`applyBottomDockOpenState` writes `data-dock-open` / `data-dock-pinned` on the dock and `data-bottom-dock-open` on `#ks-graph-pane`; the latter lifts `.canvas-zoom-hud` by 68px and shortens the project overview drawer. Closing also hides `#timeline-hover-popover` and dismisses the confirm popover.
+
+## 3. Timeline
+
+### 3.1 Points and ruler
+
+`renderAeonTimelineRuler(scrubber_timestamp)` runs on every snapshot (`workspaceSync.ts`) and rebuilds `wb.timelinePoints`:
+
+- one point per distinct date among the scene's nodes: `event_time` (else `recorded_at`) and `invalidated_at`, all branches included;
+- five fixed dates (2026-06-17 … 2026-06-26) hardcoded in `computeDynamicTimelinePoints`, present even when no node has them;
+- a final live point (`date: null`, label 最新 / Latest).
+
+Each dated point counts facts, decisions (`decision` + `outcome`), other nodes, and invalidations. Its summary is the `TIMELINE_SUMMARIES_I18N` entry for that date, else the first node's content without its id and `@` tokens (`formatTimelineItemSummary`), else 展示当前全部进展与结论. The live point's counts are a fixed 40 / 30 / 30 % split of all nodes, not real counts.
+
+`#aeon-timeline-ticks` holds one `.aeon-tick-item` per point (date, density bars, two-line summary); it is rebuilt only when `lastTimelineRulerSignature` changes. Hovering a tick shows `#timeline-hover-popover` with the date, the counts and up to six node chips.
+
+### 3.2 Scrubbing and playback
+
+| Input | Effect |
+| :--- | :--- |
+| click a tick, or press and drag on `#kinetic-track-wrap` | jump to that point |
+| `#timeline-prev-btn` / `#timeline-next-btn` | one point back / forward |
+| click `#time-scrubber-label` | back to the live point |
+| `#timeline-play-btn` (`toggleTimelinePlayback`) | advance one point every `1350 / speed` ms, restarting from the first point when already at the end; stop at the last |
+| `#timeline-speed-btn` | cycle 1.0× / 1.5× / 2.0× |
+
+Any manual move stops playback. `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that only holds the index. `applyScrubberIndex(idx)` clamps the index, moves the fill and thumb, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and calls `set_scrubber_timestamp` with the date or `null`. The host keeps the timestamp in its scene view and resets it to live when the project changes; it filters nothing, it only counts.
+
+### 3.3 Summary strip
+
+- `#time-scrubber-label` / `#time-scrubber-text`: 最新状态 (Latest) at the live point, else 历史回看 · <date> (Viewing · <date>), with a `historical` class.
+- `#timeline-active-summary`: the selected point's summary.
+- `#timeline-metrics-strip`: 展示 N 项 (`latest_frame.active_visible_nodes_at_scrubber`), 当时仍有效 N 项 (`restored_falsified_nodes_at_scrubber`, shown when > 0) and 已证伪 N 项 (`overview.falsified_nodes`, shown when > 0).
+
+### 3.4 What the canvas shows at a date
+
+`sceneStatic.ts` decides per node. A node is shown at scrubber date *d* unless both its `event_time` and its `recorded_at` are after *d*; a node without `event_time` always shows. A `falsified` node whose `invalidated_at` is after *d* draws as `active`. This rule is looser than the `as_of_time` predicate in [storage-and-schema.md §5](../architecture/storage-and-schema.md) (both dates must be on or before *d*) and differs from the host's count in the metrics strip (`recorded_at` only), so the canvas can show a node the vault did not yet know ([PIT-36](../engineering/pitfalls-playbook.md)).
+
+Layout slots depend only on branch visibility, never on the scrubber, so nodes fade in place instead of reflowing. Each frame `stepNodeTemporalTransition` (`canvas/nodeTemporal.ts`) eases the node's entry in `wb.nodeTemporalStateMap` (key `<id>::<branch>`):
+
+- `presence` moves toward 1 or 0 (exponential, rate 13.5/s) and drives the fade and a small entrance lift; below 0.012 the node is skipped;
+- `accentHex` cross-fades toward the status color (`lerpHexColor`);
+- `pulse` decays (rate 2.8/s) and drives a short lift.
+
+Edges take the lower presence and the higher pulse of their endpoints (`edgeStyling.ts`). `triggerSmoothTemporalSliceTransition` sets `pulse` to 1 on nodes dated on the selected point; no screen-space ripple is drawn.
+
+## 4. What-If dock
+
+### 4.1 Branch list
+
+`getResolvedWhatIfDetails` (`whatIfModel.ts`) returns the host's `overview.what_if_details`, plus an inferred entry for any branch in `overview.branches` that has none (pivot: the first node a step links to outside the branch, else the scene's first mainline node; title: the slug). `getOrderedWhatIfBranchIds` orders branches as `overview.branches`, then the details, then node branch ids; that order sets colors (§5.1) and lane order (§5.3).
+
+### 4.2 View modes
+
+| Mode | `active_branch_id` | `showAllWhatIfBranches` | Canvas shows (`shouldShowNodeInBranchView`) |
+| :--- | :--- | :--- | :--- |
+| Mainline | `main` | false | `main` only; pivot nodes carry a `⑂ N` badge |
+| Single branch | `what-if/<slug>` | false | `main` plus that branch, with the status overlay (§5.2) |
+| Compare all | `main` | true | `main` plus every branch, no overlay |
+
+`stepWhatIfViewState` actions: `switch_main`, `toggle_show_all`, `select_branch`, `click_status_pill` (back to mainline from either other mode).
+
+### 4.3 Layer 1 summary
+
+- `#whatif-tab-count-pill`: the number of branches.
+- `#whatif-active-branch-pill` / `#whatif-active-branch-text`: 主线 (Mainline), 全方案对比中 (Comparing All) or 推演中 · <name> (Simulating · <name>), tinted with the branch's colors. Clicking it returns to mainline.
+- `#whatif-active-summary`: 假设：<hypothesis> on a branch, else the mode's summary.
+- `#whatif-metrics-strip`: 共 N 个推演方案 or 暂无推演方案; the mode (主线内容 · 实时保存, 独立试算 · 不改动原文档, 同屏对比全部方案); on a single branch, 模拟证伪 N · 连锁待复核 N from the overlay counts.
+
+### 4.4 Layer 2 panel
+
+The buttons are `#whatif-main-branch-btn` (主线, `switch_main`), `#whatif-show-all-toggle-btn` (同屏对比全部方案, `toggle_show_all`, mirrored in `data-show-all` and `aria-pressed`) and `#whatif-new-branch-btn` (+ 新建推演, opens the create modal). `#whatif-branches-track` holds one `.whatif-branch-card` per branch (`data-whatif-branch`):
+
+- name, 自 <pivot> 分叉 · N 项 (From <pivot> · N), hypothesis;
+- `+ 继续推演` (`data-whatif-add-step`): switches to the branch if needed, then opens the step modal;
+- 合入主线 (`data-whatif-promote`) and 放弃方案 (`data-whatif-discard`): open the confirm popover (§4.5).
+
+Clicking a card selects its branch and frames it; hovering a card sets `wb.hoveredWhatIfBranchId` for the spotlight (§5.4), and hovering 主线 while on a branch or comparing spotlights the mainline. With no branches the track shows one card that opens the create modal. `renderWhatIfBottomDock` rebuilds the track only when its signature changes or when called with `true`.
+
+### 4.5 Promote and discard confirmation
+
+`#whatif-confirm-popover` follows `stepWhatIfConfirmPopoverState`. It opens above the dock sheet, centered on the clicked button; the same button again closes it, another promote / discard button retargets it, and cancel, outside click, `Esc`, switching tab or closing the dock dismiss it. Confirming a promote calls `promote_what_if_branch` and frames the mainline at the pivot; confirming a discard calls `discard_what_if_branch` and frames compare-all or the mainline. Both are undoable from mutation history; their effects are in [storage-and-schema.md §4](../architecture/storage-and-schema.md) and [host-and-ipc.md §3](../architecture/host-and-ipc.md).
+
+### 4.6 Modals
+
+- `#create-whatif-modal` (`openCreateWhatIfModal(pivot?)`, submit in `wireCreateWhatIfModal`): pivot select of mainline nodes (`#whatif-pivot-select`, preselecting the given node, else the focused one, else the first mainline node), slug (`#whatif-slug-input`, default `plan-<pivot>-<n>`, reduced to lowercase letters, digits, CJK, `_` and `-`, previewed in `#whatif-branch-preview`), and prefilled hypothesis and decision fields. Submit calls `create_what_if_branch` (title = slug), selects the `what-if` tab, opens and pins the dock, and frames the new branch.
+- `#whatif-step-modal` (`openWhatIfStepModal({ branchId, editNodeId, defaultTargetNodeId, defaultRelation })`): uses the given branch, else the active one, else the first; with no branch at all it opens the create modal instead. The target select lists the branch's steps ([沙盒]) and then the case's mainline nodes ([主线]); relation is `causes` / `supports` / `depends_on` / `falsifies` / `supersedes` (an edited step's own relation comes from `resolveCounterfactualStepRelation`); type defaults to `outcome`. Submit calls `upsert_what_if_node`.
+
+### 4.7 Sandbox bar in the document drawer
+
+`#doc-whatif-sandbox-bar` sits in the document drawer's markup; `renderWhatIfSandboxDrawerBar` (`whatIfDock.ts`) fills it, and it shows only in single-branch mode. It shows the branch name, 独立沙盒试算 · 原文档未改动, the overlay impact pills, the actions `+ 继续推演`, 合入主线 and 主线 (return to mainline), and one row per step: type, id, relation to its target (`<-`, `->`, `!`, `~`) and content. Clicking a row centers and selects the step; 编辑 opens the step modal on it; 删除 (shown only when the branch has more than one step) calls `delete_what_if_node`. The bar's 合入主线 promotes at once, without the confirm popover.
+
+### 4.8 Other entry points
+
+Canvas clicks (`canvas/interaction/canvasClick.ts`) select the `what-if` tab and pin the dock:
+
+- a `⑂ <label>` badge on a branch node, or a `⑂ N` badge on a pivot (its first branch), toggles that branch on or off;
+- the detail card's what-if row offers 从这里分叉推演 (create modal), 打开平行推演 (switch to the branch) or 继续推演 (step modal);
+- a swimlane header click toggles its branch (§5.3).
+
+The assistant ([assistant.md](assistant.md)) and external agents ([mcp.md](../architecture/mcp.md)) also create and edit branches; the dock picks them up from the next snapshot.
+
+## 5. Counterfactual encoding on the canvas
+
+### 5.1 Branch identity
+
+`getWhatIfBranchVisualToken(branchId)` (`whatIfModel.ts`) calls `resolveWhatIfBranchVisualToken` with the ordered branch list and `themeBranchPalette(theme)` (the theme's `branch.palette`), falling back to the six `WHAT_IF_BRANCH_PALETTES` when the theme has none. A branch's palette index is its position in the ordered list modulo the palette length, so colors repeat after six branches; an FNV-1a hash of the id is used only for a branch missing from the list. The token carries accent, text, badge, lane and card tints, a `shortLabel` (the slug, cut to 12 characters plus `…` when longer than 13), card dashes `[6, 3.5]` and edge dashes `[8, 4]`. The mainline token is fixed and solid.
+
+On the canvas a branch node has a dashed border, a tinted surface and a permanent `⑂ <shortLabel>` badge (2D cards, GL card pass, 3D captions, detail cards). Branch edges are dashed, with a moving dash offset in 2D, and a fork-origin ring (◎) marks where a branch edge leaves its mainline pivot. Mainline pivot nodes show `⑂ N`.
+
+### 5.2 Cloned baseline and status overlay
+
+A SQLite branch holds copies of the mainline nodes and edges so the host can compute its cascade. `filterAndOverlayCounterfactualScene(nodes, edges, activeBranchId, showAll)` (used by `sceneStatic.ts`, `sceneBounds.ts`, the hit tests, the dock and the modals):
+
+- drops branch copies of mainline nodes, and branch edges whose source, target and relation match a mainline edge;
+- in single-branch mode, draws a mainline node with its branch copy's status and `invalidated_at` when they differ, and counts new `falsified` / `stale` nodes in `simulatedFalsifiedCount` / `simulatedStaleCount`.
+
+### 5.3 Swimlanes
+
+`computeTerritoryNodeOffsets` (`workbench/layout/territoryNodeOffsets.ts`) solves a territory's mainline nodes first, then `computeWhatIfSwimlaneOffsets` gives each branch its own horizontal lane below the lowest mainline node, ordered by branch order and then by id. Inside a lane, columns follow depth in the branch's own DAG (ties by `event_time`, then layer), with at most two rows per column, starting near the pivot's x. The returned `WhatIfSwimlaneBandLayout` bounds feed the lane fill and header: in 2D a header bar with a `WHAT-IF` badge (`territories2d.ts`), in 3D a caption drawn on the lane plane at Z = 1.2 (`computeSwimlaneCaptionLayout3D`, `drawMinimalSwimlaneCaption3D`, hit-tested by `hitTestSwimlaneHeaderBox`).
+
+Dragging a header more than 4px moves every node of that lane together (`applySwimlaneDragDelta`; Shift locks the axis; in 3D the drag follows the ground plane) and saves them as custom node positions ([canvas.md](canvas.md)). A click without a drag toggles the branch and frames it.
+
+### 5.4 Focus, spotlight and framing
+
+`computeNodeBranchFocusProfile(id, branchId, buildBranchFocusContext())` scales each node's alpha:
+
+| Context | Alpha |
+| :--- | :--- |
+| hovering a branch card | that branch and its pivot 1.0; other mainline nodes 0.46; other branches 0.22 |
+| hovering the 主线 button | mainline 1.0; branch nodes 0.24 |
+| single branch, no hover | the branch and its pivot 1.0; everything else 0.66 |
+| otherwise | 1.0 |
+
+`focusWhatIfScenarioOnCanvas(target)` (`canvas/cameraFocus.ts`) frames the scenario inside the canvas area above an open Layer 2, leaving preview mode for the canvas first:
+
+- `branch`: the pivot plus the branch's nodes (zoom at most 0.92); selects the pivot and pulses the branch nodes;
+- `compare-all`: every branch with its pivot;
+- `main`: the pivot's mainline territory, or the whole scene when leaving compare-all.
+
+For `branch` and `compare-all`, a canvas scoped to one file switches to project scope when the scenario has nodes outside that file ([PIT-23](../engineering/pitfalls-playbook.md)).
+
+## 6. Code map
+
+| File / folder | Responsibility |
+| :--- | :--- |
+| [`bottomDock.ts`](../../apps/desktop/src/workbench/dock/bottomDock.ts) | `setActiveBottomDockTab`, `applyBottomDockOpenState` |
+| [`bottomDockControls.ts`](../../apps/desktop/src/workbench/dock/bottomDockControls.ts) | `wireBottomDock`: hover / click wiring, 130 ms close timer, tab clicks and wheel, slider observers |
+| [`dockTabSlider.ts`](../../apps/desktop/src/workbench/dock/dockTabSlider.ts) | tab indicator position and scroll-into-view |
+| [`timeline.ts`](../../apps/desktop/src/workbench/dock/timeline.ts) | timeline points, ruler, hover popover, `applyScrubberIndex`, playback, slice pulse |
+| [`timelineControls.ts`](../../apps/desktop/src/workbench/dock/timelineControls.ts) | `wireTimelineControls`: track scrubbing and transport buttons |
+| [`whatIfModel.ts`](../../apps/desktop/src/workbench/dock/whatIfModel.ts) | resolved branch details, branch order, visual tokens, focus context, display names |
+| [`whatIfDock.ts`](../../apps/desktop/src/workbench/dock/whatIfDock.ts) | `renderWhatIfBottomDock`, branch cards, confirm popover, sandbox bar |
+| [`whatIfControls.ts`](../../apps/desktop/src/workbench/dock/whatIfControls.ts) | Layer 2 buttons, create-branch and step form submits |
+| [`whatIfModals.ts`](../../apps/desktop/src/workbench/dock/whatIfModals.ts) | `openCreateWhatIfModal`, `openWhatIfStepModal` |
+| [`diffAndWhatIf.ts`](../../apps/desktop/src/diffAndWhatIf.ts) | pure helpers: branch resolution, view and popover state machines, palettes and tokens, focus profile, swimlane layout and drag, overlay, step relation; plus the Markdown line diff (`computeMarkdownLineDiff`, `resolveMutationBeforeAfterMarkdown`) used by the Diff view in `workbench/drawer/mutationDiff.ts` |

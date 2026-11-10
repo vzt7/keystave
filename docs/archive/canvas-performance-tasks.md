@@ -1,6 +1,6 @@
 # Canvas Performance: Tasks
 
-Spec: [`canvas-performance.md`](../engineering/canvas-performance.md). Status: **P0–P3 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md), [P3 report](perf-reports/2026-11-08-p3.md))**.
+Spec: the former `canvas-performance.md`, now [`canvas.md`](../modules/canvas.md) §9 (current design) and [`canvas-performance-design.md`](canvas-performance-design.md) (goals, phases, alternatives, and where each former section went). Status: **P0–P3 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md), [P3 report](perf-reports/2026-11-08-p3.md))**.
 
 **Every task**: after changing `apps/desktop/src/*`, run `pnpm --filter @keystave/desktop run build`, then `typecheck` and `test`, plus `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; when all pass, commit automatically with a Conventional Commit that includes `dist/workbench-bundle.js` and the related docs (`AGENTS.md` §3 / §4). Add new test files to the `test` script in `apps/desktop/package.json`.
 
@@ -11,7 +11,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 ## P0 Baseline (about 3–4 days) — done
 
 ### T0.0 Land the spec — done
-- **Files**: [`canvas-performance.md`](../engineering/canvas-performance.md), this file, `AGENTS.md` §2 Intent Router row.
+- **Files**: `canvas-performance.md` (since split into [`canvas.md`](../modules/canvas.md) and [`canvas-performance-design.md`](canvas-performance-design.md)), this file, `AGENTS.md` §2 Intent Router row.
 
 ### T0.1 Stress project generator — done (`ce8c994`)
 - **Files**: new `scripts/gen-stress-project.py`; update `scripts/mock-data/README.md` and the Mock data section of `AGENTS.md` §4.

@@ -1,4 +1,4 @@
-/* Built by the Tailwind CLI into dist/workbench-bundle.css (docs/engineering/hud-react-migration.md §3.1).
+/* Built by the Tailwind CLI into dist/workbench-bundle.css (docs/modules/hud-shell.md §3.1).
    No Preflight, and utilities come only from .tsx files, so the legacy HUD CSS below renders as before;
    it stays unlayered and therefore wins over every layer. */
 @layer theme, base, components, utilities;

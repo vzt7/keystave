@@ -1,277 +1,284 @@
-# Recurring Pitfalls Playbook
+# Pitfalls Playbook
 
-Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` and `- **Fix**: ...`.
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-45); code, tests and docs cite these ids, so they are never renumbered, merged or reused.
 
----
+| Id | Area | Symptom (short) |
+| :--- | :--- | :--- |
+| PIT-01 | build | `cargo` fails or ships a stale UI after a HUD edit |
+| PIT-02 | HUD | Tests pass against markup the app does not serve |
+| PIT-03 | HUD | Dropdown menus clipped by the top bar |
+| PIT-04 | HUD | Native select chevron cramped |
+| PIT-05 | HUD | Path shown without its project, or IPC given a prefixed path |
+| PIT-06 | drawer | Drawer text re-wraps during open/close |
+| PIT-07 | HUD | Shadow jumps instead of fading |
+| PIT-08 | canvas | Text jumps or re-wraps while zooming |
+| PIT-09 | canvas | 2.5D territory title floats off its base |
+| PIT-10 | canvas | Node drag or zoom drifts from the cursor |
+| PIT-11 | editor | Scrolled text shows through the gutter |
+| PIT-12 | drawer | Temporary drawer cannot be dismissed |
+| PIT-13 | HUD | Menu hover pill stops after a re-render |
+| PIT-14 | HUD | Every settings tab shows the BYOK pane |
+| PIT-15 | canvas | 3D slabs sliced; particles and dots flicker |
+| PIT-16 | canvas | Moiré bands or folding horizon on pitch change |
+| PIT-17 | canvas | Reset view after a far pan is off-center |
+| PIT-18 | HUD | Bright dock borders, offset playhead, growing track |
+| PIT-19 | canvas | 3D territory title drag misses the pill |
+| PIT-20 | canvas | Nodes or territories overlap |
+| PIT-21 | perf | Sidebar scroll stutters; sidebar flickers on polls |
+| PIT-22 | canvas | Unselected 3D nodes almost vanish |
+| PIT-23 | canvas | Focus target off-center or behind the dock |
+| PIT-24 | IPC/security | Inline handlers or `eval` break only in release |
+| PIT-25 | IPC/security | Webview call "not allowed by ACL" |
+| PIT-26 | canvas | Edge particles jump on selection |
+| PIT-27 | perf | 2D canvas and 2D ⇄ 3D switch stutter |
+| PIT-28 | canvas | Canvas ground missing in the desktop window |
+| PIT-29 | HUD | Canvas toolbar buttons cut off |
+| PIT-30 | assistant | Raw Markdown, or replies arrive all at once |
+| PIT-31 | assistant | No system prompt or tools after a branch switch |
+| PIT-32 | assistant | Assistant claims a change that never happened |
+| PIT-33 | assistant | Canned skill answers instead of the question |
+| PIT-34 | MCP | What-if step in mainline Markdown; node loses edges |
+| PIT-35 | storage/time | Undated write stamped with an unrelated day |
+| PIT-36 | storage/time | Scrubber shows what happened, not what was known |
+| PIT-37 | storage/time | Untargeted write lands in the starter sample |
+| PIT-38 | storage/time | External edit never reaches the canvas |
+| PIT-39 | assistant | Thinking model fails after its first tool call |
+| PIT-40 | assistant | Message parts stack with no spacing |
+| PIT-41 | perf | Per-frame whole-scene work freezes 1k–10k graphs |
+| PIT-42 | perf | Snapshot polling stalls on large vaults |
+| PIT-43 | perf | Uniform caps and immediate-mode draws limit large graphs |
+| PIT-44 | drawer | Canvas jitters during drawer open/close |
 
-### [PIT-01] Editing `apps/desktop/src/*` without rebuilding before `cargo test`
-- **Cause**: `tauri::generate_context!()` embeds `apps/desktop/dist/` (`frontendDist`: `index.html`, `workbench-bundle.js`, icons) at compile time, so `cargo build` / `cargo test` / `cargo clippy` fail or ship a stale UI when `dist/` is missing or old. `pnpm dev` instead builds the host with `--no-default-features` (`cfg(dev)`) and passes `--dev-url` to its dev server, which serves `dist/` plus the live `index.html` with an SSE reload client.
-- **Fix**: Always run `pnpm --filter @keystave/desktop run build` before `cargo test` or `cargo clippy`.
+## Build and HUD shell
 
-### [PIT-02] HUD tests passing against markup the app does not serve
-- **Cause**: The Tauri window loads HTML/CSS only from [`apps/desktop/index.html`](../../apps/desktop/index.html). A TS copy of the HUD markup (since removed) used to be what the tests asserted against; it drifted until 49 asserted strings existed only in the copy, so green tests proved nothing about the shipped page.
-- **Fix**:
-  - Each piece of HUD markup has one source. `index.html` holds the shell, the canvas and the panels not yet migrated to React: assert their structure, ids and i18n attributes against it (`INDEX_HTML` in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)). A migrated panel's markup lives only in its component, inside a `data-react-island` container, and its component tests (`*.test.tsx`) assert it ([`hud-react-migration.md`](../plans/hud-react-migration.md) D10). Never keep a second copy of either; do not reintroduce a parallel markup renderer.
-  - Derive snapshot-dependent attributes in pure functions that the runtime calls and the tests exercise: [`byokModel.ts`](../../apps/desktop/src/workbench/settings/byokModel.ts) (`isByokReady`, `resolveByokApiKeyPlaceholder`), [`trayModel.ts`](../../apps/desktop/src/workbench/tray/trayModel.ts) (`stepSystemTrayRuntimeState`, `isLightweightMcpMode`).
-  - Known gap: `syncSystemTrayAndLightweightUi` (`data-app-runtime-mode`) writes to `.keystave-obsidian-ide`, which `index.html` does not contain, so that write currently has no effect.
+### [PIT-01] `cargo test` or `cargo clippy` fails, or the app shows an old UI, after a HUD edit
+- **Cause**: `tauri::generate_context!()` (`desktop_shell.rs`) embeds `apps/desktop/dist/` at compile time (`frontendDist` in `tauri.conf.json`); only `pnpm dev` loads live sources, through a `cfg(dev)` host with `--dev-url`.
+- **Rule**: After editing `apps/desktop/src/` or `apps/desktop/index.html`, run `pnpm --filter @keystave/desktop run build` before any `cargo` command ([host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Guard**: None for a stale bundle; a missing one fails compilation (`brand_assets_and_frontend_entry` in `apps/desktop/src-tauri/src/main.rs` includes `dist/index.html`).
 
-### [PIT-03] Dropdown menus clipped inside `.ks-topbar`
-- **Cause**: `.ks-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping any absolute child menu.
-- **Fix**: Render custom select menus inside singleton `#ks-custom-select-portal` (`position: fixed; z-index: 650`) mounted on `document.body`, positioned via `getBoundingClientRect()`.
+### [PIT-02] HUD tests pass against markup the app does not serve
+- **Cause**: A copy of the HUD markup used as a test fixture drifts from the page the window loads, so green tests prove nothing.
+- **Rule**: Each piece of markup has one source, `index.html` or a migrated panel's React component, and tests assert that source. Snapshot-derived attributes come from pure functions the runtime and tests both call (`byokModel.ts`, `trayModel.ts`) ([hud-shell.md](../modules/hud-shell.md)).
+- **Guard**: `workbench.test.ts` asserts `INDEX_HTML` (e.g. "index.html HUD has the unified Preview/Canvas toggle, …") and calls the pure functions ("MCP-first Hijack View dims AI Copilot …", "Built-in Headless MCP Server, …"). Nothing fails if a copy is added.
 
-### [PIT-04] Native `<select>` chevron cramping or text overlap
-- **Cause**: Default OS select appearance places the arrow flush against the right border or under long text.
-- **Fix**: Set `-webkit-appearance: none; appearance: none;`, right SVG background at `right 10px center`, `padding-right: 28px–34px`, and progressively enhance with `.ks-custom-select`.
+### [PIT-03] Dropdown menus clipped inside the top bar
+- **Cause**: `.ks-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping absolutely positioned child menus.
+- **Rule**: Render select menus in the fixed singleton `#ks-custom-select-portal` on `document.body`, placed from the trigger's `getBoundingClientRect()` (`customSelect.ts`) ([hud-shell.md](../modules/hud-shell.md)).
+- **Guard**: None.
 
-### [PIT-05] Multi-project path mismatch between UI display and IPC `rel_path`
-- **Cause**: Each project in [`crates/keystave-renderer/src/workbench.rs`](../../crates/keystave-renderer/src/workbench.rs) has its own isolated `<project_id>/` Vault directory. Backend IPC expects `rel_path` relative to the active project root (`cases/<slug>.md`), whereas bare `cases/<slug>.md` in the UI hides project isolation.
-- **Fix**:
-  - UI display (`#new-doc-path-prefix`, `#new-doc-path-preview`, `.tree-path`, overview cards, `#active-tab-filename`): prefix with `${SNAP.active_project_id}/${rel_path}`.
-  - Backend IPC (`open_markdown_file`, `save_markdown_file`, `create_markdown_file`, `create_source_file`): pass relative `cases/<slug>.md` or `sources/<slug>.md` (stored in `data-doc-path`).
+### [PIT-04] Native `<select>` chevron cramped against the border or under the text
+- **Cause**: The OS select appearance puts the arrow flush against the border or under long labels.
+- **Rule**: Use `appearance: none`, an SVG chevron background inset about `10px` from the right and `padding-right` of `28px`–`34px`, then enhance with `.ks-custom-select` ([DESIGN.md](../../DESIGN.md)).
+- **Guard**: None.
 
-### [PIT-06] Right drawer text re-wrapping jitter during open/close transitions
-- **Cause**: Animating `width` on `#ks-editor-pane` without locking the inner content width forces Markdown headings, property tables, and CodeMirror lines to re-wrap every frame as the flex container expands or collapses (`0px ⇄ var(--drawer-w)`).
-- **Fix**: Store the expanded drawer width in `--drawer-w` (`560px` default, `300px–920px` drag range) on `#unified-main-stage`. While `#ks-editor-pane` transitions `width` and `flex-basis` (`0px ⇄ var(--drawer-w)`) with `overflow: hidden`, lock `.drawer-head` and `.drawer-full-body` to `min-width: var(--drawer-w, 560px)` so inner text layout stays constant throughout open/close transitions (and hold the canvas backing rect via `wb.drawerTransitionHoldUntilMs`, see [PIT-44](#pit-44-canvas-horizontal-jitter-and-framebuffer-thrashing-during-right-drawer-openclose-transitions)). Only live pointer dragging on `.drawer-edge-grip` updates `--drawer-w` (swallowing trailing `click` if drag distance `> 3px`).
+### [PIT-05] A path shown without its project, or IPC given a project-prefixed path
+- **Cause**: Each project is an isolated vault: a bare `cases/<slug>.md` is ambiguous to the user, while IPC resolves `rel_path` against the active project root.
+- **Rule**: Show documents as `<active_project_id>/<rel_path>` (new-document path preview, sidebar tooltips and `data-scoped-path`, tab tooltip, overview cards); pass IPC the bare `rel_path` (`data-rel-path`) ([hud-shell.md](../modules/hud-shell.md), [storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `workbench.test.ts` "Sidebar local directory filter pills and zero-indent flat file list (Option C)".
 
-### [PIT-07] `box-shadow: none` transition jump with `inset` shadows
-- **Cause**: CSS cannot interpolate between `none` and a shadow list containing `inset`.
-- **Fix**: Declare the identical 4-part shadow list in both states, setting outer shadow `rgba` alpha to `0` at rest.
+### [PIT-07] A shadow jumps instead of fading
+- **Cause**: CSS cannot interpolate between `box-shadow: none` and a list with `inset` entries, or between lists of different shape.
+- **Rule**: Declare the same shadow list (count, order, `inset` positions) in both states, with alpha `0` at rest ([motion-and-interactions.md](../design/motion-and-interactions.md)).
+- **Guard**: None.
 
-### [PIT-08] Canvas text jitter during zoom
-- **Cause**: Computing `Math.round(fontSize * zoom)` in screen space triggers discrete glyph size jumps and CJK line re-wrapping.
-- **Fix**: Transform canvas via `ctx.translate(panX, panY); ctx.scale(zoom, zoom)`, use fixed world-space font sizes/dimensions, and cache wrapped lines in `textWrapCache` keyed by `${text}::${logicalMaxWidth}::${maxLines}`.
+### [PIT-13] The menu hover pill stops moving after a menu re-renders
+- **Cause**: A handler that captured the pill once keeps a detached node after the portal's `innerHTML` is replaced.
+- **Rule**: Resolve the pill on every move (`ensureMenuHoverPill`) and snap it to the selected item without a transition on open (`snapMenuHoverPillToItem`, `customSelect.ts`) ([motion-and-interactions.md](../design/motion-and-interactions.md)).
+- **Guard**: None.
 
-### [PIT-09] 2.5D island top header detaching from tilted ground base
-- **Cause**: Drawing the island base with isometric vertices while drawing its top title bar in horizontal screen space breaks perspective cohesion.
-- **Fix**: Compute the affine matrix from projected corners `pNW`, `pNE`, `pSW`:
-  $$u = \frac{p_{NE} - p_{NW}}{\text{localW}}, \quad v = \frac{p_{SW} - p_{NW}}{\text{localH}}$$
-  Call `ctx.transform(u.x, u.y, v.x, v.y, pNW.x, pNW.y)` and draw base, grid, divider, title, and count badge in local `[0..localW, 0..localH]` coordinates. Keep Layer 3 3D building billboards horizontal outside this transform.
+### [PIT-14] Every settings tab shows the BYOK pane too
+- **Cause**: `#settings-byok-section` is both `.ks-settings-pane` and `.ks-settings-section`; a later `display: flex` of equal specificity beat `.ks-settings-pane { display: none }`.
+- **Rule**: Keep `.ks-settings-pane { display: none !important }` plus one `display: flex !important` rule per `data-active-settings-tab` (`settings.css`), no `display` on `.ks-settings-section`, and `hidden` set by `setActiveSettingsTab` ([hud-shell.md](../modules/hud-shell.md)).
+- **Guard**: None for the CSS; "index.html HUD has the unified Preview/Canvas toggle, …" asserts the initial `hidden` attributes.
 
-### [PIT-10] 2.5D node drag drift & zoom cursor drift
-- **Cause**: Adding raw screen delta `(dx, dy)` to world `(wx, wy)` ignores isometric rotation/pitch; linear zoom interpolation shifts the cursor anchor.
-- **Fix**:
-  - Invert the $2 \times 2$ isometric Jacobian $\begin{bmatrix}\cos\theta & -\sin\theta\cdot 0.48 \\ \sin\theta\cdot 0.28\cdot\text{pitch} & \cos\theta\cdot\text{pitch}\end{bmatrix}$ to map `(dx, dy)` to `(dWx, dWy)` and persist to `localStorage` (`keystave_custom_node_positions_v1`).
-  - Step zoom via `stepCriticallyDampedZoomSpring` first, then pivot pan around the cursor anchor by that frame's zoom ratio (`panX = anchorScreenX - (anchorScreenX - panX) * zoomRatio`).
+### [PIT-18] Bright dock borders, a playhead offset from the clicked tick, or a growing timeline track
+- **Cause**: An undefined custom property (`var(--border-subtle)` missing from `:root`) makes `border-color` fall back to bright `currentColor`. A clickable range input with `Math.round(ratio * (N - 1))`, `minmax(112px, 1fr)` columns and unclamped tick subtitles misplaced the playhead and grew the track.
+- **Rule**: Define every token in `tokens.css` before use. Ticks use `repeat(N, minmax(0, 1fr))`, `#time-scrubber-input` keeps `pointer-events: none`, pointer ratios map through `resolveTimelineTickIndexFromRatio` (`Math.floor(ratio * N)`), and the track stays `52px` with two-line subtitles ([timeline-and-what-if.md](../modules/timeline-and-what-if.md)).
+- **Guard**: `workbench.test.ts` "Unified #scope-toggle-btn …" (tick index and playhead functions); the CSS has none.
 
-### [PIT-11] Transparent or inset CodeMirror gutter letting scrolled text bleed through
-- **Cause**: `.cm-gutters` is `position: sticky; left: 0; z-index: 200` while `.cm-scroller` scrolls horizontally beneath it. A transparent background or any left padding/inset outside `.cm-gutters` leaves a strip where scrolled text shows through.
-- **Fix**:
-  - Paint `.cm-gutters` with opaque `background: var(--bg-drawer) !important` (shared with `#ks-editor-pane`).
-  - Keep `.cm-scroller { padding-left: 0 }` and `.drawer-view-doc { inset: 0 }` in canvas mode so `.cm-gutters` sits flush against the drawer's left border; put any horizontal breathing room inside `.cm-gutters` (`padding-left: 14px` in `preview`).
+### [PIT-21] Sidebar horizontal scroll stutters, and the sidebar flickers every few seconds
+- **Cause**: `scroll-behavior: smooth` with `scrollLeft += delta` per wheel event restarts the scroll, and `preventDefault` breaks native trackpad swipes. Rewriting sidebar `innerHTML` on every poll rebuilds the DOM mid-scroll.
+- **Rule**: No smooth scrolling on wheel-scrolled bars; translate only vertical wheel input (`computeHorizontalWheelTranslation`). Skip unchanged polls (`computeSnapshotUiDigest`, PIT-42), compare list HTML before writing it, and hide `#ks-sidebar-tooltip` while scrolling ([hud-shell.md](../modules/hud-shell.md)).
+- **Guard**: `workbench.test.ts` "Docs tab header overflow scroll, …".
 
-### [PIT-12] Right drawer with no click-away or shortcut exit in temporary mode
-- **Cause**: Calling `openAgentPanel()` on `Cmd+K` made the shortcut open-only, and clicking the canvas background or left drag grip kept a temporary drawer expanded.
-- **Fix** (`data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click"`):
-  - Bind `Cmd+K` and `Cmd+J` to `toggleAgentPanel()`.
-  - When expanded in `temporary` (`临时展开`) mode, close the drawer (`data-drawer-state="closed"`, `0px` width) on `Esc`, on canvas background click (`canvas` stage mode only, after the `dragMoved` guard; node/territory hits return early), and on clicking within `8px` (`DRAWER_GRIP_HIT_ZONE`) of the expanded left edge (trailing `click` of a width drag is swallowed). When expanded in `pinned` (`固定展开`) mode via `#toggle-right-drawer-btn`, outside clicks, `Esc`, and grip clicks keep the drawer open until `#toggle-right-drawer-btn` is clicked again (`drawerModel.ts`).
+### [PIT-29] Canvas toolbar buttons cut off beside the pinned sidebar and the drawer
+- **Cause**: The toolbar's room depends on two resizable panels, the language and plugin buttons, so fixed breakpoints cannot fit it.
+- **Rule**: `canvasToolbarFit.ts` measures the bar and sets `data-toolbar-density` to the first of `full`, `compact`, `icons-right`, `icons` that fits; every collapsible trigger needs an icon and a `.ks-trigger-label`. The expanded drawer leaves `CANVAS_MIN_VISIBLE_WIDTH` of canvas ([hud-shell.md](../modules/hud-shell.md), [drawer-and-editor.md](../modules/drawer-and-editor.md)).
+- **Guard**: `workbench.test.ts` "canvas toolbar drops badges, then labels, …" and "expanded drawer leaves the canvas room for its toolbar beside the pinned sidebar".
 
-### [PIT-13] Detached `.ks-menu-hover-pill` closure after portal `innerHTML` re-render
-- **Cause**: Capturing `const pill = ...` once when binding `attachMenuHoverPill(sharedSelectPortalEl, ".ks-cs-option")` holds a reference to the initial DOM node. Subsequent `sharedSelectPortalEl.innerHTML = ...` calls on open replace all children, detaching the closure's `pill` so hover events update an invisible detached node.
-- **Fix**: Resolve `:scope > .ks-menu-hover-pill` dynamically via `ensureMenuHoverPill(menuEl)` inside `movePillToItem`, and pre-position the pill synchronously (`transition: none`, reflow, `transition: ""`) via `snapMenuHoverPillToItem` when opening.
+## Drawer and editor
 
-### [PIT-14] Settings tab pane leakage from later utility class with equal specificity
-- **Cause**: `#settings-byok-section` carries `class="ks-settings-pane ks-settings-section"`. If `.ks-settings-section` defines `display: flex;` later in the stylesheet than `.ks-settings-pane { display: none; }`, both have `(0, 1, 0)` specificity and the later rule forces `#settings-byok-section` visible on every settings tab.
-- **Fix**: Enforce `.ks-settings-pane { display: none !important; }` with `#ks-settings-modal[data-active-settings-tab="..."] .ks-settings-pane[data-settings-pane="..."] { display: flex !important; }`, omit `display: flex` from `.ks-settings-section`, and sync `pane.hidden = pane.dataset.settingsPane !== tab` in `setActiveSettingsTab`.
+### [PIT-06] Drawer text re-wraps on every frame while the right drawer opens or closes
+- **Cause**: `#ks-editor-pane` animates `width` between `0px` and `var(--drawer-w)`; content that follows the animated width re-wraps each frame.
+- **Rule**: In `canvas` mode `.drawer-head` and `.drawer-full-body` stay at `var(--drawer-w)` (`width`, `min-width`, `max-width`), so only the pane's clip changes; the canvas side is PIT-44 ([drawer-and-editor.md](../modules/drawer-and-editor.md)).
+- **Guard**: None.
 
-### [PIT-15] Lower-canvas 3D slab clipping & particle/grid flicker during zoom and pan
-- **Cause**:
-  1. Placing the inverse SDF ray origin too close to `pPlane` (`ro = pPlane - 450.0 * rd`) causes lower-canvas territory slabs and nodes (where `camDepth < -450.0`) to lie behind `ro` (`t < 0`), slicing the bottom slabs in half while still drawing the `tFloor` shadow.
-  2. Multiplying cumulative `animTick` by a velocity-dependent speed (`animTick * (0.24 + cameraMotionEnergy * 0.16)`), gating particle/crosshair visibility on `cameraMotionEnergy` or `(endGx - startGx)`, or rounding 2D dot spacing (`Math.round(22 * zoom)`) causes particles and grid markers to jump, drift backward, and flash on/off during zoom and pan.
-- **Fix**:
-  - Place the SDF ray origin at `ro = pPlane - 6000.0 * rd` (`tMax = 12000.0`) and use perpendicular ray-sphere intersection (`perp = oc - dot(oc, rd) * rd`) in [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts).
-  - Keep edge particle speed and opacity strictly constant (independent of `cameraMotionEnergy` and `viewCenterWorldX`), use unrounded world-locked dot spacing (`worldStep * zoom`), and sample 3D ground grid lines along `gridStep`-aligned world vertices in [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts).
+### [PIT-11] Scrolled editor text shows through the line-number gutter
+- **Cause**: `.cm-gutters` is sticky at `left: 0` over a horizontally scrolling `.cm-scroller`; a transparent gutter or any space to its left shows scrolled text.
+- **Rule**: Paint `.cm-gutters` with the opaque `var(--bg-drawer)`, keep `.cm-scroller` left padding at `0` and the document view flush left, and put spacing inside the gutter ([drawer-and-editor.md](../modules/drawer-and-editor.md)).
+- **Guard**: None.
 
-### [PIT-16] Background Moiré banding & horizon grid folding when tilting camera pitch
-- **Cause**:
-  1. Iterative sphere tracing (`for (int i = 0; i < 32; i++)`) against a flat horizontal territory slab (`Z = 0`) at a grazing pitch angle (`sinPitch ≈ 0.38`) advances vertically by only ~67% per step; as `cameraPitch` tilts, rays starting near `Z = +16` oscillate between hitting the slab on step 31 and exhausting step 32 (falling through to the black floor shadow in alternating Moiré bands).
-  2. Unprojecting screen corners `(0, 0)..(w, h)` to the ground plane in `drawScreenBackdrop` explodes when upper screen corners approach the perspective horizon (`wClip <= 0.48`), causing grid bounds and lines to fold and flash during pitch changes.
-- **Fix**:
-  - Replace iterative slab sphere tracing in `SLAB_FRAGMENT_SHADER` ([`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts)) with **100% analytical ray-plane intersection** (`pTop` at `Z = 0`, `pBot` at `Z = -18`, `pFloor` at `Z = -24`, and linear root interpolation `frac = dTop / (dTop - dBot)` for the extruded side skirt).
-  - Center the 3D ground grid on `unprojectPointToGround(centerWorldX, centerWorldY)` with a bounded `halfSpan`, step strictly along multiples of `segStep`, and cull any vertex outside `wClip ∈ [0.48, 2.05]` via `toScreenSafe`.
+### [PIT-12] A temporary right drawer cannot be dismissed by click-away or shortcut
+- **Cause**: An open-only shortcut and click handlers that ignore the expand mode leave a `temporary` drawer stuck open.
+- **Rule**: `Cmd+K` / `Cmd+J` toggle the assistant (`toggleAgentPanel`), closing the drawer in either mode while it shows the assistant. A `temporary` drawer also closes on `Esc`, on any mousedown outside it (canvas node hits and pan starts included) and on a grip click; a `pinned` one ignores those ([drawer-and-editor.md](../modules/drawer-and-editor.md)).
+- **Guard**: `workbench.test.ts` "Unified #scope-toggle-btn …" (`stepRightDrawerState`) and the `data-drawer-dismiss` contract in "index.html HUD has the unified Preview/Canvas toggle, …"; the key and mouse wiring has none.
 
-### [PIT-17] Off-center scene position when clicking `#canvas-fit-btn` after panning far away
-- **Cause**:
-  1. `stepCriticallyDampedZoomSpring` in [`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts) pivoted `targetPanX / targetPanY` around the last wheel cursor position `(anchorScreenX, anchorScreenY)` whenever `zoom !== targetZoom`, scaling the reset `targetPanX / targetPanY` away from the center as `zoom` animated back to `0.92`.
-  2. When `cameraYaw / cameraPitch` animated back to `(-0.14, 0.72)` while `panX / panY` was still far away, `renderFrame`'s `isOrbitMoving` block unprojected `(visCenterX - panX) / zoom` thousands of units away in empty space and subtracted a large orbit swing `dxScreen, dyScreen` from `targetPanX, targetPanY`.
-  3. Hardcoding `targetPanX = 54; targetPanY = 38;` ignored actual `<canvas>` dimensions and scene bounds, and unbounded `clampExpandedCardBoxInWorld` pulled selected node cards across the world when panned far away.
-- **Fix**:
-  - Set `pivotAroundAnchor = false` (`zoomPivotAroundCursor = false`) and `isCameraResettingOrbit = true` during programmatic camera reset/centering (`resetCameraViewAndFit`, `centerCameraOnTerritory`, `centerCameraOnNode`), compute `targetPanX / targetPanY` from `computeSceneTargetWorldBounds`, and bound `clampExpandedCardBoxInWorld` world shift to `±0.52 * worldCardW/H`.
+### [PIT-44] Canvas jitters and reallocates its framebuffer while the right drawer opens or closes
+- **Cause**: `requestAnimationFrame` runs before `ResizeObserver`, so each frame drew a buffer sized for the previous width that CSS stretched; two passes rounded the backing size differently and reallocated it twice per frame. Focusing the still `0px` wide editor also scrolled its ancestors.
+- **Rule**: Round backing sizes with `Math.max(1, Math.round(...))` and set canvas CSS width to `buffer / dpr`. Change drawer state only through `applyRightDrawerState`, which arms `wb.drawerTransitionHoldUntilMs` so the canvas keeps the full stage width until the transition ends; focus the editor only when asked or in `preview` ([drawer-and-editor.md](../modules/drawer-and-editor.md), [canvas.md](../modules/canvas.md)).
+- **Guard**: `canvasPerf.test.ts` "rounds physical canvas dimensions consistently, …"; `workbench.test.ts` "frameLoop.ts reads cached canvas bounds …". The focus rule has none.
 
-### [PIT-18] Undefined `var(--border-subtle)` falling back to bright white `currentColor`, timeline playhead offset, and 2-line height clamp
-- **Cause**:
-  1. Referencing `border-color: var(--border-subtle)` when `--border-subtle` is omitted from `:root` triggers CSS Invalid-At-Computed-Value-Time (IACVT), resolving `border-color` to its initial value `currentColor` (`#F4F4F6` bright white). Combined with `#E4E4E7` on `.kinetic-track-fill`, the bottom dock borders appeared glaringly bright.
-  2. Centering `.aeon-dock-preview-slot` (`justify-content: center`) with `flex: 0 1 auto` on `#timeline-active-summary` and `font-weight: 600` on `.aeon-preview-step.active` shifted step pills horizontally whenever hovered summary text or node chip counts changed.
-  3. Placing `<input type="range" id="time-scrubber-input">` at `z-index: 8` over `.aeon-timeline-ticks` (`z-index: 5`) intercepted clicks and mapped pointer `ratio` via `Math.round(ratio * (N - 1))` instead of `Math.floor(ratio * N)`, offsetting the vertical playhead cursor from the clicked cell; and `minmax(112px, 1fr)` made grid columns wider than `100%` of `.kinetic-track-wrap`.
-  4. Allowing `.aeon-tick-sub` to wrap to arbitrary lines with `height: auto` pushed up the height of `.kinetic-track-wrap` when node summaries were long.
-- **Fix**:
-  - Define `--border-subtle: rgba(255, 255, 255, 0.055);` in `:root`, keep `.aeon-dock-sheet` and inner pills at `rgba(255, 255, 255, 0.042–0.062)`, and use a restrained `rgba(16, 185, 129, 0.42)` on `.kinetic-track-fill`.
-  - Anchor `.aeon-dock-preview-slot` to `justify-content: flex-start` with `flex: 1 1 0%` on `#timeline-active-summary`, constant `font-weight: 500` on `.aeon-preview-step`, and signature-cached DOM updates (`lastTimelineStepsSignature`, `lastTimelineRulerSignature`).
-  - Use `repeat(N, minmax(0, 1fr))` on `.aeon-timeline-ticks`, `pointer-events: none` on `#time-scrubber-input`, and `resolveTimelineTickIndexFromRatio` (`Math.floor(ratio * N)`) + `computeTimelinePlayheadLeftPct` on `#kinetic-track-wrap`.
-  - Lock `.kinetic-track-wrap` to `height: 52px; overflow: hidden;` and clamp `.aeon-tick-sub` to at most 2 lines with ellipsis (`display: -webkit-box; -webkit-line-clamp: 2; line-height: 1.24; max-height: 27.5px; overflow: hidden; text-overflow: ellipsis;`).
+## Canvas rendering and interaction
 
-### [PIT-19] 3D territory title header drag hit-zone offset across zoom and world positions
-- **Cause**:
-  1. `KeystaveCameraRig3D.projectPoint` applies perspective foreshortening (`wClip = clamp(1 + perspK * camDepth, 0.42, 2.2)`), whereas an orthographic `unprojectDeltaToGround(cx - lookAtX, cy - lookAtY)` assumes `wClip = 1.0`, shifting unprojected ground coordinates by `(1/wClip - 1) * (pos - lookAt)` (`50px–180px` on screen when zoomed) for territories away from `lookAt`.
-  2. `drawMinimalTerritoryCaption3D` renders the 3D title pill via a 2D canvas affine matrix `ctx.transform(tx, ty, bx, by, originX, originY)` at `Z = 0.5`; hit-testing a separate ground strip instead of inverting that affine matrix drifts from the rendered pill, and oversized top-row 3D node rest hitboxes (`topY - 62`) intrude into the title bar above.
-- **Fix**:
-  - Solve the exact perspective ray-plane intersection in `KeystaveCameraRig3D.unprojectPointToGround(cx, cy, targetZ)` ([`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)) and compute 3D drag deltas from `unprojectPointToGround(curWorld) - unprojectPointToGround(startWorld)`.
-  - Share `computeTerritoryCaptionLayout3D` between `drawMinimalTerritoryCaption3D` and `WorldTerritoryHitBox` ([`captions3d.ts`](../../apps/desktop/src/workbench/canvas/captions3d.ts)), invert the 2×2 affine transform `(tx, ty, bx, by)` in `hitTestTerritoryHeaderBox`, and bound 3D node rest hitboxes to actual sculpture + caption bounds (`Math.min(roofY, topY - 26 * scale3d) - 6`).
+### [PIT-08] Canvas text jumps in size or re-wraps while zooming
+- **Cause**: Scaling font sizes in screen space (`Math.round(fontSize * zoom)`) changes glyphs in steps and moves CJK line breaks.
+- **Rule**: Lay out and wrap text in world units (`wrapCjkTextCached`) and let the camera transform or the GL zoom uniform scale it; the text atlas re-rasterizes per zoom bucket but keeps world-unit line breaks ([canvas.md](../modules/canvas.md)).
+- **Guard**: Partial: `canvasPerf.test.ts` "builds distinct keys across font size, maxWidth, maxLines, and zoom*dpr buckets".
 
-### [PIT-20] Intra-territory node collisions (`Math.floor(localIdx / 2)`) and fixed-gap territory overlaps across layout algorithms
-- **Cause**:
-  1. Computing `rowInLayer = Math.floor(localIdx / 2)` per node in isolation inside `dag_layered` assigns the exact same `(layerCol, rowInLayer)` to any pair of consecutive nodes `(2k, 2k+1)` that map to the same causal column (e.g., `decision` + `outcome`, multiple `principle` nodes, or domain-mode types like `canon`/`scene`/`foreshadow` and `metric`/`hypothesis`).
-  2. Fixed small arc radii (`rx = 165..185, ry = 96..118`) in `radial_hub` and raw `branchOffY = 112` offsets in `compact_matrix` / `chronological` cause 2D workflow cards (`228×82`) and 3D sculptures to overlap when territories contain 4+ nodes.
-  3. Computing territory `(originX, originY)` from hardcoded `gapX / gapY` constants before measuring actual node bounds causes wide 3–4 column DAG territories, tall multi-row territories, multiple `principle` files, and `radial_hub` satellites to overlap adjacent territories.
-- **Fix**:
-  - Solve both tiers together in `computeProjectSpatialLayout` ([`projectLayout.ts`](../../apps/desktop/src/workbench/layout/projectLayout.ts)): first compute intra-territory node offsets with per-column sequential row indexing, barycenter ordering, adaptive ring/band sizing, and `enforceMinNodeSeparation`; then compute each territory's exact intrinsic bounds (`computeTerritoryIntrinsicBounds`) and place territory origins using dynamic column widths, row heights, and `enforceTerritoryAABBNonOverlap`.
+### [PIT-09] A 2.5D territory's title bar floats off its tilted base
+- **Cause**: A title pill drawn in flat screen space over a projected base breaks the perspective.
+- **Rule**: Draw what lies on a territory through the affine basis `computeTerritoryCaptionLayout3D` (`captions3d.ts`) derives from the projected plane; only volumetric 3D billboards it. Hit-test the same layout (PIT-19) ([canvas.md](../modules/canvas.md)).
+- **Guard**: `canvasPerf.test.ts` "renders 3D territory captions and node rest caption pills …"; `workbench.test.ts` "3D What-If swimlane planar title tilt (Z = 1.2), …".
 
-### [PIT-21] Horizontal scroll jitter from `scroll-behavior: smooth` + `wheel` `scrollLeft += delta` and 2s `snapshot_state` poll DOM thrashing
-- **Cause**:
-  1. Setting `scroll-behavior: smooth` in CSS on `.sidebar-section-header` while assigning `el.scrollLeft += delta` with `ev.preventDefault()` on `60–120Hz` `wheel` events repeatedly cancels and restarts the 250ms CSS smooth-scroll interpolation from velocity `0` against stale mid-flight `scrollLeft` values, AND intercepts native WebKit 120fps GPU-composited trackpad horizontal scrolling (`deltaX`).
-  2. Unconditionally calling `syncWorkspaceUi()` (`fileListEl.innerHTML = ...`, `entityContainer.innerHTML = ...` with DiceBear SVG generation, `mutList.innerHTML = ...`) and `pluginHost.syncDynamicDomSlots()` (`btn.innerHTML = ...`) on every 2-second `snapshot_state` poll tears down and recreates sidebar DOM nodes mid-scroll, while `showSidebarHoverTooltip` (`tipEl.innerHTML` followed by `getBoundingClientRect()`) thrashes layout as items pass under the stationary cursor.
-- **Fix**:
-  - Omit `scroll-behavior: smooth` on `wheel`-scrollable bars (use `overscroll-behavior-x: contain;`), never call `ev.preventDefault()` or manually mutate `scrollLeft` on native horizontal trackpad swipes (`Math.abs(deltaX) >= Math.abs(deltaY)` via `computeHorizontalWheelTranslation`), and avoid nested/duplicate `[data-overflow-x="scroll-hidden"]` `wheel` listeners.
-  - Gate 2-second `snapshot_state` polling on `computeSnapshotUiDigest` so unchanged polls skip `syncWorkspaceUi()` and `emitGraphChange()`, diff sidebar list HTML strings (`lastRenderedVaultFileListHtml`, `lastRenderedEntityListHtml`, `lastRenderedMutationListHtml`) and plugin button `dataset.renderedHtml` before touching `innerHTML`, and suppress `#ks-sidebar-tooltip` during active scroll frames (`markSidebarScrolling`).
+### [PIT-10] A dragged 2.5D node, or zoom, drifts away from the cursor
+- **Cause**: Adding a screen delta to world coordinates ignores yaw, pitch and perspective; interpolating zoom without re-anchoring pan moves the point under the cursor.
+- **Rule**: Convert drags by unprojecting start and current cursor onto the ground (`unprojectPointToGround`, or `unprojectScreenDeltaAt3DPoint` in volumetric 3D). Step zoom with `stepCriticallyDampedZoomSpring` (`cameraRig3d.ts`), which pivots pan around the cursor each frame ([canvas.md](../modules/canvas.md)).
+- **Guard**: `workbench.test.ts` "Critically-damped log-zoom spring …" and "KeystaveCameraRig3D (Plan B 4x4 Mat4) …".
 
-### [PIT-22] Unselected 3D SDF nodes vanishing due to `premultipliedAlpha: false` `alpha^3` cubing and `isDimmedDoc` misfire
-- **Cause**:
-  1. Creating the offscreen WebGL2 canvas with `premultipliedAlpha: false` while enabling `gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)` on a cleared `(0, 0, 0, 0)` buffer writes `(color * alpha, alpha^2)`, which `CanvasRenderingContext2D.drawImage` treats as straight alpha and multiplies by `fb.a` again — attenuating any translucent node (`alpha < 1.0`) to `color * alpha^3` (`0.20^3 = 0.008`, effectively invisible).
-  2. Setting `SdfNodeSculptureInput.isDimmed = true` when `(Boolean(spotlightSet) && !item.inSpotlight)` immediately flipped `isDimmedDoc = true` on Frame 1 for all unselected nodes, crushing their albedo to monochrome dark gray before ACES filmic toe compression while their 2D-canvas floating captions remained at `0.20` linear opacity.
-- **Fix**:
-  - Use `premultipliedAlpha: true` with `gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)` and premultiplied `fragColor = vec4(color * alpha, alpha)` in `NODE_FRAGMENT_SHADER` ([`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts)), and scale slab contact AO (`u_nodeColorFocus[i].w`) by the node's opacity.
-  - Share a single `compute3DNodeVisualOpacity` (`visualOpacity`, [`nodeRenderModel.ts`](../../apps/desktop/src/workbench/canvas/nodeRenderModel.ts)) between `SdfNodeSculptureInput.opacity` and `drawNodeSandboxCaption3D` `ctx.globalAlpha` ([`nodeCaption3d.ts`](../../apps/desktop/src/workbench/canvas/nodeCaption3d.ts)), and pass `isDimmed: item.isDimmedOtherDoc` strictly for non-active documents in `file` scope (`encodeSdfNodeOpacityAttribute`).
+### [PIT-15] 3D slabs or nodes sliced near the canvas bottom; particles and grid dots flicker during zoom and pan
+- **Cause**: A raymarch started a fixed distance before the view plane leaves near geometry behind the ray origin. Clock-times-variable-speed animation, motion-gated visibility and rounded dot spacing jump while the camera moves.
+- **Rule**: Start rays at the object's bounds entry (the node shader's ray-AABB test) and intersect flat surfaces analytically (PIT-16). Keep particle speed constant (PIT-26) and space backdrop dots at the unrounded `worldStep * zoom` ([canvas.md](../modules/canvas.md)).
+- **Guard**: Partial: `workbench.test.ts` "GPU SDF Raymarching Studio Renderer …" (ray reconstruction); dot spacing has none.
 
-### [PIT-23] Off-center or unframed canvas camera during Right Drawer transitions, open Bottom Dock Layer 2, and async What-If branch switches
-- **Cause**:
-  1. Reading `canvas.getBoundingClientRect().width` immediately before or right after `expandRightDrawer()` / `closeRightDrawer()` measures the pre-transition `<canvas>` width while `#ks-editor-pane` is still animating (`0px ⇄ var(--drawer-w)`), leaving the focused node or territory `~280px` off-center once the `560px` drawer settles.
-  2. Centering vertically at `canvasHeight * 0.5` ignores the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`), allowing lower nodes and newly spawned `what-if/*` swimlanes (`y = maxMainY + 126`) to sit occluded behind the dock.
-  3. Looking up target coordinates in `renderedNodeHitBoxes` / `renderedTerritoryHitBoxes` immediately after `await callIpc("set_active_branch" | "create_what_if_branch" | "create_markdown_file")` or right after switching `preview -> canvas` fails (`box === undefined`) because the render loop has not yet painted a frame with the new snapshot, and hardcoding `targetZoom = 0.92` clips multi-territory graphs and `compare-all` What-If comparisons.
-- **Fix**:
-  - Always resolve viewport dimensions via `resolveSettledCanvasViewportMetrics` ([`sceneBounds.ts`](../../apps/desktop/src/workbench/canvas/sceneBounds.ts)) — computing settled width as `stageRect.width - canvasDrawerVisibleWidth(canvasDrawerState)` (and mutating drawer state *before* invoking `centerCameraOn*` / `focusWhatIfScenarioOnCanvas`) and subtracting `68px` (`BOTTOM_DOCK_OPEN_INSET_PX`) when Bottom Dock Layer 2 is open.
-  - Compute target node, territory, entity-thread, and `what-if` swimlane bounds deterministically from `computeProjectSpatialLayout` + `customNodePosMap` + `KeystaveCameraRig3D` (`collectDeterministicSceneWorldGeometry`), scale multi-node/territory/scene bounds with `computeFitCameraTargetForBounds` (`[0.10, 0.92]`), and invoke `focusWhatIfScenarioOnCanvas` (`branch` / `compare-all` / `main`) on every Parallel Deduction entry point.
+### [PIT-16] Moiré bands on territory slabs, or a folding horizon, when the pitch changes
+- **Cause**: Sphere tracing a flat slab at grazing angles runs out of steps on alternating pixels. Unprojecting points near the perspective horizon (small `wClip`) yields huge coordinates that fold.
+- **Rule**: Intersect slab and floor planes analytically (`SLAB_FRAGMENT_TEMPLATE`, `sdfStudioRenderer.ts`), never by iterative tracing, and cut points beyond `HORIZON_MIN_WCLIP_3D` (`viewCulling.ts`) before using their unprojection ([canvas.md](../modules/canvas.md)).
+- **Guard**: `canvasPerf.test.ts` "culls 2D boxes, screen-crossing Bezier edges, and 3D near-horizon nodes …"; the slab shader has none.
 
-### [PIT-24] Inline handlers, `eval` or new origins silently broken in release builds
-- **Cause**: Release builds (default `custom-protocol` feature) enforce the CSP in [`tauri.conf.json`](../../apps/desktop/src-tauri/tauri.conf.json): `script-src 'self'` blocks inline `on*=` attributes, `eval` and `new Function`, and `connect-src` only allows Tauri IPC. `pnpm dev` (`cfg(dev)`) does not apply the CSP, so these regressions only show up in `cargo run` / packaged builds.
-- **Fix**: Bind events with `addEventListener` in TS, route network calls through host commands (e.g. `byok_proxy_stream`), and add a CSP source only for static assets that genuinely need it. `brand_assets_and_frontend_entry` in `main.rs` fails on inline `onclick=` in `dist/index.html`.
+### [PIT-17] Resetting the view after panning far away leaves the scene off-center
+- **Cause**: Framing with cursor-anchored zoom or orbit pan compensation still on drifts the target; a fixed target pan ignores canvas and scene size; an unbounded clamp drags the expanded card across the world.
+- **Rule**: Framing calls (`cameraFocus.ts`) disable `wb.zoomPivotAroundCursor`, set `wb.isCameraResettingOrbit`, and target `computeSceneTargetWorldBounds`; `clampExpandedCardBoxInWorld` shifts a card at most `0.52` of its size. Reset is `#canvas-zoom-label` or `Cmd+0` ([canvas.md](../modules/canvas.md)).
+- **Guard**: `workbench.test.ts` "Unified #scope-toggle-btn …" (reset and card clamp) and "Deterministic settled-viewport fit-framing …".
+
+### [PIT-19] Dragging a 3D territory by its title misses the pill, more so when zoomed or off-center
+- **Cause**: An orthographic unprojection ignores perspective foreshortening, and hit-testing a ground strip instead of the drawn pill's affine frame drifts from the render.
+- **Rule**: Unproject with `KeystaveCameraRig3D.unprojectPointToGround` and take drag deltas between two unprojected points; hit-test titles by inverting the `computeTerritoryCaptionLayout3D` basis (`hitTestTerritoryHeaderBox`) ([canvas.md](../modules/canvas.md)).
+- **Guard**: `workbench.test.ts` "Unified #scope-toggle-btn …" (unprojection round trip, header hit test); `canvasPerf.test.ts` "renders 3D territory captions … preserving PIT-19 affine hit boxes".
+
+### [PIT-20] Nodes inside a territory, or whole territories, overlap
+- **Cause**: Per-node rows (`Math.floor(localIdx / 2)`) collide within one causal column, fixed radii do not grow with node count, and territory origins placed from fixed gaps ignore measured contents.
+- **Rule**: `computeProjectSpatialLayout` (`projectLayout.ts`) places node offsets first (`enforceMinNodeSeparation`), then territories from measured bounds with `enforceTerritoryAABBNonOverlap` ([canvas.md](../modules/canvas.md)).
+- **Guard**: `workbench.test.ts` "Unified #scope-toggle-btn …" (no overlap for any layout algorithm in 2D or 3D).
+
+### [PIT-22] Unselected 3D nodes almost vanish when one node is selected
+- **Cause**: `premultipliedAlpha: false` with `SRC_ALPHA` blending composites as straight alpha, leaving translucent nodes near `alpha³`. Dimming every non-spotlit node as "another document" also crushed its colour.
+- **Rule**: Use `premultipliedAlpha: true`, `blendFunc(ONE, ONE_MINUS_SRC_ALPHA)` and premultiplied output; take node and caption opacity from `compute3DNodeVisualOpacity` and dim only non-active documents in file scope ([canvas.md](../modules/canvas.md)).
+- **Guard**: `workbench.test.ts` "3D node selection keeps unselected nodes visible …"; the blend setup has none.
+
+### [PIT-23] Focusing a node, territory or what-if branch leaves it off-center or behind the dock
+- **Cause**: The canvas was measured mid drawer transition, centering ignored the open dock, hit boxes were read before a frame with the new snapshot existed, and a fixed zoom clipped large scenes.
+- **Rule**: Take the viewport from `resolveSettledCanvasViewportMetrics` (`sceneBounds.ts`: target drawer width, pinned sidebar, open dock), targets from layout geometry rather than hit boxes, and zoom from `computeFitCameraTargetForBounds` ([canvas.md](../modules/canvas.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md)).
+- **Guard**: `workbench.test.ts` "Deterministic settled-viewport fit-framing …".
+
+### [PIT-26] Edge comet particles jump when a node is selected
+- **Cause**: The phase was `(animTick * (base + highlight * k)) % 1`; with a session-long `animTick`, a highlight change shifts the phase by many laps.
+- **Rule**: Use `edgeParticlePhaseAt` (`edgeStyling.ts`: constant `EDGE_PARTICLE_SPEED`, per-edge offset); highlight drives only alpha and radius. A varying speed is integrated per edge, never multiplied into the clock ([canvas.md](../modules/canvas.md)).
+- **Guard**: `canvasPerf.test.ts` "buckets edges into 8 / 16 / 32 segment tiers … (PIT-26)"; `workbench.test.ts` "edge shaders and edgePass keep particle speed independent of highlight (PIT-26, T2.2)".
+
+### [PIT-28] Canvas ground missing in the desktop window
+- **Cause**: The canvas skipped its ground under Tauri, assuming a native GPU surface behind the webview that the host never presents.
+- **Rule**: Both canvas modes always paint their ground. The host holds no GPU resources: no `wgpu` or other GPU crate in `keystave-renderer`, and an underlay assumption only together with host code that presents it ([canvas.md](../modules/canvas.md), [host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Guard**: `workbench.test.ts` "Canvas backdrop paints the theme ground inside the Tauri window"; `m3_acceptance.rs` `m3_exit_gate_4_the_host_holds_no_gpu`.
+
+## Performance
+
+### [PIT-27] The 2D canvas, and the 2D ⇄ 3D switch, stutter on larger graphs
+- **Cause**: Per-card plugin decorators re-hashed the whole snapshot and every edge route re-solved each frame; the first switch also paid a cold layout and shader compile.
+- **Rule**: Never compute a whole-scene value inside a per-node or per-edge loop; hoist it per frame or memoize it behind a signature (`createNodeDecoratorResolver`, `resolveObstacleAware2DSplineMemoized`), and prewarm the hidden dimension in idle time (`dimensionPrewarm.ts`) ([canvas.md](../modules/canvas.md), [plugin-kernel.md](../modules/plugin-kernel.md)).
+- **Guard**: `pluginSystem.test.ts` "Snapshot-level memoization caches …"; `workbench.test.ts` "2D edge routing memo re-solves only when the edge or a nearby obstacle moves" and "Deterministic settled-viewport fit-framing …" (prewarm).
+
+### [PIT-41] Per-frame whole-scene maps, sorts and unbounded obstacle routing freeze 1k–10k graphs
+- **Cause**: Scene maps, full layer sorts and every-node obstacle scans ran inside `requestAnimationFrame`, and fixed shader array caps truncated large 3D scenes.
+- **Rule**: Keep snapshot-derived data in `SceneStatic` (`sceneStatic.ts`), cull to the viewport before sorting, route through the spatial grid (`spatialGrid.ts`) within `ROUTE_BUDGET_MS`, and keep GPU buffers unbounded (PIT-43) ([canvas.md](../modules/canvas.md)).
+- **Guard**: `canvasPerf.test.ts` "builds SceneStatic once across 100 frames …", "bounds obstacle checks to < E * 64 via spatial grid …", "grows instance buffer capacities by powers of two without hard caps".
+
+### [PIT-42] Background snapshot polling causes periodic stalls on large vaults
+- **Cause**: Every poll fetched and parsed the full `snapshot_state` (megabytes on a 10k-node project) and re-synced the vault, even when nothing had changed.
+- **Rule**: The HUD polls `snapshot_revisions` every 2 s and fetches `snapshot_state` only when a counter advanced; `dispatch_ipc` returns `snapshot_omitted` when `knownRevisions` match, and the host runs `sync_all` at most every `SAFETY_SYNC_INTERVAL` ([host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Guard**: `canvasPerf.test.ts` "compares WorkbenchRevisions in O(1) …", "passes knownRevisions to dispatch_ipc …"; `revisions.rs` `revision_counters_stay_constant_across_read_only_calls`; `desktop_shell.rs` `dispatch_ipc_returns_command_results_next_to_the_snapshot`.
+
+### [PIT-43] Uniform-array caps, offscreen `drawImage` copies and immediate-mode 2D draws limit large graphs
+- **Cause**: Fixed uniform arrays hit GLSL limits or truncated scenes, offscreen 3D was blitted with `drawImage` every frame, and per-element Canvas 2D calls grew with visible elements.
+- **Rule**: No scene arrays in uniforms: power-of-two instance buffers and low-resolution field textures (`territory_field`, `ao_splat`). Render into the one WebGL2 context on `#bitemporal-graph-canvas`, transition through FBOs, and batch cards, edges and text into instanced passes ([canvas.md](../modules/canvas.md)).
+- **Guard**: `canvasPerf.test.ts` "generates territory_field and ao_splat shaders …", "acquires WebGL2 on #bitemporal-graph-canvas without drawImage copies …"; `workbench.test.ts` "sdfStudioRenderer.ts has no fixed-length scene uniform arrays …".
+
+## IPC and security
+
+### [PIT-24] Inline handlers, `eval` or a new origin work in `pnpm dev` but break in release builds
+- **Cause**: Release builds enforce the CSP in `tauri.conf.json` (`script-src 'self'`, IPC-only `connect-src`); the dev server behind `pnpm dev` sends none.
+- **Rule**: Bind events with `addEventListener`, route network calls through host commands (`byok_proxy_stream`), and add a CSP source only for a static asset that needs it ([host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Guard**: `brand_assets_and_frontend_entry` (`apps/desktop/src-tauri/src/main.rs`) fails on inline `onclick=`; `eval` has none.
 
 ### [PIT-25] Webview calls rejected with "not allowed by ACL"
-- **Cause**: `build.rs` declares the app commands, which enables ACL checks for them; a command that is not listed there or not granted in `capabilities/*.json` for the calling window label is rejected, as is any call from a remote origin.
-- **Fix**: Add new commands to both `AppManifest::commands` in `build.rs` and the `main-window` capability (`allow-<command-kebab>`), and keep the window label `main`. `desktop_shell::tests` exercises the real ACL on Tauri's mock runtime.
-- Core window APIs go through the same check: the top bar's `data-tauri-drag-region` calls `plugin:window|start_dragging` and `internal_toggle_maximize`, so `main-window` grants exactly `core:window:allow-start-dragging` and `core:window:allow-internal-toggle-maximize`. Without them dragging the macOS window by its merged title bar silently fails.
+- **Cause**: `build.rs` declares the app commands, enabling ACL checks: an undeclared command, one not granted to the window in `capabilities/main-window.json`, or a remote origin is rejected. Window dragging needs core window permissions too.
+- **Rule**: Add a command to both `AppManifest::commands` and the `main-window` capability (`allow-<command-kebab>`), keep the window label `main`, and keep `core:window:allow-start-dragging` and `core:window:allow-internal-toggle-maximize` ([host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Guard**: `desktop_shell.rs` `main_window_capability_allows_hud_ipc`, `other_windows_and_remote_pages_cannot_invoke_host_commands`; `workbench.test.ts` "macOS top bar merges with the window title bar: …".
 
-### [PIT-26] Edge comet particles jumping when a node is selected
-- **Cause**: The particle position was `(animTick * (base + smoothHighlight * k)) % 1`. `animTick` is the seconds since the frame loop started, so while selection ramps `smoothHighlight` the phase shifts by `animTick * k * Δhighlight`: after a few minutes, one selection fade spins the particle through many laps in a few frames.
-- **Fix**: Compute particle phase with `edgeParticlePhaseAt(animTick, phaseOffset)` ([`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts)): constant `EDGE_PARTICLE_SPEED` and a per-edge offset that does not depend on selection. Let highlight drive only alpha and radius. If a speed must ever vary, integrate the phase per edge (`phase += dt * speed`) instead of multiplying the accumulated clock.
+## Assistant
 
-### [PIT-27] 2D canvas (and the 2D ⇄ 3D crossfade) stuttering on larger graphs
-- **Cause**: Two whole-scene computations ran per node or per edge on every frame of the 2D renderer, so a 120-node graph cost `~54ms` per 2D frame (`~17fps`) while 3D stayed at `~2ms`; the crossfade renders both layers, so every switch inherited the stall.
-  1. `evaluateNodeDecorators(node)` re-hashed the snapshot signature (`computeSnapshotStructuralHash` walks every node's full `content`) for each card: `O(N × scene)` per frame (`~29ms`).
-  2. `computeObstacleAware2DSpline` (`O(candidates × obstacles)`) re-ran for every edge every frame even when nothing moved (`~25ms`).
-  3. The first switch after launch also paid the inactive dimension's cold layout solve and the SDF shader compile inside the transition (`~46ms` click + `~50ms` first frame).
-- **Fix**:
-  - Validate per-snapshot plugin caches once per render pass: `createNodeDecoratorResolver()` ([`pluginHostKernel.ts`](../../apps/desktop/src/plugins/pluginHostKernel.ts)) checks the signature once and serves per-node lookups; `drawWorkflowNodeCards2D` creates one resolver per frame.
-  - Route 2D edges through `resolveObstacleAware2DSplineMemoized` ([`edgeSplines.ts`](../../apps/desktop/src/workbench/canvas/edgeSplines.ts), `edgeSplineSolveCache2D`): once a route is settled (eased offsets reached it and re-solving returns it again) it re-solves only when `computeEdgeRouteSignature2D` changes (0.5px-quantized endpoints, fan offsets, sides, algorithm, and obstacles inside the edge's routing window), so a settled graph spends no time routing and a hover lift only re-routes nearby edges.
-  - Warm the dimension that is not on screen in idle time (`scheduleInactiveViewDimensionPrewarm`, [`dimensionPrewarm.ts`](../../apps/desktop/src/workbench/canvas/dimensionPrewarm.ts)) after every snapshot apply and layout-algorithm change.
-  - Never compute a value that depends on the whole scene inside a per-node or per-edge loop of the frame loop; hoist it to once per frame or memoize it behind a cheap signature.
-  - Completed in P1/P2 ([`canvas-performance.md`](canvas-performance.md) §5, [PIT-41](#pit-41-per-frame-whole-scene-maps-sorts-and-unbounded-obstacle-routing-freeze-1k10k-graphs), [PIT-43](#pit-43-webgl2-fixed-size-uniform-arrays-offscreen-drawimage-copies-and-immediate-mode-2d-draw-calls)): `SceneStatic` cache, viewport culling, zoom LOD, spatial grid routing, dynamic WebGL2 instance buffers, and single-context instanced GL passes (`gl/*`).
+### [PIT-30] Assistant replies show raw Markdown or arrive all at once
+- **Cause**: Model Markdown went into the message unparsed (markers visible, HTML live), and non-streaming requests delivered the reply as one delta.
+- **Rule**: Render replies only through `renderAgentMarkdown` (escaped HTML, no images, non-navigating links); stream through `byok_proxy_stream`; a failing configured provider ends the turn with its error, never a canned answer ([assistant.md](../modules/assistant.md)).
+- **Guard**: `agentMarkdown.test.ts` "escapes raw HTML outside the bare-tag allowlist", "never emits images or navigating links"; `piLlmStream.test.ts` "runPrompt streams partial Markdown …", "a failing configured provider reports its error …".
 
-### [PIT-28] Canvas ground missing in the desktop window (assumed native wgpu underlay)
-- **Cause**: `drawScreenBackdrop` and `renderSandboxGpuBase3D` skipped their ground under Tauri (`isNativeTauriWindow()`), assuming a native wgpu surface was rendered behind a transparent webview. The host never presents one (the window is opaque and `present_to_surface_view` has no caller), so the desktop canvas showed `.ks-graph-pane`'s flat `#070709` in every theme: no SDF world floor in 3D, and a different 2D ground than the browser build.
-- **Fix**:
-  - Both canvas passes always paint their own ground; `workbench.test.ts` ("Canvas backdrop paints the theme ground inside the Tauri window") fails if any file under `workbench/canvas/` references `isNativeTauriWindow`.
-  - The offscreen `wgpu` renderer is gone too: the host requested a HighPerformance adapter at startup (and failed without one), rendered an unseen frame on every snapshot, and kept the device through lightweight mode. `keystave-renderer` now holds only `SceneView`; M3 gate 4 fails if the crate depends on `wgpu`, `pollster` or `bytemuck`.
-  - Only add an underlay assumption together with the host code that presents the surface, and test both.
-  - A native canvas was re-evaluated in 2026-11 and set aside for now; the options and the conditions for revisiting them are in [`canvas-performance.md`](canvas-performance.md) Appendix A.
+### [PIT-31] Assistant turns reach the model with no system prompt or tools after a branch switch
+- **Cause**: pi-agent-core 1.x keeps prompt and tools in the transcript's leading `system` message; replacing the transcript with `[]` drops both.
+- **Rule**: Start every new session from `systemBaseline()` (`piAgentRuntime.ts`) and read prompt and tools from the transcript. On a pi upgrade, check that pi-agent-core imports nothing `piAiBrowserShim.ts` lacks ([assistant.md](../modules/assistant.md)).
+- **Guard**: `piLlmStream.test.ts` "a fresh branch session still sends the system prompt and tools".
 
-### [PIT-29] Canvas toolbar buttons cut off beside the pinned sidebar and the expanded drawer
-- **Cause**: `.pane-tab-bar` lives inside `.ks-graph-pane`, which the drawer squeezes (it is a real-width flex sibling) while the pinned sidebar adds `padding-left: calc(var(--sidebar-width) + 12px)`. With full labels the bar needs ~660px, so at the default 1440px window the theme trigger was cut, and at 1024px most of the right group was. Fixed width breakpoints cannot track this: the space depends on two drag-resizable panels, labels change with the language, and plugins add `canvas.toolbar` buttons.
-- **Fix**:
-  - `workbench/toolbar/canvasToolbarFit.ts` measures the groups and sets `data-toolbar-density` on the bar to the first of `full` → `compact` (no `.ks-trigger-badge`) → `icons-right` (right group icon-only) → `icons` (every trigger icon-only, `#toggle-project-overview-btn` shows its `.ks-trigger-icon-fallback`) that fits. A `ResizeObserver` on the bar and its groups refits it, coalesced to one `requestAnimationFrame`; observing sizes instead of DOM mutations keeps the frequent same-text label rewrites from triggering a measure.
-  - Every collapsible trigger label carries `.ks-trigger-label` (plugin `canvas.toolbar` buttons only when they have an icon, so none goes blank) and is visually hidden, not `display: none`, so screen readers still read it.
-  - A new toolbar trigger needs an icon and a `.ks-trigger-label` span, or it cannot collapse.
-  - The expanded drawer's shown width is capped so at least `CANVAS_MIN_VISIBLE_WIDTH` (`280px`, `drawerModel.ts`) of canvas stays beside the pinned sidebar, enough for the `icons` density (~230px) plus padding; the dragged width stays the preference. Only a sidebar dragged near its `420px` maximum on a `960px` window, where the drawer's own `300px` minimum wins, still leaves less.
-
-### [PIT-30] Agent replies showing raw Markdown (`**`, `#`, run-on lines) or arriving all at once
-- **Cause**: The model's Markdown went straight into `htmlBody` and `innerHTML`, so nothing parsed it, newlines collapsed, and any HTML in the reply rendered live. Separately, every provider call sent `stream: false` through a one-shot `invoke`, and the runtime pushed the whole reply as a single `text_delta` after it arrived, and no caller passed `onStreamingDelta`.
-- **Fix**:
-  - A model reply is `markdownBody`, rendered only by `renderAgentMarkdown` (`workbench/agent/agentMarkdown.ts`: `marked` with GFM + line breaks). Raw HTML keeps only bare allowlisted tags (the embedded planner's `<p>` / `<code>` / `<ul>` output), and everything else is escaped. Images render as their alt text, because the URL could exfiltrate context. Links render as a non-navigating `.ap-link` with the URL in `title`, because a click would navigate the webview. `htmlBody` stays for trusted, escaped HTML built by workbench code.
-  - Requests set `stream: true` and go through `byok_proxy_stream`, which forwards each SSE event over a Tauri `Channel`. `piLlmStream.ts` decodes OpenAI chat chunks (including `reasoning_content` and a leading `<think>` block) and Anthropic events into pi-ai `text_delta` / `thinking_delta` / `toolcall_delta`.
-  - `runStreamingAgentTurn` (`agentSkills.ts`) pushes a placeholder message, `patchStreamingAgentMessage` redraws only that element once per animation frame (keeping `<details>` open state and the bottom pin), and `replaceAgentMessage` swaps in the finished message.
-  - A configured provider that fails ends the turn with its error (`errorText`), never the embedded planner's canned answer. Failed or aborted assistant turns are left out of the next request.
-
-### [PIT-31] Agent turns reaching the model with no system prompt or tools after a branch switch (pi 1.x)
-- **Cause**: Since `@earendil-works/pi-agent-core` 1.x the prompt and tool declarations live in the transcript as a leading `role: "system"` message, and `agent.state.messages = [...]` replaces the whole transcript. A fresh branch session set to `[]` therefore loses both.
-- **Fix**: A new branch session starts from `systemBaseline()` (`getCurrentSystemMessage` of the current transcript), and `resetCurrentBranchSession` keeps what `Agent.reset()` leaves (the baseline). The stream function never reads `context.systemPrompt` / `context.tools`; `toProviderContext` folds the transcript's system messages back into them.
-- **Build**: pi-ai's root entry loads every provider SDK, so esbuild and Vitest alias `@earendil-works/pi-ai` to `src/piAiBrowserShim.ts`. The alias also captures `@earendil-works/pi-ai/<subpath>`, which is why the shim imports the package's public `./utils/*` files and the plain-data `models.generated.js` by relative `node_modules` path. When upgrading pi, re-check that `pi-agent-core` imports nothing from pi-ai that the shim lacks (`grep 'from "@earendil-works/pi-ai"' node_modules/@earendil-works/pi-agent-core/dist/*.js`).
-
-### [PIT-32] The built-in assistant claims to have changed the vault, but nothing changed (or the wrong branch did)
-- **Cause**: The webview tools answered from the HUD snapshot: `keystave_recall` ignored its query, seed, time slice and branch and returned id lists, and `keystave_invalidate` only listed what was already falsified. Neither ever wrote anything. The model had no way to read or edit a document, and on a what-if branch the natural-language weave still wrote mainline Markdown.
-- **Fix**: With the desktop host, the assistant's tools go through `agent_tool_call` (`piHostTools.ts`): the same `keystave-core` tools as `keystave mcp`, run against the active project with channel `agent`, plus document read and exact-text edit. Every write is a `mutation_log` entry, and the write card can undo it. The host refuses mainline writes on a what-if branch; there `keystave_upsert` becomes `upsert_what_if_node` steps. `keystave_invalidate` writes only with `apply: true`, so the embedded planner's diagnosis can never falsify the focused node. A new tool that changes the vault must go through the host and return `kind: "write_diff"` details with the `mutationId`.
+### [PIT-32] The assistant says it changed the vault, but nothing changed (or the wrong branch did)
+- **Cause**: Webview tools answered from the HUD snapshot without writing, and on a what-if branch writes still hit mainline Markdown.
+- **Rule**: With the desktop host, tools run through `agent_tool_call` (`piHostTools.ts`); a write returns `kind: "write_diff"` with its `mutationId`, a what-if branch gets `upsert_what_if_node` steps, and `keystave_invalidate` writes only with `apply: true` ([assistant.md](../modules/assistant.md)).
+- **Guard**: `piHostTools.test.ts` "on a what-if branch upsert writes sandbox steps …", "with a host the agent gets document tools, …"; `lib.rs` `agent_tools_keep_mainline_documents_read_only_on_a_what_if_branch`.
 
 ### [PIT-33] The model answers a canned skill instead of what the user asked
-- **Cause**: `answerAgentQuestion` matched keywords (`what-if`, `如果`, `原则`, `总结`, …) and replaced the question with a quick skill's slash command (`/推演`, `/沉淀`, …) before calling the runtime. That suits the embedded planner, which cannot read free text, but a configured model then received a bare slash command and never saw the request: "把 what-if/x 丢弃" turned into a what-if proposal.
-- **Fix**: The shortcuts apply only when `piAgentRuntime.hasLlmProvider()` is false. With a model, the user's own words always go through.
-
-### [PIT-34] An external agent's "what-if" step lands in the mainline document, or a node loses its edges
-- **Cause**: `UpsertCaseRequest.branch_id` was part of the MCP schema, but `Vault::upsert` never read it, so `keystave_upsert` with `branch_id: "what-if/x"` wove the "sandbox" step into `cases/<id>.md`. The built-in assistant was only safe because its host path refused that. Separately, upsert rewrites an existing node's block whole, so an agent that sent only new text silently dropped the node's edges; the guard against that lived only in the webview.
-- **Fix**: `Vault::upsert` routes a non-main `branch_id` into `upsert_into_what_if` (SQLite only, no Markdown, no mutation entry), and `refuse_dropping_edges` refuses an edge-dropping rewrite for every caller (`keystave mcp`, desktop MCP, built-in assistant). Guards that protect vault invariants belong in `keystave-core`, not in one caller.
-
-### [PIT-35] A falsification, capture or new case dated a day that has nothing to do with it
-- **Cause**: write paths that receive no date filled one in from a literal: `GraphDb::invalidate_node` used `"2026-10-15"` for a missing `invalidated_at`, and the workbench dated Cmd+K captures, source extractions, what-if steps, simulated agent writes and a new case's starter node with `2026-10-15`, `2026-06-28` or `2026-06-30`. An agent that falsified a node today without a date backdated it, so every `as_of_time` snapshot between that literal and today showed the node falsified and its dependents stale.
-- **Fix**: every such default is `keystave_core::local_today()` (local calendar date, the `@YYYY-MM-DD` granularity of case Markdown). `crates/keystave-core/tests/write_dates.rs` and `crates/keystave-renderer/tests/write_dates.rs` fail if a write that names no date is not dated today. Never write a calendar literal into a non-test write path.
-
-### [PIT-36] The time scrubber shows what had happened, not what was known
-- **Cause**: no write set a node's transaction time. `recorded_at` fell back to the event time, so a fact an agent learned today about last January appeared in every snapshot since January, and the "state of knowledge" at a past `as_of_time` was really the state of events. A rewrite also dropped an explicit `(recorded @…)` modifier, because the woven line came only from the caller's input.
-- **Fix**: every write through Keystave resolves `recorded_at` with `keystave_core::resolve_recorded_at`: a caller's value wins, a new node is recorded today, a rewritten node keeps its first date (`Vault::upsert` reads it from the previous Markdown, what-if steps from SQLite). The AST writes `(recorded @…)` only when it differs from `@<event_time>`. `crates/keystave-core/tests/write_dates.rs` covers new, same-day, rewritten, hand-written and what-if nodes. A test fixture that means "known since it happened" must set `recorded_at` explicitly.
-
-### [PIT-37] A write with no target lands in the starter sample
-- **Cause**: workbench writes whose caller named no case, pivot or derivation fell back to the starter sample's ids (`2025-w-partnership`, `#f-101`, `#prin-001`). Once the user deleted the sample, Cmd+K-like paths recreated it, what-if seeds linked to a principle that did not exist, and distilled principles claimed to derive from a stranger's case.
-- **Fix**: `WorkbenchController::implicit_target_case` (open case, else first case, else `inbox-dump`) is the only fallback; a missing pivot gives a branch without one, a missing derivation stays empty, and `Vault::upsert_what_if_node` refuses a step when no case exists. `crates/keystave-renderer/tests/implicit_targets.rs` runs these paths in a vault without cases and fails on any sample id. Never use a sample id as a fallback target.
-- **HUD side**: the same fallbacks lived in `whatIfControls.ts`, `whatIfModals.ts`, `diffAndWhatIf.ts`, `createDocModal.ts`, `citationModel.ts` and the canned planner in `piAgentRuntime.ts`; a missing pivot, case or citation is now empty. `workbench.test.ts` ("HUD runtime code never falls back to the starter sample's ids") scans runtime sources outside the browser-preview mock in `ipc.ts`.
-- **The sample itself** is no longer seeded: `Vault::init` writes a tutorial case instead, and the former sample is test-only (`keystave_core::fixtures`, `test-fixtures` feature).
-
-### [PIT-38] A file saved in another editor never reaches the canvas
-- **Cause**: `VaultWatcher` existed but nothing started it (and it opened a second `Vault` of its own), so edits made in Obsidian, VS Code or by `git pull` reached the index only on the next MCP call, project switch or rebuild, and the controller's in-memory scene not even then. `sync_all` walked only existing files, so a deleted case stayed indexed until a rebuild (which would also drop the SQLite-only what-if branches). And a principles file without principles never recorded its hash, so every `sync_all` re-indexed it as changed.
-- **Fix**: the host starts `TauriHostBridge::watch_vault`; `VaultWatcher` only observes and hands debounced document batches to `WorkbenchController::sync_external_changes`, which syncs the active project and recomputes the scene. `sync_all` forgets documents whose file is gone (`GraphDb::forget_document`), and `principle_docs` stores one hash per principles file. Tests: `keystave-core/tests/external_edits.rs`, `keystave-renderer/tests/external_edits.rs`, and the host's `a_case_saved_in_another_editor_reaches_the_snapshot`.
+- **Cause**: Keyword matching replaced the question with a quick skill's slash command, so a configured model never saw the request.
+- **Rule**: Keyword shortcuts in `answerAgentQuestion` (`agentSkills.ts`) apply only while `hasLlmProvider()` is false ([assistant.md](../modules/assistant.md)).
+- **Guard**: None for the routing (`piHostTools.test.ts` "hasLlmProvider tells a configured model from the embedded planner" covers only the check).
 
 ### [PIT-39] A thinking model fails on the request after its first tool call
-- **Cause**: `buildOpenAiChatRequest` replayed an assistant tool call with its text and `tool_calls` but dropped the thinking block. DeepSeek's thinking mode requires the earlier `reasoning_content` back on every later request that declares tools and answers HTTP 400 otherwise (Kimi and Qwen behave alike), so an agent turn on such a model stopped right after its first tool (for example 提炼为节点 after `keystave_read_document`). Through a gateway the refusal can surface as a generic upstream error. Separately, a briefly overloaded provider ended the turn on the first failure.
-- **Fix**: assistant messages carry `reasoning_content` whenever their thinking is non-empty (never an empty field, which strict endpoints reject). A failure before anything streamed is retried twice when `isTransientProviderError` calls it transient (408 / 409 / 425 / 429 / 5xx / 529, overloaded, rate limit, timeout, dropped connection); other 4xx are reported at once, and nothing is retried once text has streamed. `piLlmStream.test.ts` covers the replay ("a thinking model's reasoning is sent back with its tool call") and the retry rules.
+- **Cause**: Replaying a tool call without its thinking breaks providers that require it (DeepSeek thinking mode answers 400), and an overloaded provider ended the turn at once.
+- **Rule**: Replay non-empty thinking as `reasoning_content` (never an empty field); retry transient failures (`isTransientProviderError`) only before anything streamed ([assistant.md](../modules/assistant.md)).
+- **Guard**: `piLlmStream.test.ts` "a thinking model's reasoning is sent back with its tool call …", "an overloaded provider is retried before anything streamed", "a dropped connection is retried, …".
 
-### [PIT-40] Agent reply, write card and follow-ups stack with no spacing
-- **Cause**: `registerPiWebUiCustomElements` set `style.display = "block"` on each `<pi-*>` light element when it attached. The inline style beat `.ap-msg { display: flex; gap: 10px }`, so the reply, the `已写入 …` card and the follow-up chips touched each other (and the user bubble lost its right alignment).
-- **Fix**: the elements are bare `HTMLElement` subclasses; `agent.css` gives them `display: block`, and `.ap-msg` turns a message into a flex column. `workbench.test.ts` ("assistant messages keep their flex gap") fails on any inline `display` in `piWebUiComponents.ts`.
+### [PIT-40] Assistant reply, write card and follow-up chips stack with no spacing
+- **Cause**: Inline `style.display = "block"` on `<pi-*>` elements beat the `.ap-msg` flex gap.
+- **Rule**: `<pi-*>` elements (`piWebUiComponents.ts`) get `display` only from `agent.css`, never inline ([assistant.md](../modules/assistant.md)).
+- **Guard**: `workbench.test.ts` "assistant messages keep their flex gap: …".
 
-### [PIT-41] Per-frame whole-scene maps, sorts, and unbounded obstacle routing freeze 1k–10k graphs
-- **Cause**: Rebuilding scene filters, node structural weights, what-if maps, string-keyed `Map` lookups, full $O(V \log V)$ layer sorts, and $O(E \times V)$ obstacle scans inside `requestAnimationFrame` scaled frame time from `69 ms` (`stress-1k`) to `> 3,200 ms` (`stress-10k`), while hard shader array caps (`MAX_NODES = 256`, `MAX_SLABS = 64`, `u_ao_count = 96`, `u_clear_count = 16`) silently truncated 3D scenes.
-- **Fix**:
-  - Keep snapshot-derived data in [`sceneStatic.ts`](../../apps/desktop/src/workbench/canvas/sceneStatic.ts) (`getOrBuildSceneStatic`), invalidated only by `(snap.revisions.scene, active_project_id, active_branch_id, scrubber_timestamp, highlighted_entity, active_file_path, canvasScope, showAllWhatIfBranches, foldIdeaNodes)` and per-mode layout keys. Use dense index arrays (`placedNodesByMappedIdx`, `edgeSourceNodeIdx`, `edgeTargetNodeIdx`) and pre-allocated animation slots (`MappedNodeAnimCache`, `EdgeAnimCache2D`, `EdgeAnimCache3D`) instead of per-frame string `Map` lookups or per-node object allocations.
-  - Filter by viewport (`viewCulling.ts`) before sorting (`orderItemsByCanvasLayerRank` in `drawOrder.ts`), query obstacles via `UniformSpatialGrid.queryCorridor` (`spatialGrid.ts`), memoize both 2D and 3D routes with `geometryDigest`, and guard obstacle queries behind `ROUTE_BUDGET_MS` (`edgeSplines.ts`).
-  - Keep 3D SDF instance buffers dynamic (`sdfStudioRenderer.ts`) and feed unbounded slab/AO fields through `territory_field` and `ao_splat` textures. Covered by `canvasPerf.test.ts`.
+## Vault writes, dates and MCP
 
-### [PIT-42] Background `snapshot_state` polling causes periodic main-thread and host stalls on large vaults
-- **Cause**: Calling `dispatch_ipc("snapshot_state")` every `2.2s` ran `vault.sync_all()`, cloned the full `RuntimeSnapshot` (up to `8.5 MB` JSON on `stress-10k`), and hashed every node and edge in `computeSnapshotUiDigest` on the webview main thread even when nothing had changed.
-- **Fix**: `WorkbenchController` and `HostState` maintain monotonic `WorkbenchRevisions { scene, files, mutations, config, tray }`. The background timer calls lightweight `peek_revisions` (`~120 B`, no `vault.sync_all()`) and fetches `snapshot_state` only when a revision advances; `computeSnapshotUiDigest` compares `revisions` plus lightweight view fields in $O(1)$, and `dispatch_ipc` returns `{ snapshot_omitted: true, revisions, ... }` when `knownRevisions` matches on view/camera/scrubber/highlight commands and read-only `agent_tool_call`s (`T2.8`). Covered by `canvasPerf.test.ts` ("Revision-based snapshot polling (T1.9)", "Slimmer host snapshots (T2.8)").
+### [PIT-34] An external agent's what-if step lands in mainline Markdown, or a node loses its edges
+- **Cause**: `Vault::upsert` ignored `branch_id`, and a text-only rewrite dropped the node's edges; the guards lived in one caller.
+- **Rule**: `Vault::upsert` sends non-main branches to SQLite only and `refuse_dropping_edges` applies to every caller; vault invariants belong in `keystave-core` ([mcp.md](../architecture/mcp.md), [storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `upsert_guards.rs` `a_what_if_upsert_stays_in_the_sandbox`, `rewriting_a_node_without_its_edges_is_refused`.
 
-### [PIT-43] WebGL2 fixed-size uniform arrays, offscreen `drawImage` copies, and immediate-mode 2D draw calls
-- **Cause**:
-  1. Fixed-size fragment shader uniform arrays (`u_slabBounds[16]`, `u_nodePosType[96]`) and hard instance buffer caps (`MAX_NODES = 256`, `MAX_SLABS = 64`) either exceeded GLSL uniform register limits or truncated large 3D graphs, while looking up `gl.getUniformLocation` every frame stalled the driver.
-  2. Rendering 3D into an offscreen WebGL2 canvas and copying it onto a 2D `<canvas>` via `ctx.drawImage(...)` (and compositing 2D ↔ 3D morphs through `offscreenTransitionCanvas`) forced full-resolution GPU-to-2D surface blits every frame.
-  3. Immediate-mode Canvas 2D `fillText` / `stroke` / `fill` calls for hundreds of visible 2D cards, territories, 3D captions, and Bezier edges scaled linearly with visible element count (`~29 ms` on `stress-10k` overview), and `getWhatIfBranchVisualToken("main")` eagerly evaluated `getOrderedWhatIfBranchIds()` ($O(V)$ over all `scene.nodes`) per card.
-- **Fix**:
-  - Never pass unbounded scene arrays via GLSL uniforms: grow instance VBOs dynamically by powers of two (`nextPowerOfTwoCapacity`), cache uniform locations once per linked program (`SdfProgramSet`), and encode spatial fields into low-resolution FBO textures (`territory_field` quarter-res `RG16F`/`RGBA8` with `gl.MIN`, `ao_splat` half-res `R8`/`RGBA8` with `gl.MAX`).
-  - Render directly to the WebGL2 context on `#bitemporal-graph-canvas` (`glContext.ts`, `DEFAULT_CANVAS_RENDERER_MODE = "gl"`, premultiplied alpha `ONE, ONE_MINUS_SRC_ALPHA`), reserve `#ks-canvas-overlay` (`pointer-events: none`) only for expanded detail cards (`smoothExpand > 0.01`) and `over-nodes` plugin overlays, and composite 2D ↔ 3D morphs and theme cross-dissolves through two WebGL2 FBOs (`transitionPass.ts`).
-  - Batch 2D cards (`cardPass.ts`), territories (`territoryPass2d.ts`), Bezier edges/particles/chevrons (`edgePass.ts`), and 2D/3D text blocks (`textAtlas.ts` `4096×4096 RG8` + `glyphPass.ts`, capped at `48` new rasterized blocks/frame) into `5–12` instanced WebGL2 draw calls per frame, and fast-path `getWhatIfBranchVisualToken("main")` in `whatIfModel.ts`. Covered by `canvasPerf.test.ts` (`T1.7`–`T2.8`).
+### [PIT-35] A falsification, capture or new case dated a day unrelated to it
+- **Cause**: Undated write paths filled in a calendar literal, backdating writes and corrupting every `as_of_time` snapshot in between.
+- **Rule**: A write that names no date is dated `keystave_core::local_today()`; no calendar literal in non-test write paths ([storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `crates/keystave-core/tests/write_dates.rs` and `crates/keystave-renderer/tests/write_dates.rs`.
 
-### [PIT-44] Canvas horizontal jitter and framebuffer thrashing during right drawer open/close transitions
-- **Cause**:
-  1. In `canvas` stage mode, `.ks-editor-pane` transitions `width` and `flex-basis` (`0px ⇄ var(--drawer-w)`) over `0.24s` as a flex sibling of `.ks-graph-pane`. In the HTML5 event loop, `requestAnimationFrame` (`renderFrame`) runs **before** `ResizeObserver` callbacks fire, so `getCachedCanvasBoundingRect(canvas)` returned the previous frame's width $W_{t-1}$ while CSS `width: 100%` on `#bitemporal-graph-canvas` and `#ks-canvas-overlay` stretched/squashed the $W_{t-1}$-wide WebGL2 framebuffer into the current frame's CSS width $W_t$ (a `60px–100px` horizontal compression jump on the steep frames of `cubic-bezier(0.22, 1, 0.36, 1)`).
-  2. `CanvasGlRuntime.syncCanvasDimensions` rounded physical dimensions with `Math.floor(pixelWidth)` whereas `SdfStudioRenderer.ensureContext` used `Math.round(pixelWidth)` on the same `mainCanvas`, reallocating and clearing the WebGL2 default framebuffer twice inside the same frame whenever `rect.width * dpr` had a fractional part $\ge 0.5$, while resizing `mainCanvas.width` and `territory_field` / `ao_splat` FBOs 15 times across the `240ms` transition.
-  3. Calling `wb.editorView.focus()` inside `jumpToEditorLine` on normal canvas node clicks or before `expandRightDrawer()` triggered native focus-scroll on ancestor `overflow: hidden` containers while `.ks-editor-pane` was still `0px` wide.
-- **Fix**:
-  - Round physical dimensions with `Math.max(1, Math.round(...))` across `glContext.ts`, `sdfStudioRenderer.ts`, `cardPass.ts`, `glyphPass.ts`, and `frameLoop.ts`, and lock `mainCanvas.style.width = "${w / dpr}px"` / `overlayCanvas.style.width = "${w / dpr}px"` so the CSS display box of `<canvas>` is always 1:1 with its backing buffer (`w / dpr`) while `.graph-canvas-wrap` (`overflow: hidden`) clips the right edge.
-  - Arm `wb.drawerTransitionHoldUntilMs` (`260ms`) in `applyRightDrawerState` (`rightDrawer.ts`) when `wb.canvasDrawerState` toggles in `canvas` mode (cleared on `#ks-editor-pane` `transitionend` in `sceneBounds.ts`), holding `getCachedCanvasBoundingRect` at the full stage width (`Math.max(cachedCanvasRect.width, cachedStageWidth)`) throughout the `240ms` transition and subtracting the target drawer width in `clampExpandedCardBoxInWorld` (`expandedCard.ts`).
-  - Set `wb.canvasRectNeedsSync = true` in `syncCanvasDrawerWidth` (`drawerMetrics.ts`) so live grip drags refresh `cachedCanvasRect` before `renderFrame`, expand the drawer before `jumpToEditorLine` in `selectNodeOnCanvas`, and focus `wb.editorView` only when `focusEditor` is explicitly true or in `preview` stage mode.
+### [PIT-36] The time scrubber shows what had happened, not what was known
+- **Cause**: No write set the transaction time, so `recorded_at` fell back to the event time, and rewrites dropped `(recorded @…)`.
+- **Rule**: Every write resolves `recorded_at` with `keystave_core::resolve_recorded_at`: caller's value, else today for a new node, else the first recorded date ([storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `crates/keystave-core/tests/write_dates.rs` (`a_new_node_is_recorded_on_the_day_it_is_written`, `rewriting_a_node_keeps_the_day_it_was_first_recorded`, …).
 
+### [PIT-37] A write with no target lands in the starter sample
+- **Cause**: Untargeted writes fell back to the sample's ids (`2025-w-partnership`, `#f-101`, `#prin-001`), recreating a deleted sample.
+- **Rule**: `WorkbenchController::implicit_target_case` (open case, first case, inbox) is the only fallback; a missing pivot, derivation or citation stays empty, in host and HUD ([storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `implicit_targets.rs`; `workbench.test.ts` "HUD runtime code never falls back to the starter sample's ids (PIT-37)".
 
-
+### [PIT-38] A file saved in another editor never reaches the canvas
+- **Cause**: Nothing started the vault watcher, `sync_all` kept deleted files indexed, and an empty principles file re-indexed on every sync.
+- **Rule**: The host starts `TauriHostBridge::watch_vault`, which feeds `WorkbenchController::sync_external_changes`; `sync_all` forgets vanished files and stores each principles file's hash ([storage-and-schema.md](../architecture/storage-and-schema.md), [host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Guard**: `external_edits.rs` (core and renderer); `lib.rs` `a_case_saved_in_another_editor_reaches_the_snapshot`.

@@ -1,5 +1,5 @@
 /* React islands ([data-react-island]) and the Base UI popup layer (#ks-react-portal).
-   See docs/engineering/hud-react-migration.md §3.1 and D4. */
+   See docs/modules/hud-shell.md §3.1 and docs/plans/hud-react-migration.md D4. */
 
 /* shadcn/ui theme names mapped onto the Editorial Obsidian tokens in tokens.css; no color changes. */
 @theme inline {

@@ -231,7 +231,6 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     "whatif-pivot-select",
     "new-doc-linked-case",
     "lang-select",
-    "settings-theme-select",
     "settings-layout-select",
     "settings-edge-intensity-select",
     "settings-territory-padding-select",

@@ -26,7 +26,7 @@ export function setHeadlessTestSnapshot(
   viewMode: "2d" | "3d";
   showAllWhatIf: boolean;
   sidebarPinnedOpen: boolean;
-  drawerState: "closed" | "peek" | "expanded";
+  drawerState: "closed" | "expanded";
   bottomDockOpen: boolean;
 } {
   wb.SNAP = snap;

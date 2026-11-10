@@ -119,10 +119,6 @@ export function applyPersistedCanvasViewportState(
     if (typeof document !== "undefined") {
       const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
       if (themeSelect) themeSelect.value = nextThemeId;
-      const settingsThemeSelect = document.getElementById(
-        "settings-theme-select",
-      ) as HTMLSelectElement | null;
-      if (settingsThemeSelect) settingsThemeSelect.value = nextThemeId;
       const graphPane = document.getElementById("ks-graph-pane");
       if (graphPane) {
         graphPane.setAttribute("data-world-sim", nextThemeId);

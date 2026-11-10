@@ -54,13 +54,6 @@ export function renderObsidianPropertiesPanel(fullMarkdown: string) {
     }
   }
 
-  const rawYamlPre = document.getElementById("obs-raw-yaml-pre");
-  if (rawYamlPre) {
-    rawYamlPre.textContent = parsed.rawFrontmatterBlock.trim();
-    rawYamlPre.style.display =
-      wb.showRawYamlDrawer && parsed.rawFrontmatterBlock ? "block" : "none";
-  }
-
   renderSourceAndProvenanceBar(parsed.properties);
 
   return parsed.bodyMarkdown;

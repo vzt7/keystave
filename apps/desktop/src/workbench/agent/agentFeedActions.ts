@@ -1,6 +1,6 @@
 // Agent feed, context bar and activity click/input handlers.
 import { centerCameraOnTerritory, focusEntityThreadOnCanvas, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
-import { cleanNodeIdOf, escapeHtml, getAgentComposerInput, showToast } from "../core/dom.ts";
+import { cleanNodeIdOf, escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -8,7 +8,7 @@ import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
-import { onAgentComposerInput, submitAgentPrompt } from "./agentComposer.ts";
+import { submitAgentPrompt } from "./agentComposer.ts";
 import {
   bumpAgentFeed,
   computeAgentContextItems,
@@ -56,16 +56,6 @@ export function onAgentContextBarClick(ev: MouseEvent) {
       wb.agentDismissedContext.add(key);
     }
     renderAgentContextBar(true);
-    return;
-  }
-  if (target.closest("#agent-ctx-add-btn")) {
-    const input = getAgentComposerInput();
-    if (input) {
-      const needsSpace = input.value.length > 0 && !/\s$/.test(input.value);
-      input.value = `${input.value}${needsSpace ? " " : ""}@`;
-      input.focus();
-      onAgentComposerInput();
-    }
     return;
   }
   if (target.closest("[data-ctx-more]")) {
@@ -230,8 +220,6 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     focusWhatIfScenarioOnCanvas(
       val === "main" ? { kind: "main" } : { kind: "branch", branchId: val },
     );
-    const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
-    if (branchSelect) branchSelect.value = val;
     showToast(val, "BRANCH");
     return;
   }

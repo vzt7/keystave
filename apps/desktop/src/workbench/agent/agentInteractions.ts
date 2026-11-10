@@ -5,7 +5,7 @@ import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, SettingsModalTabId } from "../core/types.ts";
-import { closeRightDrawer, expandRightDrawer, syncDrawerViewSegSlider } from "../drawer/rightDrawer.ts";
+import { expandRightDrawer, syncDrawerViewSegSlider } from "../drawer/rightDrawer.ts";
 import { initByokModelCombobox } from "../settings/byokModelCombobox.ts";
 import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts";
 import {
@@ -46,7 +46,6 @@ import {
   onAgentFeedInput,
   toggleAgentFollowCanvas,
 } from "./agentFeedActions.ts";
-import { toggleAgentFocusMode } from "./agentPanel.ts";
 import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { setAgentSubView } from "./agentSkills.ts";
@@ -117,11 +116,7 @@ export function initAgentPanelInteractions() {
     });
   });
 
-  // Hijack Onboarding View CTAs (MCP Primary vs Optional BYOK Fallback)
-  document.getElementById("agent-hijack-open-mcp-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    openSettingsModalAtTab("mcp");
-  });
+  // Hijack Onboarding View CTA: the optional BYOK fallback
   document.getElementById("agent-hijack-open-byok-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     openSettingsModalAtTab("byok");
@@ -210,14 +205,6 @@ export function initAgentPanelInteractions() {
   window.addEventListener("click", () => closeAgentConversationMenu());
   // The menu is placed once, under its trigger; a resize would leave it stranded.
   window.addEventListener("resize", () => closeAgentConversationMenu());
-  document.getElementById("agent-focus-mode-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    toggleAgentFocusMode();
-  });
-  document.getElementById("agent-collapse-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    closeRightDrawer({ exitPreviewToCanvas: true });
-  });
 
   document.getElementById("agent-context-bar")?.addEventListener("click", (ev) => onAgentContextBarClick(ev));
   document.getElementById("agent-follow-canvas-btn")?.addEventListener("click", () => toggleAgentFollowCanvas());

@@ -127,7 +127,7 @@ Body-level popovers that belong to the drawer's content (`.cm-ks-autocomplete-me
 
 ## 6. Document view
 
-`.drawer-view-doc` stacks, top to bottom: `#doc-mutation-diff-panel` (§8), `#doc-whatif-sandbox-bar` ([timeline-and-what-if.md](timeline-and-what-if.md)), `#ks-doc-header` (`#active-tab-filename`, `#obs-doc-title`, `#obs-properties-grid`, `#source-manuscript-bar`, `#obs-raw-yaml-pre`) and `#cm6-editor-host`.
+`.drawer-view-doc` stacks, top to bottom: `#doc-mutation-diff-panel` (§8), `#doc-whatif-sandbox-bar` ([timeline-and-what-if.md](timeline-and-what-if.md)), `#ks-doc-header` (`#active-tab-filename`, `#obs-doc-title`, `#obs-properties-grid`, `#source-manuscript-bar`) and `#cm6-editor-host`.
 
 ### 6.1 Frontmatter and properties
 

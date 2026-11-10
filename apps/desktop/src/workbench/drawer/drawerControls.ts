@@ -5,20 +5,6 @@ import { wb } from "../core/state.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer } from "./mutationDiff.ts";
 
-export function wireRawYamlToggle(): void {
-  const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
-  if (toggleYamlBtn) {
-    toggleYamlBtn.onclick = () => {
-      wb.showRawYamlDrawer = !wb.showRawYamlDrawer;
-      toggleYamlBtn.classList.toggle("active", wb.showRawYamlDrawer);
-      const yamlPre = document.getElementById("obs-raw-yaml-pre");
-      if (yamlPre) {
-        yamlPre.style.display = wb.showRawYamlDrawer ? "block" : "none";
-      }
-    };
-  }
-}
-
 export function wireMutationDiffControls(): void {
   // Mutation History Diff Panel Actions (`#diff-revert-mutation-btn` & `#diff-close-btn`)
   const diffRevertBtn = document.getElementById(

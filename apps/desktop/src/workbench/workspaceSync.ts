@@ -117,20 +117,9 @@ export function syncWorkspaceUi() {
     }
   }
 
-  const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
-  if (branchSelect && wb.SNAP.active_branch_id) {
-    branchSelect.value = wb.SNAP.active_branch_id;
-  }
-
   const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
   if (themeSelect) {
     themeSelect.value = wb.SNAP.active_theme_id;
-  }
-  const settingsThemeSelect = document.getElementById(
-    "settings-theme-select",
-  ) as HTMLSelectElement | null;
-  if (settingsThemeSelect) {
-    settingsThemeSelect.value = wb.SNAP.active_theme_id;
   }
 
   const settingsLayoutSelect = document.getElementById(

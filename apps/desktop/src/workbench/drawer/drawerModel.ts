@@ -27,9 +27,9 @@ export type RightDrawerOpenAction =
 export const RIGHT_DRAWER_STORAGE_KEY = "keystave_right_drawer_state_v2";
 
 // ── Right Document Container width drag (`--drawer-w`, mirrored by `data-drawer-resizable` in the
-//    served markup). Pulling a rail past `DRAWER_EXPAND_AT` expands the drawer live; dragging an
-//    expanded drawer below `DRAWER_MIN_WIDTH` collapses it live back to a rail. Widths live in a
-//    CSS custom property on `#unified-main-stage`, so the rail offsets stay pixel-exact. ──
+//    served markup). Dragging a closed drawer past `DRAWER_EXPAND_AT` expands it live; dragging an
+//    expanded drawer below `DRAWER_MIN_WIDTH` closes it live. The width lives in a CSS custom
+//    property on `#unified-main-stage`. ──
 export const DRAWER_DEFAULT_WIDTH = 560;
 export const DRAWER_MIN_WIDTH = 300;
 export const DRAWER_MAX_WIDTH = 920;
@@ -38,10 +38,7 @@ export const DRAWER_MAX_STAGE_RATIO = 0.72;
 // icon-only density (`canvasToolbarFit.ts`, ~230px) plus the bar's 12px side padding.
 export const CANVAS_MIN_VISIBLE_WIDTH = 280;
 export const DRAWER_EXPAND_AT = 360;
-const DRAWER_TUCK_AT = 48;
 export const DRAWER_GRIP_HIT_ZONE = 8;
-const DRAWER_RAIL_PEEK_WIDTH = 76;
-const DRAWER_RAIL_CLOSED_WIDTH = 18;
 
 /**
  * Widest the expanded drawer may be shown: the tightest of `DRAWER_MAX_WIDTH`, 72% of the stage and
@@ -250,7 +247,7 @@ export function stepRightDrawerState(
 
 export function stepRightDrawerToggleState(
   stageMode: "canvas" | "preview",
-  drawerState: "closed" | "peek" | "expanded",
+  drawerState: "closed" | "expanded",
   expandMode: RightDrawerExpandMode = "pinned",
   hoverOpen = false,
   hoverClickedInside = false,

@@ -69,11 +69,10 @@ export class WorkbenchState {
   lastLoadedFullContent = "";
   currentRawFrontmatterBlock = "";
   currentFrontmatterLineCount = 0;
-  showRawYamlDrawer = false;
   saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   activeStageMode: "canvas" | "preview" = "canvas";
-  canvasDrawerState: "closed" | "peek" | "expanded" = "expanded";
+  canvasDrawerState: "closed" | "expanded" = "expanded";
   rightDrawerState: RightDrawerOpenState = {
     stageMode: "canvas",
     drawerState: "expanded",

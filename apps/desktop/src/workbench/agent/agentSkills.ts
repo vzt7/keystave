@@ -548,8 +548,6 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
     decision_content: b.decision,
   });
   setSaveStatus(t("top.synced"), "synced");
-  const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
-  if (branchSelect) branchSelect.value = branchId;
   if (wb.SNAP) {
     piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, branchId);
   }

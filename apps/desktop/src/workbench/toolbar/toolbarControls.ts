@@ -228,17 +228,9 @@ export function wireCanvasControls(): void {
   }
 
   const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-  const settingsThemeSelect = document.getElementById(
-    "settings-theme-select",
-  ) as HTMLSelectElement | null;
   if (themeSelect) {
     themeSelect.onchange = () => {
       applyVisualTheme(themeSelect.value, false);
-    };
-  }
-  if (settingsThemeSelect) {
-    settingsThemeSelect.onchange = () => {
-      applyVisualTheme(settingsThemeSelect.value, false);
     };
   }
 }

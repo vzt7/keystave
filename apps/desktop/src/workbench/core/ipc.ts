@@ -208,8 +208,7 @@ export async function callIpcResult(
   const isLightweightViewportOrThemeCmd =
     command === "set_visual_theme" ||
     command === "set_viewport_dimension" ||
-    command === "set_camera_orbit" ||
-    command === "wgpu_update_viewport_state";
+    command === "set_camera_orbit";
 
   const knownRevisions =
     command !== "snapshot_state" && wb.SNAP && wb.lastSyncedRevisions

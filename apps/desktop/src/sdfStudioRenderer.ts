@@ -14,6 +14,8 @@ import {
   type SdfStyleModuleOf,
   type SdfStyleSlot,
 } from "./sdf/styleTypes.ts";
+import { FALSIFIED_CLEAVE_HEIGHT } from "./sdf/nodeForms.ts";
+import { NODE_LAYER_FORM_GLSL } from "./sdf/sculptureModules.ts";
 
 export interface SdfTerritorySlabInput {
   minX: number;
@@ -29,7 +31,8 @@ export interface SdfNodeSculptureInput {
   wx: number;
   wy: number;
   wz: number;
-  archetypeCode: number; // 0: fact, 1: note, 2: decision, 3: principle, 4: falsified
+  /** `encodeSculptureCode`: layer archetype (0 fact … 4 principle) + 5 × status form (1 stale, 2 falsified) */
+  archetypeCode: number;
   statusRgb: [number, number, number];
   isFocused: boolean;
   isHovered: boolean;
@@ -81,7 +84,7 @@ export function nextPowerOfTwoCapacity(current: number, required: number): numbe
  * `NODE_FRAGMENT_TEMPLATE` (`T1.8`).
  */
 export function computeSculptureLodStepLimit(screenRadiusPx: number): {
-  mode: "point" | "disc" | "raymarch";
+  mode: "point" | "glyph" | "raymarch";
   maxSteps: number;
 } {
   const r = Number.isFinite(screenRadiusPx) ? Math.max(0, screenRadiusPx) : 0;
@@ -89,7 +92,7 @@ export function computeSculptureLodStepLimit(screenRadiusPx: number): {
     return { mode: "point", maxSteps: 0 };
   }
   if (r < 4.0) {
-    return { mode: "disc", maxSteps: 0 };
+    return { mode: "glyph", maxSteps: 0 };
   }
   const maxSteps = Math.max(10, Math.min(40, Math.floor(r * 2.25)));
   return { mode: "raymarch", maxSteps };
@@ -826,7 +829,8 @@ void main() {
 
 // ============================================================================
 // PASS 2: 3D NODE SCULPTURES (one `sculpture3d` module per draw + PBR + MORPH + LOD)
-// Built-in modules (`sdf/sculptureModules.ts`): `orrery`, `cloud`, `mainframe`, `obelisk`.
+// Built-in modules (`sdf/sculptureModules.ts`) share the layer forms and differ in pedestal and material;
+// status forms (stale ring, falsified cleave) wrap whichever module draws (`ksStatusForm`).
 // ============================================================================
 
 const NODE_VERTEX_SHADER = `#version 300 es
@@ -987,23 +991,6 @@ vec2 opMatMin(vec2 a, vec2 b) {
   return (a.x < b.x) ? a : b;
 }
 
-vec2 composePolyforkZones(
-  float dBody,
-  float dLens,
-  float dFittings,
-  float dFrame,
-  float dCowl,
-  float dMount
-) {
-  vec2 res = vec2(dBody, 1.0);
-  res = opMatMin(res, vec2(dFittings, 3.0));
-  res = opMatMin(res, vec2(dFrame, 4.0));
-  res = opMatMin(res, vec2(dCowl, 5.0));
-  res = opMatMin(res, vec2(dMount, 6.0));
-  res = opMatMin(res, vec2(dLens, 2.0));
-  return res;
-}
-
 float sdHexPrism(vec3 p, vec2 h) {
   const vec3 k = vec3(-0.8660254, 0.5, 0.57735027);
   p = abs(p);
@@ -1051,18 +1038,7 @@ float sdCapsuleSeg(vec3 p, vec3 a, vec3 b, float r) {
   return length(pa - ba * h) - r;
 }
 
-float sdTripodStruts(vec3 p, float botZ, float topZ, float botR, float topR, float strutR) {
-  float d0 = sdCapsuleSeg(p, vec3(botR, 0.0, botZ), vec3(topR, 0.0, topZ), strutR);
-  float d1 = sdCapsuleSeg(p, vec3(-0.5 * botR, 0.8660254 * botR, botZ), vec3(-0.5 * topR, 0.8660254 * topR, topZ), strutR);
-  float d2 = sdCapsuleSeg(p, vec3(-0.5 * botR, -0.8660254 * botR, botZ), vec3(-0.5 * topR, -0.8660254 * topR, topZ), strutR);
-  return min(d0, min(d1, d2));
-}
-
-float ksNodeKnobWeight() {
-  float s = v_extra.z > 0.1 ? v_extra.z : 1.0;
-  return clamp((s - 0.85) / 0.55, 0.0, 1.0);
-}
-
+${NODE_LAYER_FORM_GLSL}
 /*KS_SCULPTURE_CHUNKS*/
 
 vec2 mapSculptureForCode(vec3 p, int code, int arch, float time, float phase) {
@@ -1070,9 +1046,51 @@ vec2 mapSculptureForCode(vec3 p, int code, int arch, float time, float phase) {
   /*KS_SCULPTURE_DISPATCH*/
 }
 
-// Evaluates the active module's exact sculpture SDF (modules cross-dissolve in two passes, never by warping distances)
+// Status forms (canvas-themes.md 5.4), the same around every module: a stale node wears a ring at its
+// base; a falsified node is cleaved along a tilted plane, its upper part slid off and the cut faces lit
+// in the status color (zone 2).
+const vec3 KS_CLEAVE_N = vec3(0.38, 0.18, 0.907);
+
+vec2 ksStatusForm(vec3 p, int code, int arch, int statusForm, float time, float phase) {
+  if (statusForm == 2) {
+    float pivotZ = KS_FORM_TOP[arch] * ${FALSIFIED_CLEAVE_HEIGHT.toFixed(2)};
+    float h = KS_CLEAVE_N.z * pivotZ;
+    vec2 lower = mapSculptureForCode(p, code, arch, time, phase);
+    float keepLower = min(dot(p, KS_CLEAVE_N) - h, p.z - 2.0);
+    if (keepLower > lower.x) lower = vec2(keepLower, 2.0);
+    vec3 q = p - vec3(2.4, 0.6, pivotZ - 0.5);
+    q.xz = rot2D(0.16) * q.xz;
+    q.z += pivotZ;
+    vec2 upper = mapSculptureForCode(q, code, arch, time, phase);
+    float keepUpper = max(h - dot(q, KS_CLEAVE_N), 2.0 - q.z);
+    if (keepUpper > upper.x) upper = vec2(keepUpper, 2.0);
+    return opMatMin(lower, upper);
+  }
+  vec2 res = mapSculptureForCode(p, code, arch, time, phase);
+  if (statusForm == 1) {
+    res = opMatMin(res, vec2(sdTorus(p - vec3(0.0, 0.0, 0.8), vec2(11.6, 0.55)), 2.0));
+  }
+  return res;
+}
+
+// Evaluates the active module's exact sculpture SDF for an instance code (\`arch + 5 * statusForm\`);
+// modules cross-dissolve in two passes, never by warping distances
 vec2 mapSculpture(vec3 p, int arch, float time, float phase) {
-  return mapSculptureForCode(p, u_sculptureCode, arch, time, phase);
+  return ksStatusForm(p, u_sculptureCode, arch % 5, arch / 5, time, phase);
+}
+
+// Small-size impostor: the layer's silhouette as a flat glyph (unit = the impostor radius, y up)
+float sdGlyphBox(vec2 p, vec2 b) {
+  vec2 d = abs(p) - b;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+float ksLayerGlyph(vec2 g, int arch) {
+  if (arch == 0) return sdGlyphBox(g - vec2(0.0, -0.2), vec2(0.92, 0.5)) - 0.08;
+  if (arch == 1) return (abs(g.x) * 0.9 + abs(g.y - 0.05) * 0.6 - 0.62);
+  if (arch == 2) return length(g - vec2(0.0, 0.12)) - 0.64;
+  if (arch == 3) return sdGlyphBox(g, vec2(0.46, 0.92)) - 0.06;
+  return max(sdGlyphBox(g, vec2(0.9, 0.86)), (abs(g.x) - 0.62 - 0.3 * g.y) * 0.958);
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {
@@ -1150,8 +1168,14 @@ void main() {
   float em = clamp(emphasisMix, 0.0, 1.0);
   vec3 rawShell = mix(u_sculptureColors[0], u_sculptureColors[1], em);
   vec3 bodyAlbedo = mix(rawShell, statusCol * (0.72 + 0.18 * emphasisMix), u_accentMix * 0.14);
+  int statusForm = arch / 5;
+  if (statusForm == 2) {
+    // A falsified node's body loses its color; only the cleave and the lens keep the status hue
+    float bodyLuma = dot(bodyAlbedo, vec3(0.299, 0.587, 0.114));
+    bodyAlbedo = mix(bodyAlbedo, vec3(bodyLuma) * 0.82, 0.65);
+  }
 
-  // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & disc impostor (< 4.0px)
+  // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & layer glyph impostor (< 4.0px)
   if (v_screenRadius < 1.5) {
     float dPx = length((v_canvasWorld - v_impostorCenterCW) * u_zoom);
     float ptMask = 1.0 - smoothstep(0.35, 1.45, dPx);
@@ -1170,27 +1194,27 @@ void main() {
   }
 
   if (v_screenRadius < 4.0) {
+    // Layer glyph impostor (1.5 to 4px): the form's silhouette, lit by the status color, with a crack
+    // through a falsified node
     vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
-    float rPx = length(deltaPx);
-    float discMask = 1.0 - smoothstep(v_screenRadius - 0.65, v_screenRadius + 0.65, rPx);
-    if (discMask < 0.01) {
+    vec2 g = vec2(deltaPx.x, -deltaPx.y) / max(v_screenRadius, 1.0);
+    float aa = 0.9 / max(v_screenRadius, 1.0);
+    float glyphMask = 1.0 - smoothstep(-aa, aa, ksLayerGlyph(g, arch % 5));
+    if (statusForm == 2) {
+      glyphMask *= smoothstep(0.04, 0.04 + aa, abs(g.x * 0.6 - g.y * 0.8));
+    }
+    if (glyphMask < 0.01) {
       discard;
     }
-    vec2 uvDisc = deltaPx / max(v_screenRadius, 1.0);
-    float zDisc = sqrt(max(0.0, 1.0 - dot(uvDisc, uvDisc)));
-    vec3 nDisc = normalize(vec3(uvDisc.x, uvDisc.y, zDisc));
-    vec3 lKey = normalize(vec3(-0.48, -0.58, 0.66));
-    float diff = max(dot(nDisc, lKey), 0.0);
-    float coreMask = 1.0 - smoothstep(0.18, 0.55, length(uvDisc));
-    vec3 discAlbedo = mix(bodyAlbedo, mix(statusCol, vec3(1.0), 0.16), coreMask);
-    vec3 discCol = discAlbedo * (0.42 + 0.78 * diff) + statusCol * coreMask * (0.38 + 0.36 * em);
+    float glyphLight = 0.72 + 0.28 * clamp(0.5 + 0.5 * (g.y - g.x * 0.4), 0.0, 1.0);
+    vec3 glyphCol = mix(bodyAlbedo, statusCol, 0.55 + 0.30 * em) * glyphLight + statusCol * 0.18;
     if (isDimmedDoc) {
-      float luma = dot(discCol, vec3(0.299, 0.587, 0.114));
-      discCol = mix(discCol, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
+      float luma = dot(glyphCol, vec3(0.299, 0.587, 0.114));
+      glyphCol = mix(glyphCol, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
     }
-    discCol = acesFilm(discCol);
-    float discAlpha = discMask * nodeOpacity;
-    fragColor = vec4(discCol * discAlpha, discAlpha);
+    glyphCol = acesFilm(glyphCol);
+    float glyphAlpha = glyphMask * nodeOpacity;
+    fragColor = vec4(glyphCol * glyphAlpha, glyphAlpha);
     return;
   }
 

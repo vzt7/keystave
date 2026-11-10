@@ -1,12 +1,12 @@
 // 3D territory scenery, low-poly islands and node models.
 import { buildRoundedRectPerimeter3D, type KeystaveCameraRig3D, shadeHexColor } from "../../cameraRig3d.ts";
 import {
-  PREBUILT_3D_NODE_MESHES,
+  drawStatusBaseRing,
   renderPrebuilt3DMesh,
   resolveMeshMaterialPalette,
-  resolveNodeMesh,
-  selectNodeMeshArchetype,
+  resolveNodeMeshForStatus,
 } from "../../meshes3d.ts";
+import { selectNodeMeshArchetype } from "../../sdf/nodeForms.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
@@ -589,13 +589,9 @@ export function drawSkeuomorphicLowPolyNodeModel(
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
-  const archetype = selectNodeMeshArchetype(
-    item.node.mesh_shape,
-    item.effectiveStatus,
-    item.node.layer,
-  );
+  const archetype = selectNodeMeshArchetype(item.node.mesh_shape, item.node.layer);
   const meshFamily = frame.theme.modules.mesh_family;
-  const asset = resolveNodeMesh(meshFamily, archetype) ?? PREBUILT_3D_NODE_MESHES[archetype];
+  const asset = resolveNodeMeshForStatus(meshFamily, archetype, item.effectiveStatus);
   const layerAccentHex = statusAccentColor(
     item.effectiveStatus,
     item.node.branch_id,
@@ -605,7 +601,6 @@ export function drawSkeuomorphicLowPolyNodeModel(
   const palette = resolveMeshMaterialPalette(
     meshFamily,
     { accentHex: layerAccentHex, coreHex: frame.theme.tokens["accent.core"] },
-    archetype,
     item.effectiveStatus,
     item.node.branch_id,
     !isDimmed && (isFocused || isHighlightedEntity),
@@ -629,6 +624,9 @@ export function drawSkeuomorphicLowPolyNodeModel(
   ctx.arc(shadowPt.x, shadowPt.y, 28, 0, Math.PI * 2);
   ctx.fill();
 
+  if (item.effectiveStatus === "stale" && !isDimmed) {
+    drawStatusBaseRing(ctx, rig, wx, wy, wz, layerAccentHex);
+  }
   renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, 1.0);
   drawNodeSandboxCaption3D(
     ctx,

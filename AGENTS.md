@@ -53,7 +53,7 @@ Find the first row whose paths match the files you will change and read that doc
 | `src/plugins/`, `src/pluginSystem.ts`, `workbench/pluginHostBootstrap.ts`, `workbench/settings/pluginManager.ts` | [`docs/modules/plugin-kernel.md`](docs/modules/plugin-kernel.md) |
 | `workbench/dock/`, `src/diffAndWhatIf.ts` | [`docs/modules/timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) |
 | `workbench/drawer/`, `workbench/editor/`, `src/codemirrorKeystavePlugin.ts`, `src/frontmatterParser.ts` | [`docs/modules/drawer-and-editor.md`](docs/modules/drawer-and-editor.md) |
-| `workbench/canvas/`, `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/polyforkCatalog.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` | [`docs/modules/canvas.md`](docs/modules/canvas.md) |
+| `workbench/canvas/`, `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` | [`docs/modules/canvas.md`](docs/modules/canvas.md) |
 | `src/styles/`, `src/components/ui/`, `src/components/icon.tsx`, `src/shadcnPrimitives.ts`, `src/icons.ts` | [`DESIGN.md`](DESIGN.md) |
 | everything else in `apps/desktop/src/` and `apps/desktop/index.html` | [`docs/modules/hud-shell.md`](docs/modules/hud-shell.md) |
 

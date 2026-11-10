@@ -30,7 +30,7 @@ Each `.keystave/modes/<mode_id>.yml` file specifies:
   - `label`: Display name
   - `node_types`: Allowed `[<node_type>]` tags (Chinese semantic tags + English aliases)
   - `default_folded`: Boolean (`true` for Layer 3 scratch nodes)
-  - `mesh_shape`: `sphere` | `octahedron` | `capsule` | `monolith` | `hex_prism`. Each node carries its layer's shape, and the canvas picks the 3D sculpture archetype from it (`selectNodeMeshArchetype`: `sphere` fact, `octahedron` / `capsule` note, `monolith` decision, `hex_prism` principle; any other shape falls back to the layer), never from the `node_type` string.
+  - `mesh_shape`: `sphere` | `octahedron` | `capsule` | `monolith` | `hex_prism`. Each node carries its layer's shape, and the canvas draws that layer's form from it (`selectNodeMeshArchetype`: `sphere` fact, `octahedron` note, `capsule` idea, `monolith` decision, `hex_prism` principle; any other shape falls back to the layer; [`canvas-themes.md`](canvas-themes.md) §5.4), never from the `node_type` string.
   - `elevation_offset`: Float Y/Z elevation offset
 - `structuring_guide`: Prompt instructions used by `keystave_upsert` and built-in BYOK structuring.
 

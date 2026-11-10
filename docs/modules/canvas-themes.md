@@ -1,7 +1,7 @@
 # Canvas Theme System
 
 - **Owns**: `crates/keystave-core/src/canvas_theme.rs` and [`canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme), [`src/sdf/`](../../apps/desktop/src/sdf), `src/canvasStyleTypes.ts`, `workbench/settings/themeDraftModel.ts`, `themeSettings.ts`
-- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (layer palette, edge status and relation rules, slab decks)
+- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (layer palette, edge status and relation rules, slab decks); [`canvasNodeForms.test.ts`](../../apps/desktop/src/workbench/canvas/canvasNodeForms.test.ts) (layer forms, status forms, fallback meshes)
 - **Related**: [`host-and-ipc.md`](../architecture/host-and-ipc.md) §3 (theme command payloads); [`plugin-kernel.md`](plugin-kernel.md) (`canvas.style` slot); [`domain-modes.md`](domain-modes.md) (layer `mesh_shape`); [`timeline-and-what-if.md`](timeline-and-what-if.md) §5.1 (branch colors); [`DESIGN.md`](../../DESIGN.md) (HUD chrome); [`canvas.md`](canvas.md) (the render passes that read a `FrameTheme`)
 
 A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and what-if branch colors. Themes are data files (five built-ins plus the vault's `.keystave/themes/*.yml`) that the host resolves into a catalog; the HUD reads colors from the resolved theme and draws with the bundled style modules it names.
@@ -147,7 +147,7 @@ A theme names one module per slot; slots combine freely. A file without `edge`, 
 | `backdrop2d` | 2D ground | `dots` `{dots, 22, 1.2}`, `lines` `{lines, 44, 0.8}`, `plain` `{none, 22, 1.2}` as `{ pattern, spacing, size }` | `backdrop2dStyles.ts` |
 | `card` | 2D node cards | `obsidian` `{7.5, 1, 0.11, 1}`, `outline` `{4, 0.55, 0.22, 0}` as `{ radius, bodyAlpha, borderAlpha, headerBand }` | `cardStyles.ts` |
 
-- Each sculpture module is a kit of five faceted SDF miniatures, one per archetype (§5.4), adapted from the Polyfork catalog (CC BY 4.0, [`polyforkCatalog.ts`](../../apps/desktop/src/polyforkCatalog.ts)); each returns six material zones through `composePolyforkZones` (`1` body, `2` status-colored lens, `3` fittings, `4` frame, `5` cowl, `6` mount).
+- Every built-in sculpture module draws the shared layer forms of §5.4 (`ksLayerForm`) on its own pedestal, and differs from the others only in that pedestal and its material; zones are `1` body, `2` lens (layer or status color), `3` fittings, `4` frame, `5` cowl, `6` mount. Every `mesh_family` draws the same fallback forms and only picks materials.
 - `edge` changes the positive wire, its translucent band and what travels along it; negative and what-if edges keep their dashes in every style. `backdrop2d` draws in `canvas.grid` on `canvas.ground`, world-locked, with the pitch doubled below 70% zoom and again below 35%. `card` takes its colors from `surface.card*`.
 - `sdf_world: <built-in id>` is shorthand for that world's three WebGL slots (`SDF_WORLD_PRESETS`, §7.2); explicit slot entries in the same file win.
 
@@ -176,19 +176,23 @@ The `KS_FN` signatures are documented on `SdfShaderChunk`; backdrop chunks recei
 - During a switch the backdrop and slab passes evaluate both modules in one draw and blend before tone mapping; the sculpture pass draws twice with `1 - mix` / `mix` alpha. A slot dissolves only when its module changed.
 - Programs rebuild when the SDF registry revision changes, and the idle prewarm (`dimensionPrewarm.ts`) compiles them before the first 3D frame. If a plugin chunk breaks compilation, the renderer falls back to the built-in modules and reports `getShaderError()`.
 
-### 5.4 Archetypes come from the mode
+### 5.4 Node forms: one silhouette per layer
 
-Sculptures and fallback meshes follow the layer's `mesh_shape` ([`domain-modes.md`](domain-modes.md)) plus a status override, never `node_type` strings (`selectNodeMeshArchetype` in `meshes3d.ts`; shader archetype codes 0–4):
+A node's form says its layer in every theme and both renderers; a theme changes only material and pedestal. [`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts) holds the grammar: `selectNodeMeshArchetype` picks the archetype from the layer's `mesh_shape` ([`domain-modes.md`](domain-modes.md)), never from `node_type` strings, and `NODE_FORM_TOP_Z` the heights, which grow with the layer and stay under the edge and caption roof at `wz + 32 * scale`:
 
-| `mesh_shape` (`universal_core` layer) | Archetype |
-| :--- | :--- |
-| `sphere` (L1) | `fact_monolith` |
-| `octahedron` (L2), `capsule` (L3) | `note_prism_gem` |
-| `monolith` (L4) | `decision_citadel` |
-| `hex_prism` (L5) | `principle_sanctuary` |
-| any, `status = falsified` | `falsified_relic` (status wins) |
+| `mesh_shape` (`universal_core` layer) | Archetype (shader `arch`) | Form, top |
+| :--- | :--- | :--- |
+| `sphere` (L1) | `fact_ashlar` (0) | low, wide block girded by a lens band, 12 |
+| `octahedron` (L2) | `note_prism` (1) | hexagonal shaft with a crystal tip, 21 |
+| `capsule` (L3) | `idea_capsule` (2) | glowing capsule floating over a socket and a ring, 23 |
+| `monolith` (L4) | `decision_stave` (3) | tall slab with a vertical inlay, 27 |
+| `hex_prism` (L5) | `principle_keystone` (4) | keystone wedge on a column under a crown band, 29 |
 
-An unknown shape falls back by layer: 5 and up principle, 4 decision, 1 fact, else note.
+An unknown shape falls back by layer: 5 and up principle, then decision, idea, note, else fact.
+
+- **Status forms** wrap whichever module draws (`ksStatusForm`): a `stale` node wears a ring at its base; a `falsified` node is cleaved along a tilted plane at `FALSIFIED_CLEAVE_HEIGHT` (60%) of its height, the upper part slid off, the cut faces lit in the status color and the body desaturated. What-if nodes keep their form in their branch color. The instance code is `encodeSculptureCode`: `arch + 5 × status form`.
+- **Small sizes**: under a 4px screen radius a sculpture becomes a flat glyph of its form (wide bar, diamond, circle, tall bar, trapezoid; a crack for falsified), under 1.5px a point.
+- **Canvas2D fallback** (`NODE_FORM_MESHES` in `meshes3d.ts`): the same forms as regular lofts, so the stave is a square pillar and the keystone a square frustum; `buildFalsifiedMeshVariant` cuts and slides the upper half, and `drawStatusBaseRing` draws the stale ring.
 
 ### 5.5 Plugin modules (`canvas.style`)
 
@@ -276,7 +280,7 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 ### 7.1 Principles
 
 1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent, principle, layer, branch or plugin color sits near them (§2.4, §2.5).
-2. **Identity axes**: ground, `backdrop3d` world, `sculpture3d` kit, `edge` style. Each built-in differs from every other on at least two; the near-black grounds are close (`cosmos` vs `metropolis` ΔE_OK 0.020), so the ground is never the only difference.
+2. **Identity axes**: ground, `backdrop3d` world, `sculpture3d` material and pedestal, `edge` style. Each built-in differs from every other on at least two; the near-black grounds are close (`cosmos` vs `metropolis` ΔE_OK 0.020), so the ground is never the only difference.
 3. **Accent** is distinct per theme, but recognition comes from the world and the sculptures.
 4. **Shared base**: status colors, `tier.principle`, the `DESIGN.md` ink ladder, the branch rule, switch duration and accent mix (§4.1).
 
@@ -290,12 +294,12 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 | `oasis` (`terrain`) | 纪念碑绿洲 Monument Oasis | `#09191A` lagoon teal | `#2CC5B8` turquoise, 186° | `#251F19` sandstone | `basin` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` | 0.28, 0.18 |
 | `studio` | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` | 0, 0 |
 
-Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; miniatures in archetype order fact, note, decision, principle, falsified):
-- **`cosmos`**: indigo star-chart table with fine and major grids, crosshairs, pulses along the grid and pinpoint stars; indigo plinths (deck 0.45), cyan trim (ivory on principle territories, as in every slab module). Space-base kit: landing beacon, comms dish, habitat dome, reactor block, damaged time core.
-- **`sky`**: dusk-slate cloud sea of contour terraces with teal and gold rims, jade breeze filaments and motes; slate plinths with jade trim, a calmer deck pattern (0.28) and firmer deck (0.44). Jade and timber kit: andon lantern, d20 die, tiered pagoda, trophy plinth with moon gate, cleaved reliquary.
-- **`metropolis`**: violet-black motherboard plates and seams, violet and cyan packets on the buses, breathing vias; violet-carbon plinths with the same calmer pattern. Arcology kit: substation cabinet, holo truss, twin capsule towers, time-core stabilizer, sheared hull.
-- **`oasis`**: night lagoon over submerged stone tiles, turquoise caustics on the joints, gold and teal motes; pale sandstone plinths (deck 0.5, so the warm stone reads over the teal floor) with jade trim. Rapa Nui kit: tupa tower, stone cairn, ahu platform, moai portal, fallen moai.
-- **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster UI kit: rotary dial, view cube, display riser, axis triad, bounding-box cage.
+Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; every theme draws the §5.4 forms):
+- **`cosmos`**: indigo star-chart table with fine and major grids, crosshairs, pulses along the grid and pinpoint stars; indigo plinths (deck 0.45), cyan trim (ivory on principle territories, as in every slab module). Brushed-titanium forms on an octagonal instrument plate inside a dial ring.
+- **`sky`**: dusk-slate cloud sea of contour terraces with teal and gold rims, jade breeze filaments and motes; slate plinths with jade trim, a calmer deck pattern (0.28) and firmer deck (0.44). Celadon-jade forms on a soft cloud-stone cushion.
+- **`metropolis`**: violet-black motherboard plates and seams, violet and cyan packets on the buses, breathing vias; violet-carbon plinths with the same calmer pattern. Slate-violet ceramic forms on a square circuit plate with a trace frame.
+- **`oasis`**: night lagoon over submerged stone tiles, turquoise caustics on the joints, gold and teal motes; pale sandstone plinths (deck 0.5, so the warm stone reads over the teal floor) with jade trim. Sandstone forms on a two-step plinth.
+- **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.
 
 ### 7.3 Auto branch palettes
 
@@ -313,7 +317,6 @@ Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and 
 
 1. **Per-project override**: should a project be able to pin a theme? Switching projects keeps the vault-wide theme ([`domain-modes.md`](domain-modes.md) §2, "Visual Theme Decoupling").
 2. **Light canvas** (`paper`): needs a light ink ladder and contrast checks against the dark HUD frame, and would revisit fixed status colors.
-3. **Alternate mesh families**: keep `frosted`, `boardgame` and `contour` as optional modules, or delete them to cut about 600 lines?
 
 The audit, migration plan, design-change notes and answered questions are archived in [`canvas-themes-history.md`](../archive/canvas-themes-history.md).
 

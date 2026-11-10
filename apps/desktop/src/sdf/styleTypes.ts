@@ -17,7 +17,9 @@ export type RgbTriple = readonly [number, number, number];
  *   float sideMask, float slabMask, float shadowAlpha, float isPrinciple, float focusAlpha, float nodeAO,
  *   float seam, float fiducialCross, float cellBreathe, float outerChamfer, float perimFlow)`; rgb + alpha.
  * - `sculpture3d`: `vec2 KS_FN(vec3 p, int arch, float time, float phase, float bob)`; signed distance
- *   and material (`1.0` body, `2.0` status-colored accent).
+ *   and material zone (`1.0` body, `2.0` lens in the layer or status color, `3.0`–`6.0` trims) for the
+ *   layer archetype `arch` (0 fact … 4 principle, `sdf/nodeForms.ts`). It may draw the shared forms with
+ *   `ksLayerForm(p, arch, bob)`; status forms (stale ring, falsified cleave) are added around it.
  *
  * Every chunk can read the pass's shared helpers and uniforms (`u_time`, `aaLine`, `hash21`, ...).
  */

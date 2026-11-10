@@ -1,5 +1,9 @@
 // 3D SDF sculpture inputs and the GPU backdrop / territory slab passes.
-import { selectNodeMeshArchetype } from "../../../meshes3d.ts";
+import {
+  encodeSculptureCode,
+  resolveSculptureStatusForm,
+  selectNodeMeshArchetype,
+} from "../../../sdf/nodeForms.ts";
 import {
   type SdfNodeSculptureInput,
   type SdfTerritorySlabInput,
@@ -76,21 +80,10 @@ export function renderSandboxGpuBase3D(
     const cleanId = item.cleanId;
     const isOtherDoc = item.isDimmedOtherDoc;
     const branchAlpha = item.branchFocus.alphaMultiplier;
-    const archetype = selectNodeMeshArchetype(
-      item.node.mesh_shape,
-      item.effectiveStatus,
-      item.node.layer,
+    const archetypeCode = encodeSculptureCode(
+      selectNodeMeshArchetype(item.node.mesh_shape, item.node.layer),
+      resolveSculptureStatusForm(item.effectiveStatus),
     );
-    const archetypeCode =
-      archetype === "note_prism_gem"
-        ? 1
-        : archetype === "decision_citadel"
-          ? 2
-          : archetype === "principle_sanctuary"
-            ? 3
-            : archetype === "falsified_relic"
-              ? 4
-              : 0;
     const accentHex = isOtherDoc ? "#52525B" : item.smoothAccent;
     return {
       wx: item.wx,

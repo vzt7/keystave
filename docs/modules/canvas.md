@@ -1,6 +1,6 @@
 # Canvas
 
-- **Owns**: `workbench/canvas/` (except `theme/`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/polyforkCatalog.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
+- **Owns**: `workbench/canvas/` (except `theme/`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
 - **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (toolbar, camera rig and zoom spring, scope, framing, highlight, detail card, drag kinds, spotlight, persistence and jump return, route memo, morph, canvas markup); [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) (§9.11)
 - **Related**: [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules; node accent colors §2.4; edge status and relation rules §2.5); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, project overview, global shortcuts, settings modal); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer the canvas opens, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (why the performance design is what it is)
 
@@ -70,7 +70,7 @@ In `gl` mode the instanced passes of §9.8 draw the backdrop, decks, rest cards,
 
 - **Pass 0, backdrop** (`renderBackdropPass`): a quarter-resolution `territory_field` texture (each territory's rounded-rect SDF, `MIN` blended; `RG16F`, or `RGBA8` without float FBOs), then a full-screen pass that intersects the floor `Z = -22` and the deck plane `Z = 0` and keeps grid and ambient effects out of a clear zone around the islands (`smoothstep(-10, 108)` of the distance to the nearest territory). In volumetric space the floor fades into sky (`u_volumetricMix`) and the field is skipped.
 - **Pass 1, slabs** (`renderSlabsPass`): a half-resolution `ao_splat` texture (`R8`, `MAX` blended contact shadows under nodes), then one instanced plinth per territory (deck `Z = 0`, bevel `Z = -9`) that samples it; skipped once the volumetric mix reaches 1. Corner props (`drawTerritorySceneProps3D`) and territory captions follow.
-- **Pass 2, sculptures** (`renderNodesPass`): one instanced quad per visible node, raymarched against the theme's `sculpture3d` module; the archetype comes from the node's mesh shape, status and layer (`selectNodeMeshArchetype`). During a theme switch the previous and current modules draw weighted by the cross-dissolve.
+- **Pass 2, sculptures** (`renderNodesPass`): one instanced quad per visible node, raymarched against the theme's `sculpture3d` module; the form comes from the node's mesh shape and layer, the status form from its status ([`canvas-themes.md`](canvas-themes.md) §5.4). During a theme switch the previous and current modules draw weighted by the cross-dissolve.
 
 3D edges are arches between node crowns solved in world space (`compute3DElevatedArchSpline`): they rise and step aside around sculptures near the chord, ease per frame (`stepEdgeSplineOffsets3D`) and cast no ground shadow (`data-3d-edge-shadow="none"`). Each node has a caption pill (status dot, one-line title) that expands into the detail card (§7.2).
 
@@ -260,7 +260,7 @@ It holds the branch-filtered scene (`filterAndOverlayCounterfactualScene`), node
 
 - Instance data grows by powers of two (`nextPowerOfTwoCapacity`) with the GPU buffers; nothing caps sculptures or slabs.
 - Scene-sized inputs travel as the `territory_field` and `ao_splat` textures (§3.3), not uniform arrays. Uniform locations are looked up once per linked program (`SdfProgramSet`); programs rebuild only when the registered style modules change.
-- Sculpture LOD by screen radius (`computeSculptureLodStepLimit`): under 1.5px a point, under 4px a flat disc, otherwise a raymarch whose step limit scales with the radius (10 to 40 steps).
+- Sculpture LOD by screen radius (`computeSculptureLodStepLimit`): under 1.5px a point, under 4px a layer glyph, otherwise a raymarch whose step limit scales with the radius (10 to 40 steps).
 
 ### 9.8 Instanced WebGL2 passes
 
@@ -305,5 +305,4 @@ Files under `workbench/canvas/` unless a path is given; the sections above name 
 | `workbench/layout/` | Layout solver (`projectLayout.ts`, `territoryNodeOffsets.ts`), causal tiers, geometry and ports |
 | `workbench/toolbar/` | Toolbar wiring and actions; `customSelect.ts` is the HUD-wide custom select and menu hover pill ([`DESIGN.md`](../../DESIGN.md)) |
 | `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts` | SDF passes; camera rig and zoom spring; Canvas 2D node meshes |
-| `src/polyforkCatalog.ts` | Attribution (CC BY 4.0) and specs of the Polyfork-derived sculpture kits, checked by tests; shaders are in `src/sdf/` |
 | `src/cardAtlasRasterizer.ts` | 128×64 RGBA8 card rasterizer, exported from `src/index.ts` and tested; no render path calls it |

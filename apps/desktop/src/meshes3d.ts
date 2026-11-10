@@ -1,29 +1,23 @@
 /**
- * Canvas2D node mesh families & studio-shaded renderer (`meshes3d.ts`), drawn when WebGL2 is unavailable.
+ * Canvas2D node meshes & studio-shaded renderer (`meshes3d.ts`), drawn when WebGL2 is unavailable.
  *
- * A canvas theme picks one family through its `meshFamily` module (`NodeMeshFamilyId`):
- * - `plaster` (白膜建筑模型 / Plaster Maquette — Default): Matte white architectural plaster primitives
- *   (square column, sphere on cylinder pedestal, 3-stepped tower, sanctuary keystave, cleaved column)
- *   with a single status-colored accent cap/ring and soft ambient occlusion.
- * - `frosted` (玻璃光体 / Frosted Glass & Inner Light): Translucent frosted glass shells enclosing a
- *   luminous colored inner core that casts a soft colored light pool onto smoked-glass slabs.
- * - `boardgame` (桌游棋子 / Designer Board Game Pieces): Lathed lacquered wood & enamel game pieces
- *   (stacked tokens, pawn, castle rook, regal crown, toppled piece) on felt-inlaid wood boards.
- * - `contour` (地形等高线 / Topographic Relief & Survey Markers): Stepped laser-cut contour relief
- *   terraces topped by cartographic survey markers (obelisk, stone cairn, flag pin, lighthouse beacon).
+ * Every node draws its layer form (`NODE_FORM_MESHES`, `docs/modules/canvas-themes.md` §5.4), cleaved
+ * when falsified and ringed when stale. A canvas theme's `meshFamily` module only picks the materials
+ * (`NodeMeshFamilyId`): `plaster` (matte white plaster, default), `frosted` (frosted glass over a lit
+ * core), `boardgame` (lacquered wood and enamel) or `contour` (survey-stone grey with a colored crown).
  */
 
 import { type KeystaveCameraRig3D, type ProjectedVertex3D } from "./cameraRig3d.ts";
 import { resolveWhatIfBranchVisualToken } from "./diffAndWhatIf.ts";
 
-export type MeshMaterialSlot = "plinth" | "frame" | "body" | "cowl" | "crown" | "core";
+import {
+  FALSIFIED_CLEAVE_HEIGHT,
+  NODE_FORM_ARCHETYPES,
+  NODE_FORM_TOP_Z,
+  type NodeMeshArchetypeId,
+} from "./sdf/nodeForms.ts";
 
-export type NodeMeshArchetypeId =
-  | "fact_monolith"
-  | "note_prism_gem"
-  | "decision_citadel"
-  | "principle_sanctuary"
-  | "falsified_relic";
+export type MeshMaterialSlot = "plinth" | "frame" | "body" | "cowl" | "crown" | "core";
 
 export interface PrebuiltLoftedPart3D {
   slot: MeshMaterialSlot;
@@ -47,901 +41,191 @@ export interface Prebuilt3DMeshAsset {
   parts: PrebuiltLoftedPart3D[];
 }
 
+const QUARTER_TURN = Math.PI / 4;
+
+/** A regular-polygon prism or loft part from `(z, r)` rings. */
+function loft(
+  slot: MeshMaterialSlot,
+  sides: number,
+  rings: Array<[z: number, r: number]>,
+  options: { baseAngleRad?: number; floatWeight?: number; capTop?: boolean } = {},
+): PrebuiltLoftedPart3D {
+  return {
+    slot,
+    sides,
+    baseAngleRad: options.baseAngleRad ?? 0,
+    floatWeight: options.floatWeight ?? 0,
+    rotWeight: 0,
+    capTop: options.capTop ?? true,
+    rings: rings.map(([z, r]) => ({ z, r })),
+  };
+}
+
+/** The round plate every fallback form stands on (the SDF pedestals vary by theme). */
+const FALLBACK_PEDESTAL = loft("plinth", 12, [
+  [0, 9.8],
+  [2, 9.8],
+]);
+
 /**
- * Family `plaster`: Architectural White Plaster Maquette Primitives
+ * The layer forms of `docs/modules/canvas-themes.md` §5.4 as lofted regular polygons, sized like the SDF
+ * forms (`NODE_LAYER_FORM_GLSL`). Lofts are regular, so the decision stave becomes a square pillar and
+ * the principle keystone a square frustum. `crown` parts take the status or layer color.
  */
-export const MAQUETTE_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
-  // 1. FACT: Precision Faceted Column + Collar Frame + Overhanging Cowl + Status Accent Cap
-  fact_monolith: {
-    id: "fact_monolith",
-    label: "Plaster Square Column",
+export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset>> = {
+  fact_ashlar: {
+    id: "fact_ashlar",
+    label: "Ashlar block",
     parts: [
-      {
-        slot: "plinth",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 22.0 },
-          { z: 0, r: 19.5 },
-        ],
-      },
-      {
-        slot: "frame",
-        sides: 6,
-        baseAngleRad: 0,
-        floatWeight: 0.05,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 0, r: 16.2 },
-          { z: 6.5, r: 14.2 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: false,
-        rings: [
-          { z: 6.5, r: 13.2 },
-          { z: 25.5, r: 12.0 },
-        ],
-      },
-      {
-        slot: "cowl",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 25.5, r: 14.4 },
-          { z: 29.0, r: 11.4 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 6,
-        baseAngleRad: 0,
-        floatWeight: 0.25,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 29.0, r: 9.8 },
-          { z: 33.8, r: 7.2 },
-        ],
-      },
+      FALLBACK_PEDESTAL,
+      loft("body", 4, [[2, 11.3], [12, 11.3]], { baseAngleRad: QUARTER_TURN }),
+      loft("crown", 4, [[6.1, 11.95], [7.9, 11.95]], { baseAngleRad: QUARTER_TURN, capTop: false }),
     ],
   },
-
-  // 2. NOTE: Smooth Plaster Sphere Resting on Short Cylinder Pedestal + Thin Colored Collar Ring
-  note_prism_gem: {
-    id: "note_prism_gem",
-    label: "Plaster Sphere on Cylinder Pedestal",
+  note_prism: {
+    id: "note_prism",
+    label: "Prism with crystal tip",
     parts: [
-      {
-        slot: "plinth",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 19.5 },
-          { z: 4, r: 15.5 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0.2,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 4, r: 14.5 },
-          { z: 7.2, r: 14.0 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0.55,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 8, r: 6.5 },
-          { z: 13, r: 13.2 },
-          { z: 20, r: 15.0 },
-          { z: 27, r: 12.5 },
-          { z: 32, r: 5.2 },
-        ],
-      },
+      FALLBACK_PEDESTAL,
+      loft("body", 6, [[2, 6.24], [14, 6.24]], { baseAngleRad: Math.PI / 6 }),
+      loft("crown", 4, [[9, 0], [15, 4.2], [21, 0]], { capTop: false }),
     ],
   },
-
-  // 3. DECISION: 3-Stepped Architectural Plaster Tower + Colored Crown Cap
-  decision_citadel: {
-    id: "decision_citadel",
-    label: "Three-Tier Stepped Plaster Tower",
+  idea_capsule: {
+    id: "idea_capsule",
+    label: "Floating capsule",
     parts: [
-      {
-        slot: "plinth",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 26.0 },
-          { z: 0, r: 23.0 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 0, r: 19.5 },
-          { z: 11, r: 18.5 },
-          { z: 11.5, r: 15.2 },
-          { z: 22, r: 14.4 },
-          { z: 22.5, r: 11.2 },
-          { z: 32, r: 10.6 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0.25,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 32, r: 11.0 },
-          { z: 36.5, r: 9.8 },
-        ],
-      },
+      FALLBACK_PEDESTAL,
+      loft("frame", 10, [[2, 1.8], [4.8, 1.8]]),
+      loft("frame", 16, [[5.8, 5.4], [6.6, 5.4]], { capTop: false }),
+      loft(
+        "crown",
+        14,
+        [[7, 0], [8.3, 3.1], [9.8, 4.2], [11.4, 4.4], [18.6, 4.4], [20.2, 4.2], [21.7, 3.1], [23, 0]],
+        { floatWeight: 0.3, capTop: false },
+      ),
     ],
   },
-
-  // 4. PRINCIPLE: Stepped Plaster Sanctuary Pedestal + Levitating Golden Keystave
-  principle_sanctuary: {
-    id: "principle_sanctuary",
-    label: "Plaster Sanctuary & Golden Keystave",
+  decision_stave: {
+    id: "decision_stave",
+    label: "Stave pillar",
     parts: [
-      {
-        slot: "plinth",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 27.0 },
-          { z: 1, r: 23.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0.1,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 1, r: 19.0 },
-          { z: 11, r: 16.0 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 4,
-        baseAngleRad: 0,
-        floatWeight: 1.0,
-        rotWeight: 0.65,
-        capTop: false,
-        rings: [
-          { z: 16, r: 0 },
-          { z: 27, r: 12.2 },
-          { z: 39, r: 0 },
-        ],
-      },
+      FALLBACK_PEDESTAL,
+      loft("body", 4, [[2, 7.6], [25.6, 7.6]], { baseAngleRad: QUARTER_TURN }),
+      loft("crown", 4, [[25.6, 7.6], [27, 7.6]], { baseAngleRad: QUARTER_TURN }),
     ],
   },
-
-  // 5. FALSIFIED: Cleaved Plaster Column with Crimson Fracture Core
-  falsified_relic: {
-    id: "falsified_relic",
-    label: "Cleaved Plaster Column",
+  principle_keystone: {
+    id: "principle_keystone",
+    label: "Keystone on a column",
     parts: [
-      {
-        slot: "plinth",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 22.0 },
-          { z: 0, r: 19.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0.1,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 0, r: 10.2, ox: -5.2, oy: -2.2 },
-          { z: 19, r: 7.5, ox: -8.0, oy: -3.5 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 4,
-        baseAngleRad: Math.PI / 4 + 0.2,
-        floatWeight: 0.25,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 0, r: 8.8, ox: 5.5, oy: 2.6 },
-          { z: 13, r: 5.8, ox: 8.4, oy: 4.0 },
-        ],
-      },
+      FALLBACK_PEDESTAL,
+      loft("frame", 4, [[2, 4.8], [14, 4.8]], { baseAngleRad: QUARTER_TURN, capTop: false }),
+      loft("body", 4, [[14, 5.74], [28, 12.08]], { baseAngleRad: QUARTER_TURN, capTop: false }),
+      loft("crown", 4, [[28, 11.8], [29, 11.8]], { baseAngleRad: QUARTER_TURN }),
     ],
   },
 };
 
+/** Sideways slide and drop of a falsified form's upper part (as in the SDF `ksStatusForm`). */
+const FALSIFIED_SLIDE = { ox: 2.4, oy: 0.6, dz: -0.5 } as const;
+
 /**
- * Family `frosted`: Frosted Glass Shells with Glowing Inner Light Cores
+ * A falsified node's form: every part is cut at `FALSIFIED_CLEAVE_HEIGHT` of `topZ`, the upper half slides
+ * off, and a thin `crown` slab marks the cut face in the status color. Returns a new asset.
  */
-export const GLASS_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
-  fact_monolith: {
-    id: "fact_monolith",
-    label: "Frosted Hex Crystal & Inner Core",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 6,
-        baseAngleRad: Math.PI / 6,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 21.5 },
-          { z: 0, r: 18.5 },
-        ],
-      },
-      {
-        slot: "core",
-        sides: 6,
-        baseAngleRad: Math.PI / 6,
-        floatWeight: 0.5,
-        rotWeight: 0.35,
-        capTop: false,
-        rings: [
-          { z: 6, r: 0 },
-          { z: 17, r: 7.8 },
-          { z: 28, r: 0 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 6,
-        baseAngleRad: Math.PI / 6,
-        floatWeight: 0.3,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 1, r: 14.2 },
-          { z: 26, r: 12.0 },
-          { z: 34, r: 5.2 },
-        ],
-      },
-    ],
-  },
-  note_prism_gem: {
-    id: "note_prism_gem",
-    label: "Frosted Glass Orb & Luminous Nucleus",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 10,
-        baseAngleRad: 0,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 20.0 },
-          { z: 0, r: 16.5 },
-        ],
-      },
-      {
-        slot: "core",
-        sides: 8,
-        baseAngleRad: 0,
-        floatWeight: 0.85,
-        rotWeight: 0.65,
-        capTop: false,
-        rings: [
-          { z: 11, r: 0 },
-          { z: 19, r: 8.2 },
-          { z: 27, r: 0 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 10,
-        baseAngleRad: 0,
-        floatWeight: 0.75,
-        rotWeight: 0.25,
-        capTop: true,
-        rings: [
-          { z: 5, r: 6.5 },
-          { z: 13, r: 14.5 },
-          { z: 23, r: 14.5 },
-          { z: 31, r: 6.0 },
-        ],
-      },
-    ],
-  },
-  decision_citadel: {
-    id: "decision_citadel",
-    label: "Frosted Capsule Tower & Energy Pillar",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 24.5 },
-          { z: 0, r: 21.0 },
-        ],
-      },
-      {
-        slot: "core",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0.4,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 4, r: 8.5 },
-          { z: 28, r: 7.2 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0.25,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 0, r: 17.5 },
-          { z: 24, r: 15.2 },
-          { z: 34, r: 9.5 },
-          { z: 38, r: 4.0 },
-        ],
-      },
-    ],
-  },
-  principle_sanctuary: {
-    id: "principle_sanctuary",
-    label: "Faceted Glass Diamond & Golden Core",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 6,
-        baseAngleRad: Math.PI / 6,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 26.0 },
-          { z: 2, r: 20.0 },
-        ],
-      },
-      {
-        slot: "core",
-        sides: 4,
-        baseAngleRad: 0,
-        floatWeight: 1.0,
-        rotWeight: 0.9,
-        capTop: false,
-        rings: [
-          { z: 14, r: 0 },
-          { z: 24, r: 9.2 },
-          { z: 34, r: 0 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 6,
-        baseAngleRad: 0,
-        floatWeight: 0.9,
-        rotWeight: 0.45,
-        capTop: true,
-        rings: [
-          { z: 9, r: 0 },
-          { z: 22, r: 16.5 },
-          { z: 33, r: 10.5 },
-          { z: 39, r: 0 },
-        ],
-      },
-    ],
-  },
-  falsified_relic: MAQUETTE_3D_NODE_MESHES.falsified_relic,
-};
+export function buildFalsifiedMeshVariant(asset: Prebuilt3DMeshAsset, topZ: number): Prebuilt3DMeshAsset {
+  const cutZ = topZ * FALSIFIED_CLEAVE_HEIGHT;
+  const parts: PrebuiltLoftedPart3D[] = [];
+  let cutFaceR = 0;
+  for (const part of asset.parts) {
+    const lower: PrebuiltLoftedPart3D["rings"] = [];
+    const upper: PrebuiltLoftedPart3D["rings"] = [];
+    part.rings.forEach((ring, i) => {
+      const prev = part.rings[i - 1];
+      if (prev && prev.z < cutZ && ring.z > cutZ) {
+        const t = (cutZ - prev.z) / (ring.z - prev.z);
+        const r = prev.r + (ring.r - prev.r) * t;
+        lower.push({ z: cutZ, r });
+        upper.push({ z: cutZ, r });
+        cutFaceR = Math.max(cutFaceR, r);
+      }
+      (ring.z <= cutZ ? lower : upper).push({ ...ring });
+    });
+    if (lower.length >= 2) parts.push({ ...part, rings: lower, capTop: part.capTop || upper.length > 0 });
+    if (upper.length >= 2) {
+      parts.push({
+        ...part,
+        rings: upper.map((ring) => ({
+          ...ring,
+          z: ring.z + FALSIFIED_SLIDE.dz,
+          ox: (ring.ox ?? 0) + FALSIFIED_SLIDE.ox,
+          oy: (ring.oy ?? 0) + FALSIFIED_SLIDE.oy,
+        })),
+      });
+    }
+  }
+  if (cutFaceR > 0) {
+    parts.push(loft("crown", 12, [[cutZ, cutFaceR * 0.92], [cutZ + 0.25, cutFaceR * 0.92]]));
+  }
+  return { ...asset, label: `${asset.label} (falsified)`, parts };
+}
 
 /**
- * Family `boardgame`: Designer Board Game Lathed Wood & Enamel Pieces
- */
-export const TABLETOP_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
-  // 1. FACT: Stacked Board-Game Coins / Discs
-  fact_monolith: {
-    id: "fact_monolith",
-    label: "Stacked Game Tokens",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 22.0 },
-          { z: 1, r: 20.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0.1,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 1, r: 17.5 },
-          { z: 9, r: 17.0 },
-          { z: 10, r: 15.2 },
-          { z: 18, r: 14.8 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0.25,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 19, r: 13.5 },
-          { z: 26, r: 12.8 },
-        ],
-      },
-    ],
-  },
-
-  // 2. NOTE: Classic Lathed Wooden Pawn Piece
-  note_prism_gem: {
-    id: "note_prism_gem",
-    label: "Lathed Board Game Pawn",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 21.5 },
-          { z: 1, r: 18.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 1, r: 15.5 },
-          { z: 8, r: 11.2 },
-          { z: 18, r: 6.8 },
-          { z: 20, r: 10.5 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 12,
-        baseAngleRad: 0,
-        floatWeight: 0.2,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 20, r: 7.5 },
-          { z: 26, r: 11.8 },
-          { z: 32, r: 9.5 },
-          { z: 35, r: 4.2 },
-        ],
-      },
-    ],
-  },
-
-  // 3. DECISION: Castle Rook Piece with Flared Battlement Crown
-  decision_citadel: {
-    id: "decision_citadel",
-    label: "Castle Rook Game Piece",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 10,
-        baseAngleRad: 0,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 24.5 },
-          { z: 1, r: 21.0 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 10,
-        baseAngleRad: 0,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: false,
-        rings: [
-          { z: 1, r: 17.5 },
-          { z: 10, r: 14.0 },
-          { z: 25, r: 12.2 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 10,
-        baseAngleRad: 0,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 25, r: 15.8 },
-          { z: 35, r: 15.5 },
-        ],
-      },
-    ],
-  },
-
-  // 4. PRINCIPLE: Sovereign Crown Piece
-  principle_sanctuary: {
-    id: "principle_sanctuary",
-    label: "Sovereign Crown Game Piece",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 25.0 },
-          { z: 2, r: 21.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0.2,
-        rotWeight: 0,
-        capTop: false,
-        rings: [
-          { z: 2, r: 16.5 },
-          { z: 16, r: 13.5 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0.35,
-        rotWeight: 0.25,
-        capTop: true,
-        rings: [
-          { z: 16, r: 13.5 },
-          { z: 28, r: 19.2 },
-          { z: 36, r: 8.5 },
-        ],
-      },
-    ],
-  },
-
-  // 5. FALSIFIED: Toppled / Tipped Game Piece
-  falsified_relic: {
-    id: "falsified_relic",
-    label: "Toppled Game Piece",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 10,
-        baseAngleRad: 0,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -5, r: 21.0 },
-          { z: 0, r: 18.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 8,
-        baseAngleRad: 0.3,
-        floatWeight: 0.05,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 0, r: 11.5, ox: -6.0, oy: -2.0 },
-          { z: 10, r: 8.5, ox: 3.5, oy: 1.5 },
-          { z: 16, r: 6.5, ox: 9.5, oy: 3.8 },
-        ],
-      },
-    ],
-  },
-};
-
-/**
- * Family `contour`: Stepped Topographic Contour Relief & Survey Markers
- */
-export const TERRAIN_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
-  // 1. FACT: 3-Layer Contour Relief Mound + Survey Obelisk
-  fact_monolith: {
-    id: "fact_monolith",
-    label: "Contour Relief & Survey Obelisk",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -6, r: 26.5 },
-          { z: -2, r: 25.0 },
-          { z: -1.5, r: 20.5 },
-          { z: 2.5, r: 19.2 },
-          { z: 3.0, r: 14.5 },
-          { z: 6.5, r: 13.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: false,
-        rings: [
-          { z: 6.5, r: 8.8 },
-          { z: 27, r: 5.2 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: false,
-        rings: [
-          { z: 27, r: 5.2 },
-          { z: 35, r: 0 },
-        ],
-      },
-    ],
-  },
-
-  // 2. NOTE: Contour Relief Mound + Stacked Stone Cairn
-  note_prism_gem: {
-    id: "note_prism_gem",
-    label: "Contour Relief & Stone Cairn",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 8,
-        baseAngleRad: 0,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -6, r: 25.0 },
-          { z: -1, r: 21.0 },
-          { z: 0, r: 16.5 },
-          { z: 4, r: 15.0 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 7,
-        baseAngleRad: 0.2,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 4, r: 12.2 },
-          { z: 12, r: 10.5 },
-          { z: 13, r: 8.8, ox: 1.0, oy: -0.5 },
-          { z: 21, r: 7.2, ox: 0.5, oy: 0.5 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 6,
-        baseAngleRad: 0.5,
-        floatWeight: 0.35,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 22, r: 5.8 },
-          { z: 29, r: 3.5 },
-        ],
-      },
-    ],
-  },
-
-  // 3. DECISION: Stepped Contour Summit + Survey Beacon Flag
-  decision_citadel: {
-    id: "decision_citadel",
-    label: "Contour Summit & Survey Beacon",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -6, r: 28.0 },
-          { z: -1, r: 24.5 },
-          { z: 0, r: 19.5 },
-          { z: 5, r: 18.0 },
-          { z: 6, r: 13.5 },
-          { z: 10, r: 12.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 6,
-        baseAngleRad: 0,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 10, r: 8.2 },
-          { z: 26, r: 6.4 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 6,
-        baseAngleRad: 0,
-        floatWeight: 0.35,
-        rotWeight: 0.4,
-        capTop: true,
-        rings: [
-          { z: 26, r: 10.5 },
-          { z: 35, r: 7.8 },
-        ],
-      },
-    ],
-  },
-
-  // 4. PRINCIPLE: High Contour Mesa + Lighthouse Survey Lantern
-  principle_sanctuary: {
-    id: "principle_sanctuary",
-    label: "Contour Mesa & Lighthouse Beacon",
-    parts: [
-      {
-        slot: "plinth",
-        sides: 8,
-        baseAngleRad: Math.PI / 8,
-        floatWeight: 0,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: -6, r: 29.0 },
-          { z: -1, r: 25.0 },
-          { z: 0, r: 20.5 },
-          { z: 5, r: 18.5 },
-          { z: 6, r: 14.5 },
-          { z: 11, r: 13.5 },
-        ],
-      },
-      {
-        slot: "body",
-        sides: 8,
-        baseAngleRad: 0,
-        floatWeight: 0.15,
-        rotWeight: 0,
-        capTop: true,
-        rings: [
-          { z: 11, r: 10.0 },
-          { z: 25, r: 7.5 },
-        ],
-      },
-      {
-        slot: "crown",
-        sides: 6,
-        baseAngleRad: 0,
-        floatWeight: 0.75,
-        rotWeight: 0.75,
-        capTop: false,
-        rings: [
-          { z: 26, r: 4.0 },
-          { z: 32, r: 10.2 },
-          { z: 39, r: 0 },
-        ],
-      },
-    ],
-  },
-
-  falsified_relic: MAQUETTE_3D_NODE_MESHES.falsified_relic,
-};
-
-/**
- * Default export catalog (the `plaster` family of architectural white plaster models).
- */
-export const PREBUILT_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> =
-  MAQUETTE_3D_NODE_MESHES;
-
-/**
- * Canvas2D node mesh family drawn when WebGL2 is unavailable: architectural plaster, frosted glass
- * shells, board game pieces or contour relief. A canvas theme picks one through its `meshFamily` module.
+ * Canvas2D node mesh family drawn when WebGL2 is unavailable. Every family draws the same layer forms
+ * (`NODE_FORM_MESHES`); a family only picks the materials (`resolveMeshMaterialPalette`).
  */
 export type NodeMeshFamilyId = "plaster" | "frosted" | "boardgame" | "contour";
 
-const NODE_MESH_FAMILIES: Readonly<
-  Record<NodeMeshFamilyId, Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset>>
-> = {
-  plaster: MAQUETTE_3D_NODE_MESHES,
-  frosted: GLASS_3D_NODE_MESHES,
-  boardgame: TABLETOP_3D_NODE_MESHES,
-  contour: TERRAIN_3D_NODE_MESHES,
-};
+export const NODE_MESH_FAMILY_IDS: readonly NodeMeshFamilyId[] = ["plaster", "frosted", "boardgame", "contour"];
 
-export const NODE_MESH_FAMILY_IDS = Object.keys(NODE_MESH_FAMILIES) as readonly NodeMeshFamilyId[];
+/** The fallback mesh of a layer form; every family shares the geometry. */
+export function resolveNodeMesh(_family: NodeMeshFamilyId, archetype: NodeMeshArchetypeId): Prebuilt3DMeshAsset {
+  return NODE_FORM_MESHES[archetype] ?? NODE_FORM_MESHES[NODE_FORM_ARCHETYPES[0]];
+}
 
-/**
- * Resolves the 3D mesh asset for `(family, archetype)`; an unknown family uses `plaster`.
- */
-export function resolveNodeMesh(
+const falsifiedMeshCache = new Map<NodeMeshArchetypeId, Prebuilt3DMeshAsset>();
+
+/** The fallback mesh for a node: its layer form, cleaved when the node is falsified. */
+export function resolveNodeMeshForStatus(
   family: NodeMeshFamilyId,
   archetype: NodeMeshArchetypeId,
+  effectiveStatus: string,
 ): Prebuilt3DMeshAsset {
-  return (NODE_MESH_FAMILIES[family] ?? MAQUETTE_3D_NODE_MESHES)[archetype];
+  const asset = resolveNodeMesh(family, archetype);
+  if (effectiveStatus !== "falsified") return asset;
+  let broken = falsifiedMeshCache.get(archetype);
+  if (!broken) {
+    broken = buildFalsifiedMeshVariant(asset, NODE_FORM_TOP_Z[archetype]);
+    falsifiedMeshCache.set(archetype, broken);
+  }
+  return broken;
+}
+
+/** A stale node's ring around the base of its form, as in the SDF status forms. */
+export function drawStatusBaseRing(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystaveCameraRig3D,
+  wx: number,
+  wy: number,
+  wz: number,
+  colorHex: string,
+  scale = 1.0,
+): void {
+  const segments = 40;
+  ctx.save();
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 1.4;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  for (let i = 0; i <= segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const pt = rig.projectPoint(wx + Math.cos(a) * 11.6 * scale, wy + Math.sin(a) * 11.6 * scale, wz + 0.8 * scale);
+    if (i === 0) ctx.moveTo(pt.x, pt.y);
+    else ctx.lineTo(pt.x, pt.y);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** The theme colors a mesh palette starts from before status and what-if colors override them. */
@@ -993,13 +277,12 @@ function formatShadedRgb(
 }
 
 /**
- * Resolves the 3D material palette for `(family, themeAccent, archetype, effectiveStatus, branchId, isFocused)`.
+ * Resolves the 3D material palette for `(family, themeAccent, effectiveStatus, branchId, isFocused)`.
  * `branchColors` is the branch's visual token from the active theme (`getWhatIfBranchVisualToken`).
  */
 export function resolveMeshMaterialPalette(
   family: NodeMeshFamilyId,
   themeAccent: MeshThemeAccent,
-  archetype: NodeMeshArchetypeId,
   effectiveStatus: string,
   branchId: string,
   isFocused: boolean,
@@ -1010,7 +293,7 @@ export function resolveMeshMaterialPalette(
   // Active nodes share the theme accent with their edges; status and what-if colors override it.
   let { accentHex, coreHex } = themeAccent;
 
-  if (effectiveStatus === "falsified" || archetype === "falsified_relic") {
+  if (effectiveStatus === "falsified") {
     accentHex = "#F43F5E";
     coreHex = "#FB7185";
   } else if (effectiveStatus === "stale") {
@@ -1087,37 +370,6 @@ export function resolveMeshMaterialPalette(
     contactShadowColor: CONTACT_SHADOW_DARK,
   };
 }
-
-/**
- * Selects the canonical 3D mesh archetype ID for a node from its status and the mode's per-layer
- * `mesh_shape`, so every node type a mode maps to a layer (`决定`, `准则`, ...) gets that layer's
- * archetype. A shape a custom mode invents falls back to the layer.
- */
-export function selectNodeMeshArchetype(
-  meshShape: string,
-  effectiveStatus: string,
-  layer: number,
-): NodeMeshArchetypeId {
-  if (effectiveStatus === "falsified") {
-    return "falsified_relic";
-  }
-  switch (meshShape) {
-    case "sphere":
-      return "fact_monolith";
-    case "octahedron":
-    case "capsule":
-      return "note_prism_gem";
-    case "monolith":
-      return "decision_citadel";
-    case "hex_prism":
-      return "principle_sanctuary";
-  }
-  if (layer >= 5) return "principle_sanctuary";
-  if (layer === 4) return "decision_citadel";
-  if (layer === 1) return "fact_monolith";
-  return "note_prism_gem";
-}
-
 interface ProjectedMeshFace {
   pts: ProjectedVertex3D[];
   avgDepth: number;

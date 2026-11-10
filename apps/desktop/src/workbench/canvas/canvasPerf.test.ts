@@ -1089,11 +1089,11 @@ describe("SDF renderer cap removal, texture passes & sculpture LOD (T1.7, T1.8)"
     assert.equal(nextPowerOfTwoCapacity(256, 10000), 16384);
   });
 
-  it("classifies sculpture screen radius into point, disc, and scaled raymarch LOD tiers", () => {
+  it("classifies sculpture screen radius into point, layer glyph, and scaled raymarch LOD tiers", () => {
     assert.deepEqual(computeSculptureLodStepLimit(0.8), { mode: "point", maxSteps: 0 });
     assert.deepEqual(computeSculptureLodStepLimit(1.49), { mode: "point", maxSteps: 0 });
-    assert.deepEqual(computeSculptureLodStepLimit(1.5), { mode: "disc", maxSteps: 0 });
-    assert.deepEqual(computeSculptureLodStepLimit(3.99), { mode: "disc", maxSteps: 0 });
+    assert.deepEqual(computeSculptureLodStepLimit(1.5), { mode: "glyph", maxSteps: 0 });
+    assert.deepEqual(computeSculptureLodStepLimit(3.99), { mode: "glyph", maxSteps: 0 });
     assert.deepEqual(computeSculptureLodStepLimit(4.0), { mode: "raymarch", maxSteps: 10 });
     assert.deepEqual(computeSculptureLodStepLimit(8.0), { mode: "raymarch", maxSteps: 18 });
     assert.deepEqual(computeSculptureLodStepLimit(22.0), { mode: "raymarch", maxSteps: 40 });

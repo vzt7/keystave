@@ -964,8 +964,6 @@ export function drawWorkflowEdges2D(
       e,
       s,
       tNode,
-      sClean,
-      tClean,
       sx,
       sy,
       tx,

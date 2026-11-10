@@ -1,19 +1,12 @@
 // 2D workflow frame preparation: layout, scope dimming, selection and node placement.
-import {
-  computeNodeBranchFocusProfile,
-  type NodeBranchFocusProfile,
-} from "../../../diffAndWhatIf.ts";
+import type { NodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { evaluateCanvasDocScopeItem } from "../../core/hudModels.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
 import { getTerritoryPaddingConfig } from "../../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
-import {
-  computeTargetNodeOffsetInTerritory,
-  getInterpolatedNodeWorldPos,
-} from "../../layout/projectLayout.ts";
-import { getCustomNodePosKey } from "../customPositions.ts";
+import { getInterpolatedNodeWorldPos } from "../../layout/projectLayout.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
 import { computeActiveSpotlightSet, resolveActiveTerritorySpotlightId } from "../nodeRenderModel.ts";

@@ -10,6 +10,7 @@ import {
   KeystavePiAgentRuntime,
   KeystaveWorkbenchIpcClient,
   applyCreateProjectModeSelection,
+  switchCreateProjectThemeTab,
   buildProjectExportMarkdown,
   buildProjectExportPackage,
   classifyImportedFile,
@@ -5083,6 +5084,30 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.deepEqual(HUMANISTIC_PROJECT_MODES[6].tagsZh, ["设定", "伏笔", "脑洞", "名场面", "法则"]);
 
   // 2. Verify applyCreateProjectModeSelection returns the matched preset and supports legacy aliases
+  const tabsInOrder = [...INDEX_HTML.matchAll(/data-proj-theme-tab="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(tabsInOrder, ["universal", "strategy", "humanistic", "creative"]);
+
+  assert.match(
+    WORKBENCH_CSS,
+    /#create-project-modal\[data-active-theme-tab="strategy"\]\s+\.ks-proj-theme-slider\s*\{[^}]*transform:\s*translate3d\(100%,\s*0,\s*0\);/,
+    "strategy (2nd tab) slider must translate by 100%",
+  );
+  assert.match(
+    WORKBENCH_CSS,
+    /#create-project-modal\[data-active-theme-tab="humanistic"\]\s+\.ks-proj-theme-slider\s*\{[^}]*transform:\s*translate3d\(200%,\s*0,\s*0\);/,
+    "humanistic (3rd tab) slider must translate by 200%",
+  );
+  assert.match(
+    WORKBENCH_CSS,
+    /#create-project-modal\[data-active-theme-tab="creative"\]\s+\.ks-proj-theme-slider\s*\{[^}]*transform:\s*translate3d\(300%,\s*0,\s*0\);/,
+    "creative (4th tab) slider must translate by 300%",
+  );
+
+  assert.equal(switchCreateProjectThemeTab("universal", false), "universal");
+  assert.equal(switchCreateProjectThemeTab("strategy", false), "strategy");
+  assert.equal(switchCreateProjectThemeTab("humanistic", false), "humanistic");
+  assert.equal(switchCreateProjectThemeTab("creative", false), "creative");
+
   const universalPreset = applyCreateProjectModeSelection("universal_core", false);
   assert.equal(universalPreset.modeId, "universal_core");
   assert.equal(universalPreset.themeTab, "universal");

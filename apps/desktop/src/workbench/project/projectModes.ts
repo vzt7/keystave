@@ -1,7 +1,7 @@
 // Create-project modal: humanistic mode presets and theme tabs.
 import { wb } from "../core/state.ts";
 
-export type ProjectThemeTabId = "universal" | "humanistic" | "strategy" | "creative";
+export type ProjectThemeTabId = "universal" | "strategy" | "humanistic" | "creative";
 
 export interface HumanisticProjectModePreset {
   modeId:
@@ -164,7 +164,7 @@ export function switchCreateProjectThemeTab(
   selectFirstInTab = true,
 ): ProjectThemeTabId {
   const validTab: ProjectThemeTabId =
-    tabId === "humanistic" || tabId === "strategy" || tabId === "creative" ? tabId : "universal";
+    tabId === "strategy" || tabId === "humanistic" || tabId === "creative" ? tabId : "universal";
   if (typeof document === "undefined") {
     return validTab;
   }

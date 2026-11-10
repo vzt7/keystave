@@ -714,10 +714,10 @@
     pointer-events: none;
     z-index: 0;
   }
-  #create-project-modal[data-active-theme-tab="humanistic"] .ks-proj-theme-slider {
+  #create-project-modal[data-active-theme-tab="strategy"] .ks-proj-theme-slider {
     transform: translate3d(100%, 0, 0);
   }
-  #create-project-modal[data-active-theme-tab="strategy"] .ks-proj-theme-slider {
+  #create-project-modal[data-active-theme-tab="humanistic"] .ks-proj-theme-slider {
     transform: translate3d(200%, 0, 0);
   }
   #create-project-modal[data-active-theme-tab="creative"] .ks-proj-theme-slider {

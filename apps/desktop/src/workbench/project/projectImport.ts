@@ -1,5 +1,6 @@
 // Markdown import: file classification, transforms, batch plans and AI conversion.
 import { splitMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
+import { localDateString } from "../../lib/localDate.ts";
 import {
   getCachedProjectFileContent,
   getProjectAssets,
@@ -291,7 +292,7 @@ export function transformImportedMarkdownToProjectFiles(
     .filter((item) => item.text.length >= 4 && !item.text.startsWith("```") && !item.text.startsWith("---"))
     .slice(0, 6);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateString();
   const idPrefix = slug.replace(/[^a-z0-9]/g, "").slice(0, 6) || "imp";
   const nodeBlocks: string[] = [];
 

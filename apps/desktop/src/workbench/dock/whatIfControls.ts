@@ -177,11 +177,13 @@ export function wireCreateWhatIfModal(): void {
           .replace(/^what-if\//i, "")
           .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
           .replace(/^-+|-+$/g, "") || "counterfactual-1";
-      const pivotNodeId =
-        whatifPivotSelect?.value ||
-        wb.focusedNodeId ||
-        wb.SNAP?.scene.nodes[0]?.node_id ||
-        "";
+      // The pivot is what the form shows; with mainline nodes to choose from, an empty one is asked for.
+      const pivotNodeId = whatifPivotSelect?.value.trim() ?? "";
+      const hasPivotChoices = Array.from(whatifPivotSelect?.options ?? []).some((o) => o.value !== "");
+      if (!pivotNodeId && hasPivotChoices) {
+        showToast(t("whatif.pivotRequired"), "WHAT-IF");
+        return;
+      }
       const hypothesis =
         whatifHypothesisInput?.value.trim() ||
         (wb.currentLang === "zh"
@@ -191,18 +193,14 @@ export function wireCreateWhatIfModal(): void {
           : pivotNodeId
             ? `What-If hypothesis anchored on [${pivotNodeId}]`
             : "What-If hypothesis");
-      const decisionContent =
-        whatifDecisionInput?.value.trim() ||
-        (wb.currentLang === "zh"
-          ? "分阶段签署里程碑协议并保留退路条款"
-          : "Sign staged milestone contract with fallback clause");
+      const decisionContent = whatifDecisionInput?.value.trim() || t("whatif.decisionFallback");
 
       createWhatIfModal.classList.remove("open");
       wb.showAllWhatIfBranches = false;
       const createdBranchId = `what-if/${slug}`;
       await callIpc("create_what_if_branch", {
         branch_slug: slug,
-        pivot_node_id: pivotNodeId,
+        ...(pivotNodeId ? { pivot_node_id: pivotNodeId } : {}),
         title: slug,
         hypothesis,
         decision_content: decisionContent,
@@ -268,19 +266,17 @@ export function wireWhatIfStepModal(): void {
 
       const editNodeId = nodeIdInput?.value.trim().replace(/^#/, "") || "";
       const detail = getResolvedWhatIfDetails().find((d) => d.branch_id === branchId);
-      const targetNodeId =
-        targetSelect?.value.trim() ||
-        detail?.pivot_node_id ||
-        wb.focusedNodeId ||
-        wb.SNAP?.scene.nodes[0]?.node_id ||
-        "";
+      // The target the form shows, else the branch's own pivot; else the step links to nothing.
+      const targetNodeId = targetSelect?.value.trim() || detail?.pivot_node_id || "";
       const relation = (relationSelect?.value.trim() || "causes") as WhatIfStepRelationKind;
       const nodeType = typeSelect?.value.trim() || "outcome";
       const content =
         contentInput?.value.trim() ||
-        (wb.currentLang === "zh"
-          ? `基于 ${targetNodeId} 的后续推演节点`
-          : `Counterfactual step derived from ${targetNodeId}`);
+        (targetNodeId
+          ? wb.currentLang === "zh"
+            ? `基于 ${targetNodeId} 的后续推演节点`
+            : `Counterfactual step derived from ${targetNodeId}`
+          : t("whatif.stepFallback"));
 
       whatifStepModal.classList.remove("open");
       await callIpc("upsert_what_if_node", {

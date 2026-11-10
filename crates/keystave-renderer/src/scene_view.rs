@@ -25,7 +25,8 @@ pub struct FrameTelemetry {
     pub frame_time_micros: u128,
     pub node_count: usize,
     pub edge_count: usize,
-    /// Nodes the vault already knew at the scrubber (`recorded_at <= scrubber`), all nodes when live.
+    /// Nodes the scrubber shows, all nodes when live: recorded on or before its day and, when they
+    /// have an event time, happened on or before it (the `as_of_time` filter, storage-and-schema §5).
     pub active_visible_nodes_at_scrubber: usize,
     /// Nodes falsified now but still standing at the scrubber (`invalidated_at > scrubber`).
     pub restored_falsified_nodes_at_scrubber: usize,
@@ -90,7 +91,11 @@ impl SceneView {
                 visible += 1;
                 continue;
             }
-            if date_to_day_index(&node.recorded_at) > scrubber_day {
+            let happened_later = node
+                .event_time
+                .as_deref()
+                .is_some_and(|t| date_to_day_index(t) > scrubber_day);
+            if date_to_day_index(&node.recorded_at) > scrubber_day || happened_later {
                 continue;
             }
             visible += 1;
@@ -124,4 +129,58 @@ pub fn date_to_day_index(date_str: &str) -> f32 {
     let month: i32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     let day: i32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     ((year - 2000) * 10_000 + month * 100 + day) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use keystave_core::{NodeSpatialLayout, SceneLayout, Vec3};
+
+    use super::SceneView;
+
+    fn node(id: &str, event_time: Option<&str>, recorded_at: &str) -> NodeSpatialLayout {
+        NodeSpatialLayout {
+            node_id: id.to_string(),
+            branch_id: "main".to_string(),
+            case_id: "case".to_string(),
+            track: String::new(),
+            layer: 1,
+            node_type: "fact".to_string(),
+            status: "active".to_string(),
+            mesh_shape: String::new(),
+            event_time: event_time.map(str::to_string),
+            recorded_at: recorded_at.to_string(),
+            invalidated_at: None,
+            content: String::new(),
+            line_number: 0,
+            sources: vec![],
+            pos_2d: Vec3::new(0.0, 0.0, 0.0),
+            pos_2_5d: Vec3::new(0.0, 0.0, 0.0),
+            pos_3d: Vec3::new(0.0, 0.0, 0.0),
+        }
+    }
+
+    /// The scrubber count follows the `as_of_time` filter: a node must be both recorded and
+    /// (when dated) have happened by the scrubber's day, like the canvas draws it.
+    #[test]
+    fn the_scrubber_counts_nodes_known_and_happened_by_its_day() {
+        let scene = SceneLayout {
+            nodes: vec![
+                node("known-and-happened", Some("2026-06-10"), "2026-06-12"),
+                node("recorded-later", Some("2026-06-10"), "2026-07-01"),
+                node("happens-later", Some("2026-06-20"), "2026-06-01"),
+                node("undated", None, "1970-01-01T00:00:00Z"),
+                node("recorded-that-day", None, "2026-06-15T09:30:00Z"),
+            ],
+            edges: vec![],
+            entity_ribbons: BTreeMap::new(),
+            compute_elapsed_micros: 0,
+        };
+        let mut view = SceneView::new(640, 360);
+        assert_eq!(view.step(&scene, 0.0).active_visible_nodes_at_scrubber, 5);
+
+        view.set_scrubber_timestamp(Some("2026-06-15".to_string()));
+        assert_eq!(view.step(&scene, 0.0).active_visible_nodes_at_scrubber, 3);
+    }
 }

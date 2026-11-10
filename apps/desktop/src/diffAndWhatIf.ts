@@ -248,10 +248,7 @@ export function resolveWhatIfBranchesByPivot(
           break;
         }
       }
-      if (!pivotId) {
-        const firstMain = sceneNodes.find((n) => !n.branch_id || n.branch_id === "main");
-        pivotId = firstMain ? firstMain.node_id.replace(/^#/, "") : "";
-      }
+      // No step links outside the branch: it has no pivot, rather than an unrelated first node.
       const firstNode = branchNodes[0];
       detailMap.set(branchId, {
         branch_id: branchId,
@@ -276,6 +273,23 @@ export function resolveWhatIfBranchesByPivot(
   }
 
   return { details, byPivotNodeId };
+}
+
+/**
+ * The pivot the create-what-if form starts on (without `#`): the node it was opened from, else the
+ * focused node, each only when it is a mainline node; else none, so the user picks one ([PIT-37]).
+ */
+export function resolveWhatIfFormPivot(
+  requested: string | null | undefined,
+  focused: string | null | undefined,
+  mainNodeIds: readonly string[],
+): string {
+  const mainIds = new Set(mainNodeIds.map((id) => id.replace(/^#/, "")));
+  for (const candidate of [requested, focused]) {
+    const clean = (candidate ?? "").trim().replace(/^#/, "");
+    if (clean && mainIds.has(clean)) return clean;
+  }
+  return "";
 }
 
 /**

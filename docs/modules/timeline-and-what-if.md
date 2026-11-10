@@ -1,7 +1,7 @@
 # Timeline & What-If
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: `workbench.test.ts`: dock markup and open-state machine, timeline tick mapping and playhead, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
+- **Tests**: `workbench.test.ts`: dock markup and open-state machine, timeline points from the scene, timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
 - **Related**:
   - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
   - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
@@ -53,13 +53,12 @@ Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bot
 
 ### 3.1 Points and ruler
 
-`renderAeonTimelineRuler(scrubber_timestamp)` runs on every snapshot (`workspaceSync.ts`) and rebuilds `wb.timelinePoints`:
+`renderAeonTimelineRuler(scrubber_timestamp)` runs on every snapshot (`workspaceSync.ts`) and rebuilds `wb.timelinePoints` with `buildTimelinePoints`, from the scene's nodes alone (all branches included):
 
-- one point per distinct date among the scene's nodes: `event_time` (else `recorded_at`) and `invalidated_at`, all branches included;
-- five fixed dates (2026-06-17 … 2026-06-26) hardcoded in `computeDynamicTimelinePoints`, present even when no node has them;
+- one point per day (`YYYY-MM-DD`) on which a node happened (`event_time`, else `recorded_at`) or was invalidated (`invalidated_at`), oldest first. A node with no date at all (`recorded_at` `1970-01-01`) gets no point of its own;
 - a final live point (`date: null`, label 最新 / Latest).
 
-Each dated point counts facts, decisions (`decision` + `outcome`), other nodes, and invalidations. Its summary is the `TIMELINE_SUMMARIES_I18N` entry for that date, else the first node's content without its id and `@` tokens (`formatTimelineItemSummary`), else 展示当前全部进展与结论. The live point's counts are a fixed 40 / 30 / 30 % split of all nodes, not real counts.
+Each dated point counts facts, decisions (`decision` + `outcome`), other nodes, and invalidations. Its summary is the first node's content without its id and `@` tokens (`formatTimelineItemSummary`), else 展示当前全部进展与结论. The live point counts every node by the same types, and the `falsified` ones.
 
 `#aeon-timeline-ticks` holds one `.aeon-tick-item` per point (date, density bars, two-line summary); it is rebuilt only when `lastTimelineRulerSignature` changes. Hovering a tick shows `#timeline-hover-popover` with the date, the counts and up to six node chips.
 
@@ -83,7 +82,7 @@ Any manual move stops playback. `#time-scrubber-input` is an invisible range inp
 
 ### 3.4 What the canvas shows at a date
 
-`sceneStatic.ts` decides per node. A node is shown at scrubber date *d* unless both its `event_time` and its `recorded_at` are after *d*; a node without `event_time` always shows. A `falsified` node whose `invalidated_at` is after *d* draws as `active`. This rule is looser than the `as_of_time` predicate in [storage-and-schema.md §5](../architecture/storage-and-schema.md) (both dates must be on or before *d*) and differs from the host's count in the metrics strip (`recorded_at` only), so the canvas can show a node the vault did not yet know ([PIT-36](../engineering/pitfalls-playbook.md)).
+`sceneStatic.ts` and `sceneBounds.ts` decide per node with `isNodeKnownAsOf` (`canvas/asOfTime.ts`), the `as_of_time` filter of [storage-and-schema.md §5](../architecture/storage-and-schema.md) compared by day: a node shows at scrubber date *d* when its `recorded_at` is on or before *d* and its `event_time`, if any, is too. A `falsified` node whose `invalidated_at` is after *d* draws as `active` (`statusAsOf`). The host's count in the metrics strip (`active_visible_nodes_at_scrubber`, `scene_view.rs`) applies the same filter to every scene node, whatever the branch view ([PIT-36](../engineering/pitfalls-playbook.md)).
 
 Layout slots depend only on branch visibility, never on the scrubber, so nodes fade in place instead of reflowing. Each frame `stepNodeTemporalTransition` (`canvas/nodeTemporal.ts`) eases the node's entry in `wb.nodeTemporalStateMap` (key `<id>::<branch>`):
 
@@ -97,7 +96,7 @@ Edges take the lower presence and the higher pulse of their endpoints (`edgeStyl
 
 ### 4.1 Branch list
 
-`getResolvedWhatIfDetails` (`whatIfModel.ts`) returns the host's `overview.what_if_details`, plus an inferred entry for any branch in `overview.branches` that has none (pivot: the first node a step links to outside the branch, else the scene's first mainline node; title: the slug). `getOrderedWhatIfBranchIds` orders branches as `overview.branches`, then the details, then node branch ids; that order sets colors (§5.1) and lane order (§5.3).
+`getResolvedWhatIfDetails` (`whatIfModel.ts`) returns the host's `overview.what_if_details`, plus an inferred entry for any branch in `overview.branches` that has none (pivot: the first node a step links to outside the branch, else none, so it gets no `⑂ N` badge; title: the slug). `getOrderedWhatIfBranchIds` orders branches as `overview.branches`, then the details, then node branch ids; that order sets colors (§5.1) and lane order (§5.3).
 
 ### 4.2 View modes
 
@@ -132,8 +131,9 @@ Clicking a card selects its branch and frames it; hovering a card sets `wb.hover
 
 ### 4.6 Modals
 
-- `#create-whatif-modal` (`openCreateWhatIfModal(pivot?)`, submit in `wireCreateWhatIfModal`): pivot select of mainline nodes (`#whatif-pivot-select`, preselecting the given node, else the focused one, else the first mainline node), slug (`#whatif-slug-input`, default `plan-<pivot>-<n>`, reduced to lowercase letters, digits, CJK, `_` and `-`, previewed in `#whatif-branch-preview`), and prefilled hypothesis and decision fields. Submit calls `create_what_if_branch` (title = slug), selects the `what-if` tab, opens and pins the dock, and frames the new branch.
-- `#whatif-step-modal` (`openWhatIfStepModal({ branchId, editNodeId, defaultTargetNodeId, defaultRelation })`): uses the given branch, else the active one, else the first; with no branch at all it opens the create modal instead. The target select lists the branch's steps ([沙盒]) and then the case's mainline nodes ([主线]); relation is `causes` / `supports` / `depends_on` / `falsifies` / `supersedes` (an edited step's own relation comes from `resolveCounterfactualStepRelation`); type defaults to `outcome`. Submit calls `upsert_what_if_node`.
+- `#create-whatif-modal` (`openCreateWhatIfModal(pivot?)`, submit in `wireCreateWhatIfModal`): pivot select of mainline nodes (`#whatif-pivot-select`, preselecting the given node, else the focused one when it is a mainline node, `resolveWhatIfFormPivot`; else an empty 选择分叉起点节点… option), slug (`#whatif-slug-input`, default `plan-<pivot>-<n>`, or `plan-<n>` without a pivot, reduced to lowercase letters, digits, CJK, `_` and `-`, previewed in `#whatif-branch-preview`), and empty hypothesis and decision fields whose placeholders show examples. Submit calls `create_what_if_branch` (title = slug), selects the `what-if` tab, opens and pins the dock, and frames the new branch.
+  - With no pivot chosen while mainline nodes exist, submit toasts `whatif.pivotRequired` and keeps the modal open; with none to choose it sends no `pivot_node_id`. An empty decision sends 平行分支行动结论 (`whatif.decisionFallback`).
+- `#whatif-step-modal` (`openWhatIfStepModal({ branchId, editNodeId, defaultTargetNodeId, defaultRelation })`): uses the given branch, else the active one, else the first; with no branch at all it opens the create modal instead. The target select lists the branch's steps ([沙盒]) and then the case's mainline nodes ([主线]); relation is `causes` / `supports` / `depends_on` / `falsifies` / `supersedes` (an edited step's own relation comes from `resolveCounterfactualStepRelation`); type defaults to `outcome`. Submit calls `upsert_what_if_node` with the selected target, else the branch's pivot, else no target (an unlinked step).
 
 ### 4.7 Sandbox bar in the document drawer
 

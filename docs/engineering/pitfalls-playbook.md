@@ -265,18 +265,18 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-35] A falsification, capture or new case dated a day unrelated to it
 - **Cause**: Undated write paths filled in a calendar literal, backdating writes and corrupting every `as_of_time` snapshot in between.
-- **Rule**: A write that names no date is dated `keystave_core::local_today()`; no calendar literal in non-test write paths ([storage-and-schema.md](../architecture/storage-and-schema.md)).
-- **Guard**: `crates/keystave-core/tests/write_dates.rs` and `crates/keystave-renderer/tests/write_dates.rs`.
+- **Rule**: A write that names no date is dated `keystave_core::local_today()`, and the HUD's dates come from `localDateString()` (`src/lib/localDate.ts`), never the UTC day of `toISOString()`; no calendar literal in non-test write paths ([storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `crates/keystave-core/tests/write_dates.rs` and `crates/keystave-renderer/tests/write_dates.rs`; `workbench.test.ts` "HUD dates follow the local calendar, not UTC (PIT-35)" and "HUD runtime code dates writes locally and never targets the scene's first node (PIT-35, PIT-37)".
 
 ### [PIT-36] The time scrubber shows what had happened, not what was known
 - **Cause**: No write set the transaction time, so `recorded_at` fell back to the event time, and rewrites dropped `(recorded @…)`.
-- **Rule**: Every write resolves `recorded_at` with `keystave_core::resolve_recorded_at`: caller's value, else today for a new node, else the first recorded date ([storage-and-schema.md](../architecture/storage-and-schema.md)).
-- **Guard**: `crates/keystave-core/tests/write_dates.rs` (`a_new_node_is_recorded_on_the_day_it_is_written`, `rewriting_a_node_keeps_the_day_it_was_first_recorded`, …).
+- **Rule**: Every write resolves `recorded_at` with `keystave_core::resolve_recorded_at`: caller's value, else today for a new node, else the first recorded date ([storage-and-schema.md](../architecture/storage-and-schema.md)). The canvas (`isNodeKnownAsOf`) and the host's scrubber count apply the §5 `as_of_time` filter: recorded and, when dated, happened by the scrubber's day ([timeline-and-what-if.md §3.4](../modules/timeline-and-what-if.md)).
+- **Guard**: `crates/keystave-core/tests/write_dates.rs` (`a_new_node_is_recorded_on_the_day_it_is_written`, `rewriting_a_node_keeps_the_day_it_was_first_recorded`, …); `scene_view.rs` `the_scrubber_counts_nodes_known_and_happened_by_its_day`; `workbench.test.ts` "the canvas shows a node at a scrubber date only once it was recorded and had happened (storage §5, PIT-36)".
 
 ### [PIT-37] A write with no target lands in the starter sample
 - **Cause**: Untargeted writes fell back to the sample's ids (`2025-w-partnership`, `#f-101`, `#prin-001`), recreating a deleted sample.
-- **Rule**: `WorkbenchController::implicit_target_case` (open case, first case, inbox) is the only fallback; a missing pivot, derivation or citation stays empty, in host and HUD ([storage-and-schema.md](../architecture/storage-and-schema.md)).
-- **Guard**: `implicit_targets.rs`; `workbench.test.ts` "HUD runtime code never falls back to the starter sample's ids (PIT-37)".
+- **Rule**: `WorkbenchController::implicit_target_case` (open case, first case, inbox) is the only fallback; a missing pivot, derivation or citation stays empty, in host and HUD. A HUD form with nothing to target asks or sends nothing, never the scene's first node, and the assistant reports only ids the host wrote ([storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Guard**: `implicit_targets.rs`; `workbench.test.ts` "HUD runtime code never falls back to the starter sample's ids (PIT-37)" and "writes with no target stay empty instead of using a sample id or the first node (PIT-37)".
 
 ### [PIT-38] A file saved in another editor never reaches the canvas
 - **Cause**: Nothing started the vault watcher, `sync_all` kept deleted files indexed, and an empty principles file re-indexed on every sync.

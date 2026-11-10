@@ -1,4 +1,5 @@
 import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { localDateString } from "./lib/localDate.ts";
 import {
   Decoration,
   type DecorationSet,
@@ -849,7 +850,7 @@ export function resolveKeystaveEditorCompletions(
     const replaceFromOffset = linePrefix.lastIndexOf("@");
     const rawQuery = atMatch[1];
     const query = rawQuery.toLowerCase();
-    const today = ctx.today || new Date().toISOString().slice(0, 10);
+    const today = ctx.today || localDateString();
     const candidates: KeystaveCompletionItem[] = [
       {
         kind: "entity_or_date",

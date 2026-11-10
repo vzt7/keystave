@@ -1,10 +1,11 @@
 // Timeline dock: keyframes, ruler, scrubber and playback.
+import { dayOf } from "../canvas/asOfTime.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
-import { t, TIMELINE_SUMMARIES_I18N } from "../core/i18n.ts";
+import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import type { TimelineKeyframePoint } from "../core/types.ts";
+import type { NodeSpatialLayout, TimelineKeyframePoint } from "../core/types.ts";
 
 let timelinePlayTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -19,111 +20,105 @@ export function formatTimelineItemSummary(rawContent: string, fallbackSummary: s
   return cleaned || fallbackSummary;
 }
 
-function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
-  const dateMap = new Map<
-    string,
-    {
-      factCount: number;
-      noteCount: number;
-      decisionCount: number;
-      falsifiedCount: number;
-      nodeIds: string[];
-      firstContent: string;
-    }
-  >();
+/** The scene fields the timeline reads. */
+export type TimelineSourceNode = Pick<
+  NodeSpatialLayout,
+  "node_id" | "node_type" | "status" | "event_time" | "recorded_at" | "invalidated_at" | "content"
+>;
 
-  for (const d of ["2026-06-17", "2026-06-18", "2026-06-19", "2026-06-20", "2026-06-26"]) {
-    dateMap.set(d, {
-      factCount: 0,
-      noteCount: 0,
-      decisionCount: 0,
-      falsifiedCount: 0,
-      nodeIds: [],
-      firstContent: "",
+/** `recorded_at` of a node with no date at all (storage-and-schema.md §2.1): not a day anything happened. */
+const UNDATED_RECORDED_DAY = "1970-01-01";
+
+interface TimelineDayTally {
+  factCount: number;
+  noteCount: number;
+  decisionCount: number;
+  falsifiedCount: number;
+  nodeIds: Set<string>;
+  firstContent: string;
+}
+
+function emptyDayTally(): TimelineDayTally {
+  return { factCount: 0, noteCount: 0, decisionCount: 0, falsifiedCount: 0, nodeIds: new Set(), firstContent: "" };
+}
+
+/** Adds one node of `nodeType` to `tally`. Tallies are local accumulators: one pass, no copies, for 10k-node scenes. */
+function countNodeType(tally: TimelineDayTally, nodeType: string): void {
+  if (nodeType === "fact") tally.factCount += 1;
+  else if (nodeType === "decision" || nodeType === "outcome") tally.decisionCount += 1;
+  else tally.noteCount += 1;
+}
+
+function noteNode(tally: TimelineDayTally, nodeId: string, content: string): void {
+  tally.nodeIds.add(nodeId);
+  if (!tally.firstContent) tally.firstContent = content;
+}
+
+/**
+ * The timeline's points, from the scene alone: one per day on which a node happened (`event_time`,
+ * else `recorded_at`) or was invalidated, oldest first, then the live point (`date: null`) with
+ * the counts of every node and the falsified ones. Undated nodes get no day of their own.
+ */
+export function buildTimelinePoints(
+  nodes: readonly TimelineSourceNode[],
+  labels: { liveTick: string; liveSummary: string },
+): TimelineKeyframePoint[] {
+  const days = new Map<string, TimelineDayTally>();
+  const tallyOn = (day: string): TimelineDayTally => {
+    const existing = days.get(day);
+    if (existing) return existing;
+    const created = emptyDayTally();
+    days.set(day, created);
+    return created;
+  };
+  const live = emptyDayTally();
+
+  for (const n of nodes) {
+    const nodeId = `#${n.node_id.replace(/^#/, "")}`;
+    const happened = dayOf(n.event_time || n.recorded_at || "");
+    if (happened && happened !== UNDATED_RECORDED_DAY) {
+      const tally = tallyOn(happened);
+      noteNode(tally, nodeId, n.content);
+      countNodeType(tally, n.node_type);
+    }
+    if (n.invalidated_at) {
+      const tally = tallyOn(dayOf(n.invalidated_at));
+      noteNode(tally, nodeId, n.content);
+      tally.falsifiedCount += 1;
+    }
+    countNodeType(live, n.node_type);
+    if (n.status === "falsified") live.falsifiedCount += 1;
+  }
+
+  const dated = Array.from(days.keys())
+    .sort()
+    .map((day): TimelineKeyframePoint => {
+      const tally = days.get(day)!;
+      return {
+        date: day,
+        label: day.length >= 10 ? day.slice(5, 10) : day,
+        summary: formatTimelineItemSummary(tally.firstContent, labels.liveSummary),
+        factCount: tally.factCount,
+        noteCount: tally.noteCount,
+        decisionCount: tally.decisionCount,
+        falsifiedCount: tally.falsifiedCount,
+        nodeIds: Array.from(tally.nodeIds),
+      };
     });
-  }
 
-  if (wb.SNAP?.scene?.nodes) {
-    for (const n of wb.SNAP.scene.nodes) {
-      const d = n.event_time || n.recorded_at;
-      if (!d) continue;
-      let entry = dateMap.get(d);
-      if (!entry) {
-        entry = {
-          factCount: 0,
-          noteCount: 0,
-          decisionCount: 0,
-          falsifiedCount: 0,
-          nodeIds: [],
-          firstContent: "",
-        };
-        dateMap.set(d, entry);
-      }
-      const cleanId = `#${n.node_id.replace(/^#/, "")}`;
-      if (!entry.nodeIds.includes(cleanId)) {
-        entry.nodeIds.push(cleanId);
-      }
-      if (!entry.firstContent && n.content) {
-        entry.firstContent = n.content;
-      }
-      if (n.node_type === "fact") entry.factCount++;
-      else if (n.node_type === "decision" || n.node_type === "outcome") entry.decisionCount++;
-      else entry.noteCount++;
-
-      if (n.invalidated_at) {
-        let invEntry = dateMap.get(n.invalidated_at);
-        if (!invEntry) {
-          invEntry = {
-            factCount: 0,
-            noteCount: 0,
-            decisionCount: 0,
-            falsifiedCount: 0,
-            nodeIds: [],
-            firstContent: "",
-          };
-          dateMap.set(n.invalidated_at, invEntry);
-        }
-        invEntry.falsifiedCount++;
-        if (!invEntry.nodeIds.includes(cleanId)) {
-          invEntry.nodeIds.push(cleanId);
-        }
-      }
-    }
-  }
-
-  const sortedDates = Array.from(dateMap.keys()).sort();
-  const summaries = TIMELINE_SUMMARIES_I18N[wb.currentLang];
-  const points: TimelineKeyframePoint[] = sortedDates.map((d) => {
-    const info = dateMap.get(d)!;
-    const shortLabel = d.length >= 10 ? d.slice(5, 10) : d;
-    const summary =
-      summaries[d] ||
-      formatTimelineItemSummary(info.firstContent, t("timeline.liveSummary"));
-    return {
-      date: d,
-      label: shortLabel,
-      summary,
-      factCount: info.factCount,
-      noteCount: info.noteCount,
-      decisionCount: info.decisionCount,
-      falsifiedCount: info.falsifiedCount,
-      nodeIds: info.nodeIds,
-    };
-  });
-
-  const totalNodes = wb.SNAP?.scene?.nodes?.length ?? 0;
-  points.push({
-    date: null,
-    label: t("timeline.liveTick"),
-    summary: t("timeline.liveSummary"),
-    factCount: Math.max(1, Math.round(totalNodes * 0.4)),
-    noteCount: Math.max(1, Math.round(totalNodes * 0.3)),
-    decisionCount: Math.max(1, Math.round(totalNodes * 0.3)),
-    falsifiedCount: wb.SNAP?.overview?.falsified_nodes ?? 1,
-    nodeIds: ["ALL"],
-  });
-
-  return points;
+  return [
+    ...dated,
+    {
+      date: null,
+      label: labels.liveTick,
+      summary: labels.liveSummary,
+      factCount: live.factCount,
+      noteCount: live.noteCount,
+      decisionCount: live.decisionCount,
+      falsifiedCount: live.falsifiedCount,
+      nodeIds: ["ALL"],
+    },
+  ];
 }
 
 export function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefined) {
@@ -271,7 +266,10 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
 }
 
 export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
-  wb.timelinePoints = computeDynamicTimelinePoints();
+  wb.timelinePoints = buildTimelinePoints(wb.SNAP?.scene?.nodes ?? [], {
+    liveTick: t("timeline.liveTick"),
+    liveSummary: t("timeline.liveSummary"),
+  });
   const rulerEl = document.getElementById("aeon-timeline-ticks");
   if (!rulerEl) return;
 

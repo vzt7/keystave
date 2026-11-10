@@ -93,8 +93,9 @@ export interface PiRuntimeVaultContext {
 }
 
 export interface PiUpsertExecutionResult {
-  node_id: string;
-  node_type: string;
+  /** The node the write added, `null` when no new id shows in the scene (e.g. a rewrite). */
+  node_id: string | null;
+  node_type: string | null;
   file_path: string;
   markdown_line: string;
   mutation_id?: string;
@@ -109,7 +110,8 @@ export interface PiWhatIfExecutionResult {
 }
 
 export interface PiDistillExecutionResult {
-  principle_id: string;
+  /** The id the host gave the principle, `null` when its mutation names none. */
+  principle_id: string | null;
   title: string;
   content: string;
   derived_from: string[];
@@ -1178,21 +1180,23 @@ export class KeystavePiAgentRuntime {
         }
         if (!params.raw_text) throw new Error("Pass nodes, or raw_text for a plain-language note.");
         const res = await this.adapter.executeUpsert(params.raw_text, params.case_id);
+        const nodeId = res.node_id ? cleanId(res.node_id) : undefined;
         const details = {
           kind: "write_diff",
-          traceDetail: `${res.file_path} · #${cleanId(res.node_id)}`,
+          traceDetail: nodeId ? `${res.file_path} · #${nodeId}` : res.file_path,
           traceResult: `1 node woven · SQLite WAL synced`,
-          nodeId: cleanId(res.node_id),
-          nodeType: res.node_type,
+          nodeId,
+          nodeType: res.node_type ?? undefined,
           filePath: res.file_path,
           diffCode: res.markdown_line,
           mutationId: res.mutation_id,
         };
+        const woven = nodeId ? `Woven node #${nodeId}${res.node_type ? ` (${res.node_type})` : ""}` : "Woven";
         return {
           content: [
             {
               type: "text",
-              text: `Woven node #${cleanId(res.node_id)} (${res.node_type}) into ${res.file_path}: ${res.markdown_line}`,
+              text: `${woven} into ${res.file_path}: ${res.markdown_line}`,
             },
           ],
           details,
@@ -1302,23 +1306,29 @@ export class KeystavePiAgentRuntime {
         params: Static<typeof DistillParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
         const cleanSources = params.derived_from.map((id) => cleanId(id));
-        let committedId: string | undefined;
+        let committed = false;
+        let committedId: string | null = null;
         if (params.commit_immediately && this.adapter.executeDistillPrinciple) {
           const res = await this.adapter.executeDistillPrinciple({
             title: params.title,
             content: params.content,
             derived_from: cleanSources.map((id) => `#${id}`),
           });
+          committed = true;
           committedId = res.principle_id;
         }
         const details = {
           kind: "principle_draft",
           traceDetail: `sources=${cleanSources.map((s) => `#${s}`).join(",")} → principles/core-principles.md`,
-          traceResult: committedId ? `committed #${cleanId(committedId)}` : `draft ready`,
+          traceResult: committed
+            ? committedId
+              ? `committed #${cleanId(committedId)}`
+              : "committed"
+            : `draft ready`,
           principleTitle: params.title,
           principleContent: params.content,
           sourceNodes: cleanSources,
-          committed: Boolean(committedId),
+          committed,
         };
         return {
           content: [

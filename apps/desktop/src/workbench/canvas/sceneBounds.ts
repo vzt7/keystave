@@ -8,6 +8,7 @@ import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/dra
 import { getTerritoryPaddingConfig } from "../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import { computeProjectSpatialLayout, computeTargetNodeOffsetInTerritory } from "../layout/projectLayout.ts";
+import { isNodeKnownAsOf } from "./asOfTime.ts";
 import { getCustomNodePosKey } from "./customPositions.ts";
 
 export interface WorldBoundsBox {
@@ -450,7 +451,7 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     if (!shouldShowNodeInBranchView(n.branch_id, branchId, showAll)) {
       continue;
     }
-    if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
+    if (!isNodeKnownAsOf(n, scrubDate)) {
       continue;
     }
     let territoryKey = n.case_id;

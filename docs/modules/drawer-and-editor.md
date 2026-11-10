@@ -169,7 +169,7 @@ When the selection moves, `extractNodeIdAtCursorLine` finds the nearest `- [type
 - `- [` → `[fact]`, `[note]`, `[idea]`, `[decision]`, `[outcome]`, each with the active mode's label; typing filters by tag or label.
 - An indented `<-`, `->` or `!` (optionally after `- `) → `<- causes: #`, `<- supports: #`, `<- depends_on: #`, `-> links: #`, `! falsifies: #`, `! supersedes: #`.
 - `#` after a space, `:` or `(` → node ids of the current scene, matched on id or content, with a 34-character content snippet.
-- `@` → today's date, `@source: sources/` (only on an indented line) and the project's entity names.
+- `@` → today's date on the local calendar (`localDateString`, not UTC), `@source: sources/` (only on an indented line) and the project's entity names.
 
 The menu (`.cm-ks-autocomplete-menu`, 284px, appended to `body`) sits under the replaced text. `ArrowUp` / `ArrowDown` move, `Enter` or `Tab` accept, `Escape` closes it (the key still reaches the window-level `Esc` handler), and a mousedown on an item accepts it.
 
@@ -211,7 +211,8 @@ It also expands the drawer on the document view (leaving `preview` mode), marks 
 [`createDocModal.ts`](../../apps/desktop/src/workbench/editor/createDocModal.ts) wires `#create-doc-modal` (markup and layout: [hud-shell.md](hud-shell.md)), opened by `#new-case-btn` and `#new-source-btn`.
 
 - Switching the kind (`[data-doc-kind-tab]`) resets the title and slug defaults, swaps the hint and submit label (创建文档 / Create Document, 创建随写 / Create Note) and shows the source-only fields (linked case, body).
-- The slug follows the title until edited: lowercase ASCII words when there are at least 3 characters of them, else `<date>-<kind>-<n>`. `#new-doc-path-preview` shows `<project>/<cases|sources>/<slug>.md`.
+- Defaults come from `createDocDefaults` (`createDocModel.ts`), dated by the local calendar (`localDateString`): a case is `<date> 关键决策与因果复盘 #<n>` / `<date> Case Review #<n>` with slug `<date>-case-<n>` (`<date>-case` if cleared), a source `<date> 随写与会议原始记录 #<n>` / `<date> Field & Meeting Note #<n>` with slug `<date>-note-<n>` (`<date>-field-note` if cleared).
+- The slug follows the title until edited: lowercase ASCII words when there are at least 3 characters of them, else `<date>-<kind>-<n>`. `#new-doc-path-preview` shows `<project>/<cases|sources>/<slug>.md`, without the `<project>/` part while the snapshot names no project (`vaultPathLabel`; the mutation diff labels paths the same way).
 - Submit calls `create_markdown_file` (case: then centers the camera on the new territory) or `create_source_file` (source: an optional body under a dated heading, and the linked case), then opens the drawer on the document view.
 
 ## 10. Code map
@@ -230,6 +231,7 @@ It also expands the drawer on the document view (leaving `preview` mode), marks 
 | [`workbench/editor/citationModel.ts`](../../apps/desktop/src/workbench/editor/citationModel.ts) | Pure: citation parsing, a node's linked sources, extraction prompt |
 | [`workbench/editor/sourceCitations.ts`](../../apps/desktop/src/workbench/editor/sourceCitations.ts) | Opening citations, source bar, extraction popover |
 | [`workbench/editor/createDocModal.ts`](../../apps/desktop/src/workbench/editor/createDocModal.ts) | Create-document dialog behavior |
+| [`workbench/editor/createDocModel.ts`](../../apps/desktop/src/workbench/editor/createDocModel.ts) | Pure: create-document defaults, project-relative path labels |
 | [`codemirrorKeystavePlugin.ts`](../../apps/desktop/src/codemirrorKeystavePlugin.ts) | Pure token scanner, live-preview pills, cursor node lookup, completion resolver |
 | [`frontmatterParser.ts`](../../apps/desktop/src/frontmatterParser.ts) | Pure frontmatter split and lossless reassembly |
 | [`styles/drawer-editor.css`](../../apps/desktop/src/styles/drawer-editor.css) | Drawer, grip, head, views, editor, pills, autocomplete, diff and source bar styles (tokens: [DESIGN.md](../../DESIGN.md)) |

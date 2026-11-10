@@ -2,6 +2,7 @@
 import {
   filterAndOverlayCounterfactualScene,
   resolveCounterfactualStepRelation,
+  resolveWhatIfFormPivot,
   type WhatIfStepRelationKind,
 } from "../../diffAndWhatIf.ts";
 import { escapeHtml } from "../core/dom.ts";
@@ -22,41 +23,46 @@ export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
   const decInput = document.getElementById("whatif-decision-input") as HTMLInputElement | null;
 
   const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
-  const targetCleanPivot = (defaultPivotNodeId || wb.focusedNodeId || mainNodes[0]?.node_id || "")
-    .replace(/^#/, "");
+  const targetCleanPivot = resolveWhatIfFormPivot(
+    defaultPivotNodeId,
+    wb.focusedNodeId,
+    mainNodes.map((n) => n.node_id),
+  );
 
   if (pivotSelect) {
-    pivotSelect.innerHTML = mainNodes
-      .map((n) => {
-        const cid = n.node_id.replace(/^#/, "");
-        const selected = cid === targetCleanPivot ? "selected" : "";
-        const shortText = n.content.length > 42 ? `${n.content.slice(0, 42)}…` : n.content;
-        return `<option value="#${escapeHtml(cid)}" ${selected}>#${escapeHtml(cid)} · ${escapeHtml(shortText)}</option>`;
-      })
-      .join("");
+    // Without a node to start from, the form asks for one instead of preselecting the first.
+    const placeholder =
+      mainNodes.length > 0
+        ? `<option value="" ${targetCleanPivot ? "" : "selected"}>${escapeHtml(t("whatif.pivotPlaceholder"))}</option>`
+        : "";
+    pivotSelect.innerHTML =
+      placeholder +
+      mainNodes
+        .map((n) => {
+          const cid = n.node_id.replace(/^#/, "");
+          const selected = cid === targetCleanPivot ? "selected" : "";
+          const shortText = n.content.length > 42 ? `${n.content.slice(0, 42)}…` : n.content;
+          return `<option value="#${escapeHtml(cid)}" ${selected}>#${escapeHtml(cid)} · ${escapeHtml(shortText)}</option>`;
+        })
+        .join("");
     upgradeSelectToCustomSelect(pivotSelect);
     refreshAllCustomSelects();
   }
 
   const nextIdx = (getResolvedWhatIfDetails().length || 0) + 1;
-  const defaultSlug = `plan-${targetCleanPivot}-${nextIdx}`;
+  const defaultSlug = targetCleanPivot ? `plan-${targetCleanPivot}-${nextIdx}` : `plan-${nextIdx}`;
   if (slugInput) {
     slugInput.value = defaultSlug;
   }
   if (previewEl) {
     previewEl.textContent = `what-if/${defaultSlug}`;
   }
-  if (hypoInput && !hypoInput.value.trim()) {
-    hypoInput.value =
-      wb.currentLang === "zh"
-        ? `假设在 #${targetCleanPivot} 节点采取保守验证与双轨备份方案`
-        : `Assume a conservative dual-track validation at #${targetCleanPivot}`;
+  // The hypothesis and decision are the user's to write; the placeholders show examples.
+  if (hypoInput) {
+    hypoInput.value = "";
   }
-  if (decInput && !decInput.value.trim()) {
-    decInput.value =
-      wb.currentLang === "zh"
-        ? "分阶段签署里程碑协议并保留退路条款"
-        : "Sign staged milestone contract with fallback clause";
+  if (decInput) {
+    decInput.value = "";
   }
 
   modal.classList.add("open");

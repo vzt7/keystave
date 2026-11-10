@@ -1,5 +1,6 @@
-// Keys that reach the right drawer from the editor: one key press acts once
-// (docs/modules/hud-shell.md §4 rule 4, docs/modules/drawer-and-editor.md §6.2).
+// Input that reaches the right drawer from the editor and from body-level popovers: one key press
+// acts once (docs/modules/hud-shell.md §4 rule 4), and clicks in popovers the drawer opened keep a
+// `temporary` drawer open (docs/modules/drawer-and-editor.md §4).
 import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -88,6 +89,10 @@ function pressInEditor(key: string, init: KeyboardEventInit = {}): KeyboardEvent
   return ev;
 }
 
+function mousedownOn(target: Element): void {
+  target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+}
+
 /** Types `text` at the cursor with the editor focused, as a keystroke would. */
 function typeInFocusedEditor(text: string): void {
   view.focus();
@@ -142,4 +147,40 @@ test("Shift-Mod-k deletes the editor line without toggling the assistant", () =>
   expect(view.state.doc.toString()).toBe("second");
   expect(wb.rightPanelView).toBe("doc");
   expect(wb.canvasDrawerState).toBe("expanded");
+});
+
+test("a mousedown on an autocomplete item applies it and keeps a temporary drawer open", () => {
+  typeInFocusedEditor("- [");
+  const item = document.querySelector<HTMLElement>(".cm-ks-autocomplete-menu .cm-ks-ac-item");
+  if (!item) throw new Error("autocomplete menu did not open");
+
+  mousedownOn(item);
+
+  expect(view.state.doc.toString()).toMatch(/^- \[\w+\]/);
+  expect(wb.canvasDrawerState).toBe("expanded");
+});
+
+test.each(["#agent-conversation-menu .ap-conv-item", "#source-extract-confirm-popover button"])(
+  "a mousedown in %s keeps a temporary drawer open",
+  (selector) => {
+    const target = document.querySelector(selector);
+    if (!target) throw new Error(`${selector} missing`);
+
+    mousedownOn(target);
+
+    expect(wb.canvasDrawerState).toBe("expanded");
+  },
+);
+
+test("a mousedown on the canvas still closes a temporary drawer and spares a pinned one", () => {
+  const canvas = document.getElementById("test-canvas-surface");
+  if (!canvas) throw new Error("canvas missing");
+
+  wb.rightDrawerState = { ...wb.rightDrawerState, expandMode: "pinned", lastExpandMode: "pinned" };
+  mousedownOn(canvas);
+  expect(wb.canvasDrawerState).toBe("expanded");
+
+  wb.rightDrawerState = { ...wb.rightDrawerState, expandMode: "temporary", lastExpandMode: "temporary" };
+  mousedownOn(canvas);
+  expect(wb.canvasDrawerState).toBe("closed");
 });

@@ -270,8 +270,8 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-36] The time scrubber shows what had happened, not what was known
 - **Cause**: No write set the transaction time, so `recorded_at` fell back to the event time, and rewrites dropped `(recorded @…)`.
-- **Rule**: Every write resolves `recorded_at` with `keystave_core::resolve_recorded_at`: caller's value, else today for a new node, else the first recorded date ([storage-and-schema.md](../architecture/storage-and-schema.md)).
-- **Guard**: `crates/keystave-core/tests/write_dates.rs` (`a_new_node_is_recorded_on_the_day_it_is_written`, `rewriting_a_node_keeps_the_day_it_was_first_recorded`, …).
+- **Rule**: Every write resolves `recorded_at` with `keystave_core::resolve_recorded_at`: caller's value, else today for a new node, else the first recorded date ([storage-and-schema.md](../architecture/storage-and-schema.md)). The canvas (`isNodeKnownAsOf`) and the host's scrubber count apply the §5 `as_of_time` filter: recorded and, when dated, happened by the scrubber's day ([timeline-and-what-if.md §3.4](../modules/timeline-and-what-if.md)).
+- **Guard**: `crates/keystave-core/tests/write_dates.rs` (`a_new_node_is_recorded_on_the_day_it_is_written`, `rewriting_a_node_keeps_the_day_it_was_first_recorded`, …); `scene_view.rs` `the_scrubber_counts_nodes_known_and_happened_by_its_day`; `workbench.test.ts` "the canvas shows a node at a scrubber date only once it was recorded and had happened (storage §5, PIT-36)".
 
 ### [PIT-37] A write with no target lands in the starter sample
 - **Cause**: Untargeted writes fell back to the sample's ids (`2025-w-partnership`, `#f-101`, `#prin-001`), recreating a deleted sample.

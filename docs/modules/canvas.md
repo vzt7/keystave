@@ -299,6 +299,7 @@ Files under `workbench/canvas/` unless a path is given; the sections above name 
 | `detailCard/`, `expandedCard.ts`, `nodeCaption3d.ts`, `captions3d.ts` | Detail card; 3D node, territory and swimlane captions |
 | `selection.ts`, `nodeRenderModel.ts`, `interaction/`, `customPositions.ts` | Selection, spotlight, opacity, cursor; pointer handlers and hit tests; dragged positions |
 | `cameraFocus.ts`, `sceneBounds.ts`, `viewport.ts`, `canvasNavigation.ts` | Framing, settled viewport, persistence, jump return |
+| `asOfTime.ts` | Pure: which nodes the scrubber shows and their status then ([`timeline-and-what-if.md`](timeline-and-what-if.md) §3.4) |
 | `dimensionMorph.ts`, `viewDimension.ts`, `dimensionPrewarm.ts` | 2D ⇄ 3D morph |
 | `backdrop2dStyles.ts`, `cardStyles.ts`, `edgeStyles.ts`, `styleBlend.ts` | Built-in `backdrop2d`, `card`, `edge` style presets and their blend ([`canvas-themes.md`](canvas-themes.md) §5) |
 | `workbench/layout/` | Layout solver (`projectLayout.ts`, `territoryNodeOffsets.ts`), causal tiers, geometry and ports |

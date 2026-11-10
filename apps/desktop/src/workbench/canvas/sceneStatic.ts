@@ -36,6 +36,7 @@ import {
   computeProjectSpatialLayout,
   computeTargetNodeOffsetInTerritory,
 } from "../layout/projectLayout.ts";
+import { isNodeKnownAsOf, statusAsOf } from "./asOfTime.ts";
 import { getCustomNodePosKey } from "./customPositions.ts";
 import type {
   EdgeArchState3D,
@@ -282,14 +283,7 @@ function buildModeSceneStatic(
       snap.active_branch_id,
       wb.showAllWhatIfBranches,
     );
-    const isReachedAtScrubber =
-      isBranchVisible &&
-      !(
-        scrubDate &&
-        n.event_time &&
-        n.event_time > scrubDate &&
-        n.recorded_at > scrubDate
-      );
+    const isReachedAtScrubber = isBranchVisible && isNodeKnownAsOf(n, scrubDate);
 
     const localIdx = territoryLocalCounter.get(territoryKey) ?? 0;
     if (isBranchVisible) {
@@ -297,15 +291,7 @@ function buildModeSceneStatic(
       territoryTotals.set(territoryKey, localIdx + 1);
     }
 
-    let effectiveStatus = n.status;
-    if (
-      scrubDate &&
-      n.status === "falsified" &&
-      n.invalidated_at &&
-      n.invalidated_at > scrubDate
-    ) {
-      effectiveStatus = "active";
-    }
+    const effectiveStatus = statusAsOf(n, scrubDate);
 
     let meta = nodeStaticByKey.get(nodeKey);
     if (!meta) {

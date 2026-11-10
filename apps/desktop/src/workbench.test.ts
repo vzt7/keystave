@@ -8197,6 +8197,99 @@ test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", (
   assert.deepEqual(offenders, []);
 });
 
+test("the canvas shows a node at a scrubber date only once it was recorded and had happened (storage §5, PIT-36)", async () => {
+  const { dayOf, isNodeKnownAsOf, statusAsOf } = await import("./workbench/canvas/asOfTime.ts");
+  const node = (event_time: string | null, recorded_at: string, extra: { status?: string; invalidated_at?: string | null } = {}) => ({
+    status: extra.status ?? "active",
+    event_time,
+    recorded_at,
+    invalidated_at: extra.invalidated_at ?? null,
+  });
+
+  assert.equal(dayOf(" 2026-06-15T23:30:00Z"), "2026-06-15");
+  // Live shows everything.
+  assert.equal(isNodeKnownAsOf(node("2026-07-01", "2026-07-02"), null), true);
+  // Happened and recorded by the day.
+  assert.equal(isNodeKnownAsOf(node("2026-06-10", "2026-06-12"), "2026-06-15"), true);
+  // Written today about last month: the vault did not know it yet (the old `OR` rule showed it).
+  assert.equal(isNodeKnownAsOf(node("2026-06-10", "2026-07-01"), "2026-06-15"), false);
+  // Recorded early but dated later: it had not happened yet (the old rule showed it too).
+  assert.equal(isNodeKnownAsOf(node("2026-06-20", "2026-06-01"), "2026-06-15"), false);
+  // No event time: recorded_at alone decides, compared by day, so a timestamp on the day counts.
+  assert.equal(isNodeKnownAsOf(node(null, "2026-06-15T09:30:00Z"), "2026-06-15"), true);
+  assert.equal(isNodeKnownAsOf(node(null, "1970-01-01T00:00:00Z"), "2026-06-15"), true);
+  assert.equal(isNodeKnownAsOf(node(null, "2026-06-16"), "2026-06-15"), false);
+
+  // A falsification after the scrubber day is not yet in effect; on the day it is.
+  const falsified = node("2026-06-01", "2026-06-01", { status: "falsified", invalidated_at: "2026-06-20T08:00:00Z" });
+  assert.equal(statusAsOf(falsified, "2026-06-15"), "active");
+  assert.equal(statusAsOf(falsified, "2026-06-20"), "falsified");
+  assert.equal(statusAsOf(falsified, null), "falsified");
+
+  // Both canvas passes use the shared predicate instead of their own date comparisons.
+  for (const file of ["sceneStatic.ts", "sceneBounds.ts"]) {
+    const code = readFileSync(new URL(`./workbench/canvas/${file}`, import.meta.url), "utf8");
+    assert.match(code, /isNodeKnownAsOf\(n, scrubDate\)/, file);
+    assert.doesNotMatch(code, /recorded_at > scrubDate/, file);
+  }
+});
+
+test("timeline points come from the scene alone: no sample dates, real live counts", async () => {
+  const { buildTimelinePoints } = await import("./workbench/dock/timeline.ts");
+  const labels = { liveTick: "Latest", liveSummary: "All of it" };
+  const n = (
+    node_id: string,
+    node_type: string,
+    event_time: string | null,
+    recorded_at: string,
+    extra: { status?: string; invalidated_at?: string | null; content?: string } = {},
+  ) => ({
+    node_id,
+    node_type,
+    status: extra.status ?? "active",
+    event_time,
+    recorded_at,
+    invalidated_at: extra.invalidated_at ?? null,
+    content: extra.content ?? "",
+  });
+
+  // An empty vault has only the live point, with nothing counted.
+  assert.deepEqual(buildTimelinePoints([], labels), [
+    { date: null, label: "Latest", summary: "All of it", factCount: 0, noteCount: 0, decisionCount: 0, falsifiedCount: 0, nodeIds: ["ALL"] },
+  ]);
+
+  const points = buildTimelinePoints(
+    [
+      n("#f-1", "fact", "2026-09-01", "2026-09-02", { content: "Supplier slipped @entity:Acme @time:2026-09-01" }),
+      n("f-2", "fact", null, "2026-09-03T10:00:00Z", { status: "falsified", invalidated_at: "2026-09-05" }),
+      n("d-1", "decision", "2026-09-01", "2026-09-01"),
+      n("o-1", "outcome", "2026-09-03", "2026-09-03"),
+      n("n-1", "note", null, "1970-01-01T00:00:00Z", { content: "Undated thought" }),
+    ],
+    labels,
+  );
+  assert.deepEqual(
+    points.map((p) => p.date),
+    ["2026-09-01", "2026-09-03", "2026-09-05", null],
+    "one point per day something happened or was invalidated; no sample dates, no 1970 tick",
+  );
+  const [sep1, sep3, sep5, live] = points;
+  assert.deepEqual(
+    { label: sep1.label, summary: sep1.summary, facts: sep1.factCount, decisions: sep1.decisionCount, ids: sep1.nodeIds },
+    { label: "09-01", summary: "Supplier slipped", facts: 1, decisions: 1, ids: ["#f-1", "#d-1"] },
+  );
+  assert.deepEqual([sep3.factCount, sep3.decisionCount, sep3.noteCount], [1, 1, 0]);
+  assert.deepEqual([sep5.falsifiedCount, sep5.nodeIds], [1, ["#f-2"]]);
+  assert.deepEqual(
+    [live.factCount, live.noteCount, live.decisionCount, live.falsifiedCount, live.nodeIds],
+    [2, 1, 2, 1, ["ALL"]],
+    "the live point counts the scene, not a fixed 40/30/30 split",
+  );
+
+  const i18nSource = readFileSync(new URL("./workbench/core/i18n.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(i18nSource, /TIMELINE_SUMMARIES_I18N|2026-06-/, "no summaries keyed to sample dates");
+});
+
 test("agent conversation bar and menu: one switcher, one new button, a body-level menu", async () => {
   const { I18N } = await import("./browserEntry.ts");
   const panelStart = INDEX_HTML.indexOf('id="agent-panel-view"');

@@ -117,7 +117,7 @@ The sidebar is an absolutely positioned overlay beside the ribbon, so opening, h
 
 - **Pinned** (`data-sidebar-state="pinned"`): clicking a ribbon icon activates its tab and pins the sidebar; clicking the active tab's icon again collapses it. A ribbon icon is `.active` only while pinned. The canvas toolbar, the overview drawer, the bottom dock and the drawer in preview mode shift right by `--sidebar-width`; the canvas stays full width underneath.
 - **Collapsed** (`data-sidebar-state="collapsed"`): hovering a ribbon icon previews its tab (`data-sidebar-hover="true"`) without persisting it; leaving the ribbon and the sidebar hides it after 110 ms.
-- **Width**: `#sidebar-resize-handle` drags between `SIDEBAR_MIN_WIDTH` (180px) and `SIDEBAR_MAX_WIDTH` (420px); a double-click resets `SIDEBAR_DEFAULT_WIDTH` (248px). The width lives in `--sidebar-width` on `#ks-workspace`.
+- **Width**: `#sidebar-resize-handle` drags between `SIDEBAR_MIN_WIDTH` (180px) and `SIDEBAR_MAX_WIDTH` (420px); a double-click resets `SIDEBAR_DEFAULT_WIDTH` (248px). The width lives in `--sidebar-width` on `#ks-workspace`. `#ks-sidebar` uses `overflow-x: clip` so the handle's right protrusion never creates a horizontal scroll container or allows trackpad swipe shifts.
 - **Persistence**: `localStorage` key `keystave_left_sidebar_state_v1` (`SIDEBAR_STORAGE_KEY` in `core/hudModels.ts`) stores `widthPx`, `pinnedOpen`, `activeTab`, `folderFilter` and `collapsedFolders`.
 
 Hovering a list item shows the singleton `#ks-sidebar-tooltip`, which stays hidden while a list scrolls (`markSidebarScrolling`).

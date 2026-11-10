@@ -348,6 +348,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.equal(WORKBENCH_CSS.includes('.sidebar-resize-handle:hover::after'), false, "left sidebar resize divider uses 1px border without 2px pseudo-element overlay");
   // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 44px;`) that never squeezes canvas width
   assert.equal(WORKBENCH_CSS.includes("flex: 0 0 var(--sidebar-width"), false);
+  // Left sidebar uses `overflow-x: clip` to prevent horizontal scrolling or trackpad swipe shake from protruding resize handles
+  assert.ok(WORKBENCH_CSS.includes("overflow-x: clip;"));
   assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
   assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .aeon-scrubber-dock"));
   assert.ok(html.includes('id="canvas-help-btn"'));

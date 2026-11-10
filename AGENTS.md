@@ -73,7 +73,7 @@ Find the first row whose paths match the files you will change and read that doc
    - Update the doc that owns the paths you changed, in the same commit. A new module gets a doc under `docs/modules/` with an **Owns / Tests / Related** header and a row in §2.
    - One fact lives in one place: elsewhere, link it. Docs state the current behavior; history belongs in git and `docs/archive/`.
    - A recurring bug gets the next `PIT-NN` entry with its guard test.
-   - `python3 scripts/check-docs.py` must pass: links, file paths, identifiers, router coverage, the lists the code defines (MCP tools, IPC commands, modes, themes), and the size budget.
+   - `python3 scripts/check-docs.py` must pass: links and heading anchors, file paths, identifiers written in backticks, router coverage, the lists the code defines (MCP tools, IPC commands, modes, themes; full lists only in their owner doc), and the size budget (40KB per doc, 800 characters per line). A rule about code that does not exist yet is marked "(planned)".
 2. **Commit when the gates pass**, without waiting to be asked: inspect `git status` and `git diff --stat`, stage only task-relevant sources, tests and docs (never temporary files or secrets), use Conventional Commits (`feat(<scope>):`, `fix(<scope>):`, `docs(<scope>):`, `refactor(<scope>):`), and split orthogonal changes into separate commits.
 
 ---

@@ -5,12 +5,17 @@
 
 Exit status 1 lists every problem as `file:line: message`. Checks:
 
-- links: every relative Markdown link resolves to a file or folder.
+- links: every relative Markdown link resolves to a file or folder, and a `#anchor` to a heading.
 - paths: every file path written in backticks exists (vault paths and build outputs excepted).
 - router: every doc under docs/ outside archive/ and plans/ is linked from AGENTS.md §2,
   and every doc that §2 links exists.
 - registries: lists the code defines (MCP tools, Tauri commands, dispatch_ipc commands, built-in
-  modes, built-in canvas themes) match the doc that owns them.
+  modes, built-in canvas themes) match the doc that owns them, and only that doc lists them in full.
+- identifiers: every camelCase / snake_case / PascalCase / SCREAMING_CASE name, `#dom-id` and
+  `data-*` attribute written in backticks appears in the code (apps/, crates/, scripts/). A line
+  marked "(planned)" may name code that does not exist yet; EXTERNAL_NAMES lists names from
+  third-party APIs and protocols.
+- budgets: a doc stays under 40,000 bytes and its prose lines under 800 characters.
 
 docs/archive/ and docs/plans/ are records, not specs: only their links are checked.
 """
@@ -94,16 +99,35 @@ def prose_lines(text: str) -> list[tuple[int, str]]:
     return lines
 
 
+def heading_slugs(path: Path) -> set[str]:
+    """GitHub-style anchors of a Markdown file's headings."""
+    slugs: set[str] = set()
+    for _, line in prose_lines(path.read_text(encoding="utf-8")):
+        heading = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if not heading:
+            continue
+        text = re.sub(r"[`*\[\]()]", "", heading.group(1)).strip().lower()
+        slug = re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", text))
+        candidate, suffix = slug, 1
+        while candidate in slugs:
+            candidate, suffix = f"{slug}-{suffix}", suffix + 1
+        slugs.add(candidate)
+    return slugs
+
+
 def check_links(doc: str, text: str) -> list[Problem]:
     problems = []
     base = (ROOT / doc).parent
     for number, line in prose_lines(text):
         for match in LINK.finditer(line):
-            target = match.group(1).split("#", 1)[0]
-            if not target or re.match(r"^[a-z]+:", target):
+            target, _, anchor = match.group(1).partition("#")
+            if re.match(r"^[a-z]+:", target):
                 continue
-            if not (base / target).exists():
+            path = (base / target) if target else ROOT / doc
+            if not path.exists():
                 problems.append(Problem(doc, number, f"broken link: {target}"))
+            elif anchor and path.suffix == ".md" and anchor not in heading_slugs(path):
+                problems.append(Problem(doc, number, f"no heading for anchor: {target}#{anchor}"))
     return problems
 
 
@@ -250,17 +274,142 @@ def check_registry(registry: Registry) -> list[Problem]:
     return problems
 
 
+# ── Identifiers, size budgets, duplicated lists ─────────────────────────────────
+
+SOURCE_SUFFIXES = (".ts", ".tsx", ".rs", ".css", ".html", ".py", ".mjs", ".json", ".yml", ".yaml", ".toml")
+MAX_DOC_BYTES = 40_000
+MAX_LINE_CHARS = 800
+# Names from third-party APIs, protocols and the Web platform that docs may cite.
+EXTERNAL_NAMES = frozenset(
+    {
+        "asChild",
+        "allowPropagation",
+        "defaultPrevented",
+        "eventDetails",
+        "preventDefault",
+        "stopPropagation",
+        "setState",
+        "useDismiss",
+        "useDialogRoot",
+        "simplifySelection",
+        "useSyncExternalStore",
+        "requestAnimationFrame",
+        "getBoundingClientRect",
+        "scrollLeft",
+        "devicePixelRatio",
+        "premultipliedAlpha",
+        "inputRequests",
+        "inputResponses",
+        "requestState",
+        "resultType",
+        "supportedVersions",
+        "clientCapabilities",
+        "protocolVersion",
+        "serverInfo",
+        "readOnlyHint",
+        "destructiveHint",
+        "openWorldHint",
+        "max_tokens",
+        "max_completion_tokens",
+        "alwaysApply",
+        "webkitdirectory",
+        "release_date",
+        "tool_call",
+        "mcpServers",
+    }
+)
+IDENT_PATTERNS = (
+    re.compile(r"(?<![\w#.-])([a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)\b"),  # camelCase
+    re.compile(r"(?<![\w#.-])([A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*)\b"),  # PascalCase
+    re.compile(r"(?<![\w#.-])([a-z][a-z0-9]*_[a-z0-9_]+)\b"),  # snake_case
+    re.compile(r"(?<![\w#.-])([A-Z][A-Z0-9]*_[A-Z0-9_]+)\b"),  # SCREAMING_CASE
+    re.compile(r"(?<![\w&])#([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b"),  # DOM id with a hyphen
+    re.compile(r"(?<![\w-])(data-[a-z][a-z0-9-]*[a-z0-9])"),  # data attribute
+)
+PLANNED = "(planned)"
+NODE_ID = re.compile(r"^[a-z]+(?:-[a-z0-9]+)*-\d+$")  # sample node ids such as f-101, prin-001
+
+
+def source_corpus(files: list[str]) -> str:
+    parts = []
+    for f in files:
+        if f.startswith(("apps/", "crates/", "scripts/")) and f.endswith(SOURCE_SUFFIXES):
+            parts.append((ROOT / f).read_text(encoding="utf-8", errors="ignore"))
+    return "\n".join(parts)
+
+
+def in_code(name: str, corpus: str) -> bool:
+    if name in corpus:
+        return True
+    if name.startswith("data-"):  # also set through element.dataset.camelCase
+        head, *rest = name[len("data-") :].split("-")
+        return f"dataset.{head}{''.join(part.title() for part in rest)}" in corpus
+    return False
+
+
+def check_identifiers(doc: str, text: str, corpus: str) -> list[Problem]:
+    problems = []
+    seen: set[str] = set()
+    for number, line in prose_lines(text):
+        if PLANNED in line:  # a planned rule may name code that does not exist yet
+            continue
+        for match in INLINE_CODE.finditer(line):
+            token = match.group(1)
+            if PATH_TOKEN.match(token.strip()):
+                continue
+            for pattern in IDENT_PATTERNS:
+                for name in pattern.findall(token):
+                    if len(name) < 6 or name in EXTERNAL_NAMES or name in seen or NODE_ID.match(name):
+                        continue
+                    seen.add(name)
+                    if not in_code(name, corpus):
+                        problems.append(Problem(doc, number, f"`{name}` does not appear in the code"))
+    return problems
+
+
+def check_budget(doc: str, text: str) -> list[Problem]:
+    problems = []
+    size = len(text.encode("utf-8"))
+    if size > MAX_DOC_BYTES:
+        problems.append(Problem(doc, 1, f"{size} bytes, over the {MAX_DOC_BYTES} byte budget: split by owned paths or cut"))
+    for number, line in prose_lines(text):
+        if len(line) > MAX_LINE_CHARS:
+            problems.append(Problem(doc, number, f"line of {len(line)} characters, over {MAX_LINE_CHARS}"))
+    return problems
+
+
+def check_exclusive_lists(docs: list[str]) -> list[Problem]:
+    """A full list of the built-in modes or themes lives only in its owner doc."""
+    problems = []
+    for registry in REGISTRIES:
+        if registry.table_section is not None:
+            continue
+        ids = set(registry.code_ids())
+        for doc in docs:
+            if doc == registry.owner or is_unrouted(doc) or doc == "README.md":
+                continue
+            named = set(re.findall(r"`([a-z_]+)`", read(doc)))
+            if ids and ids <= named:
+                problems.append(Problem(doc, 1, f"lists every {registry.what}; link {registry.owner} instead"))
+    return problems
+
+
 def main() -> int:
     files = tracked_files()
     basenames = {Path(f).name for f in files}
     docs = doc_files(files)
+    corpus = source_corpus(files)
     problems: list[Problem] = []
     for doc in docs:
         text = (ROOT / doc).read_text(encoding="utf-8")
         problems += check_links(doc, text)
         if not is_unrouted(doc):
             problems += check_code_paths(doc, text, files, basenames)
+            if doc != "README.md":
+                problems += check_identifiers(doc, text, corpus)
+                problems += check_budget(doc, text)
     problems += check_router(docs)
+    problems += check_exclusive_lists(docs)
     for registry in REGISTRIES:
         problems += check_registry(registry)
 

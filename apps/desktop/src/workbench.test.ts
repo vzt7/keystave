@@ -700,11 +700,7 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
   assert.equal(runtime.getEndpointConfig().provider, "anthropic");
   assert.equal(runtime.getEndpointConfig().scope, "project");
 
-  const {
-    renderPiThinkingBlockHtml,
-    renderPiToolTraceBlockHtml,
-    renderRegisteredToolCards,
-  } = await import("./index.ts");
+  const { renderPiThinkingBlockHtml, renderPiToolTraceBlockHtml } = await import("./index.ts");
   const esc = (s: string) => s;
   const thinkingHtml = renderPiThinkingBlockHtml(diagTurn.thinkingText, "zh", esc);
   assert.ok(thinkingHtml.includes("<pi-thinking-block"));
@@ -719,8 +715,6 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
     esc,
   );
   assert.ok(traceHtml.includes("<pi-tool-message"));
-  const cardsHtml = renderRegisteredToolCards(whatIfTurn.toolDetails, "zh", esc);
-  assert.ok(cardsHtml.includes('data-pi-tool-renderer="keystave_branch_what_if"'));
 });
 
 test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening, 360° yaw orbit, and round-trip ground unprojection", async () => {
@@ -1733,12 +1727,11 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(Math.abs(clampedFar.topY - 260) <= 220 * 0.52 + 1e-6);
 
   // 9. Two-Layer Bottom Dock (`#aeon-scrubber-dock`):
-  //    - Layer 1: Left-side flat tiled feature tabs (`#bottom-dock-tabs`) + Center live preview (`#bottom-dock-preview`) + Right-side feature summary (`#bottom-dock-summary`, hidden when absent)
+  //    - Layer 1: Left-side flat tiled feature tabs (`#bottom-dock-tabs`) + Right-side feature summary (`#bottom-dock-summary`)
   //    - Layer 2: Slide-up feature content (`#bottom-dock-content-drawer`) that expands on hover, auto-closes on mouse leave when unclicked,
   //      pins open without closing on inside click, closes on outside click or Escape, and displays full non-truncated timeline item summaries.
   const {
     stepBottomDockOpenState,
-    resolveBottomDockTabSummary,
     formatTimelineItemSummary,
     resolveTimelineTickIndexFromRatio,
     computeTimelinePlayheadLeftPct,
@@ -1802,27 +1795,6 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   // Clicking outside bottom dock closes Layer 2 and clears the pin
   dockState = stepBottomDockOpenState(dockState, "click_outside");
   assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
-
-  assert.deepEqual(
-    resolveBottomDockTabSummary("timeline", {
-      timeline: "LIVE · HEAD · 当前全局认知截面",
-      emptyTab: "   ",
-    }),
-    {
-      hasSummary: true,
-      summaryText: "LIVE · HEAD · 当前全局认知截面",
-    },
-  );
-  assert.deepEqual(
-    resolveBottomDockTabSummary("emptyTab", {
-      timeline: "LIVE · HEAD · 当前全局认知截面",
-      emptyTab: "   ",
-    }),
-    {
-      hasSummary: false,
-      summaryText: "",
-    },
-  );
 
   // Full non-truncated timeline item summary (no 14-char hard slice)
   const fullSummary = formatTimelineItemSummary(

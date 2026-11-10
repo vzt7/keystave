@@ -1,48 +1,6 @@
 import { Icons } from "./icons.ts";
 import type { PiToolTraceEntry } from "./piAgentRuntime.ts";
 
-export interface PiToolRenderContext {
-  toolName: string;
-  details: any;
-  lang: "zh" | "en";
-  escapeHtml: (raw: string) => string;
-}
-
-export type PiToolCardRenderer = (ctx: PiToolRenderContext) => string;
-
-const toolRendererRegistry = new Map<string, PiToolCardRenderer>();
-
-/**
- * Registers a custom tool renderer following the `@earendil-works/pi-web-ui` `registerToolRenderer` contract.
- */
-export function registerToolRenderer(toolName: string, renderer: PiToolCardRenderer): void {
-  toolRendererRegistry.set(toolName, renderer);
-}
-
-export function getToolRenderer(toolName: string): PiToolCardRenderer | undefined {
-  return toolRendererRegistry.get(toolName);
-}
-
-export function renderRegisteredToolCards(
-  toolDetails: Array<{ toolName: string; details: any }>,
-  lang: "zh" | "en",
-  escapeHtml: (raw: string) => string,
-): string {
-  return toolDetails
-    .map((item) => {
-      const renderer = toolRendererRegistry.get(item.toolName);
-      if (!renderer || !item.details) return "";
-      return renderer({
-        toolName: item.toolName,
-        details: item.details,
-        lang,
-        escapeHtml,
-      });
-    })
-    .filter(Boolean)
-    .join("");
-}
-
 /**
  * Renders a collapsible `<pi-thinking-block>` following `@earendil-works/pi-web-ui`'s `ThinkingBlock` pattern.
  */
@@ -96,46 +54,6 @@ export function renderPiToolTraceBlockHtml(
     </details>
   </pi-tool-message>`;
 }
-
-// Register default Keystave Bi-Temporal Tool Renderers
-registerToolRenderer("keystave_upsert", ({ details, lang, escapeHtml }) => {
-  if (details?.kind !== "upsert_diff" && details?.kind !== "write_diff") return "";
-  const file = details.diffFile || details.filePath || "cases/active.md";
-  const line = details.diffLine || details.diffCode || "";
-  if (!line) return "";
-  return `<div class="ap-card tone-gold" data-pi-tool-renderer="keystave_upsert">
-    <div class="ap-card-head">
-      <span class="ap-card-title">${Icons.edit}<span>${escapeHtml(file)}</span></span>
-      <span class="ap-card-meta">${lang === "en" ? "Lossless AST Weave · SQLite <5ms" : "AST 无损织入 · SQLite <5ms"}</span>
-    </div>
-    <pre class="ap-diff">${escapeHtml(line)}</pre>
-  </div>`;
-});
-
-registerToolRenderer("keystave_branch_what_if", ({ details, lang, escapeHtml }) => {
-  if (details?.kind !== "what_if_proposal" || !details.branchSlug) return "";
-  const slug = details.branchSlug.startsWith("what-if/")
-    ? details.branchSlug
-    : `what-if/${details.branchSlug}`;
-  return `<div class="ap-card tone-indigo" data-pi-tool-renderer="keystave_branch_what_if">
-    <div class="ap-card-head">
-      <span class="ap-card-title">${Icons.gitBranch}<span>${lang === "en" ? "What-If proposal" : "What-If 分支提案"}</span></span>
-      <span class="ap-card-meta">${escapeHtml(slug)}</span>
-    </div>
-    <div class="ap-card-body">${escapeHtml(details.whatIfHypothesis || "")}</div>
-  </div>`;
-});
-
-registerToolRenderer("keystave_distill_principle", ({ details, lang, escapeHtml }) => {
-  if (details?.kind !== "principle_draft" || !details.principleTitle) return "";
-  return `<div class="ap-card tone-emerald" data-pi-tool-renderer="keystave_distill_principle">
-    <div class="ap-card-head">
-      <span class="ap-card-title">${Icons.scale}<span>${lang === "en" ? "Principle draft" : "原则草案"}</span></span>
-      <span class="ap-card-meta">principles/core-principles.md</span>
-    </div>
-    <div class="ap-card-body">${escapeHtml(details.principleTitle)}: ${escapeHtml(details.principleContent || "")}</div>
-  </div>`;
-});
 
 /**
  * Registers Light-DOM Custom Elements (`<pi-user-message>`, `<pi-assistant-message>`, `<pi-tool-message>`, `<pi-thinking-block>`)

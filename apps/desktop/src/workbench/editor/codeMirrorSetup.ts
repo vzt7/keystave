@@ -17,7 +17,6 @@ import { escapeHtml, formatNodeHumanBadge, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import { updateFloatingNodeInspector } from "../toolbar/toolbarUi.ts";
 import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./editorCore.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
@@ -127,7 +126,6 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
               statusEl.textContent = formatNodeHumanBadge(cleanId, 16);
               statusEl.title = `#${cleanId}`;
             }
-            updateFloatingNodeInspector();
             renderSourceAndProvenanceBar();
           }
         },
@@ -297,7 +295,6 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       pushJumpReturnPoint();
       setSingleCanvasNodeSelection(cleanNodeId, false);
       centerCameraOnNode(cleanNodeId);
-      updateFloatingNodeInspector();
       renderSourceAndProvenanceBar();
     } else if (kind === "source_ref") {
       pushJumpReturnPoint();

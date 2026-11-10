@@ -10,7 +10,6 @@ import { openCreateWhatIfModal, openWhatIfStepModal } from "../../dock/whatIfMod
 import { formatWhatIfFriendlyName, getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../../drawer/rightDrawer.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "../../editor/sourceCitations.ts";
-import { updateFloatingNodeInspector } from "../../toolbar/toolbarUi.ts";
 import { centerCameraOnNode, focusWhatIfScenarioOnCanvas } from "../cameraFocus.ts";
 import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvasNavigation.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
@@ -65,21 +64,6 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
         openCreateWhatIfModal(hitWhatIf.node_id);
-      } else if (hitWhatIf.action === "switch-main") {
-        setActiveBottomDockTab("what-if");
-        applyBottomDockOpenState("click_inside");
-        wb.showAllWhatIfBranches = false;
-        void callIpc("set_active_branch", {
-          branch_id: "main",
-          compare_with_main: true,
-        }).then(() => {
-          renderWhatIfBottomDock(true);
-          focusWhatIfScenarioOnCanvas({
-            kind: "main",
-            pivotNodeId: hitWhatIf.node_id,
-          });
-        });
-        showToast(t("whatif.mainBranch"), "WHAT-IF");
       } else {
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
@@ -155,7 +139,6 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
           void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftClick, true);
         } else {
           renderSourceAndProvenanceBar();
-          updateFloatingNodeInspector();
         }
         renderAgentContextBar();
         if (wb.rightPanelView === "doc") {

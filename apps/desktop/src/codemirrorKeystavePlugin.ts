@@ -1,4 +1,4 @@
-import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { RangeSetBuilder, StateEffect } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -568,37 +568,7 @@ class KeystavePillWidget extends WidgetType {
   }
 }
 
-export const setLivePreviewEffect = StateEffect.define<boolean>();
 export const refreshDynamicTokensEffect = StateEffect.define<number>();
-export const highlightNewlyWovenLinesEffect = StateEffect.define<number[]>();
-
-export const newlyWovenLinesField = StateField.define<DecorationSet>({
-  create() {
-    return Decoration.none;
-  },
-  update(deco, tr) {
-    deco = deco.map(tr.changes);
-    for (const e of tr.effects) {
-      if (e.is(highlightNewlyWovenLinesEffect)) {
-        const builder = new RangeSetBuilder<Decoration>();
-        const sortedLines = [...new Set(e.value)].sort((a, b) => a - b);
-        for (const lineNo of sortedLines) {
-          if (lineNo >= 1 && lineNo <= tr.state.doc.lines) {
-            const line = tr.state.doc.line(lineNo);
-            builder.add(
-              line.from,
-              line.from,
-              Decoration.line({ class: "cm-ks-ai-woven-line" }),
-            );
-          }
-        }
-        deco = builder.finish();
-      }
-    }
-    return deco;
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
 
 /**
  * Obsidian Minimal + Linear style Live Preview plugin for CodeMirror 6:
@@ -612,28 +582,18 @@ export function createKeystaveLivePreviewExtension(options?: {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
-      livePreviewEnabled = true;
 
       constructor(view: EditorView) {
         this.decorations = this.buildDecorations(view);
       }
 
       update(update: ViewUpdate) {
-        for (const tr of update.transactions) {
-          for (const e of tr.effects) {
-            if (e.is(setLivePreviewEffect)) {
-              this.livePreviewEnabled = e.value;
-            }
-          }
-        }
         if (
           update.docChanged ||
           update.viewportChanged ||
           update.selectionSet ||
           update.transactions.some((t) =>
-            t.effects.some(
-              (e) => e.is(setLivePreviewEffect) || e.is(refreshDynamicTokensEffect),
-            ),
+            t.effects.some((e) => e.is(refreshDynamicTokensEffect)),
           )
         ) {
           this.decorations = this.buildDecorations(update.view);
@@ -647,9 +607,6 @@ export function createKeystaveLivePreviewExtension(options?: {
       }
 
       buildDecorations(view: EditorView): DecorationSet {
-        if (!this.livePreviewEnabled) {
-          return Decoration.none;
-        }
         const builder = new RangeSetBuilder<Decoration>();
         const activeLines = new Set<number>();
         for (const r of view.state.selection.ranges) {

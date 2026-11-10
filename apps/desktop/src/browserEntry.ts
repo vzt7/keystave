@@ -267,7 +267,6 @@ export {
 export {
   evaluateCanvasDocScopeItem,
   resolveActiveCanvasDocMatch,
-  resolveBottomDockTabSummary,
   resolveOverviewCardHoverPlacement,
   stepBottomDockOpenState,
   stepProjectOverviewOpenState,

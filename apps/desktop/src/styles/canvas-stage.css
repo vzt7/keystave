@@ -23,6 +23,7 @@
     flex-direction: column;
     background: #070709;
     overflow: hidden;
+    user-select: none;
     transition: opacity 0.24s var(--ease-spring);
   }
   .unified-main-stage[data-stage-mode="preview"] .ks-graph-pane {

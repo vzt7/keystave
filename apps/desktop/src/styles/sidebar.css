@@ -28,6 +28,7 @@
     padding: 10px 0;
     gap: 6px;
     color: var(--text-muted);
+    user-select: none;
     z-index: 90;
   }
   .ribbon-icon {
@@ -82,6 +83,7 @@
     overflow-y: hidden;
     padding: 6px 0 0 0;
     gap: 8px;
+    user-select: none;
     z-index: 85;
     transform: translateX(0);
     opacity: 1;

@@ -99,10 +99,20 @@ export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
       mod &&
       ev.key === "0" &&
       wb.activeStageMode === "canvas" &&
-      !(ev.target as HTMLElement | null)?.closest("input, textarea, .cm-editor")
+      !(ev.target as HTMLElement | null)?.closest?.("input, textarea, .cm-editor")
     ) {
       ev.preventDefault();
       resetCameraViewAndFit(true);
+    } else if (
+      mod &&
+      !ev.shiftKey &&
+      !ev.altKey &&
+      ev.key.toLowerCase() === "a" &&
+      !(ev.target as HTMLElement | null)?.closest?.(
+        'input, textarea, .cm-editor, [contenteditable="true"]',
+      )
+    ) {
+      ev.preventDefault();
     } else if (
       ev.altKey &&
       !mod &&

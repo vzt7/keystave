@@ -201,3 +201,17 @@ test("a mousedown on the canvas still closes a temporary drawer and spares a pin
   mousedownOn(canvas);
   expect(wb.canvasDrawerState).toBe("closed");
 });
+
+test("Mod-a on the canvas suppresses browser page selection while inputs keep native Select All", () => {
+  const canvas = document.getElementById("test-canvas-surface");
+  const input = document.getElementById("settings-byok-model-input");
+  if (!canvas || !input) throw new Error("test elements missing");
+
+  const canvasEv = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true, ...MOD_KEY });
+  canvas.dispatchEvent(canvasEv);
+  expect(canvasEv.defaultPrevented).toBe(true);
+
+  const inputEv = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true, ...MOD_KEY });
+  input.dispatchEvent(inputEv);
+  expect(inputEv.defaultPrevented).toBe(false);
+});

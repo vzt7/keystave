@@ -195,6 +195,7 @@ The header shows the project mode, name and description and a KPI strip (documen
 | `Cmd+K`, `Cmd+J` | toggle the agent panel |
 | `Cmd+\` | canvas → document view in preview; preview → canvas |
 | `Cmd+0` | reset the camera and fit (canvas stage, not in an input or the editor) |
+| `Cmd+A` | suppressed outside inputs, the editor and `[contenteditable="true"]` so the WebView never selects HUD chrome |
 | `Alt+←` | return to the last jump point (not in an input, nor in the editor, whose keymap moves the cursor with it) |
 | `Esc` | closes one layer, in this order: tray menu, AI-convert popover, agent conversation menu, source-extract popover, what-if confirmation, project overview, bottom dock, canvas help popover, legacy modals (`closeAllKsModals`), the agent view in preview (back to the canvas), a temporary or hover-opened drawer, then the canvas selection |
 

@@ -8904,3 +8904,23 @@ test("Default 2.5D per-project config persistence, 5-layer cognitive colors, hum
 
 
 
+
+test("every custom property the stylesheets read without a fallback is defined (DESIGN.md token ladders)", () => {
+  // Defined means a `--name:` declaration in the stylesheets, index.html or HUD code (inline styles),
+  // or a `setProperty("--name", …)` call. A `var()` of an undefined name drops its whole declaration.
+  const sources = [WORKBENCH_CSS, INDEX_HTML];
+  const srcRoot = new URL("./", import.meta.url);
+  for (const file of readdirSync(srcRoot, { recursive: true }).map(String)) {
+    if (/\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file)) {
+      sources.push(readFileSync(new URL(file, srcRoot), "utf8"));
+    }
+  }
+  const defined = new Set<string>();
+  for (const text of sources) {
+    for (const m of text.matchAll(/(?<![\w-])(--[\w-]+)\s*:/g)) defined.add(m[1]);
+    for (const m of text.matchAll(/setProperty\(\s*["'`](--[\w-]+)/g)) defined.add(m[1]);
+  }
+  const read = new Set([...WORKBENCH_CSS.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((m) => m[1]));
+  assert.ok(read.size > 20, "the stylesheets were read");
+  assert.deepEqual([...read].filter((name) => !defined.has(name)), []);
+});

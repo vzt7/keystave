@@ -48,38 +48,38 @@ const PLINTH = { key: "territory.plinth", glsl: PLINTH_GLSL };
 
 export const BUILTIN_TERRITORY_MODULES: readonly SdfTerritoryModule[] = [
   {
-    // Anodized starlight indigo plinth with brass / cyan trim (深空星图)
+    // Anodized starlight indigo plinth with cyan trim, ivory on principle territories (深空星图)
     id: "indigo",
     slot: "territory3d",
     chunk: PLINTH,
-    style: { top: [0.075, 0.105, 0.195], topPrinciple: [0.12, 0.13, 0.23], side: [0.045, 0.065, 0.125], rim: [0.32, 0.78, 1.0], rimPrinciple: [0.96, 0.78, 0.32], patternWeight: 0.85, deckOpacity: 0.24 },
+    style: { top: [0.075, 0.105, 0.195], topPrinciple: [0.12, 0.13, 0.23], side: [0.045, 0.065, 0.125], rim: [0.32, 0.78, 1.0], rimPrinciple: [0.88, 0.84, 0.72], patternWeight: 0.85, deckOpacity: 0.45 },
   },
   {
-    // Deep twilight slate-jade sanctuary with champagne gold trim (天空浮岛)
+    // Deep twilight slate-jade sanctuary with jade trim, ivory on principle territories (天空浮岛)
     id: "slate",
     slot: "territory3d",
     chunk: PLINTH,
-    style: { top: [0.048, 0.088, 0.138], topPrinciple: [0.068, 0.114, 0.162], side: [0.036, 0.07, 0.112], rim: [0.24, 0.82, 0.68], rimPrinciple: [0.92, 0.76, 0.36], patternWeight: 0.28, deckOpacity: 0.44 },
+    style: { top: [0.048, 0.088, 0.138], topPrinciple: [0.068, 0.114, 0.162], side: [0.036, 0.07, 0.112], rim: [0.24, 0.82, 0.68], rimPrinciple: [0.86, 0.82, 0.7], patternWeight: 0.28, deckOpacity: 0.44 },
   },
   {
-    // Matte violet-carbon plinth with electric violet / champagne trim (赛博夜城)
+    // Matte violet-carbon plinth with electric violet trim, ivory on principle territories (赛博夜城)
     id: "carbon",
     slot: "territory3d",
     chunk: PLINTH,
-    style: { top: [0.044, 0.034, 0.096], topPrinciple: [0.068, 0.046, 0.118], side: [0.03, 0.022, 0.066], rim: [0.56, 0.48, 1.0], rimPrinciple: [0.85, 0.76, 0.55], patternWeight: 0.28, deckOpacity: 0.44 },
+    style: { top: [0.044, 0.034, 0.096], topPrinciple: [0.068, 0.046, 0.118], side: [0.03, 0.022, 0.066], rim: [0.56, 0.48, 1.0], rimPrinciple: [0.84, 0.8, 0.7], patternWeight: 0.28, deckOpacity: 0.44 },
   },
   {
-    // Pale sandstone with oasis jade trim (纪念碑绿洲)
+    // Pale sandstone with oasis jade trim, ivory on principle territories (纪念碑绿洲)
     id: "sandstone",
     slot: "territory3d",
     chunk: PLINTH,
-    style: { top: [0.19, 0.155, 0.12], topPrinciple: [0.23, 0.185, 0.13], side: [0.1, 0.08, 0.065], rim: [0.18, 0.8, 0.72], rimPrinciple: [0.94, 0.72, 0.28], patternWeight: 0.85, deckOpacity: 0.24 },
+    style: { top: [0.19, 0.155, 0.12], topPrinciple: [0.23, 0.185, 0.13], side: [0.1, 0.08, 0.065], rim: [0.18, 0.8, 0.72], rimPrinciple: [0.88, 0.84, 0.72], patternWeight: 0.85, deckOpacity: 0.5 },
   },
   {
-    // Neutral graphite plinth with pewter / champagne trim (石墨工作台)
+    // Neutral graphite plinth with pewter trim, ivory on principle territories (石墨工作台)
     id: "graphite",
     slot: "territory3d",
     chunk: PLINTH,
-    style: { top: [0.06, 0.06, 0.066], topPrinciple: [0.075, 0.072, 0.064], side: [0.04, 0.04, 0.044], rim: [0.55, 0.55, 0.58], rimPrinciple: [0.8, 0.74, 0.58], patternWeight: 0.2, deckOpacity: 0.4 },
+    style: { top: [0.06, 0.06, 0.066], topPrinciple: [0.075, 0.072, 0.064], side: [0.04, 0.04, 0.044], rim: [0.55, 0.55, 0.58], rimPrinciple: [0.78, 0.75, 0.66], patternWeight: 0.2, deckOpacity: 0.4 },
   },
 ];

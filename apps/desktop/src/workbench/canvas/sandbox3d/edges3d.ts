@@ -19,6 +19,7 @@ import {
   evaluateCanvasEdgeHighlightProfile,
   hexToRgba,
   packetEdgeColors,
+  packetStreamAlpha,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
@@ -310,6 +311,7 @@ export function routeSandboxEdges3D(
       idleHighlightBoost: edgeSalience.idleHighlightBoost,
       isWhatIf,
       edgeIntensity: wb.activeEdgeIntensity,
+      relation: e.relation,
       sourceNodeWeight: s.nodeWeight,
       targetNodeWeight: tNode.nodeWeight,
       prevHighlight,
@@ -603,6 +605,8 @@ export function drawSandboxEdges3D(
         branchId: e.branch_id,
         sourceAccentHex: s.smoothAccent,
         targetAccentHex: tNode.smoothAccent,
+        sourceStatus: s.node.status,
+        targetStatus: tNode.node.status,
       });
 
       const startX = s.roofX;
@@ -619,7 +623,8 @@ export function drawSandboxEdges3D(
       const hasAura = edgeLodTier === "full";
       const coreWidth =
         (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.9 + (isCrossDoc ? 0.25 : 0)) *
-        edgeStyle.coreWidth;
+        edgeStyle.coreWidth *
+        edgeProfile.widthScale;
 
       let dashPeriod = 0;
       let dashDuty = 0;
@@ -655,10 +660,13 @@ export function drawSandboxEdges3D(
         coreWidth,
         coreAlphaScale: edgeLodTier === "minimal" ? 0.82 : 1.0,
         auraWidth: hasAura
-          ? 2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0)
+          ? (2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0)) *
+            edgeProfile.widthScale
           : 0,
-        auraAlpha: hasAura ? 0.18 + smoothHighlight * 0.1 : 0,
-        ribbonWidth: hasRibbon ? edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2 : 0,
+        auraAlpha: hasAura ? (0.18 + smoothHighlight * 0.1) * edgeProfile.widthScale : 0,
+        ribbonWidth: hasRibbon
+          ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2) * edgeProfile.widthScale
+          : 0,
         ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
         dashPeriod,
         dashDuty,
@@ -806,6 +814,8 @@ export function drawSandboxEdges3D(
       branchId: e.branch_id,
       sourceAccentHex: s.smoothAccent,
       targetAccentHex: tNode.smoothAccent,
+      sourceStatus: s.node.status,
+      targetStatus: tNode.node.status,
     });
     const pipeColor = edgeColors.midHex;
 
@@ -837,7 +847,7 @@ export function drawSandboxEdges3D(
         fadeProfile,
         edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6),
       );
-      ctx.lineWidth = edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2;
+      ctx.lineWidth = (edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2) * edgeProfile.widthScale;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(startX, startY);
@@ -856,10 +866,11 @@ export function drawSandboxEdges3D(
         endY,
         edgeColors,
         fadeProfile,
-        0.18 + smoothHighlight * 0.10,
+        (0.18 + smoothHighlight * 0.10) * edgeProfile.widthScale,
       );
       ctx.lineWidth =
-        2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0);
+        (2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0)) *
+        edgeProfile.widthScale;
       ctx.beginPath();
       ctx.moveTo(startX, startY);
       ctx.bezierCurveTo(
@@ -892,7 +903,8 @@ export function drawSandboxEdges3D(
             );
     ctx.lineWidth =
       (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0)) *
-      edgeStyle.coreWidth;
+      edgeStyle.coreWidth *
+      edgeProfile.widthScale;
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
@@ -1022,13 +1034,12 @@ export function drawSandboxEdges3D(
       }
     }
 
-    // Pass 4a: `packet` edge style, square data packets marching along the wire
-    if (
-      allowParticles &&
-      edgeStyle.particle === "packet" &&
-      smoothParticle > 0.03 &&
-      edgeTemporalPresence > 0.05
-    ) {
+    // Pass 4a: `packet` edge style, square data packets marching along highlighted wires
+    const packetAlpha =
+      allowParticles && edgeStyle.particle === "packet"
+        ? packetStreamAlpha(smoothParticle, smoothHighlight, edgeTemporalPresence)
+        : 0;
+    if (packetAlpha > 0.03 && edgeTemporalPresence > 0.05) {
       ctx.save();
       ctx.globalAlpha = 1.0;
       ctx.strokeStyle = createEdgeGradientOrColor(
@@ -1039,7 +1050,7 @@ export function drawSandboxEdges3D(
         endY,
         wiEdgeToken ? wiEdgeToken.textHex : packetEdgeColors(edgeColors),
         fadeProfile,
-        Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence,
+        packetAlpha,
       );
       ctx.lineWidth = 2.4 + smoothHighlight * 1.1;
       ctx.lineCap = "butt";

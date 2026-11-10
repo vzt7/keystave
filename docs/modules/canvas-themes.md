@@ -1,7 +1,7 @@
 # Canvas Theme System
 
 - **Owns**: `crates/keystave-core/src/canvas_theme.rs` and [`canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme), [`src/sdf/`](../../apps/desktop/src/sdf), `src/canvasStyleTypes.ts`, `workbench/settings/themeDraftModel.ts`, `themeSettings.ts`
-- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
+- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (layer palette, edge status and relation rules, slab decks)
 - **Related**: [`host-and-ipc.md`](../architecture/host-and-ipc.md) §3 (theme command payloads); [`plugin-kernel.md`](plugin-kernel.md) (`canvas.style` slot); [`domain-modes.md`](domain-modes.md) (layer `mesh_shape`); [`timeline-and-what-if.md`](timeline-and-what-if.md) §5.1 (branch colors); [`DESIGN.md`](../../DESIGN.md) (HUD chrome); [`canvas.md`](canvas.md) (the render passes that read a `FrameTheme`)
 
 A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and what-if branch colors. Themes are data files (five built-ins plus the vault's `.keystave/themes/*.yml`) that the host resolves into a catalog; the HUD reads colors from the resolved theme and draws with the bundled style modules it names.
@@ -43,9 +43,16 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 ### 2.4 Node accent colors
 
 - `statusAccentColor(status, branchId, mainlineAccentHex, layerOrType?)` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` take the accent color, never a theme id. `falsified`, `stale` and what-if branch colors win; a positive edge blends from its source node's accent to its target's.
-- **Cognitive layer colors**: an active mainline node whose caller passes its `layer` (or `node_type`) gets its layer's hue from `resolveCognitiveLayerAccentColor`, blended 18% toward `accent.primary`: Layer 1 fact `#10B981`, Layer 2 note `#38BDF8`, Layer 3 idea `#A78BFA`, Layer 4 decision `#818CF8`. Layer 5 principle is `#D9C38C` blended 35% toward `tier.principle`, and since `statusAccentColor` passes no tier color, that is the default theme's.
+- **Cognitive layer colors**: an active mainline node whose caller passes its `layer` (or `node_type`) gets its layer's fixed color, `COGNITIVE_LAYER_COLORS` through `resolveCognitiveLayerAccentColor`; no theme accent is mixed in, so the layers read the same in every theme. Layers 1–4 sit at OKLCH L ≈ 0.72, 50° of hue apart between the two status hues: fact `#45BF82` (158°), note `#2DBED7` (212°), decision `#6D9DF5` (262°), idea `#C487E8` (312°). Layer 5 principle is the ivory `#EDE8D9`, the HUD's primary-action ivory, so it never reads as the stale amber. `canvasSemanticColors.test.ts` keeps every pair ≥ 30° of hue apart and each layer ΔE_OK ≥ 0.15 and ≥ 30° from the status colors.
 - `normalizeCognitiveLayerRank` clamps a number to 1–5 and maps English types (`principle`, `guardrail`, `rule`, ... to 5; `decision`, `adr`, `fix`, ... to 4; `idea`, `hypothesis`, `proposal`, ... to 3; `note`, `reference`, `context`, ... to 2); anything else is Layer 1.
 - The 2D cards (`workflow2d/scene2d.ts`, `sceneStatic.ts`), the 3D scene (`sandbox3d/scene3d.ts`), node captions and fallback meshes pass the layer. Territory captions use the plain active accent; the timeline and plugin decorators pass no accent and get the default theme's `accent.primary`.
+
+### 2.5 Status and relations on edges
+
+The rules live in [`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts), read by the 2D and 3D edge passes in both renderer modes ([`canvas.md`](canvas.md) §7.3):
+- **Status hue stays at its node**: when exactly one endpoint of a positive edge is `stale` or `falsified`, `resolveEdgeEndpointColors` sets `colorHold` to ±`EDGE_STATUS_COLOR_HOLD` (0.3), so the status color covers only the nearest 30% of the wire and the rest takes the other endpoint's color (`edgeColorMixAt`; the edge shader reads the hold from the strip's fourth extra parameter). Both or neither endpoint carrying a status keeps the even gradient; negative, what-if and dimmed edges keep their single color.
+- **Associative links rest quietly**: `isAssociativeEdgeRelation` matches `links`. Unless the edge intensity is `full`, a resting link has no idle highlight and no particles, starts at alpha 0.14 instead of 0.26 and draws at half width (`widthScale`); hovering, spotlighting or selecting either endpoint brings it back to a normal edge. Links are mostly long cross-document arcs to principles and would otherwise outweigh the causal chains inside a document.
+- **`packet` marches only when highlighted**: `packetStreamAlpha` fades the packet stream in between highlight 0.56 and 0.85, so a resting `packet` wire stays solid and never reads as the dashes of a negative relation or a what-if branch.
 
 ## 3. Adding a theme
 
@@ -105,7 +112,7 @@ An entry may also be `{ params: {...} }` to tune the module the theme inherits. 
 | `surface.card` | hex; derived: `surface.plate3d` | 2D card body, 2D territory fills |
 | `surface.cardRaised` | hex; derived: card 4% toward white | 2D card header band and emphasized body, 2D territory headers |
 | `caption.pillFill` / `caption.pillStroke` | color; stroke may be `null` | resting 3D caption pill (`null`: the weight-scaled white hairline) |
-| `tier.principle` | hex, `#D9C38C` | principle territory label and tint, 3D principle caption dot |
+| `tier.principle` | hex, `#EDE8D9` | principle territory label and tint, 3D principle caption dot |
 | `ink.primary` / `ink.body` / `ink.muted` / `ink.faint` | hex, `#FAF9F5` / `#D4D2CA` / `#A09D96` / `#6C6A64` | 2D card and territory text (the detail card's `DETAIL_CARD_COLORS` is the same ladder) |
 | `branch.palette` | `auto`, or 6 hex colors | host resolves it into `branch_palette` (§6.3) |
 | `motion.transitionSec` | number 0.1–2, `0.44` | duration of a switch to this theme (§6.4) |
@@ -134,7 +141,7 @@ A theme names one module per slot; slots combine freely. A file without `edge`, 
 | `sculpture3d` | WebGL2 node sculptures (`mesh_family`) | `orrery`, `cloud`, `mainframe`, `obelisk`, `plaster` | `sculptureModules.ts` |
 | `mesh_family` | Canvas2D meshes without WebGL2 | `plaster`, `frosted`, `boardgame`, `contour` | [`meshes3d.ts`](../../apps/desktop/src/meshes3d.ts) |
 | `territory_props` | 3D corner scenery (GL card pass, else Canvas2D) | `astrolabe`, `bonsai`, `helipad`, `courtyard`, `none` | `sandboxProps3d.ts` |
-| `edge` | 2D and 3D edges | `filament` `{0, 0, 1, comet}`, `ribbon` `{6, 0.14, 0.85, comet}`, `packet` `{0, 0, 0.8, packet}`, `solid` `{0, 0, 1.1, none}` as `{ ribbonWidth, ribbonAlpha, coreWidth, particle }` | `edgeStyles.ts` |
+| `edge` | 2D and 3D edges | `filament` `{0, 0, 1, comet}`, `ribbon` `{6, 0.14, 0.85, comet}`, `packet` `{0, 0, 0.8, packet}` (packets only on highlighted edges, §2.5), `solid` `{0, 0, 1.1, none}` as `{ ribbonWidth, ribbonAlpha, coreWidth, particle }` | `edgeStyles.ts` |
 | `backdrop2d` | 2D ground | `dots` `{dots, 22, 1.2}`, `lines` `{lines, 44, 0.8}`, `plain` `{none, 22, 1.2}` as `{ pattern, spacing, size }` | `backdrop2dStyles.ts` |
 | `card` | 2D node cards | `obsidian` `{7.5, 1, 0.11, 1}`, `outline` `{4, 0.55, 0.22, 0}` as `{ radius, bodyAlpha, borderAlpha, headerBand }` | `cardStyles.ts` |
 
@@ -219,7 +226,7 @@ Shader colors are linear values before tone mapping, written as hex with each ch
 
 | Rule | Threshold |
 | :--- | :--- |
-| `accent.primary` vs `falsified`, `stale` | ΔE_OK ≥ 0.15 and hue gap ≥ 30° |
+| `accent.primary`, `tier.principle` vs `falsified`, `stale` | ΔE_OK ≥ 0.15 and hue gap ≥ 30° |
 | each explicit `branch.palette` color vs the status colors, `accent.primary`, `tier.principle` | ΔE_OK ≥ 0.07 and hue gap ≥ 30° |
 | explicit branch colors pairwise | ΔE_OK ≥ 0.05 |
 | `ink.body` / `ink.muted` on `surface.card` | WCAG contrast ≥ 7:1 / ≥ 4.5:1 |
@@ -231,7 +238,7 @@ Shader colors are linear values before tone mapping, written as hex with each ch
 
 ### 6.3 Auto branch palette
 
-`auto_branch_hues` (`canvas_theme/color.rs`): candidate hues every 2° at OKLCH `L 0.74, C 0.14`, minus those within 30° of the status colors, `tier.principle` and `accent.primary` (each only if it has a hue); then 6 picks, each the candidate farthest from every reserved and picked hue (ties to the lower hue), sorted. Every swatch derives `text`, `surface_tint` and `header_tint` from its accent's hue at `L 0.92 / C 0.05`, `L 0.20 / C 0.03`, `L 0.24 / C 0.035`. The built-ins give §7.3.
+`auto_branch_hues` (`canvas_theme/color.rs`): candidate hues every 2° at OKLCH `L 0.74, C 0.14`, minus those within 45° of the status colors (`AUTO_BRANCH_STATUS_HUE_GAP`, wider than the 30° minimum so no olive or pink branch reads as a status) and within 30° of `tier.principle` and `accent.primary` (each only if it has a hue; the ivory principle has none); then 6 picks, each the candidate farthest from every reserved and picked hue (ties to the lower hue), sorted. Every swatch derives `text`, `surface_tint` and `header_tint` from its accent's hue at `L 0.92 / C 0.05`, `L 0.20 / C 0.03`, `L 0.24 / C 0.035`. The built-ins give §7.3.
 
 The HUD expands swatches with `themeBranchPalette(theme)`, so every branch color (dock, 2D, 3D, fallback meshes) follows the active theme; `WHAT_IF_BRANCH_PALETTES` stands in for a theme without one. A branch takes the swatch at its position in the ordered branch list, with a hash of its id only as a fallback ([`timeline-and-what-if.md`](timeline-and-what-if.md) §5.1).
 
@@ -266,7 +273,7 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 
 ### 7.1 Principles
 
-1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent or branch color sits near them.
+1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent, principle, layer or branch color sits near them (§2.4, §2.5).
 2. **Identity axes**: ground, `backdrop3d` world, `sculpture3d` kit, `edge` style. Each built-in differs from every other on at least two; the near-black grounds are close (`cosmos` vs `metropolis` ΔE_OK 0.020), so the ground is never the only difference.
 3. **Accent** is distinct per theme, but recognition comes from the world and the sculptures.
 4. **Shared base**: status colors, `tier.principle`, the `DESIGN.md` ink ladder, the branch rule, switch duration and accent mix (§4.1).
@@ -282,10 +289,10 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 | `studio` | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` | 0, 0 |
 
 Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; miniatures in archetype order fact, note, decision, principle, falsified):
-- **`cosmos`**: indigo star-chart table with fine and major grids, crosshairs, pulses along the grid and pinpoint stars; indigo plinths, cyan trim (brass on principle territories). Space-base kit: landing beacon, comms dish, habitat dome, reactor block, damaged time core.
+- **`cosmos`**: indigo star-chart table with fine and major grids, crosshairs, pulses along the grid and pinpoint stars; indigo plinths (deck 0.45), cyan trim (ivory on principle territories, as in every slab module). Space-base kit: landing beacon, comms dish, habitat dome, reactor block, damaged time core.
 - **`sky`**: dusk-slate cloud sea of contour terraces with teal and gold rims, jade breeze filaments and motes; slate plinths with jade trim, a calmer deck pattern (0.28) and firmer deck (0.44). Jade and timber kit: andon lantern, d20 die, tiered pagoda, trophy plinth with moon gate, cleaved reliquary.
 - **`metropolis`**: violet-black motherboard plates and seams, violet and cyan packets on the buses, breathing vias; violet-carbon plinths with the same calmer pattern. Arcology kit: substation cabinet, holo truss, twin capsule towers, time-core stabilizer, sheared hull.
-- **`oasis`**: night lagoon over submerged stone tiles, turquoise caustics on the joints, gold and teal motes; pale sandstone plinths with jade trim. Rapa Nui kit: tupa tower, stone cairn, ahu platform, moai portal, fallen moai.
+- **`oasis`**: night lagoon over submerged stone tiles, turquoise caustics on the joints, gold and teal motes; pale sandstone plinths (deck 0.5, so the warm stone reads over the teal floor) with jade trim. Rapa Nui kit: tupa tower, stone cairn, ahu platform, moai portal, fallen moai.
 - **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster UI kit: rotary dial, view cube, display riser, axis triad, bounding-box cage.
 
 ### 7.3 Auto branch palettes
@@ -294,11 +301,11 @@ Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and 
 
 | Theme | 6 branch accents |
 | :--- | :--- |
-| `cosmos` | `#95BA51` `#3BC693` `#00C4D0` `#90A3FF` `#C391EE` `#E685C3` |
-| `sky` | `#9CB84B` `#00C1DE` `#41B6F8` `#81A7FF` `#B098FA` `#D48BDF` |
-| `metropolis` | `#7DBF65` `#41C68F` `#00C6BB` `#00C1DE` `#41B6F8` `#DE88D2` |
-| `oasis` | `#7DBF65` `#34B8F5` `#71ACFF` `#9D9EFF` `#C192F0` `#DC89D5` |
-| `studio` | `#47C58C` `#00C5C8` `#2DB9F3` `#85A6FF` `#BE93F2` `#E486C6` |
+| `cosmos` | `#A7B541` `#58C481` `#00C5C8` `#90A3FF` `#C391EE` `#DC89D5` |
+| `sky` | `#A7B541` `#00C1DE` `#41B6F8` `#81A7FF` `#B098FA` `#D48BDF` |
+| `metropolis` | `#99B94E` `#62C37A` `#00C7AB` `#00C3D3` `#2DB9F3` `#DC89D5` |
+| `oasis` | `#91BB54` `#52C585` `#34B8F5` `#71ACFF` `#9D9EFF` `#DC89D5` |
+| `studio` | `#A7B541` `#67C377` `#00C6B8` `#00BCEC` `#79A9FF` `#B995F6` |
 
 ## 8. Open Questions
 

@@ -13,10 +13,19 @@ flat in vec3 v_fadeAlphas;
 flat in vec3 v_widths;
 flat in vec4 v_styleParams;
 flat in vec2 v_extra;
+flat in float v_colorHold;
 
 uniform float u_zoom;
 
 out vec4 fragColor;
+
+// Start-to-end color mix at t (edgeColorMixAt in edgeStyling.ts): a stale or falsified color
+// holds only near its own endpoint.
+float colorMixAt(float t, float hold) {
+  if (hold > 0.0) return smoothstep(0.0, hold, t);
+  if (hold < 0.0) return smoothstep(1.0 + hold, 1.0, t);
+  return t;
+}
 
 float sampleFadeAlpha(vec3 fadeAlphas, float t) {
   float ct = clamp(t, 0.0, 1.0);
@@ -34,7 +43,7 @@ void main() {
   float d = abs(v_perpDist);
   float aa = 0.75 / max(0.05, u_zoom);
 
-  vec3 wireCol = mix(v_startRgb, v_endRgb, clamp(v_t, 0.0, 1.0));
+  vec3 wireCol = mix(v_startRgb, v_endRgb, colorMixAt(clamp(v_t, 0.0, 1.0), v_colorHold));
   float fadeAlpha = sampleFadeAlpha(v_fadeAlphas, v_t);
 
   float coreHalf = 0.5 * v_widths.x;

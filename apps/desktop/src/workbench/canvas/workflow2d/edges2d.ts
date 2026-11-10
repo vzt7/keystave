@@ -21,6 +21,7 @@ import {
   evaluateCanvasEdgeHighlightProfile,
   hexToRgba,
   packetEdgeColors,
+  packetStreamAlpha,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
@@ -425,6 +426,7 @@ export function routeWorkflowEdges2D(
       idleHighlightBoost: edgeSalience.idleHighlightBoost,
       isWhatIf,
       edgeIntensity: wb.activeEdgeIntensity,
+      relation: e.relation,
       sourceNodeWeight: s.nodeWeight,
       targetNodeWeight: tNode.nodeWeight,
       prevHighlight,
@@ -787,6 +789,8 @@ export function drawWorkflowEdges2D(
         branchId: e.branch_id,
         sourceAccentHex: s.smoothAccent,
         targetAccentHex: tNode.smoothAccent,
+        sourceStatus: s.node.status,
+        targetStatus: tNode.node.status,
       });
 
       const hasRibbon =
@@ -803,7 +807,8 @@ export function drawWorkflowEdges2D(
           smoothHighlight * 1.15 +
           (isCrossDoc ? 0.25 : 0) +
           (isWhatIf ? 0.2 : 0)) *
-        edgeStyle.coreWidth;
+        edgeStyle.coreWidth *
+        edgeProfile.widthScale;
 
       let dashPeriod = 0;
       let dashDuty = 0;
@@ -835,13 +840,16 @@ export function drawWorkflowEdges2D(
         coreWidth,
         coreAlphaScale: edgeLodTier === "minimal" ? 0.82 : 1.0,
         auraWidth: hasAura
-          ? 2.8 +
-            edgeSalience.widthBoost2d * 1.5 +
-            smoothHighlight * 2.5 +
-            (isCrossDoc ? 0.5 : 0)
+          ? (2.8 +
+              edgeSalience.widthBoost2d * 1.5 +
+              smoothHighlight * 2.5 +
+              (isCrossDoc ? 0.5 : 0)) *
+            edgeProfile.widthScale
           : 0,
         auraAlpha: hasAura ? 0.14 + smoothHighlight * 0.14 : 0,
-        ribbonWidth: hasRibbon ? edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2 : 0,
+        ribbonWidth: hasRibbon
+          ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2) * edgeProfile.widthScale
+          : 0,
         ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
         dashPeriod,
         dashDuty,
@@ -993,6 +1001,8 @@ export function drawWorkflowEdges2D(
       branchId: e.branch_id,
       sourceAccentHex: s.smoothAccent,
       targetAccentHex: tNode.smoothAccent,
+      sourceStatus: s.node.status,
+      targetStatus: tNode.node.status,
     });
     const wireColor = edgeColors.midHex;
 
@@ -1018,7 +1028,7 @@ export function drawWorkflowEdges2D(
         fadeProfile,
         edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6),
       );
-      ctx.lineWidth = edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2;
+      ctx.lineWidth = (edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2) * edgeProfile.widthScale;
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(sx, sy);
@@ -1039,10 +1049,11 @@ export function drawWorkflowEdges2D(
         0.14 + smoothHighlight * 0.14,
       );
       ctx.lineWidth =
-        2.8 +
-        edgeSalience.widthBoost2d * 1.5 +
-        smoothHighlight * 2.5 +
-        (isCrossDoc ? 0.5 : 0);
+        (2.8 +
+          edgeSalience.widthBoost2d * 1.5 +
+          smoothHighlight * 2.5 +
+          (isCrossDoc ? 0.5 : 0)) *
+        edgeProfile.widthScale;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty);
@@ -1071,7 +1082,8 @@ export function drawWorkflowEdges2D(
         smoothHighlight * 1.15 +
         (isCrossDoc ? 0.25 : 0) +
         (isWhatIf ? 0.2 : 0)) *
-      edgeStyle.coreWidth;
+      edgeStyle.coreWidth *
+      edgeProfile.widthScale;
     if (isNeg) {
       ctx.setLineDash([5, 4]);
     } else if (wiEdgeToken) {
@@ -1127,13 +1139,12 @@ export function drawWorkflowEdges2D(
       ctx.restore();
     }
 
-    if (
-      allowParticles &&
-      edgeStyle.particle === "packet" &&
-      smoothParticle > 0.03 &&
-      edgeTemporalPresence > 0.05
-    ) {
-      // `packet`: square data packets marching along the wire
+    const packetAlpha =
+      allowParticles && edgeStyle.particle === "packet"
+        ? packetStreamAlpha(smoothParticle, smoothHighlight, edgeTemporalPresence)
+        : 0;
+    if (packetAlpha > 0.03 && edgeTemporalPresence > 0.05) {
+      // `packet`: square data packets marching along highlighted wires
       ctx.save();
       ctx.strokeStyle = createEdgeGradientOrColor(
         ctx,
@@ -1143,7 +1154,7 @@ export function drawWorkflowEdges2D(
         ty,
         wiEdgeToken ? wiEdgeToken.textHex : packetEdgeColors(edgeColors),
         fadeProfile,
-        Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence,
+        packetAlpha,
       );
       ctx.lineWidth = 2.6 + smoothHighlight * 1.2;
       ctx.lineCap = "butt";

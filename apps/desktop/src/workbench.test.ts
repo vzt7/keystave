@@ -4189,7 +4189,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   );
   // Every built-in takes the shared base (§7.1) for the tier, ink, branch, motion and material tokens
   const sharedBase = {
-    "tier.principle": "#D9C38C",
+    "tier.principle": "#EDE8D9",
     "ink.primary": "#FAF9F5",
     "ink.body": "#D4D2CA",
     "ink.muted": "#A09D96",
@@ -4287,9 +4287,9 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   // 4b. What-if branches take the active theme's palette (`branch.palette: auto`, §7.3)
   const firstBranch = (themeId: string) =>
     resolveWhatIfBranchVisualToken("what-if/a", ["what-if/a"], themeBranchPalette(getCanvasTheme(themeId)));
-  assert.equal(firstBranch("cosmos").accentHex, "#95BA51");
-  assert.equal(firstBranch("studio").accentHex, "#47C58C");
-  assert.equal(firstBranch("studio").badgeBg, "rgba(71, 197, 140, 0.200)");
+  assert.equal(firstBranch("cosmos").accentHex, "#A7B541");
+  assert.equal(firstBranch("studio").accentHex, "#A7B541");
+  assert.equal(firstBranch("studio").badgeBg, "rgba(167, 181, 65, 0.200)");
   assert.equal(resolveWhatIfBranchVisualToken("what-if/a", ["what-if/a"], []).accentHex, "#A855F7");
 
   // 5. No theme id literal outside `workbench/canvas/theme/`: render code reads a FrameTheme, HUD code the registry
@@ -4759,7 +4759,7 @@ test("Module params: specs per slot, checks against the module, resolved styles 
     min: 0,
     max: 1,
     step: 0.01,
-    defaultValue: 0.24,
+    defaultValue: 0.5,
   });
   assert.equal(spec("sculpture3d", "plaster", "roughness")?.defaultValue, 0.62);
   assert.equal(spec("edge", "ribbon", "ribbonWidth")?.max, 16);
@@ -4830,7 +4830,7 @@ test("Module params: specs per slot, checks against the module, resolved styles 
     // 4. Same modules on both sides: the params cross-fade here and both sides carry the blend
     const half = sdfStyleInputs(resolveFrameTheme("dune", "oasis", 0.5)).styles;
     assert.equal(half.slab, half.prevSlab);
-    assert.ok(half.slab!.deckOpacity > 0.24 && half.slab!.deckOpacity < 1);
+    assert.ok(half.slab!.deckOpacity > 0.5 && half.slab!.deckOpacity < 1);
     assert.equal(half.backdropPalette, half.prevBackdropPalette);
     assert.ok(half.accentMix! > 0.38 && half.accentMix! < 0.6);
     const midFrame = resolveFrameTheme("dune", "oasis", 0.5);
@@ -9216,7 +9216,7 @@ test("Default 2.5D per-project config persistence, 5-layer cognitive colors, hum
   assert.equal(normalizeCognitiveLayerRank("principle"), 5);
 
   const layerColors = [1, 2, 3, 4, 5].map((layer) =>
-    resolveCognitiveLayerAccentColor(layer, "#5AB8F5", "#D9C38C"),
+    resolveCognitiveLayerAccentColor(layer),
   );
   assert.equal(new Set(layerColors).size, 5, "Each cognitive layer 1..5 must have a distinct accent color");
   assert.equal(statusAccentColor("active", "main", "#5AB8F5", 1), layerColors[0]);

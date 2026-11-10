@@ -114,21 +114,23 @@ pub(super) fn contrast_ratio(a: &str, b: &str) -> Option<f64> {
     Some((la.max(lb) + 0.05) / (la.min(lb) + 0.05))
 }
 
-/// §6.3: hues every 2°, minus those within `min_gap` of a reserved color that has a hue; then `count`
-/// times the hue farthest from every reserved and already chosen hue (ties go to the lower hue).
+/// §6.3: hues every 2°, minus those within each reserved color's own gap (colors without a hue reserve
+/// nothing); then `count` times the hue farthest from every reserved and already chosen hue (ties go to
+/// the lower hue).
 /// Returned in ascending order.
-pub(super) fn auto_branch_hues(reserved: &[Lab], count: usize, min_gap: f64) -> Vec<f64> {
-    let reserved_hues: Vec<f64> = reserved
+pub(super) fn auto_branch_hues(reserved: &[(Lab, f64)], count: usize) -> Vec<f64> {
+    let reserved: Vec<(f64, f64)> = reserved
         .iter()
-        .filter(|lab| has_hue(**lab))
-        .map(|lab| hue_degrees(*lab))
+        .filter(|(lab, _)| has_hue(*lab))
+        .map(|(lab, min_gap)| (hue_degrees(*lab), *min_gap))
         .collect();
+    let reserved_hues: Vec<f64> = reserved.iter().map(|(hue, _)| *hue).collect();
     let candidates: Vec<f64> = (0..180)
         .map(|step| f64::from(step) * 2.0)
         .filter(|hue| {
-            reserved_hues
+            reserved
                 .iter()
-                .all(|other| hue_distance(*hue, *other) >= min_gap)
+                .all(|(other, min_gap)| hue_distance(*hue, *other) >= *min_gap)
         })
         .collect();
     let mut picked: Vec<f64> = Vec::with_capacity(count);

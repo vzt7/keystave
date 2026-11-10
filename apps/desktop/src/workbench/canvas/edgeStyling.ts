@@ -319,6 +319,8 @@ export interface CanvasEdgeHighlightProfileInput {
   idleHighlightBoost: number;
   isWhatIf: boolean;
   edgeIntensity: EdgeIntensityMode;
+  /** The edge's relation (`CAUSES`, `LINKS`, ...): associative links rest as quiet hairlines. */
+  relation?: string;
   sourceNodeWeight?: number;
   targetNodeWeight?: number;
   prevHighlight?: number;
@@ -341,6 +343,18 @@ export interface CanvasEdgeHighlightProfileResult {
   unhighlightedEdgeAlpha: number;
   fadeProfile: EdgeEndpointFadeProfile;
   drawRank: number;
+  /** Multiplier for the core, aura and ribbon widths: below 1 only for a resting associative link. */
+  widthScale: number;
+}
+
+/**
+ * Relations that associate rather than cause (`-> links`). Unless the edge intensity is `full`, they
+ * rest as thin, faint wires without particles and draw like any edge once an endpoint is in focus
+ * (`docs/modules/canvas-themes.md` §2.5): they are mostly long cross-document arcs to principles and
+ * would otherwise outweigh the causal chains inside a document.
+ */
+export function isAssociativeEdgeRelation(relation: string | null | undefined): boolean {
+  return typeof relation === "string" && relation.trim().toLowerCase() === "links";
 }
 
 /**
@@ -357,6 +371,8 @@ export function evaluateCanvasEdgeHighlightProfile(
   input: CanvasEdgeHighlightProfileInput,
 ): CanvasEdgeHighlightProfileResult {
   const is3d = input.mode === "3d";
+  const isQuietLink =
+    isAssociativeEdgeRelation(input.relation) && input.edgeIntensity !== "full";
   const isBothSelected =
     !input.isDimmedOtherDoc &&
     input.hasSelection &&
@@ -407,6 +423,8 @@ export function evaluateCanvasEdgeHighlightProfile(
     }
   } else if (isDirectHovered) {
     baseTargetHighlight = (is3d ? 0.72 : 0.70) + input.backboneWeight * 0.14;
+  } else if (isQuietLink) {
+    baseTargetHighlight = 0.0;
   } else {
     baseTargetHighlight =
       (is3d ? 0.32 : 0.30) + input.idleHighlightBoost + (input.isWhatIf ? 0.12 : 0);
@@ -450,7 +468,7 @@ export function evaluateCanvasEdgeHighlightProfile(
     baseTargetParticle = is3d ? 0.72 : 0.70;
   } else if (input.edgeIntensity === "full") {
     baseTargetParticle = (is3d ? 0.54 : 0.50) + input.backboneWeight * 0.14;
-  } else if (input.edgeIntensity === "minimal") {
+  } else if (input.edgeIntensity === "minimal" || isQuietLink) {
     baseTargetParticle = 0.0;
   } else {
     baseTargetParticle = (is3d ? 0.34 : 0.32) + input.backboneWeight * 0.16;
@@ -464,16 +482,19 @@ export function evaluateCanvasEdgeHighlightProfile(
       ? targetParticle
       : input.prevParticle + (targetParticle - input.prevParticle) * 0.18;
 
+  // A resting link starts fainter and reaches the usual alpha as it gains highlight.
+  const restEdgeAlpha = isQuietLink ? 0.14 + 0.12 * smoothHighlight : 0.26;
   const peakEdgeAlpha = input.isDimmedOtherDoc
     ? is3d || input.bothOtherDoc
       ? 0.14
       : 0.22
-    : 0.26 + smoothHighlight * 0.70;
-  const unhighlightedEdgeAlpha = input.isDimmedOtherDoc
-    ? 0.12
-    : input.hasSelection || input.hasActiveSpotlight
-      ? 0.18
-      : 0.22;
+    : restEdgeAlpha + smoothHighlight * 0.70;
+  const unhighlightedEdgeAlpha =
+    (input.isDimmedOtherDoc
+      ? 0.12
+      : input.hasSelection || input.hasActiveSpotlight
+        ? 0.18
+        : 0.22) * (isQuietLink && !input.isDimmedOtherDoc ? 0.6 : 1);
 
   const effectiveSourceEmph = input.isDimmedOtherDoc
     ? 0.0
@@ -524,6 +545,7 @@ export function evaluateCanvasEdgeHighlightProfile(
     unhighlightedEdgeAlpha,
     fadeProfile,
     drawRank,
+    widthScale: isQuietLink ? 0.5 + 0.5 * smoothHighlight : 1,
   };
 }
 
@@ -579,6 +601,46 @@ export interface EdgeEndpointColorPair {
   startHex: string;
   midHex: string;
   endHex: string;
+  /**
+   * Where the start-to-end color change happens (see `edgeColorMixAt`): `0` spreads it over the whole
+   * wire, `h > 0` finishes it within the first `h` of the length, `h < 0` starts it in the last `|h|`.
+   */
+  colorHold?: number;
+}
+
+/**
+ * How far along the wire a status color (stale, falsified) reaches from its own endpoint before the
+ * other endpoint's color takes over (`docs/modules/canvas-themes.md` §2.5).
+ */
+export const EDGE_STATUS_COLOR_HOLD = 0.3;
+
+const isStatusTinted = (status: string | undefined): boolean =>
+  status === "stale" || status === "falsified";
+
+const smoothstep01 = (edge0: number, edge1: number, x: number): number => {
+  const u = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return u * u * (3 - 2 * u);
+};
+
+/** The start-to-end color mix at `t` along an edge with `colorHold` (also the edge shader's rule). */
+export function edgeColorMixAt(t: number, colorHold = 0): number {
+  const clampedT = Math.max(0, Math.min(1, t));
+  if (colorHold > 0) return smoothstep01(0, colorHold, clampedT);
+  if (colorHold < 0) return smoothstep01(1 + colorHold, 1, clampedT);
+  return clampedT;
+}
+
+/**
+ * Alpha of the `packet` style's marching packets: none on a resting edge, so an idle wire never reads
+ * as the dashes of a negative relation or a what-if branch; they fade in as the edge is highlighted.
+ */
+export function packetStreamAlpha(
+  smoothParticle: number,
+  smoothHighlight: number,
+  temporalPresence: number,
+): number {
+  const gate = smoothstep01(0.56, 0.85, smoothHighlight);
+  return Math.min(0.96, smoothParticle * 0.96) * temporalPresence * gate;
 }
 
 export interface ResolveEdgeEndpointColorsInput {
@@ -590,6 +652,9 @@ export interface ResolveEdgeEndpointColorsInput {
   branchId?: string;
   sourceAccentHex?: string;
   targetAccentHex?: string;
+  /** Node statuses: a stale or falsified color stays near its own endpoint. */
+  sourceStatus?: string;
+  targetStatus?: string;
 }
 
 /**
@@ -599,7 +664,9 @@ export interface ResolveEdgeEndpointColorsInput {
  * - Negative (`! falsifies` / `! supersedes`): `#F43F5E` (matches falsified node `#F43F5E`)
  * - Counterfactual (`what-if/*`): branch palette `accentHex` (matches what-if node `accentHex`)
  * - Positive mainline edges: smooth gradient from source node's live `smoothAccent` (`startHex`)
- *   to target node's live `smoothAccent` (`endHex`), defaulting to `mainlineAccentHex`.
+ *   to target node's live `smoothAccent` (`endHex`), defaulting to `mainlineAccentHex`. When exactly
+ *   one endpoint is stale or falsified, its color holds only the nearest `EDGE_STATUS_COLOR_HOLD` of
+ *   the wire and the middle takes the other endpoint's color.
  */
 export function resolveEdgeEndpointColors(
   input: ResolveEdgeEndpointColorsInput,
@@ -616,8 +683,18 @@ export function resolveEdgeEndpointColors(
   }
   const startHex = input.sourceAccentHex || input.mainlineAccentHex;
   const endHex = input.targetAccentHex || input.mainlineAccentHex;
-  const midHex = startHex === endHex ? startHex : lerpHexColor(startHex, endHex, 0.5);
-  return { startHex, midHex, endHex };
+  if (startHex === endHex) {
+    return { startHex, midHex: startHex, endHex };
+  }
+  const sourceTinted = isStatusTinted(input.sourceStatus);
+  const targetTinted = isStatusTinted(input.targetStatus);
+  if (sourceTinted && !targetTinted) {
+    return { startHex, midHex: endHex, endHex, colorHold: EDGE_STATUS_COLOR_HOLD };
+  }
+  if (targetTinted && !sourceTinted) {
+    return { startHex, midHex: startHex, endHex, colorHold: -EDGE_STATUS_COLOR_HOLD };
+  }
+  return { startHex, midHex: lerpHexColor(startHex, endHex, 0.5), endHex };
 }
 
 /** Edge colors lifted towards white, for the `packet` edge style's moving dashes. */
@@ -626,6 +703,7 @@ export function packetEdgeColors(colors: EdgeEndpointColorPair): EdgeEndpointCol
     startHex: lerpHexColor(colors.startHex, "#F8FAFC", 0.35),
     midHex: lerpHexColor(colors.midHex, "#F8FAFC", 0.35),
     endHex: lerpHexColor(colors.endHex, "#F8FAFC", 0.35),
+    colorHold: colors.colorHold,
   };
 }
 
@@ -642,6 +720,7 @@ export function createEdgeGradientOrColor(
   const startHex = typeof colors === "string" ? colors : colors.startHex;
   const midHex = typeof colors === "string" ? colors : colors.midHex;
   const endHex = typeof colors === "string" ? colors : colors.endHex;
+  const colorHold = typeof colors === "string" ? 0 : (colors.colorHold ?? 0);
   const a0 = profile.startAlpha * alphaScale;
   const aMid = profile.midAlpha * alphaScale;
   const a1 = profile.endAlpha * alphaScale;
@@ -653,8 +732,19 @@ export function createEdgeGradientOrColor(
     return hexToRgba(midHex, (a0 + a1) * 0.5);
   }
   const grad = ctx.createLinearGradient(startX, startY, endX, endY);
-  grad.addColorStop(0.0, hexToRgba(startHex, a0));
-  grad.addColorStop(0.5, hexToRgba(midHex, aMid));
-  grad.addColorStop(1.0, hexToRgba(endHex, a1));
+  if (colorHold === 0) {
+    grad.addColorStop(0.0, hexToRgba(startHex, a0));
+    grad.addColorStop(0.5, hexToRgba(midHex, aMid));
+    grad.addColorStop(1.0, hexToRgba(endHex, a1));
+    return grad;
+  }
+  // The color change sits in the held span; the alpha fade keeps its own 0 / 0.5 / 1 profile.
+  const hold = Math.abs(colorHold);
+  const stops =
+    colorHold > 0 ? [0, hold * 0.5, hold, 0.5, 1] : [0, 0.5, 1 - hold, 1 - hold * 0.5, 1];
+  for (const t of stops) {
+    const color = lerpHexColor(startHex, endHex, edgeColorMixAt(t, colorHold));
+    grad.addColorStop(t, hexToRgba(color, sampleEdgeFadeAlphaAtT(profile, t) * alphaScale));
+  }
   return grad;
 }

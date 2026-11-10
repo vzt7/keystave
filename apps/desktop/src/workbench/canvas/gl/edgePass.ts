@@ -6,6 +6,7 @@ import {
   type EdgeEndpointFadeProfile,
   edgeParticlePhaseAt,
   packetEdgeColors,
+  packetStreamAlpha,
   sampleEdgeFadeAlphaAtT,
 } from "../edgeStyling.ts";
 import { parseCssColorToRgb01, registerGlContextLifecycleListener } from "./glContext.ts";
@@ -323,6 +324,7 @@ export class CanvasGlEdgePass {
     dashPhase: number,
     coreAlphaScale: number,
     approxLen: number,
+    colorHold: number,
   ): void {
     const idx = this.stripCountByTier[tier];
     if (idx + 1 > this.stripCapByTier[tier]) {
@@ -365,7 +367,7 @@ export class CanvasGlEdgePass {
     data[off + 24] = dashPhase;
     data[off + 25] = coreAlphaScale;
     data[off + 26] = approxLen;
-    data[off + 27] = 0;
+    data[off + 27] = colorHold;
     this.stripCountByTier[tier] = idx + 1;
   }
 
@@ -492,16 +494,17 @@ export class CanvasGlEdgePass {
         e.dashPhase,
         e.coreAlphaScale,
         approxLen,
+        e.colors.colorHold ?? 0,
       );
 
-      // Packet particle mode: second dashed strip pass along the same Bezier curve
-      if (
-        e.allowParticles &&
-        e.particleStyle === "packet" &&
-        e.smoothParticle > 0.03 &&
-        e.edgeTemporalPresence > 0.05
-      ) {
-        const pktColors = e.particleTintHex
+      // Packet particle mode: second dashed strip pass along the same Bezier curve, only while the
+      // edge is highlighted (`packetStreamAlpha`)
+      const pktAlphaScale =
+        e.allowParticles && e.particleStyle === "packet"
+          ? packetStreamAlpha(e.smoothParticle, e.smoothHighlight, e.edgeTemporalPresence)
+          : 0;
+      if (pktAlphaScale > 0.03 && e.edgeTemporalPresence > 0.05) {
+        const pktColors: EdgeEndpointColorPair = e.particleTintHex
           ? {
               startHex: e.particleTintHex,
               midHex: e.particleTintHex,
@@ -510,7 +513,6 @@ export class CanvasGlEdgePass {
           : packetEdgeColors(e.colors);
         const pktStartRgb = parseCssColorToRgb01(pktColors.startHex);
         const pktEndRgb = parseCssColorToRgb01(pktColors.endHex);
-        const pktAlphaScale = Math.min(0.96, e.smoothParticle * 0.96) * e.edgeTemporalPresence;
         const pktPeriod = is3d ? 11.5 : 12.2;
         const pktDuty = (is3d ? 3.0 : 3.2) / pktPeriod;
         const pktPhase = animTick * 34 + e.phaseOffset * 25;
@@ -540,6 +542,7 @@ export class CanvasGlEdgePass {
           pktPhase,
           pktAlphaScale,
           approxLen,
+          pktColors.colorHold ?? 0,
         );
       }
 

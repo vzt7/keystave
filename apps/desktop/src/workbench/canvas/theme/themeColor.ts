@@ -30,7 +30,8 @@ const toChannel = (linear: number) => {
   return Math.round(encoded * 255);
 };
 
-function hexToOklab(hex: string): [number, number, number] {
+/** `#RRGGBB` as OKLab `[L, a, b]`. */
+export function hexToOklab(hex: string): [number, number, number] {
   const r = toLinear(parseInt(hex.slice(1, 3), 16));
   const g = toLinear(parseInt(hex.slice(3, 5), 16));
   const b = toLinear(parseInt(hex.slice(5, 7), 16));

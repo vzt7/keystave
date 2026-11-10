@@ -53,7 +53,7 @@ const THEME_ID_ALIASES: [(&str, &str); 4] = [
     ("terrain", "oasis"),
 ];
 
-/// Node status colors a theme accent must not resemble (`docs/modules/canvas-themes.md` §6.2).
+/// Node status colors a theme accent or principle tier must not resemble (`docs/modules/canvas-themes.md` §6.2).
 const STATUS_COLORS: [(&str, &str); 2] = [("falsified", "#F43F5E"), ("stale", "#F59E0B")];
 const MIN_ACCENT_STATUS_DELTA_E: f64 = 0.15;
 const MIN_ACCENT_STATUS_HUE_GAP: f64 = 30.0;
@@ -63,6 +63,9 @@ const MIN_ACCENT_STATUS_HUE_GAP: f64 = 30.0;
 const BRANCH_PALETTE_SIZE: usize = 6;
 const MIN_BRANCH_DELTA_E: f64 = 0.07;
 const MIN_BRANCH_HUE_GAP: f64 = 30.0;
+/// An auto palette keeps a wider berth from the status hues than the 30° minimum, so no picked
+/// branch (an olive, a mustard, a pink) reads as stale or falsified.
+const AUTO_BRANCH_STATUS_HUE_GAP: f64 = 45.0;
 const MIN_BRANCH_PAIR_DELTA_E: f64 = 0.05;
 /// OKLCH `(lightness, chroma)` of an auto branch accent and of the text and card tints derived from
 /// every branch accent's hue.
@@ -126,7 +129,7 @@ const NUMBER_TOKEN_RANGES: [(&str, f64, f64); 2] = [
 /// `DESIGN.md`, the auto branch palette, the switch duration and how strongly a node's status color
 /// tints its sculpture. A theme file or its `extends` chain may override them.
 const SHARED_TOKEN_DEFAULTS: [(&str, &str); 8] = [
-    ("tier.principle", "#D9C38C"),
+    ("tier.principle", "#EDE8D9"),
     ("ink.primary", "#FAF9F5"),
     ("ink.body", "#D4D2CA"),
     ("ink.muted", "#A09D96"),
@@ -983,6 +986,7 @@ fn resolve_layer(
         .and_then(|value| value.as_deref())
         .unwrap_or_default();
     check_accent_separation(accent)?;
+    check_status_separation("tier.principle", token_value(&tokens, "tier.principle"))?;
     check_ink_contrast(&tokens)?;
     let branch_palette = resolve_branch_palette(&tokens)?;
 
@@ -1179,17 +1183,21 @@ fn check_rgb_function(text: &str) -> Option<String> {
 
 /// Keeps the accent from reading as a node status (`docs/modules/canvas-themes.md` §6.2).
 fn check_accent_separation(accent_hex: &str) -> Result<(), String> {
-    let accent =
-        oklab(accent_hex).ok_or_else(|| "token `accent.primary` is not a hex color".to_string())?;
+    check_status_separation("accent.primary", accent_hex)
+}
+
+/// Keeps a theme color (`accent.primary`, `tier.principle`) from reading as a node status (§6.2).
+fn check_status_separation(token: &str, hex: &str) -> Result<(), String> {
+    let color = oklab(hex).ok_or_else(|| format!("token `{token}` is not a hex color"))?;
     for (status, status_hex) in STATUS_COLORS {
         let Some(other) = oklab(status_hex) else {
             continue;
         };
-        if delta_e(accent, other) < MIN_ACCENT_STATUS_DELTA_E
-            || hue_gap(accent, other) < MIN_ACCENT_STATUS_HUE_GAP
+        if delta_e(color, other) < MIN_ACCENT_STATUS_DELTA_E
+            || hue_gap(color, other) < MIN_ACCENT_STATUS_HUE_GAP
         {
             return Err(format!(
-                "`accent.primary` {accent_hex} reads too close to the `{status}` status color {status_hex} \
+                "`{token}` {hex} reads too close to the `{status}` status color {status_hex} \
                  (needs ΔE ≥ {MIN_ACCENT_STATUS_DELTA_E} and ≥ {MIN_ACCENT_STATUS_HUE_GAP}° of hue)"
             ));
         }
@@ -1236,8 +1244,19 @@ fn resolve_branch_palette(
 
     let accents: Vec<(String, Lab)> = match token_value(tokens, "branch.palette") {
         "auto" => {
-            let reserved_labs: Vec<Lab> = reserved.iter().map(|(_, _, lab)| *lab).collect();
-            auto_branch_hues(&reserved_labs, BRANCH_PALETTE_SIZE, MIN_BRANCH_HUE_GAP)
+            let reserved_gaps: Vec<(Lab, f64)> = reserved
+                .iter()
+                .map(|(name, _, lab)| {
+                    let is_status = STATUS_COLORS.iter().any(|(status, _)| status == name);
+                    let gap = if is_status {
+                        AUTO_BRANCH_STATUS_HUE_GAP
+                    } else {
+                        MIN_BRANCH_HUE_GAP
+                    };
+                    (*lab, gap)
+                })
+                .collect();
+            auto_branch_hues(&reserved_gaps, BRANCH_PALETTE_SIZE)
                 .into_iter()
                 .map(|hue| oklch_hex(BRANCH_ACCENT_LC.0, BRANCH_ACCENT_LC.1, hue))
                 .filter_map(|hex| oklab(&hex).map(|lab| (hex, lab)))
@@ -1567,8 +1586,9 @@ modules:
 
     #[test]
     fn broken_files_are_reported_and_keep_the_builtin() {
-        let cases: [(&str, &str, &str); 20] = [
+        let cases: [(&str, &str, &str); 21] = [
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  accent.primary: \"#F5A00C\"\n", "stale"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  tier.principle: \"#E8A33C\"\n", "`tier.principle` #E8A33C reads too close to the `stale`"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  canvas.ground: \"red; background: url(x)\"\n", "must be"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  caption.pillFill: \"rgba(1, 2, 3, 0.5); x\"\n", "must be"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  caption.pillFill: \"rgba(1, 2, 300, 0.5)\"\n", "must be"),
@@ -1680,31 +1700,31 @@ fx:
             (
                 "cosmos",
                 [
-                    "#95BA51", "#3BC693", "#00C4D0", "#90A3FF", "#C391EE", "#E685C3",
+                    "#A7B541", "#58C481", "#00C5C8", "#90A3FF", "#C391EE", "#DC89D5",
                 ],
             ),
             (
                 "sky",
                 [
-                    "#9CB84B", "#00C1DE", "#41B6F8", "#81A7FF", "#B098FA", "#D48BDF",
+                    "#A7B541", "#00C1DE", "#41B6F8", "#81A7FF", "#B098FA", "#D48BDF",
                 ],
             ),
             (
                 "metropolis",
                 [
-                    "#7DBF65", "#41C68F", "#00C6BB", "#00C1DE", "#41B6F8", "#DE88D2",
+                    "#99B94E", "#62C37A", "#00C7AB", "#00C3D3", "#2DB9F3", "#DC89D5",
                 ],
             ),
             (
                 "oasis",
                 [
-                    "#7DBF65", "#34B8F5", "#71ACFF", "#9D9EFF", "#C192F0", "#DC89D5",
+                    "#91BB54", "#52C585", "#34B8F5", "#71ACFF", "#9D9EFF", "#DC89D5",
                 ],
             ),
             (
                 "studio",
                 [
-                    "#47C58C", "#00C5C8", "#2DB9F3", "#85A6FF", "#BE93F2", "#E486C6",
+                    "#A7B541", "#67C377", "#00C6B8", "#00BCEC", "#79A9FF", "#B995F6",
                 ],
             ),
         ];
@@ -1744,7 +1764,7 @@ fx:
         assert_eq!(custom.token("ink.muted"), "#B0ADA6");
         assert_eq!(
             custom.token("tier.principle"),
-            "#D9C38C",
+            "#EDE8D9",
             "from the shared base"
         );
     }

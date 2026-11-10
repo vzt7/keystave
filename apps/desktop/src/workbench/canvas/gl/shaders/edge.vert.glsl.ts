@@ -21,7 +21,8 @@ layout(location = 5) in vec4 a_widths;
 // a_styleParams: (auraAlpha, ribbonAlpha, dashPeriod, dashDuty)
 // dashDuty < 0 encodes packet mode; dashPeriod == 0 means solid wire
 layout(location = 6) in vec4 a_styleParams;
-// a_extraParams: (dashPhase, coreAlphaScale, approxLength, reserved)
+// a_extraParams: (dashPhase, coreAlphaScale, approxLength, colorHold)
+// colorHold: 0 = linear start-to-end color; h > 0 = change within the first h; h < 0 = within the last |h|
 layout(location = 7) in vec4 a_extraParams;
 
 uniform vec2 u_viewport;
@@ -38,6 +39,7 @@ flat out vec3 v_fadeAlphas;
 flat out vec3 v_widths;
 flat out vec4 v_styleParams;
 flat out vec2 v_extra;
+flat out float v_colorHold;
 
 vec2 evalBezier(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float t) {
   float u = 1.0 - t;
@@ -88,6 +90,7 @@ void main() {
   v_widths = a_widths.xyz;
   v_styleParams = a_styleParams;
   v_extra = a_extraParams.xy;
+  v_colorHold = a_extraParams.w;
 }
 `;
 

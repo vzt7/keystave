@@ -1,6 +1,6 @@
 // Node detail card layout (pure): measures and places every text run of the peek and inspect
 // tiers inside a fixed-width card so nothing overlaps or leaves the card, in 2D and 3D alike.
-import { t } from "../../core/i18n.ts";
+import { t, tf } from "../../core/i18n.ts";
 import type { LinkedSourceChipSpec } from "../../editor/citationModel.ts";
 import {
   type CardPluginAction,
@@ -23,6 +23,8 @@ const PEEK_BODY_LINES = 4;
 const INSPECT_BODY_LINES = 8;
 const ROW_H = 22;
 const ICON_COL_W = 18;
+/** Widest relation label column: fits the longest English upstream label ("superseded by"). */
+const MAX_RELATION_COL_W = 84;
 const BADGE_PAD_X = 5;
 const BUTTON_H = 26;
 const BUTTON_PAD_X = 10;
@@ -323,12 +325,17 @@ function layoutPeekMeta(
 ): DetailCardLayout["peekMeta"] {
   const centerY = dividerY + 14;
   const font = DETAIL_CARD_FONTS.metaMono;
-  const specs: Array<{ icon: DetailCardCounter["icon"]; text: string }> = [];
   const r = model.relations;
-  if (r.upstreamTotal > 0) specs.push({ icon: "in", text: String(r.upstreamTotal) });
-  if (r.downstreamTotal > 0) specs.push({ icon: "out", text: String(r.downstreamTotal) });
-  if (model.sources.length > 0) specs.push({ icon: "source", text: String(model.sources.length) });
-  if (model.pivotCount > 0) specs.push({ icon: "branch", text: String(model.pivotCount) });
+  const specs = (
+    [
+      ["in", r.upstreamTotal, "card.counterIn"],
+      ["out", r.downstreamTotal, "card.counterOut"],
+      ["source", model.sources.length, "card.counterSource"],
+      ["branch", model.pivotCount, "card.counterBranch"],
+    ] as const
+  )
+    .filter(([, n]) => n > 0)
+    .map(([icon, n, key]) => ({ icon, text: String(n), tooltip: tf(key, { n }) }));
   if (specs.length === 0 && model.entities.length === 0) return null;
 
   const counters: DetailCardCounter[] = [];
@@ -339,7 +346,7 @@ function layoutPeekMeta(
     counters.unshift({
       icon: specs[i].icon,
       iconX: textX - 3 - 11,
-      run: run(specs[i].text, textX, centerY, font, DETAIL_CARD_COLORS.muted, measure),
+      run: run(specs[i].text, textX, centerY, font, DETAIL_CARD_COLORS.muted, measure, undefined, specs[i].tooltip),
     });
     right = textX - 3 - 11 - 10;
   }
@@ -406,7 +413,7 @@ function textRow(
 }
 
 function formatFullRelationText(rel: NodeCardRelation): string {
-  const fullRelLabel = formatCardRelationLabel(rel.relation);
+  const fullRelLabel = formatCardRelationLabel(rel.relation, rel.direction);
   return rel.peerSnippet === `#${rel.peerId}`
     ? `${fullRelLabel} · #${rel.peerId}`
     : `${fullRelLabel} · #${rel.peerId} ${rel.peerSnippet}`;
@@ -420,8 +427,11 @@ function layoutCausalSection(
   const r = model.relations;
   if (r.upstreamTotal === 0 && r.downstreamTotal === 0) return null;
   const shown = [...r.upstream, ...r.downstream];
-  const relLabels = shown.map((rel) => formatCardRelationLabel(rel.relation));
-  const relColW = Math.min(64, Math.max(0, ...relLabels.map((l) => measure(l, DETAIL_CARD_FONTS.rowRelation))));
+  const relLabels = shown.map((rel) => formatCardRelationLabel(rel.relation, rel.direction));
+  const relColW = Math.min(
+    MAX_RELATION_COL_W,
+    Math.max(0, ...relLabels.map((l) => measure(l, DETAIL_CARD_FONTS.rowRelation))),
+  );
   const relX = PAD_X + ICON_COL_W;
   const snippetX = relX + relColW + 8;
   const rows: DetailCardRow[] = [];
@@ -435,7 +445,7 @@ function layoutCausalSection(
   ) => {
     for (const rel of list) {
       const relColor = rel.isNegative ? DETAIL_CARD_COLORS.danger : DETAIL_CARD_COLORS.muted;
-      const fullRelLabel = formatCardRelationLabel(rel.relation);
+      const fullRelLabel = formatCardRelationLabel(rel.relation, rel.direction);
       const relText = fitTextToWidth(fullRelLabel, relColW, DETAIL_CARD_FONTS.rowRelation, measure);
       const snippet = fitTextToWidth(rel.peerSnippet, DETAIL_CARD_WIDTH - PAD_X - snippetX, DETAIL_CARD_FONTS.row, measure);
       const isTruncated = relText !== fullRelLabel || snippet !== rel.peerSnippet;

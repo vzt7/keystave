@@ -241,23 +241,23 @@ export function formatCardDate(raw: string | null | undefined): string | null {
   return m ? m[1] : value;
 }
 
-export function formatCardRelationLabel(relation: string): string {
-  switch (relation) {
-    case "causes":
-      return t("card.relCauses");
-    case "supports":
-      return t("card.relSupports");
-    case "depends_on":
-      return t("card.relDependsOn");
-    case "links":
-      return t("card.relLinks");
-    case "falsifies":
-      return t("card.relFalsifies");
-    case "supersedes":
-      return t("card.relSupersedes");
-    default:
-      return relation.replace(/_/g, " ");
-  }
+/** i18n keys per relation: `out` labels a downstream row (the verb), `in` an upstream row (its inverse). */
+const RELATION_LABEL_KEYS: Readonly<Record<string, { out: string; in: string }>> = {
+  causes: { out: "card.relCauses", in: "card.relCausedBy" },
+  supports: { out: "card.relSupports", in: "card.relSupportedBy" },
+  depends_on: { out: "card.relDependsOn", in: "card.relRequiredBy" },
+  links: { out: "card.relLinks", in: "card.relLinkedFrom" },
+  falsifies: { out: "card.relFalsifies", in: "card.relFalsifiedBy" },
+  supersedes: { out: "card.relSupersedes", in: "card.relSupersededBy" },
+};
+
+/**
+ * The relation as seen from the card's node, so a row reads "<label> · <peer>" in either direction:
+ * downstream (`out`) keeps the verb ("导致 · C"), upstream (`in`) inverts it ("源于 · A").
+ */
+export function formatCardRelationLabel(relation: string, direction: "in" | "out"): string {
+  const keys = RELATION_LABEL_KEYS[relation];
+  return keys ? t(keys[direction]) : relation.replace(/_/g, " ");
 }
 
 function resolveStatus(status: string): { label: string; tone: DetailCardStatusTone } {

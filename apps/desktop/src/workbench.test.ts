@@ -7768,6 +7768,148 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.ok(wrapTextToLines("ab ".repeat(40), 60, "12px x", 3, measure).length === 3);
 });
 
+test("Node detail card: relation rows read from this node's side, and peek counters explain themselves", async () => {
+  const { buildNodeDetailCardModel, drawNodeDetailCardContent, formatCardRelationLabel, layoutNodeDetailCard } =
+    await import("./index.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+  const measure = (text: string, font: string): number => {
+    const size = Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 12);
+    let w = 0;
+    for (const ch of text) w += (ch.codePointAt(0) ?? 0) > 0x2e80 ? size : size * 0.56;
+    return w;
+  };
+  const previousLang = wb.currentLang;
+  try {
+    // 1. Downstream rows keep the verb; upstream rows invert it, so "<label> · <peer>" reads correctly
+    const pairs = (lang: "zh" | "en") => {
+      wb.currentLang = lang;
+      return ["causes", "supports", "depends_on", "links", "falsifies", "supersedes", "custom_rel"].map((r) => [
+        formatCardRelationLabel(r, "out"),
+        formatCardRelationLabel(r, "in"),
+      ]);
+    };
+    assert.deepEqual(pairs("zh"), [
+      ["导致", "源于"],
+      ["支持", "获支持"],
+      ["依赖", "被依赖"],
+      ["关联", "关联"],
+      ["证伪", "被证伪"],
+      ["取代", "被取代"],
+      ["custom rel", "custom rel"],
+    ]);
+    assert.deepEqual(pairs("en"), [
+      ["causes", "caused by"],
+      ["supports", "supported by"],
+      ["depends on", "required by"],
+      ["links", "linked from"],
+      ["falsifies", "falsified by"],
+      ["supersedes", "superseded by"],
+      ["custom rel", "custom rel"],
+    ]);
+
+    // 2. On B's card, "A causes B" shows as an upstream row labelled 源于 / caused by
+    const mk = (id: string, content: string) => ({
+      node_id: id, branch_id: "main", case_id: "ops", track: "Ops", layer: 1,
+      node_type: "fact", status: "active", mesh_shape: "box", event_time: "2026-03-02",
+      recorded_at: "2026-03-02T08:00:00Z", invalidated_at: null, content, line_number: 1,
+      sources: [], pos_2d: { x: 0, y: 0, z: 0 }, pos_2_5d: { x: 0, y: 0, z: 0 }, pos_3d: { x: 0, y: 0, z: 0 },
+    });
+    const edge = (s: string, t2: string, relation: string, polarity = "positive") => ({
+      source_id: s, target_id: t2, branch_id: "main", polarity, relation,
+    });
+    const scene = {
+      nodes: [mk("a", "上游重试风暴"), mk("b", "连接池打满"), mk("c", "支付超时"), mk("x", "压测复现失败"),
+        mk("p1", "流量突增"), mk("p2", "配置回滚")],
+      edges: [
+        edge("a", "b", "causes"),
+        edge("x", "b", "falsifies", "negative"),
+        edge("p1", "b", "causes"),
+        edge("p2", "b", "supersedes", "negative"),
+        edge("b", "c", "causes"),
+      ],
+    };
+    const pivot = { branch_id: "what-if/pool", parent_branch_id: "main", pivot_node_id: "b",
+      case_id: "ops", title: "扩容", hypothesis: "连接池翻倍", node_count: 1 };
+    const cardFor = (lang: "zh" | "en") => {
+      wb.currentLang = lang;
+      const model = buildNodeDetailCardModel({
+        node: scene.nodes[1],
+        effectiveStatus: "active",
+        projectMode: "decision_os",
+        scene,
+        pivotBranches: [pivot],
+        activeSimBranchId: null,
+        fileRelPath: "cases/ops.md",
+        sources: [{ raw: "sources/pool.md#L1-L4", relPath: "sources/pool.md", startLine: 1, endLine: 4, label: "连接池监控 · L1-4" }],
+      });
+      return { model, layout: layoutNodeDetailCard(model, measure) };
+    };
+    const relationRows = (layout: ReturnType<typeof layoutNodeDetailCard>) =>
+      layout.sections
+        .find((s) => s.id === "causal")!
+        .rows.filter((r) => r.hit?.kind === "relation")
+        .map((r) => [r.icon, r.runs[0].text]);
+
+    const zh = cardFor("zh");
+    assert.deepEqual(relationRows(zh.layout), [
+      ["in", "源于"],
+      ["in", "被证伪"],
+      ["in", "源于"],
+      ["out", "导致"],
+    ]);
+    const hiddenUpstream = zh.layout.sections.find((s) => s.id === "causal")!.rows.find((r) => r.runs[0].text === "+1");
+    assert.equal(hiddenUpstream?.tooltip, "被取代 · #p2 配置回滚", "omitted upstream rows use the inverted label");
+
+    const en = cardFor("en");
+    assert.deepEqual(relationRows(en.layout), [
+      ["in", "caused by"],
+      ["in", "falsified by"],
+      ["in", "caused by"],
+      ["out", "causes"],
+    ]);
+    wb.currentLang = "en";
+    for (const [relation, label] of [["supersedes", "superseded by"], ["supports", "supported by"], ["depends_on", "required by"]]) {
+      const upstream = [{ ...en.model.relations.upstream[0], relation }];
+      const layout = layoutNodeDetailCard({ ...en.model, relations: { ...en.model.relations, upstream } }, measure);
+      assert.equal(layout.sections.find((s) => s.id === "causal")!.rows[0].runs[0].text, label, `"${label}" is not truncated`);
+    }
+
+    // 3. Peek counters say what they count, as a tooltip over the icon and the number
+    wb.currentLang = "zh";
+    assert.deepEqual(zh.layout.peekMeta?.counters.map((c) => [c.icon, c.run.text, c.run.tooltip]), [
+      ["in", "4", "4 个上游节点"],
+      ["out", "1", "1 个下游节点"],
+      ["source", "1", "1 条来源"],
+      ["branch", "1", "1 个平行推演"],
+    ]);
+    assert.deepEqual(en.layout.peekMeta?.counters.map((c) => c.run.tooltip), [
+      "Upstream nodes: 4",
+      "Downstream nodes: 1",
+      "Sources: 1",
+      "What-if branches: 1",
+    ]);
+    const tooltips: import("./index.ts").WorldCardTooltipHitBox[] = [];
+    const noopCtx = new Proxy({ globalAlpha: 1 }, {
+      get: (target, prop) => (prop === "globalAlpha" ? target.globalAlpha : () => {}),
+      set: (target, prop, value) => {
+        if (prop === "globalAlpha") target.globalAlpha = value;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    drawNodeDetailCardContent(noopCtx, zh, {
+      left: 0, top: 0, alpha: 1, inspectMix: 0, accent: "#5AB8F5",
+      hits: { originX: 100, originY: 200, scale: 1, isInteractive: true, sources: [], relations: [], whatIf: [], plugins: [], tooltips },
+    });
+    const inCounter = zh.layout.peekMeta!.counters[0];
+    const inTip = tooltips.find((t) => t.key === "tip::peek-counter::b::in");
+    assert.equal(inTip?.text, "4 个上游节点");
+    assert.ok(inTip!.wx <= 100 + inCounter.iconX && inTip!.wx + inTip!.ww >= 100 + inCounter.run.x + inCounter.run.width,
+      "the counter tooltip covers both the arrow and the number");
+  } finally {
+    wb.currentLang = previousLang;
+  }
+});
+
 test("2D edge routing memo re-solves only when the edge or a nearby obstacle moves", async () => {
   const { computeObstacleAware2DSpline, resolveObstacleAware2DSplineMemoized } = await import("./index.ts");
   const midCard = { id: "mid", x: 420, y: 170, w: 228, h: 82 };

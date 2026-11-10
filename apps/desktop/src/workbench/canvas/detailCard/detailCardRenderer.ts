@@ -321,6 +321,14 @@ export function drawNodeDetailCardContent(
     for (const c of layout.peekMeta.counters) {
       drawCardIcon(ctx, c.icon, c.iconX + 5.5, c.run.y, DETAIL_CARD_COLORS.muted, peekAlpha);
       drawRun(ctx, c.run, peekAlpha);
+      if (hits.isInteractive && hits.tooltips && c.run.tooltip && peekAlpha > 0.5) {
+        hits.tooltips.push({
+          key: `tip::peek-counter::${model.cleanId}::${c.icon}`,
+          node_id: model.cleanId,
+          text: c.run.tooltip,
+          ...toWorld(c.iconX - 2, c.run.y - 9, c.run.x + c.run.width - c.iconX + 4, 18),
+        });
+      }
     }
   }
 

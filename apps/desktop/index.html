@@ -328,10 +328,6 @@
           <div id="wgpu-telemetry-bar">Initializing Sandbox Engine...</div>
 
           <div class="graph-legend-bar" id="graph-legend-bar">
-            <span><i class="legend-dot" style="background:#10B981"></i><span data-i18n="legend.active">当前有效</span></span>
-            <span><i class="legend-dot" style="background:#F59E0B"></i><span data-i18n="legend.stale">待重新确认</span></span>
-            <span><i class="legend-dot" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已推翻 / 失效</span></span>
-            <span><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行推演方案</span></span>
             <span style="color:var(--text-faint)" data-i18n="legend.hint">· 点击节点定位文档 · 按住 Shift 拖拽旋转视角</span>
           </div>
 
@@ -344,12 +340,26 @@
 
             <div class="canvas-help-popover" id="canvas-help-popover" role="dialog" aria-label="Canvas Legend and Shortcuts">
               <div class="chp-section">
-                <div class="chp-title"><span data-i18n="help.legendTitle">节点状态与图例</span><span>Legend</span></div>
+                <div class="chp-title"><span data-i18n="help.legendTitle">节点与连线图例</span><span>Legend</span></div>
+                <div class="chp-legend-label" data-i18n="legend.layersLabel">有效节点按认知层级着色</div>
+                <div class="chp-legend-grid chp-legend-layers">
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="1" style="background:#45BF82"></i><span data-i18n="legend.layer1">事实</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="2" style="background:#2DBED7"></i><span data-i18n="legend.layer2">剖析</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="3" style="background:#C487E8"></i><span data-i18n="legend.layer3">灵感</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="4" style="background:#6D9DF5"></i><span data-i18n="legend.layer4">决策</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="5" style="background:#EDE8D9"></i><span data-i18n="legend.layer5">准则</span></span>
+                </div>
+                <div class="chp-legend-label" data-i18n="legend.statusLabel">状态与分支</div>
                 <div class="chp-legend-grid">
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#10B981"></i><span data-i18n="legend.active">当前有效</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F59E0B"></i><span data-i18n="legend.stale">待重新确认</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已推翻 / 失效</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行推演方案</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-status="stale" style="background:#F59E0B"></i><span data-i18n="legend.stale">待复核</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-status="falsified" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已证伪</span></span>
+                  <span class="chp-legend-item" data-i18n-title="legend.whatIfTip" title="平行推演节点用所属分支的颜色和虚线外框"><i class="legend-dot legend-dot-whatif" data-legend-status="what-if"></i><span data-i18n="legend.whatIf">平行推演</span></span>
+                </div>
+                <div class="chp-legend-label" data-i18n="legend.edgesLabel">连线</div>
+                <div class="chp-legend-grid">
+                  <span class="chp-legend-item" data-i18n-title="legend.edgeCausalTip" title="因果、支撑、依赖：随两端节点颜色渐变，待复核 / 已证伪的颜色只停留在靠近该节点的一段"><i class="legend-line" data-legend-edge="causal" style="background:linear-gradient(90deg, #45BF82, #6D9DF5)"></i><span data-i18n="legend.edgeCausal">因果 · 支撑</span></span>
+                  <span class="chp-legend-item" data-i18n-title="legend.edgeLinkTip" title="关联连线平时是淡细线，悬停或选中任一端点后完整显示"><i class="legend-line" data-legend-edge="link"></i><span data-i18n="legend.edgeLink">关联</span></span>
+                  <span class="chp-legend-item"><i class="legend-line" data-legend-edge="negative" style="border-top-color:#F43F5E"></i><span data-i18n="legend.edgeNegative">证伪 · 取代</span></span>
                 </div>
               </div>
 

@@ -621,6 +621,41 @@
     font-size: var(--fs-2xs);
     color: var(--text-primary);
   }
+  .chp-legend-label {
+    margin: 9px 0 5px;
+    font-size: 10.5px;
+    color: var(--text-faint);
+  }
+  .chp-title + .chp-legend-label {
+    margin-top: 0;
+  }
+  /* Five layers on one row, in canvas order from fact to principle */
+  .chp-legend-grid.chp-legend-layers {
+    grid-template-columns: repeat(5, auto);
+    justify-content: space-between;
+  }
+  /* What-if nodes take their branch color: a hollow dashed mark instead of one fixed hue */
+  .legend-dot.legend-dot-whatif {
+    background: transparent;
+    border: 1px dashed var(--text-secondary);
+    box-sizing: border-box;
+  }
+  .legend-line {
+    display: inline-block;
+    width: 16px;
+    height: 2px;
+    border-radius: 1px;
+    flex-shrink: 0;
+  }
+  .legend-line[data-legend-edge="link"] {
+    height: 1px;
+    background: rgba(212, 210, 202, 0.45);
+  }
+  .legend-line[data-legend-edge="negative"] {
+    height: 0;
+    border-top: 2px dashed;
+    border-radius: 0;
+  }
   .chp-rows {
     display: flex;
     flex-direction: column;

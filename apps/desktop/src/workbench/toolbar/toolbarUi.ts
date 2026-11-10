@@ -217,15 +217,6 @@ export function syncUnifiedToolbarDropdownUi() {
     });
     syncMenuHoverPillIfIdle(themeMenuEl);
   }
-  if (typeof document !== "undefined") {
-    const activeThemeHex = getCanvasTheme(activeThemeId).tokens["accent.primary"];
-    document
-      .querySelectorAll<HTMLElement>("#graph-legend-bar .dot.emerald, #canvas-help-popover .dot.emerald")
-      .forEach((dotEl) => {
-        dotEl.style.backgroundColor = activeThemeHex;
-      });
-  }
-
   // 3. Sync 2D/3D/View Button & Droplist
   const viewBtnEl = document.getElementById("view-mode-cycle-btn");
   if (viewBtnEl) {

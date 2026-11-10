@@ -1,6 +1,7 @@
 // Canvas semantic color rules (`docs/modules/canvas-themes.md` §2.4, §2.5): layer, status and relation
 // colors mean the same in every theme.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { describe, it } from "node:test";
 import { BUILTIN_TERRITORY_MODULES } from "../../sdf/territoryModules.ts";
 import {
@@ -251,5 +252,46 @@ describe("packet edge style", () => {
     assert.equal(packetStreamAlpha(0.4, 0.54, 1), 0, "even with the strongest idle boost");
     assert.ok(packetStreamAlpha(1, 1, 1) > 0.9, "a selected edge carries packets");
     assert.equal(packetStreamAlpha(1, 1, 0), 0, "an edge outside the time slice carries none");
+  });
+});
+
+describe("canvas legend (#canvas-help-popover)", () => {
+  const html = fs.readFileSync(new URL("../../../index.html", import.meta.url), "utf8");
+  const legend = html.slice(
+    html.indexOf('id="canvas-help-popover"'),
+    html.indexOf('data-i18n="help.controlsTitle"'),
+  );
+
+  it("shows each cognitive layer in its canvas color", () => {
+    for (const layer of [1, 2, 3, 4, 5] as const) {
+      const match = legend.match(new RegExp(`data-legend-layer="${layer}" style="background:(#[0-9A-Fa-f]{6})"`));
+      assert.ok(match, `layer ${layer} has a legend dot`);
+      assert.equal(match[1].toUpperCase(), COGNITIVE_LAYER_COLORS[layer]);
+      assert.ok(legend.includes(`"legend.layer${layer}"`), `layer ${layer} is labelled`);
+    }
+  });
+
+  it("shows the fixed status colors, a dashed what-if mark and no single 'active' color", () => {
+    assert.match(legend, new RegExp(`data-legend-status="stale" style="background:${STALE}"`));
+    assert.match(legend, new RegExp(`data-legend-status="falsified" style="background:${FALSIFIED}"`));
+    assert.ok(legend.includes('data-legend-status="what-if"'));
+    assert.ok(!legend.includes("legend.active"), "active nodes take their layer color");
+    assert.ok(!/#10B981|#38BDF8/i.test(legend), "no retired single-color 'active' or 'what-if' dot");
+  });
+
+  it("explains the edge kinds", () => {
+    for (const kind of ["causal", "link", "negative"]) {
+      assert.ok(legend.includes(`data-legend-edge="${kind}"`), `edge kind ${kind}`);
+    }
+    const causal = legend.match(/data-legend-edge="causal" style="background:linear-gradient\(90deg, (#[0-9A-F]{6}), (#[0-9A-F]{6})\)"/);
+    assert.ok(causal, "the causal swatch blends two layer colors, as positive edges do");
+    assert.deepEqual([causal[1], causal[2]], [COGNITIVE_LAYER_COLORS[1], COGNITIVE_LAYER_COLORS[4]]);
+    assert.match(legend, new RegExp(`data-legend-edge="negative" style="border-top-color:${FALSIFIED}"`));
+  });
+
+  it("lives in one place: the hidden legacy bar keeps only the mode hint", () => {
+    const bar = html.slice(html.indexOf('id="graph-legend-bar"'), html.indexOf('id="canvas-zoom-hud"'));
+    assert.ok(bar.includes('data-i18n="legend.hint"'));
+    assert.ok(!bar.includes("legend-dot"));
   });
 });

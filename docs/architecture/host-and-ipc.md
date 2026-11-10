@@ -45,6 +45,8 @@ Workbench commands accepted by `dispatch_ipc` (`callIpc` in [`workbench/core/ipc
 
 All `rel_path` arguments are relative to the active project's Vault root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
 
+The what-if step, promote and discard commands (`upsert_what_if_node`, `delete_what_if_node`, `promote_what_if_branch`, `discard_what_if_branch`) take the branch as `branch_id` (or `branch_slug`) and refuse a call that names none, rather than acting on a default branch ([PIT-37](../engineering/pitfalls-playbook.md)).
+
 | Command | Payload | Behavior |
 | :--- | :--- | :--- |
 | `snapshot_revisions` | `{}` | Checks whether the active project was switched externally, runs a 30 s periodic safety `sync_all()` (in addition to event-driven `VaultWatcher` batches) plus `.keystave/themes/` catalog reload, and returns `WorkbenchRevisions { scene, files, mutations, config, tray }` (`~60 B` JSON) without building `WorkbenchHudSnapshot` |

@@ -5,7 +5,7 @@ import type { LinkedSourceChipSpec } from "../../editor/citationModel.ts";
 import {
   type CardPluginAction,
   type CardWhatIfAction,
-  formatCardRelationLabel,
+  formatCardRelationPhrase,
   type NodeCardRelation,
   type NodeDetailCardModel,
 } from "./detailCardModel.ts";
@@ -23,11 +23,11 @@ const PEEK_BODY_LINES = 4;
 const INSPECT_BODY_LINES = 8;
 const ROW_H = 22;
 const ICON_COL_W = 18;
-/** Widest relation label column: fits the longest English upstream label ("superseded by"). */
-const MAX_RELATION_COL_W = 84;
-/** Causal rows: width of the arrow glyph box and the gap on each side of it. */
-const RELATION_ARROW_W = 11;
-const RELATION_ARROW_GAP = 6;
+/** Causal rows: gap between a relation's words and the peer, widest run of relation words. */
+const PHRASE_GAP = 4;
+const MAX_PHRASE_W = 96;
+/** Space between the upstream and the downstream rows of the causal section. */
+const CAUSAL_GROUP_GAP = 6;
 const BADGE_PAD_X = 5;
 const BUTTON_H = 26;
 const BUTTON_PAD_X = 10;
@@ -60,9 +60,8 @@ export interface DetailCardRow {
   key: string;
   top: number;
   height: number;
-  icon: DetailCardIcon;
-  /** Left edge of the 11px icon box; absent = the leading icon column at the card's left padding. */
-  iconX?: number;
+  /** Glyph in the leading icon column; causal rows have none (the sentence carries the direction). */
+  icon?: DetailCardIcon;
   iconColor: string;
   runs: DetailCardTextRun[];
   hit: DetailCardRowHit | null;
@@ -417,19 +416,64 @@ function textRow(
   };
 }
 
-const RELATION_ARROW_GLYPH = { in: "←", out: "→" } as const;
-
-/** `<label> <arrow> #id <peer>`: the same reading order as the row. */
+/** The row's sentence with `#id` before the peer's text, for tooltips. */
 function formatFullRelationText(rel: NodeCardRelation): string {
-  const label = formatCardRelationLabel(rel.relation, rel.direction);
+  const { before, after } = formatCardRelationPhrase(rel.relation, rel.direction);
   const peer = rel.peerSnippet === `#${rel.peerId}` ? `#${rel.peerId}` : `#${rel.peerId} ${rel.peerSnippet}`;
-  return `${label} ${RELATION_ARROW_GLYPH[rel.direction]} ${peer}`;
+  return [before, peer, after].filter(Boolean).join(" ");
 }
 
 /**
- * Causal rows read `<label> <arrow> <peer>` in three aligned columns. The label sits flush left, where the
- * card itself stands for "this node", so the arrow between the label and the peer points along the edge:
- * `源于 ← A` (A flows into this node), `导致 → C` (this node flows into C).
+ * One causal row: a sentence about this node with the peer in its natural slot (`由 A 导致`, `被 X 证伪`,
+ * `导致 C`), the relation's words in the relation tone around the peer in the body tone. The closing words
+ * are measured first, so a long peer is truncated and the verb still shows.
+ */
+function layoutRelationRow(
+  model: NodeDetailCardModel,
+  rel: NodeCardRelation,
+  top: number,
+  measure: DetailCardMeasure,
+): DetailCardRow {
+  const phrase = formatCardRelationPhrase(rel.relation, rel.direction);
+  const color = rel.isNegative ? DETAIL_CARD_COLORS.danger : DETAIL_CARD_COLORS.muted;
+  const font = DETAIL_CARD_FONTS.rowRelation;
+  const y = top + ROW_H / 2;
+  const fitPhrase = (words: string) => (words ? fitTextToWidth(words, MAX_PHRASE_W, font, measure) : "");
+  const before = fitPhrase(phrase.before);
+  const after = fitPhrase(phrase.after);
+  const runs: DetailCardTextRun[] = [];
+  let x = PAD_X;
+  if (before) {
+    runs.push(run(before, x, y, font, color, measure, undefined, before !== phrase.before ? phrase.before : undefined));
+    x += runs[0].width + PHRASE_GAP;
+  }
+  const afterW = after ? measure(after, font) + PHRASE_GAP : 0;
+  const peer = fitTextToWidth(rel.peerSnippet, DETAIL_CARD_WIDTH - PAD_X - x - afterW, DETAIL_CARD_FONTS.row, measure);
+  if (peer) {
+    const peerTip = peer !== rel.peerSnippet ? rel.peerSnippet : undefined;
+    const peerRun = run(peer, x, y, DETAIL_CARD_FONTS.row, DETAIL_CARD_COLORS.body, measure, undefined, peerTip);
+    runs.push(peerRun);
+    x += peerRun.width + PHRASE_GAP;
+  }
+  if (after) {
+    runs.push(run(after, x, y, font, color, measure, undefined, after !== phrase.after ? phrase.after : undefined));
+  }
+  const truncated = peer !== rel.peerSnippet || before !== phrase.before || after !== phrase.after;
+  return {
+    key: `relation::${model.cleanId}::${rel.direction}::${rel.peerId}::${rel.relation}`,
+    top,
+    height: ROW_H,
+    iconColor: color,
+    runs,
+    hit: { kind: "relation", relation: rel },
+    ...(truncated ? { tooltip: formatFullRelationText(rel) } : {}),
+  };
+}
+
+/**
+ * Causal rows read as sentences whose omitted subject is this node: upstream first (`由 A 导致`,
+ * `被 X 证伪`), then after a small gap downstream (`导致 C`), each group ending in `另有 N 个…节点`
+ * when more relations exist. No arrows: the sentence alone says which way the edge points.
  */
 function layoutCausalSection(
   model: NodeDetailCardModel,
@@ -438,70 +482,17 @@ function layoutCausalSection(
 ): DetailCardSection | null {
   const r = model.relations;
   if (r.upstreamTotal === 0 && r.downstreamTotal === 0) return null;
-  const shown = [...r.upstream, ...r.downstream];
-  const hiddenCounts = [r.upstreamTotal - r.upstream.length, r.downstreamTotal - r.downstream.length];
-  const labelWidths = [
-    ...shown.map((rel) => measure(formatCardRelationLabel(rel.relation, rel.direction), DETAIL_CARD_FONTS.rowRelation)),
-    ...hiddenCounts.filter((n) => n > 0).map((n) => measure(`+${n}`, DETAIL_CARD_FONTS.metaMono)),
-  ];
-  const relColW = Math.min(MAX_RELATION_COL_W, Math.max(0, ...labelWidths));
-  const relX = PAD_X;
-  const arrowX = relX + relColW + RELATION_ARROW_GAP;
-  const snippetX = arrowX + RELATION_ARROW_W + RELATION_ARROW_GAP;
-  const snippetW = DETAIL_CARD_WIDTH - PAD_X - snippetX;
   const rows: DetailCardRow[] = [];
   let top = dividerY + 25;
 
   const pushRelations = (
     list: NodeCardRelation[],
     total: number,
-    icon: "in" | "out",
+    direction: "in" | "out",
     hiddenList?: NodeCardRelation[],
   ) => {
     for (const rel of list) {
-      const relColor = rel.isNegative ? DETAIL_CARD_COLORS.danger : DETAIL_CARD_COLORS.muted;
-      const fullRelLabel = formatCardRelationLabel(rel.relation, rel.direction);
-      const relText = fitTextToWidth(fullRelLabel, relColW, DETAIL_CARD_FONTS.rowRelation, measure);
-      const snippet = fitTextToWidth(rel.peerSnippet, snippetW, DETAIL_CARD_FONTS.row, measure);
-      const isTruncated = relText !== fullRelLabel || snippet !== rel.peerSnippet;
-      const fullRowTip = isTruncated ? formatFullRelationText(rel) : undefined;
-      const runs = [
-        run(
-          relText,
-          relX,
-          top + ROW_H / 2,
-          DETAIL_CARD_FONTS.rowRelation,
-          relColor,
-          measure,
-          undefined,
-          relText !== fullRelLabel ? fullRelLabel : undefined,
-        ),
-      ];
-      if (snippet) {
-        runs.push(
-          run(
-            snippet,
-            snippetX,
-            top + ROW_H / 2,
-            DETAIL_CARD_FONTS.row,
-            DETAIL_CARD_COLORS.body,
-            measure,
-            undefined,
-            snippet !== rel.peerSnippet ? rel.peerSnippet : undefined,
-          ),
-        );
-      }
-      rows.push({
-        key: `relation::${model.cleanId}::${rel.direction}::${rel.peerId}::${rel.relation}`,
-        top,
-        height: ROW_H,
-        icon,
-        iconX: arrowX,
-        iconColor: relColor,
-        runs,
-        hit: { kind: "relation", relation: rel },
-        ...(fullRowTip ? { tooltip: fullRowTip } : {}),
-      });
+      rows.push(layoutRelationRow(model, rel, top, measure));
       top += ROW_H;
     }
     if (total > list.length) {
@@ -510,24 +501,14 @@ function layoutCausalSection(
         hiddenList && hiddenList.length > 0
           ? hiddenList.map(formatFullRelationText).join("\n")
           : `${t("card.sectionCausal")} (+${hiddenCount})`;
-      const moreText = fitTextToWidth(
-        t(icon === "in" ? "card.moreUpstream" : "card.moreDownstream"),
-        snippetW,
-        DETAIL_CARD_FONTS.row,
-        measure,
-      );
-      const y = top + ROW_H / 2;
+      const label = tf(direction === "in" ? "card.moreUpstream" : "card.moreDownstream", { n: hiddenCount });
+      const text = fitTextToWidth(label, DETAIL_CARD_WIDTH - PAD_X * 2, DETAIL_CARD_FONTS.row, measure);
       rows.push({
-        key: `more::${model.cleanId}::${icon}`,
+        key: `more::${model.cleanId}::${direction}`,
         top,
         height: ROW_H,
-        icon,
-        iconX: arrowX,
         iconColor: DETAIL_CARD_COLORS.faint,
-        runs: [
-          run(`+${hiddenCount}`, relX, y, DETAIL_CARD_FONTS.metaMono, DETAIL_CARD_COLORS.muted, measure, undefined, hiddenTip),
-          run(moreText, snippetX, y, DETAIL_CARD_FONTS.row, DETAIL_CARD_COLORS.muted, measure),
-        ],
+        runs: [run(text, PAD_X, top + ROW_H / 2, DETAIL_CARD_FONTS.row, DETAIL_CARD_COLORS.muted, measure, undefined, hiddenTip)],
         hit: null,
         tooltip: hiddenTip,
       });
@@ -535,6 +516,7 @@ function layoutCausalSection(
     }
   };
   pushRelations(r.upstream, r.upstreamTotal, "in", r.hiddenUpstream);
+  if (r.upstreamTotal > 0 && r.downstreamTotal > 0) top += CAUSAL_GROUP_GAP;
   pushRelations(r.downstream, r.downstreamTotal, "out", r.hiddenDownstream);
   return { id: "causal", dividerY, title: sectionTitle(t("card.sectionCausal"), dividerY, measure), rows };
 }

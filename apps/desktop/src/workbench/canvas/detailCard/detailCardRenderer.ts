@@ -350,8 +350,9 @@ export function drawNodeDetailCardContent(
           drawRoundedRect(ctx, layout.padX - 5, row.top + 1, layout.width - layout.padX * 2 + 10, row.height - 2, 5);
           ctx.fill();
         }
-        const iconCenterX = row.iconX !== undefined ? row.iconX + 5.5 : layout.padX + 5;
-        drawCardIcon(ctx, row.icon, iconCenterX, row.top + row.height / 2, row.iconColor, inspectAlpha);
+        if (row.icon) {
+          drawCardIcon(ctx, row.icon, layout.padX + 5, row.top + row.height / 2, row.iconColor, inspectAlpha);
+        }
         for (const r of row.runs) {
           drawRun(ctx, r, inspectAlpha, isHovered && r.color === DETAIL_CARD_COLORS.body ? DETAIL_CARD_COLORS.ink : r.color);
         }

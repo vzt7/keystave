@@ -241,8 +241,8 @@ export function formatCardDate(raw: string | null | undefined): string | null {
   return m ? m[1] : value;
 }
 
-/** i18n keys per relation: `out` labels a downstream row (the verb), `in` an upstream row (its inverse). */
-const RELATION_LABEL_KEYS: Readonly<Record<string, { out: string; in: string }>> = {
+/** i18n keys per relation: the downstream (`out`) and upstream (`in`) sentence frames around `{peer}`. */
+const RELATION_PHRASE_KEYS: Readonly<Record<string, { out: string; in: string }>> = {
   causes: { out: "card.relCauses", in: "card.relCausedBy" },
   supports: { out: "card.relSupports", in: "card.relSupportedBy" },
   depends_on: { out: "card.relDependsOn", in: "card.relRequiredBy" },
@@ -251,13 +251,26 @@ const RELATION_LABEL_KEYS: Readonly<Record<string, { out: string; in: string }>>
   supersedes: { out: "card.relSupersedes", in: "card.relSupersededBy" },
 };
 
+/** The words before and after the peer in a causal row. */
+export interface CardRelationPhrase {
+  before: string;
+  after: string;
+}
+
 /**
- * The relation as seen from the card's node, so a row reads "<label> · <peer>" in either direction:
- * downstream (`out`) keeps the verb ("导致 · C"), upstream (`in`) inverts it ("源于 · A").
+ * A causal row is a sentence whose omitted subject is the card's node, with the peer in its natural slot:
+ * downstream "导致 C" (this causes C), upstream "由 A 导致" / "被 X 证伪" (this is caused / falsified by).
+ * Chinese puts the agent of a passive between 被 and the verb, so the peer has to sit inside the frame.
+ * An unknown relation reads with the peer as subject upstream ("A custom rel") and as object downstream.
  */
-export function formatCardRelationLabel(relation: string, direction: "in" | "out"): string {
-  const keys = RELATION_LABEL_KEYS[relation];
-  return keys ? t(keys[direction]) : relation.replace(/_/g, " ");
+export function formatCardRelationPhrase(relation: string, direction: "in" | "out"): CardRelationPhrase {
+  const key = RELATION_PHRASE_KEYS[relation]?.[direction];
+  if (!key) {
+    const words = relation.replace(/_/g, " ");
+    return direction === "out" ? { before: words, after: "" } : { before: "", after: words };
+  }
+  const [before = "", after = ""] = t(key).split("{peer}");
+  return { before: before.trim(), after: after.trim() };
 }
 
 function resolveStatus(status: string): { label: string; tone: DetailCardStatusTone } {

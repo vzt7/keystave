@@ -7507,7 +7507,7 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   const causal = layout.sections.find((s) => s.id === "causal");
   assert.ok(causal);
   assert.equal(causal!.rows.filter((r) => r.hit?.kind === "relation").length, 5);
-  assert.ok(causal!.rows.some((r) => r.runs.some((run) => run.text === "+1")), "hidden downstream count");
+  assert.ok(causal!.rows.some((r) => r.runs.some((run) => run.text === "另有 1 个下游节点")), "hidden downstream count");
   const context = layout.sections.find((s) => s.id === "context");
   assert.equal(context!.rows.filter((r) => r.hit?.kind === "source").length, 1);
   assert.ok(context!.rows.some((r) => r.icon === "falsified"));
@@ -7517,7 +7517,7 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.equal(layout.body.peekLines[0]?.tooltip, longModel.content);
   assert.equal(layout.body.inspectLines[0]?.tooltip, longModel.content);
   assert.equal(layout.header.inspectRight[0]?.tooltip, longModel.idLabel);
-  const hiddenCausalRow = causal!.rows.find((r) => r.runs.some((run) => run.text === "+1"));
+  const hiddenCausalRow = causal!.rows.find((r) => r.runs.some((run) => run.text === "另有 1 个下游节点"));
   assert.ok(hiddenCausalRow?.tooltip?.includes("#ghost-1"), "hidden causal row tooltip lists omitted relation");
   const noopCtx = new Proxy(
     { globalAlpha: 1 },
@@ -7768,8 +7768,8 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.ok(wrapTextToLines("ab ".repeat(40), 60, "12px x", 3, measure).length === 3);
 });
 
-test("Node detail card: relation rows read from this node's side, and peek counters explain themselves", async () => {
-  const { buildNodeDetailCardModel, drawNodeDetailCardContent, formatCardRelationLabel, layoutNodeDetailCard } =
+test("Node detail card: relation rows read as sentences about this node, and peek counters explain themselves", async () => {
+  const { buildNodeDetailCardModel, drawNodeDetailCardContent, formatCardRelationPhrase, layoutNodeDetailCard } =
     await import("./index.ts");
   const { wb } = await import("./workbench/core/state.ts");
   const measure = (text: string, font: string): number => {
@@ -7780,34 +7780,37 @@ test("Node detail card: relation rows read from this node's side, and peek count
   };
   const previousLang = wb.currentLang;
   try {
-    // 1. Downstream rows keep the verb; upstream rows invert it, so "<label> · <peer>" reads correctly
-    const pairs = (lang: "zh" | "en") => {
+    // 1. Each relation is a sentence frame around the peer whose omitted subject is this node:
+    //    downstream "导致 C" (this causes C), upstream "由 A 导致" / "被 X 证伪" (this is caused / falsified by)
+    const frames = (lang: "zh" | "en") => {
       wb.currentLang = lang;
-      return ["causes", "supports", "depends_on", "links", "falsifies", "supersedes", "custom_rel"].map((r) => [
-        formatCardRelationLabel(r, "out"),
-        formatCardRelationLabel(r, "in"),
-      ]);
+      return ["causes", "supports", "depends_on", "links", "falsifies", "supersedes", "custom_rel"].map((r) =>
+        (["out", "in"] as const).map((dir) => {
+          const { before, after } = formatCardRelationPhrase(r, dir);
+          return `${before}|${after}`;
+        }),
+      );
     };
-    assert.deepEqual(pairs("zh"), [
-      ["导致", "源于"],
-      ["支持", "获支持"],
-      ["依赖", "被依赖"],
-      ["关联", "关联"],
-      ["证伪", "被证伪"],
-      ["取代", "被取代"],
-      ["custom rel", "custom rel"],
+    assert.deepEqual(frames("zh"), [
+      ["导致|", "由|导致"],
+      ["支持|", "受|支持"],
+      ["依赖|", "被|依赖"],
+      ["关联|", "与|关联"],
+      ["证伪|", "被|证伪"],
+      ["取代|", "被|取代"],
+      ["custom rel|", "|custom rel"],
     ]);
-    assert.deepEqual(pairs("en"), [
-      ["causes", "caused by"],
-      ["supports", "supported by"],
-      ["depends on", "required by"],
-      ["links", "linked from"],
-      ["falsifies", "falsified by"],
-      ["supersedes", "superseded by"],
-      ["custom rel", "custom rel"],
+    assert.deepEqual(frames("en"), [
+      ["causes|", "caused by|"],
+      ["supports|", "supported by|"],
+      ["depends on|", "required by|"],
+      ["links to|", "linked from|"],
+      ["falsifies|", "falsified by|"],
+      ["supersedes|", "superseded by|"],
+      ["custom rel|", "|custom rel"],
     ]);
 
-    // 2. On B's card, "A causes B" shows as an upstream row labelled 源于 / caused by
+    // 2. On B's card, "A causes B" reads 由 A 导致 / caused by A
     const mk = (id: string, content: string) => ({
       node_id: id, branch_id: "main", case_id: "ops", track: "Ops", layer: 1,
       node_type: "fact", status: "active", mesh_shape: "box", event_time: "2026-03-02",
@@ -7844,74 +7847,56 @@ test("Node detail card: relation rows read from this node's side, and peek count
       });
       return { model, layout: layoutNodeDetailCard(model, measure) };
     };
-    const relationRows = (layout: ReturnType<typeof layoutNodeDetailCard>) =>
-      layout.sections
-        .find((s) => s.id === "causal")!
-        .rows.filter((r) => r.hit?.kind === "relation")
-        .map((r) => [r.icon, r.runs[0].text]);
+    const causalRowsOf = (layout: ReturnType<typeof layoutNodeDetailCard>) =>
+      layout.sections.find((s) => s.id === "causal")!.rows;
+    const sentences = (layout: ReturnType<typeof layoutNodeDetailCard>) =>
+      causalRowsOf(layout)
+        .filter((r) => r.hit?.kind === "relation")
+        .map((r) => r.runs.map((run) => run.text).join(" "));
 
     const zh = cardFor("zh");
-    assert.deepEqual(relationRows(zh.layout), [
-      ["in", "源于"],
-      ["in", "被证伪"],
-      ["in", "源于"],
-      ["out", "导致"],
-    ]);
-    const causalRows = zh.layout.sections.find((s) => s.id === "causal")!.rows;
-    const hiddenUpstream = causalRows.find((r) => r.runs[0].text === "+1");
-    assert.equal(hiddenUpstream?.tooltip, "被取代 ← #p2 配置回滚", "omitted upstream rows use the inverted label");
-
-    // Each row reads "<label> <arrow> <peer>": the label sits flush left (the card itself is "this node"),
-    // the arrow between the label and the peer, all three in aligned columns
-    const arrowColumn = causalRows[0].iconX!;
-    const peerColumn = causalRows[0].runs[1].x;
+    assert.deepEqual(sentences(zh.layout), ["由 上游重试风暴 导致", "被 压测复现失败 证伪", "由 流量突增 导致", "导致 支付超时"]);
+    const causalRows = causalRowsOf(zh.layout);
     for (const row of causalRows) {
-      const [label, peer] = row.runs;
-      assert.equal(label.x, zh.layout.padX, `"${label.text}" starts at the card's left padding`);
-      assert.equal(row.iconX, arrowColumn, "arrows share one column");
-      assert.ok(label.x + label.width + 4 <= arrowColumn, `"${label.text}" ends before the arrow`);
-      assert.ok(peer && arrowColumn + 11 + 4 <= peer.x && peer.x === peerColumn, "the peer starts after the arrow");
+      assert.equal(row.icon, undefined, "causal rows carry no arrow: the sentence says the direction");
+      assert.equal(row.runs[0].x, zh.layout.padX, "a row starts at the card's left padding");
+      for (let i = 1; i < row.runs.length; i++) {
+        const prev = row.runs[i - 1];
+        assert.ok(prev.x + prev.width + 4 <= row.runs[i].x, `"${row.runs[i].text}" follows "${prev.text}" with a gap`);
+      }
     }
-    assert.deepEqual(hiddenUpstream?.runs.map((r) => r.text), ["+1", "更多上游节点"]);
-    assert.equal(hiddenUpstream?.icon, "in");
+    const [causedRow, falsifiedRow] = causalRows;
+    assert.notEqual(falsifiedRow.runs[0].color, causedRow.runs[0].color, "a negative relation's words take the danger tone");
+    assert.equal(falsifiedRow.runs[0].color, falsifiedRow.runs[2].color);
+    assert.equal(falsifiedRow.runs[1].color, causedRow.runs[1].color, "the peer keeps the body tone");
 
-    // The renderer draws each row's arrow at its own column, not in a leading icon column
-    const moveTos: Array<[number, number]> = [];
-    const recordingCtx = new Proxy({ globalAlpha: 1 }, {
-      get: (target, prop) =>
-        prop === "globalAlpha"
-          ? target.globalAlpha
-          : prop === "moveTo"
-            ? (x: number, y: number) => moveTos.push([x, y])
-            : () => {},
-      set: (target, prop, value) => {
-        if (prop === "globalAlpha") target.globalAlpha = value;
-        return true;
-      },
-    }) as unknown as CanvasRenderingContext2D;
-    drawNodeDetailCardContent(recordingCtx, zh, {
-      left: 0, top: 0, alpha: 1, inspectMix: 1, accent: "#5AB8F5",
-      hits: { originX: 0, originY: 0, scale: 1, isInteractive: false, sources: [], relations: [], whatIf: [], plugins: [] },
-    });
-    const firstRow = causalRows[0];
-    assert.ok(
-      moveTos.some(([x, y]) => x === arrowColumn + 5.5 + 4.5 && y === firstRow.top + firstRow.height / 2),
-      "the upstream arrow's tail is drawn inside the arrow column",
-    );
+    const hiddenUpstream = causalRows.find((r) => r.runs[0].text === "另有 1 个上游节点");
+    assert.ok(hiddenUpstream && hiddenUpstream.runs.length === 1);
+    assert.equal(hiddenUpstream.tooltip, "被 #p2 配置回滚 取代", "omitted rows list the same sentences");
+    const firstDownstream = causalRows.find((r) => r.hit?.kind === "relation" && r.hit.relation.direction === "out")!;
+    assert.ok(firstDownstream.top >= hiddenUpstream.top + hiddenUpstream.height + 6, "a gap separates upstream from downstream");
+
+    // A long peer is truncated so the closing verb still shows, and the row tooltip has the whole sentence
+    const longPeer = "上游重试风暴导致连接池耗尽".repeat(4);
+    const longModel = {
+      ...zh.model,
+      relations: { ...zh.model.relations, upstream: [{ ...zh.model.relations.upstream[0], peerSnippet: longPeer }] },
+    };
+    const longRow = causalRowsOf(layoutNodeDetailCard(longModel, measure))[0];
+    assert.deepEqual([longRow.runs[0].text, longRow.runs[2].text], ["由", "导致"]);
+    assert.ok(longRow.runs[1].text.endsWith("…"));
+    const lastRun = longRow.runs[2];
+    assert.ok(lastRun.x + lastRun.width <= zh.layout.width - zh.layout.padX + 0.01, "the verb stays inside the card");
+    assert.equal(longRow.tooltip, `由 #a ${longPeer} 导致`);
 
     const en = cardFor("en");
-    assert.deepEqual(relationRows(en.layout), [
-      ["in", "caused by"],
-      ["in", "falsified by"],
-      ["in", "caused by"],
-      ["out", "causes"],
+    assert.deepEqual(sentences(en.layout), [
+      "caused by 上游重试风暴",
+      "falsified by 压测复现失败",
+      "caused by 流量突增",
+      "causes 支付超时",
     ]);
-    wb.currentLang = "en";
-    for (const [relation, label] of [["supersedes", "superseded by"], ["supports", "supported by"], ["depends_on", "required by"]]) {
-      const upstream = [{ ...en.model.relations.upstream[0], relation }];
-      const layout = layoutNodeDetailCard({ ...en.model, relations: { ...en.model.relations, upstream } }, measure);
-      assert.equal(layout.sections.find((s) => s.id === "causal")!.rows[0].runs[0].text, label, `"${label}" is not truncated`);
-    }
+    assert.ok(causalRowsOf(en.layout).some((r) => r.runs[0].text === "More upstream: 1"));
 
     // 3. Peek counters say what they count, as a tooltip over the icon and the number
     wb.currentLang = "zh";

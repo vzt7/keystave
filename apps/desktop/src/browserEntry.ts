@@ -185,7 +185,7 @@ export {
   collectNodeCardEntities,
   collectNodeCardRelations,
   formatCardDate,
-  formatCardRelationLabel,
+  formatCardRelationPhrase,
   resolveCardWhatIfAction,
   resolveNodeDetailCardTier,
   type NodeDetailCardModel,

@@ -45,7 +45,7 @@ export {
   collectNodeCardEntities,
   collectNodeCardRelations,
   formatCardDate,
-  formatCardRelationLabel,
+  formatCardRelationPhrase,
   resolveCardWhatIfAction,
   resolveNodeDetailCardTier,
   DETAIL_CARD_WIDTH,

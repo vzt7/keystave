@@ -22,7 +22,6 @@ export {
   type OverviewCardHoverPlacement,
   type OverviewCardHoverPlacementInput,
   stepBottomDockOpenState,
-  resolveBottomDockTabSummary,
   setActiveBottomDockTab,
   formatTimelineItemSummary,
   resolveTimelineTickIndexFromRatio,

@@ -429,8 +429,8 @@ function replayableMessages(messages: any[] | undefined): any[] {
  * Keystave × Pi Agent Runtime (`@earendil-works/pi-agent-core`).
  *
  * Wraps Mario Zechner's `Agent` runtime with:
- * 1. The 5 TypeBox-validated Keystave Bi-Temporal Causal Tools (`keystave_recall`, `keystave_upsert`,
- *    `keystave_invalidate`, `keystave_branch_what_if`, `keystave_distill_principle`).
+ * 1. The TypeBox-validated Keystave tools (`buildKeystaveTools`: the core causal tools, the host
+ *    document tools and the user actions; `docs/modules/assistant.md` §5 lists them).
  * 2. Tree-structured branch sessions (`branchSessionTree`) that automatically fork/restore conversation
  *    state when switching between `main` and `what-if/*` branches.
  * 3. Dual-mode `StreamFn`: streams OpenAI-compatible / Anthropic SSE through the host relay

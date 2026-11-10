@@ -8,7 +8,7 @@ import {
 import type { CanvasThemeManifest } from "../canvas/theme/themeTypes.ts";
 import { t } from "../core/i18n.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
-import type { LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
+import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type ViewPresetId } from "../core/types.ts";
 import { snapMenuHoverPillToItem } from "./customSelect.ts";
 
 export function syncSettingsSummaryPill() {
@@ -35,22 +35,6 @@ export function updateLegendHintText() {
     hintEl.setAttribute("data-i18n", key);
     hintEl.textContent = t(key);
   }
-}
-
-export function updateFloatingNodeInspector() {
-  // Bottom-left card preview removed per user optimization #2 (redundant with right-side Document Drawer)
-}
-
-export function isBuiltinLayoutAlgo(algo: string): boolean {
-  return (
-    algo === "dag_layered" ||
-    algo === "chronological" ||
-    algo === "radial_hub" ||
-    algo === "compact_matrix" ||
-    algo === "3d_stratified" ||
-    algo === "3d_force_galaxy" ||
-    algo === "3d_chronos_helix"
-  );
 }
 
 function getLayoutI18nKey(algo: LayoutAlgorithmId): string {

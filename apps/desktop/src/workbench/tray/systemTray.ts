@@ -62,12 +62,6 @@ export function syncSystemTrayAndLightweightUi() {
   const httpEndpoint =
     wb.SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp";
 
-  const ideRoot = document.querySelector<HTMLElement>(".keystave-obsidian-ide");
-  if (ideRoot) {
-    ideRoot.setAttribute("data-app-runtime-mode", wb.systemTrayUiState.runtimeMode);
-    ideRoot.setAttribute("data-system-tray", "builtin-headless-mcp");
-  }
-
   const trayWrap = document.getElementById("ks-system-tray-wrap");
   if (trayWrap) {
     trayWrap.setAttribute("data-tray-open", wb.systemTrayUiState.trayMenuOpen ? "true" : "false");

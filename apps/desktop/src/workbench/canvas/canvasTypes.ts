@@ -53,7 +53,7 @@ export interface WorldWhatIfChipHitBox {
   key: string;
   node_id: string;
   branch_id: string;
-  action: "switch-branch" | "switch-main" | "create-branch" | "append-step";
+  action: "switch-branch" | "create-branch" | "append-step";
   wx: number;
   wy: number;
   ww: number;

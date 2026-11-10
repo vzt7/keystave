@@ -235,7 +235,7 @@ export function loadRightDrawerStateFromStorage() {
     if (!raw) return;
     const parsed = JSON.parse(raw) as {
       stageMode?: "canvas" | "preview";
-      drawerState?: "closed" | "peek" | "expanded";
+      drawerState?: string;
       expandMode?: RightDrawerExpandMode;
       lastExpandMode?: RightDrawerExpandMode;
       rightView?: RightPanelView;
@@ -253,13 +253,13 @@ export function loadRightDrawerStateFromStorage() {
         wb.rightDrawerState.lastExpandMode = parsed.expandMode;
       }
     }
-    if (parsed.drawerState === "closed" || parsed.drawerState === "peek") {
-      closeRightDrawer({ persist: false });
-    } else if (parsed.drawerState === "expanded") {
+    if (parsed.drawerState === "expanded") {
       expandRightDrawer({
         mode: parsed.expandMode === "pinned" ? "pinned" : "temporary",
         persist: false,
       });
+    } else if (typeof parsed.drawerState === "string") {
+      closeRightDrawer({ persist: false });
     }
     if (parsed.rightView) {
       setRightPanelView(parsed.rightView);
@@ -295,7 +295,7 @@ export function setStageMode(mode: "canvas" | "preview") {
 }
 
 export function setCanvasDrawerState(
-  state: "closed" | "peek" | "expanded",
+  state: "closed" | "expanded",
   expandAction?: RightDrawerOpenAction,
   explicitMode?: RightDrawerExpandMode,
 ) {
@@ -407,10 +407,5 @@ export function syncStageToggleButtons() {
     const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
     tabEl.classList.toggle("active", wb.sidebarPinnedOpen && tabId === wb.activeSidebarTab);
   });
-  document
-    .getElementById("drawer-full-preview-btn")
-    ?.classList.toggle("active", wb.activeStageMode === "preview" && wb.rightPanelView === "doc");
-  const focusBtn = document.getElementById("agent-focus-mode-btn");
-  focusBtn?.classList.toggle("active", wb.activeStageMode === "preview" && wb.rightPanelView === "agent");
   syncRightDrawerToggleBtn();
 }

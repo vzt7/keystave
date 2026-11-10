@@ -1,14 +1,7 @@
 // Opening, toggling and focusing the agent panel.
 import { getAgentComposerInput } from "../core/dom.ts";
-import { wb } from "../core/state.ts";
 import type { RightDrawerExpandMode } from "../drawer/drawerModel.ts";
-import {
-  closeRightDrawer,
-  expandRightDrawer,
-  setRightPanelView,
-  setStageMode,
-  syncStageToggleButtons,
-} from "../drawer/rightDrawer.ts";
+import { closeRightDrawer, expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { onAgentComposerInput } from "./agentComposer.ts";
 import { isAgentPanelVisible } from "./agentContext.ts";
 import { setAgentSubView } from "./agentSkills.ts";
@@ -38,14 +31,4 @@ export function toggleAgentPanel() {
   } else {
     openAgentPanel();
   }
-}
-
-export function toggleAgentFocusMode() {
-  if (wb.activeStageMode === "preview") {
-    expandRightDrawer({ exitPreviewToCanvas: true });
-  } else {
-    setRightPanelView("agent");
-    setStageMode("preview");
-  }
-  syncStageToggleButtons();
 }

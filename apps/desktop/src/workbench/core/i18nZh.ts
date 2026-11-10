@@ -55,8 +55,6 @@ export const I18N_ZH: Record<string, string> = {
   "agent.chat": "对话",
   "agent.activity": "活动",
   "agent.newThread": "新对话",
-  "agent.focusMode": "专注模式",
-  "agent.collapse": "收起",
   "agent.ctxSlice": "截面",
   "agent.addContext": "添加上下文（@ 引用节点、对象或文档）",
   "agent.followCanvas": "跟随画布",

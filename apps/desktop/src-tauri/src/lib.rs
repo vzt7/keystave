@@ -558,18 +558,6 @@ impl TauriHostBridge {
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
-            "wgpu_update_viewport_state" => {
-                if let Some(theme) = payload.get("theme").and_then(|v| v.as_str()) {
-                    let _ = wb.set_visual_theme(theme);
-                }
-                if can_omit {
-                    return Ok(wb.slim_view_snapshot());
-                }
-                Ok(json!({
-                    "ok": true,
-                    "active_theme_id": wb.view.theme.id,
-                }))
-            }
             "set_app_runtime_mode" => {
                 let mode = payload
                     .get("mode")

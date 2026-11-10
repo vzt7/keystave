@@ -73,7 +73,7 @@
 
   /* Mode B: Right-Side Content-Area Drawer Container (when in "canvas" stage mode)
    * Occupies real layout width (`--drawer-w`, default 560px, drag-resizable 300-920px) as a
-   * full-height flex sibling of `.ks-graph-pane`. When collapsed (`closed` / `peek`),
+   * full-height flex sibling of `.ks-graph-pane`. When `closed`,
    * shrinks to 0px width so `.ks-graph-pane` expands to 100% of the stage width, while
    * `.drawer-full-body` and `.drawer-head` maintain `min-width: var(--drawer-w, 560px)` so inner
    * text never re-wraps during the collapse/expand transition.
@@ -152,8 +152,7 @@
     user-select: none !important;
   }
 
-  .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="closed"],
-  .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="peek"] {
+  .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="closed"] {
     width: 0px !important;
     flex: 0 0 0px !important;
     border-left-width: 0px;
@@ -169,9 +168,7 @@
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="closed"] .drawer-full-body,
-  .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="peek"] .drawer-full-body,
-  .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="closed"] .drawer-view,
-  .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="peek"] .drawer-view {
+  .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="closed"] .drawer-view {
     pointer-events: none !important;
     user-select: none;
   }
@@ -316,19 +313,6 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .obs-raw-yaml-pre {
-    display: none;
-    margin-top: 8px;
-    padding: 8px 10px;
-    background: #08080a;
-    border: 1px solid #262522;
-    border-radius: 5px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    white-space: pre-wrap;
-  }
-  .obs-raw-yaml-pre.open { display: block; }
 
   /* ── Document Drawer Mutation Diff View (#doc-mutation-diff-panel) — Zero Left-Border Highlights ── */
   .drawer-view-doc[data-diff-open="true"] > #doc-whatif-sandbox-bar,

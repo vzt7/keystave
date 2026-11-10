@@ -25,7 +25,7 @@ import {
   wireWhatIfDockControls,
   wireWhatIfStepModal,
 } from "./workbench/dock/whatIfControls.ts";
-import { wireMutationDiffControls, wireRawYamlToggle } from "./workbench/drawer/drawerControls.ts";
+import { wireMutationDiffControls } from "./workbench/drawer/drawerControls.ts";
 import { wireWindowChrome } from "./workbench/core/windowChrome.ts";
 import { syncCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
 import { loadRightDrawerStateFromStorage } from "./workbench/drawer/rightDrawer.ts";
@@ -46,10 +46,7 @@ import {
   loadSidebarStateFromStorage,
   setActiveSidebarTab,
 } from "./workbench/sidebar/leftSidebar.ts";
-import {
-  wireSidebarMutationToggle,
-  wireSidebarScrolling,
-} from "./workbench/sidebar/sidebarControls.ts";
+import { wireSidebarScrolling } from "./workbench/sidebar/sidebarControls.ts";
 import { wireCanvasToolbarFit } from "./workbench/toolbar/canvasToolbarFit.ts";
 import { initCustomSelectsAndMenuHoverTransitions } from "./workbench/toolbar/customSelect.ts";
 import {
@@ -63,11 +60,7 @@ import { applySnapshotToWorkspace } from "./workbench/workspaceSync.ts";
 
 // Public API: the same names the pre-split browserEntry.ts exported.
 export { buildSlashPopoverItems } from "./workbench/agent/agentComposer.ts";
-export {
-  openAgentPanel,
-  toggleAgentFocusMode,
-  toggleAgentPanel,
-} from "./workbench/agent/agentPanel.ts";
+export { openAgentPanel, toggleAgentPanel } from "./workbench/agent/agentPanel.ts";
 export {
   buildSourceExtractionAgentPrompt,
   runAgentQuickSkill,
@@ -267,7 +260,6 @@ export {
 export {
   evaluateCanvasDocScopeItem,
   resolveActiveCanvasDocMatch,
-  resolveBottomDockTabSummary,
   resolveOverviewCardHoverPlacement,
   stepBottomDockOpenState,
   stepProjectOverviewOpenState,
@@ -568,7 +560,6 @@ function mountPanels(): void {
 function wireHudControls(): void {
   wireSettingsModal();
   wireCanvasThemeSettings();
-  wireSidebarMutationToggle();
   wireLanguageSelect();
   wireToolbarControls();
   wireCreateProjectModal();
@@ -576,7 +567,6 @@ function wireHudControls(): void {
   wireExportProjectModal();
   wireCanvasDocScopeToggle();
   wireProjectOverviewToggle();
-  wireRawYamlToggle();
   wireCanvasControls();
   wireCanvasToolbarFit();
   wireMutationDiffControls();

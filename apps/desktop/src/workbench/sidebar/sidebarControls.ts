@@ -1,21 +1,7 @@
-// Left sidebar DOM wiring: compact mutation log toggle and header/list scrolling.
+// Left sidebar DOM wiring: header and list scrolling.
 import { markSidebarScrolling } from "../core/dom.ts";
 import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
-
-let sidebarMutationExpanded = false;
-
-export function wireSidebarMutationToggle(): void {
-  // Item 6: Compact Collapsible Mutation Log Toggle at Bottom of Left Sidebar
-  const mutToggleBtn = document.getElementById("sidebar-mutation-toggle-btn");
-  const mutWrap = document.getElementById("sidebar-mutation-compact-wrap");
-  if (mutToggleBtn && mutWrap) {
-    mutToggleBtn.onclick = () => {
-      sidebarMutationExpanded = !sidebarMutationExpanded;
-      mutWrap.classList.toggle("expanded", sidebarMutationExpanded);
-    };
-  }
-}
 
 export function wireSidebarScrolling(aiConvert: AiConvertPopoverHandle): void {
   // Horizontal overflow wheel support for sidebar section headers (vertical wheel -> horizontal scroll; native trackpad deltaX untouched)

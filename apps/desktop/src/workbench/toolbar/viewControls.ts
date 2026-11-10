@@ -32,10 +32,6 @@ export function applyVisualTheme(themeId: string, announce = true) {
   if (typeof document !== "undefined") {
     const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
     if (themeSelect) themeSelect.value = themeId;
-    const settingsThemeSelect = document.getElementById(
-      "settings-theme-select",
-    ) as HTMLSelectElement | null;
-    if (settingsThemeSelect) settingsThemeSelect.value = themeId;
   }
   if (wb.SNAP) {
     wb.SNAP.active_theme_id = themeId;

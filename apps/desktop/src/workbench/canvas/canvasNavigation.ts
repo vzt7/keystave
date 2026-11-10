@@ -14,7 +14,6 @@ import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
-import { updateFloatingNodeInspector } from "../toolbar/toolbarUi.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
 
 export function pushJumpReturnPoint(customLabel?: string) {
@@ -79,7 +78,6 @@ export async function popJumpReturnPoint() {
   }
   if (typeof document !== "undefined") {
     renderSourceAndProvenanceBar();
-    updateFloatingNodeInspector();
   }
   return entry;
 }
@@ -168,7 +166,6 @@ export async function selectNodeOnCanvas(
   }
   jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
   renderSourceAndProvenanceBar();
-  updateFloatingNodeInspector();
 }
 
 export async function jumpToNodeInProject(caseId: string, fileLineNumber: number, nodeId: string) {

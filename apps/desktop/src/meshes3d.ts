@@ -1091,8 +1091,7 @@ export function resolveMeshMaterialPalette(
 /**
  * Selects the canonical 3D mesh archetype ID for a node from its status and the mode's per-layer
  * `mesh_shape`, so every node type a mode maps to a layer (`决定`, `准则`, ...) gets that layer's
- * archetype. A shape a custom mode invents falls back to the layer. Mirrors `sculpture_archetype`
- * in `crates/keystave-renderer/src/renderer.rs`.
+ * archetype. A shape a custom mode invents falls back to the layer.
  */
 export function selectNodeMeshArchetype(
   meshShape: string,

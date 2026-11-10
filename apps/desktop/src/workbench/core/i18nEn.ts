@@ -73,8 +73,6 @@ export const I18N_EN: Record<string, string> = {
   "agent.chat": "Chat",
   "agent.activity": "Activity",
   "agent.newThread": "New chat",
-  "agent.focusMode": "Focus mode",
-  "agent.collapse": "Collapse",
   "agent.ctxSlice": "Slice",
   "agent.addContext": "Add context (@ node, entity, or doc)",
   "agent.followCanvas": "Follow canvas",

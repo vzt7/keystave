@@ -22,7 +22,7 @@ import { stepBottomDockOpenState } from "./core/hudModels.ts";
 import { hudStore } from "./core/hudStore.ts";
 import { callIpc } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
-import type { LayoutAlgorithmId, RuntimeSnapshot, SidebarTabId } from "./core/types.ts";
+import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type RuntimeSnapshot, type SidebarTabId } from "./core/types.ts";
 import { setActiveBottomDockTab } from "./dock/bottomDock.ts";
 import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
 import {
@@ -36,7 +36,7 @@ import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
 import { setActiveSidebarTab, setSidebarPinnedState } from "./sidebar/leftSidebar.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
-import { isBuiltinLayoutAlgo, syncSettingsSummaryPill, syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
+import { syncSettingsSummaryPill, syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
 import { applyViewPreset, setSpatialLayoutAlgorithm } from "./toolbar/viewControls.ts";
 
 export function getKeystavePluginHost(): KeystavePluginHost | null {

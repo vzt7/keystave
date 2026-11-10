@@ -164,18 +164,6 @@ export function stepBottomDockOpenState(
   };
 }
 
-export function resolveBottomDockTabSummary(
-  activeTabId: string,
-  summaries: Record<string, string | null | undefined>,
-): { hasSummary: boolean; summaryText: string } {
-  const raw = summaries[activeTabId];
-  const summaryText = typeof raw === "string" ? raw.trim() : "";
-  return {
-    hasSummary: summaryText.length > 0,
-    summaryText,
-  };
-}
-
 export function toggleCanvasDocScope(current: CanvasDocScopeMode): CanvasDocScopeMode {
   return current === "project" ? "file" : "project";
 }

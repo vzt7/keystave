@@ -20,7 +20,7 @@ function liveStageWidth(): number {
  * preference is returned as is).
  */
 export function canvasDrawerVisibleWidth(
-  state: "closed" | "peek" | "expanded" = wb.canvasDrawerState,
+  state: "closed" | "expanded" = wb.canvasDrawerState,
   stageWidth?: number,
   sidebarPinned?: boolean,
 ): number {

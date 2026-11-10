@@ -8,8 +8,6 @@ import {
   expandRightDrawer,
   hideRightDrawerToggleTooltip,
   saveRightDrawerStateToStorage,
-  setRightPanelView,
-  setStageMode,
   showRightDrawerToggleTooltip,
   toggleRightDrawer,
 } from "../drawer/rightDrawer.ts";
@@ -48,8 +46,6 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
 export function initPureDocumentDrawerInteractions() {
   const editorPane = document.getElementById("ks-editor-pane");
   const gripEl = editorPane?.querySelector<HTMLElement>(".drawer-edge-grip") ?? null;
-  const collapsePeekBtn = document.getElementById("drawer-collapse-peek-btn");
-  const fullPreviewBtn = document.getElementById("drawer-full-preview-btn");
   const topRightToggleBtn = document.getElementById("toggle-right-drawer-btn");
 
   const clearRightDrawerHoverCloseTimer = () => {
@@ -233,23 +229,4 @@ export function initPureDocumentDrawerInteractions() {
     },
     true,
   );
-
-  if (collapsePeekBtn) {
-    collapsePeekBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      closeRightDrawer({ exitPreviewToCanvas: true });
-    };
-  }
-
-  if (fullPreviewBtn) {
-    fullPreviewBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      if (wb.activeStageMode === "preview") {
-        expandRightDrawer({ exitPreviewToCanvas: true });
-      } else {
-        setRightPanelView("doc");
-        setStageMode("preview");
-      }
-    };
-  }
 }

@@ -1,7 +1,9 @@
 # HUD Shell
 
 - **Owns**: [`apps/desktop/index.html`](../../apps/desktop/index.html); in `apps/desktop/src/`, everything no other doc owns: `main.tsx`, `browserEntry.ts`, `index.ts`, `types.ts`, `entityAvatar.ts`, `lib/portal.ts`, and in `workbench/`: `core/` (except `ipc.ts`), `sidebar/`, `overview/`, `project/` (except `projectModes.ts`), the settings shell (`settings/settingsControls.ts`, `settings/settingsModal.ts`), `ui/`, `hudRoot.tsx`, `workspaceSync.ts`, `globalInput.ts`, `language.ts`
-- **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (markup asserted against `index.html` as `INDEX_HTML`, window chrome, sidebar filter pills and chronicle, i18n coverage, no starter-sample ids), [`reactHouseRules.test.ts`](../../apps/desktop/src/reactHouseRules.test.ts), [`islandGuards.test.tsx`](../../apps/desktop/src/workbench/islandGuards.test.tsx), [`hudRoot.test.tsx`](../../apps/desktop/src/workbench/hudRoot.test.tsx), [`hudStore.test.tsx`](../../apps/desktop/src/workbench/core/hudStore.test.tsx), [`PluginSlot.test.tsx`](../../apps/desktop/src/workbench/ui/PluginSlot.test.tsx), [`dialog.test.tsx`](../../apps/desktop/src/components/ui/dialog.test.tsx)
+- **Tests**:
+  - `node --test`: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (markup asserted against `index.html` as `INDEX_HTML`, window chrome, sidebar filter pills and chronicle, i18n coverage, no starter-sample ids), [`reactHouseRules.test.ts`](../../apps/desktop/src/reactHouseRules.test.ts).
+  - Vitest: [`islandGuards.test.tsx`](../../apps/desktop/src/workbench/islandGuards.test.tsx), [`drawerInput.test.tsx`](../../apps/desktop/src/workbench/editor/drawerInput.test.tsx) (global shortcuts skip handled keys), [`hudRoot.test.tsx`](../../apps/desktop/src/workbench/hudRoot.test.tsx), [`hudStore.test.tsx`](../../apps/desktop/src/workbench/core/hudStore.test.tsx), [`PluginSlot.test.tsx`](../../apps/desktop/src/workbench/ui/PluginSlot.test.tsx), [`dialog.test.tsx`](../../apps/desktop/src/components/ui/dialog.test.tsx).
 - **Related**:
   - [`drawer-and-editor.md`](drawer-and-editor.md): the right drawer, its toggle button, the stage mode, the editor, the mutation diff and source extraction.
   - [`canvas.md`](canvas.md): the canvas, its toolbar (including the overview button) and camera.
@@ -77,7 +79,7 @@ These rules hold while React panels and legacy DOM code share the page. They are
 2. **Document-wide legacy walkers skip React-owned DOM** through `isReactOwned()`: `applyLanguage` (all three `data-i18n*` walks), `initCustomSelectsAndMenuHoverTransitions` and the select upgrade in `toolbar/customSelect.ts`, and `wireModalBackdrops` / `closeAllKsModals` in `core/modals.ts` (`islandGuards.test.tsx`). A new walker gets the same guard and a test. Components never use `data-i18n*`; they render `t()` output and subscribe to `lang` in the store.
 3. **Cross-boundary calls go through the store**, never through DOM. The store keeps its own copy of the snapshot, so legacy code that writes `wb.SNAP` fields in place (`latest_frame` on every gated poll) never mutates it. A legacy in-place write that React panels must see also calls `patchSnapshot` (today `active_theme_id` in `toolbar/viewControls.ts` and `active_file_content` in `pluginHostBootstrap.ts`). Store actions such as opening a dialog arrive with the panel that needs them.
 4. **Escape and outside click.** Base UI listens for `keydown` on `document`; when Escape closes a popup it calls `preventDefault()` and `stopPropagation()`, and among nested dialogs only the topmost reacts. `globalInput.ts` listens on `window`, so it never sees that press and one press closes one layer (`dialog.test.tsx`). Components never call `eventDetails.allowPropagation()` for Escape.
-   - **Planned**: the `Escape` branch of `wireGlobalShortcuts` starts with `if (ev.defaultPrevented) return;`. CodeMirror also calls `preventDefault()` when its keymap handles Escape, and the drawer chain runs after it today, so a test decides between this guard and a check for an open popup.
+   - The `keydown` listener of `wireGlobalShortcuts` starts with `if (ev.defaultPrevented) return;`, for every key: a press an earlier listener handled is never also a global shortcut. CodeMirror calls `preventDefault()` whenever its keymap runs a binding, so Esc that closes the editor's autocomplete menu does not also close the drawer ([`drawer-and-editor.md` §6.2](drawer-and-editor.md#62-editor), `drawerInput.test.tsx`).
    - **Planned**: the legacy outside-click checks treat `#ks-react-portal` as inside: the drawer's exclusion list in `editor/documentDrawer.ts` (it already lists `#ks-custom-select-portal` and `.ks-modal-backdrop`) and `wireOutsideClickDismissal` in `globalInput.ts`. Drawer dismissal (Esc, canvas click, grip click, `Cmd+K` / `Cmd+J`) keeps working when no popup is open.
 5. **`dangerouslySetInnerHTML` only on an allowlist.** Today the list is `<Icon>` alone (`src/components/icon.tsx`, the trusted SVG constants of `icons.ts`); sanitized plugin fragments (`sanitizePluginHtmlFragment`) and sanitized agent Markdown may join it when their panels migrate. `reactHouseRules.test.ts` fails on any other non-test `.tsx` use.
 6. **[`AGENTS.md`](../../AGENTS.md) §1 item 5 invariants carry over unchanged** to React panels: custom dialogs only, no emoji, no left-border highlights, no gradients in `#aeon-scrubber-dock`, three separate sidebar panels, the drawer's `--drawer-w` layout, opaque `.cm-gutters`, BYOK dimming via `data-byok-ready`. Each migrated panel gets component tests for the invariants that apply to it.
@@ -185,7 +187,7 @@ The header shows the project mode, name and description and a KPI strip (documen
 
 ## 10. Global input and language
 
-[`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts) registers the document-level input once, at the end of `wireHudControls()`.
+[`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts) registers the document-level input once, at the end of `wireHudControls()`. Its `keydown` listener on `window` skips a press an earlier listener already handled (`defaultPrevented`, §4 rule 4), so a key the focused editor or popup used triggers nothing below.
 
 | Key | Action |
 | :--- | :--- |
@@ -193,7 +195,7 @@ The header shows the project mode, name and description and a KPI strip (documen
 | `Cmd+K`, `Cmd+J` | toggle the agent panel |
 | `Cmd+\` | canvas → document view in preview; preview → canvas |
 | `Cmd+0` | reset the camera and fit (canvas stage, not in an input or the editor) |
-| `Alt+←` | return to the last jump point (not in an input) |
+| `Alt+←` | return to the last jump point (not in an input, nor in the editor, whose keymap moves the cursor with it) |
 | `Esc` | closes one layer, in this order: tray menu, AI-convert popover, agent conversation menu, source-extract popover, what-if confirmation, project overview, bottom dock, canvas help popover, legacy modals (`closeAllKsModals`), the agent view in preview (back to the canvas), a temporary or hover-opened drawer, then the canvas selection |
 
 `wireOutsideClickDismissal` closes the AI-convert, source-extract and what-if popovers and the bottom dock on a mouse-down outside them; the overview drawer (§8) and the right drawer ([`drawer-and-editor.md`](drawer-and-editor.md)) have their own checks.

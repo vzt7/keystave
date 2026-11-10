@@ -9,7 +9,6 @@ import {
   resolveKeystaveEditorCompletions,
 } from "../../codemirrorKeystavePlugin.ts";
 import { reassembleMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
-import { openAgentPanel, toggleAgentPanel } from "../agent/agentPanel.ts";
 import { centerCameraOnNode, focusEntityThreadOnCanvas } from "../canvas/cameraFocus.ts";
 import { pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
@@ -175,20 +174,8 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
         },
         ...defaultKeymap,
         ...historyKeymap,
-        {
-          key: "Mod-k",
-          run: () => {
-            openAgentPanel();
-            return true;
-          },
-        },
-        {
-          key: "Mod-j",
-          run: () => {
-            toggleAgentPanel();
-            return true;
-          },
-        },
+        // No `Mod-k` / `Mod-j` here: the window-level shortcuts toggle the assistant from every focus,
+        // and a binding here would make them skip the press (`defaultPrevented`).
         {
           key: "Mod-s",
           run: (view) => {

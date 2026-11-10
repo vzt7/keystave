@@ -1,0 +1,145 @@
+// Keys that reach the right drawer from the editor: one key press acts once
+// (docs/modules/hud-shell.md §4 rule 4, docs/modules/drawer-and-editor.md §6.2).
+import type { EditorView } from "@codemirror/view";
+import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { wb } from "../core/state.ts";
+import { wireGlobalShortcuts } from "../globalInput.ts";
+import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
+import { initCodeMirrorEditor } from "./codeMirrorSetup.ts";
+import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
+
+const CLOSED_AI_CONVERT: AiConvertPopoverHandle = {
+  isOpen: () => false,
+  close: () => {},
+  contains: () => false,
+  reposition: () => {},
+};
+
+// CodeMirror maps `Mod` to Cmd on macOS and to Ctrl elsewhere; the window handler accepts both.
+const MOD_KEY: KeyboardEventInit = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+
+let view: EditorView;
+
+beforeAll(() => {
+  // happy-dom fires `selectionchange` synchronously while CodeMirror writes the DOM selection of a
+  // focused editor, which re-enters `EditorView.update`; browsers queue it. The tests drive the
+  // selection through transactions, so the editor never needs to read it back from the DOM.
+  window.addEventListener("selectionchange", (ev) => ev.stopImmediatePropagation(), true);
+  document.body.innerHTML = `
+    <main id="unified-main-stage" data-stage-mode="canvas">
+      <div id="ks-graph-pane"><div id="test-canvas-surface"></div></div>
+      <section id="ks-editor-pane" data-drawer-state="expanded">
+        <div class="drawer-edge-grip"></div>
+        <div id="cm6-editor-host"></div>
+      </section>
+    </main>
+    <button type="button" id="toggle-right-drawer-btn"></button>
+    <div class="ap-conv-menu open" id="agent-conversation-menu" role="menu">
+      <button type="button" class="ap-conv-item">Conversation</button>
+    </div>
+    <div class="source-extract-confirm-popover" id="source-extract-confirm-popover" role="dialog">
+      <button type="button" data-extract-popover-action="cancel">Cancel</button>
+    </div>`;
+  const host = document.getElementById("cm6-editor-host");
+  if (!host) throw new Error("editor host missing");
+  // Same order as `mountPanels()` then `wireHudControls()`: editor, drawer, global shortcuts last.
+  initCodeMirrorEditor(host, "");
+  initPureDocumentDrawerInteractions();
+  wireGlobalShortcuts(CLOSED_AI_CONVERT);
+  if (!wb.editorView) throw new Error("editor not mounted");
+  view = wb.editorView;
+});
+
+beforeEach(() => {
+  // A settled `temporary` drawer on the document view, in canvas mode.
+  wb.activeStageMode = "canvas";
+  wb.canvasDrawerState = "expanded";
+  wb.rightPanelView = "doc";
+  wb.rightDrawerState = {
+    stageMode: "canvas",
+    drawerState: "expanded",
+    isOpen: true,
+    expandMode: "temporary",
+    lastExpandMode: "temporary",
+    hoverOpen: false,
+    hoverClickedInside: false,
+  };
+  wb.SNAP = {
+    active_project_id: "p",
+    active_file_path: "cases/a.md",
+    projects: [],
+    scene: { nodes: [] },
+    entity_names: [],
+  } as unknown as RuntimeSnapshot;
+  document.getElementById("agent-conversation-menu")?.classList.remove("open");
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
+});
+
+afterEach(() => {
+  // Editing schedules an autosave through IPC; the tests only look at the drawer.
+  if (wb.saveDebounceTimer) clearTimeout(wb.saveDebounceTimer);
+  wb.saveDebounceTimer = null;
+});
+
+function pressInEditor(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const ev = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  view.contentDOM.dispatchEvent(ev);
+  return ev;
+}
+
+/** Types `text` at the cursor with the editor focused, as a keystroke would. */
+function typeInFocusedEditor(text: string): void {
+  view.focus();
+  const at = view.state.selection.main.head;
+  view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+}
+
+test("Esc that closes the editor's autocomplete menu leaves a temporary drawer open", () => {
+  typeInFocusedEditor("- [");
+  const menu = document.querySelector<HTMLElement>(".cm-ks-autocomplete-menu");
+  expect(menu?.classList.contains("open")).toBe(true);
+
+  const ev = pressInEditor("Escape");
+
+  expect(ev.defaultPrevented).toBe(true);
+  expect(menu?.classList.contains("open")).toBe(false);
+  expect(wb.canvasDrawerState).toBe("expanded");
+});
+
+test("Esc that collapses an editor selection leaves a temporary drawer open", () => {
+  view.dispatch({ changes: { from: 0, insert: "selected" }, selection: { anchor: 0, head: 8 } });
+
+  pressInEditor("Escape");
+
+  expect(view.state.selection.main.empty).toBe(true);
+  expect(wb.canvasDrawerState).toBe("expanded");
+});
+
+test("Esc that the editor ignores still closes a temporary drawer", () => {
+  const ev = pressInEditor("Escape");
+
+  expect(ev.defaultPrevented).toBe(false);
+  expect(wb.canvasDrawerState).toBe("closed");
+});
+
+test.each(["k", "j"])("Mod-%s in the editor opens the assistant once instead of opening and closing it", (key) => {
+  pressInEditor(key, MOD_KEY);
+
+  expect(wb.rightPanelView).toBe("agent");
+  expect(wb.canvasDrawerState).toBe("expanded");
+
+  // The second press comes from the composer the assistant focused and closes the drawer.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...MOD_KEY }));
+  expect(wb.canvasDrawerState).toBe("closed");
+});
+
+test("Shift-Mod-k deletes the editor line without toggling the assistant", () => {
+  view.dispatch({ changes: { from: 0, insert: "first\nsecond" }, selection: { anchor: 0 } });
+
+  pressInEditor("K", { ...MOD_KEY, shiftKey: true, keyCode: 75 });
+
+  expect(view.state.doc.toString()).toBe("second");
+  expect(wb.rightPanelView).toBe("doc");
+  expect(wb.canvasDrawerState).toBe("expanded");
+});

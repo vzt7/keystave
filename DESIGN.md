@@ -251,7 +251,7 @@ Key traits:
 
 [`tokens.css`](apps/desktop/src/styles/tokens.css) defines two sets of variables on `:root`; read it for the full list instead of copying it here.
 
-- **Chrome variables** (`--bg-*`, `--text-*`, `--border-*`, `--accent-*`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text and white-alpha hairlines. The legacy HUD uses them for the page and ribbon (`--bg-app`), the sidebar (`--bg-sidebar`), the right drawer and editor gutter (`--bg-drawer`), body and list text (`--text-primary` to `--text-faint`) and structural dividers (`--border-hairline`). `--bg-surface`, `--bg-surface-solid`, `--bg-elevated`, `--bg-active`, `--border-specular` and the `--accent-*` hues are defined but no rule reads them.
+- **Chrome variables** (`--bg-*`, `--text-*`, `--border-*`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text and white-alpha hairlines. The legacy HUD uses them for the page and ribbon (`--bg-app`), the sidebar (`--bg-sidebar`), the right drawer and editor gutter (`--bg-drawer`), body and list text (`--text-primary` to `--text-faint`) and structural dividers (`--border-hairline`).
 - **shadcn ladder** (`--background`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--radius: 8px`): warm charcoal surfaces and ivory ink. Only React components read it, through Tailwind names that [`react-islands.css`](apps/desktop/src/styles/react-islands.css) maps with `@theme inline` (`--color-*`, and a radius scale derived from `--radius`).
 
 Most component CSS writes colors as literal hex values in one of two families, listed in the YAML front matter:
@@ -472,7 +472,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 | `--ease-spring` | `cubic-bezier(0.16, 1, 0.3, 1)` | Longer layout moves: sidebar slide, stage-mode margins, dock panel, zoom HUD lift; the modal card's entry uses the same curve as a literal |
 | Fade | `ease` | Color, background and border changes |
 
-`--ease-out-quart` is defined in [`tokens.css`](apps/desktop/src/styles/tokens.css) but no rule uses it. Color and border fades take 0.12–0.16s; sliders, menus and popovers 0.16–0.26s. The modal card enters from `translateY(8px) scale(0.975)` over 0.22s while the backdrop fades in over 0.18s; the right drawer's width moves over 0.24s. Canvas motion (zoom spring, 2D ⇄ 3D morph) is in [`canvas.md`](docs/modules/canvas.md) §6.1 and §3.4, and the theme cross-fade in [`canvas-themes.md`](docs/modules/canvas-themes.md) §6.4.
+Color and border fades take 0.12–0.16s; sliders, menus and popovers 0.16–0.26s. The modal card enters from `translateY(8px) scale(0.975)` over 0.22s while the backdrop fades in over 0.18s; the right drawer's width moves over 0.24s. Canvas motion (zoom spring, 2D ⇄ 3D morph) is in [`canvas.md`](docs/modules/canvas.md) §6.1 and §3.4, and the theme cross-fade in [`canvas-themes.md`](docs/modules/canvas-themes.md) §6.4.
 
 ### What to animate
 

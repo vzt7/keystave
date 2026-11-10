@@ -1335,7 +1335,7 @@
   }
   .ks-plugin-sidebar-search:focus {
     outline: none;
-    border-color: var(--border-focus);
+    border-color: var(--border-strong);
   }
   .ks-plugin-sidebar-body {
     flex: 1 1 0;

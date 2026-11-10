@@ -3,21 +3,10 @@
     --bg-sidebar: #0B0B0E;
     --bg-pane: #0D0D11;
     --bg-drawer: #0D0D12;
-    --bg-surface: rgba(255, 255, 255, 0.032);
-    --bg-surface-solid: #121217;
-    --bg-elevated: #17171E;
     --bg-hover: rgba(255, 255, 255, 0.048);
-    --bg-active: rgba(255, 255, 255, 0.085);
     --border-hairline: rgba(255, 255, 255, 0.055);
     --border-subtle: rgba(255, 255, 255, 0.055);
     --border-strong: rgba(255, 255, 255, 0.12);
-    --border-specular: rgba(255, 255, 255, 0.09);
-    --accent-indigo: #6366F1;
-    --accent-indigo-soft: rgba(99, 102, 241, 0.18);
-    --accent-emerald: #10B981;
-    --accent-amber: #F59E0B;
-    --accent-rose: #F43F5E;
-    --accent-sky: #38BDF8;
     --text-primary: #F4F4F6;
     --text-secondary: #A1A1AA;
     --text-muted: #71717A;
@@ -34,7 +23,6 @@
     --fs-md: 15px;
     --fs-lg: 18px;
     --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
-    --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
     /* shadcn/ui Base Primitive Tokens Adapted to Editorial Obsidian (DESIGN.md) */
     --background: #0f0f0e;
     --foreground: #faf9f5;

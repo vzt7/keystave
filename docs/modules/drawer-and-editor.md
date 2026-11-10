@@ -31,7 +31,7 @@ The right drawer (`#ks-editor-pane`) is the content area beside the canvas: it s
 
 `#unified-main-stage` is a flex row: `#ks-graph-pane` (`flex: 1 1 0%`) and `#ks-editor-pane`. Its `data-stage-mode` picks the drawer layout:
 
-- `canvas`: the drawer is `flex: 0 0 var(--drawer-w)` with a 1px left hairline. Closed (`data-drawer-state="closed"`), it is `0px` wide, transparent and ignores the pointer. `width` and `flex-basis` animate over `0.24s cubic-bezier(0.22, 1, 0.36, 1)` ([motion-and-interactions.md](../design/motion-and-interactions.md)).
+- `canvas`: the drawer is `flex: 0 0 var(--drawer-w)` with a 1px left hairline. Closed (`data-drawer-state="closed"`), it is `0px` wide, transparent and ignores the pointer. `width` and `flex-basis` animate over `0.24s cubic-bezier(0.22, 1, 0.36, 1)` ([DESIGN.md › What to animate](../../DESIGN.md#what-to-animate)).
 - `preview`: the drawer fills the stage (minus `--sidebar-width` when the left sidebar is pinned) and the grip is hidden. The stage toggle and `Cmd+\` switch modes ([hud-shell.md](hud-shell.md)); `setStageMode` persists the mode; entering `preview` focuses the editor when the document view is shown.
 
 ### 2.2 Width

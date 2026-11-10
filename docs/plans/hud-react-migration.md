@@ -148,7 +148,7 @@ The settings ids (`index.html` lines 584–1032) are referenced from about 16 mo
 
 ### Phase 5: Bottom dock
 
-Timeline and what-if dock (1,957 lines, 107 DOM queries). Keep the single-child `0fr -> 1fr` grid collapse ([`motion-and-interactions.md`](../design/motion-and-interactions.md)) and the no-gradient rule. The playhead moves every frame during playback, so it stays imperative behind a ref and its position never enters the store.
+Timeline and what-if dock (1,957 lines, 107 DOM queries). Keep the single-child `0fr -> 1fr` grid collapse ([`DESIGN.md` › What to animate](../../DESIGN.md#what-to-animate)) and the no-gradient rule. The playhead moves every frame during playback, so it stays imperative behind a ref and its position never enters the store.
 
 ### Phase 6: Agent panel
 

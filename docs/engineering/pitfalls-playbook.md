@@ -78,12 +78,12 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-07] A shadow jumps instead of fading
 - **Cause**: CSS cannot interpolate between `box-shadow: none` and a list with `inset` entries, or between lists of different shape.
-- **Rule**: Declare the same shadow list (count, order, `inset` positions) in both states, with alpha `0` at rest ([motion-and-interactions.md](../design/motion-and-interactions.md)).
+- **Rule**: Declare the same shadow list (count, order, `inset` positions) in both states, with alpha `0` at rest ([DESIGN.md › Shadow transitions](../../DESIGN.md#shadow-transitions)).
 - **Guard**: None.
 
 ### [PIT-13] The menu hover pill stops moving after a menu re-renders
 - **Cause**: A handler that captured the pill once keeps a detached node after the portal's `innerHTML` is replaced.
-- **Rule**: Resolve the pill on every move (`ensureMenuHoverPill`) and snap it to the selected item without a transition on open (`snapMenuHoverPillToItem`, `customSelect.ts`) ([motion-and-interactions.md](../design/motion-and-interactions.md)).
+- **Rule**: Resolve the pill on every move (`ensureMenuHoverPill`) and snap it to the selected item without a transition on open (`snapMenuHoverPillToItem`, `customSelect.ts`) ([DESIGN.md › Selects and menus](../../DESIGN.md#selects-and-menus)).
 - **Guard**: None.
 
 ### [PIT-14] Every settings tab shows the BYOK pane too

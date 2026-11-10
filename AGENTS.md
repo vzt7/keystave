@@ -60,8 +60,7 @@ Find the first row whose paths match the files you will change and read that doc
 | Task without a single path | Doc |
 | :--- | :--- |
 | A bug that looks familiar (jitter, clipping, build order, path mismatch, dates) | [`docs/engineering/pitfalls-playbook.md`](docs/engineering/pitfalls-playbook.md) |
-| Visual tokens, typography, components, motion curves | [`DESIGN.md`](DESIGN.md) |
-| Easing curves and interaction recipes (being merged into DESIGN.md) | [`docs/design/motion-and-interactions.md`](docs/design/motion-and-interactions.md) |
+| Visual tokens, typography, components, motion (easing, what to animate) | [`DESIGN.md`](DESIGN.md) |
 | Fixture and stress projects | [`scripts/mock-data/README.md`](scripts/mock-data/README.md), [`canvas.md`](docs/modules/canvas.md) |
 
 `docs/plans/` holds plans in progress and `docs/archive/` finished plans, audits and perf reports ([`docs/archive/README.md`](docs/archive/README.md)): records, not specs, so they are not routed.

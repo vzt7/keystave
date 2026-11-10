@@ -32,7 +32,7 @@ Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bot
 
 ### 2.1 Layers and tabs
 
-- **Layer 1** (`#bottom-dock-header`, 36px): tabs in `#bottom-dock-tabs` with a sliding indicator (`syncBottomDockTabSlider`, [motion-and-interactions.md §2.1](../design/motion-and-interactions.md)); a vertical wheel scrolls the tabs sideways. On the right, `#bottom-dock-summary` holds one `[data-bottom-dock-summary-for]` slot per tab; `data-has-summary="false"` hides it when the active slot is empty.
+- **Layer 1** (`#bottom-dock-header`, 36px): tabs in `#bottom-dock-tabs` with a sliding indicator (`syncBottomDockTabSlider`, [DESIGN.md › Segmented controls](../../DESIGN.md#segmented-controls)); a vertical wheel scrolls the tabs sideways. On the right, `#bottom-dock-summary` holds one `[data-bottom-dock-summary-for]` slot per tab; `data-has-summary="false"` hides it when the active slot is empty.
 - **Layer 2** (`#bottom-dock-content-drawer`): one `[data-bottom-dock-panel]` per tab, 66px tall. It collapses with `grid-template-rows: 0fr -> 1fr` plus an 8px `translate3d`.
 
 `setActiveBottomDockTab(tabId)` sets `data-active-dock-tab`, toggles tab buttons (`aria-selected`) and panels (`hidden`), recomputes `data-has-summary`, closes the confirm popover when leaving `what-if`, and sends `close` / `open` / `activate` lifecycle events for the `bottomDock.tab` slot. The core tabs are `timeline` (order 10) and `what-if` (order 20); plugins can add more ([plugin-kernel.md §3](plugin-kernel.md)).

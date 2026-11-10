@@ -670,6 +670,8 @@ export const I18N_EN: Record<string, string> = {
   "card.relLinkedFrom": "linked from",
   "card.relFalsifiedBy": "falsified by",
   "card.relSupersededBy": "superseded by",
+  "card.moreUpstream": "More upstream nodes",
+  "card.moreDownstream": "More downstream nodes",
   "card.counterIn": "Upstream nodes: {n}",
   "card.counterOut": "Downstream nodes: {n}",
   "card.counterSource": "Sources: {n}",

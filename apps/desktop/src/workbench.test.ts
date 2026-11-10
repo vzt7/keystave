@@ -7857,8 +7857,47 @@ test("Node detail card: relation rows read from this node's side, and peek count
       ["in", "源于"],
       ["out", "导致"],
     ]);
-    const hiddenUpstream = zh.layout.sections.find((s) => s.id === "causal")!.rows.find((r) => r.runs[0].text === "+1");
-    assert.equal(hiddenUpstream?.tooltip, "被取代 · #p2 配置回滚", "omitted upstream rows use the inverted label");
+    const causalRows = zh.layout.sections.find((s) => s.id === "causal")!.rows;
+    const hiddenUpstream = causalRows.find((r) => r.runs[0].text === "+1");
+    assert.equal(hiddenUpstream?.tooltip, "被取代 ← #p2 配置回滚", "omitted upstream rows use the inverted label");
+
+    // Each row reads "<label> <arrow> <peer>": the label sits flush left (the card itself is "this node"),
+    // the arrow between the label and the peer, all three in aligned columns
+    const arrowColumn = causalRows[0].iconX!;
+    const peerColumn = causalRows[0].runs[1].x;
+    for (const row of causalRows) {
+      const [label, peer] = row.runs;
+      assert.equal(label.x, zh.layout.padX, `"${label.text}" starts at the card's left padding`);
+      assert.equal(row.iconX, arrowColumn, "arrows share one column");
+      assert.ok(label.x + label.width + 4 <= arrowColumn, `"${label.text}" ends before the arrow`);
+      assert.ok(peer && arrowColumn + 11 + 4 <= peer.x && peer.x === peerColumn, "the peer starts after the arrow");
+    }
+    assert.deepEqual(hiddenUpstream?.runs.map((r) => r.text), ["+1", "更多上游节点"]);
+    assert.equal(hiddenUpstream?.icon, "in");
+
+    // The renderer draws each row's arrow at its own column, not in a leading icon column
+    const moveTos: Array<[number, number]> = [];
+    const recordingCtx = new Proxy({ globalAlpha: 1 }, {
+      get: (target, prop) =>
+        prop === "globalAlpha"
+          ? target.globalAlpha
+          : prop === "moveTo"
+            ? (x: number, y: number) => moveTos.push([x, y])
+            : () => {},
+      set: (target, prop, value) => {
+        if (prop === "globalAlpha") target.globalAlpha = value;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    drawNodeDetailCardContent(recordingCtx, zh, {
+      left: 0, top: 0, alpha: 1, inspectMix: 1, accent: "#5AB8F5",
+      hits: { originX: 0, originY: 0, scale: 1, isInteractive: false, sources: [], relations: [], whatIf: [], plugins: [] },
+    });
+    const firstRow = causalRows[0];
+    assert.ok(
+      moveTos.some(([x, y]) => x === arrowColumn + 5.5 + 4.5 && y === firstRow.top + firstRow.height / 2),
+      "the upstream arrow's tail is drawn inside the arrow column",
+    );
 
     const en = cardFor("en");
     assert.deepEqual(relationRows(en.layout), [

@@ -665,6 +665,8 @@ export const I18N_ZH: Record<string, string> = {
   "card.relLinkedFrom": "关联",
   "card.relFalsifiedBy": "被证伪",
   "card.relSupersededBy": "被取代",
+  "card.moreUpstream": "更多上游节点",
+  "card.moreDownstream": "更多下游节点",
   "card.counterIn": "{n} 个上游节点",
   "card.counterOut": "{n} 个下游节点",
   "card.counterSource": "{n} 条来源",

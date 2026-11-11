@@ -32,7 +32,7 @@ impl TauriHostBridge {
 
     pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
         let root = vault_root.as_ref();
-        let vault = if root.join(".keystave").exists() {
+        let vault = if keystave_core::is_initialized_vault_dir(root) {
             Vault::open(root)?
         } else {
             Vault::init(root)?

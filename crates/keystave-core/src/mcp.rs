@@ -476,6 +476,18 @@ pub fn record_default_workspace_vault_path(vault_root: &Path) {
     let _ = fs::write(pointer_file, format!("{}\n", canon.display()));
 }
 
+/// Returns whether `dir` is an initialized Keystave vault root, rather than a bare `~/.keystave`
+/// home directory that only stores `workspace_path` or `vault/`.
+pub fn is_initialized_vault_dir(dir: &Path) -> bool {
+    let ks = dir.join(".keystave");
+    ks.is_dir()
+        && (ks.join("config.toml").is_file()
+            || ks.join("graph.sqlite").is_file()
+            || ks.join("project.json").is_file()
+            || ks.join("modes").is_dir()
+            || dir.join("cases").is_dir())
+}
+
 /// Resolves the workspace root when `--vault` is omitted (`ks mcp`).
 pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> PathBuf {
     if let Some(v) = explicit_vault.filter(|p| !p.as_os_str().is_empty()) {
@@ -487,7 +499,7 @@ pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Pa
             return p;
         }
     }
-    if Path::new(".keystave").is_dir() {
+    if is_initialized_vault_dir(Path::new(".")) {
         return PathBuf::from(".");
     }
     if let Some(pointer_file) = default_workspace_pointer_file() {
@@ -495,13 +507,13 @@ pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Pa
             let trimmed = raw.trim();
             if !trimmed.is_empty() {
                 let candidate = PathBuf::from(trimmed);
-                if candidate.join(".keystave").is_dir() {
+                if is_initialized_vault_dir(&candidate) {
                     return candidate;
                 }
             }
         }
     }
-    if Path::new("./demo-vault/.keystave").is_dir() {
+    if is_initialized_vault_dir(Path::new("./demo-vault")) {
         return PathBuf::from("./demo-vault");
     }
     PathBuf::from(".")
@@ -1138,4 +1150,30 @@ pub fn mcp_tool_definitions() -> Value {
             }
         }
     ])
+}
+
+#[cfg(test)]
+mod workspace_resolution_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn bare_home_keystave_dir_is_not_mistaken_for_a_vault() {
+        let tmp = TempDir::new().expect("tempdir");
+        let home_ks = tmp.path().join(".keystave");
+        fs::create_dir_all(&home_ks).expect("mkdir .keystave");
+        fs::write(home_ks.join("workspace_path"), "/tmp/elsewhere\n").expect("pointer");
+        assert!(
+            !is_initialized_vault_dir(tmp.path()),
+            "a home directory holding only .keystave/workspace_path is not a vault"
+        );
+
+        let default_vault = home_ks.join("vault");
+        Vault::init(&default_vault).expect("init ~/.keystave/vault");
+        assert!(is_initialized_vault_dir(&default_vault));
+        assert!(
+            !is_initialized_vault_dir(tmp.path()),
+            "initializing ~/.keystave/vault still leaves ~ itself not a vault"
+        );
+    }
 }

@@ -81,18 +81,34 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> CliArgs {
     cli
 }
 
-/// Resolves the vault root for the desktop host: honors `--vault`, `$KEYSTAVE_VAULT`, a vault in
-/// `.`, `~/.keystave/workspace_path`, or an initialized `./demo-vault`, and falls back to
-/// `~/Keystave` so packaged apps launched from Finder/Start Menu never write into `/` or `Program Files`.
+/// Resolves the vault root for the desktop host: honors `--vault`, `$KEYSTAVE_VAULT`, an
+/// initialized vault in `.`, `~/.keystave/workspace_path`, or an initialized `./demo-vault`, and
+/// falls back to `~/.keystave/vault` so packaged apps never pollute `~/` or write into `/`.
 fn resolve_desktop_vault_path(explicit_vault: Option<&Path>) -> PathBuf {
     let resolved = keystave_core::resolve_default_workspace_vault_path(explicit_vault);
-    if explicit_vault.is_some() || resolved != Path::new(".") || Path::new(".keystave").is_dir() {
-        return resolved;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from);
+    resolve_desktop_vault_path_from(
+        explicit_vault,
+        resolved,
+        keystave_core::is_initialized_vault_dir(Path::new(".")),
+        home.as_deref(),
+    )
+}
+
+fn resolve_desktop_vault_path_from(
+    explicit_vault: Option<&Path>,
+    resolved_workspace: PathBuf,
+    cwd_is_vault: bool,
+    home: Option<&Path>,
+) -> PathBuf {
+    if explicit_vault.is_some() || resolved_workspace != Path::new(".") || cwd_is_vault {
+        return resolved_workspace;
     }
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        if !home.is_empty() {
-            return PathBuf::from(home).join("Keystave");
-        }
+    if let Some(home_dir) = home {
+        return home_dir.join(".keystave").join("vault");
     }
     PathBuf::from("./demo-vault")
 }
@@ -192,6 +208,37 @@ mod tests {
         assert_eq!(
             args(&["--port", "nope"]).port,
             mcp_http::DEFAULT_MCP_HTTP_PORT
+        );
+    }
+
+    #[test]
+    fn desktop_vault_falls_back_to_hidden_home_keystave_vault() {
+        assert_eq!(
+            resolve_desktop_vault_path_from(
+                None,
+                PathBuf::from("."),
+                false,
+                Some(Path::new("/Users/alice")),
+            ),
+            PathBuf::from("/Users/alice/.keystave/vault")
+        );
+        assert_eq!(
+            resolve_desktop_vault_path_from(
+                None,
+                PathBuf::from("."),
+                true,
+                Some(Path::new("/Users/alice")),
+            ),
+            PathBuf::from(".")
+        );
+        assert_eq!(
+            resolve_desktop_vault_path_from(
+                None,
+                PathBuf::from("/Users/alice/notes"),
+                false,
+                Some(Path::new("/Users/alice")),
+            ),
+            PathBuf::from("/Users/alice/notes")
         );
     }
 

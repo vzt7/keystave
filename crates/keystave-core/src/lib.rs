@@ -46,8 +46,8 @@ pub use layout::{
 pub use mcp::{
     dispatch_tool_call, dispatch_tool_call_with_channel, handle_rpc_request,
     handle_rpc_request_with_channel, handle_rpc_request_with_options, handle_rpc_value,
-    handle_rpc_value_with_options, list_workspace_projects, mcp_permission_of,
-    mcp_tool_definitions, read_project_summary, read_workspace_mcp_tray_config,
+    handle_rpc_value_with_options, is_initialized_vault_dir, list_workspace_projects,
+    mcp_permission_of, mcp_tool_definitions, read_project_summary, read_workspace_mcp_tray_config,
     record_default_workspace_vault_path, resolve_default_workspace_vault_path,
     resolve_project_vault_root, resolve_vault_project_id, resolve_workspace_primary_root,
     run_mcp_stdio, sanitize_project_slug, serve_mcp_stdio, update_workspace_active_project_id,

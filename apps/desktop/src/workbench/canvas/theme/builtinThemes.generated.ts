@@ -4,6 +4,92 @@ import type { CanvasThemeManifest } from "./themeTypes.ts";
 
 export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
   {
+    "id": "studio",
+    "name": {
+      "zh": "石墨工作台",
+      "en": "Graphite Studio"
+    },
+    "i18n_key": "theme.studio",
+    "aliases": [],
+    "source": "builtin",
+    "tokens": {
+      "accent.core": "#F6F3EC",
+      "accent.primary": "#E8E4DA",
+      "branch.palette": "auto",
+      "canvas.grid": "#1F1F21",
+      "canvas.ground": "#0E0E10",
+      "caption.pillFill": "rgba(21, 21, 24, 0.90)",
+      "caption.pillStroke": "rgba(232, 228, 218, 0.20)",
+      "ink.body": "#D4D2CA",
+      "ink.faint": "#6C6A64",
+      "ink.muted": "#A09D96",
+      "ink.primary": "#FAF9F5",
+      "material.accentMix": "0.38",
+      "motion.transitionSec": "0.44",
+      "surface.card": "#151518",
+      "surface.cardRaised": "#212124",
+      "surface.deck": "#1B1B1E",
+      "surface.deckPrinciple": "#22211E",
+      "surface.plate3d": "#151518",
+      "surface.wall": "#19191C",
+      "surface.wallPrinciple": "#1F1E1B",
+      "tier.principle": "#EDE8D9"
+    },
+    "modules": {
+      "backdrop3d": "dotgrid",
+      "territory3d": "graphite",
+      "sculpture3d": "plaster",
+      "mesh_family": "plaster",
+      "territory_props": "none",
+      "edge": "solid",
+      "backdrop2d": "dots",
+      "card": "obsidian"
+    },
+    "module_params": {},
+    "fx": {
+      "bloom": 0.0,
+      "dof": 0.0
+    },
+    "branch_palette": [
+      {
+        "accent": "#A7B541",
+        "text": "#E2E9C4",
+        "surface_tint": "#151807",
+        "header_tint": "#1E210D"
+      },
+      {
+        "accent": "#67C377",
+        "text": "#CFEED2",
+        "surface_tint": "#0C1A0E",
+        "header_tint": "#132416"
+      },
+      {
+        "accent": "#00C6B8",
+        "text": "#C0F0E9",
+        "surface_tint": "#041A18",
+        "header_tint": "#072522"
+      },
+      {
+        "accent": "#00BCEC",
+        "text": "#C2ECFE",
+        "surface_tint": "#051920",
+        "header_tint": "#0A232C"
+      },
+      {
+        "accent": "#79A9FF",
+        "text": "#D2E6FF",
+        "surface_tint": "#0E1624",
+        "header_tint": "#161F30"
+      },
+      {
+        "accent": "#B995F6",
+        "text": "#E9DEFF",
+        "surface_tint": "#181322",
+        "header_tint": "#221B2D"
+      }
+    ]
+  },
+  {
     "id": "cosmos",
     "name": {
       "zh": "深空星图",
@@ -352,92 +438,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
         "text": "#F9D9F5",
         "surface_tint": "#1E111D",
         "header_tint": "#291927"
-      }
-    ]
-  },
-  {
-    "id": "studio",
-    "name": {
-      "zh": "石墨工作台",
-      "en": "Graphite Studio"
-    },
-    "i18n_key": "theme.studio",
-    "aliases": [],
-    "source": "builtin",
-    "tokens": {
-      "accent.core": "#F6F3EC",
-      "accent.primary": "#E8E4DA",
-      "branch.palette": "auto",
-      "canvas.grid": "#1F1F21",
-      "canvas.ground": "#0E0E10",
-      "caption.pillFill": "rgba(21, 21, 24, 0.90)",
-      "caption.pillStroke": "rgba(232, 228, 218, 0.20)",
-      "ink.body": "#D4D2CA",
-      "ink.faint": "#6C6A64",
-      "ink.muted": "#A09D96",
-      "ink.primary": "#FAF9F5",
-      "material.accentMix": "0.38",
-      "motion.transitionSec": "0.44",
-      "surface.card": "#151518",
-      "surface.cardRaised": "#212124",
-      "surface.deck": "#1B1B1E",
-      "surface.deckPrinciple": "#22211E",
-      "surface.plate3d": "#151518",
-      "surface.wall": "#19191C",
-      "surface.wallPrinciple": "#1F1E1B",
-      "tier.principle": "#EDE8D9"
-    },
-    "modules": {
-      "backdrop3d": "dotgrid",
-      "territory3d": "graphite",
-      "sculpture3d": "plaster",
-      "mesh_family": "plaster",
-      "territory_props": "none",
-      "edge": "solid",
-      "backdrop2d": "dots",
-      "card": "obsidian"
-    },
-    "module_params": {},
-    "fx": {
-      "bloom": 0.0,
-      "dof": 0.0
-    },
-    "branch_palette": [
-      {
-        "accent": "#A7B541",
-        "text": "#E2E9C4",
-        "surface_tint": "#151807",
-        "header_tint": "#1E210D"
-      },
-      {
-        "accent": "#67C377",
-        "text": "#CFEED2",
-        "surface_tint": "#0C1A0E",
-        "header_tint": "#132416"
-      },
-      {
-        "accent": "#00C6B8",
-        "text": "#C0F0E9",
-        "surface_tint": "#041A18",
-        "header_tint": "#072522"
-      },
-      {
-        "accent": "#00BCEC",
-        "text": "#C2ECFE",
-        "surface_tint": "#051920",
-        "header_tint": "#0A232C"
-      },
-      {
-        "accent": "#79A9FF",
-        "text": "#D2E6FF",
-        "surface_tint": "#0E1624",
-        "header_tint": "#161F30"
-      },
-      {
-        "accent": "#B995F6",
-        "text": "#E9DEFF",
-        "surface_tint": "#181322",
-        "header_tint": "#221B2D"
       }
     ]
   }

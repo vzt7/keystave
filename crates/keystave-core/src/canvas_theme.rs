@@ -30,10 +30,11 @@ use color::{
 use params::{check_module_params, ModuleEntryField};
 
 pub const CANVAS_THEME_SCHEMA: u32 = 1;
-pub const DEFAULT_CANVAS_THEME_ID: &str = "cosmos";
+pub const DEFAULT_CANVAS_THEME_ID: &str = "studio";
 
-/// Built-in presets in toolbar and cycle order.
+/// Built-in presets in toolbar and cycle order, the default first.
 const BUILTIN_THEME_FILES: [(&str, &str); 5] = [
+    ("studio", include_str!("../assets/canvas-themes/studio.yml")),
     ("cosmos", include_str!("../assets/canvas-themes/cosmos.yml")),
     ("sky", include_str!("../assets/canvas-themes/sky.yml")),
     (
@@ -41,7 +42,6 @@ const BUILTIN_THEME_FILES: [(&str, &str); 5] = [
         include_str!("../assets/canvas-themes/metropolis.yml"),
     ),
     ("oasis", include_str!("../assets/canvas-themes/oasis.yml")),
-    ("studio", include_str!("../assets/canvas-themes/studio.yml")),
 ];
 
 /// The built-in ids before the P4 rename (`docs/modules/canvas-themes.md` §4.4). They stay valid
@@ -1351,7 +1351,7 @@ modules:
     fn builtins_resolve_in_cycle_order_without_diagnostics() {
         let catalog = CanvasThemeCatalog::builtin();
         let ids: Vec<&str> = catalog.themes.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["cosmos", "sky", "metropolis", "oasis", "studio"]);
+        assert_eq!(ids, ["studio", "cosmos", "sky", "metropolis", "oasis"]);
         assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
         let cosmos = catalog.resolve_or_default("cosmos");
         assert_eq!(cosmos.token("accent.primary"), "#5AB8F5");
@@ -1366,7 +1366,7 @@ modules:
             .iter()
             .map(|t| t.modules.edge.as_str())
             .collect();
-        assert_eq!(edges, ["filament", "ribbon", "packet", "solid", "solid"]);
+        assert_eq!(edges, ["solid", "filament", "ribbon", "packet", "solid"]);
         for theme in &catalog.themes {
             assert!(
                 TOKEN_KINDS
@@ -1430,7 +1430,7 @@ modules:
             "the rest is inherited"
         );
         assert_eq!(
-            catalog.themes[0].id, "cosmos",
+            catalog.themes[1].id, "cosmos",
             "an override keeps its built-in position"
         );
         assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "cosmos"
@@ -1577,7 +1577,7 @@ modules:
         )]);
         let catalog = CanvasThemeCatalog::load(tmp.path());
         let sky = catalog.resolve_or_default("sky");
-        assert_eq!(catalog.themes[1].id, "sky");
+        assert_eq!(catalog.themes[2].id, "sky");
         assert_eq!(sky.token("canvas.ground"), "#000000");
         assert_eq!(sky.token("accent.primary"), "#5CCB8F");
         assert_eq!(sky.i18n_key, None, "a replacement names itself");
@@ -1646,7 +1646,7 @@ modules:
         assert_eq!(sky.source, CanvasThemeSource::Vault);
         assert_eq!(sky.token("canvas.ground"), "#000000");
         assert_eq!(sky.token("accent.primary"), "#5CCB8F");
-        assert_eq!(catalog.themes[1].id, "sky");
+        assert_eq!(catalog.themes[2].id, "sky");
         assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "sky"
             && d.level == CanvasThemeDiagnosticLevel::Warning
             && d.message.contains("now called `sky`")));

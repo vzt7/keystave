@@ -227,7 +227,7 @@ fn m3_exit_gate_3_realtime_theme_switching_under_16ms() {
         .collect();
     assert_eq!(
         theme_ids,
-        ["cosmos", "sky", "metropolis", "oasis", "studio"]
+        ["studio", "cosmos", "sky", "metropolis", "oasis"]
     );
     for theme_id in theme_ids.iter().skip(1).chain(theme_ids.first()) {
         let sw = wb.set_visual_theme(theme_id).expect("switch theme");
@@ -262,7 +262,7 @@ fn theme_choice_survives_restart_and_project_switch() {
         .join("projects")
         .join("proj-theme-qa");
     let sub = Vault::open(&sub_root).expect("open sub-project");
-    assert_eq!(sub.config().vault.default_theme, "cosmos");
+    assert_eq!(sub.config().vault.default_theme, "studio");
     drop(wb);
 
     let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
@@ -346,7 +346,7 @@ fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
     std::fs::write(themes_dir.join("my-night.yml"), "schema: 1\nid: my-night\n")
         .expect("break theme");
     let snap = wb.snapshot_state().expect("snapshot after break");
-    assert_eq!(snap.active_theme_id, "cosmos");
+    assert_eq!(snap.active_theme_id, "studio");
     assert!(snap
         .canvas_theme_catalog
         .diagnostics

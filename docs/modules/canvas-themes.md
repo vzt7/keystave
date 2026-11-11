@@ -12,7 +12,7 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 2. Never branch on a theme id in render code: passes read a `FrameTheme`, other HUD code uses `themeRegistry.ts`, Rust converts with `VisualTheme::from_canvas_theme`. `workbench.test.ts` fails on a theme id literal (`cosmos`, `metropolis`, `oasis` or a former id) outside `workbench/canvas/theme/`.
 3. Theme files are data: tokens are strictly parsed colors and numbers, so a file cannot carry CSS or markup, and module ids resolve only against bundled modules. Never load theme or module code from the vault or a URL.
 4. Status colors are fixed, not tokens: `falsified` `#F43F5E`, `stale` `#F59E0B`, dimmed `#52525B`. Accent and branch colors are validated against them (§6.2), so no theme can make a stale node and a what-if branch look alike.
-5. Loading never fails: a broken file becomes a diagnostic and the built-in it would replace stays. The HUD maps an unknown theme id to the default theme (`cosmos`) and an unknown module id to the default theme's module.
+5. Loading never fails: a broken file becomes a diagnostic and the built-in it would replace stays. The HUD maps an unknown theme id to the default theme (`studio`) and an unknown module id to the default theme's module.
 6. Themes cover the canvas only; sidebars, drawers, docks and modals keep the single Editorial Obsidian theme of `DESIGN.md`.
 7. Built-in options are static markup in `index.html` (toolbar `[data-theme-opt]`, settings gallery `[data-theme-card]`), checked against the catalog by `workbench.test.ts` ([PIT-02](../engineering/pitfalls-playbook.md)). Vault themes render at runtime into `#theme-droplist-custom` / `#canvas-theme-gallery-custom` through `textContent`; the telemetry title escapes the id.
 8. A switch stays inside the M3 gate: `set_visual_theme` applies the theme to `SceneView` in `<16ms` (`m3_exit_gate_3_realtime_theme_switching_under_16ms`); shader programs compile outside the frame loop (§5.3).
@@ -56,7 +56,7 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 
 ### 4.1 Files and precedence
 
-1. Built-in presets, embedded with `include_str!`, in `BUILTIN_THEME_FILES` order: `cosmos` (`DEFAULT_CANVAS_THEME_ID`), `sky`, `metropolis`, `oasis`, `studio`.
+1. Built-in presets, embedded with `include_str!`, in `BUILTIN_THEME_FILES` order: `studio` (`DEFAULT_CANVAS_THEME_ID`), `cosmos`, `sky`, `metropolis`, `oasis`.
 2. Vault themes: `<primary root>/.keystave/themes/<id>.yml` (or `.yaml`; dotfiles skipped), file name equal to `id`. Sub-project vaults' `themes/` folders are not read, so all projects share one catalog; `Vault::init` creates the folder empty.
 3. A vault file with a built-in's id replaces that built-in in place (`source: vault`); with `extends: <same id>` it inherits from it. Any other `extends` names a vault theme first, then a built-in.
 4. The active id is `[vault] default_theme` in the primary root's `config.toml`; an unknown id resolves to the default theme.
@@ -263,18 +263,18 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 
 | Id (former) | Name | `canvas.ground` | `accent.primary` | `surface.card` | backdrop3d / territory3d / sculpture3d | mesh / props | edge | fx |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `cosmos` (`maquette`), default | 深空星图 Deep Cosmos | `#070B17` cool indigo | `#5AB8F5` sky blue, 240° | `#0F1320` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` | 0.50, 0.26 |
+| `studio`, default | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` | 0, 0 |
+| `cosmos` (`maquette`) | 深空星图 Deep Cosmos | `#070B17` cool indigo | `#5AB8F5` sky blue, 240° | `#0F1320` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` | 0.50, 0.26 |
 | `sky` (`glass`) | 天空浮岛 Celestial Sky | `#142036` dusk slate, lightest | `#5CCB8F` jade, 157° | `#1B2842` | `cloudsea` / `slate` / `cloud` | `frosted` / `bonsai` | `ribbon` | 0.42, 0.34 |
 | `metropolis` (`tabletop`) | 赛博夜城 Cyber Metropolis | `#0D0718` violet-black | `#8F7CFF` violet, 287° | `#140E22` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` | 0.70, 0.20 |
 | `oasis` (`terrain`) | 纪念碑绿洲 Monument Oasis | `#09191A` lagoon teal | `#2CC5B8` turquoise, 186° | `#251F19` sandstone | `basin` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` | 0.28, 0.18 |
-| `studio` | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` | 0, 0 |
 
 Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; every theme draws the §5.4 forms):
+- **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.
 - **`cosmos`**: indigo star-chart table with fine and major grids, crosshairs, pulses along the grid and pinpoint stars; indigo plinths (deck 0.45), cyan trim (ivory on principle territories, as in every slab module). Brushed-titanium forms on an octagonal instrument plate inside a dial ring.
 - **`sky`**: dusk-slate cloud sea of contour terraces with teal and gold rims, jade breeze filaments and motes; slate plinths with jade trim, a calmer deck pattern (0.28) and firmer deck (0.44). Celadon-jade forms on a soft cloud-stone cushion.
 - **`metropolis`**: violet-black motherboard plates and seams, violet and cyan packets on the buses, breathing vias; violet-carbon plinths with the same calmer pattern. Slate-violet ceramic forms on a square circuit plate with a trace frame.
 - **`oasis`**: night lagoon over submerged stone tiles, turquoise caustics on the joints, gold and teal motes; pale sandstone plinths (deck 0.5, so the warm stone reads over the teal floor) with jade trim. Sandstone forms on a two-step plinth.
-- **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.
 
 ### 7.3 Auto branch palettes
 

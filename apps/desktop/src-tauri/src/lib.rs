@@ -1123,7 +1123,7 @@ mod tests {
             .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "qa-dusk" }))
             .expect("delete a canvas theme");
         assert_eq!(
-            deleted["theme_id"], "cosmos",
+            deleted["theme_id"], "studio",
             "deleting the active theme falls back to the default"
         );
         let customized_builtin = bridge

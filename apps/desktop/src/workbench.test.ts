@@ -3973,9 +3973,9 @@ test("Per-theme node & edge color unification and subdued territory corner props
     studio: "#E8E4DA",
   };
 
-  // An unknown id falls back to `cosmos`, like every other theme lookup; so does the default accent
-  assert.equal(getCanvasTheme("no-such-theme").tokens["accent.primary"], expectedByTheme.cosmos);
-  assert.equal(statusAccentColor("active", "main"), expectedByTheme.cosmos);
+  // An unknown id falls back to the default `studio`, like every other theme lookup; so does the default accent
+  assert.equal(getCanvasTheme("no-such-theme").tokens["accent.primary"], expectedByTheme.studio);
+  assert.equal(statusAccentColor("active", "main"), expectedByTheme.studio);
   const accentOf = (themeId: string) => getCanvasTheme(themeId).tokens["accent.primary"];
 
   for (const [themeId, expectedHex] of Object.entries(expectedByTheme)) {
@@ -4065,6 +4065,36 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   // 1. The built-in manifests (generated from `crates/keystave-core/assets/canvas-themes/`) carry exactly
   //    the values signed off in the P4 redesign review (`docs/modules/canvas-themes.md` §7.2)
   const pinned = {
+    studio: {
+      i18n_key: "theme.studio",
+      aliases: [],
+      source: "builtin",
+      tokens: {
+        "canvas.ground": "#0E0E10",
+        "canvas.grid": "#1F1F21",
+        "accent.primary": "#E8E4DA",
+        "accent.core": "#F6F3EC",
+        "surface.wall": "#19191C",
+        "surface.wallPrinciple": "#1F1E1B",
+        "surface.deck": "#1B1B1E",
+        "surface.deckPrinciple": "#22211E",
+        "surface.plate3d": "#151518",
+        "surface.card": "#151518",
+        "surface.cardRaised": "#212124",
+        "caption.pillFill": "rgba(21, 21, 24, 0.90)",
+        "caption.pillStroke": "rgba(232, 228, 218, 0.20)",
+      },
+      modules: {
+        backdrop3d: "dotgrid",
+        territory3d: "graphite",
+        sculpture3d: "plaster",
+        mesh_family: "plaster",
+        territory_props: "none",
+        edge: "solid",
+        backdrop2d: "dots",
+        card: "obsidian",
+      },
+    },
     cosmos: {
       i18n_key: "theme.cosmos",
       aliases: ["maquette"],
@@ -4185,36 +4215,6 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         card: "obsidian",
       },
     },
-    studio: {
-      i18n_key: "theme.studio",
-      aliases: [],
-      source: "builtin",
-      tokens: {
-        "canvas.ground": "#0E0E10",
-        "canvas.grid": "#1F1F21",
-        "accent.primary": "#E8E4DA",
-        "accent.core": "#F6F3EC",
-        "surface.wall": "#19191C",
-        "surface.wallPrinciple": "#1F1E1B",
-        "surface.deck": "#1B1B1E",
-        "surface.deckPrinciple": "#22211E",
-        "surface.plate3d": "#151518",
-        "surface.card": "#151518",
-        "surface.cardRaised": "#212124",
-        "caption.pillFill": "rgba(21, 21, 24, 0.90)",
-        "caption.pillStroke": "rgba(232, 228, 218, 0.20)",
-      },
-      modules: {
-        backdrop3d: "dotgrid",
-        territory3d: "graphite",
-        sculpture3d: "plaster",
-        mesh_family: "plaster",
-        territory_props: "none",
-        edge: "solid",
-        backdrop2d: "dots",
-        card: "obsidian",
-      },
-    },
   } as const;
   assert.deepEqual(
     listCanvasThemes().map((theme) => theme.id),
@@ -4245,12 +4245,12 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   }
 
   // 2. Lookup, default and cycle order; unknown ids resolve to the default theme
-  assert.equal(DEFAULT_CANVAS_THEME_ID, "cosmos");
-  assert.equal(getCanvasTheme("no-such-theme").id, "cosmos");
-  assert.equal(getCanvasTheme(undefined).id, "cosmos");
+  assert.equal(DEFAULT_CANVAS_THEME_ID, "studio");
+  assert.equal(getCanvasTheme("no-such-theme").id, "studio");
+  assert.equal(getCanvasTheme(undefined).id, "studio");
   assert.equal(nextCanvasThemeId("cosmos"), "sky");
   assert.equal(nextCanvasThemeId("studio"), "cosmos");
-  assert.equal(nextCanvasThemeId("no-such-theme"), "cosmos");
+  assert.equal(nextCanvasThemeId("no-such-theme"), "studio");
   // The ids from before the P4 rename still select their themes
   assert.equal(getCanvasTheme("maquette").id, "cosmos");
   assert.equal(getCanvasTheme("glass").id, "sky");
@@ -4315,7 +4315,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const settled = resolveFrameTheme("sky", "cosmos", 1);
   assert.equal(settled.blend("accent.primary"), "#5CCB8F");
   assert.ok(!isModuleTransitioning(settled, "territory_props"));
-  assert.equal(resolveFrameTheme("no-such-theme", null, 1).theme.id, "cosmos");
+  assert.equal(resolveFrameTheme("no-such-theme", null, 1).theme.id, "studio");
 
   // 4b. What-if branches take the active theme's palette (`branch.palette: auto`, §7.3)
   const firstBranch = (themeId: string) =>
@@ -4346,7 +4346,7 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
   const { computeSnapshotUiDigest } = await import("./workbench/core/ipc.ts");
   const { wb } = await import("./workbench/core/state.ts");
 
-  const cosmos = BUILTIN_CANVAS_THEMES[0];
+  const cosmos = BUILTIN_CANVAS_THEMES.find((theme) => theme.id === "cosmos")!;
   const night = {
     ...cosmos,
     id: "my-night",
@@ -4364,13 +4364,13 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     assert.equal(applyCanvasThemeCatalog(catalog), false, "an unchanged revision is a no-op");
     assert.deepEqual(
       listCanvasThemes().map((theme) => theme.id),
-      ["cosmos", "sky", "metropolis", "oasis", "studio", "my-night"],
+      ["studio", "cosmos", "sky", "metropolis", "oasis", "my-night"],
     );
-    assert.equal(nextCanvasThemeId("studio"), "my-night");
-    assert.equal(nextCanvasThemeId("my-night"), "cosmos");
+    assert.equal(nextCanvasThemeId("oasis"), "my-night");
+    assert.equal(nextCanvasThemeId("my-night"), "studio");
 
     const vaultTheme = getCanvasTheme("my-night");
-    assert.equal(vaultTheme.modules.backdrop3d, "starchart");
+    assert.equal(vaultTheme.modules.backdrop3d, "dotgrid", "the default theme's module");
     assert.ok(getCanvasThemeDiagnostics().some((d) => d.theme_id === "my-night" && d.message.includes("nebula")));
     assert.equal(resolveFrameTheme("my-night", "my-night", 1).blend("accent.primary"), "#7AA2F7");
 
@@ -4395,7 +4395,7 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
   } finally {
     applyCanvasThemeCatalog({ themes: BUILTIN_CANVAS_THEMES, diagnostics: [], revision: "builtin-restore" });
   }
-  assert.equal(getCanvasTheme("my-night").id, "cosmos");
+  assert.equal(getCanvasTheme("my-night").id, "studio");
 });
 
 test("Canvas theme settings: static gallery cards and a customize panel that drafts an extends theme", async () => {
@@ -4632,7 +4632,7 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
     modules: { ...BUILTIN_CANVAS_THEMES[0].modules, backdrop3d: "nebula" },
   };
   applyCanvasThemeCatalog({ themes: [...BUILTIN_CANVAS_THEMES, night], diagnostics: [], revision: "style-test" });
-  assert.equal(getCanvasTheme("night").modules.backdrop3d, "starchart", "unknown until the plugin registers");
+  assert.equal(getCanvasTheme("night").modules.backdrop3d, "dotgrid", "unknown until the plugin registers");
   const revisionBefore = getSdfStyleRevision();
   const unregisterNebula = registerCanvasStyleModule(nebula);
   try {

@@ -4,7 +4,7 @@
 import type { NodeMeshFamilyId } from "../../../meshes3d.ts";
 
 /** Built-in corner scenery (`drawTerritorySceneProps3D` in `sandboxProps3d.ts`); plugins can add more. */
-export const BUILTIN_TERRITORY_PROPS_IDS = ["astrolabe", "bonsai", "helipad", "courtyard", "none"] as const;
+export const BUILTIN_TERRITORY_PROPS_IDS = ["astrolabe", "bonsai", "survey", "helipad", "courtyard", "none"] as const;
 
 /** Color tokens. Hex values are `#RRGGBB`; the caption pill tokens are full CSS colors. */
 export interface CanvasThemeTokens {

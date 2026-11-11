@@ -125,18 +125,18 @@ A theme names one module per slot; slots combine freely. A file without `edge`, 
 
 | Slot | Drawn by (fallback) | Built-in modules | Source |
 | :--- | :--- | :--- | :--- |
-| `backdrop3d` | WebGL2 world floor (flat `canvas.ground`) | `starchart`, `cloudsea`, `motherboard`, `basin`, `dotgrid` | [`backdropModules.ts`](../../apps/desktop/src/sdf/backdropModules.ts) |
+| `backdrop3d` | WebGL2 world floor (flat `canvas.ground`) | `starchart`, `topo`, `motherboard`, `flagstone`, `dotgrid`; `cloudsea`, `basin` (former `sky`, `oasis` floors) | [`backdropModules.ts`](../../apps/desktop/src/sdf/backdropModules.ts) |
 | `territory3d` | WebGL2 slab (Canvas2D island in `surface.wall*` / `surface.deck*`) | `indigo`, `slate`, `carbon`, `sandstone`, `graphite`: one `territory.plinth` chunk, five `SdfSlabStyle`s | `territoryModules.ts` |
-| `sculpture3d` | WebGL2 node sculptures (`mesh_family`) | `orrery`, `cloud`, `mainframe`, `obelisk`, `plaster` | `sculptureModules.ts` |
+| `sculpture3d` | WebGL2 node sculptures (`mesh_family`) | `orrery`, `terrace`, `mainframe`, `obelisk`, `plaster`; `cloud` (former `sky` pedestal) | `sculptureModules.ts` |
 | `mesh_family` | Canvas2D meshes without WebGL2 | `plaster`, `frosted`, `boardgame`, `contour` | [`meshes3d.ts`](../../apps/desktop/src/meshes3d.ts) |
-| `territory_props` | 3D corner scenery (GL card pass, else Canvas2D) | `astrolabe`, `bonsai`, `helipad`, `courtyard`, `none` | `sandboxProps3d.ts` |
+| `territory_props` | 3D corner scenery (GL card pass, else Canvas2D) | `astrolabe`, `survey`, `helipad`, `courtyard`, `none`; `bonsai` (former `sky` props) | `sandboxProps3d.ts` |
 | `edge` | 2D and 3D edges | `filament` `{0, 0, 1, comet}`, `ribbon` `{6, 0.14, 0.85, comet}`, `packet` `{0, 0, 0.8, packet}` (packets only on highlighted edges, §2.5), `solid` `{0, 0, 1.1, none}` as `{ ribbonWidth, ribbonAlpha, coreWidth, particle }` | `edgeStyles.ts` |
 | `backdrop2d` | 2D ground | `dots` `{dots, 22, 1.2}`, `lines` `{lines, 44, 0.8}`, `plain` `{none, 22, 1.2}` as `{ pattern, spacing, size }` | `backdrop2dStyles.ts` |
 | `card` | 2D node cards | `obsidian` `{7.5, 1, 0.11, 1}`, `outline` `{4, 0.55, 0.22, 0}` as `{ radius, bodyAlpha, borderAlpha, headerBand }` | `cardStyles.ts` |
 
 - Every built-in sculpture module draws the shared layer forms of §5.4 (`ksLayerForm`) on its own pedestal, and differs from the others only in that pedestal and its material; zones are `1` body, `2` lens (layer or status color), `3` fittings, `4` frame, `5` cowl, `6` mount. Every `mesh_family` draws the same fallback forms and only picks materials.
 - `edge` changes the positive wire, its translucent band and what travels along it; negative and what-if edges keep their dashes in every style. `backdrop2d` draws in `canvas.grid` on `canvas.ground`, world-locked, with the pitch doubled below 70% zoom and again below 35%. `card` takes its colors from `surface.card*`.
-- `sdf_world: <built-in id>` is shorthand for that world's three WebGL slots (`SDF_WORLD_PRESETS`, §7.2); explicit slot entries in the same file win.
+- `sdf_world: <built-in id>` is shorthand for that world's three WebGL slots (`SDF_WORLD_PRESETS`, §7.2); explicit slot entries in the same file win. The former `sky` and `oasis` modules stay registered for vault themes that name them.
 
 ### 5.2 Contract
 
@@ -179,7 +179,7 @@ A `modules` entry can carry params: `territory3d: { use: sandstone, params: { de
 
 | Slot | Params |
 | :--- | :--- |
-| `backdrop3d` | palette colors: `floor`, `horizon`, then `starchart`: `minorGrid`, `majorGrid`, `crosshair`, `pulse`, `starA`, `starB`; `cloudsea`: `shelfNear`, `shelfFar`, `contourCool`, `contourWarm`, `wind`, `starA`, `starB`; `motherboard`: `plateTint`, `subSeam`, `plateSeam`, `packetX`, `packetY`; `basin`: `joint`, `caustic`, `moteA`, `moteB`; `dotgrid`: `dot` |
+| `backdrop3d` | palette colors: `floor`, `horizon`, then `starchart`: `minorGrid`, `majorGrid`, `crosshair`, `pulse`, `starA`, `starB`; `topo`: `lowland`, `upland`, `contour`, `indexContour`, `graticule`; `cloudsea`: `shelfNear`, `shelfFar`, `contourCool`, `contourWarm`, `wind`, `starA`, `starB`; `motherboard`: `plateTint`, `subSeam`, `plateSeam`, `packetX`, `packetY`; `flagstone`: `flagA`, `flagB`, `joint`, `rim`, `dustA`, `dustB`; `basin`: `joint`, `caustic`, `moteA`, `moteB`; `dotgrid`: `dot` |
 | `territory3d` | colors `top`, `topPrinciple`, `side`, `rim`, `rimPrinciple`; `patternWeight` 0–2, `deckOpacity` 0–1 |
 | `sculpture3d` | colors `bodyIdle`, `bodyEmphasis`, `sky`, `ground`; `roughness`, `metallic`, `subsurface` 0–1 |
 | `edge` | `ribbonWidth` 0–16, `ribbonAlpha` 0–1, `coreWidth` 0–3 |
@@ -263,16 +263,16 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `studio`, default | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` |
 | `cosmos` (`maquette`) | 深空星图 Deep Cosmos | `#070B17` cool indigo | `#5AB8F5` sky blue, 240° | `#0F1320` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` |
-| `sky` (`glass`) | 天空浮岛 Celestial Sky | `#142036` dusk slate, lightest | `#5CCB8F` jade, 157° | `#1B2842` | `cloudsea` / `slate` / `cloud` | `frosted` / `bonsai` | `ribbon` |
+| `sky` (`glass`) | 等高线图 Contour Map | `#142036` dusk slate, lightest | `#5CCB8F` jade, 157° | `#1B2842` | `topo` / `slate` / `terrace` | `frosted` / `survey` | `ribbon` |
 | `metropolis` (`tabletop`) | 赛博夜城 Cyber Metropolis | `#0D0718` violet-black | `#8F7CFF` violet, 287° | `#140E22` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` |
-| `oasis` (`terrain`) | 纪念碑绿洲 Monument Oasis | `#09191A` lagoon teal | `#2CC5B8` turquoise, 186° | `#251F19` sandstone | `basin` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` |
+| `oasis` (`terrain`) | 砂岩石庭 Sandstone Court | `#15120F` warm stone | `#2CC5B8` verdigris, 186° | `#251F19` sandstone | `flagstone` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` |
 
 Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; every theme draws the §5.4 forms):
 - **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.
 - **`cosmos`**: indigo star-chart table with fine and major grids, crosshairs, pulses along the grid and pinpoint stars; indigo plinths (deck 0.45), cyan trim (ivory on principle territories, as in every slab module). Brushed-titanium forms on an octagonal instrument plate inside a dial ring.
-- **`sky`**: dusk-slate cloud sea of contour terraces with teal and gold rims, jade breeze filaments and motes; slate plinths with jade trim, a calmer deck pattern (0.28) and firmer deck (0.44). Celadon-jade forms on a soft cloud-stone cushion.
+- **`sky`**: a still topographic sheet: isolines of a rolling terrain that rises toward the documents, a brighter index contour every fifth line, lowland-to-upland tint and a faint graticule; slate plinths with jade trim, a calmer deck pattern (0.28) and firmer deck (0.44). Matte celadon forms on a stepped contour terrace; a benchmark disc and a scale bar on the deck corners.
 - **`metropolis`**: violet-black motherboard plates and seams, violet and cyan packets on the buses, breathing vias; violet-carbon plinths with the same calmer pattern. Slate-violet ceramic forms on a square circuit plate with a trace frame.
-- **`oasis`**: night lagoon over submerged stone tiles, turquoise caustics on the joints, gold and teal motes; pale sandstone plinths (deck 0.5, so the warm stone reads over the teal floor) with jade trim. Sandstone forms on a two-step plinth.
+- **`oasis`**: a dry court of running-bond sandstone flags, each its own tone, with dark mortar joints, worn rims and a little drifting dust; sandstone plinths (deck 0.5) with verdigris trim. Sandstone forms on a two-step plinth; a sunken step and a stone paver on the deck corners.
 
 ### 7.3 Auto branch palettes
 

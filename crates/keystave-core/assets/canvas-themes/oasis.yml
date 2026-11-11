@@ -1,12 +1,12 @@
-# Built-in canvas theme 纪念碑绿洲 Monument Oasis (schema 1, docs/modules/canvas-themes.md).
+# Built-in canvas theme 砂岩石庭 Sandstone Court (schema 1, docs/modules/canvas-themes.md).
 # The HUD copy in apps/desktop/src/workbench/canvas/theme/builtinThemes.generated.ts is generated from this file.
 schema: 1
 id: oasis
-name: { zh: 纪念碑绿洲, en: Monument Oasis }
+name: { zh: 砂岩石庭, en: Sandstone Court }
 i18n_key: theme.oasis
 tokens:
-  canvas.ground: "#09191A"
-  canvas.grid: "#172526"
+  canvas.ground: "#15120F"
+  canvas.grid: "#27221C"
   accent.primary: "#2CC5B8"
   accent.core: "#7FE0D6"
   surface.wall: "#2D261F"
@@ -19,7 +19,7 @@ tokens:
   caption.pillFill: "rgba(37, 31, 25, 0.88)"
   caption.pillStroke: null
 modules:
-  backdrop3d: basin
+  backdrop3d: flagstone
   territory3d: sandstone
   sculpture3d: obelisk
   mesh_family: contour

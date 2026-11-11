@@ -112,6 +112,36 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     },
   },
   {
+    id: "terrace",
+    slot: "sculpture3d",
+    chunk: {
+      key: "sculpture.terrace",
+      glsl: pedestalChunk(
+        "sky: a stepped contour terrace, three stacked discs like a relief model",
+        `  vec2 base = vec2(
+    min(
+      min(
+        sdCappedCylinder(p - vec3(0.0, 0.0, 0.35), 10.4, 0.35),
+        sdCappedCylinder(p - vec3(0.0, 0.0, 1.0), 8.6, 0.3)
+      ),
+      sdCappedCylinder(p - vec3(0.0, 0.0, 1.6), 6.8, 0.25)
+    ) - 0.08,
+    3.0
+  );`,
+      ),
+    },
+    // Matte celadon, like a tinted relief map
+    material: {
+      bodyIdle: [0.46, 0.62, 0.56],
+      bodyEmphasis: [0.62, 0.8, 0.72],
+      sky: [0.8, 0.86, 0.72],
+      ground: [0.16, 0.24, 0.26],
+      roughness: 0.42,
+      metallic: 0.06,
+      subsurface: 0.22,
+    },
+  },
+  {
     id: "mainframe",
     slot: "sculpture3d",
     chunk: {

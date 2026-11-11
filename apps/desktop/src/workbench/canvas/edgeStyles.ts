@@ -7,7 +7,7 @@ import { blendStyle } from "./styleBlend.ts";
 export const BUILTIN_EDGE_STYLE_MODULES: readonly EdgeStyleModule[] = [
   // Thin gradient filament with a comet (深空星图)
   { id: "filament", slot: "edge", style: { ribbonWidth: 0, ribbonAlpha: 0, coreWidth: 1, particle: "comet" } },
-  // Wide, soft wind ribbon under a lighter core (天空浮岛)
+  // Wide, soft ribbon under a lighter core (等高线图 Contour Map)
   { id: "ribbon", slot: "edge", style: { ribbonWidth: 6, ribbonAlpha: 0.14, coreWidth: 0.85, particle: "comet" } },
   // Fine bus trace carrying square data packets (赛博夜城)
   { id: "packet", slot: "edge", style: { ribbonWidth: 0, ribbonAlpha: 0, coreWidth: 0.8, particle: "packet" } },

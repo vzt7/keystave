@@ -393,7 +393,7 @@ mod tests {
             "rgba(1, 2, 3, 0.5)",
             "kept"
         );
-        assert_eq!(dune.modules.backdrop3d, "basin", "still extends oasis");
+        assert_eq!(dune.modules.backdrop3d, "flagstone", "still extends oasis");
         assert_eq!(dune.module_params["territory3d"].len(), 2, "params merged");
 
         let mut switch = draft("dune", &[], &[("territory3d", "graphite")]);

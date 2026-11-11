@@ -172,8 +172,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
   {
     "id": "sky",
     "name": {
-      "zh": "天空浮岛",
-      "en": "Celestial Sky"
+      "zh": "等高线图",
+      "en": "Contour Map"
     },
     "i18n_key": "theme.sky",
     "aliases": [
@@ -204,11 +204,11 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "tier.principle": "#EDE8D9"
     },
     "modules": {
-      "backdrop3d": "cloudsea",
+      "backdrop3d": "topo",
       "territory3d": "slate",
-      "sculpture3d": "cloud",
+      "sculpture3d": "terrace",
       "mesh_family": "frosted",
-      "territory_props": "bonsai",
+      "territory_props": "survey",
       "edge": "ribbon",
       "backdrop2d": "dots",
       "card": "obsidian"
@@ -340,8 +340,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
   {
     "id": "oasis",
     "name": {
-      "zh": "纪念碑绿洲",
-      "en": "Monument Oasis"
+      "zh": "砂岩石庭",
+      "en": "Sandstone Court"
     },
     "i18n_key": "theme.oasis",
     "aliases": [
@@ -352,8 +352,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "accent.core": "#7FE0D6",
       "accent.primary": "#2CC5B8",
       "branch.palette": "auto",
-      "canvas.grid": "#172526",
-      "canvas.ground": "#09191A",
+      "canvas.grid": "#27221C",
+      "canvas.ground": "#15120F",
       "caption.pillFill": "rgba(37, 31, 25, 0.88)",
       "caption.pillStroke": null,
       "ink.body": "#D4D2CA",
@@ -372,7 +372,7 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "tier.principle": "#EDE8D9"
     },
     "modules": {
-      "backdrop3d": "basin",
+      "backdrop3d": "flagstone",
       "territory3d": "sandstone",
       "sculpture3d": "obelisk",
       "mesh_family": "contour",

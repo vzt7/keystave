@@ -1,8 +1,8 @@
-# Built-in canvas theme 天空浮岛 Celestial Sky (schema 1, docs/modules/canvas-themes.md).
+# Built-in canvas theme 等高线图 Contour Map (schema 1, docs/modules/canvas-themes.md).
 # The HUD copy in apps/desktop/src/workbench/canvas/theme/builtinThemes.generated.ts is generated from this file.
 schema: 1
 id: sky
-name: { zh: 天空浮岛, en: Celestial Sky }
+name: { zh: 等高线图, en: Contour Map }
 i18n_key: theme.sky
 tokens:
   canvas.ground: "#142036"
@@ -19,9 +19,9 @@ tokens:
   caption.pillFill: "rgba(27, 40, 66, 0.90)"
   caption.pillStroke: "rgba(92, 203, 143, 0.24)"
 modules:
-  backdrop3d: cloudsea
+  backdrop3d: topo
   territory3d: slate
-  sculpture3d: cloud
+  sculpture3d: terrace
   mesh_family: frosted
-  territory_props: bonsai
+  territory_props: survey
   edge: ribbon

@@ -32,9 +32,10 @@ import { getTerritoryPropsPainter } from "./theme/styleRegistry.ts";
  * of each territory island (`propAlpha = 0.16..0.28`, with an extra `0.72` attenuation on the
  * top-right `NE` corner so decorative elements never compete with or resemble interactive 3D nodes):
  * - `astrolabe` (深空星图 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
- * - `bonsai` (天空浮岛 Celestial Sky): Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub
+ * - `bonsai`: Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub (Celestial Sky before the contour map)
+ * - `survey` (等高线图 Contour Map): Flat Benchmark Disc + SW Two-Segment Scale Bar
  * - `helipad` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
- * - `courtyard` (纪念碑绿洲 Monument Oasis): Sunken 2-Step Sandstone Courtyard Plinth + SW Oasis Basin
+ * - `courtyard` (砂岩石庭 Sandstone Court): Sunken 2-Step Sandstone Courtyard Plinth + SW Stone Paver
  * - `none`: no scenery
  * Any other id is a painter a bundled plugin registered (`canvas.style`), else the `astrolabe` default.
  */
@@ -83,7 +84,7 @@ export function drawTerritorySceneProps3D(
   const seX = maxX - 36;
   const seY = maxY - 32;
 
-  if (gl && (props === "bonsai" || props === "helipad" || props === "courtyard" || props === "astrolabe" || !getTerritoryPropsPainter(props))) {
+  if (gl && (props === "bonsai" || props === "survey" || props === "helipad" || props === "courtyard" || props === "astrolabe" || !getTerritoryPropsPainter(props))) {
     if (props === "bonsai") {
       const enqueueCloud = (wx: number, wy: number, wz: number, scale: number, a: number) => {
         const c0 = rig.projectPoint(wx, wy, wz);
@@ -131,6 +132,46 @@ export function drawTerritorySceneProps3D(
         fillColor: "rgba(16, 148, 120, 0.55)",
         alpha: propAlpha,
       });
+      return;
+    }
+    if (props === "survey") {
+      // A benchmark disc (NE) and a two-segment scale bar (SW), flat on the deck like map symbols
+      const bench = rig.projectPoint(neX, neY, 0.6);
+      sharedCanvasCardPass2D.enqueueCircle({
+        cx: bench.x,
+        cy: bench.y,
+        r: 5.6,
+        fillColor: "rgba(16, 32, 46, 0.42)",
+        borderColor: "rgba(140, 214, 176, 0.52)",
+        borderWidth: 0.9,
+        alpha: neAlpha,
+      });
+      sharedCanvasCardPass2D.enqueueCircle({
+        cx: bench.x,
+        cy: bench.y,
+        r: 1.4,
+        fillColor: "rgba(140, 214, 176, 0.75)",
+        alpha: neAlpha,
+      });
+      const enqueueBarSegment = (x0: number, x1: number, filled: boolean) => {
+        const p0 = rig.projectPoint(x0, swY - 1.6, 0.5);
+        const p1 = rig.projectPoint(x1, swY - 1.6, 0.5);
+        const p3 = rig.projectPoint(x0, swY + 1.6, 0.5);
+        sharedCanvasGlyphPass.enqueueAffineQuad({
+          originX: p0.x,
+          originY: p0.y,
+          axisXx: p1.x - p0.x,
+          axisXy: p1.y - p0.y,
+          axisYx: p3.x - p0.x,
+          axisYy: p3.y - p0.y,
+          fillColor: filled ? "rgba(140, 214, 176, 0.55)" : "rgba(16, 32, 46, 0.30)",
+          borderColor: "rgba(140, 214, 176, 0.52)",
+          borderWidth: 0.8,
+          alpha: propAlpha,
+        });
+      };
+      enqueueBarSegment(swX - 14, swX, true);
+      enqueueBarSegment(swX, swX + 14, false);
       return;
     }
     if (props === "helipad") {
@@ -195,8 +236,8 @@ export function drawTerritorySceneProps3D(
         axisXy: bp1.y - bp0.y,
         axisYx: bp3.x - bp0.x,
         axisYy: bp3.y - bp0.y,
-        fillColor: "rgba(20, 184, 166, 0.22)",
-        borderColor: "rgba(45, 212, 191, 0.50)",
+        fillColor: "rgba(120, 92, 64, 0.30)",
+        borderColor: "rgba(196, 160, 112, 0.42)",
         borderWidth: 0.95,
         alpha: propAlpha,
       });
@@ -234,7 +275,7 @@ export function drawTerritorySceneProps3D(
   ctx.globalAlpha *= propAlpha;
 
   if (props === "bonsai") {
-    // ── 天空浮岛 (Celestial Sky Sanctuary): Whisper-faint Mist Wisp & Low Terrace Bonsai (zero bright floating lantern) ──
+    // ── `bonsai`: Whisper-faint Mist Wisp & Low Terrace Bonsai (zero bright floating lantern) ──
     const drawCloudCluster = (wx: number, wy: number, wz: number, scale: number) => {
       const c0 = rig.projectPoint(wx, wy, wz);
       const cL = rig.projectPoint(wx - 10 * scale, wy + 3 * scale, wz - 1);
@@ -277,6 +318,42 @@ export function drawTerritorySceneProps3D(
     ctx.ellipse(bCanopy1.x, bCanopy1.y, 8.5, 4.2, 0, 0, Math.PI * 2);
     ctx.ellipse(bCanopy2.x, bCanopy2.y, 6.8, 3.4, 0, 0, Math.PI * 2);
     ctx.fill();
+  } else if (props === "survey") {
+    // ── 等高线图 (Contour Map): benchmark disc (NE) and two-segment scale bar (SW), flat map symbols ──
+    const bench = rig.projectPoint(neX, neY, 0.6);
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    ctx.fillStyle = "rgba(16, 32, 46, 0.42)";
+    ctx.strokeStyle = "rgba(140, 214, 176, 0.52)";
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(bench.x, bench.y, 5.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "rgba(140, 214, 176, 0.75)";
+    ctx.beginPath();
+    ctx.arc(bench.x, bench.y, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const drawBarSegment = (x0: number, x1: number, filled: boolean) => {
+      const p0 = rig.projectPoint(x0, swY - 1.6, 0.5);
+      const p1 = rig.projectPoint(x1, swY - 1.6, 0.5);
+      const p2 = rig.projectPoint(x1, swY + 1.6, 0.5);
+      const p3 = rig.projectPoint(x0, swY + 1.6, 0.5);
+      ctx.fillStyle = filled ? "rgba(140, 214, 176, 0.55)" : "rgba(16, 32, 46, 0.30)";
+      ctx.strokeStyle = "rgba(140, 214, 176, 0.52)";
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+    drawBarSegment(swX - 14, swX, true);
+    drawBarSegment(swX, swX + 14, false);
   } else if (props === "helipad") {
     // ── 赛博夜城 (Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad (NE) & SW Helipad `H` (zero tall NE towers/billboards) ──
     ctx.save();
@@ -329,7 +406,7 @@ export function drawTerritorySceneProps3D(
     ctx.fillText("H", hCenter.x, hCenter.y + 2.8);
     ctx.textAlign = "start";
   } else if (props === "courtyard") {
-    // ── 纪念碑绿洲 (Monument Oasis): Low 2-Step Sunken Sandstone Courtyard Plinth (NE) + SW Oasis Basin (zero tall pyramid/sun-orb) ──
+    // ── 砂岩石庭 (Sandstone Court): Low 2-Step Sunken Sandstone Courtyard Plinth (NE) + SW Stone Paver ──
     const drawStepTier = (wx: number, wy: number, r: number, z0: number, z1: number, color: string) => {
       const p0 = rig.projectPoint(wx - r, wy + r, z0);
       const p1 = rig.projectPoint(wx + r, wy + r, z0);
@@ -350,13 +427,13 @@ export function drawTerritorySceneProps3D(
     drawStepTier(neX, neY, 6.2, 2.2, 4.2, "rgba(133, 82, 67, 0.68)");
     ctx.restore();
 
-    // Diamond-shaped Oasis Turquoise Basin & Low Palm Shrub on SW Courtyard Corner
+    // Diamond-shaped sandstone paver on the SW corner
     const bp0 = rig.projectPoint(swX, swY - 9, 0.5);
     const bp1 = rig.projectPoint(swX + 9, swY, 0.5);
     const bp2 = rig.projectPoint(swX, swY + 9, 0.5);
     const bp3 = rig.projectPoint(swX - 9, swY, 0.5);
-    ctx.fillStyle = "rgba(20, 184, 166, 0.22)";
-    ctx.strokeStyle = "rgba(45, 212, 191, 0.50)";
+    ctx.fillStyle = "rgba(120, 92, 64, 0.30)";
+    ctx.strokeStyle = "rgba(196, 160, 112, 0.42)";
     ctx.lineWidth = 0.95;
     ctx.beginPath();
     ctx.moveTo(bp0.x, bp0.y);
@@ -366,29 +443,6 @@ export function drawTerritorySceneProps3D(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
-    const palmBase = rig.projectPoint(swX + 4, swY - 2.5, 0.5);
-    const palmTop = rig.projectPoint(swX + 6, swY - 3.5, 9.5);
-    ctx.strokeStyle = "rgba(124, 76, 56, 0.68)";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(palmBase.x, palmBase.y);
-    ctx.quadraticCurveTo(palmBase.x + 3, (palmBase.y + palmTop.y) * 0.5, palmTop.x, palmTop.y);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(20, 184, 166, 0.62)";
-    for (const ang of [-2.3, -1.1, 0.1, 1.2, 2.3]) {
-      ctx.beginPath();
-      ctx.ellipse(
-        palmTop.x + Math.cos(ang) * 4.8,
-        palmTop.y + Math.sin(ang) * 2.4,
-        4.8,
-        1.8,
-        ang * 0.35,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-    }
   } else if (props === "none") {
     // No scenery.
   } else if (props !== "astrolabe" && getTerritoryPropsPainter(props)) {

@@ -203,10 +203,7 @@ mod tests {
         let blueprint = catalog.get("blueprint").expect("renamed");
         assert_eq!(blueprint.name.zh, "工程蓝图");
         assert_eq!(blueprint.token("accent.primary"), "#38BDF8");
-        assert_eq!(
-            blueprint.modules.backdrop3d, "cloudsea",
-            "still extends sky"
-        );
+        assert_eq!(blueprint.modules.backdrop3d, "topo", "still extends sky");
     }
 
     #[test]

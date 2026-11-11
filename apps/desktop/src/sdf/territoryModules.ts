@@ -55,7 +55,7 @@ export const BUILTIN_TERRITORY_MODULES: readonly SdfTerritoryModule[] = [
     style: { top: [0.075, 0.105, 0.195], topPrinciple: [0.12, 0.13, 0.23], side: [0.045, 0.065, 0.125], rim: [0.32, 0.78, 1.0], rimPrinciple: [0.88, 0.84, 0.72], patternWeight: 0.85, deckOpacity: 0.45 },
   },
   {
-    // Deep twilight slate-jade sanctuary with jade trim, ivory on principle territories (天空浮岛)
+    // Deep twilight slate-jade plinths with jade trim, ivory on principle territories (等高线图 Contour Map)
     id: "slate",
     slot: "territory3d",
     chunk: PLINTH,

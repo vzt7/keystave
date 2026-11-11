@@ -4145,11 +4145,11 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillStroke": "rgba(92, 203, 143, 0.24)",
       },
       modules: {
-        backdrop3d: "cloudsea",
+        backdrop3d: "topo",
         territory3d: "slate",
-        sculpture3d: "cloud",
+        sculpture3d: "terrace",
         mesh_family: "frosted",
-        territory_props: "bonsai",
+        territory_props: "survey",
         edge: "ribbon",
         backdrop2d: "dots",
         card: "obsidian",
@@ -4190,8 +4190,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       aliases: ["terrain"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#09191A",
-        "canvas.grid": "#172526",
+        "canvas.ground": "#15120F",
+        "canvas.grid": "#27221C",
         "accent.primary": "#2CC5B8",
         "accent.core": "#7FE0D6",
         "surface.wall": "#2D261F",
@@ -4205,7 +4205,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillStroke": null,
       },
       modules: {
-        backdrop3d: "basin",
+        backdrop3d: "flagstone",
         territory3d: "sandstone",
         sculpture3d: "obelisk",
         mesh_family: "contour",
@@ -4293,9 +4293,9 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       accentMix: midStyles.accentMix,
     },
     {
-      backdrop3d: "cloudsea",
+      backdrop3d: "topo",
       territory3d: "slate",
-      sculpture3d: "cloud",
+      sculpture3d: "terrace",
       prevBackdrop3d: "starchart",
       prevTerritory3d: "indigo",
       prevSculpture3d: "orrery",
@@ -4304,7 +4304,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     },
   );
   // Different modules on both sides: each side keeps its own module's values for the renderer to dissolve
-  assert.deepEqual(midStyles.backdropPalette?.[0], [0.046, 0.074, 0.124]);
+  assert.deepEqual(midStyles.backdropPalette?.[0], [0.048, 0.076, 0.126]);
   assert.deepEqual(midStyles.prevBackdropPalette?.[0], [0.026, 0.04, 0.084]);
   assert.notEqual(midStyles.slab, midStyles.prevSlab);
   // The edge style cross-fades its numbers and flips its particle halfway
@@ -4378,8 +4378,8 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     try {
       wb.currentLang = "en";
       assert.equal(getCanvasThemeLabel("my-night"), "My Night");
-      assert.equal(getCanvasThemeLabel("sky"), "Celestial Sky");
-      assert.equal(getCanvasThemeLabel("glass"), "Celestial Sky", "a former id labels its renamed theme");
+      assert.equal(getCanvasThemeLabel("sky"), "Contour Map");
+      assert.equal(getCanvasThemeLabel("glass"), "Contour Map", "a former id labels its renamed theme");
       wb.currentLang = "zh";
       assert.equal(getCanvasThemeLabel("my-night"), "我的夜色");
     } finally {
@@ -4596,17 +4596,17 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
   const { KeystaveCameraRig3D } = await import("./cameraRig3d.ts");
 
   // 1. Each slot's chunks are inlined once and dispatched by code; the 5 plinth looks share one function,
-  //    while the 5 sculpture modules (`orrery`, `cloud`, `mainframe`, `obelisk`, `plaster`) compile one
-  //    pedestal chunk each around the shared layer forms
+  //    while every sculpture module compiles one pedestal chunk around the shared layer forms
   const allModules = [
     ...listSdfStyleModules("backdrop3d"),
     ...listSdfStyleModules("territory3d"),
     ...listSdfStyleModules("sculpture3d"),
   ];
+  const builtinBackdropCount = listSdfStyleModules("backdrop3d").length;
   const shaders = buildSdfFragmentShaders(allModules);
-  assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3, 4]);
+  assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3, 4, 5, 6]);
   assert.deepEqual([...shaders.codes.territory3d.entries()], [["territory.plinth", 0]]);
-  assert.equal(shaders.codes.sculpture3d.size, 5);
+  assert.equal(shaders.codes.sculpture3d.size, 6);
   for (const source of [shaders.backdrop, shaders.slab, shaders.node]) {
     assert.ok(!source.includes("KS_FN") && !source.includes("/*KS_"), "every placeholder is filled");
   }
@@ -4639,8 +4639,11 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
     assert.ok(getSdfStyleRevision() > revisionBefore);
     assert.equal(getCanvasTheme("night").modules.backdrop3d, "nebula", "the theme is re-checked");
     assert.ok(!getCanvasThemeDiagnostics().some((d) => d.theme_id === "night"));
-    const withPlugin = buildSdfFragmentShaders([...listSdfStyleModules("backdrop3d"), ...allModules.slice(5)]);
-    assert.equal(withPlugin.codes.backdrop3d.get("backdrop.nebula"), 5);
+    const withPlugin = buildSdfFragmentShaders([
+      ...listSdfStyleModules("backdrop3d"),
+      ...allModules.slice(builtinBackdropCount),
+    ]);
+    assert.equal(withPlugin.codes.backdrop3d.get("backdrop.nebula"), builtinBackdropCount);
     assert.throws(() => registerCanvasStyleModule(nebula), /already registered/);
     assert.throws(
       () => registerCanvasStyleModule({ ...nebula, id: "broken", chunk: { key: "x", glsl: "void main() {}" } }),
@@ -4793,7 +4796,7 @@ test("Module params: specs per slot, checks against the module, resolved styles 
 
     const styles = resolveThemeModuleStyles(checked);
     assert.deepEqual(styles.backdropPalette[0], hexToTriple("#102030"));
-    assert.deepEqual(styles.backdropPalette[2], [0.52, 0.42, 0.28], "unset entries keep the module's color");
+    assert.deepEqual(styles.backdropPalette[2], [0.096, 0.082, 0.066], "unset entries keep the module's color");
     assert.equal(styles.slab.deckOpacity, 1);
     assert.equal(styles.card.radius, 2);
     assert.equal(styles.card.bodyAlpha, 0.55, "the rest comes from the `outline` preset");

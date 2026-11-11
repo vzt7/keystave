@@ -174,9 +174,9 @@ const MODULE_DEFAULTS: [(&str, &str); 3] = [
 /// `backdrop3d` / `territory3d` / `sculpture3d` entries in the same file win over it.
 const SDF_WORLD_PRESETS: [(&str, [&str; 3]); 5] = [
     ("cosmos", ["starchart", "indigo", "orrery"]),
-    ("sky", ["cloudsea", "slate", "cloud"]),
+    ("sky", ["topo", "slate", "terrace"]),
     ("metropolis", ["motherboard", "carbon", "mainframe"]),
-    ("oasis", ["basin", "sandstone", "obelisk"]),
+    ("oasis", ["flagstone", "sandstone", "obelisk"]),
     ("studio", ["dotgrid", "graphite", "plaster"]),
 ];
 const SDF_WORLD_SLOTS: [&str; 3] = ["backdrop3d", "territory3d", "sculpture3d"];
@@ -1508,7 +1508,7 @@ modules:
         assert_eq!(night.token("accent.primary"), "#7AA2F7");
         assert_eq!(night.token("canvas.ground"), "#070B17");
         // `sdf_world: oasis` expands to the oasis world's three WebGL modules
-        assert_eq!(night.modules.backdrop3d, "basin");
+        assert_eq!(night.modules.backdrop3d, "flagstone");
         assert_eq!(night.modules.territory3d, "sandstone");
         assert_eq!(night.modules.sculpture3d, "obelisk");
         assert_eq!(night.modules.mesh_family, "plaster");
@@ -1787,7 +1787,7 @@ modules:
         let catalog = CanvasThemeCatalog::load(tmp.path());
         assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
         let mixed = catalog.get("mixed").expect("mixed theme");
-        assert_eq!(mixed.modules.backdrop3d, "basin");
+        assert_eq!(mixed.modules.backdrop3d, "flagstone");
         assert_eq!(mixed.modules.territory3d, "sandstone");
         assert_eq!(mixed.modules.sculpture3d, "orrery");
     }

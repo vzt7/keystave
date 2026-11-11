@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Reads, syncs, or updates the workspace version from root package.json.
+"""Validates or updates Keystave's single-source version in root Cargo.toml.
+
+Root Cargo.toml ([workspace.package] version) is the sole version declaration
+across the repository. All Rust crates inherit `version.workspace = true`, and
+JSON manifests (`package.json`, `apps/desktop/package.json`, `tauri.conf.json`)
+omit `"version"` so version numbers never drift out of sync.
 
 Usage:
-    python3 scripts/check-version.py            # validate package.json SemVer
-    python3 scripts/check-version.py --print    # print package.json version (e.g. 0.1.0)
-    python3 scripts/check-version.py --sync     # sync Cargo.toml / desktop / tauri.conf.json from package.json
-    python3 scripts/check-version.py --set 0.2.0 # set version across all manifests
-    python3 scripts/check-version.py --strict   # fail if any manifest differs from package.json
+    python3 scripts/check-version.py              # validate single-source SemVer
+    python3 scripts/check-version.py --print      # print version (e.g. 0.1.0)
+    python3 scripts/check-version.py --set 0.2.0  # update Cargo.toml version
+    python3 scripts/check-version.py --tag v0.1.0 # verify git tag matches Cargo.toml
 """
 
 from __future__ import annotations
@@ -18,9 +22,18 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+CARGO_TOML = ROOT / "Cargo.toml"
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
-ROOT_PACKAGE_JSON = ROOT / "package.json"
-DERIVED_JSON_MANIFESTS = (
+
+MEMBER_CARGO_TOMLS = (
+    "crates/keystave-core/Cargo.toml",
+    "crates/keystave-renderer/Cargo.toml",
+    "crates/ks/Cargo.toml",
+    "apps/desktop/src-tauri/Cargo.toml",
+)
+
+VERSIONLESS_JSON_MANIFESTS = (
+    "package.json",
     "apps/desktop/package.json",
     "apps/desktop/src-tauri/tauri.conf.json",
 )
@@ -34,7 +47,7 @@ def read_cargo_workspace_version(cargo_toml: Path) -> str:
     match = re.search(r'^version\s*=\s*"([^"]+)"', section.group(1), flags=re.M)
     if not match:
         raise ValueError(f"{cargo_toml.relative_to(ROOT)}: missing version in [workspace.package]")
-    return match.group(1)
+    return match.group(1).strip()
 
 
 def write_cargo_workspace_version(cargo_toml: Path, new_version: str) -> None:
@@ -56,37 +69,24 @@ def write_cargo_workspace_version(cargo_toml: Path, new_version: str) -> None:
         cargo_toml.write_text(updated, encoding="utf-8")
 
 
-def read_json_version(json_path: Path) -> str:
-    data = json.loads(json_path.read_text(encoding="utf-8"))
-    version = data.get("version")
-    if not isinstance(version, str) or not version:
-        raise ValueError(f"{json_path.relative_to(ROOT)}: missing string 'version'")
-    return version
+def verify_single_source_invariants() -> list[str]:
+    problems: list[str] = []
+    for rel in MEMBER_CARGO_TOMLS:
+        path = ROOT / rel
+        text = path.read_text(encoding="utf-8")
+        pkg = re.search(r"^\[package\](.*?)(?=^\[|\Z)", text, flags=re.M | re.S)
+        if not pkg or not re.search(r"^version\.workspace\s*=\s*true\b", pkg.group(1), flags=re.M):
+            problems.append(f"{rel}: [package] must inherit `version.workspace = true`")
 
-
-def write_json_version(json_path: Path, new_version: str) -> None:
-    text = json_path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r'^(\s*"version"\s*:\s*")[^"]+(")',
-        rf"\g<1>{new_version}\g<2>",
-        text,
-        count=1,
-        flags=re.M,
-    )
-    if count != 1:
-        raise ValueError(f"{json_path.relative_to(ROOT)}: failed to update version field")
-    if updated != text:
-        json_path.write_text(updated, encoding="utf-8")
-
-
-def collect_versions() -> dict[str, str]:
-    versions = {
-        "package.json": read_json_version(ROOT_PACKAGE_JSON),
-        "Cargo.toml": read_cargo_workspace_version(ROOT / "Cargo.toml"),
-    }
-    for rel in DERIVED_JSON_MANIFESTS:
-        versions[rel] = read_json_version(ROOT / rel)
-    return versions
+    for rel in VERSIONLESS_JSON_MANIFESTS:
+        path = ROOT / rel
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if "version" in data:
+            problems.append(
+                f"{rel}: unexpected duplicate 'version' field ({data['version']!r}); "
+                "root Cargo.toml is the single source of truth"
+            )
+    return problems
 
 
 def normalize_version(raw: str) -> str:
@@ -98,28 +98,13 @@ def normalize_version(raw: str) -> str:
     return ver
 
 
-def sync_from_version(target_version: str) -> None:
-    write_json_version(ROOT_PACKAGE_JSON, target_version)
-    write_cargo_workspace_version(ROOT / "Cargo.toml", target_version)
-    for rel in DERIVED_JSON_MANIFESTS:
-        write_json_version(ROOT / rel, target_version)
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Read or sync Keystave version from package.json.")
-    parser.add_argument("--tag", help="Verify that a git tag (e.g. v0.1.0) matches package.json.")
-    parser.add_argument("--set", dest="set_version", help="Update package.json and all manifests to this version.")
-    parser.add_argument(
-        "--sync",
-        action="store_true",
-        help="Sync Cargo.toml, apps/desktop/package.json, and tauri.conf.json from root package.json.",
+    parser = argparse.ArgumentParser(
+        description="Read, validate, or update Keystave's single-source version in Cargo.toml."
     )
-    parser.add_argument(
-        "--strict",
-        action="store_true",
-        help="Fail if any secondary manifest differs from root package.json.",
-    )
-    parser.add_argument("--print", dest="print_only", action="store_true", help="Print package.json version and exit.")
+    parser.add_argument("--tag", help="Verify that a git tag (e.g. v0.1.0) matches Cargo.toml.")
+    parser.add_argument("--set", dest="set_version", help="Update [workspace.package] version in Cargo.toml.")
+    parser.add_argument("--print", dest="print_only", action="store_true", help="Print Cargo.toml version and exit.")
     args = parser.parse_args()
 
     try:
@@ -128,47 +113,37 @@ def main() -> int:
             if not SEMVER_RE.match(target):
                 print(f"check-version: '{target}' is not a valid SemVer string", file=sys.stderr)
                 return 1
-            sync_from_version(target)
+            write_cargo_workspace_version(CARGO_TOML, target)
 
-        primary = read_json_version(ROOT_PACKAGE_JSON).strip()
-        if not SEMVER_RE.match(primary):
-            print(f"check-version: package.json version '{primary}' is not valid SemVer", file=sys.stderr)
+        version = read_cargo_workspace_version(CARGO_TOML)
+        if not SEMVER_RE.match(version):
+            print(f"check-version: Cargo.toml version '{version}' is not valid SemVer", file=sys.stderr)
             return 1
 
-        if args.sync:
-            sync_from_version(primary)
-
-        versions = collect_versions()
+        problems = verify_single_source_invariants()
     except Exception as exc:
         print(f"check-version: {exc}", file=sys.stderr)
         return 1
 
-    drifted = {path: ver for path, ver in versions.items() if ver != primary}
-    if drifted and args.strict:
-        details = ", ".join(f"{path}={ver}" for path, ver in versions.items())
-        print(f"check-version: mismatched versions across manifests ({details})", file=sys.stderr)
+    if problems:
+        for problem in problems:
+            print(f"check-version: {problem}", file=sys.stderr)
         return 1
 
     if args.tag:
         expected = normalize_version(args.tag)
-        if expected != primary:
+        if expected != version:
             print(
                 f"check-version: tag '{args.tag}' resolves to '{expected}', "
-                f"but package.json declares '{primary}'",
+                f"but Cargo.toml declares '{version}'",
                 file=sys.stderr,
             )
             return 1
 
     if args.print_only:
-        print(primary)
-    elif drifted:
-        drift_msg = ", ".join(f"{p}={v}" for p, v in drifted.items())
-        print(
-            f"check-version: package.json={primary} (note: secondary manifests differ: {drift_msg}; use --sync)",
-            file=sys.stderr,
-        )
+        print(version)
     else:
-        print(f"check-version: ok ({primary})", file=sys.stderr)
+        print(f"check-version: ok ({version})", file=sys.stderr)
     return 0
 
 

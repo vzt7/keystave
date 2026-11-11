@@ -29,7 +29,7 @@ env:
 
 jobs:
   prepare-release:
-    name: Check package.json Version & Prepare Draft
+    name: Check Cargo.toml Version & Prepare Draft
     runs-on: ubuntu-24.04
     outputs:
       should_release: ${{ steps.meta.outputs.should_release }}
@@ -44,7 +44,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Detect unreleased package.json version & prepare Draft Release
+      - name: Detect unreleased Cargo.toml version & prepare Draft Release
         id: meta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -73,7 +73,7 @@ jobs:
           fi
 
           python3 scripts/check-docs.py
-          python3 scripts/check-version.py --sync
+          python3 scripts/check-version.py --tag "${TAG}"
 
           if [[ "${INPUT_PRERELEASE}" == "true" ]] || [[ "${VERSION}" == *-* ]]; then
             IS_PRERELEASE="true"
@@ -230,10 +230,22 @@ jobs:
           shared-key: release-${{ matrix.label }}
           cache-on-failure: true
 
-      - name: Sync all manifests from package.json version
+      - name: Verify Cargo.toml version & prepare Tauri action metadata
+        shell: bash
         env:
+          TAG: ${{ needs.prepare-release.outputs.tag }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: python3 scripts/check-version.py --set "${VERSION}"
+        run: |
+          set -euo pipefail
+          python3 scripts/check-version.py --tag "${TAG}"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("apps/desktop/src-tauri/tauri.conf.json")
+          cfg = json.loads(p.read_text(encoding="utf-8"))
+          cfg["version"] = os.environ["VERSION"]
+          p.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+          PY
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile

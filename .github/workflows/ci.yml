@@ -41,10 +41,10 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Verify documentation & sync manifest version from package.json
+      - name: Verify documentation & single-source version
         run: |
           python3 scripts/check-docs.py
-          python3 scripts/check-version.py --sync
+          python3 scripts/check-version.py
 
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
@@ -114,7 +114,6 @@ jobs:
 
       - name: Install frontend dependencies & build embedded dist
         run: |
-          python3 scripts/check-version.py --sync
           pnpm install --frozen-lockfile
           pnpm --filter @keystave/desktop run build
 

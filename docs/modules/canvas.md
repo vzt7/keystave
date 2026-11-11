@@ -295,7 +295,7 @@ Files under `workbench/canvas/` unless a path is given; the sections above name 
 | `renderLoop.ts`, `frameLoop.ts`, `render2d.ts`, `render3d.ts` | Boot, the per-frame loop, the two scene entry points |
 | `workflow2d/`, `sandbox3d/`, `gl/` | 2D scene; 3D scene; WebGL2 runtime, scheduler and instanced passes |
 | `sceneStatic.ts`, `drawOrder.ts`, `viewCulling.ts`, `lod.ts`, `spatialGrid.ts`, `perf/`, `worker/` | Performance layers, profiler and scenarios, Worker offload (§9) |
-| `edgeSplines.ts` | Edge routing and 3D arches; styling: [`canvas-semantics.md`](canvas-semantics.md) |
+| `edgeSplines.ts` | Edge routing and 3D arches; styling, bundles: [`canvas-semantics.md`](canvas-semantics.md) |
 | `detailCard/`, `expandedCard.ts`, `nodeCaption3d.ts`, `captions3d.ts` | Detail card; 3D node, territory and swimlane captions |
 | `selection.ts`, `nodeRenderModel.ts`, `interaction/`, `customPositions.ts` | Selection, spotlight, opacity, cursor; pointer handlers and hit tests; dragged positions |
 | `cameraFocus.ts`, `sceneBounds.ts`, `viewport.ts`, `canvasNavigation.ts` | Framing, settled viewport, persistence, jump return |

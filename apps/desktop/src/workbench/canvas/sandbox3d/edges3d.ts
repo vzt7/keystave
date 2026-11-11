@@ -4,10 +4,32 @@ import type { EdgeCurveLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { SculptureObstacle3D } from "../canvasTypes.ts";
 import { drawRoundedRect, evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
+import { drawEdgeBundleBadgesCpu, enqueueEdgeBundleBadgesGl } from "../edgeBundleBadges.ts";
 import {
+  addEdgeBundleEnds,
+  beginEdgeBundleFrame,
+  collectEdgeBundleBadges,
+  computeEdgeBundleControls,
+  createEdgeBundleControls,
+  createEdgeBundleFrame,
+  createEdgeBundleTrunk,
+  EDGE_BUNDLE_BADGE_MIX,
+  type EdgeBundleBadge,
+  type EdgeBundleTrunk,
+  finalizeEdgeBundleTrunk,
+  isEdgeBundleFocus,
+  noteEdgeBundleMember,
+  noteEdgeBundlePeeled,
+  resetEdgeBundleTrunk,
+  resolveEdgeBundleTargetMix,
+  stepEdgeBundleMix,
+} from "../edgeBundling.ts";
+import {
+  type ArchBundleBlend3D,
   EDGE_ROUTE_3D_WINDOW_PAD,
   getEffectiveRouteBudgetMs,
   project3DElevatedArchSpline,
+  resolveBundleTrunkArchLift3D,
   resolveElevatedArch3DMemoized,
   stepEdgeSplineOffsets3D,
 } from "../edgeSplines.ts";
@@ -49,6 +71,15 @@ const reusableSceneSculptureObstacles3D: SculptureObstacle3D[] = [];
 let lastSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
 let lastGeometryDigest3d = 0;
 const reusableGlEdges3d: GlEdgeInstanceInput[] = [];
+const reusableBundleTrunks3D: EdgeBundleTrunk[] = [];
+const reusableBundleFrame3D = createEdgeBundleFrame();
+const reusableBundleControls3D = createEdgeBundleControls();
+const reusableBundleBlend3D: ArchBundleBlend3D = { c1x: 0, c1y: 0, c1z: 0, c2x: 0, c2y: 0, c2z: 0, mix: 0 };
+const reusableBundleBadges3D: EdgeBundleBadge[] = [];
+/** Highest member arch lift per bundle, last frame's (read) and this frame's (written). */
+let bundleMemberLiftPrev3D = new Float64Array(0);
+let bundleMemberLiftNext3D = new Float64Array(0);
+let lastBundleSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
 
 
 /** Draws the dashed counterfactual plinth rings under `what-if/*` sculptures. */
@@ -186,7 +217,41 @@ export function routeSandboxEdges3D(
       });
     }
     obstacleGrid3d.rebuild(sceneSculptureObstacles3D, sculptureObstacleBounds3D);
+
+    // Bundle trunks: the centroid of each cross-document bundle's arch crowns in its two documents
+    const edgeBundles = sceneStatic.edgeBundles;
+    while (reusableBundleTrunks3D.length < edgeBundles.length) {
+      reusableBundleTrunks3D.push(createEdgeBundleTrunk());
+    }
+    for (let bundleIdx = 0; bundleIdx < edgeBundles.length; bundleIdx++) {
+      const trunk = reusableBundleTrunks3D[bundleIdx]!;
+      resetEdgeBundleTrunk(trunk);
+      for (const orderIdx of edgeBundles[bundleIdx]!.members) {
+        const s = placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]];
+        const tNode = placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]];
+        if (!s || !tNode || s.temporalPresence < 0.15 || tNode.temporalPresence < 0.15) continue;
+        const sCrown = s.wz + 32 * s.scale3d;
+        const tCrown = tNode.wz + 32 * tNode.scale3d;
+        if (staticEdges[orderIdx]!.bundleSourceOnA) {
+          addEdgeBundleEnds(trunk, s.wx, s.wy, sCrown, tNode.wx, tNode.wy, tCrown);
+        } else {
+          addEdgeBundleEnds(trunk, tNode.wx, tNode.wy, tCrown, s.wx, s.wy, sCrown);
+        }
+      }
+      finalizeEdgeBundleTrunk(trunk);
+    }
   }
+  const bundleCount3d = sceneStatic.edgeBundles.length;
+  if (bundleMemberLiftNext3D.length < bundleCount3d) {
+    bundleMemberLiftPrev3D = new Float64Array(bundleCount3d);
+    bundleMemberLiftNext3D = new Float64Array(bundleCount3d);
+  } else if (lastBundleSceneStatic3d !== sceneStatic) {
+    bundleMemberLiftNext3D.fill(0);
+  }
+  lastBundleSceneStatic3d = sceneStatic;
+  [bundleMemberLiftPrev3D, bundleMemberLiftNext3D] = [bundleMemberLiftNext3D, bundleMemberLiftPrev3D];
+  bundleMemberLiftNext3D.fill(0, 0, bundleCount3d);
+  const bundleFrame = beginEdgeBundleFrame(reusableBundleFrame3D, bundleCount3d);
 
   const solveCache3dEmpty = wb.edgeSplineSolveCache3D.size === 0;
   const controlCache3dEmpty = wb.edgeSplineControlCache3D.size === 0;
@@ -215,6 +280,9 @@ export function routeSandboxEdges3D(
     edgeSalience: EdgeWeightSalienceProfile;
     edgeKey: string;
     edgeProfile: CanvasEdgeHighlightProfileResult;
+    bundleIdx: number;
+    /** How far the arch sits on its bundle's trunk this frame (`edgeBundling.ts`). */
+    bundleMix: number;
   };
   const candidates3d: PreparedEdge3D[] = [];
 
@@ -283,6 +351,7 @@ export function routeSandboxEdges3D(
           anim3d.highlight = decayed;
           wb.edgeHighlightMixMap.set(edgeKey, decayed);
         }
+        anim3d.bundleMix = undefined;
         continue;
       }
     }
@@ -332,6 +401,21 @@ export function routeSandboxEdges3D(
       wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
     }
 
+    const bundleIdx = edgeMeta.bundleIdx;
+    let bundleMix = 0;
+    if (bundleIdx >= 0) {
+      bundleMix = stepEdgeBundleMix(
+        anim3d.bundleMix,
+        resolveEdgeBundleTargetMix(
+          reusableBundleTrunks3D[bundleIdx]?.strength ?? 0,
+          isEdgeBundleFocus(edgeProfile, Boolean(spotlightSet)),
+          wb.activeEdgeIntensity,
+        ),
+      );
+      anim3d.bundleMix = bundleMix;
+      if (bundleMix <= EDGE_BUNDLE_BADGE_MIX) noteEdgeBundlePeeled(bundleFrame, bundleIdx);
+    }
+
     const isEdgeHighlighted =
       edgeProfile.isDirectSelected ||
       edgeProfile.isDirectHovered ||
@@ -377,6 +461,8 @@ export function routeSandboxEdges3D(
       edgeSalience,
       edgeKey,
       edgeProfile,
+      bundleIdx,
+      bundleMix,
     });
   }
 
@@ -520,6 +606,40 @@ export function routeSandboxEdges3D(
       }
     }
 
+    // Bend a resting cross-document arch onto its bundle's trunk; the route caches keep its own arch
+    let bundleBlend: ArchBundleBlend3D | undefined;
+    if (item.bundleIdx >= 0) {
+      bundleMemberLiftNext3D[item.bundleIdx] = Math.max(
+        bundleMemberLiftNext3D[item.bundleIdx]!,
+        smoothedArch3D.archLiftZ,
+      );
+      const trunk = item.bundleMix > 1e-3 ? reusableBundleTrunks3D[item.bundleIdx] : undefined;
+      if (trunk) {
+        const controls = computeEdgeBundleControls(
+          trunk,
+          edgeMeta.bundleSourceOnA,
+          s.wx,
+          s.wy,
+          tNode.wx,
+          tNode.wy,
+          reusableBundleControls3D,
+        );
+        const lift = resolveBundleTrunkArchLift3D(
+          Math.hypot(trunk.bx - trunk.ax, trunk.by - trunk.ay),
+          trunk.bz - trunk.az,
+          bundleMemberLiftPrev3D[item.bundleIdx]!,
+        );
+        bundleBlend = reusableBundleBlend3D;
+        bundleBlend.c1x = controls.c1x;
+        bundleBlend.c1y = controls.c1y;
+        bundleBlend.c1z = controls.c1z + lift;
+        bundleBlend.c2x = controls.c2x;
+        bundleBlend.c2y = controls.c2y;
+        bundleBlend.c2z = controls.c2z + lift;
+        bundleBlend.mix = item.bundleMix;
+      }
+    }
+
     const roofSpline = project3DElevatedArchSpline(
       {
         sWx: s.wx,
@@ -533,6 +653,7 @@ export function routeSandboxEdges3D(
         projectPoint: (wx, wy, wz) => isoProject(wx, wy, wz),
       },
       smoothedArch3D,
+      bundleBlend,
     );
     item.roofSpline = roofSpline;
 
@@ -558,7 +679,32 @@ export function routeSandboxEdges3D(
 
   // Sort 3D elevated arch edges so highlighted incident arches draw above dimmed background arches
   preparedEdges3d.sort((a, b) => a.drawRank - b.drawRank || a.edgeIdx - b.edgeIdx);
-  return { canvasRect3d, preparedEdges3d, sceneSculptureObstacles3D };
+
+  for (const item of preparedEdges3d) {
+    if (item.bundleIdx < 0 || item.bundleMix <= EDGE_BUNDLE_BADGE_MIX) continue;
+    const { roofSpline } = item;
+    const mid = evalCubicBezier(
+      roofSpline.startX,
+      roofSpline.startY,
+      roofSpline.c1x,
+      roofSpline.c1y,
+      roofSpline.c2x,
+      roofSpline.c2y,
+      roofSpline.endX,
+      roofSpline.endY,
+      0.5,
+    );
+    noteEdgeBundleMember(
+      bundleFrame,
+      item.bundleIdx,
+      mid.x,
+      mid.y,
+      item.edgeProfile.fadeProfile.midAlpha,
+      item.isEdgeOutsideActiveFile,
+    );
+  }
+  const bundleBadges = collectEdgeBundleBadges(bundleFrame, reusableBundleTrunks3D, reusableBundleBadges3D);
+  return { bundleBadges, canvasRect3d, preparedEdges3d, sceneSculptureObstacles3D };
 }
 
 export type SandboxEdgeRoutes3D = ReturnType<typeof routeSandboxEdges3D>;
@@ -753,6 +899,9 @@ export function drawSandboxEdges3D(
       }
     }
 
+    if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
+      enqueueEdgeBundleBadgesGl(gl, ctx, edgeRoutes.bundleBadges, zoomBucket);
+    }
     const pixelWidth = glRuntime!.mainCanvas.width || 1280;
     const pixelHeight = glRuntime!.mainCanvas.height || 800;
     if (
@@ -1157,5 +1306,8 @@ export function drawSandboxEdges3D(
     }
 
     ctx.restore();
+  }
+  if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
+    drawEdgeBundleBadgesCpu(ctx, edgeRoutes.bundleBadges);
   }
 }

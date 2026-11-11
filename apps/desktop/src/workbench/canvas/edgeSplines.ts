@@ -105,6 +105,25 @@ export const ARCH_LIFT_MAX_Z = 100;
  * Solves the target 3D world-space arch lift and lateral shift (`EdgeArchState3D`) for one 3D edge
  * against intermediate sculpture obstacles.
  */
+/** An arch's lift before obstacle clearance: higher for backbone and cross-document edges and longer spans. */
+export function computeBaseArchLift3D(worldDist: number, backboneWeight = 0, isCrossDoc = false): number {
+  return 28 + backboneWeight * 14 + (isCrossDoc ? 12 : 0) + Math.min(54, worldDist * 0.068);
+}
+
+/**
+ * Lift of a bundle trunk's arch above its crowns: at least a cross-document arch over the trunk's span
+ * and as high as its highest member, so it clears what they clear (members on the tabletop are already
+ * under `ARCH_LIFT_MAX_Z`); eased over steep spans like any arch.
+ */
+export function resolveBundleTrunkArchLift3D(
+  spanDist: number,
+  dCrownWz: number,
+  memberLiftMax: number,
+): number {
+  const lift = Math.max(computeBaseArchLift3D(spanDist, 0, true), memberLiftMax);
+  return lift * (1 - smoothstep01(36, 110, Math.abs(dCrownWz)) * 0.52);
+}
+
 export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): EdgeArchState3D {
   const sScale = params.sScale3d ?? 1.0;
   const tScale = params.tScale3d ?? 1.0;
@@ -117,11 +136,7 @@ export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): Ed
   const nx = worldDist > 1e-3 ? -dWy / worldDist : 0;
   const ny = worldDist > 1e-3 ? dWx / worldDist : -1;
 
-  const baseArchLiftZ =
-    28 +
-    (params.backboneWeight ?? 0) * 14 +
-    (params.isCrossDoc ? 12 : 0) +
-    Math.min(54, worldDist * 0.068);
+  const baseArchLiftZ = computeBaseArchLift3D(worldDist, params.backboneWeight ?? 0, params.isCrossDoc);
   const isVolumetricSpan =
     Math.abs(tCrownWz - sCrownWz) > 36 || Math.abs(params.sWz) > 20 || Math.abs(params.tWz) > 20;
   const baseLateralShift =
@@ -187,7 +202,22 @@ export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): Ed
 }
 
 /**
- * Projects a smoothed 3D elevated arch state (`archLiftZ`, `lateralShift`) into 2D canvas control points.
+ * World-space control points of a bundle trunk (`edgeBundling.ts`, z already lifted) and how far an
+ * arch blends onto them.
+ */
+export interface ArchBundleBlend3D {
+  c1x: number;
+  c1y: number;
+  c1z: number;
+  c2x: number;
+  c2y: number;
+  c2z: number;
+  mix: number;
+}
+
+/**
+ * Projects a smoothed 3D elevated arch state (`archLiftZ`, `lateralShift`) into 2D canvas control points,
+ * blending the world control points onto a bundle trunk when `bundle` is given.
  */
 export function project3DElevatedArchSpline(
   params: {
@@ -202,6 +232,7 @@ export function project3DElevatedArchSpline(
     projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
   },
   smoothedState: EdgeArchState3D,
+  bundle?: ArchBundleBlend3D,
 ): {
   startX: number;
   startY: number;
@@ -234,13 +265,21 @@ export function project3DElevatedArchSpline(
   const vertSpanMix = smoothstep01(36, 110, Math.abs(dWz));
   const effArchLift = archLiftZ * (1 - vertSpanMix * 0.52);
 
-  const c1Wx = params.sWx + dWx * 0.33 + nx * lateralShift;
-  const c1Wy = params.sWy + dWy * 0.33 + ny * lateralShift;
-  const c1Wz = sCrownWz + dWz * (0.33 - vertSpanMix * 0.05) + effArchLift;
+  const ownC1Wx = params.sWx + dWx * 0.33 + nx * lateralShift;
+  const ownC1Wy = params.sWy + dWy * 0.33 + ny * lateralShift;
+  const ownC1Wz = sCrownWz + dWz * (0.33 - vertSpanMix * 0.05) + effArchLift;
 
-  const c2Wx = params.sWx + dWx * 0.67 + nx * lateralShift;
-  const c2Wy = params.sWy + dWy * 0.67 + ny * lateralShift;
-  const c2Wz = sCrownWz + dWz * (0.67 + vertSpanMix * 0.05) + effArchLift;
+  const ownC2Wx = params.sWx + dWx * 0.67 + nx * lateralShift;
+  const ownC2Wy = params.sWy + dWy * 0.67 + ny * lateralShift;
+  const ownC2Wz = sCrownWz + dWz * (0.67 + vertSpanMix * 0.05) + effArchLift;
+
+  const mix = bundle ? Math.max(0, Math.min(1, bundle.mix)) : 0;
+  const c1Wx = bundle ? ownC1Wx + (bundle.c1x - ownC1Wx) * mix : ownC1Wx;
+  const c1Wy = bundle ? ownC1Wy + (bundle.c1y - ownC1Wy) * mix : ownC1Wy;
+  const c1Wz = bundle ? ownC1Wz + (bundle.c1z - ownC1Wz) * mix : ownC1Wz;
+  const c2Wx = bundle ? ownC2Wx + (bundle.c2x - ownC2Wx) * mix : ownC2Wx;
+  const c2Wy = bundle ? ownC2Wy + (bundle.c2y - ownC2Wy) * mix : ownC2Wy;
+  const c2Wz = bundle ? ownC2Wz + (bundle.c2z - ownC2Wz) * mix : ownC2Wz;
 
   const c1Pt = params.projectPoint(c1Wx, c1Wy, c1Wz);
   const c2Pt = params.projectPoint(c2Wx, c2Wy, c2Wz);

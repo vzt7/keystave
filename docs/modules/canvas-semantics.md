@@ -1,7 +1,7 @@
 # Canvas Semantics
 
-- **Owns**: [`src/sdf/nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts), [`workbench/canvas/edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts) (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
-- **Tests**: [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (layer palette, edge status and relation rules, the legend); [`canvasNodeForms.test.ts`](../../apps/desktop/src/workbench/canvas/canvasNodeForms.test.ts) (layer forms, status forms, fallback meshes); the risk radar marks in [`pluginSystem.test.ts`](../../apps/desktop/src/pluginSystem.test.ts)
+- **Owns**: [`src/sdf/nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts), [`workbench/canvas/edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts), [`workbench/canvas/edgeBundling.ts`](../../apps/desktop/src/workbench/canvas/edgeBundling.ts), [`workbench/canvas/edgeBundleBadges.ts`](../../apps/desktop/src/workbench/canvas/edgeBundleBadges.ts) (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
+- **Tests**: [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (layer palette, edge status and relation rules, the legend); [`canvasNodeForms.test.ts`](../../apps/desktop/src/workbench/canvas/canvasNodeForms.test.ts) (layer forms, status forms, fallback meshes); [`canvasEdgeBundling.test.ts`](../../apps/desktop/src/workbench/canvas/canvasEdgeBundling.test.ts) (document bundles); the risk radar marks in [`pluginSystem.test.ts`](../../apps/desktop/src/pluginSystem.test.ts)
 - **Related**: [`canvas-themes.md`](canvas-themes.md) (what a theme may change: ground, material, pedestal, wire texture); [`canvas.md`](canvas.md) (render passes, highlight, LOD); [`domain-modes.md`](domain-modes.md) (each layer's `mesh_shape`); [`plugin-kernel.md`](plugin-kernel.md) (the risk radar)
 
 A node's color and form and an edge's line mean the same in every theme and in both renderers: a canvas theme changes the ground, materials, pedestals and the texture of a wire, never what they say about a node's layer and status or the relation an edge stands for.
@@ -60,6 +60,16 @@ The rules live in [`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edg
 
 - **Associative links rest quietly**: `isAssociativeEdgeRelation` matches `links`. Unless the edge intensity is `full`, a resting link has no idle highlight and no particles, starts at alpha 0.14 instead of 0.26 and draws at half width (`widthScale`); hovering, spotlighting or selecting either endpoint brings it back to a normal edge. Links are mostly long cross-document arcs to principles and would otherwise outweigh the causal chains inside a document.
 - **`packet` marches only when highlighted**: `packetStreamAlpha` fades the packet stream in between highlight 0.56 and 0.85, so a resting `packet` wire stays solid and never reads as the dashes of a negative relation or a what-if branch.
+
+### 3.4 Document bundles
+
+Positive mainline edges between the same two documents form a bundle once the pair has `EDGE_BUNDLE_MIN_SIZE` (2) of them (`groupEdgeBundles`, run by `getOrBuildSceneStatic`); negative relations and what-if edges always keep their own line. The rules live in [`edgeBundling.ts`](../../apps/desktop/src/workbench/canvas/edgeBundling.ts):
+
+- **At rest a bundle shares one trunk** between the centroids of its members' ends in each document. `computeEdgeBundleControls` puts each member's control points a third of the way along the trunk and mirrors `EDGE_BUNDLE_PINCH` of its end's offset across the axis, so the members meet mid-trunk and fan out to their own nodes. A 2D member still leaves and enters its ports outward (`applyEdgeBundlePortReach2D`); a 3D trunk arches at least as high as its highest member (`resolveBundleTrunkArchLift3D`).
+- **A count badge** sits where the visible resting members meet: a neutral pill ([`edgeBundleBadges.ts`](../../apps/desktop/src/workbench/canvas/edgeBundleBadges.ts)) with the number of members on the trunk, drawn from the reduced LOD tier up and only while two or more rest there.
+- **Focus peels an edge out**: while either end is selected, hovered or spotlit (`isEdgeBundleFocus`), the edge eases back to its own route at the highlight's rate. The `full` edge intensity turns bundling off.
+- **Only compact pairs bundle**: `finalizeEdgeBundleTrunk` fades a bundle out as a side's ends spread over 0.35–0.7 of the trunk's length or as the documents come within 160–60 units, where a trunk would bend edges more than it tidies them.
+- The edge passes bend each routed edge onto its trunk after routing, so the Worker routes and the route memos never see a bundle.
 
 ## 4. Plugin marks
 

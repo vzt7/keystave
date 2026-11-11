@@ -6,6 +6,27 @@ import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layou
 import type { AdaptiveEdgePortPair2D } from "../../layout/layoutTypes.ts";
 import type { CardObstacleBox2D } from "../canvasTypes.ts";
 import { drawRoundedRect, evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
+import { drawEdgeBundleBadgesCpu, enqueueEdgeBundleBadgesGl } from "../edgeBundleBadges.ts";
+import {
+  addEdgeBundleEnds,
+  applyEdgeBundlePortReach2D,
+  beginEdgeBundleFrame,
+  collectEdgeBundleBadges,
+  computeEdgeBundleControls,
+  createEdgeBundleControls,
+  createEdgeBundleFrame,
+  createEdgeBundleTrunk,
+  EDGE_BUNDLE_BADGE_MIX,
+  type EdgeBundleBadge,
+  type EdgeBundleTrunk,
+  finalizeEdgeBundleTrunk,
+  isEdgeBundleFocus,
+  noteEdgeBundleMember,
+  noteEdgeBundlePeeled,
+  resetEdgeBundleTrunk,
+  resolveEdgeBundleTargetMix,
+  stepEdgeBundleMix,
+} from "../edgeBundling.ts";
 import {
   EDGE_ROUTE_WINDOW_PAD_X,
   EDGE_ROUTE_WINDOW_PAD_Y,
@@ -69,6 +90,10 @@ let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
 let lastGeometryDigest2d = 0;
 const reusableNodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
 const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
+const reusableBundleTrunks2D: EdgeBundleTrunk[] = [];
+const reusableBundleFrame2D = createEdgeBundleFrame();
+const reusableBundleControls2D = createEdgeBundleControls();
+const reusableBundleBadges2D: EdgeBundleBadge[] = [];
 
 
 /** Collects node world positions and draws plugin `under-nodes` overlays. */
@@ -277,7 +302,31 @@ export function routeWorkflowEdges2D(
         );
       }
     }
+
+    // Bundle trunks: the centroid of each cross-document bundle's ports in its two documents
+    const edgeBundles = sceneStatic.edgeBundles;
+    while (reusableBundleTrunks2D.length < edgeBundles.length) {
+      reusableBundleTrunks2D.push(createEdgeBundleTrunk());
+    }
+    for (let bundleIdx = 0; bundleIdx < edgeBundles.length; bundleIdx++) {
+      const trunk = reusableBundleTrunks2D[bundleIdx]!;
+      resetEdgeBundleTrunk(trunk);
+      for (const orderIdx of edgeBundles[bundleIdx]!.members) {
+        const portPair = resolvedPortPairByEdgeIdx[orderIdx];
+        const s = placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]];
+        const tNode = placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]];
+        if (!portPair || !s || !tNode) continue;
+        if (s.temporalPresence < 0.15 || tNode.temporalPresence < 0.15) continue;
+        if (staticEdges[orderIdx]!.bundleSourceOnA) {
+          addEdgeBundleEnds(trunk, portPair.sx, portPair.sy, 0, portPair.tx, portPair.ty, 0);
+        } else {
+          addEdgeBundleEnds(trunk, portPair.tx, portPair.ty, 0, portPair.sx, portPair.sy, 0);
+        }
+      }
+      finalizeEdgeBundleTrunk(trunk);
+    }
   }
+  const bundleFrame = beginEdgeBundleFrame(reusableBundleFrame2D, sceneStatic.edgeBundles.length);
   const outFanOffsetByEdgeIdx = reusableOutFanOffsetByEdgeIdx;
   const inFanOffsetByEdgeIdx = reusableInFanOffsetByEdgeIdx;
 
@@ -318,6 +367,9 @@ export function routeWorkflowEdges2D(
     edgeSalience: EdgeWeightSalienceProfile;
     edgeKey: string;
     edgeProfile: CanvasEdgeHighlightProfileResult;
+    bundleIdx: number;
+    /** How far the edge sits on its bundle's trunk this frame (`edgeBundling.ts`). */
+    bundleMix: number;
   };
   const candidates2d: PreparedEdge2D[] = [];
 
@@ -403,6 +455,7 @@ export function routeWorkflowEdges2D(
           anim2d.highlight = decayed;
           wb.edgeHighlightMixMap.set(edgeKey, decayed);
         }
+        anim2d.bundleMix = undefined;
         continue;
       }
     }
@@ -453,6 +506,21 @@ export function routeWorkflowEdges2D(
       wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
     }
 
+    const bundleIdx = edgeMeta.bundleIdx;
+    let bundleMix = 0;
+    if (bundleIdx >= 0) {
+      bundleMix = stepEdgeBundleMix(
+        anim2d.bundleMix,
+        resolveEdgeBundleTargetMix(
+          reusableBundleTrunks2D[bundleIdx]?.strength ?? 0,
+          isEdgeBundleFocus(edgeProfile, Boolean(spotlightSet)),
+          wb.activeEdgeIntensity,
+        ),
+      );
+      anim2d.bundleMix = bundleMix;
+      if (bundleMix <= EDGE_BUNDLE_BADGE_MIX) noteEdgeBundlePeeled(bundleFrame, bundleIdx);
+    }
+
     const isEdgeHighlighted =
       edgeProfile.isDirectSelected ||
       edgeProfile.isDirectHovered ||
@@ -494,6 +562,8 @@ export function routeWorkflowEdges2D(
       edgeSalience,
       edgeKey,
       edgeProfile,
+      bundleIdx,
+      bundleMix,
     });
   }
 
@@ -720,6 +790,25 @@ export function routeWorkflowEdges2D(
       item.c2y = smoothedCtrl.c2y;
     }
 
+    // Bend a resting cross-document edge onto its bundle's trunk; the route caches keep its own route
+    const bundleTrunk = item.bundleMix > 1e-3 ? reusableBundleTrunks2D[item.bundleIdx] : undefined;
+    if (bundleTrunk) {
+      const bundled = applyEdgeBundlePortReach2D(
+        computeEdgeBundleControls(bundleTrunk, edgeMeta.bundleSourceOnA, sx, sy, tx, ty, reusableBundleControls2D),
+        sx,
+        sy,
+        portPair?.sourceNormal,
+        tx,
+        ty,
+        portPair?.targetNormal,
+      );
+      const mix = item.bundleMix;
+      item.c1x += (bundled.c1x - item.c1x) * mix;
+      item.c1y += (bundled.c1y - item.c1y) * mix;
+      item.c2x += (bundled.c2x - item.c2x) * mix;
+      item.c2y += (bundled.c2y - item.c2y) * mix;
+    }
+
     if (
       !isEdgeHighlighted &&
       !isBezierControlPolygonVisible(
@@ -742,7 +831,23 @@ export function routeWorkflowEdges2D(
 
   // Sort edges so highlighted incident edges draw cleanly above dimmed background crossings
   preparedEdges2d.sort((a, b) => a.drawRank - b.drawRank || a.orderIdx - b.orderIdx);
+
+  for (const item of preparedEdges2d) {
+    if (item.bundleIdx < 0 || item.bundleMix <= EDGE_BUNDLE_BADGE_MIX) continue;
+    const mid = evalCubicBezier(item.sx, item.sy, item.c1x, item.c1y, item.c2x, item.c2y, item.tx, item.ty, 0.5);
+    noteEdgeBundleMember(
+      bundleFrame,
+      item.bundleIdx,
+      mid.x,
+      mid.y,
+      item.edgeProfile.fadeProfile.midAlpha,
+      item.touchesOtherDoc,
+    );
+  }
+  const bundleBadges = collectEdgeBundleBadges(bundleFrame, reusableBundleTrunks2D, reusableBundleBadges2D);
+
   return {
+    bundleBadges,
     inFanOffsetByEdgeIdx,
     outFanOffsetByEdgeIdx,
     preparedEdges2d,
@@ -941,6 +1046,9 @@ export function drawWorkflowEdges2D(
     }
 
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
+      enqueueEdgeBundleBadgesGl(gl, ctx, edgeRoutes.bundleBadges, resolveTextZoomBucket(wb.zoom, dpr));
+    }
     const pxW = glRuntime!.mainCanvas.width || 1280;
     const pxH = glRuntime!.mainCanvas.height || 800;
     if (
@@ -1239,6 +1347,9 @@ export function drawWorkflowEdges2D(
       ctx.restore();
     }
     ctx.restore();
+  }
+  if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
+    drawEdgeBundleBadgesCpu(ctx, edgeRoutes.bundleBadges);
   }
 }
 

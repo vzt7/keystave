@@ -45,6 +45,7 @@ import type {
   EdgeSplineSolveMemo3D,
 } from "./canvasTypes.ts";
 import { statusAccentColor } from "./drawPrimitives.ts";
+import { type EdgeBundle, groupEdgeBundles, resolveEdgeBundleKey } from "./edgeBundling.ts";
 import {
   computeEdgeWeightSalience,
   computeSceneNodeWeights,
@@ -109,6 +110,8 @@ export interface EdgeAnimCache2D {
   particle: number | undefined;
   offsets: EdgeSplineOffsets2D | undefined;
   memo: EdgeSplineSolveMemo2D | undefined;
+  /** How far the edge sits on its bundle's trunk (`edgeBundling.ts`); reset while it is off screen. */
+  bundleMix: number | undefined;
 }
 
 export interface EdgeAnimCache3D {
@@ -117,6 +120,7 @@ export interface EdgeAnimCache3D {
   particle: number | undefined;
   arch: EdgeArchState3D | undefined;
   memo: EdgeSplineSolveMemo3D | undefined;
+  bundleMix: number | undefined;
 }
 
 export interface EdgeStaticMeta {
@@ -136,6 +140,10 @@ export interface EdgeStaticMeta {
   isWhatIf: boolean;
   wiEdgeToken: ReturnType<typeof getWhatIfBranchVisualToken> | null;
   edgeSalience: EdgeWeightSalienceProfile;
+  /** The edge's cross-document bundle in `SceneStatic.edgeBundles`, or -1. */
+  bundleIdx: number;
+  /** Whether the edge's source is in the bundle's `caseA`. */
+  bundleSourceOnA: boolean;
   anim2d: EdgeAnimCache2D;
   anim3d: EdgeAnimCache3D;
 }
@@ -160,6 +168,7 @@ export interface SceneStatic {
   activeProjectMode: string;
   filteredScene: FilteredCounterfactualSceneResult<NodeSpatialLayout, EdgeCurveLayout>;
   staticEdges: EdgeStaticMeta[];
+  edgeBundles: readonly EdgeBundle[];
   nodeWeightsMap: Map<string, NodeStructuralWeightProfile>;
   nodeByCleanId: Map<string, NodeSpatialLayout>;
   nodeStaticByKey: Map<string, NodeStaticMeta>;
@@ -483,9 +492,22 @@ export function getOrBuildSceneStatic(
       snap.scene.nodes,
     ).byPivotNodeId;
     const projectPrefix = `${snap.active_project_id ?? "default"}::`;
+    const caseIdOf = (nodeId: string) => nodeByCleanId.get(nodeId.replace(/^#/, ""))?.case_id;
+    const isNegativeEdge = (e: EdgeCurveLayout) => e.polarity === "negative" || e.polarity === "-";
+    const { bundles: edgeBundles, bundleIdxByEdge } = groupEdgeBundles(
+      filteredScene.renderableEdges.map((e) =>
+        resolveEdgeBundleKey({
+          sourceCaseId: caseIdOf(e.source_id),
+          targetCaseId: caseIdOf(e.target_id),
+          isNeg: isNegativeEdge(e),
+          isWhatIf: e.branch_id !== "main",
+        }),
+      ),
+    );
     const staticEdges: EdgeStaticMeta[] = filteredScene.renderableEdges.map((e, orderIdx) => {
       const sClean = e.source_id.replace(/^#/, "");
       const tClean = e.target_id.replace(/^#/, "");
+      const bundleIdx = bundleIdxByEdge[orderIdx] ?? -1;
       const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
       const edgeKey2d = `2d::${fanEdgeId}`;
       const edgeKey3d = `3d::${fanEdgeId}`;
@@ -505,19 +527,22 @@ export function getOrBuildSceneStatic(
         isBranchVisible:
           !isWhatIf ||
           shouldShowNodeInBranchView(e.branch_id, snap.active_branch_id, wb.showAllWhatIfBranches),
-        isNeg: e.polarity === "negative" || e.polarity === "-",
+        isNeg: isNegativeEdge(e),
         isWhatIf,
         wiEdgeToken: isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null,
         edgeSalience: computeEdgeWeightSalience(
           nodeWeightsMap.get(sClean)?.weight ?? 0,
           nodeWeightsMap.get(tClean)?.weight ?? 0,
         ),
+        bundleIdx,
+        bundleSourceOnA: bundleIdx >= 0 && caseIdOf(e.source_id) === edgeBundles[bundleIdx]?.caseA,
         anim2d: {
           initialized: false,
           highlight: undefined,
           particle: undefined,
           offsets: undefined,
           memo: undefined,
+          bundleMix: undefined,
         },
         anim3d: {
           initialized: false,
@@ -525,6 +550,7 @@ export function getOrBuildSceneStatic(
           particle: undefined,
           arch: undefined,
           memo: undefined,
+          bundleMix: undefined,
         },
       };
     });
@@ -535,6 +561,7 @@ export function getOrBuildSceneStatic(
       activeProjectMode,
       filteredScene,
       staticEdges,
+      edgeBundles,
       nodeWeightsMap,
       nodeByCleanId,
       nodeStaticByKey: new Map(),

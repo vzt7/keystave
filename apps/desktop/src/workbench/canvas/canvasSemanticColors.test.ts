@@ -1,4 +1,4 @@
-// Canvas semantic color rules (`docs/modules/canvas-themes.md` §2.4, §2.5): layer, status and relation
+// Canvas semantic color rules (`docs/modules/canvas-semantics.md`): layer, status and relation
 // colors mean the same in every theme.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,6 +16,7 @@ import {
   isAssociativeEdgeRelation,
   packetStreamAlpha,
   resolveEdgeEndpointColors,
+  resolveEdgeRelationStyle,
   type CanvasEdgeHighlightProfileInput,
 } from "./edgeStyling.ts";
 import { hexToOklab } from "./theme/themeColor.ts";
@@ -279,19 +280,84 @@ describe("canvas legend (#canvas-help-popover)", () => {
     assert.ok(!/#10B981|#38BDF8/i.test(legend), "no retired single-color 'active' or 'what-if' dot");
   });
 
-  it("explains the edge kinds", () => {
-    for (const kind of ["causal", "link", "negative"]) {
-      assert.ok(legend.includes(`data-legend-edge="${kind}"`), `edge kind ${kind}`);
+  it("explains every relation", () => {
+    for (const kind of ["causes", "supports", "depends_on", "links", "falsifies", "supersedes"]) {
+      assert.ok(legend.includes(`data-legend-edge="${kind}"`), `relation ${kind}`);
+      assert.ok(legend.includes(`"legend.edge.${kind}"`), `relation ${kind} is labelled`);
     }
-    const causal = legend.match(/data-legend-edge="causal" style="background:linear-gradient\(90deg, (#[0-9A-F]{6}), (#[0-9A-F]{6})\)"/);
-    assert.ok(causal, "the causal swatch blends two layer colors, as positive edges do");
-    assert.deepEqual([causal[1], causal[2]], [COGNITIVE_LAYER_COLORS[1], COGNITIVE_LAYER_COLORS[4]]);
-    assert.match(legend, new RegExp(`data-legend-edge="negative" style="border-top-color:${FALSIFIED}"`));
+    const swatch = (kind: string) => {
+      const start = legend.indexOf(`data-legend-edge="${kind}"`);
+      return legend.slice(start, legend.indexOf("</svg>", start));
+    };
+    const stops = [...swatch("causes").matchAll(/stop-color="(#[0-9A-F]{6})"/g)].map((m) => m[1]);
+    assert.deepEqual(stops, [COGNITIVE_LAYER_COLORS[1], COGNITIVE_LAYER_COLORS[4]], "causes blends two layer colors");
+    assert.ok(swatch("depends_on").includes("stroke-dasharray"), "depends_on is dotted");
+    assert.ok(swatch("falsifies").includes(`stroke="${FALSIFIED}"`));
+    assert.ok(swatch("supersedes").includes(`stroke="${resolveEdgeRelationStyle("SUPERSEDES").fixedHex}"`));
   });
 
   it("lives in one place: the hidden legacy bar keeps only the mode hint", () => {
     const bar = html.slice(html.indexOf('id="graph-legend-bar"'), html.indexOf('id="canvas-zoom-hud"'));
     assert.ok(bar.includes('data-i18n="legend.hint"'));
     assert.ok(!bar.includes("legend-dot"));
+  });
+});
+
+describe("relation line grammar", () => {
+  const style = resolveEdgeRelationStyle;
+
+  it("gives every relation its own line in every theme", () => {
+    assert.equal(style("CAUSES").dash, null);
+    assert.equal(style("CAUSES").restingChevron, true, "causal chains read without hovering");
+    assert.equal(style("CAUSES").widthScale, 1);
+    assert.equal(style("SUPPORTS").dash, null);
+    assert.ok(style("SUPPORTS").widthScale < 0.8, "supports is a thinner solid line");
+    for (const relation of ["SUPPORTS", "DEPENDS_ON"]) {
+      assert.equal(style(relation).restingChevron, true, `${relation} shows its direction at rest`);
+    }
+    assert.equal(style("LINKS").restingChevron, false, "a quiet link shows its chevron only when highlighted");
+    for (const relation of ["FALSIFIES", "SUPERSEDES"]) {
+      assert.equal(style(relation).restingChevron, false, `${relation} carries its mark instead`);
+    }
+    const dotted = style("DEPENDS_ON").dash;
+    assert.ok(dotted && dotted.period < 5 && dotted.duty < 0.5, "depends_on is dotted");
+    assert.equal(style("LINKS").dash, null);
+    for (const relation of ["FALSIFIES", "SUPERSEDES"]) {
+      const dashed = style(relation).dash;
+      assert.ok(dashed && dashed.period >= 8, `${relation} uses long dashes, distinct from dots`);
+    }
+    assert.equal(style("falsifies").terminal, "cross");
+    assert.equal(style("supersedes").terminal, "bar");
+    for (const relation of ["CAUSES", "SUPPORTS", "DEPENDS_ON", "LINKS"]) {
+      assert.equal(style(relation).terminal, "none");
+      assert.equal(style(relation).fixedHex, null, `${relation} takes its endpoint colors`);
+    }
+    assert.deepEqual(style("no-such-relation"), style("CAUSES"));
+  });
+
+  it("keeps the falsified rose for falsifies and a neutral for supersedes", () => {
+    assert.equal(style("FALSIFIES").fixedHex, FALSIFIED);
+    const neutral = style("SUPERSEDES").fixedHex!;
+    assert.ok(chroma(neutral) <= 0.04, `supersedes ${neutral} is neutral`);
+    for (const status of STATUS_COLORS) {
+      assert.ok(deltaE(neutral, status) >= 0.15, `supersedes does not read as ${status}`);
+    }
+    const superseded = resolveEdgeEndpointColors({
+      mainlineAccentHex: "#5AB8F5",
+      isNeg: true,
+      relation: "SUPERSEDES",
+    });
+    assert.deepEqual([superseded.startHex, superseded.midHex, superseded.endHex], [neutral, neutral, neutral]);
+    const falsifying = resolveEdgeEndpointColors({ mainlineAccentHex: "#5AB8F5", isNeg: true, relation: "FALSIFIES" });
+    assert.equal(falsifying.midHex, FALSIFIED);
+  });
+
+  it("scales the width through the highlight profile", () => {
+    const supports = evaluateCanvasEdgeHighlightProfile(profileInput({ relation: "SUPPORTS" }));
+    assert.equal(supports.widthScale, style("SUPPORTS").widthScale);
+    const selectedLink = evaluateCanvasEdgeHighlightProfile(
+      profileInput({ relation: "LINKS", hasSelection: true, selectedCount: 1, isSourceSelected: true }),
+    );
+    assert.equal(selectedLink.widthScale, 1);
   });
 });

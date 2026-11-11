@@ -1,5 +1,5 @@
 // Built-in `sculpture3d` modules (`sdfStudioRenderer.ts` pass 2). Every module draws the same layer forms
-// (`NODE_LAYER_FORM_GLSL`, `docs/modules/canvas-themes.md` §5.4) on its own pedestal, and differs from the
+// (`NODE_LAYER_FORM_GLSL`, `docs/modules/canvas-semantics.md` §2) on its own pedestal, and differs from the
 // others only in that pedestal and its PBR material. Zones: `1.0` body, `2.0` lens (the node's status or
 // layer color), `3.0` fittings (pedestal), `4.0` frame, `5.0` cowl, `6.0` mount (bright trim).
 import { NODE_FORM_ARCHETYPES, NODE_FORM_TOP_Z } from "./nodeForms.ts";
@@ -10,7 +10,7 @@ import type { SdfSculptureModule } from "./styleTypes.ts";
  * node's base; a module's pedestal stays below `z = 2`, where every form starts. `arch` is the layer
  * archetype (0 fact … 4 principle, `NODE_FORM_ARCHETYPES`).
  */
-export const NODE_LAYER_FORM_GLSL = `// Shared layer forms (canvas-themes.md 5.4): the same silhouette per layer in every theme
+export const NODE_LAYER_FORM_GLSL = `// Shared layer forms (canvas-semantics.md 2): the same silhouette per layer in every theme
 const float KS_FORM_TOP[${NODE_FORM_ARCHETYPES.length}] = float[${NODE_FORM_ARCHETYPES.length}](${NODE_FORM_ARCHETYPES.map(
   (archetype) => NODE_FORM_TOP_Z[archetype].toFixed(1),
 ).join(", ")});

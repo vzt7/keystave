@@ -3026,7 +3026,7 @@ test("T2.6 plugin under-nodes texture path has zero cost without under-nodes ove
   }
 });
 
-test("Risk radar canvas marks keep the status hues for statuses (canvas-themes.md §2.5)", () => {
+test("Risk radar canvas marks keep the status hues for statuses (canvas-semantics.md §4)", () => {
   const STALE = "#F59E0B";
   const FALSIFIED = "#F43F5E";
   const deltaE = (a: string, b: string): number => {

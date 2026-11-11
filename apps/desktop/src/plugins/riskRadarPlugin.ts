@@ -43,7 +43,7 @@ function riskRing(badgeText: string, colorHex: string, item: NodeRiskAssessment)
 }
 
 /**
- * The canvas mark for a node while no risk filter is active (`docs/modules/canvas-themes.md` §2.5):
+ * The canvas mark for a node while no risk filter is active (`docs/modules/canvas-semantics.md` §4):
  * critical risk takes the node's own status color, so the radar never paints an active node in the
  * stale amber or the falsified rose; hubs get a neutral badge without a ring.
  */

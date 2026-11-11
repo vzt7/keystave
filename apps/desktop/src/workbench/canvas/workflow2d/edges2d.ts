@@ -16,6 +16,10 @@ import {
 import {
   type CanvasEdgeHighlightProfileResult,
   createEdgeGradientOrColor,
+  drawEdgeRelationMarkCpu,
+  EDGE_CHEVRON_T,
+  EDGE_RELATION_MARK_T,
+  edgeWireDashSegments,
   type EdgeWeightSalienceProfile,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
@@ -23,6 +27,8 @@ import {
   packetEdgeColors,
   packetStreamAlpha,
   resolveEdgeEndpointColors,
+  resolveEdgeRelationStyle,
+  resolveEdgeWireDash,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
@@ -791,6 +797,7 @@ export function drawWorkflowEdges2D(
         targetAccentHex: tNode.smoothAccent,
         sourceStatus: s.node.status,
         targetStatus: tNode.node.status,
+        relation: e.relation,
       });
 
       const hasRibbon =
@@ -810,19 +817,14 @@ export function drawWorkflowEdges2D(
         edgeStyle.coreWidth *
         edgeProfile.widthScale;
 
-      let dashPeriod = 0;
-      let dashDuty = 0;
-      let dashPhase = 0;
-      if (isNeg) {
-        dashPeriod = 9.0;
-        dashDuty = 5.0 / 9.0;
-      } else if (wiEdgeToken) {
-        const d0 = wiEdgeToken.edgeDashPattern[0] ?? 6;
-        const d1 = wiEdgeToken.edgeDashPattern[1] ?? 4;
-        dashPeriod = Math.max(1, d0 + d1);
-        dashDuty = d0 / dashPeriod;
-        dashPhase = animTick * 18;
-      }
+      const relationStyle = resolveEdgeRelationStyle(e.relation);
+      const wireDash = resolveEdgeWireDash({
+        isNeg,
+        whatIfDash: wiEdgeToken ? wiEdgeToken.edgeDashPattern : null,
+        relation: e.relation,
+        animTick,
+        animateNegative: false,
+      });
 
       const allowParticles =
         edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted);
@@ -851,9 +853,9 @@ export function drawWorkflowEdges2D(
           ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2) * edgeProfile.widthScale
           : 0,
         ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
-        dashPeriod,
-        dashDuty,
-        dashPhase,
+        dashPeriod: wireDash.period,
+        dashDuty: wireDash.duty,
+        dashPhase: wireDash.phase,
         smoothHighlight,
         smoothParticle,
         edgeTemporalPresence,
@@ -862,9 +864,13 @@ export function drawWorkflowEdges2D(
         particleTintHex: wiEdgeToken ? wiEdgeToken.textHex : undefined,
         phaseOffset: 0,
         showChevron:
-          edgeLodTier !== "minimal" && smoothHighlight > 0.25 && edgeTemporalPresence > 0.1,
+          relationStyle.terminal === "none" &&
+          ((edgeLodTier !== "minimal" && smoothHighlight > 0.25 && edgeTemporalPresence > 0.1) ||
+            (relationStyle.restingChevron && edgeLodTier === "full" && edgeTemporalPresence > 0.1)),
         chevronLen: 4.0 + smoothHighlight * 1.6,
         chevronStrokeWidth: 1.15 + smoothHighlight * 0.45,
+        relationMark: edgeLodTier !== "minimal" ? relationStyle.terminal : "none",
+        relationMarkSize: 3.4 + smoothHighlight * 1.3,
         showForkOriginRing: Boolean(
           edgeLodTier !== "minimal" &&
             wiEdgeToken &&
@@ -1003,6 +1009,7 @@ export function drawWorkflowEdges2D(
       targetAccentHex: tNode.smoothAccent,
       sourceStatus: s.node.status,
       targetStatus: tNode.node.status,
+      relation: e.relation,
     });
     const wireColor = edgeColors.midHex;
 
@@ -1084,12 +1091,16 @@ export function drawWorkflowEdges2D(
         (isWhatIf ? 0.2 : 0)) *
       edgeStyle.coreWidth *
       edgeProfile.widthScale;
-    if (isNeg) {
-      ctx.setLineDash([5, 4]);
-    } else if (wiEdgeToken) {
-      ctx.setLineDash(wiEdgeToken.edgeDashPattern);
-      ctx.lineDashOffset = -(animTick * 18);
-    }
+    const relationStyle = resolveEdgeRelationStyle(e.relation);
+    const wireDash = resolveEdgeWireDash({
+      isNeg,
+      whatIfDash: wiEdgeToken ? wiEdgeToken.edgeDashPattern : null,
+      relation: e.relation,
+      animTick,
+      animateNegative: false,
+    });
+    ctx.setLineDash(edgeWireDashSegments(wireDash));
+    ctx.lineDashOffset = -wireDash.phase;
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty);
@@ -1103,28 +1114,21 @@ export function drawWorkflowEdges2D(
     }
     const allowParticles = edgeLodTier === "full" || isEdgeHighlighted;
 
-    // Directional Chevron on highlighted 2D splines (respecting endpoint fade profile)
-    if (smoothHighlight > 0.25 && edgeTemporalPresence > 0.1) {
-      const pNear = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.82);
-      const pPrev = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.78);
-      const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
-      const chevLen = 4.0 + smoothHighlight * 1.6;
-      ctx.save();
-      ctx.globalAlpha = sampleEdgeFadeAlphaAtT(fadeProfile, 0.82);
-      ctx.strokeStyle = edgeColors.endHex;
-      ctx.lineWidth = 1.15 + smoothHighlight * 0.45;
-      ctx.beginPath();
-      ctx.moveTo(
-        pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
-        pNear.y - Math.sin(tangAngle - 0.48) * chevLen,
-      );
-      ctx.lineTo(pNear.x, pNear.y);
-      ctx.lineTo(
-        pNear.x - Math.cos(tangAngle + 0.48) * chevLen,
-        pNear.y - Math.sin(tangAngle + 0.48) * chevLen,
-      );
-      ctx.stroke();
-      ctx.restore();
+    // Direction chevron (highlighted edges, and resting causal edges) and the negative relation mark
+    const markCurve = { sx, sy, c1x, c1y, c2x, c2y, tx, ty };
+    const isChevronHighlight = smoothHighlight > 0.25 && edgeTemporalPresence > 0.1;
+    if (
+      relationStyle.terminal === "none" &&
+      (isChevronHighlight ||
+        (relationStyle.restingChevron && edgeLodTier === "full" && edgeTemporalPresence > 0.1))
+    ) {
+      drawEdgeRelationMarkCpu(ctx, "chevron", markCurve, EDGE_CHEVRON_T, 4.0 + smoothHighlight * 1.6,
+        1.15 + smoothHighlight * 0.45, edgeColors.endHex, sampleEdgeFadeAlphaAtT(fadeProfile, EDGE_CHEVRON_T));
+    }
+    if (relationStyle.terminal !== "none") {
+      drawEdgeRelationMarkCpu(ctx, relationStyle.terminal, markCurve, EDGE_RELATION_MARK_T,
+        3.4 + smoothHighlight * 1.3, 1.15 + smoothHighlight * 0.45, edgeColors.endHex,
+        Math.min(0.95, sampleEdgeFadeAlphaAtT(fadeProfile, EDGE_RELATION_MARK_T) * 1.4));
     }
 
     // Fork Origin Ring (`◎`) when a counterfactual edge diverges from a mainline pivot card

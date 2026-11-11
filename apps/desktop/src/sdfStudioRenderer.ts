@@ -1046,7 +1046,7 @@ vec2 mapSculptureForCode(vec3 p, int code, int arch, float time, float phase) {
   /*KS_SCULPTURE_DISPATCH*/
 }
 
-// Status forms (canvas-themes.md 5.4), the same around every module: a stale node wears a ring at its
+// Status forms (canvas-semantics.md 2), the same around every module: a stale node wears a ring at its
 // base; a falsified node is cleaved along a tilted plane, its upper part slid off and the cut faces lit
 // in the status color (zone 2).
 const vec3 KS_CLEAVE_N = vec3(0.38, 0.18, 0.907);

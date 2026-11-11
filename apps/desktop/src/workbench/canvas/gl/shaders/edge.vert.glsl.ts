@@ -110,7 +110,8 @@ layout(location = 3) in vec4 a_color0;
 // a_color1: (endR, endG, endB, sourceParticleWeight)
 layout(location = 4) in vec4 a_color1;
 // a_spriteParams:
-//   x = kind (0 = comet particle, 1 = chevron at t=0.82, 2 = fork ring at t=0, 3 = terminal disc)
+//   x = kind (0 = comet particle, 1 = chevron at t=0.82, 2 = fork ring at t=0, 3 = terminal disc,
+//            4 = falsifies cross, 5 = supersedes bar; 1, 4 and 5 are oriented along the wire)
 //   y = phaseOffset (for comet) or fixedT (for chevron/ring/disc)
 //   z = radiusOrLen (world units)
 //   w = encodedExtra (for comet: trailIdx + 10.0 * targetParticleWeight + 100.0 * highlightMix;
@@ -184,7 +185,7 @@ void main() {
     sizeWorld = a_spriteParams.z * (1.0 - float(trailIdx) * 0.24) * weightScale;
     haloR = (is3dMode > 0.5 && trailIdx == 0) ? (sizeWorld * 2.05) : 0.0;
     strokeW = sampleCol.r + floor(sampleCol.g * 255.0) * 2.0 + floor(sampleCol.b * 255.0) * 512.0;
-  } else if (kind == 1) {
+  } else if (kind == 1 || kind >= 4) {
     col = a_color1.rgb;
   }
 
@@ -209,7 +210,7 @@ void main() {
 
   float quadExtent = max(sizeWorld, haloR) + strokeW + 2.0 / max(0.05, u_zoom);
   vec2 localWorld = a_quad * quadExtent;
-  vec2 worldPos = kind == 1
+  vec2 worldPos = (kind == 1 || kind >= 4)
     ? center + dir * localWorld.x + normal * localWorld.y
     : center + localWorld;
 

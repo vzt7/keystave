@@ -4,6 +4,8 @@ import {
   EDGE_PARTICLE_SPEED,
   type EdgeEndpointColorPair,
   type EdgeEndpointFadeProfile,
+  EDGE_CHEVRON_T,
+  EDGE_RELATION_MARK_T,
   edgeParticlePhaseAt,
   packetEdgeColors,
   packetStreamAlpha,
@@ -87,6 +89,9 @@ export interface GlEdgeInstanceInput {
   showChevron: boolean;
   chevronLen: number;
   chevronStrokeWidth: number;
+  /** Negative relation mark near the target (`resolveEdgeRelationStyle(...).terminal`). */
+  relationMark: "none" | "cross" | "bar";
+  relationMarkSize: number;
   showForkOriginRing: boolean;
   forkRingRadius: number;
   show3dTerminals: boolean;
@@ -385,7 +390,7 @@ export class CanvasGlEdgePass {
     endRgb: [number, number, number],
     baseAlpha: number,
     sWeight: number,
-    kind: 0 | 1 | 2 | 3,
+    kind: 0 | 1 | 2 | 3 | 4 | 5,
     phaseOrT: number,
     sizeWorld: number,
     extra: number,
@@ -625,11 +630,34 @@ export class CanvasGlEdgePass {
           e.ty,
           startRgb,
           endRgb,
-          sampleEdgeFadeAlphaAtT(e.fadeProfile, 0.82),
+          sampleEdgeFadeAlphaAtT(e.fadeProfile, EDGE_CHEVRON_T),
           1.0,
           1,
-          0.82,
+          EDGE_CHEVRON_T,
           e.chevronLen,
+          e.chevronStrokeWidth,
+        );
+      }
+
+      // Negative relation mark near the target: falsifies cross, supersedes bar
+      if (e.relationMark !== "none") {
+        this.pushSpriteInstance(
+          gl,
+          e.sx,
+          e.sy,
+          e.c1x,
+          e.c1y,
+          e.c2x,
+          e.c2y,
+          e.tx,
+          e.ty,
+          endRgb,
+          endRgb,
+          Math.min(0.95, sampleEdgeFadeAlphaAtT(e.fadeProfile, EDGE_RELATION_MARK_T) * 1.4),
+          1.0,
+          e.relationMark === "cross" ? 4 : 5,
+          EDGE_RELATION_MARK_T,
+          e.relationMarkSize,
           e.chevronStrokeWidth,
         );
       }

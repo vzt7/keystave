@@ -1421,6 +1421,8 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
           forkRingRadius: 5.8,
           show3dTerminals: true,
           terminalRadius: 2.2,
+          relationMark: "cross",
+          relationMarkSize: 3.6,
         },
         {
           sx: 0,
@@ -1463,6 +1465,8 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
           forkRingRadius: 0,
           show3dTerminals: false,
           terminalRadius: 0,
+          relationMark: "none",
+          relationMarkSize: 0,
         },
       ],
     });

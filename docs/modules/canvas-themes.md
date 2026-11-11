@@ -1,7 +1,7 @@
 # Canvas Theme System
 
-- **Owns**: `crates/keystave-core/src/canvas_theme.rs` and [`canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme), [`src/sdf/`](../../apps/desktop/src/sdf), `src/canvasStyleTypes.ts`, `workbench/settings/themeDraftModel.ts`, `themeSettings.ts`
-- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (layer palette, edge status and relation rules, slab decks); [`canvasNodeForms.test.ts`](../../apps/desktop/src/workbench/canvas/canvasNodeForms.test.ts) (layer forms, status forms, fallback meshes)
+- **Owns**: `crates/keystave-core/src/canvas_theme.rs` and [`canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme), [`src/sdf/`](../../apps/desktop/src/sdf) (except `nodeForms.ts`), `src/canvasStyleTypes.ts`, `workbench/settings/themeDraftModel.ts`, `themeSettings.ts`
+- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (slab decks)
 - **Related**: [`host-and-ipc.md`](../architecture/host-and-ipc.md) §3 (theme command payloads); [`plugin-kernel.md`](plugin-kernel.md) (`canvas.style` slot); [`domain-modes.md`](domain-modes.md) (layer `mesh_shape`); [`timeline-and-what-if.md`](timeline-and-what-if.md) §5.1 (branch colors); [`DESIGN.md`](../../DESIGN.md) (HUD chrome); [`canvas.md`](canvas.md) (the render passes that read a `FrameTheme`)
 
 A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and what-if branch colors. Themes are data files (five built-ins plus the vault's `.keystave/themes/*.yml`) that the host resolves into a catalog; the HUD reads colors from the resolved theme and draws with the bundled style modules it names.
@@ -42,19 +42,8 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 
 ### 2.4 Node accent colors
 
-- `statusAccentColor(status, branchId, mainlineAccentHex, layerOrType?)` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` take the accent color, never a theme id. `falsified`, `stale` and what-if branch colors win; a positive edge blends from its source node's accent to its target's.
-- **Cognitive layer colors**: an active mainline node whose caller passes its `layer` (or `node_type`) gets its layer's fixed color, `COGNITIVE_LAYER_COLORS` through `resolveCognitiveLayerAccentColor`; no theme accent is mixed in, so the layers read the same in every theme. Layers 1–4 sit at OKLCH L ≈ 0.72, 50° of hue apart between the two status hues: fact `#45BF82` (158°), note `#2DBED7` (212°), decision `#6D9DF5` (262°), idea `#C487E8` (312°). Layer 5 principle is the ivory `#EDE8D9`, the HUD's primary-action ivory, so it never reads as the stale amber. `canvasSemanticColors.test.ts` keeps every pair ≥ 30° of hue apart and each layer ΔE_OK ≥ 0.15 and ≥ 30° from the status colors.
-- **Legend**: the legend in `#canvas-help-popover` ([`canvas.md`](canvas.md) §2.4) shows these colors, the stale and falsified dots, a dashed mark for what-if branches (each takes its branch color) and the edge kinds of §2.5; `canvasSemanticColors.test.ts` checks its dots against `COGNITIVE_LAYER_COLORS` and the status colors.
-- `normalizeCognitiveLayerRank` clamps a number to 1–5 and maps English types (`principle`, `guardrail`, `rule`, ... to 5; `decision`, `adr`, `fix`, ... to 4; `idea`, `hypothesis`, `proposal`, ... to 3; `note`, `reference`, `context`, ... to 2); anything else is Layer 1.
-- The 2D cards (`workflow2d/scene2d.ts`, `sceneStatic.ts`), the 3D scene (`sandbox3d/scene3d.ts`), node captions and fallback meshes pass the layer. Territory captions use the plain active accent; the timeline and plugin decorators pass no accent and get the default theme's `accent.primary`.
+`statusAccentColor` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` take the accent color, never a theme id. What node colors, node forms and edge lines mean is the same in every theme: [`canvas-semantics.md`](canvas-semantics.md).
 
-### 2.5 Status and relations on edges, plugin marks
-
-The rules live in [`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts), read by the 2D and 3D edge passes in both renderer modes ([`canvas.md`](canvas.md) §7.3):
-- **Status hue stays at its node**: when exactly one endpoint of a positive edge is `stale` or `falsified`, `resolveEdgeEndpointColors` sets `colorHold` to ±`EDGE_STATUS_COLOR_HOLD` (0.3), so the status color covers only the nearest 30% of the wire and the rest takes the other endpoint's color (`edgeColorMixAt`; the edge shader reads the hold from the strip's fourth extra parameter). Both or neither endpoint carrying a status keeps the even gradient; negative, what-if and dimmed edges keep their single color.
-- **Associative links rest quietly**: `isAssociativeEdgeRelation` matches `links`. Unless the edge intensity is `full`, a resting link has no idle highlight and no particles, starts at alpha 0.14 instead of 0.26 and draws at half width (`widthScale`); hovering, spotlighting or selecting either endpoint brings it back to a normal edge. Links are mostly long cross-document arcs to principles and would otherwise outweigh the causal chains inside a document.
-- **`packet` marches only when highlighted**: `packetStreamAlpha` fades the packet stream in between highlight 0.56 and 0.85, so a resting `packet` wire stays solid and never reads as the dashes of a negative relation or a what-if branch.
-- **Plugin marks keep the status hues for statuses**: the risk radar's `resolveRiskRadarNodeDecoration` colors a critical node with its own status color (`stale`, `falsified`) or a bright neutral `#E4E4E7` when it is active, and a hub badge in the neutral `#A1A1AA`; its rings are solid, since dashes mean negative relations and what-if branches on the canvas.
 
 ## 3. Adding a theme
 
@@ -176,23 +165,9 @@ The `KS_FN` signatures are documented on `SdfShaderChunk`; backdrop chunks recei
 - During a switch the backdrop and slab passes evaluate both modules in one draw and blend before tone mapping; the sculpture pass draws twice with `1 - mix` / `mix` alpha. A slot dissolves only when its module changed.
 - Programs rebuild when the SDF registry revision changes, and the idle prewarm (`dimensionPrewarm.ts`) compiles them before the first 3D frame. If a plugin chunk breaks compilation, the renderer falls back to the built-in modules and reports `getShaderError()`.
 
-### 5.4 Node forms: one silhouette per layer
+### 5.4 Node forms
 
-A node's form says its layer in every theme and both renderers; a theme changes only material and pedestal. [`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts) holds the grammar: `selectNodeMeshArchetype` picks the archetype from the layer's `mesh_shape` ([`domain-modes.md`](domain-modes.md)), never from `node_type` strings, and `NODE_FORM_TOP_Z` the heights, which grow with the layer and stay under the edge and caption roof at `wz + 32 * scale`:
-
-| `mesh_shape` (`universal_core` layer) | Archetype (shader `arch`) | Form, top |
-| :--- | :--- | :--- |
-| `sphere` (L1) | `fact_ashlar` (0) | low, wide block girded by a lens band, 12 |
-| `octahedron` (L2) | `note_prism` (1) | hexagonal shaft with a crystal tip, 21 |
-| `capsule` (L3) | `idea_capsule` (2) | glowing capsule floating over a socket and a ring, 23 |
-| `monolith` (L4) | `decision_stave` (3) | tall slab with a vertical inlay, 27 |
-| `hex_prism` (L5) | `principle_keystone` (4) | keystone wedge on a column under a crown band, 29 |
-
-An unknown shape falls back by layer: 5 and up principle, then decision, idea, note, else fact.
-
-- **Status forms** wrap whichever module draws (`ksStatusForm`): a `stale` node wears a ring at its base; a `falsified` node is cleaved along a tilted plane at `FALSIFIED_CLEAVE_HEIGHT` (60%) of its height, the upper part slid off, the cut faces lit in the status color and the body desaturated. What-if nodes keep their form in their branch color. The instance code is `encodeSculptureCode`: `arch + 5 × status form`.
-- **Small sizes**: under a 4px screen radius a sculpture becomes a flat glyph of its form (wide bar, diamond, circle, tall bar, trapezoid; a crack for falsified), under 1.5px a point.
-- **Canvas2D fallback** (`NODE_FORM_MESHES` in `meshes3d.ts`): the same forms as regular lofts, so the stave is a square pillar and the keystone a square frustum; `buildFalsifiedMeshVariant` cuts and slides the upper half, and `drawStatusBaseRing` draws the stale ring.
+Every sculpture module and mesh family draws the layer forms of [`canvas-semantics.md`](canvas-semantics.md) §2: a module chunk receives `arch` 0–4 and may call `ksLayerForm(p, arch, bob)`; status forms are added around it.
 
 ### 5.5 Plugin modules (`canvas.style`)
 
@@ -279,7 +254,7 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 
 ### 7.1 Principles
 
-1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent, principle, layer, branch or plugin color sits near them (§2.4, §2.5).
+1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent, principle, layer, branch or plugin color sits near them ([`canvas-semantics.md`](canvas-semantics.md)).
 2. **Identity axes**: ground, `backdrop3d` world, `sculpture3d` material and pedestal, `edge` style. Each built-in differs from every other on at least two; the near-black grounds are close (`cosmos` vs `metropolis` ΔE_OK 0.020), so the ground is never the only difference.
 3. **Accent** is distinct per theme, but recognition comes from the world and the sculptures.
 4. **Shared base**: status colors, `tier.principle`, the `DESIGN.md` ink ladder, the branch rule, switch duration and accent mix (§4.1).

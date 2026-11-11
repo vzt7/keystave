@@ -187,7 +187,7 @@ export function normalizeCognitiveLayerRank(
 }
 
 /**
- * Node color of each cognitive layer (`docs/modules/canvas-themes.md` §2.4), the same in every theme.
+ * Node color of each cognitive layer (`docs/modules/canvas-semantics.md` §1), the same in every theme.
  * Layers 1–4 sit at OKLCH L ≈ 0.72 every 50° of hue between the stale amber (70°) and the falsified
  * rose (16°); Layer 5 is the ivory of the HUD's primary action, so a principle never reads as stale.
  */

@@ -14,6 +14,10 @@ import {
 import {
   type CanvasEdgeHighlightProfileResult,
   createEdgeGradientOrColor,
+  drawEdgeRelationMarkCpu,
+  EDGE_CHEVRON_T,
+  EDGE_RELATION_MARK_T,
+  edgeWireDashSegments,
   type EdgeWeightSalienceProfile,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
@@ -21,6 +25,8 @@ import {
   packetEdgeColors,
   packetStreamAlpha,
   resolveEdgeEndpointColors,
+  resolveEdgeRelationStyle,
+  resolveEdgeWireDash,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
@@ -607,6 +613,7 @@ export function drawSandboxEdges3D(
         targetAccentHex: tNode.smoothAccent,
         sourceStatus: s.node.status,
         targetStatus: tNode.node.status,
+        relation: e.relation,
       });
 
       const startX = s.roofX;
@@ -626,20 +633,14 @@ export function drawSandboxEdges3D(
         edgeStyle.coreWidth *
         edgeProfile.widthScale;
 
-      let dashPeriod = 0;
-      let dashDuty = 0;
-      let dashPhase = 0;
-      if (isNeg) {
-        dashPeriod = 10.0;
-        dashDuty = 6.0 / 10.0;
-        dashPhase = animTick * 22;
-      } else if (wiEdgeToken) {
-        const d0 = wiEdgeToken.edgeDashPattern[0] ?? 6;
-        const d1 = wiEdgeToken.edgeDashPattern[1] ?? 4;
-        dashPeriod = Math.max(1, d0 + d1);
-        dashDuty = d0 / dashPeriod;
-        dashPhase = animTick * 18;
-      }
+      const relationStyle = resolveEdgeRelationStyle(e.relation);
+      const wireDash = resolveEdgeWireDash({
+        isNeg,
+        whatIfDash: wiEdgeToken ? wiEdgeToken.edgeDashPattern : null,
+        relation: e.relation,
+        animTick,
+        animateNegative: true,
+      });
 
       const allowParticles =
         edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted);
@@ -668,9 +669,9 @@ export function drawSandboxEdges3D(
           ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2) * edgeProfile.widthScale
           : 0,
         ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
-        dashPeriod,
-        dashDuty,
-        dashPhase,
+        dashPeriod: wireDash.period,
+        dashDuty: wireDash.duty,
+        dashPhase: wireDash.phase,
         smoothHighlight,
         smoothParticle,
         edgeTemporalPresence,
@@ -678,9 +679,14 @@ export function drawSandboxEdges3D(
         particleStyle: edgeStyle.particle,
         particleTintHex: wiEdgeToken ? wiEdgeToken.textHex : undefined,
         phaseOffset: edgeIdx * 0.19,
-        showChevron: hasHighlightExtras,
+        showChevron:
+          relationStyle.terminal === "none" &&
+          (hasHighlightExtras ||
+            (relationStyle.restingChevron && edgeLodTier === "full" && edgeTemporalPresence > 0.1)),
         chevronLen: 3.8 + smoothHighlight * 1.5,
         chevronStrokeWidth: 1.1 + smoothHighlight * 0.45,
+        relationMark: edgeLodTier !== "minimal" ? relationStyle.terminal : "none",
+        relationMarkSize: 3.2 + smoothHighlight * 1.2,
         showForkOriginRing: Boolean(
           edgeLodTier !== "minimal" &&
             wiEdgeToken &&
@@ -816,6 +822,7 @@ export function drawSandboxEdges3D(
       targetAccentHex: tNode.smoothAccent,
       sourceStatus: s.node.status,
       targetStatus: tNode.node.status,
+      relation: e.relation,
     });
     const pipeColor = edgeColors.midHex;
 
@@ -905,13 +912,16 @@ export function drawSandboxEdges3D(
       (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0)) *
       edgeStyle.coreWidth *
       edgeProfile.widthScale;
-    if (isNeg) {
-      ctx.setLineDash([6, 4]);
-      ctx.lineDashOffset = -(animTick * 22);
-    } else if (wiEdgeToken) {
-      ctx.setLineDash(wiEdgeToken.edgeDashPattern);
-      ctx.lineDashOffset = -(animTick * 18);
-    }
+    const relationStyle = resolveEdgeRelationStyle(e.relation);
+    const wireDash = resolveEdgeWireDash({
+      isNeg,
+      whatIfDash: wiEdgeToken ? wiEdgeToken.edgeDashPattern : null,
+      relation: e.relation,
+      animTick,
+      animateNegative: true,
+    });
+    ctx.setLineDash(edgeWireDashSegments(wireDash));
+    ctx.lineDashOffset = -wireDash.phase;
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(
@@ -931,6 +941,32 @@ export function drawSandboxEdges3D(
       continue;
     }
     const allowParticles = edgeLodTier === "full" || isEdgeHighlighted;
+
+    // Relation marks (canvas-semantics.md §3.1): the resting causal chevron and the negative mark
+    const markCurve = {
+      sx: startX,
+      sy: startY,
+      c1x: roofSpline.c1x,
+      c1y: roofSpline.c1y,
+      c2x: roofSpline.c2x,
+      c2y: roofSpline.c2y,
+      tx: endX,
+      ty: endY,
+    };
+    if (
+      relationStyle.restingChevron &&
+      edgeLodTier === "full" &&
+      smoothHighlight <= 0.2 &&
+      edgeTemporalPresence > 0.1
+    ) {
+      drawEdgeRelationMarkCpu(ctx, "chevron", markCurve, EDGE_CHEVRON_T, 3.8, 1.1, edgeColors.endHex,
+        sampleEdgeFadeAlphaAtT(fadeProfile, EDGE_CHEVRON_T));
+    }
+    if (relationStyle.terminal !== "none") {
+      drawEdgeRelationMarkCpu(ctx, relationStyle.terminal, markCurve, EDGE_RELATION_MARK_T,
+        3.2 + smoothHighlight * 1.2, 1.1 + smoothHighlight * 0.45, edgeColors.endHex,
+        Math.min(0.95, sampleEdgeFadeAlphaAtT(fadeProfile, EDGE_RELATION_MARK_T) * 1.4));
+    }
 
     // Fork Origin Ring (`◎`) on mainline pivot sculpture crown when a counterfactual edge diverges
     if (wiEdgeToken && s.node.branch_id === "main" && edgeTemporalPresence > 0.15) {
@@ -983,20 +1019,22 @@ export function drawSandboxEdges3D(
       );
       const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
       const chevLen = 3.8 + smoothHighlight * 1.5;
-      ctx.globalAlpha = sampleEdgeFadeAlphaAtT(fadeProfile, 0.82);
-      ctx.strokeStyle = edgeColors.endHex;
-      ctx.lineWidth = 1.1 + smoothHighlight * 0.45;
-      ctx.beginPath();
-      ctx.moveTo(
-        pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
-        pNear.y - Math.sin(tangAngle - 0.48) * chevLen,
-      );
-      ctx.lineTo(pNear.x, pNear.y);
-      ctx.lineTo(
-        pNear.x - Math.cos(tangAngle + 0.48) * chevLen,
-        pNear.y - Math.sin(tangAngle + 0.48) * chevLen,
-      );
-      ctx.stroke();
+      if (relationStyle.terminal === "none") {
+        ctx.globalAlpha = sampleEdgeFadeAlphaAtT(fadeProfile, 0.82);
+        ctx.strokeStyle = edgeColors.endHex;
+        ctx.lineWidth = 1.1 + smoothHighlight * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(
+          pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
+          pNear.y - Math.sin(tangAngle - 0.48) * chevLen,
+        );
+        ctx.lineTo(pNear.x, pNear.y);
+        ctx.lineTo(
+          pNear.x - Math.cos(tangAngle + 0.48) * chevLen,
+          pNear.y - Math.sin(tangAngle + 0.48) * chevLen,
+        );
+        ctx.stroke();
+      }
 
       if (smoothHighlight > 0.56) {
         const mid = evalCubicBezier(

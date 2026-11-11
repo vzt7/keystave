@@ -1,7 +1,7 @@
 // Node/edge structural weights, edge highlight profiles and endpoint colors.
 import type { EdgeIntensityMode } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
-import { lerpHexColor } from "./drawPrimitives.ts";
+import { evalCubicBezier, lerpHexColor } from "./drawPrimitives.ts";
 
 export interface NodeStructuralWeightProfile {
   cleanId: string;
@@ -350,11 +350,179 @@ export interface CanvasEdgeHighlightProfileResult {
 /**
  * Relations that associate rather than cause (`-> links`). Unless the edge intensity is `full`, they
  * rest as thin, faint wires without particles and draw like any edge once an endpoint is in focus
- * (`docs/modules/canvas-themes.md` §2.5): they are mostly long cross-document arcs to principles and
+ * (`docs/modules/canvas-semantics.md` §3): they are mostly long cross-document arcs to principles and
  * would otherwise outweigh the causal chains inside a document.
  */
 export function isAssociativeEdgeRelation(relation: string | null | undefined): boolean {
   return typeof relation === "string" && relation.trim().toLowerCase() === "links";
+}
+
+export type EdgeRelationKind = "causes" | "supports" | "depends_on" | "links" | "falsifies" | "supersedes";
+
+/** How a relation draws its wire, the same in every theme (`docs/modules/canvas-semantics.md` §3). */
+export interface EdgeRelationStyle {
+  readonly kind: EdgeRelationKind;
+  /** Multiplier for the core, aura and ribbon widths. */
+  readonly widthScale: number;
+  /** Dash pattern along the wire in world units, or `null` for a solid wire. */
+  readonly dash: { readonly period: number; readonly duty: number } | null;
+  /** A direction chevron even while the edge rests (positive relations; links only once highlighted). */
+  readonly restingChevron: boolean;
+  /** Mark near the target end, `cross` (×) or `bar` (⊣); it replaces the chevron. */
+  readonly terminal: "none" | "cross" | "bar";
+  /** Fixed wire color of a negative relation; `null` takes the endpoint colors. */
+  readonly fixedHex: string | null;
+}
+
+/** Long dashes of the negative relations, distinct from the `depends_on` dots and the what-if dashes. */
+const NEGATIVE_EDGE_DASH = { period: 10, duty: 0.6 } as const;
+
+const EDGE_RELATION_STYLES: Readonly<Record<EdgeRelationKind, EdgeRelationStyle>> = {
+  causes: { kind: "causes", widthScale: 1, dash: null, restingChevron: true, terminal: "none", fixedHex: null },
+  supports: { kind: "supports", widthScale: 0.7, dash: null, restingChevron: true, terminal: "none", fixedHex: null },
+  depends_on: {
+    kind: "depends_on",
+    widthScale: 0.9,
+    dash: { period: 4.2, duty: 0.42 },
+    restingChevron: true,
+    terminal: "none",
+    fixedHex: null,
+  },
+  links: { kind: "links", widthScale: 1, dash: null, restingChevron: false, terminal: "none", fixedHex: null },
+  falsifies: {
+    kind: "falsifies",
+    widthScale: 1,
+    dash: NEGATIVE_EDGE_DASH,
+    restingChevron: false,
+    terminal: "cross",
+    fixedHex: "#F43F5E",
+  },
+  // `supersedes` replaces a node without falsifying it, so it never takes the falsified rose
+  supersedes: {
+    kind: "supersedes",
+    widthScale: 0.9,
+    dash: NEGATIVE_EDGE_DASH,
+    restingChevron: false,
+    terminal: "bar",
+    fixedHex: "#A1A1AA",
+  },
+};
+
+const edgeRelationStyleMemo = new Map<string, EdgeRelationStyle>();
+
+/** A wire's dash in world units (`period` 0: solid) and its scroll offset. */
+export interface EdgeWireDash {
+  period: number;
+  duty: number;
+  phase: number;
+}
+
+/**
+ * The dash a wire draws with: a negative relation's long dashes win, then the what-if branch's dashes,
+ * then the relation's own pattern (the `depends_on` dots); otherwise solid.
+ */
+export function resolveEdgeWireDash(input: {
+  isNeg: boolean;
+  whatIfDash: readonly number[] | null;
+  relation: string | null | undefined;
+  animTick: number;
+  /** Negative dashes march in 3D; they stay still in 2D. */
+  animateNegative: boolean;
+}): EdgeWireDash {
+  const relationDash = resolveEdgeRelationStyle(input.relation).dash;
+  if (input.isNeg) {
+    const dash = relationDash ?? NEGATIVE_EDGE_DASH;
+    return { period: dash.period, duty: dash.duty, phase: input.animateNegative ? input.animTick * 22 : 0 };
+  }
+  if (input.whatIfDash) {
+    const d0 = input.whatIfDash[0] ?? 6;
+    const d1 = input.whatIfDash[1] ?? 4;
+    const period = Math.max(1, d0 + d1);
+    return { period, duty: d0 / period, phase: input.animTick * 18 };
+  }
+  if (relationDash) {
+    return { period: relationDash.period, duty: relationDash.duty, phase: 0 };
+  }
+  return { period: 0, duty: 0, phase: 0 };
+}
+
+/** `ctx.setLineDash` segments for an `EdgeWireDash` (empty: solid). */
+export function edgeWireDashSegments(dash: EdgeWireDash): number[] {
+  return dash.period > 0 ? [dash.period * dash.duty, dash.period * (1 - dash.duty)] : [];
+}
+
+/** Where a direction chevron and a negative relation's mark sit along the wire. */
+export const EDGE_CHEVRON_T = 0.82;
+export const EDGE_RELATION_MARK_T = 0.93;
+
+/** The cubic Bézier of a drawn edge. */
+export interface EdgeCurve {
+  sx: number;
+  sy: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  tx: number;
+  ty: number;
+}
+
+/**
+ * Draws a relation mark on a Canvas2D wire: the direction chevron, the `falsifies` cross or the
+ * `supersedes` bar at `t`; the GL sprite pass draws the same shapes (sprite kinds 1, 4, 5).
+ */
+export function drawEdgeRelationMarkCpu(
+  ctx: CanvasRenderingContext2D,
+  mark: "chevron" | "cross" | "bar",
+  curve: EdgeCurve,
+  t: number,
+  size: number,
+  lineWidth: number,
+  colorHex: string,
+  alpha: number,
+): void {
+  if (alpha <= 0.01) return;
+  const { sx, sy, c1x, c1y, c2x, c2y, tx, ty } = curve;
+  const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, t);
+  const prev = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, Math.max(0, t - 0.04));
+  const angle = Math.atan2(p.y - prev.y, p.x - prev.x);
+  const ux = Math.cos(angle);
+  const uy = Math.sin(angle);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = "round";
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (mark === "chevron") {
+    ctx.moveTo(p.x - Math.cos(angle - 0.48) * size, p.y - Math.sin(angle - 0.48) * size);
+    ctx.lineTo(p.x, p.y);
+    ctx.lineTo(p.x - Math.cos(angle + 0.48) * size, p.y - Math.sin(angle + 0.48) * size);
+  } else if (mark === "cross") {
+    const d = size * 0.7071;
+    ctx.moveTo(p.x + (ux - uy) * d, p.y + (uy + ux) * d);
+    ctx.lineTo(p.x - (ux - uy) * d, p.y - (uy + ux) * d);
+    ctx.moveTo(p.x + (ux + uy) * d, p.y + (uy - ux) * d);
+    ctx.lineTo(p.x - (ux + uy) * d, p.y - (uy - ux) * d);
+  } else {
+    ctx.moveTo(p.x - uy * size, p.y + ux * size);
+    ctx.lineTo(p.x + uy * size, p.y - ux * size);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** The line style of a relation (`CAUSES`, `falsifies`, ...); an unknown relation draws like `causes`. */
+export function resolveEdgeRelationStyle(relation: string | null | undefined): EdgeRelationStyle {
+  const key = relation ?? "";
+  let style = edgeRelationStyleMemo.get(key);
+  if (!style) {
+    const kind = key.trim().toLowerCase() as EdgeRelationKind;
+    style = EDGE_RELATION_STYLES[kind] ?? EDGE_RELATION_STYLES.causes;
+    edgeRelationStyleMemo.set(key, style);
+  }
+  return style;
 }
 
 /**
@@ -545,7 +713,9 @@ export function evaluateCanvasEdgeHighlightProfile(
     unhighlightedEdgeAlpha,
     fadeProfile,
     drawRank,
-    widthScale: isQuietLink ? 0.5 + 0.5 * smoothHighlight : 1,
+    widthScale:
+      resolveEdgeRelationStyle(input.relation).widthScale *
+      (isQuietLink ? 0.5 + 0.5 * smoothHighlight : 1),
   };
 }
 
@@ -610,7 +780,7 @@ export interface EdgeEndpointColorPair {
 
 /**
  * How far along the wire a status color (stale, falsified) reaches from its own endpoint before the
- * other endpoint's color takes over (`docs/modules/canvas-themes.md` §2.5).
+ * other endpoint's color takes over (`docs/modules/canvas-semantics.md` §3).
  */
 export const EDGE_STATUS_COLOR_HOLD = 0.3;
 
@@ -655,13 +825,15 @@ export interface ResolveEdgeEndpointColorsInput {
   /** Node statuses: a stale or falsified color stays near its own endpoint. */
   sourceStatus?: string;
   targetStatus?: string;
+  /** The edge's relation: a negative one takes its fixed color (`resolveEdgeRelationStyle`). */
+  relation?: string;
 }
 
 /**
  * Resolves unified endpoint & midpoint colors for causal edges in both 2D and 3D modes so
  * edges and their connected nodes always share a coherent visual identity across all 4 themes:
  * - Dimmed (outside active file scope): `#52525B`
- * - Negative (`! falsifies` / `! supersedes`): `#F43F5E` (matches falsified node `#F43F5E`)
+ * - Negative: `! falsifies` the falsified rose `#F43F5E`, `! supersedes` a neutral grey
  * - Counterfactual (`what-if/*`): branch palette `accentHex` (matches what-if node `accentHex`)
  * - Positive mainline edges: smooth gradient from source node's live `smoothAccent` (`startHex`)
  *   to target node's live `smoothAccent` (`endHex`), defaulting to `mainlineAccentHex`. When exactly
@@ -675,7 +847,8 @@ export function resolveEdgeEndpointColors(
     return { startHex: "#52525B", midHex: "#52525B", endHex: "#52525B" };
   }
   if (input.isNeg) {
-    return { startHex: "#F43F5E", midHex: "#F43F5E", endHex: "#F43F5E" };
+    const negHex = resolveEdgeRelationStyle(input.relation ?? "FALSIFIES").fixedHex ?? "#F43F5E";
+    return { startHex: negHex, midHex: negHex, endHex: negHex };
   }
   if (input.isWhatIf) {
     const wiHex = getWhatIfBranchVisualToken(input.branchId ?? "what-if/default").accentHex;

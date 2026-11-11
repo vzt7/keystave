@@ -161,6 +161,23 @@ void main() {
     return;
   }
 
+  if (v_kind == 4 || v_kind == 5) {
+    // Relation marks near the target: falsifies cross (x) and supersedes bar across the wire
+    float s = v_sizeWorld;
+    float d = v_kind == 4
+      ? min(
+          sdSegment(v_localCoord, vec2(-0.7071 * s, -0.7071 * s), vec2(0.7071 * s, 0.7071 * s)),
+          sdSegment(v_localCoord, vec2(-0.7071 * s, 0.7071 * s), vec2(0.7071 * s, -0.7071 * s))
+        )
+      : sdSegment(v_localCoord, vec2(0.0, -s), vec2(0.0, s));
+    float halfW = 0.5 * v_strokeWidth;
+    float mask = 1.0 - smoothstep(halfW - aa, halfW + aa, d);
+    float outA = v_alpha * mask;
+    if (outA < 0.005) discard;
+    fragColor = vec4(v_rgb * outA, outA);
+    return;
+  }
+
   // kind == 3: Terminal disc at endpoint
   float r = length(v_localCoord);
   float mask = 1.0 - smoothstep(v_sizeWorld - aa, v_sizeWorld + aa, r);

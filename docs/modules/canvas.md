@@ -2,9 +2,9 @@
 
 - **Owns**: `workbench/canvas/` (except `theme/` and `edgeStyling.ts`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
 - **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (toolbar, camera rig and zoom spring, scope, framing, highlight, detail card, drag kinds, spotlight, persistence and jump return, route memo, morph, canvas markup); [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) (§9.11)
-- **Related**: [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, project overview, global shortcuts, settings modal); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer the canvas opens, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (its rationale)
+- **Related**: [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, overview, shortcuts, settings); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer the canvas opens, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (its rationale)
 
-The canvas is the central stage of the workbench (`#ks-graph-pane` in `#unified-main-stage`). It draws the active project's documents as territories with their causal nodes and edges in 2D, 2.5D or 3D, and is where the user selects, inspects, drags and frames them. It renders only in the webview, with WebGL2 and Canvas 2D.
+The canvas is the central stage of the workbench (`#ks-graph-pane` in `#unified-main-stage`). It draws the active project's documents as territories with their causal nodes and edges in 2D, 2.5D or 3D, and is where the user selects, inspects, drags and frames them.
 
 ## 1. Rules
 
@@ -16,7 +16,7 @@ PIT ids refer to [`pitfalls-playbook.md`](../engineering/pitfalls-playbook.md).
 4. Hit boxes come from the same projection and layout that draw the element; culled elements publish none (PIT-19).
 5. The SDF renderer has no fixed-size scene uniform arrays and no instance caps (PIT-43).
 6. A comet particle's position depends only on time and a stable per-edge offset (`edgeParticlePhaseAt`); selection and hover change only its size and alpha (PIT-26).
-7. Text keeps fixed world-space font sizes and the same wrap and truncate helpers on every path, and the atlas is sampled by zoom bucket, so zoom never re-wraps or jitters text (PIT-08). 3D intersections stay analytic, with the horizon cut (PIT-15, PIT-16).
+7. Text keeps fixed world-space font sizes and the same wrap and truncate helpers on every path, and the atlas is sampled by zoom bucket, so zoom never re-wraps or jitters text (PIT-08). 3D intersections stay analytic, with the horizon cut, and the 3D eye sits behind the whole scene (PIT-15, PIT-16).
 8. Programmatic framing takes bounds from layout geometry (`collectDeterministicSceneWorldGeometry`), never from last frame's hit boxes, against the settled viewport (PIT-17, PIT-23). Canvas buffer sizes round the same way on every path, so drawer transitions never reallocate the framebuffer (PIT-44).
 9. Selection highlights only what was selected: the spotlight is the selected nodes or the hovered territory's nodes, never a graph traversal (§7.1).
 10. `file` scope dims and disables other documents in place; it never hides or moves them (§2.2).
@@ -25,7 +25,7 @@ PIT ids refer to [`pitfalls-playbook.md`](../engineering/pitfalls-playbook.md).
 
 ## 2. Toolbar
 
-The canvas toolbar (`#ks-graph-pane > .pane-tab-bar`) has two `.pane-tab-group`s: the left holds the scope control and `#toggle-project-overview-btn` (the overview panel is in [`hud-shell.md`](hud-shell.md)); the right holds plugin `canvas.toolbar` buttons, then the layout, view mode and theme controls. Clicking a `.ks-toolbar-dropdown` trigger toggles or cycles; hovering opens its droplist (CSS `:hover`). `toolbarControls.ts` wires the rows; the settings modal's layout, theme, edge intensity and territory padding selects call the same actions.
+The canvas toolbar (`#ks-graph-pane > .pane-tab-bar`) has two `.pane-tab-group`s: the left holds the scope control and `#toggle-project-overview-btn` (the overview panel is in [`hud-shell.md`](hud-shell.md)); the right holds plugin `canvas.toolbar` buttons, then the layout, view mode and theme controls. A `.ks-toolbar-dropdown` trigger toggles or cycles on click and opens its droplist on hover (CSS `:hover`). `toolbarControls.ts` wires the rows; the settings modal's selects call the same actions.
 
 ### 2.1 Density
 
@@ -33,7 +33,7 @@ The canvas toolbar (`#ks-graph-pane > .pane-tab-bar`) has two `.pane-tab-group`s
 
 ### 2.2 Document scope
 
-Clicking `#scope-toggle-btn` toggles `wb.canvasScope` between `project` (全部文档 / All Docs) and `file` (当前文档 / Current Doc); hovering opens `#scope-droplist-menu` (`[data-scope-opt]`). In `file` scope every document keeps its position, but documents other than the active file turn grey (3D opacity 0.32) and cannot be hovered or selected (`evaluateCanvasDocScopeItem`). A scope change clears hover and refits without resetting the orbit. `#ks-graph-pane` and the button carry `data-canvas-scope`; the scope test asserts `data-file-scope-behavior="dim-and-disable-other-docs"` on the pane.
+Clicking `#scope-toggle-btn` toggles `wb.canvasScope` between `project` (全部文档 / All Docs) and `file` (当前文档 / Current Doc); hovering opens `#scope-droplist-menu` (`[data-scope-opt]`). In `file` scope every document keeps its position, but documents other than the active file turn grey (3D opacity 0.32) and cannot be hovered or selected (`evaluateCanvasDocScopeItem`). A scope change clears hover and refits without resetting the orbit. `#ks-graph-pane` and the button carry `data-canvas-scope`.
 
 ### 2.3 Layout, view mode and theme
 
@@ -98,7 +98,7 @@ Switching between 2D and a 3D preset runs a 680ms morph (`VIEW_DIMENSION_TRANSIT
 | `3d_space_horizon` | 3D 全维空间 · 水平仰望 | Horizon 14° | 0.18 / 0.24 (110) |
 | `3d_space_zenith` | 3D 全维空间 · 穹顶俯瞰 | Zenith 72° | 0 / 0.92 (60) |
 
-Pitch is the sine of the camera elevation. The presets give three views:
+Pitch is the sine of the camera elevation. Zoom scales the projected canvas, not the eye, so `resolveSandboxFocalDistance` keeps the reach of `measureLayoutSceneReach3D` (`sandboxProjection.ts`: farthest deck or dragged node) in front of the eye at any yaw or pitch; scenes under about 2,420 units keep the base 2600. The presets give three views:
 
 - **2D planar** (`viewMode === "2d"`): workflow cards on a flat board.
 - **2.5D tabletop** (`viewMode === "3d"`, a `3d_iso` … `3d_top` preset and a planar layout): plinths on a floor, sculptures and caption pills.
@@ -150,7 +150,7 @@ When the snapshot's `active_project_id` changes, `restoreOrFitProjectCanvasViewp
 
 ### 6.4 Jump return
 
-A jump pushes the current place on `wb.jumpReturnStack` (`pushJumpReturnPoint` in `canvasNavigation.ts`, at most 12 entries): a causal or `@source` row on a detail card, a `#node-id` or `@source` pill in the editor, a chronicle node in the sidebar. While the stack is not empty, `#ks-jump-return-pill` floats on the canvas (返回 · <title> / Back · <title>, a depth badge past one entry, a clear button). Clicking it, or `Alt+ArrowLeft` outside inputs, restores the last entry's pan, zoom, file and selection (`popJumpReturnPoint`).
+A jump pushes the current place on `wb.jumpReturnStack` (`pushJumpReturnPoint` in `canvasNavigation.ts`, at most 12 entries): a causal or `@source` row on a detail card, a `#node-id` or `@source` pill in the editor, a chronicle node in the sidebar. While the stack is not empty, `#ks-jump-return-pill` floats on the canvas (返回 · <title> / Back · <title>, a depth badge, a clear button). Clicking it, or `Alt+ArrowLeft` outside inputs, restores the last entry's pan, zoom, file and selection (`popJumpReturnPoint`).
 
 ## 7. Selection and node detail cards
 
@@ -187,7 +187,7 @@ Background drags follow the view (`resolveCanvasBackgroundDragKind` in `pointerD
 | 2.5D tabletop | pan | orbit |
 | 3D volumetric | orbit | pan |
 
-- An orbit starts after 5px of movement and a pan after 3px (5px with Shift or the right button), re-anchoring `dragStartX` / `dragStartY` at the deadzone boundary so a Shift+click is never taken for a drag and the first drag frame does not snap. An orbit turns around a pivot locked at its start (`wb.orbitPivotLock`): the focused node when it is on screen, else the viewport center unprojected through `unprojectOrbitPivot` with its exact `wz` and projected screen anchor; starting a pan cancels any in-flight orbit damping and clears the lock. Orbit pitch stays within 0.38–0.95 (−0.42–0.96 in volumetric space); the end of an orbit sends `set_camera_orbit`.
+- An orbit starts after 5px of movement and a pan after 3px (5px with Shift or the right button), re-anchoring the drag start at the deadzone boundary so a Shift+click is never a drag and the first frame does not snap. An orbit turns around a pivot locked at its start (`wb.orbitPivotLock`): the focused node when it is on screen, else the viewport center unprojected through `unprojectOrbitPivot` with its exact `wz` and projected screen anchor; starting a pan cancels any in-flight orbit damping and clears the lock. Orbit pitch stays within 0.38–0.95 (−0.42–0.96 in volumetric space); the end of an orbit sends `set_camera_orbit`.
 - A plain left press on a node, a territory header or a what-if swimlane header drags that item (Shift+press is kept for selection), 1:1 with the cursor after 4px. In 2.5D a node moves on the ground; in volumetric space, with `Alt` held, or when already off the ground, it moves in 3D, and `Alt` maps vertical motion to height (`unprojectScreenDeltaAt3DPoint`). Shift during any of these drags locks the dominant axis.
 - A territory drag moves the territory and every custom-placed node in it (`applyTerritoryDragDelta`). Positions are saved on release; mouse up anywhere and window blur end every drag.
 - The cursor (`resolveCanvasCursorStyle`) is `grabbing` from mouse down through a drag (with `#bitemporal-graph-canvas[data-dragging="true"]` and `body.ks-canvas-dragging`), `pointer` over a card's clickable row or button, `grab` over a node or a header, `default` otherwise. The canvas suppresses the context menu.
@@ -253,8 +253,8 @@ It holds the branch-filtered scene (`filterAndOverlayCounterfactualScene`), node
 
 - `UniformSpatialGrid` (`spatialGrid.ts`, 256-unit cells) holds card and sculpture obstacle boxes and is rebuilt when positions change; routers query only obstacles in an edge's routing window.
 - Each route is memoized under a signature (`computeEdgeRouteSignature2D` / `computeEdgeRouteSignature3D`: endpoints quantized to 0.5 units, fan offsets or sculpture scales, the layout, the obstacles in the window). A route re-solves every frame until it settles (the eased offsets reached it and re-solving returns it), then only when its signature changes, so a still graph spends no time routing.
-- Unsettled routes share a per-frame budget, `ROUTE_BUDGET_MS` (3ms): highlighted edges first, then edges with no route yet, then by distance to the viewport center. Edges past the budget keep their previous route while easing continues. Only visible edges are routed.
-- `orderItemsByCanvasLayerRank` (`drawOrder.ts`) keeps resting nodes in constant-rank buckets and sorts only the few raised ones (selected, hovered, expanding, spotlit, entity matches) by `computeNodeCanvasLayerRank`, drawing them last: O(V + k log k) per frame instead of a full sort.
+- Unsettled routes share a per-frame budget, `ROUTE_BUDGET_MS` (3ms): highlighted edges first, then edges with no route yet, then by distance to the viewport center. Edges past the budget keep their previous route. Only visible edges are routed.
+- `orderItemsByCanvasLayerRank` (`drawOrder.ts`) keeps resting nodes in constant-rank buckets and sorts only the few raised ones (selected, hovered, expanding, spotlit, entity matches) by `computeNodeCanvasLayerRank`, drawing them last: O(V + k log k), not a full sort.
 
 ### 9.7 SDF renderer
 

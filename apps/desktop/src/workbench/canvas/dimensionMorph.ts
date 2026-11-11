@@ -18,6 +18,8 @@ export interface DimensionMorphPlan {
   anchor: { wx: number; wy: number; screenX: number; screenY: number };
   lookAtX: number;
   lookAtY: number;
+  /** Scene reach the morph rig keeps in front of its eye (`resolveSandboxFocalDistance`); 0 when omitted */
+  sceneReach?: number;
   /** 3D camera pose at `sandboxMorph = 1` */
   endYaw: number;
   endPitch: number;
@@ -55,6 +57,7 @@ export function resolveDimensionMorphCamera(
     lookAtX: plan.lookAtX,
     lookAtY: plan.lookAtY,
     orthoBlend: SANDBOX_ORTHO_BLEND,
+    sceneReach: plan.sceneReach ?? 0,
     aspectRatio,
   });
   const anchorProj = rig.projectPoint(plan.anchor.wx, plan.anchor.wy, 0);
@@ -77,6 +80,7 @@ export function buildDimensionMorphPlan(input: {
   anchor: DimensionMorphPlan["anchor"];
   lookAtX: number;
   lookAtY: number;
+  sceneReach?: number;
   endYaw: number;
   endPitch: number;
   cards: Iterable<{ key: string; wx: number; wy: number }>;

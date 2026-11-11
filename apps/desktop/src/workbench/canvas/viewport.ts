@@ -4,6 +4,7 @@ import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import { isBuiltinLayoutAlgo, isVolumetric3DLayoutAlgo, isVolumetric3DViewPreset } from "../core/types.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
+import { liveSandboxSceneReach3D } from "./sandboxProjection.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "./viewDimension.ts";
 
@@ -145,6 +146,7 @@ export function applyPersistedCanvasViewportState(
     lookAtY: wb.activeSandboxLookAtY,
     lookAtZ: wb.activeSandboxLookAtZ,
     orthoBlend: allowVolPitch ? 0.18 : 0.42,
+    sceneReach: liveSandboxSceneReach3D(),
     aspectRatio: 16 / 9,
     allowVolumetricPitch: allowVolPitch,
   });

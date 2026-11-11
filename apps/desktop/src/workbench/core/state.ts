@@ -295,6 +295,12 @@ export class WorkbenchState {
   activeSandboxLookAtY = 320;
   activeSandboxLookAtZ = 0;
   targetSandboxLookAtZ = 0;
+  /** Reach of the active 3D scene (`measureLayoutSceneReach3D`), set from the 3D scene static. */
+  targetSandboxSceneReach3D = 0;
+  /** Reach the live rig uses: eases toward the target, snaps on a project switch. */
+  activeSandboxSceneReach3D = 0;
+  /** Project whose reach `activeSandboxSceneReach3D` holds. */
+  sandboxSceneReachProjectId: string | null = null;
   volumetric3DMix = 0.0;
   activeSandboxCameraRig = new KeystaveCameraRig3D({
     yaw: this.cameraYaw,

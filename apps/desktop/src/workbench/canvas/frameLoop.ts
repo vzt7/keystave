@@ -17,6 +17,7 @@ import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
 import { beginFrame, endFrame, markFramePhase } from "./perf/frameProfiler.ts";
+import { liveSandboxSceneReach3D } from "./sandboxProjection.ts";
 import { tickPerfHudIfMounted } from "./perf/perfHud.ts";
 import {
   getCachedCanvasBoundingRect,
@@ -187,6 +188,11 @@ export function startCanvasFrameLoop(
     if (Math.abs(wb.targetSandboxLookAtZ - wb.activeSandboxLookAtZ) < 1e-4) {
       wb.activeSandboxLookAtZ = wb.targetSandboxLookAtZ;
     }
+    wb.activeSandboxSceneReach3D +=
+      (wb.targetSandboxSceneReach3D - wb.activeSandboxSceneReach3D) * orbitAlpha;
+    if (Math.abs(wb.targetSandboxSceneReach3D - wb.activeSandboxSceneReach3D) < 0.5) {
+      wb.activeSandboxSceneReach3D = wb.targetSandboxSceneReach3D;
+    }
     if (isMorphDrivingCamera) {
       wb.cameraYaw = morphCamera.yaw;
       wb.cameraPitch = morphCamera.pitch;
@@ -212,6 +218,7 @@ export function startCanvasFrameLoop(
           lookAtY: wb.activeSandboxLookAtY,
           lookAtZ: wb.activeSandboxLookAtZ,
           orthoBlend: 0.42 - wb.volumetric3DMix * 0.24,
+          sceneReach: liveSandboxSceneReach3D(),
           aspectRatio: w / Math.max(1, h),
           allowVolumetricPitch: volActive || wb.volumetric3DMix > 0.02,
         });

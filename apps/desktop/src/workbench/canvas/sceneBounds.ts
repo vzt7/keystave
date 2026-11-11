@@ -10,6 +10,7 @@ import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import { computeProjectSpatialLayout, computeTargetNodeOffsetInTerritory } from "../layout/projectLayout.ts";
 import { isNodeKnownAsOf } from "./asOfTime.ts";
 import { getCustomNodePosKey } from "./customPositions.ts";
+import { collectCustom3DNodePositions, measureLayoutSceneReach3D } from "./sandboxProjection.ts";
 
 export interface WorldBoundsBox {
   minX: number;
@@ -480,6 +481,13 @@ export function collectDeterministicSceneWorldGeometry(options?: {
           lookAtY: wb.activeSandboxLookAtY,
           lookAtZ: wb.activeSandboxLookAtZ,
           orthoBlend: volActive ? 0.18 : 0.42,
+          sceneReach:
+            measureLayoutSceneReach3D(
+              spatialLayout,
+              collectCustom3DNodePositions(),
+              wb.activeSandboxLookAtX,
+              wb.activeSandboxLookAtY,
+            ) + Math.abs(wb.targetSandboxLookAtZ),
           aspectRatio,
           allowVolumetricPitch: volActive,
         })

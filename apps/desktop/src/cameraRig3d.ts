@@ -27,10 +27,34 @@ export interface CameraRig3DConfig {
   lookAtY: number;
   lookAtZ?: number;
   orthoBlend?: number;
+  /** Explicit eye distance; when omitted it comes from `sceneReach` (`resolveSandboxFocalDistance`). */
   focalDistance?: number;
+  /** Distance from `lookAt` to the farthest scene point (`measureLayoutSceneReach3D`); 0 keeps the base eye distance. */
+  sceneReach?: number;
   aspectRatio?: number;
   /** When true, permits full volumetric pitch range `[-0.45, 0.98]` (upward, eye-level, zenith). */
   allowVolumetricPitch?: boolean;
+}
+
+/** Eye distance from `lookAt` for any scene that reaches less than about 2,420 world units from it. */
+export const SANDBOX_BASE_FOCAL_DISTANCE = 2600;
+
+/** Lowest perspective divisor a scene point may reach, kept above the horizon cut (`HORIZON_MIN_WCLIP_3D`). */
+export const SANDBOX_SCENE_MIN_WCLIP = 0.46;
+
+/**
+ * Eye distance that keeps every point within `sceneReach` of `lookAt` in front of the eye at any yaw and
+ * pitch: `1 + (1 - orthoBlend) * camDepth / focal >= SANDBOX_SCENE_MIN_WCLIP` whenever `|camDepth| <= sceneReach`.
+ * Pan and zoom scale the projected canvas, not the eye, so with a fixed eye a turn could leave part of a
+ * large scene behind it, cut at the horizon, and no amount of zooming out would bring it back.
+ */
+export function resolveSandboxFocalDistance(sceneReach: number, orthoBlend: number): number {
+  const reach = Number.isFinite(sceneReach) ? Math.max(0, sceneReach) : 0;
+  const perspStrength = 1.0 - Math.max(0, Math.min(1, orthoBlend));
+  return Math.max(
+    SANDBOX_BASE_FOCAL_DISTANCE,
+    (perspStrength * reach) / (1.0 - SANDBOX_SCENE_MIN_WCLIP),
+  );
 }
 
 /**
@@ -235,7 +259,8 @@ export class KeystaveCameraRig3D {
     this.lookAtY = cfg.lookAtY;
     this.lookAtZ = cfg.lookAtZ ?? 0;
     this.orthoBlend = cfg.orthoBlend ?? 0.42;
-    this.focalDistance = cfg.focalDistance ?? 2600;
+    this.focalDistance =
+      cfg.focalDistance ?? resolveSandboxFocalDistance(cfg.sceneReach ?? 0, this.orthoBlend);
 
     // Orthonormal 3D rotation basis R = [rightAxis, screenDownAxis, depthAxis]^T in SO(3):
     // At yaw = 0:

@@ -19,7 +19,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-13 | HUD | Menu hover pill stops after a re-render |
 | PIT-14 | HUD | Every settings tab shows the BYOK pane |
 | PIT-15 | canvas | 3D slabs sliced; particles and dots flicker |
-| PIT-16 | canvas | Moiré bands or folding horizon on pitch change |
+| PIT-16 | canvas | Moiré bands, folding horizon, or 3D nodes cut after a turn |
 | PIT-17 | canvas | Reset view after a far pan is off-center |
 | PIT-18 | HUD | Bright dock borders, offset playhead, growing track |
 | PIT-19 | canvas | 3D territory title drag misses the pill |
@@ -150,10 +150,10 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Rule**: Start rays at the object's bounds entry (the node shader's ray-AABB test) and intersect flat surfaces analytically (PIT-16). Keep particle speed constant (PIT-26) and space backdrop dots at the unrounded `worldStep * zoom` ([canvas.md](../modules/canvas.md)).
 - **Guard**: Partial: `workbench.test.ts` "GPU SDF Raymarching Studio Renderer …" (ray reconstruction); dot spacing has none.
 
-### [PIT-16] Moiré bands on territory slabs, or a folding horizon, when the pitch changes
-- **Cause**: Sphere tracing a flat slab at grazing angles runs out of steps on alternating pixels. Unprojecting points near the perspective horizon (small `wClip`) yields huge coordinates that fold.
-- **Rule**: Intersect slab and floor planes analytically (`SLAB_FRAGMENT_TEMPLATE`, `sdfStudioRenderer.ts`), never by iterative tracing, and cut points beyond `HORIZON_MIN_WCLIP_3D` (`viewCulling.ts`) before using their unprojection ([canvas.md](../modules/canvas.md)).
-- **Guard**: `canvasPerf.test.ts` "culls 2D boxes, screen-crossing Bezier edges, and 3D near-horizon nodes …"; the slab shader has none.
+### [PIT-16] Moiré bands on territory slabs, a folding horizon when the pitch changes, or 3D nodes that stay hidden after a turn
+- **Cause**: Sphere tracing a flat slab at grazing angles runs out of steps on alternating pixels. Unprojecting points near the perspective horizon (small `wClip`) yields huge coordinates that fold. A fixed eye distance from the fixed look-at left part of a large scene behind the eye after a turn, and zoom only scales the projected canvas, so zooming out never brought those nodes back.
+- **Rule**: Intersect slab and floor planes analytically (`SLAB_FRAGMENT_TEMPLATE`, `sdfStudioRenderer.ts`), never by iterative tracing, and cut points beyond `HORIZON_MIN_WCLIP_3D` (`viewCulling.ts`) before using their unprojection. Every 3D rig gets the scene reach (`sceneReach`, from `measureLayoutSceneReach3D`), so `resolveSandboxFocalDistance` puts the eye behind the whole scene ([canvas.md](../modules/canvas.md)).
+- **Guard**: `canvasPerf.test.ts` "culls 2D boxes, screen-crossing Bezier edges, and 3D near-horizon nodes …" and "keeps a wide 3D scene in front of the eye at every yaw …"; the slab shader has none.
 
 ### [PIT-17] Resetting the view after panning far away leaves the scene off-center
 - **Cause**: Framing with cursor-anchored zoom or orbit pan compensation still on drifts the target; a fixed target pan ignores canvas and scene size; an unbounded clamp drags the expanded card across the world.

@@ -38,6 +38,7 @@ import {
 } from "../layout/projectLayout.ts";
 import { isNodeKnownAsOf, statusAsOf } from "./asOfTime.ts";
 import { getCustomNodePosKey } from "./customPositions.ts";
+import { collectCustom3DNodePositions, measureLayoutSceneReach3D } from "./sandboxProjection.ts";
 import type {
   EdgeArchState3D,
   EdgeSplineOffsets2D,
@@ -160,6 +161,8 @@ export interface ModeSceneStatic {
   territoryTotals: Map<string, number>;
   edgeSourceNodeIdx: Int32Array;
   edgeTargetNodeIdx: Int32Array;
+  /** 3D only: `measureLayoutSceneReach3D` over the layout and dragged nodes; 0 in 2D. */
+  sceneReach3D: number;
 }
 
 export interface SceneStatic {
@@ -435,6 +438,15 @@ function buildModeSceneStatic(
     territoryTotals,
     edgeSourceNodeIdx,
     edgeTargetNodeIdx,
+    sceneReach3D:
+      mode === "3d"
+        ? measureLayoutSceneReach3D(
+            spatialLayout,
+            collectCustom3DNodePositions(),
+            wb.activeSandboxLookAtX,
+            wb.activeSandboxLookAtY,
+          )
+        : 0,
   };
 }
 

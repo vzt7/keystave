@@ -3,6 +3,10 @@ import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { resetCameraViewAndFit } from "../canvas/cameraFocus.ts";
 import { resetCustomDraggedPositions } from "../canvas/customPositions.ts";
 import { buildDimensionMorphPlan, resolveDimensionMorphCamera } from "../canvas/dimensionMorph.ts";
+import {
+  refreshSandboxSceneReach3D,
+  targetSandboxSceneReach3D,
+} from "../canvas/sandboxProjection.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
 import { scheduleWorkerLayoutAndRoutingSolve } from "../canvas/worker/canvasComputeWorker.ts";
 import {
@@ -121,12 +125,14 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
     const pan3D = into3D ? { x: wb.targetPanX, y: wb.targetPanY } : prevPan;
     const endYaw = into3D ? wb.targetCameraYaw : wb.cameraYaw;
     const endPitch = into3D ? wb.targetCameraPitch : wb.cameraPitch;
+    if (into3D) refreshSandboxSceneReach3D();
     const endRig = new KeystaveCameraRig3D({
       yaw: endYaw,
       pitch: endPitch,
       lookAtX: wb.activeSandboxLookAtX,
       lookAtY: wb.activeSandboxLookAtY,
       orthoBlend: 0.42,
+      sceneReach: targetSandboxSceneReach3D(),
     });
     const anchorGround = endRig.unprojectPointToGround(
       (center.x - pan3D.x) / wb.zoom,
@@ -139,6 +145,7 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
       anchor: { wx: anchorGround.wx, wy: anchorGround.wy, screenX: center.x, screenY: center.y },
       lookAtX: wb.activeSandboxLookAtX,
       lookAtY: wb.activeSandboxLookAtY,
+      sceneReach: targetSandboxSceneReach3D(),
       endYaw,
       endPitch,
       cards: cards2D.map((entry) => ({

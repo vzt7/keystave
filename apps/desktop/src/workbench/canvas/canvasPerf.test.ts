@@ -7,7 +7,11 @@ import {
   pollSnapshotIfChanged,
 } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import {
+  KeystaveCameraRig3D,
+  resolveSandboxFocalDistance,
+  SANDBOX_BASE_FOCAL_DISTANCE,
+} from "../../cameraRig3d.ts";
 import { listSdfStyleModules } from "../../sdf/styleRegistry.ts";
 import {
   buildSdfFragmentShaders,
@@ -46,6 +50,11 @@ import {
   waitForPendingWorkerLayoutSolve,
 } from "./worker/canvasComputeWorker.ts";
 import { runWorkerSideOffscreenProbe } from "./worker/offscreenSpike.ts";
+import {
+  measureLayoutSceneReach3D,
+  SANDBOX_SCENE_REACH_STEP,
+  syncSandboxSceneReach3D,
+} from "./sandboxProjection.ts";
 import {
   encodeCometSpriteExtra,
   evaluateGpuCometParticlePhase,
@@ -636,6 +645,110 @@ describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
     const farBehindY = 300 - rig.depthAxis[1] * 4500;
     const farBehindZ = -rig.depthAxis[2] * 4500;
     assert.equal(isPointBeyondHorizon3D(rig, farBehindX, farBehindY, farBehindZ), true);
+  });
+
+  it("keeps a wide 3D scene in front of the eye at every yaw once the rig knows the scene reach (PIT-16)", () => {
+    const territory = (id: string, originX: number, originY: number) => ({
+      case_id: id,
+      rel_path: `cases/${id}.md`,
+      title: id,
+      kind: "case",
+      originX,
+      originY,
+      originZ: 0,
+    });
+    const bounds = (w: number, h: number) => ({
+      localMinX: 0,
+      localMinY: 0,
+      localMaxX: w,
+      localMaxY: h,
+      width: w,
+      height: h,
+    });
+    const layout = {
+      territories: new Map([
+        ["near", territory("near", 0, 0)],
+        ["far", territory("far", 5200, 3600)],
+      ]),
+      territoryBounds: new Map([
+        ["near", bounds(640, 360)],
+        ["far", bounds(900, 600)],
+      ]),
+      nodeOffsets: new Map<string, { dx: number; dy: number; dz?: number }>(),
+    };
+    const lookAtX = 620;
+    const lookAtY = 320;
+    const reach = measureLayoutSceneReach3D(layout, [], lookAtX, lookAtY);
+    assert.equal(reach % SANDBOX_SCENE_REACH_STEP, 0);
+    assert.ok(reach >= Math.hypot(6100 - lookAtX, 4200 - lookAtY));
+
+    // Deck corners on the ground and at sculpture height, at every yaw, pitch and ortho blend
+    const corners: Array<[number, number]> = [
+      [0, 0],
+      [640, 360],
+      [5200, 3600],
+      [6100, 3600],
+      [6100, 4200],
+      [5200, 4200],
+    ];
+    let cutByFixedEye = 0;
+    for (let k = 0; k < 24; k += 1) {
+      for (const [pitch, orthoBlend] of [
+        [0.38, 0.42],
+        [0.62, 0.42],
+        [0.95, 0.42],
+        [-0.3, 0.18],
+        [0.6, 0.18],
+      ] as const) {
+        const cfg = {
+          yaw: (k * Math.PI) / 12,
+          pitch,
+          lookAtX,
+          lookAtY,
+          orthoBlend,
+          allowVolumetricPitch: orthoBlend < 0.4,
+        };
+        const fixedEye = new KeystaveCameraRig3D(cfg);
+        const fittedEye = new KeystaveCameraRig3D({ ...cfg, sceneReach: reach });
+        for (const [x, y] of corners) {
+          for (const z of [0, 160]) {
+            if (isPointBeyondHorizon3D(fixedEye, x, y, z)) cutByFixedEye += 1;
+            assert.equal(isPointBeyondHorizon3D(fittedEye, x, y, z), false, `yaw ${k} (${x}, ${y}, ${z})`);
+          }
+        }
+      }
+    }
+    // The fixed eye is the bug: zoom scales the projected canvas, so nothing else brings these points back
+    assert.ok(cutByFixedEye > 0);
+
+    // A scene that fits the base eye keeps today's perspective; a dragged node far away pushes the eye back
+    assert.equal(resolveSandboxFocalDistance(0, 0.42), SANDBOX_BASE_FOCAL_DISTANCE);
+    assert.equal(
+      new KeystaveCameraRig3D({ yaw: 0, pitch: 0.6, lookAtX, lookAtY, sceneReach: 2048 }).focalDistance,
+      SANDBOX_BASE_FOCAL_DISTANCE,
+    );
+    assert.ok(measureLayoutSceneReach3D(layout, [{ wx: 12000, wy: 320 }], lookAtX, lookAtY) > reach);
+
+    // The live reach snaps on a project switch and otherwise only moves its target (eased by the frame loop)
+    const saved = {
+      projectId: wb.sandboxSceneReachProjectId,
+      active: wb.activeSandboxSceneReach3D,
+      target: wb.targetSandboxSceneReach3D,
+    };
+    try {
+      wb.sandboxSceneReachProjectId = null;
+      syncSandboxSceneReach3D("p-wide", 4096);
+      assert.equal(wb.activeSandboxSceneReach3D, 4096);
+      syncSandboxSceneReach3D("p-wide", 5120);
+      assert.equal(wb.activeSandboxSceneReach3D, 4096);
+      assert.equal(wb.targetSandboxSceneReach3D, 5120);
+      syncSandboxSceneReach3D("p-small", 1024);
+      assert.equal(wb.activeSandboxSceneReach3D, 1024);
+    } finally {
+      wb.sandboxSceneReachProjectId = saved.projectId;
+      wb.activeSandboxSceneReach3D = saved.active;
+      wb.targetSandboxSceneReach3D = saved.target;
+    }
   });
 
   it("publishes hit boxes and draws rounded rects only for visible nodes on close-up viewport", () => {

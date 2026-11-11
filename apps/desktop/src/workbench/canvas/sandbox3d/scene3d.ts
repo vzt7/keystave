@@ -15,6 +15,7 @@ import {
   resolveActiveTerritorySpotlightId,
 } from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
+import { syncSandboxSceneReach3D } from "../sandboxProjection.ts";
 import { getOrBuildSceneStatic, type NodeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 
@@ -37,6 +38,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     mappedNodes,
     territoryTotals,
   } = activeModeStatic;
+  syncSandboxSceneReach3D(snap.active_project_id, activeModeStatic.sceneReach3D);
   const rig = wb.activeSandboxCameraRig;
 
   const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>

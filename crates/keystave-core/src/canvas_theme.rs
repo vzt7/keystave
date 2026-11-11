@@ -1307,7 +1307,7 @@ modules:
         assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
         let cosmos = catalog.resolve_or_default("cosmos");
         assert_eq!(cosmos.token("accent.primary"), "#5AB8F5");
-        assert_eq!(cosmos.token("surface.card"), "#0F1320");
+        assert_eq!(cosmos.token("surface.card"), "#11151D");
         assert_eq!(cosmos.tokens["caption.pillStroke"], None);
         assert_eq!(cosmos.i18n_key.as_deref(), Some("theme.cosmos"));
         assert_eq!(cosmos.modules.backdrop3d, "starchart");
@@ -1378,7 +1378,7 @@ modules:
         );
         assert_eq!(
             cosmos.token("surface.deck"),
-            "#10172E",
+            "#161B25",
             "the rest is inherited"
         );
         assert_eq!(
@@ -1506,7 +1506,7 @@ modules:
         );
         assert_eq!(night.i18n_key, None);
         assert_eq!(night.token("accent.primary"), "#7AA2F7");
-        assert_eq!(night.token("canvas.ground"), "#070B17");
+        assert_eq!(night.token("canvas.ground"), "#0B0E15");
         // `sdf_world: oasis` expands to the oasis world's three WebGL modules
         assert_eq!(night.modules.backdrop3d, "flagstone");
         assert_eq!(night.modules.territory3d, "sandstone");

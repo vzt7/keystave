@@ -5,18 +5,18 @@ id: oasis
 name: { zh: 砂岩石庭, en: Sandstone Court }
 i18n_key: theme.oasis
 tokens:
-  canvas.ground: "#15120F"
-  canvas.grid: "#27221C"
+  canvas.ground: "#130F0C"
+  canvas.grid: "#24201D"
   accent.primary: "#2CC5B8"
   accent.core: "#7FE0D6"
-  surface.wall: "#2D261F"
-  surface.wallPrinciple: "#332B20"
-  surface.deck: "#2F2922"
-  surface.deckPrinciple: "#362E23"
-  surface.plate3d: "#251F19"
-  surface.card: "#251F19"
-  surface.cardRaised: "#2C2720"
-  caption.pillFill: "rgba(37, 31, 25, 0.88)"
+  surface.wall: "#1E1A16"
+  surface.wallPrinciple: "#231F1A"
+  surface.deck: "#211C18"
+  surface.deckPrinciple: "#26231C"
+  surface.plate3d: "#1A1613"
+  surface.card: "#1A1613"
+  surface.cardRaised: "#27221E"
+  caption.pillFill: "rgba(26, 22, 19, 0.88)"
   caption.pillStroke: null
 modules:
   backdrop3d: flagstone

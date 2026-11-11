@@ -5,19 +5,19 @@ id: metropolis
 name: { zh: 赛博夜城, en: Cyber Metropolis }
 i18n_key: theme.metropolis
 tokens:
-  canvas.ground: "#0D0718"
-  canvas.grid: "#1C1629"
+  canvas.ground: "#0F0D15"
+  canvas.grid: "#201E27"
   accent.primary: "#8F7CFF"
   accent.core: "#C0B4FF"
-  surface.wall: "#140E22"
-  surface.wallPrinciple: "#1B1230"
-  surface.deck: "#181029"
-  surface.deckPrinciple: "#1F1535"
-  surface.plate3d: "#140E22"
-  surface.card: "#140E22"
-  surface.cardRaised: "#211A34"
-  caption.pillFill: "rgba(20, 14, 34, 0.92)"
-  caption.pillStroke: "rgba(143, 124, 255, 0.28)"
+  surface.wall: "#1A1822"
+  surface.wallPrinciple: "#1D1C29"
+  surface.deck: "#1C1925"
+  surface.deckPrinciple: "#201F2D"
+  surface.plate3d: "#16141D"
+  surface.card: "#16141D"
+  surface.cardRaised: "#22202A"
+  caption.pillFill: "rgba(22, 20, 29, 0.92)"
+  caption.pillStroke: "rgba(143, 124, 255, 0.22)"
 modules:
   backdrop3d: motherboard
   territory3d: carbon

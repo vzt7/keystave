@@ -5,19 +5,19 @@ id: sky
 name: { zh: 等高线图, en: Contour Map }
 i18n_key: theme.sky
 tokens:
-  canvas.ground: "#142036"
-  canvas.grid: "#212F42"
+  canvas.ground: "#071213"
+  canvas.grid: "#182324"
   accent.primary: "#5CCB8F"
   accent.core: "#9FE3BE"
-  surface.wall: "#1B2842"
-  surface.wallPrinciple: "#1B2842"
-  surface.deck: "#22314F"
-  surface.deckPrinciple: "#22314F"
-  surface.plate3d: "#1B2842"
-  surface.card: "#1B2842"
-  surface.cardRaised: "#25364C"
-  caption.pillFill: "rgba(27, 40, 66, 0.90)"
-  caption.pillStroke: "rgba(92, 203, 143, 0.24)"
+  surface.wall: "#111D1F"
+  surface.wallPrinciple: "#17231B"
+  surface.deck: "#111F21"
+  surface.deckPrinciple: "#19261E"
+  surface.plate3d: "#0D191A"
+  surface.card: "#0D191A"
+  surface.cardRaised: "#192527"
+  caption.pillFill: "rgba(13, 25, 26, 0.90)"
+  caption.pillStroke: "rgba(92, 203, 143, 0.20)"
 modules:
   backdrop3d: topo
   territory3d: slate

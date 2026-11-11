@@ -5,18 +5,18 @@ id: cosmos
 name: { zh: 深空星图, en: Deep Cosmos }
 i18n_key: theme.cosmos
 tokens:
-  canvas.ground: "#070B17"
-  canvas.grid: "#151B28"
+  canvas.ground: "#0B0E15"
+  canvas.grid: "#1B1F27"
   accent.primary: "#5AB8F5"
   accent.core: "#9DD3FA"
-  surface.wall: "#0F172A"
-  surface.wallPrinciple: "#1E1B4B"
-  surface.deck: "#10172E"
-  surface.deckPrinciple: "#161B36"
-  surface.plate3d: "#0F1320"
-  surface.card: "#0F1320"
-  surface.cardRaised: "#192231"
-  caption.pillFill: "rgba(15, 19, 32, 0.86)"
+  surface.wall: "#151A22"
+  surface.wallPrinciple: "#142028"
+  surface.deck: "#161B25"
+  surface.deckPrinciple: "#16232C"
+  surface.plate3d: "#11151D"
+  surface.card: "#11151D"
+  surface.cardRaised: "#1D222A"
+  caption.pillFill: "rgba(17, 21, 29, 0.88)"
   caption.pillStroke: null
 modules:
   backdrop3d: starchart

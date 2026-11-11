@@ -22,6 +22,7 @@ import {
   is3DNodeVisible,
   shouldKeepNodeUnculled,
 } from "../viewCulling.ts";
+import { liveSandboxSceneReach3D } from "../sandboxProjection.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 import type { SandboxTerritoryLayout3D } from "./territories3d.ts";
 
@@ -117,6 +118,7 @@ export function renderSandboxGpuBase3D(
     zoom: wb.zoom,
     ...sdfStyleInputs(frame),
     volumetricMix,
+    sceneReach: liveSandboxSceneReach3D(),
     rig,
     animTick,
     slabs: sdfSlabs,

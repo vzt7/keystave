@@ -139,6 +139,8 @@ export interface SdfStudioSceneInput {
   nodes: SdfNodeSculptureInput[];
   /** `0.0` in 2.5D tabletop mode; `1.0` in true volumetric 3D space (fades tabletop slabs & enables 360° sky projection). */
   volumetricMix?: number;
+  /** The rig's scene reach (`measureLayoutSceneReach3D`): the backdrop's horizon fog starts beyond it. */
+  sceneReach?: number;
 }
 
 // ============================================================================
@@ -299,6 +301,7 @@ uniform float u_time;
 
 uniform int u_slabCount;
 uniform float u_volumetricMix;
+uniform float u_sceneReach;
 uniform sampler2D u_territoryFieldTex;
 uniform vec2 u_territoryFieldTexelSize;
 
@@ -365,6 +368,27 @@ vec3 evalCrispWorldStars(vec2 worldP, float cellSize, float density, float time,
 
   vec3 sCol = mix(tintA, tintB, rnd.y);
   return sCol * (core + glow) * twinkle;
+}
+
+// Smooth value noise in [0, 1] for low-frequency floor variation (haze, mottling, terrain). The lattice is
+// turned 37° and blended with a quintic curve, so broad patches never line up into blocks along the axes.
+float ksValueNoise(vec2 p) {
+  p = mat2(0.8, -0.6, 0.6, 0.8) * p;
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 1 while a pattern repeating every spacing world units stays wider than about 12 screen pixels, falling
+// to 0 by about 5 pixels, so a floor motif fades out instead of crowding into moire when zoomed out
+float ksPatternFade(vec2 wPos, float spacing) {
+  float px = max(max(fwidth(wPos.x), fwidth(wPos.y)), 1e-3);
+  return 1.0 - smoothstep(spacing / 12.0, spacing / 5.0, px);
 }
 
 // A backdrop chunk reads its module's palette as KS_PAL(i); evalBackdrop points ks_palBase at it.
@@ -445,7 +469,9 @@ void main() {
   vec3 dFromLook = pFloor - u_lookAt;
   float camDepth = dot(dFromLook, u_depthAxis);
   float radialDist = length(wPos - u_lookAt.xy);
-  float floorHorizon = clamp(smoothstep(900.0, 3400.0, radialDist) + smoothstep(450.0, 2200.0, camDepth) * 0.45, 0.0, 1.0);
+  // The fog starts beyond the scene, so a large project's far documents are never dimmed into the horizon
+  float fogScale = max(1.0, u_sceneReach / 1800.0);
+  float floorHorizon = clamp(smoothstep(900.0 * fogScale, 3400.0 * fogScale, radialDist) + smoothstep(450.0 * fogScale, 2200.0 * fogScale, camDepth) * 0.45, 0.0, 1.0);
   float skyHorizon = clamp(0.28 + (1.0 - abs(rd.z)) * 0.46, 0.0, 0.85);
   float horizonMix = mix(skyHorizon, floorHorizon, floorValid);
 
@@ -778,19 +804,17 @@ void main() {
   float nodeAO = clamp(texture(u_aoTex, v_screenUv).r, 0.0, 0.42);
 
   float tilePitch = 56.0;
-  vec2 tileCell = floor(pTop.xy / tilePitch + 0.5);
   vec2 tileDist = abs(fract(pTop.xy / tilePitch + 0.5) - 0.5) * tilePitch;
   float seam = max(aaLine(tileDist.x, 0.0), aaLine(tileDist.y, 0.0));
-  float cellHash = hash21(tileCell);
-  float cellBreathe = pow(0.5 + 0.5 * sin(u_time * 1.5 + cellHash * 6.28318), 3.0) * (1.0 - isDimmed * 0.85);
+  // Decks hold still: the cross marks keep one steady weight and the rim no longer carries a running light,
+  // so the only change on a deck is its focus. Both inputs stay in the module signature for plugin modules.
+  float cellBreathe = 0.3 * (1.0 - isDimmed * 0.85);
   float fiducialCross = max(
     aaLine(tileDist.x, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.y)),
     aaLine(tileDist.y, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.x))
   );
 
-  vec2 localXY = pTop.xy - center;
-  float perimAngle = atan(localXY.y, localXY.x);
-  float perimFlow = pow(0.5 + 0.5 * sin(perimAngle * 2.0 - u_time * 1.15 + center.x * 0.005), 5.0) * (1.0 - isDimmed);
+  float perimFlow = 0.0;
   float outerChamfer = aaLine(dTop + 0.8, 0.55) * topMask;
 
   SlabStyle curStyle = SlabStyle(
@@ -1487,6 +1511,7 @@ interface SdfBackdropProgram {
   u_backdropMix: WebGLUniformLocation | null;
   u_slabCount: WebGLUniformLocation | null;
   u_volumetricMix: WebGLUniformLocation | null;
+  u_sceneReach: WebGLUniformLocation | null;
   u_territoryFieldTex: WebGLUniformLocation | null;
   u_territoryFieldTexelSize: WebGLUniformLocation | null;
 }
@@ -2012,6 +2037,7 @@ export class KeystaveSdfStudioRenderer {
         u_backdropMix: gl.getUniformLocation(backdropProg, "u_backdropMix"),
         u_slabCount: gl.getUniformLocation(backdropProg, "u_slabCount"),
         u_volumetricMix: gl.getUniformLocation(backdropProg, "u_volumetricMix"),
+        u_sceneReach: gl.getUniformLocation(backdropProg, "u_sceneReach"),
         u_territoryFieldTex: gl.getUniformLocation(backdropProg, "u_territoryFieldTex"),
         u_territoryFieldTexelSize: gl.getUniformLocation(backdropProg, "u_territoryFieldTexelSize"),
       },
@@ -2299,6 +2325,7 @@ export class KeystaveSdfStudioRenderer {
     this.bindBackdropStyleUniforms(gl, programs, scene);
     gl.uniform1i(programs.backdrop.u_slabCount, effectiveSlabCount);
     gl.uniform1f(programs.backdrop.u_volumetricMix, volumetricMix);
+    gl.uniform1f(programs.backdrop.u_sceneReach, Math.max(0, scene.sceneReach ?? 0));
     if (this.territoryFieldTex && effectiveSlabCount > 0) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.territoryFieldTex);

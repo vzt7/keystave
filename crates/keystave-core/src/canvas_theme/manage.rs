@@ -168,7 +168,7 @@ mod tests {
         assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
         assert_eq!(
             catalog.get("sky").expect("sky").token("canvas.ground"),
-            "#142036"
+            "#071213"
         );
     }
 

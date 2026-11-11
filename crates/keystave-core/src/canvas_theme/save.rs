@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(theme.token("accent.primary"), "#7AA2F7");
         assert_eq!(
             theme.token("canvas.ground"),
-            "#070B17",
+            "#0B0E15",
             "inherited from cosmos"
         );
         assert_eq!(theme.modules.edge, "packet");

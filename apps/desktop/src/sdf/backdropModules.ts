@@ -13,89 +13,59 @@ const entry = (key: string, zh: string, en: string, color: SdfPaletteEntry["colo
   color,
 });
 
-// 深空星图 Deep Cosmos: anodized star-chart table with grid telemetry pulses.
+// 深空星图 Deep Cosmos: a still star chart. A deep haze that changes only over thousands of units, a sparse
+// chart grid with small fiducial crosses, and a few dim stars that show only up close, where no node glyph is
+// that small. Nothing moves, so motion on the canvas always means the graph.
 const STARCHART_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
-  // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Star-Chart Table + Linear Grid Telemetry Pulses) ──
   col = KS_PAL(0);
   horizonCol = KS_PAL(1);
 
-  float tileStep = 160.0;
-  vec2 tileId = floor(wPos / tileStep + 0.5);
-  vec2 tileDist = abs(fract(wPos / tileStep + 0.5) - 0.5) * tileStep;
-  float majorGrid = max(aaLine(tileDist.x, 0.0), aaLine(tileDist.y, 0.0));
+  float haze = ksValueNoise(wPos / 1700.0) * 0.65 + ksValueNoise(wPos / 640.0 + 7.1) * 0.35;
+  col = mix(col, KS_PAL(2), smoothstep(0.35, 0.95, haze) * 0.6 * (1.0 - horizonMix));
 
-  float subStep = 40.0;
-  vec2 subDist = abs(fract(wPos / subStep + 0.5) - 0.5) * subStep;
-  float minorGrid = max(aaLine(subDist.x, 0.0), aaLine(subDist.y, 0.0));
-
-  // Asynchronous breathing fiducial '+' crosshairs at major intersections
-  float crossHash = hash21(tileId);
-  float crossBreathe = 0.55 + 0.45 * sin(u_time * 1.6 + crossHash * 6.28318);
-  float crossMask = max(
-    aaLine(tileDist.x, 0.0) * (1.0 - smoothstep(4.5, 6.0, tileDist.y)),
-    aaLine(tileDist.y, 0.0) * (1.0 - smoothstep(4.5, 6.0, tileDist.x))
+  float chartStep = 480.0;
+  vec2 cell = abs(fract(wPos / chartStep + 0.5) - 0.5) * chartStep;
+  float grid = max(aaLine(cell.x, 0.0), aaLine(cell.y, 0.0));
+  float fiducial = max(
+    aaLine(cell.x, 0.0) * (1.0 - smoothstep(10.0, 14.0, cell.y)),
+    aaLine(cell.y, 0.0) * (1.0 - smoothstep(10.0, 14.0, cell.x))
   );
+  float chartFade = gridFade * ksPatternFade(wPos, chartStep);
+  col += KS_PAL(3) * grid * 0.038 * chartFade;
+  col += KS_PAL(4) * fiducial * 0.09 * chartFade;
 
-  // Linear starlight telemetry packet gliding along major X/Y grid filaments (replaces circular rings)
-  float pulseX = aaLine(tileDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.012 - u_time * 1.8 + tileId.y * 1.7), 10.0);
-  float pulseY = aaLine(tileDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.012 - u_time * 1.5 + tileId.x * 2.1), 10.0);
-
-  col += KS_PAL(2) * minorGrid * 0.026 * gridFade;
-  col += KS_PAL(3) * majorGrid * 0.056 * gridFade;
-  col += KS_PAL(4) * crossMask * 0.20 * crossBreathe * gridFade;
-  col += KS_PAL(5) * (pulseX + pulseY) * 0.18 * gridFade;
-
-  // Crisp pinpoint starlight (suppressed inside island clear zone)
-  col += evalCrispWorldStars(
-    wPos,
-    190.0,
-    0.26,
-    u_time,
-    KS_PAL(6),
-    KS_PAL(7)
-  ) * 0.65 * islandClearMask;
+  float px = max(fwidth(wPos.x), fwidth(wPos.y));
+  float starFade = 1.0 - smoothstep(1.2, 2.4, px);
+  col += evalCrispWorldStars(wPos, 220.0, 0.22, 0.0, KS_PAL(5), KS_PAL(6)) * 0.34 * starFade * islandClearMask;
 }`;
 
-// 等高线图 Contour Map: a still topographic sheet whose isolines ring the documents like hills.
-const TOPO_GLSL = `float ksTopoNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
+// 等高线图 Contour Map: a still topographic sheet. Faint isolines of a rolling terrain that rises toward the
+// documents, a slightly firmer index contour every fifth, a light lowland-to-upland tint and a sparse
+// graticule; every line fades out before it would crowd, and none comes near a deck.
+const TOPO_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   col = KS_PAL(0);
   horizonCol = KS_PAL(1);
 
-  // Rolling terrain that rises toward the documents
-  vec2 p = wPos / 560.0;
-  float terrain = ksTopoNoise(p) * 0.58 + ksTopoNoise(p * 2.07 + 5.3) * 0.28 + ksTopoNoise(p * 4.3 + 1.7) * 0.14;
-  float rise = (u_slabCount > 0) ? exp(-max(0.0, dSmoothArch) / 360.0) : 0.0;
-  float height = terrain * 300.0 + rise * 240.0;
+  vec2 p = wPos / 620.0;
+  float terrain = ksValueNoise(p) * 0.58 + ksValueNoise(p * 2.07 + 5.3) * 0.28 + ksValueNoise(p * 4.3 + 1.7) * 0.14;
+  float rise = (u_slabCount > 0) ? exp(-max(0.0, dSmoothArch) / 420.0) : 0.0;
+  float height = terrain * 300.0 + rise * 200.0;
 
-  // Hypsometric tint: lowlands darker, the uplands around the documents lighter
   vec3 tint = mix(KS_PAL(2), KS_PAL(3), smoothstep(80.0, 460.0, height));
-  col = mix(col, tint, 0.8 * (1.0 - horizonMix * 0.6));
+  col = mix(col, tint, 0.5 * (1.0 - horizonMix * 0.6));
 
-  // An isoline every 22 units of height and an index contour every fifth, about one and two pixels wide;
-  // where they crowd closer than a few pixels (far away, steep ground) they fade instead of shimmering
-  float level = height / 22.0;
+  float level = height / 30.0;
   float lw = max(fwidth(level), 1e-4);
   float minorLine = 1.0 - smoothstep(lw * 0.5, lw * 1.4, abs(fract(level + 0.5) - 0.5));
   float index = level / 5.0;
   float iw = max(fwidth(index), 1e-4);
-  float indexLine = 1.0 - smoothstep(iw * 0.9, iw * 2.0, abs(fract(index + 0.5) - 0.5));
-  col += KS_PAL(4) * minorLine * 0.06 * (1.0 - smoothstep(0.18, 0.45, lw)) * gridFade;
-  col += KS_PAL(5) * indexLine * 0.10 * (1.0 - smoothstep(0.18, 0.45, iw)) * gridFade;
+  float indexLine = 1.0 - smoothstep(iw * 0.6, iw * 1.6, abs(fract(index + 0.5) - 0.5));
+  col += KS_PAL(4) * minorLine * 0.022 * (1.0 - smoothstep(0.08, 0.2, lw)) * gridFade;
+  col += KS_PAL(5) * indexLine * 0.042 * (1.0 - smoothstep(0.12, 0.3, iw)) * gridFade;
 
-  // A faint graticule, gone before it would break up toward the horizon
-  vec2 g = abs(fract(wPos / 720.0 + 0.5) - 0.5) * 720.0;
-  col += KS_PAL(6) * max(aaLine(g.x, 0.0), aaLine(g.y, 0.0)) * 0.035 * gridFade * (1.0 - horizonMix);
+  float gratStep = 960.0;
+  vec2 g = abs(fract(wPos / gratStep + 0.5) - 0.5) * gratStep;
+  col += KS_PAL(6) * max(aaLine(g.x, 0.0), aaLine(g.y, 0.0)) * 0.018 * gridFade * (1.0 - horizonMix) * ksPatternFade(wPos, gratStep);
 }`;
 
 // 天空浮岛 Celestial Sky (before it became the contour map): dusk-slate cloud-sea terraces with jade breeze filaments.
@@ -142,33 +112,25 @@ const CLOUDSEA_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix
   ) * 0.45 * islandClearMask;
 }`;
 
-// 赛博夜城 Cyber Metropolis: violet-black motherboard with violet / cyan bus packets.
+// 赛博夜城 Cyber Metropolis: a night city plan seen from far above. Avenues and streets in faint violet over
+// a district glow that changes only across whole districts; no packets, vias or lit plates, since anything
+// that moves or blinks on the floor would compete with the edges.
 const MOTHERBOARD_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
-  // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Precision-Milled Dark-Obsidian Motherboard & Bus Packets) ──
   col = KS_PAL(0);
   horizonCol = KS_PAL(1);
 
-  float platePitch = 136.0;
-  vec2 plateCell = floor(wPos / platePitch + 0.5);
-  vec2 plateDist = abs(fract(wPos / platePitch + 0.5) - 0.5) * platePitch;
-  float plateSeam = max(aaLine(plateDist.x, 0.0), aaLine(plateDist.y, 0.0));
+  float districtA = smoothstep(0.45, 1.0, ksValueNoise(wPos / 1500.0 + 3.7));
+  float districtB = smoothstep(0.6, 1.0, ksValueNoise(wPos / 1100.0 - 5.2));
+  col += (KS_PAL(4) * districtA + KS_PAL(5) * districtB * 0.6) * 0.022 * (1.0 - horizonMix);
 
-  float subPitch = 34.0;
-  vec2 subDist = abs(fract(wPos / subPitch + 0.5) - 0.5) * subPitch;
-  float subSeam = max(aaLine(subDist.x, 0.0), aaLine(subDist.y, 0.0));
-
-  float plateHash = hash21(plateCell);
-  col += KS_PAL(2) * step(0.55, plateHash) * (1.0 - horizonMix) * islandClearMask;
-
-  // Orthogonal neon data packets gliding along outer X/Y motherboard buses only (gridFade includes islandClearMask)
-  float packetX = aaLine(plateDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.016 - u_time * 2.4 + plateCell.y * 1.9), 12.0);
-  float packetY = aaLine(plateDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.016 - u_time * 2.0 + plateCell.x * 2.7), 12.0);
-  float viaBreathe = (1.0 - smoothstep(1.5, 2.8, length(plateDist))) * (0.5 + 0.5 * sin(u_time * 2.2 + plateHash * 6.283));
-
-  col += KS_PAL(3) * subSeam * 0.016 * gridFade;
-  col += KS_PAL(4) * plateSeam * 0.046 * gridFade;
-  col += KS_PAL(5) * packetX * 0.19 * gridFade;
-  col += KS_PAL(6) * (packetY * 0.17 + viaBreathe * 0.20) * gridFade;
+  float avenueStep = 480.0;
+  float streetStep = 120.0;
+  vec2 av = abs(fract(wPos / avenueStep + 0.5) - 0.5) * avenueStep;
+  vec2 st = abs(fract(wPos / streetStep + 0.5) - 0.5) * streetStep;
+  float avenue = max(aaLine(av.x, 0.6), aaLine(av.y, 0.6));
+  float street = max(aaLine(st.x, 0.0), aaLine(st.y, 0.0));
+  col += KS_PAL(3) * avenue * 0.044 * gridFade * ksPatternFade(wPos, avenueStep);
+  col += KS_PAL(2) * street * 0.018 * gridFade * ksPatternFade(wPos, streetStep);
 }`;
 
 // Night-water basin with sandstone joints and turquoise caustics (Monument Oasis before it became a dry court).
@@ -201,47 +163,28 @@ const BASIN_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, f
   ) * 0.52 * islandClearMask;
 }`;
 
-// 砂岩石庭 Sandstone Court: a dry floor of running-bond sandstone flags with dark mortar joints.
+// 砂岩石庭 Sandstone Court: a honed sandstone floor. A slow mottle between two stone tones, and large
+// running-bond flags whose hairline joints show only up close; from afar the floor reads as one surface,
+// so no flag is ever mistaken for a document deck.
 const FLAGSTONE_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   col = KS_PAL(0);
   horizonCol = KS_PAL(1);
 
-  // Courses of flags, each course with its own flag length and offset (running bond)
-  float courseH = 112.0;
+  float mottle = ksValueNoise(wPos / 820.0) * 0.6 + ksValueNoise(wPos / 260.0 + 4.3) * 0.4;
+  col = mix(col, mix(KS_PAL(2), KS_PAL(3), mottle), 0.7 * (1.0 - horizonMix * 0.6));
+
+  float courseH = 160.0;
   float course = floor(wPos.y / courseH);
-  float flagW = 176.0 + 56.0 * (hash21(vec2(course, 3.7)) - 0.5);
+  float flagW = 260.0 + 80.0 * (hash21(vec2(course, 3.7)) - 0.5);
   float along = (wPos.x + hash21(vec2(course, 9.1)) * flagW) / flagW;
-  vec2 flagId = vec2(floor(along), course);
   float fy = fract(wPos.y / courseH);
   float jointX = min(fract(along), 1.0 - fract(along)) * flagW;
   float jointY = min(fy, 1.0 - fy) * courseH;
-  float edgeDist = min(jointX, jointY);
-
-  // Each flag its own tone; a warm rim inside the joints reads as a worn edge
-  float tone = hash21(flagId + 17.0);
-  vec3 flagCol = mix(KS_PAL(2), KS_PAL(3), tone);
-  float px = max(fwidth(wPos.x), 0.5);
-  float grainFade = 1.0 - smoothstep(1.5, 4.0, px);
-  flagCol *= 0.97 + 0.06 * hash21(floor(wPos / 7.0)) * grainFade;
-  col = mix(col, flagCol, 0.85 * islandClearMask * (1.0 - horizonMix * 0.6));
-
-  float joint = aaLine(edgeDist, 1.1);
-  float rim = (1.0 - smoothstep(1.5, 8.0, edgeDist)) * (1.0 - joint);
-  col += KS_PAL(5) * rim * 0.035 * gridFade;
-  col = mix(col, KS_PAL(4), joint * 0.85 * gridFade);
-
-  // A little drifting sand dust far from the courts
-  col += evalCrispWorldStars(
-    wPos + vec2(u_time * 3.0, -u_time * 2.0),
-    230.0,
-    0.12,
-    u_time,
-    KS_PAL(6),
-    KS_PAL(7)
-  ) * 0.32 * islandClearMask;
+  float joint = aaLine(min(jointX, jointY), 0.5);
+  col = mix(col, KS_PAL(4), joint * 0.45 * gridFade * ksPatternFade(wPos, courseH * 0.25));
 }`;
 
-// 石墨工作台 Graphite Studio: flat graphite floor with a world-locked dot grid.
+// 石墨工作台 Graphite Studio: flat graphite floor with a world-locked dot grid that fades out before it crowds.
 const DOTGRID_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   col = KS_PAL(0);
   horizonCol = KS_PAL(1);
@@ -249,7 +192,7 @@ const DOTGRID_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix,
   vec2 cellDist = abs(fract(wPos / pitch + 0.5) - 0.5) * pitch;
   float px = max(fwidth(wPos.x), 0.5);
   float dotMask = 1.0 - smoothstep(px * 0.9, px * 1.9, length(cellDist));
-  col += KS_PAL(2) * dotMask * 0.30 * gridFade;
+  col += KS_PAL(2) * dotMask * 0.30 * gridFade * ksPatternFade(wPos, pitch);
 }`;
 
 export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
@@ -258,14 +201,13 @@ export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
     slot: "backdrop3d",
     chunk: { key: "backdrop.starchart", glsl: STARCHART_GLSL },
     palette: [
-      { key: "floor", label: FLOOR, color: [0.026, 0.04, 0.084] },
-      { key: "horizon", label: HORIZON, color: [0.012, 0.018, 0.042] },
-      entry("minorGrid", "细网格", "Minor grid", [0.16, 0.42, 0.72]),
-      entry("majorGrid", "主网格", "Major grid", [0.22, 0.58, 0.92]),
-      entry("crosshair", "十字标", "Crosshairs", [0.52, 0.84, 1.0]),
-      entry("pulse", "网格脉冲", "Grid pulses", [0.38, 0.82, 1.0]),
-      entry("starA", "星光 A", "Stars A", [0.52, 0.82, 1.0]),
-      entry("starB", "星光 B", "Stars B", [1.0, 0.82, 0.48]),
+      { key: "floor", label: FLOOR, color: [0.0429, 0.05, 0.0649] },
+      { key: "horizon", label: HORIZON, color: [0.0257, 0.03, 0.0388] },
+      entry("haze", "星云", "Haze", [0.054, 0.058, 0.092]),
+      entry("majorGrid", "星图网格", "Chart grid", [0.36, 0.5, 0.78]),
+      entry("crosshair", "十字标", "Crosshairs", [0.5, 0.68, 0.96]),
+      entry("starA", "星光 A", "Stars A", [0.62, 0.76, 0.96]),
+      entry("starB", "星光 B", "Stars B", [0.94, 0.86, 0.7]),
     ],
   },
   {
@@ -289,13 +231,13 @@ export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
     slot: "backdrop3d",
     chunk: { key: "backdrop.topo", glsl: TOPO_GLSL },
     palette: [
-      { key: "floor", label: FLOOR, color: [0.048, 0.076, 0.126] },
-      { key: "horizon", label: HORIZON, color: [0.03, 0.05, 0.09] },
-      entry("lowland", "低地", "Lowland", [0.042, 0.068, 0.114]),
-      entry("upland", "高地", "Upland", [0.066, 0.1, 0.152]),
-      entry("contour", "等高线", "Contours", [0.4, 0.66, 0.6]),
-      entry("indexContour", "计曲线", "Index contours", [0.56, 0.84, 0.68]),
-      entry("graticule", "经纬网", "Graticule", [0.36, 0.5, 0.66]),
+      { key: "floor", label: FLOOR, color: [0.0323, 0.0588, 0.0608] },
+      { key: "horizon", label: HORIZON, color: [0.0193, 0.0352, 0.0364] },
+      entry("lowland", "低地", "Lowland", [0.0297, 0.054, 0.056]),
+      entry("upland", "高地", "Upland", [0.0384, 0.0694, 0.0716]),
+      entry("contour", "等高线", "Contours", [0.36, 0.62, 0.58]),
+      entry("indexContour", "计曲线", "Index contours", [0.5, 0.78, 0.66]),
+      entry("graticule", "经纬网", "Graticule", [0.34, 0.52, 0.56]),
     ],
   },
   {
@@ -303,13 +245,12 @@ export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
     slot: "backdrop3d",
     chunk: { key: "backdrop.motherboard", glsl: MOTHERBOARD_GLSL },
     palette: [
-      { key: "floor", label: FLOOR, color: [0.026, 0.016, 0.048] },
-      { key: "horizon", label: HORIZON, color: [0.014, 0.008, 0.028] },
-      entry("plateTint", "板块色差", "Plate tint", [0.007, 0.012, 0.024]),
-      entry("subSeam", "细缝", "Fine seams", [0.46, 0.36, 0.96]),
-      entry("plateSeam", "板缝", "Plate seams", [0.52, 0.42, 1.0]),
-      entry("packetX", "横向数据包", "Packets X", [0.64, 0.54, 1.0]),
-      entry("packetY", "纵向数据包", "Packets Y", [0.0, 0.84, 1.0]),
+      { key: "floor", label: FLOOR, color: [0.0523, 0.0477, 0.0649] },
+      { key: "horizon", label: HORIZON, color: [0.0314, 0.0286, 0.0388] },
+      entry("subSeam", "街道", "Streets", [0.46, 0.38, 0.9]),
+      entry("plateSeam", "大道", "Avenues", [0.54, 0.44, 1.0]),
+      entry("glowA", "街区光 A", "District glow A", [0.5, 0.36, 1.0]),
+      entry("glowB", "街区光 B", "District glow B", [0.0, 0.74, 1.0]),
     ],
   },
   {
@@ -330,14 +271,11 @@ export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
     slot: "backdrop3d",
     chunk: { key: "backdrop.flagstone", glsl: FLAGSTONE_GLSL },
     palette: [
-      { key: "floor", label: FLOOR, color: [0.082, 0.07, 0.058] },
-      { key: "horizon", label: HORIZON, color: [0.045, 0.038, 0.032] },
-      entry("flagA", "石板 A", "Flags A", [0.096, 0.082, 0.066]),
-      entry("flagB", "石板 B", "Flags B", [0.114, 0.097, 0.077]),
-      entry("joint", "灰缝", "Joints", [0.038, 0.032, 0.026]),
-      entry("rim", "石边", "Worn edges", [0.62, 0.5, 0.34]),
-      entry("dustA", "沙尘 A", "Dust A", [0.96, 0.8, 0.52]),
-      entry("dustB", "沙尘 B", "Dust B", [0.42, 0.8, 0.74]),
+      { key: "floor", label: FLOOR, color: [0.0608, 0.0523, 0.0453] },
+      { key: "horizon", label: HORIZON, color: [0.0364, 0.0314, 0.0272] },
+      entry("flagA", "石面 A", "Stone A", [0.058, 0.05, 0.0432]),
+      entry("flagB", "石面 B", "Stone B", [0.0676, 0.0584, 0.0502]),
+      entry("joint", "灰缝", "Joints", [0.036, 0.031, 0.027]),
     ],
   },
   {

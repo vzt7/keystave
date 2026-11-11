@@ -3942,13 +3942,13 @@ test("Canvas backdrop paints the theme ground inside the Tauri window", async ()
   try {
     const ground3d = recordBackdrop("sky", "3d");
     assert.ok(!ground3d.some((call) => call.startsWith("clear")), "3D ground must not be cleared to the pane");
-    assert.equal(ground3d[0], "fill #142036 0,0,800,600");
+    assert.equal(ground3d[0], "fill #071213 0,0,800,600");
 
     // The 2D canvas follows the theme too: its ground and grid dots come from the theme tokens
     const ground2d = recordBackdrop("sky", "2d");
     assert.ok(!ground2d.some((call) => call.startsWith("clear")), "2D ground must not be cleared to the pane");
-    assert.equal(ground2d[0], "fill #142036 0,0,800,600");
-    assert.ok(ground2d[1].startsWith("fill #212F42 "), "grid dots use canvas.grid");
+    assert.equal(ground2d[0], "fill #071213 0,0,800,600");
+    assert.ok(ground2d[1].startsWith("fill #182324 "), "grid dots use canvas.grid");
     assert.equal(recordBackdrop("studio", "2d")[0], "fill #0E0E10 0,0,800,600");
   } finally {
     globals.window = previousWindow;
@@ -4100,18 +4100,18 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       aliases: ["maquette"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#070B17",
-        "canvas.grid": "#151B28",
+        "canvas.ground": "#0B0E15",
+        "canvas.grid": "#1B1F27",
         "accent.primary": "#5AB8F5",
         "accent.core": "#9DD3FA",
-        "surface.wall": "#0F172A",
-        "surface.wallPrinciple": "#1E1B4B",
-        "surface.deck": "#10172E",
-        "surface.deckPrinciple": "#161B36",
-        "surface.plate3d": "#0F1320",
-        "surface.card": "#0F1320",
-        "surface.cardRaised": "#192231",
-        "caption.pillFill": "rgba(15, 19, 32, 0.86)",
+        "surface.wall": "#151A22",
+        "surface.wallPrinciple": "#142028",
+        "surface.deck": "#161B25",
+        "surface.deckPrinciple": "#16232C",
+        "surface.plate3d": "#11151D",
+        "surface.card": "#11151D",
+        "surface.cardRaised": "#1D222A",
+        "caption.pillFill": "rgba(17, 21, 29, 0.88)",
         "caption.pillStroke": null,
       },
       modules: {
@@ -4130,19 +4130,19 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       aliases: ["glass"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#142036",
-        "canvas.grid": "#212F42",
+        "canvas.ground": "#071213",
+        "canvas.grid": "#182324",
         "accent.primary": "#5CCB8F",
         "accent.core": "#9FE3BE",
-        "surface.wall": "#1B2842",
-        "surface.wallPrinciple": "#1B2842",
-        "surface.deck": "#22314F",
-        "surface.deckPrinciple": "#22314F",
-        "surface.plate3d": "#1B2842",
-        "surface.card": "#1B2842",
-        "surface.cardRaised": "#25364C",
-        "caption.pillFill": "rgba(27, 40, 66, 0.90)",
-        "caption.pillStroke": "rgba(92, 203, 143, 0.24)",
+        "surface.wall": "#111D1F",
+        "surface.wallPrinciple": "#17231B",
+        "surface.deck": "#111F21",
+        "surface.deckPrinciple": "#19261E",
+        "surface.plate3d": "#0D191A",
+        "surface.card": "#0D191A",
+        "surface.cardRaised": "#192527",
+        "caption.pillFill": "rgba(13, 25, 26, 0.90)",
+        "caption.pillStroke": "rgba(92, 203, 143, 0.20)",
       },
       modules: {
         backdrop3d: "topo",
@@ -4160,19 +4160,19 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       aliases: ["tabletop"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#0D0718",
-        "canvas.grid": "#1C1629",
+        "canvas.ground": "#0F0D15",
+        "canvas.grid": "#201E27",
         "accent.primary": "#8F7CFF",
         "accent.core": "#C0B4FF",
-        "surface.wall": "#140E22",
-        "surface.wallPrinciple": "#1B1230",
-        "surface.deck": "#181029",
-        "surface.deckPrinciple": "#1F1535",
-        "surface.plate3d": "#140E22",
-        "surface.card": "#140E22",
-        "surface.cardRaised": "#211A34",
-        "caption.pillFill": "rgba(20, 14, 34, 0.92)",
-        "caption.pillStroke": "rgba(143, 124, 255, 0.28)",
+        "surface.wall": "#1A1822",
+        "surface.wallPrinciple": "#1D1C29",
+        "surface.deck": "#1C1925",
+        "surface.deckPrinciple": "#201F2D",
+        "surface.plate3d": "#16141D",
+        "surface.card": "#16141D",
+        "surface.cardRaised": "#22202A",
+        "caption.pillFill": "rgba(22, 20, 29, 0.92)",
+        "caption.pillStroke": "rgba(143, 124, 255, 0.22)",
       },
       modules: {
         backdrop3d: "motherboard",
@@ -4190,18 +4190,18 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       aliases: ["terrain"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#15120F",
-        "canvas.grid": "#27221C",
+        "canvas.ground": "#130F0C",
+        "canvas.grid": "#24201D",
         "accent.primary": "#2CC5B8",
         "accent.core": "#7FE0D6",
-        "surface.wall": "#2D261F",
-        "surface.wallPrinciple": "#332B20",
-        "surface.deck": "#2F2922",
-        "surface.deckPrinciple": "#362E23",
-        "surface.plate3d": "#251F19",
-        "surface.card": "#251F19",
-        "surface.cardRaised": "#2C2720",
-        "caption.pillFill": "rgba(37, 31, 25, 0.88)",
+        "surface.wall": "#1E1A16",
+        "surface.wallPrinciple": "#231F1A",
+        "surface.deck": "#211C18",
+        "surface.deckPrinciple": "#26231C",
+        "surface.plate3d": "#1A1613",
+        "surface.card": "#1A1613",
+        "surface.cardRaised": "#27221E",
+        "caption.pillFill": "rgba(26, 22, 19, 0.88)",
         "caption.pillStroke": null,
       },
       modules: {
@@ -4267,8 +4267,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   // 4. A FrameTheme blends tokens like the former per-site lerps and cross-dissolves only modules that differ
   const mid = resolveFrameTheme("sky", "cosmos", 0.5);
   assert.equal(mid.blend("accent.primary"), lerpHexColorOklab("#5AB8F5", "#5CCB8F", 0.5));
-  assert.equal(mid.blend("canvas.ground"), lerpHexColorOklab("#070B17", "#142036", 0.5));
-  assert.equal(mid.blend("surface.card"), lerpHexColorOklab("#0F1320", "#1B2842", 0.5));
+  assert.equal(mid.blend("canvas.ground"), lerpHexColorOklab("#0B0E15", "#071213", 0.5));
+  assert.equal(mid.blend("surface.card"), lerpHexColorOklab("#11151D", "#0D191A", 0.5));
   // In OKLab a switch keeps an even lightness; the sRGB midpoint dips darker (metropolis -> oasis accents)
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => {
@@ -4304,8 +4304,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     },
   );
   // Different modules on both sides: each side keeps its own module's values for the renderer to dissolve
-  assert.deepEqual(midStyles.backdropPalette?.[0], [0.048, 0.076, 0.126]);
-  assert.deepEqual(midStyles.prevBackdropPalette?.[0], [0.026, 0.04, 0.084]);
+  assert.deepEqual(midStyles.backdropPalette?.[0], [0.0323, 0.0588, 0.0608]);
+  assert.deepEqual(midStyles.prevBackdropPalette?.[0], [0.0429, 0.05, 0.0649]);
   assert.notEqual(midStyles.slab, midStyles.prevSlab);
   // The edge style cross-fades its numbers and flips its particle halfway
   assert.equal(mid.edgeStyle.particle, "comet");
@@ -4734,7 +4734,7 @@ test("Module params: specs per slot, checks against the module, resolved styles 
     min: 0,
     max: 1,
     step: 0.01,
-    defaultValue: 0.5,
+    defaultValue: 0.44,
   });
   assert.equal(spec("sculpture3d", "plaster", "roughness")?.defaultValue, 0.62);
   assert.equal(spec("edge", "ribbon", "ribbonWidth")?.max, 16);
@@ -4796,7 +4796,7 @@ test("Module params: specs per slot, checks against the module, resolved styles 
 
     const styles = resolveThemeModuleStyles(checked);
     assert.deepEqual(styles.backdropPalette[0], hexToTriple("#102030"));
-    assert.deepEqual(styles.backdropPalette[2], [0.096, 0.082, 0.066], "unset entries keep the module's color");
+    assert.deepEqual(styles.backdropPalette[2], [0.058, 0.05, 0.0432], "unset entries keep the module's color");
     assert.equal(styles.slab.deckOpacity, 1);
     assert.equal(styles.card.radius, 2);
     assert.equal(styles.card.bodyAlpha, 0.55, "the rest comes from the `outline` preset");

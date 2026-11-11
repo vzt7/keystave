@@ -1,7 +1,7 @@
 # Canvas Theme System
 
 - **Owns**: `crates/keystave-core/src/canvas_theme.rs` and [`canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme), [`src/sdf/`](../../apps/desktop/src/sdf) (except `nodeForms.ts`), `src/canvasStyleTypes.ts`, `workbench/settings/themeDraftModel.ts`, `themeSettings.ts`
-- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (slab decks)
+- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (slab decks, calm background)
 - **Related**: [`host-and-ipc.md`](../architecture/host-and-ipc.md) §3 (theme command payloads); [`plugin-kernel.md`](plugin-kernel.md) (`canvas.style` slot); [`domain-modes.md`](domain-modes.md) (layer `mesh_shape`); [`timeline-and-what-if.md`](timeline-and-what-if.md) §5.1 (branch colors); [`DESIGN.md`](../../DESIGN.md) (HUD chrome); [`canvas.md`](canvas.md) (the render passes that read a `FrameTheme`)
 
 A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and what-if branch colors. Themes are data files (five built-ins plus the vault's `.keystave/themes/*.yml`) that the host resolves into a catalog; the HUD reads colors from the resolved theme and draws with the bundled style modules it names.
@@ -125,7 +125,7 @@ A theme names one module per slot; slots combine freely. A file without `edge`, 
 
 | Slot | Drawn by (fallback) | Built-in modules | Source |
 | :--- | :--- | :--- | :--- |
-| `backdrop3d` | WebGL2 world floor (flat `canvas.ground`) | `starchart`, `topo`, `motherboard`, `flagstone`, `dotgrid`; `cloudsea`, `basin` (former `sky`, `oasis` floors) | [`backdropModules.ts`](../../apps/desktop/src/sdf/backdropModules.ts) |
+| `backdrop3d` | WebGL2 world floor (flat `canvas.ground`) | `starchart`, `topo`, `motherboard`, `flagstone`, `dotgrid`; `cloudsea`, `basin` (former `sky`, `oasis` floors, still animated) | [`backdropModules.ts`](../../apps/desktop/src/sdf/backdropModules.ts) |
 | `territory3d` | WebGL2 slab (Canvas2D island in `surface.wall*` / `surface.deck*`) | `indigo`, `slate`, `carbon`, `sandstone`, `graphite`: one `territory.plinth` chunk, five `SdfSlabStyle`s | `territoryModules.ts` |
 | `sculpture3d` | WebGL2 node sculptures (`mesh_family`) | `orrery`, `terrace`, `mainframe`, `obelisk`, `plaster`; `cloud` (former `sky` pedestal) | `sculptureModules.ts` |
 | `mesh_family` | Canvas2D meshes without WebGL2 | `plaster`, `frosted`, `boardgame`, `contour` | [`meshes3d.ts`](../../apps/desktop/src/meshes3d.ts) |
@@ -179,7 +179,7 @@ A `modules` entry can carry params: `territory3d: { use: sandstone, params: { de
 
 | Slot | Params |
 | :--- | :--- |
-| `backdrop3d` | palette colors: `floor`, `horizon`, then `starchart`: `minorGrid`, `majorGrid`, `crosshair`, `pulse`, `starA`, `starB`; `topo`: `lowland`, `upland`, `contour`, `indexContour`, `graticule`; `cloudsea`: `shelfNear`, `shelfFar`, `contourCool`, `contourWarm`, `wind`, `starA`, `starB`; `motherboard`: `plateTint`, `subSeam`, `plateSeam`, `packetX`, `packetY`; `flagstone`: `flagA`, `flagB`, `joint`, `rim`, `dustA`, `dustB`; `basin`: `joint`, `caustic`, `moteA`, `moteB`; `dotgrid`: `dot` |
+| `backdrop3d` | palette colors: `floor`, `horizon`, then `starchart`: `haze`, `majorGrid`, `crosshair`, `starA`, `starB`; `topo`: `lowland`, `upland`, `contour`, `indexContour`, `graticule`; `cloudsea`: `shelfNear`, `shelfFar`, `contourCool`, `contourWarm`, `wind`, `starA`, `starB`; `motherboard`: `subSeam`, `plateSeam`, `glowA`, `glowB`; `flagstone`: `flagA`, `flagB`, `joint`; `basin`: `joint`, `caustic`, `moteA`, `moteB`; `dotgrid`: `dot` |
 | `territory3d` | colors `top`, `topPrinciple`, `side`, `rim`, `rimPrinciple`; `patternWeight` 0–2, `deckOpacity` 0–1 |
 | `sculpture3d` | colors `bodyIdle`, `bodyEmphasis`, `sky`, `ground`; `roughness`, `metallic`, `subsurface` 0–1 |
 | `edge` | `ribbonWidth` 0–16, `ribbonAlpha` 0–1, `coreWidth` 0–3 |
@@ -253,26 +253,32 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 ### 7.1 Principles
 
 1. **Reserved hues**: red (`falsified`, about 16° OKLCH) and amber (`stale`, about 70°) mean the same in every theme; no accent, principle, layer, branch or plugin color sits near them ([`canvas-semantics.md`](canvas-semantics.md)).
-2. **Identity axes**: ground, `backdrop3d` world, `sculpture3d` material and pedestal, `edge` style. Each built-in differs from every other on at least two; the near-black grounds are close (`cosmos` vs `metropolis` ΔE_OK 0.020), so the ground is never the only difference.
+2. **Identity axes**: ground tint, `backdrop3d` world, `sculpture3d` material and pedestal, `edge` style. Each built-in differs from every other on at least two; the grounds are deliberately close (`cosmos` vs `metropolis` ΔE_OK 0.009), so the ground is never the only difference.
 3. **Accent** is distinct per theme, but recognition comes from the world and the sculptures.
 4. **Shared base**: status colors, `tier.principle`, the `DESIGN.md` ink ladder, the branch rule, switch duration and accent mix (§4.1).
+5. **Calm background**: the content carries the color and the motion, so the background stays out of the way.
+   - **Ground**: `canvas.ground` keeps Studio's lightness (OKLCH L within 0.02) with chroma ≤ 0.02, a tint rather than a color. Decks sit 0.04–0.08 L above it and cards 0.02–0.05 L above it, so documents read as stages in every theme. Principle surfaces lean toward the accent hue (Studio and Sandstone Court: warm).
+   - **Floor**: a built-in floor and its decks never animate (no `u_time`). The deck shader holds its cross marks still and runs no light around the rim, so motion on the canvas always means the graph.
+   - **Patterns**: one quiet motif per floor, at a few percent of luminance. Nothing in it looks like a node (no bright points at glyph size), an edge (no bright long lines) or a deck (no rectangles at deck scale with contrast). Every pattern fades out before it crowds (`ksPatternFade`, or `fwidth` for isolines).
+   - **Fog**: the horizon fog starts beyond the scene reach, so a large project's far documents are never dimmed.
+   - **Guards**: `canvasSemanticColors.test.ts` "calm canvas background".
 
 ### 7.2 Themes
 
 | Id (former) | Name | `canvas.ground` | `accent.primary` | `surface.card` | backdrop3d / territory3d / sculpture3d | mesh / props | edge |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `studio`, default | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` |
-| `cosmos` (`maquette`) | 深空星图 Deep Cosmos | `#070B17` cool indigo | `#5AB8F5` sky blue, 240° | `#0F1320` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` |
-| `sky` (`glass`) | 等高线图 Contour Map | `#142036` dusk slate, lightest | `#5CCB8F` jade, 157° | `#1B2842` | `topo` / `slate` / `terrace` | `frosted` / `survey` | `ribbon` |
-| `metropolis` (`tabletop`) | 赛博夜城 Cyber Metropolis | `#0D0718` violet-black | `#8F7CFF` violet, 287° | `#140E22` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` |
-| `oasis` (`terrain`) | 砂岩石庭 Sandstone Court | `#15120F` warm stone | `#2CC5B8` verdigris, 186° | `#251F19` sandstone | `flagstone` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` |
+| `cosmos` (`maquette`) | 深空星图 Deep Cosmos | `#0B0E15` indigo tint | `#5AB8F5` sky blue, 240° | `#11151D` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` |
+| `sky` (`glass`) | 等高线图 Contour Map | `#071213` petrol tint | `#5CCB8F` jade, 157° | `#0D191A` | `topo` / `slate` / `terrace` | `frosted` / `survey` | `ribbon` |
+| `metropolis` (`tabletop`) | 赛博夜城 Cyber Metropolis | `#0F0D15` violet tint | `#8F7CFF` violet, 287° | `#16141D` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` |
+| `oasis` (`terrain`) | 砂岩石庭 Sandstone Court | `#130F0C` warm stone tint | `#2CC5B8` verdigris, 186° | `#1A1613` | `flagstone` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` |
 
 Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; every theme draws the §5.4 forms):
-- **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.
-- **`cosmos`**: indigo star-chart table with fine and major grids, crosshairs, pulses along the grid and pinpoint stars; indigo plinths (deck 0.45), cyan trim (ivory on principle territories, as in every slab module). Brushed-titanium forms on an octagonal instrument plate inside a dial ring.
-- **`sky`**: a still topographic sheet: isolines of a rolling terrain that rises toward the documents, a brighter index contour every fifth line, lowland-to-upland tint and a faint graticule; slate plinths with jade trim, a calmer deck pattern (0.28) and firmer deck (0.44). Matte celadon forms on a stepped contour terrace; a benchmark disc and a scale bar on the deck corners.
-- **`metropolis`**: violet-black motherboard plates and seams, violet and cyan packets on the buses, breathing vias; violet-carbon plinths with the same calmer pattern. Slate-violet ceramic forms on a square circuit plate with a trace frame.
-- **`oasis`**: a dry court of running-bond sandstone flags, each its own tone, with dark mortar joints, worn rims and a little drifting dust; sandstone plinths (deck 0.5) with verdigris trim. Sandstone forms on a two-step plinth; a sunken step and a stone paver on the deck corners.
+- **`studio`**: flat graphite floor with a dot grid that fades out when zoomed far out, and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.
+- **`cosmos`**: a still star chart. A deep haze that changes only over thousands of units, a sparse chart grid with small fiducial crosses, and a few dim stars that show only up close. Indigo-tinted plinths (deck 0.42), cyan trim (ivory on principle territories, as in every slab module). Brushed-titanium forms on an octagonal instrument plate inside a dial ring.
+- **`sky`**: a still topographic sheet in petrol: faint isolines of a rolling terrain that rises toward the documents, a slightly firmer index contour every fifth line, a light lowland-to-upland tint and a sparse graticule. Slate plinths with jade trim (pattern 0.28, deck 0.42). Matte celadon forms on a stepped contour terrace; a benchmark disc and a scale bar on the deck corners.
+- **`metropolis`**: a night city plan seen from far above: faint violet avenues and streets over a violet and cyan glow that changes only across whole districts. Violet-carbon plinths (pattern 0.28, deck 0.42). Slate-violet ceramic forms on a square circuit plate with a trace frame.
+- **`oasis`**: a honed sandstone floor: a slow mottle between two stone tones, and large running-bond flags whose hairline joints show only up close. Sandstone plinths (deck 0.44) with verdigris trim. Sandstone forms on a two-step plinth; a sunken step and a stone paver on the deck corners.
 
 ### 7.3 Auto branch palettes
 

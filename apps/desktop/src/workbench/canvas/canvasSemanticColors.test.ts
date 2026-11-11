@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
+import { BUILTIN_BACKDROP_MODULES } from "../../sdf/backdropModules.ts";
+import { BUILTIN_SCULPTURE_MODULES } from "../../sdf/sculptureModules.ts";
 import { BUILTIN_TERRITORY_MODULES } from "../../sdf/territoryModules.ts";
+import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 import {
   COGNITIVE_LAYER_COLORS,
   resolveCognitiveLayerAccentColor,
@@ -20,6 +23,7 @@ import {
   type CanvasEdgeHighlightProfileInput,
 } from "./edgeStyling.ts";
 import { hexToOklab } from "./theme/themeColor.ts";
+import { listCanvasThemes } from "./theme/themeRegistry.ts";
 
 const STALE = "#F59E0B";
 const FALSIFIED = "#F43F5E";
@@ -108,6 +112,54 @@ describe("territory decks", () => {
   it("are opaque enough for an island to read against the floor", () => {
     for (const module of BUILTIN_TERRITORY_MODULES) {
       assert.ok(module.style.deckOpacity >= 0.4, `${module.id} deckOpacity ${module.style.deckOpacity}`);
+    }
+  });
+});
+
+describe("calm canvas background", () => {
+  const builtins = listCanvasThemes().filter((theme) => theme.source === "builtin");
+  const lightness = (hex: string) => hexToOklab(hex)[0];
+  const chroma = (hex: string) => {
+    const [, a, b] = hexToOklab(hex);
+    return Math.hypot(a, b);
+  };
+
+  it("keeps every built-in floor and deck still, so motion on the canvas always means the graph", () => {
+    for (const theme of builtins) {
+      const backdrop = BUILTIN_BACKDROP_MODULES.find((module) => module.id === theme.modules.backdrop3d);
+      assert.ok(backdrop, `${theme.id} names a bundled backdrop3d module`);
+      assert.ok(!backdrop.chunk.glsl.includes("u_time"), `${theme.id} floor ${backdrop.id} animates`);
+    }
+    const shaders = buildSdfFragmentShaders([
+      ...BUILTIN_BACKDROP_MODULES,
+      ...BUILTIN_TERRITORY_MODULES,
+      ...BUILTIN_SCULPTURE_MODULES,
+    ]);
+    assert.equal(shaders.slab.split("u_time").length - 1, 1, "the deck shader only declares u_time");
+  });
+
+  it("fades every built-in floor pattern before it crowds into moire", () => {
+    for (const theme of builtins) {
+      const glsl = BUILTIN_BACKDROP_MODULES.find((module) => module.id === theme.modules.backdrop3d)!.chunk.glsl;
+      assert.ok(glsl.includes("ksPatternFade") || glsl.includes("fwidth"), `${theme.id} floor never fades`);
+    }
+  });
+
+  it("gives every built-in a near-neutral ground at Studio's lightness, with decks a step above it", () => {
+    const studio = builtins.find((theme) => theme.id === "studio")!;
+    for (const theme of builtins) {
+      const ground = theme.tokens["canvas.ground"]!;
+      const deck = theme.tokens["surface.deck"]!;
+      const card = theme.tokens["surface.card"]!;
+      assert.ok(chroma(ground) <= 0.02, `${theme.id} ground ${ground} is too colorful`);
+      assert.ok(
+        Math.abs(lightness(ground) - lightness(studio.tokens["canvas.ground"]!)) <= 0.02,
+        `${theme.id} ground ${ground} strays from Studio's lightness`,
+      );
+      const deckStep = lightness(deck) - lightness(ground);
+      const cardStep = lightness(card) - lightness(ground);
+      assert.ok(deckStep >= 0.04 && deckStep <= 0.08, `${theme.id} deck ${deck} step ${deckStep.toFixed(3)}`);
+      assert.ok(cardStep >= 0.02 && cardStep <= 0.05, `${theme.id} card ${card} step ${cardStep.toFixed(3)}`);
     }
   });
 });

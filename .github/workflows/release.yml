@@ -2,15 +2,10 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v[0-9]*.[0-9]*.[0-9]*'
+    branches:
+      - main
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Optional tag to release (leave empty to auto-detect latest unreleased v* tag)'
-        required: false
-        type: string
-        default: ''
       draft:
         description: 'Keep GitHub Release as draft instead of auto-publishing'
         required: false
@@ -26,7 +21,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref_name }}-${{ inputs.tag || 'auto' }}
+  group: release-main
   cancel-in-progress: false
 
 env:
@@ -34,79 +29,51 @@ env:
 
 jobs:
   prepare-release:
-    name: Detect Unreleased Tag & Prepare Draft
+    name: Check package.json Version & Prepare Draft
     runs-on: ubuntu-24.04
     outputs:
       should_release: ${{ steps.meta.outputs.should_release }}
-      checkout_ref: ${{ steps.meta.outputs.checkout_ref }}
+      target_sha: ${{ steps.meta.outputs.target_sha }}
       release_id: ${{ steps.meta.outputs.release_id }}
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
     steps:
-      - name: Checkout repository with tags
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Check version tags & prepare Draft GitHub Release
+      - name: Detect unreleased package.json version & prepare Draft Release
         id: meta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_TAG: ${{ inputs.tag }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
 
-          SEMVER_TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${INPUT_TAG}" ]]; then
-            TAG="${INPUT_TAG}"
-            [[ "${TAG}" == v* ]] || TAG="v${TAG}"
-          else
-            TAG="$(
-              git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname \
-                | grep -E "${SEMVER_TAG_RE}" \
-                | head -n 1 || true
-            )"
-            if [[ -z "${TAG}" ]]; then
-              echo "No SemVer git tags (vX.Y.Z) found in repository; skipping release."
-              echo "should_release=false" >> "${GITHUB_OUTPUT}"
-              exit 0
-            fi
-          fi
-
-          if [[ ! "${TAG}" =~ ${SEMVER_TAG_RE} ]]; then
-            echo "Tag '${TAG}' is not a valid SemVer tag (expected vX.Y.Z); skipping."
-            echo "should_release=false" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
+          VERSION="$(python3 scripts/check-version.py --print)"
+          TAG="v${VERSION}"
 
           PUBLISHED_URL="$(
             gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
               --jq "[.[] | select(.tag_name == \"${TAG}\" and .draft == false)][0].html_url // empty"
           )"
           if [[ -n "${PUBLISHED_URL}" ]]; then
-            echo "Release ${TAG} is already published (${PUBLISHED_URL}); skipping."
+            echo "Version ${VERSION} (${TAG}) is already published (${PUBLISHED_URL}); skipping."
             echo "should_release=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
           if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-            CHECKOUT_REF="refs/tags/${TAG}"
-            TARGET_SHA="$(git rev-list -n 1 "${CHECKOUT_REF}")"
-            git checkout --detach "${CHECKOUT_REF}"
+            TARGET_SHA="$(git rev-list -n 1 "refs/tags/${TAG}")"
+            git checkout --detach "${TARGET_SHA}"
           else
-            CHECKOUT_REF="${GITHUB_SHA}"
             TARGET_SHA="${GITHUB_SHA}"
           fi
 
           python3 scripts/check-docs.py
-          VERSION="${TAG#v}"
-          python3 scripts/check-version.py --set "${VERSION}"
-          python3 scripts/check-version.py --tag "${TAG}"
+          python3 scripts/check-version.py --sync
 
           if [[ "${INPUT_PRERELEASE}" == "true" ]] || [[ "${VERSION}" == *-* ]]; then
             IS_PRERELEASE="true"
@@ -172,7 +139,7 @@ jobs:
 
           {
             echo "should_release=true"
-            echo "checkout_ref=${CHECKOUT_REF}"
+            echo "target_sha=${TARGET_SHA}"
             echo "release_id=${RELEASE_ID}"
             echo "tag=${TAG}"
             echo "version=${VERSION}"
@@ -219,10 +186,10 @@ jobs:
             tauri_args: --target aarch64-unknown-linux-gnu
             archive_ext: tar.gz
     steps:
-      - name: Checkout tagged release commit
+      - name: Checkout target commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare-release.outputs.checkout_ref }}
+          ref: ${{ needs.prepare-release.outputs.target_sha }}
 
       - name: Install Linux system dependencies
         if: startsWith(matrix.os, 'ubuntu-')
@@ -263,7 +230,7 @@ jobs:
           shared-key: release-${{ matrix.label }}
           cache-on-failure: true
 
-      - name: Sync manifest version to release tag
+      - name: Sync all manifests from package.json version
         env:
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: python3 scripts/check-version.py --set "${VERSION}"
@@ -352,17 +319,18 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    name: Checksums & Publish Release
+    name: Tag, Checksums & Publish Release
     needs:
       - prepare-release
       - build-artifacts
     if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - name: Generate SHA256SUMS.txt & Publish Release
+      - name: Generate SHA256SUMS.txt, Create Git Tag & Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+          TARGET_SHA: ${{ needs.prepare-release.outputs.target_sha }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
           IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
           KEEP_DRAFT: ${{ inputs.draft }}
@@ -405,6 +373,16 @@ jobs:
           if [[ "${KEEP_DRAFT}" == "true" ]]; then
             echo "Release ${TAG} kept as draft per workflow input."
           else
+            if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f ref="refs/tags/${TAG}" \
+                -f sha="${TARGET_SHA}" \
+                > /dev/null
+              echo "Created git tag ${TAG} -> ${TARGET_SHA}"
+            else
+              echo "Git tag ${TAG} already exists."
+            fi
+
             MAKE_LATEST="true"
             if [[ "${IS_PRERELEASE}" == "true" ]]; then
               MAKE_LATEST="false"

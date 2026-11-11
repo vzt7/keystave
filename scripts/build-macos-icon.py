@@ -273,7 +273,7 @@ def main() -> int:
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key><string>Keystave</string>
-  <key>CFBundleIdentifier</key><string>dev.keystave.iconhost</string>
+  <key>CFBundleIdentifier</key><string>app.keystave.iconhost</string>
   <key>CFBundleName</key><string>Keystave</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>

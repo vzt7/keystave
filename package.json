@@ -1,6 +1,13 @@
 {
   "name": "keystave-workspace",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "vzt7 <vzt7.zed@gmail.com>",
+  "homepage": "https://keystave.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vzt7/keystave.git"
+  },
   "packageManager": "pnpm@10.25.0",
   "scripts": {
     "dev": "pnpm --silent --filter @keystave/desktop dev",

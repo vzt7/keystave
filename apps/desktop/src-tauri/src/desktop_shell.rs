@@ -27,7 +27,7 @@ use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "keystave-epistemic-court-tray";
-const WINDOW_TITLE: &str = "Keystave — Bi-Temporal Case Vault & 120fps wgpu Workbench";
+const WINDOW_TITLE: &str = "Keystave";
 const SYNC_WEBVIEW_JS: &str = "window.__ksSyncStateFromTray && window.__ksSyncStateFromTray();";
 const OPEN_MCP_SETTINGS_JS: &str =
     "window.__ksOpenMcpSettingsFromTray && window.__ksOpenMcpSettingsFromTray();";

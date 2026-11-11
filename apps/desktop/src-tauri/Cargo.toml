@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Local-first causal memory and 2D/3D spatial timeline workbench for humans and AI agents"
 
 [build-dependencies]

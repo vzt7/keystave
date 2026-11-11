@@ -11,7 +11,9 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
-authors = ["Keystave Contributors"]
+authors = ["vzt7 <vzt7.zed@gmail.com>"]
+homepage = "https://keystave.app"
+repository = "https://github.com/vzt7/keystave"
 
 [workspace.dependencies]
 anyhow = "1.0"

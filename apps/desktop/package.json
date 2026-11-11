@@ -1,6 +1,8 @@
 {
   "name": "@keystave/desktop",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "vzt7 <vzt7.zed@gmail.com>",
   "type": "module",
   "imports": {
     "#components/*": "./src/components/*.tsx",

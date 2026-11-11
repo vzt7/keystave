@@ -25,6 +25,3 @@ modules:
   mesh_family: contour
   territory_props: courtyard
   edge: solid
-fx:
-  bloom: 0.28
-  dof: 0.18

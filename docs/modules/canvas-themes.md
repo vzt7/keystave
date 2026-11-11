@@ -23,7 +23,7 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 
 `CanvasThemeCatalog::load` layers the primary root's `.keystave/themes/*.yml` over the built-ins (§4.1), validates every theme (§6.2) and returns `{ themes, diagnostics, revision }`. `WorkbenchController` holds the catalog and, on every `snapshot_revisions` / `snapshot_state` call, compares the folder fingerprint (`themes_dir_signature`: names, sizes, mtimes); on a change it reloads and re-applies the active theme, or the default if that file is gone or broken. The vault watcher reports only Markdown documents, so it plays no part.
 
-`SceneView` holds the active theme as `VisualTheme` (ground, accent-derived colors, `surface.deck`, `mesh_family`, `fx`), with no GPU state.
+`SceneView` holds the active theme as `VisualTheme` (ground, accent-derived colors, `surface.deck`, `mesh_family`), with no GPU state.
 
 ### 2.2 HUD runtime
 
@@ -82,8 +82,6 @@ modules:                   # module ids per slot: §5.1
   edge: ribbon
   card: { use: outline, params: { radius: 2 } }   # params: §5.6
   # `sdf_world: oasis` sets backdrop3d / territory3d / sculpture3d to that world's modules
-fx:
-  bloom: 0.40
 ```
 
 An entry may also be `{ params: {...} }` to tune the module the theme inherits. Plugin modules are named the same way.
@@ -111,11 +109,11 @@ An entry may also be `{ params: {...} }` to tune the module the theme inherits. 
 
 `DERIVED_TOKENS` fills a derived token a file leaves out. Not tokens: the status colors (rule 4); edge colors (positive edges follow their nodes, negative and dimmed ones the status colors; the look is the `edge` module); the particle speed (`EDGE_PARTICLE_SPEED`, shared so particles do not jump during a switch). Module-specific looks are module params (§5.6).
 
-`fx` (`bloom` 0–1.5, `dof` 0–1) is validated and carried in the snapshot and `VisualTheme`, but no canvas pass draws bloom or depth of field.
+A file may still carry the retired `fx` (bloom, depth of field): it loads with a warning, no canvas pass ever drew it, and saving the theme drops it.
 
 ### 4.4 Legacy files and id aliases
 
-- **Legacy files** (schema-less, from older `Vault::init` versions): a byte-identical copy of a `LEGACY_V0_THEME_TEMPLATES` entry is skipped. An edited one is migrated in memory with a warning: `background_color` → `canvas.ground`, `bloom_intensity` / `dof_aperture` → `fx`, edge colors dropped. With a built-in's id it `extends` that built-in; with its own id it `extends` the built-in with the nearest ground in OKLab and takes `positive_edge_color` as `accent.primary` if that passes §6.2.
+- **Legacy files** (schema-less, from older `Vault::init` versions): a byte-identical copy of a `LEGACY_V0_THEME_TEMPLATES` entry is skipped. An edited one is migrated in memory with a warning: `background_color` → `canvas.ground`; its bloom, depth of field and edge colors are dropped. With a built-in's id it `extends` that built-in; with its own id it `extends` the built-in with the nearest ground in OKLab and takes `positive_edge_color` as `accent.primary` if that passes §6.2.
 - **Id aliases** (`THEME_ID_ALIASES`): `maquette` → `cosmos`, `glass` → `sky`, `tabletop` → `metropolis`, `terrain` → `oasis`. `canonical_canvas_theme_id` maps them wherever an id is read: catalog lookup (so `default_theme` and `set_visual_theme`), `extends`, and a vault file's own `id` (with a rename warning).
 - `ResolvedCanvasTheme.aliases` lets the HUD's `getCanvasTheme` accept them too. `set_visual_theme` replies with the current id; `config.toml` keeps a former id until the next switch.
 
@@ -195,9 +193,9 @@ Shader colors are linear values before tone mapping, written as hex with each ch
 
 ### 6.1 Resolution pipeline
 
-1. Parse the presets and vault files. Errors: unknown top-level keys, a second file with the same id, a non-slug module id, bad params. Warnings: unknown tokens, slots and fx keys, an `i18n_key` in a vault file.
+1. Parse the presets and vault files. Errors: unknown top-level keys, a second file with the same id, a non-slug module id, bad params. Warnings: unknown tokens and slots, the retired `fx`, an `i18n_key` in a vault file.
 2. Skip untouched legacy templates, migrate edited ones (§4.4).
-3. Resolve `extends` (at most 4 steps; a cycle or a missing parent is an error), merge tokens, modules, params and fx, then fill `MODULE_DEFAULTS`, `SHARED_TOKEN_DEFAULTS` and `DERIVED_TOKENS`. `name` and `i18n_key` are not inherited; a theme without `name` is named by its id.
+3. Resolve `extends` (at most 4 steps; a cycle or a missing parent is an error), merge tokens, modules and params, then fill `MODULE_DEFAULTS`, `SHARED_TOKEN_DEFAULTS` and `DERIVED_TOKENS`. `name` and `i18n_key` are not inherited; a theme without `name` is named by its id.
 4. Validate (§6.2). An error drops the theme with a diagnostic (a replaced built-in stays).
 5. Emit built-ins in order (each possibly replaced), then vault-only themes by id, with a content `revision` hash.
 
@@ -211,9 +209,9 @@ Shader colors are linear values before tone mapping, written as hex with each ch
 | each explicit `branch.palette` color vs the status colors, `accent.primary`, `tier.principle` | ΔE_OK ≥ 0.07 and hue gap ≥ 30° |
 | explicit branch colors pairwise | ΔE_OK ≥ 0.05 |
 | `ink.body` / `ink.muted` on `surface.card` | WCAG contrast ≥ 7:1 / ≥ 4.5:1 |
-| number tokens, `fx` | the ranges in §4.3 |
+| number tokens | the ranges in §4.3 |
 | `id`; `name` (`zh`, `en`) | lower-case slug of letters, digits, `-`, `_`, ≤ 40 characters, equal to the file name; plain text, ≤ 40 characters |
-| completeness | every token, slot and fx key present after `extends`; only `caption.pillStroke` may be `null` |
+| completeness | every token and slot present after `extends`; only `caption.pillStroke` may be `null` |
 
 `branch.palette: auto` meets the branch rules by construction; `workbench.test.ts` checks the HUD fallback `WHAT_IF_BRANCH_PALETTES` the same way.
 
@@ -261,13 +259,13 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 
 ### 7.2 Themes
 
-| Id (former) | Name | `canvas.ground` | `accent.primary` | `surface.card` | backdrop3d / territory3d / sculpture3d | mesh / props | edge | fx |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `studio`, default | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` | 0, 0 |
-| `cosmos` (`maquette`) | 深空星图 Deep Cosmos | `#070B17` cool indigo | `#5AB8F5` sky blue, 240° | `#0F1320` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` | 0.50, 0.26 |
-| `sky` (`glass`) | 天空浮岛 Celestial Sky | `#142036` dusk slate, lightest | `#5CCB8F` jade, 157° | `#1B2842` | `cloudsea` / `slate` / `cloud` | `frosted` / `bonsai` | `ribbon` | 0.42, 0.34 |
-| `metropolis` (`tabletop`) | 赛博夜城 Cyber Metropolis | `#0D0718` violet-black | `#8F7CFF` violet, 287° | `#140E22` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` | 0.70, 0.20 |
-| `oasis` (`terrain`) | 纪念碑绿洲 Monument Oasis | `#09191A` lagoon teal | `#2CC5B8` turquoise, 186° | `#251F19` sandstone | `basin` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` | 0.28, 0.18 |
+| Id (former) | Name | `canvas.ground` | `accent.primary` | `surface.card` | backdrop3d / territory3d / sculpture3d | mesh / props | edge |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `studio`, default | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` |
+| `cosmos` (`maquette`) | 深空星图 Deep Cosmos | `#070B17` cool indigo | `#5AB8F5` sky blue, 240° | `#0F1320` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` |
+| `sky` (`glass`) | 天空浮岛 Celestial Sky | `#142036` dusk slate, lightest | `#5CCB8F` jade, 157° | `#1B2842` | `cloudsea` / `slate` / `cloud` | `frosted` / `bonsai` | `ribbon` |
+| `metropolis` (`tabletop`) | 赛博夜城 Cyber Metropolis | `#0D0718` violet-black | `#8F7CFF` violet, 287° | `#140E22` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` |
+| `oasis` (`terrain`) | 纪念碑绿洲 Monument Oasis | `#09191A` lagoon teal | `#2CC5B8` turquoise, 186° | `#251F19` sandstone | `basin` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` |
 
 Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; every theme draws the §5.4 forms):
 - **`studio`**: flat graphite floor with a dot grid and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.

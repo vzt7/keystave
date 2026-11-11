@@ -25,6 +25,3 @@ modules:
   mesh_family: plaster
   territory_props: astrolabe
   edge: filament
-fx:
-  bloom: 0.50
-  dof: 0.26

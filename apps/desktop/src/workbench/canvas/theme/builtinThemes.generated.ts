@@ -46,10 +46,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "card": "obsidian"
     },
     "module_params": {},
-    "fx": {
-      "bloom": 0.0,
-      "dof": 0.0
-    },
     "branch_palette": [
       {
         "accent": "#A7B541",
@@ -134,10 +130,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "card": "obsidian"
     },
     "module_params": {},
-    "fx": {
-      "bloom": 0.5,
-      "dof": 0.26
-    },
     "branch_palette": [
       {
         "accent": "#A7B541",
@@ -222,10 +214,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "card": "obsidian"
     },
     "module_params": {},
-    "fx": {
-      "bloom": 0.42,
-      "dof": 0.34
-    },
     "branch_palette": [
       {
         "accent": "#A7B541",
@@ -310,10 +298,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "card": "obsidian"
     },
     "module_params": {},
-    "fx": {
-      "bloom": 0.7,
-      "dof": 0.2
-    },
     "branch_palette": [
       {
         "accent": "#99B94E",
@@ -398,10 +382,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "card": "obsidian"
     },
     "module_params": {},
-    "fx": {
-      "bloom": 0.28,
-      "dof": 0.18
-    },
     "branch_palette": [
       {
         "accent": "#91BB54",

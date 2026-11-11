@@ -25,6 +25,3 @@ modules:
   mesh_family: frosted
   territory_props: bonsai
   edge: ribbon
-fx:
-  bloom: 0.42
-  dof: 0.34

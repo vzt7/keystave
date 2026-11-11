@@ -108,8 +108,6 @@ export interface CanvasThemeManifest {
   readonly modules: CanvasThemeModules;
   /** Params for the module of each slot, merged along `extends`; only slots that set any. */
   readonly module_params: CanvasThemeModuleParams;
-  /** Bloom and depth-of-field strengths; validated and carried, but no canvas pass draws them. */
-  readonly fx: { readonly bloom: number; readonly dof: number };
   /** What-if branch colors in assignment order (`branch.palette` resolved by the host). */
   readonly branch_palette: readonly CanvasThemeBranchSwatch[];
 }

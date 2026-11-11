@@ -28,7 +28,7 @@ pub use ast::{
 pub use canvas_theme::{
     delete_vault_theme, rename_vault_theme, save_vault_theme, themes_dir_signature,
     CanvasThemeBranchSwatch, CanvasThemeCatalog, CanvasThemeDiagnostic, CanvasThemeDiagnosticLevel,
-    CanvasThemeDraft, CanvasThemeFx, CanvasThemeModuleParams, CanvasThemeModules, CanvasThemeName,
+    CanvasThemeDraft, CanvasThemeModuleParams, CanvasThemeModules, CanvasThemeName,
     CanvasThemeParam, CanvasThemeSource, ResolvedCanvasTheme, DEFAULT_CANVAS_THEME_ID,
 };
 pub use clock::{local_today, resolve_recorded_at};

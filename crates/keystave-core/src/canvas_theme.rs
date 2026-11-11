@@ -180,7 +180,6 @@ const SDF_WORLD_PRESETS: [(&str, [&str; 3]); 5] = [
     ("studio", ["dotgrid", "graphite", "plaster"]),
 ];
 const SDF_WORLD_SLOTS: [&str; 3] = ["backdrop3d", "territory3d", "sculpture3d"];
-const FX_RANGES: [(&str, f32, f32); 2] = [("bloom", 0.0, 1.5), ("dof", 0.0, 1.0)];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanvasThemeName {
@@ -219,13 +218,7 @@ pub struct CanvasThemeBranchSwatch {
     pub header_tint: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CanvasThemeFx {
-    pub bloom: f32,
-    pub dof: f32,
-}
-
-/// A theme with its `extends` chain merged and every token, module and fx value present.
+/// A theme with its `extends` chain merged and every token and module present.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedCanvasTheme {
     pub id: String,
@@ -240,7 +233,6 @@ pub struct ResolvedCanvasTheme {
     /// Params set for the module of each slot, merged along `extends` (only slots that set any).
     #[serde(default)]
     pub module_params: BTreeMap<String, CanvasThemeModuleParams>,
-    pub fx: CanvasThemeFx,
     /// The what-if branch colors resolved from `branch.palette`, in assignment order.
     pub branch_palette: Vec<CanvasThemeBranchSwatch>,
 }
@@ -412,7 +404,6 @@ struct ThemeLayer {
     modules: BTreeMap<String, String>,
     /// Params by slot; a slot without a module here applies them to the inherited module.
     module_params: BTreeMap<String, CanvasThemeModuleParams>,
-    fx: BTreeMap<String, f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -430,8 +421,9 @@ struct ThemeFileV1 {
     tokens: BTreeMap<String, serde_yaml::Value>,
     #[serde(default)]
     modules: BTreeMap<String, ModuleEntryField>,
+    /// Bloom and depth of field from before the canvas drew neither: read so older files still load.
     #[serde(default)]
-    fx: BTreeMap<String, f32>,
+    fx: Option<serde_yaml::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -450,10 +442,6 @@ struct LegacyThemeFileV0 {
     background_color: String,
     #[serde(default)]
     positive_edge_color: Option<String>,
-    #[serde(default)]
-    bloom_intensity: Option<f32>,
-    #[serde(default)]
-    dof_aperture: Option<f32>,
 }
 
 fn builtin_layers(diagnostics: &mut Vec<CanvasThemeDiagnostic>) -> BTreeMap<String, ThemeLayer> {
@@ -684,16 +672,8 @@ fn parse_layer(
         }
         modules.insert(slot, module);
     }
-    let mut fx = BTreeMap::new();
-    for (key, value) in parsed.fx {
-        let Some((_, min, max)) = FX_RANGES.iter().find(|(name, _, _)| *name == key) else {
-            warn(format!("unknown fx `{key}` was ignored"));
-            continue;
-        };
-        if !(value.is_finite() && (*min..=*max).contains(&value)) {
-            return Err(format!("fx `{key}` must be between {min} and {max}"));
-        }
-        fx.insert(key, value);
+    if parsed.fx.is_some() {
+        warn("`fx` is no longer used: no canvas pass draws bloom or depth of field".to_string());
     }
     let extends = parsed
         .extends
@@ -708,14 +688,13 @@ fn parse_layer(
         tokens,
         modules,
         module_params,
-        fx,
     }))
 }
 
 /// How far a migrated legacy accent moves towards white for `accent.core` (the built-ins' ratio).
 const LEGACY_ACCENT_CORE_MIX: f64 = 0.4;
 
-/// Maps a modified legacy file onto schema 1, keeping the ground and fx.
+/// Maps a modified legacy file onto schema 1, keeping the ground.
 ///
 /// A file with a built-in's id (or former id) overrides that built-in. Its edge colors were the old
 /// offscreen wgpu renderer's, so only the ground changes. A file with its own id describes a whole
@@ -783,20 +762,6 @@ fn migrate_legacy(
         ),
     );
 
-    let mut fx = BTreeMap::new();
-    for (key, value) in [
-        ("bloom", legacy.bloom_intensity),
-        ("dof", legacy.dof_aperture),
-    ] {
-        if let Some(value) = value {
-            let (_, min, max) = FX_RANGES
-                .iter()
-                .find(|(name, _, _)| *name == key)
-                .copied()
-                .unwrap_or((key, 0.0, 1.0));
-            fx.insert(key.to_string(), value.clamp(min, max));
-        }
-    }
     let name = legacy.name.map(|text| CanvasThemeName {
         zh: text.clone(),
         en: text,
@@ -811,7 +776,6 @@ fn migrate_legacy(
         tokens,
         modules: BTreeMap::new(),
         module_params: BTreeMap::new(),
-        fx,
     })
 }
 
@@ -914,7 +878,6 @@ fn resolve_layer(
     let mut tokens = BTreeMap::new();
     let mut modules = BTreeMap::new();
     let mut module_params: BTreeMap<String, CanvasThemeModuleParams> = BTreeMap::new();
-    let mut fx = BTreeMap::new();
     for ancestor in chain.iter().rev() {
         tokens.extend(ancestor.tokens.clone());
         // Params belong to the module they were written for: a layer that switches a slot to another
@@ -930,7 +893,6 @@ fn resolve_layer(
                 .or_default()
                 .extend(params.clone());
         }
-        fx.extend(ancestor.fx.clone());
     }
     for (slot, module) in MODULE_DEFAULTS {
         modules
@@ -961,12 +923,6 @@ fn resolve_layer(
                 .iter()
                 .filter(|slot| !modules.contains_key(**slot))
                 .map(|slot| format!("module `{slot}`")),
-        )
-        .chain(
-            FX_RANGES
-                .iter()
-                .filter(|(key, _, _)| !fx.contains_key(*key))
-                .map(|(key, _, _)| format!("fx `{key}`")),
         )
         .collect();
     if !missing.is_empty() {
@@ -1016,10 +972,6 @@ fn resolve_layer(
             card: module("card"),
         },
         module_params,
-        fx: CanvasThemeFx {
-            bloom: fx.get("bloom").copied().unwrap_or_default(),
-            dof: fx.get("dof").copied().unwrap_or_default(),
-        },
         branch_palette,
     })
 }
@@ -1560,13 +1512,22 @@ modules:
         assert_eq!(night.modules.territory3d, "sandstone");
         assert_eq!(night.modules.sculpture3d, "obelisk");
         assert_eq!(night.modules.mesh_family, "plaster");
+    }
+
+    #[test]
+    fn a_file_with_the_retired_fx_still_loads_with_a_warning() {
+        let tmp = vault_with(&[(
+            "dusk.yml",
+            "schema: 1\nid: dusk\nextends: studio\nfx:\n  bloom: 4\n  dof: 0.2\n",
+        )]);
+        let catalog = CanvasThemeCatalog::load(tmp.path());
         assert_eq!(
-            night.fx,
-            CanvasThemeFx {
-                bloom: 0.5,
-                dof: 0.26
-            }
+            catalog.get("dusk").map(|t| t.source),
+            Some(CanvasThemeSource::Vault)
         );
+        assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "dusk"
+            && d.level == CanvasThemeDiagnosticLevel::Warning
+            && d.message.contains("`fx` is no longer used")));
     }
 
     #[test]
@@ -1586,7 +1547,7 @@ modules:
 
     #[test]
     fn broken_files_are_reported_and_keep_the_builtin() {
-        let cases: [(&str, &str, &str); 21] = [
+        let cases: [(&str, &str, &str); 20] = [
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  accent.primary: \"#F5A00C\"\n", "stale"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  tier.principle: \"#E8A33C\"\n", "`tier.principle` #E8A33C reads too close to the `stale`"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  canvas.ground: \"red; background: url(x)\"\n", "must be"),
@@ -1595,7 +1556,6 @@ modules:
             ("sky", "schema: 1\nid: sky\ntokens:\n  canvas.ground: \"#000000\"\n", "missing"),
             ("sky", "schema: 1\nid: sky\nextends: nope\n", "names no theme"),
             ("sky", "schema: 2\nid: sky\nextends: sky\n", "unsupported schema"),
-            ("sky", "schema: 1\nid: sky\nextends: sky\nfx:\n  bloom: 4\n", "between"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ncolour: x\n", "schema 1 theme file"),
             ("sky", "schema: 1\nid: other\nextends: sky\n", "file name"),
             ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  backdrop3d: \"Cos mos\"\n", "lower-case id"),
@@ -1672,9 +1632,6 @@ modules:
   sdf_world: studio
   mesh_family: plaster
   territory_props: none
-fx:
-  bloom: 0
-  dof: 0
 "##;
         let tmp = vault_with(&[("standalone.yml", body)]);
         let catalog = CanvasThemeCatalog::load(tmp.path());

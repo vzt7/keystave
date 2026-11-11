@@ -39,7 +39,6 @@ pub(super) struct ThemeFileBody {
     pub(super) tokens: BTreeMap<String, Option<String>>,
     pub(super) modules: BTreeMap<String, String>,
     pub(super) module_params: BTreeMap<String, CanvasThemeModuleParams>,
-    pub(super) fx: BTreeMap<String, f32>,
 }
 
 impl ThemeFileBody {
@@ -51,7 +50,6 @@ impl ThemeFileBody {
             tokens: BTreeMap::new(),
             modules: BTreeMap::new(),
             module_params: BTreeMap::new(),
-            fx: BTreeMap::new(),
         }
         .overlay(draft)
     }
@@ -64,7 +62,6 @@ impl ThemeFileBody {
             tokens: layer.tokens.clone(),
             modules: layer.modules.clone(),
             module_params: layer.module_params.clone(),
-            fx: layer.fx.clone(),
         }
     }
 
@@ -135,14 +132,6 @@ impl ThemeFileBody {
                 })
                 .collect();
             file.insert("modules".into(), modules.into());
-        }
-        if !self.fx.is_empty() {
-            let fx: serde_yaml::Mapping = self
-                .fx
-                .iter()
-                .map(|(key, value)| (key.as_str().into(), f64::from(*value).into()))
-                .collect();
-            file.insert("fx".into(), fx.into());
         }
         let yaml = serde_yaml::to_string(&file)
             .map_err(|err| format!("cannot write the theme file: {err}"))?;

@@ -24,8 +24,6 @@ pub struct VisualTheme {
     pub slab_color: [f32; 4],
     /// Node body style; the HUD module id of the theme's Canvas2D mesh family.
     pub mesh_family: String,
-    pub bloom_intensity: f32,
-    pub dof_aperture: f32,
 }
 
 impl VisualTheme {
@@ -43,8 +41,6 @@ impl VisualTheme {
             stale_border_color: hex_to_rgba(STALE_HEX, 1.0),
             slab_color: hex_to_rgba(theme.token("surface.deck"), 0.92),
             mesh_family: theme.modules.mesh_family.clone(),
-            bloom_intensity: theme.fx.bloom,
-            dof_aperture: theme.fx.dof,
         }
     }
 

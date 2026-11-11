@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "identifier": "dev.keystave.workbench",
   "build": {
+    "beforeBuildCommand": "pnpm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -27,6 +28,8 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "shortDescription": "Local-first causal memory and spatial timeline workbench",
+    "category": "Productivity",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",

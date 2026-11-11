@@ -1,3 +1,4 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Keystave desktop host.
 //!
 //! Run modes, chosen before Tauri is initialised:
@@ -7,7 +8,7 @@
 //! * default: Tauri v2 workbench window + menu-bar tray + MCP HTTP endpoint;
 //!   `--lightweight` starts tray-only with the webview released.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -26,7 +27,7 @@ mod tray_menu;
 
 #[derive(Debug, Clone, PartialEq)]
 struct CliArgs {
-    vault_path: PathBuf,
+    vault_path: Option<PathBuf>,
     port: u16,
     run_once: bool,
     run_stdio_mcp: bool,
@@ -39,7 +40,7 @@ struct CliArgs {
 impl Default for CliArgs {
     fn default() -> Self {
         Self {
-            vault_path: PathBuf::from("./demo-vault"),
+            vault_path: None,
             port: mcp_http::DEFAULT_MCP_HTTP_PORT,
             run_once: false,
             run_stdio_mcp: false,
@@ -58,7 +59,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> CliArgs {
         match arg.as_str() {
             "--vault" => {
                 if let Some(v) = args.next() {
-                    cli.vault_path = PathBuf::from(v);
+                    if !v.is_empty() {
+                        cli.vault_path = Some(PathBuf::from(v));
+                    }
                 }
             }
             "--port" => {
@@ -78,19 +81,37 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> CliArgs {
     cli
 }
 
+/// Resolves the vault root for the desktop host: honors `--vault`, `$KEYSTAVE_VAULT`, a vault in
+/// `.`, `~/.keystave/workspace_path`, or an initialized `./demo-vault`, and falls back to
+/// `~/Keystave` so packaged apps launched from Finder/Start Menu never write into `/` or `Program Files`.
+fn resolve_desktop_vault_path(explicit_vault: Option<&Path>) -> PathBuf {
+    let resolved = keystave_core::resolve_default_workspace_vault_path(explicit_vault);
+    if explicit_vault.is_some() || resolved != Path::new(".") || Path::new(".keystave").is_dir() {
+        return resolved;
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        if !home.is_empty() {
+            return PathBuf::from(home).join("Keystave");
+        }
+    }
+    PathBuf::from("./demo-vault")
+}
+
 fn main() -> Result<()> {
     let cli = parse_args(std::env::args().skip(1));
 
     if cli.run_stdio_mcp {
-        return keystave_core::run_mcp_stdio(&cli.vault_path);
+        let vault_path =
+            keystave_core::resolve_default_workspace_vault_path(cli.vault_path.as_deref());
+        return keystave_core::run_mcp_stdio(&vault_path);
     }
 
-    let bridge = Arc::new(TauriHostBridge::open_or_init(&cli.vault_path, 1440, 900)?);
+    let vault_path = resolve_desktop_vault_path(cli.vault_path.as_deref());
+    let bridge = Arc::new(TauriHostBridge::open_or_init(&vault_path, 1440, 900)?);
     if cli.start_lightweight {
         let _ = bridge.dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}));
     }
-    let vault_display =
-        std::fs::canonicalize(&cli.vault_path).unwrap_or_else(|_| cli.vault_path.clone());
+    let vault_display = std::fs::canonicalize(&vault_path).unwrap_or_else(|_| vault_path.clone());
     keystave_core::record_default_workspace_vault_path(&vault_display);
 
     if cli.run_once {
@@ -101,7 +122,7 @@ fn main() -> Result<()> {
 
     let (listener, port) = mcp_http::bind_loopback_listener(cli.port)?;
     bridge.set_http_port(port)?;
-    let token = mcp_http::load_or_create_access_token(&cli.vault_path)?;
+    let token = mcp_http::load_or_create_access_token(&vault_path)?;
     let mcp_server = mcp_http::McpHttpServer::new(Arc::clone(&bridge), token, port);
 
     if !cli.quiet_banner {
@@ -158,7 +179,11 @@ mod tests {
             "http://127.0.0.1:1430/",
             "--unknown",
         ]);
-        assert_eq!(cli.vault_path, PathBuf::from("/tmp/v"));
+        assert_eq!(cli.vault_path, Some(PathBuf::from("/tmp/v")));
+        assert_eq!(
+            resolve_desktop_vault_path(cli.vault_path.as_deref()),
+            PathBuf::from("/tmp/v")
+        );
         assert_eq!(cli.port, 4400);
         assert!(cli.start_lightweight && !cli.headless_http && !cli.run_stdio_mcp);
         assert_eq!(cli.dev_url.as_deref(), Some("http://127.0.0.1:1430/"));

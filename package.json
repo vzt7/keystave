@@ -2,9 +2,11 @@
   "name": "keystave-workspace",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@10.25.0",
   "scripts": {
     "dev": "pnpm --silent --filter @keystave/desktop dev",
     "build": "pnpm --filter @keystave/desktop build",
+    "tauri:build": "pnpm --filter @keystave/desktop tauri build",
     "typecheck": "pnpm --filter @keystave/desktop typecheck",
     "test": "pnpm --filter @keystave/desktop test"
   }

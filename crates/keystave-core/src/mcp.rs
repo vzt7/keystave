@@ -456,8 +456,10 @@ pub fn record_default_workspace_vault_path(vault_root: &Path) {
     let canon = fs::canonicalize(&primary_root).unwrap_or(primary_root);
     if std::env::var_os("KEYSTAVE_WORKSPACE_POINTER_FILE").is_none() {
         let temp_dir = std::env::temp_dir();
+        let canon_temp = fs::canonicalize(&temp_dir).unwrap_or_else(|_| temp_dir.clone());
         let canon_str = canon.to_string_lossy();
         if canon.starts_with(&temp_dir)
+            || canon.starts_with(&canon_temp)
             || canon_str.contains("/var/folders/")
             || canon_str.starts_with("/tmp/")
             || canon_str.starts_with("/private/tmp/")

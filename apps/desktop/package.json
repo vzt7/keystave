@@ -14,7 +14,7 @@
     "build": "esbuild workbench-bundle=./src/main.tsx canvas-compute-worker=./src/workbench/canvas/worker/canvasComputeWorkerEntry.ts --bundle --format=iife --target=es2022 --log-level=warning --define:process.env.NODE_ENV=\\\"production\\\" --alias:@earendil-works/pi-ai=./src/piAiBrowserShim.ts --outdir=./dist && tailwindcss -i ./src/styles/index.css -o ./dist/workbench-bundle.css && node ./scripts/copy-static.mjs",
     "dev": "node ./scripts/dev.mjs",
     "start": "pnpm --silent run build && cargo run -q --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault",
-    "tauri": "node ./scripts/dev.mjs"
+    "tauri": "tauri"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.3",
+    "@tauri-apps/cli": "^2.12.4",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.0",

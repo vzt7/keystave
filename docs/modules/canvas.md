@@ -2,7 +2,7 @@
 
 - **Owns**: `workbench/canvas/` (except `theme/` and `edgeStyling.ts`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
 - **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (toolbar, camera rig and zoom spring, scope, framing, highlight, detail card, drag kinds, spotlight, persistence and jump return, route memo, morph, canvas markup); [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) (§9.11)
-- **Related**: [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, project overview, global shortcuts, settings modal); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer the canvas opens, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (why the performance design is what it is)
+- **Related**: [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, project overview, global shortcuts, settings modal); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer the canvas opens, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (its rationale)
 
 The canvas is the central stage of the workbench (`#ks-graph-pane` in `#unified-main-stage`). It draws the active project's documents as territories with their causal nodes and edges in 2D, 2.5D or 3D, and is where the user selects, inspects, drags and frames them. It renders only in the webview, with WebGL2 and Canvas 2D.
 
@@ -10,7 +10,7 @@ The canvas is the central stage of the workbench (`#ks-graph-pane` in `#unified-
 
 PIT ids refer to [`pitfalls-playbook.md`](../engineering/pitfalls-playbook.md).
 
-1. Render only in the webview: `#bitemporal-graph-canvas` holds the one WebGL2 context, and `#ks-canvas-overlay` above it is Canvas 2D with `pointer-events: none`, so pointer events and hit testing stay on the canvas below. The host presents no underlay, so every pass paints its own ground (PIT-28; tests "Canvas backdrop paints the theme ground ...", "... declare #ks-canvas-overlay ...").
+1. Render only in the webview: `#bitemporal-graph-canvas` holds the one WebGL2 context, and `#ks-canvas-overlay` above it is Canvas 2D with `pointer-events: none`, so pointer events and hit testing stay on the canvas below. The host presents no underlay, so every pass paints its own ground (PIT-28).
 2. One blend model: `premultipliedAlpha: true`, blend `ONE, ONE_MINUS_SRC_ALPHA`. A 3D sculpture's opacity is the same value as its caption's alpha (`compute3DNodeVisualOpacity`), so unselected nodes dim but never vanish (PIT-22).
 3. Keep the frame-loop rules of §9.2: per-frame work scales with what is visible (PIT-27, PIT-41).
 4. Hit boxes come from the same projection and layout that draw the element; culled elements publish none (PIT-19).
@@ -20,7 +20,7 @@ PIT ids refer to [`pitfalls-playbook.md`](../engineering/pitfalls-playbook.md).
 8. Programmatic framing takes bounds from layout geometry (`collectDeterministicSceneWorldGeometry`), never from last frame's hit boxes, against the settled viewport (PIT-17, PIT-23). Canvas buffer sizes round the same way on every path, so drawer transitions never reallocate the framebuffer (PIT-44).
 9. Selection highlights only what was selected: the spotlight is the selected nodes or the hovered territory's nodes, never a graph traversal (§7.1).
 10. `file` scope dims and disables other documents in place; it never hides or moves them (§2.2).
-11. Cards, badges and pills keep uniform 4-sided 1px borders and status dots, never a left-border highlight ([`AGENTS.md`](../../AGENTS.md) §1.5). The plugin canvas contracts (`canvas.overlay`, `canvas.decorator`, `canvas.layout`, `canvas.style`, `canvas.toolbar`) are the same in both renderer modes.
+11. Cards, badges and pills follow [`DESIGN.md`](../../DESIGN.md): no left-border highlight. The plugin canvas contracts (`canvas.overlay`, `canvas.decorator`, `canvas.layout`, `canvas.style`, `canvas.toolbar`) are the same in both renderer modes.
 12. Toolbar markup is static in [`index.html`](../../apps/desktop/index.html) (PIT-02): a new built-in layout, view preset or theme needs its static droplist button. The toolbar never clips its buttons (§2.1, PIT-29).
 
 ## 2. Toolbar
@@ -64,7 +64,7 @@ In `gl` mode the instanced passes of §9.8 draw the backdrop, decks, rest cards,
 
 ### 3.3 2D scene and 3D passes
 
-**2D**: territories are flat decks and nodes are workflow cards with inputs on the left and outputs on the right (`resolveAdaptive2DEdgePorts`), fanned per port. Edges are cubic Béziers that bend around cards (`computeObstacleAware2DSpline`); their control offsets ease per frame with a velocity cap (`stepEdgeSplineOffsets2D`), so dragged cards track the cursor while arches settle. A positive edge blends from its source's accent to its target's (`resolveEdgeEndpointColors`).
+**2D**: territories are flat decks and nodes are workflow cards. An edge to a card further right runs right output to left input; one to the same column or further left uses card tops and bottoms (bottom to top down a column, top to top along a row), blended by `backMix` (`resolveAdaptive2DEdgePorts`) so a drag never makes an endpoint jump; edges sharing a port fan along it (`portFanSortCoord`). Edges are cubic Béziers that bend around cards (`computeObstacleAware2DSpline`); their control offsets ease per frame with a velocity cap (`stepEdgeSplineOffsets2D`), so dragged cards track the cursor while arches settle. A positive edge blends from its source's accent to its target's (`resolveEdgeEndpointColors`).
 
 **3D**: `sdfStudioRenderer.ts` runs three SDF passes, each solved per pixel against the ray of `KeystaveCameraRig3D`; the theme picks the module each pass runs ([`canvas-themes.md`](canvas-themes.md) §5).
 
@@ -165,7 +165,7 @@ A jump pushes the current place on `wb.jumpReturnStack` (`pushJumpReturnPoint` i
 2D cards and 3D captions share one card (`workbench/canvas/detailCard/`): `buildNodeDetailCardModel` builds the content, `layoutNodeDetailCard` fits every text run into a fixed 288px width (`DETAIL_CARD_WIDTH`), and `drawNodeDetailCardContent` draws it. `resolveNodeDetailCardTier` picks the tier:
 
 - **`peek`** (a hovered node, or every node matching an active `@entity` filter): type · status with plugin badges, the event date, up to 4 lines of text without `@source:` tokens, and the node's entities with in / out / source / pivot counts, each with a tooltip naming what it counts.
-- **`inspect`** (a selected node that is hovered or Shift-pinned): the `#id`, up to 8 lines, 因果关联 / Causal links (up to 3 upstream, a gap, 3 downstream, 另有 N 个…节点 for the rest; a row selects and centers that node). Each row is a sentence whose omitted subject is this node, no arrow (`formatCardRelationPhrase`): 由 A 导致 / caused by A, 被 X 证伪 / falsified by X, 导致 C / causes C, negative ones in the danger tone. The peer sits inside the frame since a Chinese passive puts its agent between 被 and the verb (「被证伪 X」 reads as X falsified), 来源与时间 / Sources and time (up to 3 `@source` rows, dates, the falsifier, entities), actions and the `file.md · L<line>` location.
+- **`inspect`** (a selected node that is hovered or Shift-pinned): the `#id`, up to 8 lines, 因果关联 / Causal links (up to 3 upstream, a gap, 3 downstream, 另有 N 个…节点 for the rest; a row selects and centers that node). Each row is a sentence whose omitted subject is this node, no arrow (`formatCardRelationPhrase`): 由 A 导致 / caused by A, 被 X 证伪 / falsified by X, 导致 C / causes C, negative ones in the danger tone. The peer sits inside the frame (「被证伪 X」 would read as X falsified), 来源与时间 / Sources and time (up to 3 `@source` rows, dates, the falsifier, entities), actions and the `file.md · L<line>` location.
 - **Actions**: the what-if action ([`timeline-and-what-if.md`](timeline-and-what-if.md)), plugin card actions (showing `ctaText` as the button label and `label` as its tooltip when both are present) and, for a `stale` node while the scrubber is live, 恢复为有效 / Mark as Valid (`revalidate_stale_node`) and 标记为已证伪 / Mark as Falsified (`invalidate_node`), each confirmed through `#ks-action-confirm-modal` before mutating.
 
 Only `inspect` publishes click targets; a `@source` row opens the cited lines in the drawer (`openSourceCitation`). Truncated text, including territory and swimlane headers, shows in full in `#ks-canvas-tooltip` and the canvas `title` (`syncCanvasHoverTooltip`). An expanding card scales against the zoom so its on-screen scale stays within 1.08–1.24 (`computeAdaptiveDetailCardScale`) and is nudged into the viewport (`clampExpandedCardBoxInWorld`).
@@ -295,7 +295,7 @@ Files under `workbench/canvas/` unless a path is given; the sections above name 
 | `renderLoop.ts`, `frameLoop.ts`, `render2d.ts`, `render3d.ts` | Boot, the per-frame loop, the two scene entry points |
 | `workflow2d/`, `sandbox3d/`, `gl/` | 2D scene; 3D scene; WebGL2 runtime, scheduler and instanced passes |
 | `sceneStatic.ts`, `drawOrder.ts`, `viewCulling.ts`, `lod.ts`, `spatialGrid.ts`, `perf/`, `worker/` | Performance layers, profiler and scenarios, Worker offload (§9) |
-| `edgeSplines.ts`, `edgeStyling.ts` | Edge routing; highlight, fade, colors, particles, node weights |
+| `edgeSplines.ts` | Edge routing and 3D arches; styling: [`canvas-semantics.md`](canvas-semantics.md) |
 | `detailCard/`, `expandedCard.ts`, `nodeCaption3d.ts`, `captions3d.ts` | Detail card; 3D node, territory and swimlane captions |
 | `selection.ts`, `nodeRenderModel.ts`, `interaction/`, `customPositions.ts` | Selection, spotlight, opacity, cursor; pointer handlers and hit tests; dragged positions |
 | `cameraFocus.ts`, `sceneBounds.ts`, `viewport.ts`, `canvasNavigation.ts` | Framing, settled viewport, persistence, jump return |

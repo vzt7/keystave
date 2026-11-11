@@ -1,7 +1,7 @@
 // Layout geometry helpers: padding, segment/card intersection, edge ports, soft splines.
 import { wb } from "../core/state.ts";
 import type { LayoutAlgorithmId } from "../core/types.ts";
-import type { AdaptiveEdgePortPair2D } from "./layoutTypes.ts";
+import type { AdaptiveEdgePortPair2D, PortSide2D } from "./layoutTypes.ts";
 
 export function getTerritoryPaddingConfig(
   mode: "2d" | "3d",
@@ -83,27 +83,77 @@ export function segmentIntersectsCardBox2D(
 }
 
 /**
- * Resolves the canonical 2D workflow card port pair (`sourceSide: "right" -> targetSide: "left"`):
- * - All 2D workflow node cards are wide horizontal plates (`228px × 82px`) with a dedicated Left Input
- *   terminal (`○`) and Right Output terminal (`●`).
- * - Keeping `right -> left` across all 4 layout algorithms (`dag_layered`, `chronological`, `radial_hub`,
- *   `compact_matrix`) guarantees zero port-jumping during layout morphs, zero pin-cushion clutter on top/bottom
- *   card borders, and allows `TIME`, `HUB`, and `GRID` to preserve clean Left -> Right causal flow while
- *   `computeObstacleAware2DSpline` routes inter-row connections smoothly through horizontal inter-row corridors.
+ * Gap between the target card's left edge and the source card's right edge over which a 2D edge turns
+ * from forward (right output to left input) to backward (top / bottom ports): fully backward at or
+ * below `-40`, fully forward at or above `24`.
+ */
+const BACK_EDGE_GAP_FULL = -40;
+const BACK_EDGE_GAP_NONE = 24;
+
+/**
+ * Resolves the 2D port pair of an edge (`docs/modules/canvas.md` §3.3):
+ * - A target clearly to the right keeps the card terminals: the source's right output (`●`) to the
+ *   target's left input (`○`), in every layout algorithm.
+ * - A target in the same column or to the left attaches at the cards' top / bottom centers: down the
+ *   column from the source's bottom to the target's top, up it from top to bottom, and over the row from
+ *   top to top. Such edges used to leave rightwards and wrap around both cards.
+ * - Every port slides continuously between the two (`backMix`, and the vertical position of the
+ *   target), so dragging a card or morphing a layout never makes an endpoint jump; mid-slide the port
+ *   sits inside its card, which is drawn over the edge.
  */
 export function resolveAdaptive2DEdgePorts(
   sourceBox: { x: number; y: number; w: number; h: number },
   targetBox: { x: number; y: number; w: number; h: number },
   _algo: LayoutAlgorithmId = "dag_layered",
 ): AdaptiveEdgePortPair2D {
+  const fwdSx = sourceBox.x + sourceBox.w;
+  const fwdSy = sourceBox.y + sourceBox.h * 0.5;
+  const fwdTx = targetBox.x;
+  const fwdTy = targetBox.y + targetBox.h * 0.5;
+  const gap = targetBox.x - (sourceBox.x + sourceBox.w);
+  const backMix = 1 - smoothstep01(BACK_EDGE_GAP_FULL, BACK_EDGE_GAP_NONE, gap);
+  if (backMix <= 0) {
+    return {
+      sourceSide: "right",
+      targetSide: "left",
+      sx: fwdSx,
+      sy: fwdSy,
+      tx: fwdTx,
+      ty: fwdTy,
+      backMix: 0,
+      sourceNormal: [1, 0],
+      targetNormal: [-1, 0],
+    };
+  }
+  // 0: target above, 0.5: same row, 1: target below
+  const rowSpan = (sourceBox.h + targetBox.h) * 0.5 + 12;
+  const vertical = smoothstep01(-rowSpan, rowSpan, fwdTy - fwdSy);
+  const sourceDown = smoothstep01(0.5, 1, vertical);
+  const targetUp = smoothstep01(0, 0.5, vertical);
+  const backSx = sourceBox.x + sourceBox.w * 0.5;
+  const backSy = sourceBox.y + sourceBox.h * sourceDown;
+  const backTx = targetBox.x + targetBox.w * 0.5;
+  const backTy = targetBox.y + targetBox.h * (1 - targetUp);
+  const fwdMix = 1 - backMix;
   return {
-    sourceSide: "right",
-    targetSide: "left",
-    sx: sourceBox.x + sourceBox.w,
-    sy: sourceBox.y + sourceBox.h * 0.5,
-    tx: targetBox.x,
-    ty: targetBox.y + targetBox.h * 0.5,
+    sourceSide: backMix < 0.5 ? "right" : sourceDown < 0.5 ? "top" : "bottom",
+    targetSide: backMix < 0.5 ? "left" : targetUp >= 0.5 ? "top" : "bottom",
+    sx: fwdSx + (backSx - fwdSx) * backMix,
+    sy: fwdSy + (backSy - fwdSy) * backMix,
+    tx: fwdTx + (backTx - fwdTx) * backMix,
+    ty: fwdTy + (backTy - fwdTy) * backMix,
+    backMix,
+    sourceNormal: [fwdMix, backMix * (2 * sourceDown - 1)],
+    targetNormal: [0 - fwdMix, backMix * (1 - 2 * targetUp)],
   };
+}
+
+/**
+ * Order of an edge among the edges sharing a port, by its other end: along a top / bottom side by x,
+ * along a left / right side by y. The fan offsets that follow spread them along the side.
+ */
+export function portFanSortCoord(side: PortSide2D, otherX: number, otherY: number): number {
+  return side === "top" || side === "bottom" ? otherX : otherY;
 }
 
 export function smoothstep01(edge0: number, edge1: number, x: number): number {

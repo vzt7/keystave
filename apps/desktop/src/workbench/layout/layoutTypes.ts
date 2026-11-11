@@ -30,7 +30,16 @@ export interface ProjectSpatialLayoutResult {
 
 export type PortSide2D = "left" | "right" | "top" | "bottom";
 
-export interface AdaptiveEdgePortPair2D {
+/** How far a 2D edge has turned from forward (side ports) to backward (top / bottom ports). */
+export interface EdgePortBlend2D {
+  /** 0: right output to left input; 1: top / bottom ports; between: sliding from one to the other. */
+  backMix: number;
+  /** Outward directions of the two ports, blended with `backMix` (not normalized). */
+  sourceNormal: readonly [number, number];
+  targetNormal: readonly [number, number];
+}
+
+export interface AdaptiveEdgePortPair2D extends EdgePortBlend2D {
   sourceSide: PortSide2D;
   targetSide: PortSide2D;
   sx: number;

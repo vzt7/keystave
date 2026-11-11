@@ -10,7 +10,7 @@ import {
   type NodeSpatialLayout,
   type VaultFileEntry,
 } from "../../core/types.ts";
-import { resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
+import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { TerritoryIntrinsicBounds, TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { solveCanonicalSpatialLayoutCore } from "../../layout/projectLayout.ts";
 import type {
@@ -330,7 +330,7 @@ export function batchPreSolveEdgeRoutes(params: {
         outList = [];
         outgoingByPort.set(outKey, outList);
       }
-      outList.push({ orderIdx, sortCoord: portPair.ty });
+      outList.push({ orderIdx, sortCoord: portFanSortCoord(portPair.sourceSide, portPair.tx, portPair.ty) });
 
       const inKey = `${tClean}::${portPair.targetSide}`;
       let inList = incomingByPort.get(inKey);
@@ -338,7 +338,7 @@ export function batchPreSolveEdgeRoutes(params: {
         inList = [];
         incomingByPort.set(inKey, inList);
       }
-      inList.push({ orderIdx, sortCoord: portPair.sy });
+      inList.push({ orderIdx, sortCoord: portFanSortCoord(portPair.targetSide, portPair.sx, portPair.sy) });
     }
 
     for (const [, list] of outgoingByPort.entries()) {
@@ -412,6 +412,7 @@ export function batchPreSolveEdgeRoutes(params: {
           targetBox: tNode.box2d,
           outFanOffsetY: outFanOffsets[orderIdx] ?? 0,
           inFanOffsetY: inFanOffsets[orderIdx] ?? 0,
+          portBlend: portPair,
         },
         budgetExceeded,
       );

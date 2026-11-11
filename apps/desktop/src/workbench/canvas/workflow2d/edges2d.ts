@@ -2,7 +2,7 @@
 import { wb } from "../../core/state.ts";
 import type { EdgeCurveLayout, RuntimeSnapshot } from "../../core/types.ts";
 import type { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
-import { resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
+import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { AdaptiveEdgePortPair2D } from "../../layout/layoutTypes.ts";
 import type { CardObstacleBox2D } from "../canvasTypes.ts";
 import { drawRoundedRect, evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
@@ -187,7 +187,7 @@ export function routeWorkflowEdges2D(
     }
     obstacleGrid2d.rebuild(sceneCardObstacles2D, cardObstacleBounds2D);
 
-    // Precompute canonical Left-Input / Right-Output edge port pairs and per-port tangent fan-out offsets
+    // Precompute edge port pairs (side ports forward, top / bottom backward) and per-port fan-out offsets
     resolvedPortPairByEdgeIdx.length = edgeCount;
     if (reusableOutFanOffsetByEdgeIdx.length < edgeCount) {
       reusableOutFanOffsetByEdgeIdx = new Float32Array(edgeCount);
@@ -238,7 +238,10 @@ export function routeWorkflowEdges2D(
         outList = [];
         outgoingEdgesByNodePort.set(outKey, outList);
       }
-      outList.push({ orderIdx, sortCoord: portPair.ty });
+      outList.push({
+        orderIdx,
+        sortCoord: portFanSortCoord(portPair.sourceSide, portPair.tx, portPair.ty),
+      });
 
       const inKey = `${tClean}::${portPair.targetSide}`;
       let inList = incomingEdgesByNodePort.get(inKey);
@@ -246,7 +249,10 @@ export function routeWorkflowEdges2D(
         inList = [];
         incomingEdgesByNodePort.set(inKey, inList);
       }
-      inList.push({ orderIdx, sortCoord: portPair.sy });
+      inList.push({
+        orderIdx,
+        sortCoord: portFanSortCoord(portPair.targetSide, portPair.sx, portPair.sy),
+      });
     }
 
     for (const [, list] of outgoingEdgesByNodePort.entries()) {
@@ -672,6 +678,7 @@ export function routeWorkflowEdges2D(
             outFanOffsetY: outFanOffsetByEdgeIdx[orderIdx] ?? 0,
             inFanOffsetY: inFanOffsetByEdgeIdx[orderIdx] ?? 0,
             prevOffsets,
+            portBlend: portPair,
           },
           budgetExceeded,
         );

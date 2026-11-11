@@ -2834,8 +2834,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   );
 
   // (l) HUB / TIME / GRID 2D & 3D Layout, Canonical Port Routing & 3D Elevated Arch Spline:
-  //     1) Canonical Left-Input / Right-Output 2D port terminals (`resolveAdaptive2DEdgePorts`):
+  //     1) Left-Input / Right-Output 2D port terminals for forward edges (`resolveAdaptive2DEdgePorts`):
   //        - Preserves `sourceSide: "right"` and `targetSide: "left"` across all 4 layout algorithms so port endpoints never jump when switching layouts
+  //          (backward and same-column edges use top / bottom ports: canvasEdgeRouting.test.ts)
   const hubBox = { id: "hub", x: 400, y: 260, w: 228, h: 82 };
   const satLeft = { id: "sat-left", x: 80, y: 260, w: 228, h: 82 };
   const satRight = { id: "sat-right", x: 740, y: 260, w: 228, h: 82 };
@@ -2854,8 +2855,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     assert.equal(portFromLeft.tx, hubBox.x);
   }
 
-  //     2) Inter-row Corridor S-Curve (`computeObstacleAware2DSpline` for row-wrap / same-column connections)
-  //        routes cleanly through the horizontal corridor between rows without intersecting either endpoint card
+  //     2) A row-wrap connection (target below and to the left) leaves the source's bottom and enters the
+  //        target's top without intersecting either endpoint card
   const row0RightCard = { id: "r0-right", x: 606, y: 58, w: 228, h: 82 };
   const row1LeftCard = { id: "r1-left", x: 38, y: 196, w: 228, h: 82 };
   const rowWrapPorts = resolveAdaptive2DEdgePorts(row0RightCard, row1LeftCard, "compact_matrix");
@@ -2867,8 +2868,12 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     tx: rowWrapPorts.tx,
     ty: rowWrapPorts.ty,
     algo: "compact_matrix",
+    sourceSide: rowWrapPorts.sourceSide,
+    targetSide: rowWrapPorts.targetSide,
+    portBlend: rowWrapPorts,
     obstacles: [row0RightCard, row1LeftCard],
   });
+  assert.deepEqual([rowWrapPorts.sourceSide, rowWrapPorts.targetSide], ["bottom", "top"]);
   assert.equal(
     doesCubicBezierIntersectCardBox2D(
       {

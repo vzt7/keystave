@@ -6,7 +6,7 @@ import {
   smoothMinScalar,
   smoothstep01,
 } from "../layout/layoutGeometry.ts";
-import type { PortSide2D } from "../layout/layoutTypes.ts";
+import type { EdgePortBlend2D, PortSide2D } from "../layout/layoutTypes.ts";
 import type {
   CardObstacleBox2D,
   EdgeArchState3D,
@@ -470,6 +470,11 @@ export function computeObstacleAware2DSpline(params: {
   outFanOffsetY?: number;
   inFanOffsetY?: number;
   prevOffsets?: EdgeSplineOffsets2D;
+  /**
+   * How far the ports have turned to top / bottom attachment (`resolveAdaptive2DEdgePorts`): the
+   * control points leave along the blended port normals, and the fan offsets spread along the side.
+   */
+  portBlend?: EdgePortBlend2D;
 }): { c1x: number; c1y: number; c2x: number; c2y: number } {
   const { sx, sy, tx, ty, prevOffsets } = params;
   const algo = params.algo ?? "dag_layered";
@@ -514,10 +519,27 @@ export function computeObstacleAware2DSpline(params: {
   const backC2y = cArchC2y + (sCurveC2y - cArchC2y) * sCurveMix;
 
   const fwdMix = smoothstep01(-4, 52, dx);
-  const baseC1x = backC1x + (fwdC1x - backC1x) * fwdMix;
-  const baseC1y = backC1y + (fwdC1y - backC1y) * fwdMix;
-  const baseC2x = backC2x + (fwdC2x - backC2x) * fwdMix;
-  const baseC2y = backC2y + (fwdC2y - backC2y) * fwdMix;
+  const sideC1x = backC1x + (fwdC1x - backC1x) * fwdMix;
+  const sideC1y = backC1y + (fwdC1y - backC1y) * fwdMix;
+  const sideC2x = backC2x + (fwdC2x - backC2x) * fwdMix;
+  const sideC2y = backC2y + (fwdC2y - backC2y) * fwdMix;
+
+  // 3. Top / bottom ports: leave and arrive along the port normals; a same-row arch (top to top) gets
+  //    enough reach to clear the cards between, a column S-curve about a third of the span
+  const portBackMix = params.portBlend?.backMix ?? 0;
+  let baseC1x = sideC1x;
+  let baseC1y = sideC1y;
+  let baseC2x = sideC2x;
+  let baseC2y = sideC2y;
+  if (portBackMix > 0 && params.portBlend) {
+    const [snx, sny] = params.portBlend.sourceNormal;
+    const [tnx, tny] = params.portBlend.targetNormal;
+    const reach = Math.max(56, Math.min(150, Math.hypot(dx, dy) * 0.42));
+    baseC1x = sideC1x + (sx + snx * reach + outFan - sideC1x) * portBackMix;
+    baseC1y = sideC1y + (sy + sny * reach - sideC1y) * portBackMix;
+    baseC2x = sideC2x + (tx + tnx * reach + inFan - sideC2x) * portBackMix;
+    baseC2y = sideC2y + (ty + tny * reach - sideC2y) * portBackMix;
+  }
 
   const prevC1x = prevOffsets ? sx + prevOffsets.dC1x : baseC1x;
   const prevC1y = prevOffsets ? sy + prevOffsets.dC1y : baseC1y;
@@ -744,8 +766,15 @@ export function computeObstacleAware2DSpline(params: {
     });
   }
 
-  // 3. Corridor S-curves and outer envelope arches for inter-row / same-column edges
-  if (dx < 48) {
+  // 3. Sideways ladder for column edges on top / bottom ports: step around cards stacked between
+  if (portBackMix >= 0.5) {
+    for (const dX of [-60, 60, -100, 100, -140, 140, -180, 180, -220, 220, -260, 260]) {
+      candidates.push({ c1x: baseC1x + dX, c1y: baseC1y, c2x: baseC2x + dX, c2y: baseC2y });
+    }
+  }
+
+  // 4. Corridor S-curves and outer envelope arches for inter-row / same-column edges on side ports
+  if (dx < 48 && portBackMix < 0.5) {
     const outDir = sourceSide === "left" ? -1 : 1;
     const vSignCand = dy >= 0 ? 1 : -1;
     for (const reach of [72, 98]) {

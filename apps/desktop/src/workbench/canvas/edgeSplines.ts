@@ -95,6 +95,13 @@ export interface ElevatedArch3DSolveParams {
 }
 
 /**
+ * Highest arch lift above the crown chord for an edge on the tabletop (both ends on the floor). Long and
+ * cross-document arches used to tower over the scene; past this height an obstacle is passed by the
+ * lateral shift instead. A volumetric span (an end lifted off the floor) is not capped.
+ */
+export const ARCH_LIFT_MAX_Z = 100;
+
+/**
  * Solves the target 3D world-space arch lift and lateral shift (`EdgeArchState3D`) for one 3D edge
  * against intermediate sculpture obstacles.
  */
@@ -111,8 +118,12 @@ export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): Ed
   const ny = worldDist > 1e-3 ? dWx / worldDist : -1;
 
   const baseArchLiftZ =
-    (params.isCrossDoc ? 56 : 28 + (params.backboneWeight ?? 0) * 14) +
+    28 +
+    (params.backboneWeight ?? 0) * 14 +
+    (params.isCrossDoc ? 12 : 0) +
     Math.min(54, worldDist * 0.068);
+  const isVolumetricSpan =
+    Math.abs(tCrownWz - sCrownWz) > 36 || Math.abs(params.sWz) > 20 || Math.abs(params.tWz) > 20;
   const baseLateralShift =
     params.algo === "radial_hub" ? Math.min(36, worldDist * 0.075) : 0;
 
@@ -142,10 +153,6 @@ export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): Ed
 
       const obCrownWz = ob.wz + 42 * obScale;
       const chordWz = sCrownWz + (tCrownWz - sCrownWz) * tProj;
-      const isVolumetricSpan =
-        Math.abs(tCrownWz - sCrownWz) > 36 ||
-        Math.abs(params.sWz) > 20 ||
-        Math.abs(params.tWz) > 20;
       const zProxW = isVolumetricSpan
         ? 1 - smoothstep01(48, 128, Math.abs(obCrownWz - chordWz))
         : 1.0;
@@ -172,7 +179,9 @@ export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): Ed
   }
 
   return {
-    archLiftZ: targetArchLiftZ,
+    archLiftZ: isVolumetricSpan
+      ? targetArchLiftZ
+      : Math.min(targetArchLiftZ, ARCH_LIFT_MAX_Z),
     lateralShift: targetLateralShift,
   };
 }

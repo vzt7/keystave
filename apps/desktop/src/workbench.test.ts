@@ -3044,6 +3044,50 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     "Intermediate 3D sculpture on chord boosts 3D arch elevation to vault cleanly over the sculpture crown",
   );
 
+  //     5b) On the tabletop an arch never rises above `ARCH_LIFT_MAX_Z`, however long, cross-document or
+  //         obstructed it is, while a volumetric span (a node lifted off the floor) keeps the clearance it needs
+  const { ARCH_LIFT_MAX_Z, solve3DElevatedArchTarget } = await import("./workbench/canvas/edgeSplines.ts");
+  const longCrossDoc = solve3DElevatedArchTarget({
+    sourceId: "n-a",
+    targetId: "n-b",
+    sWx: 0,
+    sWy: 0,
+    sWz: 0,
+    tWx: 1400,
+    tWy: 0,
+    tWz: 0,
+    algo: "dag_layered",
+    isCrossDoc: true,
+    backboneWeight: 1,
+    obstacles3d: [{ id: "n-mid", wx: 700, wy: 0, wz: 14, scale3d: 1.35 }],
+  });
+  assert.ok(longCrossDoc.archLiftZ <= ARCH_LIFT_MAX_Z, `tabletop arch lift ${longCrossDoc.archLiftZ}`);
+  const shortLocal = solve3DElevatedArchTarget({
+    sourceId: "n-a",
+    targetId: "n-b",
+    sWx: 0,
+    sWy: 0,
+    sWz: 0,
+    tWx: 160,
+    tWy: 0,
+    tWz: 0,
+    algo: "dag_layered",
+  });
+  assert.ok(shortLocal.archLiftZ >= 24 && shortLocal.archLiftZ < longCrossDoc.archLiftZ, "short arches stay low");
+  const towerSpan = solve3DElevatedArchTarget({
+    sourceId: "n-a",
+    targetId: "n-b",
+    sWx: 0,
+    sWy: 0,
+    sWz: 0,
+    tWx: 900,
+    tWy: 0,
+    tWz: 300,
+    algo: "3d_stratified",
+    obstacles3d: [{ id: "n-high", wx: 450, wy: 0, wz: 150, scale3d: 1.2 }],
+  });
+  assert.ok(towerSpan.archLiftZ > ARCH_LIFT_MAX_Z, "a volumetric span still vaults over a sculpture near its chord");
+
   //     6) Continuous 2D & 3D Edge Spline Transitions during Drag & Layout Changes (Zero 1-Frame Flashing / Flipping):
   //        (i) 2D base spline continuity across `dx = 24` and `|dy| = 72`: moving target by 1px never jumps control points by > 6px
   for (let dxSweep = -12; dxSweep <= 64; dxSweep += 1) {

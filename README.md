@@ -39,7 +39,7 @@
 
 ### 1. Run the Desktop App
 
-Requires **Rust**, **Node.js 22+**, and **pnpm**.
+Download the latest installer for **macOS** (`.dmg`), **Windows** (`.exe` / `.msi`), or **Linux** (`.AppImage` / `.deb` / `.rpm`) from [**Releases**](https://github.com/vzt7/keystave/releases), or build from source (requires **Rust**, **Node.js 22+**, and **pnpm**):
 
 ```bash
 # Optional: initialize a demo vault with sample projects

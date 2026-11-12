@@ -381,7 +381,10 @@ export function placeSandboxNodes3D(
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
     if (bnd) {
-      if (isReachedAtScrubber) {
+      if (
+        isReachedAtScrubber ||
+        (!isReachedAtScrubber && (temporalState.holdSec ?? 0) > 0 && temporalState.presence > 0.5)
+      ) {
         bnd.nodeCount++;
       }
       bnd.maxNodePresence = Math.max(bnd.maxNodePresence, smoothPresence);
@@ -507,6 +510,7 @@ export function placeSandboxNodes3D(
     });
 
     const isSelectable = docScopeState.isSelectable && smoothPresence > 0.45;
+    const renderEffectiveStatus = temporalState.heldStatus ?? effectiveStatus;
     type PlacedEntry3D = NonNullable<(typeof placedNodesByMappedIdx)[number]>;
     let entry = animCache.placedEntry as PlacedEntry3D | undefined;
     let pair = animCache.placedPair as [string, PlacedEntry3D] | undefined;
@@ -527,7 +531,7 @@ export function placeSandboxNodes3D(
         roofX: roofPt.x,
         roofY: roofPt.y,
         node: n,
-        effectiveStatus,
+        effectiveStatus: renderEffectiveStatus,
         smoothAccent: temporalState.accentHex,
         temporalPresence: smoothPresence,
         temporalPulse: temporalState.pulse,
@@ -558,7 +562,7 @@ export function placeSandboxNodes3D(
       entry.topY = topPt.y;
       entry.roofX = roofPt.x;
       entry.roofY = roofPt.y;
-      entry.effectiveStatus = effectiveStatus;
+      entry.effectiveStatus = renderEffectiveStatus;
       entry.smoothAccent = temporalState.accentHex;
       entry.temporalPresence = smoothPresence;
       entry.temporalPulse = temporalState.pulse;

@@ -83,11 +83,11 @@ A single delegated pointer handler (`updateTimelineHoverAtClientX`) drives `#tim
 | click `#time-scrubber-label` | back to the live point |
 | `#timeline-play-btn` (`toggleTimelinePlayback`, icon-only) | advance across points (or pivots when `wb.timelineKeyframesOnly` is active) using adaptive dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
 | `#timeline-speed-btn` | cycle 0.5× / 1.0× / 1.5× / 2.0× / 4.0× |
-| `#timeline-more-btn` (`toggleTimelineMoreMenu`) | open `#timeline-more-menu` above the dock with enhancement toggles: **关键拐点过滤** (`wb.timelineKeyframesOnly`) and **视角跟随变化** (`wb.timelineFollowCamera`, calling `focusTimelineSliceOnCanvas` on slice changes); an active toggle lights `.tl-more-active-dot` |
+| `#timeline-more-btn` (`toggleTimelineMoreMenu`) | open `#timeline-more-menu` above the dock with enhancement toggles: **关键拐点过滤** (`wb.timelineKeyframesOnly`) and **视角跟随变化** (`wb.timelineFollowCamera`, calling `focusTimelineSliceOnCanvas` ahead of the temporal morph via `computeTimelineCameraLeadDelaySec`); an active toggle lights `.tl-more-active-dot` |
 
 All buttons in `#bottom-dock-panel-timeline .timeline-transport-group` share a uniform `44px × 44px` square footprint. Any manual move stops playback. Scrubbing and zoomed panning call `preventDefault()` on `mousedown`, lock `body.ks-timeline-dragging` (`ew-resize`, `user-select: none`) and release on both `mouseup` and `window` `blur` ([PIT-46](../engineering/pitfalls-playbook.md)). `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index.
 
-`applyScrubberIndex(idx)` deduplicates identical steps, keeps zoomed viewports following stepped indices (`ensureTimelineIndexVisible`), moves the fill and thumb, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and coalesces `set_scrubber_timestamp` through a single-flight queue (`pendingScrubberTimestamp`) so rapid dragging never rubber-bands.
+`applyScrubberIndex(idx)` deduplicates identical steps, keeps zoomed viewports following stepped indices (`ensureTimelineIndexVisible`), moves the fill and thumb, runs camera-first framing when `wb.timelineFollowCamera` is enabled, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and coalesces `set_scrubber_timestamp` through a single-flight queue (`pendingScrubberTimestamp`) so rapid dragging never rubber-bands.
 The host keeps the timestamp in its scene view and resets it to live when the project changes; it filters nothing, it only counts.
 
 ### 3.3 Summary strip
@@ -102,11 +102,12 @@ The host keeps the timestamp in its scene view and resets it to live when the pr
 
 Layout slots depend only on branch visibility, never on the scrubber, so nodes fade in place instead of reflowing. Each frame `stepNodeTemporalTransition` (`canvas/nodeTemporal.ts`) eases the node's entry in `wb.nodeTemporalStateMap` (key `<id>::<branch>`):
 
-- `presence` moves toward 1 or 0 (exponential, rate 13.5/s) and drives the fade and a small entrance lift; below 0.012 the node is skipped;
+- `holdSec` (seeded from `computeTimelineCameraLeadDelaySec` when `wb.timelineFollowCamera` moves the camera ≥ 10px: 110–200ms scaled by pan/zoom distance, capped at 65ms during continuous scrubbing and ≤ 32% of `computeTimelinePlaybackStepDelayMs`) holds the pre-step `presence`, `accentHex` and `heldStatus` while the camera glides into position first (`wb.cameraTimelineLeadSec`), then ignites any deferred `pendingPulse`;
+- `presence` moves toward 1 or 0 (exponential, rate 9.6/s) and drives the fade and a small entrance lift; below 0.012 the node card/sculpture is skipped while its territory deck/island stays anchored;
 - `accentHex` cross-fades toward the status color (`lerpHexColor`);
 - `pulse` decays (rate 2.8/s) and drives a short lift.
 
-Edges take the lower presence and the higher pulse of their endpoints (`edgeStyling.ts`). `triggerSmoothTemporalSliceTransition` sets `pulse` to 1 on nodes dated on the selected point; no screen-space ripple is drawn.
+Edges take the lower presence and the higher pulse of their endpoints (`edgeStyling.ts`). `triggerSmoothTemporalSliceTransition` primes appearing, disappearing and status-changing nodes across `prevDate -> targetDate` (holding pre-step state during `holdSec`); no screen-space ripple is drawn.
 
 ## 4. What-If dock
 

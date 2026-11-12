@@ -5,6 +5,12 @@ export interface NodeTemporalTransitionState {
   presence: number;
   pulse: number;
   accentHex: string;
+  /** Camera-lead hold remaining (seconds) before presence/status/accent begin morphing. */
+  holdSec?: number;
+  /** Deferred pulse (`[0 .. 1]`) ignited once `holdSec` finishes so pulse isn't spent off-screen. */
+  pendingPulse?: number;
+  /** Pre-step effective status held visually while `holdSec > 0` during status changes or fade-outs. */
+  heldStatus?: string;
 }
 
 export interface CanvasViewportPersistedState {

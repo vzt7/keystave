@@ -392,6 +392,7 @@ export function collectDeterministicSceneWorldGeometry(options?: {
   aspectRatio?: number;
   activeBranchId?: string;
   showAllBranches?: boolean;
+  scrubberTimestamp?: string | null;
 }): {
   nodes: DeterministicNodeWorldEntry[];
   territories: Map<string, DeterministicTerritoryWorldEntry>;
@@ -403,7 +404,10 @@ export function collectDeterministicSceneWorldGeometry(options?: {
   const aspectRatio = options?.aspectRatio ?? 16 / 9;
   const branchId = options?.activeBranchId ?? wb.SNAP.active_branch_id;
   const showAll = options?.showAllBranches ?? wb.showAllWhatIfBranches;
-  const scrubDate = wb.SNAP.scrubber_timestamp;
+  const scrubDate =
+    options?.scrubberTimestamp !== undefined
+      ? options.scrubberTimestamp
+      : wb.SNAP.scrubber_timestamp;
 
   const spatialLayout = computeProjectSpatialLayout({
     mode,

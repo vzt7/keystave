@@ -4,6 +4,8 @@ import { wb } from "../core/state.ts";
 import type { NodeTemporalTransitionState } from "./canvasTypes.ts";
 import { lerpHexColor } from "./drawPrimitives.ts";
 
+const TEMPORAL_MORPH_RATE = 9.6;
+
 export function stepNodeTemporalTransition(
   prev: NodeTemporalTransitionState | undefined,
   targetVisible: boolean,
@@ -18,26 +20,66 @@ export function stepNodeTemporalTransition(
       accentHex: targetAccentHex,
     };
   }
+  const prevHold = prev.holdSec && prev.holdSec > 0 ? prev.holdSec : 0;
   if (
+    prevHold === 0 &&
     prev.presence === targetPresence &&
     prev.pulse === 0.0 &&
-    prev.accentHex === targetAccentHex
+    prev.accentHex === targetAccentHex &&
+    prev.pendingPulse === undefined &&
+    prev.heldStatus === undefined
   ) {
     return prev;
   }
   const safeDt = Math.max(0.001, Math.min(0.08, Number.isFinite(dt) ? dt : 1 / 60));
-  const alpha = Math.min(1.0, 1.0 - Math.exp(-13.5 * safeDt));
+
+  if (prevHold > 0) {
+    // If target reversed back to the already-held visual state mid-flight, cancel hold immediately.
+    const revertedToHeldState =
+      Math.abs(prev.presence - targetPresence) < 0.003 &&
+      prev.accentHex.toLowerCase() === targetAccentHex.toLowerCase() &&
+      !prev.pendingPulse;
+    if (!revertedToHeldState && prevHold > safeDt) {
+      const decayedPulse = prev.pulse > 0.004 ? prev.pulse * Math.exp(-2.8 * safeDt) : 0.0;
+      const heldNext: NodeTemporalTransitionState = {
+        presence: prev.presence,
+        pulse: decayedPulse,
+        accentHex: prev.accentHex,
+        holdSec: prevHold - safeDt,
+      };
+      if (prev.pendingPulse && prev.pendingPulse > 0) {
+        heldNext.pendingPulse = prev.pendingPulse;
+      }
+      if (prev.heldStatus !== undefined) {
+        heldNext.heldStatus = prev.heldStatus;
+      }
+      return heldNext;
+    }
+  }
+
+  const remDt = prevHold > 0 ? Math.max(0.0005, safeDt - prevHold) : safeDt;
+  const basePulse =
+    prevHold > 0 && prev.pendingPulse && prev.pendingPulse > 0
+      ? Math.max(prev.pulse, prev.pendingPulse)
+      : prev.pulse;
+  const alpha = Math.min(1.0, 1.0 - Math.exp(-TEMPORAL_MORPH_RATE * remDt));
   const nextPresence = prev.presence + (targetPresence - prev.presence) * alpha;
   const snappedPresence =
     Math.abs(targetPresence - nextPresence) < 0.003 ? targetPresence : nextPresence;
-  const nextPulse = prev.pulse > 0.004 ? prev.pulse * Math.exp(-2.8 * safeDt) : 0.0;
+  const nextPulse =
+    prevHold > 0 && prev.pendingPulse && prev.pendingPulse > 0
+      ? basePulse * Math.exp(-2.8 * Math.max(0, safeDt - prevHold))
+      : basePulse > 0.004
+        ? basePulse * Math.exp(-2.8 * remDt)
+        : 0.0;
+  const snappedPulse = nextPulse > 0.004 ? nextPulse : 0.0;
   const nextAccentHex =
     prev.accentHex.toLowerCase() === targetAccentHex.toLowerCase()
       ? targetAccentHex
       : lerpHexColor(prev.accentHex, targetAccentHex, Math.min(1.0, alpha * 1.15));
   return {
     presence: snappedPresence,
-    pulse: nextPulse,
+    pulse: snappedPulse,
     accentHex: nextAccentHex,
   };
 }

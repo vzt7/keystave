@@ -38,6 +38,8 @@ beforeEach(() => {
   wb.timelineMoreMenuOpen = false;
   wb.bottomDockPluginHeld = false;
   wb.pendingScrubberTimestamp = undefined;
+  wb.cameraTimelineLeadSec = 0;
+  wb.nodeTemporalStateMap.clear();
   clearBottomDockHoverCloseTimer();
   wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: true, isOpen: true };
   wb.SNAP = {
@@ -286,14 +288,41 @@ test("camera-follow switch tracks active timeline slice changes across territori
   expect(wb.timelineFollowCamera).toBe(true);
   const alphaPanX = wb.targetPanX;
   expect(alphaPanX).not.toBe(0);
+  // Settle camera at slice 0 so the next step measures clean slice-0 -> slice-1 travel
+  wb.panX = wb.targetPanX;
+  wb.panY = wb.targetPanY;
+  wb.zoom = wb.targetZoom;
 
-  // Stepping to slice 1 (case-beta, further right in layout) shifts camera pan toward case-beta
+  // Forward step 0 -> 1: camera immediately leads toward case-beta while #n-beta holds presence=0 during holdSec
   applyScrubberIndex(1, false);
   const betaPanX = wb.targetPanX;
   expect(betaPanX).not.toBe(alphaPanX);
   expect(betaPanX).toBeLessThan(alphaPanX);
+  expect(wb.cameraTimelineLeadSec).toBeGreaterThan(0);
+  const betaAppearState = wb.nodeTemporalStateMap.get("n-beta::main");
+  expect(betaAppearState).toBeDefined();
+  expect(betaAppearState!.presence).toBe(0);
+  expect(betaAppearState!.holdSec).toBeGreaterThan(0.1);
+  expect(betaAppearState!.pendingPulse).toBe(1);
 
-  // Stepping to LIVE fits the whole multi-territory overview
+  // Settle slice 1 on screen (away from beta to test backward camera glide onto disappearing #n-beta)
+  wb.nodeTemporalStateMap.set("n-beta::main", {
+    presence: 1,
+    pulse: 0,
+    accentHex: betaAppearState!.accentHex,
+  });
+  wb.panX = alphaPanX;
+  wb.targetPanX = alphaPanX;
+
+  // Backward step 1 -> 0: camera frames disappearing #n-beta (betaPanX) FIRST while #n-beta holds presence=1 during holdSec!
+  applyScrubberIndex(0, false);
+  expect(wb.targetPanX).toBe(betaPanX);
+  const betaVanishState = wb.nodeTemporalStateMap.get("n-beta::main");
+  expect(betaVanishState).toBeDefined();
+  expect(betaVanishState!.presence).toBe(1);
+  expect(betaVanishState!.holdSec).toBeGreaterThan(0.1);
+
+  // Stepping forward to LIVE fits the whole multi-territory overview
   applyScrubberIndex(2, false);
   expect(wb.targetPanX).not.toBe(betaPanX);
 });

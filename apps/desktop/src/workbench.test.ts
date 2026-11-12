@@ -1830,6 +1830,47 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(tFadeStep.pulse > 0.9 && tFadeStep.pulse < 1.0, "slice pulse smoothly decays");
   assert.notEqual(tFadeStep.accentHex, "#10b981", "status accent color smoothly morphs");
   assert.notEqual(tFadeStep.accentHex, "#f43f5e", "status accent color does not snap in 1 frame");
+  // - Camera-lead hold (`holdSec`) freezes pre-step `presence`, `accentHex`, and `heldStatus` while the camera glides in,
+  //   then ignites `pendingPulse` and starts morphing once `holdSec` expires (or cancels immediately if reversed back)
+  const tHeldAppear1 = stepNodeTemporalTransition(
+    {
+      presence: 0.0,
+      pulse: 0.0,
+      accentHex: "#10b981",
+      holdSec: 0.05,
+      pendingPulse: 1.0,
+    },
+    true,
+    "#10b981",
+    0.02,
+  );
+  assert.equal(tHeldAppear1.presence, 0.0, "appearing node stays at 0 presence while camera leads");
+  assert.equal(tHeldAppear1.pulse, 0.0, "pendingPulse is deferred until camera arrives");
+  assert.ok(Math.abs((tHeldAppear1.holdSec ?? 0) - 0.03) < 1e-6);
+  const tHeldAppear2 = stepNodeTemporalTransition(tHeldAppear1, true, "#10b981", 0.04);
+  assert.ok(tHeldAppear2.presence > 0.05 && tHeldAppear2.presence < 0.4, "node begins appearing once holdSec finishes");
+  assert.ok(tHeldAppear2.pulse > 0.9, "pendingPulse ignites right as node begins appearing");
+  assert.equal(tHeldAppear2.holdSec, undefined);
+  assert.equal(tHeldAppear2.pendingPulse, undefined);
+
+  const tHeldVanish = stepNodeTemporalTransition(
+    {
+      presence: 1.0,
+      pulse: 0.0,
+      accentHex: "#f43f5e",
+      holdSec: 0.06,
+      heldStatus: "falsified",
+    },
+    false,
+    "#10b981",
+    0.02,
+  );
+  assert.equal(tHeldVanish.presence, 1.0, "disappearing node stays solid while camera glides to it");
+  assert.equal(tHeldVanish.heldStatus, "falsified", "pre-step status held until holdSec expires");
+  assert.equal(tHeldVanish.accentHex, "#f43f5e", "pre-step accent held until holdSec expires");
+  const tReverted = stepNodeTemporalTransition(tHeldVanish, true, "#f43f5e", 0.02);
+  assert.equal(tReverted.holdSec, undefined, "reversing back to held state cancels hold immediately");
+  assert.equal(tReverted.presence, 1.0);
 
   // 10. Normal Click vs Shift+Click Detail Card Persistence, Linked @source Extraction & Drag Cursor State:
   // (a) Hover expands detail card; normal click (`isShiftPinned = false`) does NOT pin detail card once hover leaves
@@ -9431,6 +9472,7 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     countTimelineMilestones,
     findAdjacentTimelineMilestoneIndex,
     computeTimelinePlaybackStepDelayMs,
+    computeTimelineCameraLeadDelaySec,
     computeSparseTimelineLabels,
     TIMELINE_PLAYBACK_SPEEDS,
   } = await import("./workbench/dock/timelineModel.ts");
@@ -9590,6 +9632,58 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
   assert.equal(quietHalfSpeedDelay, quietDelay * 2, "0.5x speed doubles dense step dwell time");
   assert.equal(sparseHalfSpeedDelay, 2700, "0.5x speed doubles sparse 1350ms base dwell to 2700ms");
   assert.ok(pivotDelay > quietDelay, `pivot day (${pivotDelay}ms) dwells longer than quiet day (${quietDelay}ms)`);
+
+  // 7. Camera-lead timing (`computeTimelineCameraLeadDelaySec`) returns 0 when already framed, scales with travel, and caps on scrub / fast playback
+  assert.equal(
+    computeTimelineCameraLeadDelaySec({
+      panX: 100,
+      panY: 80,
+      targetPanX: 104,
+      targetPanY: 82,
+      zoom: 0.9,
+      targetZoom: 0.9,
+    }),
+    0,
+    "tiny camera adjustments (< 10px) add zero artificial hold",
+  );
+  const shortLead = computeTimelineCameraLeadDelaySec({
+    panX: 0,
+    panY: 0,
+    targetPanX: 90,
+    targetPanY: 0,
+    zoom: 0.9,
+    targetZoom: 0.9,
+  });
+  const longLead = computeTimelineCameraLeadDelaySec({
+    panX: 0,
+    panY: 0,
+    targetPanX: 460,
+    targetPanY: 120,
+    zoom: 0.9,
+    targetZoom: 0.72,
+  });
+  const scrubLead = computeTimelineCameraLeadDelaySec({
+    panX: 0,
+    panY: 0,
+    targetPanX: 460,
+    targetPanY: 120,
+    zoom: 0.9,
+    targetZoom: 0.72,
+    continuousScrub: true,
+  });
+  const fastPlayLead = computeTimelineCameraLeadDelaySec({
+    panX: 0,
+    panY: 0,
+    targetPanX: 460,
+    targetPanY: 120,
+    zoom: 0.9,
+    targetZoom: 0.72,
+    playbackStepDelayMs: 120,
+  });
+  assert.ok(shortLead >= 0.11 && shortLead < longLead, "longer camera travel gets longer lead hold");
+  assert.ok(longLead <= 0.2, "camera lead hold never exceeds 200ms");
+  assert.equal(scrubLead, 0.065, "continuous scrubbing caps lead hold at 65ms");
+  assert.ok(fastPlayLead <= 0.04, "fast playback caps lead hold to <= 32% of step dwell");
 });
 
 test("custom drag gestures suppress native DOM text selection and clean up on blur (PIT-46)", () => {

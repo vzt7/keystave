@@ -133,14 +133,14 @@ Pitch is the sine of the camera elevation. Zoom scales the projected canvas, not
 
 Wheel and trackpad pinch (`wireCanvasWheel`) zoom around the cursor; every wheel event zooms, and a horizontal scroll does not pan. `applyWheelZoomImpulse` adds a magnitude-proportional impulse to the target zoom in log space, clamped with a soft cushion near the limits, so the approach to 10% decelerates instead of snapping. Zoom runs from 10%, a whole-vault overview, to 210% (`ZOOM_MIN` / `ZOOM_MAX` in `cameraRig3d.ts`).
 
-`stepCriticallyDampedZoomSpring` integrates zoom in log space with the closed-form critically damped step (ζ = 1, ω = 14.5 rad/s from `frameLoop.ts`; the spring clamps its `dt` to 1–50ms). It computes the new zoom first, then moves the pan and its target around the cursor anchor by that frame's zoom ratio, so the point under the cursor never drifts; reset and fit skip this pivot (`pivotAroundAnchor = false`). Any remaining pan offset settles on its own critically damped spring (ω = 16 rad/s).
+`stepCriticallyDampedZoomSpring` integrates zoom in log space with the closed-form critically damped step (ζ = 1, ω = 14.5 rad/s from `frameLoop.ts`, bumped to 18.0 / 20.5 rad/s while `wb.cameraTimelineLeadSec > 0`; the spring clamps its `dt` to 1–50ms). It computes the new zoom first, then moves the pan and its target around the cursor anchor by that frame's zoom ratio, so the point under the cursor never drifts; reset and fit skip this pivot (`pivotAroundAnchor = false`). Any remaining pan offset settles on its own critically damped spring (ω = 16 rad/s).
 
 ### 6.2 Fit, reset and focus
 
 - `#canvas-zoom-label` (`button.canvas-zoom-readout`, `data-hud-action="reset-view"`, tooltip from `data-i18n-title`) shows the zoom and is the reset control; there is no separate reset button. Clicking it, or `Cmd+0` / `Ctrl+0` on the canvas stage outside inputs and the editor, calls `resetCameraViewAndFit(true)`.
 - Reset returns a 3D view to the `3d_iso` pose (yaw −0.14, pitch 0.72), which leaves volumetric space unless the layout is volumetric, then fits the scene with a zoom between 10% and 92% (`computeFitCameraTargetForBounds`) and centers it.
 - Framing uses the settled viewport (`resolveSettledCanvasViewportMetrics`): the stage width minus the drawer's target width, offset by the pinned or hover-expanded sidebar, minus 68px while the bottom dock is open (`BOTTOM_DOCK_OPEN_INSET_PX`). Bounds come from the layout (`computeSceneTargetWorldBounds`), so a fit is right mid-transition.
-- `cameraFocus.ts` also frames a node (`centerCameraOnNode`, zoom kept within 62%–128% unless the caller opts out), a document (`centerCameraOnTerritory`), an entity's nodes (`focusEntityThreadOnCanvas`), a timeline slice (`focusTimelineSliceOnCanvas`) and a what-if scenario (`focusWhatIfScenarioOnCanvas`).
+- `cameraFocus.ts` also frames a node (`centerCameraOnNode`, zoom kept within 62%–128% unless the caller opts out), a document (`centerCameraOnTerritory`), an entity's nodes (`focusEntityThreadOnCanvas`), a timeline slice (`focusTimelineSliceOnCanvas`: frames appearing/status-changed nodes on forward steps, disappearing/reverted nodes on short backward steps so the camera arrives before fade-out, or the full overview at `LIVE`) and a what-if scenario (`focusWhatIfScenarioOnCanvas`).
 
 ### 6.3 Per-project persistence
 

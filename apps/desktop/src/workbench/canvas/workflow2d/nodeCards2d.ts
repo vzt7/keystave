@@ -135,6 +135,9 @@ export function drawWorkflowNodeCards2D(
   let flushedBackgroundRestCards = false;
   let visibleNodeCount = 0;
   for (const [, item] of orderedWorkflowEntries) {
+    if (item.temporalPresence < 0.012) {
+      continue;
+    }
     const cleanId = item.cleanId;
     const isOtherDoc = item.isOtherDoc;
     const isSelected = !isOtherDoc && isNodeSelected(cleanId);

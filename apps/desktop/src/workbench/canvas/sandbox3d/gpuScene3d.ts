@@ -44,6 +44,9 @@ export function renderSandboxGpuBase3D(
   const sortedModels = primarySandboxEntries;
   const visibleModels = primarySandboxEntries
     .filter(([, item]) => {
+      if (item.temporalPresence < 0.012) {
+        return false;
+      }
       const cleanId = item.cleanId;
       const isOtherDoc = item.isDimmedOtherDoc;
       const forceKeep = shouldKeepNodeUnculled({

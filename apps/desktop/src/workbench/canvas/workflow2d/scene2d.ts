@@ -350,7 +350,10 @@ export function placeWorkflowNodes2D(
 
     const bnd = territoryBounds.get(territoryKey);
     if (bnd) {
-      if (isReachedAtScrubber) {
+      if (
+        isReachedAtScrubber ||
+        (!isReachedAtScrubber && (temporalState.holdSec ?? 0) > 0 && temporalState.presence > 0.5)
+      ) {
         bnd.nodeCount++;
       }
       bnd.maxNodePresence = Math.max(bnd.maxNodePresence, smoothPresence);
@@ -462,6 +465,7 @@ export function placeWorkflowNodes2D(
     const outPortY = cardY + CARD_H * 0.5;
     const hoverLift = nextLift + slicePulseLift;
     const isSelectable = scopeInfo.isSelectable && smoothPresence > 0.45;
+    const renderEffectiveStatus = temporalState.heldStatus ?? effectiveStatus;
 
     type PlacedEntry2D = NonNullable<(typeof placedNodesByMappedIdx)[number]>;
     let entry = animCache.placedEntry as PlacedEntry2D | undefined;
@@ -483,7 +487,7 @@ export function placeWorkflowNodes2D(
         outPortX,
         outPortY,
         node: n,
-        effectiveStatus,
+        effectiveStatus: renderEffectiveStatus,
         smoothAccent: temporalState.accentHex,
         temporalPresence: smoothPresence,
         temporalPulse: temporalState.pulse,
@@ -514,7 +518,7 @@ export function placeWorkflowNodes2D(
       entry.inPortY = inPortY;
       entry.outPortX = outPortX;
       entry.outPortY = outPortY;
-      entry.effectiveStatus = effectiveStatus;
+      entry.effectiveStatus = renderEffectiveStatus;
       entry.smoothAccent = temporalState.accentHex;
       entry.temporalPresence = smoothPresence;
       entry.temporalPulse = temporalState.pulse;

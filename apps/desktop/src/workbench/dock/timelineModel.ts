@@ -313,6 +313,54 @@ export function computeTimelinePlaybackStepDelayMs(
   return Math.max(60, Math.round(weightedMs / speed));
 }
 
+export interface TimelineCameraLeadInput {
+  panX: number;
+  panY: number;
+  targetPanX: number;
+  targetPanY: number;
+  zoom: number;
+  targetZoom: number;
+  playbackStepDelayMs?: number | null;
+  continuousScrub?: boolean;
+}
+
+/**
+ * Computes the brief camera-lead hold (`0s` or `[0.03s .. 0.20s]`) so the camera spring arrives
+ * slightly ahead of node appearance, disappearance, or status transitions when camera-follow is on:
+ * - Returns `0` when the camera barely moves (`travelMetric < 10px`), avoiding artificial delay.
+ * - Scales `0.11s .. 0.20s` across `10px .. 420px` of combined pan + log-zoom travel.
+ * - Caps at `0.065s` during continuous pointer scrubbing and `<= 32%` of active playback dwell.
+ */
+export function computeTimelineCameraLeadDelaySec(input: TimelineCameraLeadInput): number {
+  const dx =
+    (Number.isFinite(input.targetPanX) ? input.targetPanX : 0) -
+    (Number.isFinite(input.panX) ? input.panX : 0);
+  const dy =
+    (Number.isFinite(input.targetPanY) ? input.targetPanY : 0) -
+    (Number.isFinite(input.panY) ? input.panY : 0);
+  const panDist = Math.hypot(dx, dy);
+  const z0 = Math.max(0.05, Number.isFinite(input.zoom) ? input.zoom : 1);
+  const z1 = Math.max(0.05, Number.isFinite(input.targetZoom) ? input.targetZoom : z0);
+  const zoomDistPx = Math.abs(Math.log(z1 / z0)) * 380;
+  const travelMetric = panDist + zoomDistPx;
+  if (travelMetric < 10) {
+    return 0;
+  }
+  const norm = Math.max(0, Math.min(1, (travelMetric - 10) / 410));
+  let leadSec = 0.11 + norm * 0.09;
+  if (input.continuousScrub) {
+    leadSec = Math.min(leadSec, 0.065);
+  }
+  if (
+    typeof input.playbackStepDelayMs === "number" &&
+    Number.isFinite(input.playbackStepDelayMs) &&
+    input.playbackStepDelayMs > 0
+  ) {
+    leadSec = Math.min(leadSec, Math.max(0.03, (input.playbackStepDelayMs / 1000) * 0.32));
+  }
+  return Math.round(leadSec * 10000) / 10000;
+}
+
 /**
  * Selects non-overlapping major date ticks for the `"spectrum"` ruler, snapping to month/year
  * boundaries and preserving the rightmost live tick when visible.

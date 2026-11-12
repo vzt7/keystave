@@ -151,6 +151,8 @@ export class WorkbenchState {
 
   // Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
   cameraMotionEnergy = 0.0;
+  /** Active timeline camera-follow glide window (seconds) for crisp camera-first framing (`ω = 18.0 / 20.5`). */
+  cameraTimelineLeadSec = 0.0;
 
   // ── Item 5: Single-Node Selection vs Shift+Click Multi-Selection & Detail Card Pinning ──
   // - Hovering (`hoveredNodeId`) floats & previews that single node's expanded detail card; moving the pointer away

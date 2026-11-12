@@ -128,8 +128,15 @@ export function startCanvasFrameLoop(
     springState.anchorScreenX = wb.zoomAnchorScreenX;
     springState.anchorScreenY = wb.zoomAnchorScreenY;
     springState.pivotAroundAnchor = wb.zoomPivotAroundCursor;
+    if (wb.zoomPivotAroundCursor) {
+      wb.cameraTimelineLeadSec = 0;
+    } else if (wb.cameraTimelineLeadSec > 0) {
+      wb.cameraTimelineLeadSec = Math.max(0, wb.cameraTimelineLeadSec - dt);
+    }
+    const zoomOmega = wb.cameraTimelineLeadSec > 0 ? 18.0 : 14.5;
+    const panOmega = wb.cameraTimelineLeadSec > 0 ? 20.5 : 16.0;
     const prevZoomBeforeStep = wb.zoom;
-    const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, 14.5, 16.0);
+    const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, zoomOmega, panOmega);
     wb.zoom = springState.zoom;
     wb.logZoomVelocity = springState.logZoomVelocity;
     wb.panX = springState.panX;

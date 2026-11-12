@@ -77,7 +77,12 @@ export function wireTimelineControls(): void {
     }, 140);
   };
 
-  const scrubDirectAtClientX = (clientX: number, announceToast: boolean, persistViewport = true) => {
+  const scrubDirectAtClientX = (
+    clientX: number,
+    announceToast: boolean,
+    persistViewport = true,
+    continuousScrub = false,
+  ) => {
     if (!trackWrap || wb.timelinePoints.length === 0) return;
     const r = trackWrap.getBoundingClientRect();
     if (r.width <= 0) return;
@@ -88,7 +93,11 @@ export function wireTimelineControls(): void {
       wb.timelinePanRatio,
     );
     stopTimelinePlayback();
-    applyScrubberIndex(idx, announceToast, { keepInView: false, persistViewport });
+    applyScrubberIndex(idx, announceToast, {
+      keepInView: false,
+      persistViewport,
+      continuousScrub,
+    });
   };
 
   if (trackWrap) {
@@ -253,10 +262,14 @@ export function wireTimelineControls(): void {
           wb.timelinePoints.length,
         );
         stopTimelinePlayback();
-        applyScrubberIndex(fineIdx, false, { keepInView: true, persistViewport: false });
+        applyScrubberIndex(fineIdx, false, {
+          keepInView: true,
+          persistViewport: false,
+          continuousScrub: true,
+        });
       } else {
         isFineScrubActive = false;
-        scrubDirectAtClientX(ev.clientX, false, false);
+        scrubDirectAtClientX(ev.clientX, false, false, true);
       }
       updateTimelineHoverAtClientX(ev.clientX);
     });

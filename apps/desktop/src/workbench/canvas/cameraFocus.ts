@@ -5,6 +5,7 @@ import type { TimelineKeyframePoint } from "../core/types.ts";
 import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
+import { dayOf, isNodeKnownAsOf, statusAsOf } from "./asOfTime.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
 import {
   collectDeterministicSceneWorldGeometry,
@@ -723,14 +724,16 @@ export function focusEntityThreadOnCanvas(
 }
 
 /**
- * Smoothly frames the canvas nodes triggered at `pt` when timeline camera-follow is enabled:
- * - Dated slice (`pt.date !== null`): pans to a single changed node (`[62%, 128%]` zoom) or fits
- *   the bounding box of all nodes changed/invalidated on `pt.date` that are visible in the active branch view.
+ * Smoothly frames the canvas nodes triggered by a timeline transition when camera-follow is enabled:
+ * - Forward dated step: frames appearing / status-changed nodes at `pt.date` (`[62%, 128%]` single-node zoom or fit union).
+ * - Backward step (`<= 2` slice dates changed): frames the disappearing / status-reverted nodes first so the camera arrives ahead of their fade-out.
  * - Live head (`pt.date === null`): fits the visible scene overview while preserving the current 3D orbit.
  */
 export function focusTimelineSliceOnCanvas(
   pt: TimelineKeyframePoint | undefined,
   options?: {
+    prevDate?: string | null;
+    isPlaybackRestart?: boolean;
     persist?: boolean;
     overrideViewportW?: number;
     overrideViewportH?: number;
@@ -754,6 +757,7 @@ export function focusTimelineSliceOnCanvas(
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
 
   if (pt.date === null) {
+    wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 0.36);
     const sceneBounds = computeSceneTargetWorldBounds(
       wb.activeViewMode,
       wb.targetCameraYaw,
@@ -780,6 +784,7 @@ export function focusTimelineSliceOnCanvas(
     targetYaw: wb.targetCameraYaw,
     targetPitch: wb.targetCameraPitch,
     aspectRatio: aspect,
+    scrubberTimestamp: null,
   });
   if (!geom) return null;
 
@@ -787,14 +792,54 @@ export function focusTimelineSliceOnCanvas(
     pt.nodeIds.filter((id) => id !== "ALL").map((id) => id.replace(/^#/, "")),
   );
   const targetDate = pt.date;
-  const matched = geom.nodes.filter(
+  const sliceMatched = geom.nodes.filter(
     (e) =>
       sliceIds.has(e.cleanId) ||
       e.node.event_time === targetDate ||
       e.node.recorded_at.slice(0, 10) === targetDate ||
       (e.node.invalidated_at && e.node.invalidated_at.slice(0, 10) === targetDate),
   );
+
+  let matched = sliceMatched;
+  if (
+    options?.prevDate !== undefined &&
+    options.prevDate !== targetDate &&
+    !options.isPlaybackRestart
+  ) {
+    const prevDate = options.prevDate;
+    const deltaChanged = geom.nodes.filter((e) => {
+      const wasVis = isNodeKnownAsOf(e.node, prevDate);
+      const nowVis = isNodeKnownAsOf(e.node, targetDate);
+      if (wasVis !== nowVis) return true;
+      if (wasVis && nowVis) {
+        return statusAsOf(e.node, prevDate) !== statusAsOf(e.node, targetDate);
+      }
+      return false;
+    });
+
+    if (prevDate !== null && targetDate > prevDate) {
+      if (deltaChanged.length > 0) {
+        matched = deltaChanged;
+      }
+    } else if (deltaChanged.length > 0) {
+      const changedDates = new Set<string>();
+      for (const e of deltaChanged) {
+        const invDay = e.node.invalidated_at ? dayOf(e.node.invalidated_at) : "";
+        const evDay = dayOf(e.node.event_time || e.node.recorded_at);
+        if (invDay && (prevDate === null || invDay <= prevDate) && invDay > targetDate) {
+          changedDates.add(invDay);
+        } else if (evDay) {
+          changedDates.add(evDay);
+        }
+      }
+      if (changedDates.size <= 2) {
+        matched = deltaChanged;
+      }
+    }
+  }
   if (matched.length === 0) return null;
+
+  wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 0.36);
 
   if (
     wb.canvasScope === "file" &&

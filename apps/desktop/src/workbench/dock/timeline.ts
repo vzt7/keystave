@@ -1,5 +1,5 @@
 // Timeline dock: keyframes, zoomable multi-LOD ruler, scrubber, hover popover, more menu, and adaptive playback.
-import { dayOf } from "../canvas/asOfTime.ts";
+import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
@@ -11,6 +11,7 @@ import {
   clampTimelineViewport,
   computeFineScrubIndex,
   computeSparseTimelineLabels,
+  computeTimelineCameraLeadDelaySec,
   computeTimelineColumnWidthPx,
   computeTimelineMaxZoom,
   computeTimelinePlaybackStepDelayMs,
@@ -28,6 +29,7 @@ import {
   TIMELINE_DEFAULT_TRACK_WIDTH_PX,
   TIMELINE_PLAYBACK_SPEEDS,
   type SparseTimelineLabel,
+  type TimelineCameraLeadInput,
   type TimelineLodTier,
   type TimelineViewportState,
 } from "./timelineModel.ts";
@@ -36,6 +38,7 @@ export {
   clampTimelineViewport,
   computeFineScrubIndex,
   computeSparseTimelineLabels,
+  computeTimelineCameraLeadDelaySec,
   computeTimelineColumnWidthPx,
   computeTimelineMaxZoom,
   computeTimelinePlaybackStepDelayMs,
@@ -53,6 +56,7 @@ export {
   TIMELINE_DEFAULT_TRACK_WIDTH_PX,
   TIMELINE_PLAYBACK_SPEEDS,
   type SparseTimelineLabel,
+  type TimelineCameraLeadInput,
   type TimelineLodTier,
   type TimelineViewportState,
 };
@@ -196,7 +200,10 @@ export function buildTimelinePoints(
   ];
 }
 
-export function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefined) {
+export function triggerSmoothTemporalSliceTransition(
+  pt: TimelineKeyframePoint | undefined,
+  options?: { prevDate?: string | null; leadDelaySec?: number },
+) {
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
   if (!wb.SNAP?.scene?.nodes) return;
   const sliceIds = new Set(
@@ -205,6 +212,10 @@ export function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint |
       .map((id) => id.replace(/^#/, "")),
   );
   const targetDate = pt?.date ?? null;
+  const hasPrevSlice = options?.prevDate !== undefined && options.prevDate !== targetDate;
+  const prevDate = options?.prevDate ?? null;
+  const hold = Math.max(0, options?.leadDelaySec ?? 0);
+
   for (const n of wb.SNAP.scene.nodes) {
     const cleanId = n.node_id.replace(/^#/, "");
     const key = `${cleanId}::${n.branch_id}`;
@@ -215,6 +226,107 @@ export function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint |
           n.recorded_at.slice(0, 10) === targetDate ||
           (n.invalidated_at && n.invalidated_at.slice(0, 10) === targetDate)));
     const existing = wb.nodeTemporalStateMap.get(key);
+
+    if (hasPrevSlice) {
+      const wasVisible = isNodeKnownAsOf(n, prevDate);
+      const nowVisible = isNodeKnownAsOf(n, targetDate);
+      const prevStatus = statusAsOf(n, prevDate);
+      const nextStatus = statusAsOf(n, targetDate);
+      const prevAccent = existing?.accentHex ?? statusAccentColor(prevStatus, n.branch_id);
+      const nextAccent = statusAccentColor(nextStatus, n.branch_id);
+
+      if (!wasVisible && nowVisible) {
+        const curPresence = existing ? existing.presence : 0.0;
+        const pulseAmt = isDirectSliceEvent ? 1.0 : targetDate === null ? 0.85 : 0.75;
+        if (hold > 0 && curPresence < 0.95) {
+          wb.nodeTemporalStateMap.set(key, {
+            presence: curPresence,
+            pulse: existing?.pulse ?? 0.0,
+            accentHex: nextAccent,
+            holdSec: hold,
+            pendingPulse: pulseAmt,
+          });
+        } else {
+          wb.nodeTemporalStateMap.set(key, {
+            presence: curPresence,
+            pulse: Math.max(existing?.pulse ?? 0.0, pulseAmt),
+            accentHex: nextAccent,
+          });
+        }
+        continue;
+      }
+
+      if (wasVisible && !nowVisible) {
+        const curPresence = existing ? existing.presence : 1.0;
+        if (hold > 0 && curPresence > 0.05) {
+          wb.nodeTemporalStateMap.set(key, {
+            presence: curPresence,
+            pulse: existing?.pulse ?? 0.0,
+            accentHex: prevAccent,
+            holdSec: hold,
+            heldStatus: prevStatus,
+          });
+        } else if (existing?.holdSec) {
+          wb.nodeTemporalStateMap.set(key, {
+            presence: existing.presence,
+            pulse: existing.pulse,
+            accentHex: prevAccent,
+          });
+        }
+        continue;
+      }
+
+      if (wasVisible && nowVisible && prevStatus !== nextStatus) {
+        const curPresence = existing ? existing.presence : 1.0;
+        const pulseAmt = isDirectSliceEvent ? 1.0 : 0.65;
+        if (hold > 0) {
+          wb.nodeTemporalStateMap.set(key, {
+            presence: curPresence,
+            pulse: existing?.pulse ?? 0.0,
+            accentHex: prevAccent,
+            holdSec: hold,
+            pendingPulse: pulseAmt,
+            heldStatus: prevStatus,
+          });
+        } else {
+          wb.nodeTemporalStateMap.set(key, {
+            presence: curPresence,
+            pulse: Math.max(existing?.pulse ?? 0.0, pulseAmt),
+            accentHex: prevAccent,
+          });
+        }
+        continue;
+      }
+
+      if (wasVisible && nowVisible) {
+        if (isDirectSliceEvent) {
+          const curPresence = existing ? existing.presence : 1.0;
+          if (hold > 0) {
+            wb.nodeTemporalStateMap.set(key, {
+              presence: curPresence,
+              pulse: existing?.pulse ?? 0.0,
+              accentHex: nextAccent,
+              holdSec: hold,
+              pendingPulse: 1.0,
+            });
+          } else {
+            wb.nodeTemporalStateMap.set(key, {
+              presence: curPresence,
+              pulse: 1.0,
+              accentHex: nextAccent,
+            });
+          }
+        } else if (existing?.holdSec) {
+          wb.nodeTemporalStateMap.set(key, {
+            presence: existing.presence,
+            pulse: existing.pulse,
+            accentHex: existing.accentHex,
+          });
+        }
+        continue;
+      }
+    }
+
     if (existing) {
       if (isDirectSliceEvent) {
         existing.pulse = 1.0;
@@ -285,13 +397,24 @@ export function getCurrentScrubberIndex(): number {
 export function applyScrubberIndex(
   idx: number,
   announceToast = false,
-  options?: { keepInView?: boolean; persistViewport?: boolean },
+  options?: {
+    keepInView?: boolean;
+    persistViewport?: boolean;
+    continuousScrub?: boolean;
+    isPlaybackRestart?: boolean;
+  },
 ) {
   const totalCount = wb.timelinePoints.length;
   if (totalCount === 0) return;
   const clampedIdx = Math.max(0, Math.min(totalCount - 1, idx));
   const pt = wb.timelinePoints[clampedIdx];
   const targetDate = pt?.date ?? null;
+  const prevDate: string | null | undefined =
+    wb.pendingScrubberTimestamp !== undefined
+      ? wb.pendingScrubberTimestamp
+      : wb.SNAP
+        ? (wb.SNAP.scrubber_timestamp ?? null)
+        : lastAppliedScrubberDate;
 
   let viewportMoved = false;
   if (options?.keepInView !== false && wb.timelineZoom > 1.015) {
@@ -339,12 +462,40 @@ export function applyScrubberIndex(
   } else {
     updateKineticTrackVisuals(clampedIdx, totalCount);
   }
-  triggerSmoothTemporalSliceTransition(pt);
+
   wb.pluginHost?.emitTemporalChange(targetDate ?? "LIVE");
   scheduleScrubberTimestampIpc(targetDate);
+
+  let leadDelaySec = 0;
   if (wb.timelineFollowCamera) {
-    focusTimelineSliceOnCanvas(pt, { persist: options?.persistViewport !== false });
+    const focused = focusTimelineSliceOnCanvas(pt, {
+      prevDate,
+      isPlaybackRestart: options?.isPlaybackRestart,
+      persist: options?.persistViewport !== false,
+    });
+    if (focused) {
+      const playbackStepDelayMs = wb.timelinePlaying
+        ? computeTimelinePlaybackStepDelayMs(
+            wb.timelinePoints,
+            clampedIdx,
+            wb.timelinePlaybackSpeed,
+            wb.timelineKeyframesOnly,
+          )
+        : null;
+      leadDelaySec = computeTimelineCameraLeadDelaySec({
+        panX: wb.panX,
+        panY: wb.panY,
+        targetPanX: wb.targetPanX,
+        targetPanY: wb.targetPanY,
+        zoom: wb.zoom,
+        targetZoom: wb.targetZoom,
+        playbackStepDelayMs,
+        continuousScrub: options?.continuousScrub,
+      });
+    }
   }
+
+  triggerSmoothTemporalSliceTransition(pt, { prevDate, leadDelaySec });
 
   if (announceToast) {
     showToast(
@@ -1229,7 +1380,7 @@ export function toggleTimelinePlayback() {
 
   const curIdx = getCurrentScrubberIndex();
   if (curIdx >= wb.timelinePoints.length - 1) {
-    applyScrubberIndex(0, false, { keepInView: true });
+    applyScrubberIndex(0, false, { keepInView: true, isPlaybackRestart: true });
   }
   scheduleNextPlaybackStep();
 }

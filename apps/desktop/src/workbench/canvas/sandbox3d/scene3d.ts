@@ -303,8 +303,8 @@ export function placeSandboxNodes3D(
       temporalState.presence === 1.0
         ? 1.0
         : temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
-    const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 9.5 : 0;
-    const entranceLift = (1.0 - smoothPresence) * -14.0;
+    const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 11.0 : 0;
+    const entranceLift = (1.0 - smoothPresence) * -18.0;
 
     const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
     const isSelected =

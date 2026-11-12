@@ -289,8 +289,8 @@ export function placeWorkflowNodes2D(
       temporalState.presence === 1.0
         ? 1.0
         : temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
-    const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 4.5 : 0;
-    const entranceLift = (1.0 - smoothPresence) * 9.0;
+    const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 5.5 : 0;
+    const entranceLift = (1.0 - smoothPresence) * 12.5;
 
     const isHovered = !isOtherDoc && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
     const isSelected = !isOtherDoc && isReachedAtScrubber && isNodeSelected(cleanId);

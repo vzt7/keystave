@@ -41,6 +41,7 @@ beforeEach(() => {
   wb.suppressBottomDockHoverUntilLeave = false;
   wb.pendingScrubberTimestamp = undefined;
   wb.cameraTimelineLeadSec = 0;
+  wb.cameraTimelineOmegaScale = 1.0;
   wb.nodeTemporalStateMap.clear();
   clearBottomDockHoverCloseTimer();
   wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: true, isOpen: true };
@@ -341,14 +342,14 @@ test("camera-follow switch tracks active timeline slice changes across territori
   expect(wb.targetPanX).not.toBe(betaPanX);
 });
 
-test("speed button cycles through 1.5x -> 2.0x -> 4.0x -> 0.5x -> 1.0x", () => {
+test("speed button cycles through 1.5x -> 2.0x -> 4.0x -> 0.25x -> 0.5x -> 1.0x", () => {
   const speedBtn = document.getElementById("timeline-speed-btn") as HTMLButtonElement;
   const seen: string[] = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     speedBtn.click();
     seen.push(speedBtn.textContent ?? "");
   }
-  expect(seen).toEqual(["1.5×", "2.0×", "4.0×", "0.5×", "1.0×"]);
+  expect(seen).toEqual(["1.5×", "2.0×", "4.0×", "0.25×", "0.5×", "1.0×"]);
   expect(wb.timelinePlaybackSpeed).toBe(1.0);
 });
 

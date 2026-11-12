@@ -11,6 +11,8 @@ export interface NodeTemporalTransitionState {
   pendingPulse?: number;
   /** Pre-step effective status held visually while `holdSec > 0` during status changes or fade-outs. */
   heldStatus?: string;
+  /** Optional custom exponential morph rate (`1/s`) for timeline narrative pacing. */
+  morphRate?: number;
 }
 
 export interface CanvasViewportPersistedState {

@@ -23,7 +23,28 @@ export const TIMELINE_LOD_COMPACT_MIN_PX = 42;
 export const TIMELINE_TARGET_EXPANDED_COL_PX = 168;
 export const TIMELINE_MAX_ZOOM_CAP = 96;
 export const TIMELINE_SPARSE_LABEL_MIN_GAP_PX = 72;
-export const TIMELINE_PLAYBACK_SPEEDS = [0.5, 1.0, 1.5, 2.0, 4.0] as const;
+export const TIMELINE_PLAYBACK_SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0] as const;
+
+export function formatTimelinePlaybackSpeed(speed: number): string {
+  const safe = Number.isFinite(speed) && speed > 0 ? speed : 1.0;
+  return Number.isInteger(safe) ? `${safe.toFixed(1)}×` : `${safe}×`;
+}
+
+/**
+ * Speed-coupled choreography pace factor (`speed^-0.5`, clamped to `[0.55, 2.0]` while playing):
+ * slows down camera-follow glide, camera-lead hold, and node materialization/dissolve together
+ * (`1.414×` slower at `0.5×`, `2.0×` slower at `0.25×`) so slow-motion gears deliver genuine
+ * narrative choreography rather than rapid whips separated by idle pauses.
+ */
+export function computeTimelineChoreographyPaceFactor(
+  playbackSpeed: number,
+  isPlaying = true,
+): number {
+  if (!isPlaying) return 1.0;
+  const speed = Math.max(0.25, Number.isFinite(playbackSpeed) ? playbackSpeed : 1.0);
+  const raw = Math.pow(speed, -0.5);
+  return Math.round(Math.max(0.55, Math.min(2.0, raw)) * 1000) / 1000;
+}
 
 export function createInitialTimelineViewportState(): TimelineViewportState {
   return { zoom: 1, panRatio: 0 };
@@ -290,27 +311,49 @@ export function findAdjacentTimelineMilestoneIndex(
 }
 
 /**
- * Adaptive playback timing: keeps sparse timelines at `1350ms / speed`, compresses dense timelines
- * so full overview playback finishes in ~16-24s, and dwells longer on pivotal decision/falsification days.
+ * Choreography-coupled playback dwell timing:
+ * - Sparse timelines (`<= 10` slices) or `keyframesOnly`: `2200ms / speed` (`2700ms / speed` on
+ *   pivotal decision/falsification slices), giving `4.4s–5.4s` at `0.5×` and `8.8s–10.8s` at `0.25×`.
+ * - Dense timelines with `followCamera` ON: never drops below `1550ms / speed` (`~2250ms / speed`
+ *   on pivots) plus a camera-travel allowance so the camera glide + node emergence + reading pause
+ *   complete calmly without ever cutting off mid-pan.
+ * - Dense timelines with `followCamera` OFF (static overview): floors quiet days at `720ms / speed`
+ *   and pivots at `~1330ms+ / speed` instead of strobing at `160ms`.
  */
 export function computeTimelinePlaybackStepDelayMs(
   points: readonly Pick<TimelineKeyframePoint, "date" | "decisionCount" | "falsifiedCount">[],
   currentIdx: number,
   playbackSpeed: number,
   keyframesOnly = false,
+  followCamera = false,
+  leadDelaySec = 0,
 ): number {
   const n = points.length;
   const speed = Math.max(0.25, Number.isFinite(playbackSpeed) ? playbackSpeed : 1);
-  if (n <= 10 || keyframesOnly) {
-    return Math.max(80, Math.round(1350 / speed));
-  }
-  const baseMs = Math.max(160, Math.min(1350, Math.round(13500 / n)));
   const pt = points[currentIdx];
   const isPivotDay = Boolean(
     pt && pt.date !== null && (pt.falsifiedCount > 0 || pt.decisionCount > 0),
   );
-  const weightedMs = isPivotDay ? Math.min(1500, Math.round(baseMs * 1.85)) : baseMs;
-  return Math.max(60, Math.round(weightedMs / speed));
+  const leadBonusMs =
+    Number.isFinite(leadDelaySec) && leadDelaySec > 0
+      ? Math.round(Math.min(0.6, leadDelaySec) * 850)
+      : 0;
+
+  if (n <= 10 || keyframesOnly) {
+    const sparseBaseMs = (isPivotDay ? 2700 : 2200) + leadBonusMs;
+    return Math.max(120, Math.round(sparseBaseMs / speed));
+  }
+
+  if (followCamera) {
+    const followBaseMs = Math.max(1550, Math.min(2200, Math.round(28000 / n)));
+    const weightedFollowMs =
+      (isPivotDay ? Math.round(followBaseMs * 1.45) : followBaseMs) + leadBonusMs;
+    return Math.max(180, Math.round(weightedFollowMs / speed));
+  }
+
+  const baseMs = Math.max(720, Math.min(2000, Math.round(24000 / n)));
+  const weightedMs = isPivotDay ? Math.min(2500, Math.round(baseMs * 1.85)) : baseMs;
+  return Math.max(120, Math.round(weightedMs / speed));
 }
 
 export interface TimelineCameraLeadInput {
@@ -322,14 +365,16 @@ export interface TimelineCameraLeadInput {
   targetZoom: number;
   playbackStepDelayMs?: number | null;
   continuousScrub?: boolean;
+  paceFactor?: number;
 }
 
 /**
- * Computes the brief camera-lead hold (`0s` or `[0.03s .. 0.20s]`) so the camera spring arrives
- * slightly ahead of node appearance, disappearance, or status transitions when camera-follow is on:
+ * Computes the camera-lead hold (`0s` or `[0.04s .. 0.84s]`) so the camera glide arrives
+ * perceptibly ahead of node appearance, disappearance, or status transitions when camera-follow is on:
  * - Returns `0` when the camera barely moves (`travelMetric < 10px`), avoiding artificial delay.
- * - Scales `0.11s .. 0.20s` across `10px .. 420px` of combined pan + log-zoom travel.
- * - Caps at `0.065s` during continuous pointer scrubbing and `<= 32%` of active playback dwell.
+ * - Scales `0.24s .. 0.42s` at `1×` across `10px .. 420px` of combined pan + log-zoom travel,
+ *   multiplied by `paceFactor` (`~0.34s .. 0.59s` at `0.5×`, `0.48s .. 0.84s` at `0.25×`).
+ * - Caps at `0.07s` during continuous pointer scrubbing and `<= 36%` of active playback dwell.
  */
 export function computeTimelineCameraLeadDelaySec(input: TimelineCameraLeadInput): number {
   const dx =
@@ -346,17 +391,21 @@ export function computeTimelineCameraLeadDelaySec(input: TimelineCameraLeadInput
   if (travelMetric < 10) {
     return 0;
   }
+  const pace =
+    typeof input.paceFactor === "number" && Number.isFinite(input.paceFactor) && input.paceFactor > 0
+      ? Math.max(0.55, Math.min(2.2, input.paceFactor))
+      : 1.0;
   const norm = Math.max(0, Math.min(1, (travelMetric - 10) / 410));
-  let leadSec = 0.11 + norm * 0.09;
+  let leadSec = (0.24 + norm * 0.18) * pace;
   if (input.continuousScrub) {
-    leadSec = Math.min(leadSec, 0.065);
+    leadSec = Math.min(leadSec, 0.07);
   }
   if (
     typeof input.playbackStepDelayMs === "number" &&
     Number.isFinite(input.playbackStepDelayMs) &&
     input.playbackStepDelayMs > 0
   ) {
-    leadSec = Math.min(leadSec, Math.max(0.03, (input.playbackStepDelayMs / 1000) * 0.32));
+    leadSec = Math.min(leadSec, Math.max(0.04, (input.playbackStepDelayMs / 1000) * 0.36));
   }
   return Math.round(leadSec * 10000) / 10000;
 }

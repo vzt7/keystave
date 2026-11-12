@@ -12,6 +12,7 @@ import {
   computeFineScrubIndex,
   computeSparseTimelineLabels,
   computeTimelineCameraLeadDelaySec,
+  computeTimelineChoreographyPaceFactor,
   computeTimelineColumnWidthPx,
   computeTimelineMaxZoom,
   computeTimelinePlaybackStepDelayMs,
@@ -21,6 +22,7 @@ import {
   createInitialTimelineViewportState,
   ensureTimelineIndexVisible,
   findAdjacentTimelineMilestoneIndex,
+  formatTimelinePlaybackSpeed,
   isTimelineMilestonePoint,
   resolveTimelineLodTier,
   resolveTimelineTickIndexFromRatio,
@@ -39,6 +41,7 @@ export {
   computeFineScrubIndex,
   computeSparseTimelineLabels,
   computeTimelineCameraLeadDelaySec,
+  computeTimelineChoreographyPaceFactor,
   computeTimelineColumnWidthPx,
   computeTimelineMaxZoom,
   computeTimelinePlaybackStepDelayMs,
@@ -48,6 +51,7 @@ export {
   createInitialTimelineViewportState,
   ensureTimelineIndexVisible,
   findAdjacentTimelineMilestoneIndex,
+  formatTimelinePlaybackSpeed,
   isTimelineMilestonePoint,
   resolveTimelineLodTier,
   resolveTimelineTickIndexFromRatio,
@@ -62,6 +66,7 @@ export {
 };
 
 let timelinePlayTimer: ReturnType<typeof setTimeout> | null = null;
+let lastStepBaseLeadSec = 0;
 
 // Cached scene -> points memo so scrubbing on 10k-node scenes skips rebuilding `wb.timelinePoints`.
 let cachedSceneNodesRef: readonly NodeSpatialLayout[] | null = null;
@@ -202,7 +207,7 @@ export function buildTimelinePoints(
 
 export function triggerSmoothTemporalSliceTransition(
   pt: TimelineKeyframePoint | undefined,
-  options?: { prevDate?: string | null; leadDelaySec?: number },
+  options?: { prevDate?: string | null; leadDelaySec?: number; morphRate?: number },
 ) {
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
   if (!wb.SNAP?.scene?.nodes) return;
@@ -215,6 +220,10 @@ export function triggerSmoothTemporalSliceTransition(
   const hasPrevSlice = options?.prevDate !== undefined && options.prevDate !== targetDate;
   const prevDate = options?.prevDate ?? null;
   const hold = Math.max(0, options?.leadDelaySec ?? 0);
+  const morphRate =
+    options?.morphRate && Number.isFinite(options.morphRate) && options.morphRate > 0
+      ? options.morphRate
+      : undefined;
 
   for (const n of wb.SNAP.scene.nodes) {
     const cleanId = n.node_id.replace(/^#/, "");
@@ -245,12 +254,14 @@ export function triggerSmoothTemporalSliceTransition(
             accentHex: nextAccent,
             holdSec: hold,
             pendingPulse: pulseAmt,
+            ...(morphRate !== undefined ? { morphRate } : {}),
           });
         } else {
           wb.nodeTemporalStateMap.set(key, {
             presence: curPresence,
             pulse: Math.max(existing?.pulse ?? 0.0, pulseAmt),
             accentHex: nextAccent,
+            ...(morphRate !== undefined ? { morphRate } : {}),
           });
         }
         continue;
@@ -265,12 +276,14 @@ export function triggerSmoothTemporalSliceTransition(
             accentHex: prevAccent,
             holdSec: hold,
             heldStatus: prevStatus,
+            ...(morphRate !== undefined ? { morphRate } : {}),
           });
-        } else if (existing?.holdSec) {
+        } else if (existing) {
           wb.nodeTemporalStateMap.set(key, {
             presence: existing.presence,
             pulse: existing.pulse,
             accentHex: prevAccent,
+            ...(morphRate !== undefined ? { morphRate } : {}),
           });
         }
         continue;
@@ -287,12 +300,14 @@ export function triggerSmoothTemporalSliceTransition(
             holdSec: hold,
             pendingPulse: pulseAmt,
             heldStatus: prevStatus,
+            ...(morphRate !== undefined ? { morphRate } : {}),
           });
         } else {
           wb.nodeTemporalStateMap.set(key, {
             presence: curPresence,
             pulse: Math.max(existing?.pulse ?? 0.0, pulseAmt),
             accentHex: prevAccent,
+            ...(morphRate !== undefined ? { morphRate } : {}),
           });
         }
         continue;
@@ -308,12 +323,14 @@ export function triggerSmoothTemporalSliceTransition(
               accentHex: nextAccent,
               holdSec: hold,
               pendingPulse: 1.0,
+              ...(morphRate !== undefined ? { morphRate } : {}),
             });
           } else {
             wb.nodeTemporalStateMap.set(key, {
               presence: curPresence,
               pulse: 1.0,
               accentHex: nextAccent,
+              ...(morphRate !== undefined ? { morphRate } : {}),
             });
           }
         } else if (existing?.holdSec) {
@@ -330,14 +347,17 @@ export function triggerSmoothTemporalSliceTransition(
     if (existing) {
       if (isDirectSliceEvent) {
         existing.pulse = 1.0;
+        if (morphRate !== undefined) existing.morphRate = morphRate;
       } else if (targetDate === null && existing.presence < 0.95) {
         existing.pulse = 0.85;
+        if (morphRate !== undefined) existing.morphRate = morphRate;
       }
     } else if (isDirectSliceEvent) {
       wb.nodeTemporalStateMap.set(key, {
         presence: 0.0,
         pulse: 1.0,
         accentHex: statusAccentColor(n.status, n.branch_id),
+        ...(morphRate !== undefined ? { morphRate } : {}),
       });
     }
   }
@@ -466,20 +486,38 @@ export function applyScrubberIndex(
   wb.pluginHost?.emitTemporalChange(targetDate ?? "LIVE");
   scheduleScrubberTimestampIpc(targetDate);
 
+  const paceFactor = options?.continuousScrub
+    ? 1.0
+    : computeTimelineChoreographyPaceFactor(wb.timelinePlaybackSpeed, wb.timelinePlaying);
   let leadDelaySec = 0;
+  lastStepBaseLeadSec = 0;
   if (wb.timelineFollowCamera) {
     const focused = focusTimelineSliceOnCanvas(pt, {
       prevDate,
       isPlaybackRestart: options?.isPlaybackRestart,
+      paceFactor,
       persist: options?.persistViewport !== false,
     });
     if (focused) {
+      const baseLeadSec = computeTimelineCameraLeadDelaySec({
+        panX: wb.panX,
+        panY: wb.panY,
+        targetPanX: wb.targetPanX,
+        targetPanY: wb.targetPanY,
+        zoom: wb.zoom,
+        targetZoom: wb.targetZoom,
+        continuousScrub: options?.continuousScrub,
+        paceFactor: 1.0,
+      });
+      lastStepBaseLeadSec = baseLeadSec;
       const playbackStepDelayMs = wb.timelinePlaying
         ? computeTimelinePlaybackStepDelayMs(
             wb.timelinePoints,
             clampedIdx,
             wb.timelinePlaybackSpeed,
             wb.timelineKeyframesOnly,
+            wb.timelineFollowCamera,
+            baseLeadSec,
           )
         : null;
       leadDelaySec = computeTimelineCameraLeadDelaySec({
@@ -491,11 +529,15 @@ export function applyScrubberIndex(
         targetZoom: wb.targetZoom,
         playbackStepDelayMs,
         continuousScrub: options?.continuousScrub,
+        paceFactor,
       });
     }
   }
 
-  triggerSmoothTemporalSliceTransition(pt, { prevDate, leadDelaySec });
+  const morphRate = options?.continuousScrub
+    ? 8.5
+    : Math.round((4.2 / paceFactor) * 100) / 100;
+  triggerSmoothTemporalSliceTransition(pt, { prevDate, leadDelaySec, morphRate });
 
   if (announceToast) {
     showToast(
@@ -1321,6 +1363,13 @@ export function toggleTimelineFollowCameraMode(): void {
 
 function updatePlayButtonUi() {
   if (typeof document === "undefined") return;
+  const speedBtn = document.getElementById("timeline-speed-btn") as HTMLButtonElement | null;
+  if (speedBtn) {
+    const formattedSpeed = formatTimelinePlaybackSpeed(wb.timelinePlaybackSpeed);
+    if (speedBtn.textContent !== formattedSpeed) {
+      speedBtn.textContent = formattedSpeed;
+    }
+  }
   const playBtn = document.getElementById("timeline-play-btn") as HTMLButtonElement | null;
   if (!playBtn) return;
   if (wb.timelinePlaying) {
@@ -1348,6 +1397,8 @@ function scheduleNextPlaybackStep(): void {
     curIdx,
     wb.timelinePlaybackSpeed,
     wb.timelineKeyframesOnly,
+    wb.timelineFollowCamera,
+    wb.timelineFollowCamera ? lastStepBaseLeadSec : 0,
   );
   timelinePlayTimer = setTimeout(() => {
     timelinePlayTimer = null;

@@ -734,6 +734,7 @@ export function focusTimelineSliceOnCanvas(
   options?: {
     prevDate?: string | null;
     isPlaybackRestart?: boolean;
+    paceFactor?: number;
     persist?: boolean;
     overrideViewportW?: number;
     overrideViewportH?: number;
@@ -746,6 +747,13 @@ export function focusTimelineSliceOnCanvas(
     return null;
   }
 
+  const pace =
+    typeof options?.paceFactor === "number" &&
+    Number.isFinite(options.paceFactor) &&
+    options.paceFactor > 0
+      ? Math.max(0.55, Math.min(2.2, options.paceFactor))
+      : 1.0;
+
   const vp = resolveSettledCanvasViewportMetrics(
     options?.overrideViewportW,
     options?.overrideViewportH,
@@ -757,7 +765,8 @@ export function focusTimelineSliceOnCanvas(
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
 
   if (pt.date === null) {
-    wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 0.36);
+    wb.cameraTimelineOmegaScale = 1 / pace;
+    wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 1.05 * pace);
     const sceneBounds = computeSceneTargetWorldBounds(
       wb.activeViewMode,
       wb.targetCameraYaw,
@@ -839,7 +848,8 @@ export function focusTimelineSliceOnCanvas(
   }
   if (matched.length === 0) return null;
 
-  wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 0.36);
+  wb.cameraTimelineOmegaScale = 1 / pace;
+  wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 1.05 * pace);
 
   if (
     wb.canvasScope === "file" &&

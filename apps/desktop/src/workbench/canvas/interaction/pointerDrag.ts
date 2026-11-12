@@ -166,6 +166,7 @@ export function wireCanvasMouseDown(
     pointer.orbitDownClientY = e.clientY;
     pointer.dragStartX = e.clientX;
     pointer.dragStartY = e.clientY;
+    wb.cameraTimelineLeadSec = 0;
     if (dragKind === "orbit") {
       pointer.isOrbitDragging = true;
       pointer.isDragging = false;

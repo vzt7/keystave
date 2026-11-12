@@ -133,8 +133,9 @@ export function startCanvasFrameLoop(
     } else if (wb.cameraTimelineLeadSec > 0) {
       wb.cameraTimelineLeadSec = Math.max(0, wb.cameraTimelineLeadSec - dt);
     }
-    const zoomOmega = wb.cameraTimelineLeadSec > 0 ? 18.0 : 14.5;
-    const panOmega = wb.cameraTimelineLeadSec > 0 ? 20.5 : 16.0;
+    const timelineOmegaScale = Math.max(0.4, Math.min(2.0, wb.cameraTimelineOmegaScale || 1.0));
+    const zoomOmega = wb.cameraTimelineLeadSec > 0 ? 7.4 * timelineOmegaScale : 14.5;
+    const panOmega = wb.cameraTimelineLeadSec > 0 ? 8.4 * timelineOmegaScale : 16.0;
     const prevZoomBeforeStep = wb.zoom;
     const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, zoomOmega, panOmega);
     wb.zoom = springState.zoom;

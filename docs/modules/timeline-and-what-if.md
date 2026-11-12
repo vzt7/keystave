@@ -1,7 +1,7 @@
 # Timeline & What-If
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: `workbench.test.ts`, `workbench/dock/timelineTransport.test.tsx`: dock markup and open-state machine, header collapse button (`#bottom-dock-toggle-btn`) and active-tab repeat-click toggle, timeline points from the scene, 3-tier LOD and cursor-anchored wheel zoom / pan, non-overlapping sparse labels, Shift fine scrubbing, milestone stepping and adaptive `0.5×..4.0×` playback, uniform square transport buttons and enhancements droplist (`#timeline-more-menu`: pivot filter & camera follow), timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
+- **Tests**: `workbench.test.ts`, `workbench/dock/timelineTransport.test.tsx`: dock markup and open-state machine, header collapse button (`#bottom-dock-toggle-btn`) and active-tab repeat-click toggle, timeline points from the scene, 3-tier LOD and cursor-anchored wheel zoom / pan, non-overlapping sparse labels, Shift fine scrubbing, milestone stepping and choreography-coupled `0.25×..4.0×` playback, uniform square transport buttons and enhancements droplist (`#timeline-more-menu`: pivot filter & camera follow), timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
 - **Related**:
   - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
   - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
@@ -81,8 +81,8 @@ A single delegated pointer handler (`updateTimelineHoverAtClientX`) drives `#tim
 | `#timeline-zoom-reset-btn` (or `0` while open) | reset zoom to `1.0×` (`#kinetic-viewport-window` shows the active zoom window on the top rail) |
 | `#timeline-prev-btn` / `#timeline-next-btn`, or `ArrowLeft` / `ArrowRight` | one point back / forward (`Shift` or `wb.timelineKeyframesOnly` jumps to the adjacent decision / falsification pivot via `findAdjacentTimelineMilestoneIndex`) |
 | click `#time-scrubber-label` | back to the live point |
-| `#timeline-play-btn` (`toggleTimelinePlayback`, icon-only) | advance across points (or pivots when `wb.timelineKeyframesOnly` is active) using adaptive dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
-| `#timeline-speed-btn` | cycle 0.5× / 1.0× / 1.5× / 2.0× / 4.0× |
+| `#timeline-play-btn` (`toggleTimelinePlayback`, icon-only) | advance across points (or pivots when `wb.timelineKeyframesOnly` is active) using choreography-coupled dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
+| `#timeline-speed-btn` | cycle 0.25× / 0.5× / 1.0× / 1.5× / 2.0× / 4.0× (`formatTimelinePlaybackSpeed`, coupling camera glide and node morph via `computeTimelineChoreographyPaceFactor`) |
 | `#timeline-more-btn` (`toggleTimelineMoreMenu`) | open `#timeline-more-menu` above the dock with enhancement toggles: **关键拐点过滤** (`wb.timelineKeyframesOnly`) and **视角跟随变化** (`wb.timelineFollowCamera`, calling `focusTimelineSliceOnCanvas` ahead of the temporal morph via `computeTimelineCameraLeadDelaySec`); an active toggle lights `.tl-more-active-dot` |
 
 All buttons in `#bottom-dock-panel-timeline .timeline-transport-group` share a uniform `44px × 44px` square footprint. Any manual move stops playback. Scrubbing and zoomed panning call `preventDefault()` on `mousedown`, lock `body.ks-timeline-dragging` (`ew-resize`, `user-select: none`) and release on both `mouseup` and `window` `blur` ([PIT-46](../engineering/pitfalls-playbook.md)). `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index.
@@ -102,10 +102,10 @@ The host keeps the timestamp in its scene view and resets it to live when the pr
 
 Layout slots depend only on branch visibility, never on the scrubber, so nodes fade in place instead of reflowing. Each frame `stepNodeTemporalTransition` (`canvas/nodeTemporal.ts`) eases the node's entry in `wb.nodeTemporalStateMap` (key `<id>::<branch>`):
 
-- `holdSec` (seeded from `computeTimelineCameraLeadDelaySec` when `wb.timelineFollowCamera` moves the camera ≥ 10px: 110–200ms scaled by pan/zoom distance, capped at 65ms during continuous scrubbing and ≤ 32% of `computeTimelinePlaybackStepDelayMs`) holds the pre-step `presence`, `accentHex` and `heldStatus` while the camera glides into position first (`wb.cameraTimelineLeadSec`), then ignites any deferred `pendingPulse`;
-- `presence` moves toward 1 or 0 (exponential, rate 9.6/s) and drives the fade and a small entrance lift; below 0.012 the node card/sculpture is skipped while its territory deck/island stays anchored;
+- `holdSec` (seeded from `computeTimelineCameraLeadDelaySec` when `wb.timelineFollowCamera` moves the camera ≥ 10px: `240–420ms × paceFactor` scaled by pan/zoom distance, capped at 70ms during continuous scrubbing and ≤ 36% of `computeTimelinePlaybackStepDelayMs`) holds the pre-step `presence`, `accentHex` and `heldStatus` while the camera glides into position first (`wb.cameraTimelineLeadSec`, `wb.cameraTimelineOmegaScale`), then ignites any deferred `pendingPulse`;
+- `presence` moves toward 1 or 0 (exponential, default rate `7.2/s`, or speed-coupled `morphRate` `4.2 / paceFactor` during timeline steps) and drives the fade and sculptural entrance lift (`12.5px` in 2D, `-18px` in 3D); below 0.012 the node card/sculpture is skipped while its territory deck/island stays anchored;
 - `accentHex` cross-fades toward the status color (`lerpHexColor`);
-- `pulse` decays (rate 2.8/s) and drives a short lift.
+- `pulse` decays (`2.8/s` default, softened with `morphRate` during slow-motion playback) and drives a short lift.
 
 Edges take the lower presence and the higher pulse of their endpoints (`edgeStyling.ts`). `triggerSmoothTemporalSliceTransition` primes appearing, disappearing and status-changing nodes across `prevDate -> targetDate` (holding pre-step state during `holdSec`); no screen-space ripple is drawn.
 

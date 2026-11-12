@@ -9486,6 +9486,8 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     findAdjacentTimelineMilestoneIndex,
     computeTimelinePlaybackStepDelayMs,
     computeTimelineCameraLeadDelaySec,
+    computeTimelineChoreographyPaceFactor,
+    formatTimelinePlaybackSpeed,
     computeSparseTimelineLabels,
     TIMELINE_PLAYBACK_SPEEDS,
   } = await import("./workbench/dock/timelineModel.ts");
@@ -9496,7 +9498,7 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     "utf8",
   );
 
-  // 0. Zero gradients in bottom-dock.css, uniform 44x44 square transport buttons, and #timeline-more-menu droplist
+  // 0. Zero gradients in bottom-dock.css, uniform 44x44 square transport buttons, #bottom-dock-toggle-btn, and #timeline-more-menu droplist
   assert.doesNotMatch(bottomDockCss, /(?:linear|radial|conic)-gradient\s*\(/i);
   assert.doesNotMatch(bottomDockCss, /border-left\s*:/i);
   assert.ok(!INDEX_HTML.includes('id="timeline-keyframe-btn"'));
@@ -9636,18 +9638,41 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
   assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 130, 1), densePoints.length - 1);
   assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 130, -1), 92);
 
-  // 6. Playback speeds include 0.5x, and adaptive playback compresses quiet days while dwelling longer on pivots
-  assert.deepEqual(TIMELINE_PLAYBACK_SPEEDS, [0.5, 1.0, 1.5, 2.0, 4.0]);
-  const quietDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 1.0, false);
-  const quietHalfSpeedDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 0.5, false);
-  const pivotDelay = computeTimelinePlaybackStepDelayMs(densePoints, 92, 1.0, false);
-  const sparseHalfSpeedDelay = computeTimelinePlaybackStepDelayMs(densePoints.slice(0, 6), 0, 0.5, false);
-  assert.ok(quietDelay < 300, `dense quiet day delay (${quietDelay}ms) is compressed below 1350ms`);
+  // 6. Playback speeds include 0.25x & 0.5x, and narrative playback prevents strobing on dense timelines while dwelling longer on pivots & camera-follow pans
+  assert.deepEqual(TIMELINE_PLAYBACK_SPEEDS, [0.25, 0.5, 1.0, 1.5, 2.0, 4.0]);
+  assert.equal(formatTimelinePlaybackSpeed(0.25), "0.25×");
+  assert.equal(formatTimelinePlaybackSpeed(0.5), "0.5×");
+  assert.equal(formatTimelinePlaybackSpeed(1.0), "1.0×");
+  assert.equal(computeTimelineChoreographyPaceFactor(0.25, true), 2.0);
+  assert.ok(computeTimelineChoreographyPaceFactor(0.5, true) > 1.35);
+  assert.equal(computeTimelineChoreographyPaceFactor(0.25, false), 1.0);
+
+  const quietDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 1.0, false, false);
+  const quietHalfSpeedDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 0.5, false, false);
+  const quietQuarterSpeedDelay = computeTimelinePlaybackStepDelayMs(
+    densePoints,
+    10,
+    0.25,
+    false,
+    false,
+  );
+  const followDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 1.0, false, true, 0.35);
+  const pivotDelay = computeTimelinePlaybackStepDelayMs(densePoints, 92, 1.0, false, false);
+  const sparseHalfSpeedDelay = computeTimelinePlaybackStepDelayMs(
+    densePoints.slice(0, 6),
+    1,
+    0.5,
+    false,
+    false,
+  );
+  assert.ok(quietDelay >= 720, `dense quiet day delay (${quietDelay}ms) avoids sub-second strobing`);
   assert.equal(quietHalfSpeedDelay, quietDelay * 2, "0.5x speed doubles dense step dwell time");
-  assert.equal(sparseHalfSpeedDelay, 2700, "0.5x speed doubles sparse 1350ms base dwell to 2700ms");
+  assert.equal(quietQuarterSpeedDelay, quietDelay * 4, "0.25x speed quadruples dense step dwell time");
+  assert.ok(followDelay >= 1550, `follow-camera dense step (${followDelay}ms) leaves full glide + morph room`);
+  assert.equal(sparseHalfSpeedDelay, 4400, "0.5x speed doubles sparse 2200ms base dwell to 4400ms");
   assert.ok(pivotDelay > quietDelay, `pivot day (${pivotDelay}ms) dwells longer than quiet day (${quietDelay}ms)`);
 
-  // 7. Camera-lead timing (`computeTimelineCameraLeadDelaySec`) returns 0 when already framed, scales with travel, and caps on scrub / fast playback
+  // 7. Camera-lead timing (`computeTimelineCameraLeadDelaySec`) returns 0 when already framed, scales with travel & paceFactor, and caps on scrub / fast playback
   assert.equal(
     computeTimelineCameraLeadDelaySec({
       panX: 100,
@@ -9676,6 +9701,15 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     zoom: 0.9,
     targetZoom: 0.72,
   });
+  const slowMoLead = computeTimelineCameraLeadDelaySec({
+    panX: 0,
+    panY: 0,
+    targetPanX: 460,
+    targetPanY: 120,
+    zoom: 0.9,
+    targetZoom: 0.72,
+    paceFactor: 2.0,
+  });
   const scrubLead = computeTimelineCameraLeadDelaySec({
     panX: 0,
     panY: 0,
@@ -9692,12 +9726,13 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     targetPanY: 120,
     zoom: 0.9,
     targetZoom: 0.72,
-    playbackStepDelayMs: 120,
+    playbackStepDelayMs: 250,
   });
-  assert.ok(shortLead >= 0.11 && shortLead < longLead, "longer camera travel gets longer lead hold");
-  assert.ok(longLead <= 0.2, "camera lead hold never exceeds 200ms");
-  assert.equal(scrubLead, 0.065, "continuous scrubbing caps lead hold at 65ms");
-  assert.ok(fastPlayLead <= 0.04, "fast playback caps lead hold to <= 32% of step dwell");
+  assert.ok(shortLead >= 0.24 && shortLead < longLead, "longer camera travel gets longer lead hold");
+  assert.ok(longLead <= 0.42, "1x camera lead hold caps at 420ms");
+  assert.ok(slowMoLead > longLead && slowMoLead <= 0.84, "slow-motion paceFactor expands camera lead hold");
+  assert.equal(scrubLead, 0.07, "continuous scrubbing caps lead hold at 70ms");
+  assert.ok(fastPlayLead <= 0.09, "fast playback caps lead hold to <= 36% of step dwell");
 });
 
 test("custom drag gestures suppress native DOM text selection and clean up on blur (PIT-46)", () => {

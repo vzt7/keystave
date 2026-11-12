@@ -9,6 +9,7 @@ import {
   closeTimelineMoreMenu,
   computeFineScrubIndex,
   computeTimelineColumnWidthPx,
+  formatTimelinePlaybackSpeed,
   getCurrentScrubberIndex,
   hideTimelineHoverPopover,
   isTimelineMoreMenuOpen,
@@ -317,7 +318,7 @@ export function wireTimelineControls(): void {
       );
       const nextIdx = (curIdx + 1) % TIMELINE_PLAYBACK_SPEEDS.length;
       wb.timelinePlaybackSpeed = TIMELINE_PLAYBACK_SPEEDS[nextIdx]!;
-      speedBtn.textContent = `${wb.timelinePlaybackSpeed.toFixed(1)}×`;
+      speedBtn.textContent = formatTimelinePlaybackSpeed(wb.timelinePlaybackSpeed);
       if (wb.timelinePlaying) {
         stopTimelinePlayback();
         toggleTimelinePlayback();

@@ -133,7 +133,7 @@ Pitch is the sine of the camera elevation. Zoom scales the projected canvas, not
 
 Wheel and trackpad pinch (`wireCanvasWheel`) zoom around the cursor; every wheel event zooms, and a horizontal scroll does not pan. `applyWheelZoomImpulse` adds a magnitude-proportional impulse to the target zoom in log space, clamped with a soft cushion near the limits, so the approach to 10% decelerates instead of snapping. Zoom runs from 10%, a whole-vault overview, to 210% (`ZOOM_MIN` / `ZOOM_MAX` in `cameraRig3d.ts`).
 
-`stepCriticallyDampedZoomSpring` integrates zoom in log space with the closed-form critically damped step (ζ = 1, ω = 14.5 rad/s from `frameLoop.ts`, bumped to 18.0 / 20.5 rad/s while `wb.cameraTimelineLeadSec > 0`; the spring clamps its `dt` to 1–50ms). It computes the new zoom first, then moves the pan and its target around the cursor anchor by that frame's zoom ratio, so the point under the cursor never drifts; reset and fit skip this pivot (`pivotAroundAnchor = false`). Any remaining pan offset settles on its own critically damped spring (ω = 16 rad/s).
+`stepCriticallyDampedZoomSpring` integrates zoom in log space with the closed-form critically damped step (ζ = 1, ω = 14.5 rad/s from `frameLoop.ts`, eased to `7.4 * cameraTimelineOmegaScale` / `8.4 * cameraTimelineOmegaScale` rad/s while `wb.cameraTimelineLeadSec > 0` for readable timeline camera glides; the spring clamps its `dt` to 1–50ms). It computes the new zoom first, then moves the pan and its target around the cursor anchor by that frame's zoom ratio, so the point under the cursor never drifts; reset and fit skip this pivot (`pivotAroundAnchor = false`). Any remaining pan offset settles on its own critically damped spring (ω = 16 rad/s).
 
 ### 6.2 Fit, reset and focus
 

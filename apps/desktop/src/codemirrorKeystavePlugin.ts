@@ -37,8 +37,11 @@ export interface CustomKeystaveTokenRule {
   colorHex?: string;
 }
 
+export type EditorLangCode = "zh" | "en";
+
 let dynamicEditorTokenRules: CustomKeystaveTokenRule[] = [];
 let activeEditorDomainMode = "decision_os";
+let activeEditorLang: EditorLangCode = "zh";
 
 export function setDynamicEditorTokenRules(rules: CustomKeystaveTokenRule[]): void {
   dynamicEditorTokenRules = [...rules];
@@ -54,6 +57,14 @@ export function setActiveEditorDomainMode(modeId: string): void {
 
 export function getActiveEditorDomainMode(): string {
   return activeEditorDomainMode;
+}
+
+export function setActiveEditorLang(lang: EditorLangCode): void {
+  activeEditorLang = lang === "en" ? "en" : "zh";
+}
+
+export function getActiveEditorLang(): EditorLangCode {
+  return activeEditorLang;
 }
 
 export function resolveChineseNodeTypeLabel(
@@ -193,6 +204,159 @@ export function resolveChineseNodeTypeLabel(
     default:
       return clean.toUpperCase();
   }
+}
+
+const BUILTIN_ZH_TO_EN_NODE_LABELS: Readonly<Record<string, string>> = {
+  // Layer 1
+  记录: "Fact",
+  事件: "Event",
+  经历: "Fact",
+  事实: "Fact",
+  见闻: "Fact",
+  现象: "Incident",
+  指标: "Metric",
+  故障: "Incident",
+  局势: "Signal",
+  情报: "Signal",
+  线索: "Clue",
+  实证: "Evidence",
+  证据: "Evidence",
+  痛点: "Pain",
+  症结: "Pain",
+  摘录: "Excerpt",
+  设定: "Canon",
+  正史: "Canon",
+  人物小传: "Canon",
+  言行: "Event",
+  往事: "Event",
+  交集: "Event",
+  口述: "Event",
+  史料: "Record",
+  // Layer 2
+  剖析: "Note",
+  洞察: "Insight",
+  觉察: "Note",
+  思考: "Note",
+  体悟: "Note",
+  根因: "Cause",
+  假说: "Hypothesis",
+  机制: "Cause",
+  推演: "Thesis",
+  博弈: "Thesis",
+  逻辑: "Thesis",
+  推论: "Claim",
+  归因: "Claim",
+  盲区: "Blindspot",
+  思辨: "Insight",
+  洞见: "Insight",
+  伏笔: "Clue",
+  暗线: "Thread",
+  底色: "Motive",
+  诉求: "Motive",
+  心结: "Motive",
+  渊源: "Lineage",
+  世系: "Lineage",
+  // Layer 3
+  灵感: "Idea",
+  待办: "Idea",
+  闪念: "Idea",
+  纠结: "Idea",
+  设想: "Idea",
+  排查: "Probe",
+  权宜: "Workaround",
+  变数: "Risk",
+  风险: "Risk",
+  预案: "Plan",
+  疑点: "Doubt",
+  盲点: "Doubt",
+  猜想: "Doubt",
+  反例: "Doubt",
+  存疑: "Doubt",
+  实验: "Trial",
+  尝试: "Trial",
+  脑洞: "Draft",
+  废案: "Draft",
+  磨合: "Signal",
+  试探: "Signal",
+  信号: "Signal",
+  疑云: "Lore",
+  轶事: "Memory",
+  未言: "Memory",
+  // Layer 4
+  定夺: "Decision",
+  决定: "Decision",
+  抉择: "Decision",
+  决策: "Decision",
+  操作: "Action",
+  结果: "Outcome",
+  复盘: "Outcome",
+  蜕变: "Outcome",
+  验证: "Outcome",
+  决议: "Decision",
+  里程碑: "Milestone",
+  修复: "Milestone",
+  拍板: "Call",
+  盈亏: "Outcome",
+  定论: "Verdict",
+  真相: "Verdict",
+  结论: "Verdict",
+  证伪: "Verdict",
+  新解: "Thesis",
+  名场面: "Scene",
+  回收: "Payoff",
+  分寸: "Boundary",
+  边界: "Boundary",
+  默契: "Boundary",
+  约定: "Boundary",
+  考证: "Milestone",
+  转折: "Milestone",
+  传承: "Outcome",
+  // Layer 5
+  准则: "Principle",
+  铁律: "Principle",
+  原则: "Principle",
+  心法: "Principle",
+  规范: "Rule",
+  红线: "Rule",
+  纪律: "Discipline",
+  护城河: "Discipline",
+  模型: "Model",
+  定律: "Model",
+  内化: "Habit",
+  通识: "Wisdom",
+  法则: "Theme",
+  母题: "Theme",
+  识人经: "Wisdom",
+  相处之道: "Wisdom",
+  家训: "Heritage",
+  家风: "Heritage",
+};
+
+export function resolveEnglishNodeTypeLabel(rawTag: string): string {
+  const clean = rawTag.trim();
+  if (!clean) return "";
+  const mappedZh = BUILTIN_ZH_TO_EN_NODE_LABELS[clean];
+  if (mappedZh) return mappedZh;
+  if (/[\u4e00-\u9fa5]/.test(clean)) {
+    return clean;
+  }
+  if (/^[A-Z0-9]{2,5}$/.test(clean)) {
+    return clean;
+  }
+  return clean
+    .replace(/[_-]+/g, " ")
+    .toLowerCase()
+    .replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+export function resolveNodeTypeLabel(
+  rawTag: string,
+  modeId: string = activeEditorDomainMode,
+  lang: EditorLangCode = activeEditorLang,
+): string {
+  return lang === "en"
+    ? resolveEnglishNodeTypeLabel(rawTag)
+    : resolveChineseNodeTypeLabel(rawTag, modeId);
 }
 
 export function classifyNodeTagSubkind(rawTag: string): string {
@@ -396,6 +560,7 @@ export function scanKeystaveLineTokens(
   lineText: string,
   lineStartOffset = 0,
   extraRules: readonly CustomKeystaveTokenRule[] = dynamicEditorTokenRules,
+  lang: EditorLangCode = activeEditorLang,
 ): KeystaveTokenMatch[] {
   const matches: KeystaveTokenMatch[] = [];
 
@@ -420,14 +585,14 @@ export function scanKeystaveLineTokens(
       regex:
         /\[(记录|剖析|灵感|定夺|准则|痛点|症结|盲区|归因|实验|尝试|验证|复盘|内化|言行|底色|诉求|磨合|试探|信号|分寸|边界|默契|识人经|口述|史料|渊源|世系|疑云|考证|家训|局势|情报|推演|博弈|逻辑|变数|风险|设想|拍板|操作|决策|纪律|铁律|线索|实证|证据|推论|机制|假说|疑点|盲点|猜想|定论|真相|结论|模型|定律|经历|事实|觉察|思考|闪念|纠结|抉择|蜕变|决定|结果|心法|原则|往事|交集|心结|体悟|轶事|未言|转折|约定|家风|相处之道|摘录|见闻|思辨|洞见|存疑|新解|通识|母题|设定|正史|伏笔|暗线|脑洞|废案|名场面|回收|法则|人物小传|fact|note|idea|decision|outcome|principle|action|claim|evidence|question|canon|foreshadow|thread|draft|scene|payoff|world_lore|event|bond|memory|turning_point|heritage|excerpt|insight|synthesis|wisdom|trigger|reflection|impulse|practice|mindset)\]/gi,
       kind: "node_type",
-      formatLabel: (m) => resolveChineseNodeTypeLabel(m[1]),
+      formatLabel: (m) => resolveNodeTypeLabel(m[1], activeEditorDomainMode, lang),
       getSubkind: (m) => classifyNodeTagSubkind(m[1]),
     },
     {
       // Support any custom user-defined node tag `[自定义词]` when followed by `#node-id`
       regex: /\[([\u4e00-\u9fa5a-zA-Z0-9_-]{1,12})\](?=\s+#[a-zA-Z0-9_-]+)/g,
       kind: "node_type",
-      formatLabel: (m) => resolveChineseNodeTypeLabel(m[1]),
+      formatLabel: (m) => resolveNodeTypeLabel(m[1], activeEditorDomainMode, lang),
       getSubkind: (m) => classifyNodeTagSubkind(m[1]),
     },
     {
@@ -680,6 +845,7 @@ export interface KeystaveCompletionItem {
 export interface KeystaveCompletionContext {
   linePrefix: string;
   modeId?: string;
+  lang?: EditorLangCode;
   nodes?: ReadonlyArray<{
     id: string;
     node_type?: string;
@@ -692,14 +858,15 @@ export interface KeystaveCompletionContext {
 const EDGE_RELATION_COMPLETIONS: ReadonlyArray<{
   rel: string;
   label: string;
-  detail: string;
+  detailZh: string;
+  detailEn: string;
 }> = [
-  { rel: "<- causes: #", label: "<- causes:", detail: "正向因果 · 导致" },
-  { rel: "<- supports: #", label: "<- supports:", detail: "正向支撑 · 印证" },
-  { rel: "<- depends_on: #", label: "<- depends_on:", detail: "正向依赖 · 前提" },
-  { rel: "-> links: #", label: "-> links:", detail: "正向关联 · 延伸" },
-  { rel: "! falsifies: #", label: "! falsifies:", detail: "反向证伪 · 推翻" },
-  { rel: "! supersedes: #", label: "! supersedes:", detail: "反向迭代 · 取代" },
+  { rel: "<- causes: #", label: "<- causes:", detailZh: "正向因果 · 导致", detailEn: "Positive · Causes" },
+  { rel: "<- supports: #", label: "<- supports:", detailZh: "正向支撑 · 印证", detailEn: "Positive · Supports" },
+  { rel: "<- depends_on: #", label: "<- depends_on:", detailZh: "正向依赖 · 前提", detailEn: "Positive · Depends on" },
+  { rel: "-> links: #", label: "-> links:", detailZh: "正向关联 · 延伸", detailEn: "Positive · Links" },
+  { rel: "! falsifies: #", label: "! falsifies:", detailZh: "反向证伪 · 推翻", detailEn: "Negative · Falsifies" },
+  { rel: "! supersedes: #", label: "! supersedes:", detailZh: "反向迭代 · 取代", detailEn: "Negative · Supersedes" },
 ];
 
 /**
@@ -715,6 +882,7 @@ export function resolveKeystaveEditorCompletions(
 ): KeystaveCompletionItem[] {
   const { linePrefix } = ctx;
   const modeId = ctx.modeId || activeEditorDomainMode;
+  const lang = ctx.lang ?? activeEditorLang;
 
   // 1. Node type tag at start of bullet: `- [fa`
   const nodeTypeMatch = linePrefix.match(/^(\s*-\s*)\[([^\][\s]*)$/);
@@ -726,21 +894,30 @@ export function resolveKeystaveEditorCompletions(
     return baseTags
       .map((tag) => {
         const zhLabel = resolveChineseNodeTypeLabel(tag, modeId);
+        const enLabel =
+          tag === "outcome" && zhLabel !== "回收"
+            ? "Outcome"
+            : resolveEnglishNodeTypeLabel(zhLabel);
         return {
           kind: "node_type" as const,
           label: `[${tag}]`,
-          detail: zhLabel,
+          detail: lang === "en" ? enLabel : zhLabel,
           insertText: `[${tag}] `,
           replaceFromOffset,
           tag,
           zhLabel,
+          enLabel,
         };
       })
       .filter(
         (item) =>
-          !query || item.tag.startsWith(query) || item.zhLabel.includes(rawQuery),
+          !query ||
+          item.tag.startsWith(query) ||
+          (lang === "en"
+            ? item.enLabel.toLowerCase().startsWith(query)
+            : item.zhLabel.includes(rawQuery)),
       )
-      .map(({ tag: _tag, zhLabel: _zh, ...rest }) => rest);
+      .map(({ tag: _tag, zhLabel: _zh, enLabel: _en, ...rest }) => rest);
   }
 
   // 2. Indented causal edge relation: `  - <-` or `  !`
@@ -757,7 +934,7 @@ export function resolveKeystaveEditorCompletions(
     ).map((c) => ({
       kind: "edge_rel" as const,
       label: c.label,
-      detail: c.detail,
+      detail: lang === "en" ? c.detailEn : c.detailZh,
       insertText: c.rel,
       replaceFromOffset,
     }));
@@ -812,7 +989,7 @@ export function resolveKeystaveEditorCompletions(
       {
         kind: "entity_or_date",
         label: `@${today}`,
-        detail: "今日日期 · @time",
+        detail: lang === "en" ? "Today · @time" : "今日日期 · @time",
         insertText: `@${today} `,
         replaceFromOffset,
       },
@@ -821,7 +998,7 @@ export function resolveKeystaveEditorCompletions(
       candidates.push({
         kind: "entity_or_date",
         label: "@source:",
-        detail: "来源溯源引用",
+        detail: lang === "en" ? "Source citation" : "来源溯源引用",
         insertText: "@source: sources/",
         replaceFromOffset,
       });
@@ -832,7 +1009,7 @@ export function resolveKeystaveEditorCompletions(
       candidates.push({
         kind: "entity_or_date",
         label: `@${cleanEnt}`,
-        detail: "实体锚点 · @entity",
+        detail: lang === "en" ? "Entity · @entity" : "实体锚点 · @entity",
         insertText: `@${cleanEnt} `,
         replaceFromOffset,
       });

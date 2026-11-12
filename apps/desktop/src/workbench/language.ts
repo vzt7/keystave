@@ -1,4 +1,5 @@
 // HUD language switching.
+import { refreshDynamicTokensEffect, setActiveEditorLang } from "../codemirrorKeystavePlugin.ts";
 import { hudStore } from "./core/hudStore.ts";
 import { I18N } from "./core/i18n.ts";
 import { isReactOwned } from "./core/islands.ts";
@@ -6,6 +7,7 @@ import { wb } from "./core/state.ts";
 import type { LangCode } from "./core/types.ts";
 import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
 import { syncDrawerViewSegSlider, syncRightDrawerToggleBtn } from "./drawer/rightDrawer.ts";
+import { renderSourceAndProvenanceBar } from "./editor/sourceCitations.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncPluginAgentToolsToPiRuntime } from "./pluginHostBootstrap.ts";
 import { applyCreateProjectModeSelection } from "./project/projectModes.ts";
@@ -17,6 +19,7 @@ import { syncWorkspaceUi } from "./workspaceSync.ts";
 
 export function applyLanguage(lang: LangCode) {
   wb.currentLang = lang;
+  setActiveEditorLang(lang);
   hudStore.getState().setLang(lang);
   if (typeof document === "undefined") {
     syncPluginAgentToolsToPiRuntime();
@@ -74,6 +77,10 @@ export function applyLanguage(lang: LangCode) {
   syncRightDrawerToggleBtn();
   syncByokSettingsAndRuntimeUi(false);
   syncWorkspaceUi();
+  wb.editorView?.dispatch({
+    effects: refreshDynamicTokensEffect.of(Date.now()),
+  });
+  renderSourceAndProvenanceBar();
   wb.pluginHost?.syncDynamicDomSlots();
   wb.pluginHost?.refreshActiveDynamicPanels(true);
   syncPluginAgentToolsToPiRuntime();

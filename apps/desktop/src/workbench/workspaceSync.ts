@@ -1,6 +1,9 @@
 // Applies a snapshot to every HUD panel.
 import {
+  getActiveEditorDomainMode,
+  refreshDynamicTokensEffect,
   resolveChineseNodeTypeLabel,
+  resolveEnglishNodeTypeLabel,
   setActiveEditorDomainMode,
 } from "../codemirrorKeystavePlugin.ts";
 import { renderEntityGazeAvatarHtml } from "../entityAvatar.ts";
@@ -102,7 +105,14 @@ export function syncWorkspaceUi() {
 
   const activeProjEntry =
     wb.SNAP.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP.projects?.[0];
-  setActiveEditorDomainMode(activeProjEntry?.mode ?? "decision_os");
+  const prevEditorMode = getActiveEditorDomainMode();
+  const nextEditorMode = activeProjEntry?.mode ?? "decision_os";
+  setActiveEditorDomainMode(nextEditorMode);
+  if (prevEditorMode !== nextEditorMode) {
+    wb.editorView?.dispatch({
+      effects: refreshDynamicTokensEffect.of(Date.now()),
+    });
+  }
 
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect && wb.SNAP.projects) {
@@ -306,7 +316,7 @@ export function syncWorkspaceUi() {
             const typeLabel =
               wb.currentLang === "zh"
                 ? resolveChineseNodeTypeLabel(item.nodeType, activeProjMode)
-                : item.nodeType.toUpperCase();
+                : resolveEnglishNodeTypeLabel(item.nodeType).toUpperCase();
             const summaryText = formatTimelineItemSummary(item.content, item.nodeId);
             groupsHtml.push(
               `<li class="chronicle-node-item status-${escapeHtml(item.status)} ${isFocused ? "active" : ""}" data-chronicle-node-id="${escapeHtml(item.nodeId)}" data-clean-id="${escapeHtml(item.cleanId)}" data-case-id="${escapeHtml(item.caseId)}" data-rel-path="${escapeHtml(item.docRelPath)}" data-line-number="${item.lineNumber}" data-doc-title="${escapeHtml(item.docTitle)}" data-event-time="${escapeHtml(dateLabel)}" data-node-type-label="${escapeHtml(typeLabel)}" data-node-summary="${escapeHtml(summaryText)}">

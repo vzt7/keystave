@@ -1,6 +1,6 @@
 // Node detail card data model (pure): tier rules, causal neighbours, entities, what-if action
 // and the human-readable labels the peek / inspect card shows.
-import { resolveChineseNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
+import { resolveNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
 import { showToast } from "../../core/dom.ts";
 import { t } from "../../core/i18n.ts";
@@ -289,9 +289,7 @@ function resolveStatus(status: string): { label: string; tone: DetailCardStatusT
 }
 
 function resolveTypeLabel(nodeType: string, projectMode: string): string {
-  if (wb.currentLang === "zh") return resolveChineseNodeTypeLabel(nodeType, projectMode);
-  const words = nodeType.trim().replace(/_/g, " ").toLowerCase();
-  return words ? words[0].toUpperCase() + words.slice(1) : nodeType;
+  return resolveNodeTypeLabel(nodeType, projectMode, wb.currentLang);
 }
 
 /** Inline `@source:` citations are shown as source rows, so they are dropped from the prose. */

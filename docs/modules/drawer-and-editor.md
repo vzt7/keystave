@@ -155,7 +155,7 @@ The button reflects the state in `data-drawer-open`, `data-drawer-mode` (`closed
 
 | Kind | Matches |
 | :--- | :--- |
-| `node_type` | `[fact]`-style tags from the built-in list, or any 1–12 character `[tag]` followed by `#id`; labelled with the active mode's name for the type (`setActiveEditorDomainMode`, [domain-modes.md](domain-modes.md)) |
+| `node_type` | `[fact]`-style tags from the built-in list, or any 1–12 character `[tag]` followed by `#id`; labelled by `resolveNodeTypeLabel` for the active UI language (`setActiveEditorLang`) and domain mode (`setActiveEditorDomainMode`, [domain-modes.md](domain-modes.md)) |
 | `status_falsified` / `status_stale` | `(falsified)` or `(falsified @YYYY-MM-DD)`; `(stale)` |
 | `source_ref` | `@source: sources/<file>.md#L<a>-L<b> "label"` (also `@引用:` / `@来源:`) |
 | `edge_positive` / `edge_negative` | `<- causes:`, `<- supports:`, `<- depends_on:`, `-> links:`; `! falsifies:`, `! supersedes:` |
@@ -167,7 +167,7 @@ When the selection moves, `extractNodeIdAtCursorLine` finds the nearest `- [type
 
 ### 6.4 Autocomplete
 
-`resolveKeystaveEditorCompletions({ linePrefix, modeId, nodes, entities })` is pure; the editor calls it on each edit, and on cursor moves while the menu is open, as long as the editor has focus and nothing is selected. It is off for `sources/*.md`. Suggestions, at most 8 for ids and `@` items:
+`resolveKeystaveEditorCompletions({ linePrefix, modeId, lang, nodes, entities })` is pure; the editor calls it on each edit, and on cursor moves while the menu is open, as long as the editor has focus and nothing is selected. It is off for `sources/*.md`. Suggestions (with `detail` localized to `lang`), at most 8 for ids and `@` items:
 
 - `- [` → `[fact]`, `[note]`, `[idea]`, `[decision]`, `[outcome]`, each with the active mode's label; typing filters by tag or label.
 - An indented `<-`, `->` or `!` (optionally after `- `) → `<- causes: #`, `<- supports: #`, `<- depends_on: #`, `-> links: #`, `! falsifies: #`, `! supersedes: #`.

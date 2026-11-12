@@ -14,7 +14,7 @@ import {
   getCurrentCanvasSelectionState,
   syncCanvasSelectionState,
 } from "../canvas/selection.ts";
-import { resolveChineseNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
+import { resolveNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
 import {
   escapeHtml,
   formatNodeHumanSummary,
@@ -542,8 +542,7 @@ function renderWhatIfSandboxDrawerBar() {
   const stepsHtml = branchSteps
     .map((step) => {
       const cid = step.node_id.replace(/^#/, "");
-      const typeLabel =
-        wb.currentLang === "zh" ? resolveChineseNodeTypeLabel(step.node_type) : step.node_type;
+      const typeLabel = resolveNodeTypeLabel(step.node_type, undefined, wb.currentLang);
       const relInfo = resolveCounterfactualStepRelation(cid, activeBranch, wb.SNAP?.scene.edges ?? []);
       const isNegative =
         relInfo.relation === "falsifies" || relInfo.relation === "supersedes";

@@ -36,13 +36,16 @@ import {
   resolveActiveTerritorySpotlightId,
   resolveCanvasBackgroundDragKind,
   resolveChineseNodeTypeLabel,
+  resolveEnglishNodeTypeLabel,
   resolveKeystaveEditorCompletions,
   resolveMutationBeforeAfterMarkdown,
   resolveNodeLayerAltitudeZ,
+  resolveNodeTypeLabel,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
   scanKeystaveLineTokens,
   setActiveEditorDomainMode,
+  setActiveEditorLang,
   shouldExpandNodeDetailCard,
   shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
@@ -5259,6 +5262,24 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   const nodeTypeTok = cnTokens.find((t) => t.kind === "node_type");
   assert.ok(nodeTypeTok, "Chinese semantic tag [口述] must be tokenized as node_type");
   assert.equal(nodeTypeTok?.label, "口述");
+
+  // 5. Verify English UI mode (`lang = "en"`) renders English node labels instead of Chinese (`痛点` / `记录`)
+  assert.equal(resolveEnglishNodeTypeLabel("fact"), "Fact");
+  assert.equal(resolveEnglishNodeTypeLabel("turning_point"), "Turning Point");
+  assert.equal(resolveEnglishNodeTypeLabel("痛点"), "Pain");
+  assert.equal(resolveEnglishNodeTypeLabel("记录"), "Fact");
+  assert.equal(resolveEnglishNodeTypeLabel("体检"), "体检");
+  assert.equal(resolveNodeTypeLabel("fact", "decision_os", "en"), "Fact");
+  assert.equal(resolveNodeTypeLabel("fact", "decision_os", "zh"), "痛点");
+
+  setActiveEditorDomainMode("decision_os");
+  setActiveEditorLang("en");
+  const enFactTokens = scanKeystaveLineTokens("- [fact] #f-101 @2026-06-18 Initial observation", 0);
+  assert.equal(enFactTokens.find((t) => t.kind === "node_type")?.label, "Fact");
+  const enZhTagTokens = scanKeystaveLineTokens("- [痛点] #f-102 @2026-06-18 Behavioral friction", 0);
+  assert.equal(enZhTagTokens.find((t) => t.kind === "node_type")?.label, "Pain");
+  setActiveEditorLang("zh");
+  setActiveEditorDomainMode("kinship_chronicle");
   assert.equal(nodeTypeTok?.subkind, "fact");
 
   const customTokens = scanKeystaveLineTokens("- [体检] #body-01 @2026-07-01 @自己 年度体检指标复盘", 0);
@@ -9097,6 +9118,30 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
   });
   assert.equal(indentedAt.length, 1);
   assert.equal(indentedAt[0].insertText, "@source: sources/");
+
+  // 5. English completion details when `lang: "en"`
+  const enAdrTags = resolveKeystaveEditorCompletions({
+    linePrefix: "- [",
+    modeId: "adr_architect",
+    lang: "en",
+  });
+  assert.equal(enAdrTags[0].label, "[fact]");
+  assert.equal(enAdrTags[0].detail, "Incident");
+
+  const enEdges = resolveKeystaveEditorCompletions({
+    linePrefix: "  - <- cau",
+    lang: "en",
+  });
+  assert.equal(enEdges[0].detail, "Positive · Causes");
+
+  const enAt = resolveKeystaveEditorCompletions({
+    linePrefix: "- [fact] #f-102 @",
+    entities: ["Gateway"],
+    today: "2026-11-09",
+    lang: "en",
+  });
+  assert.equal(enAt[0].detail, "Today · @time");
+  assert.equal(enAt[1].detail, "Entity · @entity");
 });
 
 test("Default 2.5D per-project config persistence, 5-layer cognitive colors, human-readable labels, and jump return history", async () => {

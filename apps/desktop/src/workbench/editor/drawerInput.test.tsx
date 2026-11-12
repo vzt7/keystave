@@ -4,8 +4,10 @@
 import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { setActiveEditorDomainMode } from "../../codemirrorKeystavePlugin.ts";
 import { wb } from "../core/state.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
+import { applyLanguage } from "../language.ts";
 import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
 import { closeByokModelCombobox, initByokModelCombobox } from "../settings/byokModelCombobox.ts";
 import { initCodeMirrorEditor } from "./codeMirrorSetup.ts";
@@ -214,4 +216,26 @@ test("Mod-a on the canvas suppresses browser page selection while inputs keep na
   const inputEv = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true, ...MOD_KEY });
   input.dispatchEvent(inputEv);
   expect(inputEv.defaultPrevented).toBe(false);
+});
+
+test("switching language refreshes open CodeMirror Live-Preview node_type pills between zh and en", () => {
+  wb.SNAP = null;
+  setActiveEditorDomainMode("decision_os");
+  view.dispatch({
+    changes: {
+      from: 0,
+      to: view.state.doc.length,
+      insert: "# Case\n- [fact] #f-101 @2026-06-17 Initial fact",
+    },
+    // Keep cursor on line 1 (`# Case`) so line 2 (`- [fact] ...`) renders its Live-Preview pills
+    selection: { anchor: 0 },
+  });
+
+  applyLanguage("en");
+  const enPill = document.querySelector<HTMLElement>("#cm6-editor-host .cm-ks-node_type");
+  expect(enPill?.textContent).toBe("Fact");
+
+  applyLanguage("zh");
+  const zhPill = document.querySelector<HTMLElement>("#cm6-editor-host .cm-ks-node_type");
+  expect(zhPill?.textContent).toBe("痛点");
 });

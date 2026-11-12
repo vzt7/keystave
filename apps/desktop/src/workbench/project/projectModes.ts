@@ -20,6 +20,7 @@ export interface HumanisticProjectModePreset {
   descKey: string;
   entityScopeKey: string;
   tagsZh: readonly [string, string, string, string, string];
+  tagsEn: readonly [string, string, string, string, string];
   sampleNameZh: string;
   sampleNameEn: string;
   sampleSlug: string;
@@ -35,11 +36,12 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     descKey: "mode.universalDesc",
     entityScopeKey: "mode.universalEntity",
     tagsZh: ["记录", "剖析", "灵感", "定夺", "准则"],
-    sampleNameZh: "2026 个人万象主库与人生复盘",
-    sampleNameEn: "2026 Personal Panorama & Life Vault",
-    sampleSlug: "proj-2026-life-panorama",
-    sampleDescZh: "不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则",
-    sampleDescEn: "Record any life event, reflection, relationship, or decision into a unified personal vault",
+    tagsEn: ["Fact", "Note", "Idea", "Decision", "Principle"],
+    sampleNameZh: "个人全景主库",
+    sampleNameEn: "Personal Vault",
+    sampleSlug: "proj-personal-vault",
+    sampleDescZh: "统一记录重要事件、思考、关系与决策，沉淀长期经验准则",
+    sampleDescEn: "Capture key events, reflections, relationships, and decisions in one personal vault",
   },
   {
     modeId: "adr_architect",
@@ -48,10 +50,11 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     descKey: "mode.adrDesc",
     entityScopeKey: "mode.adrEntity",
     tagsZh: ["现象", "根因", "排查", "决议", "规范"],
-    sampleNameZh: "核心系统架构演进与排障复盘",
-    sampleNameEn: "Core System Architecture & Root-Cause Vault",
+    tagsEn: ["Incident", "Cause", "Probe", "Decision", "Rule"],
+    sampleNameZh: "核心系统架构与排障复盘",
+    sampleNameEn: "System Architecture & Root-Cause",
     sampleSlug: "proj-system-architecture",
-    sampleDescZh: "梳理架构选型决议（ADR）、压测指标与线上故障根因排查（RCA），当早期假设被推翻时自动预警下游模块",
+    sampleDescZh: "梳理架构选型决议（ADR）、性能指标与故障根因排查（RCA），当早期假设被推翻时自动预警下游模块",
     sampleDescEn: "Track architectural decisions (ADRs), benchmarks, and incident root-cause analysis with stale cascades",
   },
   {
@@ -61,10 +64,11 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     descKey: "mode.ventureDesc",
     entityScopeKey: "mode.ventureEntity",
     tagsZh: ["局势", "推演", "变数", "拍板", "纪律"],
-    sampleNameZh: "2026 商业合作与资产配置操盘",
-    sampleNameEn: "2026 Venture & Capital Strategy",
-    sampleSlug: "proj-2026-venture-strategy",
-    sampleDescZh: "盘点客观局势与筹码，推演利弊赔率与潜在变数，严守拍板止损纪律",
+    tagsEn: ["Signal", "Thesis", "Risk", "Call", "Discipline"],
+    sampleNameZh: "商业筹划与资产配置推演",
+    sampleNameEn: "Venture & Capital Strategy",
+    sampleSlug: "proj-venture-strategy",
+    sampleDescZh: "盘点客观局势与筹码，推演利弊赔率与潜在变数，严守拍板与止损纪律",
     sampleDescEn: "Assess market signals, game out risks and odds, and enforce strict execution discipline",
   },
   {
@@ -74,10 +78,11 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     descKey: "mode.researchDesc",
     entityScopeKey: "mode.researchEntity",
     tagsZh: ["线索", "推论", "疑点", "定论", "模型"],
-    sampleNameZh: "深度背调与抽丝剥茧求真档案",
-    sampleNameEn: "Deep Due Diligence & Investigation",
+    tagsEn: ["Clue", "Claim", "Doubt", "Verdict", "Model"],
+    sampleNameZh: "深度背调与求真档案",
+    sampleNameEn: "Deep Investigation & Due Diligence",
     sampleSlug: "proj-deep-investigation",
-    sampleDescZh: "汇总一手访谈与实证线索，交叉排查逻辑疑点，用硬核证据链得出可靠定论",
+    sampleDescZh: "汇总一手访谈与实证线索，交叉排查逻辑疑点，用证据链得出可靠定论",
     sampleDescEn: "Cross-check primary clues, expose anomalies, and establish verified conclusions",
   },
   {
@@ -87,9 +92,10 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     descKey: "mode.decisionOsDesc",
     entityScopeKey: "mode.decisionOsEntity",
     tagsZh: ["痛点", "盲区", "实验", "验证", "内化"],
-    sampleNameZh: "2026 知行破局与心智习惯重塑",
-    sampleNameEn: "2026 Habit & Mindset Breakthrough",
-    sampleSlug: "proj-2026-self-mastery",
+    tagsEn: ["Pain", "Blindspot", "Trial", "Outcome", "Habit"],
+    sampleNameZh: "习惯重塑与心智破局",
+    sampleNameEn: "Habit & Mindset Breakthrough",
+    sampleSlug: "proj-self-mastery",
     sampleDescZh: "捕捉反复出现的行为卡点与认知盲区，通过最小破局实验完成知行内化",
     sampleDescEn: "Overcome behavioral blind spots through micro-experiments and habit internalization",
   },
@@ -100,11 +106,12 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     descKey: "mode.inquiryDesc",
     entityScopeKey: "mode.inquiryEntity",
     tagsZh: ["摘录", "思辨", "存疑", "新解", "通识"],
-    sampleNameZh: "人文经典精读与认知演进漫游",
-    sampleNameEn: "Philosophical Reading & Cognitive Evolution",
+    tagsEn: ["Excerpt", "Insight", "Doubt", "Thesis", "Wisdom"],
+    sampleNameZh: "经典精读与认知演进",
+    sampleNameEn: "Reading & Philosophical Inquiry",
     sampleSlug: "proj-reading-inquiry",
-    sampleDescZh: "追踪跨书目阅读摘录、存疑思辨与观念重构，沉淀跨学科底层通识模型",
-    sampleDescEn: "Map book excerpts, philosophical doubts, and shifting mental models over time",
+    sampleDescZh: "追踪跨书目阅读摘录、存疑思辨与观念重构，沉淀跨学科通识模型",
+    sampleDescEn: "Map book excerpts, philosophical questions, and evolving mental models",
   },
   {
     modeId: "narrative_engine",
@@ -113,11 +120,12 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     descKey: "mode.narrativeDesc",
     entityScopeKey: "mode.narrativeEntity",
     tagsZh: ["设定", "伏笔", "脑洞", "名场面", "法则"],
-    sampleNameZh: "奥瑞恩群星纪元：世界观与伏笔手账",
-    sampleNameEn: "Orion Chronicle: Worldbuilding & Story Engine",
-    sampleSlug: "proj-orion-story",
-    sampleDescZh: "编织角色命运、时代设定、草稿脑洞与伏笔回收，防止长篇叙事吃书与时间线穿帮",
-    sampleDescEn: "Weave character arcs, canon lore, foreshadowing, and climax scenes without continuity holes",
+    tagsEn: ["Canon", "Clue", "Draft", "Scene", "Theme"],
+    sampleNameZh: "故事世界观与伏笔手账",
+    sampleNameEn: "Story & Worldbuilding Vault",
+    sampleSlug: "proj-story-world",
+    sampleDescZh: "编织角色命运、世界设定、草稿脑洞与伏笔回收，防止长篇叙事前后矛盾与时间线穿帮",
+    sampleDescEn: "Weave character arcs, canon lore, foreshadowing, and key scenes without continuity holes",
   },
 ];
 
@@ -129,10 +137,11 @@ export const LEGACY_PROJECT_MODE_PRESETS: readonly HumanisticProjectModePreset[]
     descKey: "mode.relationshipDesc",
     entityScopeKey: "mode.relationshipEntity",
     tagsZh: ["言行", "底色", "磨合", "分寸", "识人经"],
-    sampleNameZh: "核心人际观察与亲密关系经营",
+    tagsEn: ["Event", "Motive", "Signal", "Boundary", "Wisdom"],
+    sampleNameZh: "核心人际观察与关系经营",
     sampleNameEn: "Core Relationships & People Insight",
     sampleSlug: "proj-relationship-trust",
-    sampleDescZh: "通过具体言行细节看清品性底色，把控伴侣、挚友与重要合作者的交往边界与默契",
+    sampleDescZh: "通过具体言行细节看清品性底色，把控伴侣、挚友与合作者的交往边界与默契",
     sampleDescEn: "Discern character through deeds and words to cultivate healthy boundaries and deep trust",
   },
   {
@@ -142,11 +151,12 @@ export const LEGACY_PROJECT_MODE_PRESETS: readonly HumanisticProjectModePreset[]
     descKey: "mode.kinshipDesc",
     entityScopeKey: "mode.kinshipEntity",
     tagsZh: ["口述", "渊源", "疑云", "考证", "家训"],
-    sampleNameZh: "三代家族口述史与世系寻根",
-    sampleNameEn: "Three-Generation Family Oral Chronicle",
+    tagsEn: ["Event", "Lineage", "Lore", "Milestone", "Heritage"],
+    sampleNameZh: "家族口述史与世系寻根",
+    sampleNameEn: "Family Oral History & Lineage",
     sampleSlug: "proj-family-chronicle",
-    sampleDescZh: "抢救式记录长辈口述往事、核实家族迁徙疑云，传承世代门风与家训",
-    sampleDescEn: "Preserve elders' oral histories, verify family lore, and pass down multi-generation heritage",
+    sampleDescZh: "记录长辈口述往事、核实家族迁徙脉络，传承家族记忆与家训",
+    sampleDescEn: "Preserve oral histories, verify family lineage, and pass down shared heritage",
   },
 ];
 
@@ -220,18 +230,32 @@ export function applyCreateProjectModeSelection(
       cardEl.setAttribute("aria-checked", isSelected ? "true" : "false");
     });
 
+  const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
+  const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
+  const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
+  const sampleName = wb.currentLang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
+  const sampleDesc = wb.currentLang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
+  const examplePrefix = wb.currentLang === "zh" ? "例如：" : "e.g. ";
+
+  if (nameInput) {
+    nameInput.placeholder = `${examplePrefix}${sampleName}`;
+  }
+  if (idInput) {
+    idInput.placeholder = `${examplePrefix}${preset.sampleSlug}`;
+  }
+  if (descInput) {
+    descInput.placeholder = `${examplePrefix}${sampleDesc}`;
+  }
+
   if (updateSampleInputs && !wb.createProjFieldsManuallyEdited) {
-    const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-    const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
-    const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
     if (nameInput) {
-      nameInput.value = wb.currentLang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
+      nameInput.value = sampleName;
     }
     if (idInput) {
       idInput.value = preset.sampleSlug;
     }
     if (descInput) {
-      descInput.value = wb.currentLang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
+      descInput.value = sampleDesc;
     }
   }
 

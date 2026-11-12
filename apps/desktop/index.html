@@ -1351,16 +1351,16 @@
       <div class="ks-form-row">
         <label class="ks-form-field">
           <span data-i18n="modal.projName">项目名称</span>
-          <input type="text" id="new-proj-name" placeholder="例如：2026 个人万象主库与人生复盘" value="2026 个人万象主库与人生复盘" required />
+          <input type="text" id="new-proj-name" data-i18n-placeholder="modal.projNamePlaceholder" placeholder="例如：个人全景主库" value="个人全景主库" required />
         </label>
         <label class="ks-form-field">
           <span data-i18n="modal.projId">项目标识</span>
-          <input type="text" id="new-proj-id" placeholder="e.g. proj-2026-life-panorama" value="proj-2026-life-panorama" spellcheck="false" autocomplete="off" required />
+          <input type="text" id="new-proj-id" data-i18n-placeholder="modal.projIdPlaceholder" placeholder="例如：proj-personal-vault" value="proj-personal-vault" spellcheck="false" autocomplete="off" required />
         </label>
       </div>
       <label class="ks-form-field">
         <span data-i18n="modal.projDesc">项目简介</span>
-        <input type="text" id="new-proj-desc" placeholder="例如：不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则" value="不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则" />
+        <input type="text" id="new-proj-desc" data-i18n-placeholder="modal.projDescPlaceholder" placeholder="例如：统一记录重要事件、思考、关系与决策，沉淀长期经验准则" value="统一记录重要事件、思考、关系与决策，沉淀长期经验准则" />
       </label>
       <div class="ks-form-field">
         <span data-i18n="modal.projMode">适用场景</span>
@@ -1394,15 +1394,15 @@
             </div>
             <div class="ks-proj-mode-card-desc" data-i18n="mode.universalDesc" data-i18n-title="mode.universalDesc" title="不设限的个人主库，记录自身遇到的所有事件、思考与决定；支持混用全部专项标签，或直接写 [自定义词] 衍生任意新场景">不设限的个人主库，记录自身遇到的所有事件、思考与决定；支持混用全部专项标签，或直接写 [自定义词] 衍生任意新场景</div>
             <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-              <span class="ks-mode-tag-pill l1">记录</span>
+              <span class="ks-mode-tag-pill l1" data-i18n="mode.universal.tag1">记录</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l2">剖析</span>
+              <span class="ks-mode-tag-pill l2" data-i18n="mode.universal.tag2">剖析</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l3">灵感</span>
+              <span class="ks-mode-tag-pill l3" data-i18n="mode.universal.tag3">灵感</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l4">定夺</span>
+              <span class="ks-mode-tag-pill l4" data-i18n="mode.universal.tag4">定夺</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l5">准则</span>
+              <span class="ks-mode-tag-pill l5" data-i18n="mode.universal.tag5">准则</span>
             </div>
           </button>
 
@@ -1416,15 +1416,15 @@
             </div>
             <div class="ks-proj-mode-card-desc" data-i18n="mode.adrDesc" data-i18n-title="mode.adrDesc" title="梳理系统架构选型（ADR）、线上故障根因排查（RCA）与性能演进；当压测或日志推翻早期假设时，自动预警下游关联模块">梳理系统架构选型（ADR）、线上故障根因排查（RCA）与性能演进；当压测或日志推翻早期假设时，自动预警下游关联模块</div>
             <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-              <span class="ks-mode-tag-pill l1">现象</span>
+              <span class="ks-mode-tag-pill l1" data-i18n="mode.adr.tag1">现象</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l2">根因</span>
+              <span class="ks-mode-tag-pill l2" data-i18n="mode.adr.tag2">根因</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l3">排查</span>
+              <span class="ks-mode-tag-pill l3" data-i18n="mode.adr.tag3">排查</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l4">决议</span>
+              <span class="ks-mode-tag-pill l4" data-i18n="mode.adr.tag4">决议</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l5">规范</span>
+              <span class="ks-mode-tag-pill l5" data-i18n="mode.adr.tag5">规范</span>
             </div>
           </button>
 
@@ -1438,15 +1438,15 @@
             </div>
             <div class="ks-proj-mode-card-desc" data-i18n="mode.ventureDesc" data-i18n-title="mode.ventureDesc" title="专为创业立项、商业谈判、资产配置/投资交易与重大利益博弈设计，盯住局势筹码、变数与止损纪律">专为创业立项、商业谈判、资产配置/投资交易与重大利益博弈设计，盯住局势筹码、变数与止损纪律</div>
             <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-              <span class="ks-mode-tag-pill l1">局势</span>
+              <span class="ks-mode-tag-pill l1" data-i18n="mode.venture.tag1">局势</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l2">推演</span>
+              <span class="ks-mode-tag-pill l2" data-i18n="mode.venture.tag2">推演</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l3">变数</span>
+              <span class="ks-mode-tag-pill l3" data-i18n="mode.venture.tag3">变数</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l4">拍板</span>
+              <span class="ks-mode-tag-pill l4" data-i18n="mode.venture.tag4">拍板</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l5">纪律</span>
+              <span class="ks-mode-tag-pill l5" data-i18n="mode.venture.tag5">纪律</span>
             </div>
           </button>
 
@@ -1460,15 +1460,15 @@
             </div>
             <div class="ks-proj-mode-card-desc" data-i18n="mode.researchDesc" data-i18n-title="mode.researchDesc" title="如侦探般做深度调查与求真（寻医问药、买房移居背调、行业尽调、复杂事件查清真相），用新线索排雷证伪">如侦探般做深度调查与求真（寻医问药、买房移居背调、行业尽调、复杂事件查清真相），用新线索排雷证伪</div>
             <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-              <span class="ks-mode-tag-pill l1">线索</span>
+              <span class="ks-mode-tag-pill l1" data-i18n="mode.research.tag1">线索</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l2">推论</span>
+              <span class="ks-mode-tag-pill l2" data-i18n="mode.research.tag2">推论</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l3">疑点</span>
+              <span class="ks-mode-tag-pill l3" data-i18n="mode.research.tag3">疑点</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l4">定论</span>
+              <span class="ks-mode-tag-pill l4" data-i18n="mode.research.tag4">定论</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l5">模型</span>
+              <span class="ks-mode-tag-pill l5" data-i18n="mode.research.tag5">模型</span>
             </div>
           </button>
 
@@ -1482,15 +1482,15 @@
             </div>
             <div class="ks-proj-mode-card-desc" data-i18n="mode.decisionOsDesc" data-i18n-title="mode.decisionOsDesc" title="攻克自身弱点、改掉坏习惯、刻意练习某项能力，走“抓痛点→找盲区→做小步实验→内化习惯”的破局闭环">攻克自身弱点、改掉坏习惯、刻意练习某项能力，走“抓痛点→找盲区→做小步实验→内化习惯”的破局闭环</div>
             <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-              <span class="ks-mode-tag-pill l1">痛点</span>
+              <span class="ks-mode-tag-pill l1" data-i18n="mode.decisionOs.tag1">痛点</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l2">盲区</span>
+              <span class="ks-mode-tag-pill l2" data-i18n="mode.decisionOs.tag2">盲区</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l3">实验</span>
+              <span class="ks-mode-tag-pill l3" data-i18n="mode.decisionOs.tag3">实验</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l4">验证</span>
+              <span class="ks-mode-tag-pill l4" data-i18n="mode.decisionOs.tag4">验证</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l5">内化</span>
+              <span class="ks-mode-tag-pill l5" data-i18n="mode.decisionOs.tag5">内化</span>
             </div>
           </button>
 
@@ -1504,15 +1504,15 @@
             </div>
             <div class="ks-proj-mode-card-desc" data-i18n="mode.inquiryDesc" data-i18n-title="mode.inquiryDesc" title="经典精读、哲学/历史思辨、跨书观点交锋与个人通识思维模型构建">经典精读、哲学/历史思辨、跨书观点交锋与个人通识思维模型构建</div>
             <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-              <span class="ks-mode-tag-pill l1">摘录</span>
+              <span class="ks-mode-tag-pill l1" data-i18n="mode.inquiry.tag1">摘录</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l2">思辨</span>
+              <span class="ks-mode-tag-pill l2" data-i18n="mode.inquiry.tag2">思辨</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l3">存疑</span>
+              <span class="ks-mode-tag-pill l3" data-i18n="mode.inquiry.tag3">存疑</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l4">新解</span>
+              <span class="ks-mode-tag-pill l4" data-i18n="mode.inquiry.tag4">新解</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l5">通识</span>
+              <span class="ks-mode-tag-pill l5" data-i18n="mode.inquiry.tag5">通识</span>
             </div>
           </button>
 
@@ -1526,15 +1526,15 @@
             </div>
             <div class="ks-proj-mode-card-desc" data-i18n="mode.narrativeDesc" data-i18n-title="mode.narrativeDesc" title="长篇小说、剧本大纲、多线人物命运交织与跨章节草蛇灰线伏笔回收">长篇小说、剧本大纲、多线人物命运交织与跨章节草蛇灰线伏笔回收</div>
             <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-              <span class="ks-mode-tag-pill l1">设定</span>
+              <span class="ks-mode-tag-pill l1" data-i18n="mode.narrative.tag1">设定</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l2">伏笔</span>
+              <span class="ks-mode-tag-pill l2" data-i18n="mode.narrative.tag2">伏笔</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l3">脑洞</span>
+              <span class="ks-mode-tag-pill l3" data-i18n="mode.narrative.tag3">脑洞</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l4">名场面</span>
+              <span class="ks-mode-tag-pill l4" data-i18n="mode.narrative.tag4">名场面</span>
               <span class="ks-mode-chain-arrow">→</span>
-              <span class="ks-mode-tag-pill l5">法则</span>
+              <span class="ks-mode-tag-pill l5" data-i18n="mode.narrative.tag5">法则</span>
             </div>
           </button>
         </div>

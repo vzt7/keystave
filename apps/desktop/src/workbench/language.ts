@@ -8,6 +8,7 @@ import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
 import { syncDrawerViewSegSlider, syncRightDrawerToggleBtn } from "./drawer/rightDrawer.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncPluginAgentToolsToPiRuntime } from "./pluginHostBootstrap.ts";
+import { applyCreateProjectModeSelection } from "./project/projectModes.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
@@ -60,6 +61,11 @@ export function applyLanguage(lang: LangCode) {
   const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
   if (langSelect) {
     langSelect.value = lang;
+  }
+
+  const projModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+  if (projModeSelect) {
+    applyCreateProjectModeSelection(projModeSelect.value || "universal_core", true);
   }
 
   updateLegendHintText();

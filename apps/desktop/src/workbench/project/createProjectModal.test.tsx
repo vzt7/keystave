@@ -1,5 +1,7 @@
 // Create-project modal theme tabs and mode cards synchronization test.
 import { expect, test } from "vitest";
+import { wb } from "../core/state.ts";
+import { applyLanguage } from "../language.ts";
 import { wireCreateProjectModal } from "./createProjectModal.ts";
 
 test("new project modal theme tabs switch cleanly without mismatch between strategy and humanistic", () => {
@@ -104,4 +106,62 @@ test("new project modal theme tabs switch cleanly without mismatch between strat
   expect(adrCard?.querySelector(".ks-proj-mode-card-desc")?.getAttribute("title")).toBe("系统架构描述");
   expect(researchCard?.getAttribute("title")).toBe("抽丝剥茧描述");
   expect(researchCard?.querySelector(".ks-proj-mode-card-desc")?.getAttribute("title")).toBe("抽丝剥茧描述");
+});
+
+test("new project modal localizes 5-layer node tags and timeless defaults across zh and en", () => {
+  wb.createProjFieldsManuallyEdited = false;
+  wb.currentLang = "zh";
+  document.body.innerHTML = `
+    <button type="button" id="new-project-btn"></button>
+    <div class="ks-modal-backdrop" id="create-project-modal" data-active-theme-tab="universal">
+      <div id="new-proj-theme-tabs" role="tablist">
+        <button type="button" class="ks-proj-theme-tab active" data-proj-theme-tab="universal">通用全景</button>
+      </div>
+      <div id="new-proj-mode-cards">
+        <button type="button" class="ks-proj-mode-card active" data-proj-mode-card="universal_core" data-proj-theme-group="universal">
+          <div class="ks-mode-chain-row">
+            <span class="ks-mode-tag-pill l1" data-i18n="mode.universal.tag1">记录</span>
+            <span class="ks-mode-tag-pill l2" data-i18n="mode.universal.tag2">剖析</span>
+            <span class="ks-mode-tag-pill l3" data-i18n="mode.universal.tag3">灵感</span>
+            <span class="ks-mode-tag-pill l4" data-i18n="mode.universal.tag4">定夺</span>
+            <span class="ks-mode-tag-pill l5" data-i18n="mode.universal.tag5">准则</span>
+          </div>
+        </button>
+      </div>
+      <select id="new-proj-mode">
+        <option value="universal_core" selected>universal_core</option>
+      </select>
+      <input type="text" id="new-proj-name" data-i18n-placeholder="modal.projNamePlaceholder" value="个人全景主库" />
+      <input type="text" id="new-proj-id" data-i18n-placeholder="modal.projIdPlaceholder" value="proj-personal-vault" />
+      <input type="text" id="new-proj-desc" data-i18n-placeholder="modal.projDescPlaceholder" value="统一记录重要事件、思考、关系与决策，沉淀长期经验准则" />
+      <div id="new-proj-import-md-status"></div>
+    </div>
+  `;
+
+  wireCreateProjectModal();
+
+  const pills = () =>
+    Array.from(document.querySelectorAll<HTMLElement>(".ks-mode-tag-pill")).map((el) => el.textContent);
+  const nameInput = document.getElementById("new-proj-name") as HTMLInputElement;
+  const idInput = document.getElementById("new-proj-id") as HTMLInputElement;
+  const descInput = document.getElementById("new-proj-desc") as HTMLInputElement;
+
+  applyLanguage("en");
+  expect(pills()).toEqual(["Fact", "Note", "Idea", "Decision", "Principle"]);
+  expect(nameInput.value).toBe("Personal Vault");
+  expect(nameInput.placeholder).toBe("e.g. Personal Vault");
+  expect(idInput.value).toBe("proj-personal-vault");
+  expect(descInput.value).toContain("personal vault");
+
+  // Manual user edits stay intact when switching language back
+  nameInput.value = "My Custom Workspace";
+  nameInput.dispatchEvent(new Event("input"));
+  expect(wb.createProjFieldsManuallyEdited).toBe(true);
+
+  applyLanguage("zh");
+  expect(pills()).toEqual(["记录", "剖析", "灵感", "定夺", "准则"]);
+  expect(nameInput.value).toBe("My Custom Workspace");
+  expect(nameInput.placeholder).toBe("例如：个人全景主库");
+
+  wb.createProjFieldsManuallyEdited = false;
 });

@@ -74,6 +74,8 @@ import {
   resolveMcpWorkspaceVaultPath,
 } from "./workbench/tray/trayModel.ts";
 import { KEYSTAVE_VAULT_PROMPT } from "./workbench/agent/agentInteractions.ts";
+import { I18N } from "./workbench/core/i18n.ts";
+import { LEGACY_PROJECT_MODE_PRESETS } from "./workbench/project/projectModes.ts";
 
 // The HUD markup and modular CSS Tauri serves. Markup tests assert against `index.html` directly;
 // CSS tests assert against `src/styles/*.css`; attributes the runtime derives from a snapshot are
@@ -5060,6 +5062,27 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.deepEqual(HUMANISTIC_PROJECT_MODES[5].tagsZh, ["摘录", "思辨", "存疑", "新解", "通识"]);
   assert.deepEqual(HUMANISTIC_PROJECT_MODES[6].tagsZh, ["设定", "伏笔", "脑洞", "名场面", "法则"]);
 
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[0].tagsEn, ["Fact", "Note", "Idea", "Decision", "Principle"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[1].tagsEn, ["Incident", "Cause", "Probe", "Decision", "Rule"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[2].tagsEn, ["Signal", "Thesis", "Risk", "Call", "Discipline"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[3].tagsEn, ["Clue", "Claim", "Doubt", "Verdict", "Model"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[4].tagsEn, ["Pain", "Blindspot", "Trial", "Outcome", "Habit"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[5].tagsEn, ["Excerpt", "Insight", "Doubt", "Thesis", "Wisdom"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[6].tagsEn, ["Canon", "Clue", "Draft", "Scene", "Theme"]);
+
+  for (const preset of [...HUMANISTIC_PROJECT_MODES, ...LEGACY_PROJECT_MODE_PRESETS]) {
+    assert.equal(preset.tagsEn.length, 5, `expected 5 English tags for ${preset.modeId}`);
+    for (const field of [
+      preset.sampleNameZh,
+      preset.sampleNameEn,
+      preset.sampleSlug,
+      preset.sampleDescZh,
+      preset.sampleDescEn,
+    ]) {
+      assert.equal(/\b20\d{2}\b/.test(field), false, `timeless sample field must not embed year: ${field}`);
+    }
+  }
+
   // 2. Verify applyCreateProjectModeSelection returns the matched preset and supports legacy aliases
   const tabsInOrder = [...INDEX_HTML.matchAll(/data-proj-theme-tab="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(tabsInOrder, ["universal", "strategy", "humanistic", "creative"]);
@@ -5110,6 +5133,34 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
     assert.ok(descTag.includes("title="), `desc missing title: ${descTag}`);
   }
 
+  const tagPills = [
+    ...newProjGridHtml.matchAll(/<span class="ks-mode-tag-pill l[1-5]" data-i18n="([^"]+)">([^<]+)<\/span>/g),
+  ];
+  assert.equal(tagPills.length, 35, "expected all 35 .ks-mode-tag-pill spans to carry data-i18n attributes");
+  HUMANISTIC_PROJECT_MODES.forEach((preset, cardIdx) => {
+    const slice = tagPills.slice(cardIdx * 5, cardIdx * 5 + 5);
+    assert.deepEqual(
+      slice.map((m) => I18N.zh[m[1]]),
+      [...preset.tagsZh],
+      `zh i18n tags mismatch for ${preset.modeId}`,
+    );
+    assert.deepEqual(
+      slice.map((m) => I18N.en[m[1]]),
+      [...preset.tagsEn],
+      `en i18n tags mismatch for ${preset.modeId}`,
+    );
+  });
+
+  const createProjModalHtml = INDEX_HTML.slice(
+    INDEX_HTML.indexOf('id="create-project-modal"'),
+    INDEX_HTML.indexOf('id="new-proj-theme-tabs"'),
+  );
+  assert.equal(
+    /\b20\d{2}\b/.test(createProjModalHtml),
+    false,
+    "create-project-modal inputs must not hardcode a 4-digit year",
+  );
+
   assert.equal(switchCreateProjectThemeTab("universal", false), "universal");
   assert.equal(switchCreateProjectThemeTab("strategy", false), "strategy");
   assert.equal(switchCreateProjectThemeTab("humanistic", false), "humanistic");
@@ -5118,7 +5169,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   const universalPreset = applyCreateProjectModeSelection("universal_core", false);
   assert.equal(universalPreset.modeId, "universal_core");
   assert.equal(universalPreset.themeTab, "universal");
-  assert.equal(universalPreset.sampleSlug, "proj-2026-life-panorama");
+  assert.equal(universalPreset.sampleSlug, "proj-personal-vault");
 
   const adrPreset = applyCreateProjectModeSelection("adr_architect", false);
   assert.equal(adrPreset.modeId, "adr_architect");

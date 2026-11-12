@@ -5692,6 +5692,25 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
   ]);
 });
 
+test("Cargo dev and test profiles disable intra-crate ThinLTO (PIT-45)", async () => {
+  const fs = await import("node:fs");
+  const cargoTomlPath = new URL("../../../Cargo.toml", import.meta.url);
+  const cargoToml = fs.readFileSync(cargoTomlPath, "utf8");
+
+  for (const profileName of ["dev", "test"]) {
+    const sectionMatch = cargoToml.match(
+      new RegExp(`^\\[profile\\.${profileName}\\]\\r?\\n([\\s\\S]*?)(?=^\\[|$(?![\\s\\S]))`, "m"),
+    );
+    assert.ok(sectionMatch, `Cargo.toml must define [profile.${profileName}]`);
+    const body = sectionMatch[1];
+    assert.match(
+      body,
+      /^\s*lto\s*=\s*"off"\s*$/m,
+      `[profile.${profileName}] must set lto = "off" when opt-level >= 1 so incremental rebuilds never emit mismatched .llvm.<hash> ThinLTO symbols`,
+    );
+  }
+});
+
 test("3D node selection keeps unselected nodes visible at the exact same opacity as floating captions", async () => {
   const { compute3DNodeVisualOpacity, encodeSdfNodeOpacityAttribute } = await import(
     "./index.ts"

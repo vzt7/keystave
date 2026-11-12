@@ -37,9 +37,11 @@ wry = { version = "0.57", features = ["devtools"] }
 
 [profile.dev]
 opt-level = 1
+lto = "off"
 
 [profile.test]
 opt-level = 1
+lto = "off"
 
 [profile.release]
 lto = "thin"

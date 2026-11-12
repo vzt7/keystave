@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-45); code, tests and docs cite these ids, so they are never renumbered, merged or reused.
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-46); code, tests and docs cite these ids, so they are never renumbered, merged or reused.
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -48,6 +48,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-42 | perf | Snapshot polling stalls on large vaults |
 | PIT-43 | perf | Uniform caps and immediate-mode draws limit large graphs |
 | PIT-44 | drawer | Canvas jitters during drawer open/close |
+| PIT-45 | build | `pnpm dev` or `cargo` fails linking `_anon.*.llvm.*` symbols |
 
 ## Build and HUD shell
 
@@ -55,6 +56,11 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Cause**: `tauri::generate_context!()` (`desktop_shell.rs`) embeds `apps/desktop/dist/` at compile time (`frontendDist` in `tauri.conf.json`); only `pnpm dev` loads live sources, through a `cfg(dev)` host with `--dev-url`.
 - **Rule**: After editing `apps/desktop/src/` or `apps/desktop/index.html`, run `pnpm --filter @keystave/desktop run build` before any `cargo` command ([host-and-ipc.md](../architecture/host-and-ipc.md)).
 - **Guard**: None for a stale bundle; a missing one fails compilation (`brand_assets_and_frontend_entry` in `apps/desktop/src-tauri/src/main.rs` includes `dist/index.html`).
+
+### [PIT-45] `pnpm dev` or `cargo` fails at link time with undefined `_anon.*.llvm.*` symbols
+- **Cause**: With `opt-level = 1` and Cargo's default `lto = false`, `rustc` runs intra-crate ThinLTO across the incremental codegen units; an incremental rebuild can emit a new `.llvm.<hash>` suffix in a recompiled unit while reusing importing `.rcgu.o` units that still reference the previous hash.
+- **Rule**: Keep `lto = "off"` on `[profile.dev]` and `[profile.test]` in `Cargo.toml` whenever `opt-level >= 1` ([host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Guard**: `workbench.test.ts` "Cargo dev and test profiles disable intra-crate ThinLTO (PIT-45)".
 
 ### [PIT-02] HUD tests pass against markup the app does not serve
 - **Cause**: A copy of the HUD markup used as a test fixture drifts from the page the window loads, so green tests prove nothing.

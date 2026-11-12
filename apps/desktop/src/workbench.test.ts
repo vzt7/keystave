@@ -9418,17 +9418,48 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     ensureTimelineIndexVisible,
     computeTimelineVisibleIndexRange,
     computeFineScrubIndex,
+    countTimelineMilestones,
     findAdjacentTimelineMilestoneIndex,
     computeTimelinePlaybackStepDelayMs,
     computeSparseTimelineLabels,
+    TIMELINE_PLAYBACK_SPEEDS,
   } = await import("./workbench/dock/timelineModel.ts");
   const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
+  const timelineSrc = readFileSync(new URL("./workbench/dock/timeline.ts", import.meta.url), "utf8");
+  const timelineControlsSrc = readFileSync(
+    new URL("./workbench/dock/timelineControls.ts", import.meta.url),
+    "utf8",
+  );
 
-  // 0. Zero gradients in bottom-dock.css and new transport/viewport controls in index.html
+  // 0. Zero gradients in bottom-dock.css, icon-only play & pivot buttons, and instant pivot tooltip
   assert.doesNotMatch(bottomDockCss, /(?:linear|radial|conic)-gradient\s*\(/i);
+  assert.doesNotMatch(bottomDockCss, /border-left\s*:/i);
   assert.ok(INDEX_HTML.includes('id="timeline-keyframe-btn"'));
+  assert.ok(INDEX_HTML.includes('id="timeline-keyframe-tooltip"'));
   assert.ok(INDEX_HTML.includes('id="timeline-zoom-reset-btn"'));
   assert.ok(INDEX_HTML.includes('id="kinetic-viewport-window"'));
+
+  const playBtnMatch = INDEX_HTML.match(
+    /<button[^>]*id="timeline-play-btn"[^>]*>([\s\S]*?)<\/button>/,
+  );
+  assert.ok(playBtnMatch, "expected #timeline-play-btn in index.html");
+  assert.doesNotMatch(playBtnMatch[1]!, /<span\b/i, "play button must be icon-only");
+  assert.doesNotMatch(
+    timelineSrc,
+    /playBtn\.innerHTML\s*=\s*`[^`]*<span\b/,
+    "updatePlayButtonUi must keep play/pause button icon-only",
+  );
+
+  const keyframeBtnMatch = INDEX_HTML.match(
+    /<button([^>]*id="timeline-keyframe-btn"[^>]*)>([\s\S]*?)<\/button>/,
+  );
+  assert.ok(keyframeBtnMatch, "expected #timeline-keyframe-btn in index.html");
+  assert.doesNotMatch(keyframeBtnMatch[1]!, /\btitle=/i, "pivot button uses instant custom tooltip instead of slow native title");
+  assert.match(keyframeBtnMatch[1]!, /aria-describedby="timeline-keyframe-tooltip"/);
+  assert.doesNotMatch(keyframeBtnMatch[2]!, /<span\b/i, "pivot button must be icon-only");
+  assert.match(keyframeBtnMatch[2]!, /<circle\s+cx="10\.5"\s+cy="15\.5"\s+r="2\.5"\/>/);
+  assert.match(timelineControlsSrc, /keyframeBtn\.addEventListener\("mouseenter",\s*\(\)\s*=>\s*\{\s*showTimelineKeyframeTooltip\(\);/);
+  assert.match(bottomDockCss, /\.timeline-keyframe-tooltip\s*\{[^}]*transition:\s*opacity\s+0\.08s\s+ease/);
 
   // 1. 3-tier LOD resolves cleanly from live column width (`full` >= 108px, `compact` 42..108px, `spectrum` < 42px)
   assert.equal(resolveTimelineLodTier(computeTimelineColumnWidthPx(5, 720, 1)), "full");
@@ -9524,16 +9555,22 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
   assert.equal(computeFineScrubIndex(100, -28, 3, densePoints.length), 98);
 
   // 5. Milestone stepping jumps directly across decision (45, 130) and falsification (92) pivots
+  assert.equal(countTimelineMilestones(densePoints), 3);
   assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 0, 1), 45);
   assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 45, 1), 92);
   assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 92, 1), 130);
   assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 130, 1), densePoints.length - 1);
   assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 130, -1), 92);
 
-  // 6. Adaptive playback compresses quiet days on dense timelines and dwells longer on pivots
+  // 6. Playback speeds include 0.5x, and adaptive playback compresses quiet days while dwelling longer on pivots
+  assert.deepEqual(TIMELINE_PLAYBACK_SPEEDS, [0.5, 1.0, 1.5, 2.0, 4.0]);
   const quietDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 1.0, false);
+  const quietHalfSpeedDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 0.5, false);
   const pivotDelay = computeTimelinePlaybackStepDelayMs(densePoints, 92, 1.0, false);
+  const sparseHalfSpeedDelay = computeTimelinePlaybackStepDelayMs(densePoints.slice(0, 6), 0, 0.5, false);
   assert.ok(quietDelay < 300, `dense quiet day delay (${quietDelay}ms) is compressed below 1350ms`);
+  assert.equal(quietHalfSpeedDelay, quietDelay * 2, "0.5x speed doubles dense step dwell time");
+  assert.equal(sparseHalfSpeedDelay, 2700, "0.5x speed doubles sparse 1350ms base dwell to 2700ms");
   assert.ok(pivotDelay > quietDelay, `pivot day (${pivotDelay}ms) dwells longer than quiet day (${quietDelay}ms)`);
 });
 

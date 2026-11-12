@@ -7,9 +7,11 @@ import {
   computeTimelineColumnWidthPx,
   getCurrentScrubberIndex,
   hideTimelineHoverPopover,
+  hideTimelineKeyframeTooltip,
   refreshTimelineRulerLayout,
   resetTimelineViewportZoom,
   resolveTimelineTickIndexFromViewport,
+  showTimelineKeyframeTooltip,
   stepTimelineBy,
   stepTimelineWheelViewport,
   stopTimelinePlayback,
@@ -291,6 +293,18 @@ export function wireTimelineControls(): void {
     });
   }
   if (keyframeBtn) {
+    keyframeBtn.addEventListener("mouseenter", () => {
+      showTimelineKeyframeTooltip();
+    });
+    keyframeBtn.addEventListener("mouseleave", () => {
+      hideTimelineKeyframeTooltip();
+    });
+    keyframeBtn.addEventListener("focus", () => {
+      showTimelineKeyframeTooltip();
+    });
+    keyframeBtn.addEventListener("blur", () => {
+      hideTimelineKeyframeTooltip();
+    });
     keyframeBtn.addEventListener("click", () => {
       toggleTimelineKeyframesMode();
     });

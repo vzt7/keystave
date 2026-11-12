@@ -23,7 +23,7 @@ export const TIMELINE_LOD_COMPACT_MIN_PX = 42;
 export const TIMELINE_TARGET_EXPANDED_COL_PX = 168;
 export const TIMELINE_MAX_ZOOM_CAP = 96;
 export const TIMELINE_SPARSE_LABEL_MIN_GAP_PX = 72;
-export const TIMELINE_PLAYBACK_SPEEDS = [1.0, 1.5, 2.0, 4.0] as const;
+export const TIMELINE_PLAYBACK_SPEEDS = [0.5, 1.0, 1.5, 2.0, 4.0] as const;
 
 export function createInitialTimelineViewportState(): TimelineViewportState {
   return { zoom: 1, panRatio: 0 };
@@ -258,6 +258,19 @@ export function isTimelineMilestonePoint(
   if (!pt || totalCount <= 0) return false;
   if (idx <= 0 || idx >= totalCount - 1 || pt.date === null) return true;
   return pt.falsifiedCount > 0 || pt.decisionCount > 0;
+}
+
+/** Counts dated slices that carry at least one decision or falsification (actual turning points). */
+export function countTimelineMilestones(
+  points: readonly Pick<TimelineKeyframePoint, "date" | "decisionCount" | "falsifiedCount">[],
+): number {
+  let count = 0;
+  for (const pt of points) {
+    if (pt.date !== null && (pt.falsifiedCount > 0 || pt.decisionCount > 0)) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export function findAdjacentTimelineMilestoneIndex(

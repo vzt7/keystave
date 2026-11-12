@@ -2,7 +2,7 @@
 import { dayOf } from "../canvas/asOfTime.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout, TimelineKeyframePoint } from "../core/types.ts";
@@ -15,6 +15,7 @@ import {
   computeTimelinePlaybackStepDelayMs,
   computeTimelineViewportCellGeometryPct,
   computeTimelineVisibleIndexRange,
+  countTimelineMilestones,
   createInitialTimelineViewportState,
   ensureTimelineIndexVisible,
   findAdjacentTimelineMilestoneIndex,
@@ -39,6 +40,7 @@ export {
   computeTimelinePlaybackStepDelayMs,
   computeTimelineViewportCellGeometryPct,
   computeTimelineVisibleIndexRange,
+  countTimelineMilestones,
   createInitialTimelineViewportState,
   ensureTimelineIndexVisible,
   findAdjacentTimelineMilestoneIndex,
@@ -580,7 +582,13 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   if (keyframeBtn) {
     keyframeBtn.classList.toggle("active", wb.timelineKeyframesOnly);
     keyframeBtn.setAttribute("aria-pressed", wb.timelineKeyframesOnly ? "true" : "false");
+    keyframeBtn.setAttribute("aria-label", t("timeline.keyframeTip"));
   }
+  const keyframeTooltipEl = document.getElementById("timeline-keyframe-tooltip");
+  if (keyframeTooltipEl?.classList.contains("visible")) {
+    renderTimelineKeyframeTooltipContent(keyframeTooltipEl);
+  }
+  updatePlayButtonUi();
 
   let activeTickEl: HTMLElement | null = null;
   const isSpectrumMode = rulerEl?.dataset.renderedMode === "spectrum";
@@ -900,6 +908,8 @@ export function updateTimelineHoverAtClientX(clientX: number): void {
   const trackRect = wrapEl.getBoundingClientRect();
   if (trackRect.width <= 0) return;
 
+  hideTimelineKeyframeTooltip();
+
   const vpRatio = (clientX - trackRect.left) / trackRect.width;
   const hoverIdx = resolveTimelineTickIndexFromViewport(
     vpRatio,
@@ -999,6 +1009,58 @@ export function hideTimelineHoverPopover(): void {
   document.getElementById("timeline-hover-popover")?.classList.remove("visible");
 }
 
+function renderTimelineKeyframeTooltipContent(tooltipEl: HTMLElement): void {
+  const pivotCount = countTimelineMilestones(wb.timelinePoints);
+  const isOn = wb.timelineKeyframesOnly;
+  const stateLabel = isOn ? t("timeline.keyframeOn") : t("timeline.keyframeOff");
+  tooltipEl.innerHTML = `
+    <div class="tl-kf-tip-header">
+      <span class="tl-kf-tip-title">${escapeHtml(t("timeline.keyframeTitle"))}</span>
+      <span class="tl-kf-tip-state ${isOn ? "is-on" : ""}"><i class="tl-kf-tip-dot"></i>${escapeHtml(stateLabel)}</span>
+    </div>
+    <div class="tl-kf-tip-desc">${escapeHtml(t("timeline.keyframeDesc"))}</div>
+    <div class="tl-kf-tip-meta">
+      <span class="tl-kf-tip-count">${escapeHtml(tf("timeline.keyframeCount", { count: pivotCount }))}</span>
+      <span class="tl-kf-tip-hint">${escapeHtml(t("timeline.keyframeShortcut"))}</span>
+    </div>
+  `;
+}
+
+export function showTimelineKeyframeTooltip(): void {
+  if (typeof document === "undefined") return;
+  const keyframeBtn = document.getElementById("timeline-keyframe-btn");
+  const tooltipEl = document.getElementById("timeline-keyframe-tooltip");
+  const dockEl = document.getElementById("aeon-scrubber-dock");
+  if (!keyframeBtn || !tooltipEl) return;
+
+  hideTimelineHoverPopover();
+  renderTimelineKeyframeTooltipContent(tooltipEl);
+
+  if (dockEl) {
+    const dockRect = dockEl.getBoundingClientRect();
+    const btnRect = keyframeBtn.getBoundingClientRect();
+    if (dockRect.width > 0 && btnRect.width > 0) {
+      const relCenterX = btnRect.left + btnRect.width / 2 - dockRect.left;
+      const halfW = Math.max(128, (tooltipEl.offsetWidth || 268) / 2);
+      const clampedX = Math.max(
+        halfW + 8,
+        Math.min(Math.max(halfW + 8, dockRect.width - halfW - 8), relCenterX),
+      );
+      tooltipEl.style.left = `${clampedX}px`;
+    }
+  }
+  tooltipEl.setAttribute("aria-hidden", "false");
+  tooltipEl.classList.add("visible");
+}
+
+export function hideTimelineKeyframeTooltip(): void {
+  if (typeof document === "undefined") return;
+  const tooltipEl = document.getElementById("timeline-keyframe-tooltip");
+  if (!tooltipEl) return;
+  tooltipEl.classList.remove("visible");
+  tooltipEl.setAttribute("aria-hidden", "true");
+}
+
 export function stepTimelineBy(
   direction: -1 | 1,
   forceMilestone = false,
@@ -1028,14 +1090,22 @@ export function toggleTimelineKeyframesMode(): void {
 
 function updatePlayButtonUi() {
   if (typeof document === "undefined") return;
-  const playBtn = document.getElementById("timeline-play-btn");
+  const playBtn = document.getElementById("timeline-play-btn") as HTMLButtonElement | null;
   if (!playBtn) return;
   if (wb.timelinePlaying) {
-    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg><span>${escapeHtml(t("timeline.pause"))}</span>`;
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>`;
     playBtn.classList.add("playing");
+    const tip = t("timeline.pauseTip");
+    playBtn.setAttribute("data-i18n-title", "timeline.pauseTip");
+    playBtn.setAttribute("aria-label", tip);
+    playBtn.title = tip;
   } else {
-    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>${escapeHtml(t("timeline.play"))}</span>`;
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
     playBtn.classList.remove("playing");
+    const tip = t("timeline.playTip");
+    playBtn.setAttribute("data-i18n-title", "timeline.playTip");
+    playBtn.setAttribute("aria-label", tip);
+    playBtn.title = tip;
   }
 }
 

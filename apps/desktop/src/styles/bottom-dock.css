@@ -243,9 +243,9 @@
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   }
   #timeline-play-btn {
-    padding: 0 13px;
-    font-family: var(--font-sans);
-    font-weight: 600;
+    min-width: 36px;
+    width: 36px;
+    padding: 0;
   }
   #timeline-speed-btn {
     min-width: 44px;
@@ -263,8 +263,9 @@
     display: none !important;
   }
   .tl-keyframe-btn {
-    font-family: var(--font-sans);
-    padding: 0 9px;
+    min-width: 34px;
+    width: 34px;
+    padding: 0;
   }
   .tl-keyframe-btn.active {
     background: #1A162B;
@@ -801,6 +802,99 @@
     margin-top: 4px;
     padding-top: 0;
     border-top: none;
+  }
+
+  /* Instant Hover Tooltip for Pivot Keyframes (#timeline-keyframe-tooltip — Zero Gradients, Zero Left-Border) */
+  .timeline-keyframe-tooltip {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 164px;
+    transform: translateX(-50%) translateY(4px);
+    width: 268px;
+    background: #141413;
+    border: 1px solid #262522;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
+    border-radius: 7px;
+    padding: 8px 11px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.08s ease, transform 0.08s ease;
+    z-index: 62;
+  }
+  .timeline-keyframe-tooltip.visible {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  .tl-kf-tip-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 5px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid #262522;
+  }
+  .tl-kf-tip-title {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .tl-kf-tip-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .tl-kf-tip-dot {
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #52504a;
+    flex-shrink: 0;
+  }
+  .tl-kf-tip-state.is-on {
+    background: #1A162B;
+    border-color: rgba(129, 140, 248, 0.44);
+    color: #C4B5FD;
+  }
+  .tl-kf-tip-state.is-on .tl-kf-tip-dot {
+    background: #818CF8;
+  }
+  .tl-kf-tip-desc {
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+  .tl-kf-tip-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-top: 5px;
+    border-top: 1px solid #22211e;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .tl-kf-tip-count {
+    padding: 1px 6px;
+    border-radius: 3.5px;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    color: #C4B5FD;
+  }
+  .tl-kf-tip-hint {
+    color: var(--text-muted);
   }
 
   /* ── Counterfactual What-If Bottom Dock Panel (#bottom-dock-panel-whatif) — Zero Gradients, Zero Left-Border ── */

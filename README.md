@@ -18,11 +18,10 @@
 </p>
 
 <p align="center">
-  <a href="#highlights">Highlights</a> &nbsp;|&nbsp;
-  <a href="#quick-start">Quick Start</a> &nbsp;|&nbsp;
-  <a href="#markdown-format-at-a-glance">Markdown Format</a> &nbsp;|&nbsp;
-  <a href="#cli-optional">CLI</a> &nbsp;|&nbsp;
-  <a href="#license">License</a>
+  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/github/v/release/vzt7/keystave?style=flat-square&label=Release&color=27272a" alt="Release" /></a>
+  <a href="https://github.com/vzt7/keystave/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vzt7/keystave/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
+  <a href="https://github.com/vzt7/keystave/releases"><img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-27272a?style=flat-square" alt="Platform: macOS | Windows | Linux" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-27272a?style=flat-square" alt="License: AGPL-3.0-only" /></a>
 </p>
 
 <br />

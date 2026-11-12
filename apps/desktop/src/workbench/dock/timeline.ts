@@ -1,5 +1,6 @@
-// Timeline dock: keyframes, zoomable multi-LOD ruler, scrubber, hover popover, and adaptive playback.
+// Timeline dock: keyframes, zoomable multi-LOD ruler, scrubber, hover popover, more menu, and adaptive playback.
 import { dayOf } from "../canvas/asOfTime.ts";
+import { focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -284,7 +285,7 @@ export function getCurrentScrubberIndex(): number {
 export function applyScrubberIndex(
   idx: number,
   announceToast = false,
-  options?: { keepInView?: boolean },
+  options?: { keepInView?: boolean; persistViewport?: boolean },
 ) {
   const totalCount = wb.timelinePoints.length;
   if (totalCount === 0) return;
@@ -341,6 +342,9 @@ export function applyScrubberIndex(
   triggerSmoothTemporalSliceTransition(pt);
   wb.pluginHost?.emitTemporalChange(targetDate ?? "LIVE");
   scheduleScrubberTimestampIpc(targetDate);
+  if (wb.timelineFollowCamera) {
+    focusTimelineSliceOnCanvas(pt, { persist: options?.persistViewport !== false });
+  }
 
   if (announceToast) {
     showToast(
@@ -567,7 +571,7 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   const textEl = document.getElementById("time-scrubber-text");
   const summaryEl = document.getElementById("timeline-active-summary");
   const zoomResetBtn = document.getElementById("timeline-zoom-reset-btn") as HTMLButtonElement | null;
-  const keyframeBtn = document.getElementById("timeline-keyframe-btn") as HTMLButtonElement | null;
+  const moreBtn = document.getElementById("timeline-more-btn") as HTMLButtonElement | null;
 
   const isZoomed = wb.timelineZoom > 1.015;
   if (wrapEl) {
@@ -579,14 +583,20 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
       zoomResetBtn.textContent = `${wb.timelineZoom.toFixed(1)}×`;
     }
   }
-  if (keyframeBtn) {
-    keyframeBtn.classList.toggle("active", wb.timelineKeyframesOnly);
-    keyframeBtn.setAttribute("aria-pressed", wb.timelineKeyframesOnly ? "true" : "false");
-    keyframeBtn.setAttribute("aria-label", t("timeline.keyframeTip"));
+  const hasActiveEnhancement = wb.timelineKeyframesOnly || wb.timelineFollowCamera;
+  if (moreBtn) {
+    moreBtn.classList.toggle("has-active-enhancement", hasActiveEnhancement);
+    moreBtn.classList.toggle("menu-open", wb.timelineMoreMenuOpen);
+    moreBtn.setAttribute("aria-expanded", wb.timelineMoreMenuOpen ? "true" : "false");
+    const moreTip = t("timeline.moreTip");
+    moreBtn.setAttribute("aria-label", moreTip);
+    moreBtn.title = moreTip;
   }
-  const keyframeTooltipEl = document.getElementById("timeline-keyframe-tooltip");
-  if (keyframeTooltipEl?.classList.contains("visible")) {
-    renderTimelineKeyframeTooltipContent(keyframeTooltipEl);
+  if (wb.timelineMoreMenuOpen) {
+    const moreMenuEl = document.getElementById("timeline-more-menu");
+    if (moreMenuEl) {
+      renderTimelineMoreMenuContent(moreMenuEl);
+    }
   }
   updatePlayButtonUi();
 
@@ -908,7 +918,7 @@ export function updateTimelineHoverAtClientX(clientX: number): void {
   const trackRect = wrapEl.getBoundingClientRect();
   if (trackRect.width <= 0) return;
 
-  hideTimelineKeyframeTooltip();
+  if (wb.timelineMoreMenuOpen) return;
 
   const vpRatio = (clientX - trackRect.left) / trackRect.width;
   const hoverIdx = resolveTimelineTickIndexFromViewport(
@@ -1009,56 +1019,97 @@ export function hideTimelineHoverPopover(): void {
   document.getElementById("timeline-hover-popover")?.classList.remove("visible");
 }
 
-function renderTimelineKeyframeTooltipContent(tooltipEl: HTMLElement): void {
+function renderTimelineMoreMenuContent(menuEl: HTMLElement): void {
   const pivotCount = countTimelineMilestones(wb.timelinePoints);
-  const isOn = wb.timelineKeyframesOnly;
-  const stateLabel = isOn ? t("timeline.keyframeOn") : t("timeline.keyframeOff");
-  tooltipEl.innerHTML = `
-    <div class="tl-kf-tip-header">
-      <span class="tl-kf-tip-title">${escapeHtml(t("timeline.keyframeTitle"))}</span>
-      <span class="tl-kf-tip-state ${isOn ? "is-on" : ""}"><i class="tl-kf-tip-dot"></i>${escapeHtml(stateLabel)}</span>
-    </div>
-    <div class="tl-kf-tip-desc">${escapeHtml(t("timeline.keyframeDesc"))}</div>
-    <div class="tl-kf-tip-meta">
-      <span class="tl-kf-tip-count">${escapeHtml(tf("timeline.keyframeCount", { count: pivotCount }))}</span>
-      <span class="tl-kf-tip-hint">${escapeHtml(t("timeline.keyframeShortcut"))}</span>
-    </div>
+  const kfOn = wb.timelineKeyframesOnly;
+  const followOn = wb.timelineFollowCamera;
+  menuEl.innerHTML = `
+    <div class="tl-more-menu-header">${escapeHtml(t("timeline.moreHeader"))}</div>
+    <button type="button" class="tl-more-item ${kfOn ? "is-on" : ""}" role="menuitemcheckbox" aria-checked="${kfOn ? "true" : "false"}" data-timeline-more-item="keyframes">
+      <span class="tl-more-item-icon" aria-hidden="true">
+        <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15.5H8"/><circle cx="10.5" cy="15.5" r="2.5"/><path d="M12.27 13.73L20 6"/><path d="M15.5 6H20v4.5"/></svg>
+      </span>
+      <span class="tl-more-item-body">
+        <span class="tl-more-item-title-row">
+          <span class="tl-more-item-title">${escapeHtml(t("timeline.keyframeTitle"))}</span>
+          <span class="tl-more-item-badge">${escapeHtml(tf("timeline.keyframeCount", { count: pivotCount }))}</span>
+        </span>
+        <span class="tl-more-item-desc">${escapeHtml(t("timeline.keyframeDesc"))}</span>
+      </span>
+      <span class="tl-more-switch ${kfOn ? "is-on" : ""}" aria-hidden="true"><i class="tl-more-switch-thumb"></i></span>
+    </button>
+    <button type="button" class="tl-more-item ${followOn ? "is-on" : ""}" role="menuitemcheckbox" aria-checked="${followOn ? "true" : "false"}" data-timeline-more-item="follow-camera">
+      <span class="tl-more-item-icon" aria-hidden="true">
+        <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/></svg>
+      </span>
+      <span class="tl-more-item-body">
+        <span class="tl-more-item-title-row">
+          <span class="tl-more-item-title">${escapeHtml(t("timeline.followCameraTitle"))}</span>
+        </span>
+        <span class="tl-more-item-desc">${escapeHtml(t("timeline.followCameraDesc"))}</span>
+      </span>
+      <span class="tl-more-switch ${followOn ? "is-on" : ""}" aria-hidden="true"><i class="tl-more-switch-thumb"></i></span>
+    </button>
   `;
 }
 
-export function showTimelineKeyframeTooltip(): void {
-  if (typeof document === "undefined") return;
-  const keyframeBtn = document.getElementById("timeline-keyframe-btn");
-  const tooltipEl = document.getElementById("timeline-keyframe-tooltip");
-  const dockEl = document.getElementById("aeon-scrubber-dock");
-  if (!keyframeBtn || !tooltipEl) return;
+export function isTimelineMoreMenuOpen(): boolean {
+  return wb.timelineMoreMenuOpen;
+}
 
+export function openTimelineMoreMenu(): void {
+  if (typeof document === "undefined") return;
+  const moreBtn = document.getElementById("timeline-more-btn");
+  const menuEl = document.getElementById("timeline-more-menu");
+  const dockEl = document.getElementById("aeon-scrubber-dock");
+  if (!moreBtn || !menuEl) return;
+
+  wb.timelineMoreMenuOpen = true;
   hideTimelineHoverPopover();
-  renderTimelineKeyframeTooltipContent(tooltipEl);
+  renderTimelineMoreMenuContent(menuEl);
+  menuEl.hidden = false;
 
   if (dockEl) {
     const dockRect = dockEl.getBoundingClientRect();
-    const btnRect = keyframeBtn.getBoundingClientRect();
+    const btnRect = moreBtn.getBoundingClientRect();
     if (dockRect.width > 0 && btnRect.width > 0) {
       const relCenterX = btnRect.left + btnRect.width / 2 - dockRect.left;
-      const halfW = Math.max(128, (tooltipEl.offsetWidth || 268) / 2);
+      const halfW = Math.max(142, (menuEl.offsetWidth || 296) / 2);
       const clampedX = Math.max(
         halfW + 8,
         Math.min(Math.max(halfW + 8, dockRect.width - halfW - 8), relCenterX),
       );
-      tooltipEl.style.left = `${clampedX}px`;
+      menuEl.style.left = `${clampedX}px`;
     }
   }
-  tooltipEl.setAttribute("aria-hidden", "false");
-  tooltipEl.classList.add("visible");
+  menuEl.setAttribute("aria-hidden", "false");
+  menuEl.classList.add("visible");
+  updateKineticTrackVisuals(getCurrentScrubberIndex(), wb.timelinePoints.length);
 }
 
-export function hideTimelineKeyframeTooltip(): void {
+export function closeTimelineMoreMenu(): void {
+  if (!wb.timelineMoreMenuOpen && typeof document === "undefined") return;
+  wb.timelineMoreMenuOpen = false;
   if (typeof document === "undefined") return;
-  const tooltipEl = document.getElementById("timeline-keyframe-tooltip");
-  if (!tooltipEl) return;
-  tooltipEl.classList.remove("visible");
-  tooltipEl.setAttribute("aria-hidden", "true");
+  const menuEl = document.getElementById("timeline-more-menu");
+  if (menuEl) {
+    menuEl.classList.remove("visible");
+    menuEl.setAttribute("aria-hidden", "true");
+    menuEl.hidden = true;
+  }
+  const moreBtn = document.getElementById("timeline-more-btn");
+  if (moreBtn) {
+    moreBtn.classList.remove("menu-open");
+    moreBtn.setAttribute("aria-expanded", "false");
+  }
+}
+
+export function toggleTimelineMoreMenu(): void {
+  if (wb.timelineMoreMenuOpen) {
+    closeTimelineMoreMenu();
+  } else {
+    openTimelineMoreMenu();
+  }
 }
 
 export function stepTimelineBy(
@@ -1088,19 +1139,28 @@ export function toggleTimelineKeyframesMode(): void {
   updateKineticTrackVisuals(getCurrentScrubberIndex(), wb.timelinePoints.length);
 }
 
+export function toggleTimelineFollowCameraMode(): void {
+  wb.timelineFollowCamera = !wb.timelineFollowCamera;
+  const curIdx = getCurrentScrubberIndex();
+  updateKineticTrackVisuals(curIdx, wb.timelinePoints.length);
+  if (wb.timelineFollowCamera) {
+    focusTimelineSliceOnCanvas(wb.timelinePoints[curIdx]);
+  }
+}
+
 function updatePlayButtonUi() {
   if (typeof document === "undefined") return;
   const playBtn = document.getElementById("timeline-play-btn") as HTMLButtonElement | null;
   if (!playBtn) return;
   if (wb.timelinePlaying) {
-    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>`;
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>`;
     playBtn.classList.add("playing");
     const tip = t("timeline.pauseTip");
     playBtn.setAttribute("data-i18n-title", "timeline.pauseTip");
     playBtn.setAttribute("aria-label", tip);
     playBtn.title = tip;
   } else {
-    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
     playBtn.classList.remove("playing");
     const tip = t("timeline.playTip");
     playBtn.setAttribute("data-i18n-title", "timeline.playTip");

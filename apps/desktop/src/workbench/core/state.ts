@@ -107,6 +107,8 @@ export class WorkbenchState {
   timelineZoom = 1.0;
   timelinePanRatio = 0.0;
   timelineKeyframesOnly = false;
+  timelineFollowCamera = false;
+  timelineMoreMenuOpen = false;
   timelineHoveredIdx = -1;
   timelineViewportProjectId: string | null = null;
   /** Latest optimistic scrubber timestamp while a coalesced `set_scrubber_timestamp` IPC is in flight. */

@@ -9431,13 +9431,20 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     "utf8",
   );
 
-  // 0. Zero gradients in bottom-dock.css, icon-only play & pivot buttons, and instant pivot tooltip
+  // 0. Zero gradients in bottom-dock.css, uniform 44x44 square transport buttons, and #timeline-more-menu droplist
   assert.doesNotMatch(bottomDockCss, /(?:linear|radial|conic)-gradient\s*\(/i);
   assert.doesNotMatch(bottomDockCss, /border-left\s*:/i);
-  assert.ok(INDEX_HTML.includes('id="timeline-keyframe-btn"'));
-  assert.ok(INDEX_HTML.includes('id="timeline-keyframe-tooltip"'));
+  assert.ok(!INDEX_HTML.includes('id="timeline-keyframe-btn"'));
+  assert.ok(INDEX_HTML.includes('id="timeline-more-btn"'));
+  assert.ok(INDEX_HTML.includes('id="timeline-more-menu"'));
   assert.ok(INDEX_HTML.includes('id="timeline-zoom-reset-btn"'));
   assert.ok(INDEX_HTML.includes('id="kinetic-viewport-window"'));
+
+  assert.match(
+    bottomDockCss,
+    /#bottom-dock-panel-timeline\s+\.tl-transport-btn\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/,
+    "all timeline transport buttons must share identical 44x44 square dimensions",
+  );
 
   const playBtnMatch = INDEX_HTML.match(
     /<button[^>]*id="timeline-play-btn"[^>]*>([\s\S]*?)<\/button>/,
@@ -9450,16 +9457,17 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
     "updatePlayButtonUi must keep play/pause button icon-only",
   );
 
-  const keyframeBtnMatch = INDEX_HTML.match(
-    /<button([^>]*id="timeline-keyframe-btn"[^>]*)>([\s\S]*?)<\/button>/,
+  const moreBtnMatch = INDEX_HTML.match(
+    /<button([^>]*id="timeline-more-btn"[^>]*)>([\s\S]*?)<\/button>/,
   );
-  assert.ok(keyframeBtnMatch, "expected #timeline-keyframe-btn in index.html");
-  assert.doesNotMatch(keyframeBtnMatch[1]!, /\btitle=/i, "pivot button uses instant custom tooltip instead of slow native title");
-  assert.match(keyframeBtnMatch[1]!, /aria-describedby="timeline-keyframe-tooltip"/);
-  assert.doesNotMatch(keyframeBtnMatch[2]!, /<span\b/i, "pivot button must be icon-only");
-  assert.match(keyframeBtnMatch[2]!, /<circle\s+cx="10\.5"\s+cy="15\.5"\s+r="2\.5"\/>/);
-  assert.match(timelineControlsSrc, /keyframeBtn\.addEventListener\("mouseenter",\s*\(\)\s*=>\s*\{\s*showTimelineKeyframeTooltip\(\);/);
-  assert.match(bottomDockCss, /\.timeline-keyframe-tooltip\s*\{[^}]*transition:\s*opacity\s+0\.08s\s+ease/);
+  assert.ok(moreBtnMatch, "expected #timeline-more-btn in index.html");
+  assert.match(moreBtnMatch[1]!, /aria-haspopup="menu"/);
+  assert.match(moreBtnMatch[1]!, /aria-controls="timeline-more-menu"/);
+  assert.doesNotMatch(moreBtnMatch[2]!, /<span\b/i, "more button must be icon-only");
+  assert.match(moreBtnMatch[2]!, /tl-more-active-dot/);
+  assert.match(timelineSrc, /data-timeline-more-item="keyframes"/);
+  assert.match(timelineSrc, /data-timeline-more-item="follow-camera"/);
+  assert.match(timelineControlsSrc, /moreBtn\.addEventListener\("click",\s*\(\)\s*=>\s*\{\s*toggleTimelineMoreMenu\(\);/);
 
   // 1. 3-tier LOD resolves cleanly from live column width (`full` >= 108px, `compact` 42..108px, `spectrum` < 42px)
   assert.equal(resolveTimelineLodTier(computeTimelineColumnWidthPx(5, 720, 1)), "full");

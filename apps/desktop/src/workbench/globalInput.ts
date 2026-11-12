@@ -14,7 +14,12 @@ import { closeAllKsModals } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
 import { clearBottomDockHoverCloseTimer } from "./dock/bottomDockControls.ts";
-import { resetTimelineViewportZoom, stepTimelineBy } from "./dock/timeline.ts";
+import {
+  closeTimelineMoreMenu,
+  isTimelineMoreMenuOpen,
+  resetTimelineViewportZoom,
+  stepTimelineBy,
+} from "./dock/timeline.ts";
 import { closeWhatIfConfirmPopover } from "./dock/whatIfDock.ts";
 import {
   closeRightDrawer,
@@ -177,6 +182,10 @@ export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
       }
       if (wb.whatIfConfirmPopoverState.isOpen) {
         closeWhatIfConfirmPopover("dismiss");
+        return;
+      }
+      if (isTimelineMoreMenuOpen()) {
+        closeTimelineMoreMenu();
         return;
       }
       if (wb.showProjectOverviewDrawer) {

@@ -1,8 +1,20 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { wireGlobalShortcuts } from "../globalInput.ts";
+import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
 import { applyBottomDockOpenState } from "./bottomDock.ts";
-import { stopTimelinePlayback } from "./timeline.ts";
+import { applyScrubberIndex, stopTimelinePlayback } from "./timeline.ts";
 import { wireTimelineControls } from "./timelineControls.ts";
+
+const CLOSED_AI_CONVERT: AiConvertPopoverHandle = {
+  isOpen: () => false,
+  close: () => {},
+  contains: () => false,
+  reposition: () => {},
+};
+
+let globalShortcutsBound = false;
 
 beforeEach(() => {
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
@@ -10,72 +22,153 @@ beforeEach(() => {
   };
   stopTimelinePlayback();
   wb.currentLang = "zh";
+  wb.activeStageMode = "canvas";
+  wb.activeViewMode = "2d";
+  wb.canvasScope = "project";
   wb.timelinePlaybackSpeed = 1.0;
   wb.timelineKeyframesOnly = false;
+  wb.timelineFollowCamera = false;
+  wb.timelineMoreMenuOpen = false;
   wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: true, isOpen: true };
+  wb.SNAP = {
+    active_project_id: "proj-test",
+    active_branch_id: "main",
+    active_file_path: "cases/case-alpha.md",
+    scrubber_timestamp: null,
+    vault_files: [
+      { id: "case-alpha", rel_path: "cases/case-alpha.md", kind: "case", title: "Alpha" },
+      { id: "case-beta", rel_path: "cases/case-beta.md", kind: "case", title: "Beta" },
+    ],
+    cases_drawer: [],
+    scene: {
+      nodes: [
+        {
+          node_id: "n-alpha",
+          case_id: "case-alpha",
+          branch_id: "main",
+          node_type: "fact",
+          layer: 1,
+          status: "active",
+          content: "Alpha event",
+          recorded_at: "2026-06-10T09:00:00Z",
+          event_time: "2026-06-10",
+          invalidated_at: null,
+          x: 120,
+          y: 140,
+          z: 0,
+        },
+        {
+          node_id: "n-beta",
+          case_id: "case-beta",
+          branch_id: "main",
+          node_type: "decision",
+          layer: 4,
+          status: "active",
+          content: "Beta decision",
+          recorded_at: "2026-06-14T09:00:00Z",
+          event_time: "2026-06-14",
+          invalidated_at: null,
+          x: 920,
+          y: 360,
+          z: 0,
+        },
+      ],
+      edges: [],
+    },
+    overview: {
+      total_nodes: 2,
+      active_nodes: 2,
+      falsified_nodes: 0,
+      stale_nodes: 0,
+      branches: ["main"],
+      what_if_details: [],
+    },
+    latest_frame: {
+      active_visible_nodes_at_scrubber: 2,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+  } as unknown as RuntimeSnapshot;
+
   wb.timelinePoints = [
     {
       date: "2026-06-10",
       label: "06-10",
-      summary: "Initial fact",
+      summary: "Alpha event",
       factCount: 1,
       noteCount: 0,
       decisionCount: 0,
       falsifiedCount: 0,
-      nodeIds: ["#f-1"],
+      nodeIds: ["#n-alpha"],
     },
     {
       date: "2026-06-14",
       label: "06-14",
-      summary: "Key decision",
+      summary: "Beta decision",
       factCount: 0,
       noteCount: 0,
       decisionCount: 1,
       falsifiedCount: 0,
-      nodeIds: ["#d-1"],
-    },
-    {
-      date: "2026-06-19",
-      label: "06-19",
-      summary: "Hypothesis falsified",
-      factCount: 0,
-      noteCount: 0,
-      decisionCount: 0,
-      falsifiedCount: 1,
-      nodeIds: ["#f-2"],
+      nodeIds: ["#n-beta"],
     },
     {
       date: null,
       label: "最新",
       summary: "Latest",
-      factCount: 2,
+      factCount: 1,
       noteCount: 0,
       decisionCount: 1,
-      falsifiedCount: 1,
+      falsifiedCount: 0,
       nodeIds: ["ALL"],
     },
   ];
 
   document.body.innerHTML = `
+    <main id="unified-main-stage" data-stage-mode="canvas">
+      <div id="ks-graph-pane" data-bottom-dock-open="true">
+        <canvas id="bitemporal-graph-canvas"></canvas>
+      </div>
+    </main>
     <div id="aeon-scrubber-dock" data-dock-open="true" data-dock-pinned="true" data-active-dock-tab="timeline">
       <div class="aeon-dock-sheet">
         <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
-        <div class="timeline-keyframe-tooltip" id="timeline-keyframe-tooltip" role="tooltip" aria-hidden="true"></div>
-        <button type="button" id="timeline-play-btn" aria-label="自动回放时间演进" title="自动回放时间演进">
-          <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        </button>
-        <button type="button" id="timeline-speed-btn">1.0×</button>
-        <button type="button" id="timeline-keyframe-btn" aria-pressed="false" aria-describedby="timeline-keyframe-tooltip">
-          <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24"><circle cx="10.5" cy="15.5" r="2.5"/></svg>
-        </button>
-        <div id="kinetic-track-wrap" tabindex="0">
-          <input type="range" id="time-scrubber-input" min="0" max="3" step="1" value="3" />
-          <div id="aeon-timeline-ticks"></div>
+        <div class="timeline-more-menu" id="timeline-more-menu" role="menu" aria-hidden="true" hidden></div>
+        <div id="bottom-dock-panel-timeline">
+          <div class="timeline-transport-group">
+            <button type="button" class="tl-transport-btn" id="timeline-play-btn" aria-label="自动回放时间演进" title="自动回放时间演进">
+              <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            </button>
+            <button type="button" class="tl-transport-btn" id="timeline-speed-btn">1.0×</button>
+            <button type="button" class="tl-transport-btn tl-more-btn" id="timeline-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="timeline-more-menu">
+              <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.75"/></svg>
+              <i class="tl-more-active-dot" aria-hidden="true"></i>
+            </button>
+          </div>
+          <div id="kinetic-track-wrap" tabindex="0">
+            <input type="range" id="time-scrubber-input" min="0" max="2" step="1" value="2" />
+            <div id="aeon-timeline-ticks"></div>
+          </div>
         </div>
       </div>
     </div>
   `;
+  const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement;
+  canvasEl.getBoundingClientRect = () =>
+    ({
+      left: 0,
+      top: 0,
+      right: 1280,
+      bottom: 800,
+      width: 1280,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
   wireTimelineControls();
+  if (!globalShortcutsBound) {
+    wireGlobalShortcuts(CLOSED_AI_CONVERT);
+    globalShortcutsBound = true;
+  }
 });
 
 afterEach(() => {
@@ -101,37 +194,84 @@ test("play button toggles icon-only play/pause SVGs without text spans", () => {
   expect(playBtn.getAttribute("aria-label")).toBe("自动回放时间演进");
 });
 
-test("pivot button shows instant hover tooltip with live status & pivot count and hides on leave or dock close", () => {
-  const keyframeBtn = document.getElementById("timeline-keyframe-btn") as HTMLButtonElement;
-  const tooltip = document.getElementById("timeline-keyframe-tooltip") as HTMLElement;
+test("more button opens enhancements droplist, toggles pivot & camera-follow switches, and dismisses cleanly", () => {
+  const moreBtn = document.getElementById("timeline-more-btn") as HTMLButtonElement;
+  const moreMenu = document.getElementById("timeline-more-menu") as HTMLElement;
 
-  expect(tooltip.classList.contains("visible")).toBe(false);
-  expect(tooltip.getAttribute("aria-hidden")).toBe("true");
+  expect(moreMenu.hidden).toBe(true);
+  expect(moreBtn.getAttribute("aria-expanded")).toBe("false");
+  expect(moreBtn.classList.contains("has-active-enhancement")).toBe(false);
 
-  keyframeBtn.dispatchEvent(new MouseEvent("mouseenter"));
-  expect(tooltip.classList.contains("visible")).toBe(true);
-  expect(tooltip.getAttribute("aria-hidden")).toBe("false");
-  expect(tooltip.textContent).toContain("关键拐点过滤");
-  expect(tooltip.textContent).toContain("未开启");
-  expect(tooltip.textContent).toContain("当前拐点 2 处");
-  expect(tooltip.querySelector(".tl-kf-tip-state.is-on")).toBeNull();
+  // Clicking more button opens the droplist with both enhancement items
+  moreBtn.click();
+  expect(moreMenu.hidden).toBe(false);
+  expect(moreMenu.classList.contains("visible")).toBe(true);
+  expect(moreBtn.getAttribute("aria-expanded")).toBe("true");
+  expect(moreMenu.textContent).toContain("关键拐点过滤");
+  expect(moreMenu.textContent).toContain("1 处");
+  expect(moreMenu.textContent).toContain("视角跟随变化");
 
-  // Clicking while hovered updates the open tooltip immediately to ON
-  keyframeBtn.click();
+  // Toggle Pivot Keyframes ON inside the droplist (menu stays open, active indicator lights up)
+  const kfItem = moreMenu.querySelector<HTMLButtonElement>('[data-timeline-more-item="keyframes"]')!;
+  kfItem.click();
   expect(wb.timelineKeyframesOnly).toBe(true);
-  expect(keyframeBtn.getAttribute("aria-pressed")).toBe("true");
-  expect(tooltip.textContent).toContain("已开启");
-  expect(tooltip.querySelector(".tl-kf-tip-state.is-on")).not.toBeNull();
+  expect(moreMenu.hidden).toBe(false);
+  expect(moreBtn.classList.contains("has-active-enhancement")).toBe(true);
+  expect(
+    moreMenu
+      .querySelector('[data-timeline-more-item="keyframes"]')
+      ?.getAttribute("aria-checked"),
+  ).toBe("true");
 
-  keyframeBtn.dispatchEvent(new MouseEvent("mouseleave"));
-  expect(tooltip.classList.contains("visible")).toBe(false);
-  expect(tooltip.getAttribute("aria-hidden")).toBe("true");
+  // Escape closes the open droplist first while keeping the bottom dock open
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(moreMenu.hidden).toBe(true);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
 
-  // Keyboard focus also opens the tooltip, and closing the dock dismisses it
-  keyframeBtn.dispatchEvent(new FocusEvent("focus"));
-  expect(tooltip.classList.contains("visible")).toBe(true);
+  // Reopen and dismiss via outside mousedown
+  moreBtn.click();
+  expect(moreMenu.hidden).toBe(false);
+  document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  expect(moreMenu.hidden).toBe(true);
+
+  // Reopen and dismiss when bottom dock closes
+  moreBtn.click();
+  expect(moreMenu.hidden).toBe(false);
   applyBottomDockOpenState("dismiss");
-  expect(tooltip.classList.contains("visible")).toBe(false);
+  expect(moreMenu.hidden).toBe(true);
+});
+
+test("camera-follow switch tracks active timeline slice changes across territories and live overview", () => {
+  const moreBtn = document.getElementById("timeline-more-btn") as HTMLButtonElement;
+  const moreMenu = document.getElementById("timeline-more-menu") as HTMLElement;
+
+  wb.targetPanX = 0;
+  wb.targetPanY = 0;
+  wb.targetZoom = 0.85;
+
+  // With follow-camera OFF, moving the timeline leaves camera pan untouched
+  applyScrubberIndex(0, false);
+  expect(wb.targetPanX).toBe(0);
+
+  // Turn ON follow-camera from the More droplist: immediately frames active slice 0 (case-alpha)
+  moreBtn.click();
+  const followItem = moreMenu.querySelector<HTMLButtonElement>(
+    '[data-timeline-more-item="follow-camera"]',
+  )!;
+  followItem.click();
+  expect(wb.timelineFollowCamera).toBe(true);
+  const alphaPanX = wb.targetPanX;
+  expect(alphaPanX).not.toBe(0);
+
+  // Stepping to slice 1 (case-beta, further right in layout) shifts camera pan toward case-beta
+  applyScrubberIndex(1, false);
+  const betaPanX = wb.targetPanX;
+  expect(betaPanX).not.toBe(alphaPanX);
+  expect(betaPanX).toBeLessThan(alphaPanX);
+
+  // Stepping to LIVE fits the whole multi-territory overview
+  applyScrubberIndex(2, false);
+  expect(wb.targetPanX).not.toBe(betaPanX);
 });
 
 test("speed button cycles through 1.5x -> 2.0x -> 4.0x -> 0.5x -> 1.0x", () => {

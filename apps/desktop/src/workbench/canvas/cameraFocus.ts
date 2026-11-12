@@ -1,6 +1,7 @@
-// Camera framing: fit, reset, and focus on a territory, node, what-if scenario or entity.
+// Camera framing: fit, reset, and focus on a territory, node, what-if scenario, timeline slice or entity.
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
+import type { TimelineKeyframePoint } from "../core/types.ts";
 import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
@@ -77,6 +78,7 @@ function applyCameraBoundsFocus(
     bottomDockOpen?: boolean;
     overrideStageWidth?: number;
     leftSidebarOpen?: boolean;
+    persist?: boolean;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
   // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during programmatic framing
@@ -149,7 +151,9 @@ function applyCameraBoundsFocus(
     const zoomLabel = document.getElementById("canvas-zoom-label");
     if (zoomLabel) zoomLabel.textContent = `${Math.round(wb.targetZoom * 100)}%`;
   }
-  saveCanvasViewportStateToStorage();
+  if (options?.persist !== false) {
+    saveCanvasViewportStateToStorage();
+  }
   return { targetPanX: wb.targetPanX, targetPanY: wb.targetPanY, targetZoom: wb.targetZoom };
 }
 
@@ -710,6 +714,139 @@ export function focusEntityThreadOnCanvas(
     maxZoom: 0.92,
     padX: 48,
     padY: 44,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+    leftSidebarOpen: options?.leftSidebarOpen,
+  });
+}
+
+/**
+ * Smoothly frames the canvas nodes triggered at `pt` when timeline camera-follow is enabled:
+ * - Dated slice (`pt.date !== null`): pans to a single changed node (`[62%, 128%]` zoom) or fits
+ *   the bounding box of all nodes changed/invalidated on `pt.date` that are visible in the active branch view.
+ * - Live head (`pt.date === null`): fits the visible scene overview while preserving the current 3D orbit.
+ */
+export function focusTimelineSliceOnCanvas(
+  pt: TimelineKeyframePoint | undefined,
+  options?: {
+    persist?: boolean;
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+    leftSidebarOpen?: boolean;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  if (!pt || !wb.SNAP || !wb.SNAP.scene || wb.activeStageMode !== "canvas") {
+    return null;
+  }
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+    options?.leftSidebarOpen,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+
+  if (pt.date === null) {
+    const sceneBounds = computeSceneTargetWorldBounds(
+      wb.activeViewMode,
+      wb.targetCameraYaw,
+      wb.targetCameraPitch,
+      aspect,
+    );
+    return applyCameraBoundsFocus(sceneBounds, {
+      fitZoom: true,
+      minZoom: 0.1,
+      maxZoom: 0.92,
+      padX: 36,
+      padY: 36,
+      persist: options?.persist,
+      overrideViewportW: options?.overrideViewportW,
+      overrideViewportH: options?.overrideViewportH,
+      bottomDockOpen: options?.bottomDockOpen,
+      overrideStageWidth: options?.overrideStageWidth,
+      leftSidebarOpen: options?.leftSidebarOpen,
+    });
+  }
+
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
+    aspectRatio: aspect,
+  });
+  if (!geom) return null;
+
+  const sliceIds = new Set(
+    pt.nodeIds.filter((id) => id !== "ALL").map((id) => id.replace(/^#/, "")),
+  );
+  const targetDate = pt.date;
+  const matched = geom.nodes.filter(
+    (e) =>
+      sliceIds.has(e.cleanId) ||
+      e.node.event_time === targetDate ||
+      e.node.recorded_at.slice(0, 10) === targetDate ||
+      (e.node.invalidated_at && e.node.invalidated_at.slice(0, 10) === targetDate),
+  );
+  if (matched.length === 0) return null;
+
+  if (
+    wb.canvasScope === "file" &&
+    matched.some(
+      (e) =>
+        !evaluateCanvasDocScopeItem(
+          wb.canvasScope,
+          e.node.case_id,
+          `cases/${e.node.case_id}.md`,
+          wb.SNAP!.active_file_path,
+          wb.SNAP!.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
+        ).isSelectable,
+    )
+  ) {
+    wb.canvasScope = "project";
+    if (typeof document !== "undefined") {
+      syncUnifiedToolbarDropdownUi();
+    }
+  }
+
+  if (matched.length === 1) {
+    return applyCameraBoundsFocus(matched[0]!.projectedBounds, {
+      fitZoom: false,
+      minZoom: 0.62,
+      maxZoom: 1.28,
+      persist: options?.persist,
+      overrideViewportW: options?.overrideViewportW,
+      overrideViewportH: options?.overrideViewportH,
+      bottomDockOpen: options?.bottomDockOpen,
+      overrideStageWidth: options?.overrideStageWidth,
+      leftSidebarOpen: options?.leftSidebarOpen,
+    });
+  }
+
+  const union = unionWorldBounds(matched.map((e) => e.projectedBounds));
+  if (!union) return null;
+  const padded: WorldBoundsBox = {
+    minX: union.minX - 36,
+    minY: union.minY - 36,
+    maxX: union.maxX + 36,
+    maxY: union.maxY + 36,
+    centerX: union.centerX,
+    centerY: union.centerY,
+  };
+  return applyCameraBoundsFocus(padded, {
+    fitZoom: true,
+    minZoom: 0.12,
+    maxZoom: 0.92,
+    padX: 48,
+    padY: 44,
+    persist: options?.persist,
     overrideViewportW: options?.overrideViewportW,
     overrideViewportH: options?.overrideViewportH,
     bottomDockOpen: options?.bottomDockOpen,

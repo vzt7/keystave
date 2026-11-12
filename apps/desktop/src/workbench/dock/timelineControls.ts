@@ -1,22 +1,25 @@
+import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { wb } from "../core/state.ts";
 import { clearBottomDockHoverCloseTimer } from "./bottomDockControls.ts";
 import {
   applyScrubberIndex,
   clampTimelineViewport,
+  closeTimelineMoreMenu,
   computeFineScrubIndex,
   computeTimelineColumnWidthPx,
   getCurrentScrubberIndex,
   hideTimelineHoverPopover,
-  hideTimelineKeyframeTooltip,
+  isTimelineMoreMenuOpen,
   refreshTimelineRulerLayout,
   resetTimelineViewportZoom,
   resolveTimelineTickIndexFromViewport,
-  showTimelineKeyframeTooltip,
   stepTimelineBy,
   stepTimelineWheelViewport,
   stopTimelinePlayback,
   TIMELINE_PLAYBACK_SPEEDS,
+  toggleTimelineFollowCameraMode,
   toggleTimelineKeyframesMode,
+  toggleTimelineMoreMenu,
   toggleTimelinePlayback,
   updateTimelineHoverAtClientX,
 } from "./timeline.ts";
@@ -30,7 +33,8 @@ export function wireTimelineControls(): void {
   const nextBtn = document.getElementById("timeline-next-btn");
   const playBtn = document.getElementById("timeline-play-btn");
   const speedBtn = document.getElementById("timeline-speed-btn");
-  const keyframeBtn = document.getElementById("timeline-keyframe-btn");
+  const moreBtn = document.getElementById("timeline-more-btn");
+  const moreMenu = document.getElementById("timeline-more-menu");
   const zoomResetBtn = document.getElementById("timeline-zoom-reset-btn");
 
   if (scrubber) {
@@ -69,7 +73,7 @@ export function wireTimelineControls(): void {
     }, 140);
   };
 
-  const scrubDirectAtClientX = (clientX: number, announceToast: boolean) => {
+  const scrubDirectAtClientX = (clientX: number, announceToast: boolean, persistViewport = true) => {
     if (!trackWrap || wb.timelinePoints.length === 0) return;
     const r = trackWrap.getBoundingClientRect();
     if (r.width <= 0) return;
@@ -80,7 +84,7 @@ export function wireTimelineControls(): void {
       wb.timelinePanRatio,
     );
     stopTimelinePlayback();
-    applyScrubberIndex(idx, announceToast, { keepInView: false });
+    applyScrubberIndex(idx, announceToast, { keepInView: false, persistViewport });
   };
 
   if (trackWrap) {
@@ -97,12 +101,16 @@ export function wireTimelineControls(): void {
 
     const endTimelineTrackGesture = () => {
       if (!isScrubbingTimelineTrack && !isPanningTimelineTrack) return;
+      const wasScrubbing = isScrubbingTimelineTrack;
       isScrubbingTimelineTrack = false;
       isPanningTimelineTrack = false;
       isFineScrubActive = false;
       trackWrap.removeAttribute("data-timeline-scrubbing");
       trackWrap.removeAttribute("data-timeline-panning");
       document.body.classList.remove("ks-timeline-dragging");
+      if (wasScrubbing && wb.timelineFollowCamera) {
+        saveCanvasViewportStateToStorage();
+      }
       if (!isPointerInsideTrack) {
         hideTimelineHoverPopover();
       }
@@ -241,10 +249,10 @@ export function wireTimelineControls(): void {
           wb.timelinePoints.length,
         );
         stopTimelinePlayback();
-        applyScrubberIndex(fineIdx, false, { keepInView: true });
+        applyScrubberIndex(fineIdx, false, { keepInView: true, persistViewport: false });
       } else {
         isFineScrubActive = false;
-        scrubDirectAtClientX(ev.clientX, false);
+        scrubDirectAtClientX(ev.clientX, false, false);
       }
       updateTimelineHoverAtClientX(ev.clientX);
     });
@@ -292,21 +300,33 @@ export function wireTimelineControls(): void {
       }
     });
   }
-  if (keyframeBtn) {
-    keyframeBtn.addEventListener("mouseenter", () => {
-      showTimelineKeyframeTooltip();
+  if (moreBtn) {
+    moreBtn.addEventListener("click", () => {
+      toggleTimelineMoreMenu();
     });
-    keyframeBtn.addEventListener("mouseleave", () => {
-      hideTimelineKeyframeTooltip();
+  }
+  if (moreMenu) {
+    moreMenu.addEventListener("click", (ev) => {
+      const item = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+        "[data-timeline-more-item]",
+      );
+      if (!item) return;
+      const action = item.getAttribute("data-timeline-more-item");
+      if (action === "keyframes") {
+        toggleTimelineKeyframesMode();
+      } else if (action === "follow-camera") {
+        toggleTimelineFollowCameraMode();
+      }
     });
-    keyframeBtn.addEventListener("focus", () => {
-      showTimelineKeyframeTooltip();
-    });
-    keyframeBtn.addEventListener("blur", () => {
-      hideTimelineKeyframeTooltip();
-    });
-    keyframeBtn.addEventListener("click", () => {
-      toggleTimelineKeyframesMode();
+  }
+  if (moreBtn && moreMenu) {
+    document.addEventListener("mousedown", (ev) => {
+      if (!isTimelineMoreMenuOpen()) return;
+      const target = ev.target as HTMLElement | null;
+      if (target && (moreMenu.contains(target) || moreBtn.contains(target))) {
+        return;
+      }
+      closeTimelineMoreMenu();
     });
   }
   if (zoomResetBtn) {

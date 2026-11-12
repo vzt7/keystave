@@ -1,7 +1,7 @@
 # Timeline & What-If
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: `workbench.test.ts`, `workbench/dock/timelineTransport.test.tsx`: dock markup and open-state machine, timeline points from the scene, 3-tier LOD and cursor-anchored wheel zoom / pan, non-overlapping sparse labels, Shift fine scrubbing, milestone stepping and adaptive `0.5×..4.0×` playback, instant pivot tooltip, timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
+- **Tests**: `workbench.test.ts`, `workbench/dock/timelineTransport.test.tsx`: dock markup and open-state machine, timeline points from the scene, 3-tier LOD and cursor-anchored wheel zoom / pan, non-overlapping sparse labels, Shift fine scrubbing, milestone stepping and adaptive `0.5×..4.0×` playback, uniform square transport buttons and enhancements droplist (`#timeline-more-menu`: pivot filter & camera follow), timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
 - **Related**:
   - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
   - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
@@ -45,9 +45,9 @@ Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bot
 | `hover_leave_timeout` | 130 ms after the pointer leaves (`scheduleBottomDockHoverClose`) | stays open only if pinned |
 | `click_inside` | mousedown or click in the dock, a tab click, a canvas what-if chip or swimlane header, a created branch, an assistant what-if action | open and pinned |
 | `click_outside` | a document click outside the dock (`globalInput.ts`) | closed, pin cleared |
-| `dismiss` | `Esc`, after an open confirm popover has been closed by an earlier `Esc` | closed, pin cleared |
+| `dismiss` | `Esc`, after an open confirm popover or `#timeline-more-menu` has been closed by an earlier `Esc` | closed, pin cleared |
 
-`applyBottomDockOpenState` writes `data-dock-open` / `data-dock-pinned` on the dock and `data-bottom-dock-open` on `#ks-graph-pane`; the latter lifts `.canvas-zoom-hud` by 68px and shortens the project overview drawer. Closing also hides `#timeline-hover-popover`, `#timeline-keyframe-tooltip` and dismisses the confirm popover.
+`applyBottomDockOpenState` writes `data-dock-open` / `data-dock-pinned` on the dock and `data-bottom-dock-open` on `#ks-graph-pane`; the latter lifts `.canvas-zoom-hud` by 68px and shortens the project overview drawer. Closing also hides `#timeline-hover-popover`, `#timeline-more-menu` and dismisses the confirm popover.
 
 ## 3. Timeline
 
@@ -76,12 +76,13 @@ A single delegated pointer handler (`updateTimelineHoverAtClientX`) drives `#tim
 | `Shift` + drag on `#kinetic-track-wrap` | damped precision scrubbing (`computeFineScrubIndex`, at least `14px` per step) |
 | wheel on `#kinetic-track-wrap` | cursor-anchored zoom (vertical / pinch) or horizontal pan (`stepTimelineWheelViewport`); `Alt`+drag or middle-drag also pans when zoomed |
 | `#timeline-zoom-reset-btn` (or `0` while open) | reset zoom to `1.0×` (`#kinetic-viewport-window` shows the active zoom window on the top rail) |
-| `#timeline-prev-btn` / `#timeline-next-btn`, or `ArrowLeft` / `ArrowRight` | one point back / forward (`Shift` or icon-only `#timeline-keyframe-btn` jumps to the adjacent decision / falsification pivot via `findAdjacentTimelineMilestoneIndex`; hovering `#timeline-keyframe-btn` immediately opens `#timeline-keyframe-tooltip` with status and pivot count) |
+| `#timeline-prev-btn` / `#timeline-next-btn`, or `ArrowLeft` / `ArrowRight` | one point back / forward (`Shift` or `wb.timelineKeyframesOnly` jumps to the adjacent decision / falsification pivot via `findAdjacentTimelineMilestoneIndex`) |
 | click `#time-scrubber-label` | back to the live point |
-| `#timeline-play-btn` (`toggleTimelinePlayback`, icon-only) | advance across points (or pivots when `#timeline-keyframe-btn` is active) using adaptive dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
+| `#timeline-play-btn` (`toggleTimelinePlayback`, icon-only) | advance across points (or pivots when `wb.timelineKeyframesOnly` is active) using adaptive dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
 | `#timeline-speed-btn` | cycle 0.5× / 1.0× / 1.5× / 2.0× / 4.0× |
+| `#timeline-more-btn` (`toggleTimelineMoreMenu`) | open `#timeline-more-menu` above the dock with enhancement toggles: **关键拐点过滤** (`wb.timelineKeyframesOnly`) and **视角跟随变化** (`wb.timelineFollowCamera`, calling `focusTimelineSliceOnCanvas` on slice changes); an active toggle lights `.tl-more-active-dot` |
 
-Any manual move stops playback. Scrubbing and zoomed panning call `preventDefault()` on `mousedown`, lock `body.ks-timeline-dragging` (`ew-resize`, `user-select: none`) and release on both `mouseup` and `window` `blur` ([PIT-46](../engineering/pitfalls-playbook.md)). `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index.
+All buttons in `#bottom-dock-panel-timeline .timeline-transport-group` share a uniform `44px × 44px` square footprint. Any manual move stops playback. Scrubbing and zoomed panning call `preventDefault()` on `mousedown`, lock `body.ks-timeline-dragging` (`ew-resize`, `user-select: none`) and release on both `mouseup` and `window` `blur` ([PIT-46](../engineering/pitfalls-playbook.md)). `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index.
 
 `applyScrubberIndex(idx)` deduplicates identical steps, keeps zoomed viewports following stepped indices (`ensureTimelineIndexVisible`), moves the fill and thumb, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and coalesces `set_scrubber_timestamp` through a single-flight queue (`pendingScrubberTimestamp`) so rapid dragging never rubber-bands.
 The host keeps the timestamp in its scene view and resets it to live when the project changes; it filters nothing, it only counts.

@@ -395,7 +395,7 @@
         <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-timeline-item-truncation="none" data-timeline-item-max-lines="2" data-temporal-transition="smooth-node-morph">
           <div class="aeon-dock-sheet">
             <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
-            <div class="timeline-keyframe-tooltip" id="timeline-keyframe-tooltip" role="tooltip" aria-hidden="true"></div>
+            <div class="timeline-more-menu" id="timeline-more-menu" role="menu" aria-hidden="true" hidden></div>
             <div class="whatif-confirm-popover" id="whatif-confirm-popover" role="dialog" aria-modal="false" data-confirm-action="" hidden></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
@@ -437,17 +437,18 @@
                 <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" role="tabpanel" data-bottom-dock-panel="timeline">
                   <div class="timeline-transport-group">
                     <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" data-i18n-title="timeline.prevTip" title="上一时间节点（按住 Shift 跳至上一关键拐点）">
-                      <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
+                      <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
                     </button>
                     <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" aria-label="自动回放时间演进" data-i18n-title="timeline.playTip" title="自动回放时间演进">
-                      <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                     </button>
                     <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" data-i18n-title="timeline.nextTip" title="下一时间节点（按住 Shift 跳至下一关键拐点）">
-                      <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
+                      <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
                     </button>
                     <button type="button" class="tl-transport-btn" id="timeline-speed-btn" data-i18n-title="timeline.speedTip" title="切换回放倍速">1.0×</button>
-                    <button type="button" class="tl-transport-btn tl-keyframe-btn" id="timeline-keyframe-btn" data-timeline-action="toggle-keyframes" aria-pressed="false" aria-label="关键拐点过滤：步进与回放仅停靠含决策或证伪的节点" aria-describedby="timeline-keyframe-tooltip">
-                      <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15.5H8"/><circle cx="10.5" cy="15.5" r="2.5"/><path d="M12.27 13.73L20 6"/><path d="M15.5 6H20v4.5"/></svg>
+                    <button type="button" class="tl-transport-btn tl-more-btn" id="timeline-more-btn" data-timeline-action="toggle-more-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="timeline-more-menu" data-i18n-title="timeline.moreTip" title="时间轴增强功能">
+                      <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
+                      <i class="tl-more-active-dot" aria-hidden="true"></i>
                     </button>
                     <button type="button" class="tl-transport-btn tl-zoom-reset-btn" id="timeline-zoom-reset-btn" data-timeline-action="reset-zoom" data-i18n-title="timeline.zoomResetTip" title="重置时间轴缩放至全局总览 (1.0×)" hidden>1.0×</button>
                   </div>

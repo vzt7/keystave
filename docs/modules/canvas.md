@@ -140,7 +140,7 @@ Wheel and trackpad pinch (`wireCanvasWheel`) zoom around the cursor; every wheel
 - `#canvas-zoom-label` (`button.canvas-zoom-readout`, `data-hud-action="reset-view"`, tooltip from `data-i18n-title`) shows the zoom and is the reset control; there is no separate reset button. Clicking it, or `Cmd+0` / `Ctrl+0` on the canvas stage outside inputs and the editor, calls `resetCameraViewAndFit(true)`.
 - Reset returns a 3D view to the `3d_iso` pose (yaw −0.14, pitch 0.72), which leaves volumetric space unless the layout is volumetric, then fits the scene with a zoom between 10% and 92% (`computeFitCameraTargetForBounds`) and centers it.
 - Framing uses the settled viewport (`resolveSettledCanvasViewportMetrics`): the stage width minus the drawer's target width, offset by the pinned or hover-expanded sidebar, minus 68px while the bottom dock is open (`BOTTOM_DOCK_OPEN_INSET_PX`). Bounds come from the layout (`computeSceneTargetWorldBounds`), so a fit is right mid-transition.
-- `cameraFocus.ts` also frames a node (`centerCameraOnNode`, zoom kept within 62%–128% unless the caller opts out), a document (`centerCameraOnTerritory`), an entity's nodes (`focusEntityThreadOnCanvas`) and a what-if scenario (`focusWhatIfScenarioOnCanvas`).
+- `cameraFocus.ts` also frames a node (`centerCameraOnNode`, zoom kept within 62%–128% unless the caller opts out), a document (`centerCameraOnTerritory`), an entity's nodes (`focusEntityThreadOnCanvas`), a timeline slice (`focusTimelineSliceOnCanvas`) and a what-if scenario (`focusWhatIfScenarioOnCanvas`).
 
 ### 6.3 Per-project persistence
 

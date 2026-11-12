@@ -3,8 +3,8 @@ import { type BottomDockOpenAction, stepBottomDockOpenState } from "../core/hudM
 import { wb } from "../core/state.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
 import {
+  closeTimelineMoreMenu,
   hideTimelineHoverPopover,
-  hideTimelineKeyframeTooltip,
   refreshTimelineRulerLayout,
 } from "./timeline.ts";
 import { closeWhatIfConfirmPopover } from "./whatIfDock.ts";
@@ -39,7 +39,7 @@ export function setActiveBottomDockTab(tabId: string) {
     refreshTimelineRulerLayout();
   } else {
     hideTimelineHoverPopover();
-    hideTimelineKeyframeTooltip();
+    closeTimelineMoreMenu();
   }
   const summaryContainer = document.getElementById("bottom-dock-summary");
   if (summaryContainer) {
@@ -82,7 +82,7 @@ export function applyBottomDockOpenState(action: BottomDockOpenAction) {
   }
   if (!wb.bottomDockOpenState.isOpen) {
     hideTimelineHoverPopover();
-    hideTimelineKeyframeTooltip();
+    closeTimelineMoreMenu();
   } else if (wb.activeBottomDockTab === "timeline") {
     refreshTimelineRulerLayout();
   }

@@ -295,11 +295,12 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       if (open) {
         applyBottomDockOpenState((options?.pin ?? true) ? "click_inside" : "open");
       } else {
+        wb.suppressBottomDockHoverUntilLeave = true;
         applyBottomDockOpenState("dismiss");
       }
     },
     setBottomDockPluginHold: (held, options) => {
-      setBottomDockPluginHeld(held);
+      setBottomDockPluginHeld(held, Boolean(options?.lockOutsideClick));
       if (held) {
         clearBottomDockHoverCloseTimer();
       } else if (options?.closeIfUnheld && !wb.bottomDockOpenState.pinnedByClick) {

@@ -304,6 +304,8 @@ export const I18N_EN: Record<string, string> = {
   "timeline.denseHint": "Scroll to zoom · Shift+drag for fine scrub",
   "timeline.nearbySlices": "Nearby",
   "timeline.allCurrentNodes": "All current nodes",
+  "dock.collapseTip": "Collapse bottom dock (Esc)",
+  "dock.expandTip": "Expand bottom dock",
   "drawer.fullView": "Full View",
   "drawer.collapse": "Collapse",
   "modal.newProjTitle": "New Project",

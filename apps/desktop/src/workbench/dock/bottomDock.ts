@@ -1,5 +1,6 @@
 // Bottom dock open state and active tab.
 import { type BottomDockOpenAction, stepBottomDockOpenState } from "../core/hudModels.ts";
+import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
 import {
@@ -76,33 +77,55 @@ export function isBottomDockHeldOpen(): boolean {
   return wb.bottomDockPluginHeld || isTimelineDockHoldActive();
 }
 
+export function isBottomDockOutsideClickLocked(): boolean {
+  return wb.timelinePlaying || wb.bottomDockPluginOutsideLock;
+}
+
 export function syncBottomDockDomAttributes(): void {
   if (typeof document === "undefined") return;
+  const isOpen = wb.bottomDockOpenState.isOpen;
   const heldOpen = isBottomDockHeldOpen();
   const dockEl = document.getElementById("aeon-scrubber-dock");
   if (dockEl) {
-    dockEl.setAttribute("data-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
+    dockEl.setAttribute("data-dock-open", isOpen ? "true" : "false");
     dockEl.setAttribute(
       "data-dock-pinned",
       wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
     );
     dockEl.setAttribute("data-dock-held", heldOpen ? "true" : "false");
   }
+  const toggleBtn = document.getElementById("bottom-dock-toggle-btn") as HTMLButtonElement | null;
+  if (toggleBtn) {
+    const tipKey = isOpen ? "dock.collapseTip" : "dock.expandTip";
+    const tipText = t(tipKey);
+    toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    toggleBtn.setAttribute("data-i18n-title", tipKey);
+    toggleBtn.setAttribute("aria-label", tipText);
+    toggleBtn.title = tipText;
+  }
   const graphPane = document.getElementById("ks-graph-pane");
   if (graphPane) {
-    graphPane.setAttribute("data-bottom-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
+    graphPane.setAttribute("data-bottom-dock-open", isOpen ? "true" : "false");
   }
 }
 
-export function setBottomDockPluginHeld(held: boolean): void {
+export function setBottomDockPluginHeld(held: boolean, lockOutsideClick = false): void {
   wb.bottomDockPluginHeld = held;
+  wb.bottomDockPluginOutsideLock = held && lockOutsideClick;
   syncBottomDockDomAttributes();
 }
 
 export function applyBottomDockOpenState(action: BottomDockOpenAction) {
   const wasOpen = wb.bottomDockOpenState.isOpen;
+  if (action === "open" || action === "click_inside") {
+    wb.suppressBottomDockHoverUntilLeave = false;
+  }
   const heldOpen = isBottomDockHeldOpen();
-  wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, action, { heldOpen });
+  const lockOutsideClick = isBottomDockOutsideClickLocked();
+  wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, action, {
+    heldOpen,
+    lockOutsideClick,
+  });
   if (!wb.bottomDockOpenState.isOpen) {
     if (wb.whatIfConfirmPopoverState.isOpen) {
       closeWhatIfConfirmPopover("dismiss");
@@ -111,9 +134,42 @@ export function applyBottomDockOpenState(action: BottomDockOpenAction) {
     closeTimelineMoreMenu();
   }
   syncBottomDockDomAttributes();
-  // Re-measure the timeline ruler only on a closed -> open transition so inside clicks never
-  // rebuild child menus or ticks mid-gesture (PIT-47).
-  if (!wasOpen && wb.bottomDockOpenState.isOpen && wb.activeBottomDockTab === "timeline") {
-    refreshTimelineRulerLayout();
+  if (wasOpen && !wb.bottomDockOpenState.isOpen) {
+    wb.pluginHost?.notifyTabLifecycle("bottomDock.tab", wb.activeBottomDockTab, "close");
+  } else if (!wasOpen && wb.bottomDockOpenState.isOpen) {
+    wb.pluginHost?.notifyTabLifecycle("bottomDock.tab", wb.activeBottomDockTab, "open");
+    // Re-measure the timeline ruler only on a closed -> open transition so inside clicks never
+    // rebuild child menus or ticks mid-gesture (PIT-47).
+    if (wb.activeBottomDockTab === "timeline") {
+      refreshTimelineRulerLayout();
+    }
   }
+}
+
+export function collapseBottomDockFromHeader(): void {
+  wb.suppressBottomDockHoverUntilLeave = true;
+  applyBottomDockOpenState("dismiss");
+}
+
+export function toggleBottomDockFromHeader(): void {
+  if (wb.bottomDockOpenState.isOpen) {
+    collapseBottomDockFromHeader();
+  } else {
+    wb.suppressBottomDockHoverUntilLeave = false;
+    applyBottomDockOpenState("click_inside");
+  }
+}
+
+export function handleBottomDockTabClick(tabId: string): void {
+  const normalizedTab = (tabId || "timeline").trim() || "timeline";
+  if (
+    normalizedTab === wb.activeBottomDockTab &&
+    wb.bottomDockOpenState.isOpen &&
+    (wb.bottomDockOpenState.pinnedByClick || isBottomDockHeldOpen())
+  ) {
+    collapseBottomDockFromHeader();
+    return;
+  }
+  setActiveBottomDockTab(normalizedTab);
+  applyBottomDockOpenState("click_inside");
 }

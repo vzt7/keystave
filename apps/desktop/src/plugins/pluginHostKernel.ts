@@ -116,7 +116,10 @@ export class KeystavePluginHost {
 
   private spotlightOwnerPluginId: string | null = null;
   private nextBottomDockHoldToken = 1;
-  private readonly bottomDockHolds = new Map<string, Set<number>>();
+  private readonly bottomDockHolds = new Map<
+    string,
+    Map<number, { lockOutsideClick: boolean }>
+  >();
   private fallbackBottomDockState = {
     isOpen: false,
     pinned: false,
@@ -176,12 +179,24 @@ export class KeystavePluginHost {
     return ids;
   }
 
+  hasBottomDockOutsideClickLock(): boolean {
+    for (const tokens of this.bottomDockHolds.values()) {
+      for (const spec of tokens.values()) {
+        if (spec.lockOutsideClick) return true;
+      }
+    }
+    return false;
+  }
+
   private syncBottomDockHoldToEnv(closeIfUnheld = false): void {
     const held = this.hasBottomDockHold();
     if (!held && closeIfUnheld && !this.fallbackBottomDockState.pinned) {
       this.fallbackBottomDockState.isOpen = false;
     }
-    this.env.setBottomDockPluginHold?.(held, { closeIfUnheld });
+    this.env.setBottomDockPluginHold?.(held, {
+      closeIfUnheld,
+      lockOutsideClick: this.hasBottomDockOutsideClickLock(),
+    });
   }
 
   getService<T = unknown>(serviceId: string): T | undefined {
@@ -660,12 +675,12 @@ export class KeystavePluginHost {
         "ui.holdBottomDockOpen",
         (options?: HoldBottomDockOpenOptions): Disposable => {
           const token = host.nextBottomDockHoldToken++;
-          let tokenSet = host.bottomDockHolds.get(pluginId);
-          if (!tokenSet) {
-            tokenSet = new Set();
-            host.bottomDockHolds.set(pluginId, tokenSet);
+          let tokenMap = host.bottomDockHolds.get(pluginId);
+          if (!tokenMap) {
+            tokenMap = new Map();
+            host.bottomDockHolds.set(pluginId, tokenMap);
           }
-          tokenSet.add(token);
+          tokenMap.set(token, { lockOutsideClick: Boolean(options?.lockOutsideClick) });
           host.syncBottomDockHoldToEnv(false);
 
           const shouldOpen = options?.open ?? true;
@@ -673,7 +688,7 @@ export class KeystavePluginHost {
           if (shouldOpen) {
             ui.setBottomDockOpen(true, {
               tabId: options?.tabId,
-              pin: !closeOnDispose,
+              pin: Boolean(options?.pin),
             });
           } else if (options?.tabId) {
             ui.activateBottomDockTab(options.tabId, false);
@@ -683,10 +698,10 @@ export class KeystavePluginHost {
           return store.addFn(() => {
             if (released) return;
             released = true;
-            const currentSet = host.bottomDockHolds.get(pluginId);
-            if (currentSet) {
-              currentSet.delete(token);
-              if (currentSet.size === 0) {
+            const currentMap = host.bottomDockHolds.get(pluginId);
+            if (currentMap) {
+              currentMap.delete(token);
+              if (currentMap.size === 0) {
                 host.bottomDockHolds.delete(pluginId);
               }
             }

@@ -1,7 +1,7 @@
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { eventTargetsElement } from "../core/dom.ts";
 import { wb } from "../core/state.ts";
-import { applyBottomDockOpenState } from "./bottomDock.ts";
+import { applyBottomDockOpenState, syncBottomDockDomAttributes } from "./bottomDock.ts";
 import { clearBottomDockHoverCloseTimer } from "./bottomDockControls.ts";
 import {
   applyScrubberIndex,
@@ -305,6 +305,8 @@ export function wireTimelineControls(): void {
       toggleTimelinePlayback();
       if (wb.timelinePlaying && !wb.bottomDockOpenState.isOpen) {
         applyBottomDockOpenState("click_inside");
+      } else {
+        syncBottomDockDomAttributes();
       }
     });
   }

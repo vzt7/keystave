@@ -66,6 +66,10 @@ export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): vo
     if (eventTargetsElement(ev, aeonDockEl)) {
       return;
     }
+    if (isTimelineMoreMenuOpen()) {
+      closeTimelineMoreMenu();
+      return;
+    }
     clearBottomDockHoverCloseTimer();
     applyBottomDockOpenState("click_outside");
   });

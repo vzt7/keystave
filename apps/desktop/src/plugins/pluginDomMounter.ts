@@ -714,6 +714,18 @@ export class PluginDomMounter {
         tabBtn.setAttribute("aria-selected", "false");
         tabBtn.addEventListener("click", (e) => {
           e.stopPropagation();
+          const dockEl = document.getElementById("aeon-scrubber-dock");
+          const isAlreadyActive =
+            dockEl?.getAttribute("data-active-dock-tab") === ext.id ||
+            Boolean(tabBtn?.classList.contains("active"));
+          const isOpen = dockEl?.getAttribute("data-dock-open") === "true";
+          const isPinnedOrHeld =
+            dockEl?.getAttribute("data-dock-pinned") === "true" ||
+            dockEl?.getAttribute("data-dock-held") === "true";
+          if (isAlreadyActive && isOpen && isPinnedOrHeld && this.env.setBottomDockOpen) {
+            this.env.setBottomDockOpen(false);
+            return;
+          }
           this.env.activateBottomDockTab(ext.id, true);
         });
       }

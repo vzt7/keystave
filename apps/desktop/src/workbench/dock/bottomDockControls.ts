@@ -1,5 +1,9 @@
 import { wb } from "../core/state.ts";
-import { applyBottomDockOpenState, setActiveBottomDockTab } from "./bottomDock.ts";
+import {
+  applyBottomDockOpenState,
+  handleBottomDockTabClick,
+  toggleBottomDockFromHeader,
+} from "./bottomDock.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
 
 export const clearBottomDockHoverCloseTimer = () => {
@@ -21,21 +25,39 @@ export function wireBottomDock(): void {
   // Authoritative Two-Layer Chronograph Bottom Dock & Timeline Controls
   const aeonDockEl = document.getElementById("aeon-scrubber-dock");
   const bottomDockTabsEl = document.getElementById("bottom-dock-tabs");
+  const toggleBtn = document.getElementById("bottom-dock-toggle-btn") as HTMLButtonElement | null;
   if (aeonDockEl) {
     aeonDockEl.addEventListener("mouseenter", () => {
       clearBottomDockHoverCloseTimer();
+      if (wb.suppressBottomDockHoverUntilLeave) {
+        return;
+      }
       applyBottomDockOpenState("hover_enter");
     });
     aeonDockEl.addEventListener("mouseleave", () => {
+      wb.suppressBottomDockHoverUntilLeave = false;
       scheduleBottomDockHoverClose();
     });
-    aeonDockEl.addEventListener("mousedown", () => {
+    aeonDockEl.addEventListener("mousedown", (ev) => {
       clearBottomDockHoverCloseTimer();
+      if ((ev.target as HTMLElement | null)?.closest?.("#bottom-dock-toggle-btn, [data-bottom-dock-tab]")) {
+        return;
+      }
       applyBottomDockOpenState("click_inside");
     });
-    aeonDockEl.addEventListener("click", () => {
+    aeonDockEl.addEventListener("click", (ev) => {
       clearBottomDockHoverCloseTimer();
+      if ((ev.target as HTMLElement | null)?.closest?.("#bottom-dock-toggle-btn, [data-bottom-dock-tab]")) {
+        return;
+      }
       applyBottomDockOpenState("click_inside");
+    });
+  }
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      clearBottomDockHoverCloseTimer();
+      toggleBottomDockFromHeader();
     });
   }
   if (bottomDockTabsEl) {
@@ -51,11 +73,11 @@ export function wireBottomDock(): void {
     bottomDockTabsEl
       .querySelectorAll<HTMLButtonElement>("[data-bottom-dock-tab]")
       .forEach((tabBtn) => {
-        tabBtn.addEventListener("click", () => {
+        tabBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
           const tabId = tabBtn.getAttribute("data-bottom-dock-tab") || "timeline";
-          setActiveBottomDockTab(tabId);
           clearBottomDockHoverCloseTimer();
-          applyBottomDockOpenState("click_inside");
+          handleBottomDockTabClick(tabId);
         });
       });
     if (typeof ResizeObserver !== "undefined") {

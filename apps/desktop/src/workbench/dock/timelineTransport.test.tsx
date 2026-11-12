@@ -37,6 +37,8 @@ beforeEach(() => {
   wb.timelineFollowCamera = false;
   wb.timelineMoreMenuOpen = false;
   wb.bottomDockPluginHeld = false;
+  wb.bottomDockPluginOutsideLock = false;
+  wb.suppressBottomDockHoverUntilLeave = false;
   wb.pendingScrubberTimestamp = undefined;
   wb.cameraTimelineLeadSec = 0;
   wb.nodeTemporalStateMap.clear();
@@ -144,21 +146,33 @@ beforeEach(() => {
       <div class="aeon-dock-sheet">
         <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
         <div class="timeline-more-menu" id="timeline-more-menu" role="menu" aria-hidden="true" hidden></div>
-        <div id="bottom-dock-panel-timeline">
-          <div class="timeline-transport-group">
-            <button type="button" class="tl-transport-btn" id="timeline-play-btn" aria-label="自动回放时间演进" title="自动回放时间演进">
-              <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-            </button>
-            <button type="button" class="tl-transport-btn" id="timeline-speed-btn">1.0×</button>
-            <button type="button" class="tl-transport-btn tl-more-btn" id="timeline-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="timeline-more-menu">
-              <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.75"/></svg>
-              <i class="tl-more-active-dot" aria-hidden="true"></i>
-            </button>
+        <div id="bottom-dock-header">
+          <div id="bottom-dock-tabs" role="tablist">
+            <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" data-bottom-dock-tab="timeline" aria-selected="true">时间轴</button>
+            <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" data-bottom-dock-tab="what-if" aria-selected="false">平行推演</button>
           </div>
-          <div id="kinetic-track-wrap" tabindex="0">
-            <input type="range" id="time-scrubber-input" min="0" max="2" step="1" value="2" />
-            <div id="aeon-timeline-ticks"></div>
+          <button type="button" class="aeon-dock-collapse-btn" id="bottom-dock-toggle-btn" aria-expanded="true" aria-label="收起底部面板" title="收起底部面板">
+            <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+        </div>
+        <div id="bottom-dock-content-drawer">
+          <div id="bottom-dock-panel-timeline" data-bottom-dock-panel="timeline">
+            <div class="timeline-transport-group">
+              <button type="button" class="tl-transport-btn" id="timeline-play-btn" aria-label="自动回放时间演进" title="自动回放时间演进">
+                <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              </button>
+              <button type="button" class="tl-transport-btn" id="timeline-speed-btn">1.0×</button>
+              <button type="button" class="tl-transport-btn tl-more-btn" id="timeline-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="timeline-more-menu">
+                <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.75"/></svg>
+                <i class="tl-more-active-dot" aria-hidden="true"></i>
+              </button>
+            </div>
+            <div id="kinetic-track-wrap" tabindex="0">
+              <input type="range" id="time-scrubber-input" min="0" max="2" step="1" value="2" />
+              <div id="aeon-timeline-ticks"></div>
+            </div>
           </div>
+          <div id="bottom-dock-panel-whatif" data-bottom-dock-panel="what-if" hidden></div>
         </div>
       </div>
     </div>
@@ -375,11 +389,13 @@ test("real bubbling mousedown -> mouseup -> click inside #timeline-more-menu kee
   expect(wb.bottomDockOpenState.isOpen).toBe(true);
 });
 
-test("bottom dock stays expanded while timeline playback or historical slice is active and closes on Esc or after returning to LIVE", () => {
+test("bottom dock stays expanded during active timeline playback, never gets stuck open on historical slices, and always collapses via header button or active tab click", () => {
   vi.useFakeTimers();
   const dockEl = document.getElementById("aeon-scrubber-dock") as HTMLElement;
   const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement;
   const playBtn = document.getElementById("timeline-play-btn") as HTMLButtonElement;
+  const toggleBtn = document.getElementById("bottom-dock-toggle-btn") as HTMLButtonElement;
+  const timelineTabBtn = document.getElementById("bottom-dock-tab-timeline") as HTMLButtonElement;
 
   // Start from hover-only open state (unpinned) and activate playback
   wb.bottomDockOpenState = { hoverOpen: true, pinnedByClick: false, isOpen: true };
@@ -394,39 +410,49 @@ test("bottom dock stays expanded while timeline playback or historical slice is 
   expect(dockEl.getAttribute("data-dock-open")).toBe("true");
   expect(dockEl.getAttribute("data-dock-held")).toBe("true");
 
-  // Clicking on the canvas outside the dock MUST NOT auto-close while playing
+  // Clicking on the canvas outside the dock MUST NOT auto-close while actively playing
   canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   expect(wb.bottomDockOpenState.isOpen).toBe(true);
   expect(dockEl.getAttribute("data-dock-open")).toBe("true");
 
-  // Stop playback and scrub to a historical slice (`2026-06-14`): still held open while time-traveling
+  // Even while playing, clicking `#bottom-dock-toggle-btn` collapses Layer 2 immediately in 1 click
+  // and suppresses hover re-expansion until the pointer leaves the dock
+  dispatchRealMouseClick(toggleBtn);
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
+  expect(dockEl.getAttribute("data-dock-open")).toBe("false");
+  expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+  dockEl.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
+  dockEl.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+  dockEl.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+
+  // Stop playback and scrub to a historical slice (`2026-06-14`):
+  // - Hover leave does NOT auto-close (so moving pointer to inspect canvas nodes stays comfortable)
+  // - Clicking outside on canvas DOES close cleanly (never traps the dock open!)
   stopTimelinePlayback();
+  wb.bottomDockOpenState = { hoverOpen: true, pinnedByClick: false, isOpen: true };
   applyScrubberIndex(1, false);
   expect(wb.SNAP?.scrubber_timestamp).toBe("2026-06-14");
   expect(isBottomDockHeldOpen()).toBe(true);
-  canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  dockEl.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+  vi.advanceTimersByTime(200);
   expect(wb.bottomDockOpenState.isOpen).toBe(true);
-
-  // Return to LIVE (`null` scrubber timestamp): clicking outside on canvas now closes the dock
-  applyScrubberIndex(2, false);
-  expect(wb.SNAP?.scrubber_timestamp).toBeNull();
-  expect(isBottomDockHeldOpen()).toBe(false);
   canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   expect(wb.bottomDockOpenState.isOpen).toBe(false);
-  expect(dockEl.getAttribute("data-dock-open")).toBe("false");
 
-  // Explicit Escape still dismisses even when held open
-  applyBottomDockOpenState("click_inside");
-  applyScrubberIndex(0, false);
-  expect(isBottomDockHeldOpen()).toBe(true);
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  // Clicking the active tab button (`时间轴`) opens & pins when closed, and collapses on repeat click!
+  dispatchRealMouseClick(timelineTabBtn);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+  dispatchRealMouseClick(timelineTabBtn);
   expect(wb.bottomDockOpenState.isOpen).toBe(false);
 });
 
-test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against auto-close, and cleans up on dispose or disable", async () => {
+test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against hover auto-close without trapping outside clicks by default, and cleans up on close/dispose/disable", async () => {
   vi.useFakeTimers();
   const dockEl = document.getElementById("aeon-scrubber-dock") as HTMLElement;
   const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement;
+  const toggleBtn = document.getElementById("bottom-dock-toggle-btn") as HTMLButtonElement;
   applyBottomDockOpenState("dismiss");
   expect(wb.bottomDockOpenState.isOpen).toBe(false);
 
@@ -472,17 +498,19 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against aut
       if (open) {
         applyBottomDockOpenState((options?.pin ?? true) ? "click_inside" : "open");
       } else {
+        wb.suppressBottomDockHoverUntilLeave = true;
         applyBottomDockOpenState("dismiss");
       }
     },
     setBottomDockPluginHold: (held, options) => {
-      setBottomDockPluginHeld(held);
+      setBottomDockPluginHeld(held, Boolean(options?.lockOutsideClick));
       if (!held && options?.closeIfUnheld && !wb.bottomDockOpenState.pinnedByClick) {
         applyBottomDockOpenState("click_outside");
       }
     },
     activateRightDrawerTab: () => {},
   });
+  wb.pluginHost = host;
 
   await host.registerPlugin(
     defineKeystavePlugin({
@@ -500,7 +528,7 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against aut
     { forceEnable: true },
   );
 
-  // 1. Hold open with `closeOnDispose: true`: opens unpinned, survives hover leave + outside canvas click, closes on dispose
+  // 1. Default hold (`lockOutsideClick` omitted): opens unpinned, survives hover leave, closes cleanly when user clicks canvas
   const hold = api.holdBottomDockOpen({ tabId: "what-if", closeOnDispose: true });
   expect(api.getBottomDockState()).toEqual({
     isOpen: true,
@@ -513,14 +541,28 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against aut
 
   dockEl.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
   vi.advanceTimersByTime(200);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+
+  canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
+  hold.dispose();
+  expect(dockEl.getAttribute("data-dock-held")).toBe("false");
+
+  // 2. Opt-in `lockOutsideClick: true`: keeps dock open across outside canvas clicks, while `#bottom-dock-toggle-btn` still collapses cleanly
+  const strictHold = api.holdBottomDockOpen({
+    tabId: "what-if",
+    closeOnDispose: true,
+    lockOutsideClick: true,
+  });
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
   canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   expect(wb.bottomDockOpenState.isOpen).toBe(true);
 
-  hold.dispose();
+  dispatchRealMouseClick(toggleBtn);
   expect(wb.bottomDockOpenState.isOpen).toBe(false);
-  expect(dockEl.getAttribute("data-dock-held")).toBe("false");
+  strictHold.dispose();
 
-  // 2. Acquiring another hold and disabling the plugin automatically releases the lock on teardown
+  // 3. Acquiring another hold and disabling the plugin automatically releases the lock on teardown
   api.holdBottomDockOpen({ closeOnDispose: true });
   expect(wb.bottomDockOpenState.isOpen).toBe(true);
   expect(host.hasBottomDockHold("ext.dock-controller-test")).toBe(true);
@@ -528,4 +570,5 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against aut
   await host.setPluginEnabled("ext.dock-controller-test", false);
   expect(host.hasBottomDockHold()).toBe(false);
   expect(wb.bottomDockOpenState.isOpen).toBe(false);
+  wb.pluginHost = null;
 });

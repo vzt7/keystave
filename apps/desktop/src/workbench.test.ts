@@ -1789,14 +1789,27 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   dockState = stepBottomDockOpenState(dockState, "click_outside");
   assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
 
-  // While held open (active timeline playback / historical slice or plugin hold), hover-leave and outside clicks keep Layer 2 open, while explicit dismiss (`Esc`) closes it
+  // While held open (historical slice or default plugin hold), hover-leave keeps Layer 2 open while an explicit outside click closes it cleanly;
+  // when `lockOutsideClick` is also true (active timeline auto-playback or opt-in plugin lock), outside clicks keep it open while `dismiss` closes it.
   dockState = stepBottomDockOpenState(dockState, "open", { heldOpen: true });
   assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: true });
   dockState = stepBottomDockOpenState(dockState, "hover_leave_timeout", { heldOpen: true });
   assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: true });
   dockState = stepBottomDockOpenState(dockState, "click_outside", { heldOpen: true });
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
+  dockState = stepBottomDockOpenState(dockState, "open", {
+    heldOpen: true,
+    lockOutsideClick: true,
+  });
+  dockState = stepBottomDockOpenState(dockState, "click_outside", {
+    heldOpen: true,
+    lockOutsideClick: true,
+  });
   assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: true });
-  dockState = stepBottomDockOpenState(dockState, "dismiss", { heldOpen: true });
+  dockState = stepBottomDockOpenState(dockState, "dismiss", {
+    heldOpen: true,
+    lockOutsideClick: true,
+  });
   assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
 
   // Full non-truncated timeline item summary (no 14-char hard slice)
@@ -9487,6 +9500,7 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
   assert.doesNotMatch(bottomDockCss, /(?:linear|radial|conic)-gradient\s*\(/i);
   assert.doesNotMatch(bottomDockCss, /border-left\s*:/i);
   assert.ok(!INDEX_HTML.includes('id="timeline-keyframe-btn"'));
+  assert.ok(INDEX_HTML.includes('id="bottom-dock-toggle-btn"'));
   assert.ok(INDEX_HTML.includes('id="timeline-more-btn"'));
   assert.ok(INDEX_HTML.includes('id="timeline-more-menu"'));
   assert.ok(INDEX_HTML.includes('id="timeline-zoom-reset-btn"'));

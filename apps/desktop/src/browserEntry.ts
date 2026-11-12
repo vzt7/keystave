@@ -311,10 +311,14 @@ export {
 } from "./workbench/core/types.ts";
 export {
   applyBottomDockOpenState,
+  collapseBottomDockFromHeader,
+  handleBottomDockTabClick,
   isBottomDockHeldOpen,
+  isBottomDockOutsideClickLocked,
   isTimelineDockHoldActive,
   setActiveBottomDockTab,
   setBottomDockPluginHeld,
+  toggleBottomDockFromHeader,
 } from "./workbench/dock/bottomDock.ts";
 export { syncBottomDockTabSlider } from "./workbench/dock/dockTabSlider.ts";
 export {

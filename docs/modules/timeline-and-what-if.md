@@ -1,7 +1,7 @@
 # Timeline & What-If
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: `workbench.test.ts`, `workbench/dock/timelineTransport.test.tsx`: dock markup and open-state machine, timeline points from the scene, 3-tier LOD and cursor-anchored wheel zoom / pan, non-overlapping sparse labels, Shift fine scrubbing, milestone stepping and adaptive `0.5×..4.0×` playback, uniform square transport buttons and enhancements droplist (`#timeline-more-menu`: pivot filter & camera follow), timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
+- **Tests**: `workbench.test.ts`, `workbench/dock/timelineTransport.test.tsx`: dock markup and open-state machine, header collapse button (`#bottom-dock-toggle-btn`) and active-tab repeat-click toggle, timeline points from the scene, 3-tier LOD and cursor-anchored wheel zoom / pan, non-overlapping sparse labels, Shift fine scrubbing, milestone stepping and adaptive `0.5×..4.0×` playback, uniform square transport buttons and enhancements droplist (`#timeline-more-menu`: pivot filter & camera follow), timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
 - **Related**:
   - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
   - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
@@ -32,7 +32,7 @@ Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bot
 
 ### 2.1 Layers and tabs
 
-- **Layer 1** (`#bottom-dock-header`, 36px): tabs in `#bottom-dock-tabs` with a sliding indicator (`syncBottomDockTabSlider`, [DESIGN.md › Segmented controls](../../DESIGN.md#segmented-controls)); a vertical wheel scrolls the tabs sideways. On the right, `#bottom-dock-summary` holds one `[data-bottom-dock-summary-for]` slot per tab; `data-has-summary="false"` hides it when the active slot is empty.
+- **Layer 1** (`#bottom-dock-header`, 36px): tabs in `#bottom-dock-tabs` with a sliding indicator (`syncBottomDockTabSlider`, [DESIGN.md › Segmented controls](../../DESIGN.md#segmented-controls)); a vertical wheel scrolls the tabs sideways. On the right, `#bottom-dock-summary` holds one `[data-bottom-dock-summary-for]` slot per tab (`data-has-summary="false"` hides it when empty), followed by the `24px × 24px` monochrome chevron button `#bottom-dock-toggle-btn` (`toggleBottomDockFromHeader`).
 - **Layer 2** (`#bottom-dock-content-drawer`): one `[data-bottom-dock-panel]` per tab, 66px tall. It collapses with `grid-template-rows: 0fr -> 1fr` plus an 8px `translate3d`.
 
 `setActiveBottomDockTab(tabId)` sets `data-active-dock-tab`, toggles tab buttons (`aria-selected`) and panels (`hidden`), recomputes `data-has-summary`, closes the confirm popover when leaving `what-if`, and sends `close` / `open` / `activate` lifecycle events for the `bottomDock.tab` slot. The core tabs are `timeline` (order 10) and `what-if` (order 20); plugins can add more ([plugin-kernel.md §3](plugin-kernel.md)).
@@ -41,16 +41,16 @@ Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bot
 
 | Action | Trigger | Result |
 | :--- | :--- | :--- |
-| `hover_enter` | pointer enters the dock | open; pin unchanged |
-| `open` | `ctx.ui.setBottomDockOpen(true, { pin: false })` or `holdBottomDockOpen({ closeOnDispose: true })` | open; hover and pin unchanged |
+| `hover_enter` | pointer enters the dock (ignored while `wb.suppressBottomDockHoverUntilLeave` is set after an explicit header collapse until `mouseleave`) | open; pin unchanged |
+| `open` | `ctx.ui.setBottomDockOpen(true, { pin: false })` or `holdBottomDockOpen()` (default `pin: false`) | open; hover and pin unchanged |
 | `hover_leave_timeout` | 130 ms after the pointer leaves (`scheduleBottomDockHoverClose`) | stays open if pinned or held (`isBottomDockHeldOpen`) |
-| `click_inside` | mousedown or click in the dock, a tab click, a canvas what-if chip or swimlane header, a created branch, an assistant what-if action, `ctx.ui.setBottomDockOpen(true)` | open and pinned |
-| `click_outside` | a document click outside the dock (`globalInput.ts`, checked via `eventTargetsElement`, [PIT-47](../engineering/pitfalls-playbook.md)) | stays open when held (`isBottomDockHeldOpen`); else closed, pin cleared |
-| `dismiss` | `Esc` (after an open confirm popover or `#timeline-more-menu` has been closed by an earlier `Esc`), or `ctx.ui.setBottomDockOpen(false)` | closed, pin cleared |
+| `click_inside` | mousedown or click in the dock (outside `#bottom-dock-toggle-btn` and `[data-bottom-dock-tab]`), clicking an inactive tab (`handleBottomDockTabClick`), a canvas what-if chip or swimlane header, a created branch, an assistant what-if action, `ctx.ui.setBottomDockOpen(true)` | open and pinned |
+| `click_outside` | a document click outside the dock (`globalInput.ts`, checked via `eventTargetsElement`, [PIT-47](../engineering/pitfalls-playbook.md); closes an open `#timeline-more-menu` first) | stays open only when `isBottomDockOutsideClickLocked()` is true (`wb.timelinePlaying` or `holdBottomDockOpen({ lockOutsideClick: true })`); else closed, pin cleared |
+| `dismiss` | `#bottom-dock-toggle-btn`, repeat-clicking the active tab while pinned/held (`collapseBottomDockFromHeader`), `Esc` (after an open confirm popover or `#timeline-more-menu` has been closed), or `ctx.ui.setBottomDockOpen(false)` | closed, pin cleared |
 
-`isBottomDockHeldOpen()` (`bottomDock.ts`) returns true whenever timeline auto-playback (`wb.timelinePlaying`) is running, a historical time-travel slice (`scrubber_timestamp !== null`) is active, `#timeline-more-menu` is open, or any active plugin holds a lock via `ctx.ui.holdBottomDockOpen` ([plugin-kernel.md §3](plugin-kernel.md)).
+`isBottomDockHeldOpen()` (`bottomDock.ts`) returns true whenever timeline auto-playback (`wb.timelinePlaying`) is running, a historical time-travel slice (`scrubber_timestamp !== null`) is active, `#timeline-more-menu` is open, or any active plugin holds a lock via `ctx.ui.holdBottomDockOpen` ([plugin-kernel.md §3](plugin-kernel.md))—keeping Layer 2 open across pointer leave without trapping outside canvas clicks once playback stops.
 
-`applyBottomDockOpenState` writes `data-dock-open`, `data-dock-pinned` and `data-dock-held` on the dock and `data-bottom-dock-open` on `#ks-graph-pane`; the latter lifts `.canvas-zoom-hud` by 68px and shortens the project overview drawer. It re-measures the timeline ruler only on a closed → open transition, and `renderTimelineMoreMenuContent` updates toggle states in place so clicking inside `#timeline-more-menu` never detaches `ev.target` mid-gesture ([PIT-47](../engineering/pitfalls-playbook.md)). Closing hides `#timeline-hover-popover`, `#timeline-more-menu` and dismisses the confirm popover.
+`applyBottomDockOpenState` writes `data-dock-open`, `data-dock-pinned` and `data-dock-held` on the dock, syncs `#bottom-dock-toggle-btn`, writes `data-bottom-dock-open` on `#ks-graph-pane` (lifting `.canvas-zoom-hud` by 68px and shortening the project overview drawer), and emits `bottomDock.tab` `open` / `close` lifecycle notifications on transitions so plugin holds clean up on collapse. It re-measures the timeline ruler only on a closed → open transition, and `renderTimelineMoreMenuContent` updates toggle states in place so clicking inside `#timeline-more-menu` never detaches `ev.target` mid-gesture ([PIT-47](../engineering/pitfalls-playbook.md)). Closing hides `#timeline-hover-popover`, `#timeline-more-menu` and dismisses the confirm popover.
 
 ## 3. Timeline
 

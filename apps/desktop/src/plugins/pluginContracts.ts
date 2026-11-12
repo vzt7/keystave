@@ -266,6 +266,13 @@ export interface HoldBottomDockOpenOptions {
   tabId?: string;
   /** Expand Layer 2 immediately when acquiring the hold (defaults to `true`). */
   open?: boolean;
+  /** Pin Layer 2 after hold release unless explicitly closed (defaults to `false`). */
+  pin?: boolean;
+  /**
+   * Also block outside-click dismissal while this hold is active (defaults to `false`, so holds
+   * prevent passive `mouseleave` auto-close while letting outside clicks or the header toggle close).
+   */
+  lockOutsideClick?: boolean;
   /**
    * When `true`, disposing this hold collapses Layer 2 if unpinned and no other plugin or active
    * timeline session holds it open (defaults to `false`).
@@ -715,7 +722,10 @@ export interface PluginHostEnvironment {
   activateBottomDockTab: (tabId: string, expandLayer2?: boolean) => void;
   getBottomDockState?: () => BottomDockUiState;
   setBottomDockOpen?: (open: boolean, options?: SetBottomDockOpenOptions) => void;
-  setBottomDockPluginHold?: (held: boolean, options?: { closeIfUnheld?: boolean }) => void;
+  setBottomDockPluginHold?: (
+    held: boolean,
+    options?: { closeIfUnheld?: boolean; lockOutsideClick?: boolean },
+  ) => void;
   activateRightDrawerTab: (tabId: string, expandMode?: "temporary" | "pinned") => void;
   onSlotsChanged?: () => void;
 }

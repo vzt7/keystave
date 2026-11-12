@@ -135,10 +135,15 @@ export type BottomDockOpenAction =
 export interface BottomDockStepOptions {
   /**
    * When true (active timeline playback / historical slice / open menu, or a plugin hold-open
-   * lock), suppresses auto-close on `hover_leave_timeout` and `click_outside` while keeping
-   * explicit `dismiss` (`Esc` or `setBottomDockOpen(false)`) authoritative.
+   * lock), suppresses passive auto-close on `hover_leave_timeout`.
    */
   heldOpen?: boolean;
+  /**
+   * When true (active timeline auto-playback or an explicit `holdBottomDockOpen({ lockOutsideClick: true })`),
+   * also keeps Layer 2 open across `click_outside` while keeping `dismiss` (`Esc`, header toggle,
+   * repeat active-tab click, or `setBottomDockOpen(false)`) authoritative.
+   */
+  lockOutsideClick?: boolean;
 }
 
 export function stepBottomDockOpenState(
@@ -147,6 +152,7 @@ export function stepBottomDockOpenState(
   options?: BottomDockStepOptions,
 ): BottomDockOpenState {
   const heldOpen = Boolean(options?.heldOpen);
+  const lockOutsideClick = Boolean(options?.lockOutsideClick);
   if (action === "hover_enter") {
     return {
       hoverOpen: true,
@@ -178,7 +184,7 @@ export function stepBottomDockOpenState(
     };
   }
   if (action === "click_outside") {
-    if (heldOpen && prev.isOpen) {
+    if (lockOutsideClick && prev.isOpen) {
       return {
         hoverOpen: false,
         pinnedByClick: prev.pinnedByClick,

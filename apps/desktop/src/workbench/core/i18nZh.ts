@@ -303,6 +303,8 @@ export const I18N_ZH: Record<string, string> = {
   "timeline.denseHint": "滚轮缩放局部 · Shift+拖拽精细微调",
   "timeline.nearbySlices": "邻近",
   "timeline.allCurrentNodes": "当前全部节点",
+  "dock.collapseTip": "收起底栏 (Esc)",
+  "dock.expandTip": "展开底栏",
   "drawer.fullView": "全屏预览",
   "drawer.collapse": "收起",
   "modal.newProjTitle": "新建项目",

@@ -1,0 +1,6 @@
+{
+  "project_id": "ds-adr-incident",
+  "name": "ADR 架构排障：WAL 锁风暴与重审防火墙",
+  "mode": "adr_architect",
+  "description": "覆盖 adr_architect 指标/假说/权宜/决议全链路、证伪级联 stale、中段 revalidated 防火墙阻断以及待提炼值班手稿"
+}

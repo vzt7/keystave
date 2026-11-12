@@ -1,0 +1,108 @@
+name: Agentic Live Eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: 'Runner OS (ubuntu-24.04, macos-latest, or windows-latest)'
+        required: false
+        default: 'ubuntu-24.04'
+        type: choice
+        options:
+          - ubuntu-24.04
+          - macos-latest
+          - windows-latest
+      provider:
+        description: 'Override KEYSTAVE_E2E_PROVIDER (openai-compatible, openai, anthropic, openrouter, deepseek)'
+        required: false
+        default: ''
+        type: string
+      model:
+        description: 'Override KEYSTAVE_E2E_MODEL (e.g., gpt-4o-mini, claude-sonnet-4-5)'
+        required: false
+        default: ''
+        type: string
+      base_url:
+        description: 'Override KEYSTAVE_E2E_BASE_URL'
+        required: false
+        default: ''
+        type: string
+      strict_blocking:
+        description: 'Fail workflow if live LLM evaluation fails (default: false / non-blocking)'
+        required: false
+        default: false
+        type: boolean
+      skip_eval:
+        description: 'Skip execution immediately (dry-run skip control)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  live-eval:
+    name: Mode B Live Eval (${{ inputs.os || 'ubuntu-24.04' }})
+    runs-on: ${{ inputs.os || 'ubuntu-24.04' }}
+    continue-on-error: ${{ inputs.strict_blocking != true }}
+    if: ${{ inputs.skip_eval != true && vars.KEYSTAVE_SKIP_LIVE_EVAL != 'true' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: startsWith(inputs.os || 'ubuntu-24.04', 'ubuntu-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libssl-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xdg-utils
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: eval-rust-${{ inputs.os || 'ubuntu-24.04' }}
+
+      - name: Build desktop bundle & headless IPC bridge
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @keystave/desktop run build
+          cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
+
+      - name: Run Live LLM Agentic E2E (Mode B)
+        env:
+          KEYSTAVE_E2E_MODE: live
+          KEYSTAVE_E2E_PROVIDER: ${{ inputs.provider || vars.KEYSTAVE_E2E_PROVIDER }}
+          KEYSTAVE_E2E_MODEL: ${{ inputs.model || vars.KEYSTAVE_E2E_MODEL }}
+          KEYSTAVE_E2E_BASE_URL: ${{ inputs.base_url || vars.KEYSTAVE_E2E_BASE_URL }}
+          KEYSTAVE_E2E_API_KEY: ${{ secrets.KEYSTAVE_E2E_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ vars.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+        run: pnpm --filter @keystave/desktop run test:agentic

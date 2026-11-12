@@ -1,0 +1,6 @@
+{
+  "project_id": "ds-research-forensics",
+  "name": "深度背调：专利无效抗辩与跨卷宗依赖",
+  "mode": "research_inquiry",
+  "description": "覆盖 research_inquiry 实证/推论/疑点/定论链路、多段行号引用以及跨卷宗 depends_on 反向级联失效"
+}

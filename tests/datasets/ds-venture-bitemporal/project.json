@@ -1,0 +1,6 @@
+{
+  "project_id": "ds-venture-bitemporal",
+  "name": "商业博弈：承购尽调与双时态对冲",
+  "mode": "venture_decision",
+  "description": "覆盖 venture_decision 局势/情报/推演/拍板语义链、跨季度延迟获知 (recorded @...) 双时态回溯切片与 supersedes 迭代"
+}

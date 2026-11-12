@@ -1,0 +1,6 @@
+{
+  "project_id": "ds-universal-custom",
+  "name": "个人万象：代谢基线与自定义标签",
+  "mode": "universal_core",
+  "description": "覆盖 universal_core 中文语义标签、自定义 [标签] 五层启发式推断、多格式章节日期继承与无日期节点"
+}

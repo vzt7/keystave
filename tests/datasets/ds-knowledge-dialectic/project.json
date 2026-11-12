@@ -1,0 +1,6 @@
+{
+  "project_id": "ds-knowledge-dialectic",
+  "name": "格物致知：证伪主义与贝叶斯推断读书笔记",
+  "mode": "knowledge_inquiry",
+  "description": "覆盖 knowledge_inquiry 摘录/思辨/存疑/新解语义链、中英术语 FTS5 trigram 召回以及零条目原则文件哈希同步"
+}

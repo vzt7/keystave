@@ -45,12 +45,12 @@ Find the first row whose paths match the files you will change and read that doc
 | Paths | Doc |
 | :--- | :--- |
 | `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/mcp_http.rs` | [`docs/architecture/mcp.md`](docs/architecture/mcp.md) |
-| `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.ts` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
+| `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `apps/desktop/src-tauri/examples/agent_ipc_stdio.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.ts`, `tests/agentic-e2e/` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
 | `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `src/ipc.ts`, `workbench/core/ipc.ts`, `workbench/tray/` | [`docs/architecture/host-and-ipc.md`](docs/architecture/host-and-ipc.md) |
 | `src/sdf/nodeForms.ts`, `workbench/canvas/{edgeStyling,edgeBundling,edgeBundleBadges}.ts` | [`docs/modules/canvas-semantics.md`](docs/modules/canvas-semantics.md) |
 | `crates/keystave-core/src/canvas_theme*`, `crates/keystave-core/assets/canvas-themes/`, `workbench/canvas/theme/`, `src/sdf/`, `src/canvasStyleTypes.ts`, `workbench/settings/theme*.ts` | [`docs/modules/canvas-themes.md`](docs/modules/canvas-themes.md) |
 | `crates/keystave-core/src/mode.rs`, `workbench/project/projectModes.ts` | [`docs/modules/domain-modes.md`](docs/modules/domain-modes.md) |
-| `crates/keystave-core/` (rest), `scripts/seed-mock-data.py`, `scripts/mock-data/` | [`docs/architecture/storage-and-schema.md`](docs/architecture/storage-and-schema.md) |
+| `crates/keystave-core/` (rest), `scripts/seed-mock-data.py`, `tests/datasets/` | [`docs/architecture/storage-and-schema.md`](docs/architecture/storage-and-schema.md) |
 | `src/plugins/`, `src/pluginSystem.ts`, `workbench/pluginHostBootstrap.ts`, `workbench/settings/pluginManager.ts` | [`docs/modules/plugin-kernel.md`](docs/modules/plugin-kernel.md) |
 | `workbench/dock/`, `src/diffAndWhatIf.ts` | [`docs/modules/timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) |
 | `workbench/drawer/`, `workbench/editor/`, `src/codemirrorKeystavePlugin.ts`, `src/frontmatterParser.ts` | [`docs/modules/drawer-and-editor.md`](docs/modules/drawer-and-editor.md) |
@@ -62,7 +62,7 @@ Find the first row whose paths match the files you will change and read that doc
 | :--- | :--- |
 | A bug that looks familiar (jitter, clipping, build order, path mismatch, dates) | [`docs/engineering/pitfalls-playbook.md`](docs/engineering/pitfalls-playbook.md) |
 | Visual tokens, typography, components, motion (easing, what to animate) | [`DESIGN.md`](DESIGN.md) |
-| Fixture and stress projects | [`scripts/mock-data/README.md`](scripts/mock-data/README.md), [`canvas.md`](docs/modules/canvas.md) |
+| Fixture and stress projects | [`tests/datasets/README.md`](tests/datasets/README.md), [`canvas.md`](docs/modules/canvas.md) |
 
 `docs/plans/` holds plans in progress and `docs/archive/` finished plans, audits and perf reports ([`docs/archive/README.md`](docs/archive/README.md)): records, not specs, so they are not routed.
 
@@ -83,23 +83,28 @@ Find the first row whose paths match the files you will change and read that doc
 
 ```bash
 python3 scripts/check-docs.py
+python3 scripts/seed-mock-data.py --verify-manifest
 
 # Frontend (build first if apps/desktop/src/ or index.html changed)
 pnpm --filter @keystave/desktop run build
 pnpm --filter @keystave/desktop typecheck
 pnpm --filter @keystave/desktop test
 
-# Rust workspace
+# Rust workspace & full-stack Agentic E2E
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
+pnpm --filter @keystave/desktop run test:agentic
 ```
 
 | Gate | Entry file | Holds |
 | :--- | :--- | :--- |
 | **Docs** | [`scripts/check-docs.py`](scripts/check-docs.py) | §3.1 |
+| **Datasets Corpus** | [`datasets_corpus.rs`](crates/keystave-core/tests/datasets_corpus.rs) | Every fixture in `tests/datasets/manifest.json`: lossless round-trip, `keystave rebuild` determinism, bi-temporal slice, cross-case `stale` cascade & undo |
 | **M1 Storage & Recall** | [`m1_acceptance.rs`](crates/keystave-core/tests/m1_acceptance.rs) | Byte-exact `.md` round-trip after `upsert` + `undo`; single-file sync `<5ms`; 1,000-node recall `<3ms`; deterministic `keystave rebuild` |
-| **MCP E2E** | [`mcp_e2e.rs`](crates/ks/tests/mcp_e2e.rs) | `keystave mcp` over stdio for every tool |
+| **MCP E2E** | [`mcp_e2e.rs`](crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](crates/ks/tests/agentic_mcp_e2e.rs) | `keystave mcp` over stdio (and `POST /api/mcp` in `mcp_http.rs`) for every tool, multi-turn discovery, `confirm_writes` elicitation & cross-project recall |
+| **Agentic E2E** | [`agenticE2e.test.ts`](tests/agentic-e2e/agenticE2e.test.ts) | Full-stack `KeystavePiAgentRuntime` + `agent_ipc_stdio`: Mode A deterministic OpenAI/Anthropic SSE loop (always on) + Mode B env-configured live LLM eval (non-blocking) |
 | **M2 Bi-Temporal & Modes** | [`m2_acceptance.rs`](crates/keystave-core/tests/m2_acceptance.rs) | Non-destructive `falsified` and downstream `stale`; `as_of_time` accuracy; 500-node layout `<3ms` |
 | **M3 Workbench** | [`m3_acceptance.rs`](crates/keystave-renderer/tests/m3_acceptance.rs) | 300 nodes + 500 edges host scene step `<8.3ms`; live growth `<100ms`; theme switch `<16ms`; no GPU crate, starts without a GPU (gate 4). Does not measure the webview canvas |
 | **Desktop & HUD** | [`lib.rs`](apps/desktop/src-tauri/src/lib.rs) tests, [`workbench.test.ts`](apps/desktop/src/workbench.test.ts), [`reactHouseRules.test.ts`](apps/desktop/src/reactHouseRules.test.ts), `src/**/*.test.tsx` (Vitest) | IPC coverage, HUD DOM invariants against `index.html`, React house rules, component markup |
@@ -115,4 +120,4 @@ python3 scripts/seed-mock-data.py --vault ./demo-vault
 python3 scripts/gen-stress-project.py --vault ./demo-vault --preset stress-3k
 ```
 
-The fixtures and presets are listed in [`scripts/mock-data/README.md`](scripts/mock-data/README.md).
+The fixtures and presets are listed in [`tests/datasets/README.md`](tests/datasets/README.md).

@@ -8,6 +8,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      skip_live_eval:
+        description: 'Skip Mode B live LLM evaluation job'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -41,10 +47,11 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Verify documentation & single-source version
+      - name: Verify documentation, dataset manifest & single-source version
         run: |
           python3 scripts/check-docs.py
           python3 scripts/check-version.py
+          python3 scripts/seed-mock-data.py --verify-manifest
 
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
@@ -122,3 +129,97 @@ jobs:
 
       - name: Run Rust workspace tests
         run: cargo test --workspace
+
+      - name: Build headless IPC bridge & run deterministic Agentic E2E (Mode A)
+        env:
+          KEYSTAVE_E2E_MODE: deterministic
+        run: |
+          cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
+          pnpm --filter @keystave/desktop run test:agentic
+
+  agentic-live-eval:
+    name: Agentic Live Eval (Mode B, Non-Blocking)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    if: ${{ inputs.skip_live_eval != true && vars.KEYSTAVE_SKIP_LIVE_EVAL != 'true' }}
+    steps:
+      - name: Check live LLM credentials
+        id: creds
+        env:
+          E2E_KEY: ${{ secrets.KEYSTAVE_E2E_API_KEY }}
+          OPENAI_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "${E2E_KEY}${OPENAI_KEY}${ANTHROPIC_KEY}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Keystave Live Agentic E2E Evaluation (Mode B)"
+              echo ""
+              echo "Skipped cleanly: no live LLM secret configured (\`KEYSTAVE_E2E_API_KEY\` / \`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout repository
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: steps.creds.outputs.configured == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libssl-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xdg-utils
+
+      - name: Setup pnpm
+        if: steps.creds.outputs.configured == 'true'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Rust toolchain
+        if: steps.creds.outputs.configured == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        if: steps.creds.outputs.configured == 'true'
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: ci-rust-linux-x64
+
+      - name: Build desktop bundle & headless IPC bridge
+        if: steps.creds.outputs.configured == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @keystave/desktop run build
+          cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
+
+      - name: Run Live LLM Agentic E2E (Mode B)
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          KEYSTAVE_E2E_MODE: live
+          KEYSTAVE_E2E_PROVIDER: ${{ vars.KEYSTAVE_E2E_PROVIDER }}
+          KEYSTAVE_E2E_MODEL: ${{ vars.KEYSTAVE_E2E_MODEL }}
+          KEYSTAVE_E2E_BASE_URL: ${{ vars.KEYSTAVE_E2E_BASE_URL }}
+          KEYSTAVE_E2E_API_KEY: ${{ secrets.KEYSTAVE_E2E_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ vars.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+        run: pnpm --filter @keystave/desktop run test:agentic

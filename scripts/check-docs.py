@@ -12,7 +12,7 @@ Exit status 1 lists every problem as `file:line: message`. Checks:
 - registries: lists the code defines (MCP tools, Tauri commands, dispatch_ipc commands, built-in
   modes, built-in canvas themes) match the doc that owns them, and only that doc lists them in full.
 - identifiers: every camelCase / snake_case / PascalCase / SCREAMING_CASE name, `#dom-id` and
-  `data-*` attribute written in backticks appears in the code (apps/, crates/, scripts/). A line
+  `data-*` attribute written in backticks appears in the code (apps/, crates/, scripts/, tests/). A line
   marked "(planned)" may name code that does not exist yet; EXTERNAL_NAMES lists names from
   third-party APIs and protocols.
 - budgets: a doc stays under 40,000 bytes and its prose lines under 800 characters.
@@ -31,7 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UNROUTED_PREFIXES = ("docs/archive/", "docs/plans/")
-ROOT_DOCS = ("AGENTS.md", "README.md", "DESIGN.md", "scripts/mock-data/README.md")
+ROOT_DOCS = ("AGENTS.md", "README.md", "DESIGN.md", "tests/datasets/README.md")
 
 # Backticked names that are not repository files: vault files, build outputs, files in other
 # repositories (an agent's CLAUDE.md) and in third-party packages.
@@ -333,7 +333,7 @@ NODE_ID = re.compile(r"^[a-z]+(?:-[a-z0-9]+)*-\d+$")  # sample node ids such as 
 def source_corpus(files: list[str]) -> str:
     parts = []
     for f in files:
-        if f.startswith(("apps/", "crates/", "scripts/")) and f.endswith(SOURCE_SUFFIXES):
+        if f.startswith(("apps/", "crates/", "scripts/", "tests/")) and f.endswith(SOURCE_SUFFIXES):
             parts.append((ROOT / f).read_text(encoding="utf-8", errors="ignore"))
     return "\n".join(parts)
 

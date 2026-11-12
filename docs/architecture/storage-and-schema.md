@@ -1,5 +1,8 @@
 # Storage & Schema Specification
 
+- **Owns**: `crates/keystave-core/` (storage, AST, SQLite graph & FTS5, watcher), [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py), [`tests/datasets/`](../../tests/datasets/README.md)
+- **Tests**: [`m1_acceptance.rs`](../../crates/keystave-core/tests/m1_acceptance.rs), [`m2_acceptance.rs`](../../crates/keystave-core/tests/m2_acceptance.rs), [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs)
+
 ## 1. Multi-Project Vault Layout
 
 Each project occupies an isolated directory. The workspace's **primary root** (the folder `keystave init` / `--vault` points at) is the first project, with id `proj-2025-venture` (`default` is accepted as an alias; `resolve_vault_project_id`, `resolve_project_vault_root` in [`mcp.rs`](../../crates/keystave-core/src/mcp.rs)). Every other project lives under the primary root at `.keystave/projects/<project_id>/` with the same layout:
@@ -117,4 +120,4 @@ Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys 
      - Follow `e.source_id -> e.target_id` when `e.relation IN ('CAUSES', 'SUPPORTS')`.
      - Follow `e.target_id -> e.source_id` when `e.relation = 'DEPENDS_ON'`.
    - Set `status = 'falsified'` and `invalidated_at = :invalidated_at` on `:target_id`; set `status = 'stale'` on all other visited nodes.
-   - A new invalidation (`keystave_invalidate`, `invalidate_node`) clears `revalidated_at` on every node it marks, so a fresh falsification asks for review again. Recomputing statuses on sync (`sync_case_doc`, `keystave rebuild`, what-if branches) instead stops at a revalidated node (`status = 'active' AND revalidated_at IS NOT NULL`): neither it nor the nodes reached only through it go `stale` (`find_unrevalidated_downstream_nodes` in [`graph.rs`](../../crates/keystave-core/src/graph.rs)).
+   - A new invalidation (`keystave_invalidate`, `invalidate_node`) clears `revalidated_at` on every node it marks, so a fresh falsification asks for review again. Recomputing statuses on sync (`sync_case_doc`, `forget_document`, `keystave rebuild`, what-if branches) resets previously downstream `stale` nodes (including across other case files) when a `falsified` root is reverted or deleted, and stops at any revalidated node (`status = 'active' AND revalidated_at IS NOT NULL`) so neither it nor the nodes reached only through it go `stale` (`find_unrevalidated_downstream_nodes` in [`graph.rs`](../../crates/keystave-core/src/graph.rs)).

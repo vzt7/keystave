@@ -494,4 +494,215 @@ mod tests {
             "[router\nbroken"
         );
     }
+
+    fn copy_dir_recursive(src: &Path, dst: &Path) {
+        std::fs::create_dir_all(dst).expect("mkdir");
+        for entry in std::fs::read_dir(src).expect("read_dir") {
+            let entry = entry.expect("entry");
+            let ty = entry.file_type().expect("file_type");
+            let to = dst.join(entry.file_name());
+            if ty.is_dir() {
+                copy_dir_recursive(&entry.path(), &to);
+            } else if ty.is_file() {
+                std::fs::copy(entry.path(), &to).expect("copy");
+            }
+        }
+    }
+
+    fn post_mcp_http(port: u16, token: &str, rpc: &Value) -> (u16, Value) {
+        let body = serde_json::to_vec(rpc).expect("serialize rpc");
+        let req = format!(
+            "POST {MCP_HTTP_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect loopback");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream.write_all(req.as_bytes()).expect("write head");
+        stream.write_all(&body).expect("write body");
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).expect("read response");
+        let sep = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("http header separator");
+        let head = String::from_utf8_lossy(&raw[..sep]);
+        let status: u16 = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse().ok())
+            .expect("http status");
+        let json_body: Value = serde_json::from_slice(&raw[sep + 4..]).expect("json response");
+        (status, json_body)
+    }
+
+    #[test]
+    fn live_loopback_http_multi_turn_agentic_session_with_confirm_writes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ds = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/datasets/ds-adr-incident");
+        for sub in ["cases", "principles", "sources"] {
+            copy_dir_recursive(&ds.join(sub), &tmp.path().join(sub));
+        }
+
+        let bridge = Arc::new(TauriHostBridge::open_or_init(tmp.path(), 800, 600).expect("bridge"));
+        bridge
+            .dispatch_ipc_command(
+                "set_active_project_mode",
+                json!({ "mode": "adr_architect" }),
+            )
+            .expect("set_active_project_mode");
+        let token = load_or_create_access_token(tmp.path()).expect("token");
+        bridge
+            .dispatch_ipc_command("set_mcp_permission", json!({ "level": "confirm_writes" }))
+            .expect("set_mcp_permission");
+
+        let (listener, port) = bind_loopback_listener(0).expect("bind ephemeral port");
+        let rpc_calls = Arc::new(AtomicUsize::new(0));
+        let rpc_calls_hook = Arc::clone(&rpc_calls);
+        let srv = McpHttpServer::new(Arc::clone(&bridge), token.clone(), port).with_rpc_hook(
+            Arc::new(move || {
+                rpc_calls_hook.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        std::thread::spawn(move || srv.serve(listener));
+
+        let no_elicit_meta = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+        let base_meta = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {
+                "elicitation": { "form": {} }
+            }
+        });
+
+        // Turn 1: `server/discover` over TCP loopback
+        let (s1, r1) = post_mcp_http(
+            port,
+            &token,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": { "_meta": base_meta } }),
+        );
+        assert_eq!(s1, 200);
+        assert!(r1["result"]["instructions"]
+            .as_str()
+            .unwrap_or("")
+            .contains("keystave_recall"));
+
+        // Turn 2: `keystave_recall` inspects the seeded ADR case
+        let (s2, r2) = post_mcp_http(
+            port,
+            &token,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "_meta": base_meta,
+                    "name": "keystave_recall",
+                    "arguments": { "case_ids": ["adr-201-wal-checkpoint-storm"] }
+                }
+            }),
+        );
+        assert_eq!(s2, 200);
+        assert!(r2["result"]["structuredContent"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == "h-201" && n["status"] == "falsified"));
+
+        // Turn 2.5: Client without `elicitation.form` capability gets `-32021` under `confirm_writes`
+        let (s_cap, r_cap) = post_mcp_http(
+            port,
+            &token,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 25,
+                "method": "tools/call",
+                "params": {
+                    "_meta": no_elicit_meta,
+                    "name": "keystave_upsert",
+                    "arguments": {
+                        "case_id": "adr-201-wal-checkpoint-storm",
+                        "nodes": [{ "id": "f-109", "node_type": "fact", "content": "probe" }]
+                    }
+                }
+            }),
+        );
+        assert_eq!(s_cap, 200);
+        assert_eq!(r_cap["error"]["code"], -32021, "{r_cap}");
+
+        // Turn 3: `keystave_upsert` with `elicitation.form` triggers `input_required` elicitation
+        let upsert_args = json!({
+            "case_id": "adr-201-wal-checkpoint-storm",
+            "nodes": [{
+                "id": "f-109",
+                "node_type": "fact",
+                "content": "Canary shard p99 stabilized at 2.9ms after sqlite3_reset pool fix",
+                "event_time": "2026-09-12",
+                "entities": ["SqliteStore"],
+                "sources": ["sources/2026-09-11-oncall-transcript.md#L4-L6 \"Oncall Transcript\""],
+                "supports": ["#d-402"]
+            }]
+        });
+        let (s3, r3) = post_mcp_http(
+            port,
+            &token,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "_meta": base_meta,
+                    "name": "keystave_upsert",
+                    "arguments": upsert_args
+                }
+            }),
+        );
+        assert_eq!(s3, 200);
+        assert_eq!(
+            r3["result"]["resultType"], "input_required",
+            "expected elicitation: {r3}"
+        );
+        let req_state = r3["result"]["requestState"]
+            .as_str()
+            .expect("missing requestState")
+            .to_string();
+
+        // Turn 4: Resume with `action: "accept"` and exact `requestState`
+        let (s4, r4) = post_mcp_http(
+            port,
+            &token,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "_meta": base_meta,
+                    "name": "keystave_upsert",
+                    "arguments": upsert_args,
+                    "requestState": req_state,
+                    "inputResponses": {
+                        "keystave_confirm": {
+                            "action": "accept",
+                            "content": { "confirm": true }
+                        }
+                    }
+                }
+            }),
+        );
+        assert_eq!(s4, 200);
+        assert_eq!(r4["result"]["resultType"], "complete", "{r4}");
+        assert_eq!(r4["result"]["isError"], false, "{r4}");
+        assert_eq!(rpc_calls.load(Ordering::SeqCst), 5);
+        let disk =
+            std::fs::read_to_string(tmp.path().join("cases/adr-201-wal-checkpoint-storm.md"))
+                .expect("read case");
+        assert!(disk.contains("#f-109"), "expected #f-109 on disk:\n{disk}");
+    }
 }

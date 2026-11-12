@@ -1,0 +1,39 @@
+id: "clinical_trial"
+name: "临床队列 · 剂量观察与不良反应裁定 (Clinical Trial)"
+description: "用于验证项目级自定义 .keystave/modes/clinical_trial.yml 加载、五层网格映射与写入校验。"
+entity_label: "受试队列/药物/生物标志物"
+
+layers:
+  1:
+    label: "入组观测 (Observation)"
+    node_types: ["入组观测", "临床体征", "cohort_obs"]
+    default_folded: false
+    mesh_shape: "sphere"
+    elevation_offset: 0.0
+  2:
+    label: "药代分析 (PK/PD Analysis)"
+    node_types: ["药代分析", "归因评估", "pk_analysis"]
+    default_folded: false
+    mesh_shape: "octahedron"
+    elevation_offset: 1.0
+  3:
+    label: "不良反应待查 (Adverse Signal)"
+    node_types: ["不良反应待查", "混杂信号", "adverse_signal"]
+    default_folded: true
+    mesh_shape: "capsule"
+    elevation_offset: -0.5
+  4:
+    label: "剂量裁定 (Dose Verdict)"
+    node_types: ["剂量裁定", "方案修订", "dose_verdict"]
+    default_folded: false
+    mesh_shape: "monolith"
+    elevation_offset: 2.0
+  5:
+    label: "伦理红线 (Ethics Rule)"
+    node_types: ["伦理红线", "trial_ethics"]
+    default_folded: false
+    mesh_shape: "hex_prism"
+    elevation_offset: 3.0
+
+structuring_guide: |
+  将临床队列随访记录归入 [入组观测]、[药代分析]、[不良反应待查]、[剂量裁定]、[伦理红线] 五层。

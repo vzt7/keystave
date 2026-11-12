@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "datasets": [
+    {
+      "id": "ds-adr-incident",
+      "mode": "adr_architect",
+      "scenario": "线上尾延迟故障排查：指标证伪、stale 级联、中段 revalidated 防火墙阻断与待提炼值班手稿",
+      "expected": {
+        "total_cases": 1,
+        "source_files": 2,
+        "total_principles": 2,
+        "active_nodes": 6,
+        "falsified_nodes": 1,
+        "stale_nodes": 1,
+        "total_edges": 9,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "ds-knowledge-dialectic",
+      "mode": "knowledge_inquiry",
+      "scenario": "科学哲学与概率推断读书思辨：中英术语 FTS5 trigram 召回与空原则文件哈希追踪",
+      "expected": {
+        "total_cases": 1,
+        "source_files": 1,
+        "total_principles": 1,
+        "active_nodes": 5,
+        "falsified_nodes": 0,
+        "stale_nodes": 0,
+        "total_edges": 5,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "ds-mode-compat-edges",
+      "mode": "self_mastery",
+      "scenario": "模式兼容边界：自定义 modes/clinical_trial.yml、旧版 relationship_bond 与 unknown_modes 容错降级",
+      "expected": {
+        "total_cases": 3,
+        "source_files": 1,
+        "total_principles": 1,
+        "active_nodes": 9,
+        "falsified_nodes": 0,
+        "stale_nodes": 0,
+        "total_edges": 7,
+        "unknown_modes": [
+          {
+            "case_id": "03-imported-foreign-mode",
+            "mode": "quantum_ledger"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ds-research-forensics",
+      "mode": "research_inquiry",
+      "scenario": "专利无效抗辩背调：多段 #Lstart-Lend 证据引用与跨卷宗 depends_on 反向级联失效",
+      "expected": {
+        "total_cases": 2,
+        "source_files": 1,
+        "total_principles": 1,
+        "active_nodes": 5,
+        "falsified_nodes": 0,
+        "stale_nodes": 0,
+        "total_edges": 5,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "ds-universal-custom",
+      "mode": "universal_core",
+      "scenario": "个人万象记录：自定义中文 [标签] 五层启发式推断、多格式章节日期自动继承与无日期节点",
+      "expected": {
+        "total_cases": 1,
+        "source_files": 1,
+        "total_principles": 1,
+        "active_nodes": 5,
+        "falsified_nodes": 0,
+        "stale_nodes": 0,
+        "total_edges": 6,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "ds-venture-bitemporal",
+      "mode": "venture_decision",
+      "scenario": "原材料长单尽调对冲：跨季度补录 (recorded @...) vs @event_time 双时态时间旅行与 supersedes 迭代",
+      "expected": {
+        "total_cases": 1,
+        "source_files": 1,
+        "total_principles": 1,
+        "active_nodes": 5,
+        "falsified_nodes": 1,
+        "stale_nodes": 0,
+        "total_edges": 6,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "proj-atlas-growth",
+      "mode": "decision_os",
+      "scenario": "B2B SaaS 定价重构、渠道审计刷量假说证伪、新手引导漏斗、企业试点与流失复盘",
+      "expected": {
+        "total_cases": 6,
+        "source_files": 3,
+        "total_principles": 3,
+        "active_nodes": 28,
+        "falsified_nodes": 5,
+        "stale_nodes": 2,
+        "total_edges": 34,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "proj-mobile-platform",
+      "mode": "adr_architect",
+      "scenario": "ADR-101..105 移动端状态管理、离线同步、崩溃预算、包体瘦身与发布列车",
+      "expected": {
+        "total_cases": 5,
+        "source_files": 2,
+        "total_principles": 3,
+        "active_nodes": 17,
+        "falsified_nodes": 2,
+        "stale_nodes": 3,
+        "total_edges": 25,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "proj-orion-lore",
+      "mode": "narrative_engine",
+      "scenario": "叙事设定集：正史设定、伏笔埋设、名场面回收与连续性吃书证伪修正",
+      "expected": {
+        "total_cases": 5,
+        "source_files": 2,
+        "total_principles": 2,
+        "active_nodes": 13,
+        "falsified_nodes": 1,
+        "stale_nodes": 0,
+        "total_edges": 20,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "proj-stress-mesh",
+      "mode": "decision_os",
+      "scenario": "120 节点 / 135 边中规模压测网格，含长链路真实 stale 级联与全年时间跨度",
+      "expected": {
+        "total_cases": 3,
+        "source_files": 1,
+        "total_principles": 3,
+        "active_nodes": 39,
+        "falsified_nodes": 3,
+        "stale_nodes": 78,
+        "total_edges": 135,
+        "unknown_modes": []
+      }
+    },
+    {
+      "id": "proj-supply-chain",
+      "mode": "decision_os",
+      "scenario": "硬件供应链双源备份、芯片囤货反事实、良率事故 stale 级联、物流改道与关税合规",
+      "expected": {
+        "total_cases": 5,
+        "source_files": 3,
+        "total_principles": 3,
+        "active_nodes": 16,
+        "falsified_nodes": 2,
+        "stale_nodes": 4,
+        "total_edges": 24,
+        "unknown_modes": []
+      }
+    }
+  ]
+}

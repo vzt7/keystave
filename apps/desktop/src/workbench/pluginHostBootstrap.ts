@@ -18,12 +18,17 @@ import { syncCanvasSelectionState } from "./canvas/selection.ts";
 import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
-import { stepBottomDockOpenState } from "./core/hudModels.ts";
 import { hudStore } from "./core/hudStore.ts";
 import { callIpc } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
 import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type RuntimeSnapshot, type SidebarTabId } from "./core/types.ts";
-import { setActiveBottomDockTab } from "./dock/bottomDock.ts";
+import {
+  applyBottomDockOpenState,
+  isBottomDockHeldOpen,
+  setActiveBottomDockTab,
+  setBottomDockPluginHeld,
+} from "./dock/bottomDock.ts";
+import { clearBottomDockHoverCloseTimer } from "./dock/bottomDockControls.ts";
 import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
 import {
   expandRightDrawer,
@@ -272,18 +277,33 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     activateBottomDockTab: (tabId, expandLayer2) => {
       setActiveBottomDockTab(tabId);
       if (expandLayer2) {
-        const aeonDockEl = document.getElementById("aeon-scrubber-dock");
-        wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, "click_inside");
-        if (aeonDockEl) {
-          aeonDockEl.setAttribute(
-            "data-dock-open",
-            wb.bottomDockOpenState.isOpen ? "true" : "false",
-          );
-          aeonDockEl.setAttribute(
-            "data-dock-pinned",
-            wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
-          );
-        }
+        clearBottomDockHoverCloseTimer();
+        applyBottomDockOpenState("click_inside");
+      }
+    },
+    getBottomDockState: () => ({
+      isOpen: wb.bottomDockOpenState.isOpen,
+      pinned: wb.bottomDockOpenState.pinnedByClick,
+      heldOpen: isBottomDockHeldOpen(),
+      activeTabId: wb.activeBottomDockTab,
+    }),
+    setBottomDockOpen: (open, options) => {
+      if (options?.tabId) {
+        setActiveBottomDockTab(options.tabId);
+      }
+      clearBottomDockHoverCloseTimer();
+      if (open) {
+        applyBottomDockOpenState((options?.pin ?? true) ? "click_inside" : "open");
+      } else {
+        applyBottomDockOpenState("dismiss");
+      }
+    },
+    setBottomDockPluginHold: (held, options) => {
+      setBottomDockPluginHeld(held);
+      if (held) {
+        clearBottomDockHoverCloseTimer();
+      } else if (options?.closeIfUnheld && !wb.bottomDockOpenState.pinnedByClick) {
+        applyBottomDockOpenState("click_outside");
       }
     },
     activateRightDrawerTab: (tabId, expandMode) => {

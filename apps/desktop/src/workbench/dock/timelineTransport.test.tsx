@@ -1,9 +1,16 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { defineKeystavePlugin, KeystavePluginHost } from "../../pluginSystem.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
-import { wireGlobalShortcuts } from "../globalInput.ts";
+import { wireGlobalShortcuts, wireOutsideClickDismissal } from "../globalInput.ts";
 import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
-import { applyBottomDockOpenState } from "./bottomDock.ts";
+import {
+  applyBottomDockOpenState,
+  isBottomDockHeldOpen,
+  setActiveBottomDockTab,
+  setBottomDockPluginHeld,
+} from "./bottomDock.ts";
+import { clearBottomDockHoverCloseTimer, wireBottomDock } from "./bottomDockControls.ts";
 import { applyScrubberIndex, stopTimelinePlayback } from "./timeline.ts";
 import { wireTimelineControls } from "./timelineControls.ts";
 
@@ -29,6 +36,9 @@ beforeEach(() => {
   wb.timelineKeyframesOnly = false;
   wb.timelineFollowCamera = false;
   wb.timelineMoreMenuOpen = false;
+  wb.bottomDockPluginHeld = false;
+  wb.pendingScrubberTimestamp = undefined;
+  clearBottomDockHoverCloseTimer();
   wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: true, isOpen: true };
   wb.SNAP = {
     active_project_id: "proj-test",
@@ -164,8 +174,10 @@ beforeEach(() => {
       y: 0,
       toJSON: () => ({}),
     }) as DOMRect;
+  wireBottomDock();
   wireTimelineControls();
   if (!globalShortcutsBound) {
+    wireOutsideClickDismissal(CLOSED_AI_CONVERT);
     wireGlobalShortcuts(CLOSED_AI_CONVERT);
     globalShortcutsBound = true;
   }
@@ -173,7 +185,19 @@ beforeEach(() => {
 
 afterEach(() => {
   stopTimelinePlayback();
+  clearBottomDockHoverCloseTimer();
+  wb.bottomDockPluginHeld = false;
+  vi.useRealTimers();
 });
+
+function dispatchRealMouseClick(el: HTMLElement): void {
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+  el.dispatchEvent(down);
+  const up = new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 });
+  el.dispatchEvent(up);
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+  el.dispatchEvent(click);
+}
 
 test("play button toggles icon-only play/pause SVGs without text spans", () => {
   const playBtn = document.getElementById("timeline-play-btn") as HTMLButtonElement;
@@ -283,4 +307,196 @@ test("speed button cycles through 1.5x -> 2.0x -> 4.0x -> 0.5x -> 1.0x", () => {
   }
   expect(seen).toEqual(["1.5×", "2.0×", "4.0×", "0.5×", "1.0×"]);
   expect(wb.timelinePlaybackSpeed).toBe(1.0);
+});
+
+test("real bubbling mousedown -> mouseup -> click inside #timeline-more-menu keeps dock and menu open (PIT-47)", () => {
+  const dockEl = document.getElementById("aeon-scrubber-dock") as HTMLElement;
+  const moreBtn = document.getElementById("timeline-more-btn") as HTMLButtonElement;
+  const moreMenu = document.getElementById("timeline-more-menu") as HTMLElement;
+
+  dispatchRealMouseClick(moreBtn);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+  expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+  expect(moreMenu.hidden).toBe(false);
+
+  const kfItem = moreMenu.querySelector<HTMLButtonElement>('[data-timeline-more-item="keyframes"]')!;
+  const followItem = moreMenu.querySelector<HTMLButtonElement>(
+    '[data-timeline-more-item="follow-camera"]',
+  )!;
+  const menuHeader = moreMenu.querySelector<HTMLElement>(".tl-more-menu-header")!;
+
+  // Real browser click on keyframes switch: does NOT detach target, does NOT close menu or bottom dock
+  dispatchRealMouseClick(kfItem);
+  expect(document.contains(kfItem)).toBe(true);
+  expect(wb.timelineKeyframesOnly).toBe(true);
+  expect(moreMenu.hidden).toBe(false);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+  expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+
+  // Real browser click on camera-follow switch: keeps menu & bottom dock open
+  dispatchRealMouseClick(followItem);
+  expect(document.contains(followItem)).toBe(true);
+  expect(wb.timelineFollowCamera).toBe(true);
+  expect(moreMenu.hidden).toBe(false);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+
+  // Clicking non-interactive chrome inside the droplist also keeps menu & bottom dock open
+  dispatchRealMouseClick(menuHeader);
+  expect(moreMenu.hidden).toBe(false);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+});
+
+test("bottom dock stays expanded while timeline playback or historical slice is active and closes on Esc or after returning to LIVE", () => {
+  vi.useFakeTimers();
+  const dockEl = document.getElementById("aeon-scrubber-dock") as HTMLElement;
+  const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement;
+  const playBtn = document.getElementById("timeline-play-btn") as HTMLButtonElement;
+
+  // Start from hover-only open state (unpinned) and activate playback
+  wb.bottomDockOpenState = { hoverOpen: true, pinnedByClick: false, isOpen: true };
+  playBtn.click();
+  expect(wb.timelinePlaying).toBe(true);
+  expect(isBottomDockHeldOpen()).toBe(true);
+
+  // Pointer leaving dock + 130ms hover timer MUST NOT auto-close while playing
+  dockEl.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+  vi.advanceTimersByTime(200);
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+  expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+  expect(dockEl.getAttribute("data-dock-held")).toBe("true");
+
+  // Clicking on the canvas outside the dock MUST NOT auto-close while playing
+  canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+  expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+
+  // Stop playback and scrub to a historical slice (`2026-06-14`): still held open while time-traveling
+  stopTimelinePlayback();
+  applyScrubberIndex(1, false);
+  expect(wb.SNAP?.scrubber_timestamp).toBe("2026-06-14");
+  expect(isBottomDockHeldOpen()).toBe(true);
+  canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+
+  // Return to LIVE (`null` scrubber timestamp): clicking outside on canvas now closes the dock
+  applyScrubberIndex(2, false);
+  expect(wb.SNAP?.scrubber_timestamp).toBeNull();
+  expect(isBottomDockHeldOpen()).toBe(false);
+  canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
+  expect(dockEl.getAttribute("data-dock-open")).toBe("false");
+
+  // Explicit Escape still dismisses even when held open
+  applyBottomDockOpenState("click_inside");
+  applyScrubberIndex(0, false);
+  expect(isBottomDockHeldOpen()).toBe(true);
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
+});
+
+test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against auto-close, and cleans up on dispose or disable", async () => {
+  vi.useFakeTimers();
+  const dockEl = document.getElementById("aeon-scrubber-dock") as HTMLElement;
+  const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement;
+  applyBottomDockOpenState("dismiss");
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
+
+  let api!: Parameters<Parameters<typeof defineKeystavePlugin>[0]["activate"]>[0]["ui"];
+  const host = new KeystavePluginHost({
+    getSnapshot: () => wb.SNAP!,
+    getLang: () => wb.currentLang,
+    getSelectedNodeIds: () => [],
+    getHoveredNodeId: () => null,
+    getViewportState: () => ({
+      mode: "2d",
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      layoutAlgo: "dag_layered",
+      themeId: "cosmos",
+    }),
+    focusNode: () => {},
+    focusTerritory: () => {},
+    selectNodes: () => {},
+    pulseNodes: () => {},
+    setSpotlight: () => {},
+    getSpotlight: () => null,
+    setViewportDimension: () => {},
+    setLayoutAlgorithm: () => {},
+    openFile: async () => {},
+    scrollToNode: () => {},
+    openCopilotWithPrompt: () => {},
+    showToast: () => {},
+    activateSidebarTab: () => {},
+    activateBottomDockTab: (tabId, expandLayer2) => {
+      setActiveBottomDockTab(tabId);
+      if (expandLayer2) applyBottomDockOpenState("click_inside");
+    },
+    getBottomDockState: () => ({
+      isOpen: wb.bottomDockOpenState.isOpen,
+      pinned: wb.bottomDockOpenState.pinnedByClick,
+      heldOpen: isBottomDockHeldOpen(),
+      activeTabId: wb.activeBottomDockTab,
+    }),
+    setBottomDockOpen: (open, options) => {
+      if (options?.tabId) setActiveBottomDockTab(options.tabId);
+      if (open) {
+        applyBottomDockOpenState((options?.pin ?? true) ? "click_inside" : "open");
+      } else {
+        applyBottomDockOpenState("dismiss");
+      }
+    },
+    setBottomDockPluginHold: (held, options) => {
+      setBottomDockPluginHeld(held);
+      if (!held && options?.closeIfUnheld && !wb.bottomDockOpenState.pinnedByClick) {
+        applyBottomDockOpenState("click_outside");
+      }
+    },
+    activateRightDrawerTab: () => {},
+  });
+
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.dock-controller-test",
+        name: "Dock Controller Test",
+        version: "1.0.0",
+        description: "Tests bottom dock expansion control",
+        slots: [],
+      },
+      activate(ctx) {
+        api = ctx.ui;
+      },
+    }),
+    { forceEnable: true },
+  );
+
+  // 1. Hold open with `closeOnDispose: true`: opens unpinned, survives hover leave + outside canvas click, closes on dispose
+  const hold = api.holdBottomDockOpen({ tabId: "what-if", closeOnDispose: true });
+  expect(api.getBottomDockState()).toEqual({
+    isOpen: true,
+    pinned: false,
+    heldOpen: true,
+    activeTabId: "what-if",
+  });
+  expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+  expect(dockEl.getAttribute("data-dock-held")).toBe("true");
+
+  dockEl.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+  vi.advanceTimersByTime(200);
+  canvasEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+
+  hold.dispose();
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
+  expect(dockEl.getAttribute("data-dock-held")).toBe("false");
+
+  // 2. Acquiring another hold and disabling the plugin automatically releases the lock on teardown
+  api.holdBottomDockOpen({ closeOnDispose: true });
+  expect(wb.bottomDockOpenState.isOpen).toBe(true);
+  expect(host.hasBottomDockHold("ext.dock-controller-test")).toBe(true);
+
+  await host.setPluginEnabled("ext.dock-controller-test", false);
+  expect(host.hasBottomDockHold()).toBe(false);
+  expect(wb.bottomDockOpenState.isOpen).toBe(false);
 });

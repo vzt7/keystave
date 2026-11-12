@@ -244,6 +244,33 @@ export interface BottomDockTabExtension {
   ) => void | (() => void);
   onActivate?: () => void;
   onOpen?: () => void;
+  onClose?: () => void;
+}
+
+export interface BottomDockUiState {
+  isOpen: boolean;
+  pinned: boolean;
+  heldOpen: boolean;
+  activeTabId: string;
+}
+
+export interface SetBottomDockOpenOptions {
+  /** Optional bottom-dock tab to activate before changing open state. */
+  tabId?: string;
+  /** Pin Layer 2 open against `hover_leave_timeout` when opening (defaults to `true`). */
+  pin?: boolean;
+}
+
+export interface HoldBottomDockOpenOptions {
+  /** Optional bottom-dock tab to activate when acquiring the hold. */
+  tabId?: string;
+  /** Expand Layer 2 immediately when acquiring the hold (defaults to `true`). */
+  open?: boolean;
+  /**
+   * When `true`, disposing this hold collapses Layer 2 if unpinned and no other plugin or active
+   * timeline session holds it open (defaults to `false`).
+   */
+  closeOnDispose?: boolean;
 }
 
 // ── 1.3 Right Drawer Extension Contracts (`#ks-editor-pane`) ──
@@ -515,6 +542,9 @@ export interface UiPrimitiveFactory {
   }): void;
   activateSidebarTab(tabId: string): void;
   activateBottomDockTab(tabId: string, expandLayer2?: boolean): void;
+  getBottomDockState(): BottomDockUiState;
+  setBottomDockOpen(open: boolean, options?: SetBottomDockOpenOptions): void;
+  holdBottomDockOpen(options?: HoldBottomDockOpenOptions): Disposable;
   activateRightDrawerTab(tabId: string, expandMode?: "temporary" | "pinned"): void;
   refreshPanels(): void;
   renderIcon(icon: IconName | string): string;
@@ -683,6 +713,9 @@ export interface PluginHostEnvironment {
   showToast: (message: string, badge?: string) => void;
   activateSidebarTab: (tabId: string) => void;
   activateBottomDockTab: (tabId: string, expandLayer2?: boolean) => void;
+  getBottomDockState?: () => BottomDockUiState;
+  setBottomDockOpen?: (open: boolean, options?: SetBottomDockOpenOptions) => void;
+  setBottomDockPluginHold?: (held: boolean, options?: { closeIfUnheld?: boolean }) => void;
   activateRightDrawerTab: (tabId: string, expandMode?: "temporary" | "pinned") => void;
   onSlotsChanged?: () => void;
 }

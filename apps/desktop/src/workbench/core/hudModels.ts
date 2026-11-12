@@ -128,13 +128,25 @@ export type BottomDockOpenAction =
   | "hover_enter"
   | "hover_leave_timeout"
   | "click_inside"
+  | "open"
   | "click_outside"
   | "dismiss";
+
+export interface BottomDockStepOptions {
+  /**
+   * When true (active timeline playback / historical slice / open menu, or a plugin hold-open
+   * lock), suppresses auto-close on `hover_leave_timeout` and `click_outside` while keeping
+   * explicit `dismiss` (`Esc` or `setBottomDockOpen(false)`) authoritative.
+   */
+  heldOpen?: boolean;
+}
 
 export function stepBottomDockOpenState(
   prev: BottomDockOpenState,
   action: BottomDockOpenAction,
+  options?: BottomDockStepOptions,
 ): BottomDockOpenState {
+  const heldOpen = Boolean(options?.heldOpen);
   if (action === "hover_enter") {
     return {
       hoverOpen: true,
@@ -142,12 +154,20 @@ export function stepBottomDockOpenState(
       isOpen: true,
     };
   }
+  if (action === "open") {
+    return {
+      hoverOpen: prev.hoverOpen,
+      pinnedByClick: prev.pinnedByClick,
+      isOpen: true,
+    };
+  }
   if (action === "hover_leave_timeout") {
     const nextPinned = prev.pinnedByClick;
+    const stayOpen = nextPinned || (heldOpen && prev.isOpen);
     return {
       hoverOpen: false,
       pinnedByClick: nextPinned,
-      isOpen: nextPinned,
+      isOpen: stayOpen,
     };
   }
   if (action === "click_inside") {
@@ -155,6 +175,20 @@ export function stepBottomDockOpenState(
       hoverOpen: prev.hoverOpen,
       pinnedByClick: true,
       isOpen: true,
+    };
+  }
+  if (action === "click_outside") {
+    if (heldOpen && prev.isOpen) {
+      return {
+        hoverOpen: false,
+        pinnedByClick: prev.pinnedByClick,
+        isOpen: true,
+      };
+    }
+    return {
+      hoverOpen: false,
+      pinnedByClick: false,
+      isOpen: false,
     };
   }
   return {

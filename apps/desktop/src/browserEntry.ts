@@ -251,6 +251,7 @@ export {
   saveCanvasViewportStateToStorage,
 } from "./workbench/canvas/viewport.ts";
 export {
+  eventTargetsElement,
   hideCanvasHoverTooltip,
   hideSidebarHoverTooltip,
   markSidebarScrolling,
@@ -272,6 +273,7 @@ export {
   type ActionConfirmTone,
   type BottomDockOpenAction,
   type BottomDockOpenState,
+  type BottomDockStepOptions,
   type OverviewCardHoverPlacement,
   type OverviewCardHoverPlacementInput,
   type ProjectOverviewOpenState,
@@ -307,7 +309,13 @@ export {
   type ViewPresetId,
   type WorkbenchRevisions,
 } from "./workbench/core/types.ts";
-export { setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
+export {
+  applyBottomDockOpenState,
+  isBottomDockHeldOpen,
+  isTimelineDockHoldActive,
+  setActiveBottomDockTab,
+  setBottomDockPluginHeld,
+} from "./workbench/dock/bottomDock.ts";
 export { syncBottomDockTabSlider } from "./workbench/dock/dockTabSlider.ts";
 export {
   computeTimelinePlayheadLeftPct,

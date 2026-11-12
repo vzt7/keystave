@@ -3074,3 +3074,101 @@ test("Risk radar canvas marks keep the status hues for statuses (canvas-semantic
   assert.equal(resolveRiskRadarNodeDecoration(assessment("active", "warning", 1), 2), null);
   assert.equal(resolveRiskRadarNodeDecoration(assessment("active", "healthy", 5), 2), null);
 });
+
+test("Plugin bottom-dock API supports multi-plugin hold reference counting, disposal, and Risk Radar spotlight hold", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystavePluginHost(env);
+
+  let uiA!: Parameters<Parameters<typeof defineKeystavePlugin>[0]["activate"]>[0]["ui"];
+  let uiB!: Parameters<Parameters<typeof defineKeystavePlugin>[0]["activate"]>[0]["ui"];
+
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.dock-a",
+        name: "Dock A",
+        version: "1.0.0",
+        description: "Dock holder A",
+        slots: [],
+      },
+      activate(ctx) {
+        uiA = ctx.ui;
+      },
+    }),
+    { forceEnable: true },
+  );
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.dock-b",
+        name: "Dock B",
+        version: "1.0.0",
+        description: "Dock holder B",
+        slots: [],
+      },
+      activate(ctx) {
+        uiB = ctx.ui;
+      },
+    }),
+    { forceEnable: true },
+  );
+
+  assert.deepStrictEqual(uiA.getBottomDockState(), {
+    isOpen: false,
+    pinned: false,
+    heldOpen: false,
+    activeTabId: "timeline",
+  });
+
+  const holdA = uiA.holdBottomDockOpen({ tabId: "what-if", closeOnDispose: true });
+  const holdB = uiB.holdBottomDockOpen({ open: false });
+  assert.deepStrictEqual(host.getBottomDockHoldPluginIds(), ["ext.dock-a", "ext.dock-b"]);
+  assert.strictEqual(uiA.getBottomDockState().isOpen, true);
+  assert.strictEqual(uiA.getBottomDockState().heldOpen, true);
+
+  // Disposing A keeps the dock held open while B still holds a lock
+  holdA.dispose();
+  assert.strictEqual(host.hasBottomDockHold("ext.dock-a"), false);
+  assert.strictEqual(host.hasBottomDockHold("ext.dock-b"), true);
+  assert.strictEqual(uiB.getBottomDockState().heldOpen, true);
+
+  // Disabling B automatically releases B's lock and throws on disposed-context calls
+  await host.setPluginEnabled("ext.dock-b", false);
+  assert.strictEqual(host.hasBottomDockHold(), false);
+  assert.throws(() => uiB.holdBottomDockOpen(), /\[Context Disposed\]/);
+  assert.throws(() => uiB.setBottomDockOpen(true), /\[Context Disposed\]/);
+  void holdB;
+
+  // Risk Radar bottom dock holds the dock open while a spotlight filter is active and releases on reset or tab close
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
+  const dockExt = host.slots.map("bottomDock.tab").get("risk-radar")!.ext;
+  const filterHandlers = new Map<string, (ev: { stopPropagation: () => void }) => void>();
+  dockExt.renderPanel!(
+    {
+      innerHTML: "",
+      querySelector: () => null,
+      querySelectorAll: (sel: string) =>
+        sel === "[data-risk-dock-filter]"
+          ? ["all", "falsified"].map((f) => ({
+              dataset: { riskDockFilter: f },
+              addEventListener: (_e: string, fn: (ev: { stopPropagation: () => void }) => void) =>
+                filterHandlers.set(f, fn),
+            }))
+          : [],
+    } as unknown as HTMLElement,
+    snap,
+    "zh",
+  );
+
+  filterHandlers.get("falsified")!({ stopPropagation() {} });
+  assert.strictEqual(host.hasBottomDockHold("ext.risk-radar"), true);
+
+  filterHandlers.get("all")!({ stopPropagation() {} });
+  assert.strictEqual(host.hasBottomDockHold("ext.risk-radar"), false);
+
+  filterHandlers.get("falsified")!({ stopPropagation() {} });
+  assert.strictEqual(host.hasBottomDockHold("ext.risk-radar"), true);
+  host.notifyTabLifecycle("bottomDock.tab", "risk-radar", "close");
+  assert.strictEqual(host.hasBottomDockHold("ext.risk-radar"), false);
+});

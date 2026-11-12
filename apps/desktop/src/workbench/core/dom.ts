@@ -243,3 +243,22 @@ export function escapeHtml(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+/**
+ * Checks whether `ev` originated inside `el`, consulting `ev.composedPath()` first so an
+ * intermediate listener that re-renders `innerHTML` and detaches `ev.target` cannot misclassify
+ * an inside click as an outside click (PIT-47).
+ */
+export function eventTargetsElement(ev: Event, el: Element | null | undefined): boolean {
+  if (!el) return false;
+  if (typeof ev.composedPath === "function") {
+    const path = ev.composedPath();
+    if (path.length > 0 && path.includes(el)) {
+      return true;
+    }
+  }
+  const target = ev.target;
+  return Boolean(
+    target && typeof (target as Node).nodeType === "number" && el.contains(target as Node),
+  );
+}

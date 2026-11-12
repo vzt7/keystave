@@ -187,19 +187,19 @@ The header shows the project mode, name and description and a KPI strip (documen
 
 ## 10. Global input and language
 
-[`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts) registers the document-level input once, at the end of `wireHudControls()`. Its `keydown` listener on `window` skips a press an earlier listener already handled (`defaultPrevented`, §4 rule 4), so a key the focused editor or popup used triggers nothing below.
+[`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts) registers document-level input once at the end of `wireHudControls()`. Its `window` `keydown` listener skips presses already handled (`defaultPrevented`, §4 rule 4).
 
 | Key | Action |
 | :--- | :--- |
 | a plugin shortcut with `Cmd` / `Ctrl` / `Alt` | runs first, through the plugin host |
 | `Cmd+K`, `Cmd+J` | toggle the agent panel |
 | `Cmd+\` | canvas → document view in preview; preview → canvas |
-| `Cmd+0` | reset the camera and fit (canvas stage, not in an input or the editor) |
-| `Cmd+A` | suppressed outside inputs, the editor and `[contenteditable="true"]` so the WebView never selects HUD chrome |
-| `Alt+←` | return to the last jump point (not in an input, nor in the editor, whose keymap moves the cursor with it) |
-| `Esc` | closes one layer, in this order: tray menu, AI-convert popover, agent conversation menu, source-extract popover, what-if confirmation, project overview, bottom dock, canvas help popover, legacy modals (`closeAllKsModals`), the agent view in preview (back to the canvas), a temporary or hover-opened drawer, then the canvas selection |
+| `Cmd+0` | reset the camera and fit (canvas stage, outside inputs and the editor) |
+| `Cmd+A` | suppressed outside inputs, the editor and `[contenteditable="true"]` |
+| `Alt+←` | return to the last jump point (outside inputs and the editor) |
+| `Esc` | closes one layer in order: tray menu, AI-convert popover, agent conversation menu, source-extract popover, what-if confirmation, `#timeline-more-menu`, project overview, bottom dock, canvas help popover, legacy modals (`closeAllKsModals`), agent preview (back to canvas), temporary / hover drawer, canvas selection |
 
-`wireOutsideClickDismissal` closes the AI-convert, source-extract and what-if popovers and the bottom dock on a mouse-down outside them; the overview drawer (§8) and the right drawer ([`drawer-and-editor.md`](drawer-and-editor.md)) have their own checks.
+`wireOutsideClickDismissal` closes the AI-convert, source-extract and what-if popovers and (when unheld) the bottom dock on outside `mousedown` via `eventTargetsElement` ([PIT-47](../engineering/pitfalls-playbook.md)); overview (§8) and right drawer ([`drawer-and-editor.md`](drawer-and-editor.md)) run their own checks.
 
 **Language.** The HUD speaks `zh` (default) and `en`. `applyLanguage` ([`language.ts`](../../apps/desktop/src/workbench/language.ts)) sets `wb.currentLang` and the store's `lang`, sets `<html lang>` (`zh-CN` / `en-US`), rewrites every legacy `data-i18n`, `data-i18n-placeholder` and `data-i18n-title`, and re-renders the panels that build strings at runtime. `t(key)` falls back to the Chinese string, then to the key. The boot applies `zh`, and `#lang-select` changes the language for the session only.
 

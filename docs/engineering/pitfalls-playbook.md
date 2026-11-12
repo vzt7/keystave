@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-47); code, tests and docs cite these ids, so they are never renumbered, merged or reused.
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-48); code, tests and docs cite these ids, so they are never renumbered, merged or reused.
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -50,6 +50,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-44 | drawer | Canvas jitters during drawer open/close |
 | PIT-45 | build | `pnpm dev` or `cargo` fails linking `_anon.*.llvm.*` symbols |
 | PIT-46 | HUD | Dragging timeline, canvas or sliders selects page text |
+| PIT-47 | HUD | Clicking inside a popover or droplist closes its parent dock |
 
 ## Build and HUD shell
 
@@ -117,6 +118,11 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Cause**: A `mousedown` without `preventDefault()` lets WebKit start a DOM range selection (or extend an earlier editor/drawer selection on `Shift`+drag) once the pointer crosses into `.drawer-full-body` (`user-select: auto`), and a `window` `blur` mid-drag skips `mouseup`, leaving drag classes stuck.
 - **Rule**: Every custom drag (`timelineControls.ts`, `pointerDrag.ts`, `leftSidebar.ts`, `documentDrawer.ts`) calls `preventDefault()` on `mousedown` (blurring any prior non-canvas `activeElement` in `wireCanvasMouseDown`), locks `body` with its drag class (`ks-timeline-dragging`, `ks-canvas-dragging`, `ks-drawer-resizing`) and clears it on both `mouseup` and `window` `blur`. Non-prose chrome and `<label>` rows around range sliders set `user-select: none`, while `.cm-editor`, `.doc-diff-body`, assistant prose and text inputs stay selectable ([hud-shell.md](../modules/hud-shell.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md), [canvas.md](../modules/canvas.md)).
 - **Guard**: `workbench.test.ts` "custom drag gestures suppress native DOM text selection and clean up on blur (PIT-46)"; `drawerInput.test.tsx` "clicking or Shift-dragging the canvas, timeline or grip prevents DOM range selection and cleans up on blur (PIT-46)".
+
+### [PIT-47] Clicking inside a popover or droplist closes its parent dock
+- **Cause**: A bubbling `mousedown` inside `#timeline-more-menu` hit `#aeon-scrubber-dock`, which re-ran `refreshTimelineRulerLayout` and rewrote `menuEl.innerHTML`, detaching `ev.target` before `document`'s outside-`mousedown` listener checked `contains(target)` (`false`)—closing both the menu and the dock and preventing `click` from firing.
+- **Rule**: Update open menu items in place when structure is unchanged (`renderTimelineMoreMenuContent`), re-layout the timeline ruler only on a closed → open transition (`applyBottomDockOpenState`), and check `eventTargetsElement(ev, container)` (`ev.composedPath()` before `contains`) in document outside-click handlers ([timeline-and-what-if.md](../modules/timeline-and-what-if.md), [hud-shell.md](../modules/hud-shell.md)).
+- **Guard**: `timelineTransport.test.tsx` "real bubbling mousedown -> mouseup -> click inside #timeline-more-menu keeps dock and menu open (PIT-47)".
 
 ## Drawer and editor
 

@@ -138,6 +138,7 @@ export class WorkbenchState {
     pinnedByClick: false,
     isOpen: false,
   };
+  bottomDockPluginHeld = false;
   bottomDockHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
   activeBottomDockTab = "timeline";
 

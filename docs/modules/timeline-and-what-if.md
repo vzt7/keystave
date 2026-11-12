@@ -37,17 +37,20 @@ Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bot
 
 `setActiveBottomDockTab(tabId)` sets `data-active-dock-tab`, toggles tab buttons (`aria-selected`) and panels (`hidden`), recomputes `data-has-summary`, closes the confirm popover when leaving `what-if`, and sends `close` / `open` / `activate` lifecycle events for the `bottomDock.tab` slot. The core tabs are `timeline` (order 10) and `what-if` (order 20); plugins can add more ([plugin-kernel.md §3](plugin-kernel.md)).
 
-### 2.2 Open and pin
+### 2.2 Open, pin and hold
 
 | Action | Trigger | Result |
 | :--- | :--- | :--- |
 | `hover_enter` | pointer enters the dock | open; pin unchanged |
-| `hover_leave_timeout` | 130 ms after the pointer leaves (`scheduleBottomDockHoverClose`) | stays open only if pinned |
-| `click_inside` | mousedown or click in the dock, a tab click, a canvas what-if chip or swimlane header, a created branch, an assistant what-if action | open and pinned |
-| `click_outside` | a document click outside the dock (`globalInput.ts`) | closed, pin cleared |
-| `dismiss` | `Esc`, after an open confirm popover or `#timeline-more-menu` has been closed by an earlier `Esc` | closed, pin cleared |
+| `open` | `ctx.ui.setBottomDockOpen(true, { pin: false })` or `holdBottomDockOpen({ closeOnDispose: true })` | open; hover and pin unchanged |
+| `hover_leave_timeout` | 130 ms after the pointer leaves (`scheduleBottomDockHoverClose`) | stays open if pinned or held (`isBottomDockHeldOpen`) |
+| `click_inside` | mousedown or click in the dock, a tab click, a canvas what-if chip or swimlane header, a created branch, an assistant what-if action, `ctx.ui.setBottomDockOpen(true)` | open and pinned |
+| `click_outside` | a document click outside the dock (`globalInput.ts`, checked via `eventTargetsElement`, [PIT-47](../engineering/pitfalls-playbook.md)) | stays open when held (`isBottomDockHeldOpen`); else closed, pin cleared |
+| `dismiss` | `Esc` (after an open confirm popover or `#timeline-more-menu` has been closed by an earlier `Esc`), or `ctx.ui.setBottomDockOpen(false)` | closed, pin cleared |
 
-`applyBottomDockOpenState` writes `data-dock-open` / `data-dock-pinned` on the dock and `data-bottom-dock-open` on `#ks-graph-pane`; the latter lifts `.canvas-zoom-hud` by 68px and shortens the project overview drawer. Closing also hides `#timeline-hover-popover`, `#timeline-more-menu` and dismisses the confirm popover.
+`isBottomDockHeldOpen()` (`bottomDock.ts`) returns true whenever timeline auto-playback (`wb.timelinePlaying`) is running, a historical time-travel slice (`scrubber_timestamp !== null`) is active, `#timeline-more-menu` is open, or any active plugin holds a lock via `ctx.ui.holdBottomDockOpen` ([plugin-kernel.md §3](plugin-kernel.md)).
+
+`applyBottomDockOpenState` writes `data-dock-open`, `data-dock-pinned` and `data-dock-held` on the dock and `data-bottom-dock-open` on `#ks-graph-pane`; the latter lifts `.canvas-zoom-hud` by 68px and shortens the project overview drawer. It re-measures the timeline ruler only on a closed → open transition, and `renderTimelineMoreMenuContent` updates toggle states in place so clicking inside `#timeline-more-menu` never detaches `ev.target` mid-gesture ([PIT-47](../engineering/pitfalls-playbook.md)). Closing hides `#timeline-hover-popover`, `#timeline-more-menu` and dismisses the confirm popover.
 
 ## 3. Timeline
 

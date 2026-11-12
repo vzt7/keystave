@@ -1,5 +1,7 @@
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
+import { eventTargetsElement } from "../core/dom.ts";
 import { wb } from "../core/state.ts";
+import { applyBottomDockOpenState } from "./bottomDock.ts";
 import { clearBottomDockHoverCloseTimer } from "./bottomDockControls.ts";
 import {
   applyScrubberIndex,
@@ -23,6 +25,8 @@ import {
   toggleTimelinePlayback,
   updateTimelineHoverAtClientX,
 } from "./timeline.ts";
+
+let moreMenuOutsideListenerBound = false;
 
 export function wireTimelineControls(): void {
   const scrubber = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
@@ -284,7 +288,12 @@ export function wireTimelineControls(): void {
     });
   }
   if (playBtn) {
-    playBtn.addEventListener("click", () => toggleTimelinePlayback());
+    playBtn.addEventListener("click", () => {
+      toggleTimelinePlayback();
+      if (wb.timelinePlaying && !wb.bottomDockOpenState.isOpen) {
+        applyBottomDockOpenState("click_inside");
+      }
+    });
   }
   if (speedBtn) {
     speedBtn.addEventListener("click", () => {
@@ -319,11 +328,13 @@ export function wireTimelineControls(): void {
       }
     });
   }
-  if (moreBtn && moreMenu) {
+  if (moreBtn && moreMenu && !moreMenuOutsideListenerBound) {
+    moreMenuOutsideListenerBound = true;
     document.addEventListener("mousedown", (ev) => {
       if (!isTimelineMoreMenuOpen()) return;
-      const target = ev.target as HTMLElement | null;
-      if (target && (moreMenu.contains(target) || moreBtn.contains(target))) {
+      const liveMenu = document.getElementById("timeline-more-menu");
+      const liveBtn = document.getElementById("timeline-more-btn");
+      if (eventTargetsElement(ev, liveMenu) || eventTargetsElement(ev, liveBtn)) {
         return;
       }
       closeTimelineMoreMenu();

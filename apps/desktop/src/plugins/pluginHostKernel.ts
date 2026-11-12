@@ -8,6 +8,7 @@ import {
 import type { NodeSpatialLayout, SceneEdge, WorkbenchSnapshot } from "../types.ts";
 import {
   type AgentBridge,
+  type BottomDockUiState,
   type CanvasBridge,
   type CanvasCardActionChipResult,
   type CanvasNodeDecoratorResult,
@@ -17,6 +18,7 @@ import {
   DisposableStore,
   type EditorBridge,
   type EditorTokenRuleExtension,
+  type HoldBottomDockOpenOptions,
   type InstalledPluginRecord,
   type KeystavePluginDefinition,
   type KeystavePluginManifest,
@@ -26,6 +28,7 @@ import {
   type PluginSettingsBridge,
   type PluginSlotKind,
   type PluginSlotTypeMap,
+  type SetBottomDockOpenOptions,
   type UiPrimitiveFactory,
   computeSnapshotCacheSignature,
   resolveLocalizedText,
@@ -112,6 +115,13 @@ export class KeystavePluginHost {
   private readonly hookErrorCounts = new Map<string, Map<string, number>>();
 
   private spotlightOwnerPluginId: string | null = null;
+  private nextBottomDockHoldToken = 1;
+  private readonly bottomDockHolds = new Map<string, Set<number>>();
+  private fallbackBottomDockState = {
+    isOpen: false,
+    pinned: false,
+    activeTabId: "timeline",
+  };
   private registryVersion = 0;
 
   // Per-snapshot memoization for the 120fps canvas loop
@@ -146,6 +156,32 @@ export class KeystavePluginHost {
 
   getSpotlightOwnerPluginId(): string | null {
     return this.spotlightOwnerPluginId;
+  }
+
+  hasBottomDockHold(pluginId?: string): boolean {
+    if (pluginId !== undefined) {
+      return (this.bottomDockHolds.get(pluginId)?.size ?? 0) > 0;
+    }
+    for (const tokens of this.bottomDockHolds.values()) {
+      if (tokens.size > 0) return true;
+    }
+    return false;
+  }
+
+  getBottomDockHoldPluginIds(): string[] {
+    const ids: string[] = [];
+    for (const [id, tokens] of this.bottomDockHolds) {
+      if (tokens.size > 0) ids.push(id);
+    }
+    return ids;
+  }
+
+  private syncBottomDockHoldToEnv(closeIfUnheld = false): void {
+    const held = this.hasBottomDockHold();
+    if (!held && closeIfUnheld && !this.fallbackBottomDockState.pinned) {
+      this.fallbackBottomDockState.isOpen = false;
+    }
+    this.env.setBottomDockPluginHold?.(held, { closeIfUnheld });
   }
 
   getService<T = unknown>(serviceId: string): T | undefined {
@@ -401,6 +437,9 @@ export class KeystavePluginHost {
       }
     }
     store?.dispose();
+    if (this.bottomDockHolds.delete(id)) {
+      this.syncBottomDockHoldToEnv(true);
+    }
     rec.active = false;
     rec.state = nextState;
   }
@@ -576,7 +615,85 @@ export class KeystavePluginHost {
         host.domMounter.openPluginCustomModal(pluginId, options),
       ),
       activateSidebarTab: fromEnv("ui.activateSidebarTab", "activateSidebarTab"),
-      activateBottomDockTab: fromEnv("ui.activateBottomDockTab", "activateBottomDockTab"),
+      activateBottomDockTab: guarded(
+        "ui.activateBottomDockTab",
+        (tabId: string, expandLayer2?: boolean) => {
+          host.fallbackBottomDockState.activeTabId = tabId;
+          if (expandLayer2) {
+            host.fallbackBottomDockState.isOpen = true;
+            host.fallbackBottomDockState.pinned = true;
+          }
+          env.activateBottomDockTab(tabId, expandLayer2);
+        },
+      ),
+      getBottomDockState: (): BottomDockUiState => {
+        if (env.getBottomDockState) {
+          const live = env.getBottomDockState();
+          return {
+            ...live,
+            heldOpen: live.heldOpen || host.hasBottomDockHold(),
+          };
+        }
+        return {
+          isOpen: host.fallbackBottomDockState.isOpen,
+          pinned: host.fallbackBottomDockState.pinned,
+          heldOpen: host.hasBottomDockHold(),
+          activeTabId: host.fallbackBottomDockState.activeTabId,
+        };
+      },
+      setBottomDockOpen: guarded(
+        "ui.setBottomDockOpen",
+        (open: boolean, options?: SetBottomDockOpenOptions) => {
+          if (options?.tabId) {
+            host.fallbackBottomDockState.activeTabId = options.tabId;
+          }
+          host.fallbackBottomDockState.isOpen = open;
+          host.fallbackBottomDockState.pinned = open ? (options?.pin ?? true) : false;
+          if (env.setBottomDockOpen) {
+            env.setBottomDockOpen(open, options);
+          } else if (options?.tabId) {
+            env.activateBottomDockTab(options.tabId, open);
+          }
+        },
+      ),
+      holdBottomDockOpen: guarded(
+        "ui.holdBottomDockOpen",
+        (options?: HoldBottomDockOpenOptions): Disposable => {
+          const token = host.nextBottomDockHoldToken++;
+          let tokenSet = host.bottomDockHolds.get(pluginId);
+          if (!tokenSet) {
+            tokenSet = new Set();
+            host.bottomDockHolds.set(pluginId, tokenSet);
+          }
+          tokenSet.add(token);
+          host.syncBottomDockHoldToEnv(false);
+
+          const shouldOpen = options?.open ?? true;
+          const closeOnDispose = Boolean(options?.closeOnDispose);
+          if (shouldOpen) {
+            ui.setBottomDockOpen(true, {
+              tabId: options?.tabId,
+              pin: !closeOnDispose,
+            });
+          } else if (options?.tabId) {
+            ui.activateBottomDockTab(options.tabId, false);
+          }
+
+          let released = false;
+          return store.addFn(() => {
+            if (released) return;
+            released = true;
+            const currentSet = host.bottomDockHolds.get(pluginId);
+            if (currentSet) {
+              currentSet.delete(token);
+              if (currentSet.size === 0) {
+                host.bottomDockHolds.delete(pluginId);
+              }
+            }
+            host.syncBottomDockHoldToEnv(closeOnDispose);
+          });
+        },
+      ),
       activateRightDrawerTab: fromEnv("ui.activateRightDrawerTab", "activateRightDrawerTab"),
       refreshPanels: () => host.refreshActiveDynamicPanels(true),
       renderIcon: (icon) => resolvePluginIconSvg(icon),

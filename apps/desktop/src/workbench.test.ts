@@ -1789,6 +1789,16 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   dockState = stepBottomDockOpenState(dockState, "click_outside");
   assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
 
+  // While held open (active timeline playback / historical slice or plugin hold), hover-leave and outside clicks keep Layer 2 open, while explicit dismiss (`Esc`) closes it
+  dockState = stepBottomDockOpenState(dockState, "open", { heldOpen: true });
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: true });
+  dockState = stepBottomDockOpenState(dockState, "hover_leave_timeout", { heldOpen: true });
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: true });
+  dockState = stepBottomDockOpenState(dockState, "click_outside", { heldOpen: true });
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: true });
+  dockState = stepBottomDockOpenState(dockState, "dismiss", { heldOpen: true });
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
+
   // Full non-truncated timeline item summary (no 14-char hard slice)
   const fullSummary = formatTimelineItemSummary(
     "- [decision:#d-305] @time:2026-06-28 立即冻结算力二期预付款并启动第三方穿行审计",

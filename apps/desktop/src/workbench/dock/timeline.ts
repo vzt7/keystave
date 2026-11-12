@@ -1023,6 +1023,26 @@ function renderTimelineMoreMenuContent(menuEl: HTMLElement): void {
   const pivotCount = countTimelineMilestones(wb.timelinePoints);
   const kfOn = wb.timelineKeyframesOnly;
   const followOn = wb.timelineFollowCamera;
+  const structSig = `${wb.currentLang}|${pivotCount}`;
+  const existingKfItem = menuEl.querySelector<HTMLElement>('[data-timeline-more-item="keyframes"]');
+  const existingFollowItem = menuEl.querySelector<HTMLElement>(
+    '[data-timeline-more-item="follow-camera"]',
+  );
+
+  // Update toggle states in place when locale and milestone count are unchanged so a click inside
+  // `#timeline-more-menu` never detaches `ev.target` (PIT-47) and switch animations run smoothly.
+  if (menuEl.dataset.renderedStructSig === structSig && existingKfItem && existingFollowItem) {
+    existingKfItem.classList.toggle("is-on", kfOn);
+    existingKfItem.setAttribute("aria-checked", kfOn ? "true" : "false");
+    existingKfItem.querySelector(".tl-more-switch")?.classList.toggle("is-on", kfOn);
+
+    existingFollowItem.classList.toggle("is-on", followOn);
+    existingFollowItem.setAttribute("aria-checked", followOn ? "true" : "false");
+    existingFollowItem.querySelector(".tl-more-switch")?.classList.toggle("is-on", followOn);
+    return;
+  }
+
+  menuEl.dataset.renderedStructSig = structSig;
   menuEl.innerHTML = `
     <div class="tl-more-menu-header">${escapeHtml(t("timeline.moreHeader"))}</div>
     <button type="button" class="tl-more-item ${kfOn ? "is-on" : ""}" role="menuitemcheckbox" aria-checked="${kfOn ? "true" : "false"}" data-timeline-more-item="keyframes">

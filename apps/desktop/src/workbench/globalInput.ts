@@ -9,7 +9,7 @@ import {
   getCurrentCanvasSelectionState,
   syncCanvasSelectionState,
 } from "./canvas/selection.ts";
-import { hideSidebarHoverTooltip } from "./core/dom.ts";
+import { eventTargetsElement, hideSidebarHoverTooltip } from "./core/dom.ts";
 import { closeAllKsModals } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
@@ -39,7 +39,6 @@ import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
 /** Clicking outside closes the AI-convert popover, the what-if confirmation and the bottom dock. */
 export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): void {
-  const aeonDockEl = document.getElementById("aeon-scrubber-dock");
   document.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (aiConvert.isOpen()) {
@@ -51,19 +50,20 @@ export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): vo
     if (isSourceExtractConfirmPopoverOpen()) {
       const popEl = document.getElementById("source-extract-confirm-popover");
       const clickedExtractTrigger = target?.closest("#extract-source-to-case-btn");
-      if (target && !popEl?.contains(target) && !clickedExtractTrigger) {
+      if (target && !eventTargetsElement(ev, popEl) && !clickedExtractTrigger) {
         closeSourceExtractConfirmPopover("close");
       }
     }
     if (wb.whatIfConfirmPopoverState.isOpen) {
       const popEl = document.getElementById("whatif-confirm-popover");
       const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
-      if (target && !popEl?.contains(target) && !clickedTrigger) {
+      if (target && !eventTargetsElement(ev, popEl) && !clickedTrigger) {
         closeWhatIfConfirmPopover("dismiss");
       }
     }
     if (!wb.bottomDockOpenState.isOpen && !wb.bottomDockOpenState.pinnedByClick) return;
-    if (target && aeonDockEl?.contains(target)) {
+    const aeonDockEl = document.getElementById("aeon-scrubber-dock");
+    if (eventTargetsElement(ev, aeonDockEl)) {
       return;
     }
     clearBottomDockHoverCloseTimer();

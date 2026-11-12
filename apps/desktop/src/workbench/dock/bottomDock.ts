@@ -63,11 +63,22 @@ export function setActiveBottomDockTab(tabId: string) {
   wb.pluginHost?.refreshActiveDynamicPanels();
 }
 
-export function applyBottomDockOpenState(action: BottomDockOpenAction) {
-  wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, action);
-  if (!wb.bottomDockOpenState.isOpen && wb.whatIfConfirmPopoverState.isOpen) {
-    closeWhatIfConfirmPopover("dismiss");
-  }
+export function isTimelineDockHoldActive(): boolean {
+  if (wb.timelinePlaying || wb.timelineMoreMenuOpen) return true;
+  const activeScrubberTs =
+    wb.pendingScrubberTimestamp !== undefined
+      ? wb.pendingScrubberTimestamp
+      : (wb.SNAP?.scrubber_timestamp ?? null);
+  return activeScrubberTs !== null;
+}
+
+export function isBottomDockHeldOpen(): boolean {
+  return wb.bottomDockPluginHeld || isTimelineDockHoldActive();
+}
+
+export function syncBottomDockDomAttributes(): void {
+  if (typeof document === "undefined") return;
+  const heldOpen = isBottomDockHeldOpen();
   const dockEl = document.getElementById("aeon-scrubber-dock");
   if (dockEl) {
     dockEl.setAttribute("data-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
@@ -75,15 +86,34 @@ export function applyBottomDockOpenState(action: BottomDockOpenAction) {
       "data-dock-pinned",
       wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
     );
+    dockEl.setAttribute("data-dock-held", heldOpen ? "true" : "false");
   }
   const graphPane = document.getElementById("ks-graph-pane");
   if (graphPane) {
     graphPane.setAttribute("data-bottom-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
   }
+}
+
+export function setBottomDockPluginHeld(held: boolean): void {
+  wb.bottomDockPluginHeld = held;
+  syncBottomDockDomAttributes();
+}
+
+export function applyBottomDockOpenState(action: BottomDockOpenAction) {
+  const wasOpen = wb.bottomDockOpenState.isOpen;
+  const heldOpen = isBottomDockHeldOpen();
+  wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, action, { heldOpen });
   if (!wb.bottomDockOpenState.isOpen) {
+    if (wb.whatIfConfirmPopoverState.isOpen) {
+      closeWhatIfConfirmPopover("dismiss");
+    }
     hideTimelineHoverPopover();
     closeTimelineMoreMenu();
-  } else if (wb.activeBottomDockTab === "timeline") {
+  }
+  syncBottomDockDomAttributes();
+  // Re-measure the timeline ruler only on a closed -> open transition so inside clicks never
+  // rebuild child menus or ticks mid-gesture (PIT-47).
+  if (!wasOpen && wb.bottomDockOpenState.isOpen && wb.activeBottomDockTab === "timeline") {
     refreshTimelineRulerLayout();
   }
 }

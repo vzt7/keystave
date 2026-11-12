@@ -2,6 +2,7 @@ import { Icons } from "../icons.ts";
 import type { WorkbenchSnapshot } from "../types.ts";
 import {
   type CanvasNodeDecoratorResult,
+  type Disposable,
   type KeystavePluginDefinition,
   type NodeRiskAssessment,
   type RiskEvaluationThresholds,
@@ -136,17 +137,27 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       const evalRisks = (snap: WorkbenchSnapshot, lang: "zh" | "en") =>
         evaluateSceneRiskAssessments(snap, lang, getCurrentThresholds());
 
+      let dockFilterHold: Disposable | null = null;
+      const releaseDockFilterHold = () => {
+        if (dockFilterHold) {
+          dockFilterHold.dispose();
+          dockFilterHold = null;
+        }
+      };
+
       const isRadarSpotlightCurrentlyActive = (): boolean => {
         if (!radarSpotlightActive) return false;
         if (ctx.canvas.isSpotlightOwner && !ctx.canvas.isSpotlightOwner()) {
           radarSpotlightActive = false;
           activeRiskFilter = "all";
+          releaseDockFilterHold();
           return false;
         }
         const currentSpot = ctx.canvas.getSpotlight();
         if (!currentSpot) {
           radarSpotlightActive = false;
           activeRiskFilter = "all";
+          releaseDockFilterHold();
           return false;
         }
         return true;
@@ -257,6 +268,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
         if (mode === "all") {
           radarSpotlightActive = false;
+          releaseDockFilterHold();
           ctx.canvas.setSpotlight(null);
           ctx.ui.refreshPanels();
           if (announceToast) {
@@ -270,6 +282,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
         if (resolved.spotlightIds.length === 0) {
           radarSpotlightActive = false;
+          releaseDockFilterHold();
           ctx.canvas.setSpotlight(null);
           ctx.ui.refreshPanels();
           if (announceToast) {
@@ -502,6 +515,11 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                 e.stopPropagation();
                 const mode = btn.dataset.riskDockFilter as RiskFilterMode;
                 applyRiskFilterSpotlight(mode, true);
+                if (radarSpotlightActive) {
+                  dockFilterHold ??= ctx.ui.holdBottomDockOpen();
+                } else {
+                  releaseDockFilterHold();
+                }
               });
             });
 
@@ -511,6 +529,9 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               e.stopPropagation();
               ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
             });
+        },
+        onClose: () => {
+          releaseDockFilterHold();
         },
       });
 

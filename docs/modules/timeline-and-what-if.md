@@ -1,7 +1,7 @@
 # Timeline & What-If
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: `workbench.test.ts`: dock markup and open-state machine, timeline points from the scene, timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
+- **Tests**: `workbench.test.ts`: dock markup and open-state machine, timeline points from the scene, 3-tier LOD and cursor-anchored wheel zoom / pan, non-overlapping sparse labels, Shift fine scrubbing, milestone stepping and adaptive playback, timeline tick mapping and playhead, the canvas's scrubber filter, the create-what-if pivot, what-if view and confirm-popover state machines, fallback branch palette separation, swimlane layout and drag, focus profile, auto-framing, cloned-baseline dedup, temporal morph.
 - **Related**:
   - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
   - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
@@ -23,7 +23,7 @@ The bottom dock under the canvas has two tabs. **Timeline** (时间轴) replays 
 5. **Mainline positions never depend on branches.** `computeTerritoryNodeOffsets` solves `main` nodes on their own and only then places branch nodes in swimlanes below, so creating, switching or comparing branches never moves a mainline node.
 6. **The HUD never edits `main` to show a branch.** The status overlay (`filterAndOverlayCounterfactualScene`) returns copies of the nodes; the branch rules themselves (SQLite only, never written to `.md`) are in [storage-and-schema.md](../architecture/storage-and-schema.md).
 7. **Branch colors stay apart from status colors and mainline accents.** They come from the theme's `branch.palette` ([canvas-themes.md §6.2–6.3](canvas-themes.md)); `workbench.test.ts` checks the fallback `WHAT_IF_BRANCH_PALETTES` against the status colors, the mainline accents and each other with the §6.2 thresholds.
-8. **Timeline cells map 1:1 to pointer position**: index `resolveTimelineTickIndexFromRatio` (`floor(ratio * N)`), playhead at the cell center (`computeTimelinePlayheadLeftPct`), columns `repeat(N, minmax(0, 1fr))`, track fixed at 52px with summaries clamped to two lines ([PIT-18](../engineering/pitfalls-playbook.md)).
+8. **Timeline slots map 1:1 to pointer position across zoom and LOD tiers**: pointer ratios map through `resolveTimelineTickIndexFromViewport` (`resolveTimelineTickIndexFromRatio`, `floor(ratio * N)`, at `1×`), the playhead sits at the slot center (`computeTimelinePlayheadLeftPct`), the track stays fixed at 52px, and columns adapt by width across `full` (two-line summaries), `compact` (date + density bars) and `spectrum` (high-DPI histogram + sparse non-overlapping labels) ([PIT-18](../engineering/pitfalls-playbook.md)).
 9. **Dialogs are `.ks-modal-backdrop` modals or the confirm popover**, never native prompts (AGENTS.md §1).
 
 ## 2. Bottom dock
@@ -51,28 +51,37 @@ Markup lives in `index.html` under `#aeon-scrubber-dock`; `wireBottomDock` (`bot
 
 ## 3. Timeline
 
-### 3.1 Points and ruler
+### 3.1 Points, LOD tiers and ruler
 
-`renderAeonTimelineRuler(scrubber_timestamp)` runs on every snapshot (`workspaceSync.ts`) and rebuilds `wb.timelinePoints` with `buildTimelinePoints`, from the scene's nodes alone (all branches included):
+`renderAeonTimelineRuler(scrubber_timestamp)` runs on every snapshot (`workspaceSync.ts`) and memoizes `wb.timelinePoints` via `buildTimelinePoints`, from the scene's nodes alone (all branches included):
 
 - one point per day (`YYYY-MM-DD`) on which a node happened (`event_time`, else `recorded_at`) or was invalidated (`invalidated_at`), oldest first. A node with no date at all (`recorded_at` `1970-01-01`) gets no point of its own;
 - a final live point (`date: null`, label 最新 / Latest).
 
 Each dated point counts facts, decisions (`decision` + `outcome`), other nodes, and invalidations. Its summary is the first node's content without its id and `@` tokens (`formatTimelineItemSummary`), else 展示当前全部进展与结论. The live point counts every node by the same types, and the `falsified` ones.
 
-`#aeon-timeline-ticks` holds one `.aeon-tick-item` per point (date, density bars, two-line summary); it is rebuilt only when `lastTimelineRulerSignature` changes. Hovering a tick shows `#timeline-hover-popover` with the date, the counts and up to six node chips.
+`resolveTimelineLodTier` (`timelineModel.ts`) picks one of three detail tiers from each slot's live pixel width (`computeTimelineColumnWidthPx`) and writes `data-timeline-lod` on `#kinetic-track-wrap`:
 
-### 3.2 Scrubbing and playback
+- `full` (`>= 108px`): `.aeon-tick-item` columns with date, diamond pip, four density bars, and a two-line summary;
+- `compact` (`42px..108px`): `.aeon-tick-item` columns with stacked date and density bars (no single-character summary wrapping); when zoomed in, only the visible slice (`computeTimelineVisibleIndexRange`) is mounted;
+- `spectrum` (`< 42px`): a high-DPI `.aeon-spectrum-canvas` drawing daily stacked event bars (normalized across dated points) and milestone diamonds for decision / falsification days, paired with non-overlapping major date labels (`computeSparseTimelineLabels`) that snap to month boundaries.
+
+A single delegated pointer handler (`updateTimelineHoverAtClientX`) drives `#timeline-hover-popover` with the date, counts, summary, up to six node chips (plus an overflow count), and—when columns are dense—nearby slice pills and a zoom / fine-scrub hint.
+
+### 3.2 Scrubbing, zoom and playback
 
 | Input | Effect |
 | :--- | :--- |
-| click a tick, or press and drag on `#kinetic-track-wrap` | jump to that point |
-| `#timeline-prev-btn` / `#timeline-next-btn` | one point back / forward |
+| click or drag on `#kinetic-track-wrap` | jump / scrub to the slot under the pointer |
+| `Shift` + drag on `#kinetic-track-wrap` | damped precision scrubbing (`computeFineScrubIndex`, at least `14px` per step) |
+| wheel on `#kinetic-track-wrap` | cursor-anchored zoom (vertical / pinch) or horizontal pan (`stepTimelineWheelViewport`); `Alt`+drag or middle-drag also pans when zoomed |
+| `#timeline-zoom-reset-btn` (or `0` while open) | reset zoom to `1.0×` (`#kinetic-viewport-window` shows the active zoom window on the top rail) |
+| `#timeline-prev-btn` / `#timeline-next-btn`, or `ArrowLeft` / `ArrowRight` | one point back / forward (`Shift` or `#timeline-keyframe-btn` jumps to the adjacent decision / falsification pivot via `findAdjacentTimelineMilestoneIndex`) |
 | click `#time-scrubber-label` | back to the live point |
-| `#timeline-play-btn` (`toggleTimelinePlayback`) | advance one point every `1350 / speed` ms, restarting from the first point when already at the end; stop at the last |
-| `#timeline-speed-btn` | cycle 1.0× / 1.5× / 2.0× |
+| `#timeline-play-btn` (`toggleTimelinePlayback`) | advance across points (or pivots when `#timeline-keyframe-btn` is active) using adaptive dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
+| `#timeline-speed-btn` | cycle 1.0× / 1.5× / 2.0× / 4.0× |
 
-Any manual move stops playback. `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that only holds the index. `applyScrubberIndex(idx)` clamps the index, moves the fill and thumb, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and calls `set_scrubber_timestamp` with the date or `null`. The host keeps the timestamp in its scene view and resets it to live when the project changes; it filters nothing, it only counts.
+Any manual move stops playback. `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index. `applyScrubberIndex(idx)` deduplicates identical steps, keeps zoomed viewports following stepped indices (`ensureTimelineIndexVisible`), moves the fill and thumb, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and coalesces `set_scrubber_timestamp` through a single-flight queue (`pendingScrubberTimestamp`) so rapid dragging never rubber-bands. The host keeps the timestamp in its scene view and resets it to live when the project changes; it filters nothing, it only counts.
 
 ### 3.3 Summary strip
 
@@ -196,8 +205,9 @@ For `branch` and `compare-all`, a canvas scoped to one file switches to project 
 | [`bottomDock.ts`](../../apps/desktop/src/workbench/dock/bottomDock.ts) | `setActiveBottomDockTab`, `applyBottomDockOpenState` |
 | [`bottomDockControls.ts`](../../apps/desktop/src/workbench/dock/bottomDockControls.ts) | `wireBottomDock`: hover / click wiring, 130 ms close timer, tab clicks and wheel, slider observers |
 | [`dockTabSlider.ts`](../../apps/desktop/src/workbench/dock/dockTabSlider.ts) | tab indicator position and scroll-into-view |
-| [`timeline.ts`](../../apps/desktop/src/workbench/dock/timeline.ts) | timeline points, ruler, hover popover, `applyScrubberIndex`, playback, slice pulse |
-| [`timelineControls.ts`](../../apps/desktop/src/workbench/dock/timelineControls.ts) | `wireTimelineControls`: track scrubbing and transport buttons |
+| [`timelineModel.ts`](../../apps/desktop/src/workbench/dock/timelineModel.ts) | pure LOD tiers, cursor-anchored wheel zoom / pan, sparse labels, fine scrubbing, milestone stepping, adaptive playback |
+| [`timeline.ts`](../../apps/desktop/src/workbench/dock/timeline.ts) | timeline points, multi-LOD ruler and spectrum canvas, hover popover, `applyScrubberIndex`, playback, slice pulse |
+| [`timelineControls.ts`](../../apps/desktop/src/workbench/dock/timelineControls.ts) | `wireTimelineControls`: track scrubbing, wheel zoom / pan, Shift fine scrub, transport and pivot controls |
 | [`whatIfModel.ts`](../../apps/desktop/src/workbench/dock/whatIfModel.ts) | resolved branch details, branch order, visual tokens, focus context, display names |
 | [`whatIfDock.ts`](../../apps/desktop/src/workbench/dock/whatIfDock.ts) | `renderWhatIfBottomDock`, branch cards, confirm popover, sandbox bar |
 | [`whatIfControls.ts`](../../apps/desktop/src/workbench/dock/whatIfControls.ts) | Layer 2 buttons, create-branch and step form submits |

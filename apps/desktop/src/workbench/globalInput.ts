@@ -14,6 +14,7 @@ import { closeAllKsModals } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
 import { clearBottomDockHoverCloseTimer } from "./dock/bottomDockControls.ts";
+import { resetTimelineViewportZoom, stepTimelineBy } from "./dock/timeline.ts";
 import { closeWhatIfConfirmPopover } from "./dock/whatIfDock.ts";
 import {
   closeRightDrawer,
@@ -122,6 +123,23 @@ export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
     ) {
       ev.preventDefault();
       void popJumpReturnPoint();
+    } else if (
+      !mod &&
+      !ev.altKey &&
+      wb.bottomDockOpenState.isOpen &&
+      wb.activeBottomDockTab === "timeline" &&
+      (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || (ev.key === "0" && !ev.shiftKey && wb.timelineZoom > 1.015)) &&
+      !document.querySelector(".ks-modal-backdrop.open") &&
+      !(ev.target as HTMLElement | null)?.closest?.(
+        'input, textarea, select, .cm-editor, [contenteditable="true"]',
+      )
+    ) {
+      ev.preventDefault();
+      if (ev.key === "0") {
+        resetTimelineViewportZoom();
+      } else {
+        stepTimelineBy(ev.key === "ArrowLeft" ? -1 : 1, ev.shiftKey, false);
+      }
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
       if (wb.systemTrayUiState.trayMenuOpen) {

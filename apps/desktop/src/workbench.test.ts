@@ -9408,3 +9408,131 @@ test("3D right-click pan followed by left-click orbit locks pivot with zero fram
     }
   }
 });
+
+test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-overlapping sparse labels, Shift fine scrub, milestone stepping, and adaptive playback", async () => {
+  const {
+    computeTimelineColumnWidthPx,
+    resolveTimelineLodTier,
+    stepTimelineWheelViewport,
+    resolveTimelineTickIndexFromViewport,
+    ensureTimelineIndexVisible,
+    computeTimelineVisibleIndexRange,
+    computeFineScrubIndex,
+    findAdjacentTimelineMilestoneIndex,
+    computeTimelinePlaybackStepDelayMs,
+    computeSparseTimelineLabels,
+  } = await import("./workbench/dock/timelineModel.ts");
+  const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
+
+  // 0. Zero gradients in bottom-dock.css and new transport/viewport controls in index.html
+  assert.doesNotMatch(bottomDockCss, /(?:linear|radial|conic)-gradient\s*\(/i);
+  assert.ok(INDEX_HTML.includes('id="timeline-keyframe-btn"'));
+  assert.ok(INDEX_HTML.includes('id="timeline-zoom-reset-btn"'));
+  assert.ok(INDEX_HTML.includes('id="kinetic-viewport-window"'));
+
+  // 1. 3-tier LOD resolves cleanly from live column width (`full` >= 108px, `compact` 42..108px, `spectrum` < 42px)
+  assert.equal(resolveTimelineLodTier(computeTimelineColumnWidthPx(5, 720, 1)), "full");
+  assert.equal(resolveTimelineLodTier(computeTimelineColumnWidthPx(12, 720, 1)), "compact");
+  assert.equal(resolveTimelineLodTier(computeTimelineColumnWidthPx(180, 720, 1)), "spectrum");
+
+  // 2. Cursor-anchored wheel zoom keeps the point under the cursor fixed and transitions spectrum -> compact -> full
+  const totalCount = 180;
+  const viewportW = 720;
+  const anchorRatio = 0.68;
+  const initialIdx = resolveTimelineTickIndexFromViewport(anchorRatio, totalCount, 1, 0);
+  const initialWorld = anchorRatio;
+
+  let vp = { zoom: 1, panRatio: 0 };
+  for (let step = 0; step < 18; step++) {
+    vp = stepTimelineWheelViewport(vp, {
+      deltaX: 0,
+      deltaY: -120,
+      anchorViewportRatio: anchorRatio,
+      totalCount,
+      viewportWidthPx: viewportW,
+    });
+    const worldUnderAnchor = vp.panRatio + anchorRatio / vp.zoom;
+    assert.ok(
+      Math.abs(worldUnderAnchor - initialWorld) < 1e-6,
+      `cursor world anchor drifted at zoom=${vp.zoom}`,
+    );
+    assert.equal(
+      resolveTimelineTickIndexFromViewport(anchorRatio, totalCount, vp.zoom, vp.panRatio),
+      initialIdx,
+    );
+  }
+  assert.equal(
+    resolveTimelineLodTier(computeTimelineColumnWidthPx(totalCount, viewportW, vp.zoom)),
+    "full",
+    "zooming in on 180 days reaches full L0 summary cards",
+  );
+
+  // Horizontal pan moves within bounds, and stepping to an offscreen index brings it cleanly into view
+  const pannedLeft = stepTimelineWheelViewport(vp, {
+    deltaX: -900,
+    deltaY: 0,
+    anchorViewportRatio: 0.5,
+    totalCount,
+    viewportWidthPx: viewportW,
+  });
+  assert.ok(pannedLeft.panRatio < vp.panRatio);
+  const followed = ensureTimelineIndexVisible(pannedLeft, totalCount - 1, totalCount, viewportW);
+  const visRange = computeTimelineVisibleIndexRange(totalCount, followed.zoom, followed.panRatio);
+  assert.equal(visRange.endIdx, totalCount - 1);
+
+  // 3. Sparse date ruler on a 240-day project never overlaps labels and preserves the live endpoint
+  const densePoints = Array.from({ length: 240 }, (_, idx) => {
+    const month = String(Math.floor(idx / 28) + 1).padStart(2, "0");
+    const day = String((idx % 28) + 1).padStart(2, "0");
+    return {
+      date: `2026-${month}-${day}` as string | null,
+      label: `${month}-${day}`,
+      summary: `Day ${idx}`,
+      factCount: 1,
+      noteCount: idx % 3 === 0 ? 2 : 0,
+      decisionCount: idx === 45 || idx === 130 ? 1 : 0,
+      falsifiedCount: idx === 92 ? 1 : 0,
+      nodeIds: [`#f-${idx}`],
+    };
+  });
+  densePoints.push({
+    date: null,
+    label: "最新",
+    summary: "All",
+    factCount: 240,
+    noteCount: 160,
+    decisionCount: 2,
+    falsifiedCount: 1,
+    nodeIds: ["ALL"],
+  });
+
+  const sparse = computeSparseTimelineLabels(densePoints, viewportW, 1, 0, 72);
+  assert.ok(sparse.length >= 5 && sparse.length <= 12);
+  assert.equal(sparse[sparse.length - 1]?.label, "最新");
+  for (let i = 1; i < sparse.length; i++) {
+    const prevPx = (sparse[i - 1]!.leftPct / 100) * viewportW;
+    const currPx = (sparse[i]!.leftPct / 100) * viewportW;
+    assert.ok(
+      currPx - prevPx >= 72 * 0.85,
+      `sparse labels overlapped: ${prevPx}px vs ${currPx}px`,
+    );
+  }
+
+  // 4. Precision Shift+drag requires >= 14px per single-day step even when columns are 3px wide
+  assert.equal(computeFineScrubIndex(100, 5, 3, densePoints.length), 100);
+  assert.equal(computeFineScrubIndex(100, 15, 3, densePoints.length), 101);
+  assert.equal(computeFineScrubIndex(100, -28, 3, densePoints.length), 98);
+
+  // 5. Milestone stepping jumps directly across decision (45, 130) and falsification (92) pivots
+  assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 0, 1), 45);
+  assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 45, 1), 92);
+  assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 92, 1), 130);
+  assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 130, 1), densePoints.length - 1);
+  assert.equal(findAdjacentTimelineMilestoneIndex(densePoints, 130, -1), 92);
+
+  // 6. Adaptive playback compresses quiet days on dense timelines and dwells longer on pivots
+  const quietDelay = computeTimelinePlaybackStepDelayMs(densePoints, 10, 1.0, false);
+  const pivotDelay = computeTimelinePlaybackStepDelayMs(densePoints, 92, 1.0, false);
+  assert.ok(quietDelay < 300, `dense quiet day delay (${quietDelay}ms) is compressed below 1350ms`);
+  assert.ok(pivotDelay > quietDelay, `pivot day (${pivotDelay}ms) dwells longer than quiet day (${quietDelay}ms)`);
+});

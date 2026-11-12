@@ -104,6 +104,13 @@ export class WorkbenchState {
   timelinePoints: TimelineKeyframePoint[] = [];
   timelinePlaying = false;
   timelinePlaybackSpeed = 1.0;
+  timelineZoom = 1.0;
+  timelinePanRatio = 0.0;
+  timelineKeyframesOnly = false;
+  timelineHoveredIdx = -1;
+  timelineViewportProjectId: string | null = null;
+  /** Latest optimistic scrubber timestamp while a coalesced `set_scrubber_timestamp` IPC is in flight. */
+  pendingScrubberTimestamp: string | null | undefined = undefined;
   lastFrameDt = 1 / 60;
 
   nodeTemporalStateMap = new Map<string, NodeTemporalTransitionState>();

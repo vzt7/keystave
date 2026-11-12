@@ -2,6 +2,7 @@
 import { type BottomDockOpenAction, stepBottomDockOpenState } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
+import { hideTimelineHoverPopover, refreshTimelineRulerLayout } from "./timeline.ts";
 import { closeWhatIfConfirmPopover } from "./whatIfDock.ts";
 
 export function setActiveBottomDockTab(tabId: string) {
@@ -29,6 +30,11 @@ export function setActiveBottomDockTab(tabId: string) {
     });
   if (normalizedTab !== "what-if" && wb.whatIfConfirmPopoverState.isOpen) {
     closeWhatIfConfirmPopover("dismiss");
+  }
+  if (normalizedTab === "timeline") {
+    refreshTimelineRulerLayout();
+  } else {
+    hideTimelineHoverPopover();
   }
   const summaryContainer = document.getElementById("bottom-dock-summary");
   if (summaryContainer) {
@@ -70,6 +76,8 @@ export function applyBottomDockOpenState(action: BottomDockOpenAction) {
     graphPane.setAttribute("data-bottom-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
   }
   if (!wb.bottomDockOpenState.isOpen) {
-    document.getElementById("timeline-hover-popover")?.classList.remove("visible");
+    hideTimelineHoverPopover();
+  } else if (wb.activeBottomDockTab === "timeline") {
+    refreshTimelineRulerLayout();
   }
 }

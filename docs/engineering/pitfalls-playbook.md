@@ -99,7 +99,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-18] Bright dock borders, a playhead offset from the clicked tick, or a growing timeline track
 - **Cause**: An undefined custom property (`var(--border-subtle)` missing from `:root`) makes `border-color` fall back to bright `currentColor`. A clickable range input with `Math.round(ratio * (N - 1))`, `minmax(112px, 1fr)` columns and unclamped tick subtitles misplaced the playhead and grew the track.
-- **Rule**: Define every token in `tokens.css` before use. Ticks use `repeat(N, minmax(0, 1fr))`, `#time-scrubber-input` keeps `pointer-events: none`, pointer ratios map through `resolveTimelineTickIndexFromRatio` (`Math.floor(ratio * N)`), and the track stays `52px` with two-line subtitles ([timeline-and-what-if.md](../modules/timeline-and-what-if.md)).
+- **Rule**: Define every token in `tokens.css` before use. Unzoomed card ticks use `repeat(N, minmax(0, 1fr))` (`full` / `compact` tiers; `< 42px` switches to `spectrum`), `#time-scrubber-input` keeps `pointer-events: none`, pointer ratios map through `resolveTimelineTickIndexFromViewport` / `resolveTimelineTickIndexFromRatio` (`Math.floor(ratio * N)`), and the track stays `52px` with two-line subtitles in `full` mode ([timeline-and-what-if.md](../modules/timeline-and-what-if.md)).
 - **Guard**: `workbench.test.ts` "Unified #scope-toggle-btn …" (tick index and playhead functions); the CSS has none.
 
 ### [PIT-21] Sidebar horizontal scroll stutters, and the sidebar flickers every few seconds

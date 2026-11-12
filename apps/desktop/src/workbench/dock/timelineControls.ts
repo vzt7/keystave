@@ -1,9 +1,22 @@
 import { wb } from "../core/state.ts";
+import { clearBottomDockHoverCloseTimer } from "./bottomDockControls.ts";
 import {
   applyScrubberIndex,
-  resolveTimelineTickIndexFromRatio,
+  clampTimelineViewport,
+  computeFineScrubIndex,
+  computeTimelineColumnWidthPx,
+  getCurrentScrubberIndex,
+  hideTimelineHoverPopover,
+  refreshTimelineRulerLayout,
+  resetTimelineViewportZoom,
+  resolveTimelineTickIndexFromViewport,
+  stepTimelineBy,
+  stepTimelineWheelViewport,
   stopTimelinePlayback,
+  TIMELINE_PLAYBACK_SPEEDS,
+  toggleTimelineKeyframesMode,
   toggleTimelinePlayback,
+  updateTimelineHoverAtClientX,
 } from "./timeline.ts";
 
 export function wireTimelineControls(): void {
@@ -15,79 +28,271 @@ export function wireTimelineControls(): void {
   const nextBtn = document.getElementById("timeline-next-btn");
   const playBtn = document.getElementById("timeline-play-btn");
   const speedBtn = document.getElementById("timeline-speed-btn");
+  const keyframeBtn = document.getElementById("timeline-keyframe-btn");
+  const zoomResetBtn = document.getElementById("timeline-zoom-reset-btn");
 
   if (scrubber) {
-    scrubber.oninput = () => {
+    scrubber.addEventListener("input", () => {
       stopTimelinePlayback();
       const idx = Number(scrubber.value);
-      applyScrubberIndex(idx, false);
-    };
+      applyScrubberIndex(idx, false, { keepInView: true });
+    });
   }
   if (scrubberLabel) {
-    scrubberLabel.onclick = () => {
+    scrubberLabel.addEventListener("click", () => {
       stopTimelinePlayback();
-      applyScrubberIndex(wb.timelinePoints.length - 1, true);
-    };
+      applyScrubberIndex(wb.timelinePoints.length - 1, true, { keepInView: true });
+    });
   }
+
   let isScrubbingTimelineTrack = false;
-  const scrubTrackAtClientX = (clientX: number, announceToast: boolean) => {
+  let isPanningTimelineTrack = false;
+  let isPointerInsideTrack = false;
+  let isFineScrubActive = false;
+  let fineDragAnchorX = 0;
+  let fineDragAnchorIdx = 0;
+  let panDragStartX = 0;
+  let panDragStartRatio = 0;
+  let wheelPanningClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const markTransientPanning = () => {
+    if (!trackWrap) return;
+    trackWrap.setAttribute("data-timeline-panning", "true");
+    if (wheelPanningClearTimer) clearTimeout(wheelPanningClearTimer);
+    wheelPanningClearTimer = setTimeout(() => {
+      wheelPanningClearTimer = null;
+      if (!isPanningTimelineTrack) {
+        trackWrap.removeAttribute("data-timeline-panning");
+      }
+    }, 140);
+  };
+
+  const scrubDirectAtClientX = (clientX: number, announceToast: boolean) => {
     if (!trackWrap || wb.timelinePoints.length === 0) return;
     const r = trackWrap.getBoundingClientRect();
     if (r.width <= 0) return;
-    const idx = resolveTimelineTickIndexFromRatio(
+    const idx = resolveTimelineTickIndexFromViewport(
       (clientX - r.left) / r.width,
       wb.timelinePoints.length,
+      wb.timelineZoom,
+      wb.timelinePanRatio,
     );
     stopTimelinePlayback();
-    applyScrubberIndex(idx, announceToast);
+    applyScrubberIndex(idx, announceToast, { keepInView: false });
   };
+
   if (trackWrap) {
+    trackWrap.addEventListener("mouseenter", () => {
+      isPointerInsideTrack = true;
+    });
+
+    trackWrap.addEventListener("mouseleave", () => {
+      isPointerInsideTrack = false;
+      if (!isScrubbingTimelineTrack && !isPanningTimelineTrack) {
+        hideTimelineHoverPopover();
+      }
+    });
+
     trackWrap.addEventListener("mousedown", (ev) => {
+      if (wb.timelinePoints.length === 0) return;
+      clearBottomDockHoverCloseTimer();
+      trackWrap.focus({ preventScroll: true });
+
+      // Middle-drag or Alt+drag pans when zoomed in.
+      if (ev.button === 1 || (ev.button === 0 && ev.altKey && wb.timelineZoom > 1.015)) {
+        ev.preventDefault();
+        isPanningTimelineTrack = true;
+        panDragStartX = ev.clientX;
+        panDragStartRatio = wb.timelinePanRatio;
+        trackWrap.setAttribute("data-timeline-panning", "true");
+        return;
+      }
+
       if (ev.button !== 0) return;
       isScrubbingTimelineTrack = true;
-      scrubTrackAtClientX(ev.clientX, false);
+      trackWrap.setAttribute("data-timeline-scrubbing", "true");
+
+      if (ev.shiftKey) {
+        // Shift+drag starts precision jog-scrubbing anchored at the current slice without jumping.
+        isFineScrubActive = true;
+        fineDragAnchorX = ev.clientX;
+        fineDragAnchorIdx = getCurrentScrubberIndex();
+        stopTimelinePlayback();
+      } else {
+        isFineScrubActive = false;
+        scrubDirectAtClientX(ev.clientX, false);
+      }
     });
+
     trackWrap.addEventListener("mousemove", (ev) => {
       const r = trackWrap.getBoundingClientRect();
       if (trackGhost && r.width > 0) {
         const pct = Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100));
         trackGhost.style.left = `${pct}%`;
       }
-      if (isScrubbingTimelineTrack) {
-        scrubTrackAtClientX(ev.clientX, false);
+      if (!isScrubbingTimelineTrack && !isPanningTimelineTrack) {
+        updateTimelineHoverAtClientX(ev.clientX);
       }
     });
+
+    trackWrap.addEventListener(
+      "wheel",
+      (ev) => {
+        if (wb.timelinePoints.length <= 1) return;
+        const r = trackWrap.getBoundingClientRect();
+        if (r.width <= 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        clearBottomDockHoverCloseTimer();
+
+        const anchorViewportRatio = (ev.clientX - r.left) / r.width;
+        const nextVp = stepTimelineWheelViewport(
+          { zoom: wb.timelineZoom, panRatio: wb.timelinePanRatio },
+          {
+            deltaX: ev.deltaX,
+            deltaY: ev.deltaY,
+            ctrlKey: ev.ctrlKey,
+            shiftKey: ev.shiftKey,
+            anchorViewportRatio,
+            totalCount: wb.timelinePoints.length,
+            viewportWidthPx: r.width,
+          },
+        );
+        if (
+          Math.abs(nextVp.zoom - wb.timelineZoom) > 1e-5 ||
+          Math.abs(nextVp.panRatio - wb.timelinePanRatio) > 1e-6
+        ) {
+          wb.timelineZoom = nextVp.zoom;
+          wb.timelinePanRatio = nextVp.panRatio;
+          markTransientPanning();
+          refreshTimelineRulerLayout();
+          updateTimelineHoverAtClientX(ev.clientX);
+        }
+      },
+      { passive: false },
+    );
+
+    window.addEventListener("mousemove", (ev) => {
+      if (isPanningTimelineTrack) {
+        const r = trackWrap.getBoundingClientRect();
+        if (r.width <= 0 || wb.timelineZoom <= 1.015) return;
+        const dx = ev.clientX - panDragStartX;
+        const nextVp = clampTimelineViewport(
+          {
+            zoom: wb.timelineZoom,
+            panRatio: panDragStartRatio - dx / (r.width * wb.timelineZoom),
+          },
+          wb.timelinePoints.length,
+          r.width,
+        );
+        if (Math.abs(nextVp.panRatio - wb.timelinePanRatio) > 1e-6) {
+          wb.timelinePanRatio = nextVp.panRatio;
+          refreshTimelineRulerLayout();
+        }
+        return;
+      }
+
+      if (!isScrubbingTimelineTrack) return;
+      const r = trackWrap.getBoundingClientRect();
+      if (r.width <= 0 || wb.timelinePoints.length === 0) return;
+
+      if (trackGhost) {
+        const pct = Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100));
+        trackGhost.style.left = `${pct}%`;
+      }
+
+      if (ev.shiftKey) {
+        if (!isFineScrubActive) {
+          isFineScrubActive = true;
+          fineDragAnchorX = ev.clientX;
+          fineDragAnchorIdx = getCurrentScrubberIndex();
+        }
+        const colW = computeTimelineColumnWidthPx(
+          wb.timelinePoints.length,
+          r.width,
+          wb.timelineZoom,
+        );
+        const fineIdx = computeFineScrubIndex(
+          fineDragAnchorIdx,
+          ev.clientX - fineDragAnchorX,
+          colW,
+          wb.timelinePoints.length,
+        );
+        stopTimelinePlayback();
+        applyScrubberIndex(fineIdx, false, { keepInView: true });
+      } else {
+        isFineScrubActive = false;
+        scrubDirectAtClientX(ev.clientX, false);
+      }
+      updateTimelineHoverAtClientX(ev.clientX);
+    });
+
     window.addEventListener("mouseup", () => {
-      isScrubbingTimelineTrack = false;
+      if (isScrubbingTimelineTrack) {
+        isScrubbingTimelineTrack = false;
+        isFineScrubActive = false;
+        trackWrap.removeAttribute("data-timeline-scrubbing");
+        if (!isPointerInsideTrack) {
+          hideTimelineHoverPopover();
+        }
+      }
+      if (isPanningTimelineTrack) {
+        isPanningTimelineTrack = false;
+        trackWrap.removeAttribute("data-timeline-panning");
+        if (!isPointerInsideTrack) {
+          hideTimelineHoverPopover();
+        }
+      }
+    });
+
+    if (typeof ResizeObserver !== "undefined") {
+      let lastObservedWidth = 0;
+      const trackRo = new ResizeObserver((entries) => {
+        const w = Math.round(entries[0]?.contentRect.width ?? trackWrap.clientWidth);
+        if (w > 0 && w !== lastObservedWidth) {
+          lastObservedWidth = w;
+          refreshTimelineRulerLayout();
+        }
+      });
+      trackRo.observe(trackWrap);
+    }
+  }
+
+  if (prevBtn) {
+    prevBtn.addEventListener("click", (ev) => {
+      stepTimelineBy(-1, ev.shiftKey || ev.altKey, true);
     });
   }
-  if (prevBtn) {
-    prevBtn.onclick = () => {
-      stopTimelinePlayback();
-      const cur = scrubber ? Number(scrubber.value) : wb.timelinePoints.length - 1;
-      applyScrubberIndex(Math.max(0, cur - 1), true);
-    };
-  }
   if (nextBtn) {
-    nextBtn.onclick = () => {
-      stopTimelinePlayback();
-      const cur = scrubber ? Number(scrubber.value) : 0;
-      applyScrubberIndex(Math.min(wb.timelinePoints.length - 1, cur + 1), true);
-    };
+    nextBtn.addEventListener("click", (ev) => {
+      stepTimelineBy(1, ev.shiftKey || ev.altKey, true);
+    });
   }
   if (playBtn) {
-    playBtn.onclick = () => toggleTimelinePlayback();
+    playBtn.addEventListener("click", () => toggleTimelinePlayback());
   }
   if (speedBtn) {
-    speedBtn.onclick = () => {
-      const speeds = [1.0, 1.5, 2.0];
-      const nextIdx = (speeds.indexOf(wb.timelinePlaybackSpeed) + 1) % speeds.length;
-      wb.timelinePlaybackSpeed = speeds[nextIdx];
+    speedBtn.addEventListener("click", () => {
+      const curIdx = TIMELINE_PLAYBACK_SPEEDS.indexOf(
+        wb.timelinePlaybackSpeed as (typeof TIMELINE_PLAYBACK_SPEEDS)[number],
+      );
+      const nextIdx = (curIdx + 1) % TIMELINE_PLAYBACK_SPEEDS.length;
+      wb.timelinePlaybackSpeed = TIMELINE_PLAYBACK_SPEEDS[nextIdx]!;
       speedBtn.textContent = `${wb.timelinePlaybackSpeed.toFixed(1)}×`;
       if (wb.timelinePlaying) {
         stopTimelinePlayback();
         toggleTimelinePlayback();
       }
-    };
+    });
+  }
+  if (keyframeBtn) {
+    keyframeBtn.addEventListener("click", () => {
+      toggleTimelineKeyframesMode();
+    });
+  }
+  if (zoomResetBtn) {
+    zoomResetBtn.addEventListener("click", () => {
+      resetTimelineViewportZoom();
+    });
   }
 }

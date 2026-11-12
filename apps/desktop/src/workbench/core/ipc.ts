@@ -244,10 +244,14 @@ export async function callIpcResult(
     if ("scrubber_timestamp" in slim) {
       const nextTs =
         typeof slim.scrubber_timestamp === "string" ? slim.scrubber_timestamp : null;
-      if ((wb.SNAP.scrubber_timestamp ?? null) !== nextTs) {
+      const effectiveTs =
+        command === "set_scrubber_timestamp" && wb.pendingScrubberTimestamp !== undefined
+          ? wb.pendingScrubberTimestamp
+          : nextTs;
+      if ((wb.SNAP.scrubber_timestamp ?? null) !== effectiveTs) {
         uiFieldChanged = true;
       }
-      wb.SNAP.scrubber_timestamp = nextTs;
+      wb.SNAP.scrubber_timestamp = effectiveTs;
     }
     if ("highlighted_entity" in slim) {
       const nextEntity =

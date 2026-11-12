@@ -435,23 +435,29 @@
               <div class="aeon-dock-layer-content-inner">
                 <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" role="tabpanel" data-bottom-dock-panel="timeline">
                   <div class="timeline-transport-group">
-                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="上一时间节点">
+                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" data-i18n-title="timeline.prevTip" title="上一时间节点（按住 Shift 跳至上一关键拐点）">
                       <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
                     </button>
-                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="自动回放时间演进">
+                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" data-i18n-title="timeline.playTip" title="自动回放时间演进">
                       <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                       <span data-i18n="timeline.play">播放</span>
                     </button>
-                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="下一时间节点">
+                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" data-i18n-title="timeline.nextTip" title="下一时间节点（按住 Shift 跳至下一关键拐点）">
                       <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
                     </button>
-                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="切换回放倍速">1.0×</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" data-i18n-title="timeline.speedTip" title="切换回放倍速">1.0×</button>
+                    <button type="button" class="tl-transport-btn tl-keyframe-btn" id="timeline-keyframe-btn" data-timeline-action="toggle-keyframes" aria-pressed="false" data-i18n-title="timeline.keyframeTip" title="关键拐点模式：步进与回放仅停靠含决策或证伪的节点">
+                      <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 9-9 9-9-9 9-9z"/></svg>
+                      <span data-i18n="timeline.pivots">拐点</span>
+                    </button>
+                    <button type="button" class="tl-transport-btn tl-zoom-reset-btn" id="timeline-zoom-reset-btn" data-timeline-action="reset-zoom" data-i18n-title="timeline.zoomResetTip" title="重置时间轴缩放至全局总览 (1.0×)" hidden>1.0×</button>
                   </div>
 
                   <!-- Recessed Solid Vernier Ruler & Discrete Event Track -->
-                  <div class="kinetic-track-wrap" id="kinetic-track-wrap">
+                  <div class="kinetic-track-wrap" id="kinetic-track-wrap" tabindex="0" data-timeline-lod="full" data-timeline-zoomed="false">
                     <div class="kinetic-track-rail">
                       <div class="kinetic-track-fill" id="kinetic-track-fill"></div>
+                      <div class="kinetic-viewport-window" id="kinetic-viewport-window" hidden></div>
                     </div>
                     <div class="kinetic-track-ghost" id="kinetic-track-ghost"></div>
                     <div class="kinetic-thumb-beacon" id="kinetic-thumb-beacon"></div>

@@ -424,6 +424,8 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    -webkit-user-select: none;
+    user-select: none;
     box-shadow:
       0 20px 48px rgba(0, 0, 0, 0.85),
       0 4px 12px rgba(0, 0, 0, 0.55),
@@ -566,6 +568,8 @@
     background: #060608;
     border: 1px solid #1c1c23;
     isolation: isolate;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-doc-kind-slider {
     position: absolute;
@@ -699,6 +703,8 @@
     padding: 3px;
     margin-bottom: 2px;
     isolation: isolate;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-proj-theme-slider {
     position: absolute;
@@ -778,6 +784,8 @@
     background: transparent;
     color: #d4d4df;
     text-align: left;
+    -webkit-user-select: none;
+    user-select: none;
     cursor: pointer;
     overflow: hidden;
     transition:
@@ -1205,6 +1213,8 @@
     margin-top: 4px;
     padding-top: 14px;
     border-top: 1px solid #1c1c23;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-modal-cancel-btn {
     display: inline-flex;

@@ -81,7 +81,10 @@ A single delegated pointer handler (`updateTimelineHoverAtClientX`) drives `#tim
 | `#timeline-play-btn` (`toggleTimelinePlayback`) | advance across points (or pivots when `#timeline-keyframe-btn` is active) using adaptive dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
 | `#timeline-speed-btn` | cycle 1.0× / 1.5× / 2.0× / 4.0× |
 
-Any manual move stops playback. `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index. `applyScrubberIndex(idx)` deduplicates identical steps, keeps zoomed viewports following stepped indices (`ensureTimelineIndexVisible`), moves the fill and thumb, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and coalesces `set_scrubber_timestamp` through a single-flight queue (`pendingScrubberTimestamp`) so rapid dragging never rubber-bands. The host keeps the timestamp in its scene view and resets it to live when the project changes; it filters nothing, it only counts.
+Any manual move stops playback. Scrubbing and zoomed panning call `preventDefault()` on `mousedown`, lock `body.ks-timeline-dragging` (`ew-resize`, `user-select: none`) and release on both `mouseup` and `window` `blur` ([PIT-46](../engineering/pitfalls-playbook.md)). `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index.
+
+`applyScrubberIndex(idx)` deduplicates identical steps, keeps zoomed viewports following stepped indices (`ensureTimelineIndexVisible`), moves the fill and thumb, primes the temporal morph (§3.4), emits the plugin `temporalChange` event (the date, or `LIVE`), and coalesces `set_scrubber_timestamp` through a single-flight queue (`pendingScrubberTimestamp`) so rapid dragging never rubber-bands.
+The host keeps the timestamp in its scene view and resets it to live when the project changes; it filters nothing, it only counts.
 
 ### 3.3 Summary strip
 

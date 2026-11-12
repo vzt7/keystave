@@ -93,24 +93,44 @@ export function wireTimelineControls(): void {
       }
     });
 
+    const endTimelineTrackGesture = () => {
+      if (!isScrubbingTimelineTrack && !isPanningTimelineTrack) return;
+      isScrubbingTimelineTrack = false;
+      isPanningTimelineTrack = false;
+      isFineScrubActive = false;
+      trackWrap.removeAttribute("data-timeline-scrubbing");
+      trackWrap.removeAttribute("data-timeline-panning");
+      document.body.classList.remove("ks-timeline-dragging");
+      if (!isPointerInsideTrack) {
+        hideTimelineHoverPopover();
+      }
+    };
+
     trackWrap.addEventListener("mousedown", (ev) => {
       if (wb.timelinePoints.length === 0) return;
-      clearBottomDockHoverCloseTimer();
-      trackWrap.focus({ preventScroll: true });
 
       // Middle-drag or Alt+drag pans when zoomed in.
       if (ev.button === 1 || (ev.button === 0 && ev.altKey && wb.timelineZoom > 1.015)) {
         ev.preventDefault();
+        clearBottomDockHoverCloseTimer();
+        trackWrap.focus({ preventScroll: true });
         isPanningTimelineTrack = true;
         panDragStartX = ev.clientX;
         panDragStartRatio = wb.timelinePanRatio;
         trackWrap.setAttribute("data-timeline-panning", "true");
+        document.body.classList.add("ks-timeline-dragging");
         return;
       }
 
       if (ev.button !== 0) return;
+      // Suppress native DOM text/range selection (especially Shift+mousedown extending an earlier
+      // editor or drawer selection across the HUD when dragging or fine-scrubbing, PIT-46).
+      ev.preventDefault();
+      clearBottomDockHoverCloseTimer();
+      trackWrap.focus({ preventScroll: true });
       isScrubbingTimelineTrack = true;
       trackWrap.setAttribute("data-timeline-scrubbing", "true");
+      document.body.classList.add("ks-timeline-dragging");
 
       if (ev.shiftKey) {
         // Shift+drag starts precision jog-scrubbing anchored at the current slice without jumping.
@@ -227,23 +247,8 @@ export function wireTimelineControls(): void {
       updateTimelineHoverAtClientX(ev.clientX);
     });
 
-    window.addEventListener("mouseup", () => {
-      if (isScrubbingTimelineTrack) {
-        isScrubbingTimelineTrack = false;
-        isFineScrubActive = false;
-        trackWrap.removeAttribute("data-timeline-scrubbing");
-        if (!isPointerInsideTrack) {
-          hideTimelineHoverPopover();
-        }
-      }
-      if (isPanningTimelineTrack) {
-        isPanningTimelineTrack = false;
-        trackWrap.removeAttribute("data-timeline-panning");
-        if (!isPointerInsideTrack) {
-          hideTimelineHoverPopover();
-        }
-      }
-    });
+    window.addEventListener("mouseup", endTimelineTrackGesture);
+    window.addEventListener("blur", endTimelineTrackGesture);
 
     if (typeof ResizeObserver !== "undefined") {
       let lastObservedWidth = 0;

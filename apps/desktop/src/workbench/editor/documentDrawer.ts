@@ -195,6 +195,19 @@ export function initPureDocumentDrawerInteractions() {
       requestAnimationFrame(() => wb.editorView?.requestMeasure());
     });
 
+    window.addEventListener("blur", () => {
+      if (!isResizingDrawer) return;
+      const didMove = dragMoved;
+      isResizingDrawer = false;
+      dragMoved = false;
+      editorPane.removeAttribute("data-drawer-resizing");
+      document.body.classList.remove("ks-drawer-resizing");
+      if (didMove) {
+        saveRightDrawerStateToStorage();
+        requestAnimationFrame(() => wb.editorView?.requestMeasure());
+      }
+    });
+
     // Highlight the left border only when hovering directly over the 8px left border / drag grip zone.
     gripEl?.addEventListener("mouseenter", () => {
       editorPane.setAttribute("data-grip-hover", "true");

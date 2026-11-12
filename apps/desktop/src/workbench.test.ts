@@ -9536,3 +9536,56 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
   assert.ok(quietDelay < 300, `dense quiet day delay (${quietDelay}ms) is compressed below 1350ms`);
   assert.ok(pivotDelay > quietDelay, `pivot day (${pivotDelay}ms) dwells longer than quiet day (${quietDelay}ms)`);
 });
+
+test("custom drag gestures suppress native DOM text selection and clean up on blur (PIT-46)", () => {
+  const timelineControlsSrc = readFileSync(
+    new URL("./workbench/dock/timelineControls.ts", import.meta.url),
+    "utf8",
+  );
+  const pointerDragSrc = readFileSync(
+    new URL("./workbench/canvas/interaction/pointerDrag.ts", import.meta.url),
+    "utf8",
+  );
+  const leftSidebarSrc = readFileSync(
+    new URL("./workbench/sidebar/leftSidebar.ts", import.meta.url),
+    "utf8",
+  );
+  const docDrawerSrc = readFileSync(
+    new URL("./workbench/editor/documentDrawer.ts", import.meta.url),
+    "utf8",
+  );
+  const globalInputSrc = readFileSync(
+    new URL("./workbench/globalInput.ts", import.meta.url),
+    "utf8",
+  );
+  const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  const settingsCss = readFileSync(new URL("./styles/settings.css", import.meta.url), "utf8");
+
+  // 1. Timeline left-drag / Shift+drag calls preventDefault(), locks body.ks-timeline-dragging, and cleans up on blur
+  assert.match(
+    timelineControlsSrc,
+    /if\s*\(ev\.button\s*!==\s*0\)\s*return;[\s\S]{0,360}?ev\.preventDefault\(\);[\s\S]{0,360}?ks-timeline-dragging/,
+  );
+  assert.match(timelineControlsSrc, /window\.addEventListener\("blur",\s*endTimelineTrackGesture\)/);
+
+  // 2. Canvas mousedown suppresses browser selection extension while blurring any prior activeElement
+  assert.match(
+    pointerDragSrc,
+    /canvas\.addEventListener\("mousedown",\s*\(e\)\s*=>\s*\{[\s\S]{0,320}?e\.preventDefault\(\);[\s\S]{0,260}?activeEl\.blur\?\.\(\)/,
+  );
+
+  // 3. Both resize grips release their col-resize locks on window blur
+  assert.match(leftSidebarSrc, /window\.addEventListener\("blur",\s*\(\)\s*=>\s*\{[\s\S]{0,180}?ks-drawer-resizing/);
+  assert.match(docDrawerSrc, /window\.addEventListener\("blur",\s*\(\)\s*=>\s*\{[\s\S]{0,240}?ks-drawer-resizing/);
+
+  // 4. Document-level dragstart prevents accidental HTML5 ghost drags outside editable surfaces
+  assert.match(globalInputSrc, /document\.addEventListener\("dragstart"/);
+
+  // 5. CSS locks active drags, range slider labels and drawer chrome while keeping prose/titles selectable
+  assert.match(bottomDockCss, /body\.ks-timeline-dragging,\s*body\.ks-timeline-dragging \*\s*\{[^}]*user-select:\s*none !important;/);
+  assert.match(drawerEditorCss, /^\s*\.drawer-head\s*\{[^}]*user-select:\s*none;/m);
+  assert.match(drawerEditorCss, /^\s*\.cm-gutters\s*\{[^}]*user-select:\s*none;/m);
+  assert.match(drawerEditorCss, /^\s*\.obs-doc-title\s*\{[^}]*user-select:\s*text;/m);
+  assert.match(settingsCss, /\.ks-theme-field-number,[\s\S]{0,80}?\.ks-theme-param-row\s*\{[^}]*user-select:\s*none;/);
+});

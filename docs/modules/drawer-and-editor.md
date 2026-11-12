@@ -61,7 +61,7 @@ When the drawer opens or closes in `canvas` mode, `applyRightDrawerState` sets `
 
 - A drag starts after 3px of movement; dragging left widens. The width is clamped to the current cap.
 - In `temporary` mode, dragging below 300px closes the drawer live, and dragging back past 360px in the same gesture reopens it. In `pinned` mode the width stops at 300px.
-- During a drag the pane has `data-drawer-resizing="true"` (no transition) and `body` has `ks-drawer-resizing`. On `mouseup` the width is saved and the trailing `click` is swallowed.
+- During a drag the pane has `data-drawer-resizing="true"` (no transition) and `body` has `ks-drawer-resizing`. On `mouseup` the width is saved and the trailing `click` is swallowed; `window` `blur` also ends an active drag and clears `ks-drawer-resizing` ([PIT-46](../engineering/pitfalls-playbook.md)).
 - A click without a drag closes a `temporary` drawer (§4). A double-click restores 560px.
 
 ## 3. States and the toggle button

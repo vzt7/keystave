@@ -5,7 +5,10 @@ import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { setActiveEditorDomainMode } from "../../codemirrorKeystavePlugin.ts";
+import { wireCanvasMouseDown, wireCanvasPointerRelease } from "../canvas/interaction/pointerDrag.ts";
+import { CanvasPointerState } from "../canvas/interaction/pointerState.ts";
 import { wb } from "../core/state.ts";
+import { wireTimelineControls } from "../dock/timelineControls.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
 import { applyLanguage } from "../language.ts";
 import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
@@ -32,12 +35,20 @@ beforeAll(() => {
   window.addEventListener("selectionchange", (ev) => ev.stopImmediatePropagation(), true);
   document.body.innerHTML = `
     <main id="unified-main-stage" data-stage-mode="canvas">
-      <div id="ks-graph-pane"><div id="test-canvas-surface"></div></div>
+      <div id="ks-graph-pane">
+        <div id="test-canvas-surface"></div>
+        <canvas id="bitemporal-graph-canvas"></canvas>
+      </div>
       <section id="ks-editor-pane" data-drawer-state="expanded">
         <div class="drawer-edge-grip"></div>
         <div id="cm6-editor-host"></div>
       </section>
     </main>
+    <div id="aeon-scrubber-dock">
+      <div id="kinetic-track-wrap" tabindex="0">
+        <input type="range" id="time-scrubber-input" min="0" max="1" step="1" value="1" />
+      </div>
+    </div>
     <button type="button" id="toggle-right-drawer-btn"></button>
     <div class="ap-conv-menu open" id="agent-conversation-menu" role="menu">
       <button type="button" class="ap-conv-item">Conversation</button>
@@ -49,10 +60,24 @@ beforeAll(() => {
       <input type="text" id="settings-byok-model-input" value="" />
     </div>`;
   const host = document.getElementById("cm6-editor-host");
-  if (!host) throw new Error("editor host missing");
-  // Same order as `mountPanels()` then `wireHudControls()`: editor, drawer, global shortcuts last.
+  const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
+  if (!host || !canvasEl) throw new Error("editor or canvas host missing");
+  const pointer = new CanvasPointerState();
+  const syncCanvasCursor = () => {
+    const anyDrag =
+      pointer.isDragging ||
+      pointer.isOrbitDragging ||
+      Boolean(pointer.draggingNode) ||
+      Boolean(pointer.draggingTerritory) ||
+      Boolean(pointer.draggingSwimlane);
+    document.body.classList.toggle("ks-canvas-dragging", anyDrag);
+  };
+  // Same order as `mountPanels()` then `wireHudControls()`: editor, drawer, canvas/timeline, global shortcuts last.
   initCodeMirrorEditor(host, "");
   initPureDocumentDrawerInteractions();
+  wireCanvasMouseDown(canvasEl, syncCanvasCursor, pointer);
+  wireCanvasPointerRelease(canvasEl, syncCanvasCursor, pointer);
+  wireTimelineControls();
   wireGlobalShortcuts(CLOSED_AI_CONVERT);
   initByokModelCombobox(() => {});
   if (!wb.editorView) throw new Error("editor not mounted");
@@ -238,4 +263,89 @@ test("switching language refreshes open CodeMirror Live-Preview node_type pills 
   applyLanguage("zh");
   const zhPill = document.querySelector<HTMLElement>("#cm6-editor-host .cm-ks-node_type");
   expect(zhPill?.textContent).toBe("痛点");
+});
+
+test("clicking or Shift-dragging the canvas, timeline or grip prevents DOM range selection and cleans up on blur (PIT-46)", () => {
+  const canvasEl = document.getElementById("bitemporal-graph-canvas");
+  const trackWrap = document.getElementById("kinetic-track-wrap");
+  const editorPane = document.getElementById("ks-editor-pane");
+  if (!canvasEl || !trackWrap || !editorPane) throw new Error("test elements missing");
+
+  // 1. Canvas Shift+mousedown prevents extending an editor selection, blurs CodeMirror, and clears on blur
+  wb.rightDrawerState = { ...wb.rightDrawerState, expandMode: "pinned", lastExpandMode: "pinned" };
+  view.focus();
+  expect(view.hasFocus).toBe(true);
+
+  const canvasDown = new MouseEvent("mousedown", {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    shiftKey: true,
+    clientX: 120,
+    clientY: 120,
+  });
+  canvasEl.dispatchEvent(canvasDown);
+  expect(canvasDown.defaultPrevented).toBe(true);
+  expect(document.activeElement).not.toBe(view.contentDOM);
+  expect(document.body.classList.contains("ks-canvas-dragging")).toBe(true);
+
+  window.dispatchEvent(new Event("blur"));
+  expect(document.body.classList.contains("ks-canvas-dragging")).toBe(false);
+
+  // 2. Timeline left-drag / Shift+drag calls preventDefault(), locks body.ks-timeline-dragging, and clears on blur
+  wb.timelinePoints = [
+    {
+      date: "2026-06-17",
+      label: "06-17",
+      summary: "Day 1",
+      factCount: 1,
+      noteCount: 0,
+      decisionCount: 0,
+      falsifiedCount: 0,
+      nodeIds: ["#f-101"],
+    },
+    {
+      date: null,
+      label: "最新",
+      summary: "Latest",
+      factCount: 1,
+      noteCount: 0,
+      decisionCount: 0,
+      falsifiedCount: 0,
+      nodeIds: ["ALL"],
+    },
+  ];
+  const tlDown = new MouseEvent("mousedown", {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    shiftKey: true,
+    clientX: 64,
+    clientY: 12,
+  });
+  trackWrap.dispatchEvent(tlDown);
+  expect(tlDown.defaultPrevented).toBe(true);
+  expect(trackWrap.getAttribute("data-timeline-scrubbing")).toBe("true");
+  expect(document.body.classList.contains("ks-timeline-dragging")).toBe(true);
+
+  window.dispatchEvent(new Event("blur"));
+  expect(trackWrap.hasAttribute("data-timeline-scrubbing")).toBe(false);
+  expect(document.body.classList.contains("ks-timeline-dragging")).toBe(false);
+
+  // 3. Drawer left-edge resize grip clears data-drawer-resizing and ks-drawer-resizing on window blur
+  const gripDown = new MouseEvent("mousedown", {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    clientX: 0,
+    clientY: 40,
+  });
+  editorPane.dispatchEvent(gripDown);
+  expect(gripDown.defaultPrevented).toBe(true);
+  expect(editorPane.getAttribute("data-drawer-resizing")).toBe("true");
+  expect(document.body.classList.contains("ks-drawer-resizing")).toBe(true);
+
+  window.dispatchEvent(new Event("blur"));
+  expect(editorPane.hasAttribute("data-drawer-resizing")).toBe(false);
+  expect(document.body.classList.contains("ks-drawer-resizing")).toBe(false);
 });

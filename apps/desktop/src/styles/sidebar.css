@@ -11,6 +11,7 @@
   .ks-workspace[data-sidebar-resizing="true"],
   .ks-workspace[data-sidebar-resizing="true"] * {
     cursor: col-resize !important;
+    -webkit-user-select: none !important;
     user-select: none !important;
   }
 
@@ -28,6 +29,7 @@
     padding: 10px 0;
     gap: 6px;
     color: var(--text-muted);
+    -webkit-user-select: none;
     user-select: none;
     z-index: 90;
   }
@@ -83,6 +85,7 @@
     overflow-y: hidden;
     padding: 6px 0 0 0;
     gap: 8px;
+    -webkit-user-select: none;
     user-select: none;
     z-index: 85;
     transform: translateX(0);

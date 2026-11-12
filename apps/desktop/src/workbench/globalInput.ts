@@ -64,6 +64,20 @@ export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): vo
     clearBottomDockHoverCloseTimer();
     applyBottomDockOpenState("click_outside");
   });
+
+  // Prevent accidental HTML5 ghost-element drags on icons, avatars and chrome links while keeping
+  // native text/selection drags inside inputs and the CodeMirror editor.
+  document.addEventListener("dragstart", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (
+      target?.closest?.(
+        '[draggable="true"], input, textarea, .cm-editor, [contenteditable="true"]',
+      )
+    ) {
+      return;
+    }
+    ev.preventDefault();
+  });
 }
 
 /** Global keyboard shortcuts: plugin shortcuts, Cmd+K / Cmd+J, Cmd+\, Cmd+0 and layered Esc. */

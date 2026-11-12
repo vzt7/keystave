@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-46); code, tests and docs cite these ids, so they are never renumbered, merged or reused.
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-47); code, tests and docs cite these ids, so they are never renumbered, merged or reused.
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -49,6 +49,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-43 | perf | Uniform caps and immediate-mode draws limit large graphs |
 | PIT-44 | drawer | Canvas jitters during drawer open/close |
 | PIT-45 | build | `pnpm dev` or `cargo` fails linking `_anon.*.llvm.*` symbols |
+| PIT-46 | HUD | Dragging timeline, canvas or sliders selects page text |
 
 ## Build and HUD shell
 
@@ -111,6 +112,11 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Cause**: The toolbar's room depends on two resizable panels, the language and plugin buttons, so fixed breakpoints cannot fit it.
 - **Rule**: `canvasToolbarFit.ts` measures the bar and sets `data-toolbar-density` to the first of `full`, `compact`, `icons-right`, `icons` that fits; every collapsible trigger needs an icon and a `.ks-trigger-label`. The expanded drawer leaves `CANVAS_MIN_VISIBLE_WIDTH` of canvas ([hud-shell.md](../modules/hud-shell.md), [drawer-and-editor.md](../modules/drawer-and-editor.md)).
 - **Guard**: `workbench.test.ts` "canvas toolbar drops badges, then labels, …" and "expanded drawer leaves the canvas room for its toolbar beside the pinned sidebar".
+
+### [PIT-46] Dragging the timeline, canvas, resize grips or sliders selects text across the HUD
+- **Cause**: A `mousedown` without `preventDefault()` lets WebKit start a DOM range selection (or extend an earlier editor/drawer selection on `Shift`+drag) once the pointer crosses into `.drawer-full-body` (`user-select: auto`), and a `window` `blur` mid-drag skips `mouseup`, leaving drag classes stuck.
+- **Rule**: Every custom drag (`timelineControls.ts`, `pointerDrag.ts`, `leftSidebar.ts`, `documentDrawer.ts`) calls `preventDefault()` on `mousedown` (blurring any prior non-canvas `activeElement` in `wireCanvasMouseDown`), locks `body` with its drag class (`ks-timeline-dragging`, `ks-canvas-dragging`, `ks-drawer-resizing`) and clears it on both `mouseup` and `window` `blur`. Non-prose chrome and `<label>` rows around range sliders set `user-select: none`, while `.cm-editor`, `.doc-diff-body`, assistant prose and text inputs stay selectable ([hud-shell.md](../modules/hud-shell.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md), [canvas.md](../modules/canvas.md)).
+- **Guard**: `workbench.test.ts` "custom drag gestures suppress native DOM text selection and clean up on blur (PIT-46)"; `drawerInput.test.tsx` "clicking or Shift-dragging the canvas, timeline or grip prevents DOM range selection and cleans up on blur (PIT-46)".
 
 ## Drawer and editor
 

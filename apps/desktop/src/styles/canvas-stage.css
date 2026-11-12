@@ -23,6 +23,7 @@
     flex-direction: column;
     background: #070709;
     overflow: hidden;
+    -webkit-user-select: none;
     user-select: none;
     transition: opacity 0.24s var(--ease-spring);
   }
@@ -329,6 +330,7 @@
   body.ks-canvas-dragging,
   body.ks-canvas-dragging * {
     cursor: grabbing !important;
+    -webkit-user-select: none !important;
     user-select: none !important;
   }
   .ks-canvas-tooltip {

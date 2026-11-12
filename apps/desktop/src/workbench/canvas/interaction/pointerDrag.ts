@@ -52,6 +52,17 @@ export function wireCanvasMouseDown(
   pointer: CanvasPointerState,
 ) {
   canvas.addEventListener("mousedown", (e) => {
+    if (e.button === 0 || e.button === 1 || e.button === 2) {
+      // Suppress browser text/range selection (including Shift+mousedown extending an editor or
+      // drawer selection onto the stage, PIT-46), while releasing focus from any prior input.
+      e.preventDefault();
+      if (typeof document !== "undefined") {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && activeEl !== document.body && activeEl !== canvas) {
+          activeEl.blur?.();
+        }
+      }
+    }
     wb.hoveredCardTooltipKey = null;
     hideCanvasHoverTooltip(canvas);
     const rect = getCachedCanvasBoundingRect(canvas);

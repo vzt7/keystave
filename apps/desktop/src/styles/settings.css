@@ -25,6 +25,8 @@
     border-radius: 8px;
     padding: 3px;
     gap: 0;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-settings-nav-slider {
     position: absolute;
@@ -152,6 +154,8 @@
     font-family: var(--font-sans);
     text-align: left;
     cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
     transition: border-color 0.16s ease, color 0.16s ease;
   }
   .ks-theme-card:hover {
@@ -389,6 +393,12 @@
     border: 1px solid #1e1e26;
     border-radius: 8px;
     cursor: pointer;
+  }
+  .ks-theme-field-number,
+  .ks-theme-field-label,
+  .ks-theme-param-row {
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-theme-field-label {
     display: flex;
@@ -672,6 +682,8 @@
     border: 1px solid #1c1c23;
     margin-bottom: 16px;
     isolation: isolate;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-byok-scope-slider {
     position: absolute;
@@ -1143,6 +1155,8 @@
   }
   .ks-byok-model-portal {
     max-height: 320px;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-byok-model-portal-head {
     position: relative;

@@ -23,6 +23,8 @@
     align-items: center;
     min-width: 0;
     margin: -2px 0 0 -3px;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ap-context-bar.empty,
   .ap-context-bar:empty {
@@ -657,6 +659,8 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ap-card-title {
     display: inline-flex;
@@ -737,6 +741,8 @@
     align-items: center;
     gap: 6px;
     margin-left: auto;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ap-card-btn {
     display: inline-flex;
@@ -841,6 +847,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ap-followup {
     display: inline-flex;
@@ -1137,6 +1145,8 @@
     justify-content: space-between;
     gap: 8px;
     min-width: 0;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ap-composer-tools {
     display: flex;
@@ -1663,6 +1673,8 @@
     flex-shrink: 0;
     position: relative;
     z-index: 1;
+    -webkit-user-select: none;
+    user-select: none;
   }
   /* The feed fades out under the bar too, matching the fade above the composer. */
   /* Starts 1px inside the bar with a solid first 2px: the bar's height is fractional, and a fade

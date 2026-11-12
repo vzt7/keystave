@@ -183,6 +183,7 @@ test("legacy CSS has no unlayered rule that would override utilities inside isla
   const universalAllowlist = new Set([
     "body.ks-canvas-dragging *",
     "body.ks-drawer-resizing *",
+    "body.ks-timeline-dragging *",
     '.ks-workspace[data-sidebar-resizing="true"] *',
   ]);
   const globalAllowlist = new Set(["html", "body", ":root"]);

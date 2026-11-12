@@ -287,5 +287,14 @@ export function initLeftSidebarAndRibbonInteractions() {
         }
       }
     });
+
+    window.addEventListener("blur", () => {
+      if (!isResizingSidebar) return;
+      isResizingSidebar = false;
+      workspaceEl.removeAttribute("data-sidebar-resizing");
+      document.body.classList.remove("ks-drawer-resizing");
+      saveSidebarStateToStorage();
+      requestAnimationFrame(() => wb.editorView?.requestMeasure());
+    });
   }
 }

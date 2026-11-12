@@ -187,10 +187,10 @@ Background drags follow the view (`resolveCanvasBackgroundDragKind` in `pointerD
 | 2.5D tabletop | pan | orbit |
 | 3D volumetric | orbit | pan |
 
-- An orbit starts after 5px of movement and a pan after 3px (5px with Shift or the right button), re-anchoring the drag start at the deadzone boundary so a Shift+click is never a drag and the first frame does not snap. An orbit turns around a pivot locked at its start (`wb.orbitPivotLock`): the focused node when it is on screen, else the viewport center unprojected through `unprojectOrbitPivot` with its exact `wz` and projected screen anchor; starting a pan cancels any in-flight orbit damping and clears the lock. Orbit pitch stays within 0.38–0.95 (−0.42–0.96 in volumetric space); the end of an orbit sends `set_camera_orbit`.
-- A plain left press on a node, a territory header or a what-if swimlane header drags that item (Shift+press is kept for selection), 1:1 with the cursor after 4px. In 2.5D a node moves on the ground; in volumetric space, with `Alt` held, or when already off the ground, it moves in 3D, and `Alt` maps vertical motion to height (`unprojectScreenDeltaAt3DPoint`). Shift during any of these drags locks the dominant axis.
-- A territory drag moves the territory and every custom-placed node in it (`applyTerritoryDragDelta`). Positions are saved on release; mouse up anywhere and window blur end every drag.
-- The cursor (`resolveCanvasCursorStyle`) is `grabbing` from mouse down through a drag (with `#bitemporal-graph-canvas[data-dragging="true"]` and `body.ks-canvas-dragging`), `pointer` over a card's clickable row or button, `grab` over a node or a header, `default` otherwise. The canvas suppresses the context menu.
+- An orbit starts after 5px of movement and a pan after 3px (5px with Shift or right button), re-anchoring at the deadzone so Shift+click never drags and the first frame never snaps. Orbit turns around `wb.orbitPivotLock` (the focused on-screen node, else viewport center via `unprojectOrbitPivot`); starting a pan cancels orbit damping and clears the lock. Pitch stays in 0.38–0.95 (−0.42–0.96 in volumetric space); orbit end sends `set_camera_orbit`.
+- A plain left press on a node, territory header or what-if swimlane header drags it (Shift+press selects), 1:1 with the cursor after 4px. In 2.5D a node moves on the ground; in volumetric space, with `Alt`, or off the ground, it moves in 3D, with `Alt` mapping vertical motion to height (`unprojectScreenDeltaAt3DPoint`). Shift locks the dominant axis.
+- A territory drag moves the territory and its custom-placed nodes (`applyTerritoryDragDelta`). Positions save on release; mouseup and window blur end every drag.
+- `resolveCanvasCursorStyle` is `grabbing` during a drag (`#bitemporal-graph-canvas[data-dragging="true"]`, `body.ks-canvas-dragging`), `pointer` over card buttons/rows, `grab` over nodes/headers, else `default`. `wireCanvasMouseDown` calls `preventDefault()` and blurs prior inputs (PIT-46). Context menu is suppressed.
 
 ## 9. Performance
 
@@ -275,10 +275,10 @@ The HUD polls `snapshot_revisions` every 2 seconds and fetches `snapshot_state` 
 
 ### 9.10 Worker offload
 
-- A cold built-in layout solve with at least `WORKER_LAYOUT_NODE_THRESHOLD` (800) nodes runs in a Dedicated Worker (`scheduleWorkerLayoutAndRoutingSolve` in `worker/canvasComputeWorker.ts`), loaded from `canvas-compute-worker.js`, which the build emits next to the bundle so `script-src 'self'` allows it. The Worker also pre-solves the 2D and 3D routes (`batchPreSolveEdgeRoutes`) into the route memos, so the frame loop does no obstacle checks after the switch.
-- While the job runs (`wb.pendingWorkerLayoutKey`), `computeProjectSpatialLayout` returns the previous settled layout (`wb.lastSettledSpatialLayoutByMode`). On completion the layout cache fills, `wb.layoutSolveGeneration` advances (invalidating `SceneStatic`), the camera refits and nodes ease to their new positions.
-- Plugin layouts always solve on the main thread. If the Worker cannot load, the same solve runs on the main thread after a `setTimeout(0)`.
-- Rendering stays on the main thread, because synchronous hit testing (PIT-19), synchronous `canvas.decorator` / `canvas.overlay` plugins and drawer transitions (PIT-44) depend on it; `__ksPerf.probeOffscreenWorker()` reports OffscreenCanvas-in-Worker support.
+- A cold built-in layout solve with ≥ `WORKER_LAYOUT_NODE_THRESHOLD` (800) nodes runs in a Worker (`scheduleWorkerLayoutAndRoutingSolve` in `worker/canvasComputeWorker.ts`, loaded from `canvas-compute-worker.js` next to the bundle for `script-src 'self'`) and pre-solves 2D/3D routes (`batchPreSolveEdgeRoutes`) into the route memos.
+- While running (`wb.pendingWorkerLayoutKey`), `computeProjectSpatialLayout` returns `wb.lastSettledSpatialLayoutByMode`. On completion the cache fills, `wb.layoutSolveGeneration` advances (`SceneStatic`), the camera refits and nodes ease into place.
+- Plugin layouts solve on the main thread, as does the fallback `setTimeout(0)` path if the Worker fails to load.
+- Rendering stays on the main thread for synchronous hit testing (PIT-19), `canvas.decorator` / `canvas.overlay` plugins and drawer transitions (PIT-44); `__ksPerf.probeOffscreenWorker()` probes OffscreenCanvas-in-Worker support.
 
 ### 9.11 Testing
 

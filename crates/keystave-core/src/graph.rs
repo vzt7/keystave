@@ -475,6 +475,26 @@ impl GraphDb {
             return Ok(false);
         }
 
+        let mut stale_reset_candidates: Vec<String> = Vec::new();
+        if existing_hash.is_some() {
+            let mut prev_stmt = self.conn.prepare_cached(
+                "SELECT id FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND status = 'falsified'",
+            )?;
+            let prev_falsified: Vec<String> = prev_stmt
+                .query_map(params![case_id, MAIN_BRANCH], |row| row.get(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for old_fid in prev_falsified {
+                let still_falsified = doc
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == old_fid && n.status == crate::ast::NodeStatus::Falsified);
+                if !still_falsified {
+                    stale_reset_candidates
+                        .extend(self.find_downstream_dependent_nodes(MAIN_BRANCH, &old_fid)?);
+                }
+            }
+        }
+
         let tags_json = serde_json::to_string(&doc.frontmatter.tags)?;
         let tags_joined = doc.frontmatter.tags.join(" ");
 
@@ -528,6 +548,13 @@ impl GraphDb {
                 idx,
                 node,
                 mode_schema,
+            )?;
+        }
+
+        for dep_id in &stale_reset_candidates {
+            tx.execute(
+                "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND case_id != ?3 AND status = 'stale'",
+                params![dep_id, MAIN_BRANCH, case_id],
             )?;
         }
 
@@ -659,6 +686,28 @@ impl GraphDb {
     /// file) once the file is gone. What-if steps live only in SQLite and stay. Returns whether the
     /// document was indexed.
     pub fn forget_document(&mut self, rel_file_path: &str) -> Result<bool> {
+        let existing_case_id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT case_id FROM cases WHERE file_path = ?1",
+                params![rel_file_path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let mut stale_reset_candidates: Vec<String> = Vec::new();
+        if let Some(cid) = &existing_case_id {
+            let mut prev_stmt = self.conn.prepare_cached(
+                "SELECT id FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND status = 'falsified'",
+            )?;
+            let prev_falsified: Vec<String> = prev_stmt
+                .query_map(params![cid, MAIN_BRANCH], |row| row.get(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for old_fid in prev_falsified {
+                stale_reset_candidates
+                    .extend(self.find_downstream_dependent_nodes(MAIN_BRANCH, &old_fid)?);
+            }
+        }
+
         let tx = self.conn.transaction()?;
         let case_id: Option<String> = tx
             .query_row(
@@ -682,6 +731,12 @@ impl GraphDb {
                     params![case_id, MAIN_BRANCH],
                 )?;
             }
+            for dep_id in &stale_reset_candidates {
+                tx.execute(
+                    "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND status = 'stale'",
+                    params![dep_id, MAIN_BRANCH],
+                )?;
+            }
         }
         if let Some(set) = &principles_set {
             for table in ["principles", "principle_docs"] {
@@ -698,6 +753,9 @@ impl GraphDb {
             }
         }
         tx.commit()?;
+        if !stale_reset_candidates.is_empty() {
+            self.recompute_falsification_cascades(MAIN_BRANCH)?;
+        }
         Ok(case_id.is_some() || principles_set.is_some())
     }
 

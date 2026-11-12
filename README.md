@@ -1,3 +1,6 @@
+<br />
+<br />
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/design/keystave-wordmark-dark.svg" />
@@ -11,82 +14,55 @@
 </p>
 
 <p align="center">
-  Keystave keeps your notes, decisions, and reasoning in plain local Markdown files—and turns them into a live causal graph that tracks what happened, when you learned it, why a decision was made, and what needs review when an earlier assumption turns out to be wrong.
+  Keystave keeps your notes, decisions, and reasoning in plain local Markdown files, turning them into a live causal graph that tracks what happened, when you learned it, why a decision was made, and what needs review when an earlier assumption turns out to be wrong.
 </p>
 
 <p align="center">
-  <a href="#highlights">Highlights</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#markdown-format-at-a-glance">Markdown Format</a> ·
+  <a href="#highlights">Highlights</a> &nbsp;|&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;|&nbsp;
+  <a href="#markdown-format-at-a-glance">Markdown Format</a> &nbsp;|&nbsp;
+  <a href="#cli-optional">CLI</a> &nbsp;|&nbsp;
   <a href="#license">License</a>
 </p>
 
-<br/>
+<br />
 
 ---
 
 ## Highlights
 
-- **Plain Markdown, Three-Tier Vault** — Capture free-form notes in `sources/`, structure causal nodes and decisions in `cases/`, and distill reusable rules into `principles/`. Your `.md` files remain the source of truth and work with Git or any editor.
-- **Non-Destructive Invalidation & Time Travel** — Never overwrite history when a premise fails. Mark a node `falsified` to automatically flag dependent conclusions as `stale`, then either confirm a `stale` conclusion still holds (re-validate) or let it follow the falsification, with one click on its card. Drag the bottom timeline to see what was known at any point in the past.
-- **Parallel What-If Sandbox** — Fork any node into an isolated `what-if/*` scenario to explore alternative decisions side by side without touching your main documents, then promote or discard with one click.
-- **2D, 2.5D & Volumetric 3D Canvas** — Switch smoothly between 2D cards, 2.5D tabletops, and full 3D volumetric space across seven layouts and five visual themes, even on vaults with thousands of nodes.
-- **Built for AI Agents (MCP + Optional Assistant)** — Connect Claude Code, Cursor, Codex, OpenCode, or Pi via MCP (stdio or local HTTP), and drop the generated project rules into `AGENTS.md`, `CLAUDE.md` or Cursor so agents know when to recall, record and falsify. Or use the optional built-in assistant with your own API key or local model. Close the window anytime to keep a lightweight MCP service running in the system tray.
+- **Plain Markdown, Three-Tier Vault**: Capture free-form notes in `sources/`, structure causal nodes and decisions in `cases/`, and distill reusable rules into `principles/`. Your `.md` files remain the source of truth and work with Git or any editor.
+- **Non-Destructive Invalidation & Time Travel**: Never overwrite history when a premise fails. Mark a node `falsified` to automatically flag dependent conclusions as `stale`, then either confirm a `stale` conclusion still holds (re-validate) or let it follow the falsification, with one click on its card. Drag the bottom timeline to see what was known at any point in the past.
+- **Parallel What-If Sandbox**: Fork any node into an isolated `what-if/*` scenario to explore alternative decisions side by side without touching your main documents, then promote or discard with one click.
+- **2D, 2.5D & Volumetric 3D Canvas**: Switch smoothly between 2D cards, 2.5D tabletops, and full 3D volumetric space across seven layouts and five visual themes, even on vaults with thousands of nodes.
+- **Built for AI Agents (MCP + Optional Assistant)**: Connect Claude Code, Cursor, Codex, OpenCode, or Pi via MCP (stdio or local HTTP), and drop the generated project rules into `AGENTS.md`, `CLAUDE.md` or Cursor so agents know when to recall, record and falsify. Or use the optional built-in assistant with your own API key or local model. Close the window anytime to keep a lightweight MCP service running in the system tray.
 
 ---
 
 ## Quick Start
 
-### 1. Run the Desktop App
+### 1. Download & Launch
 
-Download the latest installer for **macOS** (`.dmg`), **Windows** (`.exe` / `.msi`), or **Linux** (`.AppImage` / `.deb` / `.rpm`) from [**Releases**](https://github.com/vzt7/keystave/releases), or build from source (requires **Rust**, **Node.js 22+**, and **pnpm**):
+Download the installer for your platform from [**Releases**](https://github.com/vzt7/keystave/releases):
 
-```bash
-# Optional: initialize a demo vault with sample projects
-cargo run -p ks -- init ./demo-vault
-python3 scripts/seed-mock-data.py --vault ./demo-vault
+- **macOS**: `Keystave_<version>_aarch64.dmg` (Apple Silicon) or `Keystave_<version>_x64.dmg` (Intel)
+- **Windows**: `Keystave_<version>_x64-setup.exe` / `.msi` (x64) or `Keystave_<version>_arm64-setup.exe` (ARM64)
+- **Linux**: `.AppImage`, `.deb`, or `.rpm` (`x86_64` and `ARM64`)
 
-# Build and launch the desktop workbench
-pnpm --filter @keystave/desktop start
+Open **Keystave**. On first launch, it automatically sets up your local workspace at `~/.keystave/vault`, with no account, cloud sign-in, or external database required.
 
-# Or launch in hot-reload development mode
-pnpm dev
-```
+> **macOS note:** If Gatekeeper warns about an unverified developer on first open, allow it in **System Settings → Privacy & Security → Open Anyway**.
 
-### 2. Connect Your AI Agent (MCP)
+### 2. Create a Project & Capture Reasoning
 
-Open **Settings → MCP Integration** in the desktop app (or click **Copy MCP Config** in the system tray menu) to copy a ready-to-use configuration for **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, or **Pi**.
+1. **Create or import a project**: Click **`+`** in the top bar to start an isolated project vault with a scenario preset (general notes, architecture & incident review, research, strategy, or worldbuilding), or import existing Markdown files.
+2. **Write in three tiers**: Drop raw notes and excerpts into `sources/`, map facts, hypotheses, and decisions in `cases/`, and distill lasting takeaways into `principles/`.
+3. **Explore across space and time**: Toggle between the **Spatial Canvas** (`2D` / `2.5D` / `3D`) and the **Document Editor** (`⌘\` / `Ctrl+\`), drag the bottom **Timeline** to inspect what was known on any past date, or fork any card into a **`what-if/*`** sandbox branch to compare alternatives before committing.
 
-Or connect via the CLI over stdio:
+### 3. Connect Your AI Agent (Optional)
 
-```bash
-cargo install --path crates/ks
-keystave mcp
-```
-
-Agents gain five tools: `keystave_overview`, `keystave_recall`, `keystave_upsert`, `keystave_invalidate`, and `keystave_branch_what_if`—governed by your write permission setting (`allow_writes`, `confirm_writes`, or `read_only`). The server speaks MCP protocol revision `2026-07-28` (stateless, no `initialize` handshake).
-
-To tell agents *when* to use those tools, copy **Project rules** from the same settings tab, or write them straight into your repository's rules file:
-
-```bash
-keystave rules --write AGENTS.md                                       # or CLAUDE.md
-keystave rules --format cursor --write .cursor/rules/keystave.mdc      # Cursor
-```
-
-Re-running the command refreshes only the block between the `keystave:rules` markers and leaves the rest of the file alone.
-
-### 3. CLI Commands
-
-```bash
-keystave init ./my-vault              # Create a new vault
-keystave status --vault ./my-vault    # Show vault summary and stale node count
-keystave rebuild --vault ./my-vault   # Rebuild the local index from Markdown
-keystave undo --vault ./my-vault      # Revert the latest write
-keystave mcp --vault ./my-vault       # Serve MCP over stdio
-keystave rules --project <id>         # Print the agent rules for one project
-```
-
-Without `--vault`, commands use `$KEYSTAVE_VAULT`, then the current folder if it holds a `.keystave/`, then the workspace recorded by the last `keystave init` or `keystave mcp --vault` (`~/.keystave/workspace_path`).
+- **External Coding & Research Agents (MCP)**: Open **Settings → MCP Integration** (or click **Copy MCP Config** in the system tray menu) to copy a one-click configuration for **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, or **Pi**, regulated by your write permission (`allow_writes`, `confirm_writes`, or `read_only`). Copy **Project rules** from the same tab into your project's `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/keystave.mdc` so agents automatically recall prior decisions and record new ones. Closing the main window releases UI memory while keeping MCP active in the system tray.
+- **Built-in Assistant (BYOK or Local Models)**: Press `⌘K` (`Ctrl+K`) to open the assistant panel, then configure **Settings → AI Model** with your own API key (OpenAI, Anthropic, or any OpenAI-compatible provider) or a local Ollama / LM Studio endpoint.
 
 ---
 
@@ -117,6 +93,38 @@ status: "active"
 - **Modifiers** in parentheses: `folded`, `recorded @date` (when the vault learned it, if different from the event date), `falsified @date`, `stale`, `revalidated @date`. Keystave writes them for you.
 - **Positive links**: `<- causes`, `<- supports`, `<- depends_on`, `-> links`
 - **Negative links**: `! falsifies` (marks target `falsified` and cascades `stale` downstream), `! supersedes`
+
+---
+
+## CLI (Optional)
+
+For terminal workflows or headless servers, grab the standalone `keystave-cli` archive from [**Releases**](https://github.com/vzt7/keystave/releases) and place `keystave` on your `PATH`:
+
+```bash
+keystave init ./my-vault                                           # Create a new vault
+keystave status --vault ./my-vault                                 # Show vault summary and stale node count
+keystave rebuild --vault ./my-vault                                # Rebuild the local index from Markdown
+keystave undo --vault ./my-vault                                   # Revert the latest write
+keystave mcp --vault ./my-vault                                    # Serve MCP over stdio
+keystave rules --write AGENTS.md                                   # Inject or refresh agent rules (or CLAUDE.md)
+keystave rules --format cursor --write .cursor/rules/keystave.mdc  # Inject or refresh Cursor rules
+```
+
+Without `--vault`, commands use `$KEYSTAVE_VAULT`, then the current folder if it holds a `.keystave/`, then the workspace recorded by the last `keystave init` or `keystave mcp --vault` (`~/.keystave/workspace_path`).
+
+<details>
+<summary>Build from source (for contributors)</summary>
+
+Requires **Rust** (stable), **Node.js 22+**, and **pnpm**:
+
+```bash
+pnpm install
+pnpm dev                    # Launch desktop workbench in development mode
+pnpm tauri:build            # Build native installer bundles
+cargo build --release -p ks # Build standalone keystave CLI
+```
+
+</details>
 
 ---
 

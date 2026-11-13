@@ -10259,4 +10259,110 @@ test("left ribbon tab titles carry bare translated labels without parenthetical 
   const workspaceSyncSrc = readFileSync(new URL("./workbench/workspaceSync.ts", import.meta.url), "utf8");
   assert.match(workspaceSyncSrc, /formatMutationDateTime\(m\.created_at\)/);
   assert.match(workspaceSyncSrc, /class="mut-time"/);
+  assert.match(workspaceSyncSrc, /classifyMutationOperation\(m,\s*wb\.currentLang\)/);
+  assert.match(workspaceSyncSrc, /class="mut-op-icon"/);
+});
+
+test("classifyMutationOperation identifies every mutation kind and formatMutationHumanSummary localizes host summaries", async () => {
+  const { classifyMutationOperation, formatMutationHumanSummary } = await import("./index.ts");
+
+  const cases: Array<{
+    input: { mutation_id: string; source_channel: string; summary: string };
+    expectedKind: string;
+    expectedMgc: string;
+  }> = [
+    {
+      input: { mutation_id: "mut-1", source_channel: "mcp", summary: "Upserted 2 node(s) into 2025-w" },
+      expectedKind: "upsert",
+      expectedMgc: "mgc_add_line",
+    },
+    {
+      input: { mutation_id: "mut-001", source_channel: "mcp-cc", summary: "+2 nodes (cc)" },
+      expectedKind: "upsert",
+      expectedMgc: "mgc_add_line",
+    },
+    {
+      input: { mutation_id: "mut-2", source_channel: "gui-cmd-k", summary: "记录一次阶段性复盘" },
+      expectedKind: "upsert",
+      expectedMgc: "mgc_add_line",
+    },
+    {
+      input: { mutation_id: "mut-edit-c1-120", source_channel: "editor-cm6", summary: "Edited principles/core-principles.md" },
+      expectedKind: "edit",
+      expectedMgc: "mgc_edit_2_line",
+    },
+    {
+      input: { mutation_id: "mut-agent-abc123", source_channel: "agent", summary: "Assistant edited cases/2025-w.md" },
+      expectedKind: "edit",
+      expectedMgc: "mgc_edit_2_line",
+    },
+    {
+      input: { mutation_id: "mut-3", source_channel: "mcp", summary: "Invalidated #f-101 (@2026-11-12) with 2 stale downstream node(s)" },
+      expectedKind: "invalidate",
+      expectedMgc: "mgc_alert_octagon_line",
+    },
+    {
+      input: { mutation_id: "mut-4", source_channel: "hud-inspect", summary: "Re-validated #d-102 (@2026-11-12) as still active" },
+      expectedKind: "revalidate",
+      expectedMgc: "mgc_check_line",
+    },
+    {
+      input: { mutation_id: "mut-prin-001", source_channel: "agent-assistant", summary: "Distilled principle #prin-001 (Safety)" },
+      expectedKind: "distill",
+      expectedMgc: "mgc_balance_line",
+    },
+    {
+      input: { mutation_id: "mut-5", source_channel: "source-distiller", summary: "Upserted 1 node(s) into 2025-w" },
+      expectedKind: "extract",
+      expectedMgc: "mgc_sparkles_2_line",
+    },
+    {
+      input: { mutation_id: "mut-6", source_channel: "what-if:promote", summary: "promote what-if/escrow (强制托管) -> 2025-w.md" },
+      expectedKind: "promote",
+      expectedMgc: "mgc_git_branch_line",
+    },
+    {
+      input: { mutation_id: "mut-7", source_channel: "what-if:discard", summary: "discard what-if/escrow (强制托管)" },
+      expectedKind: "discard",
+      expectedMgc: "mgc_close_line",
+    },
+  ];
+
+  for (const tc of cases) {
+    const metaZh = classifyMutationOperation(tc.input, "zh");
+    const metaEn = classifyMutationOperation(tc.input, "en");
+    assert.equal(metaZh.kind, tc.expectedKind, tc.input.summary);
+    assert.equal(metaEn.kind, tc.expectedKind, tc.input.summary);
+    assert.ok(metaZh.icon.includes(`data-mgc="${tc.expectedMgc}"`), `${tc.expectedKind} icon matches ${tc.expectedMgc}`);
+    assert.notEqual(metaZh.label, metaEn.label);
+  }
+
+  assert.equal(
+    formatMutationHumanSummary("Upserted 2 node(s) into 2025-w", "zh"),
+    "写入 2 个节点 · 2025-w",
+  );
+  assert.equal(
+    formatMutationHumanSummary("Invalidated #missing-1 (@2026-11-12) with 2 stale downstream node(s)", "zh"),
+    "证伪节点 #missing-1（@2026-11-12，波及 2 个下游）",
+  );
+  assert.equal(
+    formatMutationHumanSummary("Invalidated #missing-1 (@2026-11-12) with 0 stale downstream node(s)", "zh"),
+    "证伪节点 #missing-1（@2026-11-12）",
+  );
+  assert.equal(
+    formatMutationHumanSummary("Re-validated #missing-2 (@2026-11-12) as still active", "zh"),
+    "复核确认 #missing-2（@2026-11-12 仍有效）",
+  );
+  assert.equal(
+    formatMutationHumanSummary("Assistant edited cases/2025-w.md", "zh"),
+    "AI 编辑文档 cases/2025-w.md",
+  );
+  assert.equal(
+    formatMutationHumanSummary("Edited cases/2025-w.md", "zh"),
+    "编辑文档 cases/2025-w.md",
+  );
+  assert.equal(
+    formatMutationHumanSummary("Edited cases/2025-w.md", "en"),
+    "Edited cases/2025-w.md",
+  );
 });

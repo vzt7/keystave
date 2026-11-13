@@ -79,7 +79,9 @@ test("syncWorkspaceUi renders local change date-time on each mutation history ca
   document.body.append(mutList);
 
   const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
   try {
+    wb.currentLang = "zh";
     wb.SNAP = {
       active_project_id: "proj-test",
       projects: [],
@@ -111,6 +113,24 @@ test("syncWorkspaceUi renders local change date-time on each mutation history ca
             undone: false,
             created_at: "2026-11-13 07:21:32",
           },
+          {
+            mutation_id: "mut-inv-2",
+            case_id: "2026-q4",
+            file_path: "cases/2026-q4.md",
+            source_channel: "mcp",
+            summary: "Invalidated #f-101 (@2026-11-12) with 1 stale downstream node(s)",
+            undone: false,
+            created_at: "2026-11-13 07:22:10",
+          },
+          {
+            mutation_id: "mut-ext-3",
+            case_id: "2026-q4",
+            file_path: "cases/2026-q4.md",
+            source_channel: "source-distiller",
+            summary: "Upserted 1 node(s) into 2026-q4",
+            undone: false,
+            created_at: "2026-11-13 07:23:05",
+          },
         ],
       },
       latest_frame: {
@@ -127,11 +147,33 @@ test("syncWorkspaceUi renders local change date-time on each mutation history ca
 
     const card = mutList.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-dt-1"]');
     expect(card).not.toBeNull();
+    expect(card?.getAttribute("data-mut-op")).toBe("edit");
+    expect(card?.querySelector(".mut-op-icon")?.getAttribute("aria-label")).toBe("编辑文档");
+    expect(card?.querySelector('.mut-op-icon svg[data-mgc="mgc_edit_2_line"]')).not.toBeNull();
     const timeEl = card?.querySelector<HTMLElement>(".mut-time");
     expect(timeEl?.textContent).toBe(formatMutationDateTime("2026-11-13 07:21:32"));
     expect(timeEl?.getAttribute("datetime")).toBe("2026-11-13 07:21:32");
     expect(card?.querySelector(".mut-channel")?.textContent).toBe("editor-cm6");
+
+    const invCard = mutList.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-inv-2"]');
+    expect(invCard?.getAttribute("data-mut-op")).toBe("invalidate");
+    expect(invCard?.querySelector('.mut-op-icon svg[data-mgc="mgc_alert_octagon_line"]')).not.toBeNull();
+    expect(invCard?.querySelector(".mut-op-icon")?.getAttribute("title")).toBe("证伪节点");
+
+    const extCard = mutList.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-ext-3"]');
+    expect(extCard?.getAttribute("data-mut-op")).toBe("extract");
+    expect(extCard?.querySelector('.mut-op-icon svg[data-mgc="mgc_sparkles_2_line"]')).not.toBeNull();
+    expect(extCard?.querySelector(".mut-op-icon")?.getAttribute("title")).toBe("来源提炼");
+
+    wb.currentLang = "en";
+    syncWorkspaceUi();
+    expect(
+      mutList
+        .querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-dt-1"] .mut-op-icon')
+        ?.getAttribute("title"),
+    ).toBe("Edit Document");
   } finally {
+    wb.currentLang = prevLang;
     wb.SNAP = prevSnap;
   }
 });

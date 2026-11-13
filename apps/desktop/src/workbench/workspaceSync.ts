@@ -25,6 +25,7 @@ import {
   getCanvasThemeDiagnostics,
 } from "./canvas/theme/themeRegistry.ts";
 import {
+  classifyMutationOperation,
   escapeHtml,
   formatDocHumanTitle,
   formatMutationHumanSummary,
@@ -669,13 +670,17 @@ export function syncWorkspaceUi() {
     const diffHintLabel = wb.currentLang === "zh" ? "点击对比 Diff" : "View Diff";
     const nextMutListHtml = recentMuts
       .map((m) => {
+        const opMeta = classifyMutationOperation(m, wb.currentLang);
         const humanSummary = formatMutationHumanSummary(m.summary, wb.currentLang);
         const docTitle = formatDocHumanTitle(m.file_path);
         const fileDisplay =
           docTitle && docTitle !== m.file_path ? `${docTitle} (${m.file_path})` : m.file_path;
         const timeDisplay = formatMutationDateTime(m.created_at);
-        return `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
-          <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(humanSummary)}</div>
+        return `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}" data-mut-op="${escapeHtml(opMeta.kind)}">
+          <div class="mut-summary-row">
+            <span class="mut-op-icon" title="${escapeHtml(opMeta.label)}" aria-label="${escapeHtml(opMeta.label)}">${opMeta.icon}</span>
+            <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(humanSummary)}</div>
+          </div>
           <div class="mut-file-line">
             <span class="mut-file-name" title="${escapeHtml(m.file_path)}">${escapeHtml(fileDisplay)}</span>
             <span class="mut-diff-hint">${Icons.code}<span>${escapeHtml(diffHintLabel)}</span></span>

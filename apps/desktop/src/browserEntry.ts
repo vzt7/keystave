@@ -131,11 +131,14 @@ export {
   statusAccentColor,
 } from "./workbench/canvas/drawPrimitives.ts";
 export {
+  classifyMutationOperation,
   formatDocHumanTitle,
   formatMutationHumanSummary,
   formatNodeHumanBadge,
   formatNodeHumanSummary,
   formatNodeStatusHumanLabel,
+  type MutationOperationKind,
+  type MutationOperationMeta,
 } from "./workbench/core/dom.ts";
 export {
   compute3DElevatedArchSpline,

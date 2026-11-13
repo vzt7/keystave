@@ -1,4 +1,5 @@
 // Small DOM and text helpers shared by every panel: toasts, hover tooltips, escaping.
+import { Icons } from "../../icons.ts";
 import {
   buildToastAddOptions,
   dispatchToast,
@@ -197,8 +198,125 @@ export function formatNodeStatusHumanLabel(
   return "ACTIVE";
 }
 
+export type MutationOperationKind =
+  | "upsert"
+  | "edit"
+  | "invalidate"
+  | "revalidate"
+  | "distill"
+  | "extract"
+  | "promote"
+  | "discard";
+
+export interface MutationOperationMeta {
+  kind: MutationOperationKind;
+  icon: string;
+  label: string;
+}
+
+const MUTATION_OPERATION_DEFS: Record<
+  MutationOperationKind,
+  { icon: string; zh: string; en: string }
+> = {
+  upsert: { icon: Icons.plus, zh: "写入节点", en: "Upsert Nodes" },
+  edit: { icon: Icons.edit, zh: "编辑文档", en: "Edit Document" },
+  invalidate: { icon: Icons.octagonAlert, zh: "证伪节点", en: "Invalidate Node" },
+  revalidate: { icon: Icons.check, zh: "复核确认", en: "Revalidate Node" },
+  distill: { icon: Icons.scale, zh: "沉淀原则", en: "Distill Principle" },
+  extract: { icon: Icons.sparkles, zh: "来源提炼", en: "Extract Source" },
+  promote: { icon: Icons.gitBranch, zh: "合入推演", en: "Promote Branch" },
+  discard: { icon: Icons.close, zh: "放弃推演", en: "Discard Branch" },
+};
+
+function resolveMutationOperationKind(m: {
+  mutation_id?: string | null;
+  source_channel?: string | null;
+  summary?: string | null;
+}): MutationOperationKind {
+  const summary = (m.summary ?? "").trim();
+  const channel = (m.source_channel ?? "").trim().toLowerCase();
+  const mutId = (m.mutation_id ?? "").trim().toLowerCase();
+
+  // Order matters: check explicit operation signals in `source_channel` / `mutation_id` /
+  // `summary` before channel-wide fallbacks (`agent`, `mcp`, `gui-cmd-k`).
+  if (
+    channel === "what-if:promote" ||
+    /^(?:promote(?:\s+what-if(?:\s+branch)?)?\b|合入推演)/i.test(summary)
+  ) {
+    return "promote";
+  }
+  if (
+    channel === "what-if:discard" ||
+    channel === "what-if-discard" ||
+    /^(?:discard(?:\s+what-if(?:\s+branch)?)?\b|放弃推演)/i.test(summary)
+  ) {
+    return "discard";
+  }
+  if (/^(?:invalidated?\b|invalidate\s+node\b|证伪)/i.test(summary)) {
+    return "invalidate";
+  }
+  if (/^(?:re-?validated?(?:\s+stale\s+node)?\b|复核确认)/i.test(summary)) {
+    return "revalidate";
+  }
+  if (
+    mutId.startsWith("mut-prin-") ||
+    channel === "agent-assistant" ||
+    channel === "gui-agent-distill" ||
+    /^(?:distilled\s+principle\b|#prin-|沉淀原则)/i.test(summary)
+  ) {
+    return "distill";
+  }
+  if (
+    channel === "source-distiller" ||
+    channel === "gui-source-extract" ||
+    mutId.startsWith("mut-src-") ||
+    /^(?:extract\b|提炼来源|从来源)/i.test(summary)
+  ) {
+    return "extract";
+  }
+  if (
+    channel === "editor-cm6" ||
+    mutId.startsWith("mut-edit-") ||
+    mutId.startsWith("mut-agent-") ||
+    /^(?:assistant\s+edited\b|edited\b|save(?:\s+markdown)?\b|保存文档|编辑文档)/i.test(summary)
+  ) {
+    return "edit";
+  }
+  if (
+    /^(?:upserted?\b|upsert\s+node\b|\+\d+\s+nodes?\b|write\b|写入)/i.test(summary) ||
+    channel === "gui-cmd-k" ||
+    channel === "mcp" ||
+    channel.startsWith("mcp") ||
+    channel === "agent"
+  ) {
+    return "upsert";
+  }
+  return "edit";
+}
+
 /**
- * Enriches raw mutation log summaries (`Upsert node #f-101`, `Invalidate #d-01`, etc.) with
+ * Classifies a `mutation_log` record into an operation kind, MingCute SVG icon, and localized
+ * label using existing `source_channel`, `mutation_id` prefix, and `summary` conventions.
+ */
+export function classifyMutationOperation(
+  mutation: {
+    mutation_id?: string | null;
+    source_channel?: string | null;
+    summary?: string | null;
+  },
+  lang: "zh" | "en" = wb.currentLang,
+): MutationOperationMeta {
+  const kind = resolveMutationOperationKind(mutation);
+  const def = MUTATION_OPERATION_DEFS[kind];
+  return {
+    kind,
+    icon: def.icon,
+    label: lang === "en" ? def.en : def.zh,
+  };
+}
+
+/**
+ * Enriches raw mutation log summaries (`Upsert node #f-101`, `Invalidated #d-01`, etc.) with
  * localized action verbs and human-readable node snippets.
  */
 export function formatMutationHumanSummary(
@@ -210,12 +328,31 @@ export function formatMutationHumanSummary(
   if (lang === "zh") {
     text = text
       .replace(/^Upsert node\s+/i, "写入节点 ")
+      .replace(/^Upserted\s+(\d+)\s+node\(s\)\s+into\s+/i, "写入 $1 个节点 · ")
+      .replace(/^Upserted\s+/i, "写入节点 ")
       .replace(/^Invalidate node\s+/i, "证伪节点 ")
+      .replace(
+        /^Invalidated\s+(#\S+)\s+\(@([^)]+)\)\s+with\s+(\d+)\s+stale downstream node\(s\)$/i,
+        (_m, nodeRef: string, date: string, staleCount: string) =>
+          Number(staleCount) > 0
+            ? `证伪节点 ${nodeRef}（@${date}，波及 ${staleCount} 个下游）`
+            : `证伪节点 ${nodeRef}（@${date}）`,
+      )
+      .replace(/^Invalidated\s+/i, "证伪节点 ")
       .replace(/^Invalidate\s+/i, "证伪节点 ")
       .replace(/^Revalidate stale node\s+/i, "复核确认节点 ")
+      .replace(/^Re-?validated\s+(#\S+)\s+\(@([^)]+)\)\s+as still active$/i, "复核确认 $1（@$2 仍有效）")
+      .replace(/^Re-?validated\s+/i, "复核确认节点 ")
       .replace(/^Promote what-if branch\s+/i, "合入推演分支 ")
+      .replace(/^promote\s+/i, "合入推演分支 ")
       .replace(/^Discard what-if branch\s+/i, "放弃推演分支 ")
-      .replace(/^Save markdown\s+/i, "保存文档 ");
+      .replace(/^discard\s+/i, "放弃推演分支 ")
+      .replace(/^Distilled principle\s+/i, "沉淀原则 ")
+      .replace(/^Assistant edited\s+/i, "AI 编辑文档 ")
+      .replace(/^Edited\s+/i, "编辑文档 ")
+      .replace(/^Save markdown\s+/i, "保存文档 ")
+      .replace(/^save\s+/i, "保存文档 ")
+      .replace(/^extract\s+(#\S+)\s*<-\s*/i, "提炼来源节点 $1 ← ");
   }
   // Annotate bare `#id` tokens with their human snippet when available in the current snapshot
   return text.replace(/#([a-zA-Z0-9_-]+)/g, (fullMatch, cleanId: string, offset: number) => {

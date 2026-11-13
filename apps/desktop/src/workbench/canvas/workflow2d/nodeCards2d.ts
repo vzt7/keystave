@@ -58,7 +58,6 @@ export function drawWorkflowNodeCards2D(
     nextSwimlaneHeaderHitBoxes,
     nextWhatIfChipHitBoxes,
   } = territoryPass;
-  const groundHex = frame.blend("canvas.ground");
   const cardHex = frame.blend("surface.card");
   const cardRaisedHex = frame.blend("surface.cardRaised");
   // The `card` module: corner radius, body opacity, resting border and category band strength
@@ -252,10 +251,6 @@ export function drawWorkflowNodeCards2D(
           node: item.node,
           effectiveStatus: item.effectiveStatus,
           meta: item.meta,
-          inPortX: item.inPortX,
-          inPortY: item.inPortY,
-          outPortX: item.outPortX,
-          outPortY: item.outPortY,
           nodeWeight: item.nodeWeight,
           hoverLift: item.hoverLift,
           emphMix: item.emphMix,
@@ -267,7 +262,6 @@ export function drawWorkflowNodeCards2D(
           isOtherDoc,
           isEmphasized,
           accent,
-          groundHex,
           cardFillHex: isEmphasized ? cardFill(cardRaisedHex) : cardFill(cardHex),
           headerFillHex: headerFill,
           cornerRadius: card.radius,
@@ -290,26 +284,6 @@ export function drawWorkflowNodeCards2D(
     // Selected/focused nodes always render at 100% full opacity on the top z-layer
     ctx.globalAlpha = baseAlpha;
 
-    // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports (full LOD tier)
-    if (cardLodAlphas.fullAlpha > 0.01) {
-      const portR = 4.2 + item.nodeWeight * 1.5;
-      ctx.save();
-      ctx.globalAlpha *= cardLodAlphas.fullAlpha;
-      ctx.fillStyle = groundHex;
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.6 + item.nodeWeight * 0.5;
-      ctx.beginPath();
-      ctx.arc(item.inPortX, item.inPortY, portR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc(item.outPortX, item.outPortY, portR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
     // Apply zoom-matched local scale so expanded detail card is always clear and legible at any zoom level
     ctx.save();
     ctx.translate(clampedBox.centerX, clampedBox.topY);
@@ -330,7 +304,7 @@ export function drawWorkflowNodeCards2D(
       ctx.restore();
     }
 
-    // Workflow Card Body (Mainline solid dark vs Counterfactual tinted surface + dashed sandbox border)
+    // Workflow Card Body Fill (Mainline solid dark vs Counterfactual tinted surface)
     ctx.fillStyle = isOtherDoc
       ? "#0E0E13"
       : nodeBranchToken.isWhatIf
@@ -340,32 +314,6 @@ export function drawWorkflowNodeCards2D(
           : cardFill(cardHex);
     drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
     ctx.fill();
-
-    if (nodeBranchToken.isWhatIf && !isOtherDoc) {
-      // Subtle solid base rim + high-contrast dashed sandbox perimeter
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-      ctx.save();
-      ctx.setLineDash(nodeBranchToken.dashPattern2d);
-      ctx.strokeStyle = hexToRgba(nodeBranchToken.accentHex, 0.68 + item.emphMix * 0.32);
-      ctx.lineWidth = 1.35 + item.emphMix * 0.85;
-      drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
-      ctx.stroke();
-      ctx.restore();
-    } else {
-      ctx.strokeStyle = isOtherDoc
-        ? "rgba(255, 255, 255, 0.06)"
-        : cardLodAlphas.reducedAlpha <= 0.01
-          ? hexToRgba(accent, 0.55 + item.nodeWeight * 0.25)
-          : item.emphMix > 0.15
-            ? accent
-            : item.nodeWeight > 0.55
-              ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
-              : `rgba(255, 255, 255, ${(card.borderAlpha + item.nodeWeight * 0.14).toFixed(3)})`;
-      ctx.lineWidth = 1 + item.nodeWeight * 0.42 + item.emphMix * 0.9;
-      ctx.stroke();
-    }
 
     ctx.save();
     drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
@@ -380,7 +328,7 @@ export function drawWorkflowNodeCards2D(
         cleanId,
         accent,
         headerHex: headerFill,
-        cornerRadius: card.radius,
+        cardOuterW: drawW,
         ink: frame.theme.tokens,
         isOtherDoc,
         pivotBranches,
@@ -416,18 +364,46 @@ export function drawWorkflowNodeCards2D(
       });
     }
 
-    for (const dec of nodeDecorators) {
-      if (dec.ringPulse || dec.ring) {
-        ctx.save();
-        ctx.strokeStyle = dec.ring?.colorHex ?? dec.colorHex ?? accent;
-        ctx.lineWidth = dec.ring?.width ?? 1.5;
-        if (dec.ring?.dashed ?? dec.ringPulse) ctx.setLineDash([4, 3]);
-        drawRoundedRect(ctx, drawX - 3, drawY - 3, drawW + 6, drawH + 6, 9.5);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
     ctx.restore();
+
+    // Single 4-Sided Perimeter Border drawn on top (folds plugin ring accent cleanly without double-border nesting)
+    const ringDec = !isOtherDoc
+      ? nodeDecorators.find((dec) => Boolean(dec.ringPulse || dec.ring))
+      : undefined;
+    const ringAccent = ringDec ? (ringDec.ring?.colorHex ?? ringDec.colorHex ?? accent) : null;
+    const ringDashed = Boolean(ringDec?.ring?.dashed);
+    if (nodeBranchToken.isWhatIf && !isOtherDoc) {
+      ctx.save();
+      ctx.setLineDash(nodeBranchToken.dashPattern2d);
+      ctx.strokeStyle = hexToRgba(nodeBranchToken.accentHex, 0.72 + item.emphMix * 0.28);
+      ctx.lineWidth = 1.2 + item.emphMix * 0.75;
+      drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.save();
+      if (ringDashed) {
+        ctx.setLineDash([4, 3]);
+      }
+      ctx.strokeStyle = isOtherDoc
+        ? "rgba(255, 255, 255, 0.06)"
+        : ringAccent && smoothExpand <= 0.4
+          ? item.emphMix > 0.15
+            ? ringAccent
+            : hexToRgba(ringAccent, 0.62 + item.nodeWeight * 0.22)
+          : cardLodAlphas.reducedAlpha <= 0.01
+            ? hexToRgba(accent, 0.55 + item.nodeWeight * 0.25)
+            : item.emphMix > 0.15
+              ? accent
+              : item.nodeWeight > 0.55
+                ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
+                : `rgba(255, 255, 255, ${(card.borderAlpha + item.nodeWeight * 0.14).toFixed(3)})`;
+      ctx.lineWidth = 1 + item.nodeWeight * 0.38 + item.emphMix * 0.75;
+      drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore();
     ctx.restore();
   }
@@ -458,8 +434,8 @@ function drawRestCardContent2D(
     accent: string;
     /** Category band fill of a mainline card (`surface.cardRaised`, by the `card` module's band strength). */
     headerHex: string;
-    /** The card's corner radius (`card` module). */
-    cornerRadius: number;
+    /** Full outer width of the clipped card container so the header band stays flush edge-to-edge. */
+    cardOuterW: number;
     /** The theme's `ink.*` text colors. */
     ink: Pick<CanvasThemeTokens, "ink.primary" | "ink.body" | "ink.muted">;
     isOtherDoc: boolean;
@@ -482,15 +458,19 @@ function drawRestCardContent2D(
   const x = -w * 0.5;
   const y = 0;
 
-  // Top Workflow Node Category Band
+  // Flush Top Workflow Node Category Band (clipped by outer rounded card rect — no inner corner nesting)
   const hdrH = 22;
-  ctx.fillStyle = isOtherDoc
+  const hdrFill = isOtherDoc
     ? "#13131A"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.cardHeaderTint
       : opts.headerHex;
-  drawRoundedRect(ctx, x + 1, y + 1, w - 2, hdrH, Math.max(0, opts.cornerRadius - 1));
-  ctx.fill();
+  if (hdrFill !== "rgba(0, 0, 0, 0)") {
+    ctx.fillStyle = hdrFill;
+    ctx.beginPath();
+    ctx.rect(-opts.cardOuterW * 0.5, y, opts.cardOuterW, hdrH);
+    ctx.fill();
+  }
 
   // Category Color Dot (always drawn in minimal, reduced, and full tiers)
   ctx.fillStyle = accent;
@@ -557,12 +537,9 @@ function drawRestCardContent2D(
     const bW = ctx.measureText(badgeText).width + 12;
     const bX = x + w - bW - 44;
     const bY = y + 3.5;
-    ctx.fillStyle = hexToRgba(badgeAccent, 0.24);
-    ctx.strokeStyle = badgeAccent;
-    ctx.lineWidth = 0.85;
+    ctx.fillStyle = hexToRgba(badgeAccent, 0.22);
     drawRoundedRect(ctx, bX, bY, bW, 15, 3.5);
     ctx.fill();
-    ctx.stroke();
     ctx.fillStyle = dec.colorHex ?? dec.badge?.accentHex ?? "#FAF9F5";
     ctx.fillText(badgeText, bX + 6, bY + 11);
     ctx.restore();
@@ -593,11 +570,8 @@ function drawRestCardContent2D(
     const pillW = Math.min(92, Math.max(38, ctx.measureText(wiLabel).width + 17));
     footerRightTagX -= pillW + 4;
     ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : nodeBranchToken.badgeBg;
-    ctx.strokeStyle = isOtherDoc ? "rgba(113, 113, 122, 0.25)" : nodeBranchToken.badgeBorder;
-    ctx.lineWidth = 0.85;
     drawRoundedRect(ctx, footerRightTagX, y + h - 17, pillW, 13.5, 3.5);
     ctx.fill();
-    ctx.stroke();
 
     ctx.fillStyle = isOtherDoc ? "#71717A" : nodeBranchToken.accentHex;
     ctx.beginPath();
@@ -623,11 +597,8 @@ function drawRestCardContent2D(
     const wiTag = `⑂ ${pivotBranches.length}`;
     footerRightTagX -= 32;
     ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : primaryPivotToken.badgeBg;
-    ctx.strokeStyle = isOtherDoc ? "rgba(113, 113, 122, 0.25)" : primaryPivotToken.badgeBorder;
-    ctx.lineWidth = 0.85;
     drawRoundedRect(ctx, footerRightTagX, y + h - 17, 29, 13.5, 3.5);
     ctx.fill();
-    ctx.stroke();
     ctx.fillStyle = isOtherDoc ? "#71717A" : primaryPivotToken.textHex;
     ctx.font = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(wiTag, footerRightTagX + 5, y + h - 7);

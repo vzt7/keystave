@@ -107,15 +107,19 @@ export function enqueueTerritoryGl2D(
   if (baseAlpha <= 0.005) return;
   const bucket = resolveTextZoomBucket(wb.zoom, dpr);
 
-  // 1. Territory Outer Rounded Rect + Border
+  // 1. Territory Outer Rounded Rect + Single Perimeter Border
   const terrFill = isOtherDoc
     ? "rgba(12, 13, 18, 0.07)"
     : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
   const terrStroke = isOtherDoc
     ? "rgba(148, 163, 184, 0.032)"
-    : isPrinciple
-      ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
-      : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
+    : isHeaderActive
+      ? isPrinciple
+        ? hexToRgba(tierHex, 0.58)
+        : hexToRgba(accentHex, 0.58)
+      : isPrinciple
+        ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
+        : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
   sharedCanvasTerritoryPass2D.enqueueBox({
     wx: gx,
     wy: gy,
@@ -124,11 +128,11 @@ export function enqueueTerritoryGl2D(
     radius: 10,
     fillColor: terrFill,
     borderColor: terrStroke,
-    borderWidth: isOtherDoc ? 1 : 1 + focusAlpha * 0.4,
+    borderWidth: isOtherDoc ? 1 : isHeaderActive ? 1.25 : 1 + focusAlpha * 0.4,
     alpha: baseAlpha,
   });
 
-  // 2. Top Info Bar
+  // 2. Top Info Bar (borderless tinted strip -> zero nested border)
   const hdrX = gx + 8;
   const hdrY = gy + 8;
   const hdrW = Math.max(80, gw - 16);
@@ -138,11 +142,6 @@ export function enqueueTerritoryGl2D(
     : isHeaderActive
       ? hexToRgba(lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1), 0.72)
       : hexToRgba(cardRaisedHex, 0.18 + focusAlpha * 0.42);
-  const hdrStroke = isHeaderActive
-    ? isPrinciple
-      ? hexToRgba(tierHex, 0.72)
-      : hexToRgba(accentHex, 0.72)
-    : undefined;
   sharedCanvasTerritoryPass2D.enqueueBox({
     wx: hdrX,
     wy: hdrY,
@@ -150,8 +149,6 @@ export function enqueueTerritoryGl2D(
     wh: hdrH,
     radius: 6,
     fillColor: hdrFill,
-    borderColor: hdrStroke,
-    borderWidth: isHeaderActive ? 1.25 : 0,
     alpha: baseAlpha,
   });
 
@@ -348,8 +345,6 @@ export function enqueueTerritoryGl2D(
         wh: laneHdrH,
         radius: 5.5,
         fillColor: hexToRgba(wiToken.accentHex, 0.14),
-        borderColor: hexToRgba(wiToken.accentHex, 0.42),
-        borderWidth: 1,
         alpha: laneAlpha,
       });
     }
@@ -368,12 +363,6 @@ export function enqueueTerritoryGl2D(
         : isLaneHovered
           ? hexToRgba(wiToken.accentHex, 0.28)
           : wiToken.badgeBg,
-      borderColor: isOtherDoc
-        ? "rgba(148, 163, 184, 0.16)"
-        : isLaneHovered
-          ? wiToken.accentHex
-          : wiToken.badgeBorder,
-      borderWidth: 0.9,
       alpha: laneAlpha,
     });
     sharedCanvasTerritoryPass2D.enqueueCircle({

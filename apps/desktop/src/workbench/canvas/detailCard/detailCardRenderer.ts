@@ -156,10 +156,9 @@ function drawRun(ctx: CanvasRenderingContext2D, r: DetailCardTextRun, alpha: num
   if (alpha <= 0.01 || !r.text) return;
   ctx.globalAlpha = alpha;
   if (r.boxHex) {
-    ctx.strokeStyle = hexToRgba(r.boxHex, 0.55);
-    ctx.lineWidth = 1;
+    ctx.fillStyle = hexToRgba(r.boxHex, 0.16);
     drawRoundedRect(ctx, r.x - 5, r.y - 8.5, r.width + 10, 17, 4);
-    ctx.stroke();
+    ctx.fill();
   }
   ctx.font = r.font;
   ctx.fillStyle = color;

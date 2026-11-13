@@ -64,7 +64,9 @@ In `gl` mode the instanced passes of §9.8 draw the backdrop, decks, rest cards,
 
 ### 3.3 2D scene and 3D passes
 
-**2D**: territories are flat decks and nodes are workflow cards. An edge to a card further right runs right output to left input; one to the same column or further left uses card tops and bottoms (bottom to top down a column, top to top along a row), blended by `backMix` (`resolveAdaptive2DEdgePorts`) so a drag never makes an endpoint jump; edges sharing a port fan along it (`portFanSortCoord`). Edges are cubic Béziers that bend around cards (`computeObstacleAware2DSpline`); their control offsets ease per frame with a velocity cap (`stepEdgeSplineOffsets2D`), so dragged cards track the cursor while arches settle. A positive edge blends from its source's accent to its target's (`resolveEdgeEndpointColors`).
+**2D**: territories are flat decks with a single perimeter border and borderless header strip; nodes are workflow cards with a flush top-rounded category band, a single 4-sided perimeter border (folding plugin `ring` / `ringPulse` accents into that border), borderless inner pills and no side port dots.
+
+An edge to a card further right runs right-to-left flush with the card border; one to the same column or further left uses card tops and bottoms, blended by `backMix` (`resolveAdaptive2DEdgePorts`) so drags never jump; shared ports fan (`portFanSortCoord`). Edges are obstacle-avoiding cubic Béziers (`computeObstacleAware2DSpline`) whose control offsets ease per frame (`stepEdgeSplineOffsets2D`); positive edges blend endpoint accents (`resolveEdgeEndpointColors`).
 
 **3D**: `sdfStudioRenderer.ts` runs three SDF passes, each solved per pixel against the ray of `KeystaveCameraRig3D`; the theme picks the module each pass runs ([`canvas-themes.md`](canvas-themes.md) §5).
 

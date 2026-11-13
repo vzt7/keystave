@@ -10028,3 +10028,174 @@ test("long-distance camera focus glides smoothly without frame-0 snap and filter
     setHeadlessTestSnapshot(null);
   }
 });
+
+test("2D rest cards omit port dots and avoid nested double borders across GL and Canvas 2D passes", async () => {
+  const { enqueueRestNodeCardGl2D, sharedCanvasCardPass2D } = await import(
+    "./workbench/canvas/gl/cardPass.ts"
+  );
+  const inkTokens = {
+    "ink.primary": "#F4F4F5",
+    "ink.body": "#D4D4D8",
+    "ink.muted": "#71717A",
+  };
+
+  const queuedBoxes: Array<Parameters<typeof sharedCanvasCardPass2D.enqueueBox>[0]> = [];
+  const queuedCircles: Array<Parameters<typeof sharedCanvasCardPass2D.enqueueCircle>[0]> = [];
+  const origBox = sharedCanvasCardPass2D.enqueueBox.bind(sharedCanvasCardPass2D);
+  const origCircle = sharedCanvasCardPass2D.enqueueCircle.bind(sharedCanvasCardPass2D);
+  sharedCanvasCardPass2D.enqueueBox = (b) => {
+    queuedBoxes.push(b);
+  };
+  sharedCanvasCardPass2D.enqueueCircle = (c) => {
+    queuedCircles.push(c);
+  };
+
+  const mockMeasureCtx = {
+    font: "",
+    measureText: (txt: string) => ({ width: txt.length * 6 }),
+  } as unknown as CanvasRenderingContext2D;
+  const mockGl = {
+    TEXTURE_2D: 0x0de1,
+    RGBA: 0x1908,
+    UNSIGNED_BYTE: 0x1401,
+    LINEAR: 0x2601,
+    CLAMP_TO_EDGE: 0x812f,
+    TEXTURE_MIN_FILTER: 0x2801,
+    TEXTURE_MAG_FILTER: 0x2800,
+    TEXTURE_WRAP_S: 0x2802,
+    TEXTURE_WRAP_T: 0x2803,
+    UNPACK_ALIGNMENT: 0x0cf5,
+    createTexture: () => ({}),
+    bindTexture: () => {},
+    texImage2D: () => {},
+    texSubImage2D: () => {},
+    texParameteri: () => {},
+    pixelStorei: () => {},
+    deleteTexture: () => {},
+  } as unknown as WebGL2RenderingContext;
+
+  try {
+    enqueueRestNodeCardGl2D(
+      mockGl,
+      mockMeasureCtx,
+      {
+        cleanId: "f-201",
+        node: { branch_id: "main", content: "Critical risk node", line_number: 14 },
+        effectiveStatus: "stale",
+        meta: {
+          resolvedTypeZh: "事实",
+          resolvedTypeEn: "FACT",
+          dateLabel: "06-12",
+          linkedSourceCount: 1,
+        },
+        nodeWeight: 0.7,
+        hoverLift: 0,
+        emphMix: 0,
+        restCardW: 226,
+        restCardH: 76,
+        worldBoxX: 100,
+        worldBoxY: 200,
+        baseAlpha: 1,
+        isOtherDoc: false,
+        isEmphasized: false,
+        accent: "#F59E0B",
+        cardFillHex: "#141419",
+        headerFillHex: "#1C1C24",
+        cornerRadius: 7,
+        borderAlpha: 0.14,
+        ink: inkTokens,
+        pivotBranches: [],
+        decorators: [
+          {
+            badgeText: "RISK 78",
+            colorHex: "#EF4444",
+            ringPulse: true,
+            ring: { colorHex: "#EF4444", width: 1.5, dashed: false },
+          },
+        ],
+        previewW: 204,
+        allowBadgeHits: false,
+        whatIfHits: [],
+        lodAlphas: { tier: "full", reducedAlpha: 1, fullAlpha: 1 },
+      },
+      1,
+    );
+
+    // 1. Only the single category status dot is drawn — no left/right port circles
+    assert.equal(queuedCircles.length, 1, "2D card must draw only the header status dot, no left/right ports");
+    assert.ok(Math.abs(queuedCircles[0]!.cx - 111.5) < 0.01);
+
+    // 2. No concentric outer decorator ring (`wx < 100`) and no 1px-inset rounded header (`wx === 101`)
+    assert.equal(
+      queuedBoxes.some((b) => b.wx < 100),
+      false,
+      "plugin ring must fold into the card border instead of drawing an outer double ring",
+    );
+    assert.equal(
+      queuedBoxes.some((b) => b.wx === 101 && b.wy === 201),
+      false,
+      "header band must sit flush at card top without a 1px inset inner rounded box",
+    );
+    const headerBox = queuedBoxes.find((b) => b.wx === 100 && b.wy === 200 && b.wh === 22);
+    assert.ok(headerBox?.topCornersOnly, "header band rounds only top corners so bottom edge is flat");
+
+    // 3. Exactly one bordered box across the entire card (inner decorator & SRC pills are borderless)
+    const borderedBoxes = queuedBoxes.filter((b) => (b.borderWidth ?? 0) > 0 && Boolean(b.borderColor));
+    assert.equal(
+      borderedBoxes.length,
+      1,
+      `expected exactly 1 perimeter border box on 2D card, got ${borderedBoxes.length}`,
+    );
+    assert.equal(borderedBoxes[0]!.wx, 100);
+    assert.equal(borderedBoxes[0]!.ww, 226);
+
+    // 4. Counterfactual what-if card also draws only 1 dashed perimeter border (no duplicate solid rim)
+    queuedBoxes.length = 0;
+    queuedCircles.length = 0;
+    enqueueRestNodeCardGl2D(
+      mockGl,
+      mockMeasureCtx,
+      {
+        cleanId: "h-301",
+        node: { branch_id: "what-if/alt-plan", content: "Sandbox hypothesis", line_number: 22 },
+        effectiveStatus: "active",
+        meta: {
+          resolvedTypeZh: "假设",
+          resolvedTypeEn: "HYPOTHESIS",
+          dateLabel: "06-14",
+          linkedSourceCount: 0,
+        },
+        nodeWeight: 0.4,
+        hoverLift: 0,
+        emphMix: 0,
+        restCardW: 226,
+        restCardH: 76,
+        worldBoxX: 400,
+        worldBoxY: 200,
+        baseAlpha: 1,
+        isOtherDoc: false,
+        isEmphasized: false,
+        accent: "#38BDF8",
+        cardFillHex: "#141419",
+        headerFillHex: "#1C1C24",
+        cornerRadius: 7,
+        borderAlpha: 0.14,
+        ink: inkTokens,
+        pivotBranches: [],
+        decorators: [],
+        previewW: 204,
+        allowBadgeHits: false,
+        whatIfHits: [],
+        lodAlphas: { tier: "full", reducedAlpha: 1, fullAlpha: 1 },
+      },
+      1,
+    );
+    const whatIfBordered = queuedBoxes.filter((b) => (b.borderWidth ?? 0) > 0 && Boolean(b.borderColor));
+    assert.equal(whatIfBordered.length, 1, "what-if 2D card must have a single dashed perimeter border");
+    assert.ok((whatIfBordered[0]!.dashOn ?? 0) > 0);
+  } finally {
+    sharedCanvasCardPass2D.enqueueBox = origBox;
+    sharedCanvasCardPass2D.enqueueCircle = origCircle;
+    sharedCanvasCardPass2D.clearQueue();
+  }
+});

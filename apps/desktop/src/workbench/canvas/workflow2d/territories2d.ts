@@ -279,14 +279,18 @@ export function drawWorkflowTerritories2D(
 
     ctx.strokeStyle = isOtherDoc
       ? "rgba(148, 163, 184, 0.032)"
-      : isPrinciple
-        ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
-        : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
-    ctx.lineWidth = isOtherDoc ? 1 : 1 + focusAlpha * 0.4;
+      : isHeaderActive
+        ? isPrinciple
+          ? hexToRgba(tierHex, 0.58)
+          : hexToRgba(accentHex, 0.58)
+        : isPrinciple
+          ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
+          : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
+    ctx.lineWidth = isOtherDoc ? 1 : isHeaderActive ? 1.25 : 1 + focusAlpha * 0.4;
     ctx.stroke();
     ctx.clip();
 
-    // Top Info Bar inside 2D Doc Territory (strictly clipped & dynamically truncated -> zero overflow!)
+    // Top Info Bar inside 2D Doc Territory (borderless tinted strip -> zero nested border)
     ctx.fillStyle = isOtherDoc
       ? "rgba(18, 19, 25, 0.12)"
       : isHeaderActive
@@ -294,11 +298,6 @@ export function drawWorkflowTerritories2D(
         : hexToRgba(cardRaisedHex, 0.18 + focusAlpha * 0.42);
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
-    if (isHeaderActive) {
-      ctx.strokeStyle = isPrinciple ? hexToRgba(tierHex, 0.72) : hexToRgba(accentHex, 0.72);
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-    }
 
     if (terrLod.reducedAlpha > 0.01) {
       const contentAlpha = (isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52) * terrLod.reducedAlpha;
@@ -486,11 +485,8 @@ export function drawWorkflowTerritories2D(
         const laneHdrH = 24;
         if (isLaneHovered && !isOtherDoc) {
           ctx.fillStyle = hexToRgba(wiToken.accentHex, 0.14);
-          ctx.strokeStyle = hexToRgba(wiToken.accentHex, 0.42);
-          ctx.lineWidth = 1;
           drawRoundedRect(ctx, laneHdrX, laneHdrY, laneHdrW, laneHdrH, 5.5);
           ctx.fill();
-          ctx.stroke();
         }
 
         ctx.save();
@@ -498,7 +494,7 @@ export function drawWorkflowTerritories2D(
         ctx.rect(laneHdrX + 2, laneHdrY, laneHdrW - 4, laneHdrH);
         ctx.clip();
 
-        // 1) Compact Left `[● WHAT-IF]` Badge Pill
+        // 1) Compact Left `[● WHAT-IF]` Badge Pill (borderless tinted pill matching CASE/PRINCIPLE)
         const laneBadgeLabel = "WHAT-IF";
         ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
         const laneBadgeW = ctx.measureText(laneBadgeLabel).width + 19;
@@ -507,15 +503,8 @@ export function drawWorkflowTerritories2D(
           : isLaneHovered
             ? hexToRgba(wiToken.accentHex, 0.28)
             : wiToken.badgeBg;
-        ctx.strokeStyle = isOtherDoc
-          ? "rgba(148, 163, 184, 0.16)"
-          : isLaneHovered
-            ? wiToken.accentHex
-            : wiToken.badgeBorder;
-        ctx.lineWidth = 0.9;
         drawRoundedRect(ctx, laneHdrX + 4, laneHdrY + 4, laneBadgeW, 16, 4);
         ctx.fill();
-        ctx.stroke();
 
         ctx.fillStyle = isOtherDoc ? "#64748B" : wiToken.accentHex;
         ctx.beginPath();

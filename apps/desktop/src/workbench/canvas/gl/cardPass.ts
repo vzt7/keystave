@@ -1,4 +1,4 @@
-// WebGL2 instanced 2D SDF box / card pass (`T2.4`): renders rest cards, pills, dots, ports, and perimeter dashes.
+// WebGL2 instanced 2D SDF box / card pass (`T2.4`): renders rest cards, pills, dots, and perimeter dashes.
 import type { CanvasNodeDecoratorResult } from "../../../plugins/pluginContracts.ts";
 import { nextPowerOfTwoCapacity, sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
@@ -108,7 +108,8 @@ void main() {
   vec2 halfSize = v_screenRect.zw * 0.5;
   vec2 center = v_screenRect.xy + halfSize;
   vec2 p = v_screenPos - center;
-  float r = clamp(v_stylePx.x, 0.0, min(halfSize.x, halfSize.y));
+  float rAbs = clamp(abs(v_stylePx.x), 0.0, min(halfSize.x, halfSize.y));
+  float r = (v_stylePx.x < -0.001 && p.y > 0.0) ? 0.0 : rAbs;
   float borderW = max(0.0, v_stylePx.y);
   float dashOn = v_stylePx.z;
   float dashOff = v_stylePx.w;
@@ -165,6 +166,8 @@ export interface SdfBoxInstanceInput {
   ww: number;
   wh: number;
   radius?: number;
+  /** Round only the top-left and top-right corners while keeping the bottom edge flat. */
+  topCornersOnly?: boolean;
   fillColor?: string;
   borderColor?: string;
   borderWidth?: number;
@@ -303,7 +306,8 @@ export class CanvasGlSdfBoxPass {
     buf[base + 2] = input.ww;
     buf[base + 3] = input.wh;
 
-    buf[base + 4] = input.radius ?? 0;
+    const rawRadius = Math.max(0, input.radius ?? 0);
+    buf[base + 4] = input.topCornersOnly ? -rawRadius : rawRadius;
     buf[base + 5] = input.borderWidth ?? 0;
     buf[base + 6] = input.dashOn ?? 0;
     buf[base + 7] = input.dashOff ?? 0;
@@ -411,10 +415,6 @@ export interface RestCardGlRenderInput {
     dateLabel: string;
     linkedSourceCount: number;
   };
-  inPortX: number;
-  inPortY: number;
-  outPortX: number;
-  outPortY: number;
   nodeWeight: number;
   hoverLift: number;
   emphMix: number;
@@ -426,7 +426,6 @@ export interface RestCardGlRenderInput {
   isOtherDoc: boolean;
   isEmphasized: boolean;
   accent: string;
-  groundHex: string;
   cardFillHex: string;
   headerFillHex: string;
   cornerRadius: number;
@@ -455,10 +454,6 @@ export function enqueueRestNodeCardGl2D(
     node,
     effectiveStatus,
     meta,
-    inPortX,
-    inPortY,
-    outPortX,
-    outPortY,
     nodeWeight,
     hoverLift,
     emphMix,
@@ -469,7 +464,6 @@ export function enqueueRestNodeCardGl2D(
     baseAlpha,
     isOtherDoc,
     accent,
-    groundHex,
     cardFillHex,
     headerFillHex,
     cornerRadius,
@@ -487,29 +481,7 @@ export function enqueueRestNodeCardGl2D(
   const nodeBranchToken = getWhatIfBranchVisualToken(node.branch_id);
   const bucket = resolveTextZoomBucket(wb.zoom, dpr);
 
-  // 1. Left Input Port Handle (○) & Right Output Port Handle (●)
-  if (lodAlphas.fullAlpha > 0.01) {
-    const portR = 4.2 + nodeWeight * 1.5;
-    const portAlpha = baseAlpha * lodAlphas.fullAlpha;
-    sharedCanvasCardPass2D.enqueueCircle({
-      cx: inPortX,
-      cy: inPortY,
-      r: portR,
-      fillColor: groundHex,
-      borderColor: accent,
-      borderWidth: 1.6 + nodeWeight * 0.5,
-      alpha: portAlpha,
-    });
-    sharedCanvasCardPass2D.enqueueCircle({
-      cx: outPortX,
-      cy: outPortY,
-      r: portR,
-      fillColor: accent,
-      alpha: portAlpha,
-    });
-  }
-
-  // 2. Elevation drop shadow
+  // 1. Elevation drop shadow
   if (lodAlphas.fullAlpha > 0.01 && !isOtherDoc && (hoverLift > 0.4 || nodeWeight > 0.55)) {
     const shadowAlpha = Math.min(
       0.76,
@@ -526,78 +498,107 @@ export function enqueueRestNodeCardGl2D(
     });
   }
 
-  // 3. Card Body & Uniform 4-Sided Border (or Counterfactual Dashed Perimeter)
+  // 2. Card Body Fill, Flush Top-Rounded Header Band & Single 4-Sided Perimeter Border
   const bodyFill = isOtherDoc
     ? "#0E0E13"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.cardSurfaceTint
       : cardFillHex;
-
-  if (nodeBranchToken.isWhatIf && !isOtherDoc) {
-    // Solid base rim + fill
-    sharedCanvasCardPass2D.enqueueBox({
-      wx: x,
-      wy: y,
-      ww: w,
-      wh: h,
-      radius: cornerRadius,
-      fillColor: bodyFill,
-      borderColor: "rgba(255, 255, 255, 0.09)",
-      borderWidth: 0.9,
-      alpha: baseAlpha,
-    });
-    // High-contrast dashed sandbox perimeter (`[6, 3.5]`)
-    sharedCanvasCardPass2D.enqueueBox({
-      wx: x,
-      wy: y,
-      ww: w,
-      wh: h,
-      radius: cornerRadius,
-      borderColor: hexToRgba(nodeBranchToken.accentHex, 0.68 + emphMix * 0.32),
-      borderWidth: 1.35 + emphMix * 0.85,
-      dashOn: nodeBranchToken.dashPattern2d[0] ?? 6,
-      dashOff: nodeBranchToken.dashPattern2d[1] ?? 3.5,
-      alpha: baseAlpha,
-    });
-  } else {
-    const borderColor = isOtherDoc
-      ? "rgba(255, 255, 255, 0.06)"
-      : lodAlphas.reducedAlpha <= 0.01
-        ? hexToRgba(accent, 0.55 + nodeWeight * 0.25)
-        : emphMix > 0.15
-          ? accent
-          : nodeWeight > 0.55
-            ? hexToRgba(accent, 0.28 + nodeWeight * 0.28)
-            : `rgba(255, 255, 255, ${(borderAlpha + nodeWeight * 0.14).toFixed(3)})`;
-    sharedCanvasCardPass2D.enqueueBox({
-      wx: x,
-      wy: y,
-      ww: w,
-      wh: h,
-      radius: cornerRadius,
-      fillColor: bodyFill,
-      borderColor,
-      borderWidth: 1 + nodeWeight * 0.42 + emphMix * 0.9,
-      alpha: baseAlpha,
-    });
-  }
-
-  // 4. Category Header Band + Status Dot
   const hdrH = 22;
   const hdrFill = isOtherDoc
     ? "#13131A"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.cardHeaderTint
       : headerFillHex;
-  sharedCanvasCardPass2D.enqueueBox({
-    wx: x + 1,
-    wy: y + 1,
-    ww: w - 2,
-    wh: hdrH,
-    radius: Math.max(0, cornerRadius - 1),
-    fillColor: hdrFill,
-    alpha: baseAlpha,
-  });
+  const hasHeaderBand = hdrFill !== "rgba(0, 0, 0, 0)";
+  const ringDec = !isOtherDoc
+    ? decorators.find((dec) => Boolean(dec.ringPulse || dec.ring))
+    : undefined;
+  const ringAccent = ringDec ? (ringDec.ring?.colorHex ?? ringDec.colorHex ?? accent) : null;
+  const ringDashed = Boolean(ringDec?.ring?.dashed);
+
+  const perimeterBorderColor =
+    nodeBranchToken.isWhatIf && !isOtherDoc
+      ? hexToRgba(nodeBranchToken.accentHex, 0.72 + emphMix * 0.28)
+      : isOtherDoc
+        ? "rgba(255, 255, 255, 0.06)"
+        : ringAccent
+          ? emphMix > 0.15
+            ? ringAccent
+            : hexToRgba(ringAccent, 0.62 + nodeWeight * 0.22)
+          : lodAlphas.reducedAlpha <= 0.01
+            ? hexToRgba(accent, 0.55 + nodeWeight * 0.25)
+            : emphMix > 0.15
+              ? accent
+              : nodeWeight > 0.55
+                ? hexToRgba(accent, 0.28 + nodeWeight * 0.28)
+                : `rgba(255, 255, 255, ${(borderAlpha + nodeWeight * 0.14).toFixed(3)})`;
+  const perimeterBorderWidth =
+    nodeBranchToken.isWhatIf && !isOtherDoc
+      ? 1.2 + emphMix * 0.75
+      : 1 + nodeWeight * 0.38 + emphMix * 0.75;
+  const perimeterDashOn =
+    nodeBranchToken.isWhatIf && !isOtherDoc
+      ? (nodeBranchToken.dashPattern2d[0] ?? 6)
+      : ringDashed
+        ? 4
+        : 0;
+  const perimeterDashOff =
+    nodeBranchToken.isWhatIf && !isOtherDoc
+      ? (nodeBranchToken.dashPattern2d[1] ?? 3.5)
+      : ringDashed
+        ? 3
+        : 0;
+
+  if (!hasHeaderBand) {
+    sharedCanvasCardPass2D.enqueueBox({
+      wx: x,
+      wy: y,
+      ww: w,
+      wh: h,
+      radius: cornerRadius,
+      fillColor: bodyFill,
+      borderColor: perimeterBorderColor,
+      borderWidth: perimeterBorderWidth,
+      dashOn: perimeterDashOn,
+      dashOff: perimeterDashOff,
+      alpha: baseAlpha,
+    });
+  } else {
+    sharedCanvasCardPass2D.enqueueBox({
+      wx: x,
+      wy: y,
+      ww: w,
+      wh: h,
+      radius: cornerRadius,
+      fillColor: bodyFill,
+      alpha: baseAlpha,
+    });
+    sharedCanvasCardPass2D.enqueueBox({
+      wx: x,
+      wy: y,
+      ww: w,
+      wh: hdrH,
+      radius: cornerRadius,
+      topCornersOnly: true,
+      fillColor: hdrFill,
+      alpha: baseAlpha,
+    });
+    sharedCanvasCardPass2D.enqueueBox({
+      wx: x,
+      wy: y,
+      ww: w,
+      wh: h,
+      radius: cornerRadius,
+      borderColor: perimeterBorderColor,
+      borderWidth: perimeterBorderWidth,
+      dashOn: perimeterDashOn,
+      dashOff: perimeterDashOff,
+      alpha: baseAlpha,
+    });
+  }
+
+  // 3. Category Status Dot
   sharedCanvasCardPass2D.enqueueCircle({
     cx: x + 11.5,
     cy: y + hdrH * 0.5 + 0.5,
@@ -605,26 +606,6 @@ export function enqueueRestNodeCardGl2D(
     fillColor: accent,
     alpha: baseAlpha,
   });
-
-  // 5. Decorator outer rings
-  for (let i = 0; i < decorators.length; i++) {
-    const dec = decorators[i]!;
-    if (dec.ringPulse || dec.ring) {
-      const dashed = dec.ring?.dashed ?? dec.ringPulse;
-      sharedCanvasCardPass2D.enqueueBox({
-        wx: x - 3,
-        wy: y - 3,
-        ww: w + 6,
-        wh: h + 6,
-        radius: 9.5,
-        borderColor: dec.ring?.colorHex ?? dec.colorHex ?? accent,
-        borderWidth: dec.ring?.width ?? 1.5,
-        dashOn: dashed ? 4 : 0,
-        dashOff: dashed ? 3 : 0,
-        alpha: baseAlpha,
-      });
-    }
-  }
 
   if (lodAlphas.reducedAlpha <= 0.01) {
     return;
@@ -728,9 +709,7 @@ export function enqueueRestNodeCardGl2D(
       ww: bW,
       wh: 15,
       radius: 3.5,
-      fillColor: hexToRgba(badgeAccent, 0.24),
-      borderColor: badgeAccent,
-      borderWidth: 0.85,
+      fillColor: hexToRgba(badgeAccent, 0.22),
       alpha: fullAlpha,
     });
     const badgeLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
@@ -817,8 +796,6 @@ export function enqueueRestNodeCardGl2D(
       wh: 13.5,
       radius: 3.5,
       fillColor: isOtherDoc ? "rgba(113, 113, 122, 0.14)" : nodeBranchToken.badgeBg,
-      borderColor: isOtherDoc ? "rgba(113, 113, 122, 0.25)" : nodeBranchToken.badgeBorder,
-      borderWidth: 0.85,
       alpha: fullAlpha,
     });
     sharedCanvasCardPass2D.enqueueCircle({
@@ -869,8 +846,6 @@ export function enqueueRestNodeCardGl2D(
       wh: 13.5,
       radius: 3.5,
       fillColor: isOtherDoc ? "rgba(113, 113, 122, 0.14)" : primaryPivotToken.badgeBg,
-      borderColor: isOtherDoc ? "rgba(113, 113, 122, 0.25)" : primaryPivotToken.badgeBorder,
-      borderWidth: 0.85,
       alpha: fullAlpha,
     });
     const pivotLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {

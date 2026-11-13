@@ -111,7 +111,7 @@ Custom select menus open in `#ks-custom-select-portal` on `document.body`, becau
 
 ## 6. Ribbon and left sidebar
 
-`nav#ks-ribbon` is a 44px column of `.ribbon-icon[data-sidebar-tab]` buttons (`docs` 项目文档, `entities` 关联实体, `mutations` 变更历史, then plugin tabs) with `#ribbon-settings-btn` at the bottom (§9). `aside#ks-sidebar` holds one `section.sidebar-tab-panel[data-tab-panel="<tab>"]` per tab; `setActiveSidebarTab` shows the matching panel and hides the rest. Plugin tabs register through [`plugin-kernel.md`](plugin-kernel.md) and use the same ribbon delegation.
+`nav#ks-ribbon` is a 44px column of `.ribbon-icon[data-sidebar-tab]` buttons (`docs` 项目文档, `entities` 关联对象, `mutations` 变更历史, then plugin tabs) with `#ribbon-settings-btn` at the bottom (§9); each button's `title` is its bare label (`data-i18n-title`, without parenthetical hints). `aside#ks-sidebar` holds one `section.sidebar-tab-panel[data-tab-panel="<tab>"]` per tab; `setActiveSidebarTab` shows the matching panel and hides the rest. Plugin tabs register through [`plugin-kernel.md`](plugin-kernel.md) and use the same ribbon delegation.
 
 The sidebar is an absolutely positioned overlay beside the ribbon, so opening, hovering or resizing it never changes the canvas size. `#ks-workspace` carries its state, driven by `initLeftSidebarAndRibbonInteractions` ([`leftSidebar.ts`](../../apps/desktop/src/workbench/sidebar/leftSidebar.ts)):
 
@@ -143,7 +143,7 @@ Clicking an item opens it (`open_markdown_file`), expands the drawer (a source i
 ### 6.2 Entities and mutations panels
 
 - **Entities** (`[data-tab-panel="entities"]`): one `.entity-chip[data-entity]` per `@entity` in `#sidebar-entity-list`, with its count in `#sidebar-entity-count-pill`. Each chip shows a deterministic offline DiceBear Gaze avatar (`renderEntityGazeAvatarHtml` in [`entityAvatar.ts`](../../apps/desktop/src/entityAvatar.ts), cached per name and size) and counts the main-branch nodes whose text names the entity. Clicking toggles `highlight_entity_thread` and focuses the thread on the canvas; `#clear-entity-filter-btn` appears while an entity is highlighted.
-- **Mutations** (`[data-tab-panel="mutations"]`): one `.mutation-card[data-mut-id]` per entry of `overview.recent_mutations` in `#sidebar-mutation-list`, with the count in `#sidebar-entity-count-pill` / `#sidebar-mutation-count-pill` and the latest entry's channel in `#sidebar-mutation-latest-label`. Clicking a card opens its diff in the drawer (the card gets `.active-diff`, [`drawer-and-editor.md`](drawer-and-editor.md)); its `.mut-undo-btn` confirms through `#ks-action-confirm-modal` (`requestUndoMutationWithConfirm`) before calling `undo_last_mutation` with that `mutation_id`.
+- **Mutations** (`[data-tab-panel="mutations"]`): one `.mutation-card[data-mut-id]` per entry of `overview.recent_mutations` in `#sidebar-mutation-list`, with the count in `#sidebar-entity-count-pill` / `#sidebar-mutation-count-pill`, the latest entry's channel in `#sidebar-mutation-latest-label`, and each entry's local date and time (`formatMutationDateTime(created_at)` as `YYYY-MM-DD HH:MM:SS`) in `.mut-time` above `.mut-channel`. Clicking a card opens its diff in the drawer (the card gets `.active-diff`, [`drawer-and-editor.md`](drawer-and-editor.md)); its `.mut-undo-btn` confirms through `#ks-action-confirm-modal` (`requestUndoMutationWithConfirm`) before calling `undo_last_mutation` with that `mutation_id`.
 
 ## 7. Project, document and confirmation dialogs
 
@@ -215,7 +215,7 @@ The header shows the project mode, name and description and a KPI strip (documen
 | [`src/index.ts`](../../apps/desktop/src/index.ts), [`src/types.ts`](../../apps/desktop/src/types.ts) | Module barrel the tests import; shared renderer-facing types |
 | [`src/lib/portal.ts`](../../apps/desktop/src/lib/portal.ts) | `hudPortalContainer()` |
 | [`src/lib/toast.ts`](../../apps/desktop/src/lib/toast.ts) | `toastManager`, `resolveToastTone`, `buildToastAddOptions`, `dispatchToast` |
-| [`src/lib/localDate.ts`](../../apps/desktop/src/lib/localDate.ts) | `localDateString()`: today on the local calendar, the HUD's `local_today()`; every date the HUD writes or suggests comes from it, never `toISOString()` ([PIT-35](../engineering/pitfalls-playbook.md)) |
+| [`src/lib/localDate.ts`](../../apps/desktop/src/lib/localDate.ts) | `localDateString()` (today on the local calendar, the HUD's `local_today()`; every date the HUD writes or suggests comes from it, never `toISOString()`, [PIT-35](../engineering/pitfalls-playbook.md)) and `formatMutationDateTime()` (`mutation_log.created_at` formatted as local `YYYY-MM-DD HH:MM:SS`) |
 | [`src/entityAvatar.ts`](../../apps/desktop/src/entityAvatar.ts) | DiceBear Gaze entity avatars |
 | [`workbench/core/`](../../apps/desktop/src/workbench/core) | `wb`, hooks, store, island guard, modal helpers, DOM helpers, i18n, HUD state machines, window chrome, types (`ipc.ts`: [`host-and-ipc.md`](../architecture/host-and-ipc.md)) |
 | [`workbench/hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx), [`workbench/ui/`](../../apps/desktop/src/workbench/ui) | React root; `useHudStore`, `PluginSlot` |

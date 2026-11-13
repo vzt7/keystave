@@ -10199,3 +10199,64 @@ test("2D rest cards omit port dots and avoid nested double borders across GL and
     sharedCanvasCardPass2D.clearQueue();
   }
 });
+
+test("left ribbon tab titles carry bare translated labels without parenthetical hints, and mutation history formats local date-time", async () => {
+  const ribbonMatch = INDEX_HTML.match(/<nav class="ks-ribbon" id="ks-ribbon">([\s\S]*?)<\/nav>/);
+  assert.ok(ribbonMatch, "#ks-ribbon exists in index.html");
+  const ribbonHtml = ribbonMatch[1]!;
+
+  const expectedRibbonButtons: Array<[string, string, string]> = [
+    ["ribbon-docs-btn", "sidebar.docs", "项目文档"],
+    ["ribbon-entities-btn", "sidebar.entities", "关联对象"],
+    ["ribbon-mutations-btn", "sidebar.mutations", "变更历史"],
+    ["ribbon-settings-btn", "sidebar.settings", "偏好设置"],
+  ];
+  for (const [id, i18nKey, zhTitle] of expectedRibbonButtons) {
+    const tagMatch = ribbonHtml.match(new RegExp(`<div[^>]*id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `expected #${id} in #ks-ribbon`);
+    const tag = tagMatch[0]!;
+    assert.match(tag, new RegExp(`data-i18n-title="${i18nKey}"`));
+    const titleMatch = tag.match(/\stitle="([^"]*)"/);
+    assert.ok(titleMatch, `expected title attribute on #${id}`);
+    assert.equal(titleMatch[1], zhTitle);
+    assert.ok(!/[()（）]/.test(titleMatch[1]!), `#${id} title must not contain parenthetical hints`);
+    assert.ok(!/[()（）]/.test(I18N.zh[i18nKey]!), `${i18nKey} zh must not contain parenthetical hints`);
+    assert.ok(!/[()（）]/.test(I18N.en[i18nKey]!), `${i18nKey} en must not contain parenthetical hints`);
+  }
+
+  const { formatMutationDateTime } = await import("./lib/localDate.ts");
+  const previousTz = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Shanghai"; // UTC+8
+    assert.equal(
+      formatMutationDateTime("2026-11-12 16:05:09"),
+      "2026-11-13 00:05:09",
+      "SQLite CURRENT_TIMESTAMP UTC converts to local YYYY-MM-DD HH:MM:SS",
+    );
+    assert.equal(
+      formatMutationDateTime("2026-10-15T09:00:00Z"),
+      "2026-10-15 17:00:00",
+      "ISO-8601 Z timestamp converts to local YYYY-MM-DD HH:MM:SS",
+    );
+
+    process.env.TZ = "America/Los_Angeles"; // UTC-8 in November
+    assert.equal(
+      formatMutationDateTime("2026-11-13 07:21:32"),
+      "2026-11-12 23:21:32",
+      "SQLite UTC timestamp converts accurately in negative UTC offsets",
+    );
+    assert.equal(
+      formatMutationDateTime("2026-06-19"),
+      "2026-06-19",
+      "bare YYYY-MM-DD stays unshifted (PIT-35)",
+    );
+    assert.equal(formatMutationDateTime(""), "");
+  } finally {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  }
+
+  const workspaceSyncSrc = readFileSync(new URL("./workbench/workspaceSync.ts", import.meta.url), "utf8");
+  assert.match(workspaceSyncSrc, /formatMutationDateTime\(m\.created_at\)/);
+  assert.match(workspaceSyncSrc, /class="mut-time"/);
+});

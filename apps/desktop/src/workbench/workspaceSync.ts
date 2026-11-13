@@ -8,6 +8,7 @@ import {
 } from "../codemirrorKeystavePlugin.ts";
 import { renderEntityGazeAvatarHtml } from "../entityAvatar.ts";
 import { Icons } from "../icons.ts";
+import { formatMutationDateTime } from "../lib/localDate.ts";
 import { renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow } from "./agent/agentSkills.ts";
 import {
@@ -672,14 +673,18 @@ export function syncWorkspaceUi() {
         const docTitle = formatDocHumanTitle(m.file_path);
         const fileDisplay =
           docTitle && docTitle !== m.file_path ? `${docTitle} (${m.file_path})` : m.file_path;
+        const timeDisplay = formatMutationDateTime(m.created_at);
         return `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
           <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(humanSummary)}</div>
           <div class="mut-file-line">
-            <span title="${escapeHtml(m.file_path)}">${escapeHtml(fileDisplay)}</span>
+            <span class="mut-file-name" title="${escapeHtml(m.file_path)}">${escapeHtml(fileDisplay)}</span>
             <span class="mut-diff-hint">${Icons.code}<span>${escapeHtml(diffHintLabel)}</span></span>
           </div>
           <div class="mut-meta">
-            <span>${escapeHtml(m.source_channel)}</span>
+            <div class="mut-meta-info">
+              ${timeDisplay ? `<time class="mut-time" datetime="${escapeHtml(m.created_at)}" title="${escapeHtml(timeDisplay)}">${escapeHtml(timeDisplay)}</time>` : ""}
+              <span class="mut-channel" title="${escapeHtml(m.source_channel)}">${escapeHtml(m.source_channel)}</span>
+            </div>
             <button type="button" class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
           </div>
         </li>`;

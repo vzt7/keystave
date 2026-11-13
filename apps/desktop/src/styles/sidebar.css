@@ -1057,22 +1057,67 @@
     text-overflow: ellipsis;
   }
   .mut-file-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-faint);
     white-space: nowrap;
+    min-width: 0;
+  }
+  .mut-file-name {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .mut-diff-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    opacity: 0;
+    transition: opacity 0.14s ease;
+  }
+  .mut-diff-hint .ks-svg-icon {
+    width: 11px;
+    height: 11px;
+  }
+  .mutation-card:hover .mut-diff-hint,
+  .mutation-card.active-diff .mut-diff-hint {
+    opacity: 1;
   }
   .mut-meta {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-end;
     gap: 6px;
     color: var(--text-faint);
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
     white-space: nowrap;
+    min-width: 0;
+  }
+  .mut-meta-info {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5px;
+    min-width: 0;
+    flex: 1;
+  }
+  .mut-time {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mut-channel {
+    color: var(--text-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mut-undo-btn {
     display: inline-flex;

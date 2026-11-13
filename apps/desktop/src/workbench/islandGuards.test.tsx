@@ -68,3 +68,70 @@ test("modal backdrop wiring and close-all skip island backdrops", () => {
   expect(legacy.classList.contains("open")).toBe(false);
   expect(islandBackdrop?.classList.contains("open")).toBe(true);
 });
+
+test("syncWorkspaceUi renders local change date-time on each mutation history card", async () => {
+  const { formatMutationDateTime } = await import("../lib/localDate.ts");
+  const { wb } = await import("./core/state.ts");
+  const { syncWorkspaceUi } = await import("./workspaceSync.ts");
+
+  const mutList = document.createElement("ul");
+  mutList.id = "sidebar-mutation-list";
+  document.body.append(mutList);
+
+  const prevSnap = wb.SNAP;
+  try {
+    wb.SNAP = {
+      active_project_id: "proj-test",
+      projects: [],
+      active_dimension: "2d",
+      active_theme_id: "studio",
+      active_branch_id: "main",
+      show_what_if_overlay: false,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/2026-q4.md",
+      active_file_content: "",
+      vault_files: [{ rel_path: "cases/2026-q4.md", id: "2026-q4", title: "Q4 Review", kind: "case" }],
+      entity_names: [],
+      overview: {
+        total_cases: 1,
+        active_nodes: 1,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [
+          {
+            mutation_id: "mut-dt-1",
+            case_id: "2026-q4",
+            file_path: "cases/2026-q4.md",
+            source_channel: "editor-cm6",
+            summary: "Save markdown cases/2026-q4.md",
+            undone: false,
+            created_at: "2026-11-13 07:21:32",
+          },
+        ],
+      },
+      latest_frame: {
+        frame_time_micros: 0,
+        node_count: 1,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 1,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes: [], edges: [] },
+    };
+
+    syncWorkspaceUi();
+
+    const card = mutList.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-dt-1"]');
+    expect(card).not.toBeNull();
+    const timeEl = card?.querySelector<HTMLElement>(".mut-time");
+    expect(timeEl?.textContent).toBe(formatMutationDateTime("2026-11-13 07:21:32"));
+    expect(timeEl?.getAttribute("datetime")).toBe("2026-11-13 07:21:32");
+    expect(card?.querySelector(".mut-channel")?.textContent).toBe("editor-cm6");
+  } finally {
+    wb.SNAP = prevSnap;
+  }
+});

@@ -1,5 +1,6 @@
 // Mutation diff view in the right drawer.
 import { computeMarkdownLineDiff, resolveMutationBeforeAfterMarkdown } from "../../diffAndWhatIf.ts";
+import { formatMutationDateTime } from "../../lib/localDate.ts";
 import { centerCameraOnNode, centerCameraOnTerritory, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import {
@@ -63,7 +64,10 @@ export async function openMutationDiffInDrawer(mutationId: string) {
     const docTitle = formatDocHumanTitle(mut.file_path);
     const pathLabel = vaultPathLabel(wb.SNAP.active_project_id, mut.file_path);
     const fileLabel = docTitle && docTitle !== mut.file_path ? `${docTitle} (${pathLabel})` : pathLabel;
-    metaEl.textContent = `${fileLabel} · ${mut.source_channel} · ${mut.created_at}`;
+    const formattedTime = formatMutationDateTime(mut.created_at);
+    metaEl.textContent = formattedTime
+      ? `${fileLabel} · ${mut.source_channel} · ${formattedTime}`
+      : `${fileLabel} · ${mut.source_channel}`;
   }
   const statsEl = document.getElementById("diff-mut-stats");
   if (statsEl) {

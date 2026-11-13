@@ -1,4 +1,5 @@
 // Timeline dock: keyframes, zoomable multi-LOD ruler, scrubber, hover popover, more menu, and adaptive playback.
+import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
@@ -225,7 +226,14 @@ export function triggerSmoothTemporalSliceTransition(
       ? options.morphRate
       : undefined;
 
+  const activeBranchId = wb.SNAP.active_branch_id;
+  const showAllBranches = wb.showAllWhatIfBranches;
+  const appearHold = Math.min(hold * 0.62, 0.36);
+
   for (const n of wb.SNAP.scene.nodes) {
+    if (!shouldShowNodeInBranchView(n.branch_id, activeBranchId, showAllBranches)) {
+      continue;
+    }
     const cleanId = n.node_id.replace(/^#/, "");
     const key = `${cleanId}::${n.branch_id}`;
     const isDirectSliceEvent =
@@ -247,12 +255,12 @@ export function triggerSmoothTemporalSliceTransition(
       if (!wasVisible && nowVisible) {
         const curPresence = existing ? existing.presence : 0.0;
         const pulseAmt = isDirectSliceEvent ? 1.0 : targetDate === null ? 0.85 : 0.75;
-        if (hold > 0 && curPresence < 0.95) {
+        if (appearHold > 0 && curPresence < 0.95) {
           wb.nodeTemporalStateMap.set(key, {
             presence: curPresence,
             pulse: existing?.pulse ?? 0.0,
             accentHex: nextAccent,
-            holdSec: hold,
+            holdSec: appearHold,
             pendingPulse: pulseAmt,
             ...(morphRate !== undefined ? { morphRate } : {}),
           });
@@ -268,7 +276,7 @@ export function triggerSmoothTemporalSliceTransition(
       }
 
       if (wasVisible && !nowVisible) {
-        const curPresence = existing ? existing.presence : 1.0;
+        const curPresence = existing ? Math.max(existing.presence, hold > 0 ? 0.72 : 0) : 1.0;
         if (hold > 0 && curPresence > 0.05) {
           wb.nodeTemporalStateMap.set(key, {
             presence: curPresence,
@@ -290,7 +298,7 @@ export function triggerSmoothTemporalSliceTransition(
       }
 
       if (wasVisible && nowVisible && prevStatus !== nextStatus) {
-        const curPresence = existing ? existing.presence : 1.0;
+        const curPresence = existing ? Math.max(existing.presence, 0.9) : 1.0;
         const pulseAmt = isDirectSliceEvent ? 1.0 : 0.65;
         if (hold > 0) {
           wb.nodeTemporalStateMap.set(key, {
@@ -314,11 +322,12 @@ export function triggerSmoothTemporalSliceTransition(
       }
 
       if (wasVisible && nowVisible) {
+        // Never allow an unfinished appear-hold from an earlier slice to keep an already-known node hidden
+        const settledPresence = existing ? Math.max(existing.presence, 0.9) : 1.0;
         if (isDirectSliceEvent) {
-          const curPresence = existing ? existing.presence : 1.0;
           if (hold > 0) {
             wb.nodeTemporalStateMap.set(key, {
-              presence: curPresence,
+              presence: settledPresence,
               pulse: existing?.pulse ?? 0.0,
               accentHex: nextAccent,
               holdSec: hold,
@@ -327,36 +336,38 @@ export function triggerSmoothTemporalSliceTransition(
             });
           } else {
             wb.nodeTemporalStateMap.set(key, {
-              presence: curPresence,
+              presence: settledPresence,
               pulse: 1.0,
               accentHex: nextAccent,
               ...(morphRate !== undefined ? { morphRate } : {}),
             });
           }
-        } else if (existing?.holdSec) {
+        } else if (existing && (existing.holdSec || existing.presence < 0.9)) {
           wb.nodeTemporalStateMap.set(key, {
-            presence: existing.presence,
+            presence: settledPresence,
             pulse: existing.pulse,
-            accentHex: existing.accentHex,
+            accentHex: nextAccent,
+            ...(morphRate !== undefined ? { morphRate } : {}),
           });
         }
         continue;
       }
     }
 
+    const nowKnown = isNodeKnownAsOf(n, targetDate);
     if (existing) {
-      if (isDirectSliceEvent) {
+      if (isDirectSliceEvent && nowKnown) {
         existing.pulse = 1.0;
         if (morphRate !== undefined) existing.morphRate = morphRate;
       } else if (targetDate === null && existing.presence < 0.95) {
         existing.pulse = 0.85;
         if (morphRate !== undefined) existing.morphRate = morphRate;
       }
-    } else if (isDirectSliceEvent) {
+    } else if (isDirectSliceEvent && nowKnown) {
       wb.nodeTemporalStateMap.set(key, {
         presence: 0.0,
         pulse: 1.0,
-        accentHex: statusAccentColor(n.status, n.branch_id),
+        accentHex: statusAccentColor(statusAsOf(n, targetDate), n.branch_id),
         ...(morphRate !== undefined ? { morphRate } : {}),
       });
     }

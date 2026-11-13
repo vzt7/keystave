@@ -9787,3 +9787,244 @@ test("custom drag gestures suppress native DOM text selection and clean up on bl
   assert.match(drawerEditorCss, /^\s*\.obs-doc-title\s*\{[^}]*user-select:\s*text;/m);
   assert.match(settingsCss, /\.ks-theme-field-number,[\s\S]{0,80}?\.ks-theme-param-row\s*\{[^}]*user-select:\s*none;/);
 });
+
+test("long-distance camera focus glides smoothly without frame-0 snap and filters bi-temporal backfilled targets (PIT-36)", async () => {
+  const { setHeadlessTestSnapshot } = await import("./workbench/canvas/headlessSnapshot.ts");
+  const { centerCameraOnNode, focusTimelineSliceOnCanvas } = await import(
+    "./workbench/canvas/cameraFocus.ts"
+  );
+  const { buildTimelinePoints, triggerSmoothTemporalSliceTransition } = await import(
+    "./workbench/dock/timeline.ts"
+  );
+  const { computeTimelineCameraLeadDelaySec } = await import("./workbench/dock/timelineModel.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+
+  const vaultFiles = Array.from({ length: 6 }, (_, idx) => ({
+    rel_path: `cases/c-${idx}.md`,
+    id: `c-${idx}`,
+    title: `Case ${idx}`,
+    kind: "case" as const,
+  }));
+  const nodes = [
+    {
+      node_id: "#n-origin",
+      branch_id: "main",
+      case_id: "c-0",
+      track: "core",
+      line_number: 5,
+      node_type: "fact",
+      cognitive_layer: 1,
+      status: "active",
+      event_time: "2026-06-01",
+      recorded_at: "2026-06-01",
+      invalidated_at: null,
+      entities: [],
+      sources: [],
+      content: "Origin fact",
+      is_reached_at_scrubber: true,
+      is_restored_from_falsified: false,
+      x: 0,
+      y: 0,
+    },
+    ...Array.from({ length: 4 }, (_, idx) => ({
+      node_id: `#n-mid-${idx + 1}`,
+      branch_id: "main",
+      case_id: `c-${idx + 1}`,
+      track: "core",
+      line_number: 5,
+      node_type: "fact",
+      cognitive_layer: 1,
+      status: "active",
+      event_time: "2026-06-01",
+      recorded_at: "2026-06-01",
+      invalidated_at: null,
+      entities: [],
+      sources: [],
+      content: `Mid fact ${idx + 1}`,
+      is_reached_at_scrubber: true,
+      is_restored_from_falsified: false,
+      x: (idx + 1) * 400,
+      y: 0,
+    })),
+    {
+      node_id: "#n-backfilled",
+      branch_id: "main",
+      case_id: "c-5",
+      track: "core",
+      line_number: 8,
+      node_type: "outcome",
+      cognitive_layer: 5,
+      status: "active",
+      // Event occurred 2026-06-05, but recorded later on 2026-06-20 (hidden on 2026-06-05 per PIT-36)
+      event_time: "2026-06-05",
+      recorded_at: "2026-06-20",
+      invalidated_at: null,
+      entities: [],
+      sources: [],
+      content: "Backfilled distant outcome",
+      is_reached_at_scrubber: false,
+      is_restored_from_falsified: false,
+      x: 2800,
+      y: 900,
+    },
+    {
+      node_id: "#n-distant",
+      branch_id: "main",
+      case_id: "c-5",
+      track: "core",
+      line_number: 12,
+      node_type: "decision",
+      cognitive_layer: 4,
+      status: "active",
+      event_time: "2026-06-10",
+      recorded_at: "2026-06-10",
+      invalidated_at: null,
+      entities: [],
+      sources: [],
+      content: "Distant decision on time",
+      is_reached_at_scrubber: true,
+      is_restored_from_falsified: false,
+      x: 3200,
+      y: 960,
+    },
+  ];
+
+  try {
+    setHeadlessTestSnapshot(
+      {
+        active_project_id: "proj-glide-check",
+        projects: [],
+        active_dimension: "2d",
+        active_theme_id: "obsidian-studio",
+        active_branch_id: "main",
+        show_what_if_overlay: false,
+        scrubber_timestamp: null,
+        highlighted_entity: null,
+        active_file_path: "cases/c-0.md",
+        active_file_content: "",
+        entity_names: [],
+        overview: {
+          total_cases: 6,
+          active_nodes: nodes.length,
+          falsified_nodes: 0,
+          stale_nodes: 0,
+          total_edges: 0,
+          total_principles: 0,
+          branches: ["main"],
+          recent_mutations: [],
+        },
+        latest_frame: {
+          frame_time_micros: 0,
+          node_count: nodes.length,
+          edge_count: 0,
+          active_visible_nodes_at_scrubber: nodes.length - 1,
+          restored_falsified_nodes_at_scrubber: 0,
+        },
+        vault_files: vaultFiles,
+        scene: { nodes, edges: [] },
+      } as never,
+      { viewMode: "2d", canvasScopeMode: "project" },
+    );
+    wb.activeLayoutAlgo = "chronological";
+    const timelinePts = buildTimelinePoints(wb.SNAP!.scene.nodes, {
+      liveTick: "LIVE",
+      liveSummary: "Live",
+    });
+    const ptBackfilled = timelinePts.find((p) => p.date === "2026-06-05");
+    const ptDistant = timelinePts.find((p) => p.date === "2026-06-10");
+    assert.ok(ptBackfilled && ptDistant);
+
+    // Frame `#n-origin` first and settle the camera there
+    centerCameraOnNode("#n-origin", {
+      overrideViewportW: 1280,
+      overrideViewportH: 800,
+      bottomDockOpen: false,
+      overrideStageWidth: 1280,
+      leftSidebarOpen: false,
+    });
+    wb.panX = wb.targetPanX;
+    wb.panY = wb.targetPanY;
+    wb.zoom = wb.targetZoom;
+    wb.panVelX = 0;
+    wb.panVelY = 0;
+    wb.logZoomVelocity = 0;
+    const originPanX = wb.panX;
+    const originPanY = wb.panY;
+
+    // 1. Stepping to 2026-06-05 (`#n-backfilled` has event_time=06-05 but recorded_at=06-20):
+    // must NOT pull camera to invisible `c-5` while `#n-origin` is already visible in view!
+    const backfilledFocus = focusTimelineSliceOnCanvas(ptBackfilled, {
+      prevDate: "2026-06-01",
+      overrideViewportW: 1280,
+      overrideViewportH: 800,
+      bottomDockOpen: false,
+      overrideStageWidth: 1280,
+      leftSidebarOpen: false,
+      paceFactor: 2.0,
+    });
+    assert.equal(
+      backfilledFocus,
+      null,
+      "backfilled node (recorded_at > targetDate) must skip camera retarget when known nodes are already in view",
+    );
+    assert.equal(wb.targetPanX, originPanX);
+    assert.equal(wb.targetPanY, originPanY);
+
+    // 2. Stepping to 2026-06-10 (`#n-distant` in `c-5`, far across the canvas):
+    // must NOT snap `wb.panX` / `wb.panY` on frame 0 and must schedule a full distance-scaled glide!
+    wb.panX = originPanX + 2600;
+    wb.panY = originPanY + 1400;
+    wb.targetPanX = wb.panX;
+    wb.targetPanY = wb.panY;
+    const startPanX = wb.panX;
+    const startPanY = wb.panY;
+    const startZoom = wb.zoom;
+
+    const distantFocus = focusTimelineSliceOnCanvas(ptDistant, {
+      prevDate: "2026-06-01",
+      overrideViewportW: 1280,
+      overrideViewportH: 800,
+      bottomDockOpen: false,
+      overrideStageWidth: 1280,
+      leftSidebarOpen: false,
+      paceFactor: 2.0,
+    });
+    assert.ok(distantFocus !== null);
+    assert.equal(wb.panX, startPanX, "long-distance camera glide must never teleport panX on frame 0");
+    assert.equal(wb.panY, startPanY, "long-distance camera glide must never teleport panY on frame 0");
+    const travelDist = Math.hypot(wb.targetPanX - wb.panX, wb.targetPanY - wb.panY);
+    assert.ok(travelDist > 1800, `expected full cross-canvas travel > 1800px, got ${travelDist}`);
+    assert.ok(
+      wb.cameraTimelineLeadSec > 1.2,
+      `expected cameraTimelineLeadSec (${wb.cameraTimelineLeadSec}) to cover full spring settle`,
+    );
+
+    const distantLead = computeTimelineCameraLeadDelaySec({
+      panX: startPanX,
+      panY: startPanY,
+      targetPanX: wb.targetPanX,
+      targetPanY: wb.targetPanY,
+      zoom: startZoom,
+      targetZoom: wb.targetZoom,
+      paceFactor: 2.0,
+    });
+    assert.ok(distantLead > 0.5, `expected substantial camera lead delay, got ${distantLead}`);
+
+    // 3. Temporal transition caps appearHold (<= 0.36s) so `#n-distant` materializes before camera arrives
+    triggerSmoothTemporalSliceTransition(ptDistant, {
+      prevDate: "2026-06-01",
+      leadDelaySec: distantLead,
+      morphRate: 3.1,
+    });
+    const distantHold = wb.nodeTemporalStateMap.get("n-distant::main")?.holdSec ?? 0;
+    assert.ok(
+      distantHold > 0 && distantHold <= 0.36,
+      `appearHold (${distantHold}s) must be capped so target node is visible on arrival`,
+    );
+  } finally {
+    wb.cameraTimelineLeadSec = 0;
+    wb.cameraTimelineOmegaScale = 1;
+    wb.nodeTemporalStateMap.clear();
+    setHeadlessTestSnapshot(null);
+  }
+});

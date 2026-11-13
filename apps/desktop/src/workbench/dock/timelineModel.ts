@@ -336,7 +336,7 @@ export function computeTimelinePlaybackStepDelayMs(
   );
   const leadBonusMs =
     Number.isFinite(leadDelaySec) && leadDelaySec > 0
-      ? Math.round(Math.min(0.6, leadDelaySec) * 850)
+      ? Math.round(Math.min(0.85, leadDelaySec) * 950)
       : 0;
 
   if (n <= 10 || keyframesOnly) {

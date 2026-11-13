@@ -80,15 +80,13 @@ function applyCameraBoundsFocus(
     overrideStageWidth?: number;
     leftSidebarOpen?: boolean;
     persist?: boolean;
+    paceFactor?: number;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
   // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during programmatic framing
   wb.zoomPivotAroundCursor = false;
   wb.isCameraResettingOrbit = true;
   wb.orbitPivotLock = null;
-  wb.panVelX = 0;
-  wb.panVelY = 0;
-  wb.logZoomVelocity = 0;
 
   const vp = resolveSettledCanvasViewportMetrics(
     options?.overrideViewportW,
@@ -133,15 +131,35 @@ function applyCameraBoundsFocus(
       wb.targetPanY = Math.round(vp.centerY - bounds.centerY * wb.targetZoom);
     }
 
-    // Clamp extreme off-screen starting glide radius so the target immediately enters view smoothly
-    const dist = Math.hypot(wb.panX - wb.targetPanX, wb.panY - wb.targetPanY);
-    const maxGlide = Math.max(540, Math.hypot(unobstructedW, vp.unobstructedHeight) * 0.58);
-    if (dist > maxGlide) {
-      const scale = maxGlide / dist;
-      wb.panX = wb.targetPanX + (wb.panX - wb.targetPanX) * scale;
-      wb.panY = wb.targetPanY + (wb.panY - wb.targetPanY) * scale;
+    // Preserve in-flight spring momentum when continuing in the same direction; zero only on reversal or rest
+    const dx = wb.targetPanX - wb.panX;
+    const dy = wb.targetPanY - wb.panY;
+    const dLogZ = Math.log(Math.max(0.05, wb.targetZoom) / Math.max(0.05, wb.zoom));
+    wb.panVelX = dx * wb.panVelX > 0 ? Math.max(-4200, Math.min(4200, wb.panVelX)) : 0;
+    wb.panVelY = dy * wb.panVelY > 0 ? Math.max(-4200, Math.min(4200, wb.panVelY)) : 0;
+    wb.logZoomVelocity =
+      dLogZ * wb.logZoomVelocity > 0 ? Math.max(-6, Math.min(6, wb.logZoomVelocity)) : 0;
+
+    // Smoothly pace long cross-canvas flights instead of teleport-clamping `wb.panX` / `wb.panY`
+    const travelPx = Math.hypot(dx, dy) + Math.abs(dLogZ) * 380;
+    const hasExplicitPace =
+      typeof options?.paceFactor === "number" &&
+      Number.isFinite(options.paceFactor) &&
+      options.paceFactor > 0;
+    if (hasExplicitPace || travelPx > 420) {
+      const basePace = hasExplicitPace
+        ? Math.max(0.55, Math.min(2.2, options!.paceFactor!))
+        : 1.0;
+      const distStretch = 1 + Math.min(0.65, Math.max(0, travelPx - 480) / 3600);
+      const effectivePace = basePace * distStretch;
+      const omegaScale = Math.max(0.28, Math.min(1.6, 1 / effectivePace));
+      wb.cameraTimelineOmegaScale = omegaScale;
+      wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 7.2 / (7.8 * omegaScale));
     }
   } else {
+    wb.panVelX = 0;
+    wb.panVelY = 0;
+    wb.logZoomVelocity = 0;
     wb.targetZoom = options?.fixedZoom ?? 0.92;
     wb.targetPanX = 54;
     wb.targetPanY = 38;
@@ -765,8 +783,6 @@ export function focusTimelineSliceOnCanvas(
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
 
   if (pt.date === null) {
-    wb.cameraTimelineOmegaScale = 1 / pace;
-    wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 1.05 * pace);
     const sceneBounds = computeSceneTargetWorldBounds(
       wb.activeViewMode,
       wb.targetCameraYaw,
@@ -780,6 +796,7 @@ export function focusTimelineSliceOnCanvas(
       padX: 36,
       padY: 36,
       persist: options?.persist,
+      paceFactor: pace,
       overrideViewportW: options?.overrideViewportW,
       overrideViewportH: options?.overrideViewportH,
       bottomDockOpen: options?.bottomDockOpen,
@@ -801,7 +818,10 @@ export function focusTimelineSliceOnCanvas(
     pt.nodeIds.filter((id) => id !== "ALL").map((id) => id.replace(/^#/, "")),
   );
   const targetDate = pt.date;
-  const sliceMatched = geom.nodes.filter(
+  const knownAtTarget = geom.nodes.filter((e) => isNodeKnownAsOf(e.node, targetDate));
+  // Only match slice nodes that are actually known on the canvas at `targetDate` (PIT-36: backfilled
+  // nodes whose `recorded_at > event_time` stay hidden until their `recorded_at` day).
+  const visibleSliceMatched = knownAtTarget.filter(
     (e) =>
       sliceIds.has(e.cleanId) ||
       e.node.event_time === targetDate ||
@@ -809,7 +829,7 @@ export function focusTimelineSliceOnCanvas(
       (e.node.invalidated_at && e.node.invalidated_at.slice(0, 10) === targetDate),
   );
 
-  let matched = sliceMatched;
+  let matched = visibleSliceMatched;
   if (
     options?.prevDate !== undefined &&
     options.prevDate !== targetDate &&
@@ -846,10 +866,28 @@ export function focusTimelineSliceOnCanvas(
       }
     }
   }
-  if (matched.length === 0) return null;
 
-  wb.cameraTimelineOmegaScale = 1 / pace;
-  wb.cameraTimelineLeadSec = Math.max(wb.cameraTimelineLeadSec, 1.05 * pace);
+  // If this timeline date only referenced backfilled nodes (`recorded_at > targetDate`) or inactive
+  // branch nodes so nothing changed at `targetDate`, never fly to an empty space: only frame the
+  // currently known scene if nothing known is inside the settled viewport yet.
+  if (matched.length === 0) {
+    if (knownAtTarget.length === 0) return null;
+    const z = Math.max(0.05, wb.zoom);
+    const leftInset = Math.max(0, Math.round(vp.centerX * 2 - vp.width));
+    const viewMinX = (leftInset - wb.panX) / z;
+    const viewMaxX = (vp.width - wb.panX) / z;
+    const viewMinY = -wb.panY / z;
+    const viewMaxY = (vp.unobstructedHeight - wb.panY) / z;
+    const anyKnownInView = knownAtTarget.some(
+      (e) =>
+        e.projectedBounds.maxX >= viewMinX &&
+        e.projectedBounds.minX <= viewMaxX &&
+        e.projectedBounds.maxY >= viewMinY &&
+        e.projectedBounds.minY <= viewMaxY,
+    );
+    if (anyKnownInView) return null;
+    matched = knownAtTarget;
+  }
 
   if (
     wb.canvasScope === "file" &&
@@ -877,6 +915,7 @@ export function focusTimelineSliceOnCanvas(
       minZoom: 0.62,
       maxZoom: 1.28,
       persist: options?.persist,
+      paceFactor: pace,
       overrideViewportW: options?.overrideViewportW,
       overrideViewportH: options?.overrideViewportH,
       bottomDockOpen: options?.bottomDockOpen,
@@ -902,6 +941,7 @@ export function focusTimelineSliceOnCanvas(
     padX: 48,
     padY: 44,
     persist: options?.persist,
+    paceFactor: pace,
     overrideViewportW: options?.overrideViewportW,
     overrideViewportH: options?.overrideViewportH,
     bottomDockOpen: options?.bottomDockOpen,

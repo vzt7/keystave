@@ -133,14 +133,14 @@ Pitch is the sine of the camera elevation. Zoom scales the projected canvas, not
 
 Wheel and trackpad pinch (`wireCanvasWheel`) zoom around the cursor; every wheel event zooms, and a horizontal scroll does not pan. `applyWheelZoomImpulse` adds a magnitude-proportional impulse to the target zoom in log space, clamped with a soft cushion near the limits, so the approach to 10% decelerates instead of snapping. Zoom runs from 10%, a whole-vault overview, to 210% (`ZOOM_MIN` / `ZOOM_MAX` in `cameraRig3d.ts`).
 
-`stepCriticallyDampedZoomSpring` integrates zoom in log space with the closed-form critically damped step (ζ = 1, ω = 14.5 rad/s from `frameLoop.ts`, eased to `7.4 * cameraTimelineOmegaScale` / `8.4 * cameraTimelineOmegaScale` rad/s while `wb.cameraTimelineLeadSec > 0` for readable timeline camera glides; the spring clamps its `dt` to 1–50ms). It computes the new zoom first, then moves the pan and its target around the cursor anchor by that frame's zoom ratio, so the point under the cursor never drifts; reset and fit skip this pivot (`pivotAroundAnchor = false`). Any remaining pan offset settles on its own critically damped spring (ω = 16 rad/s).
+`stepCriticallyDampedZoomSpring` integrates log-zoom with a closed-form critically damped step (ζ = 1, ω = 14.5 rad/s from `frameLoop.ts`, matched with pan at `7.8 * cameraTimelineOmegaScale` rad/s while `wb.cameraTimelineLeadSec > 0` for straight, distance-paced glides without frame-0 snap; `dt` clamped to 1–50ms). It steps zoom first, then pivots pan and its target around the cursor (`pivotAroundAnchor = false` on reset/fit). Remaining pan settles on a critically damped spring (ω = 16 rad/s at rest) that preserves same-direction momentum on retargets.
 
 ### 6.2 Fit, reset and focus
 
 - `#canvas-zoom-label` (`button.canvas-zoom-readout`, `data-hud-action="reset-view"`, tooltip from `data-i18n-title`) shows the zoom and is the reset control; there is no separate reset button. Clicking it, or `Cmd+0` / `Ctrl+0` on the canvas stage outside inputs and the editor, calls `resetCameraViewAndFit(true)`.
 - Reset returns a 3D view to the `3d_iso` pose (yaw −0.14, pitch 0.72), which leaves volumetric space unless the layout is volumetric, then fits the scene with a zoom between 10% and 92% (`computeFitCameraTargetForBounds`) and centers it.
 - Framing uses the settled viewport (`resolveSettledCanvasViewportMetrics`): the stage width minus the drawer's target width, offset by the pinned or hover-expanded sidebar, minus 68px while the bottom dock is open (`BOTTOM_DOCK_OPEN_INSET_PX`). Bounds come from the layout (`computeSceneTargetWorldBounds`), so a fit is right mid-transition.
-- `cameraFocus.ts` also frames a node (`centerCameraOnNode`, zoom kept within 62%–128% unless the caller opts out), a document (`centerCameraOnTerritory`), an entity's nodes (`focusEntityThreadOnCanvas`), a timeline slice (`focusTimelineSliceOnCanvas`: frames appearing/status-changed nodes on forward steps, disappearing/reverted nodes on short backward steps so the camera arrives before fade-out, or the full overview at `LIVE`) and a what-if scenario (`focusWhatIfScenarioOnCanvas`).
+- `cameraFocus.ts` also frames a node (`centerCameraOnNode`, zoom 62%–128% by default), a document (`centerCameraOnTerritory`), an entity (`focusEntityThreadOnCanvas`), a timeline slice (`focusTimelineSliceOnCanvas`: appearing/status-changed nodes forward, disappearing/reverted nodes on short backward steps, or overview at `LIVE`) and a what-if scenario (`focusWhatIfScenarioOnCanvas`).
 
 ### 6.3 Per-project persistence
 
@@ -244,7 +244,7 @@ It holds the branch-filtered scene (`filterAndOverlayCounterfactualScene`), node
 
 | Element | Full | Reduced | Minimal |
 | :--- | :--- | :--- | :--- |
-| 2D card (screen width) | ≥ 120px: everything | 48–120px: title row and status dot, no ports | < 48px: a block in the status color |
+| 2D card (screen width) | ≥ 120px: everything | 48–120px: title row and status dot | < 48px: a block in the status color |
 | 3D caption pill (screen font) | ≥ 7px | 5–7px: grey bar placeholder | < 5px: not drawn |
 | Edge (zoom) | ≥ 0.68: aura, core, chevron, particles | 0.35–0.68: no aura; particles only when highlighted | < 0.35: core only |
 | Territory caption (zoom) | ≥ 0.55: title, count, time bands | 0.28–0.55: title only | < 0.28: not drawn |

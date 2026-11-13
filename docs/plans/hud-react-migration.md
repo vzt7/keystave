@@ -157,7 +157,7 @@ Timeline and what-if dock (1,957 lines, 107 DOM queries). Keep the single-child 
 ### Phase 7: Drawer shell, toolbar, overview, tray, then cleanup
 
 - Right drawer: width stays in `--drawer-w`, rail transitions stay transform-only (PIT-06), CodeMirror mounts once through a ref, the gutter stays opaque (PIT-11).
-- shadcn `Toast` replaces `#ks-toast-container`.
+- ~~shadcn `Toast` replaces `#ks-toast-container`.~~ (Landed ahead of Phase 7 via `src/components/ui/toast.tsx` and `src/lib/toast.ts`.)
 - Cleanup: delete the `wire*` functions of migrated panels, `shadcnPrimitives.ts`, the `lastRendered*Html` caches and the island guards once no legacy walker remains. `index.html` shrinks to the shell, `#ks-graph-pane`, `#ks-react-root` and `#ks-react-portal`.
 
 ## 6. Risks

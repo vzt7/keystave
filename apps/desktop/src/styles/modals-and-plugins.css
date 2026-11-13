@@ -1316,50 +1316,6 @@
     word-break: break-word;
   }
 
-  /* Micro-Animated Restrained Luxury Toast Notifications */
-  .ks-toast-container {
-    position: fixed;
-    bottom: 18px;
-    right: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    z-index: 120;
-    pointer-events: none;
-  }
-  .ks-toast-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    background: #141413;
-    border: 1px solid #262522;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
-    border-radius: 6px;
-    padding: 7px 12px;
-    font-size: var(--fs-xs);
-    color: var(--text-primary);
-    white-space: nowrap;
-    opacity: 0;
-    transform: translateY(8px) scale(0.97);
-    transition: opacity 0.2s ease, transform 0.2s var(--ease-spring);
-  }
-  .ks-toast-item.visible {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-  .ks-toast-badge {
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: #0d0d0c;
-    border: 1px solid #262522;
-    color: #faf9f5;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
   /* ── Plugin-First Architecture Slots & Settings Manager (Editorial Obsidian) ── */
   .ks-plugin-status-dot {
     width: 5px;

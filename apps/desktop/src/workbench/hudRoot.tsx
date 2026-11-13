@@ -1,13 +1,15 @@
-// The single React root of the HUD (docs/plans/hud-react-migration.md D4). <HudRoot> portals each
-// migrated panel into its container in index.html; no panel is migrated yet, so it renders nothing.
+// The single React root of the HUD (docs/plans/hud-react-migration.md D4). <HudRoot> portals
+// global Base UI overlays (<Toaster />) into #ks-react-portal and each migrated panel into its
+// container in index.html.
 import { type ReactNode, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { Toaster } from "#components/ui/toast";
 
 export const HUD_ROOT_ID = "ks-react-root";
 
 export function HudRoot() {
-  return null;
+  return <Toaster />;
 }
 
 /** Creates a root in `container` and commits `node` before returning (`flushSync`). */

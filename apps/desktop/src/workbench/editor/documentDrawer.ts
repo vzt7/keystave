@@ -20,7 +20,8 @@ let isResizingDrawer = false;
  * appends to `body` joins the second group.
  */
 const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
-  // Every body-level select menu: the shared custom-select portal and the BYOK model list.
+  // Every body-level select menu, React popup/toast layer, and modal backdrop.
+  "#ks-react-portal",
   ".ks-custom-select-portal",
   ".ks-modal-backdrop",
   "#stage-toggle-preview",

@@ -1,3 +1,4 @@
+import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import { applyProjectOverviewState } from "./projectOverview.ts";
 
@@ -46,6 +47,7 @@ export function wireProjectOverviewToggle(): void {
   document.addEventListener("mousedown", (ev) => {
     if (!wb.showProjectOverviewDrawer) return;
     const target = ev.target as Node | null;
+    if (target instanceof Element && isReactOwned(target)) return;
     if (
       target &&
       (overviewBtn?.contains(target) || overviewDrawerEl?.contains(target))

@@ -338,7 +338,7 @@ The stylesheets have no width breakpoints; the only `@media` rules are `prefers-
 | Menu | `0 20px 52px rgba(0,0,0,0.85)` + `inset 0 1px 0 rgba(255,255,255,0.05)`; the select portal adds `0 4px 12px rgba(0,0,0,0.55)` | Toolbar droplists, custom select portal |
 | Dialog | Backdrop `rgba(3,3,5,0.82)` + `blur(14px)`; card `0 36px 84px rgba(0,0,0,0.88), 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.05)` | `.ks-modal-backdrop > .ks-modal-card` |
 
-Stacking: dialogs at z-index 100, toolbar droplists 110, toasts 120, the select portal 650, the editor autocomplete menu 680. React popups render in `#ks-react-portal` at `--z-react-portal: 700`, above every legacy overlay.
+Stacking: dialogs at z-index 100, toolbar droplists 110, the select portal 650, the editor autocomplete menu 680. React popups and toasts render in `#ks-react-portal` at `--z-react-portal: 700`, above every legacy overlay.
 
 ## Shapes
 
@@ -346,8 +346,8 @@ Stacking: dialogs at z-index 100, toolbar droplists 110, toasts 120, the select 
 |---|---|---|
 | `{rounded.xs}` | 4px | Inline pills and badges in the editor, toolbar and dock; `.kbd-hint` |
 | `{rounded.tab}` | 5px | Tabs and sliders of the stage toggle, drawer view switch and dock; assistant refs |
-| `{rounded.sm}` | 6px | HUD buttons, tree rows, menu items and hover pill, dialog tabs and sliders, settings chips, toasts |
-| `{rounded.md}` | 8px | Dialog inputs and buttons, segmented tracks, scenario and result cards; shadcn `--radius` |
+| `{rounded.sm}` | 6px | HUD buttons, tree rows, menu items and hover pill, dialog tabs and sliders, settings chips |
+| `{rounded.md}` | 8px | Dialog inputs and buttons, segmented tracks, scenario and result cards, toasts; shadcn `--radius` |
 | `{rounded.menu}` | 10px | Toolbar droplists, select portal, assistant user bubble |
 | `{rounded.xl}` | 14px | `.ks-modal-card` |
 | `{rounded.dot}` | 50% | Status and tier dots, 4.5–6px |
@@ -373,7 +373,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 
 [`shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts) renders shadcn-style markup for legacy and plugin code: `renderShadcnBadgeHtml`, `renderShadcnButtonHtml`, `renderShadcnCardHtml`, `renderShadcnInputHtml` and `renderShadcnSwitchHtml`, each tagged with `data-slot` (`badge`, `badge-dot`, `button`, `card`, `input`, `switch`). Its `SHADCN_EDITORIAL_OBSIDIAN_TOKENS` object mirrors the shadcn ladder for tests. A primary button gets `.ks-modal-submit-btn`, other buttons `.ks-btn`.
 
-Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `button.tsx` and `dialog.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and the migration plan: [`hud-shell.md`](docs/modules/hud-shell.md) §3 and [`hud-react-migration.md`](docs/plans/hud-react-migration.md).
+Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `button.tsx`, `dialog.tsx` and `toast.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and the migration plan: [`hud-shell.md`](docs/modules/hud-shell.md) §3 and [`hud-react-migration.md`](docs/plans/hud-react-migration.md).
 
 ### Chips and badges
 

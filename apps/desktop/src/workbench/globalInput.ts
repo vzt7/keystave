@@ -10,6 +10,7 @@ import {
   syncCanvasSelectionState,
 } from "./canvas/selection.ts";
 import { eventTargetsElement, hideSidebarHoverTooltip } from "./core/dom.ts";
+import { isReactOwned } from "./core/islands.ts";
 import { closeAllKsModals } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
@@ -41,6 +42,7 @@ import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): void {
   document.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
+    if (target && isReactOwned(target)) return;
     if (aiConvert.isOpen()) {
       const clickedAiTrigger = target?.closest("#ai-convert-sources-btn");
       if (target && !aiConvert.contains(target) && !clickedAiTrigger) {

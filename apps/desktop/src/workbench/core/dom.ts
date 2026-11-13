@@ -1,6 +1,14 @@
 // Small DOM and text helpers shared by every panel: toasts, hover tooltips, escaping.
+import {
+  buildToastAddOptions,
+  dispatchToast,
+  type ShowToastOptions,
+  type ToastTone,
+} from "../../lib/toast.ts";
 import { wb } from "./state.ts";
 import type { NodeSpatialLayout } from "./types.ts";
+
+export type { ShowToastOptions, ToastTone };
 
 // ── Item 1: Instant Floating Sidebar Hover Tooltip for Full Titles ──
 let sidebarScrollingUntil = 0;
@@ -91,21 +99,12 @@ export function hideCanvasHoverTooltip(canvas?: HTMLCanvasElement | null) {
   }
 }
 
-export function showToast(message: string, badge = "KEYSTAVE") {
-  if (typeof document === "undefined") return;
-  const container = document.getElementById("ks-toast-container");
-  if (!container) return;
-  const toast = document.createElement("div");
-  toast.className = "ks-toast-item";
-  toast.innerHTML = `<span class="ks-toast-badge">${escapeHtml(badge)}</span><span>${escapeHtml(message)}</span>`;
-  container.appendChild(toast);
-  requestAnimationFrame(() => {
-    toast.classList.add("visible");
-  });
-  setTimeout(() => {
-    toast.classList.remove("visible");
-    setTimeout(() => toast.remove(), 240);
-  }, 2400);
+export function showToast(
+  message: string,
+  badge = "KEYSTAVE",
+  options?: ShowToastOptions,
+): string {
+  return dispatchToast(buildToastAddOptions(message, badge, options));
 }
 
 export function nowTimeHHMMSS(): string {

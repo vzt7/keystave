@@ -250,20 +250,56 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Configure Desktop Signing Environment
+        shell: bash
+        env:
+          CFG_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CFG_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          CFG_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          CFG_APPLE_ID: ${{ secrets.APPLE_ID }}
+          CFG_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          CFG_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CFG_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CFG_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          # Export signing variables only when non-empty so `tauri-bundler` never treats an empty
+          # `APPLE_CERTIFICATE=""` secret as a base64 PKCS#12 payload passed to `security import`.
+          export_nonempty() {
+            local key="$1"
+            local value="$2"
+            if [[ -n "${value}" ]]; then
+              {
+                echo "${key}<<__KEYSTAVE_ENV_EOF__"
+                printf '%s\n' "${value}"
+                echo "__KEYSTAVE_ENV_EOF__"
+              } >> "${GITHUB_ENV}"
+            fi
+          }
+
+          if [[ "${RUNNER_OS}" == "macOS" ]]; then
+            export_nonempty APPLE_CERTIFICATE "${CFG_APPLE_CERTIFICATE}"
+            export_nonempty APPLE_CERTIFICATE_PASSWORD "${CFG_APPLE_CERTIFICATE_PASSWORD}"
+            if [[ -n "${CFG_APPLE_SIGNING_IDENTITY}" ]]; then
+              export_nonempty APPLE_SIGNING_IDENTITY "${CFG_APPLE_SIGNING_IDENTITY}"
+            elif [[ -z "${CFG_APPLE_CERTIFICATE}" ]]; then
+              export_nonempty APPLE_SIGNING_IDENTITY "-"
+            fi
+            export_nonempty APPLE_ID "${CFG_APPLE_ID}"
+            export_nonempty APPLE_PASSWORD "${CFG_APPLE_PASSWORD}"
+            export_nonempty APPLE_TEAM_ID "${CFG_APPLE_TEAM_ID}"
+          fi
+
+          export_nonempty TAURI_SIGNING_PRIVATE_KEY "${CFG_TAURI_SIGNING_PRIVATE_KEY}"
+          export_nonempty TAURI_SIGNING_PRIVATE_KEY_PASSWORD "${CFG_TAURI_SIGNING_PRIVATE_KEY_PASSWORD}"
+
       - name: Build & Upload Desktop Workbench Bundles (Tauri)
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NO_STRIP: 'true'
           APPIMAGE_EXTRACT_AND_RUN: '1'
-          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && (secrets.APPLE_SIGNING_IDENTITY || (!secrets.APPLE_CERTIFICATE && '-') || '') || '' }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/desktop
           releaseId: ${{ needs.prepare-release.outputs.release_id }}

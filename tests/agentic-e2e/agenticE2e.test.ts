@@ -42,6 +42,53 @@ const REPO_ROOT = path.resolve(THIS_DIR, "../..");
 const DATASETS_DIR = path.join(REPO_ROOT, "tests", "datasets");
 const DESKTOP_DIR = path.join(REPO_ROOT, "apps", "desktop");
 
+// ── Repository `.env` Loader (non-overriding) ──
+
+function applyDotEnvContent(
+  raw: string,
+  targetEnv: Record<string, string | undefined>,
+): void {
+  const normalized = raw.replace(/^\uFEFF/, "");
+  for (const rawLine of normalized.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const withoutExport = trimmed.startsWith("export ") ? trimmed.slice(7).trimStart() : trimmed;
+    const eqIndex = withoutExport.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = withoutExport.slice(0, eqIndex).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+
+    let value = withoutExport.slice(eqIndex + 1).trim();
+    if (value.startsWith('"')) {
+      const match = /^"((?:[^"\\]|\\.)*)"(?:\s*(?:#.*)?)?$/.exec(value);
+      value = match
+        ? match[1]
+            .replace(/\\n/g, "\n")
+            .replace(/\\r/g, "\r")
+            .replace(/\\t/g, "\t")
+            .replace(/\\"/g, '"')
+            .replace(/\\\\/g, "\\")
+        : value.replace(/\s+#.*$/, "").trim();
+    } else if (value.startsWith("'")) {
+      const match = /^'([^']*)'(?:\s*(?:#.*)?)?$/.exec(value);
+      value = match ? match[1] : value.replace(/\s+#.*$/, "").trim();
+    } else {
+      value = value.replace(/\s+#.*$/, "").trim();
+    }
+
+    if (targetEnv[key] === undefined) {
+      targetEnv[key] = value;
+    }
+  }
+}
+
+function loadRepoDotEnv(dotEnvPath = path.join(REPO_ROOT, ".env")): void {
+  if (!fs.existsSync(dotEnvPath)) return;
+  applyDotEnvContent(fs.readFileSync(dotEnvPath, "utf8"), process.env);
+}
+
+loadRepoDotEnv();
+
 // ── Binary Discovery & On-Demand Build ──
 
 let cachedBridgeBin: string | null = null;
@@ -804,6 +851,31 @@ async function startMockSseServer(responder: MockSseResponder): Promise<{
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
+
+test("applyDotEnvContent loads .env entries without overriding explicit env vars", () => {
+  const env: Record<string, string | undefined> = {
+    KEYSTAVE_E2E_MODE: "deterministic",
+    KEYSTAVE_E2E_API_KEY: "",
+  };
+  applyDotEnvContent(
+    [
+      "\uFEFF# leading comment",
+      "export KEYSTAVE_E2E_MODE=live",
+      "KEYSTAVE_E2E_PROVIDER='anthropic'",
+      'KEYSTAVE_E2E_MODEL="claude-sonnet-4-5" # inline comment',
+      "KEYSTAVE_E2E_BASE_URL=https://api.anthropic.com  # trailing comment",
+      "KEYSTAVE_E2E_API_KEY=should-not-override-empty-explicit",
+      "OPENAI_API_KEY=sk-from-dotenv",
+    ].join("\n"),
+    env,
+  );
+  assert.equal(env.KEYSTAVE_E2E_MODE, "deterministic");
+  assert.equal(env.KEYSTAVE_E2E_API_KEY, "");
+  assert.equal(env.KEYSTAVE_E2E_PROVIDER, "anthropic");
+  assert.equal(env.KEYSTAVE_E2E_MODEL, "claude-sonnet-4-5");
+  assert.equal(env.KEYSTAVE_E2E_BASE_URL, "https://api.anthropic.com");
+  assert.equal(env.OPENAI_API_KEY, "sk-from-dotenv");
+});
 
 // ── Mode Selection & Live Env Config Resolution ──
 

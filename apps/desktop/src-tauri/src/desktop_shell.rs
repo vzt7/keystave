@@ -763,12 +763,22 @@ mod tests {
             .expect("mock app")
     }
 
+    fn local_app_url() -> &'static str {
+        // Matches `tauri::protocol::origin("tauri", false)`: Windows and Android serve local custom
+        // protocols over `http://tauri.localhost` unless `useHttpsScheme` is enabled.
+        if cfg!(any(windows, target_os = "android")) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        }
+    }
+
     fn invoke(cmd: &str, body: Value) -> InvokeRequest {
         InvokeRequest {
             cmd: cmd.into(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
-            url: "tauri://localhost".parse().expect("url"),
+            url: local_app_url().parse().expect("url"),
             body: InvokeBody::Json(body),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),

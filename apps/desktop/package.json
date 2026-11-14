@@ -4,6 +4,9 @@
   "license": "AGPL-3.0-only",
   "author": "vzt7 <vzt7.zed@gmail.com>",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "imports": {
     "#components/*": "./src/components/*.tsx",
     "#lib/*": "./src/lib/*.ts",

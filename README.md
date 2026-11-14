@@ -114,7 +114,7 @@ Without `--vault`, commands use `$KEYSTAVE_VAULT`, then the current folder if it
 <details>
 <summary>Build from source (for contributors)</summary>
 
-Requires **Rust** (stable), **Node.js 22+**, and **pnpm**:
+Requires **Rust** (stable), **Node.js 24+**, and **pnpm**:
 
 ```bash
 pnpm install

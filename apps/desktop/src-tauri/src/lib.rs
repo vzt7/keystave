@@ -745,6 +745,7 @@ mod tests {
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut seen = false;
+        let mut last_snap = Value::Null;
         while !seen && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100));
             let snap = bridge
@@ -755,10 +756,15 @@ mod tests {
                     .iter()
                     .any(|n| n["node_id"] == "ed-01" || n["node_id"] == "#ed-01")
             });
+            last_snap = snap;
         }
         assert!(
             seen,
-            "the watcher should sync the external edit into the scene"
+            "the watcher should sync the external edit into the scene (root={}, revisions={}, vault_files={}, nodes={})",
+            root.display(),
+            last_snap["revisions"],
+            last_snap["vault_files"],
+            last_snap["scene"]["nodes"]
         );
     }
 

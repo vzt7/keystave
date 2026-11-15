@@ -8,10 +8,10 @@
 Keystave uses a **colocated folder model** (`One Project = One Explicit User Directory`): `~/.keystave/` (`resolve_keystave_home_dir` in [`mcp.rs`](../../crates/keystave-core/src/mcp.rs)) stores only global configuration and the project registry, never project data, while each project binds to a user-chosen `<project_dir>` whose root **is** the `sources/` tree and whose `.keystave/` subfolder holds Keystave's structured cases, principles, and SQLite index:
 
 ```text
-~/.keystave/                         # Global app home ($KEYSTAVE_HOME) — zero project data
-├── projects.json                    # Registered projects (`ProjectRegistryEntry`: project_id, path, name, mode, description)
-├── tray-config.json                 # `mcp_project_scope`, `active_project_id`, tray display settings
-├── config.toml                      # Global BYOK config, `[mcp] http_token`, `[vault] default_theme`, `[agent] permission`, `[mcp] permission`
+~/.keystave/                         # Global app home ($KEYSTAVE_HOME, Unix 0700) — zero project data
+├── projects.json                    # Registered projects (`ProjectRegistryEntry`: project_id, path, name, mode, description; Unix 0600)
+├── tray-config.json                 # `mcp_project_scope`, `active_project_id`, tray display settings (Unix 0600)
+├── config.toml                      # Global & per-project BYOK keys (`[project_api_keys]`), `[mcp] http_token`, permissions & theme (Unix 0600)
 └── themes/*.yml                     # Global custom canvas themes (`docs/modules/canvas-themes.md`)
 
 <project_dir>/                       # Explicit user project folder (any local directory, Obsidian vault, or Git repo)
@@ -19,7 +19,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 └── .keystave/
     ├── .gitignore                   # `*` inside `.keystave/` (never creates or modifies `<project_dir>/.gitignore`)
     ├── project.json                 # Project `project_id`, `name`, `mode`, `description` (`write_project_meta_json`)
-    ├── config.toml                  # Optional per-project BYOK override (`override_global = true`) and project mode
+    ├── config.toml                  # Optional per-project BYOK routing override (`override_global = true`, no plaintext `api_key`) and mode (Unix 0600)
     ├── graph.sqlite                 # Derived bi-temporal graph & FTS5 index (rebuildable via `keystave rebuild`)
     ├── cases/*.md                   # Tier 2 (`cases/`): structured bi-temporal causal cases rendered on canvas
     ├── principles/*.md              # Tier 3 (`principles/`): cross-case principles, lore, or guidelines

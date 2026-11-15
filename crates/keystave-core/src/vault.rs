@@ -26,6 +26,10 @@ pub struct VaultConfigFile {
     pub vault: VaultSection,
     #[serde(default)]
     pub router: RouterSection,
+    /// Per-project BYOK API keys stored in `~/.keystave/config.toml` (`0600`) so `<project_dir>/.keystave/config.toml`
+    /// never persists plaintext secrets into cloud-synced or externally shared project directories.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_api_keys: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "McpSection::is_empty")]
     pub mcp: McpSection,
     #[serde(default, skip_serializing_if = "AgentSection::is_default")]
@@ -643,7 +647,7 @@ impl Vault {
             &ks_dir.join(".gitignore"),
             templates::KEYSTAVE_DIR_GITIGNORE,
         )?;
-        write_if_missing(&ks_dir.join("config.toml"), templates::DEFAULT_CONFIG_TOML)?;
+        write_private_if_missing(&ks_dir.join("config.toml"), templates::DEFAULT_CONFIG_TOML)?;
 
         let folder_name = root
             .file_name()
@@ -802,10 +806,11 @@ impl Vault {
         let existing = fs::read_to_string(&config_path)
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
-        let (vault, mcp, agent) = match existing {
-            Some(cfg) => (cfg.vault, cfg.mcp, cfg.agent),
+        let (vault, project_api_keys, mcp, agent) = match existing {
+            Some(cfg) => (cfg.vault, cfg.project_api_keys, cfg.mcp, cfg.agent),
             None => (
                 vault_section.clone(),
+                std::collections::BTreeMap::new(),
                 McpSection::default(),
                 AgentSection::default(),
             ),
@@ -815,10 +820,44 @@ impl Vault {
             &VaultConfigFile {
                 vault,
                 router: router.clone(),
+                project_api_keys,
                 mcp,
                 agent,
             },
         )
+    }
+
+    /// Reads a per-project BYOK `api_key` stored in `<ks_dir>/config.toml` under `[project_api_keys]`.
+    pub fn read_project_api_key_from_ks_dir(ks_dir: &Path, project_id: &str) -> Option<String> {
+        let pid = project_id.trim();
+        if pid.is_empty() {
+            return None;
+        }
+        let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
+        let cfg = toml::from_str::<VaultConfigFile>(&raw).ok()?;
+        let key = cfg.project_api_keys.get(pid)?.trim();
+        (!key.is_empty()).then(|| key.to_string())
+    }
+
+    /// Stores (or clears when empty) a per-project BYOK `api_key` inside `<ks_dir>/config.toml` (`0600`).
+    pub fn write_project_api_key_to_ks_dir(
+        ks_dir: &Path,
+        project_id: &str,
+        api_key: &str,
+    ) -> Result<()> {
+        let pid = project_id.trim();
+        if pid.is_empty() {
+            return Ok(());
+        }
+        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
+        let trimmed_key = api_key.trim();
+        if trimmed_key.is_empty() {
+            cfg.project_api_keys.remove(pid);
+        } else {
+            cfg.project_api_keys
+                .insert(pid.to_string(), trimmed_key.to_string());
+        }
+        Self::write_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
     /// The `[mcp] http_token` stored in `<root>/.keystave/config.toml`, if any.
@@ -961,9 +1000,13 @@ impl Vault {
     }
 
     fn write_config_file_in_ks_dir(ks_dir: &Path, cfg: &VaultConfigFile) -> Result<()> {
-        fs::create_dir_all(ks_dir)?;
+        if crate::mcp::resolve_keystave_home_dir().is_some_and(|home| home == ks_dir) {
+            ensure_private_dir(ks_dir)?;
+        } else {
+            fs::create_dir_all(ks_dir)?;
+        }
         let serialized = toml::to_string_pretty(cfg)?;
-        fs::write(ks_dir.join("config.toml"), serialized.as_bytes())?;
+        write_private_file_atomic(&ks_dir.join("config.toml"), serialized.as_bytes())?;
         Ok(())
     }
 
@@ -2099,6 +2142,70 @@ fn rewrite_single_source_line(
 fn write_if_missing(path: &Path, content: &str) -> Result<()> {
     if !path.exists() {
         atomic_write_string(path, content)?;
+    }
+    Ok(())
+}
+
+fn write_private_if_missing(path: &Path, content: &str) -> Result<()> {
+    if !path.exists() {
+        write_private_file_atomic(path, content.as_bytes())?;
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn ensure_private_dir(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+pub(crate) fn write_private_file_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("private");
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = target.with_file_name(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)?;
+        if let Err(err) = f
+            .write_all(bytes)
+            .and_then(|()| f.sync_all())
+            .and_then(|()| fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)))
+            .and_then(|()| fs::rename(&tmp_path, target))
+        {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let Err(err) = fs::write(&tmp_path, bytes).and_then(|()| fs::rename(&tmp_path, target)) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
     }
     Ok(())
 }

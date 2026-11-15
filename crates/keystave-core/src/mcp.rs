@@ -538,12 +538,10 @@ pub fn write_registered_projects_in_home(
     ks_home: &Path,
     entries: &[RegisteredProjectEntry],
 ) -> Result<()> {
-    fs::create_dir_all(ks_home)?;
+    crate::vault::ensure_private_dir(ks_home)?;
     let target = ks_home.join("projects.json");
-    let tmp = ks_home.join(".projects.json.tmp");
     let serialized = serde_json::to_string_pretty(entries)?;
-    fs::write(&tmp, format!("{serialized}\n"))?;
-    fs::rename(&tmp, &target)?;
+    crate::vault::write_private_file_atomic(&target, format!("{serialized}\n").as_bytes())?;
     Ok(())
 }
 
@@ -1000,7 +998,7 @@ pub fn write_mcp_tray_config_in_home(
     tray_icon_status_mode: &str,
     tray_menu_show_status: bool,
 ) -> Result<()> {
-    fs::create_dir_all(ks_home)?;
+    crate::vault::ensure_private_dir(ks_home)?;
     let (_, prev_active, _, _) = read_mcp_tray_config_in_home(ks_home);
     let effective_active = match active_project_id {
         Some("") => String::new(),
@@ -1020,9 +1018,10 @@ pub fn write_mcp_tray_config_in_home(
         "tray_icon_status_mode": tray_icon_status_mode,
         "tray_menu_show_status": tray_menu_show_status,
     });
-    fs::write(
-        ks_home.join("tray-config.json"),
-        serde_json::to_string_pretty(&payload)?,
+    let serialized = serde_json::to_string_pretty(&payload)?;
+    crate::vault::write_private_file_atomic(
+        &ks_home.join("tray-config.json"),
+        format!("{serialized}\n").as_bytes(),
     )?;
     Ok(())
 }

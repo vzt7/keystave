@@ -2353,6 +2353,16 @@ impl WorkbenchController {
         self.resolve_router_sections().3
     }
 
+    fn hydrated_project_router(&self, vault: &Vault) -> RouterSection {
+        let mut cfg = vault.config().router.clone();
+        if let Some(stored_key) =
+            Vault::read_project_api_key_from_ks_dir(&self.home_dir, &self.active_project_id)
+        {
+            cfg.api_key = stored_key;
+        }
+        cfg
+    }
+
     /// The `[router]` section the unsaved settings form describes, for listing models and testing
     /// the connection. A typed key wins; otherwise the stored key of `scope` (and its
     /// `api_key_env`) comes along only while the endpoint is unchanged (see `retained_api_key`).
@@ -2368,7 +2378,7 @@ impl WorkbenchController {
             .as_ref()
             .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
         let existing = match (scope, distinct_project) {
-            ("project", Some(vault)) => vault.config().router.clone(),
+            ("project", Some(vault)) => self.hydrated_project_router(vault),
             _ => Vault::read_router_config_from_ks_dir(&self.home_dir),
         };
         let api_key = api_key.filter(|key| !key.trim().is_empty());
@@ -2399,7 +2409,7 @@ impl WorkbenchController {
             .as_ref()
             .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
         let mut project_config = match distinct_project {
-            Some(vault) => vault.config().router.clone(),
+            Some(vault) => self.hydrated_project_router(vault),
             None => {
                 let mut cfg = global_config.clone();
                 cfg.override_global = false;
@@ -2493,27 +2503,50 @@ impl WorkbenchController {
             .is_some_and(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
 
         if scope == "project" && is_distinct_project {
-            let vault = self.require_vault_mut()?;
-            let clean_key =
-                retained_api_key(&vault.config().router, &clean_provider, &clean_url, api_key);
+            let existing_proj = {
+                let vault = self.require_vault()?;
+                self.hydrated_project_router(vault)
+            };
+            let clean_key = retained_api_key(&existing_proj, &clean_provider, &clean_url, api_key);
+            let same_endpoint = provider_protocol(&existing_proj.provider)
+                == provider_protocol(&clean_provider)
+                && existing_proj.base_url.trim() == clean_url.as_str();
+            let retained_env = if api_key.is_none() && same_endpoint {
+                existing_proj.api_key_env.clone()
+            } else {
+                String::new()
+            };
+            Vault::write_project_api_key_to_ks_dir(
+                &self.home_dir,
+                &self.active_project_id,
+                &clean_key,
+            )?;
             let proj_router = RouterSection {
                 enabled,
                 provider: clean_provider,
                 model: clean_model,
                 models: clean_models,
                 base_url: clean_url,
-                api_key: clean_key,
-                api_key_env: String::new(),
+                // Secrets live exclusively in `0600` `home_dir/config.toml` (`[project_api_keys]`),
+                // never in `<project_dir>/.keystave/config.toml`.
+                api_key: String::new(),
+                api_key_env: retained_env,
                 override_global,
             };
+            let vault = self.require_vault_mut()?;
             vault.set_router_config(proj_router)?;
         } else {
-            let clean_key = retained_api_key(
-                &Vault::read_router_config_from_ks_dir(&self.home_dir),
-                &clean_provider,
-                &clean_url,
-                api_key,
-            );
+            let existing_global = Vault::read_router_config_from_ks_dir(&self.home_dir);
+            let clean_key =
+                retained_api_key(&existing_global, &clean_provider, &clean_url, api_key);
+            let same_endpoint = provider_protocol(&existing_global.provider)
+                == provider_protocol(&clean_provider)
+                && existing_global.base_url.trim() == clean_url.as_str();
+            let retained_env = if api_key.is_none() && same_endpoint {
+                existing_global.api_key_env.clone()
+            } else {
+                String::new()
+            };
             let global_router = RouterSection {
                 enabled,
                 provider: clean_provider,
@@ -2521,7 +2554,7 @@ impl WorkbenchController {
                 models: clean_models,
                 base_url: clean_url,
                 api_key: clean_key,
-                api_key_env: String::new(),
+                api_key_env: retained_env,
                 override_global: false,
             };
             let vault_section = self
@@ -2530,8 +2563,8 @@ impl WorkbenchController {
                 .map(|v| v.config().vault.clone())
                 .unwrap_or_default();
             Vault::write_router_config_to_ks_dir(&self.home_dir, &vault_section, &global_router)?;
-            if let Some(ref mut vault) = self.vault {
-                if !is_distinct_project || !vault.config().router.override_global {
+            if !is_distinct_project {
+                if let Some(ref mut vault) = self.vault {
                     let mut synced = global_router;
                     synced.override_global = false;
                     let _ = vault.set_router_config(synced);
@@ -3743,5 +3776,111 @@ mod byok_redaction_tests {
             .expect("remove from registry");
         assert_eq!(after_remove.active_project_id, "research-notes");
         assert!(blank_dir.join(".keystave/cases/01-kickoff.md").is_file());
+    }
+
+    #[test]
+    fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
+        let ws = tempfile::tempdir().expect("tempdir");
+        let ks_home = ws.path().join("ks-home");
+        let proj_dir = ws.path().join("cloud-synced-notes");
+        fs::create_dir_all(&proj_dir).expect("mkdir proj");
+
+        let mut wb = WorkbenchController::new_with_home(ks_home.clone(), None, 640, 360)
+            .expect("empty workbench");
+        wb.open_or_init_project_directory(
+            &proj_dir,
+            Some("Cloud Notes"),
+            Some("universal_core"),
+            None,
+            false,
+        )
+        .expect("init project");
+
+        // Pre-create a world-readable `0644` config.toml in `ks_home` to prove atomic `0600` tightening.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cfg_path = ks_home.join("config.toml");
+            fs::write(&cfg_path, "").expect("seed loose config");
+            fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o644))
+                .expect("set loose perms");
+        }
+
+        wb.configure_byok_provider(
+            "global",
+            false,
+            true,
+            "openai",
+            "gpt-4.1",
+            vec!["gpt-4.1".into()],
+            "https://api.openai.com/v1",
+            Some("sk-global-secret-9999"),
+        )
+        .expect("configure global");
+
+        let proj_cfg_after_global =
+            fs::read_to_string(proj_dir.join(".keystave/config.toml")).expect("read proj config");
+        assert!(
+            !proj_cfg_after_global.contains("sk-global-secret-9999"),
+            "global BYOK key must never be copied into <project_dir>/.keystave/config.toml"
+        );
+        assert_eq!(
+            wb.effective_router_config().api_key,
+            "sk-global-secret-9999"
+        );
+
+        wb.configure_byok_provider(
+            "project",
+            true,
+            true,
+            "anthropic",
+            "claude-sonnet-4-20250514",
+            vec!["claude-sonnet-4-20250514".into()],
+            "https://api.anthropic.com",
+            Some("sk-proj-secret-7777"),
+        )
+        .expect("configure project override");
+
+        let proj_cfg_after_override =
+            fs::read_to_string(proj_dir.join(".keystave/config.toml")).expect("read proj config");
+        assert!(
+            !proj_cfg_after_override.contains("sk-proj-secret-7777"),
+            "per-project BYOK key must never be written into <project_dir>/.keystave/config.toml"
+        );
+        assert!(proj_cfg_after_override.contains("claude-sonnet-4-20250514"));
+        assert_eq!(wb.effective_router_config().api_key, "sk-proj-secret-7777");
+        assert_eq!(
+            wb.draft_router_config("project", "anthropic", "https://api.anthropic.com", None)
+                .api_key,
+            "sk-proj-secret-7777"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let home_mode = fs::metadata(&ks_home)
+                .expect("home meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(home_mode, 0o700, "ks_home must be owner-only 0700");
+            for name in ["config.toml", "projects.json"] {
+                let fmode = fs::metadata(ks_home.join(name))
+                    .expect("file meta")
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                assert_eq!(fmode, 0o600, "{name} must be owner-only 0600");
+            }
+            let proj_cfg_mode = fs::metadata(proj_dir.join(".keystave/config.toml"))
+                .expect("proj cfg meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                proj_cfg_mode, 0o600,
+                "project config.toml must also be 0600"
+            );
+        }
     }
 }

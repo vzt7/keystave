@@ -55,6 +55,7 @@ import {
   type EdgeIntensityMode,
   type LangCode,
   type LayoutAlgorithmId,
+  type ProjectDirectoryInspection,
   type RuntimeSnapshot,
   type SettingsModalTabId,
   type SidebarTabId,
@@ -99,6 +100,16 @@ export class WorkbenchState {
   activeSidebarFolderFilter: SidebarFolderFilter = "all";
   activeSidebarDocsViewMode: SidebarDocsViewMode = "files";
   collapsedSidebarFolders = new Set<SidebarFolderTier>();
+  collapsedSourceSubdirs = new Set<string>();
+  treeInlineEdit: {
+    mode: "new_note" | "new_folder" | "rename";
+    parentDir: string;
+    targetRelPath?: string;
+    initialValue: string;
+  } | null = null;
+  pendingCreateDocParentDir = "";
+  pendingProjectDirectoryInspection: ProjectDirectoryInspection | null = null;
+  pendingRelocateProjectId: string | null = null;
 
   // ── Authoritative Zero-Gradient Chronograph Timeline State & Smooth Temporal Morph ──
   timelinePoints: TimelineKeyframePoint[] = [];

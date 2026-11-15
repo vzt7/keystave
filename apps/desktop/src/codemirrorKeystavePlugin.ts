@@ -606,7 +606,7 @@ export function scanKeystaveLineTokens(
       formatLabel: () => "STALE",
     },
     {
-      regex: /(?:-\s*)?@(?:source|引用|来源):\s*(sources\/[^\s"]+?\.md(?:#L\d+(?:-L?\d+)?)?)(?:\s+"([^"]+)")?/g,
+      regex: /(?:-\s*)?@(?:source|引用|来源):\s*(sources\/[^\s"]+?\.(?:md|markdown|txt)(?:#L\d+(?:-L?\d+)?)?)(?:\s+"([^"]+)")?/g,
       kind: "source_ref",
       formatLabel: (m) => {
         const shortTarget = m[1].replace(/^sources\//, "");

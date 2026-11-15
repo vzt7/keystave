@@ -200,7 +200,7 @@ The canvas holds a steady 60fps at 10k nodes and 20k edges in the macOS Tauri wi
 
 ### 9.1 Targets and measurement
 
-`scripts/gen-stress-project.py` writes deterministic stress projects into `<vault>/.keystave/projects/proj-<preset>/` (never committed), with falsified nodes, `stale` cascades, recorded dates, entities and `@source` citations: `stress-1k` (1,000 nodes, 2,000 edges, 15 cases), `stress-3k` (3,000 / 6,000 / 40), `stress-10k` (10,000 / 20,000 / 120). `--nodes`, `--edges`, `--cases` and `--seed` set custom sizes; `--self-check` verifies determinism and the `keystave rebuild` counts.
+`scripts/gen-stress-project.py` writes deterministic colocated stress projects (`sources/` notes at `<project_dir>/` and `.keystave/{cases,principles,project.json}` inside it, never committed), with falsified nodes, `stale` cascades, recorded dates, entities and `@source` citations: `stress-1k` (1,000 nodes, 2,000 edges, 15 cases), `stress-3k` (3,000 / 6,000 / 40), `stress-10k` (10,000 / 20,000 / 120). `--nodes`, `--edges`, `--cases` and `--seed` set custom sizes; `--self-check` verifies determinism and the `keystave rebuild` counts.
 
 - **Frame profiler** (`perf/frameProfiler.ts`): off by default (every call a boolean check); when on, per-phase frame times (`prepare` … `overlay`, `total`) in a 600-frame ring, visible and total counts, long tasks (`longtask` entries, else frame gaps over 50ms) and JS heap.
 - **Perf HUD** `#ks-perf-hud` (`perf/perfHud.ts`): mounted on demand in every build, toggled with `Cmd+Shift+P` / `Ctrl+Shift+P`, or shown at boot by `?perf=1` or `localStorage.keystave_perf_hud_v1 = "1"`.

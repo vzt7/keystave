@@ -65,7 +65,7 @@ fn upserting_a_case_with_an_unknown_mode_is_refused() {
         "lists the known modes: {msg}"
     );
     assert!(
-        !tmp.path().join("cases/rca-01.md").exists(),
+        !tmp.path().join(".keystave/cases/rca-01.md").exists(),
         "nothing written"
     );
 
@@ -96,7 +96,7 @@ fn a_hand_written_unknown_mode_loads_and_is_reported() {
     let tmp = TempDir::new().expect("tempdir");
     let mut vault = Vault::init(tmp.path()).expect("init");
     fs::write(
-        tmp.path().join("cases/legacy-rca.md"),
+        tmp.path().join(".keystave/cases/legacy-rca.md"),
         "---\ncase_id: \"legacy-rca\"\ntitle: \"Legacy\"\nmode: \"root_cause\"\n---\n\n- [fact] #lr-01 @2026-01-05 Written by hand\n",
     )
     .expect("write case");

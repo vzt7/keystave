@@ -2519,3 +2519,205 @@
     color: #9696a3;
     line-height: 1.45;
   }
+
+  /* ── Empty Workspace Onboarding Overlay, Colocated Folder Bar & Agent Drop Target ── */
+  .ks-empty-workspace-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+    background: rgba(11, 11, 10, 0.92);
+    backdrop-filter: blur(8px);
+  }
+  .ks-empty-workspace-overlay[hidden] {
+    display: none !important;
+  }
+  .ks-empty-workspace-card {
+    max-width: 560px;
+    width: 100%;
+    padding: 26px 28px;
+    border: 1px solid #262522;
+    border-radius: 12px;
+    background: #141413;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ks-empty-workspace-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ks-empty-workspace-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 5px;
+    border: 1px solid rgba(129, 140, 248, 0.36);
+    background: rgba(129, 140, 248, 0.11);
+    color: #c7d2fe;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .ks-empty-workspace-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #818cf8;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .ks-empty-workspace-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: #faf9f5;
+    line-height: 1.4;
+  }
+  .ks-empty-workspace-desc {
+    margin: 0;
+    font-size: 13px;
+    color: #a8a49c;
+    line-height: 1.6;
+  }
+  .ks-empty-workspace-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 2px;
+  }
+  .ks-empty-missing-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 6px;
+    padding-top: 12px;
+    border-top: 1px solid #262522;
+  }
+  .ks-empty-missing-wrap[hidden] {
+    display: none !important;
+  }
+  .ks-empty-missing-header {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #fbbf24;
+  }
+  .ks-empty-missing-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ks-empty-missing-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid #262522;
+    background: #0f0f0e;
+  }
+  .ks-empty-missing-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ks-empty-missing-name {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #faf9f5;
+  }
+  .ks-empty-missing-path {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ks-proj-folder-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid #1e1e26;
+    background: #0a0a0e;
+  }
+  .ks-proj-folder-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .ks-proj-folder-label {
+    font-size: 11px;
+    color: #8a8a98;
+  }
+  .ks-proj-folder-path {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #e4e4ec;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ks-proj-detect-banner {
+    padding: 8px 11px;
+    border-radius: 7px;
+    border: 1px solid rgba(16, 185, 129, 0.32);
+    background: rgba(16, 185, 129, 0.08);
+    color: #a7f3d0;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .ks-proj-detect-banner[data-detect-state="existing_notes"] {
+    border-color: rgba(129, 140, 248, 0.36);
+    background: rgba(129, 140, 248, 0.1);
+    color: #c7d2fe;
+  }
+  .ks-proj-detect-banner[hidden] {
+    display: none !important;
+  }
+  .ks-proj-git-exclude-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 11px;
+    border-radius: 7px;
+    border: 1px solid #1e1e26;
+    background: #0a0a0e;
+    color: #d4d4df;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ks-proj-git-exclude-row[hidden] {
+    display: none !important;
+  }
+  .ks-relocate-remove-btn {
+    color: #fda4af;
+    border-color: rgba(244, 63, 94, 0.32);
+  }
+  .ks-relocate-remove-btn:hover {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.5);
+    color: #fecdd3;
+  }
+  #agent-panel-view[data-drop-target="true"] {
+    box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.65);
+    background: rgba(129, 140, 248, 0.04);
+  }
+  .drawer-seg-btn.is-drop-target {
+    border: 1px solid rgba(129, 140, 248, 0.65) !important;
+    background: rgba(129, 140, 248, 0.14) !important;
+    color: #faf9f5 !important;
+  }

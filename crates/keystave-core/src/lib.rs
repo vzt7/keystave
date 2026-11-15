@@ -26,7 +26,8 @@ pub use ast::{
     ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
 };
 pub use canvas_theme::{
-    delete_vault_theme, rename_vault_theme, save_vault_theme, themes_dir_signature,
+    delete_theme_in_ks_dir, delete_vault_theme, rename_theme_in_ks_dir, rename_vault_theme,
+    save_theme_in_ks_dir, save_vault_theme, themes_dir_signature, themes_ks_dir_signature,
     CanvasThemeBranchSwatch, CanvasThemeCatalog, CanvasThemeDiagnostic, CanvasThemeDiagnosticLevel,
     CanvasThemeDraft, CanvasThemeModuleParams, CanvasThemeModules, CanvasThemeName,
     CanvasThemeParam, CanvasThemeSource, ResolvedCanvasTheme, DEFAULT_CANVAS_THEME_ID,
@@ -44,22 +45,27 @@ pub use layout::{
     ViewportDimension,
 };
 pub use mcp::{
-    dispatch_tool_call, dispatch_tool_call_with_channel, handle_rpc_request,
-    handle_rpc_request_with_channel, handle_rpc_request_with_options, handle_rpc_value,
-    handle_rpc_value_with_options, is_initialized_vault_dir, list_workspace_projects,
-    mcp_permission_of, mcp_tool_definitions, read_project_summary, read_workspace_mcp_tray_config,
-    record_default_workspace_vault_path, resolve_default_workspace_vault_path,
-    resolve_project_vault_root, resolve_vault_project_id, resolve_workspace_primary_root,
-    run_mcp_stdio, sanitize_project_slug, serve_mcp_stdio, update_workspace_active_project_id,
-    write_workspace_mcp_tray_config, JsonRpcError, JsonRpcRequest, JsonRpcResponse, McpCallOptions,
-    MCP_PROTOCOL_VERSION,
+    dispatch_tool_call, dispatch_tool_call_with_channel, effective_ks_home_for_vault,
+    handle_rpc_request, handle_rpc_request_with_channel, handle_rpc_request_with_options,
+    handle_rpc_value, handle_rpc_value_with_options, is_ephemeral_temp_path,
+    is_initialized_vault_dir, list_projects_in_home, list_workspace_projects, mcp_permission_of,
+    mcp_tool_definitions, read_mcp_tray_config_in_home, read_project_summary,
+    read_registered_projects_in_home, read_workspace_mcp_tray_config,
+    record_default_workspace_vault_path, register_project_in_home, relocate_project_in_home,
+    remove_project_from_home, resolve_default_workspace_vault_path, resolve_keystave_home_dir,
+    resolve_project_root_in_home, resolve_project_vault_root, resolve_vault_project_id_from_root,
+    run_mcp_stdio, sanitize_project_slug, serve_mcp_stdio,
+    try_resolve_default_workspace_vault_path, update_active_project_id_in_home,
+    update_workspace_active_project_id, write_mcp_tray_config_in_home,
+    write_registered_projects_in_home, write_workspace_mcp_tray_config, JsonRpcError,
+    JsonRpcRequest, JsonRpcResponse, McpCallOptions, RegisteredProjectEntry, MCP_PROTOCOL_VERSION,
 };
 pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVELS};
 pub use mode::{LayerConfig, ModeSchema, BUILTIN_MODE_IDS};
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{
-    AgentSection, McpSection, RebuildStats, RouterSection, UndoResponse, UpsertCaseRequest,
-    UpsertCaseResponse, Vault, VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS,
-    DEFAULT_AGENT_PERMISSION,
+    ensure_git_info_exclude_keystave, scan_source_tree, AgentSection, McpSection, RebuildStats,
+    RouterSection, SourceTreeScan, UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault,
+    VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
 };
-pub use watcher::{is_vault_document, VaultWatcher};
+pub use watcher::{is_vault_document, is_vault_document_in_root, VaultWatcher};

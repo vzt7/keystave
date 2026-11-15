@@ -42,9 +42,12 @@ fn revision_counters_stay_constant_across_read_only_calls() {
 
 #[test]
 fn mutating_paths_bump_their_domain_revisions() {
-    let tmp = TempDir::new().expect("tempdir");
-    let vault = Vault::init(tmp.path()).expect("init vault");
-    let mut wb = WorkbenchController::new(vault, 1280, 800).expect("new controller");
+    let ws = TempDir::new().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let first_dir = ws.path().join("proj-first");
+    let vault = Vault::init(&first_dir).expect("init vault");
+    let mut wb = WorkbenchController::new_with_home(ks_home, Some(vault), 1280, 800)
+        .expect("new controller");
 
     let mut r = wb.snapshot_revisions().expect("initial");
 
@@ -156,8 +159,15 @@ fn mutating_paths_bump_their_domain_revisions() {
     r = next;
 
     // 7. Project creation & switching bumps all domains
-    wb.create_project("proj-second", "Second Project", "decision_os", "desc")
-        .expect("create_project");
+    let second_dir = ws.path().join("proj-second");
+    wb.open_or_init_project_directory(
+        &second_dir,
+        Some("Second Project"),
+        Some("decision_os"),
+        Some("desc"),
+        false,
+    )
+    .expect("open_or_init_project_directory");
     let next = wb.snapshot_revisions().expect("revisions");
     assert!(next.scene > r.scene);
     assert!(next.files > r.files);
@@ -166,7 +176,7 @@ fn mutating_paths_bump_their_domain_revisions() {
     assert!(next.tray > r.tray);
     r = next;
 
-    wb.switch_project("default").expect("switch_project");
+    wb.switch_project("proj-first").expect("switch_project");
     let next = wb.snapshot_revisions().expect("revisions");
     assert!(next.scene > r.scene);
     assert!(next.files > r.files);
@@ -176,7 +186,7 @@ fn mutating_paths_bump_their_domain_revisions() {
     r = next;
 
     // 8. External file watcher batch sync bumps when a file actually changed on disk
-    let case_path = tmp.path().join("cases/getting-started.md");
+    let case_path = first_dir.join(".keystave/cases/getting-started.md");
     let mut content = std::fs::read_to_string(&case_path).expect("read case");
     content.push_str("\n\n<!-- external edit -->\n");
     std::fs::write(&case_path, content).expect("write case");

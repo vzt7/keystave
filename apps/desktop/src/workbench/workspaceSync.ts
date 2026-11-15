@@ -13,7 +13,6 @@ import { renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts"
 import { detectExternalAgentMutationAndFollow } from "./agent/agentSkills.ts";
 import {
   centerCameraOnNode,
-  centerCameraOnTerritory,
   focusEntityThreadOnCanvas,
   restoreOrFitProjectCanvasViewport,
 } from "./canvas/cameraFocus.ts";
@@ -27,6 +26,7 @@ import {
 import {
   classifyMutationOperation,
   escapeHtml,
+  fileBaseName,
   formatDocHumanTitle,
   formatMutationHumanSummary,
   hideSidebarHoverTooltip,
@@ -34,31 +34,33 @@ import {
   showToast,
 } from "./core/dom.ts";
 import { t, tf } from "./core/i18n.ts";
-import { callIpc } from "./core/ipc.ts";
+import { callIpc, revealInFileManager } from "./core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import type { RuntimeSnapshot } from "./core/types.ts";
 import { formatTimelineItemSummary, renderAeonTimelineRuler } from "./dock/timeline.ts";
 import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
-import { expandRightDrawer } from "./drawer/rightDrawer.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
+import { openRelocateProjectModal } from "./project/createProjectModal.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
 import {
   buildSidebarChronicleGroups,
-  evaluateSourceExtractionStatus,
   extractSectionHeadingByNodeIdFromMarkdown,
-  filterSidebarVaultFiles,
   isSidebarFolderFilter,
   resolveVaultFileFolderTier,
-  type SidebarFileTreeItemView,
   stepSidebarFolderFilter,
   toggleSidebarChronicleViewMode,
 } from "./sidebar/fileTreeModel.ts";
 import { saveSidebarStateToStorage } from "./sidebar/leftSidebar.ts";
+import {
+  autoExpandActiveSourceAncestors,
+  bindRenderedSidebarExplorerRows,
+  renderSidebarExplorerHtml,
+} from "./sidebar/sidebarExplorer.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import {
   getLayoutShortBadge,
@@ -105,8 +107,58 @@ export function computeHorizontalWheelTranslation(
 export function syncWorkspaceUi() {
   if (!wb.SNAP) return;
 
+  const hasActiveProj = wb.SNAP.has_active_project !== false;
+  const emptyOverlayEl = document.getElementById("ks-empty-workspace-overlay");
+  if (emptyOverlayEl) {
+    emptyOverlayEl.hidden = hasActiveProj;
+    emptyOverlayEl.setAttribute("data-open", hasActiveProj ? "false" : "true");
+    if (!hasActiveProj) {
+      const missingWrapEl = document.getElementById("empty-workspace-missing-wrap");
+      const missingListEl = document.getElementById("empty-workspace-missing-list");
+      const missingProjs = (wb.SNAP.projects ?? []).filter((p) => p.path_missing);
+      if (missingWrapEl) {
+        missingWrapEl.hidden = missingProjs.length === 0;
+      }
+      if (missingListEl) {
+        missingListEl.innerHTML = missingProjs
+          .map(
+            (p) =>
+              `<div class="ks-empty-missing-row">
+                <div class="ks-empty-missing-info">
+                  <span class="ks-empty-missing-name">${escapeHtml(p.name)}</span>
+                  <span class="ks-empty-missing-path">${escapeHtml(p.root_path || "")}</span>
+                </div>
+                <button type="button" class="ks-btn" data-relocate-proj="${escapeHtml(p.project_id)}">${escapeHtml(t("emptyWorkspace.relocateBtn"))}</button>
+              </div>`,
+          )
+          .join("");
+        missingListEl
+          .querySelectorAll<HTMLButtonElement>("[data-relocate-proj]")
+          .forEach((btn) => {
+            btn.onclick = () => {
+              const pid = btn.dataset.relocateProj;
+              if (pid) openRelocateProjectModal(pid);
+            };
+          });
+      }
+    }
+  }
+
+  for (const btnId of [
+    "new-source-btn",
+    "new-case-btn",
+    "top-reveal-project-btn",
+    "top-copy-summary-btn",
+  ]) {
+    const btn = document.getElementById(btnId) as HTMLButtonElement | null;
+    if (btn) {
+      btn.disabled = !hasActiveProj;
+    }
+  }
+
   const activeProjEntry =
-    wb.SNAP.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP.projects?.[0];
+    wb.SNAP.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id) ??
+    (hasActiveProj ? wb.SNAP.projects?.[0] : undefined);
   const prevEditorMode = getActiveEditorDomainMode();
   const nextEditorMode = activeProjEntry?.mode ?? "decision_os";
   setActiveEditorDomainMode(nextEditorMode);
@@ -118,12 +170,19 @@ export function syncWorkspaceUi() {
 
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect && wb.SNAP.projects) {
-    const nextProjHtml = wb.SNAP.projects
-      .map(
-        (p) =>
-          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === wb.SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
-      )
+    const placeholderOpt = !hasActiveProj
+      ? `<option value="" selected disabled>${escapeHtml(t("top.noActiveProject"))}</option>`
+      : "";
+    const projOpts = wb.SNAP.projects
+      .map((p) => {
+        const isSelected = hasActiveProj && p.project_id === wb.SNAP?.active_project_id;
+        const label = p.path_missing
+          ? `[${escapeHtml(t("top.projectPathMissingTag"))}] ${escapeHtml(p.name)}`
+          : `${escapeHtml(p.name)} (${p.case_count})`;
+        return `<option value="${escapeHtml(p.project_id)}" ${isSelected ? "selected" : ""}>${label}</option>`;
+      })
       .join("");
+    const nextProjHtml = placeholderOpt + projOpts;
     if (nextProjHtml !== lastRenderedProjSelectHtml) {
       lastRenderedProjSelectHtml = nextProjHtml;
       projSelect.innerHTML = nextProjHtml;
@@ -148,80 +207,22 @@ export function syncWorkspaceUi() {
 
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
-    const activeProjId = wb.SNAP.active_project_id || "proj-2025-venture";
+    const activeProjId = wb.SNAP.active_project_id || "";
+    const activeProjRoot =
+      activeProjEntry?.root_path || wb.SNAP.active_project_root || "";
+    const rootFolderLabel = hasActiveProj
+      ? `${fileBaseName(activeProjRoot) || activeProjId}/`
+      : t("top.noActiveProject");
     const activeFilePath = wb.SNAP.active_file_path || "";
     if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
       lastTreeAutoExpandedFilePath = activeFilePath;
+      autoExpandActiveSourceAncestors(activeFilePath);
       const activeEntry = wb.SNAP.vault_files.find((f) => f.rel_path === activeFilePath);
       const activeTier = resolveVaultFileFolderTier(activeEntry?.kind ?? "", activeFilePath);
       if (wb.activeSidebarFolderFilter !== "all" && wb.activeSidebarFolderFilter !== activeTier) {
         wb.activeSidebarFolderFilter = "all";
       }
     }
-
-    const renderFileItem = (itemView: SidebarFileTreeItemView) => {
-      const f = itemView.entry;
-      const isActive = f.rel_path === wb.SNAP?.active_file_path;
-      const isSource = f.kind === "source";
-      const scopedPath = itemView.scopedPath;
-      const basename = itemView.basename;
-      const iconSvg =
-        f.kind === "principle"
-          ? Icons.scale
-          : isSource
-            ? Icons.sourceNote
-            : Icons.fileText;
-      const docNodes = isSource
-        ? []
-        : wb.SNAP!.scene.nodes.filter(
-            (n) =>
-              n.branch_id === "main" &&
-              (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
-          );
-      const sourceExtraction = isSource
-        ? evaluateSourceExtractionStatus(
-            f.rel_path,
-            f.id,
-            wb.SNAP!.scene.nodes,
-            wb.SNAP!.overview.recent_mutations,
-          )
-        : null;
-      const activeCount = docNodes.filter((n) => n.status === "active").length;
-      const staleCount = docNodes.filter((n) => n.status === "stale").length;
-      const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
-      const countBadge = sourceExtraction
-        ? wb.currentLang === "zh"
-          ? sourceExtraction.badgeText.zh
-          : sourceExtraction.badgeText.en
-        : `${docNodes.length}`;
-      const statsText = sourceExtraction
-        ? wb.currentLang === "zh"
-          ? sourceExtraction.tooltipText.zh
-          : sourceExtraction.tooltipText.en
-        : wb.currentLang === "zh"
-          ? `${activeCount} 有效 · ${staleCount} 待复核 · ${falsifiedCount} 已失效`
-          : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
-
-      const countTierClass = sourceExtraction
-        ? sourceExtraction.badgeClass
-        : f.kind === "principle"
-          ? "is-principle-count"
-          : "is-case-count";
-      const extractionStateAttr = sourceExtraction
-        ? ` data-extraction-state="${escapeHtml(sourceExtraction.state)}"`
-        : "";
-
-      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}"${extractionStateAttr}>
-        <span class="tree-icon">${iconSvg}</span>
-        <div class="tree-meta">
-          <div class="tree-title-row">
-            <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
-            <span class="tree-node-count ${countTierClass}">${escapeHtml(countBadge)}</span>
-          </div>
-          <div class="tree-path" title="${escapeHtml(scopedPath)}">${escapeHtml(f.rel_path)}</div>
-        </div>
-      </li>`;
-    };
 
     const folderHintByTier = {
       cases: t("sidebar.groupCases"),
@@ -230,11 +231,6 @@ export function syncWorkspaceUi() {
     } as const;
     const activeFilter = wb.activeSidebarFolderFilter;
     const activeDocsViewMode = wb.activeSidebarDocsViewMode;
-    const filteredItems = filterSidebarVaultFiles(
-      wb.SNAP.vault_files,
-      activeProjId,
-      activeFilter,
-    );
 
     const chronicleToggleBtn = document.getElementById(
       "sidebar-chronicle-toggle-btn",
@@ -255,10 +251,10 @@ export function syncWorkspaceUi() {
 
     const fileListHeadEl = document.getElementById("vault-file-list-head");
     const headHtmlParts: string[] = [
-      `<div class="tree-vault-root" data-project-root="${escapeHtml(activeProjId)}/">
+      `<div class="tree-vault-root" data-project-root="${escapeHtml(activeProjRoot || activeProjId)}" title="${escapeHtml(activeProjRoot || activeProjId)}">
         <span class="tree-vault-root-left">
           <span class="tree-vault-root-icon">${Icons.folder}</span>
-          <span class="tree-vault-root-path">${escapeHtml(activeProjId)}/</span>
+          <span class="tree-vault-root-path">${escapeHtml(rootFolderLabel)}</span>
         </span>
         <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${wb.SNAP.vault_files.length}</span>
       </div>`,
@@ -275,13 +271,7 @@ export function syncWorkspaceUi() {
           <button type="button" class="tree-scope-pill source-tier ${activeFilter === "sources" ? "active" : ""}" data-folder-filter="sources" title="${escapeHtml(folderHintByTier.sources)}" aria-pressed="${activeFilter === "sources" ? "true" : "false"}"><span class="tree-scope-dot"></span>sources/</button>
         </div>`,
       );
-      if (filteredItems.length > 0) {
-        groupsHtml.push(filteredItems.map(renderFileItem).join(""));
-      } else {
-        groupsHtml.push(
-          `<li class="tree-empty-hint">${escapeHtml(t("sidebar.filterEmpty"))}</li>`,
-        );
-      }
+      groupsHtml.push(renderSidebarExplorerHtml());
     } else {
       const sectionHeadingByNodeId = extractSectionHeadingByNodeIdFromMarkdown(
         wb.SNAP.active_file_content,
@@ -343,6 +333,14 @@ export function syncWorkspaceUi() {
       if (nextVaultHeadHtml !== lastRenderedVaultFileHeadHtml) {
         lastRenderedVaultFileHeadHtml = nextVaultHeadHtml;
         fileListHeadEl.innerHTML = nextVaultHeadHtml;
+        const vaultRootEl = fileListHeadEl.querySelector<HTMLElement>(".tree-vault-root");
+        if (vaultRootEl) {
+          vaultRootEl.ondblclick = () => {
+            if (hasActiveProj) {
+              void revealInFileManager();
+            }
+          };
+        }
         fileListHeadEl.querySelectorAll<HTMLButtonElement>(".tree-scope-pill[data-folder-filter]").forEach((pillEl) => {
           pillEl.onclick = (ev) => {
             ev.stopPropagation();
@@ -417,52 +415,9 @@ export function syncWorkspaceUi() {
         };
       });
 
-      fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
-        el.onclick = () => {
-          hideSidebarHoverTooltip();
-          closeMutationDiffInDrawer();
-          const p = el.dataset.relPath;
-          const cid = el.dataset.caseId;
-          const kind = el.dataset.docKind;
-          if (p) {
-            wb.sourceReturnBreadcrumb = null;
-            void callIpc("open_markdown_file", { rel_path: p });
-            expandRightDrawer(kind === "source" ? { view: "doc" } : {});
-          }
-          if (cid && kind !== "source") {
-            centerCameraOnTerritory(cid);
-          }
-        };
-
-        // Item 1: Instant floating hover tooltip showing full untruncated document title & stats
-        el.onmouseenter = () => {
-          const title = el.dataset.docTitle ?? "";
-          const scopedPath = el.dataset.scopedPath ?? el.dataset.relPath ?? "";
-          const rawKind = el.dataset.docKind;
-          const kind =
-            rawKind === "principle"
-              ? wb.currentLang === "zh"
-                ? "复盘原则"
-                : "PRINCIPLES"
-              : rawKind === "source"
-                ? wb.currentLang === "zh"
-                  ? "来源随写"
-                  : "SOURCE NOTE"
-                : wb.currentLang === "zh"
-                  ? "核心文档"
-                  : "DOCUMENT";
-          const stats = el.dataset.nodeStats ?? "";
-          showSidebarHoverTooltip(el, {
-            badge: kind,
-            rightMeta: scopedPath,
-            title,
-            subMeta: stats,
-          });
-        };
-        el.onmouseleave = () => {
-          hideSidebarHoverTooltip();
-        };
-      });
+      if (activeDocsViewMode === "files") {
+        bindRenderedSidebarExplorerRows(fileListEl);
+      }
     }
   }
 

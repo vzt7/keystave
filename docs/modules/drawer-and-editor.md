@@ -112,9 +112,9 @@ The button reflects the state in `data-drawer-open`, `data-drawer-mode` (`closed
 **Outside mousedown** is one capture-phase `mousedown` listener on `document` (`initPureDocumentDrawerInteractions`), active only in `canvas` mode. Any canvas mousedown counts as outside, a node hit or the start of a pan included. `DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT` in [`documentDrawer.ts`](../../apps/desktop/src/workbench/editor/documentDrawer.ts) lists what never counts:
 
 - Controls that open or feed the drawer: `#ks-react-portal`, `.ks-custom-select-portal` (the shared select menu and the BYOK model list), `.ks-modal-backdrop`, `#stage-toggle-preview`, `#sidebar-chronicle-toggle-btn`, the file list's rows, pills and mode buttons, `.mutation-card`, `.ks-plugin-list-card`, `#aeon-scrubber-dock`, `#canvas-zoom-hud`, `.pane-tab-bar` and `.proj-doc-card-slot`.
-- Body-level popovers that belong to the drawer's content: `.cm-ks-autocomplete-menu`, `#source-extract-confirm-popover` and `#agent-conversation-menu`. The listener runs in the capture phase, before a popover's own handlers, so their `stopPropagation()` cannot protect them. A new popover the drawer appends to `body` joins this group.
+- Body-level popovers that belong to the drawer's or sidebar's content: `.cm-ks-autocomplete-menu`, `#ks-tree-context-menu`, `#source-extract-confirm-popover` and `#agent-conversation-menu`. The listener runs in the capture phase, before a popover's own handlers, so their `stopPropagation()` cannot protect them. A new popover the drawer appends to `body` joins this group.
 
-**`Esc`** is layered in `wireGlobalShortcuts` ([`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts)), which ignores a press an earlier listener already `defaultPrevented` (§6.2): the tray menu, the AI-convert popover, the conversation menu, the source-extraction popover, the what-if confirmation, the project overview, the bottom dock, the canvas help popover and open modals close first. Next, `preview` mode on the assistant view returns to `canvas` with the drawer open. Only then does `Esc` close a `temporary` drawer or hover preview; otherwise it clears the canvas selection.
+**`Esc`** is layered in `wireGlobalShortcuts` ([`globalInput.ts`](../../apps/desktop/src/workbench/globalInput.ts)), which ignores a press an earlier listener already `defaultPrevented` (§6.2): the tray menu, `#ks-tree-context-menu`, the conversation menu, the source-extraction popover, the what-if confirmation, the project overview, the bottom dock, the canvas help popover and open modals close first. Next, `preview` mode on the assistant view returns to `canvas` with the drawer open. Only then does `Esc` close a `temporary` drawer or hover preview; otherwise it clears the canvas selection.
 
 **`Cmd+K` and `Cmd+J`** both call `toggleAgentPanel` ([assistant.md](assistant.md)): if the assistant view is visible (drawer expanded on it, or `preview` mode on it) the drawer closes and the stage returns to `canvas`; otherwise `openAgentPanel` expands the drawer on the assistant view.
 
@@ -157,7 +157,7 @@ The button reflects the state in `data-drawer-open`, `data-drawer-mode` (`closed
 | :--- | :--- |
 | `node_type` | `[fact]`-style tags from the built-in list, or any 1–12 character `[tag]` followed by `#id`; labelled by `resolveNodeTypeLabel` for the active UI language (`setActiveEditorLang`) and domain mode (`setActiveEditorDomainMode`, [domain-modes.md](domain-modes.md)) |
 | `status_falsified` / `status_stale` | `(falsified)` or `(falsified @YYYY-MM-DD)`; `(stale)` |
-| `source_ref` | `@source: sources/<file>.md#L<a>-L<b> "label"` (also `@引用:` / `@来源:`) |
+| `source_ref` | `@source: sources/<subpath>.{md,markdown,txt}#L<a>-L<b> "label"` (also `@引用:` / `@来源:`) |
 | `edge_positive` / `edge_negative` | `<- causes:`, `<- supports:`, `<- depends_on:`, `-> links:`; `! falsifies:`, `! supersedes:` |
 | `node_id`, `date_tag`, `entity_tag` | `#id`, `@YYYY-MM-DD`, `@name` |
 

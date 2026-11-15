@@ -9,8 +9,9 @@ use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use keystave_core::agent_rules::{render_agent_rules, upsert_agent_rules, RulesFormat};
 use keystave_core::{
-    list_workspace_projects, read_workspace_mcp_tray_config, resolve_project_vault_root,
-    resolve_vault_project_id, resolve_workspace_primary_root, sanitize_project_slug,
+    effective_ks_home_for_vault, is_initialized_vault_dir, list_projects_in_home,
+    read_mcp_tray_config_in_home, resolve_project_root_in_home, resolve_vault_project_id_from_root,
+    sanitize_project_slug,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -38,14 +39,13 @@ pub fn run(
     format: RulesFormatArg,
     write: Option<&Path>,
 ) -> Result<()> {
-    let primary_root = resolve_workspace_primary_root(vault_path);
-    if !primary_root.join(".keystave").is_dir() {
+    if !is_initialized_vault_dir(vault_path) {
         bail!(
-            "No Keystave workspace at {}. Pass --vault <path> or run `keystave init` first.",
-            primary_root.display()
+            "No Keystave project at {}. Pass --vault <path> or run `keystave init` first.",
+            vault_path.display()
         );
     }
-    let project_id = resolve_rules_project(&primary_root, project)?;
+    let project_id = resolve_rules_project(vault_path, project)?;
     let rendered = render_agent_rules(&project_id, format.into());
     match write {
         None => print!("{rendered}"),
@@ -82,14 +82,14 @@ fn write_rules(target: &Path, rendered: &str, project_id: &str) -> Result<()> {
 }
 
 /// The named project when it exists; otherwise the one MCP reaches without a `project_id`: the
-/// pinned scope, else the active project, else the primary root's.
-fn resolve_rules_project(primary_root: &Path, requested: Option<&str>) -> Result<String> {
-    let (scope, active, _, _) = read_workspace_mcp_tray_config(primary_root);
+/// pinned scope, else the active project, else `vault_path`'s own `project_id`.
+fn resolve_rules_project(vault_path: &Path, requested: Option<&str>) -> Result<String> {
+    let ks_home = effective_ks_home_for_vault(vault_path);
+    let (scope, active, _, _) = read_mcp_tray_config_in_home(&ks_home);
     let exists = |id: &str| {
         !id.is_empty()
-            && resolve_project_vault_root(primary_root, id)
-                .join(".keystave")
-                .is_dir()
+            && resolve_project_root_in_home(&ks_home, id, Some(vault_path))
+                .is_some_and(|p| is_initialized_vault_dir(&p))
     };
     let Some(raw) = requested.map(str::trim).filter(|s| !s.is_empty()) else {
         if scope != "all" {
@@ -97,12 +97,13 @@ fn resolve_rules_project(primary_root: &Path, requested: Option<&str>) -> Result
         }
         return Ok(active
             .filter(|id| exists(id))
-            .unwrap_or_else(|| resolve_vault_project_id(primary_root, primary_root)));
+            .unwrap_or_else(|| resolve_vault_project_id_from_root(vault_path)));
     };
     let project_id = sanitize_project_slug(raw, "");
     if !exists(&project_id) {
-        let available: Vec<String> = list_workspace_projects(primary_root)
+        let available: Vec<String> = list_projects_in_home(&ks_home, Some(vault_path))
             .into_iter()
+            .filter(|p| !p.path_missing)
             .map(|p| p.project_id)
             .collect();
         bail!(

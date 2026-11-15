@@ -19,12 +19,13 @@ fn datasets_root() -> PathBuf {
     repo_root().join("tests").join("datasets")
 }
 
-fn copy_dataset_into(vault_base: &Path, target_root: &Path, dataset_id: &str) {
+fn copy_dataset_into(ks_home: &Path, target_root: &Path, dataset_id: &str) {
     let ds = datasets_root().join(dataset_id);
     assert!(ds.is_dir(), "missing dataset {}", ds.display());
 
-    for tier in ["cases", "sources", "principles"] {
-        let dst = target_root.join(tier);
+    let ks_dir = target_root.join(".keystave");
+    for tier in ["cases", "principles"] {
+        let dst = ks_dir.join(tier);
         if dst.is_dir() {
             fs::remove_dir_all(&dst).expect("clear tier");
         }
@@ -44,22 +45,29 @@ fn copy_dataset_into(vault_base: &Path, target_root: &Path, dataset_id: &str) {
         }
     }
 
-    let modes_dst = target_root.join(".keystave").join("modes");
-    fs::create_dir_all(&modes_dst).expect("mkdir modes");
-    if target_root != vault_base {
-        let cfg = vault_base.join(".keystave").join("config.toml");
-        if cfg.is_file() {
-            fs::copy(&cfg, target_root.join(".keystave").join("config.toml")).expect("copy cfg");
+    fs::create_dir_all(target_root).expect("mkdir target_root");
+    for existing in fs::read_dir(target_root).expect("read root").flatten() {
+        let p = existing.path();
+        if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("md") {
+            let _ = fs::remove_file(p);
         }
-        for entry in fs::read_dir(vault_base.join(".keystave").join("modes"))
-            .expect("read base modes")
-            .flatten()
-        {
-            if entry.path().extension().and_then(|s| s.to_str()) == Some("yml") {
-                fs::copy(entry.path(), modes_dst.join(entry.file_name())).expect("copy mode");
+    }
+    let src_sources = ds.join("sources");
+    if src_sources.is_dir() {
+        let mut entries: Vec<_> = fs::read_dir(&src_sources)
+            .expect("read sources")
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            if entry.path().extension().and_then(|s| s.to_str()) == Some("md") {
+                fs::copy(entry.path(), target_root.join(entry.file_name())).expect("copy source");
             }
         }
     }
+
+    let modes_dst = ks_dir.join("modes");
+    fs::create_dir_all(&modes_dst).expect("mkdir modes");
     let custom_modes = ds.join("modes");
     if custom_modes.is_dir() {
         for entry in fs::read_dir(custom_modes)
@@ -73,15 +81,15 @@ fn copy_dataset_into(vault_base: &Path, target_root: &Path, dataset_id: &str) {
         }
     }
 
-    fs::copy(
-        ds.join("project.json"),
-        target_root.join(".keystave").join("project.json"),
-    )
-    .expect("copy project.json");
+    let meta_raw = fs::read_to_string(ds.join("project.json")).expect("read project.json");
+    fs::write(ks_dir.join("project.json"), &meta_raw).expect("write project.json");
 
     for db_file in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
-        let _ = fs::remove_file(target_root.join(".keystave").join(db_file));
+        let _ = fs::remove_file(ks_dir.join(db_file));
     }
+
+    keystave_core::register_project_in_home(ks_home, target_root)
+        .expect("register project in ks_home");
 }
 
 /// Interactive line-oriented MCP 2026-07-28 agent client driving a live `keystave mcp` subprocess
@@ -95,10 +103,10 @@ struct LiveMcpAgentSession {
 }
 
 impl LiveMcpAgentSession {
-    fn spawn(vault_path: &Path, pointer_file: &Path, capabilities: Value) -> Self {
+    fn spawn(vault_path: &Path, ks_home: &Path, capabilities: Value) -> Self {
         let ks_bin = env!("CARGO_BIN_EXE_keystave");
         let mut child = Command::new(ks_bin)
-            .env("KEYSTAVE_WORKSPACE_POINTER_FILE", pointer_file)
+            .env("KEYSTAVE_HOME", ks_home)
             .arg("mcp")
             .arg("--vault")
             .arg(vault_path)
@@ -167,30 +175,29 @@ impl LiveMcpAgentSession {
 #[test]
 fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
     let tmp = TempDir::new().expect("tempdir");
-    let vault_root = tmp.path().join("workspace");
-    let pointer_file = tmp.path().join("workspace-pointer.txt");
+    let ks_home = tmp.path().join("ks-home");
+    let vault_root = tmp.path().join("ds-adr-incident");
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
-    // 1. Initialize workspace root with `ds-adr-incident` as primary, plus `ds-venture-bitemporal`
-    //    and `ds-research-forensics` under `.keystave/projects/`.
+    // 1. Seed standalone colocated project folders and register them in `ks_home/projects.json`.
     let init = Command::new(ks_bin)
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("init")
         .arg(&vault_root)
         .output()
         .expect("ks init");
     assert!(init.status.success());
 
-    copy_dataset_into(&vault_root, &vault_root, "ds-adr-incident");
+    copy_dataset_into(&ks_home, &vault_root, "ds-adr-incident");
     for sec in ["ds-venture-bitemporal", "ds-research-forensics"] {
-        let sec_dir = vault_root.join(".keystave").join("projects").join(sec);
-        copy_dataset_into(&vault_root, &sec_dir, sec);
+        let sec_dir = tmp.path().join(sec);
+        copy_dataset_into(&ks_home, &sec_dir, sec);
     }
 
-    let adr_case_path = vault_root.join("cases/adr-201-wal-checkpoint-storm.md");
+    let adr_case_path = vault_root.join(".keystave/cases/adr-201-wal-checkpoint-storm.md");
     let original_adr_bytes = fs::read(&adr_case_path).expect("read original adr case");
 
-    let mut agent = LiveMcpAgentSession::spawn(&vault_root, &pointer_file, json!({}));
+    let mut agent = LiveMcpAgentSession::spawn(&vault_root, &ks_home, json!({}));
 
     // Turn 1: Discover server contract & list tools.
     let discover = agent.rpc("server/discover", json!({}));
@@ -263,9 +270,9 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
         .expect("dynamically locate principle")
         .to_string();
 
-    // Agent reads the unextracted on-call transcript from `sources/` to ground its evidence node.
+    // Agent reads the unextracted on-call transcript from the project root to ground its evidence node.
     let transcript =
-        fs::read_to_string(vault_root.join("sources/2026-09-11-oncall-transcript.md")).unwrap();
+        fs::read_to_string(vault_root.join("2026-09-11-oncall-transcript.md")).unwrap();
     assert!(transcript.contains("sqlite3_reset"));
 
     // Turn 4: Upsert new evidence `#m-103` + fix decision `#d-404` citing the transcript lines.
@@ -369,7 +376,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
     // Turn 7: Two CLI `undo` operations (`invalidate` then `upsert`) restore the dataset `.md` byte-for-byte!
     for step in ["undo invalidate", "undo upsert"] {
         let undo_out = Command::new(ks_bin)
-            .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
+            .env("KEYSTAVE_HOME", &ks_home)
             .arg("undo")
             .arg("--vault")
             .arg(&vault_root)
@@ -387,44 +394,41 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
 #[test]
 fn agentic_mcp_permission_gate_elicitation_and_scope_isolation_loop() {
     let tmp = TempDir::new().expect("tempdir");
-    let vault_root = tmp.path().join("workspace");
-    let pointer_file = tmp.path().join("workspace-pointer.txt");
+    let ks_home = tmp.path().join("ks-home");
+    let vault_root = tmp.path().join("ds-adr-incident");
+    let venture_dir = tmp.path().join("ds-venture-bitemporal");
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
     let init = Command::new(ks_bin)
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("init")
         .arg(&vault_root)
         .output()
         .expect("ks init");
     assert!(init.status.success());
 
-    copy_dataset_into(&vault_root, &vault_root, "ds-adr-incident");
-    let venture_dir = vault_root
-        .join(".keystave")
-        .join("projects")
-        .join("ds-venture-bitemporal");
-    copy_dataset_into(&vault_root, &venture_dir, "ds-venture-bitemporal");
+    copy_dataset_into(&ks_home, &vault_root, "ds-adr-incident");
+    copy_dataset_into(&ks_home, &venture_dir, "ds-venture-bitemporal");
 
     // Pin MCP scope to `ds-venture-bitemporal` and set `[mcp] permission = "read_only"` first.
     fs::write(
-        vault_root.join(".keystave").join("tray-config.json"),
+        ks_home.join("tray-config.json"),
         serde_json::to_string_pretty(&json!({
             "mcp_project_scope": "ds-venture-bitemporal",
-            "active_project_id": "proj-2025-venture"
+            "active_project_id": "ds-adr-incident"
         }))
         .unwrap(),
     )
     .unwrap();
-    keystave_core::Vault::write_mcp_permission_to_root(&vault_root, "read_only").unwrap();
+    keystave_core::Vault::write_mcp_permission_to_ks_dir(&ks_home, "read_only").unwrap();
 
     let mut agent = LiveMcpAgentSession::spawn(
         &vault_root,
-        &pointer_file,
+        &ks_home,
         json!({ "elicitation": { "form": {} } }),
     );
 
-    // 1. Scope pinning blocks targeting another project (`proj-2025-venture`), while reads on pinned project work.
+    // 1. Scope pinning blocks targeting another project (`ds-adr-incident`), while reads on pinned project work.
     let ov = agent.call_tool("keystave_overview", json!({}));
     assert_eq!(
         ov["result"]["structuredContent"]["mcp_project_scope"],
@@ -450,13 +454,13 @@ fn agentic_mcp_permission_gate_elicitation_and_scope_isolation_loop() {
     // 2. `read_only` refuses the write immediately without touching disk.
     let blocked = agent.call_tool("keystave_upsert", write_args.clone());
     assert_eq!(blocked["result"]["isError"], true);
-    let hedge_md_path = venture_dir.join("cases/2026-cobalt-supplier-hedge.md");
+    let hedge_md_path = venture_dir.join(".keystave/cases/2026-cobalt-supplier-hedge.md");
     assert!(!fs::read_to_string(&hedge_md_path)
         .unwrap()
         .contains("#v-403"));
 
     // 3. Switch permission to `confirm_writes` (live re-read on next write by `keystave mcp`!).
-    keystave_core::Vault::write_mcp_permission_to_root(&vault_root, "confirm_writes").unwrap();
+    keystave_core::Vault::write_mcp_permission_to_ks_dir(&ks_home, "confirm_writes").unwrap();
 
     let prompt_res = agent.call_tool("keystave_upsert", write_args.clone());
     assert_eq!(prompt_res["result"]["resultType"], "input_required");
@@ -503,12 +507,11 @@ fn agentic_mcp_permission_gate_elicitation_and_scope_isolation_loop() {
         .unwrap()
         .contains("#v-403"));
 
-    let tray_after: Value = serde_json::from_str(
-        &fs::read_to_string(vault_root.join(".keystave/tray-config.json")).unwrap(),
-    )
-    .unwrap();
+    let tray_after: Value =
+        serde_json::from_str(&fs::read_to_string(ks_home.join("tray-config.json")).unwrap())
+            .unwrap();
     assert_eq!(
-        tray_after["active_project_id"], "proj-2025-venture",
+        tray_after["active_project_id"], "ds-adr-incident",
         "switch_project: false must preserve active_project_id"
     );
 
@@ -526,8 +529,8 @@ fn python_bin() -> &'static str {
 #[test]
 fn seed_mock_data_script_verifies_manifest_and_seeds_primary_and_projects() {
     let tmp = TempDir::new().expect("tempdir");
+    let ks_home = tmp.path().join("ks-home");
     let vault_root = tmp.path().join("demo");
-    let pointer_file = tmp.path().join("ptr.txt");
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
     let py = python_bin();
 
@@ -543,15 +546,8 @@ fn seed_mock_data_script_verifies_manifest_and_seeds_primary_and_projects() {
         String::from_utf8_lossy(&verify.stderr)
     );
 
-    let init = Command::new(ks_bin)
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
-        .arg("init")
-        .arg(&vault_root)
-        .output()
-        .expect("ks init");
-    assert!(init.status.success());
-
     let seed = Command::new(py)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg(&script)
         .arg("--vault")
         .arg(&vault_root)
@@ -568,7 +564,7 @@ fn seed_mock_data_script_verifies_manifest_and_seeds_primary_and_projects() {
     );
 
     let status_primary = Command::new(ks_bin)
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("status")
         .arg("--vault")
         .arg(&vault_root)
@@ -578,12 +574,9 @@ fn seed_mock_data_script_verifies_manifest_and_seeds_primary_and_projects() {
     let ov_primary: Value = serde_json::from_slice(&status_primary.stdout).unwrap();
     assert_eq!(ov_primary["active_nodes"], 6);
 
-    let compat_dir = vault_root
-        .join(".keystave")
-        .join("projects")
-        .join("ds-mode-compat-edges");
+    let compat_dir = tmp.path().join("ds-mode-compat-edges");
     let status_compat = Command::new(ks_bin)
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("status")
         .arg("--vault")
         .arg(&compat_dir)

@@ -48,14 +48,14 @@ Download the installer for your platform from [**Releases**](https://github.com/
 - **Windows**: `Keystave_<version>_x64-setup.exe` / `.msi` (x64) or `Keystave_<version>_arm64-setup.exe` (ARM64)
 - **Linux**: `.AppImage`, `.deb`, or `.rpm` (`x86_64` and `ARM64`)
 
-Open **Keystave**. On first launch, it automatically sets up your local workspace at `~/.keystave/vault`, with no account, cloud sign-in, or external database required.
+Open **Keystave**. On first launch, choose an existing notes folder or create a new project folder—Keystave mounts it in place (`<project_dir>/.keystave/`), with no account, cloud sign-in, or external database required.
 
 > **macOS note:** If Gatekeeper warns about an unverified developer on first open, allow it in **System Settings → Privacy & Security → Open Anyway**.
 
 ### 2. Create a Project & Capture Reasoning
 
-1. **Create or import a project**: Click **`+`** in the top bar to start an isolated project vault with a scenario preset (general notes, architecture & incident review, research, strategy, or worldbuilding), or import existing Markdown files.
-2. **Write in three tiers**: Drop raw notes and excerpts into `sources/`, map facts, hypotheses, and decisions in `cases/`, and distill lasting takeaways into `principles/`.
+1. **Open or create a project folder**: Click **`+`** in the top bar to pick any local directory. Existing notes folders mount zero-copy as `sources/` without copying files; empty folders initialize with a scenario preset (general notes, architecture & incident review, research, strategy, or worldbuilding).
+2. **Write in three tiers**: Organize raw notes and nested subfolders directly in `<project_dir>/` (`sources/`), map facts, hypotheses, and decisions in `.keystave/cases/`, and distill lasting takeaways into `.keystave/principles/`.
 3. **Explore across space and time**: Toggle between the **Spatial Canvas** (`2D` / `2.5D` / `3D`) and the **Document Editor** (`⌘\` / `Ctrl+\`), drag the bottom **Timeline** to inspect what was known on any past date, or fork any card into a **`what-if/*`** sandbox branch to compare alternatives before committing.
 
 ### 3. Connect Your AI Agent (Optional)
@@ -109,7 +109,7 @@ keystave rules --write AGENTS.md                                   # Inject or r
 keystave rules --format cursor --write .cursor/rules/keystave.mdc  # Inject or refresh Cursor rules
 ```
 
-Without `--vault`, commands use `$KEYSTAVE_VAULT`, then the current folder if it holds a `.keystave/`, then the workspace recorded by the last `keystave init` or `keystave mcp --vault` (`~/.keystave/workspace_path`).
+Without `--vault`, commands use `$KEYSTAVE_VAULT`, then the current folder (or an ancestor) if it holds `.keystave/`, then the active project registered in `~/.keystave/projects.json`.
 
 <details>
 <summary>Build from source (for contributors)</summary>

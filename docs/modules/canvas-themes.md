@@ -21,7 +21,7 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 
 ### 2.1 Host
 
-`CanvasThemeCatalog::load` layers the primary root's `.keystave/themes/*.yml` over the built-ins (§4.1), validates every theme (§6.2) and returns `{ themes, diagnostics, revision }`. `WorkbenchController` holds the catalog and, on every `snapshot_revisions` / `snapshot_state` call, compares the folder fingerprint (`themes_dir_signature`: names, sizes, mtimes); on a change it reloads and re-applies the active theme, or the default if that file is gone or broken. The vault watcher reports only Markdown documents, so it plays no part.
+`CanvasThemeCatalog::load` layers `~/.keystave/themes/*.yml` (plus any project-local `<project_dir>/.keystave/themes/*.yml`) over the built-ins (§4.1), validates every theme (§6.2) and returns `{ themes, diagnostics, revision }`. `WorkbenchController` holds the catalog and, on every `snapshot_revisions` / `snapshot_state` call, compares the folder fingerprint (`themes_dir_signature`: names, sizes, mtimes); on a change it reloads and re-applies the active theme, or the default if that file is gone or broken. The vault watcher reports only Markdown documents, so it plays no part.
 
 `SceneView` holds the active theme as `VisualTheme` (ground, accent-derived colors, `surface.deck`, `mesh_family`), with no GPU state.
 
@@ -47,7 +47,7 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 
 ## 3. Adding a theme
 
-- **Vault theme** (no code): drop `<primary root>/.keystave/themes/<id>.yml` that `extends:` a built-in (§4.2); it appears within one 2 s snapshot poll, after the built-ins. Recombining modules and setting their params (§5.6) needs no code either.
+- **Custom theme** (no code): drop `~/.keystave/themes/<id>.yml` (or `<project_dir>/.keystave/themes/<id>.yml`) that `extends:` a built-in (§4.2); it appears within one 2 s snapshot poll, after the built-ins. Recombining modules and setting their params (§5.6) needs no code either.
 - **Settings panel**: Settings > 通用 (General) > 画布主题 (Canvas Theme) saves an `extends` theme or updates the active theme in place (§6.5).
 - **Built-in theme**: a preset YAML, its `BUILTIN_THEME_FILES` entry (toolbar and cycle order), the regenerated HUD copy, a static `data-theme-opt` button and `data-theme-card` card in `index.html`, `theme.<id>` keys in `i18nZh.ts` and `i18nEn.ts`, and rows in §7.2 / §7.3 (`scripts/check-docs.py` compares the ids with the code).
 - **New module**: bundled code in its slot's registry (§5.1) or a bundled plugin (§5.5). Anything a module does not expose as a param needs code.
@@ -57,9 +57,9 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 ### 4.1 Files and precedence
 
 1. Built-in presets, embedded with `include_str!`, in `BUILTIN_THEME_FILES` order: `studio` (`DEFAULT_CANVAS_THEME_ID`), `cosmos`, `sky`, `metropolis`, `oasis`.
-2. Vault themes: `<primary root>/.keystave/themes/<id>.yml` (or `.yaml`; dotfiles skipped), file name equal to `id`. Sub-project vaults' `themes/` folders are not read, so all projects share one catalog; `Vault::init` creates the folder empty.
-3. A vault file with a built-in's id replaces that built-in in place (`source: vault`); with `extends: <same id>` it inherits from it. Any other `extends` names a vault theme first, then a built-in.
-4. The active id is `[vault] default_theme` in the primary root's `config.toml`; an unknown id resolves to the default theme.
+2. Custom themes: `~/.keystave/themes/<id>.yml` globally and optional `<project_dir>/.keystave/themes/<id>.yml` per project (`.yaml` works too; dotfiles skipped), file name equal to `id`; `Vault::init` creates `<project_dir>/.keystave/themes/` empty.
+3. A custom file with a built-in's id replaces that built-in in place (`source: vault`); with `extends: <same id>` it inherits from it. Any other `extends` names a custom theme first, then a built-in.
+4. The active id is `[vault] default_theme` in `~/.keystave/config.toml`; an unknown id resolves to the default theme.
 
 Every theme starts from `SHARED_TOKEN_DEFAULTS` (`tier.principle`, the `ink.*` ladder, `branch.palette: auto`, `motion.transitionSec`, `material.accentMix`), which a file or its `extends` chain may override. The HUD never reads theme files.
 

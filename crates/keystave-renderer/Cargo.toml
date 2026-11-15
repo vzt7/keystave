@@ -15,6 +15,7 @@ keystave-core = { path = "../keystave-core" }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
+trash.workspace = true
 
 [dev-dependencies]
 keystave-core = { path = "../keystave-core", features = ["test-fixtures"] }

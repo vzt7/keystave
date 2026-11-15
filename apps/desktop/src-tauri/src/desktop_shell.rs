@@ -13,7 +13,8 @@ use tauri::ipc::Channel;
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::Color;
 use tauri::{
-    AppHandle, Manager, RunEvent, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, RunEvent, Runtime, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 #[cfg(target_os = "macos")]
 use tauri::{LogicalPosition, TitleBarStyle};
@@ -44,7 +45,6 @@ const TRAFFIC_LIGHT_POSITION: (f64, f64) = (18.0, 24.0);
 const WINDOW_CHROME_INIT_JS: &str = "window.__KS_WINDOW_CHROME__ = 'mac-overlay';";
 
 pub struct ShellOptions {
-    pub vault_root: PathBuf,
     pub start_lightweight: bool,
     /// Dev-server URL that replaces the embedded `frontendDist` (honoured only in `cfg(dev)` builds).
     pub dev_url: Option<String>,
@@ -54,7 +54,6 @@ pub struct ShellOptions {
 
 struct ShellState {
     bridge: Arc<TauriHostBridge>,
-    vault_root: PathBuf,
     mcp_http_endpoint: String,
     mcp_http_token: String,
     /// At most one coalesced tray refresh is queued at a time (IPC can arrive per pointer move).
@@ -73,21 +72,18 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
     }
 
     let ShellOptions {
-        vault_root,
         start_lightweight,
         mcp_server,
         mcp_listener,
         ..
     } = options;
-    // Lives until `run` returns: edits made in other editors keep reaching the index.
-    let _vault_watcher = bridge
-        .watch_vault()
-        .map_err(|err| eprintln!("[keystave] vault watcher not started: {err:#}"))
-        .ok();
+    // Lives inside `bridge` until `run` returns, automatically re-arming across project switches.
+    if let Err(err) = bridge.watch_vault() {
+        eprintln!("[keystave] vault watcher not started: {err:#}");
+    }
     let app = tauri::Builder::default()
         .manage(ShellState {
             bridge,
-            vault_root,
             mcp_http_endpoint: mcp_server.endpoint(),
             mcp_http_token: mcp_server.token().to_string(),
             tray_refresh_pending: AtomicBool::new(false),
@@ -97,6 +93,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
         .invoke_handler(tauri::generate_handler![
             dispatch_ipc,
             snapshot_revisions,
+            pick_project_directory,
+            reveal_in_file_manager,
             byok_proxy_stream,
             byok_proxy_cancel,
             agent_session_list,
@@ -111,16 +109,59 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             if window.label() != MAIN_WINDOW_LABEL {
                 return;
             }
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                // Decided off the main thread: reading the flag waits for the bridge lock.
-                spawn_shell_task(window.app_handle().clone(), |app| {
-                    if app.state::<ShellState>().bridge.close_to_tray_enabled() {
-                        release_to_tray(app);
-                    } else {
-                        app.exit(0);
-                    }
-                });
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    // Decided off the main thread: reading the flag waits for the bridge lock.
+                    spawn_shell_task(window.app_handle().clone(), |app| {
+                        if app.state::<ShellState>().bridge.close_to_tray_enabled() {
+                            release_to_tray(app);
+                        } else {
+                            app.exit(0);
+                        }
+                    });
+                }
+                WindowEvent::DragDrop(drag_event) => {
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let payload = match drag_event {
+                        DragDropEvent::Enter { paths, position } => {
+                            let logical = position.to_logical::<f64>(scale);
+                            json!({
+                                "phase": "enter",
+                                "paths": paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+                                "x": logical.x,
+                                "y": logical.y,
+                            })
+                        }
+                        DragDropEvent::Over { position } => {
+                            let logical = position.to_logical::<f64>(scale);
+                            json!({
+                                "phase": "over",
+                                "paths": Vec::<String>::new(),
+                                "x": logical.x,
+                                "y": logical.y,
+                            })
+                        }
+                        DragDropEvent::Drop { paths, position } => {
+                            let logical = position.to_logical::<f64>(scale);
+                            json!({
+                                "phase": "drop",
+                                "paths": paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+                                "x": logical.x,
+                                "y": logical.y,
+                            })
+                        }
+                        DragDropEvent::Leave => json!({
+                            "phase": "leave",
+                            "paths": Vec::<String>::new(),
+                            "x": 0.0,
+                            "y": 0.0,
+                        }),
+                        _ => return,
+                    };
+                    let _ = window.emit("ks://external-file-drop", payload);
+                }
+                _ => {}
             }
         })
         .setup(move |app| {
@@ -314,13 +355,127 @@ async fn byok_proxy_stream(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Opens the native OS folder picker so the user can choose an existing or newly created folder
+/// to mount as a Keystave project.
+#[tauri::command]
+async fn pick_project_directory() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(rfd::FileDialog::new()
+            .pick_folder()
+            .map(|p| p.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Reveals the active project folder (or a specific logical `rel_path` entry inside it) in
+/// Finder / Windows Explorer / Linux file manager.
+#[tauri::command]
+async fn reveal_in_file_manager(
+    state: State<'_, ShellState>,
+    rel_path: Option<String>,
+) -> Result<(), String> {
+    let root = state
+        .bridge
+        .with_controller(|wb| Ok(wb.active_project_root().map(std::path::Path::to_path_buf)))
+        .map_err(|e| format!("{e:#}"))?
+        .ok_or_else(|| "no active project is open".to_string())?;
+
+    let (target_path, select_entry) = match rel_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "sources")
+    {
+        None => (root, false),
+        Some(rel) => {
+            if let Ok(resolved_file) = keystave_core::Vault::resolve_rel_path_in_root(&root, rel) {
+                if resolved_file.exists() {
+                    (resolved_file, true)
+                } else if rel.starts_with("sources/") {
+                    let (_, abs_dir) = keystave_core::Vault::resolve_source_dir_in_root(&root, rel)
+                        .map_err(|e| format!("{e:#}"))?;
+                    if !abs_dir.exists() {
+                        return Err(format!("path '{rel}' does not exist"));
+                    }
+                    (abs_dir, true)
+                } else {
+                    return Err(format!("path '{rel}' does not exist"));
+                }
+            } else {
+                let (_, abs_dir) = keystave_core::Vault::resolve_source_dir_in_root(&root, rel)
+                    .map_err(|e| format!("{e:#}"))?;
+                if !abs_dir.exists() {
+                    return Err(format!("path '{rel}' does not exist"));
+                }
+                (abs_dir, true)
+            }
+        }
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        open_in_os_file_manager(&target_path, select_entry)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn open_in_os_file_manager(
+    target_path: &std::path::Path,
+    select_entry: bool,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if select_entry {
+            cmd.arg("-R");
+        }
+        cmd.arg(target_path)
+            .spawn()
+            .map_err(|e| format!("failed to launch Finder: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("explorer");
+        if select_entry {
+            cmd.arg(format!("/select,{}", target_path.display()));
+        } else {
+            cmd.arg(target_path);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("failed to launch Explorer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if select_entry && target_path.is_file() {
+            target_path.parent().unwrap_or(target_path)
+        } else {
+            target_path
+        };
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("failed to launch file manager: {e}"))?;
+        Ok(())
+    }
+}
+
 /// The active project's root, provided `project_id` is still the active project: a transcript
 /// saved after the user switched projects must not land in the new one.
 fn active_project_root(state: &ShellState, project_id: &str) -> Result<PathBuf, String> {
     let (active_id, root) = state
         .bridge
-        .with_controller(|wb| Ok((wb.active_project_id.clone(), wb.vault.root().to_path_buf())))
+        .with_controller(|wb| {
+            Ok((
+                wb.active_project_id.clone(),
+                wb.active_project_root().map(std::path::Path::to_path_buf),
+            ))
+        })
         .map_err(|e| format!("{e:#}"))?;
+    let Some(root) = root else {
+        return Err("no active project is open".to_string());
+    };
     if active_id != project_id {
         return Err(format!("project '{project_id}' is not the active project"));
     }
@@ -686,7 +841,19 @@ fn mcp_client_config_json(state: &ShellState) -> String {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "keystave-desktop-tauri".to_string());
-    let vault = state.vault_root.to_string_lossy().into_owned();
+    let active_vault = state
+        .bridge
+        .with_controller(|wb| {
+            Ok(wb
+                .active_project_root()
+                .map(|p| p.to_string_lossy().into_owned()))
+        })
+        .ok()
+        .flatten();
+    let stdio_args = match active_vault {
+        Some(vault) => json!(["--mcp", "--vault", vault]),
+        None => json!(["--mcp"]),
+    };
     let http: Value = serde_json::from_str(&mcp_http::http_client_config_json(
         &state.mcp_http_endpoint,
         &state.mcp_http_token,
@@ -694,7 +861,7 @@ fn mcp_client_config_json(state: &ShellState) -> String {
     .unwrap_or_else(|_| json!({}));
     serde_json::to_string_pretty(&json!({
         "mcpServers": {
-            "keystave": { "command": exe, "args": ["--mcp", "--vault", vault] },
+            "keystave": { "command": exe, "args": stdio_args },
             "keystave-http": http["mcpServers"]["keystave"].clone()
         }
     }))
@@ -737,7 +904,6 @@ mod tests {
         mock_builder()
             .manage(ShellState {
                 bridge,
-                vault_root: vault.to_path_buf(),
                 mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".into(),
                 mcp_http_token: "ks_test".into(),
                 // Pretend a refresh is queued, so commands never build a native tray menu off
@@ -749,6 +915,8 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 dispatch_ipc,
                 snapshot_revisions,
+                pick_project_directory,
+                reveal_in_file_manager,
                 byok_proxy_stream,
                 byok_proxy_cancel,
                 agent_session_list,
@@ -1034,6 +1202,20 @@ mod tests {
             let err = get_ipc_response(&main, invoke(cmd, body)).expect_err("bad url rejected");
             assert!(err.to_string().contains("must be http(s)"), "{cmd}: {err}");
         }
+
+        // File-manager reveal is granted to the main window (fails cleanly on missing path without spawning OS UI).
+        let reveal_err = get_ipc_response(
+            &main,
+            invoke(
+                "reveal_in_file_manager",
+                json!({ "relPath": "sources/nonexistent-note.md" }),
+            ),
+        )
+        .expect_err("missing path rejected before OS spawn");
+        assert!(
+            reveal_err.to_string().contains("does not exist"),
+            "{reveal_err}"
+        );
     }
 
     #[test]

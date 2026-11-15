@@ -146,7 +146,8 @@ fn an_invalidation_without_a_date_is_stamped_today() {
         .expect("invalidate");
 
     assert_eq!(res.invalidated_at, today());
-    let md = fs::read_to_string(tmp.path().join(format!("cases/{CASE_ID}.md"))).expect("read");
+    let md =
+        fs::read_to_string(tmp.path().join(format!(".keystave/cases/{CASE_ID}.md"))).expect("read");
     assert!(
         md.contains(&format!("falsified @{}", today())),
         "markdown should carry today's falsification date:\n{md}"
@@ -176,7 +177,8 @@ fn a_blank_invalidation_date_counts_as_missing() {
         .expect("invalidate");
 
     assert_eq!(res.invalidated_at, today());
-    let md = fs::read_to_string(tmp.path().join(format!("cases/{CASE_ID}.md"))).expect("read");
+    let md =
+        fs::read_to_string(tmp.path().join(format!(".keystave/cases/{CASE_ID}.md"))).expect("read");
     assert!(md.contains(&format!("falsified @{}", today())));
     assert_eq!(status_as_of(&vault, "h-01", Some(yesterday())), "active");
 }
@@ -227,7 +229,8 @@ fn a_new_node_is_recorded_on_the_day_it_is_written() {
         ),
     );
 
-    let md = fs::read_to_string(tmp.path().join(format!("cases/{CASE_ID}.md"))).expect("read");
+    let md =
+        fs::read_to_string(tmp.path().join(format!(".keystave/cases/{CASE_ID}.md"))).expect("read");
     assert!(
         md.contains(&format!("recorded @{}", today())),
         "a node about an earlier day should carry today's recorded date:\n{md}"
@@ -259,7 +262,8 @@ fn a_node_about_today_needs_no_recorded_modifier() {
         undated_record("now-01", Some(&today), "Happened and recorded today"),
     );
 
-    let md = fs::read_to_string(tmp.path().join(format!("cases/{CASE_ID}.md"))).expect("read");
+    let md =
+        fs::read_to_string(tmp.path().join(format!(".keystave/cases/{CASE_ID}.md"))).expect("read");
     assert!(
         !md.contains("recorded @"),
         "no modifier when both times agree:\n{md}"
@@ -282,7 +286,8 @@ fn rewriting_a_node_keeps_the_day_it_was_first_recorded() {
         undated_record("rev-01", Some("2026-01-10"), "Second wording"),
     );
 
-    let md = fs::read_to_string(tmp.path().join(format!("cases/{CASE_ID}.md"))).expect("read");
+    let md =
+        fs::read_to_string(tmp.path().join(format!(".keystave/cases/{CASE_ID}.md"))).expect("read");
     assert!(md.contains("Second wording"), "{md}");
     assert!(
         md.contains("recorded @2026-02-01"),
@@ -296,7 +301,7 @@ fn rewriting_a_hand_written_node_adds_no_recorded_date() {
     let tmp = TempDir::new().expect("tempdir");
     let mut vault = Vault::init(tmp.path()).expect("init");
     fs::write(
-        tmp.path().join(format!("cases/{CASE_ID}.md")),
+        tmp.path().join(format!(".keystave/cases/{CASE_ID}.md")),
         format!(
             "---\ncase_id: \"{CASE_ID}\"\ntitle: \"Hand written\"\nmode: \"decision_os\"\n---\n\n## 2026-01\n- [fact] #hand-01 @2026-01-05 Written by hand\n"
         ),
@@ -311,7 +316,8 @@ fn rewriting_a_hand_written_node_adds_no_recorded_date() {
         undated_record("hand-01", Some("2026-01-05"), "Reworded by an agent"),
     );
 
-    let md = fs::read_to_string(tmp.path().join(format!("cases/{CASE_ID}.md"))).expect("read");
+    let md =
+        fs::read_to_string(tmp.path().join(format!(".keystave/cases/{CASE_ID}.md"))).expect("read");
     assert!(md.contains("Reworded by an agent"), "{md}");
     assert!(
         !md.contains("recorded @"),
@@ -386,7 +392,8 @@ fn an_invalidation_keeps_the_recorded_date() {
         )
         .expect("invalidate");
 
-    let md = fs::read_to_string(tmp.path().join(format!("cases/{CASE_ID}.md"))).expect("read");
+    let md =
+        fs::read_to_string(tmp.path().join(format!(".keystave/cases/{CASE_ID}.md"))).expect("read");
     assert!(md.contains("recorded @2026-03-01"), "{md}");
     assert!(md.contains("falsified @2026-04-01"), "{md}");
     assert_eq!(recorded_at(&vault, "main", "late-02"), "2026-03-01");

@@ -8,6 +8,7 @@ import { syncStageToggleButtons } from "../drawer/rightDrawer.ts";
 import {
   isSidebarFolderFilter,
   isSidebarFolderTier,
+  normalizeSourceSubdir,
 } from "./fileTreeModel.ts";
 
 let isResizingSidebar = false;
@@ -23,6 +24,7 @@ export function saveSidebarStateToStorage() {
         activeTab: wb.activeSidebarTab,
         folderFilter: wb.activeSidebarFolderFilter,
         collapsedFolders: Array.from(wb.collapsedSidebarFolders),
+        collapsedSourceSubdirs: Array.from(wb.collapsedSourceSubdirs),
       }),
     );
   } catch {
@@ -41,6 +43,7 @@ export function loadSidebarStateFromStorage() {
       activeTab?: SidebarTabId;
       folderFilter?: unknown;
       collapsedFolders?: unknown[];
+      collapsedSourceSubdirs?: unknown[];
     };
     if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
       setSidebarWidth(parsed.widthPx, false);
@@ -57,6 +60,14 @@ export function loadSidebarStateFromStorage() {
     if (Array.isArray(parsed.collapsedFolders)) {
       wb.collapsedSidebarFolders = new Set(
         parsed.collapsedFolders.filter(isSidebarFolderTier),
+      );
+    }
+    if (Array.isArray(parsed.collapsedSourceSubdirs)) {
+      wb.collapsedSourceSubdirs = new Set(
+        parsed.collapsedSourceSubdirs
+          .filter((v): v is string => typeof v === "string")
+          .map((v) => normalizeSourceSubdir(v))
+          .filter(Boolean),
       );
     }
   } catch {

@@ -11,22 +11,27 @@ use crate::vault::Vault;
 
 pub const W_PARTNERSHIP_CASE_ID: &str = "2025-w-partnership";
 pub const W_MEETING_SOURCE_PATH: &str = "sources/2026-06-17-w-meeting.md";
+pub const W_MEETING_SOURCE_FILENAME: &str = "2026-06-17-w-meeting.md";
 
 /// Writes the sample case, source note and principles into the vault at `root`, replacing its
 /// principles file. The next sync indexes them.
 pub fn write_w_partnership_sample(root: &Path) -> Result<()> {
-    fs::create_dir_all(root.join("cases"))?;
-    fs::create_dir_all(root.join("sources"))?;
-    fs::create_dir_all(root.join("principles"))?;
+    let ks_dir = root.join(".keystave");
+    fs::create_dir_all(ks_dir.join("cases"))?;
+    fs::create_dir_all(ks_dir.join("principles"))?;
+    fs::create_dir_all(root)?;
     fs::write(
-        root.join("principles/core-principles.md"),
+        ks_dir.join("principles/core-principles.md"),
         SAMPLE_PRINCIPLES_MD,
     )?;
     fs::write(
-        root.join(format!("cases/{W_PARTNERSHIP_CASE_ID}.md")),
+        ks_dir.join(format!("cases/{W_PARTNERSHIP_CASE_ID}.md")),
         SAMPLE_CASE_W_PARTNERSHIP_MD,
     )?;
-    fs::write(root.join(W_MEETING_SOURCE_PATH), SAMPLE_SOURCE_W_MEETING_MD)?;
+    fs::write(
+        root.join(W_MEETING_SOURCE_FILENAME),
+        SAMPLE_SOURCE_W_MEETING_MD,
+    )?;
     Ok(())
 }
 

@@ -167,6 +167,17 @@ function copyDirRecursive(src: string, dst: string): void {
   }
 }
 
+function resolvePhysicalVaultPath(vaultDir: string, relPath: string): string {
+  const normalized = relPath.replace(/\\/g, "/");
+  if (normalized.startsWith("cases/") || normalized.startsWith("principles/")) {
+    return path.join(vaultDir, ".keystave", ...normalized.split("/"));
+  }
+  if (normalized.startsWith("sources/")) {
+    return path.join(vaultDir, ...normalized.slice("sources/".length).split("/"));
+  }
+  return path.join(vaultDir, ...normalized.split("/"));
+}
+
 function createSeededTempVault(opts: SeedOptions): {
   tempRoot: string;
   vaultDir: string;
@@ -184,16 +195,21 @@ function createSeededTempVault(opts: SeedOptions): {
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), `ks-agentic-e2e-${opts.datasetId}-`));
   const vaultDir = path.join(tempRoot, "vault");
-  fs.mkdirSync(vaultDir, { recursive: true });
+  const ksDir = path.join(vaultDir, ".keystave");
+  fs.mkdirSync(ksDir, { recursive: true });
 
   const dsRoot = path.join(DATASETS_DIR, opts.datasetId);
-  for (const sub of ["cases", "principles", "sources"]) {
+  for (const sub of ["cases", "principles"]) {
     const srcSub = path.join(dsRoot, sub);
     if (fs.existsSync(srcSub)) {
-      copyDirRecursive(srcSub, path.join(vaultDir, sub));
+      copyDirRecursive(srcSub, path.join(ksDir, sub));
     } else {
-      fs.mkdirSync(path.join(vaultDir, sub), { recursive: true });
+      fs.mkdirSync(path.join(ksDir, sub), { recursive: true });
     }
+  }
+  const srcSources = path.join(dsRoot, "sources");
+  if (fs.existsSync(srcSources)) {
+    copyDirRecursive(srcSources, vaultDir);
   }
   const dsModes = path.join(dsRoot, "modes");
 
@@ -409,6 +425,7 @@ class HeadlessWorkbenchHost {
       cwd: REPO_ROOT,
       env: {
         ...process.env,
+        KEYSTAVE_HOME: path.join(tempRoot, "ks-home"),
         KEYSTAVE_WORKSPACE_POINTER_FILE: path.join(tempRoot, "workspace_path"),
       },
       stdio: ["pipe", "pipe", "pipe"],
@@ -1062,7 +1079,7 @@ test(
       customModesDir,
     });
     const caseRelPath = "cases/adr-201-wal-checkpoint-storm.md";
-    const caseAbsPath = path.join(vaultDir, caseRelPath);
+    const caseAbsPath = resolvePhysicalVaultPath(vaultDir, caseRelPath);
     const originalBytes = fs.readFileSync(caseAbsPath);
 
     await host.ipc("open_markdown_file", { rel_path: caseRelPath });
@@ -1276,7 +1293,7 @@ test(
       datasetId: "ds-adr-incident",
     });
     const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
-    const caseAbsPath = path.join(vaultDir, "cases", "adr-201-wal-checkpoint-storm.md");
+    const caseAbsPath = resolvePhysicalVaultPath(vaultDir, "cases/adr-201-wal-checkpoint-storm.md");
     const originalBytes = fs.readFileSync(caseAbsPath);
 
     let mode: "decline_write" | "read_only_block" = "decline_write";
@@ -1382,7 +1399,7 @@ test(
     });
     const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
     const caseRelPath = "cases/2026-cobalt-supplier-hedge.md";
-    const caseAbsPath = path.join(vaultDir, caseRelPath);
+    const caseAbsPath = resolvePhysicalVaultPath(vaultDir, caseRelPath);
     const mainlineBefore = fs.readFileSync(caseAbsPath);
 
     await host.ipc("open_markdown_file", { rel_path: caseRelPath });
@@ -1604,7 +1621,7 @@ test(
         });
         const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
         const caseRel = "cases/adr-201-wal-checkpoint-storm.md";
-        const caseAbs = path.join(vaultDir, caseRel);
+        const caseAbs = resolvePhysicalVaultPath(vaultDir, caseRel);
         await host.ipc("open_markdown_file", { rel_path: caseRel });
 
         try {
@@ -1708,7 +1725,7 @@ test(
         });
         const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
         const caseRel = "cases/adr-201-wal-checkpoint-storm.md";
-        const caseAbs = path.join(vaultDir, caseRel);
+        const caseAbs = resolvePhysicalVaultPath(vaultDir, caseRel);
         const beforeBytes = fs.readFileSync(caseAbs);
         await host.ipc("open_markdown_file", { rel_path: caseRel });
 

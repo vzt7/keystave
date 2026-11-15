@@ -26,7 +26,7 @@ fn str_at<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 impl TrayMenuModel {
     pub fn from_snapshot(snap: &Value, desktop_mounted: bool) -> Self {
-        let active_project_id = str_at(snap, "active_project_id").unwrap_or("proj-2025-venture");
+        let active_project_id = str_at(snap, "active_project_id").unwrap_or("");
         let projects = snap
             .get("projects")
             .and_then(Value::as_array)

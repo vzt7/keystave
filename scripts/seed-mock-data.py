@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""Seed test datasets into an existing Keystave vault.
+"""Seed test datasets into standalone colocated Keystave project directories.
 
-Dataset loader for `tests/datasets/`: copies selected project directories into
-`<vault>/.keystave/projects/<project_id>/` (or into `<vault>/` directly with `--as-primary`)
-and nothing else — no app code, no compiled seeding. The desktop host and CLI discover
-projects purely by `.keystave/project.json`, and `Vault::open` builds `graph.sqlite` on first
-open because the script never writes a database.
+Dataset loader for `tests/datasets/`: writes each selected dataset as an independent project
+directory `<vault>/<project_id>/` (or directly into `<vault>/` with `--as-primary <id>`, placing
+any additional datasets as siblings `<vault.parent>/<project_id>/`). Each project keeps its raw
+source notes at `<project_dir>/*.md` and its structured graph tiers under `<project_dir>/.keystave/`.
+`Vault::open` builds `graph.sqlite` on first open because the script never writes a database.
 
 Usage:
     python3 scripts/seed-mock-data.py --list
     python3 scripts/seed-mock-data.py --verify-manifest
-    python3 scripts/seed-mock-data.py --vault ./demo-vault
-    python3 scripts/seed-mock-data.py --vault ./demo-vault --only ds-adr-incident,proj-stress-mesh
-    python3 scripts/seed-mock-data.py --vault ./demo-vault --force   # replace existing projects
-
-The vault must be initialized first (`cargo run -p ks -- init <vault>`, or simply start the
-desktop app once) so that `.keystave/config.toml` and the built-in mode schemas exist.
+    python3 scripts/seed-mock-data.py --vault ./demo-projects
+    python3 scripts/seed-mock-data.py --vault ./demo-projects --only ds-adr-incident,proj-stress-mesh
+    python3 scripts/seed-mock-data.py --vault ./demo-projects --force   # replace existing projects
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,6 +40,16 @@ BUILTIN_MODES = (
     "narrative_engine",
     "adr_architect",
 )
+KEYSTAVE_DIR_GITIGNORE = """# Derived SQLite graph + FTS5 cache (rebuildable via `keystave rebuild` or on launch)
+graph.sqlite
+graph.sqlite-wal
+graph.sqlite-shm
+
+# Local secrets & per-machine session state (never commit API keys)
+config.toml
+tray-config.json
+agent-sessions/
+"""
 
 
 def die(message: str) -> None:
@@ -72,7 +81,11 @@ def load_fixtures(dataset_root: Path) -> list[dict]:
         if not is_known_dataset_mode(project_dir, mode_id):
             die(f"{project_dir.name}: unsupported mode {mode_id!r}")
         counts = {tier: len(list((project_dir / tier).glob("*.md"))) for tier in TIERS}
-        custom_modes = sorted(p.stem for p in (project_dir / "modes").glob("*.yml")) if (project_dir / "modes").is_dir() else []
+        custom_modes = (
+            sorted(p.stem for p in (project_dir / "modes").glob("*.yml"))
+            if (project_dir / "modes").is_dir()
+            else []
+        )
         projects.append(
             {
                 "id": project_id,
@@ -125,84 +138,176 @@ def verify_manifest(dataset_root: Path, projects: list[dict]) -> int:
         for problem in problems:
             print(f"manifest-check: {problem}", file=sys.stderr)
         return 1
-    print(f"manifest-check: {len(projects)} dataset(s) verified against {manifest_path.relative_to(ROOT)}", file=sys.stderr)
+    print(
+        f"manifest-check: {len(projects)} dataset(s) verified against {manifest_path.relative_to(ROOT)}",
+        file=sys.stderr,
+    )
     return 0
 
 
-def validate_vault(vault: Path) -> None:
-    if not (vault / ".keystave").is_dir():
-        die(
-            f"{vault} is not an initialized Keystave vault.\n"
-            f"       Run `cargo run -p ks -- init {vault}` (or start the desktop app on it) first."
+def is_ephemeral_temp_path(target: Path) -> bool:
+    posix = target.resolve().as_posix()
+    tmp_root = Path(tempfile.gettempdir()).resolve().as_posix()
+    return (
+        posix.startswith("/tmp/")
+        or posix.startswith("/private/tmp/")
+        or posix.startswith("/var/folders/")
+        or posix.startswith("/private/var/folders/")
+        or posix.startswith(tmp_root + "/")
+    )
+
+
+def resolve_ks_home_for_registration(target: Path, no_register: bool) -> Path | None:
+    if no_register:
+        return None
+    env_home = os.environ.get("KEYSTAVE_HOME", "").strip()
+    if env_home:
+        return Path(env_home).expanduser().resolve()
+    if is_ephemeral_temp_path(target):
+        return None
+    return (Path.home() / ".keystave").resolve()
+
+
+def register_seeded_project(ks_home: Path | None, target: Path, meta: dict) -> None:
+    if ks_home is None:
+        return
+    ks_home.mkdir(parents=True, exist_ok=True)
+    projects_file = ks_home / "projects.json"
+    entries: list[dict] = []
+    if projects_file.is_file():
+        try:
+            loaded = json.loads(projects_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                entries = loaded
+        except json.JSONDecodeError:
+            entries = []
+
+    resolved_path = str(target.resolve())
+    project_id = str(meta.get("project_id") or target.name)
+    record = {
+        "project_id": project_id,
+        "path": resolved_path,
+        "name": str(meta.get("name") or project_id),
+        "mode": str(meta.get("mode") or "decision_os"),
+        "description": str(meta.get("description") or ""),
+    }
+
+    updated = False
+    deduped: list[dict] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        if item.get("project_id") == project_id or item.get("path") == resolved_path:
+            if not updated:
+                deduped.append(record)
+                updated = True
+        else:
+            deduped.append(item)
+    if not updated:
+        deduped.append(record)
+
+    projects_file.write_text(
+        json.dumps(deduped, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+    tray_file = ks_home / "tray-config.json"
+    tray_data: dict = {}
+    if tray_file.is_file():
+        try:
+            loaded_tray = json.loads(tray_file.read_text(encoding="utf-8"))
+            if isinstance(loaded_tray, dict):
+                tray_data = loaded_tray
+        except json.JSONDecodeError:
+            tray_data = {}
+    if not tray_data.get("active_project_id"):
+        tray_data.setdefault("mcp_project_scope", "all")
+        tray_data["active_project_id"] = project_id
+        tray_file.write_text(
+            json.dumps(tray_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
-    missing = [m for m in BUILTIN_MODES if not (vault / ".keystave" / "modes" / f"{m}.yml").is_file()]
-    if missing:
-        die(f"{vault}/.keystave/modes is missing {', '.join(missing)} — initialize the vault first.")
 
 
-def copy_dataset_into_vault_root(source_vault: Path, target: Path, project: dict, clear_existing_tiers: bool) -> None:
-    if clear_existing_tiers:
-        for tier in TIERS:
-            tier_dir = target / tier
+def copy_dataset_into_colocated_dir(
+    target: Path, project: dict, clear_existing_content: bool
+) -> None:
+    ks_dir = target / ".keystave"
+    if clear_existing_content and target.is_dir():
+        for tier in ("cases", "principles"):
+            tier_dir = ks_dir / tier
             if tier_dir.is_dir():
                 shutil.rmtree(tier_dir)
+        for existing_md in target.glob("*.md"):
+            existing_md.unlink()
 
-    for tier in TIERS:
-        (target / tier).mkdir(parents=True, exist_ok=True)
-    (target / ".keystave" / "modes").mkdir(parents=True, exist_ok=True)
+    (ks_dir / "cases").mkdir(parents=True, exist_ok=True)
+    (ks_dir / "principles").mkdir(parents=True, exist_ok=True)
+    (ks_dir / "modes").mkdir(parents=True, exist_ok=True)
 
-    if target != source_vault:
-        for shared in ("config.toml",):
-            source = source_vault / ".keystave" / shared
-            if source.is_file():
-                shutil.copy2(source, target / ".keystave" / shared)
-        for mode_file in (source_vault / ".keystave" / "modes").glob("*.yml"):
-            shutil.copy2(mode_file, target / ".keystave" / "modes" / mode_file.name)
+    gitignore_path = ks_dir / ".gitignore"
+    if not gitignore_path.is_file():
+        gitignore_path.write_text(KEYSTAVE_DIR_GITIGNORE, encoding="utf-8")
 
     custom_modes_dir = project["dir"] / "modes"
     if custom_modes_dir.is_dir():
         for custom_mode in sorted(custom_modes_dir.glob("*.yml")):
-            shutil.copy2(custom_mode, target / ".keystave" / "modes" / custom_mode.name)
+            shutil.copy2(custom_mode, ks_dir / "modes" / custom_mode.name)
 
-    shutil.copy2(project["dir"] / "project.json", target / ".keystave" / "project.json")
-    for tier in TIERS:
-        for fixture in sorted((project["dir"] / tier).glob("*.md")):
-            shutil.copy2(fixture, target / tier / fixture.name)
+    shutil.copy2(project["dir"] / "project.json", ks_dir / "project.json")
+
+    for fixture in sorted((project["dir"] / "cases").glob("*.md")):
+        shutil.copy2(fixture, ks_dir / "cases" / fixture.name)
+    for fixture in sorted((project["dir"] / "principles").glob("*.md")):
+        shutil.copy2(fixture, ks_dir / "principles" / fixture.name)
+    for fixture in sorted((project["dir"] / "sources").glob("*.md")):
+        shutil.copy2(fixture, target / fixture.name)
 
     # Drop derived index so `Vault::open` performs a clean sync from Markdown files.
-    for stale_db in (target / ".keystave").glob("graph.sqlite*"):
+    for stale_db in ks_dir.glob("graph.sqlite*"):
         stale_db.unlink()
 
 
-def seed_project(vault: Path, project: dict, force: bool, dry_run: bool, as_primary: bool = False) -> str:
-    if as_primary:
+def seed_project(
+    workspace_dir: Path,
+    project: dict,
+    force: bool,
+    dry_run: bool,
+    no_register: bool,
+    direct_target: Path | None = None,
+) -> tuple[str, Path]:
+    if direct_target is not None:
         status = "primary"
         if not dry_run:
-            copy_dataset_into_vault_root(vault, vault, project, clear_existing_tiers=True)
-        return status
+            direct_target.mkdir(parents=True, exist_ok=True)
+            copy_dataset_into_colocated_dir(direct_target, project, clear_existing_content=True)
+            ks_home = resolve_ks_home_for_registration(direct_target, no_register)
+            register_seeded_project(ks_home, direct_target, project["meta"])
+        return status, direct_target
 
-    target = vault / ".keystave" / "projects" / project["id"]
+    target = workspace_dir / project["id"]
     if target.exists() and not force:
-        return "skipped"
+        return "skipped", target
     status = "replaced" if target.exists() else "created"
     if dry_run:
-        return status
+        return status, target
 
     if target.exists():
         shutil.rmtree(target)
-    copy_dataset_into_vault_root(vault, target, project, clear_existing_tiers=False)
-    return status
+    target.mkdir(parents=True, exist_ok=True)
+    copy_dataset_into_colocated_dir(target, project, clear_existing_content=False)
+    ks_home = resolve_ks_home_for_registration(target, no_register)
+    register_seeded_project(ks_home, target, project["meta"])
+    return status, target
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Seed test datasets from tests/datasets/ into an existing Keystave vault.",
+        description="Seed test datasets from tests/datasets/ as standalone colocated Keystave project directories.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--vault",
-        default="./demo-vault",
-        help="target vault root (default: ./demo-vault)",
+        default="./demo-projects",
+        help="target parent directory for standalone project folders (or target vault when --as-primary is set; default: ./demo-projects)",
     )
     parser.add_argument(
         "--dataset-dir",
@@ -217,12 +322,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--as-primary",
         default="",
-        help="optional dataset id to seed directly into the primary vault root (replaces starter tutorial)",
+        help="optional dataset id to seed directly into --vault (remaining datasets become sibling directories)",
     )
     parser.add_argument(
         "--force",
         action="store_true",
-        help="replace projects that already exist (destructive for that project directory)",
+        help="replace project directories that already exist (destructive for that project directory)",
+    )
+    parser.add_argument(
+        "--no-register",
+        action="store_true",
+        help="do not register seeded project directories in ~/.keystave/projects.json",
     )
     parser.add_argument("--list", action="store_true", help="list dataset projects and exit")
     parser.add_argument(
@@ -261,37 +371,52 @@ def main() -> int:
             )
         return 0
 
-    vault = Path(args.vault).expanduser().resolve()
-    validate_vault(vault)
+    vault_arg = Path(args.vault).expanduser().resolve()
+    sibling_workspace = vault_arg.parent if args.as_primary else vault_arg
 
-    print(f"vault: {vault}")
+    print(f"workspace: {sibling_workspace}")
     seeded = 0
     if args.as_primary:
         primary_proj = by_id.get(args.as_primary)
         if not primary_proj:
             die(f"unknown --as-primary project id: {args.as_primary}")
-        status = seed_project(vault, primary_proj, force=True, dry_run=args.dry_run, as_primary=True)
+        status, _ = seed_project(
+            sibling_workspace,
+            primary_proj,
+            force=True,
+            dry_run=args.dry_run,
+            no_register=args.no_register,
+            direct_target=vault_arg,
+        )
         seeded += 1
         counts = primary_proj["counts"]
-        detail = f"cases={counts['cases']} sources={counts['sources']} principles={counts['principles']}"
-        print(f"  [{status:>8}] {primary_proj['id']:<24} {detail}")
+        detail = (
+            f"cases={counts['cases']} sources={counts['sources']} principles={counts['principles']}"
+        )
+        print(f"  [{status:>8}] {primary_proj['id']:<24} {detail} -> {vault_arg}")
         projects = [p for p in projects if p["id"] != args.as_primary]
 
     for project in projects:
-        status = seed_project(vault, project, args.force, args.dry_run)
+        status, target_dir = seed_project(
+            sibling_workspace,
+            project,
+            args.force,
+            args.dry_run,
+            args.no_register,
+        )
         if status != "skipped":
             seeded += 1
         counts = project["counts"]
         detail = f"cases={counts['cases']} sources={counts['sources']} principles={counts['principles']}"
-        print(f"  [{status:>8}] {project['id']:<24} {detail}")
+        print(f"  [{status:>8}] {project['id']:<24} {detail} -> {target_dir}")
 
     if args.dry_run:
         print("dry-run: nothing written")
         return 0
 
     print(f"\n{seeded} project(s) written; skipped projects already existed (use --force to replace).")
-    print("Next: open the workbench on this vault, or warm the index with")
-    print(f"  cargo run -p ks -- rebuild --vault {vault}/.keystave/projects/<project_id>")
+    print("Next: launch the desktop workbench, or warm an index with")
+    print(f"  cargo run -p ks -- rebuild --vault {sibling_workspace}/<project_id>")
     return 0
 
 

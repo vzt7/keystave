@@ -87,20 +87,28 @@ pub struct McpCallOptions<'a> {
     pub permission: McpPermission,
 }
 
-/// `[mcp] permission` of the workspace's primary root config (`allow_writes` when unset or unknown).
+/// `[mcp] permission` for an external MCP call: checks any explicit project-level override in
+/// `<vault>/.keystave/config.toml` first, else the app-wide `<ks_home>/config.toml` (`allow_writes`
+/// when unset or unknown).
 pub fn mcp_permission_of(vault: &Vault) -> McpPermission {
-    let primary_root = resolve_workspace_primary_root(vault.root());
-    McpPermission::parse(Vault::read_mcp_permission_from_root(&primary_root))
+    if let Some(explicit) =
+        Vault::read_explicit_mcp_permission_from_ks_dir(&vault.root().join(".keystave"))
+    {
+        if let Some(parsed) = McpPermission::parse(explicit) {
+            return parsed;
+        }
+    }
+    let ks_home = effective_ks_home_for_vault(vault.root());
+    McpPermission::parse(Vault::read_mcp_permission_from_ks_dir(&ks_home))
         .unwrap_or(McpPermission::AllowWrites)
 }
 
 /// Runs the Keystave Headless MCP Server over `stdio` (JSON-RPC 2.0 line-delimited).
 pub fn run_mcp_stdio(vault_root: &Path) -> Result<()> {
-    let primary_root = resolve_workspace_primary_root(vault_root);
-    let mut vault = if primary_root.join(".keystave").exists() {
-        Vault::open(&primary_root)?
+    let mut vault = if is_initialized_vault_dir(vault_root) {
+        Vault::open(vault_root)?
     } else {
-        Vault::init(&primary_root)?
+        Vault::init(vault_root)?
     };
     vault.sync_all()?;
     let stdin = io::stdin();
@@ -419,104 +427,350 @@ pub fn sanitize_project_slug(raw: &str, fallback: &str) -> String {
     }
 }
 
-/// Resolves the top-level workspace primary root given either the primary root itself or a
-/// secondary project directory at `<primary_root>/.keystave/projects/<project_id>`.
-pub fn resolve_workspace_primary_root(vault_root: &Path) -> PathBuf {
-    if let Some(projects_dir) = vault_root.parent() {
-        if projects_dir.file_name().and_then(|s| s.to_str()) == Some("projects") {
-            if let Some(ks_dir) = projects_dir.parent() {
-                if ks_dir.file_name().and_then(|s| s.to_str()) == Some(".keystave") {
-                    if let Some(primary) = ks_dir.parent() {
-                        if primary.join(".keystave").is_dir() {
-                            return primary.to_path_buf();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    vault_root.to_path_buf()
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisteredProjectEntry {
+    pub project_id: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
-fn default_workspace_pointer_file() -> Option<PathBuf> {
-    if let Some(custom) = std::env::var_os("KEYSTAVE_WORKSPACE_POINTER_FILE") {
+/// Resolves the global Keystave configuration directory (`$KEYSTAVE_HOME` when set, else
+/// `~/.keystave`). Holds app-wide config (`config.toml`, `tray-config.json`, `projects.json`,
+/// `themes/*.yml`) and zero project data.
+pub fn resolve_keystave_home_dir() -> Option<PathBuf> {
+    if let Some(custom) = std::env::var_os("KEYSTAVE_HOME") {
         let p = PathBuf::from(custom);
         if !p.as_os_str().is_empty() {
             return Some(p);
         }
     }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".keystave").join("workspace_path"))
+    Some(PathBuf::from(home).join(".keystave"))
 }
 
-/// Records the active top-level workspace root so `ks mcp` (without `--vault`) can connect to it
-/// automatically from any working directory.
-pub fn record_default_workspace_vault_path(vault_root: &Path) {
-    let primary_root = resolve_workspace_primary_root(vault_root);
-    let canon = fs::canonicalize(&primary_root).unwrap_or(primary_root);
-    if std::env::var_os("KEYSTAVE_WORKSPACE_POINTER_FILE").is_none() {
-        let temp_dir = std::env::temp_dir();
-        let canon_temp = fs::canonicalize(&temp_dir).unwrap_or_else(|_| temp_dir.clone());
-        let canon_str = canon.to_string_lossy();
-        if canon.starts_with(&temp_dir)
-            || canon.starts_with(&canon_temp)
-            || canon_str.contains("/var/folders/")
-            || canon_str.starts_with("/tmp/")
-            || canon_str.starts_with("/private/tmp/")
-        {
-            return;
-        }
-    }
-    let Some(pointer_file) = default_workspace_pointer_file() else {
-        return;
-    };
-    if let Some(parent) = pointer_file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(pointer_file, format!("{}\n", canon.display()));
+pub fn is_ephemeral_temp_path(path: &Path) -> bool {
+    let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let temp_dir = std::env::temp_dir();
+    let canon_temp = fs::canonicalize(&temp_dir).unwrap_or_else(|_| temp_dir.clone());
+    let canon_str = canon.to_string_lossy();
+    canon.starts_with(&temp_dir)
+        || canon.starts_with(&canon_temp)
+        || canon_str.contains("/var/folders/")
+        || canon_str.starts_with("/tmp/")
+        || canon_str.starts_with("/private/tmp/")
 }
 
-/// Returns whether `dir` is an initialized Keystave vault root, rather than a bare `~/.keystave`
-/// home directory that only stores `workspace_path` or `vault/`.
-pub fn is_initialized_vault_dir(dir: &Path) -> bool {
-    let ks = dir.join(".keystave");
-    ks.is_dir()
-        && (ks.join("config.toml").is_file()
-            || ks.join("graph.sqlite").is_file()
-            || ks.join("project.json").is_file()
-            || ks.join("modes").is_dir()
-            || dir.join("cases").is_dir())
-}
-
-/// Resolves the workspace root when `--vault` is omitted (`ks mcp`).
-pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> PathBuf {
-    if let Some(v) = explicit_vault.filter(|p| !p.as_os_str().is_empty()) {
-        return v.to_path_buf();
-    }
-    if let Some(env_vault) = std::env::var_os("KEYSTAVE_VAULT") {
-        let p = PathBuf::from(env_vault);
+/// Resolves the effective `ks_home` config directory for `vault_root`:
+/// 1. Explicit `$KEYSTAVE_HOME` override (used in multi-project integration tests),
+/// 2. `<vault_root>/.keystave` when `vault_root` is an ephemeral temp directory (isolating parallel
+///    single-vault unit tests from `~/.keystave`),
+/// 3. `~/.keystave` in production.
+pub fn effective_ks_home_for_vault(vault_root: &Path) -> PathBuf {
+    if let Some(custom) = std::env::var_os("KEYSTAVE_HOME") {
+        let p = PathBuf::from(custom);
         if !p.as_os_str().is_empty() {
             return p;
         }
     }
-    if is_initialized_vault_dir(Path::new(".")) {
-        return PathBuf::from(".");
+    if is_ephemeral_temp_path(vault_root) {
+        return vault_root.join(".keystave");
     }
-    if let Some(pointer_file) = default_workspace_pointer_file() {
-        if let Ok(raw) = fs::read_to_string(pointer_file) {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty() {
-                let candidate = PathBuf::from(trimmed);
-                if is_initialized_vault_dir(&candidate) {
-                    return candidate;
-                }
+    resolve_keystave_home_dir().unwrap_or_else(|| vault_root.join(".keystave"))
+}
+
+/// Returns whether `dir` is an initialized Keystave project root, rather than a bare `~` whose
+/// `~/.keystave/` only stores global `config.toml`, `projects.json`, `tray-config.json` or `themes/`.
+pub fn is_initialized_vault_dir(dir: &Path) -> bool {
+    let ks = dir.join(".keystave");
+    ks.is_dir()
+        && (ks.join("project.json").is_file()
+            || ks.join("graph.sqlite").is_file()
+            || ks.join("modes").is_dir()
+            || ks.join("cases").is_dir())
+}
+
+pub fn resolve_vault_project_id_from_root(vault_root: &Path) -> String {
+    let meta_path = vault_root.join(".keystave").join("project.json");
+    if let Ok(raw) = fs::read_to_string(&meta_path) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(pid) = val
+                .get("project_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return sanitize_project_slug(pid, "project");
             }
         }
     }
-    if is_initialized_vault_dir(Path::new("./demo-vault")) {
-        return PathBuf::from("./demo-vault");
+    vault_root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| sanitize_project_slug(s, "project"))
+        .unwrap_or_else(|| "project".to_string())
+}
+
+pub fn read_registered_projects_in_home(ks_home: &Path) -> Vec<RegisteredProjectEntry> {
+    let reg_path = ks_home.join("projects.json");
+    let Ok(raw) = fs::read_to_string(&reg_path) else {
+        return Vec::new();
+    };
+    if let Ok(entries) = serde_json::from_str::<Vec<RegisteredProjectEntry>>(&raw) {
+        return entries;
     }
-    PathBuf::from(".")
+    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+        if let Some(arr) = val.get("projects").and_then(Value::as_array) {
+            return arr
+                .iter()
+                .filter_map(|v| serde_json::from_value::<RegisteredProjectEntry>(v.clone()).ok())
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+pub fn write_registered_projects_in_home(
+    ks_home: &Path,
+    entries: &[RegisteredProjectEntry],
+) -> Result<()> {
+    fs::create_dir_all(ks_home)?;
+    let target = ks_home.join("projects.json");
+    let tmp = ks_home.join(".projects.json.tmp");
+    let serialized = serde_json::to_string_pretty(entries)?;
+    fs::write(&tmp, format!("{serialized}\n"))?;
+    fs::rename(&tmp, &target)?;
+    Ok(())
+}
+
+fn canonical_path_string(path: &Path) -> String {
+    fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn paths_match(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+/// Registers (or refreshes) `project_root` inside `<ks_home>/projects.json` and returns its
+/// [`ProjectSummary`]. Disambiguates `project_id` if another directory already claims the same id.
+pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<ProjectSummary> {
+    let canon_str = canonical_path_string(project_root);
+    let canon_path = PathBuf::from(&canon_str);
+    let folder_name = canon_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("project");
+    let default_id = sanitize_project_slug(folder_name, "project");
+    let mut summary = read_project_summary(&canon_path, &default_id, folder_name);
+
+    let mut entries = read_registered_projects_in_home(ks_home);
+    if let Some(existing) = entries
+        .iter_mut()
+        .find(|e| paths_match(&e.path, &canon_str))
+    {
+        summary.project_id = existing.project_id.clone();
+        existing.path = canon_str.clone();
+        existing.name = summary.name.clone();
+        existing.mode = summary.mode.clone();
+        existing.description = summary.description.clone();
+        summary.root_path = canon_str;
+        write_registered_projects_in_home(ks_home, &entries)?;
+        return Ok(summary);
+    }
+
+    let base_id = sanitize_project_slug(&summary.project_id, &default_id);
+    let mut unique_id = base_id.clone();
+    let mut suffix = 2usize;
+    while entries.iter().any(|e| e.project_id == unique_id) {
+        unique_id = format!("{base_id}-{suffix}");
+        suffix += 1;
+    }
+    if unique_id != summary.project_id && canon_path.join(".keystave").is_dir() {
+        let meta_path = canon_path.join(".keystave").join("project.json");
+        let meta = json!({
+            "project_id": unique_id,
+            "name": summary.name,
+            "mode": summary.mode,
+            "description": summary.description,
+        });
+        if let Ok(text) = serde_json::to_string_pretty(&meta) {
+            let _ = fs::write(&meta_path, format!("{text}\n"));
+        }
+    }
+    summary.project_id = unique_id.clone();
+    summary.root_path = canon_str.clone();
+
+    entries.push(RegisteredProjectEntry {
+        project_id: unique_id,
+        path: canon_str,
+        name: summary.name.clone(),
+        mode: summary.mode.clone(),
+        description: summary.description.clone(),
+    });
+    write_registered_projects_in_home(ks_home, &entries)?;
+    Ok(summary)
+}
+
+/// Updates a registered project's path after its directory was moved on disk.
+pub fn relocate_project_in_home(
+    ks_home: &Path,
+    project_id: &str,
+    new_root: &Path,
+) -> Result<ProjectSummary> {
+    if !new_root.is_dir() {
+        anyhow::bail!("Target directory does not exist: {}", new_root.display());
+    }
+    if !is_initialized_vault_dir(new_root) {
+        anyhow::bail!(
+            "Selected folder has no `.keystave/` metadata: {}",
+            new_root.display()
+        );
+    }
+    let canon_str = canonical_path_string(new_root);
+    let canon_path = PathBuf::from(&canon_str);
+    let mut entries = read_registered_projects_in_home(ks_home);
+    let Some(idx) = entries.iter().position(|e| e.project_id == project_id) else {
+        anyhow::bail!("Unknown project_id `{project_id}`");
+    };
+    if entries
+        .iter()
+        .enumerate()
+        .any(|(i, e)| i != idx && paths_match(&e.path, &canon_str))
+    {
+        anyhow::bail!(
+            "Directory {} is already registered under another project",
+            canon_path.display()
+        );
+    }
+    let fallback_name = if entries[idx].name.is_empty() {
+        project_id.to_string()
+    } else {
+        entries[idx].name.clone()
+    };
+    let mut summary = read_project_summary(&canon_path, project_id, &fallback_name);
+    summary.project_id = project_id.to_string();
+    summary.root_path = canon_str.clone();
+    summary.path_missing = false;
+
+    let meta_path = canon_path.join(".keystave").join("project.json");
+    let meta = json!({
+        "project_id": summary.project_id,
+        "name": summary.name,
+        "mode": summary.mode,
+        "description": summary.description,
+    });
+    if let Ok(text) = serde_json::to_string_pretty(&meta) {
+        let _ = fs::write(&meta_path, format!("{text}\n"));
+    }
+
+    entries[idx].path = canon_str;
+    entries[idx].name = summary.name.clone();
+    entries[idx].mode = summary.mode.clone();
+    entries[idx].description = summary.description.clone();
+    write_registered_projects_in_home(ks_home, &entries)?;
+    Ok(summary)
+}
+
+/// Removes `project_id` from `<ks_home>/projects.json` without deleting any files on disk.
+pub fn remove_project_from_home(ks_home: &Path, project_id: &str) -> Result<bool> {
+    let mut entries = read_registered_projects_in_home(ks_home);
+    let before = entries.len();
+    entries.retain(|e| e.project_id != project_id);
+    let removed = entries.len() != before;
+    if removed {
+        write_registered_projects_in_home(ks_home, &entries)?;
+        let (scope, active_pid, icon_mode, menu_status) = read_mcp_tray_config_in_home(ks_home);
+        if active_pid.as_deref() == Some(project_id) {
+            let next_active = entries
+                .iter()
+                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+                .map(|e| e.project_id.as_str())
+                .unwrap_or("");
+            let next_scope = if scope == project_id { "all" } else { &scope };
+            let _ = write_mcp_tray_config_in_home(
+                ks_home,
+                next_scope,
+                Some(next_active),
+                &icon_mode,
+                menu_status,
+            );
+        }
+    }
+    Ok(removed)
+}
+
+/// Records `vault_root` in `~/.keystave/projects.json` (and sets it as `active_project_id` in
+/// `~/.keystave/tray-config.json`) so `keystave mcp` and the desktop workbench reconnect to it.
+/// Ephemeral temp directories are ignored unless `$KEYSTAVE_HOME` is explicitly set.
+pub fn record_default_workspace_vault_path(vault_root: &Path) {
+    if std::env::var_os("KEYSTAVE_HOME").is_none() && is_ephemeral_temp_path(vault_root) {
+        return;
+    }
+    let Some(ks_home) = resolve_keystave_home_dir() else {
+        return;
+    };
+    if let Ok(summary) = register_project_in_home(&ks_home, vault_root) {
+        let _ = update_active_project_id_in_home(&ks_home, &summary.project_id);
+    }
+}
+
+/// Resolves the default project vault directory when `--vault` is omitted, returning `None` when
+/// no project has been initialized or registered yet (so the desktop workbench opens its empty
+/// onboarding screen and the CLI reports an explicit hint instead of silently initializing `.`).
+pub fn try_resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Option<PathBuf> {
+    if let Some(v) = explicit_vault.filter(|p| !p.as_os_str().is_empty()) {
+        return Some(v.to_path_buf());
+    }
+    if let Some(env_vault) = std::env::var_os("KEYSTAVE_VAULT") {
+        let p = PathBuf::from(env_vault);
+        if !p.as_os_str().is_empty() {
+            return Some(p);
+        }
+    }
+    if is_initialized_vault_dir(Path::new(".")) {
+        return Some(PathBuf::from("."));
+    }
+    if let Some(ks_home) = resolve_keystave_home_dir() {
+        let (_, active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
+        let entries = read_registered_projects_in_home(&ks_home);
+        if let Some(pid) = active_pid {
+            if let Some(found) = entries.iter().find(|e| e.project_id == pid) {
+                let candidate = PathBuf::from(&found.path);
+                if is_initialized_vault_dir(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        if let Some(first_valid) = entries
+            .into_iter()
+            .map(|e| PathBuf::from(e.path))
+            .find(|p| is_initialized_vault_dir(p))
+        {
+            return Some(first_valid);
+        }
+    }
+    if is_initialized_vault_dir(Path::new("./demo-vault")) {
+        return Some(PathBuf::from("./demo-vault"));
+    }
+    None
+}
+
+/// Convenience wrapper around [`try_resolve_default_workspace_vault_path`].
+pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Option<PathBuf> {
+    try_resolve_default_workspace_vault_path(explicit_vault)
 }
 
 pub fn read_project_summary(
@@ -524,20 +778,25 @@ pub fn read_project_summary(
     default_id: &str,
     default_name: &str,
 ) -> ProjectSummary {
+    let root_path = canonical_path_string(project_root);
+    let path_missing = !is_initialized_vault_dir(project_root);
     let meta_path = project_root.join(".keystave").join("project.json");
     let (project_id, name, mode, description) = if let Ok(raw) = fs::read_to_string(&meta_path) {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
             (
                 val.get("project_id")
                     .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
                     .unwrap_or(default_id)
                     .to_string(),
                 val.get("name")
                     .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
                     .unwrap_or(default_name)
                     .to_string(),
                 val.get("mode")
                     .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
                     .unwrap_or("decision_os")
                     .to_string(),
                 val.get("description")
@@ -558,22 +817,26 @@ pub fn read_project_summary(
             default_id.to_string(),
             default_name.to_string(),
             "decision_os".to_string(),
-            "双时态结构化案卷与跨文档因果网络".to_string(),
+            String::new(),
         )
     };
 
-    let (case_count, node_count, edge_count) = if let Ok(v) = Vault::open(project_root) {
-        if let Ok(ov) = v.overview() {
-            (
-                ov.total_cases,
-                ov.active_nodes + ov.falsified_nodes + ov.stale_nodes,
-                ov.total_edges,
-            )
+    let (case_count, node_count, edge_count) = if !path_missing {
+        if let Ok(v) = Vault::open(project_root) {
+            if let Ok(ov) = v.overview() {
+                (
+                    ov.total_cases,
+                    ov.active_nodes + ov.falsified_nodes + ov.stale_nodes,
+                    ov.total_edges,
+                )
+            } else {
+                (0, 0, 0)
+            }
         } else {
-            (1, 0, 0)
+            (0, 0, 0)
         }
     } else {
-        (1, 0, 0)
+        (0, 0, 0)
     };
 
     ProjectSummary {
@@ -584,66 +847,115 @@ pub fn read_project_summary(
         case_count,
         node_count,
         edge_count,
+        root_path,
+        path_missing,
     }
 }
 
-pub fn list_workspace_projects(primary_root: &Path) -> Vec<ProjectSummary> {
-    let mut list = Vec::new();
-    list.push(read_project_summary(
-        primary_root,
-        "proj-2025-venture",
-        "2025 商业尽调与风控复盘",
-    ));
+/// Lists all projects registered in `<ks_home>/projects.json` (plus `current_vault_root` when not
+/// yet registered, e.g. in single-vault unit tests). Missing directories stay in the list with
+/// `path_missing = true`.
+pub fn list_projects_in_home(
+    ks_home: &Path,
+    current_vault_root: Option<&Path>,
+) -> Vec<ProjectSummary> {
+    let entries = read_registered_projects_in_home(ks_home);
+    let mut list: Vec<ProjectSummary> = entries
+        .into_iter()
+        .map(|entry| {
+            let p = PathBuf::from(&entry.path);
+            if is_initialized_vault_dir(&p) {
+                let fallback_name = if entry.name.is_empty() {
+                    &entry.project_id
+                } else {
+                    &entry.name
+                };
+                let mut summary = read_project_summary(&p, &entry.project_id, fallback_name);
+                summary.project_id = entry.project_id;
+                summary.root_path = entry.path;
+                summary.path_missing = false;
+                summary
+            } else {
+                ProjectSummary {
+                    project_id: entry.project_id.clone(),
+                    name: if entry.name.is_empty() {
+                        entry.project_id
+                    } else {
+                        entry.name
+                    },
+                    mode: if entry.mode.is_empty() {
+                        "decision_os".to_string()
+                    } else {
+                        entry.mode
+                    },
+                    description: entry.description,
+                    case_count: 0,
+                    node_count: 0,
+                    edge_count: 0,
+                    root_path: entry.path,
+                    path_missing: true,
+                }
+            }
+        })
+        .collect();
 
-    let sub_dir = primary_root.join(".keystave").join("projects");
-    if let Ok(rd) = fs::read_dir(&sub_dir) {
-        let mut dirs: Vec<_> = rd
-            .filter_map(|e| e.ok().map(|d| d.path()))
-            .filter(|p| p.is_dir() && p.join(".keystave").exists())
-            .collect();
-        dirs.sort();
-        for d in dirs {
-            let folder_name = d
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("project")
-                .to_string();
-            list.push(read_project_summary(&d, &folder_name, &folder_name));
+    if let Some(vr) = current_vault_root {
+        let canon_vr = canonical_path_string(vr);
+        let already = list.iter().any(|p| paths_match(&p.root_path, &canon_vr));
+        if !already && is_initialized_vault_dir(vr) {
+            let folder_name = vr.file_name().and_then(|s| s.to_str()).unwrap_or("project");
+            let pid = resolve_vault_project_id_from_root(vr);
+            list.push(read_project_summary(vr, &pid, folder_name));
         }
     }
     list
 }
 
-pub fn resolve_project_vault_root(primary_root: &Path, project_id: &str) -> PathBuf {
-    let clean_id = sanitize_project_slug(project_id, "proj-2025-venture");
-    if clean_id == "proj-2025-venture" || clean_id == "default" {
-        primary_root.to_path_buf()
+pub fn list_workspace_projects(vault_or_home: &Path) -> Vec<ProjectSummary> {
+    if is_initialized_vault_dir(vault_or_home) {
+        let ks_home = effective_ks_home_for_vault(vault_or_home);
+        list_projects_in_home(&ks_home, Some(vault_or_home))
     } else {
-        primary_root
-            .join(".keystave")
-            .join("projects")
-            .join(&clean_id)
+        list_projects_in_home(vault_or_home, None)
     }
 }
 
-pub fn resolve_vault_project_id(primary_root: &Path, vault_root: &Path) -> String {
-    let canon_primary =
-        fs::canonicalize(primary_root).unwrap_or_else(|_| primary_root.to_path_buf());
-    let canon_vault = fs::canonicalize(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
-    if canon_primary == canon_vault {
-        return "proj-2025-venture".to_string();
+pub fn resolve_project_root_in_home(
+    ks_home: &Path,
+    project_id: &str,
+    current_vault_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let clean_id = sanitize_project_slug(project_id, "");
+    if clean_id.is_empty() {
+        return None;
     }
-    vault_root
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(|s| sanitize_project_slug(s, "proj-2025-venture"))
-        .unwrap_or_else(|| "proj-2025-venture".to_string())
+    let entries = read_registered_projects_in_home(ks_home);
+    if let Some(found) = entries
+        .into_iter()
+        .find(|e| e.project_id == project_id || e.project_id == clean_id)
+    {
+        return Some(PathBuf::from(found.path));
+    }
+    if let Some(vr) = current_vault_root {
+        let vr_pid = resolve_vault_project_id_from_root(vr);
+        if vr_pid == project_id || vr_pid == clean_id || clean_id == "default" {
+            return Some(vr.to_path_buf());
+        }
+    }
+    None
 }
 
-pub fn read_workspace_mcp_tray_config(
-    primary_root: &Path,
-) -> (String, Option<String>, String, bool) {
-    let cfg_path = primary_root.join(".keystave").join("tray-config.json");
+pub fn resolve_project_vault_root(vault_or_home: &Path, project_id: &str) -> Option<PathBuf> {
+    if is_initialized_vault_dir(vault_or_home) {
+        let ks_home = effective_ks_home_for_vault(vault_or_home);
+        resolve_project_root_in_home(&ks_home, project_id, Some(vault_or_home))
+    } else {
+        resolve_project_root_in_home(vault_or_home, project_id, None)
+    }
+}
+
+pub fn read_mcp_tray_config_in_home(ks_home: &Path) -> (String, Option<String>, String, bool) {
+    let cfg_path = ks_home.join("tray-config.json");
     if let Ok(raw) = fs::read_to_string(&cfg_path) {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
             let scope = val
@@ -681,22 +993,27 @@ pub fn read_workspace_mcp_tray_config(
     ("all".to_string(), None, "none".to_string(), false)
 }
 
-pub fn write_workspace_mcp_tray_config(
-    primary_root: &Path,
+pub fn write_mcp_tray_config_in_home(
+    ks_home: &Path,
     mcp_project_scope: &str,
     active_project_id: Option<&str>,
     tray_icon_status_mode: &str,
     tray_menu_show_status: bool,
 ) -> Result<()> {
-    let ks_dir = primary_root.join(".keystave");
-    fs::create_dir_all(&ks_dir)?;
-    let (_, prev_active, _, _) = read_workspace_mcp_tray_config(primary_root);
-    let effective_active = active_project_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "all")
-        .map(String::from)
-        .or(prev_active)
-        .unwrap_or_else(|| "proj-2025-venture".to_string());
+    fs::create_dir_all(ks_home)?;
+    let (_, prev_active, _, _) = read_mcp_tray_config_in_home(ks_home);
+    let effective_active = match active_project_id {
+        Some("") => String::new(),
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed == "all" {
+                prev_active.unwrap_or_default()
+            } else {
+                trimmed.to_string()
+            }
+        }
+        None => prev_active.unwrap_or_default(),
+    };
     let payload = json!({
         "mcp_project_scope": mcp_project_scope,
         "active_project_id": effective_active,
@@ -704,19 +1021,16 @@ pub fn write_workspace_mcp_tray_config(
         "tray_menu_show_status": tray_menu_show_status,
     });
     fs::write(
-        ks_dir.join("tray-config.json"),
+        ks_home.join("tray-config.json"),
         serde_json::to_string_pretty(&payload)?,
     )?;
     Ok(())
 }
 
-pub fn update_workspace_active_project_id(
-    primary_root: &Path,
-    active_project_id: &str,
-) -> Result<()> {
-    let (scope, _, icon_mode, menu_status) = read_workspace_mcp_tray_config(primary_root);
-    write_workspace_mcp_tray_config(
-        primary_root,
+pub fn update_active_project_id_in_home(ks_home: &Path, active_project_id: &str) -> Result<()> {
+    let (scope, _, icon_mode, menu_status) = read_mcp_tray_config_in_home(ks_home);
+    write_mcp_tray_config_in_home(
+        ks_home,
         &scope,
         Some(active_project_id),
         &icon_mode,
@@ -724,24 +1038,79 @@ pub fn update_workspace_active_project_id(
     )
 }
 
+pub fn read_workspace_mcp_tray_config(
+    vault_or_home: &Path,
+) -> (String, Option<String>, String, bool) {
+    let ks_home = if is_initialized_vault_dir(vault_or_home) {
+        effective_ks_home_for_vault(vault_or_home)
+    } else {
+        vault_or_home.to_path_buf()
+    };
+    read_mcp_tray_config_in_home(&ks_home)
+}
+
+pub fn write_workspace_mcp_tray_config(
+    vault_or_home: &Path,
+    mcp_project_scope: &str,
+    active_project_id: Option<&str>,
+    tray_icon_status_mode: &str,
+    tray_menu_show_status: bool,
+) -> Result<()> {
+    let ks_home = if is_initialized_vault_dir(vault_or_home) {
+        effective_ks_home_for_vault(vault_or_home)
+    } else {
+        vault_or_home.to_path_buf()
+    };
+    write_mcp_tray_config_in_home(
+        &ks_home,
+        mcp_project_scope,
+        active_project_id,
+        tray_icon_status_mode,
+        tray_menu_show_status,
+    )
+}
+
+pub fn update_workspace_active_project_id(
+    vault_or_home: &Path,
+    active_project_id: &str,
+) -> Result<()> {
+    let ks_home = if is_initialized_vault_dir(vault_or_home) {
+        effective_ks_home_for_vault(vault_or_home)
+    } else {
+        vault_or_home.to_path_buf()
+    };
+    update_active_project_id_in_home(&ks_home, active_project_id)
+}
+
 fn recall_across_projects(
-    primary_root: &Path,
+    ks_home: &Path,
+    current_vault_root: &Path,
     req: &RecallRequest,
     requested_project_ids: &[String],
 ) -> Result<RecallResponse> {
-    let all_projects = list_workspace_projects(primary_root);
+    let all_projects = list_projects_in_home(ks_home, Some(current_vault_root));
     let filter_all = requested_project_ids.is_empty()
         || requested_project_ids.iter().any(|p| p == "all" || p == "*");
     let target_projects: Vec<ProjectSummary> = if filter_all {
         all_projects
+            .into_iter()
+            .filter(|p| !p.path_missing)
+            .collect()
     } else {
         let mut selected = Vec::new();
         for req_pid in requested_project_ids {
-            let clean = sanitize_project_slug(req_pid, "proj-2025-venture");
+            let clean = sanitize_project_slug(req_pid, "");
             if let Some(found) = all_projects
                 .iter()
-                .find(|p| p.project_id == *req_pid || p.project_id == clean)
+                .find(|p| p.project_id == *req_pid || (!clean.is_empty() && p.project_id == clean))
             {
+                if found.path_missing {
+                    anyhow::bail!(
+                        "Project `{}` directory is missing at {}",
+                        found.project_id,
+                        found.root_path
+                    );
+                }
                 if !selected
                     .iter()
                     .any(|p: &ProjectSummary| p.project_id == found.project_id)
@@ -769,7 +1138,7 @@ fn recall_across_projects(
     let mut related_cases = Vec::new();
 
     for proj in target_projects {
-        let proj_root = resolve_project_vault_root(primary_root, &proj.project_id);
+        let proj_root = PathBuf::from(&proj.root_path);
         let Ok(mut proj_vault) = Vault::open(&proj_root) else {
             continue;
         };
@@ -904,19 +1273,17 @@ pub fn dispatch_tool_call_with_channel(
         return execute_single_vault_tool(vault, tool_name, args, effective_channel, None);
     }
 
-    let primary_root = resolve_workspace_primary_root(vault.root());
-    let (mcp_project_scope, persisted_active_pid, _, _) =
-        read_workspace_mcp_tray_config(&primary_root);
+    let ks_home = effective_ks_home_for_vault(vault.root());
+    let (mcp_project_scope, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
     let mut current_active_pid = if mcp_project_scope != "all" {
         mcp_project_scope.clone()
     } else if let Some(pid) = persisted_active_pid.filter(|pid| {
-        resolve_project_vault_root(&primary_root, pid)
-            .join(".keystave")
-            .exists()
+        resolve_project_root_in_home(&ks_home, pid, Some(vault.root()))
+            .is_some_and(|p| is_initialized_vault_dir(&p))
     }) {
         pid
     } else {
-        resolve_vault_project_id(&primary_root, vault.root())
+        resolve_vault_project_id_from_root(vault.root())
     };
 
     let arg_project_id = args
@@ -952,7 +1319,7 @@ pub fn dispatch_tool_call_with_channel(
             || matches!(arg_project_id.as_deref(), Some("all" | "*")))
     {
         let req: RecallRequest = serde_json::from_value(args)?;
-        let res = recall_across_projects(&primary_root, &req, &arg_project_ids)?;
+        let res = recall_across_projects(&ks_home, vault.root(), &req, &arg_project_ids)?;
         return Ok(serde_json::to_value(res)?);
     }
 
@@ -962,34 +1329,45 @@ pub fn dispatch_tool_call_with_channel(
         .as_deref()
         .filter(|p| *p != "all" && *p != "*")
     {
-        let clean_pid = sanitize_project_slug(req_pid, "proj-2025-venture");
-        let candidate_root = resolve_project_vault_root(&primary_root, &clean_pid);
-        if !candidate_root.join(".keystave").exists() {
-            let available: Vec<String> = list_workspace_projects(&primary_root)
+        let clean_pid = sanitize_project_slug(req_pid, "");
+        let candidate_root = resolve_project_root_in_home(&ks_home, &clean_pid, Some(vault.root()))
+            .filter(|p| is_initialized_vault_dir(p));
+        let Some(_) = candidate_root else {
+            let available: Vec<String> = list_projects_in_home(&ks_home, Some(vault.root()))
                 .into_iter()
+                .filter(|p| !p.path_missing)
                 .map(|p| p.project_id)
                 .collect();
             anyhow::bail!(
                 "Unknown project_id `{req_pid}`. Available projects: {}",
                 available.join(", ")
             );
-        }
+        };
+        let resolved_pid = list_projects_in_home(&ks_home, Some(vault.root()))
+            .into_iter()
+            .find(|p| p.project_id == req_pid || p.project_id == clean_pid)
+            .map(|p| p.project_id)
+            .unwrap_or(clean_pid);
         if arg_switch_project != Some(false) {
-            let _ = update_workspace_active_project_id(&primary_root, &clean_pid);
-            current_active_pid = clean_pid.clone();
+            let _ = update_active_project_id_in_home(&ks_home, &resolved_pid);
+            current_active_pid = resolved_pid.clone();
         }
-        clean_pid
+        resolved_pid
     } else {
         current_active_pid.clone()
     };
 
-    let target_root = resolve_project_vault_root(&primary_root, &target_pid);
+    let target_root = resolve_project_root_in_home(&ks_home, &target_pid, Some(vault.root()))
+        .unwrap_or_else(|| vault.root().to_path_buf());
     let canon_target = fs::canonicalize(&target_root).unwrap_or_else(|_| target_root.clone());
     let canon_current =
         fs::canonicalize(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf());
 
     let visible_projects = if tool_name == "keystave_overview" {
-        let all_projects = list_workspace_projects(&primary_root);
+        let all_projects = list_projects_in_home(&ks_home, Some(vault.root()))
+            .into_iter()
+            .filter(|p| !p.path_missing)
+            .collect::<Vec<_>>();
         if mcp_project_scope == "all" {
             all_projects
         } else {
@@ -1004,7 +1382,7 @@ pub fn dispatch_tool_call_with_channel(
 
     let project_context = Some((mcp_project_scope, current_active_pid, visible_projects));
 
-    if canon_current != canon_target && target_root.join(".keystave").exists() {
+    if canon_current != canon_target && is_initialized_vault_dir(&target_root) {
         if arg_switch_project == Some(false) {
             let mut temp_vault = Vault::open(&target_root)?;
             return execute_single_vault_tool(
@@ -1161,19 +1539,55 @@ mod workspace_resolution_tests {
     fn bare_home_keystave_dir_is_not_mistaken_for_a_vault() {
         let tmp = TempDir::new().expect("tempdir");
         let home_ks = tmp.path().join(".keystave");
-        fs::create_dir_all(&home_ks).expect("mkdir .keystave");
-        fs::write(home_ks.join("workspace_path"), "/tmp/elsewhere\n").expect("pointer");
+        fs::create_dir_all(home_ks.join("themes")).expect("mkdir .keystave/themes");
+        fs::write(
+            home_ks.join("config.toml"),
+            "[vault]\ndefault_theme = \"studio\"\n",
+        )
+        .expect("config");
+        fs::write(home_ks.join("projects.json"), "[]\n").expect("projects.json");
+        fs::write(home_ks.join("tray-config.json"), "{}\n").expect("tray-config");
         assert!(
             !is_initialized_vault_dir(tmp.path()),
-            "a home directory holding only .keystave/workspace_path is not a vault"
+            "a home directory holding only global ~/.keystave/{{config.toml,projects.json,tray-config.json,themes/}} is not a project vault"
         );
 
-        let default_vault = home_ks.join("vault");
-        Vault::init(&default_vault).expect("init ~/.keystave/vault");
-        assert!(is_initialized_vault_dir(&default_vault));
+        let proj_dir = tmp.path().join("my-notes");
+        Vault::init(&proj_dir).expect("init project");
+        assert!(is_initialized_vault_dir(&proj_dir));
         assert!(
             !is_initialized_vault_dir(tmp.path()),
-            "initializing ~/.keystave/vault still leaves ~ itself not a vault"
+            "initializing ~/my-notes still leaves ~ itself not a vault"
+        );
+    }
+
+    #[test]
+    fn projects_registry_tracks_relocation_and_missing_paths_without_deleting_files() {
+        let tmp = TempDir::new().expect("tempdir");
+        let ks_home = tmp.path().join("ks-home");
+        let proj_a = tmp.path().join("notes-a");
+        Vault::init(&proj_a).expect("init proj_a");
+
+        let summary = register_project_in_home(&ks_home, &proj_a).expect("register");
+        assert_eq!(summary.project_id, "notes-a");
+        assert!(!summary.path_missing);
+
+        let moved_a = tmp.path().join("notes-a-moved");
+        fs::rename(&proj_a, &moved_a).expect("move dir");
+
+        let listed_missing = list_projects_in_home(&ks_home, None);
+        assert_eq!(listed_missing.len(), 1);
+        assert!(listed_missing[0].path_missing);
+        assert_eq!(listed_missing[0].name, "notes-a");
+
+        let relocated = relocate_project_in_home(&ks_home, "notes-a", &moved_a).expect("relocate");
+        assert!(!relocated.path_missing);
+
+        assert!(remove_project_from_home(&ks_home, "notes-a").expect("remove from list"));
+        assert!(list_projects_in_home(&ks_home, None).is_empty());
+        assert!(
+            moved_a.join(".keystave/project.json").is_file(),
+            "removing from registry never deletes project files on disk"
         );
     }
 }

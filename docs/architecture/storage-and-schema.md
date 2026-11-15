@@ -5,31 +5,38 @@
 
 ## 1. Multi-Project Vault Layout
 
-Each project occupies an isolated directory. The workspace's **primary root** (the folder `keystave init` / `--vault` points at) is the first project, with id `proj-2025-venture` (`default` is accepted as an alias; `resolve_vault_project_id`, `resolve_project_vault_root` in [`mcp.rs`](../../crates/keystave-core/src/mcp.rs)). Every other project lives under the primary root at `.keystave/projects/<project_id>/` with the same layout:
+Keystave uses a **colocated folder model** (`One Project = One Explicit User Directory`): `~/.keystave/` (`resolve_keystave_home_dir` in [`mcp.rs`](../../crates/keystave-core/src/mcp.rs)) stores only global configuration and the project registry, never project data, while each project binds to a user-chosen `<project_dir>` whose root **is** the `sources/` tree and whose `.keystave/` subfolder holds Keystave's structured cases, principles, and SQLite index:
 
 ```text
-<primary_root>/                  # Project `proj-2025-venture`; every project directory has this layout
-├── .gitignore                   # Ignores .keystave/graph.sqlite*, .keystave/config.toml and .keystave/agent-sessions/
-├── .keystave/
-│   ├── projects/<project_id>/   # Primary root only: the other projects (own .keystave/, sources/, cases/, principles/)
-│   ├── tray-config.json         # Primary root only: `mcp_project_scope`, `active_project_id`, tray display settings
-│   ├── project.json             # Project name, mode and description (`write_project_meta_json`)
-│   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme (`[vault] default_theme`, written by `set_visual_theme` in the primary root), viewport, `[agent] permission` (how far the built-in assistant may act without asking) and `[mcp] permission` (what external agents may write over MCP; both primary root only)
-│   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `keystave rebuild`)
-│   ├── agent-sessions/          # Built-in assistant conversations, `<percent-encoded branch id>/<conversation id>.jsonl` (`main/default.jsonl`, `what-if%2F<slug>/c-….jsonl`); carries its own `.gitignore` (`*`)
-│   ├── modes/*.yml              # Written by `Vault::init`: the built-in domain modes (docs/modules/domain-modes.md)
-│   └── themes/*.yml             # Canvas themes, schema 1 (`docs/modules/canvas-themes.md` §4); read from the primary root only, created empty by `Vault::init`
-├── sources/*.md                 # Tier 1: Free-form notes/transcripts (excluded from canvas, cited via @source)
-├── cases/*.md                   # Tier 2: Structured bi-temporal causal cases (rendered on canvas)
-└── principles/*.md              # Tier 3: Cross-case principles, lore, or guidelines
+~/.keystave/                         # Global app home ($KEYSTAVE_HOME) — zero project data
+├── projects.json                    # Registered projects (`ProjectRegistryEntry`: project_id, path, name, mode, description)
+├── tray-config.json                 # `mcp_project_scope`, `active_project_id`, tray display settings
+├── config.toml                      # Global BYOK config, `[mcp] http_token`, `[vault] default_theme`, `[agent] permission`, `[mcp] permission`
+└── themes/*.yml                     # Global custom canvas themes (`docs/modules/canvas-themes.md`)
+
+<project_dir>/                       # Explicit user project folder (any local directory, Obsidian vault, or Git repo)
+├── <any nested folder>/*.{md,markdown,txt}   # Tier 1 (`sources/`): free-form notes & transcripts in place (zero-copy)
+└── .keystave/
+    ├── .gitignore                   # `*` inside `.keystave/` (never creates or modifies `<project_dir>/.gitignore`)
+    ├── project.json                 # Project `project_id`, `name`, `mode`, `description` (`write_project_meta_json`)
+    ├── config.toml                  # Optional per-project BYOK override (`override_global = true`) and project mode
+    ├── graph.sqlite                 # Derived bi-temporal graph & FTS5 index (rebuildable via `keystave rebuild`)
+    ├── cases/*.md                   # Tier 2 (`cases/`): structured bi-temporal causal cases rendered on canvas
+    ├── principles/*.md              # Tier 3 (`principles/`): cross-case principles, lore, or guidelines
+    ├── agent-sessions/              # Built-in assistant conversations (`<percent-encoded branch>/<conversation>.jsonl`)
+    ├── modes/*.yml                  # Built-in & custom domain modes (`docs/modules/domain-modes.md`)
+    └── themes/*.yml                 # Optional project-local canvas themes (`docs/modules/canvas-themes.md` §4)
 ```
 
-- **Starter content**: `Vault::init` writes the mode files, `config.toml`, an empty `principles/core-principles.md` and, in a vault without cases, one tutorial case `cases/getting-started.md` dated the day of the init (a premise that new evidence `! falsifies`, and the decision that `<- depends_on:` it and goes `stale`). `Vault::init_bare` writes everything but the tutorial (`create_project` adds its own `cases/01-kickoff.md`). Nothing else is seeded.
-- **Assistant conversations** (`apps/desktop/src-tauri/src/agent_sessions.rs`) are local app state, not vault knowledge: they never feed `graph.sqlite`, `keystave rebuild` ignores them, and deleting the folder only forgets conversations. The folder's own `.gitignore` keeps them out of git even in vaults whose root `.gitignore` predates it.
+- **Starter content & Git coexistence**: `Vault::init` writes `.keystave/modes/*.yml`, `.keystave/config.toml`, `.keystave/.gitignore`, `.keystave/principles/core-principles.md` and, when the folder has neither existing cases nor existing source notes, one tutorial case `.keystave/cases/getting-started.md` dated today. `Vault::init_bare` writes the `.keystave/` scaffold without starter cases (`open_or_init_project_directory` writes a mode-matched `.keystave/cases/01-kickoff.md` only when `<project_dir>` has zero existing source notes). Keystave never creates or edits `<project_dir>/.gitignore`; when `<project_dir>/.git/` exists and `git_exclude_keystave` is chosen, `ensure_git_info_exclude_keystave` appends `.keystave/` to `<project_dir>/.git/info/exclude`.
+- **Gitignore-aware `sources/` discovery & Explorer mutations**: `scan_source_tree` walks `<project_dir>` via `ignore::WalkBuilder` (respecting `.gitignore` inside a Git repo while skipping `.git/`, `.keystave/`, `.obsidian/`, `node_modules/`, `target/`, `dist/`), discovering `.md`, `.markdown`, and `.txt` files plus empty folders at any depth.
+  - `WorkbenchController::move_source_entry` moves/renames a source file or folder and calls `Vault::rewrite_source_citations_on_move` to rewrite matching `@source: sources/<old>...` citations across `.keystave/cases/*.md` (preserving `#Lstart-Lend` and `"label"`, snapshotting `previous_markdown` into `mutation_log`, and re-syncing SQLite).
+  - `WorkbenchController::trash_vault_entry` moves a file or source folder to the OS Trash (`trash::delete`, falling back to `.keystave/.trash/` in headless tests) and calls `GraphDb::forget_document` for removed cases/principles.
+- **Assistant conversations** (`apps/desktop/src-tauri/src/agent_sessions.rs`) are local app state, not vault knowledge: they never feed `graph.sqlite`, `keystave rebuild` ignores them, and deleting the folder only forgets conversations.
   - Each branch of a project holds any number of conversations, one JSONL file each: an optional first meta line `{"conversation":{"title":"…"}}` (no `role`, so never read as a message), then one pi transcript message per line. Conversation ids are `[A-Za-z0-9_-]{1,64}` tokens (`default`, `c-<base36 time>-<random>`).
   - `agent_session_save` writes a conversation after every turn (atomic temp-file rename, at most 8 MB; the webview keeps the last ~400 messages, without system messages or tool `details`); `agent_session_load` reads one, `agent_session_list` lists them (stored title, else the first question; newest write first), `agent_session_delete` removes one.
   - A transcript from before conversations existed (`<branch>.jsonl`) moves into its branch folder as `default.jsonl` the first time the branch is touched.
-- **Path contract**: UI displays `<active_project_id>/<rel_path>`; backend IPC (`rel_path`) accepts paths relative to the active project root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
+- **Logical `rel_path` contract**: UI displays `<active_project_id>/<rel_path>`; backend IPC (`rel_path` via `Vault::resolve_rel_path_in_root`) maps `sources/<subpath>` ↔ `<project_dir>/<subpath>`, `cases/<slug>.md` ↔ `<project_dir>/.keystave/cases/<slug>.md`, and `principles/<slug>.md` ↔ `<project_dir>/.keystave/principles/<slug>.md` while rejecting `..` traversal and `.keystave` access under `sources/`.
 
 ---
 
@@ -72,7 +79,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 2. **2-space indented sub-items**:
    - Positive edges: `- <- causes: #id1, #id2`, `- <- supports: #id1`, `- <- depends_on: #id1`, `- -> links: #prin-001`
    - Negative edges: `- ! falsifies: #target1`, `- ! supersedes: #old1`
-   - Source citation: `- @source: sources/<file>.md[#L<start>-L<end>] ["<label>"]`
+   - Source citation: `- @source: sources/<subpath>.{md,markdown,txt}[#L<start>-L<end>] ["<label>"]`
 
 ### 2.2 `principles/*.md` Syntax
 - Heading `## [principle] #<prin_id> <title>` followed by bullet keys `- tags: [...]`, `- derived_from: [...]`, `- content: <text>`.
@@ -101,7 +108,7 @@ Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys 
 ## 4. Sync & Undo Protocol
 
 1. **Write (`keystave_upsert` / `keystave_invalidate`)**: Save original `.md` to `mutation_log.previous_markdown`, weave AST into `.md` atomically, and update SQLite tables + 3D layout coordinates in a single `<5ms` transaction.
-2. **External edits**: the desktop host runs `keystave_core::VaultWatcher` on the primary root (recursive, so every project under `.keystave/projects/` too; started by `TauriHostBridge::watch_vault` in `desktop_shell::run`). It reports `.md` files directly inside `cases/`, `principles/` or `sources/` (`is_vault_document`) that were created, changed, closed after write or removed, ignoring non-document events during debounce (window `VaultWatcher::DEBOUNCE` = 200 ms, capped at `VaultWatcher::MAX_DEBOUNCE` = 800 ms; rescans document folders if the OS queue overflows).
+2. **External edits**: the desktop host runs `keystave_core::VaultWatcher` on the active project directory (`TauriHostBridge::watch_vault` in `desktop_shell::run`, re-aimed automatically whenever the active project changes). It reports `.md` files inside `.keystave/cases/` or `.keystave/principles/` and `.md` / `.markdown` / `.txt` source files anywhere under `<project_dir>/` outside `.keystave/` (`is_vault_document_in_root`) that were created, changed, closed after write or removed, ignoring non-document events during debounce (window `VaultWatcher::DEBOUNCE` = 200 ms, capped at `VaultWatcher::MAX_DEBOUNCE` = 800 ms; rescans document folders if the OS queue overflows).
    - `WorkbenchController::sync_external_changes` re-indexes only when a batch touches the active project's `cases/` or `principles/`. `Vault::sync_all` compares each file's `BLAKE3` hash with the index (cases in `cases.content_hash`, principles files in `principle_docs`, so a file without principles still records its hash), re-indexes changed files and forgets documents whose file is gone (`GraphDb::forget_document`, main branch only; what-if steps stay).
    - The controller then recomputes the scene and moves off an open document that was deleted; the HUD's 2 s snapshot poll shows the result, and the editor reloads the open document when it changed on disk (the poll pauses while you type). Writes Keystave makes itself come back as hash-equal no-ops.
    - Other projects sync when switched to; `sync_all` also runs before every MCP tool call, when `keystave mcp` or `keystave status` starts, and when a vault opens without `graph.sqlite`.

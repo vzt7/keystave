@@ -163,7 +163,7 @@ export function formatDocHumanTitle(relPathOrCaseId: string): string {
   if (!raw) return "";
   const cleanStem = raw
     .replace(/^(cases|principles|sources)\//, "")
-    .replace(/\.(md|markdown)$/i, "");
+    .replace(/\.(md|markdown|txt)$/i, "");
   const matched = wb.SNAP?.vault_files.find(
     (f) =>
       f.rel_path === raw ||

@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::save::{is_builtin_id, write_theme_file, ThemeFileBody};
+use super::save::{is_builtin_id, layer_path_in_ks_dir, write_theme_file_in_ks_dir, ThemeFileBody};
 use super::{
-    builtin_layers, is_slug, parse_layer, resolve_layer, vault_layers, CanvasThemeName,
+    builtin_layers, is_slug, ks_dir_layers, parse_layer, resolve_layer, CanvasThemeName,
     CanvasThemeSource, ThemeLayer, MAX_ID_CHARS,
 };
 
@@ -35,27 +35,40 @@ fn refuse_dependents(vault: &BTreeMap<String, ThemeLayer>, id: &str) -> Result<(
 /// Deletes the vault theme file of `id` and returns its path. Deleting a file that overrides a
 /// built-in brings the built-in back; a theme other vault themes extend is refused.
 pub fn delete_vault_theme(vault_root: &Path, id: &str) -> Result<PathBuf, String> {
-    let vault = vault_layers(vault_root, &mut Vec::new());
+    delete_theme_in_ks_dir(&vault_root.join(".keystave"), id)
+}
+
+/// Deletes `<ks_dir>/themes/<id>.yml` and returns its path.
+pub fn delete_theme_in_ks_dir(ks_dir: &Path, id: &str) -> Result<PathBuf, String> {
+    let vault = ks_dir_layers(ks_dir, &mut Vec::new());
     let layer = vault
         .get(id)
         .ok_or_else(|| format!("`{id}` is not a theme file in .keystave/themes/"))?;
     refuse_dependents(&vault, id)?;
-    let path = vault_root.join(&layer.file);
+    let path = layer_path_in_ks_dir(ks_dir, &layer.file);
     fs::remove_file(&path).map_err(|err| format!("cannot delete {}: {err}", path.display()))?;
     Ok(path)
 }
 
 /// Gives the vault theme `from` the id `to` (its file becomes `<to>.yml`) and, with `name`, a new
-/// display name; returns the new file's path. The file is rewritten as schema 1, so a legacy file is
-/// upgraded and comments are not kept. A file that overrides a built-in cannot be renamed, `to` must
-/// be a free, non-built-in id, and a theme other vault themes extend keeps its id.
+/// display name; returns the new file's path.
 pub fn rename_vault_theme(
     vault_root: &Path,
     from: &str,
     to: &str,
     name: Option<CanvasThemeName>,
 ) -> Result<PathBuf, String> {
-    let mut vault = vault_layers(vault_root, &mut Vec::new());
+    rename_theme_in_ks_dir(&vault_root.join(".keystave"), from, to, name)
+}
+
+/// Gives `<ks_dir>/themes/<from>.yml` the id `to` (`<to>.yml`) and, with `name`, a new display name.
+pub fn rename_theme_in_ks_dir(
+    ks_dir: &Path,
+    from: &str,
+    to: &str,
+    name: Option<CanvasThemeName>,
+) -> Result<PathBuf, String> {
+    let mut vault = ks_dir_layers(ks_dir, &mut Vec::new());
     let existing = vault
         .get(from)
         .cloned()
@@ -95,8 +108,8 @@ pub fn rename_vault_theme(
     vault.insert(layer.id.clone(), layer.clone());
     resolve_layer(&layer, &builtin_layers(&mut Vec::new()), &vault)?;
 
-    let path = write_theme_file(vault_root, to, &body)?;
-    let previous = vault_root.join(&existing.file);
+    let path = write_theme_file_in_ks_dir(ks_dir, to, &body)?;
+    let previous = layer_path_in_ks_dir(ks_dir, &existing.file);
     if previous != path {
         fs::remove_file(&previous)
             .map_err(|err| format!("cannot remove {}: {err}", previous.display()))?;

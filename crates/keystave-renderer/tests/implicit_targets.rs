@@ -20,9 +20,10 @@ fn today() -> String {
 fn workbench_without_cases(also_remove_principles: bool) -> (TempDir, WorkbenchController) {
     let tmp = TempDir::new().expect("tempdir");
     drop(Vault::init(tmp.path()).expect("init vault"));
-    fs::remove_file(tmp.path().join("cases/getting-started.md")).expect("rm tutorial");
+    fs::remove_file(tmp.path().join(".keystave/cases/getting-started.md")).expect("rm tutorial");
     if also_remove_principles {
-        fs::remove_file(tmp.path().join("principles/core-principles.md")).expect("rm principles");
+        fs::remove_file(tmp.path().join(".keystave/principles/core-principles.md"))
+            .expect("rm principles");
     }
     for name in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
         let _ = fs::remove_file(tmp.path().join(".keystave").join(name));
@@ -98,7 +99,7 @@ fn a_new_source_note_without_cases_links_no_case() {
     wb.create_source_file("raw-notes", "Raw notes", None, None)
         .expect("create source");
 
-    let md = fs::read_to_string(tmp.path().join("sources/raw-notes.md")).expect("read source");
+    let md = fs::read_to_string(tmp.path().join("raw-notes.md")).expect("read source");
     assert_no_sample_literal("source note", &md);
     assert!(
         !md.contains("2026-06-28"),
@@ -122,7 +123,7 @@ fn a_distilled_principle_without_cases_derives_from_nothing() {
     )
     .expect("distill");
 
-    let md = fs::read_to_string(tmp.path().join("principles/core-principles.md"))
+    let md = fs::read_to_string(tmp.path().join(".keystave/principles/core-principles.md"))
         .expect("read principles");
     let block = md
         .split("## [principle]")
@@ -136,16 +137,25 @@ fn a_distilled_principle_without_cases_derives_from_nothing() {
 
 #[test]
 fn switching_to_a_project_without_documents_opens_the_inbox_not_a_sample_case() {
-    let tmp = TempDir::new().expect("tempdir");
-    let mut wb = WorkbenchController::new(Vault::init(tmp.path()).expect("init"), 640, 360)
-        .expect("init workbench");
-    let project_root = tmp.path().join(".keystave/projects/empty-proj");
+    let ws = TempDir::new().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let first_root = ws.path().join("first-proj");
+    let mut wb = WorkbenchController::new_with_home(
+        ks_home.clone(),
+        Some(Vault::init(&first_root).expect("init")),
+        640,
+        360,
+    )
+    .expect("init workbench");
+    let project_root = ws.path().join("empty-proj");
     drop(Vault::init(&project_root).expect("init project"));
-    fs::remove_file(project_root.join("cases/getting-started.md")).expect("rm tutorial");
-    fs::remove_file(project_root.join("principles/core-principles.md")).expect("rm principles");
+    fs::remove_file(project_root.join(".keystave/cases/getting-started.md")).expect("rm tutorial");
+    fs::remove_file(project_root.join(".keystave/principles/core-principles.md"))
+        .expect("rm principles");
     for name in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
         let _ = fs::remove_file(project_root.join(".keystave").join(name));
     }
+    keystave_core::register_project_in_home(&ks_home, &project_root).expect("register");
 
     let snap = wb.switch_project("empty-proj").expect("switch project");
     assert!(snap.vault_files.is_empty(), "{:?}", snap.vault_files);
@@ -160,7 +170,7 @@ fn extracting_without_any_source_note_cites_no_sample_note() {
         .expect_err("nothing to extract from");
     assert!(err.to_string().contains("no source note"), "{err:#}");
     assert!(
-        fs::read_dir(tmp.path().join("cases"))
+        fs::read_dir(tmp.path().join(".keystave/cases"))
             .expect("cases dir")
             .next()
             .is_none(),

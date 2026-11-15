@@ -102,7 +102,21 @@ export interface SystemTrayStatusSnapshot {
   mcp_agent_rules?: string;
 }
 
+export interface ProjectDirectoryInspection {
+  path: string;
+  exists: boolean;
+  is_dir: boolean;
+  has_keystave_dir: boolean;
+  has_git_repo: boolean;
+  existing_source_count: number;
+  suggested_name: string;
+  suggested_project_id: string;
+  already_registered_project_id: string | null;
+}
+
 export interface WorkbenchHudSnapshot {
+  has_active_project?: boolean;
+  active_project_root?: string;
   vault_name: string;
   active_mode: string;
   active_dimension: ViewportDimension;
@@ -116,6 +130,7 @@ export interface WorkbenchHudSnapshot {
   active_file_path: string;
   active_file_content: string;
   vault_files: VaultFileEntry[];
+  source_dirs?: string[];
   entity_names: string[];
   cases: CaseDrawerItem[];
   recent_mutations: RecentMutationItem[];
@@ -183,12 +198,16 @@ export interface MutationRecord {
 }
 
 export interface WorkbenchSnapshot {
+  has_active_project?: boolean;
   active_project_id?: string;
+  active_project_root?: string;
   projects?: Array<{
     project_id: string;
     name: string;
     mode: string;
     description: string;
+    root_path?: string;
+    path_missing?: boolean;
     case_count: number;
     node_count: number;
     edge_count: number;
@@ -202,6 +221,7 @@ export interface WorkbenchSnapshot {
   active_file_path?: string;
   active_file_content?: string;
   vault_files?: VaultFileEntry[];
+  source_dirs?: string[];
   entity_names?: string[];
   overview?: {
     total_cases?: number;

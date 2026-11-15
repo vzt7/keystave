@@ -133,12 +133,7 @@ test("clicking a toast inside #ks-react-portal does not dismiss a temporary righ
   };
 
   initPureDocumentDrawerInteractions();
-  wireOutsideClickDismissal({
-    isOpen: () => false,
-    contains: () => false,
-    close: () => {},
-    reposition: () => {},
-  });
+  wireOutsideClickDismissal();
 
   render(<Toaster />);
   let actionClicked = false;

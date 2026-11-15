@@ -5,6 +5,8 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "dispatch_ipc",
             "snapshot_revisions",
+            "pick_project_directory",
+            "reveal_in_file_manager",
             "byok_proxy_stream",
             "byok_proxy_cancel",
             "agent_session_list",

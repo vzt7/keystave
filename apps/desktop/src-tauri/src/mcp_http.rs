@@ -23,16 +23,24 @@ use serde_json::{json, Value};
 pub const DEFAULT_MCP_HTTP_PORT: u16 = 4319;
 pub const MCP_HTTP_PATH: &str = "/api/mcp";
 /// Where 0.1 stored the token before it moved into `config.toml`; migrated and removed on launch.
+#[cfg(test)]
 const LEGACY_TOKEN_FILE_REL: &str = ".keystave/mcp-http-token";
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
 /// Reads `[mcp] http_token` from the vault's gitignored `.keystave/config.toml`, creating it on
 /// first use (adopting a token from the legacy `.keystave/mcp-http-token` file if present).
+#[cfg(test)]
 pub fn load_or_create_access_token(vault_root: &Path) -> Result<String> {
-    if let Some(token) = Vault::read_mcp_http_token_from_root(vault_root) {
+    load_or_create_access_token_in_ks_dir(&vault_root.join(".keystave"))
+}
+
+/// Reads `[mcp] http_token` from `<ks_dir>/config.toml` (typically `~/.keystave/config.toml`),
+/// creating it on first use (adopting a legacy `mcp-http-token` file in `ks_dir` if present).
+pub fn load_or_create_access_token_in_ks_dir(ks_dir: &Path) -> Result<String> {
+    if let Some(token) = Vault::read_mcp_http_token_from_ks_dir(ks_dir) {
         return Ok(token);
     }
-    let legacy_path = vault_root.join(LEGACY_TOKEN_FILE_REL);
+    let legacy_path = ks_dir.join("mcp-http-token");
     let token = std::fs::read_to_string(&legacy_path)
         .ok()
         .map(|raw| raw.trim().to_string())
@@ -44,18 +52,23 @@ pub fn load_or_create_access_token(vault_root: &Path) -> Result<String> {
                 uuid::Uuid::new_v4().simple()
             )
         });
-    Vault::write_mcp_http_token_to_root(vault_root, &token).with_context(|| {
+    Vault::write_mcp_http_token_to_ks_dir(ks_dir, &token).with_context(|| {
         format!(
             "storing [mcp] http_token in {}",
-            config_file_path(vault_root).display()
+            config_file_path_in_ks_dir(ks_dir).display()
         )
     })?;
     let _ = std::fs::remove_file(&legacy_path);
     Ok(token)
 }
 
+#[cfg(test)]
 pub fn config_file_path(vault_root: &Path) -> PathBuf {
-    vault_root.join(".keystave").join("config.toml")
+    config_file_path_in_ks_dir(&vault_root.join(".keystave"))
+}
+
+pub fn config_file_path_in_ks_dir(ks_dir: &Path) -> PathBuf {
+    ks_dir.join("config.toml")
 }
 
 pub fn bind_loopback_listener(preferred_port: u16) -> Result<(TcpListener, u16)> {
@@ -545,9 +558,10 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let ds = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tests/datasets/ds-adr-incident");
-        for sub in ["cases", "principles", "sources"] {
-            copy_dir_recursive(&ds.join(sub), &tmp.path().join(sub));
+        for sub in ["cases", "principles"] {
+            copy_dir_recursive(&ds.join(sub), &tmp.path().join(".keystave").join(sub));
         }
+        copy_dir_recursive(&ds.join("sources"), tmp.path());
 
         let bridge = Arc::new(TauriHostBridge::open_or_init(tmp.path(), 800, 600).expect("bridge"));
         bridge
@@ -700,9 +714,11 @@ mod tests {
         assert_eq!(r4["result"]["resultType"], "complete", "{r4}");
         assert_eq!(r4["result"]["isError"], false, "{r4}");
         assert_eq!(rpc_calls.load(Ordering::SeqCst), 5);
-        let disk =
-            std::fs::read_to_string(tmp.path().join("cases/adr-201-wal-checkpoint-storm.md"))
-                .expect("read case");
+        let disk = std::fs::read_to_string(
+            tmp.path()
+                .join(".keystave/cases/adr-201-wal-checkpoint-storm.md"),
+        )
+        .expect("read case");
         assert!(disk.contains("#f-109"), "expected #f-109 on disk:\n{disk}");
     }
 }

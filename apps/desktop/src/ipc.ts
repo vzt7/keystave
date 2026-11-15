@@ -1,6 +1,7 @@
 import type {
   ByokRouterConfig,
   AppRuntimeMode,
+  ProjectDirectoryInspection,
   SystemTrayStatusSnapshot,
   TrayIconStatusMode,
   ViewportDimension,
@@ -662,13 +663,14 @@ export class KeystaveWorkbenchIpcClient {
   }
 
   /**
-   * IPC 13: `create_source_file({ source_id, title, content?, linked_case_id? })`
+   * IPC 13: `create_source_file({ source_id, title, content?, linked_case_id?, parent_dir? })`
    */
   public async createSourceFile(
     source_id: string,
     title: string,
     content?: string,
     linked_case_id?: string,
+    parent_dir?: string,
   ): Promise<WorkbenchHudSnapshot> {
     if (this.invokeFn) {
       await this.invokeFn("create_source_file", {
@@ -676,10 +678,18 @@ export class KeystaveWorkbenchIpcClient {
         title,
         content,
         linked_case_id,
+        parent_dir,
       });
     }
-    const cleanId = source_id.replace(/^sources\//, "").replace(/\.md$/, "");
-    const relPath = `sources/${cleanId}.md`;
+    const cleanId = source_id.replace(/^sources\//, "").replace(/\.(?:md|markdown|txt)$/i, "");
+    const extMatch = /\.(md|markdown|txt)$/i.exec(source_id);
+    const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : ".md";
+    const normParent = (parent_dir ?? "")
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/^sources\/?/, "");
+    const subPath = normParent ? `${normParent}/${cleanId}${ext}` : `${cleanId}${ext}`;
+    const relPath = `sources/${subPath}`;
     const bodyText =
       content ??
       `---\nsource_id: ${cleanId}\ntitle: "${title}"\nkind: source\n---\n\n# ${title}\n\n`;
@@ -689,10 +699,257 @@ export class KeystaveWorkbenchIpcClient {
           ...this.state.vault_files,
           { rel_path: relPath, id: cleanId, title, kind: "source" as const },
         ];
+    const nextDirs = new Set(this.state.source_dirs ?? []);
+    if (normParent) {
+      const parts = normParent.split("/").filter(Boolean);
+      for (let i = 0; i < parts.length; i++) {
+        nextDirs.add(`sources/${parts.slice(0, i + 1).join("/")}`);
+      }
+    }
     this.state = {
       ...this.state,
       active_file_path: relPath,
       active_file_content: bodyText,
+      vault_files: nextFiles,
+      source_dirs: Array.from(nextDirs).sort(),
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 13b: `inspect_project_directory({ path })`
+   */
+  public async inspectProjectDirectory(path: string): Promise<ProjectDirectoryInspection> {
+    if (this.invokeFn) {
+      return this.invokeFn<ProjectDirectoryInspection>("inspect_project_directory", { path });
+    }
+    const baseName = path.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || "project";
+    const slug =
+      `proj-${baseName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")}` || "proj-workspace";
+    return {
+      path,
+      exists: true,
+      is_dir: true,
+      has_keystave_dir: false,
+      has_git_repo: false,
+      existing_source_count: 0,
+      suggested_name: baseName,
+      suggested_project_id: slug,
+      already_registered_project_id: null,
+    };
+  }
+
+  /**
+   * IPC 13c: `open_or_init_project_directory({ path, name?, project_id?, mode?, description?, git_exclude_keystave? })`
+   */
+  public async openOrInitProjectDirectory(params: {
+    path: string;
+    name?: string;
+    project_id?: string;
+    mode?: string;
+    description?: string;
+    git_exclude_keystave?: boolean;
+  }): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("open_or_init_project_directory", params);
+    }
+    const baseName =
+      params.name?.trim() ||
+      params.path.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() ||
+      "project";
+    this.state = {
+      ...this.state,
+      has_active_project: true,
+      active_project_root: params.path,
+      vault_name: baseName,
+      active_mode: params.mode ?? this.state.active_mode,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 13d: `relocate_project_directory({ project_id, new_path })`
+   */
+  public async relocateProjectDirectory(
+    project_id: string,
+    new_path: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("relocate_project_directory", { project_id, new_path });
+    }
+    this.state = {
+      ...this.state,
+      has_active_project: true,
+      active_project_root: new_path,
+      vault_name: project_id,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 13e: `remove_project_from_registry({ project_id })`
+   */
+  public async removeProjectFromRegistry(project_id: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("remove_project_from_registry", { project_id });
+    }
+    if (this.state.vault_name === project_id) {
+      this.state = {
+        ...this.state,
+        has_active_project: false,
+        active_project_root: "",
+        vault_name: "",
+        active_file_path: "",
+        active_file_content: "",
+        vault_files: [],
+        source_dirs: [],
+      };
+    }
+    return this.state;
+  }
+
+  /**
+   * IPC 13f: `create_source_directory({ rel_dir })`
+   */
+  public async createSourceDirectory(rel_dir: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("create_source_directory", { rel_dir });
+    }
+    const norm = rel_dir
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/^sources\/?/, "");
+    if (!norm) return this.state;
+    const nextDirs = new Set(this.state.source_dirs ?? []);
+    const parts = norm.split("/").filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      nextDirs.add(`sources/${parts.slice(0, i + 1).join("/")}`);
+    }
+    this.state = {
+      ...this.state,
+      source_dirs: Array.from(nextDirs).sort(),
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 13g: `move_source_entry({ from_rel_path, to_dir, new_name? })`
+   */
+  public async moveSourceEntry(
+    from_rel_path: string,
+    to_dir: string,
+    new_name?: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("move_source_entry", { from_rel_path, to_dir, new_name });
+    }
+    const normFrom = from_rel_path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const fromFull = normFrom.startsWith("sources/") ? normFrom : `sources/${normFrom}`;
+    const normToDir = to_dir
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/^sources\/?/, "");
+    const baseName = (new_name?.trim() || fromFull.split("/").pop() || "").trim();
+    const toSub = normToDir ? `${normToDir}/${baseName}` : baseName;
+    const toFull = `sources/${toSub}`;
+
+    const isDir = (this.state.source_dirs ?? []).some(
+      (d) => d === fromFull || d.startsWith(`${fromFull}/`),
+    );
+    const remapPath = (p: string): string => {
+      if (p === fromFull) return toFull;
+      if (isDir && p.startsWith(`${fromFull}/`)) {
+        return `${toFull}${p.slice(fromFull.length)}`;
+      }
+      return p;
+    };
+
+    const nextFiles = this.state.vault_files.map((f) => {
+      const nextRel = remapPath(f.rel_path);
+      return nextRel === f.rel_path ? f : { ...f, rel_path: nextRel };
+    });
+    const nextDirs = Array.from(
+      new Set((this.state.source_dirs ?? []).map((d) => remapPath(d))),
+    ).sort();
+
+    // Rewrite `@source: sources/<old>...` citations in active case content
+    const nextActiveContent = rewriteMockSourceCitations(
+      this.state.active_file_content,
+      fromFull,
+      toFull,
+      isDir,
+    );
+    const nextActivePath = remapPath(this.state.active_file_path);
+
+    this.state = {
+      ...this.state,
+      active_file_path: nextActivePath,
+      active_file_content: nextActiveContent,
+      vault_files: nextFiles,
+      source_dirs: nextDirs,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 13h: `trash_vault_entry({ rel_path })`
+   */
+  public async trashVaultEntry(rel_path: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("trash_vault_entry", { rel_path });
+    }
+    const norm = rel_path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const nextFiles = this.state.vault_files.filter(
+      (f) => f.rel_path !== norm && !f.rel_path.startsWith(`${norm}/`),
+    );
+    const nextDirs = (this.state.source_dirs ?? []).filter(
+      (d) => d !== norm && !d.startsWith(`${norm}/`),
+    );
+    const activeRemoved =
+      this.state.active_file_path === norm ||
+      this.state.active_file_path.startsWith(`${norm}/`);
+    this.state = {
+      ...this.state,
+      active_file_path: activeRemoved ? (nextFiles[0]?.rel_path ?? "") : this.state.active_file_path,
+      active_file_content: activeRemoved ? "" : this.state.active_file_content,
+      vault_files: nextFiles,
+      source_dirs: nextDirs,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 13i: `import_external_paths_to_source_dir({ external_paths, target_dir? })`
+   */
+  public async importExternalPathsToSourceDir(
+    external_paths: string[],
+    target_dir?: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("import_external_paths_to_source_dir", {
+        external_paths,
+        target_dir,
+      });
+    }
+    const normDir = (target_dir ?? "")
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/^sources\/?/, "");
+    const nextFiles = [...this.state.vault_files];
+    for (const extPath of external_paths) {
+      const fileName = extPath.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || "";
+      if (!/\.(?:md|markdown|txt)$/i.test(fileName)) continue;
+      const relPath = normDir ? `sources/${normDir}/${fileName}` : `sources/${fileName}`;
+      const id = fileName.replace(/\.(?:md|markdown|txt)$/i, "");
+      if (!nextFiles.some((f) => f.rel_path === relPath)) {
+        nextFiles.push({ rel_path: relPath, id, title: id, kind: "source" });
+      }
+    }
+    this.state = {
+      ...this.state,
       vault_files: nextFiles,
     };
     return this.state;
@@ -1270,4 +1527,25 @@ function describeStoredApiKey(
 function providerProtocol(provider: string): "anthropic" | "openai" | "openai-compatible" {
   const id = provider.trim().toLowerCase();
   return id === "anthropic" || id === "openai" ? id : "openai-compatible";
+}
+
+function rewriteMockSourceCitations(
+  markdown: string,
+  fromFull: string,
+  toFull: string,
+  isDir: boolean,
+): string {
+  if (!markdown || fromFull === toFull) return markdown;
+  return markdown.replace(
+    /(@source:\s*)(sources\/[^\s"#]+)((?:#L\d+(?:-L?\d+)?)?)/g,
+    (full, prefix: string, pathToken: string, lineAnchor: string) => {
+      if (pathToken === fromFull) {
+        return `${prefix}${toFull}${lineAnchor}`;
+      }
+      if (isDir && pathToken.startsWith(`${fromFull}/`)) {
+        return `${prefix}${toFull}${pathToken.slice(fromFull.length)}${lineAnchor}`;
+      }
+      return full;
+    },
+  );
 }

@@ -22,7 +22,7 @@ fn workbench() -> (TempDir, WorkbenchController) {
 }
 
 fn read_case(tmp: &TempDir, case_id: &str) -> String {
-    fs::read_to_string(tmp.path().join(format!("cases/{case_id}.md"))).expect("read case")
+    fs::read_to_string(tmp.path().join(format!(".keystave/cases/{case_id}.md"))).expect("read case")
 }
 
 #[test]
@@ -143,21 +143,26 @@ fn a_new_what_if_branch_seeds_steps_dated_today() {
 
 #[test]
 fn a_new_project_starts_with_nodes_dated_today() {
-    let (tmp, mut wb) = workbench();
+    let ws = TempDir::new().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let mut wb =
+        WorkbenchController::new_with_home(ks_home, None, 640, 360).expect("empty workbench");
     for (slug, mode) in [
         ("p-universal", "universal_core"),
         ("p-venture", "venture_decision"),
         ("p-story", "narrative_engine"),
     ] {
-        wb.create_project(slug, "Starter", mode, "starter dates")
-            .expect("create project");
-        let md = fs::read_to_string(
-            tmp.path()
-                .join(".keystave/projects")
-                .join(slug)
-                .join("cases/01-kickoff.md"),
+        let project = ws.path().join(slug);
+        wb.open_or_init_project_directory(
+            &project,
+            Some("Starter"),
+            Some(mode),
+            Some("starter dates"),
+            false,
         )
-        .expect("read starter case");
+        .expect("create project");
+        let md = fs::read_to_string(project.join(".keystave/cases/01-kickoff.md"))
+            .expect("read starter case");
         assert!(
             !md.contains("@2026-06-1"),
             "{mode} starter keeps a fixed date:\n{md}"
@@ -168,8 +173,7 @@ fn a_new_project_starts_with_nodes_dated_today() {
             "{mode} starter nodes should be dated today:\n{md}"
         );
         // Only the mode-matched kickoff: no workspace tutorial, no sample, no dangling link.
-        let project = tmp.path().join(".keystave/projects").join(slug);
-        let mut cases: Vec<String> = fs::read_dir(project.join("cases"))
+        let mut cases: Vec<String> = fs::read_dir(project.join(".keystave/cases"))
             .expect("cases dir")
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())

@@ -71,7 +71,11 @@ fn open_seeded_dataset(dataset_id: &str) -> (TempDir, Vault) {
     drop(vault);
 
     // Remove the empty starter principle file so the dataset's exact principles are tested.
-    let _ = fs::remove_file(root.join("principles").join("core-principles.md"));
+    let _ = fs::remove_file(
+        root.join(".keystave")
+            .join("principles")
+            .join("core-principles.md"),
+    );
     for stale_db in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
         let _ = fs::remove_file(root.join(".keystave").join(stale_db));
     }
@@ -103,9 +107,12 @@ fn open_seeded_dataset(dataset_id: &str) -> (TempDir, Vault) {
     )
     .expect("copy project.json");
 
-    for tier in ["cases", "sources", "principles"] {
-        copy_md_dir(&ds_dir.join(tier), &root.join(tier));
-    }
+    copy_md_dir(&ds_dir.join("cases"), &root.join(".keystave").join("cases"));
+    copy_md_dir(
+        &ds_dir.join("principles"),
+        &root.join(".keystave").join("principles"),
+    );
+    copy_md_dir(&ds_dir.join("sources"), root);
 
     let mut vault = Vault::open(root).expect("open dataset vault");
     vault.sync_all().expect("sync_all");
@@ -114,16 +121,19 @@ fn open_seeded_dataset(dataset_id: &str) -> (TempDir, Vault) {
 
 fn snapshot_all_markdown_bytes(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut map = BTreeMap::new();
-    for tier in ["cases", "sources", "principles"] {
-        let dir = root.join(tier);
+    for (label, dir) in [
+        ("cases", root.join(".keystave").join("cases")),
+        ("principles", root.join(".keystave").join("principles")),
+        ("sources", root.to_path_buf()),
+    ] {
         if !dir.is_dir() {
             continue;
         }
         for entry in fs::read_dir(&dir).expect("read dir").flatten() {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("md") {
+            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                map.insert(format!("{tier}/{name}"), fs::read(&path).expect("read md"));
+                map.insert(format!("{label}/{name}"), fs::read(&path).expect("read md"));
             }
         }
     }
@@ -152,13 +162,10 @@ fn all_datasets_match_manifest_and_rebuild_deterministically() {
         );
 
         let before_md = snapshot_all_markdown_bytes(root);
-        let source_count = fs::read_dir(root.join("sources"))
-            .map(|it| {
-                it.flatten()
-                    .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("md"))
-                    .count()
-            })
-            .unwrap_or(0);
+        let source_count = keystave_core::scan_source_tree(root)
+            .expect("scan source tree")
+            .files
+            .len();
         assert_eq!(
             source_count, entry.expected.source_files,
             "{}: source file count mismatch",
@@ -287,7 +294,9 @@ fn adr_incident_revalidated_firewall_and_research_cross_case_cascade_with_undo()
     // 2. `ds-research-forensics`: invalidating `#r-201` in `01-prior-art-dossier` cascades `stale`
     //    across case files to `#r-401` and `#r-402` in `02-licensing-verdict`, and undo restores bytes.
     let (res_tmp, mut res_vault) = open_seeded_dataset("ds-research-forensics");
-    let dossier_path = res_tmp.path().join("cases/01-prior-art-dossier.md");
+    let dossier_path = res_tmp
+        .path()
+        .join(".keystave/cases/01-prior-art-dossier.md");
     let original_dossier = fs::read(&dossier_path).expect("read original dossier");
 
     let inv = res_vault
@@ -333,8 +342,12 @@ fn adr_incident_revalidated_firewall_and_research_cross_case_cascade_with_undo()
 #[test]
 fn universal_custom_tags_and_knowledge_fts_recall_work_end_to_end() {
     let (uni_tmp, uni_vault) = open_seeded_dataset("ds-universal-custom");
-    let raw =
-        fs::read_to_string(uni_tmp.path().join("cases/2026-sleep-and-metabolism.md")).unwrap();
+    let raw = fs::read_to_string(
+        uni_tmp
+            .path()
+            .join(".keystave/cases/2026-sleep-and-metabolism.md"),
+    )
+    .unwrap();
     let parsed = parse_case_markdown(&raw).expect("parse universal case");
     let schema = ModeSchema::load_from_vault(uni_tmp.path(), "universal_core").unwrap();
 

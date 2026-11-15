@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -7,18 +7,22 @@ use anyhow::{bail, Context, Result};
 use keystave_core::agent_rules::{render_agent_rules, RulesFormat};
 pub use keystave_core::ProjectSummary;
 use keystave_core::{
-    delete_vault_theme, dispatch_tool_call_with_channel, handle_rpc_value_with_options,
-    list_workspace_projects, local_today, read_project_summary, read_workspace_mcp_tray_config,
-    rename_vault_theme, resolve_project_vault_root, resolve_vault_project_id,
-    resolve_workspace_primary_root, sanitize_project_slug as sanitize_slug, save_vault_theme,
-    themes_dir_signature, write_workspace_mcp_tray_config, BranchWhatIfRequest, CanvasThemeCatalog,
-    CanvasThemeDraft, CanvasThemeName, InvalidateRequest, McpCallOptions, McpPermission,
-    ModeSchema, OverviewResponse, RevalidateRequest, RouterSection, SceneLayout, StructurerRouter,
-    UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
-    DEFAULT_CANVAS_THEME_ID,
+    delete_theme_in_ks_dir, delete_vault_theme, dispatch_tool_call_with_channel,
+    effective_ks_home_for_vault, ensure_git_info_exclude_keystave, handle_rpc_value_with_options,
+    is_initialized_vault_dir, list_projects_in_home, local_today, mcp_tool_definitions,
+    read_mcp_tray_config_in_home, read_project_summary, read_registered_projects_in_home,
+    register_project_in_home, relocate_project_in_home, remove_project_from_home,
+    rename_theme_in_ks_dir, rename_vault_theme, resolve_project_root_in_home,
+    resolve_vault_project_id_from_root, sanitize_project_slug as sanitize_slug,
+    save_theme_in_ks_dir, scan_source_tree, themes_dir_signature, themes_ks_dir_signature,
+    write_mcp_tray_config_in_home, BranchWhatIfRequest, CanvasThemeCatalog, CanvasThemeDraft,
+    CanvasThemeName, InvalidateRequest, JsonRpcError, JsonRpcResponse, McpCallOptions,
+    McpPermission, ModeSchema, OverviewResponse, RevalidateRequest, RouterSection, SceneLayout,
+    StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    DEFAULT_CANVAS_THEME_ID, MCP_PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::scene_view::{FrameTelemetry, SceneView};
 use crate::theme::VisualTheme;
@@ -60,6 +64,21 @@ pub struct VaultFileEntry {
     pub id: String,
     pub title: String,
     pub kind: String,
+}
+
+/// Result of inspecting a user-selected directory before mounting or initializing it as a project.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDirectoryInspection {
+    pub path: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub already_registered_project_id: Option<String>,
+    pub has_keystave_dir: bool,
+    pub has_git_repo: bool,
+    pub existing_source_count: usize,
+    pub suggested_name: String,
+    pub suggested_id: String,
+    pub existing_meta: Option<ProjectSummary>,
 }
 
 /// Redacted view of a `[router]` section for the HUD snapshot: the API key itself never leaves
@@ -211,11 +230,11 @@ pub struct BuiltinMcpDispatchResult {
 
 /// Source channel of writes made by the built-in assistant; external agents write as `mcp:*`.
 pub const AGENT_CHANNEL: &str = "agent";
-/// A document read by the assistant is cut here (the request budget is smaller still).
 /// The case a GUI write lands in when its caller names none and the vault has no case yet. The
 /// write creates it; nothing ever falls back to the starter sample `2025-w-partnership`.
 const INBOX_CASE_ID: &str = "inbox-dump";
 
+/// A document read by the assistant is cut here (the request budget is smaller still).
 const AGENT_READ_LIMIT_BYTES: usize = 200 * 1024;
 const AGENT_DIFF_PREVIEW_CHARS: usize = 400;
 
@@ -248,6 +267,10 @@ impl Default for WorkbenchRevisions {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkbenchHudSnapshot {
+    #[serde(default = "default_true")]
+    pub has_active_project: bool,
+    #[serde(default)]
+    pub active_project_root: String,
     pub active_project_id: String,
     pub projects: Vec<ProjectSummary>,
     pub active_dimension: ViewportDimension,
@@ -259,6 +282,9 @@ pub struct WorkbenchHudSnapshot {
     pub active_file_path: String,
     pub active_file_content: String,
     pub vault_files: Vec<VaultFileEntry>,
+    /// All relative subdirectories under `<project_dir>` (including empty ones) for the `sources` Explorer tree.
+    #[serde(default)]
+    pub source_dirs: Vec<String>,
     pub overview: OverviewResponse,
     pub entity_names: Vec<String>,
     pub latest_frame: FrameTelemetry,
@@ -276,19 +302,24 @@ pub struct WorkbenchHudSnapshot {
     pub revisions: WorkbenchRevisions,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 const SAFETY_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// High-level Workbench Controller bridging `keystave_core::Vault` and the host-side canvas state
 /// ([`SceneView`]). Powers the Tauri v2 IPC commands (`apps/desktop/src-tauri`); the canvas itself
 /// renders in the webview, so the controller holds no GPU resources.
 pub struct WorkbenchController {
-    pub primary_root: std::path::PathBuf,
-    /// `[agent] permission` of the primary root, cached; `set_agent_permission` writes it.
+    /// Global Keystave configuration directory (`~/.keystave` or `$KEYSTAVE_HOME`, or `<temp_vault>/.keystave` in isolated single-vault tests).
+    pub home_dir: PathBuf,
+    /// `[agent] permission` of `home_dir`, cached; `set_agent_permission` writes it.
     pub agent_permission: String,
-    /// `[mcp] permission` of the primary root, cached; `set_mcp_permission` writes it.
+    /// `[mcp] permission` of `home_dir`, cached; `set_mcp_permission` writes it.
     pub mcp_permission: String,
     pub active_project_id: String,
-    pub vault: Vault,
+    pub vault: Option<Vault>,
     pub view: SceneView,
     pub current_scene: SceneLayout,
     pub active_branch_id: String,
@@ -304,7 +335,7 @@ pub struct WorkbenchController {
     pub last_mcp_tool: Option<String>,
     pub last_mcp_agent: Option<String>,
     pub last_frame: FrameTelemetry,
-    /// Canvas themes from the primary root's `.keystave/themes/`, shared by every project.
+    /// Canvas themes layered from `home_dir/themes/` and (when distinct) `<active_project>/.keystave/themes/`.
     pub canvas_themes: CanvasThemeCatalog,
     canvas_themes_signature: String,
     pub revisions: WorkbenchRevisions,
@@ -312,35 +343,74 @@ pub struct WorkbenchController {
 }
 
 impl WorkbenchController {
-    pub fn new(mut vault: Vault, width: u32, height: u32) -> Result<Self> {
-        let primary_root = resolve_workspace_primary_root(vault.root());
+    pub fn new(vault: Vault, width: u32, height: u32) -> Result<Self> {
+        let home_dir = effective_ks_home_for_vault(vault.root());
+        Self::new_with_home(home_dir, Some(vault), width, height)
+    }
+
+    pub fn new_with_home(
+        home_dir: PathBuf,
+        mut initial_vault: Option<Vault>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self> {
+        let active_project_id = if let Some(ref vault) = initial_vault {
+            match register_project_in_home(&home_dir, vault.root()) {
+                Ok(summary) => summary.project_id,
+                Err(_) => resolve_vault_project_id_from_root(vault.root()),
+            }
+        } else {
+            String::new()
+        };
+
         let mut view = SceneView::new(width, height);
-        let canvas_themes_signature = themes_dir_signature(&primary_root);
-        let canvas_themes = CanvasThemeCatalog::load(&primary_root);
+        let active_root = initial_vault.as_ref().map(Vault::root);
+        let canvas_themes_signature = combined_themes_signature(&home_dir, active_root);
+        let canvas_themes = CanvasThemeCatalog::load_layered(&home_dir, active_root);
+        let initial_theme_id = Vault::read_default_theme_from_ks_dir(&home_dir)
+            .or_else(|| {
+                initial_vault
+                    .as_ref()
+                    .map(|v| v.config().vault.default_theme.clone())
+            })
+            .unwrap_or_else(|| DEFAULT_CANVAS_THEME_ID.to_string());
         view.apply_theme(VisualTheme::from_canvas_theme(
-            canvas_themes.resolve_or_default(&vault.config().vault.default_theme),
+            canvas_themes.resolve_or_default(&initial_theme_id),
         ));
 
         let show_what_if_overlay = true;
-        let current_scene = vault.compute_layout(show_what_if_overlay, true)?;
+        let (current_scene, active_file_path) = if let Some(ref mut vault) = initial_vault {
+            let scene = vault.compute_layout(show_what_if_overlay, true)?;
+            let default_file = default_active_file(vault);
+            (scene, default_file)
+        } else {
+            (empty_scene_layout(), String::new())
+        };
         let last_frame = view.step(&current_scene, 0.0);
 
-        let default_file = default_active_file(&vault);
-
         let (persisted_scope, _, persisted_icon_mode, persisted_menu_status) =
-            read_workspace_mcp_tray_config(&primary_root);
+            read_mcp_tray_config_in_home(&home_dir);
+        if !active_project_id.is_empty() {
+            let _ = write_mcp_tray_config_in_home(
+                &home_dir,
+                &persisted_scope,
+                Some(&active_project_id),
+                &persisted_icon_mode,
+                persisted_menu_status,
+            );
+        }
 
         Ok(Self {
-            agent_permission: Vault::read_agent_permission_from_root(&primary_root).to_string(),
-            mcp_permission: Vault::read_mcp_permission_from_root(&primary_root).to_string(),
-            primary_root,
-            active_project_id: "proj-2025-venture".to_string(),
-            vault,
+            agent_permission: Vault::read_agent_permission_from_ks_dir(&home_dir).to_string(),
+            mcp_permission: Vault::read_mcp_permission_from_ks_dir(&home_dir).to_string(),
+            home_dir,
+            active_project_id,
+            vault: initial_vault,
             view,
             current_scene,
             active_branch_id: "main".to_string(),
             show_what_if_overlay,
-            active_file_path: default_file,
+            active_file_path,
             runtime_mode: AppRuntimeMode::Workbench,
             close_to_tray_enabled: true,
             mcp_project_scope: persisted_scope,
@@ -358,10 +428,30 @@ impl WorkbenchController {
         })
     }
 
+    pub fn active_project_root(&self) -> Option<&Path> {
+        self.vault.as_ref().map(Vault::root)
+    }
+
+    fn require_vault(&self) -> Result<&Vault> {
+        self.vault.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "No active project directory open. Choose or initialize a project folder first."
+            )
+        })
+    }
+
+    fn require_vault_mut(&mut self) -> Result<&mut Vault> {
+        self.vault.as_mut().ok_or_else(|| {
+            anyhow::anyhow!(
+                "No active project directory open. Choose or initialize a project folder first."
+            )
+        })
+    }
+
     /// Reloads the canvas theme catalog when a file in `.keystave/themes/` changed, and re-applies
     /// the active theme (or the default, if its file is gone or now broken). Returns whether it reloaded.
     pub fn refresh_canvas_themes(&mut self) -> bool {
-        let signature = themes_dir_signature(&self.primary_root);
+        let signature = combined_themes_signature(&self.home_dir, self.active_project_root());
         if signature == self.canvas_themes_signature {
             return false;
         }
@@ -374,14 +464,16 @@ impl WorkbenchController {
     /// Reloads the catalog even if the theme files' fingerprint looks unchanged (a file rewritten
     /// within the same second, or the last file deleted).
     fn reload_canvas_themes(&mut self) {
-        self.load_canvas_themes(themes_dir_signature(&self.primary_root));
+        let signature = combined_themes_signature(&self.home_dir, self.active_project_root());
+        self.load_canvas_themes(signature);
         self.revisions.config += 1;
         self.revisions.scene += 1;
     }
 
     fn load_canvas_themes(&mut self, signature: String) {
         self.canvas_themes_signature = signature;
-        self.canvas_themes = CanvasThemeCatalog::load(&self.primary_root);
+        self.canvas_themes =
+            CanvasThemeCatalog::load_layered(&self.home_dir, self.active_project_root());
         let active = self.canvas_themes.resolve_or_default(&self.view.theme.id);
         let next = VisualTheme::from_canvas_theme(active);
         if next != self.view.theme {
@@ -440,9 +532,9 @@ impl WorkbenchController {
     ///
     /// A former built-in id (`maquette`, ...) selects the renamed theme, and the reply carries the
     /// current id.
-    /// A changed theme is also stored as `[vault] default_theme` in the primary root, the file
-    /// [`Self::new`] reads, so it survives restarts and project switches. The timings cover the
-    /// switch and its frame, not that write.
+    /// A changed theme is also stored as `[vault] default_theme` in `home_dir/config.toml`, the file
+    /// [`Self::new_with_home`] reads, so it survives restarts and project switches. The timings cover
+    /// the switch and its frame, not that write.
     pub fn set_visual_theme(&mut self, theme_id: &str) -> Result<ThemeSwitchTelemetry> {
         let start = Instant::now();
         let previous_theme_id = self.view.theme.id.clone();
@@ -456,7 +548,7 @@ impl WorkbenchController {
         self.last_frame = frame.clone();
         let total_frame_micros = start.elapsed().as_micros();
         if self.view.theme.id != previous_theme_id {
-            Vault::write_default_theme_to_root(&self.primary_root, &self.view.theme.id)
+            Vault::write_default_theme_to_ks_dir(&self.home_dir, &self.view.theme.id)
                 .context("store the theme choice as [vault] default_theme")?;
         }
         self.revisions.config += 1;
@@ -472,10 +564,10 @@ impl WorkbenchController {
 
     /// IPC: `save_canvas_theme({ theme: CanvasThemeDraft })`
     ///
-    /// Writes the theme to `.keystave/themes/<id>.yml` in the primary root, reloads the catalog and
+    /// Writes the theme to `themes/<id>.yml` in `home_dir`, reloads the catalog and
     /// switches to the saved theme. A rejected theme writes nothing and keeps the current one.
     pub fn save_canvas_theme(&mut self, draft: &CanvasThemeDraft) -> Result<ThemeSwitchTelemetry> {
-        save_vault_theme(&self.primary_root, draft)
+        save_theme_in_ks_dir(&self.home_dir, draft)
             .map_err(|message| anyhow::anyhow!("theme `{}` was not saved: {message}", draft.id))?;
         self.reload_canvas_themes();
         self.set_visual_theme(&draft.id)
@@ -483,11 +575,18 @@ impl WorkbenchController {
 
     /// IPC: `delete_canvas_theme({ theme_id })`
     ///
-    /// Deletes the vault theme file and reloads the catalog. When the deleted theme was active, the
+    /// Deletes the custom theme file and reloads the catalog. When the deleted theme was active, the
     /// built-in it overrode (or else the default theme) becomes active.
     pub fn delete_canvas_theme(&mut self, theme_id: &str) -> Result<ThemeSwitchTelemetry> {
-        delete_vault_theme(&self.primary_root, theme_id)
-            .map_err(|message| anyhow::anyhow!("theme `{theme_id}` was not deleted: {message}"))?;
+        if let Err(home_msg) = delete_theme_in_ks_dir(&self.home_dir, theme_id) {
+            let deleted_in_project = self
+                .active_project_root()
+                .filter(|vr| !same_path(&self.home_dir, &vr.join(".keystave")))
+                .and_then(|vr| delete_vault_theme(vr, theme_id).ok());
+            if deleted_in_project.is_none() {
+                bail!("theme `{theme_id}` was not deleted: {home_msg}");
+            }
+        }
         // Read before the reload, which falls back to the default theme for a vanished id.
         let active = self.view.theme.id.clone();
         self.reload_canvas_themes();
@@ -501,7 +600,7 @@ impl WorkbenchController {
 
     /// IPC: `rename_canvas_theme({ theme_id, new_id, name? })`
     ///
-    /// Renames a vault theme's id (and file) and optionally its display name, reloads the catalog and
+    /// Renames a custom theme's id (and file) and optionally its display name, reloads the catalog and
     /// keeps the renamed theme active if it was.
     pub fn rename_canvas_theme(
         &mut self,
@@ -509,8 +608,17 @@ impl WorkbenchController {
         new_id: &str,
         name: Option<CanvasThemeName>,
     ) -> Result<ThemeSwitchTelemetry> {
-        rename_vault_theme(&self.primary_root, theme_id, new_id, name)
-            .map_err(|message| anyhow::anyhow!("theme `{theme_id}` was not renamed: {message}"))?;
+        if let Err(home_msg) =
+            rename_theme_in_ks_dir(&self.home_dir, theme_id, new_id, name.clone())
+        {
+            let renamed_in_project = self
+                .active_project_root()
+                .filter(|vr| !same_path(&self.home_dir, &vr.join(".keystave")))
+                .and_then(|vr| rename_vault_theme(vr, theme_id, new_id, name).ok());
+            if renamed_in_project.is_none() {
+                bail!("theme `{theme_id}` was not renamed: {home_msg}");
+            }
+        }
         // Read before the reload, which falls back to the default theme for a vanished id.
         let active = self.view.theme.id.clone();
         self.reload_canvas_themes();
@@ -530,7 +638,9 @@ impl WorkbenchController {
     ) -> Result<FrameTelemetry> {
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = show_what_if_overlay;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        if let Some(ref mut vault) = self.vault {
+            self.current_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+        }
         self.revisions.scene += 1;
         Ok(self.view.step(&self.current_scene, 0.0))
     }
@@ -548,6 +658,7 @@ impl WorkbenchController {
     /// The vault's first case, if it has any.
     fn first_case_id(&self) -> Option<String> {
         self.vault
+            .as_ref()?
             .overview()
             .ok()
             .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
@@ -569,17 +680,20 @@ impl WorkbenchController {
     ) -> Result<CmdKDumpResult> {
         let start = Instant::now();
         let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
+        let show_overlay = self.show_what_if_overlay;
 
-        let upsert = self.vault.submit_natural_language_dump(
+        let vault = self.require_vault_mut()?;
+        let upsert = vault.submit_natural_language_dump(
             &target_case,
             Some("Cmd+K Captures".to_string()),
             raw_text,
             &local_today(),
             "gui-cmd-k",
         )?;
+        let next_scene = vault.compute_layout(show_overlay, true)?;
 
         self.active_file_path = upsert.file_path.clone();
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -606,9 +720,11 @@ impl WorkbenchController {
     /// IPC 7: `undo_last_mutation({ mutation_id?: string })`
     pub fn undo_last_mutation(&mut self, mutation_id: Option<String>) -> Result<UndoRefreshResult> {
         let start = Instant::now();
-        let undo = self.vault.undo_mutation(mutation_id.as_deref())?;
+        let vault = self.require_vault_mut()?;
+        let undo = vault.undo_mutation(mutation_id.as_deref())?;
+        let next_scene = vault.compute_layout(true, true)?;
         self.show_what_if_overlay = true;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -632,7 +748,9 @@ impl WorkbenchController {
         let resolved_branch = branch_id
             .filter(|b| !b.trim().is_empty())
             .unwrap_or_else(|| self.active_branch_id.clone());
-        self.vault.revalidate(
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        vault.revalidate(
             &RevalidateRequest {
                 case_id: case_id.trim().to_string(),
                 branch_id: resolved_branch,
@@ -641,7 +759,7 @@ impl WorkbenchController {
             },
             "hud-inspect",
         )?;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -661,7 +779,9 @@ impl WorkbenchController {
         let resolved_branch = branch_id
             .filter(|b| !b.trim().is_empty())
             .unwrap_or_else(|| self.active_branch_id.clone());
-        self.vault.invalidate(
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        vault.invalidate(
             &InvalidateRequest {
                 case_id: case_id.trim().to_string(),
                 branch_id: resolved_branch,
@@ -671,29 +791,32 @@ impl WorkbenchController {
             },
             "hud-inspect",
         )?;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
-    /// IPC 8 (Obsidian Split IDE): Opens a Markdown file (`cases/*.md` or `principles/*.md`) in the active CodeMirror 6 tab.
+    /// IPC 8: Opens a vault file (`sources/...`, `cases/*.md` or `principles/*.md`) in the active CodeMirror 6 tab.
     pub fn open_markdown_file(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
-        validate_safe_rel_path(rel_path)?;
-        self.active_file_path = rel_path.to_string();
+        let root = self.require_vault()?.root();
+        let _ = Vault::resolve_rel_path_in_root(root, rel_path)?;
+        self.active_file_path = normalize_rel_path_slashes(rel_path);
         self.revisions.files += 1;
         self.snapshot_state()
     }
 
-    /// IPC 9 (Obsidian Split IDE): Saves direct CodeMirror 6 edits to disk, syncs SQLite in `<5ms`, and refreshes the 3D scene.
+    /// IPC 9: Saves direct CodeMirror 6 edits to disk, syncs SQLite in `<5ms`, and refreshes the 3D scene.
     pub fn save_markdown_file(
         &mut self,
         rel_path: &str,
         content: &str,
     ) -> Result<WorkbenchHudSnapshot> {
-        validate_safe_rel_path(rel_path)?;
-        let abs_path = self.vault.root().join(rel_path);
+        let clean_rel = normalize_rel_path_slashes(rel_path);
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        let abs_path = Vault::resolve_rel_path_in_root(vault.root(), &clean_rel)?;
         let previous_md = if abs_path.exists() {
             fs::read_to_string(&abs_path).ok()
         } else {
@@ -704,46 +827,54 @@ impl WorkbenchController {
         }
         fs::write(&abs_path, content.as_bytes())?;
         if let Some(prev) = previous_md.filter(|p| p != content) {
-            let case_id = Path::new(rel_path)
+            let case_id = Path::new(&clean_rel)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("doc");
             let mut_id = format!("mut-edit-{}-{}", case_id, content.len());
-            let summary = format!("Edited {rel_path}");
-            let _ = self.vault.db().record_mutation(
+            let summary = format!("Edited {clean_rel}");
+            let _ = vault.db().record_mutation(
                 &mut_id,
                 case_id,
-                rel_path,
+                &clean_rel,
                 "editor-cm6",
                 &summary,
                 &prev,
                 &format!("len-{}", content.len()),
             );
         }
-        self.active_file_path = rel_path.to_string();
-        self.vault.sync_file(&abs_path)?;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
-        self.revisions.scene += 1;
+        vault.sync_file(&abs_path)?;
+        let is_indexed = !clean_rel.starts_with("sources/");
+        let next_scene = if is_indexed {
+            Some(vault.compute_layout(show_overlay, true)?)
+        } else {
+            None
+        };
+        self.active_file_path = clean_rel;
+        if let Some(scene) = next_scene {
+            self.current_scene = scene;
+            self.revisions.scene += 1;
+        }
         self.revisions.files += 1;
         self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
-    /// Sets how far the built-in assistant may act without asking (`[agent] permission` in the
-    /// primary root's `config.toml`; one setting for every project).
+    /// Sets how far the built-in assistant may act without asking (`[agent] permission` in
+    /// `home_dir/config.toml`; one setting for every project).
     pub fn set_agent_permission(&mut self, level: &str) -> Result<WorkbenchHudSnapshot> {
-        Vault::write_agent_permission_to_root(&self.primary_root, level)?;
+        Vault::write_agent_permission_to_ks_dir(&self.home_dir, level)?;
         self.agent_permission =
-            Vault::read_agent_permission_from_root(&self.primary_root).to_string();
+            Vault::read_agent_permission_from_ks_dir(&self.home_dir).to_string();
         self.revisions.config += 1;
         self.snapshot_state()
     }
 
-    /// Sets what external agents may change over MCP (`[mcp] permission` in the primary root's
-    /// `config.toml`; `ks mcp` reads the same file on every write).
+    /// Sets what external agents may change over MCP (`[mcp] permission` in
+    /// `home_dir/config.toml`; `ks mcp` reads the same file on every write).
     pub fn set_mcp_permission(&mut self, level: &str) -> Result<WorkbenchHudSnapshot> {
-        Vault::write_mcp_permission_to_root(&self.primary_root, level)?;
-        self.mcp_permission = Vault::read_mcp_permission_from_root(&self.primary_root).to_string();
+        Vault::write_mcp_permission_to_ks_dir(&self.home_dir, level)?;
+        self.mcp_permission = Vault::read_mcp_permission_from_ks_dir(&self.home_dir).to_string();
         self.revisions.config += 1;
         self.revisions.tray += 1;
         self.snapshot_state()
@@ -753,29 +884,26 @@ impl WorkbenchController {
     /// [`AGENT_CHANNEL`]: the `keystave-core` tools external agents call over MCP
     /// (`keystave_recall`, `keystave_overview`, `keystave_upsert`, `keystave_invalidate`) plus
     /// `keystave_read_document` and `keystave_edit_document` (exact-text replacement).
-    ///
-    /// Mainline Markdown is written only on `main`: on a what-if branch, upserts and document edits
-    /// are refused (counterfactual steps go through `upsert_what_if_node`, SQLite only), and an
-    /// invalidation stays inside the branch.
     pub fn agent_tool_call(&mut self, tool: &str, args: Value) -> Result<AgentToolOutcome> {
         let on_what_if = self.active_branch_id != "main" && !self.active_branch_id.is_empty();
+        let active_branch = self.active_branch_id.clone();
+        let show_overlay = self.show_what_if_overlay;
         let is_write_tool = matches!(
             tool,
             "keystave_invalidate" | "keystave_upsert" | "keystave_edit_document"
         );
         let result = match tool {
             "keystave_recall" | "keystave_overview" => {
-                dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+                let vault = self.require_vault_mut()?;
+                dispatch_tool_call_with_channel(vault, tool, args, AGENT_CHANNEL)?
             }
             "keystave_invalidate" => {
                 let mut args = args;
                 if let Some(obj) = args.as_object_mut() {
-                    obj.insert(
-                        "branch_id".to_string(),
-                        Value::String(self.active_branch_id.clone()),
-                    );
+                    obj.insert("branch_id".to_string(), Value::String(active_branch));
                 }
-                dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+                let vault = self.require_vault_mut()?;
+                dispatch_tool_call_with_channel(vault, tool, args, AGENT_CHANNEL)?
             }
             "keystave_upsert" => {
                 let requested_branch = args
@@ -785,7 +913,8 @@ impl WorkbenchController {
                 if on_what_if || (requested_branch != "main" && !requested_branch.is_empty()) {
                     bail!("keystave_upsert writes mainline Markdown; on a what-if branch use upsert_what_if_node");
                 }
-                dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+                let vault = self.require_vault_mut()?;
+                dispatch_tool_call_with_channel(vault, tool, args, AGENT_CHANNEL)?
             }
             "keystave_read_document" => self.agent_read_document(&args)?,
             "keystave_edit_document" => {
@@ -800,7 +929,10 @@ impl WorkbenchController {
             other => bail!("unknown assistant tool: {other}"),
         };
         if is_write_tool {
-            self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+            let next_scene = self
+                .require_vault_mut()?
+                .compute_layout(show_overlay, true)?;
+            self.current_scene = next_scene;
             self.revisions.scene += 1;
             self.revisions.files += 1;
             self.revisions.mutations += 1;
@@ -826,12 +958,13 @@ impl WorkbenchController {
         if !is_write_tool && known_revisions == Some(self.revisions) {
             let result = match tool {
                 "keystave_recall" | "keystave_overview" => {
-                    dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+                    let vault = self.require_vault_mut()?;
+                    dispatch_tool_call_with_channel(vault, tool, args, AGENT_CHANNEL)?
                 }
                 "keystave_read_document" => self.agent_read_document(&args)?,
                 other => bail!("unknown assistant tool: {other}"),
             };
-            return Ok(serde_json::json!({
+            return Ok(json!({
                 "snapshot_omitted": true,
                 "revisions": self.revisions,
                 "result": result,
@@ -843,7 +976,7 @@ impl WorkbenchController {
 
     /// O(1) slim delta payload for view/camera/theme/scrubber/highlight commands (`snapshot_omitted: true`).
     pub fn slim_view_snapshot(&self) -> Value {
-        serde_json::json!({
+        json!({
             "snapshot_omitted": true,
             "revisions": self.revisions,
             "latest_frame": self.last_frame,
@@ -863,16 +996,17 @@ impl WorkbenchController {
             .get("path")
             .and_then(Value::as_str)
             .context("Missing 'path' string")?;
-        validate_safe_rel_path(rel_path)?;
-        let text = fs::read_to_string(self.vault.root().join(rel_path))
-            .with_context(|| format!("{rel_path} does not exist"))?;
+        let clean_rel = normalize_rel_path_slashes(rel_path);
+        let abs_path = Vault::resolve_rel_path_in_root(self.require_vault()?.root(), &clean_rel)?;
+        let text =
+            fs::read_to_string(&abs_path).with_context(|| format!("{clean_rel} does not exist"))?;
         let truncated = text.len() > AGENT_READ_LIMIT_BYTES;
         let mut end = text.len().min(AGENT_READ_LIMIT_BYTES);
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        Ok(serde_json::json!({
-            "path": rel_path,
+        Ok(json!({
+            "path": clean_rel,
             "content": &text[..end],
             "truncated": truncated,
             "bytes": text.len(),
@@ -899,19 +1033,20 @@ impl WorkbenchController {
             .get("replace_all")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        validate_safe_rel_path(rel_path)?;
+        let clean_rel = normalize_rel_path_slashes(rel_path);
         if old_text.is_empty() {
             bail!("old_text is empty; quote the exact text to replace");
         }
-        let abs_path = self.vault.root().join(rel_path);
+        let vault = self.require_vault_mut()?;
+        let abs_path = Vault::resolve_rel_path_in_root(vault.root(), &clean_rel)?;
         let previous =
-            fs::read_to_string(&abs_path).with_context(|| format!("{rel_path} does not exist"))?;
+            fs::read_to_string(&abs_path).with_context(|| format!("{clean_rel} does not exist"))?;
         let matches = previous.matches(old_text).count();
         if matches == 0 {
-            bail!("old_text was not found in {rel_path}; read the document and quote it exactly");
+            bail!("old_text was not found in {clean_rel}; read the document and quote it exactly");
         }
         if matches > 1 && !replace_all {
-            bail!("old_text matches {matches} places in {rel_path}; include more surrounding text or set replace_all");
+            bail!("old_text matches {matches} places in {clean_rel}; include more surrounding text or set replace_all");
         }
         let updated = if replace_all {
             previous.replace(old_text, new_text)
@@ -923,12 +1058,12 @@ impl WorkbenchController {
         }
 
         fs::write(&abs_path, updated.as_bytes())?;
-        if let Err(err) = self.vault.sync_file(&abs_path) {
+        if let Err(err) = vault.sync_file(&abs_path) {
             fs::write(&abs_path, previous.as_bytes())?;
-            let _ = self.vault.sync_file(&abs_path);
+            let _ = vault.sync_file(&abs_path);
             bail!("the edited document no longer parses, so it was restored: {err:#}");
         }
-        let case_id = Path::new(rel_path)
+        let case_id = Path::new(&clean_rel)
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("doc");
@@ -937,19 +1072,19 @@ impl WorkbenchController {
             .map(|d| d.as_nanos())
             .unwrap_or_default();
         let mutation_id = format!("mut-agent-{stamp:x}");
-        let summary = format!("Assistant edited {rel_path}");
-        self.vault.db().record_mutation(
+        let summary = format!("Assistant edited {clean_rel}");
+        vault.db().record_mutation(
             &mutation_id,
             case_id,
-            rel_path,
+            &clean_rel,
             AGENT_CHANNEL,
             &summary,
             &previous,
             &format!("len-{}", updated.len()),
         )?;
         let clip = |text: &str| -> String { text.chars().take(AGENT_DIFF_PREVIEW_CHARS).collect() };
-        Ok(serde_json::json!({
-            "path": rel_path,
+        Ok(json!({
+            "path": clean_rel,
             "mutation_id": mutation_id,
             "replacements": if replace_all { matches } else { 1 },
             "old_text": clip(old_text),
@@ -957,7 +1092,7 @@ impl WorkbenchController {
         }))
     }
 
-    /// IPC 10 (Obsidian Split IDE): Creates a new Case `.md` file in `cases/<case_id>.md`.
+    /// IPC 10: Creates a new Case `.md` file in `.keystave/cases/<case_id>.md` (`cases/<case_id>.md`).
     pub fn create_markdown_file(
         &mut self,
         case_id: &str,
@@ -977,7 +1112,7 @@ impl WorkbenchController {
         let slug = if slug.is_empty() { "new-case" } else { slug };
         let rel_path = format!("cases/{slug}.md");
         let active_summary = read_project_summary(
-            self.vault.root(),
+            self.require_vault()?.root(),
             &self.active_project_id,
             &self.active_project_id,
         );
@@ -1010,104 +1145,313 @@ impl WorkbenchController {
         self.save_markdown_file(&rel_path, &template)
     }
 
-    /// IPC 11: Switches the active Project in the workspace and reloads its multi-document Vault and SceneLayout.
-    pub fn switch_project(&mut self, project_id: &str) -> Result<WorkbenchHudSnapshot> {
-        let clean_id = sanitize_slug(project_id, "proj-2025-venture");
-        let target_root = resolve_project_vault_root(&self.primary_root, &clean_id);
-
-        let mut next_vault = if target_root.join(".keystave").exists() {
-            Vault::open(&target_root)?
+    /// Inspects a directory chosen in the native OS folder picker so the HUD can auto-adapt:
+    /// 1. Already registered -> switch directly.
+    /// 2. Existing `.keystave/` -> mount directly without overwriting.
+    /// 3. Existing notes (no `.keystave/`) -> configure name/mode, init without starter case.
+    /// 4. Empty directory -> configure name/mode, init with mode-matched starter case.
+    pub fn inspect_project_directory(&self, raw_path: &Path) -> Result<ProjectDirectoryInspection> {
+        let trimmed = raw_path.as_os_str().to_string_lossy();
+        if trimmed.trim().is_empty() {
+            bail!("Project directory path cannot be empty");
+        }
+        let resolved = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
+        if is_forbidden_ks_config_dir(&self.home_dir, &resolved) {
+            bail!(
+                "Cannot open `.keystave` internal configuration folder `{}` as a project directory",
+                resolved.display()
+            );
+        }
+        let exists = resolved.exists();
+        let is_dir = resolved.is_dir();
+        let resolved_str = resolved.to_string_lossy().into_owned();
+        let entries = read_registered_projects_in_home(&self.home_dir);
+        let already_registered_project_id = entries
+            .iter()
+            .find(|e| same_path(Path::new(&e.path), &resolved))
+            .map(|e| e.project_id.clone());
+        let has_keystave_dir = is_dir && is_initialized_vault_dir(&resolved);
+        let has_git_repo = is_dir && resolved.join(".git").exists();
+        let existing_source_count = if is_dir {
+            scan_source_tree(&resolved)
+                .map(|scan| scan.files.len())
+                .unwrap_or(0)
         } else {
-            Vault::init(&target_root)?
+            0
         };
+        let folder_name = resolved
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("project");
+        let suggested_id = sanitize_slug(folder_name, "project");
+        let existing_meta =
+            has_keystave_dir.then(|| read_project_summary(&resolved, &suggested_id, folder_name));
+        let suggested_name = existing_meta
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| folder_name.to_string());
+
+        Ok(ProjectDirectoryInspection {
+            path: resolved_str,
+            exists,
+            is_dir,
+            already_registered_project_id,
+            has_keystave_dir,
+            has_git_repo,
+            existing_source_count,
+            suggested_name,
+            suggested_id,
+            existing_meta,
+        })
+    }
+
+    /// Mounts an existing `.keystave/` directory or initializes `<raw_path>/.keystave/` in-place
+    /// with 3-state auto-adaptation (existing `.keystave/`, existing notes folder without starter
+    /// case, or empty folder with a mode-matched `01-kickoff.md` starter case), registers it in
+    /// `projects.json`, and activates it.
+    pub fn open_or_init_project_directory(
+        &mut self,
+        raw_path: &Path,
+        name: Option<&str>,
+        mode: Option<&str>,
+        description: Option<&str>,
+        git_exclude_keystave: bool,
+    ) -> Result<WorkbenchHudSnapshot> {
+        if raw_path.as_os_str().is_empty() {
+            bail!("Project directory path cannot be empty");
+        }
+        if raw_path.exists() && !raw_path.is_dir() {
+            bail!("Selected path is not a directory: {}", raw_path.display());
+        }
+        let candidate_check = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
+        if is_forbidden_ks_config_dir(&self.home_dir, &candidate_check) {
+            bail!(
+                "Cannot initialize `.keystave` internal configuration folder `{}` as a project directory",
+                candidate_check.display()
+            );
+        }
+
+        if is_initialized_vault_dir(&candidate_check) {
+            if let Some(m) = mode.map(str::trim).filter(|s| !s.is_empty()) {
+                ModeSchema::require_known(&candidate_check, m)?;
+            }
+            let mut next_vault = Vault::open(&candidate_check)?;
+            let target_root = next_vault.root().to_path_buf();
+            let meta_path = target_root.join(".keystave").join("project.json");
+            if !meta_path.is_file() {
+                let folder_name = target_root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("project");
+                let slug = sanitize_slug(folder_name, "project");
+                let display_name = name
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(folder_name);
+                let resolved_mode = mode
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| next_vault.config().vault.default_mode.as_str());
+                let desc = description.map(str::trim).unwrap_or("");
+                write_project_meta_json(&target_root, &slug, display_name, resolved_mode, desc)?;
+            }
+            if git_exclude_keystave {
+                let _ = ensure_git_info_exclude_keystave(&target_root);
+            }
+            let _ = next_vault.sync_all();
+            let summary = register_project_in_home(&self.home_dir, &target_root)?;
+            return self.activate_opened_vault(summary.project_id, next_vault);
+        }
+
+        // Uninitialized folder: validate mode BEFORE creating any directory or `.keystave/` files.
+        let valid_mode = mode
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("decision_os");
+        ModeSchema::require_builtin(valid_mode)?;
+
+        fs::create_dir_all(raw_path)?;
+        let target_root = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
+        if is_forbidden_ks_config_dir(&self.home_dir, &target_root) {
+            bail!(
+                "Cannot initialize `.keystave` internal configuration folder `{}` as a project directory",
+                target_root.display()
+            );
+        }
+
+        let existing_scan = scan_source_tree(&target_root)?;
+        let has_existing_sources = !existing_scan.files.is_empty();
+
+        let _ = Vault::init_bare(&target_root)?;
+        // Persist chosen `default_mode` in `<target_root>/.keystave/config.toml` as well as `project.json`.
+        let _ = Vault::write_default_mode_to_root(&target_root, valid_mode);
+
+        let folder_name = target_root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("project");
+        let base_slug = sanitize_slug(folder_name, "project");
+        let display_name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(folder_name);
+        let desc = description.map(str::trim).unwrap_or("");
+        write_project_meta_json(&target_root, &base_slug, display_name, valid_mode, desc)?;
+
+        if git_exclude_keystave {
+            let _ = ensure_git_info_exclude_keystave(&target_root);
+        }
+
+        let mut next_vault = Vault::open(&target_root)?;
+        if !has_existing_sources {
+            let starter_case = target_root
+                .join(".keystave")
+                .join("cases")
+                .join("01-kickoff.md");
+            if !starter_case.exists() {
+                let md = render_starter_kickoff_case_md(display_name, valid_mode, desc);
+                fs::write(&starter_case, md.as_bytes())?;
+                let _ = next_vault.sync_file(&starter_case);
+            }
+        }
         let _ = next_vault.sync_all();
+
+        let summary = register_project_in_home(&self.home_dir, &target_root)?;
+        self.activate_opened_vault(summary.project_id, next_vault)
+    }
+
+    fn activate_opened_vault(
+        &mut self,
+        project_id: String,
+        mut next_vault: Vault,
+    ) -> Result<WorkbenchHudSnapshot> {
         let next_scene = next_vault.compute_layout(self.show_what_if_overlay, true)?;
         let default_file = default_active_file(&next_vault);
 
-        self.active_project_id = clean_id;
-        self.vault = next_vault;
+        self.active_project_id = project_id;
+        self.vault = Some(next_vault);
         self.current_scene = next_scene;
         self.active_branch_id = "main".to_string();
         self.active_file_path = default_file;
         self.view.set_scrubber_timestamp(None);
         self.view.set_highlighted_entity(None);
-        let _ = write_workspace_mcp_tray_config(
-            &self.primary_root,
+        self.last_safety_sync = Instant::now();
+        let _ = write_mcp_tray_config_in_home(
+            &self.home_dir,
             &self.mcp_project_scope,
             Some(&self.active_project_id),
             &self.tray_icon_status_mode,
             self.tray_menu_show_status,
         );
+        self.reload_canvas_themes();
         self.bump_all_revisions();
         self.snapshot_state()
     }
 
-    /// IPC 12: Creates a new multi-document Project with custom name, mode, and description, then activates it.
-    pub fn create_project(
-        &mut self,
-        project_id: &str,
-        name: &str,
-        mode: &str,
-        description: &str,
-    ) -> Result<WorkbenchHudSnapshot> {
-        let slug = sanitize_slug(project_id, "new-project");
-        // A new project has only the built-in modes until the user adds a file.
-        let valid_mode = mode.trim();
-        ModeSchema::require_builtin(valid_mode)?;
-        let target_root = self
-            .primary_root
-            .join(".keystave")
-            .join("projects")
-            .join(&slug);
-
-        // A new project gets its own mode-matched starter below, not the workspace tutorial.
-        let mut vault = if target_root.join(".keystave").exists() {
-            Vault::open(&target_root)?
-        } else {
-            Vault::init_bare(&target_root)?
+    /// IPC 11: Switches the active Project in `projects.json` and reloads its Vault and SceneLayout.
+    /// Never creates a ghost directory when a project's folder was moved or deleted (`path_missing`).
+    pub fn switch_project(&mut self, project_id: &str) -> Result<WorkbenchHudSnapshot> {
+        let trimmed = project_id.trim();
+        if trimmed.is_empty() {
+            bail!("project_id cannot be empty");
+        }
+        let entries = read_registered_projects_in_home(&self.home_dir);
+        let resolved_target =
+            resolve_project_root_in_home(&self.home_dir, trimmed, self.active_project_root())
+                .or_else(|| {
+                    (trimmed == "default")
+                        .then(|| entries.first().map(|e| PathBuf::from(&e.path)))
+                        .flatten()
+                });
+        let Some(target_root) = resolved_target else {
+            bail!("Unknown project `{trimmed}`");
         };
-
-        write_project_meta_json(&target_root, &slug, name, valid_mode, description)?;
-
-        // Seed a mode-matched initial Case if no custom case exists
-        let starter_case = target_root.join("cases").join("01-kickoff.md");
-        if !starter_case.exists() {
-            // Dated the day the project is created (PIT-35), not a fixed calendar day.
-            let today = local_today();
-            let md = match valid_mode {
-                "universal_core" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\nmode: {valid_mode}\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @{today} @自己 记录真实发生的客观事件、见闻或关键节点\n- [剖析] #n-102 @{today} @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  <- causes: #f-101\n- [定夺] #d-103 @{today} @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  <- causes: #n-102\n"
-                ),
-                "adr_architect" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 架构选型与排障复盘\"\nmode: {valid_mode}\ntrack: System-Architecture\ntags: [architecture, rca]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 架构选型与排障复盘\n\n## 现象指标与架构决议\n- [现象] #f-101 @{today} @核心服务 记录压测基线指标、线上异常现象或架构演进背景\n- [根因] #n-102 @{today} @核心服务 根因推演：定位系统瓶颈机制与关键技术约束\n  <- causes: #f-101\n- [决议] #d-103 @{today} @核心服务 架构决议：敲定技术改造方案并明确架构红线\n  <- causes: #n-102\n"
-                ),
-                "relationship_bond" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 观人于微与关系经营\"\nmode: {valid_mode}\ntrack: Trust-Network\ntags: [relationship, trust]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 观人于微与关系经营\n\n## 言行细节与交往分寸\n- [言行] #f-101 @{today} @关键人物 记录对方在具体事项中的言行表现与履约细节\n- [底色] #n-102 @{today} @关键人物 品性底色：从言行细节洞察其真实诉求与性格边界\n  <- causes: #f-101\n- [分寸] #d-103 @{today} @关键人物 交往分寸：明确双方后续合作的信任边界与默契准则\n  <- causes: #n-102\n"
-                ),
-                "kinship_chronicle" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 家族口述与岁月立传\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, heritage]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 家族口述与岁月立传\n\n## 长辈口述与世系考证\n- [口述] #f-101 @{today} @长辈 记录长辈亲口讲述的家族旧事与老物件史料\n- [渊源] #n-102 @{today} @长辈 世系渊源：梳理家族迁徙脉络与人物关系来龙去脉\n  <- causes: #f-101\n- [考证] #d-103 @{today} @长辈 史实考证：交叉印证后确认家族关键历史转折点\n  <- causes: #n-102\n"
-                ),
-                "venture_decision" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\nmode: {valid_mode}\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @{today} @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n- [推演] #n-102 @{today} @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  <- causes: #f-101\n- [拍板] #d-103 @{today} @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  <- causes: #n-102\n"
-                ),
-                "research_inquiry" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 抽丝剥茧与深度求真\"\nmode: {valid_mode}\ntrack: Deep-Probe\ntags: [investigation, truth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 抽丝剥茧与深度求真\n\n## 一手线索与交叉验证\n- [线索] #f-101 @{today} @核心主体 汇总一手访谈、实测数据与客观反常现象\n- [推论] #n-102 @{today} @核心主体 因果推论：顺着一手线索推导背后的真实运行机制\n  <- causes: #f-101\n- [定论] #d-103 @{today} @核心主体 核实定论：排除伪命题干扰后得出经得起检验的结论\n  <- causes: #n-102\n"
-                ),
-                "knowledge_inquiry" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\nmode: {valid_mode}\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @{today} @核心命题 记录触动思考的原典段落或现实见闻\n- [思辨] #n-102 @{today} @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  <- causes: #f-101\n- [新解] #d-103 @{today} @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  <- causes: #n-102\n"
-                ),
-                "narrative_engine" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\nmode: {valid_mode}\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @{today} @主角 确立故事开篇的时代背景与核心人物处境\n- [伏笔] #n-102 @{today} @主角 埋下影响后续命运走向的关键悬念与暗线\n  <- causes: #f-101\n- [名场面] #d-103 @{today} @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  <- causes: #n-102\n"
-                ),
-                _ => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 知行破局与心智重塑\"\nmode: {valid_mode}\ntrack: Self-Mastery\ntags: [mastery, growth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 知行破局与心智重塑\n\n## 痛点盲区与破局验证\n- [痛点] #f-101 @{today} @核心习惯 捕捉反复出现的行为卡点或情绪失控触发场景\n- [盲区] #n-102 @{today} @核心习惯 认知盲区：剖析逃避行为背后的底层恐惧与惯性假设\n  <- causes: #f-101\n- [验证] #d-103 @{today} @核心习惯 最小验证：执行微习惯破局实验并记录真实正反馈\n  <- causes: #n-102\n"
-                ),
-            };
-            fs::write(&starter_case, md.as_bytes())?;
-            let _ = vault.sync_file(&starter_case);
+        if !is_initialized_vault_dir(&target_root) {
+            bail!(
+                "Project directory `{}` is missing or moved. Relocate the directory or remove it from the project list.",
+                target_root.display()
+            );
         }
 
-        self.switch_project(&slug)
+        let mut next_vault = Vault::open(&target_root)?;
+        let _ = next_vault.sync_all();
+        let summary_id = entries
+            .iter()
+            .find(|e| same_path(Path::new(&e.path), next_vault.root()))
+            .map(|e| e.project_id.clone())
+            .unwrap_or_else(|| resolve_vault_project_id_from_root(next_vault.root()));
+        self.activate_opened_vault(summary_id, next_vault)
+    }
+
+    /// Updates a moved project's directory path in `projects.json` and activates it when selected.
+    pub fn relocate_project_directory(
+        &mut self,
+        project_id: &str,
+        new_path: &Path,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let summary = relocate_project_in_home(&self.home_dir, project_id.trim(), new_path)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        if self.active_project_id == summary.project_id || self.vault.is_none() {
+            return self.switch_project(&summary.project_id);
+        }
+        self.revisions.config += 1;
+        self.revisions.files += 1;
+        self.revisions.tray += 1;
+        self.snapshot_state()
+    }
+
+    /// Removes `project_id` from `projects.json` without deleting any files on disk. When the
+    /// active project is removed, switches to the next available project or enters the empty
+    /// workspace onboarding state.
+    pub fn remove_project_from_registry(
+        &mut self,
+        project_id: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let trimmed = project_id.trim();
+        remove_project_from_home(&self.home_dir, trimmed).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if self.mcp_project_scope == trimmed {
+            self.mcp_project_scope = "all".to_string();
+        }
+        if self.active_project_id == trimmed {
+            let remaining = read_registered_projects_in_home(&self.home_dir);
+            if let Some(next_valid) = remaining
+                .iter()
+                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+            {
+                let next_id = next_valid.project_id.clone();
+                return self.switch_project(&next_id);
+            }
+            self.vault = None;
+            self.active_project_id.clear();
+            self.active_file_path.clear();
+            self.active_branch_id = "main".to_string();
+            self.current_scene = empty_scene_layout();
+            self.view.set_scrubber_timestamp(None);
+            self.view.set_highlighted_entity(None);
+            let _ = write_mcp_tray_config_in_home(
+                &self.home_dir,
+                &self.mcp_project_scope,
+                Some(""),
+                &self.tray_icon_status_mode,
+                self.tray_menu_show_status,
+            );
+            self.reload_canvas_themes();
+            self.bump_all_revisions();
+            return self.snapshot_state();
+        }
+
+        let _ = write_mcp_tray_config_in_home(
+            &self.home_dir,
+            &self.mcp_project_scope,
+            Some(&self.active_project_id),
+            &self.tray_icon_status_mode,
+            self.tray_menu_show_status,
+        );
+        self.revisions.config += 1;
+        self.revisions.files += 1;
+        self.revisions.tray += 1;
+        self.snapshot_state()
     }
 
     /// IPC 13: Distills a reusable Principle entry (`[principle] #prin-xxx`) into `principles/core-principles.md`,
@@ -1121,17 +1465,21 @@ impl WorkbenchController {
         derived_from: Vec<String>,
     ) -> Result<WorkbenchHudSnapshot> {
         let rel_path = "principles/core-principles.md";
-        let abs_path = self.vault.root().join(rel_path);
-        let previous_md = fs::read_to_string(&abs_path).unwrap_or_else(|_| {
-            "---\nprinciples_set: \"core-principles\"\nmode: \"decision_os\"\n---\n\n# 核心经验与决策原则库\n".to_string()
-        });
-
+        let first_case = self.first_case_id();
         let existing_prin_count = self
             .current_scene
             .nodes
             .iter()
             .filter(|n| n.node_type == "principle" || n.layer >= 5)
             .count();
+        let show_overlay = self.show_what_if_overlay;
+
+        let vault = self.require_vault_mut()?;
+        let abs_path = Vault::resolve_rel_path_in_root(vault.root(), rel_path)?;
+        let previous_md = fs::read_to_string(&abs_path).unwrap_or_else(|_| {
+            "---\nprinciples_set: \"core-principles\"\nmode: \"decision_os\"\n---\n\n# 核心经验与决策原则库\n".to_string()
+        });
+
         let raw_id = principle_id
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| format!("prin-{:03}", existing_prin_count + 1));
@@ -1143,7 +1491,7 @@ impl WorkbenchController {
             tags
         };
         let derived_list = if derived_from.is_empty() {
-            self.first_case_id().into_iter().collect()
+            first_case.into_iter().collect()
         } else {
             derived_from
         };
@@ -1172,7 +1520,7 @@ impl WorkbenchController {
         let after_hash = format!("prin-distill-{clean_id}");
         let mutation_id = format!("mut-prin-{clean_id}");
         let summary = format!("Distilled principle #{clean_id} ({title})");
-        let _ = self.vault.db().record_mutation(
+        let _ = vault.db().record_mutation(
             &mutation_id,
             "principles",
             rel_path,
@@ -1182,8 +1530,8 @@ impl WorkbenchController {
             &after_hash,
         );
 
-        let _ = self.vault.sync_file(&abs_path);
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        let _ = vault.sync_file(&abs_path);
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1234,7 +1582,8 @@ impl WorkbenchController {
         let note_id = format!("w-hyp-{:02}", suffix);
         let dec_id = format!("w-dec-{:02}", suffix);
 
-        let _ = self.vault.branch_what_if(&BranchWhatIfRequest {
+        let vault = self.require_vault_mut()?;
+        let _ = vault.branch_what_if(&BranchWhatIfRequest {
             branch_id: branch_id.clone(),
             parent_branch_id: "main".to_string(),
             pivot_node_id: pivot.clone().unwrap_or_default(),
@@ -1278,10 +1627,11 @@ impl WorkbenchController {
                 },
             ],
         })?;
+        let next_scene = vault.compute_layout(true, true)?;
 
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = true;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1310,15 +1660,14 @@ impl WorkbenchController {
             })
             .unwrap_or_else(|| self.implicit_target_case());
 
-        let upsert = self.vault.promote_what_if_branch(
-            &normalized_branch,
-            &target_case,
-            "what-if:promote",
-        )?;
+        let vault = self.require_vault_mut()?;
+        let upsert =
+            vault.promote_what_if_branch(&normalized_branch, &target_case, "what-if:promote")?;
+        let next_scene = vault.compute_layout(true, true)?;
         self.active_file_path = upsert.file_path;
         self.active_branch_id = "main".to_string();
         self.show_what_if_overlay = true;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1332,11 +1681,14 @@ impl WorkbenchController {
         } else {
             format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
         };
-        self.vault.discard_what_if_branch(&normalized_branch)?;
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        vault.discard_what_if_branch(&normalized_branch)?;
+        let next_scene = vault.compute_layout(show_overlay, true)?;
         if self.active_branch_id == normalized_branch {
             self.active_branch_id = "main".to_string();
         }
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1344,8 +1696,7 @@ impl WorkbenchController {
     }
 
     /// IPC 14D: Appends or edits an individual counterfactual deduction node inside a `what-if/<slug>` sandbox branch
-    /// without touching mainline `.md` files, supporting positive (`causes`, `supports`, `depends_on`) and negative
-    /// (`falsifies`, `supersedes`) causal relations.
+    /// without touching mainline `.md` files.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_what_if_node(
         &mut self,
@@ -1392,7 +1743,7 @@ impl WorkbenchController {
             .map(|s| s.trim().trim_start_matches('#').to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| {
-                let existing_ids: std::collections::HashSet<String> = self
+                let existing_ids: HashSet<String> = self
                     .current_scene
                     .nodes
                     .iter()
@@ -1429,7 +1780,6 @@ impl WorkbenchController {
             event_time: Some(ts),
             entities: vec![],
             is_folded: Some(false),
-            // keystave-core records a new step today and keeps a rewritten step's first date.
             recorded_at: None,
             invalidated_at: None,
             content: content.trim().to_string(),
@@ -1442,12 +1792,12 @@ impl WorkbenchController {
             sources: vec![],
         };
 
-        let _ = self
-            .vault
-            .upsert_what_if_node(&normalized_branch, case_id.as_deref(), input)?;
+        let vault = self.require_vault_mut()?;
+        let _ = vault.upsert_what_if_node(&normalized_branch, case_id.as_deref(), input)?;
+        let next_scene = vault.compute_layout(true, true)?;
         self.active_branch_id = normalized_branch;
         self.show_what_if_overlay = true;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1465,10 +1815,10 @@ impl WorkbenchController {
         } else {
             format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
         };
-        let _ = self
-            .vault
-            .delete_what_if_node(&normalized_branch, node_id)?;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        let _ = vault.delete_what_if_node(&normalized_branch, node_id)?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1476,7 +1826,7 @@ impl WorkbenchController {
     }
 
     /// IPC 16: Creates or updates a free-form Source / Raw Notes manuscript (`sources/<slug>.md`)
-    /// for long-term user free-writing or Agent discussion archiving.
+    /// at the project root (or nested folder when `source_id` contains `/` or via [`Self::create_source_file_in_dir`]).
     pub fn create_source_file(
         &mut self,
         source_id: &str,
@@ -1484,13 +1834,35 @@ impl WorkbenchController {
         content: Option<String>,
         linked_case_id: Option<String>,
     ) -> Result<WorkbenchHudSnapshot> {
-        let slug = sanitize_slug(source_id, "source-note");
-        let rel_path = format!("sources/{slug}.md");
+        self.create_source_file_in_dir(source_id, title, content, linked_case_id, None)
+    }
+
+    /// Creates a free-form Source note inside an optional nested `parent_dir` (e.g. `"docs/arch"` or `"sources/docs/arch"`).
+    /// Preserves Unicode filenames cleanly while rejecting path traversal or dot-prefixed segments.
+    pub fn create_source_file_in_dir(
+        &mut self,
+        source_id: &str,
+        title: &str,
+        content: Option<String>,
+        linked_case_id: Option<String>,
+        parent_dir: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
+        let rel_path = build_safe_source_rel_path(&root, source_id, parent_dir)?;
         // Link the note to a case only when one exists; a vault without cases links none.
         let linked_case = linked_case_id
             .filter(|c| !c.trim().is_empty())
             .or_else(|| self.open_case_id())
             .or_else(|| self.first_case_id());
+
+        let effective_title = if title.trim().is_empty() {
+            Path::new(&rel_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("隨寫")
+        } else {
+            title.trim()
+        };
 
         let body = content.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| {
             let link_line = linked_case
@@ -1498,14 +1870,238 @@ impl WorkbenchController {
                 .unwrap_or_default();
             let today = local_today();
             format!(
-                "# {title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可通过来源顶栏的「提炼为节点」萃取为结构化卷宗节点，并自动挂载 `@source` 溯源锚点。\n"
+                "# {effective_title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可通过来源顶栏的「提炼为节点」萃取为结构化卷宗节点，并自动挂载 `@source` 溯源锚点。\n"
             )
         });
 
         self.save_markdown_file(&rel_path, &body)
     }
 
-    /// IPC 17: Distills raw prose or excerpts from a `sources/*.md` manuscript into structured
+    /// Creates a new subdirectory inside `<project_dir>` for the nested `sources` Explorer tree.
+    pub fn create_source_directory(&mut self, rel_dir: &str) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
+        let (clean_sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, rel_dir)?;
+        if clean_sub.is_empty() {
+            bail!("Folder name cannot be empty");
+        }
+        if abs_dir.is_file() {
+            bail!("A file already exists at `sources/{clean_sub}`");
+        }
+        if abs_dir.is_dir() {
+            bail!("Folder `sources/{clean_sub}` already exists");
+        }
+        fs::create_dir_all(&abs_dir)?;
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// Moves or renames a source file or source directory inside `<project_dir>`, atomically
+    /// rewriting matching `@source: sources/<old>...` citations across `.keystave/cases/*.md`
+    /// (with `mutation_log` Undo snapshots) and keeping `active_file_path` in sync.
+    pub fn move_source_entry(
+        &mut self,
+        from_rel: &str,
+        to_rel: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
+        let clean_from_input = normalize_rel_path_slashes(from_rel);
+        let clean_to_input = normalize_rel_path_slashes(to_rel);
+
+        let as_file = clean_from_input
+            .starts_with("sources/")
+            .then(|| Vault::resolve_rel_path_in_root(&root, &clean_from_input).ok())
+            .flatten()
+            .filter(|p| p.is_file());
+
+        let rewritten_cases = if let Some(abs_from) = as_file {
+            if !clean_to_input.starts_with("sources/") {
+                bail!("Target source file path must start with `sources/`: {to_rel}");
+            }
+            let abs_to = Vault::resolve_rel_path_in_root(&root, &clean_to_input)?;
+            if clean_from_input == clean_to_input {
+                return self.snapshot_state();
+            }
+            if abs_to.exists() {
+                bail!("Destination `{clean_to_input}` already exists");
+            }
+            if let Some(parent) = abs_to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(&abs_from, &abs_to)?;
+            let count = self.require_vault_mut()?.rewrite_source_citations_on_move(
+                &clean_from_input,
+                &clean_to_input,
+                false,
+                "explorer-move",
+            )?;
+            if self.active_file_path == clean_from_input {
+                self.active_file_path = clean_to_input;
+            }
+            count
+        } else {
+            let (from_sub, abs_from) = Vault::resolve_source_dir_in_root(&root, &clean_from_input)?;
+            if from_sub.is_empty() {
+                bail!("Cannot move or rename the project root directory");
+            }
+            if !abs_from.is_dir() {
+                bail!("Source entry `{from_rel}` does not exist");
+            }
+            let (to_sub, abs_to) = Vault::resolve_source_dir_in_root(&root, &clean_to_input)?;
+            if to_sub.is_empty() {
+                bail!("Target folder path cannot be the project root directory");
+            }
+            if from_sub == to_sub {
+                return self.snapshot_state();
+            }
+            if to_sub.starts_with(&format!("{from_sub}/")) {
+                bail!(
+                    "Cannot move folder `sources/{from_sub}` into its own subfolder `sources/{to_sub}`"
+                );
+            }
+            if abs_to.exists() {
+                bail!("Destination `sources/{to_sub}` already exists");
+            }
+            if let Some(parent) = abs_to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(&abs_from, &abs_to)?;
+            let old_source_rel = format!("sources/{from_sub}");
+            let new_source_rel = format!("sources/{to_sub}");
+            let count = self.require_vault_mut()?.rewrite_source_citations_on_move(
+                &old_source_rel,
+                &new_source_rel,
+                true,
+                "explorer-move",
+            )?;
+            let old_prefix = format!("{old_source_rel}/");
+            if self.active_file_path.starts_with(&old_prefix) {
+                let tail = &self.active_file_path[old_source_rel.len()..];
+                self.active_file_path = format!("{new_source_rel}{tail}");
+            }
+            count
+        };
+
+        if rewritten_cases > 0 {
+            let show_overlay = self.show_what_if_overlay;
+            self.current_scene = self
+                .require_vault_mut()?
+                .compute_layout(show_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.mutations += 1;
+        }
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// Moves a source file/folder, case `.md`, or principles `.md` to the OS Trash (or
+    /// `$KEYSTAVE_TRASH_DIR` when overridden in automated tests) instead of `unlink`ing permanently.
+    pub fn trash_vault_entry(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
+        let clean_rel = normalize_rel_path_slashes(rel_path);
+        if clean_rel.is_empty() || clean_rel == "sources" {
+            bail!("Cannot move the project root directory to Trash");
+        }
+
+        let (abs_target, canonical_rel, is_indexed_doc) =
+            if let Ok(resolved_file) = Vault::resolve_rel_path_in_root(&root, &clean_rel) {
+                if resolved_file.is_file() {
+                    let is_indexed =
+                        clean_rel.starts_with("cases/") || clean_rel.starts_with("principles/");
+                    (resolved_file, clean_rel.clone(), is_indexed)
+                } else if clean_rel.starts_with("sources/") {
+                    let (sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, &clean_rel)?;
+                    if sub.is_empty() || !abs_dir.is_dir() {
+                        bail!("Entry `{clean_rel}` does not exist");
+                    }
+                    (abs_dir, format!("sources/{sub}"), false)
+                } else {
+                    bail!("Document `{clean_rel}` does not exist");
+                }
+            } else {
+                let (sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, &clean_rel)?;
+                if sub.is_empty() {
+                    bail!("Cannot move the project root directory to Trash");
+                }
+                if !abs_dir.is_dir() {
+                    bail!("Entry `{clean_rel}` does not exist");
+                }
+                (abs_dir, format!("sources/{sub}"), false)
+            };
+
+        move_path_to_trash(&abs_target)?;
+
+        if is_indexed_doc {
+            let show_overlay = self.show_what_if_overlay;
+            let vault = self.require_vault_mut()?;
+            vault.sync_all()?;
+            self.current_scene = vault.compute_layout(show_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.mutations += 1;
+        }
+
+        let dir_prefix = format!("{canonical_rel}/");
+        if self.active_file_path == canonical_rel || self.active_file_path.starts_with(&dir_prefix)
+        {
+            self.active_file_path = default_active_file(self.require_vault()?);
+        }
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// Copies external OS files or folders dropped from Finder / Explorer into `target_dir` under
+    /// `<project_dir>`, skipping hidden metadata (`.git`, `.DS_Store`, `.keystave`) and refusing
+    /// silent overwrites.
+    pub fn import_external_paths_to_source_dir(
+        &mut self,
+        external_paths: &[PathBuf],
+        target_dir: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        if external_paths.is_empty() {
+            bail!("No external files or folders provided");
+        }
+        let root = self.require_vault()?.root().to_path_buf();
+        let (_clean_sub, dest_dir) = Vault::resolve_source_dir_in_root(&root, target_dir)?;
+        fs::create_dir_all(&dest_dir)?;
+
+        let canon_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let mut first_imported_source: Option<String> = None;
+
+        for src in external_paths {
+            if !src.exists() {
+                bail!("Source path does not exist: {}", src.display());
+            }
+            let Some(file_name) = src.file_name() else {
+                continue;
+            };
+            let name_str = file_name.to_string_lossy();
+            if name_str.starts_with('.') {
+                continue;
+            }
+            let canon_src = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+            if canon_root.starts_with(&canon_src) {
+                bail!(
+                    "Cannot import `{}` into a directory inside itself",
+                    src.display()
+                );
+            }
+            let dst = dest_dir.join(file_name);
+            if same_path(&canon_src, &dst) {
+                continue;
+            }
+            if dst.exists() {
+                bail!("`{name_str}` already exists in the target folder");
+            }
+            copy_external_entry_filtered(&canon_src, &dst, &root, &mut first_imported_source)?;
+        }
+
+        if let Some(first_rel) = first_imported_source {
+            self.active_file_path = first_rel;
+        }
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 17: Distills raw prose or excerpts from a `sources/...` manuscript into structured
     /// `[fact]` / `[note]` / `[decision]` nodes in `cases/<case_id>.md` with an automatic `- @source:` link.
     pub fn extract_from_source_to_case(
         &mut self,
@@ -1514,12 +2110,14 @@ impl WorkbenchController {
         raw_excerpt: Option<String>,
         line_range: Option<String>,
     ) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
         // The named source, else the open one, else the vault's first; a vault without source
         // notes has nothing to cite, so the write is refused rather than citing a sample note.
         let resolved_source_path = match source_path.filter(|s| !s.trim().is_empty()) {
-            Some(path) => path,
+            Some(path) => normalize_rel_path_slashes(&path),
             None if self.active_file_path.starts_with("sources/") => self.active_file_path.clone(),
-            None => list_markdown_files_in_vault(&self.vault)
+            None => list_markdown_files_and_dirs_in_vault(self.require_vault()?)
+                .0
                 .into_iter()
                 .find(|f| f.kind == "source")
                 .map(|f| f.rel_path)
@@ -1528,6 +2126,8 @@ impl WorkbenchController {
 
         let clean_source_path = if resolved_source_path.starts_with("sources/") {
             resolved_source_path
+        } else if Vault::is_supported_source_extension(Path::new(&resolved_source_path)) {
+            format!("sources/{resolved_source_path}")
         } else {
             format!(
                 "sources/{}.md",
@@ -1537,7 +2137,7 @@ impl WorkbenchController {
             )
         };
 
-        let abs_source = self.vault.root().join(&clean_source_path);
+        let abs_source = Vault::resolve_rel_path_in_root(&root, &clean_source_path)?;
         let source_raw = fs::read_to_string(&abs_source).unwrap_or_default();
         let source_title =
             extract_title_from_md(&source_raw).unwrap_or_else(|| clean_source_path.clone());
@@ -1595,8 +2195,10 @@ impl WorkbenchController {
             .unwrap_or_else(|| "#L1-L15".to_string());
 
         let citation = format!("{clean_source_path}{range_suffix} \"{source_title}\"");
+        let show_overlay = self.show_what_if_overlay;
 
-        let upsert = self.vault.extract_source_into_case(
+        let vault = self.require_vault_mut()?;
+        let upsert = vault.extract_source_into_case(
             &target_case,
             Some("从来源手稿提炼 (Distilled from Sources)".to_string()),
             &excerpt_text,
@@ -1604,9 +2206,10 @@ impl WorkbenchController {
             &local_today(),
             "source-distiller",
         )?;
+        let next_scene = vault.compute_layout(show_overlay, true)?;
 
         self.active_file_path = upsert.file_path;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1625,48 +2228,81 @@ impl WorkbenchController {
     }
 
     /// Brings edits made outside Keystave (another editor, `git pull`, a file manager) into the
-    /// workbench. `paths` come from `keystave_core::VaultWatcher`; when one is a document of the
-    /// active project, re-indexes the project (`Vault::sync_all`, which also forgets deleted
-    /// documents), recomputes the scene, and moves off an open document that was deleted. Other
-    /// projects sync when they are switched to, and `sources/` notes are read from disk by every
-    /// snapshot. Returns whether the index changed; the HUD's 2 s snapshot poll shows it.
+    /// workbench. `paths` come from `keystave_core::VaultWatcher`; when one is an indexed case or
+    /// principles document of the active project, re-indexes (`Vault::sync_all`), recomputes the
+    /// scene, and moves off an open document that was deleted. External changes to source notes or
+    /// source subdirectories bump `revisions.files` so the HUD refreshes the nested file tree.
     pub fn sync_external_changes(&mut self, paths: &[PathBuf]) -> Result<bool> {
-        let root = self.vault.root().to_path_buf();
-        let indexed_dirs = ["cases", "principles"];
+        let Some(ref mut vault) = self.vault else {
+            return Ok(false);
+        };
+        let root = vault.root().to_path_buf();
+        let canon_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         let mut touches_active_sources = false;
-        let touches_active_index = paths.iter().any(|path| {
-            // The file may be gone; resolve its folder, which still exists for a deletion.
+        let mut touches_active_index = false;
+
+        for path in paths {
             let resolved = path
                 .parent()
                 .and_then(|dir| fs::canonicalize(dir).ok())
                 .zip(path.file_name())
                 .map(|(dir, name)| dir.join(name))
                 .unwrap_or_else(|| path.clone());
-            let first = resolved
-                .strip_prefix(&root)
-                .ok()
-                .and_then(|rel| rel.components().next())
-                .and_then(|first| first.as_os_str().to_str());
-            if first == Some("sources") {
-                touches_active_sources = true;
+            let rel = resolved
+                .strip_prefix(&canon_root)
+                .or_else(|_| resolved.strip_prefix(&root))
+                .ok();
+            let Some(rel) = rel else {
+                continue;
+            };
+            let comps: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            if comps.is_empty() {
+                continue;
             }
-            first.is_some_and(|f| indexed_dirs.contains(&f))
-        });
+            if comps[0] == ".keystave" {
+                if comps.len() == 3
+                    && (comps[1] == "cases" || comps[1] == "principles")
+                    && comps[2].ends_with(".md")
+                    && !comps[2].starts_with('.')
+                {
+                    touches_active_index = true;
+                }
+                continue;
+            }
+            if comps.iter().any(|c| c.starts_with('.')) {
+                continue;
+            }
+            touches_active_sources = true;
+        }
+
         if touches_active_sources {
             self.revisions.files += 1;
+            let open_gone = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
+                .map(|p| !p.exists())
+                .unwrap_or(true);
+            if open_gone && self.active_file_path.starts_with("sources/") {
+                self.active_file_path = default_active_file(vault);
+            }
         }
         if !touches_active_index {
             return Ok(false);
         }
 
-        let (cases, principles) = self.vault.sync_all()?;
+        let (cases, principles) = vault.sync_all()?;
         if cases + principles == 0 {
             return Ok(false);
         }
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
-        if !root.join(&self.active_file_path).exists() {
-            self.active_file_path = default_active_file(&self.vault);
+        let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+        let open_gone = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
+            .map(|p| !p.exists())
+            .unwrap_or(true);
+        if open_gone {
+            self.active_file_path = default_active_file(vault);
         }
+        self.current_scene = next_scene;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1685,9 +2321,11 @@ impl WorkbenchController {
             .iter()
             .map(|n| n.node_id.clone())
             .collect();
+        let show_overlay = self.show_what_if_overlay;
 
-        self.vault.sync_file(rel_path)?;
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        let vault = self.require_vault_mut()?;
+        vault.sync_file(rel_path)?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -1725,11 +2363,13 @@ impl WorkbenchController {
         base_url: &str,
         api_key: Option<&str>,
     ) -> RouterSection {
-        let is_primary = self.vault.root() == self.primary_root;
-        let existing = if scope == "project" && !is_primary {
-            self.vault.config().router.clone()
-        } else {
-            Vault::read_router_config_from_root(&self.primary_root)
+        let distinct_project = self
+            .vault
+            .as_ref()
+            .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
+        let existing = match (scope, distinct_project) {
+            ("project", Some(vault)) => vault.config().router.clone(),
+            _ => Vault::read_router_config_from_ks_dir(&self.home_dir),
         };
         let api_key = api_key.filter(|key| !key.trim().is_empty());
         let same_endpoint = provider_protocol(&existing.provider) == provider_protocol(provider)
@@ -1750,21 +2390,25 @@ impl WorkbenchController {
 
     /// Returns `(global, project, project_override_enabled, effective)` router sections.
     fn resolve_router_sections(&self) -> (RouterSection, RouterSection, bool, RouterSection) {
-        let mut global_config = Vault::read_router_config_from_root(&self.primary_root);
+        let mut global_config = Vault::read_router_config_from_ks_dir(&self.home_dir);
         global_config.override_global = false;
         global_config.models = global_config.normalized_models();
 
-        let is_primary = self.vault.root() == self.primary_root;
-        let mut project_config = if is_primary {
-            let mut cfg = global_config.clone();
-            cfg.override_global = false;
-            cfg
-        } else {
-            self.vault.config().router.clone()
+        let distinct_project = self
+            .vault
+            .as_ref()
+            .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
+        let mut project_config = match distinct_project {
+            Some(vault) => vault.config().router.clone(),
+            None => {
+                let mut cfg = global_config.clone();
+                cfg.override_global = false;
+                cfg
+            }
         };
         project_config.models = project_config.normalized_models();
 
-        let project_override_enabled = !is_primary && project_config.override_global;
+        let project_override_enabled = distinct_project.is_some() && project_config.override_global;
         let effective_config = if project_override_enabled {
             project_config.clone()
         } else {
@@ -1801,8 +2445,8 @@ impl WorkbenchController {
         }
     }
 
-    /// IPC 18: Updates Global App-Level BYOK `[router]` config or optional Per-Project Override in `.keystave/config.toml`.
-    /// `api_key: None` keeps the stored key when provider and base URL are unchanged (see `retained_api_key`).
+    /// IPC 18: Updates Global App-Level BYOK `[router]` config in `home_dir/config.toml` or
+    /// optional Per-Project Override in `<project_dir>/.keystave/config.toml`.
     #[allow(clippy::too_many_arguments)]
     pub fn configure_byok_provider(
         &mut self,
@@ -1842,15 +2486,16 @@ impl WorkbenchController {
         } else {
             base_url.trim().to_string()
         };
-        let is_primary = self.vault.root() == self.primary_root;
 
-        if scope == "project" && !is_primary {
-            let clean_key = retained_api_key(
-                &self.vault.config().router,
-                &clean_provider,
-                &clean_url,
-                api_key,
-            );
+        let is_distinct_project = self
+            .vault
+            .as_ref()
+            .is_some_and(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
+
+        if scope == "project" && is_distinct_project {
+            let vault = self.require_vault_mut()?;
+            let clean_key =
+                retained_api_key(&vault.config().router, &clean_provider, &clean_url, api_key);
             let proj_router = RouterSection {
                 enabled,
                 provider: clean_provider,
@@ -1861,10 +2506,10 @@ impl WorkbenchController {
                 api_key_env: String::new(),
                 override_global,
             };
-            self.vault.set_router_config(proj_router)?;
+            vault.set_router_config(proj_router)?;
         } else {
             let clean_key = retained_api_key(
-                &Vault::read_router_config_from_root(&self.primary_root),
+                &Vault::read_router_config_from_ks_dir(&self.home_dir),
                 &clean_provider,
                 &clean_url,
                 api_key,
@@ -1879,15 +2524,18 @@ impl WorkbenchController {
                 api_key_env: String::new(),
                 override_global: false,
             };
-            Vault::write_router_config_to_root(
-                &self.primary_root,
-                &self.vault.config().vault,
-                &global_router,
-            )?;
-            if is_primary || !self.vault.config().router.override_global {
-                let mut synced = global_router;
-                synced.override_global = false;
-                let _ = self.vault.set_router_config(synced);
+            let vault_section = self
+                .vault
+                .as_ref()
+                .map(|v| v.config().vault.clone())
+                .unwrap_or_default();
+            Vault::write_router_config_to_ks_dir(&self.home_dir, &vault_section, &global_router)?;
+            if let Some(ref mut vault) = self.vault {
+                if !is_distinct_project || !vault.config().router.override_global {
+                    let mut synced = global_router;
+                    synced.override_global = false;
+                    let _ = vault.set_router_config(synced);
+                }
             }
         }
 
@@ -1896,14 +2544,29 @@ impl WorkbenchController {
     }
 
     pub fn resolve_system_tray_snapshot(&self) -> SystemTrayStatusSnapshot {
-        let canon_primary =
-            fs::canonicalize(&self.primary_root).unwrap_or_else(|_| self.primary_root.clone());
-        let vault_path_str = canon_primary.to_string_lossy().to_string();
+        let vault_path_str = self
+            .active_project_root()
+            .map(|r| {
+                fs::canonicalize(r)
+                    .unwrap_or_else(|_| r.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default();
         let is_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
         let rules_project = if self.mcp_project_scope == "all" {
-            &self.active_project_id
+            if self.active_project_id.is_empty() {
+                "default"
+            } else {
+                &self.active_project_id
+            }
         } else {
             &self.mcp_project_scope
+        };
+        let stdio_cmd = if vault_path_str.is_empty() {
+            "keystave-desktop-tauri --mcp".to_string()
+        } else {
+            format!("keystave-desktop-tauri --mcp --vault \"{vault_path_str}\"")
         };
         SystemTrayStatusSnapshot {
             tray_icon_visible: true,
@@ -1916,10 +2579,8 @@ impl WorkbenchController {
             tray_menu_show_status: self.tray_menu_show_status,
             gpu_rendering_suspended: is_headless,
             builtin_mcp_active: true,
-            mcp_vault_path: vault_path_str.clone(),
-            builtin_mcp_stdio_cmd: format!(
-                "keystave-desktop-tauri --mcp --vault \"{vault_path_str}\""
-            ),
+            mcp_vault_path: vault_path_str,
+            builtin_mcp_stdio_cmd: stdio_cmd,
             builtin_mcp_http_endpoint: format!("http://127.0.0.1:{}/api/mcp", self.http_port),
             mcp_call_count: self.mcp_call_count,
             last_mcp_tool: self.last_mcp_tool.clone(),
@@ -1929,18 +2590,20 @@ impl WorkbenchController {
     }
 
     /// IPC 19: Switches the Desktop Application between Full Workbench (`"workbench"`) and
-    /// Lightweight Background Mode (`"headless_mcp"`, releasing Desktop Window & WebView while keeping System Tray & MCP active).
+    /// Lightweight Background Mode (`"headless_mcp"`).
     pub fn set_app_runtime_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
         let next_mode = AppRuntimeMode::from_input(mode);
         let was_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
         self.runtime_mode = next_mode;
         self.revisions.tray += 1;
         if was_headless && next_mode == AppRuntimeMode::Workbench {
-            let _ = self.vault.sync_all();
-            self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
-            self.revisions.scene += 1;
-            self.revisions.files += 1;
-            self.revisions.mutations += 1;
+            if let Some(ref mut vault) = self.vault {
+                let _ = vault.sync_all();
+                self.current_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+                self.revisions.scene += 1;
+                self.revisions.files += 1;
+                self.revisions.mutations += 1;
+            }
         }
         self.snapshot_state()
     }
@@ -1963,23 +2626,20 @@ impl WorkbenchController {
     }
 
     /// IPC 19E: Switches the active project's epistemic domain mode to a built-in
-    /// (`keystave_core::BUILTIN_MODE_IDS`) or a custom `.keystave/modes/<id>.yml`; any other id is
-    /// refused rather than stored as a different mode.
+    /// (`keystave_core::BUILTIN_MODE_IDS`) or a custom `.keystave/modes/<id>.yml`.
     pub fn set_active_project_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
         let valid_mode = mode.trim();
-        ModeSchema::require_known(self.vault.root(), valid_mode)?;
-        let meta = read_project_summary(
-            self.vault.root(),
-            &self.active_project_id,
-            &self.active_project_id,
-        );
+        let root = self.require_vault()?.root().to_path_buf();
+        ModeSchema::require_known(&root, valid_mode)?;
+        let meta = read_project_summary(&root, &self.active_project_id, &self.active_project_id);
         let _ = write_project_meta_json(
-            self.vault.root(),
+            &root,
             &self.active_project_id,
             &meta.name,
             valid_mode,
             &meta.description,
         );
+        let _ = register_project_in_home(&self.home_dir, &root);
         self.revisions.config += 1;
         self.revisions.files += 1;
         self.snapshot_state()
@@ -1987,8 +2647,10 @@ impl WorkbenchController {
 
     /// IPC 19F: Rebuilds the active project's SQLite index from `.md` files (`ks rebuild` equivalent) from the System Tray.
     pub fn rebuild_active_vault_index(&mut self) -> Result<WorkbenchHudSnapshot> {
-        let _ = self.vault.rebuild();
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        let _ = vault.rebuild();
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
         self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
@@ -2006,8 +2668,8 @@ impl WorkbenchController {
                 let _ = self.switch_project(trimmed);
             }
         }
-        let _ = write_workspace_mcp_tray_config(
-            &self.primary_root,
+        let _ = write_mcp_tray_config_in_home(
+            &self.home_dir,
             &self.mcp_project_scope,
             Some(&self.active_project_id),
             &self.tray_icon_status_mode,
@@ -2047,8 +2709,8 @@ impl WorkbenchController {
                 }
             }
         }
-        let _ = write_workspace_mcp_tray_config(
-            &self.primary_root,
+        let _ = write_mcp_tray_config_in_home(
+            &self.home_dir,
             &self.mcp_project_scope,
             Some(&self.active_project_id),
             &self.tray_icon_status_mode,
@@ -2059,8 +2721,8 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 20: Dispatches a built-in Headless MCP JSON-RPC 2.0 request (`initialize`, `ping`, `tools/list`, `tools/call`)
-    /// directly against the active or Agent-selected project's Vault while updating System Tray telemetry and scene layout.
+    /// IPC 20: Dispatches a built-in Headless MCP JSON-RPC 2.0 request directly against the active
+    /// or Agent-selected project's Vault while updating System Tray telemetry and scene layout.
     pub fn dispatch_builtin_mcp_rpc(
         &mut self,
         rpc_payload: Value,
@@ -2087,45 +2749,78 @@ impl WorkbenchController {
             method.clone()
         };
 
-        let _ = write_workspace_mcp_tray_config(
-            &self.primary_root,
+        let _ = write_mcp_tray_config_in_home(
+            &self.home_dir,
             &self.mcp_project_scope,
             Some(&self.active_project_id),
             &self.tray_icon_status_mode,
             self.tray_menu_show_status,
         );
 
-        // One permission for every project (primary root).
+        // If no project was active yet, check if one was registered externally (e.g. via `ks init`).
+        if self.vault.is_none() {
+            let entries = read_registered_projects_in_home(&self.home_dir);
+            if let Some(first_valid) = entries
+                .into_iter()
+                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+            {
+                let _ = self.switch_project(&first_valid.project_id);
+            }
+        }
+
+        let Some(ref mut vault) = self.vault else {
+            let resp = handle_no_active_project_mcp_rpc(&rpc_payload);
+            self.mcp_call_count += 1;
+            self.last_mcp_tool = Some(tool_label);
+            self.last_mcp_agent = Some(channel);
+            self.revisions.tray += 1;
+            let snapshot = self.snapshot_state()?;
+            return Ok(BuiltinMcpDispatchResult {
+                rpc_response: serde_json::to_value(resp)?,
+                snapshot,
+            });
+        };
+
         let opts = McpCallOptions {
             channel: &channel,
             permission: McpPermission::parse(&self.mcp_permission)
                 .unwrap_or(McpPermission::AllowWrites),
         };
-        let resp = handle_rpc_value_with_options(&mut self.vault, &rpc_payload, &opts);
+        let resp = handle_rpc_value_with_options(vault, &rpc_payload, &opts);
 
-        let vault_pid = resolve_vault_project_id(&self.primary_root, self.vault.root());
-        if vault_pid != self.active_project_id {
-            self.active_project_id = vault_pid;
-            self.active_branch_id = "main".to_string();
-            self.active_file_path = default_active_file(&self.vault);
-            self.view.set_scrubber_timestamp(None);
-            self.view.set_highlighted_entity(None);
-            self.bump_all_revisions();
-        }
+        let current_root = vault.root().to_path_buf();
+        let entries = read_registered_projects_in_home(&self.home_dir);
+        let vault_pid = entries
+            .iter()
+            .find(|e| same_path(Path::new(&e.path), &current_root))
+            .map(|e| e.project_id.clone())
+            .unwrap_or_else(|| resolve_vault_project_id_from_root(&current_root));
 
         let is_write_mcp_tool = method == "tools/call"
             && !matches!(tool_label.as_str(), "keystave_recall" | "keystave_overview");
+
+        if vault_pid != self.active_project_id {
+            let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+            let next_default_file = default_active_file(vault);
+            self.active_project_id = vault_pid;
+            self.active_branch_id = "main".to_string();
+            self.active_file_path = next_default_file;
+            self.current_scene = next_scene;
+            self.view.set_scrubber_timestamp(None);
+            self.view.set_highlighted_entity(None);
+            self.reload_canvas_themes();
+            self.bump_all_revisions();
+        } else if is_write_mcp_tool {
+            self.current_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.files += 1;
+            self.revisions.mutations += 1;
+        }
 
         self.mcp_call_count += 1;
         self.last_mcp_tool = Some(tool_label);
         self.last_mcp_agent = Some(channel);
         self.revisions.tray += 1;
-        if is_write_mcp_tool {
-            self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
-            self.revisions.scene += 1;
-            self.revisions.files += 1;
-            self.revisions.mutations += 1;
-        }
         let snapshot = self.snapshot_state()?;
 
         Ok(BuiltinMcpDispatchResult {
@@ -2162,25 +2857,31 @@ impl WorkbenchController {
 
     fn sync_external_project_and_safety(&mut self) -> Result<()> {
         self.refresh_canvas_themes();
-        let (_, persisted_active_pid, _, _) = read_workspace_mcp_tray_config(&self.primary_root);
+        let (_, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&self.home_dir);
         if let Some(ext_pid) = persisted_active_pid {
-            if ext_pid != self.active_project_id {
-                let ext_root = resolve_project_vault_root(&self.primary_root, &ext_pid);
-                if ext_root.join(".keystave").exists() {
-                    if let Ok(mut next_vault) = Vault::open(&ext_root) {
-                        let _ = next_vault.sync_all();
-                        if let Ok(next_scene) =
-                            next_vault.compute_layout(self.show_what_if_overlay, true)
-                        {
-                            self.active_project_id = ext_pid;
-                            self.active_file_path = default_active_file(&next_vault);
-                            self.vault = next_vault;
-                            self.current_scene = next_scene;
-                            self.active_branch_id = "main".to_string();
-                            self.view.set_scrubber_timestamp(None);
-                            self.view.set_highlighted_entity(None);
-                            self.last_safety_sync = Instant::now();
-                            self.bump_all_revisions();
+            if !ext_pid.is_empty() && ext_pid != self.active_project_id {
+                if let Some(ext_root) = resolve_project_root_in_home(
+                    &self.home_dir,
+                    &ext_pid,
+                    self.active_project_root(),
+                ) {
+                    if is_initialized_vault_dir(&ext_root) {
+                        if let Ok(mut next_vault) = Vault::open(&ext_root) {
+                            let _ = next_vault.sync_all();
+                            if let Ok(next_scene) =
+                                next_vault.compute_layout(self.show_what_if_overlay, true)
+                            {
+                                self.active_project_id = ext_pid;
+                                self.active_file_path = default_active_file(&next_vault);
+                                self.vault = Some(next_vault);
+                                self.current_scene = next_scene;
+                                self.active_branch_id = "main".to_string();
+                                self.view.set_scrubber_timestamp(None);
+                                self.view.set_highlighted_entity(None);
+                                self.last_safety_sync = Instant::now();
+                                self.reload_canvas_themes();
+                                self.bump_all_revisions();
+                            }
                         }
                     }
                 }
@@ -2189,13 +2890,15 @@ impl WorkbenchController {
         // Low-frequency 30s safety sync (external edits arrive via VaultWatcher; poll path never runs sync_all every 2s).
         if self.last_safety_sync.elapsed() >= SAFETY_SYNC_INTERVAL {
             self.last_safety_sync = Instant::now();
-            if let Ok((c_changed, p_changed)) = self.vault.sync_all() {
-                if c_changed > 0 || p_changed > 0 {
-                    self.current_scene =
-                        self.vault.compute_layout(self.show_what_if_overlay, true)?;
-                    self.revisions.scene += 1;
-                    self.revisions.files += 1;
-                    self.revisions.mutations += 1;
+            if let Some(ref mut vault) = self.vault {
+                if let Ok((c_changed, p_changed)) = vault.sync_all() {
+                    if c_changed > 0 || p_changed > 0 {
+                        self.current_scene =
+                            vault.compute_layout(self.show_what_if_overlay, true)?;
+                        self.revisions.scene += 1;
+                        self.revisions.files += 1;
+                        self.revisions.mutations += 1;
+                    }
                 }
             }
         }
@@ -2210,19 +2913,46 @@ impl WorkbenchController {
 
     pub fn snapshot_state(&mut self) -> Result<WorkbenchHudSnapshot> {
         self.sync_external_project_and_safety()?;
-        let vault_files = list_markdown_files_in_vault(&self.vault);
-        if !vault_files
-            .iter()
-            .any(|f| f.rel_path == self.active_file_path)
-        {
-            if let Some(first) = vault_files.first() {
-                self.active_file_path = first.rel_path.clone();
-            }
-        }
-        let active_abs = self.vault.root().join(&self.active_file_path);
-        let active_file_content = fs::read_to_string(&active_abs).unwrap_or_default();
 
-        let overview = self.vault.overview()?;
+        let (
+            has_active_project,
+            active_project_root,
+            vault_files,
+            source_dirs,
+            active_file_content,
+            overview,
+        ) = if let Some(ref vault) = self.vault {
+            let root = vault.root().to_path_buf();
+            let root_str = fs::canonicalize(&root)
+                .unwrap_or_else(|_| root.clone())
+                .to_string_lossy()
+                .into_owned();
+            let (files, dirs) = list_markdown_files_and_dirs_in_vault(vault);
+            if !files.iter().any(|f| f.rel_path == self.active_file_path) {
+                if let Some(first) = files.first() {
+                    self.active_file_path = first.rel_path.clone();
+                } else if self.active_file_path.is_empty() {
+                    self.active_file_path = format!("cases/{INBOX_CASE_ID}.md");
+                }
+            }
+            let content = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
+                .ok()
+                .and_then(|abs| fs::read_to_string(&abs).ok())
+                .unwrap_or_default();
+            let ov = vault.overview()?;
+            (true, root_str, files, dirs, content, ov)
+        } else {
+            self.active_file_path.clear();
+            (
+                false,
+                String::new(),
+                Vec::new(),
+                Vec::new(),
+                String::new(),
+                empty_overview_response(),
+            )
+        };
+
         let entity_names = self.current_scene.entity_ribbons.keys().cloned().collect();
         let latest_frame = if self.runtime_mode == AppRuntimeMode::HeadlessMcp {
             let mut suspended = self.last_frame.clone();
@@ -2235,11 +2965,13 @@ impl WorkbenchController {
             self.last_frame = frame.clone();
             frame
         };
-        let projects = list_workspace_projects(&self.primary_root);
+        let projects = list_projects_in_home(&self.home_dir, self.active_project_root());
         let byok = self.resolve_byok_snapshot();
         let system_tray = self.resolve_system_tray_snapshot();
 
         Ok(WorkbenchHudSnapshot {
+            has_active_project,
+            active_project_root,
             active_project_id: self.active_project_id.clone(),
             projects,
             active_dimension: self.view.camera.active_dimension,
@@ -2251,6 +2983,7 @@ impl WorkbenchController {
             active_file_path: self.active_file_path.clone(),
             active_file_content,
             vault_files,
+            source_dirs,
             overview,
             entity_names,
             latest_frame,
@@ -2274,7 +3007,7 @@ pub fn write_project_meta_json(
 ) -> Result<()> {
     let ks_dir = project_root.join(".keystave");
     fs::create_dir_all(&ks_dir)?;
-    let meta = serde_json::json!({
+    let meta = json!({
         "project_id": project_id,
         "name": name,
         "mode": mode,
@@ -2287,62 +3020,460 @@ pub fn write_project_meta_json(
     Ok(())
 }
 
-fn validate_safe_rel_path(rel_path: &str) -> Result<()> {
-    if rel_path.contains("..")
-        || (!rel_path.starts_with("cases/")
-            && !rel_path.starts_with("principles/")
-            && !rel_path.starts_with("sources/"))
-        || !rel_path.ends_with(".md")
-    {
-        bail!("Invalid vault markdown path: {rel_path}");
+fn empty_scene_layout() -> SceneLayout {
+    SceneLayout {
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        entity_ribbons: BTreeMap::new(),
+        compute_elapsed_micros: 0,
+    }
+}
+
+fn empty_overview_response() -> OverviewResponse {
+    OverviewResponse {
+        total_cases: 0,
+        active_nodes: 0,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        tracks: Vec::new(),
+        cases: Vec::new(),
+        top_entities: Vec::new(),
+        branches: vec!["main".to_string()],
+        what_if_details: Vec::new(),
+        recent_mutations: Vec::new(),
+        mcp_project_scope: None,
+        active_project_id: None,
+        available_projects: Vec::new(),
+        unknown_modes: Vec::new(),
+    }
+}
+
+fn combined_themes_signature(home_dir: &Path, active_vault_root: Option<&Path>) -> String {
+    let home_sig = themes_ks_dir_signature(home_dir);
+    match active_vault_root {
+        Some(vr) if !same_path(home_dir, &vr.join(".keystave")) => {
+            format!("{home_sig}|{}", themes_dir_signature(vr))
+        }
+        _ => home_sig,
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn is_forbidden_ks_config_dir(home_dir: &Path, candidate: &Path) -> bool {
+    if same_path(home_dir, candidate) {
+        return true;
+    }
+    candidate
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy() == ".keystave")
+}
+
+fn normalize_rel_path_slashes(raw: &str) -> String {
+    raw.trim()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_string()
+}
+
+fn sanitize_source_segment(seg: &str) -> Result<String> {
+    let trimmed = seg.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.starts_with('.') {
+        bail!("Invalid source filename or folder segment `{seg}`");
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('-').trim().to_string();
+    if cleaned.is_empty() || cleaned.starts_with('.') {
+        bail!("Invalid source filename or folder segment `{seg}`");
+    }
+    Ok(cleaned)
+}
+
+fn build_safe_source_rel_path(
+    root: &Path,
+    source_id: &str,
+    parent_dir: Option<&str>,
+) -> Result<String> {
+    let mut base_dir = if let Some(dir) = parent_dir.filter(|d| !d.trim().is_empty()) {
+        let (sub, _) = Vault::resolve_source_dir_in_root(root, dir)?;
+        sub
+    } else {
+        String::new()
+    };
+
+    let raw_norm = normalize_rel_path_slashes(source_id);
+    let raw_sub = raw_norm.strip_prefix("sources/").unwrap_or(&raw_norm);
+    let parts: Vec<&str> = raw_sub
+        .split('/')
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    let (extra_dirs, leaf_raw) = if parts.is_empty() {
+        (&[][..], "source-note")
+    } else {
+        (&parts[..parts.len() - 1], parts[parts.len() - 1])
+    };
+
+    for seg in extra_dirs {
+        let clean_seg = sanitize_source_segment(seg)?;
+        if base_dir.is_empty() {
+            base_dir = clean_seg;
+        } else {
+            base_dir = format!("{base_dir}/{clean_seg}");
+        }
+    }
+
+    let clean_leaf =
+        sanitize_source_segment(leaf_raw).unwrap_or_else(|_| "source-note".to_string());
+    let file_name = if Vault::is_supported_source_extension(Path::new(&clean_leaf)) {
+        clean_leaf
+    } else {
+        format!("{clean_leaf}.md")
+    };
+
+    let rel_path = if base_dir.is_empty() {
+        format!("sources/{file_name}")
+    } else {
+        format!("sources/{base_dir}/{file_name}")
+    };
+    let _ = Vault::resolve_rel_path_in_root(root, &rel_path)?;
+    Ok(rel_path)
+}
+
+fn move_path_to_trash(abs_target: &Path) -> Result<()> {
+    if let Some(trash_override) = std::env::var_os("KEYSTAVE_TRASH_DIR") {
+        let trash_dir = PathBuf::from(trash_override);
+        if !trash_dir.as_os_str().is_empty() {
+            fs::create_dir_all(&trash_dir)?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default();
+            let name = abs_target
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "trashed".to_string());
+            let dest = trash_dir.join(format!("{stamp}-{name}"));
+            if fs::rename(abs_target, &dest).is_err() {
+                copy_dir_or_file_raw(abs_target, &dest)?;
+                if abs_target.is_dir() {
+                    fs::remove_dir_all(abs_target)?;
+                } else {
+                    fs::remove_file(abs_target)?;
+                }
+            }
+            return Ok(());
+        }
+    }
+    trash::delete(abs_target).map_err(|err| {
+        anyhow::anyhow!(
+            "Failed to move `{}` to the system Trash: {err}",
+            abs_target.display()
+        )
+    })
+}
+
+fn copy_dir_or_file_raw(src: &Path, dst: &Path) -> Result<()> {
+    if src.is_dir() {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_dir_or_file_raw(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src, dst)?;
     }
     Ok(())
+}
+
+fn copy_external_entry_filtered(
+    src: &Path,
+    dst: &Path,
+    vault_root: &Path,
+    first_imported_source: &mut Option<String>,
+) -> Result<()> {
+    if src.is_dir() {
+        fs::create_dir_all(dst)?;
+        let mut entries: Vec<_> = fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            copy_external_entry_filtered(
+                &entry.path(),
+                &dst.join(name),
+                vault_root,
+                first_imported_source,
+            )?;
+        }
+    } else if src.is_file() {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src, dst)?;
+        if first_imported_source.is_none() {
+            if let Some(rel) = Vault::rel_path_from_abs(vault_root, dst) {
+                if rel.starts_with("sources/") {
+                    *first_imported_source = Some(rel);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn handle_no_active_project_mcp_rpc(payload: &Value) -> JsonRpcResponse {
+    let id = payload.get("id").cloned().unwrap_or_else(|| json!(1));
+    let Some(method) = payload.get("method").and_then(Value::as_str) else {
+        return JsonRpcResponse {
+            jsonrpc: "2.0",
+            id,
+            result: None,
+            error: Some(JsonRpcError {
+                code: -32600,
+                message: "Invalid Request: missing `method` field".to_string(),
+                data: None,
+            }),
+        };
+    };
+    let meta = payload
+        .get("params")
+        .and_then(|p| p.get("_meta"))
+        .and_then(Value::as_object);
+    let version = meta
+        .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+        .and_then(Value::as_str);
+    if version != Some(MCP_PROTOCOL_VERSION) {
+        return JsonRpcResponse {
+            jsonrpc: "2.0",
+            id,
+            result: None,
+            error: Some(JsonRpcError {
+                code: -32000,
+                message: format!(
+                    "Unsupported protocol version: Keystave's MCP server speaks {MCP_PROTOCOL_VERSION} only"
+                ),
+                data: Some(json!({ "supported": [MCP_PROTOCOL_VERSION], "requested": version.unwrap_or("") })),
+            }),
+        };
+    }
+    let has_caps = meta
+        .and_then(|m| m.get("io.modelcontextprotocol/clientCapabilities"))
+        .is_some_and(Value::is_object);
+    if !has_caps {
+        return JsonRpcResponse {
+            jsonrpc: "2.0",
+            id,
+            result: None,
+            error: Some(JsonRpcError {
+                code: -32602,
+                message:
+                    "Invalid params: _meta is missing io.modelcontextprotocol/clientCapabilities"
+                        .to_string(),
+                data: None,
+            }),
+        };
+    }
+    let server_meta = json!({
+        "io.modelcontextprotocol/serverInfo": {
+            "name": "keystave",
+            "version": env!("CARGO_PKG_VERSION"),
+        }
+    });
+    let result = match method {
+        "server/discover" => json!({
+            "resultType": "complete",
+            "_meta": server_meta,
+            "supportedVersions": [MCP_PROTOCOL_VERSION],
+            "capabilities": { "tools": {} },
+            "instructions": keystave_core::agent_rules::mcp_server_instructions(),
+        }),
+        "ping" => json!({
+            "resultType": "complete",
+            "_meta": server_meta,
+        }),
+        "tools/list" => json!({
+            "resultType": "complete",
+            "_meta": server_meta,
+            "tools": mcp_tool_definitions(),
+        }),
+        "tools/call" => json!({
+            "resultType": "complete",
+            "_meta": server_meta,
+            "content": [{
+                "type": "text",
+                "text": "Error: No project directory is open in Keystave yet. Open or initialize a local project folder in the Keystave desktop app (or run `ks init <dir>`) first."
+            }],
+            "isError": true,
+        }),
+        _ => {
+            return JsonRpcResponse {
+                jsonrpc: "2.0",
+                id,
+                result: None,
+                error: Some(JsonRpcError {
+                    code: -32601,
+                    message: format!("Method not found: {method}"),
+                    data: None,
+                }),
+            };
+        }
+    };
+    JsonRpcResponse {
+        jsonrpc: "2.0",
+        id,
+        result: Some(result),
+        error: None,
+    }
+}
+
+fn render_starter_kickoff_case_md(name: &str, valid_mode: &str, description: &str) -> String {
+    // Dated the day the project is created (PIT-35), not a fixed calendar day.
+    let today = local_today();
+    match valid_mode {
+        "universal_core" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\nmode: {valid_mode}\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @{today} @自己 记录真实发生的客观事件、见闻或关键节点\n- [剖析] #n-102 @{today} @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  <- causes: #f-101\n- [定夺] #d-103 @{today} @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  <- causes: #n-102\n"
+        ),
+        "adr_architect" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 架构选型与排障复盘\"\nmode: {valid_mode}\ntrack: System-Architecture\ntags: [architecture, rca]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 架构选型与排障复盘\n\n## 现象指标与架构决议\n- [现象] #f-101 @{today} @核心服务 记录压测基线指标、线上异常现象或架构演进背景\n- [根因] #n-102 @{today} @核心服务 根因推演：定位系统瓶颈机制与关键技术约束\n  <- causes: #f-101\n- [决议] #d-103 @{today} @核心服务 架构决议：敲定技术改造方案并明确架构红线\n  <- causes: #n-102\n"
+        ),
+        "relationship_bond" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 观人于微与关系经营\"\nmode: {valid_mode}\ntrack: Trust-Network\ntags: [relationship, trust]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 观人于微与关系经营\n\n## 言行细节与交往分寸\n- [言行] #f-101 @{today} @关键人物 记录对方在具体事项中的言行表现与履约细节\n- [底色] #n-102 @{today} @关键人物 品性底色：从言行细节洞察其真实诉求与性格边界\n  <- causes: #f-101\n- [分寸] #d-103 @{today} @关键人物 交往分寸：明确双方后续合作的信任边界与默契准则\n  <- causes: #n-102\n"
+        ),
+        "kinship_chronicle" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 家族口述与岁月立传\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, heritage]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 家族口述与岁月立传\n\n## 长辈口述与世系考证\n- [口述] #f-101 @{today} @长辈 记录长辈亲口讲述的家族旧事与老物件史料\n- [渊源] #n-102 @{today} @长辈 世系渊源：梳理家族迁徙脉络与人物关系来龙去脉\n  <- causes: #f-101\n- [考证] #d-103 @{today} @长辈 史实考证：交叉印证后确认家族关键历史转折点\n  <- causes: #n-102\n"
+        ),
+        "venture_decision" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\nmode: {valid_mode}\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @{today} @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n- [推演] #n-102 @{today} @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  <- causes: #f-101\n- [拍板] #d-103 @{today} @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  <- causes: #n-102\n"
+        ),
+        "research_inquiry" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 抽丝剥茧与深度求真\"\nmode: {valid_mode}\ntrack: Deep-Probe\ntags: [investigation, truth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 抽丝剥茧与深度求真\n\n## 一手线索与交叉验证\n- [线索] #f-101 @{today} @核心主体 汇总一手访谈、实测数据与客观反常现象\n- [推论] #n-102 @{today} @核心主体 因果推论：顺着一手线索推导背后的真实运行机制\n  <- causes: #f-101\n- [定论] #d-103 @{today} @核心主体 核实定论：排除伪命题干扰后得出经得起检验的结论\n  <- causes: #n-102\n"
+        ),
+        "knowledge_inquiry" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\nmode: {valid_mode}\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @{today} @核心命题 记录触动思考的原典段落或现实见闻\n- [思辨] #n-102 @{today} @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  <- causes: #f-101\n- [新解] #d-103 @{today} @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  <- causes: #n-102\n"
+        ),
+        "narrative_engine" => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\nmode: {valid_mode}\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @{today} @主角 确立故事开篇的时代背景与核心人物处境\n- [伏笔] #n-102 @{today} @主角 埋下影响后续命运走向的关键悬念与暗线\n  <- causes: #f-101\n- [名场面] #d-103 @{today} @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  <- causes: #n-102\n"
+        ),
+        _ => format!(
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 知行破局与心智重塑\"\nmode: {valid_mode}\ntrack: Self-Mastery\ntags: [mastery, growth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 知行破局与心智重塑\n\n## 痛点盲区与破局验证\n- [痛点] #f-101 @{today} @核心习惯 捕捉反复出现的行为卡点或情绪失控触发场景\n- [盲区] #n-102 @{today} @核心习惯 认知盲区：剖析逃避行为背后的底层恐惧与惯性假设\n  <- causes: #f-101\n- [验证] #d-103 @{today} @核心习惯 最小验证：执行微习惯破局实验并记录真实正反馈\n  <- causes: #n-102\n"
+        ),
+    }
 }
 
 /// The document a workbench opens on a vault: its first file, else the inbox case a write would
 /// create. Never a starter-sample path ([PIT-37]).
 fn default_active_file(vault: &Vault) -> String {
-    list_markdown_files_in_vault(vault)
+    list_markdown_files_and_dirs_in_vault(vault)
+        .0
         .first()
         .map(|f| f.rel_path.clone())
         .unwrap_or_else(|| format!("cases/{INBOX_CASE_ID}.md"))
 }
 
-fn list_markdown_files_in_vault(vault: &Vault) -> Vec<VaultFileEntry> {
+fn list_markdown_files_and_dirs_in_vault(vault: &Vault) -> (Vec<VaultFileEntry>, Vec<String>) {
     let mut entries = Vec::new();
     let root = vault.root();
 
-    for (folder, kind) in [
-        ("cases", "case"),
-        ("sources", "source"),
-        ("principles", "principle"),
-    ] {
-        let dir = root.join(folder);
-        if let Ok(read_dir) = fs::read_dir(&dir) {
-            let mut paths: Vec<_> = read_dir
-                .filter_map(|e| e.ok().map(|d| d.path()))
-                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
-                .collect();
-            paths.sort();
-            for p in paths {
-                let stem = p
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("doc")
-                    .to_string();
-                let rel_path = format!("{folder}/{stem}.md");
-                let raw = fs::read_to_string(&p).unwrap_or_default();
-                let title = extract_title_from_md(&raw).unwrap_or_else(|| stem.clone());
-                entries.push(VaultFileEntry {
-                    rel_path,
-                    id: stem,
-                    title,
-                    kind: kind.to_string(),
-                });
-            }
+    // 1. `.keystave/cases/*.md`
+    let cases_dir = root.join(".keystave").join("cases");
+    if let Ok(read_dir) = fs::read_dir(&cases_dir) {
+        let mut paths: Vec<_> = read_dir
+            .filter_map(|e| e.ok().map(|d| d.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc")
+                .to_string();
+            let rel_path = format!("cases/{stem}.md");
+            let raw = fs::read_to_string(&p).unwrap_or_default();
+            let title = extract_title_from_md(&raw).unwrap_or_else(|| stem.clone());
+            entries.push(VaultFileEntry {
+                rel_path,
+                id: stem,
+                title,
+                kind: "case".to_string(),
+            });
         }
     }
-    entries
+
+    // 2. Recursive `<project_dir>/**/*.{md,markdown,txt}` (`sources/<subpath>`) + subdirectories
+    let scan = scan_source_tree(root).unwrap_or_default();
+    for rel_path in scan.files {
+        let sub = rel_path.strip_prefix("sources/").unwrap_or(&rel_path);
+        let abs_p = root.join(sub);
+        let stem = Path::new(sub)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("doc")
+            .to_string();
+        let id = Path::new(sub)
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let raw = fs::read_to_string(&abs_p).unwrap_or_default();
+        let title = extract_title_from_md(&raw).unwrap_or(stem);
+        entries.push(VaultFileEntry {
+            rel_path,
+            id,
+            title,
+            kind: "source".to_string(),
+        });
+    }
+
+    // 3. `.keystave/principles/*.md`
+    let principles_dir = root.join(".keystave").join("principles");
+    if let Ok(read_dir) = fs::read_dir(&principles_dir) {
+        let mut paths: Vec<_> = read_dir
+            .filter_map(|e| e.ok().map(|d| d.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc")
+                .to_string();
+            let rel_path = format!("principles/{stem}.md");
+            let raw = fs::read_to_string(&p).unwrap_or_default();
+            let title = extract_title_from_md(&raw).unwrap_or_else(|| stem.clone());
+            entries.push(VaultFileEntry {
+                rel_path,
+                id: stem,
+                title,
+                kind: "principle".to_string(),
+            });
+        }
+    }
+
+    (entries, scan.dirs)
 }
 
 fn extract_title_from_md(raw: &str) -> Option<String> {
@@ -2511,5 +3642,106 @@ mod byok_redaction_tests {
         .expect("reconfigure");
         assert_eq!(wb.effective_router_config().api_key, "sk-top-secret-1234");
         assert!(wb.resolve_byok_snapshot().effective_config.api_key_set);
+    }
+
+    #[test]
+    fn empty_workspace_and_three_state_mount_and_explorer_ops() {
+        let ws = tempfile::tempdir().expect("tempdir");
+        let ks_home = ws.path().join("ks-home");
+        let mut wb = WorkbenchController::new_with_home(ks_home.clone(), None, 640, 360)
+            .expect("empty workbench");
+        let empty_snap = wb.snapshot_state().expect("empty snapshot");
+        assert!(!empty_snap.has_active_project);
+        assert_eq!(empty_snap.active_project_id, "");
+        assert!(empty_snap.projects.is_empty());
+
+        // State 2: Directory with existing nested notes -> no starter `01-kickoff.md` generated!
+        let existing_notes_dir = ws.path().join("research-notes");
+        fs::create_dir_all(existing_notes_dir.join("literature/2026")).expect("mkdir");
+        fs::create_dir_all(existing_notes_dir.join("empty-drafts")).expect("mkdir empty");
+        fs::write(
+            existing_notes_dir.join("literature/2026/paper-a.md"),
+            "# Paper A\n\nKey findings on distributed WAL.",
+        )
+        .expect("write note");
+
+        let insp = wb
+            .inspect_project_directory(&existing_notes_dir)
+            .expect("inspect");
+        assert!(!insp.has_keystave_dir);
+        assert_eq!(insp.existing_source_count, 1);
+
+        let mounted = wb
+            .open_or_init_project_directory(
+                &existing_notes_dir,
+                Some("Research Notes"),
+                Some("knowledge_inquiry"),
+                Some("Existing Obsidian notes"),
+                false,
+            )
+            .expect("mount existing notes");
+        assert!(mounted.has_active_project);
+        assert_eq!(mounted.active_project_id, "research-notes");
+        assert!(
+            !existing_notes_dir
+                .join(".keystave/cases/01-kickoff.md")
+                .exists(),
+            "existing notes folder must NOT generate a starter case"
+        );
+        assert!(mounted.source_dirs.contains(&"empty-drafts".to_string()));
+        assert!(mounted.source_dirs.contains(&"literature/2026".to_string()));
+        assert_eq!(
+            mounted.active_file_path,
+            "sources/literature/2026/paper-a.md"
+        );
+
+        // Extract a node citing the nested source, then move the folder and verify citation rewrite!
+        let extracted = wb
+            .extract_from_source_to_case(
+                Some("sources/literature/2026/paper-a.md".to_string()),
+                Some("wal-review".to_string()),
+                Some("Distributed WAL batching cuts fsync tail latency".to_string()),
+                Some("L1-L3".to_string()),
+            )
+            .expect("extract");
+        assert_eq!(extracted.active_file_path, "cases/wal-review.md");
+
+        wb.create_source_directory("archive")
+            .expect("mkdir archive");
+        let moved = wb
+            .move_source_entry("sources/literature", "sources/archive/literature")
+            .expect("move dir");
+        assert!(moved
+            .vault_files
+            .iter()
+            .any(|f| f.rel_path == "sources/archive/literature/2026/paper-a.md"));
+        let case_md = fs::read_to_string(existing_notes_dir.join(".keystave/cases/wal-review.md"))
+            .expect("read case");
+        assert!(
+            case_md.contains("@source: sources/archive/literature/2026/paper-a.md#L1-L3"),
+            "folder move must rewrite @source citations:\n{case_md}"
+        );
+
+        // State 3: Empty directory -> generates mode-matched `01-kickoff.md`!
+        let blank_dir = ws.path().join("fresh-project");
+        fs::create_dir_all(&blank_dir).expect("mkdir blank");
+        let fresh_snap = wb
+            .open_or_init_project_directory(
+                &blank_dir,
+                Some("Fresh Project"),
+                Some("adr_architect"),
+                None,
+                false,
+            )
+            .expect("init empty dir");
+        assert_eq!(fresh_snap.active_project_id, "fresh-project");
+        assert!(blank_dir.join(".keystave/cases/01-kickoff.md").is_file());
+
+        // Remove from registry keeps disk files intact!
+        let after_remove = wb
+            .remove_project_from_registry("fresh-project")
+            .expect("remove from registry");
+        assert_eq!(after_remove.active_project_id, "research-notes");
+        assert!(blank_dir.join(".keystave/cases/01-kickoff.md").is_file());
     }
 }

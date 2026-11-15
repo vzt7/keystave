@@ -8,10 +8,10 @@ use tempfile::TempDir;
 /// were written against, and drops the index so the server rebuilds it from the files.
 fn swap_tutorial_for_sample(vault: &std::path::Path) {
     assert!(
-        vault.join("cases/getting-started.md").is_file(),
+        vault.join(".keystave/cases/getting-started.md").is_file(),
         "keystave init writes the tutorial case"
     );
-    std::fs::remove_file(vault.join("cases/getting-started.md")).expect("rm tutorial");
+    std::fs::remove_file(vault.join(".keystave/cases/getting-started.md")).expect("rm tutorial");
     for name in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
         let _ = std::fs::remove_file(vault.join(".keystave").join(name));
     }
@@ -21,24 +21,27 @@ fn swap_tutorial_for_sample(vault: &std::path::Path) {
 #[test]
 fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     let tmp = TempDir::new().unwrap();
-    let vault_path = tmp.path();
+    let ks_home = tmp.path().join("ks-home");
+    let vault_path = tmp.path().join("vault");
 
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
     // 1. Run `ks init <vault>`
     let init_out = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("init")
-        .arg(vault_path)
+        .arg(&vault_path)
         .output()
         .expect("Failed to execute ks init");
     assert!(init_out.status.success());
-    swap_tutorial_for_sample(vault_path);
+    swap_tutorial_for_sample(&vault_path);
 
     // 2. Spawn `ks mcp --vault <vault>` over stdio and simulate Claude Code (`cc`) E2E session
     let mut child = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("mcp")
         .arg("--vault")
-        .arg(vault_path)
+        .arg(&vault_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -181,9 +184,10 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         .unwrap();
     assert!(w_traj.len() >= 3);
 
-    // Verify Step D: `cases/2026-zhang-partnership.md` written on disk
+    // Verify Step D: `.keystave/cases/2026-zhang-partnership.md` written on disk
     let new_case_md =
-        std::fs::read_to_string(vault_path.join("cases/2026-zhang-partnership.md")).unwrap();
+        std::fs::read_to_string(vault_path.join(".keystave/cases/2026-zhang-partnership.md"))
+            .unwrap();
     assert!(new_case_md.contains("- [fact] #f-201 @2026-10-15 @老张"));
     assert!(new_case_md.contains("- [decision] #d-201 @2026-10-15 @老张"));
     assert!(new_case_md.contains("  - <- causes: #f-201"));
@@ -197,38 +201,18 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
 #[test]
 fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
     let tmp = TempDir::new().unwrap();
-    let vault_path = tmp.path();
+    let ks_home = tmp.path().join("ks-home");
+    let primary_path = tmp.path().join("proj-primary");
+    let secondary_path = tmp.path().join("proj-supply-chain");
 
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
-    // 1. Initialize primary workspace project and a secondary project under `.keystave/projects/proj-supply-chain`
-    let pointer_file = tmp.path().join("active-workspace-pointer.txt");
-    let init_primary = Command::new(ks_bin)
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
-        .arg("init")
-        .arg(vault_path)
-        .output()
-        .expect("Failed to execute ks init on primary");
-    assert!(init_primary.status.success());
-    swap_tutorial_for_sample(vault_path);
-
-    let secondary_path = vault_path
-        .join(".keystave")
-        .join("projects")
-        .join("proj-supply-chain");
-    let init_secondary = Command::new(ks_bin)
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
-        .arg("init")
-        .arg(&secondary_path)
-        .output()
-        .expect("Failed to execute ks init on secondary");
-    assert!(init_secondary.status.success());
-    swap_tutorial_for_sample(&secondary_path);
-
+    // 1. Initialize secondary project first, then primary project (so primary is active initially)
+    std::fs::create_dir_all(secondary_path.join(".keystave")).unwrap();
     std::fs::write(
         secondary_path.join(".keystave").join("project.json"),
         serde_json::to_string_pretty(&json!({
-            "id": "proj-supply-chain",
+            "project_id": "proj-supply-chain",
             "name": "全球供应链韧性决策",
             "mode": "research_inquiry",
             "description": "跨区域港口与芯片供应链风险研判"
@@ -236,6 +220,23 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         .unwrap(),
     )
     .unwrap();
+    let init_secondary = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
+        .arg("init")
+        .arg(&secondary_path)
+        .output()
+        .expect("Failed to execute ks init on secondary");
+    assert!(init_secondary.status.success());
+    swap_tutorial_for_sample(&secondary_path);
+
+    let init_primary = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
+        .arg("init")
+        .arg(&primary_path)
+        .output()
+        .expect("Failed to execute ks init on primary");
+    assert!(init_primary.status.success());
+    swap_tutorial_for_sample(&primary_path);
 
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -244,11 +245,11 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
     });
 
     // 2. Connect `ks mcp` WITHOUT `--vault` from a completely unrelated working directory;
-    //    it automatically resolves the recorded workspace primary root and exposes all projects!
+    //    it automatically resolves the active registered project from `projects.json`!
     let external_cwd = TempDir::new().unwrap();
     let mut child = Command::new(ks_bin)
         .current_dir(external_cwd.path())
-        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -357,7 +358,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         .iter()
         .any(|c| c["case_id"] == "2026-port-congestion"));
     assert!(secondary_path
-        .join("cases/2026-port-congestion.md")
+        .join(".keystave/cases/2026-port-congestion.md")
         .exists());
 
     // Verify (4): Cross-project recall returns nodes & trajectory points from BOTH projects with `project_id`
@@ -386,15 +387,9 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
 #[test]
 fn test_gen_stress_project_200_nodes_rebuild_and_determinism() {
     let tmp = TempDir::new().unwrap();
-    let vault_path = tmp.path();
+    let ks_home = tmp.path().join("ks-home");
+    let workspace_path = tmp.path().join("workspace");
     let ks_bin = env!("CARGO_BIN_EXE_keystave");
-
-    let init_out = Command::new(ks_bin)
-        .arg("init")
-        .arg(vault_path)
-        .output()
-        .expect("Failed to execute ks init");
-    assert!(init_out.status.success());
 
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -404,9 +399,10 @@ fn test_gen_stress_project_200_nodes_rebuild_and_determinism() {
     let script_path = repo_root.join("scripts/gen-stress-project.py");
 
     let gen1 = Command::new("python3")
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg(&script_path)
         .arg("--vault")
-        .arg(vault_path)
+        .arg(&workspace_path)
         .arg("--nodes")
         .arg("200")
         .arg("--edges")
@@ -426,14 +422,16 @@ fn test_gen_stress_project_200_nodes_rebuild_and_determinism() {
         String::from_utf8_lossy(&gen1.stderr)
     );
 
-    let proj_dir = vault_path.join(".keystave/projects/proj-stress-smoke");
-    let first_case = std::fs::read_to_string(proj_dir.join("cases/stress-case-001.md")).unwrap();
+    let proj_dir = workspace_path.join("proj-stress-smoke");
+    let first_case =
+        std::fs::read_to_string(proj_dir.join(".keystave/cases/stress-case-001.md")).unwrap();
 
     // Run a second time with the same seed and verify identical output
     let gen2 = Command::new("python3")
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg(&script_path)
         .arg("--vault")
-        .arg(vault_path)
+        .arg(&workspace_path)
         .arg("--nodes")
         .arg("200")
         .arg("--edges")
@@ -448,11 +446,13 @@ fn test_gen_stress_project_200_nodes_rebuild_and_determinism() {
         .output()
         .expect("Failed to execute gen-stress-project.py second run");
     assert!(gen2.status.success());
-    let second_case = std::fs::read_to_string(proj_dir.join("cases/stress-case-001.md")).unwrap();
+    let second_case =
+        std::fs::read_to_string(proj_dir.join(".keystave/cases/stress-case-001.md")).unwrap();
     assert_eq!(first_case, second_case);
 
     // Cold rebuild and verify counts via `ks status`
     let rebuild_out = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("rebuild")
         .arg("--vault")
         .arg(&proj_dir)
@@ -461,6 +461,7 @@ fn test_gen_stress_project_200_nodes_rebuild_and_determinism() {
     assert!(rebuild_out.status.success());
 
     let status_out = Command::new(ks_bin)
+        .env("KEYSTAVE_HOME", &ks_home)
         .arg("status")
         .arg("--vault")
         .arg(&proj_dir)

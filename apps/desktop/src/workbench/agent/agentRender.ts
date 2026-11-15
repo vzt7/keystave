@@ -236,7 +236,7 @@ function linkifyAgentRefs(html: string): string {
         `<button type="button" class="ap-ref ref-branch" data-ref-branch="${escapeHtml(b)}">${Icons.gitBranch}${escapeHtml(b)}</button>`,
     )
     .replace(
-      /<code>((?:cases|principles|sources)\/[^<]+?\.md)<\/code>/g,
+      /<code>((?:cases|principles|sources)\/[^<]+?\.(?:md|markdown|txt))<\/code>/g,
       (_m, p: string) => {
         const icon = p.startsWith("sources/") ? Icons.sourceNote : Icons.fileText;
         return `<button type="button" class="ap-ref ref-doc" data-ref-doc="${escapeHtml(p)}">${icon}${escapeHtml(fileBaseName(p))}</button>`;

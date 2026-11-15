@@ -47,16 +47,63 @@ export function areRevisionsEqual(
   );
 }
 
+export interface ExternalFileDropPayload {
+  phase: "enter" | "over" | "drop" | "leave";
+  paths: string[];
+  x: number;
+  y: number;
+}
+
+export async function pickProjectDirectory(): Promise<string | null> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return null;
+  const raw = await tauriInvoke("pick_project_directory", {});
+  return typeof raw === "string" && raw.trim().length > 0 ? raw : null;
+}
+
+export async function revealInFileManager(relPath?: string | null): Promise<void> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return;
+  await tauriInvoke("reveal_in_file_manager", { relPath: relPath ?? null });
+}
+
+export async function listenExternalFileDrop(
+  handler: (payload: ExternalFileDropPayload) => void,
+): Promise<(() => void) | null> {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    __TAURI__?: {
+      event?: {
+        listen?: <T>(
+          eventName: string,
+          cb: (event: { payload: T }) => void,
+        ) => Promise<() => void>;
+      };
+    };
+  };
+  const listen = w.__TAURI__?.event?.listen;
+  if (!listen) return null;
+  return listen<ExternalFileDropPayload>("ks://external-file-drop", (ev) => {
+    if (ev?.payload) {
+      handler(ev.payload);
+    }
+  });
+}
+
 let lastSyncedSnapshotDigest = "";
 
 export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | undefined): string {
   if (!snap) return "";
+  const hasProjFlag = snap.has_active_project === false ? "0" : "1";
+  const sourceDirsSig = (snap.source_dirs ?? []).join(",");
   const r = snap.revisions;
   if (r) {
     return [
       `${r.scene}:${r.files}:${r.mutations}:${r.config}:${r.tray}`,
       `${snap.agent_permission ?? ""}:${snap.mcp_permission ?? ""}`,
+      hasProjFlag,
       snap.active_project_id ?? "",
+      snap.active_project_root ?? "",
       snap.active_dimension ?? "",
       snap.active_theme_id ?? "",
       snap.canvas_theme_catalog?.revision ?? "",
@@ -66,10 +113,14 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
       snap.highlighted_entity ?? "",
       snap.active_file_path ?? "",
       String((snap.active_file_content ?? "").length),
+      sourceDirsSig,
     ].join("||");
   }
   const projSig = (snap.projects ?? [])
-    .map((p) => `${p.project_id}:${p.name}:${p.case_count}:${p.mode}`)
+    .map(
+      (p) =>
+        `${p.project_id}:${p.name}:${p.case_count}:${p.mode}:${p.path_missing ? 1 : 0}:${p.root_path ?? ""}`,
+    )
     .join(",");
   const filesSig = (snap.vault_files ?? [])
     .map((f) => `${f.rel_path}:${f.kind}:${f.title}`)
@@ -96,7 +147,9 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     : "";
   return [
     agentPermission,
+    hasProjFlag,
     snap.active_project_id ?? "",
+    snap.active_project_root ?? "",
     projSig,
     snap.active_dimension ?? "",
     snap.active_theme_id ?? "",
@@ -109,6 +162,7 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     String((snap.active_file_content ?? "").length),
     snap.active_file_content ?? "",
     filesSig,
+    sourceDirsSig,
     entitiesSig,
     mutsSig,
     wiSig,

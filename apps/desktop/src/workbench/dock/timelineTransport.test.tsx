@@ -3,7 +3,6 @@ import { defineKeystavePlugin, KeystavePluginHost } from "../../pluginSystem.ts"
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { wireGlobalShortcuts, wireOutsideClickDismissal } from "../globalInput.ts";
-import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
 import {
   applyBottomDockOpenState,
   isBottomDockHeldOpen,
@@ -13,13 +12,6 @@ import {
 import { clearBottomDockHoverCloseTimer, wireBottomDock } from "./bottomDockControls.ts";
 import { applyScrubberIndex, stopTimelinePlayback } from "./timeline.ts";
 import { wireTimelineControls } from "./timelineControls.ts";
-
-const CLOSED_AI_CONVERT: AiConvertPopoverHandle = {
-  isOpen: () => false,
-  close: () => {},
-  contains: () => false,
-  reposition: () => {},
-};
 
 let globalShortcutsBound = false;
 
@@ -194,8 +186,8 @@ beforeEach(() => {
   wireBottomDock();
   wireTimelineControls();
   if (!globalShortcutsBound) {
-    wireOutsideClickDismissal(CLOSED_AI_CONVERT);
-    wireGlobalShortcuts(CLOSED_AI_CONVERT);
+    wireOutsideClickDismissal();
+    wireGlobalShortcuts();
     globalShortcutsBound = true;
   }
 });

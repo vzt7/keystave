@@ -11,9 +11,10 @@ import {
   KeystaveWorkbenchIpcClient,
   applyCreateProjectModeSelection,
   switchCreateProjectThemeTab,
-  buildProjectExportMarkdown,
-  buildProjectExportPackage,
-  classifyImportedFile,
+  buildNestedSourceTree,
+  buildProjectSummaryMarkdown,
+  canMoveSourceEntryToDir,
+  collectAncestorSourceDirs,
   computeHorizontalWheelTranslation,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
@@ -23,16 +24,14 @@ import {
   computeRayAabbSlabInterval,
   computeSnapshotUiDigest,
   computeWhatIfSwimlaneOffsets,
-  evaluateAiConversionPlan,
   extractNodeIdAtCursorLine,
-  isAiConversionReady,
+  flattenVisibleSourceTree,
   isVolumetric3DLayoutAlgo,
   isVolumetric3DSceneActive,
   isVolumetric3DViewPreset,
-  planBatchProjectImport,
+  parseSourceCitationSpec,
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
-  registerProjectAssets,
   resolveActiveTerritorySpotlightId,
   resolveCanvasBackgroundDragKind,
   resolveChineseNodeTypeLabel,
@@ -49,9 +48,8 @@ import {
   shouldExpandNodeDetailCard,
   shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
-  stepAiConvertConfirmPopoverState,
   stepWhatIfViewState,
-  transformImportedMarkdownToProjectFiles,
+  validateInlineTreeEntryName,
   WHAT_IF_BRANCH_PALETTES,
 } from "./index.ts";
 import {
@@ -559,6 +557,8 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
   assert.deepEqual(capability.permissions, [
     "allow-dispatch-ipc",
     "allow-snapshot-revisions",
+    "allow-pick-project-directory",
+    "allow-reveal-in-file-manager",
     "allow-byok-proxy-stream",
     "allow-byok-proxy-cancel",
     "allow-agent-session-list",
@@ -568,6 +568,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",
+    "core:event:allow-listen",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
   ]);
@@ -5081,18 +5082,15 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'data-proj-theme-tab="strategy"',
     'data-proj-theme-tab="creative"',
     'id="new-proj-mode-cards"',
-    'id="new-proj-import-md-zone"',
-    'id="new-proj-import-md-input"',
-    'id="new-proj-import-dir-input"',
-    'id="new-proj-import-dir-btn"',
-    'id="ai-convert-sources-btn"',
-    'id="ai-convert-overwrite-modal"',
-    'id="top-export-project-btn"',
-    'id="export-project-modal"',
-    'data-export-scope="sources_only"',
-    'id="export-include-sources-cb"',
-    'id="export-include-derived-cb"',
-    'id="export-include-assets-cb"',
+    'id="new-proj-folder-bar"',
+    'id="new-proj-path-display"',
+    'id="new-proj-detect-banner"',
+    'id="new-proj-git-exclude-row"',
+    'id="top-reveal-project-btn"',
+    'id="top-copy-summary-btn"',
+    'id="ks-empty-workspace-overlay"',
+    'id="ks-tree-context-menu"',
+    'id="relocate-project-modal"',
     'data-proj-mode-card="universal_core"',
     'data-proj-mode-card="adr_architect"',
     'data-proj-mode-card="venture_decision"',
@@ -5104,6 +5102,9 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
   assert.equal(indexHtml.includes('id="new-proj-mode-hint-bar"'), false);
+  assert.equal(indexHtml.includes('id="ai-convert-sources-btn"'), false);
+  assert.equal(indexHtml.includes('id="export-project-modal"'), false);
+  assert.equal(indexHtml.includes('id="top-export-project-btn"'), false);
 });
 
 test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario cards, sharp Chinese semantic tags, and custom tag derivation", () => {
@@ -5372,183 +5373,188 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 3), "#f-201");
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 4), "#d-202");
 
-  // 5. Verify multi-file / directory batch import, non-MD asset compatibility, repeatable AI conversion + overwrite detection, and multi-file export
-  const plainMd = [
-    "# 2026 年度个人读书与健康笔记",
-    "",
-    "- 每天坚持晨跑 5 公里后睡眠质量显著改善",
-    "- 原因在于晚间皮质醇下降与深度睡眠时间延长",
-    "- 也许可以尝试增加每周两次力量训练",
-    "- 决定建立每季度一次的全面体检与复盘机制",
-    "- 铁律：晚上 11 点前必须放下手机入睡",
-    "![体检报告截图](checkup-2026.png)",
-  ].join("\n");
-  const importedPlain = transformImportedMarkdownToProjectFiles(
-    "2026-annual-notes.md",
-    plainMd,
-    "universal_core",
+  // 5. Verify nested `sources/` Explorer tree model, empty folders, cycle-safe move validation, nested citations, and summary builder
+  const sampleSources = [
+    { id: "zeta", rel_path: "sources/zeta.md", kind: "source" as const, title: "Zeta Root" },
+    { id: "alpha", rel_path: "sources/interviews/2026/alpha.markdown", kind: "source" as const, title: "Alpha Interview" },
+    { id: "beta", rel_path: "sources/interviews/beta.txt", kind: "source" as const, title: "Beta Raw Log" },
+  ];
+  const sampleSourceDirs = [
+    "sources/empty-drafts",
+    "sources/interviews",
+    "sources/interviews/2026",
+  ];
+  const treeExpanded = buildNestedSourceTree(sampleSources, sampleSourceDirs, new Set());
+  // Root level sorts folders (`empty-drafts`, `interviews`) strictly before root file (`zeta.md`)
+  assert.deepEqual(
+    treeExpanded.map((n) => (n.kind === "folder" ? `dir:${n.subDir}:${n.fileCount}` : `file:${n.entry.rel_path}`)),
+    ["dir:empty-drafts:0", "dir:interviews:2", "file:sources/zeta.md"],
   );
-  assert.equal(importedPlain.slug, "2026-annual-notes");
-  assert.equal(importedPlain.title, "2026 年度个人读书与健康笔记");
-  assert.equal(importedPlain.hasNativeNodes, false);
-  assert.equal(importedPlain.aiConverted, true);
-  assert.equal(importedPlain.sourcePath, "sources/2026-annual-notes.md");
-  assert.equal(importedPlain.sourceContent, plainMd);
-  assert.equal(importedPlain.casePath, "cases/2026-annual-notes.md");
-  assert.ok(importedPlain.caseContent.includes("- [记录] #"));
-  assert.ok(importedPlain.caseContent.includes("- [剖析] #"));
-  assert.ok(importedPlain.caseContent.includes("- [灵感] #"));
-  assert.ok(importedPlain.caseContent.includes("- [定夺] #"));
-  assert.ok(importedPlain.caseContent.includes("- [准则] #"));
-  assert.ok(importedPlain.caseContent.includes("- @source: sources/2026-annual-notes.md#L"));
-  assert.ok(importedPlain.caseContent.includes("- @source: assets/checkup-2026.png#L1-L1"));
-
-  // Non-MD asset classification (images, PDFs, structured data, and arbitrary binary attachments)
-  const imgClassified = classifyImportedFile("MyFolder/photos/family-1985.jpg", null, "image/jpeg", 40960);
-  assert.equal(imgClassified.category, "asset_image");
-  assert.equal(imgClassified.isReadableMarkdown, false);
-  assert.equal(imgClassified.targetRelPath, "assets/family-1985.jpg");
-
-  const pdfClassified = classifyImportedFile("MyFolder/docs/contract-scan.pdf", null, "application/pdf", 102400);
-  assert.equal(pdfClassified.category, "asset_document");
-  assert.equal(pdfClassified.isReadableMarkdown, false);
-  assert.equal(pdfClassified.targetRelPath, "assets/contract-scan.pdf");
-
-  const binClassified = classifyImportedFile("MyFolder/raw/voice-memo.m4a", null, "audio/mp4", 204800);
-  assert.equal(binClassified.category, "asset_binary");
-  assert.equal(binClassified.isReadableMarkdown, false);
-
-  // Batch directory import with multiple .md files + native case + non-MD image/PDF assets + overwrite conflict detection
-  const nativeMd = [
-    "# 商业谈判复盘",
-    "- [局势] #f-101 @2026-06-01 对方提出排他条款",
-    "- [拍板] #d-102 @2026-06-03 拒绝排他并保留退出权",
-  ].join("\n");
-  const batchPlan = planBatchProjectImport(
+  const flatExpanded = flattenVisibleSourceTree(treeExpanded);
+  assert.deepEqual(
+    flatExpanded.map((r) => (r.kind === "folder" ? `[${r.depth}]${r.relDir}/` : `[${r.depth}]${r.entry.rel_path}`)),
     [
+      "[1]sources/empty-drafts/",
+      "[1]sources/interviews/",
+      "[2]sources/interviews/2026/",
+      "[3]sources/interviews/2026/alpha.markdown",
+      "[2]sources/interviews/beta.txt",
+      "[1]sources/zeta.md",
+    ],
+  );
+
+  // Collapsing `interviews` hides its nested children while keeping `empty-drafts` and `zeta.md` visible
+  const treeCollapsed = buildNestedSourceTree(sampleSources, sampleSourceDirs, new Set(["interviews"]));
+  const flatCollapsed = flattenVisibleSourceTree(treeCollapsed);
+  assert.deepEqual(
+    flatCollapsed.map((r) => (r.kind === "folder" ? r.relDir : r.entry.rel_path)),
+    ["sources/empty-drafts", "sources/interviews", "sources/zeta.md"],
+  );
+
+  // Auto-expanding ancestor subfolders for an active nested source note
+  assert.deepEqual(
+    collectAncestorSourceDirs("sources/interviews/2026/alpha.markdown"),
+    ["interviews", "interviews/2026"],
+  );
+
+  // Drag-and-drop move validation prevents cycles (`interviews` -> `interviews/2026`) and no-ops
+  assert.equal(canMoveSourceEntryToDir("sources/interviews", true, "interviews"), false);
+  assert.equal(canMoveSourceEntryToDir("sources/interviews", true, "interviews/2026"), false);
+  assert.equal(canMoveSourceEntryToDir("sources/interviews", true, "empty-drafts"), true);
+  assert.equal(canMoveSourceEntryToDir("sources/interviews/beta.txt", false, "interviews"), false);
+  assert.equal(canMoveSourceEntryToDir("sources/interviews/beta.txt", false, "interviews/2026"), true);
+  assert.equal(canMoveSourceEntryToDir("cases/01-kickoff.md", false, "interviews"), false);
+
+  // Inline tree creation / rename validation
+  assert.deepEqual(validateInlineTreeEntryName("meeting-notes", "new_note"), {
+    ok: true,
+    normalizedName: "meeting-notes.md",
+  });
+  assert.deepEqual(validateInlineTreeEntryName("raw-log.txt", "new_note"), {
+    ok: true,
+    normalizedName: "raw-log.txt",
+  });
+  assert.equal(validateInlineTreeEntryName("../escape", "new_folder").ok, false);
+  assert.equal(validateInlineTreeEntryName(".keystave", "new_folder").ok, false);
+
+  // Nested `.markdown` and `.txt` `@source:` citations parse and tokenize cleanly
+  const nestedCitation = parseSourceCitationSpec(
+    '- @source: sources/interviews/2026/alpha.markdown#L12-L28 "Alpha CTO"',
+  );
+  assert.deepEqual(nestedCitation, {
+    relPath: "sources/interviews/2026/alpha.markdown",
+    startLine: 12,
+    endLine: 28,
+    label: "Alpha CTO · L12-28",
+  });
+  const txtCitationTokens = scanKeystaveLineTokens(
+    '  - @source: sources/interviews/beta.txt#L3-L9 "Raw Log"',
+    0,
+  );
+  assert.ok(txtCitationTokens.some((tok) => tok.kind === "source_ref"));
+
+  // Lightweight project summary Markdown builder
+  const summaryMd = buildProjectSummaryMarkdown({
+    active_project_id: "research-vault",
+    active_project_root: "/Users/alice/ResearchVault",
+    active_mode: "universal_core",
+    active_file_path: "cases/arch-review.md",
+    active_file_content: "# Arch Review\n- [记录] #f-01 Verified latency",
+    projects: [
       {
-        name: "2026-annual-notes.md",
-        webkitRelativePath: "LifeArchive2026/2026-annual-notes.md",
-        content: plainMd,
-      },
-      {
-        name: "deal-review.md",
-        webkitRelativePath: "LifeArchive2026/deal-review.md",
-        content: nativeMd,
-      },
-      {
-        name: "checkup-2026.png",
-        webkitRelativePath: "LifeArchive2026/assets/checkup-2026.png",
-        content: null,
-        type: "image/png",
-        size: 18432,
+        project_id: "research-vault",
+        name: "Research Vault",
+        mode: "universal_core",
+        description: "Colocated zero-copy vault",
+        case_count: 1,
+        node_count: 1,
+        edge_count: 0,
+        root_path: "/Users/alice/ResearchVault",
       },
     ],
-    "universal_core",
-    ["cases/2026-annual-notes.md"],
-  );
-  assert.equal(batchPlan.inferredProjectName, "LifeArchive2026");
-  assert.equal(batchPlan.inferredProjectSlug, "proj-lifearchive2026");
-  assert.equal(batchPlan.sourceFiles.length, 1);
-  assert.equal(batchPlan.sourceFiles[0].relPath, "sources/2026-annual-notes.md");
-  assert.equal(batchPlan.caseFiles.length, 2);
-  assert.equal(batchPlan.assetFiles.length, 1);
-  assert.equal(batchPlan.assetFiles[0].relPath, "assets/checkup-2026.png");
-  assert.equal(batchPlan.requiresOverwriteConfirmation, true);
-  assert.deepEqual(batchPlan.conflictCasePaths, ["cases/2026-annual-notes.md"]);
-
-  // Repeatable In-App AI Conversion Plan (`evaluateAiConversionPlan`) detects existing case overwrite conflicts
-  const aiConvPlan = evaluateAiConversionPlan(
-    {
-      active_project_id: "proj-2026-life-panorama",
-      active_mode: "universal_core",
-      vault_files: [
-        { rel_path: "sources/2026-annual-notes.md", kind: "source", title: "年度笔记" },
-        { rel_path: "sources/new-reading-note.md", kind: "source", title: "新读书随笔" },
-        { rel_path: "cases/2026-annual-notes.md", kind: "case", title: "年度笔记" },
+    vault_files: [
+      { id: "alpha", rel_path: "sources/interviews/2026/alpha.markdown", kind: "source", title: "Alpha Interview" },
+      { id: "arch-review", rel_path: "cases/arch-review.md", kind: "case", title: "Arch Review" },
+    ],
+    scene: {
+      nodes: [
+        {
+          node_id: "f-01",
+          case_id: "arch-review",
+          branch_id: "main",
+          track: "main",
+          node_type: "fact",
+          layer: 1,
+          status: "active",
+          mesh_shape: "card",
+          content: "Verified latency",
+          line_number: 2,
+          recorded_at: "2026-07-01T00:00:00Z",
+          event_time: "2026-07-01",
+          invalidated_at: null,
+          pos_2d: { x: 0, y: 0, z: 0 },
+          pos_2_5d: { x: 0, y: 0, z: 0 },
+          pos_3d: { x: 0, y: 0, z: 0 },
+        },
       ],
+      edges: [],
     },
-    {
-      "sources/2026-annual-notes.md": plainMd,
-      "sources/new-reading-note.md": "# 新读书随笔\n\n- 摘录关键章节并总结规律",
-    },
-  );
-  assert.equal(aiConvPlan.targets.length, 2);
-  assert.equal(aiConvPlan.requiresOverwriteConfirmation, true);
-  assert.deepEqual(aiConvPlan.conflictCasePaths, ["cases/2026-annual-notes.md"]);
-  assert.deepEqual(aiConvPlan.newCasePaths, ["cases/new-reading-note.md"]);
+  });
+  assert.ok(summaryMd.includes('root_path: "/Users/alice/ResearchVault"'));
+  assert.ok(summaryMd.includes("`sources/interviews/2026/alpha.markdown`"));
+  assert.ok(summaryMd.includes("`cases/arch-review.md`"));
+});
 
-  // Multi-file Export Package (`buildProjectExportPackage`):
-  // (a) `sources_only`: exports ONLY `sources/*.md` (and optional non-MD assets if enabled), excluding derived `cases/*.md` & `principles/*.md`
-  registerProjectAssets("proj-2026-life-panorama", [
-    {
-      relPath: "assets/checkup-2026.png",
-      originalName: "checkup-2026.png",
-      category: "asset_image",
-      mimeType: "image/png",
-      byteSize: 18432,
-      dataRef: "asset://checkup-2026.png",
-    },
-  ]);
+test("Colocated directory mounting and Explorer IPC client rewrite @source citations on move", async () => {
+  const client = new KeystaveWorkbenchIpcClient();
+  const inspected = await client.inspectProjectDirectory("/Users/alice/ColocatedNotes");
+  assert.equal(inspected.suggested_name, "ColocatedNotes");
 
-  const exportSourcesOnlyPkg = buildProjectExportPackage(
-    {
-      active_project_id: "proj-2026-life-panorama",
-      active_file_path: "cases/2026-annual-notes.md",
-      active_file_content: importedPlain.caseContent,
-      vault_files: [
-        { rel_path: "sources/2026-annual-notes.md", kind: "source", title: "年度笔记" },
-        { rel_path: "cases/2026-annual-notes.md", kind: "case", title: "年度笔记", node_count: 5 },
-        { rel_path: "principles/sleep-rule.md", kind: "principle", title: "睡眠准则", node_count: 1 },
-      ],
-    },
-    "sources_only",
-    {
-      includeSources: true,
-      includeDerived: false,
-      includeAssets: false,
-      fileContentsByPath: {
-        "sources/2026-annual-notes.md": plainMd,
-      },
-    },
-  );
-  assert.equal(exportSourcesOnlyPkg.includeSources, true);
-  assert.equal(exportSourcesOnlyPkg.includeDerived, false);
-  assert.equal(exportSourcesOnlyPkg.files.length, 1);
-  assert.equal(exportSourcesOnlyPkg.files[0].relPath, "sources/2026-annual-notes.md");
-  assert.equal(exportSourcesOnlyPkg.files[0].category, "source_md");
-  assert.equal(exportSourcesOnlyPkg.files[0].content, plainMd);
+  await client.openOrInitProjectDirectory({
+    path: "/Users/alice/ColocatedNotes",
+    project_id: "colocated-notes",
+    name: "Colocated Notes",
+    mode: "universal_core",
+    description: "Zero-copy colocated folder",
+    git_exclude_keystave: true,
+  });
+  assert.equal(client.getSnapshot().vault_name, "Colocated Notes");
+  assert.equal(client.getSnapshot().active_project_root, "/Users/alice/ColocatedNotes");
 
-  // (b) `project_bundle`: exports `sources/*.md` + `cases/*.md` + `principles/*.md` + `assets/*` + `.keystave/export-manifest.json`
-  const exportFullPkg = buildProjectExportPackage(
-    {
-      active_project_id: "proj-2026-life-panorama",
-      active_file_path: "cases/2026-annual-notes.md",
-      active_file_content: importedPlain.caseContent,
-      vault_files: [
-        { rel_path: "sources/2026-annual-notes.md", kind: "source", title: "年度笔记" },
-        { rel_path: "cases/2026-annual-notes.md", kind: "case", title: "年度笔记", node_count: 5 },
-        { rel_path: "principles/sleep-rule.md", kind: "principle", title: "睡眠准则", node_count: 1 },
-      ],
-    },
-    "project_bundle",
-    {
-      includeSources: true,
-      includeDerived: true,
-      includeAssets: true,
-      fileContentsByPath: {
-        "sources/2026-annual-notes.md": plainMd,
-      },
-    },
+  await client.createSourceDirectory("interviews/q3");
+  assert.ok(client.getSnapshot().source_dirs?.includes("sources/interviews/q3"));
+
+  await client.createSourceFile("cto-sync", "CTO Sync", "# CTO Sync\nLine 2\nLine 3", undefined, "interviews/q3");
+  assert.equal(client.getSnapshot().active_file_path, "sources/interviews/q3/cto-sync.md");
+
+  await client.saveMarkdownFile(
+    "cases/01-kickoff.md",
+    [
+      "---",
+      "case_id: 01-kickoff",
+      'title: "Kickoff"',
+      "---",
+      "# Kickoff",
+      "- [fact] #f-10 @2026-07-01 Sync summary",
+      '  - @source: sources/interviews/q3/cto-sync.md#L1-L3 "CTO Sync"',
+    ].join("\n"),
   );
-  assert.equal(exportFullPkg.includeSources, true);
-  assert.equal(exportFullPkg.includeDerived, true);
-  assert.equal(exportFullPkg.includeAssets, true);
-  assert.ok(exportFullPkg.files.some((f) => f.relPath === "sources/2026-annual-notes.md" && f.category === "source_md"));
-  assert.ok(exportFullPkg.files.some((f) => f.relPath === "cases/2026-annual-notes.md" && f.category === "derived_case_md"));
-  assert.ok(exportFullPkg.files.some((f) => f.relPath === "principles/sleep-rule.md" && f.category === "derived_principle_md"));
-  assert.ok(exportFullPkg.files.some((f) => f.relPath === "assets/checkup-2026.png" && f.category === "non_md_asset" && f.isBinaryAsset));
-  assert.ok(exportFullPkg.files.some((f) => f.relPath === ".keystave/export-manifest.json" && f.category === "manifest_json"));
+
+  await client.moveSourceEntry("sources/interviews/q3", "archive", "q3-interviews");
+  assert.ok(client.getSnapshot().source_dirs?.includes("sources/archive/q3-interviews"));
+  assert.ok(
+    client
+      .getSnapshot()
+      .active_file_content.includes('sources/archive/q3-interviews/cto-sync.md#L1-L3 "CTO Sync"'),
+  );
+
+  await client.trashVaultEntry("sources/archive/q3-interviews/cto-sync.md");
+  assert.equal(
+    client
+      .getSnapshot()
+      .vault_files.some((f) => f.rel_path === "sources/archive/q3-interviews/cto-sync.md"),
+    false,
+  );
 });
 
 test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, case sky-blue key color, and entity-selected node focus z-layer elevation", () => {
@@ -5608,72 +5614,17 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
   };
   assert.notEqual(computeSnapshotUiDigest(baseSnap), computeSnapshotUiDigest(mutatedSnap));
 
-  // 2. `#ai-convert-sources-btn` is disabled when BYOK is unconfigured and wired to `#ai-convert-confirm-popover`
+  // 2. Empty-workspace onboarding overlay (`#ks-empty-workspace-overlay`) and body-portaled Explorer context menu (`#ks-tree-context-menu`)
   assert.ok(
-    hud.includes('id="ai-convert-sources-btn"') &&
-      hud.includes('data-byok-ready="false"') &&
-      hud.includes('aria-controls="ai-convert-confirm-popover"'),
-    "AI convert button must reflect BYOK readiness and control #ai-convert-confirm-popover",
+    hud.includes('id="ks-empty-workspace-overlay"') &&
+      hud.includes('id="empty-workspace-open-btn"'),
+    "HUD must mount #ks-empty-workspace-overlay with #empty-workspace-open-btn for zero-project onboarding",
   );
   assert.ok(
-    hud.includes('id="ai-convert-confirm-popover"') &&
-      hud.includes('data-confirm-open="false"'),
-    "Workbench HUD must mount #ai-convert-confirm-popover at root level",
+    hud.includes('id="ks-tree-context-menu"') &&
+      hud.includes('role="menu"'),
+    "HUD must mount body-level #ks-tree-context-menu for nested Explorer right-click actions",
   );
-
-  // Verify `isAiConversionReady` and `stepAiConvertConfirmPopoverState`
-  assert.equal(isAiConversionReady(null), false);
-  assert.equal(isAiConversionReady({ byok_configured: false }), false);
-  assert.equal(
-    isAiConversionReady({
-      byok_config: { enabled: true, api_key_set: true, models: ["gpt-4.1"] },
-    }),
-    true,
-  );
-  assert.equal(
-    isAiConversionReady({
-      byok_config: { enabled: false, api_key_set: true, models: ["gpt-4.1"] },
-    }),
-    false,
-  );
-
-  const samplePlan = {
-    targets: [
-      {
-        sourceRelPath: "sources/kickoff.md",
-        caseRelPath: "cases/kickoff.md",
-        slug: "kickoff",
-        title: "Kickoff",
-        sourceContent: "# Kickoff",
-        generatedCaseContent: "# Kickoff\n- [记录] #f-01 Kickoff",
-        alreadyExists: true,
-      },
-    ],
-    conflictCasePaths: ["cases/kickoff.md"],
-    newCasePaths: [],
-  };
-
-  let popState = stepAiConvertConfirmPopoverState(
-    { isOpen: false, byokReady: false, targetCount: 0, conflictCount: 0, newCount: 0 },
-    { type: "toggle", byokReady: false, plan: samplePlan },
-  );
-  assert.equal(
-    popState.isOpen,
-    false,
-    "Popover must never open when AI BYOK configuration is not ready",
-  );
-
-  popState = stepAiConvertConfirmPopoverState(popState, {
-    type: "toggle",
-    byokReady: true,
-    plan: samplePlan,
-  });
-  assert.equal(popState.isOpen, true, "Popover opens on click when BYOK is configured");
-  assert.equal(popState.targetCount, 1);
-  assert.equal(popState.conflictCount, 1);
-
-  popState = stepAiConvertConfirmPopoverState(popState, { type: "confirm" });
-  assert.equal(popState.isOpen, false, "Popover closes after secondary confirmation");
 
   // 3. Entity selection + clicked node focus z-layer elevation (`computeNodeCanvasLayerRank`)
   // When an entity is selected in the 2nd tab, all related nodes expand (`expandMix = 1.0`).
@@ -8804,7 +8755,6 @@ test("HUD dates follow the local calendar, not UTC (PIT-35)", async (t) => {
   for (const [file, pattern] of [
     ["workbench/editor/createDocModal.ts", /localDateString\(\)/],
     ["workbench/agent/agentFeedActions.ts", /today: localDateString\(\)/],
-    ["workbench/project/projectImport.ts", /const today = localDateString\(\)/],
   ] as const) {
     assert.match(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), pattern, file);
   }

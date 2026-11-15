@@ -2,7 +2,10 @@
 import { expect, test } from "vitest";
 import { wb } from "../core/state.ts";
 import { applyLanguage } from "../language.ts";
-import { wireCreateProjectModal } from "./createProjectModal.ts";
+import {
+  applyInspectionToCreateProjectModal,
+  wireCreateProjectModal,
+} from "./createProjectModal.ts";
 
 test("new project modal theme tabs switch cleanly without mismatch between strategy and humanistic", () => {
   document.body.innerHTML = `
@@ -163,5 +166,88 @@ test("new project modal localizes 5-layer node tags and timeless defaults across
   expect(nameInput.value).toBe("My Custom Workspace");
   expect(nameInput.placeholder).toBe("例如：个人全景主库");
 
+  wb.createProjFieldsManuallyEdited = false;
+});
+
+test("applyInspectionToCreateProjectModal adapts empty vs existing-notes folders and git exclude toggle", () => {
+  wb.currentLang = "zh";
+  document.body.innerHTML = `
+    <div class="ks-modal-backdrop" id="create-project-modal" data-active-theme-tab="universal">
+      <code id="new-proj-path-display"></code>
+      <div id="new-proj-detect-banner" hidden></div>
+      <div id="new-proj-theme-tabs" role="tablist">
+        <button type="button" class="ks-proj-theme-tab active" data-proj-theme-tab="universal">通用全景</button>
+        <button type="button" class="ks-proj-theme-tab" data-proj-theme-tab="strategy">工程与博弈</button>
+      </div>
+      <div id="new-proj-mode-cards">
+        <button type="button" class="ks-proj-mode-card active" data-proj-mode-card="universal_core" data-proj-theme-group="universal"></button>
+        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="adr_architect" data-proj-theme-group="strategy" hidden></button>
+      </div>
+      <select id="new-proj-mode">
+        <option value="universal_core" selected>universal_core</option>
+        <option value="adr_architect">adr_architect</option>
+      </select>
+      <input type="text" id="new-proj-name" />
+      <input type="text" id="new-proj-id" />
+      <input type="text" id="new-proj-desc" />
+      <label id="new-proj-git-exclude-row" hidden>
+        <input type="checkbox" id="new-proj-git-exclude-cb" />
+      </label>
+    </div>
+  `;
+
+  wireCreateProjectModal();
+
+  applyInspectionToCreateProjectModal({
+    path: "/Users/alice/Notes/ResearchVault",
+    exists: true,
+    is_dir: true,
+    has_keystave_dir: false,
+    existing_source_count: 14,
+    has_git_repo: true,
+    already_registered_project_id: null,
+    suggested_name: "ResearchVault",
+    suggested_project_id: "researchvault",
+  });
+
+  const pathEl = document.getElementById("new-proj-path-display")!;
+  const bannerEl = document.getElementById("new-proj-detect-banner")!;
+  const gitRowEl = document.getElementById("new-proj-git-exclude-row")!;
+  const gitCbEl = document.getElementById("new-proj-git-exclude-cb") as HTMLInputElement;
+  const nameInput = document.getElementById("new-proj-name") as HTMLInputElement;
+  const idInput = document.getElementById("new-proj-id") as HTMLInputElement;
+
+  expect(pathEl.textContent).toBe("/Users/alice/Notes/ResearchVault");
+  expect(bannerEl.hidden).toBe(false);
+  expect(bannerEl.dataset.detectState).toBe("existing_notes");
+  expect(bannerEl.textContent).toContain("14");
+  expect(gitRowEl.hidden).toBe(false);
+  expect(gitCbEl.checked).toBe(true);
+  expect(nameInput.value).toBe("ResearchVault");
+  expect(idInput.value).toBe("researchvault");
+
+  // Switching scenario tab keeps the inspected folder's name & slug instead of overwriting with boilerplate
+  const strategyTab = document.querySelector<HTMLButtonElement>('[data-proj-theme-tab="strategy"]')!;
+  strategyTab.click();
+  expect(nameInput.value).toBe("ResearchVault");
+  expect(idInput.value).toBe("researchvault");
+
+  // Empty non-git directory hides `.git/info/exclude` option and marks `empty_dir`
+  applyInspectionToCreateProjectModal({
+    path: "/Users/alice/FreshProject",
+    exists: true,
+    is_dir: true,
+    has_keystave_dir: false,
+    existing_source_count: 0,
+    has_git_repo: false,
+    already_registered_project_id: null,
+    suggested_name: "FreshProject",
+    suggested_project_id: "freshproject",
+  });
+  expect(bannerEl.dataset.detectState).toBe("empty_dir");
+  expect(gitRowEl.hidden).toBe(true);
+  expect(gitCbEl.checked).toBe(false);
+
+  wb.pendingProjectDirectoryInspection = null;
   wb.createProjFieldsManuallyEdited = false;
 });

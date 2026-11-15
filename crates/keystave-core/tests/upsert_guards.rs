@@ -7,7 +7,7 @@ use keystave_core::{fixtures, handle_rpc_value, Vault};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-const CASE: &str = "cases/2025-w-partnership.md";
+const CASE: &str = ".keystave/cases/2025-w-partnership.md";
 
 fn fresh_vault() -> (TempDir, Vault) {
     let tmp = TempDir::new().expect("tempdir");

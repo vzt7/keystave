@@ -5,6 +5,8 @@ import type { RuntimeSnapshot } from "./types.ts";
 export interface WorkbenchHooks {
   /** `callIpc` hands every changed snapshot here right after it became the current snapshot. */
   onSnapshotApplied(data: RuntimeSnapshot, command: string): void;
+  /** Re-renders HUD panels (`#vault-file-list`, `#project-select`, etc.) from `wb.SNAP` + `wb` state. */
+  syncWorkspaceUi(): void;
   /** `setRightPanelView("agent")` re-renders the agent panel through this. */
   renderAgentPanel(): void;
   /** `mountPanels()` renders the React HUD root through this; `main.tsx` installs it. */
@@ -21,6 +23,7 @@ export interface WorkbenchHooks {
 
 export const hooks: WorkbenchHooks = {
   onSnapshotApplied: () => {},
+  syncWorkspaceUi: () => {},
   renderAgentPanel: () => {},
   mountHudRoot: () => {},
   runAgentNavigation: async () => {},

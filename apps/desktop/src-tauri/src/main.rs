@@ -8,10 +8,10 @@
 //! * default: Tauri v2 workbench window + menu-bar tray + MCP HTTP endpoint;
 //!   `--lightweight` starts tray-only with the webview released.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::json;
 
@@ -81,36 +81,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> CliArgs {
     cli
 }
 
-/// Resolves the vault root for the desktop host: honors `--vault`, `$KEYSTAVE_VAULT`, an
-/// initialized vault in `.`, `~/.keystave/workspace_path`, or an initialized `./demo-vault`, and
-/// falls back to `~/.keystave/vault` so packaged apps never pollute `~/` or write into `/`.
-fn resolve_desktop_vault_path(explicit_vault: Option<&Path>) -> PathBuf {
-    let resolved = keystave_core::resolve_default_workspace_vault_path(explicit_vault);
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from);
-    resolve_desktop_vault_path_from(
-        explicit_vault,
-        resolved,
-        keystave_core::is_initialized_vault_dir(Path::new(".")),
-        home.as_deref(),
-    )
-}
-
-fn resolve_desktop_vault_path_from(
-    explicit_vault: Option<&Path>,
-    resolved_workspace: PathBuf,
-    cwd_is_vault: bool,
-    home: Option<&Path>,
-) -> PathBuf {
-    if explicit_vault.is_some() || resolved_workspace != Path::new(".") || cwd_is_vault {
-        return resolved_workspace;
-    }
-    if let Some(home_dir) = home {
-        return home_dir.join(".keystave").join("vault");
-    }
-    PathBuf::from("./demo-vault")
+fn resolve_desktop_home_dir() -> PathBuf {
+    keystave_core::resolve_keystave_home_dir().unwrap_or_else(|| PathBuf::from(".keystave"))
 }
 
 fn main() -> Result<()> {
@@ -118,27 +90,44 @@ fn main() -> Result<()> {
 
     if cli.run_stdio_mcp {
         let vault_path =
-            keystave_core::resolve_default_workspace_vault_path(cli.vault_path.as_deref());
+            keystave_core::resolve_default_workspace_vault_path(cli.vault_path.as_deref())
+                .context(
+                    "No active Keystave project directory configured. Pass `--vault <dir>` or open a project folder in Keystave first.",
+                )?;
         return keystave_core::run_mcp_stdio(&vault_path);
     }
 
-    let vault_path = resolve_desktop_vault_path(cli.vault_path.as_deref());
-    let bridge = Arc::new(TauriHostBridge::open_or_init(&vault_path, 1440, 900)?);
+    let home_dir = resolve_desktop_home_dir();
+    let bridge = Arc::new(TauriHostBridge::open_workspace(
+        home_dir.clone(),
+        cli.vault_path.as_deref(),
+        1440,
+        900,
+    )?);
     if cli.start_lightweight {
         let _ = bridge.dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}));
     }
-    let vault_display = std::fs::canonicalize(&vault_path).unwrap_or_else(|_| vault_path.clone());
-    keystave_core::record_default_workspace_vault_path(&vault_display);
+    let active_vault_display = bridge
+        .with_controller(|wb| {
+            Ok(wb
+                .active_project_root()
+                .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())))
+        })?
+        .map(|p| {
+            keystave_core::record_default_workspace_vault_path(&p);
+            p.display().to_string()
+        })
+        .unwrap_or_else(|| "<no-project>".to_string());
 
     if cli.run_once {
         let summary = bridge.status_summary()?;
-        println!("[keystave] ready ({}) {summary}", vault_display.display());
+        println!("[keystave] ready ({active_vault_display}) {summary}");
         return Ok(());
     }
 
     let (listener, port) = mcp_http::bind_loopback_listener(cli.port)?;
     bridge.set_http_port(port)?;
-    let token = mcp_http::load_or_create_access_token(&vault_path)?;
+    let token = mcp_http::load_or_create_access_token_in_ks_dir(&home_dir)?;
     let mcp_server = mcp_http::McpHttpServer::new(Arc::clone(&bridge), token, port);
 
     if !cli.quiet_banner {
@@ -150,10 +139,10 @@ fn main() -> Result<()> {
             "workbench"
         };
         println!(
-            "[keystave] {mode_label} mcp: {} (bearer token: [mcp] http_token in {}, vault: {})",
+            "[keystave] {mode_label} mcp: {} (bearer token: [mcp] http_token in {}, project: {})",
             mcp_server.endpoint(),
-            mcp_http::config_file_path(&vault_display).display(),
-            vault_display.display()
+            mcp_http::config_file_path_in_ks_dir(&home_dir).display(),
+            active_vault_display
         );
     }
 
@@ -165,7 +154,6 @@ fn main() -> Result<()> {
     desktop_shell::run(
         bridge,
         desktop_shell::ShellOptions {
-            vault_root: vault_display,
             start_lightweight: cli.start_lightweight,
             dev_url: cli.dev_url,
             mcp_server,
@@ -196,10 +184,6 @@ mod tests {
             "--unknown",
         ]);
         assert_eq!(cli.vault_path, Some(PathBuf::from("/tmp/v")));
-        assert_eq!(
-            resolve_desktop_vault_path(cli.vault_path.as_deref()),
-            PathBuf::from("/tmp/v")
-        );
         assert_eq!(cli.port, 4400);
         assert!(cli.start_lightweight && !cli.headless_http && !cli.run_stdio_mcp);
         assert_eq!(cli.dev_url.as_deref(), Some("http://127.0.0.1:1430/"));
@@ -212,33 +196,17 @@ mod tests {
     }
 
     #[test]
-    fn desktop_vault_falls_back_to_hidden_home_keystave_vault() {
-        assert_eq!(
-            resolve_desktop_vault_path_from(
-                None,
-                PathBuf::from("."),
-                false,
-                Some(Path::new("/Users/alice")),
-            ),
-            PathBuf::from("/Users/alice/.keystave/vault")
-        );
-        assert_eq!(
-            resolve_desktop_vault_path_from(
-                None,
-                PathBuf::from("."),
-                true,
-                Some(Path::new("/Users/alice")),
-            ),
-            PathBuf::from(".")
-        );
-        assert_eq!(
-            resolve_desktop_vault_path_from(
-                None,
-                PathBuf::from("/Users/alice/notes"),
-                false,
-                Some(Path::new("/Users/alice")),
-            ),
-            PathBuf::from("/Users/alice/notes")
+    fn first_launch_without_registered_projects_never_creates_global_vault_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ks_home = tmp.path().join(".keystave");
+        let bridge =
+            TauriHostBridge::open_workspace(ks_home.clone(), None, 1440, 900).expect("workspace");
+        let summary = bridge.status_summary().expect("status_summary");
+        assert_eq!(summary["has_active_project"], false);
+        assert_eq!(summary["active_project_id"], "");
+        assert!(
+            !ks_home.join("vault").exists() && !ks_home.join("projects").exists(),
+            "~/.keystave must never store project data"
         );
     }
 

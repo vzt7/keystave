@@ -1,9 +1,9 @@
 // Left sidebar DOM wiring: header and list scrolling.
 import { markSidebarScrolling } from "../core/dom.ts";
-import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
+import { closeTreeContextMenu } from "./sidebarExplorer.ts";
 
-export function wireSidebarScrolling(aiConvert: AiConvertPopoverHandle): void {
+export function wireSidebarScrolling(): void {
   // Horizontal overflow wheel support for sidebar section headers (vertical wheel -> horizontal scroll; native trackpad deltaX untouched)
   document.querySelectorAll<HTMLElement>(".sidebar-section-header").forEach((scrollBarEl) => {
     scrollBarEl.addEventListener(
@@ -28,7 +28,6 @@ export function wireSidebarScrolling(aiConvert: AiConvertPopoverHandle): void {
       "scroll",
       () => {
         markSidebarScrolling();
-        aiConvert.reposition();
       },
       { passive: true },
     );
@@ -44,6 +43,7 @@ export function wireSidebarScrolling(aiConvert: AiConvertPopoverHandle): void {
         "scroll",
         () => {
           markSidebarScrolling();
+          closeTreeContextMenu();
         },
         { passive: true },
       );
@@ -52,6 +52,7 @@ export function wireSidebarScrolling(aiConvert: AiConvertPopoverHandle): void {
     "scroll",
     () => {
       markSidebarScrolling();
+      closeTreeContextMenu();
     },
     { capture: true, passive: true },
   );

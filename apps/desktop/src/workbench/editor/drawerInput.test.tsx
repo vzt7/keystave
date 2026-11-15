@@ -11,17 +11,9 @@ import { wb } from "../core/state.ts";
 import { wireTimelineControls } from "../dock/timelineControls.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
 import { applyLanguage } from "../language.ts";
-import type { AiConvertPopoverHandle } from "../project/aiConvertModal.ts";
 import { closeByokModelCombobox, initByokModelCombobox } from "../settings/byokModelCombobox.ts";
 import { initCodeMirrorEditor } from "./codeMirrorSetup.ts";
 import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
-
-const CLOSED_AI_CONVERT: AiConvertPopoverHandle = {
-  isOpen: () => false,
-  close: () => {},
-  contains: () => false,
-  reposition: () => {},
-};
 
 // CodeMirror maps `Mod` to Cmd on macOS and to Ctrl elsewhere; the window handler accepts both.
 const MOD_KEY: KeyboardEventInit = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -78,7 +70,7 @@ beforeAll(() => {
   wireCanvasMouseDown(canvasEl, syncCanvasCursor, pointer);
   wireCanvasPointerRelease(canvasEl, syncCanvasCursor, pointer);
   wireTimelineControls();
-  wireGlobalShortcuts(CLOSED_AI_CONVERT);
+  wireGlobalShortcuts();
   initByokModelCombobox(() => {});
   if (!wb.editorView) throw new Error("editor not mounted");
   view = wb.editorView;

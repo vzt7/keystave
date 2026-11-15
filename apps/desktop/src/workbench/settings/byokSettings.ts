@@ -307,30 +307,6 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
     sendBtn.disabled = !isByokConfigured;
   }
 
-  const aiConvertBtnEl = document.getElementById("ai-convert-sources-btn") as HTMLButtonElement | null;
-  if (aiConvertBtnEl) {
-    aiConvertBtnEl.disabled = !isByokConfigured;
-    aiConvertBtnEl.setAttribute("data-byok-ready", readyAttr);
-    aiConvertBtnEl.setAttribute("aria-disabled", isByokConfigured ? "false" : "true");
-    aiConvertBtnEl.title = isByokConfigured
-      ? wb.currentLang === "zh"
-        ? "使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)"
-        : "Auto-convert source notes (sources/*.md) into structured cases (cases/*.md)"
-      : wb.currentLang === "zh"
-        ? "请先配置内置 AI 模型 (BYOK) 后使用 AI 转化"
-        : "Configure built-in AI model (BYOK) before using AI Convert";
-    if (!isByokConfigured) {
-      document.getElementById("ai-convert-confirm-popover")?.classList.remove("visible");
-      const pop = document.getElementById("ai-convert-confirm-popover");
-      if (pop) {
-        pop.hidden = true;
-        pop.setAttribute("data-confirm-open", "false");
-      }
-      aiConvertBtnEl.removeAttribute("data-confirm-active");
-      aiConvertBtnEl.setAttribute("aria-expanded", "false");
-    }
-  }
-
   const friendlyEffProvider = formatFriendlyProviderName(eff.provider);
 
   const pillLabel = document.getElementById("agent-model-pill-label");

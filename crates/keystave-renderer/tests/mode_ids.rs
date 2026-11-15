@@ -41,13 +41,18 @@ fn switching_to_an_unknown_mode_is_refused() {
 
 #[test]
 fn creating_a_project_with_an_unknown_mode_is_refused() {
-    let (tmp, mut wb) = workbench();
+    let ws = TempDir::new().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let mut wb =
+        WorkbenchController::new_with_home(ks_home, None, 640, 360).expect("empty workbench");
+    let bogus_dir = ws.path().join("p-bogus");
     let err = wb
-        .create_project("p-bogus", "Bogus", "root_cause", "")
+        .open_or_init_project_directory(&bogus_dir, Some("Bogus"), Some("root_cause"), None, false)
         .expect_err("unknown mode refused");
     assert!(err.to_string().contains("unknown domain mode"), "{err}");
-    assert!(!tmp.path().join(".keystave/projects/p-bogus").exists());
+    assert!(!bogus_dir.exists());
 
-    wb.create_project("p-ok", "Fine", "venture_decision", "")
+    let ok_dir = ws.path().join("p-ok");
+    wb.open_or_init_project_directory(&ok_dir, Some("Fine"), Some("venture_decision"), None, false)
         .expect("built-in mode");
 }

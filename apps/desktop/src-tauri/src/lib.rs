@@ -1,5 +1,5 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{Vault, VaultWatcher, ViewportDimension};
@@ -10,24 +10,78 @@ use serde_json::{json, Value};
 /// IPC commands (`apps/desktop/src`) to `keystave-core`.
 pub struct TauriHostBridge {
     controller: Mutex<WorkbenchController>,
+    self_weak: Mutex<Option<Weak<TauriHostBridge>>>,
+    active_watcher: Mutex<Option<(PathBuf, VaultWatcher)>>,
 }
 
 impl TauriHostBridge {
-    /// Watches the workspace for Markdown edited outside Keystave and syncs each debounced batch
-    /// into the controller (`WorkbenchController::sync_external_changes`); the HUD's snapshot poll
-    /// then shows it. Keep the returned watcher alive for as long as edits should be picked up.
-    pub fn watch_vault(self: &Arc<Self>) -> Result<VaultWatcher> {
-        let root = self.with_controller(|wb| Ok(wb.primary_root.clone()))?;
-        let bridge = Arc::downgrade(self);
-        let watcher = VaultWatcher::start(&root, move |batch| {
-            let Some(bridge) = bridge.upgrade() else {
-                return;
-            };
-            if let Err(err) = bridge.with_controller(|wb| wb.sync_external_changes(&batch)) {
-                eprintln!("[keystave] syncing external edits failed: {err:#}");
-            }
-        })?;
-        Ok(watcher)
+    /// Watches the active project folder for Markdown edited outside Keystave and syncs each
+    /// debounced batch into the controller (`WorkbenchController::sync_external_changes`);
+    /// automatically re-arms whenever the active project folder changes or becomes `None`.
+    pub fn watch_vault(self: &Arc<Self>) -> Result<()> {
+        {
+            let mut weak_slot = self
+                .self_weak
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *weak_slot = Some(Arc::downgrade(self));
+        }
+        self.refresh_watcher()
+    }
+
+    pub fn refresh_watcher(&self) -> Result<()> {
+        let weak = {
+            let slot = self
+                .self_weak
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            slot.clone()
+        };
+        let Some(bridge_weak) = weak else {
+            return Ok(());
+        };
+        let current_root =
+            self.with_controller(|wb| Ok(wb.active_project_root().map(Path::to_path_buf)))?;
+        let mut guard = self
+            .active_watcher
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.as_ref().map(|(p, _)| p.as_path()) == current_root.as_deref() {
+            return Ok(());
+        }
+        *guard = None;
+        if let Some(root) = current_root {
+            let watcher = VaultWatcher::start(&root, move |batch| {
+                let Some(bridge) = bridge_weak.upgrade() else {
+                    return;
+                };
+                if let Err(err) = bridge.with_controller(|wb| wb.sync_external_changes(&batch)) {
+                    eprintln!("[keystave] syncing external edits failed: {err:#}");
+                }
+            })?;
+            *guard = Some((root, watcher));
+        }
+        Ok(())
+    }
+
+    /// Opens the multi-project desktop workspace rooted at `home_dir` (`~/.keystave` or
+    /// `$KEYSTAVE_HOME`). When `explicit_vault` is omitted and no valid project is registered yet,
+    /// starts in the empty-workspace onboarding state (`vault: None`) without creating any default
+    /// vault directory.
+    pub fn open_workspace(
+        home_dir: PathBuf,
+        explicit_vault: Option<&Path>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self> {
+        let initial_vault = resolve_startup_vault_for_home(&home_dir, explicit_vault)?;
+        let controller =
+            WorkbenchController::new_with_home(home_dir, initial_vault, width, height)?;
+        Ok(Self {
+            controller: Mutex::new(controller),
+            self_weak: Mutex::new(None),
+            active_watcher: Mutex::new(None),
+        })
     }
 
     pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
@@ -40,6 +94,8 @@ impl TauriHostBridge {
         let controller = WorkbenchController::new(vault, width, height)?;
         Ok(Self {
             controller: Mutex::new(controller),
+            self_weak: Mutex::new(None),
+            active_watcher: Mutex::new(None),
         })
     }
 
@@ -53,6 +109,30 @@ impl TauriHostBridge {
     /// `agent_tool_call`, returns an `O(1)` slim payload (`"snapshot_omitted": true`) instead of
     /// building or serialising a full `WorkbenchHudSnapshot`.
     pub fn dispatch_ipc_command_with_revisions(
+        &self,
+        command: &str,
+        payload: Value,
+        known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+    ) -> Result<Value> {
+        let result = self.dispatch_ipc_inner(command, payload, known_revisions);
+        if matches!(
+            command,
+            "open_or_init_project_directory"
+                | "switch_project"
+                | "relocate_project_directory"
+                | "remove_project_from_registry"
+                | "dispatch_builtin_mcp_rpc"
+                | "snapshot_state"
+                | "snapshot_revisions"
+        ) {
+            if let Err(err) = self.refresh_watcher() {
+                eprintln!("[keystave] refreshing vault watcher failed: {err:#}");
+            }
+        }
+        result
+    }
+
+    fn dispatch_ipc_inner(
         &self,
         command: &str,
         payload: Value,
@@ -244,24 +324,57 @@ impl TauriHostBridge {
                 let snap = wb.switch_project(project_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
-            "create_project" => {
+            "inspect_project_directory" => {
+                let path_str = payload
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'path' string")?;
+                let inspection = wb.inspect_project_directory(Path::new(path_str))?;
+                let snap = wb.snapshot_state()?;
+                Ok(json!({
+                    "result": inspection,
+                    "snapshot": snap,
+                }))
+            }
+            "open_or_init_project_directory" => {
+                let path_str = payload
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'path' string")?;
+                let name = payload.get("name").and_then(|v| v.as_str());
+                let mode = payload.get("mode").and_then(|v| v.as_str());
+                let description = payload.get("description").and_then(|v| v.as_str());
+                let git_exclude_keystave = payload
+                    .get("git_exclude_keystave")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let snap = wb.open_or_init_project_directory(
+                    Path::new(path_str),
+                    name,
+                    mode,
+                    description,
+                    git_exclude_keystave,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "relocate_project_directory" => {
                 let project_id = payload
                     .get("project_id")
                     .and_then(|v| v.as_str())
                     .context("Missing 'project_id' string")?;
-                let name = payload
-                    .get("name")
+                let new_path = payload
+                    .get("new_path")
                     .and_then(|v| v.as_str())
-                    .unwrap_or(project_id);
-                let mode = payload
-                    .get("mode")
+                    .context("Missing 'new_path' string")?;
+                let snap = wb.relocate_project_directory(project_id, Path::new(new_path))?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "remove_project_from_registry" => {
+                let project_id = payload
+                    .get("project_id")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("decision_os");
-                let description = payload
-                    .get("description")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let snap = wb.create_project(project_id, name, mode, description)?;
+                    .context("Missing 'project_id' string")?;
+                let snap = wb.remove_project_from_registry(project_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "distill_principle" => {
@@ -470,7 +583,61 @@ impl TauriHostBridge {
                     .get("linked_case_id")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
-                let snap = wb.create_source_file(source_id, title, content, linked_case_id)?;
+                let parent_dir = payload
+                    .get("parent_dir")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let snap = wb.create_source_file_in_dir(
+                    source_id,
+                    title,
+                    content,
+                    linked_case_id,
+                    parent_dir,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "create_source_directory" => {
+                let rel_dir = payload
+                    .get("rel_dir")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'rel_dir' string")?;
+                let snap = wb.create_source_directory(rel_dir)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "move_source_entry" => {
+                let from_rel = payload
+                    .get("from_rel")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'from_rel' string")?;
+                let to_rel = payload
+                    .get("to_rel")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'to_rel' string")?;
+                let snap = wb.move_source_entry(from_rel, to_rel)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "trash_vault_entry" => {
+                let rel_path = payload
+                    .get("rel_path")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'rel_path' string")?;
+                let snap = wb.trash_vault_entry(rel_path)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "import_external_paths_to_source_dir" => {
+                let external_paths = payload
+                    .get("external_paths")
+                    .and_then(|v| v.as_array())
+                    .context("Missing 'external_paths' array")?
+                    .iter()
+                    .filter_map(|v| v.as_str().map(PathBuf::from))
+                    .collect::<Vec<_>>();
+                let target_dir = payload
+                    .get("target_dir")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let snap = wb.import_external_paths_to_source_dir(&external_paths, target_dir)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "extract_from_source_to_case" => {
@@ -694,6 +861,8 @@ impl TauriHostBridge {
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
         let snap = wb.snapshot_state()?;
         Ok(json!({
+            "has_active_project": snap.has_active_project,
+            "active_project_id": snap.active_project_id,
             "active_dimension": snap.active_dimension,
             "active_theme_id": snap.active_theme_id,
             "node_count": snap.latest_frame.node_count,
@@ -703,6 +872,52 @@ impl TauriHostBridge {
             "builtin_mcp_active": snap.system_tray.builtin_mcp_active,
         }))
     }
+}
+
+fn resolve_startup_vault_for_home(
+    home_dir: &Path,
+    explicit_vault: Option<&Path>,
+) -> Result<Option<Vault>> {
+    if let Some(v_path) = explicit_vault {
+        let vault = if keystave_core::is_initialized_vault_dir(v_path) {
+            Vault::open(v_path)?
+        } else {
+            Vault::init(v_path)?
+        };
+        return Ok(Some(vault));
+    }
+
+    let (_, active_id_opt, _, _) = keystave_core::read_mcp_tray_config_in_home(home_dir);
+    let entries = keystave_core::read_registered_projects_in_home(home_dir);
+    if let Some(active_id) = active_id_opt.filter(|s| !s.trim().is_empty()) {
+        if let Some(found) = entries.iter().find(|e| {
+            e.project_id == active_id && keystave_core::is_initialized_vault_dir(Path::new(&e.path))
+        }) {
+            if let Ok(vault) = Vault::open(Path::new(&found.path)) {
+                return Ok(Some(vault));
+            }
+        }
+    }
+    for entry in &entries {
+        let candidate = Path::new(&entry.path);
+        if keystave_core::is_initialized_vault_dir(candidate) {
+            if let Ok(vault) = Vault::open(candidate) {
+                return Ok(Some(vault));
+            }
+        }
+    }
+
+    if keystave_core::resolve_keystave_home_dir().as_deref() == Some(home_dir) {
+        if let Some(default_path) = keystave_core::resolve_default_workspace_vault_path(None) {
+            if keystave_core::is_initialized_vault_dir(&default_path) {
+                if let Ok(vault) = Vault::open(&default_path) {
+                    return Ok(Some(vault));
+                }
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 /// The `what-if/*` branch an IPC command acts on: `branch_id`, or `branch_slug` as older callers
@@ -731,14 +946,14 @@ mod tests {
     fn a_case_saved_in_another_editor_reaches_the_snapshot() {
         let tmp = TempDir::new().expect("tempdir");
         let bridge = Arc::new(TauriHostBridge::open_or_init(tmp.path(), 640, 360).expect("bridge"));
-        let _watcher = bridge.watch_vault().expect("watch");
+        bridge.watch_vault().expect("watch");
         std::thread::sleep(std::time::Duration::from_millis(300));
 
         let root = bridge
-            .with_controller(|wb| Ok(wb.primary_root.clone()))
+            .with_controller(|wb| Ok(wb.active_project_root().expect("active root").to_path_buf()))
             .expect("root");
         std::fs::write(
-            root.join("cases/from-editor.md"),
+            root.join(".keystave/cases/from-editor.md"),
             "---\ncase_id: \"from-editor\"\ntitle: \"From editor\"\nmode: \"decision_os\"\n---\n\n- [fact] #ed-01 @2026-01-05 Saved in another editor\n",
         )
         .expect("write");
@@ -766,6 +981,57 @@ mod tests {
             last_snap["vault_files"],
             last_snap["scene"]["nodes"]
         );
+    }
+
+    #[test]
+    fn empty_workspace_starts_without_creating_default_vault_and_rearms_watcher_on_open() {
+        let ws = TempDir::new().expect("tempdir");
+        let ks_home = ws.path().join("ks-home");
+        let bridge =
+            Arc::new(TauriHostBridge::open_workspace(ks_home.clone(), None, 1280, 720).unwrap());
+        bridge.watch_vault().expect("watch empty workspace");
+
+        let snap = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot");
+        assert_eq!(snap["has_active_project"], false);
+        assert_eq!(snap["active_project_id"], "");
+        assert!(!ks_home.join("vault").exists());
+
+        let proj_dir = ws.path().join("my-notes");
+        std::fs::create_dir_all(proj_dir.join("docs")).unwrap();
+        std::fs::write(proj_dir.join("docs/idea.md"), "# Idea\nZero copy note\n").unwrap();
+
+        let inspected = bridge
+            .dispatch_ipc_command(
+                "inspect_project_directory",
+                json!({ "path": proj_dir.to_string_lossy() }),
+            )
+            .expect("inspect");
+        assert_eq!(inspected["result"]["has_keystave_dir"], false);
+        assert_eq!(inspected["result"]["existing_source_count"], 1);
+
+        let opened = bridge
+            .dispatch_ipc_command(
+                "open_or_init_project_directory",
+                json!({
+                    "path": proj_dir.to_string_lossy(),
+                    "name": "My Notes",
+                    "mode": "research_inquiry"
+                }),
+            )
+            .expect("open_or_init_project_directory");
+        assert_eq!(opened["has_active_project"], true);
+        assert_eq!(opened["active_project_id"], "my-notes");
+        assert!(
+            !proj_dir.join(".keystave/cases/01-kickoff.md").exists(),
+            "existing notes folder must not receive starter kickoff case"
+        );
+        assert!(opened["vault_files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rel_path"] == "sources/docs/idea.md"));
     }
 
     /// Per-request `_meta` of an MCP 2026-07-28 client.
@@ -818,7 +1084,8 @@ mod tests {
             .as_str()
             .expect("mutation id")
             .to_string();
-        let on_disk = std::fs::read_to_string(tmp.path().join(path)).unwrap();
+        let disk_case = tmp.path().join(".keystave").join(path);
+        let on_disk = std::fs::read_to_string(&disk_case).unwrap();
         assert!(on_disk.contains("暂停合作谈判，保留复谈窗口"));
         assert!(edit["snapshot"]["overview"]["recent_mutations"]
             .as_array()
@@ -829,7 +1096,7 @@ mod tests {
         bridge
             .dispatch_ipc_command("undo_last_mutation", json!({ "mutation_id": mutation_id }))
             .expect("undo");
-        let restored = std::fs::read_to_string(tmp.path().join(path)).unwrap();
+        let restored = std::fs::read_to_string(&disk_case).unwrap();
         assert!(
             restored.contains("立即终止合作谈判止损"),
             "the edit is undoable"
@@ -846,7 +1113,7 @@ mod tests {
             ),
             (
                 json!({ "path": "../secret.md", "old_text": "a", "new_text": "b" }),
-                "Invalid vault markdown path",
+                "invalid document path",
             ),
             (
                 json!({ "path": path, "old_text": "---", "new_text": "" }),
@@ -867,7 +1134,7 @@ mod tests {
         )
         .expect("upsert");
         assert_eq!(upsert["result"]["case_id"], "2025-w-partnership");
-        assert!(std::fs::read_to_string(tmp.path().join(path))
+        assert!(std::fs::read_to_string(&disk_case)
             .unwrap()
             .contains("#n-950"));
     }
@@ -906,7 +1173,8 @@ mod tests {
             .dispatch_ipc_command("set_mcp_permission", json!({ "level": "read_only" }))
             .expect("set");
         let before =
-            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md"))
+                .unwrap();
         let res = bridge
             .dispatch_ipc_command(
                 "dispatch_builtin_mcp_rpc",
@@ -924,7 +1192,8 @@ mod tests {
             .expect("rpc");
         assert_eq!(res["rpc_response"]["result"]["isError"], true, "{res}");
         let after =
-            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md"))
+                .unwrap();
         assert_eq!(before, after);
         assert!(bridge
             .dispatch_ipc_command("set_mcp_permission", json!({ "level": "root" }))
@@ -954,7 +1223,8 @@ mod tests {
             )
             .expect("switch");
         let before =
-            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md"))
+                .unwrap();
 
         let err = agent_tool(
             &bridge,
@@ -981,7 +1251,8 @@ mod tests {
         )
         .expect("reading is fine anywhere");
         let after =
-            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md"))
+                .unwrap();
         assert_eq!(before, after, "mainline Markdown is untouched");
     }
 
@@ -1019,7 +1290,8 @@ mod tests {
             .expect("snapshot");
         assert!(steps_of(&before) > 0, "the branch scene has nodes");
         let case_before =
-            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md"))
+                .unwrap();
 
         for (command, payload) in [
             ("upsert_what_if_node", json!({ "content": "补充推演步骤" })),
@@ -1053,14 +1325,22 @@ mod tests {
             "no step added or removed"
         );
         let case_after =
-            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md"))
+                .unwrap();
         assert_eq!(case_before, case_after, "mainline Markdown is untouched");
     }
 
     #[test]
     fn test_tauri_host_bridge_all_7_ipc_commands() {
-        let tmp = TempDir::new().expect("tempdir");
-        let bridge = sample_bridge(tmp.path());
+        let ws = TempDir::new().expect("tempdir");
+        let ks_home = ws.path().join("ks-home");
+        let proj_venture = ws.path().join("proj-2025-venture");
+        drop(
+            keystave_core::fixtures::init_with_w_partnership_sample(&proj_venture)
+                .expect("sample vault"),
+        );
+        let bridge = TauriHostBridge::open_workspace(ks_home, Some(&proj_venture), 1280, 720)
+            .expect("init bridge");
 
         let r1 = bridge
             .dispatch_ipc_command("set_viewport_dimension", json!({ "dimension": "3d" }))
@@ -1217,19 +1497,21 @@ mod tests {
                     && n["line_number"].as_u64().unwrap() >= 1
             ));
 
+        let proj_sci_fi = ws.path().join("proj-sci-fi");
         let r11 = bridge
             .dispatch_ipc_command(
-                "create_project",
+                "open_or_init_project_directory",
                 json!({
-                    "project_id": "proj-sci-fi",
+                    "path": proj_sci_fi.to_string_lossy(),
                     "name": "Sci-Fi Worldbuilding",
                     "mode": "narrative_engine",
                     "description": "Multi-chapter narrative timeline"
                 }),
             )
-            .expect("ipc 11 create_project");
+            .expect("ipc 11 open_or_init_project_directory");
         assert_eq!(r11["active_project_id"], "proj-sci-fi");
         assert!(r11["projects"].as_array().unwrap().len() >= 2);
+        assert!(proj_sci_fi.join(".keystave/cases/01-kickoff.md").is_file());
 
         let r12 = bridge
             .dispatch_ipc_command(

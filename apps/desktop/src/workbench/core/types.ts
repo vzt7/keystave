@@ -1,6 +1,12 @@
 // Snapshot, layout and HUD types shared across the workbench modules.
-import type { SystemTrayStatusSnapshot, WhatIfBranchDetail } from "../../types.ts";
+import type {
+  ProjectDirectoryInspection,
+  SystemTrayStatusSnapshot,
+  WhatIfBranchDetail,
+} from "../../types.ts";
 import type { CanvasThemeCatalogSnapshot } from "../canvas/theme/themeTypes.ts";
+
+export type { ProjectDirectoryInspection };
 
 interface Vec3 {
   x: number;
@@ -43,11 +49,13 @@ export interface VaultFileEntry {
   kind: string;
 }
 
-interface ProjectSummary {
+export interface ProjectSummary {
   project_id: string;
   name: string;
   mode: string;
   description: string;
+  root_path?: string;
+  path_missing?: boolean;
   case_count: number;
   node_count: number;
   edge_count: number;
@@ -89,7 +97,9 @@ export interface WorkbenchRevisions {
 
 export interface RuntimeSnapshot {
   revisions?: WorkbenchRevisions;
+  has_active_project?: boolean;
   active_project_id: string;
+  active_project_root?: string;
   projects: ProjectSummary[];
   active_dimension: "2d" | "2.5d" | "3d";
   active_theme_id: string;
@@ -100,6 +110,7 @@ export interface RuntimeSnapshot {
   active_file_path: string;
   active_file_content: string;
   vault_files: VaultFileEntry[];
+  source_dirs?: string[];
   entity_names: string[];
   system_tray?: SystemTrayStatusSnapshot;
   /** `[agent] permission`: read_only | confirm_writes | confirm_risky | autonomous. */

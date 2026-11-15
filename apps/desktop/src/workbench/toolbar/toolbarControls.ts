@@ -17,7 +17,9 @@ import type {
 } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
+import { openRelocateProjectModal } from "../project/createProjectModal.ts";
 import { syncWorkspaceUi } from "../workspaceSync.ts";
+import { refreshAllCustomSelects } from "./customSelect.ts";
 import { getLayoutDisplayLabel } from "./toolbarUi.ts";
 import {
   applyViewPreset,
@@ -158,15 +160,23 @@ export function wireToolbarControls(): void {
     };
   }
 
-  // Project Switcher & New Project Modal
+  // Project Switcher & Missing-Path Relocate Guard
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect) {
     projSelect.onchange = async () => {
+      const pid = projSelect.value;
+      if (!pid) return;
+      const targetProj = wb.SNAP?.projects.find((p) => p.project_id === pid);
+      if (targetProj?.path_missing) {
+        projSelect.value = wb.SNAP?.active_project_id || "";
+        refreshAllCustomSelects();
+        openRelocateProjectModal(pid);
+        return;
+      }
       const prevProjId = wb.SNAP?.active_project_id;
       if (prevProjId) {
         saveCanvasViewportStateToStorage(prevProjId);
       }
-      const pid = projSelect.value;
       stopTimelinePlayback();
       wb.showAllWhatIfBranches = false;
       await callIpc("switch_project", { project_id: pid });

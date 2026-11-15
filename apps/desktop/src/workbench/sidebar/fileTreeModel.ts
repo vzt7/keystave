@@ -315,13 +315,13 @@ export function buildSidebarFileTreeGroups(
   activeProjectId: string,
   collapsedFolders: ReadonlySet<SidebarFolderTier>,
 ): SidebarFileTreeGroupView[] {
-  const projId = activeProjectId || "proj-2025-venture";
+  const projId = activeProjectId || "";
   const toItemView = (entry: VaultFileEntry): SidebarFileTreeItemView => ({
     entry,
     folderTier: resolveVaultFileFolderTier(entry.kind, entry.rel_path),
     basename: extractVaultFileBasename(entry.rel_path),
     relPath: entry.rel_path,
-    scopedPath: `${projId}/${entry.rel_path}`,
+    scopedPath: projId ? `${projId}/${entry.rel_path}` : entry.rel_path,
   });
 
   const caseItems = vaultFiles.filter((f) => f.kind === "case").map(toItemView);
@@ -367,13 +367,13 @@ export function filterSidebarVaultFiles(
   activeProjectId: string,
   filter: SidebarFolderFilter,
 ): SidebarFileTreeItemView[] {
-  const projId = activeProjectId || "proj-2025-venture";
+  const projId = activeProjectId || "";
   const toItemView = (entry: VaultFileEntry): SidebarFileTreeItemView => ({
     entry,
     folderTier: resolveVaultFileFolderTier(entry.kind, entry.rel_path),
     basename: extractVaultFileBasename(entry.rel_path),
     relPath: entry.rel_path,
-    scopedPath: `${projId}/${entry.rel_path}`,
+    scopedPath: projId ? `${projId}/${entry.rel_path}` : entry.rel_path,
   });
 
   const ordered = [
@@ -386,6 +386,279 @@ export function filterSidebarVaultFiles(
     return ordered;
   }
   return ordered.filter((item) => item.folderTier === filter);
+}
+
+// ── Nested `sources/` Directory Tree Model (Explorer) ──
+
+export interface SourceFolderNode {
+  kind: "folder";
+  name: string;
+  /** Subdirectory path relative to `sources/`, e.g. `"research/interviews"` (never leading/trailing `/`). */
+  subDir: string;
+  /** Logical vault path, e.g. `"sources/research/interviews"`. */
+  relDir: string;
+  depth: number;
+  expanded: boolean;
+  children: SourceTreeNode[];
+  /** Total descendant source file count across nested subfolders. */
+  fileCount: number;
+}
+
+export interface SourceFileNode {
+  kind: "file";
+  name: string;
+  entry: VaultFileEntry;
+  relPath: string;
+  parentSubDir: string;
+  depth: number;
+}
+
+export type SourceTreeNode = SourceFolderNode | SourceFileNode;
+
+const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
+/**
+ * Normalizes any `sources/...` or relative directory string into a clean `subDir` under `sources/`
+ * (`""` represents the `sources` root itself).
+ */
+export function normalizeSourceSubdir(rawDir?: string | null): string {
+  const cleaned = String(rawDir ?? "")
+    .replace(/\\/g, "/")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+  if (!cleaned || cleaned === "sources") return "";
+  const stripped = cleaned.startsWith("sources/") ? cleaned.slice("sources/".length) : cleaned;
+  return stripped
+    .split("/")
+    .map((seg) => seg.trim())
+    .filter((seg) => seg.length > 0 && seg !== "." && seg !== "..")
+    .join("/");
+}
+
+export function toSourceRelDir(subDir?: string | null): string {
+  const norm = normalizeSourceSubdir(subDir);
+  return norm ? `sources/${norm}` : "sources";
+}
+
+export function parentSourceSubdir(relPathOrDir: string): string {
+  const norm = normalizeSourceSubdir(relPathOrDir);
+  if (!norm) return "";
+  const slashIdx = norm.lastIndexOf("/");
+  return slashIdx >= 0 ? norm.slice(0, slashIdx) : "";
+}
+
+/**
+ * Returns all ancestor `subDir` keys (outermost first) for a `sources/...` file path so opening or
+ * creating a deeply nested note automatically expands every enclosing folder.
+ */
+export function collectAncestorSourceDirs(relPath: string): string[] {
+  const norm = String(relPath ?? "")
+    .replace(/\\/g, "/")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+  if (!norm.startsWith("sources/")) return [];
+  const afterSources = norm.slice("sources/".length);
+  const segments = afterSources.split("/").filter(Boolean);
+  if (segments.length <= 1) return [];
+  const ancestors: string[] = [];
+  for (let i = 0; i < segments.length - 1; i++) {
+    ancestors.push(segments.slice(0, i + 1).join("/"));
+  }
+  return ancestors;
+}
+
+interface MutableFolderBuilder {
+  name: string;
+  subDir: string;
+  folders: Map<string, MutableFolderBuilder>;
+  files: VaultFileEntry[];
+}
+
+/**
+ * Builds a deterministic nested `sources` folder/file tree from `sourceFiles` + `sourceDirs`.
+ * Folders sort before files at every depth; empty folders from `sourceDirs` are preserved.
+ */
+export function buildNestedSourceTree(
+  sourceFiles: readonly VaultFileEntry[],
+  sourceDirs: readonly string[] = [],
+  collapsedSubdirs: ReadonlySet<string> = new Set(),
+): SourceTreeNode[] {
+  const root: MutableFolderBuilder = {
+    name: "sources",
+    subDir: "",
+    folders: new Map(),
+    files: [],
+  };
+
+  const ensureFolderChain = (subDir: string): MutableFolderBuilder => {
+    const norm = normalizeSourceSubdir(subDir);
+    if (!norm) return root;
+    const parts = norm.split("/");
+    let curr = root;
+    let accum = "";
+    for (const part of parts) {
+      accum = accum ? `${accum}/${part}` : part;
+      let child = curr.folders.get(part);
+      if (!child) {
+        child = {
+          name: part,
+          subDir: accum,
+          folders: new Map(),
+          files: [],
+        };
+        curr.folders.set(part, child);
+      }
+      curr = child;
+    }
+    return curr;
+  };
+
+  for (const rawDir of sourceDirs) {
+    const norm = normalizeSourceSubdir(rawDir);
+    if (norm) {
+      ensureFolderChain(norm);
+    }
+  }
+
+  for (const entry of sourceFiles) {
+    if (entry.kind !== "source" && !entry.rel_path.startsWith("sources/")) {
+      continue;
+    }
+    const cleanRel = entry.rel_path.replace(/\\/g, "/").replace(/^\/+/, "");
+    const underSources = cleanRel.startsWith("sources/")
+      ? cleanRel.slice("sources/".length)
+      : cleanRel;
+    const slashIdx = underSources.lastIndexOf("/");
+    const parentSub = slashIdx >= 0 ? underSources.slice(0, slashIdx) : "";
+    const parentFolder = ensureFolderChain(parentSub);
+    parentFolder.files.push(entry);
+  }
+
+  const finalizeLevel = (builder: MutableFolderBuilder, depth: number): {
+    nodes: SourceTreeNode[];
+    totalFiles: number;
+  } => {
+    const folderBuilders = Array.from(builder.folders.values()).sort((a, b) =>
+      NATURAL_COLLATOR.compare(a.name, b.name),
+    );
+    const folderNodes: SourceFolderNode[] = [];
+    let totalFiles = 0;
+
+    for (const fb of folderBuilders) {
+      const childBuilt = finalizeLevel(fb, depth + 1);
+      totalFiles += childBuilt.totalFiles;
+      folderNodes.push({
+        kind: "folder",
+        name: fb.name,
+        subDir: fb.subDir,
+        relDir: `sources/${fb.subDir}`,
+        depth,
+        expanded: !collapsedSubdirs.has(fb.subDir),
+        children: childBuilt.nodes,
+        fileCount: childBuilt.totalFiles,
+      });
+    }
+
+    const sortedFiles = [...builder.files].sort((a, b) =>
+      NATURAL_COLLATOR.compare(
+        extractVaultFileBasename(a.rel_path),
+        extractVaultFileBasename(b.rel_path),
+      ),
+    );
+    const fileNodes: SourceFileNode[] = sortedFiles.map((entry) => ({
+      kind: "file",
+      name: extractVaultFileBasename(entry.rel_path),
+      entry,
+      relPath: entry.rel_path,
+      parentSubDir: builder.subDir,
+      depth,
+    }));
+    totalFiles += fileNodes.length;
+
+    return {
+      nodes: [...folderNodes, ...fileNodes],
+      totalFiles,
+    };
+  };
+
+  return finalizeLevel(root, 1).nodes;
+}
+
+export function flattenVisibleSourceTree(nodes: readonly SourceTreeNode[]): SourceTreeNode[] {
+  const out: SourceTreeNode[] = [];
+  const walk = (list: readonly SourceTreeNode[]) => {
+    for (const node of list) {
+      out.push(node);
+      if (node.kind === "folder" && node.expanded) {
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
+/**
+ * Guards tree drag-and-drop moves: rejects moving `sources` root, no-op moves into the entry's
+ * existing parent directory, and moving a folder into itself or any of its own descendants.
+ */
+export function canMoveSourceEntryToDir(
+  fromRelPath: string,
+  isFolder: boolean,
+  targetSubDir: string,
+): boolean {
+  const cleanFrom = String(fromRelPath ?? "")
+    .replace(/\\/g, "/")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+  if (!cleanFrom.startsWith("sources/") || cleanFrom === "sources") {
+    return false;
+  }
+  const normTarget = normalizeSourceSubdir(targetSubDir);
+  const currentParent = parentSourceSubdir(cleanFrom);
+  if (currentParent === normTarget) {
+    return false;
+  }
+  if (isFolder) {
+    const folderSub = normalizeSourceSubdir(cleanFrom);
+    if (!folderSub) return false;
+    if (normTarget === folderSub || normTarget.startsWith(`${folderSub}/`)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function validateInlineTreeEntryName(
+  rawName: string,
+  mode: "new_note" | "new_folder" | "rename",
+  options?: { isFolder?: boolean; currentFileName?: string },
+):
+  | { ok: true; normalizedName: string }
+  | { ok: false; reason: "empty" | "invalid_chars" | "dot_reserved" } {
+  const trimmed = String(rawName ?? "").trim();
+  if (!trimmed) {
+    return { ok: false, reason: "empty" };
+  }
+  if (trimmed === "." || trimmed === ".." || trimmed === ".keystave") {
+    return { ok: false, reason: "dot_reserved" };
+  }
+  if (/[\\/\0<>:"|?*]/.test(trimmed)) {
+    return { ok: false, reason: "invalid_chars" };
+  }
+  const isFolder = mode === "new_folder" || Boolean(options?.isFolder);
+  if (isFolder) {
+    return { ok: true, normalizedName: trimmed };
+  }
+  if (/\.(?:md|markdown|txt)$/i.test(trimmed)) {
+    return { ok: true, normalizedName: trimmed };
+  }
+  const origExtMatch = /\.(md|markdown|txt)$/i.exec(options?.currentFileName ?? "");
+  const fallbackExt = origExtMatch ? `.${origExtMatch[1].toLowerCase()}` : ".md";
+  return { ok: true, normalizedName: `${trimmed}${fallbackExt}` };
 }
 
 export type SourceExtractionState = "unextracted" | "extracted" | "updated_pending";

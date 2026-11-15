@@ -1,6 +1,6 @@
 # Test Datasets (`tests/datasets/`)
 
-Unified plain-Markdown test and showcase datasets for automated corpus tests, Agentic E2E tests, and local workbench seeding via [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py). Nothing here is compiled into shipped binaries or seeded automatically on startup: datasets are loaded on demand into temporary test vaults or `<vault>/.keystave/projects/<project_id>/`.
+Unified plain-Markdown test and showcase datasets for automated corpus tests, Agentic E2E tests, and local workbench seeding via [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py). Nothing here is compiled into shipped binaries or seeded automatically on startup: datasets are materialized on demand into colocated project directories (`<vault>/<dataset_id>/` with `sources/` colocated at the project root and `cases/`, `principles/`, `modes/`, `project.json` inside `<project>/.keystave/`).
 
 ```bash
 python3 scripts/seed-mock-data.py --list

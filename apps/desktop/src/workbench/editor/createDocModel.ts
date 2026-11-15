@@ -39,6 +39,8 @@ export interface CreateSourceInput {
   /** The optional first note, as typed. */
   body: string;
   linkedCaseId?: string;
+  /** Optional relative subfolder under `sources/` (e.g. `"research/notes"`). */
+  parentDir?: string;
 }
 
 /**
@@ -51,13 +53,19 @@ export function buildCreateSourcePayload(input: CreateSourceInput): {
   title: string;
   content?: string;
   linked_case_id?: string;
+  parent_dir?: string;
 } {
   const body = input.body.trim();
   const linkLine = input.linkedCaseId ? `> 关联卷宗：\`cases/${input.linkedCaseId}.md\`\n\n` : "";
+  const parentDir = (input.parentDir ?? "")
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/^sources\/?/, "");
   return {
     source_id: input.slug,
     title: input.title,
     ...(body ? { content: `# ${input.title}\n\n${linkLine}## ${input.today} 原始记录\n\n${body}\n` } : {}),
     ...(input.linkedCaseId ? { linked_case_id: input.linkedCaseId } : {}),
+    ...(parentDir ? { parent_dir: parentDir } : {}),
   };
 }

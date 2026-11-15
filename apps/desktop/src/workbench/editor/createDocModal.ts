@@ -9,6 +9,15 @@ import { closeActiveCustomSelect, refreshAllCustomSelects } from "../toolbar/cus
 import { localDateString } from "../../lib/localDate.ts";
 import { buildCreateSourcePayload, createDocDefaults, vaultPathLabel } from "./createDocModel.ts";
 
+let openCreateDocumentDialogImpl: ((kind: "case" | "source", parentDir?: string) => void) | null =
+  null;
+
+export function openCreateDocumentDialog(kind: "case" | "source", parentDir = ""): void {
+  if (openCreateDocumentDialogImpl) {
+    openCreateDocumentDialogImpl(kind, parentDir);
+  }
+}
+
 export function wireCreateDocModal(): void {
   // Unified Create Case / Source Document Dialog (`#create-doc-modal`)
   const createDocModal = document.getElementById("create-doc-modal");
@@ -47,7 +56,13 @@ export function wireCreateDocModal(): void {
     const { fallbackSlug } = createDocDefaults(activeDocModalKind, wb.currentLang, localDateString(), 1);
     const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallbackSlug);
     const projId = wb.SNAP?.active_project_id;
-    const prefix = activeDocModalKind === "source" ? "sources" : "cases";
+    const subDir = activeDocModalKind === "source" ? wb.pendingCreateDocParentDir : "";
+    const prefix =
+      activeDocModalKind === "source"
+        ? subDir
+          ? `sources/${subDir}`
+          : "sources"
+        : "cases";
     if (docPathPrefix) {
       docPathPrefix.textContent = vaultPathLabel(projId, `${prefix}/`);
     }
@@ -119,7 +134,9 @@ export function wireCreateDocModal(): void {
     syncDocPathPreview();
   };
 
-  const openCreateDocumentDialog = (kind: "case" | "source") => {
+  openCreateDocumentDialogImpl = (kind: "case" | "source", parentDir = "") => {
+    if (wb.SNAP?.has_active_project === false) return;
+    wb.pendingCreateDocParentDir = kind === "source" ? parentDir : "";
     hideSidebarHoverTooltip();
     closeAllKsModals();
     syncCreateDocModalKindUi(kind, true);
@@ -183,6 +200,8 @@ export function wireCreateDocModal(): void {
       createDocModal.classList.remove("open");
 
       if (activeDocModalKind === "source") {
+        const parentDir = wb.pendingCreateDocParentDir;
+        wb.pendingCreateDocParentDir = "";
         const linkedCaseId =
           docLinkedCaseSelect?.value ||
           wb.SNAP?.vault_files.find((f) => f.kind === "case")?.id ||
@@ -195,10 +214,12 @@ export function wireCreateDocModal(): void {
             today: dateStr,
             body: docBodyTextarea?.value ?? "",
             linkedCaseId,
+            parentDir,
           }),
         );
         expandRightDrawer({ view: "doc" });
-        showToast(vaultPathLabel(projId, `sources/${slug}.md`), "SOURCE");
+        const relOut = parentDir ? `sources/${parentDir}/${slug}.md` : `sources/${slug}.md`;
+        showToast(vaultPathLabel(projId, relOut), "SOURCE");
       } else {
         await callIpc("create_markdown_file", { case_id: slug, title });
         expandRightDrawer({ view: "doc" });

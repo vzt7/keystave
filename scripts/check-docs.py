@@ -40,6 +40,7 @@ NON_REPO_FILES = frozenset(
     {
         "config.toml",
         "project.json",
+        "projects.json",
         "tray-config.json",
         "graph.sqlite",
         "workbench-bundle.js",

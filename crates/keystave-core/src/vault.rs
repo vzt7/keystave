@@ -287,6 +287,104 @@ pub struct RebuildStats {
     pub elapsed_micros: u128,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceTreeScan {
+    /// Logical `rel_path` entries (`sources/<subpath>`) for all discovered `.md`, `.markdown` and `.txt` files.
+    pub files: Vec<String>,
+    /// Relative directory paths under `<project_dir>` (e.g. `"docs"`, `"docs/arch"`), including empty folders.
+    pub dirs: Vec<String>,
+}
+
+/// Recursively scans `<root>` as the authoritative `sources` tree, respecting `<root>/.gitignore`
+/// (and `.git/info/exclude` if present) and skipping dot-prefixed files and folders (`.keystave`,
+/// `.git`, `.obsidian`, swap files). Returns both discovered files (`sources/<rel>`) and all
+/// subdirectories (including empty ones) in deterministic sorted order.
+pub fn scan_source_tree(root: &Path) -> Result<SourceTreeScan> {
+    if !root.exists() {
+        return Ok(SourceTreeScan::default());
+    }
+    let mut builder = ignore::WalkBuilder::new(root);
+    builder
+        .hidden(true)
+        .parents(false)
+        .git_ignore(true)
+        .git_global(false)
+        .git_exclude(true)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
+        });
+
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+
+    for item in builder.build() {
+        let Ok(entry) = item else {
+            continue;
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        if rel
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        {
+            continue;
+        }
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() {
+            continue;
+        }
+        let Some(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            dirs.push(rel_str);
+        } else if ft.is_file() && Vault::is_supported_source_extension(entry.path()) {
+            files.push(format!("sources/{rel_str}"));
+        }
+    }
+
+    files.sort();
+    files.dedup();
+    dirs.sort();
+    dirs.dedup();
+    Ok(SourceTreeScan { files, dirs })
+}
+
+/// Appends `.keystave/` to `<project_root>/.git/info/exclude` when `<project_root>/.git` is a
+/// directory and `.keystave/` is not already excluded locally. Never touches `<project_root>/.gitignore`.
+pub fn ensure_git_info_exclude_keystave(project_root: &Path) -> Result<bool> {
+    let git_dir = project_root.join(".git");
+    if !git_dir.is_dir() {
+        return Ok(false);
+    }
+    let info_dir = git_dir.join("info");
+    fs::create_dir_all(&info_dir)?;
+    let exclude_path = info_dir.join("exclude");
+    let existing = fs::read_to_string(&exclude_path).unwrap_or_default();
+    let already_present = existing.lines().any(|line| {
+        matches!(
+            line.trim(),
+            ".keystave" | ".keystave/" | "/.keystave" | "/.keystave/"
+        )
+    });
+    if already_present {
+        return Ok(false);
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str("# Keystave local workspace metadata\n.keystave/\n");
+    fs::write(&exclude_path, updated.as_bytes())?;
+    Ok(true)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoResponse {
     pub mutation_id: String,
@@ -302,19 +400,217 @@ pub struct Vault {
 }
 
 impl Vault {
-    /// Initializes a new Keystave Vault at `root` with default modes, an empty `themes/` folder for
-    /// canvas themes, sample principles, and sample case.
-    /// Initializes a workspace vault at `root`: modes, config, themes, an empty principles file and
-    /// one tutorial case (`cases/getting-started.md`, dated today) that shows a falsified premise
-    /// and its stale decision. Existing files are never overwritten, and a vault that already has
-    /// any case gets no tutorial.
+    pub fn is_supported_source_extension(path: &Path) -> bool {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| {
+                matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt")
+            })
+    }
+
+    fn verify_within_root(root: &Path, candidate: &Path, forbid_keystave_dir: bool) -> Result<()> {
+        let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canon_ks = canon_root.join(".keystave");
+
+        let mut probe = Some(candidate);
+        while let Some(p) = probe {
+            if p.exists() {
+                let canon_p = fs::canonicalize(p)?;
+                if !canon_p.starts_with(&canon_root) {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "path escapes project root: {}",
+                        candidate.display()
+                    )));
+                }
+                if forbid_keystave_dir && canon_p.starts_with(&canon_ks) {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "source path cannot enter .keystave/: {}",
+                        candidate.display()
+                    )));
+                }
+                break;
+            }
+            probe = p.parent();
+        }
+        Ok(())
+    }
+
+    /// Maps a logical `rel_path` (`sources/<nested>.{md,markdown,txt}`, `cases/<slug>.md`,
+    /// `principles/<slug>.md`) to its physical path inside `<root>`, rejecting path traversal,
+    /// dot-prefixed segments, unsupported extensions, and symlink escapes.
+    pub fn resolve_rel_path_in_root(root: &Path, rel_path: &str) -> Result<PathBuf> {
+        if rel_path.contains('\0') {
+            return Err(KeystaveError::InvalidInput(
+                "invalid path containing NUL byte".to_string(),
+            ));
+        }
+        let norm = rel_path
+            .trim()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .to_string();
+        if norm.is_empty() {
+            return Err(KeystaveError::InvalidInput(
+                "empty document path".to_string(),
+            ));
+        }
+
+        if let Some(rest) = norm.strip_prefix("cases/") {
+            if rest.is_empty()
+                || rest.contains('/')
+                || rest.starts_with('.')
+                || rest == ".."
+                || !rest.ends_with(".md")
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "invalid case path '{rel_path}'"
+                )));
+            }
+            let candidate = root.join(".keystave").join("cases").join(rest);
+            Self::verify_within_root(root, &candidate, false)?;
+            return Ok(candidate);
+        }
+
+        if let Some(rest) = norm.strip_prefix("principles/") {
+            if rest.is_empty()
+                || rest.contains('/')
+                || rest.starts_with('.')
+                || rest == ".."
+                || !rest.ends_with(".md")
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "invalid principles path '{rel_path}'"
+                )));
+            }
+            let candidate = root.join(".keystave").join("principles").join(rest);
+            Self::verify_within_root(root, &candidate, false)?;
+            return Ok(candidate);
+        }
+
+        if let Some(rest) = norm.strip_prefix("sources/") {
+            if rest.is_empty() {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "invalid source file path '{rel_path}'"
+                )));
+            }
+            for seg in rest.split('/') {
+                if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "invalid source path segment in '{rel_path}'"
+                    )));
+                }
+            }
+            let candidate = root.join(rest);
+            if !Self::is_supported_source_extension(&candidate) {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "unsupported source file extension in '{rel_path}' (expected .md, .markdown, or .txt)"
+                )));
+            }
+            Self::verify_within_root(root, &candidate, true)?;
+            return Ok(candidate);
+        }
+
+        Err(KeystaveError::InvalidInput(format!(
+            "invalid document path '{rel_path}'; expected sources/..., cases/*.md, or principles/*.md"
+        )))
+    }
+
+    /// Resolves a source directory relative path (`""`, `"sources"`, `"docs/arch"`, or `"sources/docs/arch"`)
+    /// to `(clean_subpath, physical_dir_path)` under `<root>`. `clean_subpath` is `""` for `<root>` itself.
+    pub fn resolve_source_dir_in_root(root: &Path, dir_rel: &str) -> Result<(String, PathBuf)> {
+        if dir_rel.contains('\0') {
+            return Err(KeystaveError::InvalidInput(
+                "invalid directory path containing NUL byte".to_string(),
+            ));
+        }
+        let mut norm = dir_rel.trim().replace('\\', "/");
+        while let Some(stripped) = norm.strip_prefix("./") {
+            norm = stripped.to_string();
+        }
+        let norm = norm.trim_matches('/');
+        let sub = if norm.is_empty() || norm == "." || norm == "sources" {
+            ""
+        } else if let Some(rest) = norm.strip_prefix("sources/") {
+            rest.trim_matches('/')
+        } else {
+            norm
+        };
+        if sub.is_empty() {
+            return Ok((String::new(), root.to_path_buf()));
+        }
+        for seg in sub.split('/') {
+            if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "invalid source directory path '{dir_rel}'"
+                )));
+            }
+        }
+        let candidate = root.join(sub);
+        Self::verify_within_root(root, &candidate, true)?;
+        Ok((sub.to_string(), candidate))
+    }
+
+    /// Maps an absolute (or root-joined) physical path inside `<root>` back to its logical `rel_path`
+    /// (`cases/<slug>.md`, `principles/<slug>.md`, or `sources/<subpath>`), or `None` if it is not a
+    /// vault document (e.g. SQLite WAL/SHM, `.git/*`, hidden swap files, unsupported extensions).
+    pub fn rel_path_from_abs(root: &Path, abs_path: &Path) -> Option<String> {
+        let rel = abs_path
+            .strip_prefix(root)
+            .ok()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                let canon_root = fs::canonicalize(root).ok()?;
+                if let Ok(stripped) = abs_path.strip_prefix(&canon_root) {
+                    return Some(stripped.to_path_buf());
+                }
+                let canon_abs = fs::canonicalize(abs_path).ok()?;
+                canon_abs
+                    .strip_prefix(&canon_root)
+                    .ok()
+                    .map(Path::to_path_buf)
+            })?;
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() {
+            return None;
+        }
+        if let Some(rest) = rel_str.strip_prefix(".keystave/cases/") {
+            return (!rest.is_empty()
+                && !rest.contains('/')
+                && !rest.starts_with('.')
+                && rest.ends_with(".md"))
+            .then(|| format!("cases/{rest}"));
+        }
+        if let Some(rest) = rel_str.strip_prefix(".keystave/principles/") {
+            return (!rest.is_empty()
+                && !rest.contains('/')
+                && !rest.starts_with('.')
+                && rest.ends_with(".md"))
+            .then(|| format!("principles/{rest}"));
+        }
+        if rel
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        {
+            return None;
+        }
+        Self::is_supported_source_extension(abs_path).then(|| format!("sources/{rel_str}"))
+    }
+
+    /// Initializes a project vault at `root`: `.keystave/{modes,themes,cases,principles}`,
+    /// `.keystave/.gitignore`, `.keystave/config.toml`, `.keystave/project.json`, an empty principles
+    /// file, and — only when `root` has neither existing cases nor existing source documents — one
+    /// tutorial case (`.keystave/cases/getting-started.md`, dated today).
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
         let mut vault = Self::init_bare(root)?;
-        let cases_dir = vault.root.join("cases");
+        let cases_dir = vault.root.join(".keystave").join("cases");
         let has_case = fs::read_dir(&cases_dir)?
             .filter_map(|e| e.ok())
             .any(|e| e.path().extension().is_some_and(|x| x == "md"));
-        if !has_case {
+        let has_existing_sources = scan_source_tree(&vault.root)
+            .map(|scan| !scan.files.is_empty())
+            .unwrap_or(false);
+        if !has_case && !has_existing_sources {
             let tutorial = templates::TUTORIAL_CASE_MD
                 .replace("{{TODAY}}", &crate::clock::local_today())
                 .replace("{{MODE}}", &vault.config.vault.default_mode);
@@ -325,8 +621,9 @@ impl Vault {
         Ok(vault)
     }
 
-    /// [`Self::init`] without the tutorial case: modes, config, themes and an empty principles
-    /// file. `create_project` uses it and writes its own mode-matched starter case.
+    /// [`Self::init`] without the tutorial case: `.keystave/` subdirectories, `.keystave/.gitignore`,
+    /// `config.toml`, `project.json`, built-in modes and an empty principles file. Never creates
+    /// top-level `cases/`, `principles/`, `sources/` or `<root>/.gitignore`.
     pub fn init_bare(root: impl AsRef<Path>) -> Result<Self> {
         let raw_root = root.as_ref().to_path_buf();
         fs::create_dir_all(&raw_root)?;
@@ -334,18 +631,38 @@ impl Vault {
         let ks_dir = root.join(".keystave");
         let modes_dir = ks_dir.join("modes");
         let themes_dir = ks_dir.join("themes");
-        let principles_dir = root.join("principles");
-        let cases_dir = root.join("cases");
-        let sources_dir = root.join("sources");
+        let principles_dir = ks_dir.join("principles");
+        let cases_dir = ks_dir.join("cases");
 
         fs::create_dir_all(&modes_dir)?;
         fs::create_dir_all(&themes_dir)?;
         fs::create_dir_all(&principles_dir)?;
         fs::create_dir_all(&cases_dir)?;
-        fs::create_dir_all(&sources_dir)?;
 
-        write_if_missing(&root.join(".gitignore"), templates::VAULT_GITIGNORE)?;
+        write_if_missing(
+            &ks_dir.join(".gitignore"),
+            templates::KEYSTAVE_DIR_GITIGNORE,
+        )?;
         write_if_missing(&ks_dir.join("config.toml"), templates::DEFAULT_CONFIG_TOML)?;
+
+        let folder_name = root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("project");
+        let default_pid = crate::mcp::sanitize_project_slug(folder_name, "project");
+        let default_project_meta = serde_json::to_string_pretty(&serde_json::json!({
+            "project_id": default_pid,
+            "name": folder_name,
+            "mode": "decision_os",
+            "description": ""
+        }))
+        .unwrap_or_default();
+        write_if_missing(
+            &ks_dir.join("project.json"),
+            &format!("{default_project_meta}\n"),
+        )?;
 
         write_if_missing(
             &modes_dir.join("universal_core.yml"),
@@ -455,7 +772,11 @@ impl Vault {
     }
 
     pub fn read_router_config_from_root(root: &Path) -> RouterSection {
-        let config_path = root.join(".keystave").join("config.toml");
+        Self::read_router_config_from_ks_dir(&root.join(".keystave"))
+    }
+
+    pub fn read_router_config_from_ks_dir(ks_dir: &Path) -> RouterSection {
+        let config_path = ks_dir.join("config.toml");
         if let Ok(raw) = fs::read_to_string(&config_path) {
             if let Ok(parsed) = toml::from_str::<VaultConfigFile>(&raw) {
                 return parsed.router;
@@ -469,7 +790,15 @@ impl Vault {
         vault_section: &VaultSection,
         router: &RouterSection,
     ) -> Result<()> {
-        let config_path = root.join(".keystave").join("config.toml");
+        Self::write_router_config_to_ks_dir(&root.join(".keystave"), vault_section, router)
+    }
+
+    pub fn write_router_config_to_ks_dir(
+        ks_dir: &Path,
+        vault_section: &VaultSection,
+        router: &RouterSection,
+    ) -> Result<()> {
+        let config_path = ks_dir.join("config.toml");
         let existing = fs::read_to_string(&config_path)
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
@@ -481,8 +810,8 @@ impl Vault {
                 AgentSection::default(),
             ),
         };
-        Self::write_config_file(
-            root,
+        Self::write_config_file_in_ks_dir(
+            ks_dir,
             &VaultConfigFile {
                 vault,
                 router: router.clone(),
@@ -494,7 +823,12 @@ impl Vault {
 
     /// The `[mcp] http_token` stored in `<root>/.keystave/config.toml`, if any.
     pub fn read_mcp_http_token_from_root(root: &Path) -> Option<String> {
-        let raw = fs::read_to_string(root.join(".keystave").join("config.toml")).ok()?;
+        Self::read_mcp_http_token_from_ks_dir(&root.join(".keystave"))
+    }
+
+    /// The `[mcp] http_token` stored in `<ks_dir>/config.toml`, if any.
+    pub fn read_mcp_http_token_from_ks_dir(ks_dir: &Path) -> Option<String> {
+        let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
         let token = toml::from_str::<VaultConfigFile>(&raw).ok()?.mcp.http_token;
         let token = token.trim();
         (!token.is_empty()).then(|| token.to_string())
@@ -503,38 +837,61 @@ impl Vault {
     /// Stores `[mcp] http_token`, keeping every other section. Refuses to overwrite a
     /// `config.toml` that exists but does not parse, so a hand-edited file is never clobbered.
     pub fn write_mcp_http_token_to_root(root: &Path, token: &str) -> Result<()> {
-        let mut cfg = Self::read_config_for_update(root)?;
+        Self::write_mcp_http_token_to_ks_dir(&root.join(".keystave"), token)
+    }
+
+    pub fn write_mcp_http_token_to_ks_dir(ks_dir: &Path, token: &str) -> Result<()> {
+        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
         cfg.mcp.http_token = token.trim().to_string();
-        Self::write_config_file(root, &cfg)
+        Self::write_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
     /// What external agents may change over MCP: `[mcp] permission` in
     /// `<root>/.keystave/config.toml` (the default when unset, unknown, or unparsable).
     pub fn read_mcp_permission_from_root(root: &Path) -> &'static str {
-        fs::read_to_string(root.join(".keystave").join("config.toml"))
+        Self::read_mcp_permission_from_ks_dir(&root.join(".keystave"))
+    }
+
+    pub fn read_mcp_permission_from_ks_dir(ks_dir: &Path) -> &'static str {
+        fs::read_to_string(ks_dir.join("config.toml"))
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
             .map(|cfg| cfg.mcp.permission_level())
             .unwrap_or(crate::DEFAULT_MCP_PERMISSION)
     }
 
+    /// Returns `Some(level)` only when `<ks_dir>/config.toml` explicitly specifies a valid `[mcp] permission`.
+    pub fn read_explicit_mcp_permission_from_ks_dir(ks_dir: &Path) -> Option<&'static str> {
+        let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
+        let cfg = toml::from_str::<VaultConfigFile>(&raw).ok()?;
+        crate::McpPermission::parse(&cfg.mcp.permission).map(crate::McpPermission::as_str)
+    }
+
     /// Stores `[mcp] permission`, keeping every other section; refuses unknown levels.
     pub fn write_mcp_permission_to_root(root: &Path, level: &str) -> Result<()> {
+        Self::write_mcp_permission_to_ks_dir(&root.join(".keystave"), level)
+    }
+
+    pub fn write_mcp_permission_to_ks_dir(ks_dir: &Path, level: &str) -> Result<()> {
         let level = level.trim();
         if crate::McpPermission::parse(level).is_none() {
             return Err(KeystaveError::InvalidInput(format!(
                 "unknown MCP permission level '{level}'"
             )));
         }
-        let mut cfg = Self::read_config_for_update(root)?;
+        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
         cfg.mcp.permission = level.to_string();
-        Self::write_config_file(root, &cfg)
+        Self::write_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
     /// The assistant's `[agent] permission` level in `<root>/.keystave/config.toml` (the default
     /// when unset, unknown, or the file does not parse).
     pub fn read_agent_permission_from_root(root: &Path) -> &'static str {
-        fs::read_to_string(root.join(".keystave").join("config.toml"))
+        Self::read_agent_permission_from_ks_dir(&root.join(".keystave"))
+    }
+
+    pub fn read_agent_permission_from_ks_dir(ks_dir: &Path) -> &'static str {
+        fs::read_to_string(ks_dir.join("config.toml"))
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
             .map(|cfg| cfg.agent.level())
@@ -544,29 +901,54 @@ impl Vault {
     /// Stores `[agent] permission`, keeping every other section; refuses unknown levels and, like
     /// [`Self::write_mcp_http_token_to_root`], a `config.toml` that does not parse.
     pub fn write_agent_permission_to_root(root: &Path, level: &str) -> Result<()> {
+        Self::write_agent_permission_to_ks_dir(&root.join(".keystave"), level)
+    }
+
+    pub fn write_agent_permission_to_ks_dir(ks_dir: &Path, level: &str) -> Result<()> {
         let level = level.trim();
         if !AGENT_PERMISSION_LEVELS.contains(&level) {
             return Err(KeystaveError::InvalidInput(format!(
                 "unknown assistant permission level '{level}'"
             )));
         }
-        let mut cfg = Self::read_config_for_update(root)?;
+        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
         cfg.agent.permission = level.to_string();
-        Self::write_config_file(root, &cfg)
+        Self::write_config_file_in_ks_dir(ks_dir, &cfg)
+    }
+
+    /// Reads `[vault] default_theme` from `<ks_dir>/config.toml`, if present.
+    pub fn read_default_theme_from_ks_dir(ks_dir: &Path) -> Option<String> {
+        let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
+        let theme = toml::from_str::<VaultConfigFile>(&raw)
+            .ok()?
+            .vault
+            .default_theme;
+        let trimmed = theme.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
     /// Stores `[vault] default_theme`, keeping every other section. Like
     /// [`Self::write_mcp_http_token_to_root`], it never clobbers a `config.toml` that does not parse.
     pub fn write_default_theme_to_root(root: &Path, theme_id: &str) -> Result<()> {
-        let mut cfg = Self::read_config_for_update(root)?;
+        Self::write_default_theme_to_ks_dir(&root.join(".keystave"), theme_id)
+    }
+
+    pub fn write_default_theme_to_ks_dir(ks_dir: &Path, theme_id: &str) -> Result<()> {
+        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
         cfg.vault.default_theme = theme_id.trim().to_string();
-        Self::write_config_file(root, &cfg)
+        Self::write_config_file_in_ks_dir(ks_dir, &cfg)
+    }
+
+    pub fn write_default_mode_to_root(root: &Path, mode_id: &str) -> Result<()> {
+        let mut cfg = Self::read_config_for_update_in_ks_dir(&root.join(".keystave"))?;
+        cfg.vault.default_mode = mode_id.trim().to_string();
+        Self::write_config_file_in_ks_dir(&root.join(".keystave"), &cfg)
     }
 
     /// The current `config.toml` (or the template when there is none) for a read-modify-write.
     /// A file that exists but does not parse is an error, so a hand-edited file is never overwritten.
-    fn read_config_for_update(root: &Path) -> Result<VaultConfigFile> {
-        let config_path = root.join(".keystave").join("config.toml");
+    fn read_config_for_update_in_ks_dir(ks_dir: &Path) -> Result<VaultConfigFile> {
+        let config_path = ks_dir.join("config.toml");
         match fs::read_to_string(&config_path) {
             Ok(raw) => Ok(toml::from_str::<VaultConfigFile>(&raw)?),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -578,9 +960,8 @@ impl Vault {
         }
     }
 
-    fn write_config_file(root: &Path, cfg: &VaultConfigFile) -> Result<()> {
-        let ks_dir = root.join(".keystave");
-        fs::create_dir_all(&ks_dir)?;
+    fn write_config_file_in_ks_dir(ks_dir: &Path, cfg: &VaultConfigFile) -> Result<()> {
+        fs::create_dir_all(ks_dir)?;
         let serialized = toml::to_string_pretty(cfg)?;
         fs::write(ks_dir.join("config.toml"), serialized.as_bytes())?;
         Ok(())
@@ -594,14 +975,16 @@ impl Vault {
         &mut self.db
     }
 
-    /// Synchronizes all `principles/*.md` and `cases/*.md` files in deterministic alphabetical order.
-    /// Re-indexes every changed `cases/*.md` / `principles/*.md` file (BLAKE3 hash against the index)
-    /// and forgets documents whose file is gone, e.g. deleted in another app. Returns how many case
-    /// and principles documents changed, deletions included.
+    /// Synchronizes all `.keystave/principles/*.md` and `.keystave/cases/*.md` files in deterministic
+    /// alphabetical order. Re-indexes every changed file (BLAKE3 hash against the index) and forgets
+    /// documents whose file is gone, e.g. deleted in another app. Returns how many case and principles
+    /// documents changed, deletions included.
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
         let (mut cases_forgotten, mut principles_forgotten) = (0usize, 0usize);
         for rel_path in self.db.indexed_document_paths()? {
-            if !self.root.join(&rel_path).exists() && self.db.forget_document(&rel_path)? {
+            let physical = Self::resolve_rel_path_in_root(&self.root, &rel_path)
+                .unwrap_or_else(|_| self.root.join(&rel_path));
+            if !physical.exists() && self.db.forget_document(&rel_path)? {
                 if rel_path.starts_with("principles/") {
                     principles_forgotten += 1;
                 } else {
@@ -611,7 +994,7 @@ impl Vault {
         }
 
         let mut principles_synced = principles_forgotten;
-        let principles_dir = self.root.join("principles");
+        let principles_dir = self.root.join(".keystave").join("principles");
         if principles_dir.exists() {
             let mut entries: Vec<PathBuf> = fs::read_dir(&principles_dir)?
                 .filter_map(|e| e.ok().map(|d| d.path()))
@@ -626,7 +1009,7 @@ impl Vault {
         }
 
         let mut cases_synced = cases_forgotten;
-        let cases_dir = self.root.join("cases");
+        let cases_dir = self.root.join(".keystave").join("cases");
         if cases_dir.exists() {
             let mut entries: Vec<PathBuf> = fs::read_dir(&cases_dir)?
                 .filter_map(|e| e.ok().map(|d| d.path()))
@@ -645,18 +1028,29 @@ impl Vault {
 
     /// Incrementally syncs a single `.md` file (`cases/*.md` or `principles/*.md`) into SQLite in `<5ms`.
     pub fn sync_file(&mut self, file_path: &Path) -> Result<bool> {
-        let abs_path = if file_path.is_absolute() || file_path.exists() {
-            fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf())
+        let abs_path = if file_path.is_absolute() {
+            file_path.to_path_buf()
+        } else if self.root.join(file_path).exists() {
+            self.root.join(file_path)
+        } else if let Ok(resolved) =
+            Self::resolve_rel_path_in_root(&self.root, &file_path.to_string_lossy())
+        {
+            resolved
+        } else if file_path.exists() {
+            file_path.to_path_buf()
         } else {
             self.root.join(file_path)
         };
-        let raw = fs::read_to_string(&abs_path)?;
+        let canon_abs = fs::canonicalize(&abs_path).unwrap_or_else(|_| abs_path.clone());
+        let raw = fs::read_to_string(&canon_abs)?;
         let content_hash = blake3::hash(raw.as_bytes()).to_hex().to_string();
-        let rel_path = abs_path
-            .strip_prefix(&self.root)
-            .unwrap_or(file_path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel_path = Self::rel_path_from_abs(&self.root, &canon_abs).unwrap_or_else(|| {
+            canon_abs
+                .strip_prefix(&self.root)
+                .unwrap_or(file_path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        });
 
         if rel_path.starts_with("sources/") {
             Ok(false)
@@ -716,7 +1110,11 @@ impl Vault {
             // A what-if branch lives only in SQLite: never weave its steps into mainline Markdown.
             return self.upsert_into_what_if(req, branch, start);
         }
-        let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
+        let case_file = self
+            .root
+            .join(".keystave")
+            .join("cases")
+            .join(format!("{}.md", req.case_id));
         let rel_path = format!("cases/{}.md", req.case_id);
 
         let previous_markdown = if case_file.exists() {
@@ -824,7 +1222,11 @@ impl Vault {
         let res = self.db.invalidate_node(req)?;
 
         if req.branch_id == MAIN_BRANCH || req.branch_id.is_empty() {
-            let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
+            let case_file = self
+                .root
+                .join(".keystave")
+                .join("cases")
+                .join(format!("{}.md", req.case_id));
             let rel_path = format!("cases/{}.md", req.case_id);
             if !case_file.exists() {
                 return Err(KeystaveError::CaseNotFound(req.case_id.clone()));
@@ -879,7 +1281,11 @@ impl Vault {
         let res = self.db.revalidate_node(req)?;
 
         if req.branch_id == MAIN_BRANCH || req.branch_id.trim().is_empty() {
-            let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
+            let case_file = self
+                .root
+                .join(".keystave")
+                .join("cases")
+                .join(format!("{}.md", req.case_id));
             let rel_path = format!("cases/{}.md", req.case_id);
             if !case_file.exists() {
                 return Err(KeystaveError::CaseNotFound(req.case_id.clone()));
@@ -945,7 +1351,8 @@ impl Vault {
             source_channel == "what-if:discard" || source_channel == "what-if-discard";
 
         if !is_what_if_discard {
-            let target_path = self.root.join(&rel_file_path);
+            let target_path = Self::resolve_rel_path_in_root(&self.root, &rel_file_path)
+                .unwrap_or_else(|_| self.root.join(&rel_file_path));
             if previous_markdown.is_empty() {
                 if target_path.exists() {
                     fs::remove_file(&target_path)?;
@@ -1530,6 +1937,163 @@ impl Vault {
     pub fn snapshot_hash(&self) -> Result<String> {
         self.db.snapshot_hash()
     }
+
+    /// Rewrites matching `@source:` citations across `.keystave/cases/*.md` when a source file or
+    /// directory is renamed or moved (`old_source_rel` -> `new_source_rel`, e.g. `"sources/old.md"` ->
+    /// `"sources/sub/new.md"` or `"sources/old_dir"` -> `"sources/new_dir"` with `is_dir = true`).
+    /// Preserves `#Lstart-Lend` line ranges, `"label"` suffixes and surrounding prose byte-for-byte,
+    /// records `mutation_log` snapshots for Undo, and re-syncs modified cases into SQLite.
+    pub fn rewrite_source_citations_on_move(
+        &mut self,
+        old_source_rel: &str,
+        new_source_rel: &str,
+        is_dir: bool,
+        source_channel: &str,
+    ) -> Result<usize> {
+        let old_norm = old_source_rel.trim().trim_end_matches('/');
+        let new_norm = new_source_rel.trim().trim_end_matches('/');
+        if old_norm.is_empty() || new_norm.is_empty() || old_norm == new_norm {
+            return Ok(0);
+        }
+        let cases_dir = self.root.join(".keystave").join("cases");
+        if !cases_dir.is_dir() {
+            return Ok(0);
+        }
+        let mut entries: Vec<PathBuf> = fs::read_dir(&cases_dir)?
+            .filter_map(|e| e.ok().map(|d| d.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
+            .collect();
+        entries.sort();
+
+        let mut updated_cases = 0usize;
+        for case_path in entries {
+            let previous_markdown = fs::read_to_string(&case_path)?;
+            let Some(updated_markdown) =
+                rewrite_case_source_citations(&previous_markdown, old_norm, new_norm, is_dir)
+            else {
+                continue;
+            };
+            let case_id = parse_case_markdown(&updated_markdown)
+                .map(|doc| doc.frontmatter.case_id)
+                .unwrap_or_else(|_| {
+                    case_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("case")
+                        .to_string()
+                });
+            let rel_path = format!("cases/{case_id}.md");
+            atomic_write_string(&case_path, &updated_markdown)?;
+            let after_hash = blake3::hash(updated_markdown.as_bytes())
+                .to_hex()
+                .to_string();
+            let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+            let summary = format!("Updated @source citations: {old_norm} -> {new_norm}");
+            self.db.record_mutation(
+                &mutation_id,
+                &case_id,
+                &rel_path,
+                source_channel,
+                &summary,
+                &previous_markdown,
+                &after_hash,
+            )?;
+            self.sync_file(&case_path)?;
+            updated_cases += 1;
+        }
+        Ok(updated_cases)
+    }
+}
+
+fn rewrite_case_source_citations(
+    raw: &str,
+    old_norm: &str,
+    new_norm: &str,
+    is_dir: bool,
+) -> Option<String> {
+    let dir_prefix = is_dir.then(|| format!("{old_norm}/"));
+    let new_dir_prefix = is_dir.then(|| format!("{new_norm}/"));
+    let mut changed = false;
+    let mut out = String::with_capacity(raw.len() + 64);
+
+    for chunk in raw.split_inclusive('\n') {
+        let (line, ending) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = chunk.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (chunk, "")
+        };
+
+        if let Some(rewritten) = rewrite_single_source_line(
+            line,
+            old_norm,
+            new_norm,
+            dir_prefix.as_deref(),
+            new_dir_prefix.as_deref(),
+        ) {
+            changed = true;
+            out.push_str(&rewritten);
+            out.push_str(ending);
+        } else {
+            out.push_str(chunk);
+        }
+    }
+
+    changed.then_some(out)
+}
+
+fn rewrite_single_source_line(
+    line: &str,
+    old_norm: &str,
+    new_norm: &str,
+    dir_prefix: Option<&str>,
+    new_dir_prefix: Option<&str>,
+) -> Option<String> {
+    if !(line.starts_with("  - ") || line.starts_with("\t- ")) {
+        return None;
+    }
+    let indent_len = line.find("- ")? + 2;
+    let after_dash = &line[indent_len..];
+    let ws_before_tag = after_dash.len() - after_dash.trim_start().len();
+    let tag_slice = &after_dash[ws_before_tag..];
+    let tag_len = if tag_slice.starts_with("@source:") {
+        "@source:".len()
+    } else if tag_slice.starts_with("source:") {
+        "source:".len()
+    } else {
+        return None;
+    };
+    let after_tag_idx = indent_len + ws_before_tag + tag_len;
+    let after_tag = &line[after_tag_idx..];
+    let ws_after_tag = after_tag.len() - after_tag.trim_start().len();
+    let val_idx = after_tag_idx + ws_after_tag;
+    let val = &line[val_idx..];
+
+    if let (Some(old_p), Some(new_p)) = (dir_prefix, new_dir_prefix) {
+        if let Some(rest) = val.strip_prefix(old_p) {
+            let mut next = String::with_capacity(line.len() + new_p.len());
+            next.push_str(&line[..val_idx]);
+            next.push_str(new_p);
+            next.push_str(rest);
+            return Some(next);
+        }
+        return None;
+    }
+
+    if let Some(rest) = val.strip_prefix(old_norm) {
+        let boundary_ok = rest.is_empty()
+            || rest.starts_with('#')
+            || rest.chars().next().is_some_and(char::is_whitespace);
+        if boundary_ok {
+            let mut next = String::with_capacity(line.len() + new_norm.len());
+            next.push_str(&line[..val_idx]);
+            next.push_str(new_norm);
+            next.push_str(rest);
+            return Some(next);
+        }
+    }
+    None
 }
 
 fn write_if_missing(path: &Path, content: &str) -> Result<()> {
@@ -1615,5 +2179,148 @@ mod config_write_tests {
         assert!(Vault::write_default_theme_to_root(tmp.path(), "sky").is_err());
         let raw = fs::read_to_string(ks_dir.join("config.toml")).expect("read config");
         assert_eq!(raw, "[vault\nbroken");
+    }
+
+    #[test]
+    fn colocated_init_keeps_root_clean_and_skips_tutorial_when_sources_exist() {
+        let empty = tempfile::TempDir::new().expect("tempdir");
+        let v_empty = Vault::init(empty.path()).expect("init empty");
+        assert!(!empty.path().join("cases").exists());
+        assert!(!empty.path().join("principles").exists());
+        assert!(!empty.path().join("sources").exists());
+        assert!(!empty.path().join(".gitignore").exists());
+        assert!(empty.path().join(".keystave/.gitignore").is_file());
+        assert!(empty
+            .path()
+            .join(".keystave/cases/getting-started.md")
+            .is_file());
+        assert_eq!(v_empty.overview().expect("overview").total_cases, 1);
+
+        let existing = tempfile::TempDir::new().expect("tempdir");
+        fs::create_dir_all(existing.path().join("docs/arch")).expect("mkdir");
+        fs::write(existing.path().join("docs/arch/rfc.md"), "# RFC\n").expect("write note");
+        fs::create_dir_all(existing.path().join("empty-drafts")).expect("mkdir empty");
+        fs::write(existing.path().join(".gitignore"), "ignored_dir/\n").expect("write gitignore");
+        fs::create_dir_all(existing.path().join("ignored_dir")).expect("mkdir ignored");
+        fs::write(existing.path().join("ignored_dir/skip.md"), "# Skip\n").expect("write ignored");
+
+        let v_existing = Vault::init(existing.path()).expect("init existing");
+        assert!(
+            !existing
+                .path()
+                .join(".keystave/cases/getting-started.md")
+                .exists(),
+            "existing source folder must not receive tutorial noise"
+        );
+        assert_eq!(v_existing.overview().expect("overview").total_cases, 0);
+
+        let scan = scan_source_tree(existing.path()).expect("scan");
+        assert_eq!(scan.files, vec!["sources/docs/arch/rfc.md"]);
+        assert_eq!(scan.dirs, vec!["docs", "docs/arch", "empty-drafts"]);
+    }
+
+    #[test]
+    fn source_citation_rewriter_handles_file_and_folder_moves_with_undo() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let mut vault = Vault::init_bare(tmp.path()).expect("init");
+        vault
+            .upsert(
+                &UpsertCaseRequest {
+                    case_id: "arch-review".to_string(),
+                    case_meta: None,
+                    branch_id: MAIN_BRANCH.to_string(),
+                    section_heading: Some("Notes".to_string()),
+                    nodes: vec![UpsertNodeInput {
+                        id: "f-01".to_string(),
+                        node_type: "fact".to_string(),
+                        event_time: Some("2026-06-01".to_string()),
+                        entities: vec![],
+                        is_folded: Some(false),
+                        recorded_at: None,
+                        invalidated_at: None,
+                        content: "RFC cited".to_string(),
+                        causes: vec![],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![
+                            "sources/drafts/rfc.md#L10-L24 \"Storage section\"".to_string(),
+                            "sources/drafts/rfc.md.bak#L1-L2".to_string(),
+                        ],
+                    }],
+                },
+                "test",
+            )
+            .expect("upsert");
+
+        let changed = vault
+            .rewrite_source_citations_on_move(
+                "sources/drafts/rfc.md",
+                "sources/specs/v2/rfc-final.md",
+                false,
+                "hud:move",
+            )
+            .expect("rewrite file");
+        assert_eq!(changed, 1);
+        let recalled = vault
+            .recall(&RecallRequest {
+                case_ids: vec!["arch-review".to_string()],
+                ..Default::default()
+            })
+            .expect("recall");
+        assert_eq!(
+            recalled.nodes[0].sources,
+            vec![
+                "sources/specs/v2/rfc-final.md#L10-L24 \"Storage section\"".to_string(),
+                "sources/drafts/rfc.md.bak#L1-L2".to_string(),
+            ]
+        );
+
+        let dir_changed = vault
+            .rewrite_source_citations_on_move(
+                "sources/specs",
+                "sources/published/specs",
+                true,
+                "hud:move",
+            )
+            .expect("rewrite dir");
+        assert_eq!(dir_changed, 1);
+        let recalled2 = vault
+            .recall(&RecallRequest {
+                case_ids: vec!["arch-review".to_string()],
+                ..Default::default()
+            })
+            .expect("recall after dir move");
+        assert_eq!(
+            recalled2.nodes[0].sources[0],
+            "sources/published/specs/v2/rfc-final.md#L10-L24 \"Storage section\""
+        );
+
+        vault.undo().expect("undo dir rewrite");
+        let recalled3 = vault
+            .recall(&RecallRequest {
+                case_ids: vec!["arch-review".to_string()],
+                ..Default::default()
+            })
+            .expect("recall after undo");
+        assert_eq!(
+            recalled3.nodes[0].sources[0],
+            "sources/specs/v2/rfc-final.md#L10-L24 \"Storage section\""
+        );
+    }
+
+    #[test]
+    fn git_info_exclude_appends_keystave_once_without_touching_gitignore() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        assert!(!ensure_git_info_exclude_keystave(tmp.path()).expect("no .git"));
+        fs::create_dir_all(tmp.path().join(".git")).expect("mkdir .git");
+        assert!(ensure_git_info_exclude_keystave(tmp.path()).expect("first write"));
+        assert!(!ensure_git_info_exclude_keystave(tmp.path()).expect("idempotent"));
+        assert!(!tmp.path().join(".gitignore").exists());
+        let exclude =
+            fs::read_to_string(tmp.path().join(".git/info/exclude")).expect("read exclude");
+        assert!(exclude.contains(".keystave/\n"));
     }
 }

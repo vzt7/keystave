@@ -42,18 +42,22 @@ fn init_writes_one_dated_tutorial_and_no_sample() {
     let vault = Vault::init(tmp.path()).expect("init");
 
     assert_eq!(
-        md_files(&tmp.path().join("cases")),
+        md_files(&tmp.path().join(".keystave/cases")),
         vec!["getting-started.md"]
     );
-    assert!(md_files(&tmp.path().join("sources")).is_empty());
-    let principles =
-        fs::read_to_string(tmp.path().join("principles/core-principles.md")).expect("principles");
+    assert!(keystave_core::scan_source_tree(tmp.path())
+        .expect("scan sources")
+        .files
+        .is_empty());
+    let principles = fs::read_to_string(tmp.path().join(".keystave/principles/core-principles.md"))
+        .expect("principles");
     assert!(
         !principles.contains("[principle]"),
         "no principle is seeded:\n{principles}"
     );
 
-    let md = fs::read_to_string(tmp.path().join("cases/getting-started.md")).expect("tutorial");
+    let md = fs::read_to_string(tmp.path().join(".keystave/cases/getting-started.md"))
+        .expect("tutorial");
     assert!(!md.contains("{{"), "placeholders are filled:\n{md}");
     assert!(
         md.contains(&format!("@{} ", local_today())),
@@ -84,7 +88,7 @@ fn the_tutorial_statuses_are_what_the_engine_derives() {
         .replace("{{MODE}}", "decision_os")
         .replace(&format!(" (falsified @{today})"), "")
         .replace(" (stale)", "");
-    let path = tmp.path().join("cases/getting-started.md");
+    let path = tmp.path().join(".keystave/cases/getting-started.md");
     fs::write(&path, unresolved).expect("write");
     vault.sync_all().expect("sync");
     // Indexing alone derives the cascade from the `! falsifies` edge ...
@@ -110,12 +114,27 @@ fn the_tutorial_statuses_are_what_the_engine_derives() {
 #[test]
 fn init_on_a_vault_with_cases_adds_no_tutorial() {
     let tmp = TempDir::new().expect("tempdir");
-    fs::create_dir_all(tmp.path().join("cases")).expect("mkdir");
+    fs::create_dir_all(tmp.path().join(".keystave/cases")).expect("mkdir");
     fs::write(
-        tmp.path().join("cases/mine.md"),
+        tmp.path().join(".keystave/cases/mine.md"),
         "---\ncase_id: \"mine\"\ntitle: \"Mine\"\nmode: \"decision_os\"\n---\n\n- [fact] #m-01 @2026-01-05 Mine\n",
     )
     .expect("write");
     let _vault = Vault::init(tmp.path()).expect("init");
-    assert_eq!(md_files(&tmp.path().join("cases")), vec!["mine.md"]);
+    assert_eq!(
+        md_files(&tmp.path().join(".keystave/cases")),
+        vec!["mine.md"]
+    );
+}
+
+#[test]
+fn init_on_a_folder_with_existing_source_notes_adds_no_tutorial() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join("docs")).expect("mkdir");
+    fs::write(tmp.path().join("docs/existing-note.md"), "# Existing\n").expect("write");
+    let _vault = Vault::init(tmp.path()).expect("init");
+    assert!(
+        md_files(&tmp.path().join(".keystave/cases")).is_empty(),
+        "non-empty source folder must not get a starter tutorial case"
+    );
 }

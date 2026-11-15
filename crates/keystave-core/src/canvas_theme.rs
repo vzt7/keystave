@@ -20,9 +20,11 @@ mod manage;
 mod params;
 mod save;
 
-pub use manage::{delete_vault_theme, rename_vault_theme};
+pub use manage::{
+    delete_theme_in_ks_dir, delete_vault_theme, rename_theme_in_ks_dir, rename_vault_theme,
+};
 pub use params::{CanvasThemeModuleParams, CanvasThemeParam};
-pub use save::{save_vault_theme, CanvasThemeDraft};
+pub use save::{save_theme_in_ks_dir, save_vault_theme, CanvasThemeDraft};
 
 use color::{
     auto_branch_hues, contrast_ratio, delta_e, hue_degrees, hue_gap, mix_hex, oklab, oklch_hex, Lab,
@@ -292,9 +294,32 @@ impl CanvasThemeCatalog {
 
     /// The built-ins with `<vault_root>/.keystave/themes/*.yml` layered over them.
     pub fn load(vault_root: &Path) -> Self {
+        Self::load_from_ks_dir(&vault_root.join(".keystave"))
+    }
+
+    /// The built-ins with `<ks_dir>/themes/*.yml` layered over them.
+    pub fn load_from_ks_dir(ks_dir: &Path) -> Self {
+        Self::load_layered(ks_dir, None)
+    }
+
+    /// The built-ins with `<home_ks_dir>/themes/*.yml` and (when distinct) `<vault_root>/.keystave/themes/*.yml`
+    /// layered over them.
+    pub fn load_layered(home_ks_dir: &Path, active_vault_root: Option<&Path>) -> Self {
         let mut diagnostics = Vec::new();
         let builtins = builtin_layers(&mut diagnostics);
-        let vault = vault_layers(vault_root, &mut diagnostics);
+        let mut vault = ks_dir_layers(home_ks_dir, &mut diagnostics);
+        if let Some(vr) = active_vault_root {
+            let proj_ks = vr.join(".keystave");
+            let same_dir = match (fs::canonicalize(home_ks_dir), fs::canonicalize(&proj_ks)) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => home_ks_dir == proj_ks,
+            };
+            if !same_dir {
+                for (id, layer) in ks_dir_layers(&proj_ks, &mut diagnostics) {
+                    vault.insert(id, layer);
+                }
+            }
+        }
 
         let mut themes = Vec::new();
         for (id, _) in BUILTIN_THEME_FILES {
@@ -362,7 +387,12 @@ pub fn canonical_canvas_theme_id(id: &str) -> &str {
 /// A cheap fingerprint of `<vault_root>/.keystave/themes/` (names, sizes, modification times), so
 /// callers can reload the catalog only when a theme file changed.
 pub fn themes_dir_signature(vault_root: &Path) -> String {
-    let Ok(entries) = fs::read_dir(themes_dir(vault_root)) else {
+    themes_ks_dir_signature(&vault_root.join(".keystave"))
+}
+
+/// A cheap fingerprint of `<ks_dir>/themes/` (names, sizes, modification times).
+pub fn themes_ks_dir_signature(ks_dir: &Path) -> String {
+    let Ok(entries) = fs::read_dir(ks_dir.join("themes")) else {
         return "none".to_string();
     };
     let mut parts: Vec<String> = entries
@@ -387,6 +417,7 @@ pub fn themes_dir_signature(vault_root: &Path) -> String {
     parts.join("|")
 }
 
+#[cfg(test)]
 fn themes_dir(vault_root: &Path) -> std::path::PathBuf {
     vault_root.join(".keystave").join("themes")
 }
@@ -465,12 +496,12 @@ fn builtin_layers(diagnostics: &mut Vec<CanvasThemeDiagnostic>) -> BTreeMap<Stri
     layers
 }
 
-fn vault_layers(
-    vault_root: &Path,
+fn ks_dir_layers(
+    ks_dir: &Path,
     diagnostics: &mut Vec<CanvasThemeDiagnostic>,
 ) -> BTreeMap<String, ThemeLayer> {
     let mut layers = BTreeMap::new();
-    let Ok(entries) = fs::read_dir(themes_dir(vault_root)) else {
+    let Ok(entries) = fs::read_dir(ks_dir.join("themes")) else {
         return layers;
     };
     let mut paths: Vec<_> = entries

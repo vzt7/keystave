@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::params::module_entry_yaml;
 use super::{
-    builtin_layers, canonical_canvas_theme_id, parse_layer, resolve_layer, themes_dir, token_kind,
-    vault_layers, CanvasThemeModuleParams, CanvasThemeName, CanvasThemeSource, ThemeLayer,
-    TokenKind, BUILTIN_THEME_FILES, CANVAS_THEME_SCHEMA, THEME_ID_ALIASES,
+    builtin_layers, canonical_canvas_theme_id, ks_dir_layers, parse_layer, resolve_layer,
+    token_kind, CanvasThemeModuleParams, CanvasThemeName, CanvasThemeSource, ThemeLayer, TokenKind,
+    BUILTIN_THEME_FILES, CANVAS_THEME_SCHEMA, THEME_ID_ALIASES,
 };
 
 /// A theme as the settings panel sends it: a name, the theme it extends, and only the tokens,
@@ -146,10 +146,14 @@ pub(super) fn is_builtin_id(id: &str) -> bool {
         || THEME_ID_ALIASES.iter().any(|(former, _)| *former == id)
 }
 
-/// Writes `body` to `<themes>/<id>.yml` through a staging file and a rename, so the 2 s snapshot
+/// Writes `body` to `<ks_dir>/themes/<id>.yml` through a staging file and a rename, so the 2 s snapshot
 /// poll never reads half a file.
-pub(super) fn write_theme_file(vault_root: &Path, id: &str, body: &str) -> Result<PathBuf, String> {
-    let dir = themes_dir(vault_root);
+pub(super) fn write_theme_file_in_ks_dir(
+    ks_dir: &Path,
+    id: &str,
+    body: &str,
+) -> Result<PathBuf, String> {
+    let dir = ks_dir.join("themes");
     fs::create_dir_all(&dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
     let path = dir.join(format!("{id}.yml"));
     let staging = dir.join(format!(".{id}.yml.tmp"));
@@ -159,13 +163,22 @@ pub(super) fn write_theme_file(vault_root: &Path, id: &str, body: &str) -> Resul
     Ok(path)
 }
 
-/// Checks `draft` against the built-ins and the vault's other themes, then writes it and returns the
+pub(super) fn layer_path_in_ks_dir(ks_dir: &Path, layer_file: &str) -> PathBuf {
+    ks_dir.join(layer_file.strip_prefix(".keystave/").unwrap_or(layer_file))
+}
+
+/// Checks `draft` against the built-ins and `<vault_root>/.keystave/themes/*.yml`, then writes it.
+pub fn save_vault_theme(vault_root: &Path, draft: &CanvasThemeDraft) -> Result<PathBuf, String> {
+    save_theme_in_ks_dir(&vault_root.join(".keystave"), draft)
+}
+
+/// Checks `draft` against the built-ins and `<ks_dir>/themes/*.yml`, then writes it and returns the
 /// file's path. Former built-in ids are refused, and a canonical built-in id is only accepted when
-/// the draft extends that same built-in id (customizing the built-in in place); a vault theme of the
+/// the draft extends that same built-in id (customizing the built-in in place); a custom theme of the
 /// same id is overwritten, or updated in place when the draft extends its own id. Warnings the
 /// loader would only report (an unknown token or slot) are errors here, and a rejected draft writes
 /// nothing.
-pub fn save_vault_theme(vault_root: &Path, draft: &CanvasThemeDraft) -> Result<PathBuf, String> {
+pub fn save_theme_in_ks_dir(ks_dir: &Path, draft: &CanvasThemeDraft) -> Result<PathBuf, String> {
     let id = draft.id.as_str();
     if THEME_ID_ALIASES.iter().any(|(former, _)| *former == id) {
         return Err(format!(
@@ -178,7 +191,7 @@ pub fn save_vault_theme(vault_root: &Path, draft: &CanvasThemeDraft) -> Result<P
             "`{id}` is a built-in theme id; save the theme under another id"
         ));
     }
-    let mut vault = vault_layers(vault_root, &mut Vec::new());
+    let mut vault = ks_dir_layers(ks_dir, &mut Vec::new());
     let updated = vault
         .get(id)
         .filter(|_| canonical_canvas_theme_id(draft.extends.trim()) == id)
@@ -209,10 +222,10 @@ pub fn save_vault_theme(vault_root: &Path, draft: &CanvasThemeDraft) -> Result<P
     vault.insert(layer.id.clone(), layer.clone());
     resolve_layer(&layer, &builtins, &vault)?;
 
-    let path = write_theme_file(vault_root, id, &body)?;
+    let path = write_theme_file_in_ks_dir(ks_dir, id, &body)?;
     // An updated `<id>.yaml` (or a former-id file) is replaced by the `<id>.yml` just written.
     if let Some(existing) = updated {
-        let previous = vault_root.join(&existing.file);
+        let previous = layer_path_in_ks_dir(ks_dir, &existing.file);
         if previous != path {
             fs::remove_file(&previous)
                 .map_err(|err| format!("cannot remove {}: {err}", previous.display()))?;
@@ -223,7 +236,7 @@ pub fn save_vault_theme(vault_root: &Path, draft: &CanvasThemeDraft) -> Result<P
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CanvasThemeCatalog, CanvasThemeParam};
+    use super::super::{themes_dir, CanvasThemeCatalog, CanvasThemeParam};
     use super::*;
     use tempfile::TempDir;
 

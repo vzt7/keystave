@@ -20,7 +20,7 @@ export function parseSourceCitationSpec(raw: string): {
     .replace(/^(?:-\s*)?@(?:source|引用|来源):\s*/i, "")
     .trim();
   const m = cleaned.match(
-    /^(sources\/[^\s"#]+?\.md)(?:#L(\d+)(?:-L?(\d+))?)?(?:\s+"([^"]+)")?/i,
+    /^(sources\/[^\s"#]+?\.(?:md|markdown|txt))(?:#L(\d+)(?:-L?(\d+))?)?(?:\s+"([^"]+)")?/i,
   );
   if (!m) {
     const fallbackPath =

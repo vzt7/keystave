@@ -36,9 +36,8 @@ import { wireGlobalShortcuts, wireOutsideClickDismissal } from "./workbench/glob
 import { applyLanguage } from "./workbench/language.ts";
 import { wireProjectOverviewToggle } from "./workbench/overview/overviewControls.ts";
 import { initKeystavePluginSystem } from "./workbench/pluginHostBootstrap.ts";
-import { wireAiConvertModal } from "./workbench/project/aiConvertModal.ts";
 import { wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
-import { wireExportProjectModal } from "./workbench/project/exportProjectModal.ts";
+import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireLanguageSelect, wireSettingsModal } from "./workbench/settings/settingsControls.ts";
 import { wireCanvasThemeSettings } from "./workbench/settings/themeSettings.ts";
 import {
@@ -47,6 +46,7 @@ import {
   setActiveSidebarTab,
 } from "./workbench/sidebar/leftSidebar.ts";
 import { wireSidebarScrolling } from "./workbench/sidebar/sidebarControls.ts";
+import { initSidebarExplorerInteractions } from "./workbench/sidebar/sidebarExplorer.ts";
 import { wireCanvasToolbarFit } from "./workbench/toolbar/canvasToolbarFit.ts";
 import { initCustomSelectsAndMenuHoverTransitions } from "./workbench/toolbar/customSelect.ts";
 import {
@@ -56,7 +56,7 @@ import {
   wireToolbarControls,
 } from "./workbench/toolbar/toolbarControls.ts";
 import { initSystemTrayAndLightweightInteractions } from "./workbench/tray/systemTray.ts";
-import { applySnapshotToWorkspace } from "./workbench/workspaceSync.ts";
+import { applySnapshotToWorkspace, syncWorkspaceUi } from "./workbench/workspaceSync.ts";
 
 // Public API: the same names the pre-split browserEntry.ts exported.
 export { buildSlashPopoverItems } from "./workbench/agent/agentComposer.ts";
@@ -397,39 +397,14 @@ export {
   initKeystavePluginSystem,
 } from "./workbench/pluginHostBootstrap.ts";
 export {
-  cacheProjectFileContent,
-  getCachedProjectFileContent,
-  getProjectAssets,
-  registerProjectAssets,
-  type ProjectAssetDescriptor,
-  type ProjectExportSnapshotInput,
-} from "./workbench/project/projectAssets.ts";
+  applyInspectionToCreateProjectModal,
+  openOrCreateProjectFromPicker,
+  openRelocateProjectModal,
+} from "./workbench/project/createProjectModal.ts";
 export {
-  buildProjectExportMarkdown,
-  buildProjectExportPackage,
-  type ProjectExportFileEntry,
-  type ProjectExportOptions,
-  type ProjectExportPackage,
-  type ProjectExportScope,
+  buildProjectSummaryMarkdown,
+  type ProjectSummarySnapshotInput,
 } from "./workbench/project/projectExport.ts";
-export {
-  classifyImportedFile,
-  evaluateAiConversionPlan,
-  isAiConversionReady,
-  planBatchProjectImport,
-  stepAiConvertConfirmPopoverState,
-  transformImportedMarkdownToProjectFiles,
-  type AiConversionPlan,
-  type AiConversionReadinessInput,
-  type AiConversionTargetItem,
-  type AiConvertConfirmPopoverAction,
-  type AiConvertConfirmPopoverState,
-  type BatchImportInputFile,
-  type BatchProjectImportPlan,
-  type ClassifiedImportFileInfo,
-  type ImportedFileCategory,
-  type ImportedMarkdownTransformResult,
-} from "./workbench/project/projectImport.ts";
 export {
   applyCreateProjectModeSelection,
   HUMANISTIC_PROJECT_MODES,
@@ -439,22 +414,30 @@ export {
 } from "./workbench/project/projectModes.ts";
 export { renderSettingsPluginsManager } from "./workbench/settings/pluginManager.ts";
 export {
+  buildNestedSourceTree,
   buildSidebarChronicleGroups,
   buildSidebarFileTreeGroups,
+  canMoveSourceEntryToDir,
+  collectAncestorSourceDirs,
   evaluateSourceExtractionStatus,
   extractDateFromSectionHeading,
   extractSectionHeadingByNodeIdFromMarkdown,
   extractVaultFileBasename,
   filterSidebarVaultFiles,
+  flattenVisibleSourceTree,
   isSidebarDocsViewMode,
   isSidebarFolderFilter,
   isSidebarFolderTier,
+  normalizeSourceSubdir,
+  parentSourceSubdir,
   resolveEffectiveNodeEventTime,
   resolveVaultFileFolderTier,
   SIDEBAR_FOLDER_TIERS,
   stepSidebarFolderFilter,
   toggleSidebarChronicleViewMode,
   toggleSidebarFolderCollapsed,
+  toSourceRelDir,
+  validateInlineTreeEntryName,
   type SidebarChronicleDateGroup,
   type SidebarChronicleItemView,
   type SidebarDocsViewMode,
@@ -464,7 +447,19 @@ export {
   type SidebarFolderTier,
   type SourceExtractionState,
   type SourceExtractionStatusInfo,
+  type SourceFileNode,
+  type SourceFolderNode,
+  type SourceTreeNode,
 } from "./workbench/sidebar/fileTreeModel.ts";
+export {
+  cancelInlineTreeEdit,
+  closeTreeContextMenu,
+  isTreeContextMenuOpen,
+  pinDocToAgentContext,
+  renderSidebarExplorerHtml,
+  startInlineTreeCreate,
+  startInlineTreeRename,
+} from "./workbench/sidebar/sidebarExplorer.ts";
 export {
   setActiveSidebarTab,
   setSidebarHoverState,
@@ -531,6 +526,7 @@ export {
 
 installWorkbenchHooks({
   onSnapshotApplied: applySnapshotToWorkspace,
+  syncWorkspaceUi,
   renderAgentPanel,
   runAgentNavigation: navigateForAgent,
   extractSourceViaAgent: runSourceExtractionViaAgent,
@@ -574,6 +570,7 @@ function mountPanels(): void {
 
   initPureDocumentDrawerInteractions();
   initLeftSidebarAndRibbonInteractions();
+  initSidebarExplorerInteractions();
   initCustomSelectsAndMenuHoverTransitions();
   initSystemTrayAndLightweightInteractions();
   initKeystavePluginSystem();
@@ -591,8 +588,7 @@ function wireHudControls(): void {
   wireLanguageSelect();
   wireToolbarControls();
   wireCreateProjectModal();
-  const aiConvert = wireAiConvertModal();
-  wireExportProjectModal();
+  wireProjectTopbarActions();
   wireCanvasDocScopeToggle();
   wireProjectOverviewToggle();
   wireCanvasControls();
@@ -606,11 +602,11 @@ function wireHudControls(): void {
   wireOpenCmdKButton();
   initAgentPanelInteractions();
   wireBottomDock();
-  wireSidebarScrolling(aiConvert);
-  wireOutsideClickDismissal(aiConvert);
+  wireSidebarScrolling();
+  wireOutsideClickDismissal();
   setActiveBottomDockTab(wb.activeBottomDockTab);
   wireTimelineControls();
-  wireGlobalShortcuts(aiConvert);
+  wireGlobalShortcuts();
   initCanvasPerfHudAndScenarios();
 }
 

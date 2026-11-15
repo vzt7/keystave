@@ -36,7 +36,7 @@ export type SystemTrayRuntimeAction =
 
 export function createInitialSystemTrayRuntimeState(
   runtimeMode: AppRuntimeMode = "workbench",
-  activeProjectId = "proj-2025-venture",
+  activeProjectId = "",
 ): SystemTrayRuntimeUiState {
   const isLightweight = runtimeMode === "headless_mcp";
   return {

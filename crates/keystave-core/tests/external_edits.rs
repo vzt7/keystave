@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use keystave_core::{is_vault_document, RecallRequest, Vault, VaultWatcher};
+use keystave_core::{
+    is_vault_document, is_vault_document_in_root, RecallRequest, Vault, VaultWatcher,
+};
 use tempfile::TempDir;
 
 fn case_md(case_id: &str, node: &str) -> String {
@@ -31,7 +33,7 @@ fn indexed_ids(vault: &Vault, case_id: &str) -> Vec<String> {
 fn sync_all_forgets_a_document_deleted_outside_keystave() {
     let tmp = TempDir::new().expect("tempdir");
     let mut vault = Vault::init(tmp.path()).expect("init");
-    let path = tmp.path().join("cases/outside.md");
+    let path = tmp.path().join(".keystave/cases/outside.md");
     fs::write(&path, case_md("outside", "o-01")).expect("write");
     let (cases, _) = vault.sync_all().expect("sync");
     assert_eq!(cases, 1);
@@ -56,7 +58,7 @@ fn sync_all_forgets_a_document_deleted_outside_keystave() {
 fn sync_all_forgets_a_deleted_principles_file() {
     let tmp = TempDir::new().expect("tempdir");
     let mut vault = Vault::init(tmp.path()).expect("init");
-    let path = tmp.path().join("principles/extra.md");
+    let path = tmp.path().join(".keystave/principles/extra.md");
     fs::write(
         &path,
         "---\nprinciples_set: \"extra\"\nmode: \"decision_os\"\n---\n\n## [principle] #prin-x Sleep on it\n- tags: [\"pace\"]\n- derived_from: []\n- content: Wait a day.\n",
@@ -73,23 +75,26 @@ fn sync_all_forgets_a_deleted_principles_file() {
 
 #[test]
 fn only_markdown_documents_count_as_vault_documents() {
+    let root = PathBuf::from("/v");
     for doc in [
-        "cases/a.md",
-        "principles/p.md",
-        "sources/s.md",
-        ".keystave/projects/p/cases/b.md",
+        ".keystave/cases/a.md",
+        ".keystave/principles/p.md",
+        "s.md",
+        "notes/a.md",
+        "docs/rfc.txt",
     ] {
-        assert!(is_vault_document(&PathBuf::from("/v").join(doc)), "{doc}");
+        assert!(is_vault_document_in_root(&root, &root.join(doc)), "{doc}");
     }
     for other in [
         ".keystave/graph.sqlite-wal",
-        "cases/a.md.swp",
-        "notes/a.md",
-        "cases/.a.md~",
+        ".keystave/cases/a.md.swp",
+        ".git/HEAD",
+        ".obsidian/workspace.json",
+        ".keystave/cases/.a.md~",
         ".keystave/agent-sessions/main.jsonl",
     ] {
         assert!(
-            !is_vault_document(&PathBuf::from("/v").join(other)),
+            !is_vault_document_in_root(&root, &root.join(other)),
             "{other}"
         );
     }
@@ -108,20 +113,25 @@ fn the_watcher_reports_external_edits_in_batches() {
     // Give the OS watcher a moment to arm before the first write.
     std::thread::sleep(Duration::from_millis(300));
 
-    let path = root.join("cases/watched.md");
+    let path = root.join(".keystave/cases/watched.md");
     fs::write(&path, case_md("watched", "w-01")).expect("write");
     fs::write(root.join(".keystave/noise.tmp"), "not a document").expect("noise");
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen: Vec<PathBuf> = Vec::new();
-    while Instant::now() < deadline && !seen.iter().any(|p| p.ends_with("cases/watched.md")) {
+    while Instant::now() < deadline
+        && !seen
+            .iter()
+            .any(|p| p.ends_with(".keystave/cases/watched.md"))
+    {
         if let Ok(batch) = rx.recv_timeout(Duration::from_millis(500)) {
             assert!(batch.iter().all(|p| is_vault_document(p)), "{batch:?}");
             seen.extend(batch);
         }
     }
     assert!(
-        seen.iter().any(|p| p.ends_with("cases/watched.md")),
+        seen.iter()
+            .any(|p| p.ends_with(".keystave/cases/watched.md")),
         "{seen:?}"
     );
 }

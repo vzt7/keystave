@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Generate deterministic large-scale stress projects directly into a Keystave vault.
+"""Generate deterministic large-scale stress projects as standalone Keystave directories.
 
 The generated projects (`proj-stress-1k`, `proj-stress-3k`, `proj-stress-10k`, or custom sizes)
-are written into `<vault>/.keystave/projects/<project_id>/` using the canonical Markdown AST of
-`keystave-core`. Nothing generated here is committed to git.
+are written into `<vault>/<project_id>/` using the colocated `.keystave/` layout and the canonical
+Markdown AST of `keystave-core`. Nothing generated here is committed to git.
 
 Usage:
-    python3 scripts/gen-stress-project.py --vault ./demo-vault --preset stress-1k --force
-    python3 scripts/gen-stress-project.py --vault ./demo-vault --preset stress-3k --force
-    python3 scripts/gen-stress-project.py --vault ./demo-vault --preset stress-10k --force
-    python3 scripts/gen-stress-project.py --vault ./demo-vault --nodes 200 --edges 400 --cases 6 --seed 42 --force
+    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-1k --force
+    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-3k --force
+    python3 scripts/gen-stress-project.py --vault ./demo-projects --preset stress-10k --force
+    python3 scripts/gen-stress-project.py --vault ./demo-projects --nodes 200 --edges 400 --cases 6 --seed 42 --force
     python3 scripts/gen-stress-project.py --self-check
 """
 
@@ -445,36 +445,102 @@ def generate_graph(
     return cases_nodes, stats
 
 
+KEYSTAVE_DIR_GITIGNORE = """# Derived SQLite graph + FTS5 cache (rebuildable via `keystave rebuild` or on launch)
+graph.sqlite
+graph.sqlite-wal
+graph.sqlite-shm
+
+# Local secrets & per-machine session state (never commit API keys)
+config.toml
+tray-config.json
+agent-sessions/
+"""
+
+
+def is_ephemeral_temp_path(target: Path) -> bool:
+    posix = target.resolve().as_posix()
+    tmp_root = Path(tempfile.gettempdir()).resolve().as_posix()
+    return (
+        posix.startswith("/tmp/")
+        or posix.startswith("/private/tmp/")
+        or posix.startswith("/var/folders/")
+        or posix.startswith("/private/var/folders/")
+        or posix.startswith(tmp_root + "/")
+    )
+
+
+def register_stress_project(target: Path, project_meta: dict) -> None:
+    env_home = os.environ.get("KEYSTAVE_HOME", "").strip()
+    if env_home:
+        ks_home = Path(env_home).expanduser().resolve()
+    elif is_ephemeral_temp_path(target):
+        return
+    else:
+        ks_home = (Path.home() / ".keystave").resolve()
+
+    ks_home.mkdir(parents=True, exist_ok=True)
+    projects_file = ks_home / "projects.json"
+    entries: list[dict] = []
+    if projects_file.is_file():
+        try:
+            loaded = json.loads(projects_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                entries = loaded
+        except json.JSONDecodeError:
+            entries = []
+
+    resolved_path = str(target.resolve())
+    project_id = str(project_meta["project_id"])
+    record = {
+        "project_id": project_id,
+        "path": resolved_path,
+        "name": str(project_meta["name"]),
+        "mode": str(project_meta["mode"]),
+        "description": str(project_meta["description"]),
+    }
+
+    updated = False
+    deduped: list[dict] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        if item.get("project_id") == project_id or item.get("path") == resolved_path:
+            if not updated:
+                deduped.append(record)
+                updated = True
+        else:
+            deduped.append(item)
+    if not updated:
+        deduped.append(record)
+
+    projects_file.write_text(
+        json.dumps(deduped, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
 def write_project_files(
-    vault_root: Path,
+    workspace_root: Path,
     project_id: str,
     project_name: str,
     cases_nodes: list[list[GenNode]],
     stats: dict[str, int],
     force: bool,
 ) -> Path:
-    if not (vault_root / ".keystave" / "modes").is_dir():
-        die(
-            f"{vault_root} is not an initialized Keystave vault.\n"
-            f"       Run `cargo run -p ks -- init {vault_root}` first."
-        )
+    # Never nest a generated project inside an initialized project's source root.
+    if (workspace_root / ".keystave" / "project.json").is_file():
+        workspace_root = workspace_root.parent
 
-    target = vault_root / ".keystave" / "projects" / project_id
+    target = workspace_root / project_id
     if target.exists():
         if not force:
             die(f"{target} already exists (pass --force to replace it)")
         shutil.rmtree(target)
 
-    for tier in ("cases", "sources", "principles"):
-        (target / tier).mkdir(parents=True, exist_ok=True)
-    (target / ".keystave" / "modes").mkdir(parents=True, exist_ok=True)
-
-    # Copy config.toml and mode schemas from primary vault
-    cfg_src = vault_root / ".keystave" / "config.toml"
-    if cfg_src.is_file():
-        shutil.copy2(cfg_src, target / ".keystave" / "config.toml")
-    for mode_file in sorted((vault_root / ".keystave" / "modes").glob("*.yml")):
-        shutil.copy2(mode_file, target / ".keystave" / "modes" / mode_file.name)
+    ks_dir = target / ".keystave"
+    (ks_dir / "cases").mkdir(parents=True, exist_ok=True)
+    (ks_dir / "principles").mkdir(parents=True, exist_ok=True)
+    (ks_dir / "modes").mkdir(parents=True, exist_ok=True)
+    (ks_dir / ".gitignore").write_text(KEYSTAVE_DIR_GITIGNORE, encoding="utf-8")
 
     project_meta = {
         "project_id": project_id,
@@ -486,10 +552,9 @@ def write_project_files(
         ),
     }
     meta_json = json.dumps(project_meta, ensure_ascii=False, indent=2) + "\n"
-    (target / ".keystave" / "project.json").write_text(meta_json, encoding="utf-8")
-    (target / "project.json").write_text(meta_json, encoding="utf-8")
+    (ks_dir / "project.json").write_text(meta_json, encoding="utf-8")
 
-    # Write principles/core-principles.md
+    # Write .keystave/principles/core-principles.md
     prin_lines = [
         "---",
         'principles_set: "core-principles"',
@@ -510,11 +575,11 @@ def write_project_files(
                 "",
             ]
         )
-    (target / "principles" / "core-principles.md").write_text(
+    (ks_dir / "principles" / "core-principles.md").write_text(
         "\n".join(prin_lines), encoding="utf-8"
     )
 
-    # Write sources/*.md
+    # Write source notes directly at <target>/*.md
     for fname, title in SOURCE_FILES:
         src_lines = [
             f"# {title}",
@@ -524,9 +589,9 @@ def write_project_files(
         ]
         for ln in range(1, 16):
             src_lines.append(f"- 原始记录行 {ln:02d}：机台遥测采样与批次复核数据摘要。")
-        (target / "sources" / fname).write_text("\n".join(src_lines) + "\n", encoding="utf-8")
+        (target / fname).write_text("\n".join(src_lines) + "\n", encoding="utf-8")
 
-    # Write cases/*.md
+    # Write .keystave/cases/*.md
     for c_idx, c_nodes in enumerate(cases_nodes):
         case_id = f"stress-case-{c_idx + 1:03d}"
         track = TRACKS[c_idx % len(TRACKS)]
@@ -549,10 +614,11 @@ def write_project_files(
         ]
         for node in c_nodes:
             lines.extend(node.to_markdown_lines())
-        (target / "cases" / f"{case_id}.md").write_text(
+        (ks_dir / "cases" / f"{case_id}.md").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
 
+    register_stress_project(target, project_meta)
     return target
 
 
@@ -576,17 +642,12 @@ def run_self_check() -> int:
         env["SDKROOT"] = str(fallback_sdk)
 
     with tempfile.TemporaryDirectory(prefix="ks-stress-check-") as tmp:
-        vault_dir = Path(tmp) / "vault"
-        subprocess.run(
-            ["cargo", "run", "-q", "-p", "ks", "--", "init", str(vault_dir)],
-            cwd=REPO_ROOT,
-            env=env,
-            check=True,
-        )
+        workspace_dir = Path(tmp) / "workspace"
+        env["KEYSTAVE_HOME"] = str(Path(tmp) / "ks-home")
 
         cases_1, stats_1 = generate_graph(200, 400, 6, seed=42)
         proj_dir = write_project_files(
-            vault_dir,
+            workspace_dir,
             "proj-stress-check",
             "压测自检项目",
             cases_1,
@@ -597,7 +658,7 @@ def run_self_check() -> int:
 
         cases_2, stats_2 = generate_graph(200, 400, 6, seed=42)
         proj_dir_2 = write_project_files(
-            vault_dir,
+            workspace_dir,
             "proj-stress-check",
             "压测自检项目",
             cases_2,

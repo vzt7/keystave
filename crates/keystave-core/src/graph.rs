@@ -71,6 +71,10 @@ pub struct ProjectSummary {
     pub case_count: usize,
     pub node_count: usize,
     pub edge_count: usize,
+    #[serde(default)]
+    pub root_path: String,
+    #[serde(default)]
+    pub path_missing: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -17,7 +17,7 @@ The headless MCP JSON-RPC 2.0 dispatcher lives in `keystave-core` and is shared 
 | :--- | :--- | :--- |
 | `Host` is `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` | `403` | Defeats DNS rebinding |
 | No `Origin` header | `403` | Browsers attach `Origin` to cross-site requests; MCP clients do not |
-| `Authorization: Bearer <token>` matches `[mcp] http_token` in `<vault>/.keystave/config.toml` | `401` + `WWW-Authenticate` | Token is created on first launch in the same gitignored file as the BYOK keys; config writes keep the `[mcp]` section, and a legacy `.keystave/mcp-http-token` file is migrated and deleted |
+| `Authorization: Bearer <token>` matches `[mcp] http_token` in `~/.keystave/config.toml` | `401` + `WWW-Authenticate` | Token is created on first launch in the same gitignored global config file as app-wide BYOK keys; config writes keep the `[mcp]` section |
 | Any other path or method | `404` / `405` | No CORS headers are ever sent |
 
 The tray item `复制 MCP 接入配置` copies a client config with both transports (stdio command + HTTP URL with the bearer header). `--headless-http` / `--no-window` serves only this endpoint (no window, no tray).
@@ -30,7 +30,7 @@ The tray item `复制 MCP 接入配置` copies a client config with both transpo
 | `keystave_upsert` | `case_id`, `nodes[]` (`id`, `node_type`, `content`) | `project_id`, `switch_project` (`bool`, default `true` when `project_id` is provided), `case_meta` (`title`, `mode`, `track`, `tags[]`, `status`, `summary`), `branch_id` (`"main"`), `section_heading`, node `event_time`, `recorded_at`, `entities[]`, `sources[]`, `is_folded`, `causes[]`, `supports[]`, `depends_on[]`, `links[]`, `falsifies[]`, `supersedes[]` | Snapshots the file into `mutation_log`, weaves nodes and edges into `cases/<case_id>.md` and syncs SQLite in `<5ms`; rules below the table |
 | `keystave_invalidate` | `case_id`, `target_node_id` | `project_id`, `switch_project` (`bool`), `branch_id` (`"main"`), `falsified_by_node_id`, `invalidated_at` (ISO-8601; defaults to today's local date, `keystave_core::local_today()`) | Marks `target_node_id` as `falsified @date` (never deletes), inserts `--[FALSIFIES]->` edge, and cascades `stale` to downstream positive dependents |
 | `keystave_branch_what_if` | `branch_id`, `pivot_node_id`, `case_id`, `title` | `project_id`, `switch_project` (`bool`), `hypothesis`, `nodes[]` | Creates `what-if/<slug>` in SQLite `branches`/`nodes` without modifying mainline `.md` |
-| `keystave_overview` | — | `project_id`, `switch_project` (`bool`, default `true` when `project_id` is provided), `branch_id` (`"main"`) | Returns all cases, tracks, top `@entity` frequencies, `stale` node count, recent `mutation_log` entries, `mcp_project_scope`, `active_project_id`, and (when `mcp_project_scope == "all"`) `available_projects[]`. `unknown_modes[]` (`case_id`, `mode`) lists cases whose frontmatter names a mode the vault cannot load. Both `keystave mcp` and the desktop host read `<primary_root>/.keystave/tray-config.json` (`mcp_project_scope`, `active_project_id`) so connecting once to the workspace root gives access to all projects while respecting scope pinning |
+| `keystave_overview` | — | `project_id`, `switch_project` (`bool`, default `true` when `project_id` is provided), `branch_id` (`"main"`) | Returns all cases, tracks, top `@entity` frequencies, `stale` node count, recent `mutation_log` entries, `mcp_project_scope`, `active_project_id`, and (when `mcp_project_scope == "all"`) `available_projects[]`. `unknown_modes[]` (`case_id`, `mode`) lists cases whose frontmatter names a mode the vault cannot load. Both `keystave mcp` and the desktop host read `~/.keystave/projects.json` and `~/.keystave/tray-config.json` (`mcp_project_scope`, `active_project_id`) so connecting once gives access to all registered projects while respecting scope pinning |
 
 `keystave_upsert` rules:
 
@@ -48,7 +48,7 @@ The tray item `复制 MCP 接入配置` copies a client config with both transpo
 
 ## 5. Write permission (`[mcp] permission`)
 
-Set by `[mcp] permission` in the primary root's `config.toml`, Settings › MCP, `set_mcp_permission`; read on every write by `keystave mcp`, cached by the desktop host. Reads are never gated; `keystave_upsert`, `keystave_invalidate`, `keystave_branch_what_if` (and any future tool) are writes:
+Set by `[mcp] permission` in `~/.keystave/config.toml`, Settings › MCP, `set_mcp_permission`; read on every write by `keystave mcp`, cached by the desktop host. Reads are never gated; `keystave_upsert`, `keystave_invalidate`, `keystave_branch_what_if` (and any future tool) are writes:
 
 | Level | Writes | How the user is asked ([`mcp_confirm.rs`](../../crates/keystave-core/src/mcp_confirm.rs)) |
 | :--- | :--- | :--- |
@@ -83,4 +83,4 @@ Binary `keystave` from [`crates/ks`](../../crates/ks/src/main.rs):
 | `mcp [--vault]` | Serves the tools above over stdio; an explicit `--vault` is also recorded as the workspace path |
 | `rules [--project] [--format markdown\|cursor] [--write FILE] [--vault]` | Prints the agent rules (§6), or keeps them up to date in a rules file |
 
-Without `--vault`, `resolve_default_workspace_vault_path` ([`mcp.rs`](../../crates/keystave-core/src/mcp.rs)) takes `$KEYSTAVE_VAULT`, then the current folder if `is_initialized_vault_dir` holds (so a bare `~/.keystave` holding only `workspace_path` or `vault/` is not mistaken for a vault in `~`), then the path recorded in `~/.keystave/workspace_path` (`$KEYSTAVE_WORKSPACE_POINTER_FILE` names another file; without it, paths under the temp folder are not recorded), then `./demo-vault`, then `.`.
+Without `--vault`, `resolve_default_workspace_vault_path` (`try_resolve_default_workspace_vault_path` in [`mcp.rs`](../../crates/keystave-core/src/mcp.rs)) takes `$KEYSTAVE_VAULT`, then the current folder or an ancestor where `is_initialized_vault_dir` holds (ignoring `~/.keystave` itself), then the active valid project in `~/.keystave/projects.json` (`register_project_in_home` / `record_default_workspace_vault_path` record `keystave init` and `keystave mcp --vault` paths outside temp dirs), else returns an error asking to run `keystave init <dir>` or pass `--vault <dir>`.

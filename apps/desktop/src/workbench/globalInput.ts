@@ -34,20 +34,21 @@ import {
   renderSourceAndProvenanceBar,
 } from "./editor/sourceCitations.ts";
 import { applyProjectOverviewState } from "./overview/projectOverview.ts";
-import type { AiConvertPopoverHandle } from "./project/aiConvertModal.ts";
+import {
+  closeTreeContextMenu,
+  isTreeContextMenuOpen,
+  treeContextMenuContains,
+} from "./sidebar/sidebarExplorer.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
-/** Clicking outside closes the AI-convert popover, the what-if confirmation and the bottom dock. */
-export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): void {
+/** Clicking outside closes the Explorer context menu, source extract popover, what-if confirmation and bottom dock. */
+export function wireOutsideClickDismissal(): void {
   document.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (target && isReactOwned(target)) return;
-    if (aiConvert.isOpen()) {
-      const clickedAiTrigger = target?.closest("#ai-convert-sources-btn");
-      if (target && !aiConvert.contains(target) && !clickedAiTrigger) {
-        aiConvert.close("close");
-      }
+    if (isTreeContextMenuOpen() && !treeContextMenuContains(target)) {
+      closeTreeContextMenu();
     }
     if (isSourceExtractConfirmPopoverOpen()) {
       const popEl = document.getElementById("source-extract-confirm-popover");
@@ -92,7 +93,7 @@ export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): vo
 }
 
 /** Global keyboard shortcuts: plugin shortcuts, Cmd+K / Cmd+J, Cmd+\, Cmd+0 and layered Esc. */
-export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
+export function wireGlobalShortcuts(): void {
   const canvasHelpBtn = document.getElementById("canvas-help-btn");
   const canvasHelpPopover = document.getElementById("canvas-help-popover");
   window.addEventListener("keydown", (ev) => {
@@ -174,8 +175,8 @@ export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
         syncSystemTrayAndLightweightUi();
         return;
       }
-      if (aiConvert.isOpen()) {
-        aiConvert.close("close");
+      if (isTreeContextMenuOpen()) {
+        closeTreeContextMenu();
         return;
       }
       if (isAgentConversationMenuOpen()) {

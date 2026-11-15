@@ -12,7 +12,7 @@ fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
     let tmp = TempDir::new().unwrap();
     let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
-    let case_path = tmp.path().join("cases/2025-w-partnership.md");
+    let case_path = tmp.path().join(".keystave/cases/2025-w-partnership.md");
     let original_bytes = fs::read(&case_path).unwrap();
 
     // Upsert a new follow-up node into 2025-w-partnership.md
@@ -66,7 +66,7 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
 
     // 1. Measure single-case incremental sync (<5ms requirement; best of 3 genuine edits to avoid
     // single-quantum OS scheduler preemption under parallel test execution)
-    let case_path = tmp.path().join("cases/2025-w-partnership.md");
+    let case_path = tmp.path().join(".keystave/cases/2025-w-partnership.md");
     let orig = fs::read_to_string(&case_path).unwrap();
     let mut sync_elapsed = std::time::Duration::MAX;
     for attempt in 1..=3 {
@@ -302,7 +302,8 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
     assert_eq!(inv_res.stale_downstream_nodes, vec!["d-01"]);
 
     // Verify Markdown file was updated with `(falsified @2026-06-26)`, `(stale)`, and `- ! falsifies: #h-01`
-    let md_raw = fs::read_to_string(tmp.path().join("cases/2026-zhang-venture.md")).unwrap();
+    let md_raw =
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-zhang-venture.md")).unwrap();
     assert!(md_raw.contains("falsified @2026-06-26"));
     assert!(md_raw.contains("(stale)"));
     assert!(md_raw.contains("- ! falsifies: #h-01"));
@@ -368,7 +369,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
 
     assert_eq!(branch_res.branch_id, "what-if/keep-channel-b");
     let md_after_branch =
-        fs::read_to_string(tmp.path().join("cases/2026-zhang-venture.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-zhang-venture.md")).unwrap();
     assert_eq!(
         md_raw, md_after_branch,
         "`what-if/*` branch must never pollute main `.md` files"
@@ -380,8 +381,8 @@ fn test_sources_provenance_round_trip_and_extract() {
     let tmp = TempDir::new().unwrap();
     let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
-    // Verify sample source file was created in `sources/`
-    assert!(tmp.path().join("sources/2026-06-17-w-meeting.md").exists());
+    // Verify sample source file was created directly in the project root
+    assert!(tmp.path().join("2026-06-17-w-meeting.md").exists());
 
     // Distill an excerpt from `sources/2026-06-17-w-meeting.md` into `cases/2025-w-partnership.md`
     let extracted = vault
@@ -396,7 +397,8 @@ fn test_sources_provenance_round_trip_and_extract() {
         .unwrap();
     assert!(!extracted.upserted_node_ids.is_empty());
 
-    let case_md = fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+    let case_md =
+        fs::read_to_string(tmp.path().join(".keystave/cases/2025-w-partnership.md")).unwrap();
     assert!(
         case_md.contains(
             "  - @source: sources/2026-06-17-w-meeting.md#L12-L15 \"6月17日晚间语音通话随记\""

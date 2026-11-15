@@ -342,7 +342,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
         .unwrap();
 
     let md_before_promote =
-        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-m2-bitemporal.md")).unwrap();
 
     let promoted = vault
         .promote_what_if_branch(
@@ -354,7 +354,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
     assert_eq!(promoted.upserted_node_ids, vec!["D-stop-loss"]);
 
     let md_after_promote =
-        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-m2-bitemporal.md")).unwrap();
     assert!(md_after_promote.contains("- [decision] #D-stop-loss @2026-06-26 @老张"));
     assert!(md_after_promote.contains("  - ! supersedes: #B"));
     assert!(
@@ -369,7 +369,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
     // Undo the Promote mutation: reverts mainline `.md` AND restores the `what-if/cancel-server-order` branch
     vault.undo_mutation(Some(&promoted.mutation_id)).unwrap();
     let md_after_undo_promote =
-        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-m2-bitemporal.md")).unwrap();
     assert_eq!(md_after_undo_promote, md_before_promote);
     assert!(
         vault
@@ -402,7 +402,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
     let discard_mut = &ov_after_discard.recent_mutations[0];
     assert_eq!(discard_mut.source_channel, "what-if:discard");
     let md_after_discard =
-        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-m2-bitemporal.md")).unwrap();
     assert_eq!(md_after_discard, md_before_promote);
     assert!(
         !ov_after_discard
@@ -414,7 +414,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
     // Undo the Discard mutation: restores `what-if/cancel-server-order` without touching mainline `.md`
     vault.undo_mutation(Some(&discard_mut.mutation_id)).unwrap();
     let md_after_undo_discard =
-        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-m2-bitemporal.md")).unwrap();
     assert_eq!(md_after_undo_discard, md_before_promote);
     assert!(
         vault
@@ -442,13 +442,13 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
     assert_eq!(rev.target_node_id, "B");
     assert_eq!(rev.revalidated_at, "2026-06-27");
     let md_after_revalidate =
-        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-m2-bitemporal.md")).unwrap();
     assert!(md_after_revalidate.contains("revalidated @2026-06-27"));
     assert!(!md_after_revalidate.contains("(stale)"));
 
     vault.undo().unwrap();
     let md_after_undo_revalidate =
-        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-m2-bitemporal.md")).unwrap();
     assert_eq!(md_after_undo_revalidate, md_before_promote);
     let snap_after_undo_revalidate = vault
         .recall(&RecallRequest {
@@ -656,7 +656,8 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
         .unwrap();
     assert_eq!(offline_res.upserted_node_ids.len(), 3);
 
-    let offline_md = fs::read_to_string(tmp.path().join("cases/2026-offline-dump.md")).unwrap();
+    let offline_md =
+        fs::read_to_string(tmp.path().join(".keystave/cases/2026-offline-dump.md")).unwrap();
     // The capture is about 2026-10-15 but written today, so each new node also carries today's
     // transaction time (PIT-35).
     let recorded = format!("recorded @{}", keystave_core::local_today());

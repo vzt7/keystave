@@ -52,9 +52,13 @@
         <option value="metropolis" data-i18n="theme.metropolis">赛博夜城</option>
         <option value="oasis" data-i18n="theme.oasis">砂岩石庭</option>
       </select>
-      <button type="button" class="ks-btn ks-top-export-btn" id="top-export-project-btn" data-action="open-export-modal" title="导出当前项目或文档 (Export)">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_download_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-        <span data-i18n="top.exportBtn">导出</span>
+      <button type="button" class="ks-btn ks-top-export-btn" id="top-reveal-project-btn" data-i18n-title="top.revealFolderTitle" title="在文件管理器中显示项目目录">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_folder_open_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h14a2 2 0 0 0 1.84-1.22l2.1-5A2 2 0 0 0 21.1 10H7.9a2 2 0 0 0-1.84 1.22L4 16.5V6a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v1"/></svg>
+        <span data-i18n="top.revealFolderBtn">打开目录</span>
+      </button>
+      <button type="button" class="ks-btn ks-top-export-btn" id="top-copy-summary-btn" data-i18n-title="top.copySummaryTitle" title="复制当前项目摘要 Markdown 到剪贴板">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_copy_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span data-i18n="top.copySummaryBtn">复制摘要</span>
       </button>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="temporary" data-drawer-hover="false" data-last-expand-mode="temporary" aria-expanded="true" title="临时展开">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><g class="drawer-icon-glyph drawer-icon-closed"><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m10.5 9.5-2.5 2.5 2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-temporary"><rect x="13.2" y="5.8" width="5.3" height="12.4" rx="1.3" fill="currentColor" fill-opacity="0.18"/><path d="m7.2 9.5 2.5 2.5-2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-pinned"><path d="M15 3h3.5A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5H15V3Z" fill="currentColor" fill-opacity="0.28" stroke="none"/><line x1="15" x2="15" y1="3" y2="21"/><path d="M7.2 8.5h3.6M7.8 8.5v2.8l-1.3 1.7h5l-1.3-1.7V8.5M9 13v3.8"/></g></svg>
@@ -91,10 +95,6 @@
           <span class="ks-sidebar-action-group">
             <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><span data-i18n="sidebar.newSource">+ 随写</span></button>
             <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><span data-i18n="sidebar.newDoc">+ 文档</span></button>
-            <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" data-byok-ready="false" hidden disabled aria-disabled="true" aria-expanded="false" aria-controls="ai-convert-confirm-popover" title="请先配置内置 AI 模型 (BYOK) 后使用 AI 转化">
-              <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
-              <span data-i18n="sidebar.aiConvert">AI 转化</span>
-            </button>
             <button type="button" class="ks-sidebar-action-btn tree-view-mode-btn" id="sidebar-chronicle-toggle-btn" data-docs-view-mode="chronicle" aria-pressed="false" title="开启 / 关闭时间流视图（按时间倒序浏览全项目节点）">
               <svg class="ks-svg-icon" width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
               <span data-i18n="sidebar.viewChronicle">时间流</span>
@@ -167,6 +167,30 @@
             <button type="button" class="ks-btn" id="lightweight-undo-btn" data-ipc="undo_last_mutation">
               <span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span>
             </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Empty Workspace Onboarding Overlay (shown when `has_active_project === false`) -->
+      <section class="ks-empty-workspace-overlay" id="ks-empty-workspace-overlay" data-open="false" hidden>
+        <div class="ks-empty-workspace-card">
+          <div class="ks-empty-workspace-head">
+            <span class="ks-empty-workspace-badge">
+              <i class="ks-empty-workspace-dot"></i>
+              <span data-i18n="emptyWorkspace.badge">本地目录工作区 · 零拷贝挂载</span>
+            </span>
+          </div>
+          <h2 class="ks-empty-workspace-title" data-i18n="emptyWorkspace.title">选择或新建一个本地项目目录</h2>
+          <p class="ks-empty-workspace-desc" data-i18n="emptyWorkspace.desc">每个项目直接绑定你指定的本地目录：随写与参考笔记保留在目录原位，结构化卷宗与图谱索引存放在该目录下的 .keystave/ 中。</p>
+          <div class="ks-empty-workspace-actions">
+            <button type="button" class="ks-modal-submit-btn" id="empty-workspace-open-btn">
+              <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h14a2 2 0 0 0 1.84-1.22l2.1-5A2 2 0 0 0 21.1 10H7.9a2 2 0 0 0-1.84 1.22L4 16.5V6a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v1"/></svg>
+              <span data-i18n="emptyWorkspace.openFolderBtn">选择或新建项目目录…</span>
+            </button>
+          </div>
+          <div class="ks-empty-missing-wrap" id="empty-workspace-missing-wrap" hidden>
+            <div class="ks-empty-missing-header" data-i18n="emptyWorkspace.missingHeader">以下已登记项目的本地目录已移动或不存在</div>
+            <div class="ks-empty-missing-list" id="empty-workspace-missing-list"></div>
           </div>
         </div>
       </section>
@@ -1340,7 +1364,7 @@
     </div>
   </div>
 
-  <div class="ai-convert-confirm-popover" id="ai-convert-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
+  <div class="ks-tree-context-menu" id="ks-tree-context-menu" role="menu" data-open="false" hidden></div>
   <!-- Agent conversation menu: body-level (the drawer clips), placed under #agent-conversations-btn. -->
   <div class="ap-conv-menu" id="agent-conversation-menu" role="menu" aria-label="Conversations"></div>
   <div class="source-extract-confirm-popover" id="source-extract-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
@@ -1357,6 +1381,17 @@
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
+      <div class="ks-proj-folder-bar" id="new-proj-folder-bar">
+        <div class="ks-proj-folder-meta">
+          <span class="ks-proj-folder-label" data-i18n="modal.projFolderLabel">绑定本地目录</span>
+          <code class="ks-proj-folder-path" id="new-proj-path-display">./project</code>
+        </div>
+        <button type="button" class="ks-btn" id="new-proj-repick-btn">
+          <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
+          <span data-i18n="modal.projRepickBtn">更换目录…</span>
+        </button>
+      </div>
+      <div class="ks-proj-detect-banner" id="new-proj-detect-banner" hidden></div>
       <div class="ks-form-row">
         <label class="ks-form-field">
           <span data-i18n="modal.projName">项目名称</span>
@@ -1560,26 +1595,10 @@
           <option value="kinship_chronicle" data-i18n="mode.kinshipChronicle">家族寻根 · 口述史与人物立传</option>
         </select>
       </div>
-      <div class="ks-form-field" id="new-proj-import-md-field">
-        <span data-i18n="modal.projImportMdLabel">导入已有文件（可选）</span>
-        <div class="ks-import-md-bar" id="new-proj-import-md-zone" data-batch-import="files-and-directory" data-asset-compat="md,image,document,data,binary">
-          <input type="file" id="new-proj-import-md-input" class="ks-sr-only" accept=".md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.svg,.pdf,.csv,.json,text/markdown,text/plain,*/*" multiple tabindex="-1" aria-hidden="true" />
-          <input type="file" id="new-proj-import-dir-input" class="ks-sr-only" webkitdirectory directory multiple tabindex="-1" aria-hidden="true" />
-          <button type="button" class="ks-btn ks-import-md-btn" id="new-proj-import-md-btn">
-            <svg class="ks-svg-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-            <span data-i18n="modal.projImportMdBtn">选择文件</span>
-          </button>
-          <button type="button" class="ks-btn ks-import-md-btn" id="new-proj-import-dir-btn">
-            <svg class="ks-svg-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
-            <span data-i18n="modal.projImportDirBtn">选择文件夹</span>
-          </button>
-          <span class="ks-import-md-status" id="new-proj-import-md-status" data-i18n="modal.projImportMdEmpty">拖入 .md 文件、文件夹或图片等附件，源笔记会由 AI 转为结构化卷宗</span>
-          <button type="button" class="ks-btn ks-import-md-clear-btn" id="new-proj-import-md-clear-btn" hidden>
-            <span data-i18n="modal.projImportMdClear">清除</span>
-          </button>
-        </div>
-        <div class="ks-import-file-list" id="new-proj-import-file-list" hidden></div>
-      </div>
+      <label class="ks-proj-git-exclude-row" id="new-proj-git-exclude-row" hidden>
+        <input type="checkbox" id="new-proj-git-exclude-cb" checked />
+        <span data-i18n="modal.projGitExcludeLabel">写入 .git/info/exclude 忽略 .keystave/（不改动仓库 .gitignore）</span>
+      </label>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-project-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
         <button type="submit" class="ks-modal-submit-btn"><span data-i18n="modal.createBtn">创建并进入项目</span></button>
@@ -1587,99 +1606,32 @@
     </form>
   </div>
 
-  <!-- AI Auto-Conversion & Overwrite Confirmation Modal (#ai-convert-overwrite-modal) -->
-  <div class="ks-modal-backdrop" id="ai-convert-overwrite-modal" data-ai-convert-dialog="true">
-    <div class="ks-modal-card" id="ai-convert-overwrite-card">
+  <!-- Relocate or Remove Missing Project Directory Modal (#relocate-project-modal) -->
+  <div class="ks-modal-backdrop" id="relocate-project-modal" data-relocate-project-dialog="true">
+    <div class="ks-modal-card ks-relocate-project-card" role="dialog" aria-modal="true">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="modal.aiConvertTitle">AI 自动转化源文件</span>
-          <span class="ks-modal-subtitle" data-i18n="modal.aiConvertSubtitle">将项目内的源文件 (sources/*.md) 与关联附件通过 AI 自动转化为结构化因果卷宗 (cases/*.md)</span>
+          <span class="ks-modal-title" data-i18n="modal.relocateTitle">项目目录不存在或已移动</span>
+          <span class="ks-modal-subtitle" data-i18n="modal.relocateSubtitle">可重新定位到移动后的新目录，或仅从项目列表中移除记录（不会删除任何磁盘文件）</span>
         </div>
-        <button type="button" class="ks-modal-close-btn" id="close-ai-convert-modal-btn" title="Close (Esc)" aria-label="Close">
+        <button type="button" class="ks-modal-close-btn" id="close-relocate-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
-      <div class="ks-ai-convert-warning" id="ai-convert-overwrite-warning">
-        <span data-i18n="modal.aiConvertOverwriteHint">检测到部分目标结构化卷宗已存在。继续转化将覆盖已有同名卷宗（覆盖前会自动记入变更历史，可随时一键撤回）。</span>
-      </div>
-      <div class="ks-import-md-bar" id="ai-convert-batch-import-bar">
-        <button type="button" class="ks-btn ks-import-md-btn" id="ai-convert-import-files-btn">
-          <span data-i18n="modal.aiConvertAddFilesBtn">+ 追加导入文件</span>
-        </button>
-        <button type="button" class="ks-btn ks-import-md-btn" id="ai-convert-import-dir-btn">
-          <span data-i18n="modal.aiConvertAddDirBtn">+ 追加导入目录</span>
-        </button>
-      </div>
-      <div class="ks-ai-convert-target-list" id="ai-convert-target-list"></div>
-      <div class="ks-modal-footer">
-        <button type="button" class="ks-modal-cancel-btn" id="cancel-ai-convert-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
-        <button type="button" class="ks-btn" id="skip-overwrite-ai-convert-btn"><span data-i18n="modal.aiConvertSkipBtn">仅转化未生成文件</span></button>
-        <button type="button" class="ks-modal-submit-btn" id="confirm-overwrite-ai-convert-btn"><span data-i18n="modal.aiConvertOverwriteBtn">覆盖并重新 AI 转化</span></button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Export Project & Documents Modal (#export-project-modal) -->
-  <div class="ks-modal-backdrop" id="export-project-modal" data-export-dialog="true" data-export-multi-file="true" data-export-asset-compat="true">
-    <div class="ks-modal-card" id="export-project-card">
-      <div class="ks-modal-header">
-        <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="modal.exportTitle">批量导出项目与源文件</span>
-          <span class="ks-modal-subtitle" data-i18n="modal.exportSubtitle">支持仅导出原始源文件 (sources/*.md)，或连同结构化卷宗、经验准则与非 MD 附件资源一并多文件导出</span>
+      <div class="ks-action-confirm-target-well">
+        <div class="ks-action-confirm-target-head">
+          <span class="ks-action-confirm-dot"></span>
+          <span class="ks-action-confirm-badge" id="relocate-proj-name">project</span>
         </div>
-        <button type="button" class="ks-modal-close-btn" id="close-export-modal-btn" title="Close (Esc)" aria-label="Close">
-          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-        </button>
+        <div class="ks-action-confirm-detail">
+          <span data-i18n="modal.relocateMissingPathLabel">原登记路径</span>:
+          <code id="relocate-proj-missing-path"></code>
+        </div>
       </div>
-      <div class="ks-export-summary-strip" id="export-project-summary"></div>
-      <div class="ks-export-scope-grid" id="export-scope-cards" role="radiogroup">
-        <button type="button" class="ks-proj-mode-card active" role="radio" aria-checked="true" data-export-scope="sources_only">
-          <div class="ks-proj-mode-card-head">
-            <span class="ks-proj-mode-title-wrap">
-              <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/></svg>
-              <span class="ks-proj-mode-title" data-i18n="modal.exportSourcesOnly">仅导出源文件 (sources/*.md)</span>
-            </span>
-          </div>
-          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportSourcesOnlyDesc">仅导出原始 Markdown 源文件，不包含 AI 衍生卷宗与图谱元数据，保持纯粹的原始笔记目录</div>
-        </button>
-        <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-export-scope="project_bundle">
-          <div class="ks-proj-mode-card-head">
-            <span class="ks-proj-mode-title-wrap">
-              <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-              <span class="ks-proj-mode-title" data-i18n="modal.exportAllDocs">整体导出项目包 (含源文件以外内容)</span>
-            </span>
-          </div>
-          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportAllDocsDesc">按目录结构批量导出源文件 (sources/)、结构化因果卷宗 (cases/)、经验准则 (principles/) 及非 MD 附件资源</div>
-        </button>
-        <button type="button" class="ks-proj-mode-card is-full-span" role="radio" aria-checked="false" data-export-scope="active_doc">
-          <div class="ks-proj-mode-card-head">
-            <span class="ks-proj-mode-title-wrap">
-              <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-              <span class="ks-proj-mode-title" data-i18n="modal.exportActiveDoc">仅导出当前活动文档 (.md)</span>
-            </span>
-          </div>
-          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportActiveDocDesc">单独导出当前编辑器正在打开的文档</div>
-        </button>
-      </div>
-      <div class="ks-export-options-bar" id="export-content-options">
-        <label class="ks-export-opt-pill">
-          <input type="checkbox" id="export-include-sources-cb" checked />
-          <span data-i18n="modal.exportOptSources">包含源文件 (sources/*.md)</span>
-        </label>
-        <label class="ks-export-opt-pill">
-          <input type="checkbox" id="export-include-derived-cb" />
-          <span data-i18n="modal.exportOptDerived">包含源文件以外的结构化内容 (cases/*.md · principles/*.md)</span>
-        </label>
-        <label class="ks-export-opt-pill">
-          <input type="checkbox" id="export-include-assets-cb" checked />
-          <span data-i18n="modal.exportOptAssets">包含非 MD 附件与媒体资源 (assets/* · 图片/PDF等兼容)</span>
-        </label>
-      </div>
-      <div class="ks-export-file-list" id="export-file-list-preview"></div>
       <div class="ks-modal-footer">
-        <button type="button" class="ks-modal-cancel-btn" id="cancel-export-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
-        <button type="button" class="ks-btn" id="copy-export-markdown-btn"><span data-i18n="modal.exportCopyBtn">复制清单与内容</span></button>
-        <button type="button" class="ks-modal-submit-btn" id="confirm-export-project-btn"><span data-i18n="modal.exportConfirmBtn">批量导出文件</span></button>
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-relocate-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="button" class="ks-btn ks-relocate-remove-btn" id="relocate-proj-remove-btn"><span data-i18n="modal.relocateRemoveBtn">从列表移除</span></button>
+        <button type="button" class="ks-modal-submit-btn" id="relocate-proj-pick-btn"><span data-i18n="modal.relocatePickBtn">重新定位目录…</span></button>
       </div>
     </div>
   </div>

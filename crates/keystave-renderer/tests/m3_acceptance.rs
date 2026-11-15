@@ -242,31 +242,46 @@ fn m3_exit_gate_3_realtime_theme_switching_under_16ms() {
 
 #[test]
 fn theme_choice_survives_restart_and_project_switch() {
-    let tmp = TempDir::new().expect("tempdir");
-    let vault = Vault::init(tmp.path()).expect("init vault");
-    let mut wb = WorkbenchController::new(vault, 640, 360).expect("init workbench");
+    let ws = TempDir::new().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let primary_dir = ws.path().join("proj-primary");
+    let vault = Vault::init(&primary_dir).expect("init vault");
+    let mut wb = WorkbenchController::new_with_home(ks_home.clone(), Some(vault), 640, 360)
+        .expect("init workbench");
 
     wb.set_visual_theme("oasis").expect("switch theme");
-    let reopened = Vault::open(tmp.path()).expect("reopen vault");
-    assert_eq!(reopened.config().vault.default_theme, "oasis");
+    assert_eq!(
+        Vault::read_default_theme_from_ks_dir(&ks_home).as_deref(),
+        Some("oasis")
+    );
 
-    // The workspace-wide choice lives in the primary root, even while a sub-project is active.
-    wb.switch_project("proj-theme-qa").expect("switch project");
+    // The workspace-wide choice lives in `ks_home`, even while a second project is active.
+    let sub_root = ws.path().join("proj-theme-qa");
+    wb.open_or_init_project_directory(
+        &sub_root,
+        Some("Theme QA"),
+        Some("decision_os"),
+        None,
+        false,
+    )
+    .expect("open second project");
     wb.set_visual_theme("sky")
-        .expect("switch theme in sub-project");
-    let primary = Vault::open(tmp.path()).expect("reopen primary");
-    assert_eq!(primary.config().vault.default_theme, "sky");
-    let sub_root = tmp
-        .path()
-        .join(".keystave")
-        .join("projects")
-        .join("proj-theme-qa");
-    let sub = Vault::open(&sub_root).expect("open sub-project");
+        .expect("switch theme in second project");
+    assert_eq!(
+        Vault::read_default_theme_from_ks_dir(&ks_home).as_deref(),
+        Some("sky")
+    );
+    let sub = Vault::open(&sub_root).expect("open second project");
     assert_eq!(sub.config().vault.default_theme, "studio");
     drop(wb);
 
-    let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
-        .expect("restart workbench");
+    let restarted = WorkbenchController::new_with_home(
+        ks_home,
+        Some(Vault::open(&primary_dir).expect("reopen")),
+        640,
+        360,
+    )
+    .expect("restart workbench");
     assert_eq!(restarted.view.theme.id, "sky");
 }
 

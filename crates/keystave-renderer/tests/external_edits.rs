@@ -29,7 +29,7 @@ fn has_node(wb: &WorkbenchController, id: &str) -> bool {
 #[test]
 fn a_case_written_elsewhere_appears_and_a_deleted_one_disappears() {
     let (root, _tmp, mut wb) = workbench();
-    let path = root.join("cases/outside.md");
+    let path = root.join(".keystave/cases/outside.md");
     fs::write(&path, case_md("outside", "o-01")).expect("write");
     assert!(wb
         .sync_external_changes(std::slice::from_ref(&path))
@@ -50,17 +50,18 @@ fn a_case_written_elsewhere_appears_and_a_deleted_one_disappears() {
 #[test]
 fn edits_the_workbench_has_already_synced_change_nothing() {
     let (root, _tmp, mut wb) = workbench();
-    let tutorial = root.join("cases/getting-started.md");
+    let tutorial = root.join(".keystave/cases/getting-started.md");
     assert!(!wb.sync_external_changes(&[tutorial]).expect("sync"));
 }
 
 #[test]
 fn edits_outside_the_active_project_or_to_sources_are_left_alone() {
     let (root, _tmp, mut wb) = workbench();
-    let other = root.join(".keystave/projects/p-other/cases/elsewhere.md");
+    let other_tmp = TempDir::new().expect("other tempdir");
+    let other = other_tmp.path().join(".keystave/cases/elsewhere.md");
     fs::create_dir_all(other.parent().unwrap()).expect("mkdir");
     fs::write(&other, case_md("elsewhere", "e-01")).expect("write");
-    let note = root.join("sources/note.md");
+    let note = root.join("note.md");
     fs::write(&note, "# A note\n").expect("write");
 
     assert!(!wb.sync_external_changes(&[other, note]).expect("sync"));

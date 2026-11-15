@@ -67,6 +67,14 @@ enum Commands {
     },
 }
 
+fn require_vault_path(explicit: Option<&std::path::Path>) -> Result<PathBuf> {
+    keystave_core::resolve_default_workspace_vault_path(explicit).ok_or_else(|| {
+        anyhow::anyhow!(
+            "No active Keystave project directory configured. Pass `--vault <dir>` or run `keystave init <dir>` first."
+        )
+    })
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -85,29 +93,34 @@ fn main() -> Result<()> {
             );
         }
         Commands::Status { vault } => {
-            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let vault_path = require_vault_path(vault.as_deref())?;
             let mut v = Vault::open(&vault_path)?;
             v.sync_all()?;
             let overview = v.overview()?;
             println!("{}", serde_json::to_string_pretty(&overview)?);
         }
         Commands::Rebuild { vault } => {
-            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let vault_path = require_vault_path(vault.as_deref())?;
             let mut v = Vault::open(&vault_path)?;
             let stats = v.rebuild()?;
             println!("{}", serde_json::to_string_pretty(&stats)?);
         }
         Commands::Undo { vault } => {
-            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let vault_path = require_vault_path(vault.as_deref())?;
             let mut v = Vault::open(&vault_path)?;
             let undone = v.undo()?;
             println!("{}", serde_json::to_string_pretty(&undone)?);
         }
         Commands::Mcp { vault } => {
             if let Some(explicit) = vault.as_deref() {
-                keystave_core::record_default_workspace_vault_path(explicit);
+                if !keystave_core::is_initialized_vault_dir(explicit) {
+                    let v = Vault::init(explicit)?;
+                    keystave_core::record_default_workspace_vault_path(v.root());
+                } else {
+                    keystave_core::record_default_workspace_vault_path(explicit);
+                }
             }
-            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let vault_path = require_vault_path(vault.as_deref())?;
             mcp::run_mcp_stdio(&vault_path)?;
         }
         Commands::Rules {
@@ -116,7 +129,7 @@ fn main() -> Result<()> {
             write,
             vault,
         } => {
-            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let vault_path = require_vault_path(vault.as_deref())?;
             rules::run(&vault_path, project.as_deref(), format, write.as_deref())?;
         }
     }

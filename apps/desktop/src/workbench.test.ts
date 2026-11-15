@@ -5085,7 +5085,7 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="new-proj-folder-bar"',
     'id="new-proj-path-display"',
     'id="new-proj-detect-banner"',
-    'id="new-proj-git-exclude-row"',
+    'id="new-proj-init-fields"',
     'id="top-reveal-project-btn"',
     'id="top-copy-summary-btn"',
     'id="ks-empty-workspace-overlay"',
@@ -5102,6 +5102,8 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
   assert.equal(indexHtml.includes('id="new-proj-mode-hint-bar"'), false);
+  assert.equal(indexHtml.includes('id="new-proj-git-exclude-row"'), false);
+  assert.equal(indexHtml.includes('id="new-proj-git-exclude-cb"'), false);
   assert.equal(indexHtml.includes('id="ai-convert-sources-btn"'), false);
   assert.equal(indexHtml.includes('id="export-project-modal"'), false);
   assert.equal(indexHtml.includes('id="top-export-project-btn"'), false);
@@ -5516,7 +5518,6 @@ test("Colocated directory mounting and Explorer IPC client rewrite @source citat
     name: "Colocated Notes",
     mode: "universal_core",
     description: "Zero-copy colocated folder",
-    git_exclude_keystave: true,
   });
   assert.equal(client.getSnapshot().vault_name, "Colocated Notes");
   assert.equal(client.getSnapshot().active_project_root, "/Users/alice/ColocatedNotes");

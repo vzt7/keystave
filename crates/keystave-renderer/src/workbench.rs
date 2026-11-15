@@ -8,18 +8,18 @@ use keystave_core::agent_rules::{render_agent_rules, RulesFormat};
 pub use keystave_core::ProjectSummary;
 use keystave_core::{
     delete_theme_in_ks_dir, delete_vault_theme, dispatch_tool_call_with_channel,
-    effective_ks_home_for_vault, ensure_git_info_exclude_keystave, handle_rpc_value_with_options,
-    is_initialized_vault_dir, list_projects_in_home, local_today, mcp_tool_definitions,
-    read_mcp_tray_config_in_home, read_project_summary, read_registered_projects_in_home,
-    register_project_in_home, relocate_project_in_home, remove_project_from_home,
-    rename_theme_in_ks_dir, rename_vault_theme, resolve_project_root_in_home,
-    resolve_vault_project_id_from_root, sanitize_project_slug as sanitize_slug,
-    save_theme_in_ks_dir, scan_source_tree, themes_dir_signature, themes_ks_dir_signature,
-    write_mcp_tray_config_in_home, BranchWhatIfRequest, CanvasThemeCatalog, CanvasThemeDraft,
-    CanvasThemeName, InvalidateRequest, JsonRpcError, JsonRpcResponse, McpCallOptions,
-    McpPermission, ModeSchema, OverviewResponse, RevalidateRequest, RouterSection, SceneLayout,
-    StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
-    DEFAULT_CANVAS_THEME_ID, MCP_PROTOCOL_VERSION,
+    effective_ks_home_for_vault, handle_rpc_value_with_options, is_initialized_vault_dir,
+    list_projects_in_home, local_today, mcp_tool_definitions, read_mcp_tray_config_in_home,
+    read_project_summary, read_registered_projects_in_home, register_project_in_home,
+    relocate_project_in_home, remove_project_from_home, rename_theme_in_ks_dir, rename_vault_theme,
+    resolve_project_root_in_home, resolve_vault_project_id_from_root,
+    sanitize_project_slug as sanitize_slug, save_theme_in_ks_dir, scan_source_tree,
+    themes_dir_signature, themes_ks_dir_signature, write_mcp_tray_config_in_home,
+    BranchWhatIfRequest, CanvasThemeCatalog, CanvasThemeDraft, CanvasThemeName, InvalidateRequest,
+    JsonRpcError, JsonRpcResponse, McpCallOptions, McpPermission, ModeSchema, OverviewResponse,
+    RevalidateRequest, RouterSection, SceneLayout, StructurerRouter, UndoResponse,
+    UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
+    MCP_PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -74,10 +74,9 @@ pub struct ProjectDirectoryInspection {
     pub is_dir: bool,
     pub already_registered_project_id: Option<String>,
     pub has_keystave_dir: bool,
-    pub has_git_repo: bool,
     pub existing_source_count: usize,
     pub suggested_name: String,
-    pub suggested_id: String,
+    pub suggested_project_id: String,
     pub existing_meta: Option<ProjectSummary>,
 }
 
@@ -1171,7 +1170,6 @@ impl WorkbenchController {
             .find(|e| same_path(Path::new(&e.path), &resolved))
             .map(|e| e.project_id.clone());
         let has_keystave_dir = is_dir && is_initialized_vault_dir(&resolved);
-        let has_git_repo = is_dir && resolved.join(".git").exists();
         let existing_source_count = if is_dir {
             scan_source_tree(&resolved)
                 .map(|scan| scan.files.len())
@@ -1184,9 +1182,9 @@ impl WorkbenchController {
             .and_then(|s| s.to_str())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("project");
-        let suggested_id = sanitize_slug(folder_name, "project");
-        let existing_meta =
-            has_keystave_dir.then(|| read_project_summary(&resolved, &suggested_id, folder_name));
+        let suggested_project_id = sanitize_slug(folder_name, "project");
+        let existing_meta = has_keystave_dir
+            .then(|| read_project_summary(&resolved, &suggested_project_id, folder_name));
         let suggested_name = existing_meta
             .as_ref()
             .map(|m| m.name.clone())
@@ -1198,10 +1196,9 @@ impl WorkbenchController {
             is_dir,
             already_registered_project_id,
             has_keystave_dir,
-            has_git_repo,
             existing_source_count,
             suggested_name,
-            suggested_id,
+            suggested_project_id,
             existing_meta,
         })
     }
@@ -1216,7 +1213,6 @@ impl WorkbenchController {
         name: Option<&str>,
         mode: Option<&str>,
         description: Option<&str>,
-        git_exclude_keystave: bool,
     ) -> Result<WorkbenchHudSnapshot> {
         if raw_path.as_os_str().is_empty() {
             bail!("Project directory path cannot be empty");
@@ -1255,9 +1251,6 @@ impl WorkbenchController {
                     .unwrap_or_else(|| next_vault.config().vault.default_mode.as_str());
                 let desc = description.map(str::trim).unwrap_or("");
                 write_project_meta_json(&target_root, &slug, display_name, resolved_mode, desc)?;
-            }
-            if git_exclude_keystave {
-                let _ = ensure_git_info_exclude_keystave(&target_root);
             }
             let _ = next_vault.sync_all();
             let summary = register_project_in_home(&self.home_dir, &target_root)?;
@@ -1298,10 +1291,6 @@ impl WorkbenchController {
             .unwrap_or(folder_name);
         let desc = description.map(str::trim).unwrap_or("");
         write_project_meta_json(&target_root, &base_slug, display_name, valid_mode, desc)?;
-
-        if git_exclude_keystave {
-            let _ = ensure_git_info_exclude_keystave(&target_root);
-        }
 
         let mut next_vault = Vault::open(&target_root)?;
         if !has_existing_sources {
@@ -3710,7 +3699,6 @@ mod byok_redaction_tests {
                 Some("Research Notes"),
                 Some("knowledge_inquiry"),
                 Some("Existing Obsidian notes"),
-                false,
             )
             .expect("mount existing notes");
         assert!(mounted.has_active_project);
@@ -3764,7 +3752,6 @@ mod byok_redaction_tests {
                 Some("Fresh Project"),
                 Some("adr_architect"),
                 None,
-                false,
             )
             .expect("init empty dir");
         assert_eq!(fresh_snap.active_project_id, "fresh-project");
@@ -3792,7 +3779,6 @@ mod byok_redaction_tests {
             Some("Cloud Notes"),
             Some("universal_core"),
             None,
-            false,
         )
         .expect("init project");
 

@@ -47,12 +47,12 @@ fn creating_a_project_with_an_unknown_mode_is_refused() {
         WorkbenchController::new_with_home(ks_home, None, 640, 360).expect("empty workbench");
     let bogus_dir = ws.path().join("p-bogus");
     let err = wb
-        .open_or_init_project_directory(&bogus_dir, Some("Bogus"), Some("root_cause"), None, false)
+        .open_or_init_project_directory(&bogus_dir, Some("Bogus"), Some("root_cause"), None)
         .expect_err("unknown mode refused");
     assert!(err.to_string().contains("unknown domain mode"), "{err}");
     assert!(!bogus_dir.exists());
 
     let ok_dir = ws.path().join("p-ok");
-    wb.open_or_init_project_directory(&ok_dir, Some("Fine"), Some("venture_decision"), None, false)
+    wb.open_or_init_project_directory(&ok_dir, Some("Fine"), Some("venture_decision"), None)
         .expect("built-in mode");
 }

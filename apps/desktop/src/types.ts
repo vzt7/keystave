@@ -107,7 +107,6 @@ export interface ProjectDirectoryInspection {
   exists: boolean;
   is_dir: boolean;
   has_keystave_dir: boolean;
-  has_git_repo: boolean;
   existing_source_count: number;
   suggested_name: string;
   suggested_project_id: string;

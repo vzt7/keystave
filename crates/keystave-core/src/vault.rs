@@ -360,35 +360,6 @@ pub fn scan_source_tree(root: &Path) -> Result<SourceTreeScan> {
     Ok(SourceTreeScan { files, dirs })
 }
 
-/// Appends `.keystave/` to `<project_root>/.git/info/exclude` when `<project_root>/.git` is a
-/// directory and `.keystave/` is not already excluded locally. Never touches `<project_root>/.gitignore`.
-pub fn ensure_git_info_exclude_keystave(project_root: &Path) -> Result<bool> {
-    let git_dir = project_root.join(".git");
-    if !git_dir.is_dir() {
-        return Ok(false);
-    }
-    let info_dir = git_dir.join("info");
-    fs::create_dir_all(&info_dir)?;
-    let exclude_path = info_dir.join("exclude");
-    let existing = fs::read_to_string(&exclude_path).unwrap_or_default();
-    let already_present = existing.lines().any(|line| {
-        matches!(
-            line.trim(),
-            ".keystave" | ".keystave/" | "/.keystave" | "/.keystave/"
-        )
-    });
-    if already_present {
-        return Ok(false);
-    }
-    let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated.push_str("# Keystave local workspace metadata\n.keystave/\n");
-    fs::write(&exclude_path, updated.as_bytes())?;
-    Ok(true)
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoResponse {
     pub mutation_id: String,
@@ -2416,18 +2387,5 @@ mod config_write_tests {
             recalled3.nodes[0].sources[0],
             "sources/specs/v2/rfc-final.md#L10-L24 \"Storage section\""
         );
-    }
-
-    #[test]
-    fn git_info_exclude_appends_keystave_once_without_touching_gitignore() {
-        let tmp = tempfile::TempDir::new().expect("tempdir");
-        assert!(!ensure_git_info_exclude_keystave(tmp.path()).expect("no .git"));
-        fs::create_dir_all(tmp.path().join(".git")).expect("mkdir .git");
-        assert!(ensure_git_info_exclude_keystave(tmp.path()).expect("first write"));
-        assert!(!ensure_git_info_exclude_keystave(tmp.path()).expect("idempotent"));
-        assert!(!tmp.path().join(".gitignore").exists());
-        let exclude =
-            fs::read_to_string(tmp.path().join(".git/info/exclude")).expect("read exclude");
-        assert!(exclude.contains(".keystave/\n"));
     }
 }

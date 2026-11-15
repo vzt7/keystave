@@ -165,7 +165,6 @@ fn mutating_paths_bump_their_domain_revisions() {
         Some("Second Project"),
         Some("decision_os"),
         Some("desc"),
-        false,
     )
     .expect("open_or_init_project_directory");
     let next = wb.snapshot_revisions().expect("revisions");

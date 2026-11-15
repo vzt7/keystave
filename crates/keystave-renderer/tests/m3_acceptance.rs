@@ -257,14 +257,8 @@ fn theme_choice_survives_restart_and_project_switch() {
 
     // The workspace-wide choice lives in `ks_home`, even while a second project is active.
     let sub_root = ws.path().join("proj-theme-qa");
-    wb.open_or_init_project_directory(
-        &sub_root,
-        Some("Theme QA"),
-        Some("decision_os"),
-        None,
-        false,
-    )
-    .expect("open second project");
+    wb.open_or_init_project_directory(&sub_root, Some("Theme QA"), Some("decision_os"), None)
+        .expect("open second project");
     wb.set_visual_theme("sky")
         .expect("switch theme in second project");
     assert_eq!(

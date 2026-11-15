@@ -64,8 +64,8 @@ pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVE
 pub use mode::{LayerConfig, ModeSchema, BUILTIN_MODE_IDS};
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{
-    ensure_git_info_exclude_keystave, scan_source_tree, AgentSection, McpSection, RebuildStats,
-    RouterSection, SourceTreeScan, UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault,
-    VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
+    scan_source_tree, AgentSection, McpSection, RebuildStats, RouterSection, SourceTreeScan,
+    UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault, VaultConfigFile, VaultSection,
+    AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
 };
 pub use watcher::{is_vault_document, is_vault_document_in_root, VaultWatcher};

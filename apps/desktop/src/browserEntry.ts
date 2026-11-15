@@ -398,8 +398,11 @@ export {
 } from "./workbench/pluginHostBootstrap.ts";
 export {
   applyInspectionToCreateProjectModal,
+  openCreateProjectModal,
   openOrCreateProjectFromPicker,
   openRelocateProjectModal,
+  pickDirectoryForCreateProjectModal,
+  resetCreateProjectModalState,
 } from "./workbench/project/createProjectModal.ts";
 export {
   buildProjectSummaryMarkdown,

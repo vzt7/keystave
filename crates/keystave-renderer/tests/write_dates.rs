@@ -158,7 +158,6 @@ fn a_new_project_starts_with_nodes_dated_today() {
             Some("Starter"),
             Some(mode),
             Some("starter dates"),
-            false,
         )
         .expect("create project");
         let md = fs::read_to_string(project.join(".keystave/cases/01-kickoff.md"))

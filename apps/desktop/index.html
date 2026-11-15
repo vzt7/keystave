@@ -1381,17 +1381,18 @@
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
-      <div class="ks-proj-folder-bar" id="new-proj-folder-bar">
+      <div class="ks-proj-folder-bar" id="new-proj-folder-bar" data-empty="true">
         <div class="ks-proj-folder-meta">
           <span class="ks-proj-folder-label" data-i18n="modal.projFolderLabel">绑定本地目录</span>
-          <code class="ks-proj-folder-path" id="new-proj-path-display">./project</code>
+          <code class="ks-proj-folder-path" id="new-proj-path-display" data-empty="true" data-i18n="modal.projFolderEmptyHint">请点击右侧「选择目录…」指定本地项目文件夹</code>
         </div>
         <button type="button" class="ks-btn" id="new-proj-repick-btn">
           <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
-          <span data-i18n="modal.projRepickBtn">更换目录…</span>
+          <span id="new-proj-repick-label" data-i18n="modal.projPickBtn">选择目录…</span>
         </button>
       </div>
       <div class="ks-proj-detect-banner" id="new-proj-detect-banner" hidden></div>
+      <div class="ks-proj-init-fields" id="new-proj-init-fields">
       <div class="ks-form-row">
         <label class="ks-form-field">
           <span data-i18n="modal.projName">项目名称</span>
@@ -1595,13 +1596,10 @@
           <option value="kinship_chronicle" data-i18n="mode.kinshipChronicle">家族寻根 · 口述史与人物立传</option>
         </select>
       </div>
-      <label class="ks-proj-git-exclude-row" id="new-proj-git-exclude-row" hidden>
-        <input type="checkbox" id="new-proj-git-exclude-cb" checked />
-        <span data-i18n="modal.projGitExcludeLabel">写入 .git/info/exclude 忽略 .keystave/（不改动仓库 .gitignore）</span>
-      </label>
+      </div>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-project-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
-        <button type="submit" class="ks-modal-submit-btn"><span data-i18n="modal.createBtn">创建并进入项目</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="create-project-submit-btn"><span id="create-project-submit-label" data-i18n="modal.createBtn">创建并进入项目</span></button>
       </div>
     </form>
   </div>

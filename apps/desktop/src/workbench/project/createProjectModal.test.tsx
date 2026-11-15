@@ -169,85 +169,143 @@ test("new project modal localizes 5-layer node tags and timeless defaults across
   wb.createProjFieldsManuallyEdited = false;
 });
 
-test("applyInspectionToCreateProjectModal adapts empty vs existing-notes folders and git exclude toggle", () => {
+test("clicking + opens #create-project-modal immediately before folder selection and adapts 3 folder states", () => {
   wb.currentLang = "zh";
-  document.body.innerHTML = `
-    <div class="ks-modal-backdrop" id="create-project-modal" data-active-theme-tab="universal">
-      <code id="new-proj-path-display"></code>
-      <div id="new-proj-detect-banner" hidden></div>
-      <div id="new-proj-theme-tabs" role="tablist">
-        <button type="button" class="ks-proj-theme-tab active" data-proj-theme-tab="universal">通用全景</button>
-        <button type="button" class="ks-proj-theme-tab" data-proj-theme-tab="strategy">工程与博弈</button>
+  let pickerInvocations = 0;
+  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+    invoke: async (cmd: string) => {
+      if (cmd === "pick_project_directory") {
+        pickerInvocations += 1;
+      }
+      return null;
+    },
+  };
+
+  try {
+    document.body.innerHTML = `
+      <button type="button" id="new-project-btn"></button>
+      <div class="ks-modal-backdrop" id="create-project-modal" data-active-theme-tab="universal">
+        <div class="ks-proj-folder-bar" id="new-proj-folder-bar" data-empty="true">
+          <code id="new-proj-path-display" data-empty="true"></code>
+          <button type="button" id="new-proj-repick-btn"><span id="new-proj-repick-label"></span></button>
+        </div>
+        <div id="new-proj-detect-banner" hidden></div>
+        <div id="new-proj-init-fields">
+          <div id="new-proj-theme-tabs" role="tablist">
+            <button type="button" class="ks-proj-theme-tab active" data-proj-theme-tab="universal">通用全景</button>
+            <button type="button" class="ks-proj-theme-tab" data-proj-theme-tab="strategy">工程与博弈</button>
+          </div>
+          <div id="new-proj-mode-cards">
+            <button type="button" class="ks-proj-mode-card active" data-proj-mode-card="universal_core" data-proj-theme-group="universal"></button>
+            <button type="button" class="ks-proj-mode-card" data-proj-mode-card="adr_architect" data-proj-theme-group="strategy" hidden></button>
+          </div>
+          <select id="new-proj-mode">
+            <option value="universal_core" selected>universal_core</option>
+            <option value="adr_architect">adr_architect</option>
+          </select>
+          <input type="text" id="new-proj-name" required />
+          <input type="text" id="new-proj-id" required />
+          <input type="text" id="new-proj-desc" />
+        </div>
+        <button type="submit" id="create-project-submit-btn"><span id="create-project-submit-label"></span></button>
       </div>
-      <div id="new-proj-mode-cards">
-        <button type="button" class="ks-proj-mode-card active" data-proj-mode-card="universal_core" data-proj-theme-group="universal"></button>
-        <button type="button" class="ks-proj-mode-card" data-proj-mode-card="adr_architect" data-proj-theme-group="strategy" hidden></button>
-      </div>
-      <select id="new-proj-mode">
-        <option value="universal_core" selected>universal_core</option>
-        <option value="adr_architect">adr_architect</option>
-      </select>
-      <input type="text" id="new-proj-name" />
-      <input type="text" id="new-proj-id" />
-      <input type="text" id="new-proj-desc" />
-      <label id="new-proj-git-exclude-row" hidden>
-        <input type="checkbox" id="new-proj-git-exclude-cb" />
-      </label>
-    </div>
-  `;
+    `;
 
-  wireCreateProjectModal();
+    wireCreateProjectModal();
 
-  applyInspectionToCreateProjectModal({
-    path: "/Users/alice/Notes/ResearchVault",
-    exists: true,
-    is_dir: true,
-    has_keystave_dir: false,
-    existing_source_count: 14,
-    has_git_repo: true,
-    already_registered_project_id: null,
-    suggested_name: "ResearchVault",
-    suggested_project_id: "researchvault",
-  });
+    const newProjBtn = document.getElementById("new-project-btn") as HTMLButtonElement;
+    const modalEl = document.getElementById("create-project-modal")!;
+    const folderBarEl = document.getElementById("new-proj-folder-bar")!;
+    const pathEl = document.getElementById("new-proj-path-display")!;
+    const repickLabelEl = document.getElementById("new-proj-repick-label")!;
+    const bannerEl = document.getElementById("new-proj-detect-banner")!;
+    const initFieldsEl = document.getElementById("new-proj-init-fields")!;
+    const nameInput = document.getElementById("new-proj-name") as HTMLInputElement;
+    const idInput = document.getElementById("new-proj-id") as HTMLInputElement;
+    const submitBtn = document.getElementById("create-project-submit-btn") as HTMLButtonElement;
+    const submitLabelEl = document.getElementById("create-project-submit-label")!;
 
-  const pathEl = document.getElementById("new-proj-path-display")!;
-  const bannerEl = document.getElementById("new-proj-detect-banner")!;
-  const gitRowEl = document.getElementById("new-proj-git-exclude-row")!;
-  const gitCbEl = document.getElementById("new-proj-git-exclude-cb") as HTMLInputElement;
-  const nameInput = document.getElementById("new-proj-name") as HTMLInputElement;
-  const idInput = document.getElementById("new-proj-id") as HTMLInputElement;
+    // 1) Clicking `+` opens modal immediately in empty-folder state WITHOUT invoking OS directory picker
+    newProjBtn.click();
+    expect(pickerInvocations).toBe(0);
+    expect(modalEl.classList.contains("open")).toBe(true);
+    expect(folderBarEl.dataset.empty).toBe("true");
+    expect(pathEl.dataset.empty).toBe("true");
+    expect(pathEl.textContent).toContain("选择目录");
+    expect(repickLabelEl.textContent).toBe("选择目录…");
+    expect(bannerEl.hidden).toBe(true);
+    expect(initFieldsEl.hidden).toBe(false);
+    expect(submitBtn.disabled).toBe(true);
+    expect(document.getElementById("new-proj-git-exclude-row")).toBeNull();
 
-  expect(pathEl.textContent).toBe("/Users/alice/Notes/ResearchVault");
-  expect(bannerEl.hidden).toBe(false);
-  expect(bannerEl.dataset.detectState).toBe("existing_notes");
-  expect(bannerEl.textContent).toContain("14");
-  expect(gitRowEl.hidden).toBe(false);
-  expect(gitCbEl.checked).toBe(true);
-  expect(nameInput.value).toBe("ResearchVault");
-  expect(idInput.value).toBe("researchvault");
+    // 2) Inspecting a folder with existing notes enables submit, switches button to "更换目录…", and fills name/slug
+    applyInspectionToCreateProjectModal({
+      path: "/Users/alice/Notes/ResearchVault",
+      exists: true,
+      is_dir: true,
+      has_keystave_dir: false,
+      existing_source_count: 14,
+      already_registered_project_id: null,
+      suggested_name: "ResearchVault",
+      suggested_project_id: "researchvault",
+    });
 
-  // Switching scenario tab keeps the inspected folder's name & slug instead of overwriting with boilerplate
-  const strategyTab = document.querySelector<HTMLButtonElement>('[data-proj-theme-tab="strategy"]')!;
-  strategyTab.click();
-  expect(nameInput.value).toBe("ResearchVault");
-  expect(idInput.value).toBe("researchvault");
+    expect(folderBarEl.dataset.empty).toBe("false");
+    expect(pathEl.dataset.empty).toBe("false");
+    expect(pathEl.textContent).toBe("/Users/alice/Notes/ResearchVault");
+    expect(repickLabelEl.textContent).toBe("更换目录…");
+    expect(submitBtn.disabled).toBe(false);
+    expect(submitLabelEl.textContent).toBe("创建并进入项目");
+    expect(bannerEl.hidden).toBe(false);
+    expect(bannerEl.dataset.detectState).toBe("existing_notes");
+    expect(bannerEl.textContent).toContain("14");
+    expect(initFieldsEl.hidden).toBe(false);
+    expect(nameInput.disabled).toBe(false);
+    expect(nameInput.value).toBe("ResearchVault");
+    expect(idInput.value).toBe("researchvault");
 
-  // Empty non-git directory hides `.git/info/exclude` option and marks `empty_dir`
-  applyInspectionToCreateProjectModal({
-    path: "/Users/alice/FreshProject",
-    exists: true,
-    is_dir: true,
-    has_keystave_dir: false,
-    existing_source_count: 0,
-    has_git_repo: false,
-    already_registered_project_id: null,
-    suggested_name: "FreshProject",
-    suggested_project_id: "freshproject",
-  });
-  expect(bannerEl.dataset.detectState).toBe("empty_dir");
-  expect(gitRowEl.hidden).toBe(true);
-  expect(gitCbEl.checked).toBe(false);
+    // Switching scenario tab keeps the inspected folder's name & slug instead of overwriting with boilerplate
+    const strategyTab = document.querySelector<HTMLButtonElement>('[data-proj-theme-tab="strategy"]')!;
+    strategyTab.click();
+    expect(nameInput.value).toBe("ResearchVault");
+    expect(idInput.value).toBe("researchvault");
 
-  wb.pendingProjectDirectoryInspection = null;
-  wb.createProjFieldsManuallyEdited = false;
+    // 3) Empty directory marks `empty_dir`
+    applyInspectionToCreateProjectModal({
+      path: "/Users/alice/FreshProject",
+      exists: true,
+      is_dir: true,
+      has_keystave_dir: false,
+      existing_source_count: 0,
+      already_registered_project_id: null,
+      suggested_name: "FreshProject",
+      suggested_project_id: "freshproject",
+    });
+    expect(bannerEl.dataset.detectState).toBe("empty_dir");
+    expect(initFieldsEl.hidden).toBe(false);
+    expect(nameInput.value).toBe("FreshProject");
+    expect(idInput.value).toBe("freshproject");
+
+    // 4) Existing `.keystave/` directory hides init form fields, disables required inputs, and changes CTA to open directly
+    applyInspectionToCreateProjectModal({
+      path: "/Users/alice/ExistingKsVault",
+      exists: true,
+      is_dir: true,
+      has_keystave_dir: true,
+      existing_source_count: 8,
+      already_registered_project_id: null,
+      suggested_name: "ExistingKsVault",
+      suggested_project_id: "existingksvault",
+    });
+    expect(bannerEl.dataset.detectState).toBe("existing_project");
+    expect(initFieldsEl.hidden).toBe(true);
+    expect(nameInput.disabled).toBe(true);
+    expect(idInput.disabled).toBe(true);
+    expect(submitBtn.disabled).toBe(false);
+    expect(submitLabelEl.textContent).toBe("直接进入项目");
+  } finally {
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    wb.pendingProjectDirectoryInspection = null;
+    wb.createProjFieldsManuallyEdited = false;
+  }
 });

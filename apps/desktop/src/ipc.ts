@@ -734,7 +734,6 @@ export class KeystaveWorkbenchIpcClient {
       exists: true,
       is_dir: true,
       has_keystave_dir: false,
-      has_git_repo: false,
       existing_source_count: 0,
       suggested_name: baseName,
       suggested_project_id: slug,
@@ -743,7 +742,7 @@ export class KeystaveWorkbenchIpcClient {
   }
 
   /**
-   * IPC 13c: `open_or_init_project_directory({ path, name?, project_id?, mode?, description?, git_exclude_keystave? })`
+   * IPC 13c: `open_or_init_project_directory({ path, name?, project_id?, mode?, description? })`
    */
   public async openOrInitProjectDirectory(params: {
     path: string;
@@ -751,7 +750,6 @@ export class KeystaveWorkbenchIpcClient {
     project_id?: string;
     mode?: string;
     description?: string;
-    git_exclude_keystave?: boolean;
   }): Promise<WorkbenchHudSnapshot> {
     if (this.invokeFn) {
       await this.invokeFn("open_or_init_project_directory", params);

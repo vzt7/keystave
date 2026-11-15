@@ -248,11 +248,13 @@ export function applyCreateProjectModeSelection(
   }
 
   if (updateSampleInputs && !wb.createProjFieldsManuallyEdited) {
+    const inspectedName = wb.pendingProjectDirectoryInspection?.suggested_name;
+    const inspectedId = wb.pendingProjectDirectoryInspection?.suggested_project_id;
     if (nameInput) {
-      nameInput.value = sampleName;
+      nameInput.value = inspectedName || sampleName;
     }
     if (idInput) {
-      idInput.value = preset.sampleSlug;
+      idInput.value = inspectedId || preset.sampleSlug;
     }
     if (descInput) {
       descInput.value = sampleDesc;

@@ -1,4 +1,4 @@
-// Colocated folder picker, 3-state directory adaptation, `#create-project-modal`, and `#relocate-project-modal`.
+// Modal-first colocated folder picker, 3-state directory adaptation (`#create-project-modal`), and `#relocate-project-modal`.
 import {
   resetCameraViewAndFit,
   restoreOrFitProjectCanvasViewport,
@@ -20,71 +20,169 @@ import {
   switchCreateProjectThemeTab,
 } from "./projectModes.ts";
 
+function setI18nLabel(el: HTMLElement | null, key: string): void {
+  if (!el) return;
+  el.setAttribute("data-i18n", key);
+  el.textContent = t(key);
+}
+
+function setCreateProjectInitFieldsVisible(visible: boolean): void {
+  const initFieldsEl = document.getElementById("new-proj-init-fields");
+  if (initFieldsEl) {
+    initFieldsEl.hidden = !visible;
+  }
+  const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
+  const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
+  const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
+  const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+  if (nameInput) nameInput.disabled = !visible;
+  if (idInput) idInput.disabled = !visible;
+  if (descInput) descInput.disabled = !visible;
+  if (modeSelect) modeSelect.disabled = !visible;
+}
+
+function isInspectionRegisteredAndReachable(inspection: ProjectDirectoryInspection): boolean {
+  if (!inspection.already_registered_project_id) return false;
+  const existingEntry = wb.SNAP?.projects?.find(
+    (p) => p.project_id === inspection.already_registered_project_id,
+  );
+  return !existingEntry?.path_missing;
+}
+
+export function resetCreateProjectModalState(): void {
+  wb.pendingProjectDirectoryInspection = null;
+  wb.createProjFieldsManuallyEdited = false;
+
+  setCreateProjectInitFieldsVisible(true);
+  const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+  const curMode = newProjModeSelect?.value || "universal_core";
+  applyCreateProjectModeSelection(curMode, true);
+
+  const folderBarEl = document.getElementById("new-proj-folder-bar");
+  if (folderBarEl) {
+    folderBarEl.dataset.empty = "true";
+  }
+
+  const pathDisplayEl = document.getElementById("new-proj-path-display");
+  if (pathDisplayEl) {
+    pathDisplayEl.dataset.empty = "true";
+    pathDisplayEl.removeAttribute("title");
+    setI18nLabel(pathDisplayEl, "modal.projFolderEmptyHint");
+  }
+
+  const repickLabelEl = document.getElementById("new-proj-repick-label");
+  setI18nLabel(repickLabelEl, "modal.projPickBtn");
+
+  const detectBannerEl = document.getElementById("new-proj-detect-banner");
+  if (detectBannerEl) {
+    detectBannerEl.hidden = true;
+    delete detectBannerEl.dataset.detectState;
+    detectBannerEl.removeAttribute("data-i18n");
+    detectBannerEl.textContent = "";
+  }
+
+  const submitLabelEl = document.getElementById("create-project-submit-label");
+  setI18nLabel(submitLabelEl, "modal.createBtn");
+
+  const submitBtn = document.getElementById("create-project-submit-btn") as HTMLButtonElement | null;
+  if (submitBtn) {
+    submitBtn.disabled = isNativeTauriWindow();
+  }
+}
+
+export function openCreateProjectModal(): void {
+  resetCreateProjectModalState();
+  const createProjModal = document.getElementById("create-project-modal");
+  createProjModal?.classList.add("open");
+
+  const repickBtn = document.getElementById("new-proj-repick-btn") as HTMLButtonElement | null;
+  const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
+  if (isNativeTauriWindow() && repickBtn) {
+    repickBtn.focus();
+  } else {
+    (repickBtn ?? newProjNameInput)?.focus();
+  }
+}
+
+export async function openOrCreateProjectFromPicker(): Promise<void> {
+  openCreateProjectModal();
+}
+
 export function applyInspectionToCreateProjectModal(
   inspection: ProjectDirectoryInspection,
 ): void {
   wb.pendingProjectDirectoryInspection = inspection;
   wb.createProjFieldsManuallyEdited = false;
 
-  const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
-  const curMode = newProjModeSelect?.value || "universal_core";
-  applyCreateProjectModeSelection(curMode, true);
+  const folderBarEl = document.getElementById("new-proj-folder-bar");
+  if (folderBarEl) {
+    folderBarEl.dataset.empty = "false";
+  }
 
   const pathDisplayEl = document.getElementById("new-proj-path-display");
   if (pathDisplayEl) {
+    pathDisplayEl.dataset.empty = "false";
+    pathDisplayEl.removeAttribute("data-i18n");
     pathDisplayEl.textContent = inspection.path;
     pathDisplayEl.title = inspection.path;
   }
 
+  const repickLabelEl = document.getElementById("new-proj-repick-label");
+  setI18nLabel(repickLabelEl, "modal.projRepickBtn");
+
+  const submitBtn = document.getElementById("create-project-submit-btn") as HTMLButtonElement | null;
+  if (submitBtn) {
+    submitBtn.disabled = false;
+  }
+
   const detectBannerEl = document.getElementById("new-proj-detect-banner");
-  if (detectBannerEl) {
-    detectBannerEl.hidden = false;
-    detectBannerEl.dataset.detectState =
-      inspection.existing_source_count > 0 ? "existing_notes" : "empty_dir";
-    detectBannerEl.textContent =
-      inspection.existing_source_count > 0
-        ? tf("modal.projDetectExistingNotes", { n: inspection.existing_source_count })
-        : t("modal.projDetectEmptyDir");
-  }
+  const submitLabelEl = document.getElementById("create-project-submit-label");
 
-  const gitRowEl = document.getElementById("new-proj-git-exclude-row");
-  const gitCbEl = document.getElementById("new-proj-git-exclude-cb") as HTMLInputElement | null;
-  if (gitRowEl) {
-    gitRowEl.hidden = !inspection.has_git_repo;
-  }
-  if (gitCbEl) {
-    gitCbEl.checked = inspection.has_git_repo;
-  }
-
-  const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-  const newProjIdInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
-  if (newProjNameInput && inspection.suggested_name) {
-    newProjNameInput.value = inspection.suggested_name;
-  }
-  if (newProjIdInput && inspection.suggested_project_id) {
-    newProjIdInput.value = inspection.suggested_project_id;
-  }
-}
-
-export async function openOrCreateProjectFromPicker(): Promise<void> {
-  const createProjModal = document.getElementById("create-project-modal");
-  const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-  const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
-
-  if (!isNativeTauriWindow()) {
-    wb.pendingProjectDirectoryInspection = null;
-    wb.createProjFieldsManuallyEdited = false;
-    const curMode = newProjModeSelect?.value || "universal_core";
-    applyCreateProjectModeSelection(curMode, true);
-    const detectBannerEl = document.getElementById("new-proj-detect-banner");
-    if (detectBannerEl) detectBannerEl.hidden = true;
-    const gitRowEl = document.getElementById("new-proj-git-exclude-row");
-    if (gitRowEl) gitRowEl.hidden = true;
-    createProjModal?.classList.add("open");
-    newProjNameInput?.focus();
+  if (isInspectionRegisteredAndReachable(inspection)) {
+    setCreateProjectInitFieldsVisible(false);
+    if (detectBannerEl) {
+      detectBannerEl.hidden = false;
+      detectBannerEl.dataset.detectState = "existing_project";
+      setI18nLabel(detectBannerEl, "modal.projDetectRegistered");
+    }
+    setI18nLabel(submitLabelEl, "modal.openExistingProjBtn");
     return;
   }
 
+  if (inspection.has_keystave_dir) {
+    setCreateProjectInitFieldsVisible(false);
+    if (detectBannerEl) {
+      detectBannerEl.hidden = false;
+      detectBannerEl.dataset.detectState = "existing_project";
+      setI18nLabel(detectBannerEl, "modal.projDetectExistingKs");
+    }
+    setI18nLabel(submitLabelEl, "modal.openExistingProjBtn");
+    return;
+  }
+
+  setCreateProjectInitFieldsVisible(true);
+  const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+  const curMode = newProjModeSelect?.value || "universal_core";
+  applyCreateProjectModeSelection(curMode, true);
+
+  if (detectBannerEl) {
+    detectBannerEl.hidden = false;
+    if (inspection.existing_source_count > 0) {
+      detectBannerEl.dataset.detectState = "existing_notes";
+      detectBannerEl.removeAttribute("data-i18n");
+      detectBannerEl.textContent = tf("modal.projDetectExistingNotes", {
+        n: inspection.existing_source_count,
+      });
+    } else {
+      detectBannerEl.dataset.detectState = "empty_dir";
+      setI18nLabel(detectBannerEl, "modal.projDetectEmptyDir");
+    }
+  }
+
+  setI18nLabel(submitLabelEl, "modal.createBtn");
+}
+
+export async function pickDirectoryForCreateProjectModal(): Promise<void> {
   const picked = await pickProjectDirectory();
   if (!picked) return;
 
@@ -95,46 +193,16 @@ export async function openOrCreateProjectFromPicker(): Promise<void> {
   }
 
   const inspection = result as ProjectDirectoryInspection;
-
-  // Case 1: Already registered in `projects.json` and path exists -> switch directly
-  if (inspection.already_registered_project_id) {
-    const existingEntry = wb.SNAP?.projects?.find(
-      (p) => p.project_id === inspection.already_registered_project_id,
-    );
-    if (!existingEntry?.path_missing) {
-      createProjModal?.classList.remove("open");
-      stopTimelinePlayback();
-      wb.showAllWhatIfBranches = false;
-      await callIpc("switch_project", {
-        project_id: inspection.already_registered_project_id,
-      });
-      restoreOrFitProjectCanvasViewport(inspection.already_registered_project_id);
-      showToast(existingEntry?.name || inspection.suggested_name, "PROJECT");
-      return;
-    }
-  }
-
-  // Case 2: `<dir>/.keystave/` already exists -> mount & restore directly without modal
-  if (inspection.has_keystave_dir) {
-    createProjModal?.classList.remove("open");
-    stopTimelinePlayback();
-    wb.showAllWhatIfBranches = false;
-    const openRes = await callIpcResult("open_or_init_project_directory", {
-      path: inspection.path,
-    });
-    if (openRes.error) {
-      showToast(openRes.error, "ERROR");
-      return;
-    }
-    resetCameraViewAndFit(true);
-    showToast(inspection.suggested_name, "PROJECT");
-    return;
-  }
-
-  // Case 3 & 4: Existing notes folder or empty folder without `.keystave/` -> open setup modal
   applyInspectionToCreateProjectModal(inspection);
-  createProjModal?.classList.add("open");
-  newProjNameInput?.focus();
+
+  const initFieldsEl = document.getElementById("new-proj-init-fields");
+  const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
+  const submitBtn = document.getElementById("create-project-submit-btn") as HTMLButtonElement | null;
+  if (initFieldsEl?.hidden) {
+    submitBtn?.focus();
+  } else {
+    newProjNameInput?.focus();
+  }
 }
 
 export function openRelocateProjectModal(projectId: string): void {
@@ -156,6 +224,7 @@ export function openRelocateProjectModal(projectId: string): void {
 export function wireCreateProjectModal(): void {
   const newProjBtn = document.getElementById("new-project-btn");
   const emptyWorkspaceOpenBtn = document.getElementById("empty-workspace-open-btn");
+  const folderBarEl = document.getElementById("new-proj-folder-bar");
   const repickBtn = document.getElementById("new-proj-repick-btn");
   const createProjModal = document.getElementById("create-project-modal");
   const closeProjModalBtn = document.getElementById("close-project-modal-btn");
@@ -177,13 +246,7 @@ export function wireCreateProjectModal(): void {
     .forEach((tabBtn) => {
       tabBtn.addEventListener("click", () => {
         const tabId = (tabBtn.dataset.projThemeTab || "universal") as ProjectThemeTabId;
-        const folderName = wb.pendingProjectDirectoryInspection?.suggested_name;
-        const folderId = wb.pendingProjectDirectoryInspection?.suggested_project_id;
         switchCreateProjectThemeTab(tabId, true);
-        if (!wb.createProjFieldsManuallyEdited && folderName && folderId) {
-          if (newProjNameInput) newProjNameInput.value = folderName;
-          if (newProjIdInput) newProjIdInput.value = folderId;
-        }
       });
     });
 
@@ -192,39 +255,35 @@ export function wireCreateProjectModal(): void {
     .forEach((cardEl) => {
       cardEl.addEventListener("click", () => {
         const modeId = cardEl.dataset.projModeCard || "universal_core";
-        const folderName = wb.pendingProjectDirectoryInspection?.suggested_name;
-        const folderId = wb.pendingProjectDirectoryInspection?.suggested_project_id;
         applyCreateProjectModeSelection(modeId, true);
-        if (!wb.createProjFieldsManuallyEdited && folderName && folderId) {
-          if (newProjNameInput) newProjNameInput.value = folderName;
-          if (newProjIdInput) newProjIdInput.value = folderId;
-        }
       });
     });
 
   newProjModeSelect?.addEventListener("change", () => {
-    const folderName = wb.pendingProjectDirectoryInspection?.suggested_name;
-    const folderId = wb.pendingProjectDirectoryInspection?.suggested_project_id;
     applyCreateProjectModeSelection(newProjModeSelect.value || "universal_core", true);
-    if (!wb.createProjFieldsManuallyEdited && folderName && folderId) {
-      if (newProjNameInput) newProjNameInput.value = folderName;
-      if (newProjIdInput) newProjIdInput.value = folderId;
-    }
   });
 
   if (newProjBtn) {
     newProjBtn.onclick = () => {
-      void openOrCreateProjectFromPicker();
+      openCreateProjectModal();
     };
   }
   if (emptyWorkspaceOpenBtn) {
     emptyWorkspaceOpenBtn.onclick = () => {
-      void openOrCreateProjectFromPicker();
+      openCreateProjectModal();
     };
   }
   if (repickBtn) {
-    repickBtn.onclick = () => {
-      void openOrCreateProjectFromPicker();
+    repickBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void pickDirectoryForCreateProjectModal();
+    };
+  }
+  if (folderBarEl) {
+    folderBarEl.onclick = (ev) => {
+      if (folderBarEl.dataset.empty !== "true") return;
+      if ((ev.target as HTMLElement | null)?.closest("#new-proj-repick-btn")) return;
+      void pickDirectoryForCreateProjectModal();
     };
   }
 
@@ -238,22 +297,58 @@ export function wireCreateProjectModal(): void {
   if (createProjForm && createProjModal) {
     createProjForm.onsubmit = async (ev) => {
       ev.preventDefault();
+      const inspection = wb.pendingProjectDirectoryInspection;
+      if (isNativeTauriWindow() && !inspection) {
+        showToast(t("modal.projPickRequiredToast"), "INFO");
+        repickBtn?.focus();
+        return;
+      }
+
+      if (
+        inspection &&
+        isInspectionRegisteredAndReachable(inspection) &&
+        inspection.already_registered_project_id
+      ) {
+        const regId = inspection.already_registered_project_id;
+        const existingEntry = wb.SNAP?.projects?.find((p) => p.project_id === regId);
+        stopTimelinePlayback();
+        wb.showAllWhatIfBranches = false;
+        await callIpc("switch_project", { project_id: regId });
+        wb.pendingProjectDirectoryInspection = null;
+        createProjModal.classList.remove("open");
+        restoreOrFitProjectCanvasViewport(regId);
+        showToast(existingEntry?.name || inspection.suggested_name, "PROJECT");
+        return;
+      }
+
+      if (inspection?.has_keystave_dir) {
+        stopTimelinePlayback();
+        wb.showAllWhatIfBranches = false;
+        const openRes = await callIpcResult("open_or_init_project_directory", {
+          path: inspection.path,
+        });
+        if (openRes.error) {
+          showToast(openRes.error, "ERROR");
+          return;
+        }
+        wb.pendingProjectDirectoryInspection = null;
+        createProjModal.classList.remove("open");
+        resetCameraViewAndFit(true);
+        showToast(inspection.suggested_name, "PROJECT");
+        return;
+      }
+
       const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
       const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
       const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
       const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
-      const gitExcludeCb = document.getElementById(
-        "new-proj-git-exclude-cb",
-      ) as HTMLInputElement | null;
 
       const project_id = idInput?.value.trim() || `proj-${Date.now()}`;
       const name = nameInput?.value.trim() || "Keystave Project";
       const mode = modeSelect?.value || "universal_core";
       const description =
         descInput?.value.trim() || "Multi-document bi-temporal causal project";
-      const targetPath =
-        wb.pendingProjectDirectoryInspection?.path || `/browser-projects/${project_id}`;
-      const git_exclude_keystave = Boolean(gitExcludeCb?.checked);
+      const targetPath = inspection?.path || `/browser-projects/${project_id}`;
 
       const { error } = await callIpcResult("open_or_init_project_directory", {
         path: targetPath,
@@ -261,7 +356,6 @@ export function wireCreateProjectModal(): void {
         name,
         mode,
         description,
-        git_exclude_keystave,
       });
       if (error) {
         showToast(error, "ERROR");

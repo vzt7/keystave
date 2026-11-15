@@ -344,16 +344,11 @@ impl TauriHostBridge {
                 let name = payload.get("name").and_then(|v| v.as_str());
                 let mode = payload.get("mode").and_then(|v| v.as_str());
                 let description = payload.get("description").and_then(|v| v.as_str());
-                let git_exclude_keystave = payload
-                    .get("git_exclude_keystave")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
                 let snap = wb.open_or_init_project_directory(
                     Path::new(path_str),
                     name,
                     mode,
                     description,
-                    git_exclude_keystave,
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }

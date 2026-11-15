@@ -141,23 +141,49 @@ jobs:
     name: Agentic Live Eval (Mode B, Non-Blocking)
     runs-on: ubuntu-24.04
     continue-on-error: true
-    if: ${{ inputs.skip_live_eval != true && vars.KEYSTAVE_SKIP_LIVE_EVAL != 'true' }}
+    if: ${{ github.event_name != 'pull_request' && inputs.skip_live_eval != true && vars.KEYSTAVE_SKIP_LIVE_EVAL != 'true' }}
+    permissions:
+      id-token: write
+      contents: read
     steps:
-      - name: Check live LLM credentials
+      - name: Resolve live LLM credentials (static secret or OpenCode OIDC)
         id: creds
+        shell: bash
         env:
+          OPENCODE_CLIENT_ID: ${{ secrets.OPENCODE_CLIENT_ID || vars.OPENCODE_CLIENT_ID }}
+          AUDIENCE: ${{ vars.OPENCODE_OIDC_AUDIENCE || 'https://opencode.ai/console' }}
+          STATIC_OPENCODE_KEY: ${{ secrets.OPENCODE_API_KEY }}
           E2E_KEY: ${{ secrets.KEYSTAVE_E2E_API_KEY }}
           OPENAI_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          if [ -n "${E2E_KEY}${OPENAI_KEY}${ANTHROPIC_KEY}" ]; then
+          set -euo pipefail
+          if [ -n "${STATIC_OPENCODE_KEY}" ]; then
+            echo "OPENCODE_API_KEY=${STATIC_OPENCODE_KEY}" >> "$GITHUB_ENV"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "${OPENCODE_CLIENT_ID}" ]; then
+            oidc="$(curl -sSf --max-time 15 --retry 2 \
+              --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" \
+              | jq -er '.value')"
+            token="$(curl -sSf --max-time 15 --retry 2 \
+              https://opencode.ai/console/auth/oauth/token \
+              -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+              -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+              -d "client_id=${OPENCODE_CLIENT_ID}" \
+              -d "subject_token=${oidc}" \
+              | jq -er '.access_token')"
+            echo "::add-mask::${token}"
+            echo "OPENCODE_API_KEY=${token}" >> "$GITHUB_ENV"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "${E2E_KEY}${OPENAI_KEY}${ANTHROPIC_KEY}" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
             {
               echo "### Keystave Live Agentic E2E Evaluation (Mode B)"
               echo ""
-              echo "Skipped cleanly: no live LLM secret configured (\`KEYSTAVE_E2E_API_KEY\` / \`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`)."
+              echo "Skipped cleanly: no live LLM credential configured (\`OPENCODE_CLIENT_ID\` / \`OPENCODE_API_KEY\` / \`KEYSTAVE_E2E_API_KEY\` / \`OPENAI_API_KEY\` / \`ANTHROPIC_API_KEY\`)."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -216,6 +242,8 @@ jobs:
           KEYSTAVE_E2E_MODEL: ${{ vars.KEYSTAVE_E2E_MODEL }}
           KEYSTAVE_E2E_BASE_URL: ${{ vars.KEYSTAVE_E2E_BASE_URL }}
           KEYSTAVE_E2E_API_KEY: ${{ secrets.KEYSTAVE_E2E_API_KEY }}
+          OPENCODE_BASE_URL: ${{ vars.OPENCODE_BASE_URL }}
+          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}

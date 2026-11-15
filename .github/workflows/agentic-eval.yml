@@ -13,7 +13,7 @@ on:
           - macos-latest
           - windows-latest
       provider:
-        description: 'Override KEYSTAVE_E2E_PROVIDER (openai-compatible, openai, anthropic, openrouter, deepseek)'
+        description: 'Override KEYSTAVE_E2E_PROVIDER (opencode, openai-compatible, openai, anthropic, openrouter, deepseek)'
         required: false
         default: ''
         type: string
@@ -50,7 +50,36 @@ jobs:
     runs-on: ${{ inputs.os || 'ubuntu-24.04' }}
     continue-on-error: ${{ inputs.strict_blocking != true }}
     if: ${{ inputs.skip_eval != true && vars.KEYSTAVE_SKIP_LIVE_EVAL != 'true' }}
+    permissions:
+      id-token: write
+      contents: read
     steps:
+      - name: Sign in to OpenCode (static secret or OIDC)
+        shell: bash
+        env:
+          OPENCODE_CLIENT_ID: ${{ secrets.OPENCODE_CLIENT_ID || vars.OPENCODE_CLIENT_ID }}
+          AUDIENCE: ${{ vars.OPENCODE_OIDC_AUDIENCE || 'https://opencode.ai/console' }}
+          STATIC_OPENCODE_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${STATIC_OPENCODE_KEY}" ]; then
+            echo "OPENCODE_API_KEY=${STATIC_OPENCODE_KEY}" >> "$GITHUB_ENV"
+          elif [ -n "${OPENCODE_CLIENT_ID}" ]; then
+            oidc="$(curl -sSf --max-time 15 --retry 2 \
+              --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" \
+              | jq -er '.value')"
+            token="$(curl -sSf --max-time 15 --retry 2 \
+              https://opencode.ai/console/auth/oauth/token \
+              -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+              -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+              -d "client_id=${OPENCODE_CLIENT_ID}" \
+              -d "subject_token=${oidc}" \
+              | jq -er '.access_token')"
+            echo "::add-mask::${token}"
+            echo "OPENCODE_API_KEY=${token}" >> "$GITHUB_ENV"
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -99,6 +128,8 @@ jobs:
           KEYSTAVE_E2E_MODEL: ${{ inputs.model || vars.KEYSTAVE_E2E_MODEL }}
           KEYSTAVE_E2E_BASE_URL: ${{ inputs.base_url || vars.KEYSTAVE_E2E_BASE_URL }}
           KEYSTAVE_E2E_API_KEY: ${{ secrets.KEYSTAVE_E2E_API_KEY }}
+          OPENCODE_BASE_URL: ${{ vars.OPENCODE_BASE_URL }}
+          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}

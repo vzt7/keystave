@@ -10377,4 +10377,12 @@ test("sidebar explorer renders compact single-row file items and non-wrapping to
       `${selector} enforces flex-shrink: 0`,
     );
   }
+
+  const subfolderIconBlock = sidebarCss.match(/\.tree-subfolder-icon\s*\{[^}]*\}/);
+  assert.ok(subfolderIconBlock, ".tree-subfolder-icon rule exists");
+  assert.ok(
+    subfolderIconBlock[0].includes("color: var(--text-muted)"),
+    "folder icons use regular neutral chrome color instead of accent hues",
+  );
+  assert.ok(!subfolderIconBlock[0].includes("#818cf8"));
 });

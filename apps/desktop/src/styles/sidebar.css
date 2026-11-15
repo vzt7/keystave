@@ -828,19 +828,18 @@
   .tree-folder-row[data-folder-collapsed="true"] .tree-folder-chevron {
     transform: rotate(-90deg);
   }
-  .tree-folder-icon {
+  .tree-folder-icon,
+  .tree-folder-row.case-tier .tree-folder-icon,
+  .tree-folder-row.principle-tier .tree-folder-icon,
+  .tree-folder-row.source-tier .tree-folder-icon {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
+    color: var(--text-muted);
+    transition: color 0.14s ease;
   }
-  .tree-folder-row.case-tier .tree-folder-icon {
-    color: #38bdf8;
-  }
-  .tree-folder-row.principle-tier .tree-folder-icon {
-    color: #f59e0b;
-  }
-  .tree-folder-row.source-tier .tree-folder-icon {
-    color: #818cf8;
+  .tree-folder-row:hover .tree-folder-icon {
+    color: var(--text-secondary);
   }
   .tree-folder-name {
     font-family: var(--font-mono);
@@ -903,7 +902,11 @@
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    color: #818cf8;
+    color: var(--text-muted);
+    transition: color 0.14s ease;
+  }
+  .tree-subfolder-row:hover .tree-subfolder-icon {
+    color: var(--text-secondary);
   }
   .tree-subfolder-name {
     font-family: var(--font-sans);

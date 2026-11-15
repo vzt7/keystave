@@ -10316,3 +10316,65 @@ test("classifyMutationOperation identifies every mutation kind and formatMutatio
     "Edited cases/2025-w.md",
   );
 });
+
+test("sidebar explorer renders compact single-row file items and non-wrapping tooltip chips", async () => {
+  const { renderSidebarExplorerHtml } = await import("./browserEntry.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+  const prevSnap = wb.SNAP;
+  const prevFilter = wb.activeSidebarFolderFilter;
+  const prevCollapsed = wb.collapsedSidebarFolders;
+  try {
+    wb.activeSidebarFolderFilter = "all";
+    wb.collapsedSidebarFolders = new Set();
+    wb.SNAP = {
+      has_active_project: true,
+      active_project_id: "demo",
+      active_file_path: "sources/interviews/cto-sync.md",
+      vault_files: [
+        {
+          id: "01-kickoff",
+          rel_path: "cases/01-kickoff.md",
+          title: "Payment Latency Root Cause Investigation",
+          kind: "case",
+        },
+        {
+          id: "cto-sync",
+          rel_path: "sources/interviews/cto-sync.md",
+          title: "Long Human Title That Lives In Hover Tooltip",
+          kind: "source",
+        },
+      ],
+      source_dirs: ["sources/interviews"],
+      scene: { nodes: [], edges: [] },
+      overview: { recent_mutations: [] },
+    } as unknown as typeof wb.SNAP;
+
+    const html = renderSidebarExplorerHtml();
+    assert.ok(html.includes('<span class="tree-title">01-kickoff.md</span>'));
+    assert.ok(html.includes('<span class="tree-title">cto-sync.md</span>'));
+    assert.ok(!html.includes("tree-path"), "compact .tree-item omits secondary path line");
+    assert.ok(!html.includes("tree-meta"), "compact .tree-item renders single-row flex children");
+    assert.ok(html.includes('data-doc-title="Long Human Title That Lives In Hover Tooltip"'));
+    assert.ok(html.includes('data-tip-chips="'));
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.activeSidebarFolderFilter = prevFilter;
+    wb.collapsedSidebarFolders = prevCollapsed;
+  }
+
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+  for (const selector of [".ks-tip-kind", ".ks-tip-chip", ".tree-node-count"]) {
+    const blockMatch = sidebarCss.match(
+      new RegExp(`${selector.replace(".", "\\.")}\\s*\\{[^}]*\\}`),
+    );
+    assert.ok(blockMatch, `${selector} rule exists in sidebar.css`);
+    assert.ok(
+      blockMatch[0].includes("white-space: nowrap"),
+      `${selector} enforces white-space: nowrap`,
+    );
+    assert.ok(
+      blockMatch[0].includes("flex-shrink: 0"),
+      `${selector} enforces flex-shrink: 0`,
+    );
+  }
+});

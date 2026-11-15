@@ -20,9 +20,18 @@ export function markSidebarScrolling(durationMs = 140) {
   hideSidebarHoverTooltip();
 }
 
+export interface SidebarHoverTooltipPayload {
+  badge: string;
+  badgeTone?: "case" | "principle" | "source" | "default";
+  rightMeta: string;
+  title: string;
+  chips?: readonly string[];
+  subMeta: string;
+}
+
 export function showSidebarHoverTooltip(
   anchorEl: HTMLElement,
-  payload: { badge: string; rightMeta: string; title: string; subMeta: string },
+  payload: SidebarHoverTooltipPayload,
 ) {
   const now = typeof performance !== "undefined" ? performance.now() : Date.now();
   if (now < sidebarScrollingUntil) return;
@@ -34,13 +43,29 @@ export function showSidebarHoverTooltip(
   const topY = Math.max(44, Math.min(window.innerHeight - 96, rect.top - 4));
   const leftX = Math.max(56, rect.right + 10);
 
+  const toneCls =
+    payload.badgeTone && payload.badgeTone !== "default"
+      ? ` tone-${escapeHtml(payload.badgeTone)}`
+      : "";
+  const chipsHtml =
+    payload.chips && payload.chips.length > 0
+      ? `<div class="ks-tip-chips">${payload.chips
+          .map((chip) => `<span class="ks-tip-chip">${escapeHtml(chip)}</span>`)
+          .join("")}</div>`
+      : "";
+  const subMetaTrimmed = payload.subMeta.trim();
+  const metaHtml = subMetaTrimmed
+    ? `<div class="ks-tip-meta"><span class="ks-tip-subtext">${escapeHtml(subMetaTrimmed)}</span></div>`
+    : "";
+
   const nextTipHtml = `
     <div class="ks-tip-badge-row">
-      <span class="ks-tip-kind">${escapeHtml(payload.badge)}</span>
-      <span>${escapeHtml(payload.rightMeta)}</span>
+      <span class="ks-tip-kind${toneCls}">${escapeHtml(payload.badge)}</span>
+      <span class="ks-tip-path">${escapeHtml(payload.rightMeta)}</span>
     </div>
     <div class="ks-tip-title">${escapeHtml(payload.title)}</div>
-    <div class="ks-tip-meta"><span>${escapeHtml(payload.subMeta)}</span></div>
+    ${chipsHtml}
+    ${metaHtml}
   `;
   if (tipEl.dataset.renderedHtml !== nextTipHtml) {
     tipEl.dataset.renderedHtml = nextTipHtml;

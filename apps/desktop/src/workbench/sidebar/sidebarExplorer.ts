@@ -359,7 +359,7 @@ export function renderSidebarExplorerHtml(): string {
   const activeFilter = wb.activeSidebarFolderFilter;
   const inlineEdit = wb.treeInlineEdit;
 
-  const renderFlatEntryRow = (f: VaultFileEntry, depth = 0): string => {
+  const renderFlatEntryRow = (f: VaultFileEntry, depth = 1): string => {
     if (
       inlineEdit?.mode === "rename" &&
       inlineEdit.targetRelPath === f.rel_path
@@ -370,6 +370,7 @@ export function renderSidebarExplorerHtml(): string {
     const isSource = f.kind === "source" || f.rel_path.startsWith("sources/");
     const scopedPath = activeProjId ? `${activeProjId}/${f.rel_path}` : f.rel_path;
     const basename = extractVaultFileBasename(f.rel_path);
+    const fileNameLabel = basename || f.title || f.rel_path;
     const iconSvg =
       f.kind === "principle"
         ? Icons.scale
@@ -399,13 +400,17 @@ export function renderSidebarExplorerHtml(): string {
         ? sourceExtraction.badgeText.zh
         : sourceExtraction.badgeText.en
       : `${docNodes.length}`;
-    const statsText = sourceExtraction
+    const tipChips = sourceExtraction
+      ? [countBadge]
+      : wb.currentLang === "zh"
+        ? [`${activeCount} 有效`, `${staleCount} 待复核`, `${falsifiedCount} 已失效`]
+        : [`${activeCount} Active`, `${staleCount} Stale`, `${falsifiedCount} Falsified`];
+    const tipSubMeta = sourceExtraction
       ? wb.currentLang === "zh"
         ? sourceExtraction.tooltipText.zh
         : sourceExtraction.tooltipText.en
-      : wb.currentLang === "zh"
-        ? `${activeCount} 有效 · ${staleCount} 待复核 · ${falsifiedCount} 已失效`
-        : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
+      : "";
+    const statsText = sourceExtraction ? tipSubMeta : tipChips.join(" · ");
 
     const countTierClass = sourceExtraction
       ? sourceExtraction.badgeClass
@@ -416,18 +421,11 @@ export function renderSidebarExplorerHtml(): string {
       ? ` data-extraction-state="${escapeHtml(sourceExtraction.state)}"`
       : "";
     const indentStyle = depth > 0 ? ` style="padding-left: ${8 + depth * 14}px"` : "";
-    const displayLabel = isSource && depth > 1 ? basename : f.title || basename;
-    const subPathDisplay = isSource ? basename : f.rel_path;
 
-    return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}"${indentStyle} title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}"${extractionStateAttr}>
+    return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}"${indentStyle} data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title || fileNameLabel)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}" data-tip-chips="${escapeHtml(tipChips.join("|"))}" data-tip-sub="${escapeHtml(tipSubMeta)}"${extractionStateAttr}>
       <span class="tree-icon">${iconSvg}</span>
-      <div class="tree-meta">
-        <div class="tree-title-row">
-          <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(displayLabel)}</div>
-          <span class="tree-node-count ${countTierClass}">${escapeHtml(countBadge)}</span>
-        </div>
-        <div class="tree-path" title="${escapeHtml(scopedPath)}">${escapeHtml(subPathDisplay)}</div>
-      </div>
+      <span class="tree-title">${escapeHtml(fileNameLabel)}</span>
+      <span class="tree-node-count ${countTierClass}">${escapeHtml(countBadge)}</span>
     </li>`;
   };
 
@@ -515,7 +513,7 @@ export function renderSidebarExplorerHtml(): string {
     rows.push(renderTierHeader("cases", "cases/", "case-tier", caseFiles.length));
     if (!wb.collapsedSidebarFolders.has("cases")) {
       for (const cf of caseFiles) {
-        rows.push(renderFlatEntryRow(cf, 0));
+        rows.push(renderFlatEntryRow(cf, 1));
       }
     }
   }
@@ -524,7 +522,7 @@ export function renderSidebarExplorerHtml(): string {
     rows.push(renderTierHeader("principles", "principles/", "principle-tier", principleFiles.length));
     if (!wb.collapsedSidebarFolders.has("principles")) {
       for (const pf of principleFiles) {
-        rows.push(renderFlatEntryRow(pf, 0));
+        rows.push(renderFlatEntryRow(pf, 1));
       }
     }
   }
@@ -782,6 +780,12 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
       const title = el.dataset.docTitle ?? "";
       const scopedPath = el.dataset.scopedPath ?? el.dataset.relPath ?? "";
       const rawKind = el.dataset.docKind;
+      const badgeTone =
+        rawKind === "principle"
+          ? "principle"
+          : rawKind === "source"
+            ? "source"
+            : "case";
       const kind =
         rawKind === "principle"
           ? wb.currentLang === "zh"
@@ -794,12 +798,21 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
             : wb.currentLang === "zh"
               ? "核心文档"
               : "DOCUMENT";
-      const stats = el.dataset.nodeStats ?? "";
+      const chips = (el.dataset.tipChips ?? "")
+        .split("|")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const subMeta =
+        el.dataset.tipSub !== undefined
+          ? el.dataset.tipSub
+          : (el.dataset.nodeStats ?? "");
       showSidebarHoverTooltip(el, {
         badge: kind,
+        badgeTone,
         rightMeta: scopedPath,
         title,
-        subMeta: stats,
+        chips,
+        subMeta,
       });
     };
     el.onmouseleave = () => {

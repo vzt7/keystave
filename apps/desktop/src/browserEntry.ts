@@ -481,14 +481,17 @@ export {
 } from "./workbench/sidebar/fileTreeModel.ts";
 export {
   autoExpandActiveSourceAncestors,
+  bindRenderedSidebarExplorerRows,
   cancelInlineTreeEdit,
   closeTreeContextMenu,
   collapseAllExplorerFolders,
   isTreeContextMenuOpen,
   pinDocToAgentContext,
+  reconcileVaultFileListDom,
   renderSidebarExplorerHtml,
   startInlineTreeCreate,
   startInlineTreeRename,
+  syncActiveTreeItemInDom,
 } from "./workbench/sidebar/sidebarExplorer.ts";
 export {
   setActiveSidebarTab,

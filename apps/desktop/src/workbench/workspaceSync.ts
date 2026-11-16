@@ -64,7 +64,9 @@ import {
   autoExpandActiveSourceAncestors,
   bindRenderedSidebarExplorerRows,
   collapseAllExplorerFolders,
+  reconcileVaultFileListDom,
   renderSidebarExplorerHtml,
+  syncActiveTreeItemInDom,
 } from "./sidebar/sidebarExplorer.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import {
@@ -394,7 +396,7 @@ export function syncWorkspaceUi() {
     const nextVaultFilesHtml = groupsHtml.join("");
     if (nextVaultFilesHtml !== lastRenderedVaultFileListHtml) {
       lastRenderedVaultFileListHtml = nextVaultFilesHtml;
-      fileListEl.innerHTML = nextVaultFilesHtml;
+      reconcileVaultFileListDom(fileListEl, nextVaultFilesHtml);
 
       fileListEl.querySelectorAll<HTMLButtonElement>(".tree-scope-pill[data-folder-filter]").forEach((pillEl) => {
         pillEl.onclick = (ev) => {
@@ -449,6 +451,8 @@ export function syncWorkspaceUi() {
       if (activeDocsViewMode === "files") {
         bindRenderedSidebarExplorerRows(fileListEl);
       }
+    } else if (activeDocsViewMode === "files") {
+      syncActiveTreeItemInDom(fileListEl, wb.SNAP.active_file_path);
     }
   }
 
@@ -522,7 +526,7 @@ export function syncWorkspaceUi() {
 
   const entityContainer = document.getElementById("sidebar-entity-list");
   if (entityContainer) {
-    const nextEntitySig = `${wb.currentLang}|${wb.SNAP.highlighted_entity ?? ""}|${wb.SNAP.entity_names
+    const nextEntitySig = `${wb.currentLang}|${wb.SNAP.entity_names
       .map((name) => {
         const refNodes = wb.SNAP!.scene.nodes.filter(
           (n) => n.branch_id === "main" && n.content.includes(name),
@@ -562,6 +566,9 @@ export function syncWorkspaceUi() {
           hideSidebarHoverTooltip();
           const name = btn.dataset.entity ?? "";
           const next = wb.SNAP?.highlighted_entity === name ? null : name;
+          entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((chipEl) => {
+            chipEl.classList.toggle("active", Boolean(next) && chipEl.dataset.entity === next);
+          });
           void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
             if (next) {
               focusEntityThreadOnCanvas(next);
@@ -585,6 +592,11 @@ export function syncWorkspaceUi() {
         btn.onmouseleave = () => {
           hideSidebarHoverTooltip();
         };
+      });
+    } else {
+      const highlighted = wb.SNAP.highlighted_entity ?? "";
+      entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((chipEl) => {
+        chipEl.classList.toggle("active", Boolean(highlighted) && chipEl.dataset.entity === highlighted);
       });
     }
   }

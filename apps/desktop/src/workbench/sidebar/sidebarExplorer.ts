@@ -390,6 +390,158 @@ export function collapseAllExplorerFolders(): void {
   }
 }
 
+export function syncActiveTreeItemInDom(
+  fileListEl: HTMLElement,
+  activeRelPath: string | null | undefined,
+): void {
+  const targetRel = activeRelPath || "";
+  fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((itemEl) => {
+    itemEl.classList.toggle("active", Boolean(targetRel) && itemEl.dataset.relPath === targetRel);
+  });
+}
+
+function resolveExplorerListRowKey(el: Element): string {
+  const htmlEl = el as HTMLElement;
+  const ds = htmlEl.dataset;
+  if (ds?.folderTier) return `tier:${ds.folderTier}`;
+  if (ds?.sourceSubdir) return `subdir:${ds.sourceSubdir}`;
+  if (ds?.relPath && htmlEl.classList.contains("tree-item")) return `file:${ds.relPath}`;
+  if (ds?.chronicleNodeId) {
+    return `cnode:${ds.chronicleNodeId}:${ds.relPath ?? ""}:${ds.lineNumber ?? ""}`;
+  }
+  if (ds?.chronicleDate) return `cdate:${ds.chronicleDate}`;
+  if (ds?.inlineMode) return `inline:${ds.inlineMode}`;
+  if (htmlEl.classList.contains("tree-empty-hint")) {
+    return `hint:${htmlEl.textContent ?? ""}`;
+  }
+  return `tag:${el.tagName}`;
+}
+
+function uniqueExplorerRowKey(base: string, seen: Map<string, number>): string {
+  const n = seen.get(base) ?? 0;
+  seen.set(base, n + 1);
+  return n === 0 ? base : `${base}#${n}`;
+}
+
+function syncElementAttributes(existing: HTMLElement, target: HTMLElement): void {
+  for (const name of existing.getAttributeNames()) {
+    if (!target.hasAttribute(name)) {
+      existing.removeAttribute(name);
+    }
+  }
+  for (const name of target.getAttributeNames()) {
+    const nextVal = target.getAttribute(name) ?? "";
+    if (existing.getAttribute(name) !== nextVal) {
+      existing.setAttribute(name, nextVal);
+    }
+  }
+}
+
+function syncExistingExplorerRow(existing: HTMLElement, target: HTMLElement): void {
+  if (existing.classList.contains("tree-inline-edit-row")) {
+    return;
+  }
+  if (
+    existing.classList.contains("tree-folder-row") ||
+    existing.classList.contains("tree-subfolder-row")
+  ) {
+    // Keep the row and `.tree-folder-chevron` element intact so `:hover` never flashes and
+    // chevron rotation animates smoothly across expand/collapse.
+    const existingIcon = existing.querySelector<HTMLElement>(
+      ".tree-folder-icon, .tree-subfolder-icon",
+    );
+    const targetIcon = target.querySelector<HTMLElement>(
+      ".tree-folder-icon, .tree-subfolder-icon",
+    );
+    if (existingIcon && targetIcon) {
+      if (existingIcon.innerHTML !== targetIcon.innerHTML) {
+        existingIcon.innerHTML = targetIcon.innerHTML;
+      }
+      const existingName = existing.querySelector<HTMLElement>(
+        ".tree-folder-name, .tree-subfolder-name",
+      );
+      const targetName = target.querySelector<HTMLElement>(
+        ".tree-folder-name, .tree-subfolder-name",
+      );
+      if (existingName && targetName) {
+        if (existingName.textContent !== targetName.textContent) {
+          existingName.textContent = targetName.textContent;
+        }
+        const nextTitle = targetName.getAttribute("title");
+        if (nextTitle !== null) {
+          if (existingName.getAttribute("title") !== nextTitle) {
+            existingName.setAttribute("title", nextTitle);
+          }
+        } else if (existingName.hasAttribute("title")) {
+          existingName.removeAttribute("title");
+        }
+      }
+      const existingCount = existing.querySelector<HTMLElement>(
+        ".tree-group-count, .tree-subfolder-count",
+      );
+      const targetCount = target.querySelector<HTMLElement>(
+        ".tree-group-count, .tree-subfolder-count",
+      );
+      if (existingCount && targetCount && existingCount.textContent !== targetCount.textContent) {
+        existingCount.textContent = targetCount.textContent;
+      }
+      return;
+    }
+  }
+  if (existing.innerHTML !== target.innerHTML) {
+    existing.innerHTML = target.innerHTML;
+  }
+}
+
+/**
+ * Reconciles `#vault-file-list` rows in-place by stable item/folder key instead of resetting
+ * `innerHTML`, preventing background/hover flashes when switching active files or toggling folders.
+ */
+export function reconcileVaultFileListDom(fileListEl: HTMLElement, nextHtml: string): void {
+  const prevScrollTop = fileListEl.scrollTop;
+  const staging = document.createElement("ul");
+  staging.innerHTML = nextHtml;
+  const targetNodes = Array.from(staging.children) as HTMLElement[];
+
+  const existingByKey = new Map<string, HTMLElement>();
+  const existingSeen = new Map<string, number>();
+  for (const child of Array.from(fileListEl.children) as HTMLElement[]) {
+    const key = uniqueExplorerRowKey(resolveExplorerListRowKey(child), existingSeen);
+    existingByKey.set(key, child);
+  }
+
+  const targetSeen = new Map<string, number>();
+  const orderedNodes: HTMLElement[] = [];
+  for (const target of targetNodes) {
+    const key = uniqueExplorerRowKey(resolveExplorerListRowKey(target), targetSeen);
+    const reused = existingByKey.get(key);
+    if (reused && reused.tagName === target.tagName) {
+      existingByKey.delete(key);
+      syncElementAttributes(reused, target);
+      syncExistingExplorerRow(reused, target);
+      orderedNodes.push(reused);
+    } else {
+      orderedNodes.push(target);
+    }
+  }
+
+  for (const stale of existingByKey.values()) {
+    stale.remove();
+  }
+
+  for (let i = 0; i < orderedNodes.length; i++) {
+    const desired = orderedNodes[i];
+    const currentAtIndex = fileListEl.children[i] as HTMLElement | undefined;
+    if (currentAtIndex !== desired) {
+      fileListEl.insertBefore(desired, currentAtIndex ?? null);
+    }
+  }
+
+  if (fileListEl.scrollTop !== prevScrollTop) {
+    fileListEl.scrollTop = prevScrollTop;
+  }
+}
+
 export function renderSidebarExplorerHtml(): string {
   const snap = wb.SNAP;
   if (!snap) return "";
@@ -732,6 +884,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
       const cid = el.dataset.caseId;
       const kind = el.dataset.docKind;
       if (p) {
+        syncActiveTreeItemInDom(fileListEl, p);
         wb.sourceReturnBreadcrumb = null;
         void callIpc("open_markdown_file", { rel_path: p });
         expandRightDrawer(kind === "source" ? { view: "doc" } : {});
@@ -863,16 +1016,19 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
   const inlineInput = fileListEl.querySelector<HTMLInputElement>(".tree-inline-input");
   if (inlineInput && wb.treeInlineEdit) {
     let settled = false;
-    requestAnimationFrame(() => {
-      inlineInput.focus();
-      const val = inlineInput.value;
-      const dotIdx = val.lastIndexOf(".");
-      if (dotIdx > 0 && wb.treeInlineEdit?.mode === "rename") {
-        inlineInput.setSelectionRange(0, dotIdx);
-      } else {
-        inlineInput.select();
-      }
-    });
+    if (inlineInput.dataset.inlineFocused !== "true") {
+      inlineInput.dataset.inlineFocused = "true";
+      requestAnimationFrame(() => {
+        inlineInput.focus();
+        const val = inlineInput.value;
+        const dotIdx = val.lastIndexOf(".");
+        if (dotIdx > 0 && wb.treeInlineEdit?.mode === "rename") {
+          inlineInput.setSelectionRange(0, dotIdx);
+        } else {
+          inlineInput.select();
+        }
+      });
+    }
 
     inlineInput.onkeydown = (ev) => {
       if (ev.key === "Escape") {

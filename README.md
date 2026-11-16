@@ -46,7 +46,7 @@ Download the installer for your platform from [**Releases**](https://github.com/
 
 - **macOS**: `Keystave_<version>_aarch64.dmg` (Apple Silicon) or `Keystave_<version>_x64.dmg` (Intel)
 - **Windows**: `Keystave_<version>_x64-setup.exe` / `.msi` (x64) or `Keystave_<version>_arm64-setup.exe` (ARM64)
-- **Linux**: `.AppImage`, `.deb`, or `.rpm` (`x86_64` and `ARM64`)
+- **Linux**: `.deb` or `.rpm` (`x86_64` and `ARM64`)
 
 Open **Keystave**. On first launch, choose an existing notes folder or create a new project folder—Keystave mounts it in place (`<project_dir>/.keystave/`), with no account, cloud sign-in, or external database required.
 

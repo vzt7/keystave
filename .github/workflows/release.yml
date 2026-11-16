@@ -109,8 +109,8 @@ jobs:
           | **macOS** | Intel (`x86_64`) | `Keystave_{v}_x64.dmg` | `keystave-cli-v{v}-x86_64-apple-darwin.tar.gz` |
           | **Windows** | x64 (`x86_64`) | `Keystave_{v}_x64-setup.exe` / `.msi` | `keystave-cli-v{v}-x86_64-pc-windows-msvc.zip` |
           | **Windows** | ARM64 (`aarch64`) | `Keystave_{v}_arm64-setup.exe` | `keystave-cli-v{v}-aarch64-pc-windows-msvc.zip` |
-          | **Linux** | x64 (`amd64`) | `.AppImage` / `.deb` / `.rpm` | `keystave-cli-v{v}-x86_64-unknown-linux-gnu.tar.gz` |
-          | **Linux** | ARM64 (`aarch64`) | `.AppImage` / `.deb` / `.rpm` | `keystave-cli-v{v}-aarch64-unknown-linux-gnu.tar.gz` |
+          | **Linux** | x64 (`amd64`) | `.deb` / `.rpm` | `keystave-cli-v{v}-x86_64-unknown-linux-gnu.tar.gz` |
+          | **Linux** | ARM64 (`aarch64`) | `.deb` / `.rpm` | `keystave-cli-v{v}-aarch64-unknown-linux-gnu.tar.gz` |
 
           > **macOS First-Launch Note:** If macOS Gatekeeper reports an unverified developer, allow it in **System Settings → Privacy & Security → Open Anyway** or run `xattr -cr /Applications/Keystave.app`.
           >
@@ -178,12 +178,12 @@ jobs:
           - label: linux-x64
             os: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
-            tauri_args: --target x86_64-unknown-linux-gnu
+            tauri_args: --target x86_64-unknown-linux-gnu --bundles deb,rpm
             archive_ext: tar.gz
           - label: linux-arm64
             os: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
-            tauri_args: --target aarch64-unknown-linux-gnu
+            tauri_args: --target aarch64-unknown-linux-gnu --bundles deb,rpm
             archive_ext: tar.gz
     steps:
       - name: Checkout target commit
@@ -206,7 +206,6 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            libfuse2t64 \
             patchelf \
             xdg-utils
 
@@ -298,8 +297,6 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NO_STRIP: 'true'
-          APPIMAGE_EXTRACT_AND_RUN: '1'
         with:
           projectPath: apps/desktop
           releaseId: ${{ needs.prepare-release.outputs.release_id }}

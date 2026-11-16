@@ -26,7 +26,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["deb", "rpm", "nsis", "msi", "app", "dmg"],
     "publisher": "vzt7",
     "copyright": "Copyright © 2026 vzt7",
     "homepage": "https://keystave.app",

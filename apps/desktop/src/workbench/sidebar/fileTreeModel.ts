@@ -6,6 +6,21 @@ export type SidebarFolderTier = "cases" | "principles" | "sources";
 export type SidebarFolderFilter = "all" | SidebarFolderTier;
 export type SidebarDocsViewMode = "files" | "chronicle";
 
+export const EXPLORER_ROW_BASE_PAD_PX = 7;
+export const EXPLORER_CHEVRON_WIDTH_PX = 12;
+export const EXPLORER_FOLDER_CHEVRON_GAP_PX = 4;
+export const EXPLORER_INDENT_STEP_PX =
+  EXPLORER_CHEVRON_WIDTH_PX + EXPLORER_FOLDER_CHEVRON_GAP_PX;
+
+/**
+ * Computes `padding-left` (px) for an Explorer tree row at `depth` so every child row's icon
+ * (or child subfolder's chevron) aligns vertically with its parent directory's folder icon.
+ */
+export function computeExplorerRowIndentPx(depth: number): number {
+  const safeDepth = Number.isFinite(depth) ? Math.max(0, Math.floor(depth)) : 0;
+  return EXPLORER_ROW_BASE_PAD_PX + safeDepth * EXPLORER_INDENT_STEP_PX;
+}
+
 export const SIDEBAR_FOLDER_TIERS: readonly SidebarFolderTier[] = [
   "cases",
   "principles",

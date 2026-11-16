@@ -322,6 +322,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    width: 14px;
+    height: 14px;
     color: var(--text-muted);
     margin-top: 0;
     flex-shrink: 0;
@@ -478,7 +480,7 @@
     justify-content: space-between;
     gap: 6px;
     min-height: 28px;
-    padding: 6px 6px 3px 6px;
+    padding: 6px 8px 3px 8px;
     margin-bottom: 0;
     background: var(--bg-sidebar);
     border: none;
@@ -813,13 +815,19 @@
   .tree-group-header.tree-folder-row > span:first-child::before {
     display: none;
   }
+  .tree-group-header.tree-folder-row > .tree-folder-left,
   .tree-folder-left {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
   }
   .tree-folder-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
     color: var(--text-faint);
     flex-shrink: 0;
     transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
@@ -833,6 +841,9 @@
   .tree-folder-row.source-tier .tree-folder-icon {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
     color: var(--text-muted);
     transition: color 0.14s ease;
@@ -892,7 +903,7 @@
   .tree-subfolder-left {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
     flex: 1 1 auto;
     overflow: hidden;
@@ -900,6 +911,9 @@
   .tree-subfolder-icon {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
     color: var(--text-muted);
     transition: color 0.14s ease;
@@ -966,9 +980,10 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    border: 1px solid transparent;
     padding-top: 3px;
     padding-bottom: 3px;
-    padding-right: 6px;
+    padding-right: 7px;
   }
   .tree-inline-input {
     flex: 1 1 auto;

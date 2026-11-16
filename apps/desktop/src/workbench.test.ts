@@ -10588,7 +10588,12 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
     autoExpandActiveSourceAncestors,
     buildTierFolderContextMenuItems,
     collapseAllExplorerFolders,
+    computeExplorerRowIndentPx,
     createDefaultCollapsedSidebarFolders,
+    EXPLORER_CHEVRON_WIDTH_PX,
+    EXPLORER_FOLDER_CHEVRON_GAP_PX,
+    EXPLORER_INDENT_STEP_PX,
+    EXPLORER_ROW_BASE_PAD_PX,
     remapExpandedSourceSubdirsOnMove,
     renderSidebarExplorerHtml,
     syncSidebarTreeStateForProject,
@@ -10640,7 +10645,31 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
 
     // 2. Auto-reveal expands only the active file's ancestor chain, and per-project state isolates across switches
     assert.equal(autoExpandActiveSourceAncestors("sources/research/2026/deep.md"), true);
-    assert.ok(renderSidebarExplorerHtml().includes("deep.md"));
+    const expandedHtml = renderSidebarExplorerHtml();
+    assert.ok(expandedHtml.includes("deep.md"));
+    assert.equal(EXPLORER_INDENT_STEP_PX, EXPLORER_CHEVRON_WIDTH_PX + EXPLORER_FOLDER_CHEVRON_GAP_PX);
+    assert.equal(computeExplorerRowIndentPx(0), EXPLORER_ROW_BASE_PAD_PX);
+    assert.equal(computeExplorerRowIndentPx(1), 23);
+    assert.equal(computeExplorerRowIndentPx(2), 39);
+    assert.equal(computeExplorerRowIndentPx(3), 55);
+    assert.ok(
+      expandedHtml.includes('data-source-subdir="research"') &&
+        expandedHtml.includes('style="padding-left: 23px"'),
+      "depth-1 subfolder chevron aligns with tier folder icon (23px)",
+    );
+    assert.ok(
+      expandedHtml.includes('data-rel-path="sources/readme.md"'),
+      "depth-1 source file stays rendered alongside depth-1 subfolder",
+    );
+    assert.ok(
+      expandedHtml.includes('data-source-subdir="research/2026"') &&
+        expandedHtml.includes('style="padding-left: 39px"'),
+      "depth-2 subfolder chevron aligns with depth-1 folder icon (39px)",
+    );
+    assert.ok(
+      expandedHtml.includes('style="padding-left: 55px" data-rel-path="sources/research/2026/deep.md"'),
+      "depth-3 file icon aligns with depth-2 folder icon (55px)",
+    );
 
     syncSidebarTreeStateForProject("proj-beta");
     assert.equal(wb.expandedSourceSubdirs.size, 0, "new project starts with clean collapsed subfolders");
@@ -10685,4 +10714,13 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
 
   const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
   assert.ok(sidebarCss.includes(".ks-tree-ctx-item.is-disabled"));
+  assert.ok(
+    sidebarCss.includes(".tree-group-header.tree-folder-row > .tree-folder-left"),
+    "tier header left stack overrides generic .tree-group-header gap for icon alignment",
+  );
+  assert.match(
+    sidebarCss,
+    /\.tree-folder-chevron\s*\{[^}]*width:\s*12px;/,
+    "folder chevron locks exact 12px column width for child icon alignment",
+  );
 });

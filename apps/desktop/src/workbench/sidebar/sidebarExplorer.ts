@@ -29,6 +29,7 @@ import {
   buildTierFolderContextMenuItems,
   canMoveSourceEntryToDir,
   collectAncestorSourceDirs,
+  computeExplorerRowIndentPx,
   evaluateSourceExtractionStatus,
   extractVaultFileBasename,
   normalizeSourceSubdir,
@@ -353,7 +354,7 @@ function renderInlineInputRowHtml(
   depth: number,
   initialValue: string,
 ): string {
-  const indentPx = 8 + Math.max(1, depth) * 14;
+  const indentPx = computeExplorerRowIndentPx(Math.max(1, depth));
   const iconSvg = mode === "new_folder" ? Icons.folderPlus : Icons.fileText;
   const placeholder =
     mode === "new_folder" ? t("tree.inlineFolderPlaceholder") : t("tree.inlineNotePlaceholder");
@@ -456,7 +457,8 @@ export function renderSidebarExplorerHtml(): string {
     const extractionStateAttr = sourceExtraction
       ? ` data-extraction-state="${escapeHtml(sourceExtraction.state)}"`
       : "";
-    const indentStyle = depth > 0 ? ` style="padding-left: ${8 + depth * 14}px"` : "";
+    const indentStyle =
+      depth > 0 ? ` style="padding-left: ${computeExplorerRowIndentPx(depth)}px"` : "";
 
     return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}"${indentStyle} data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title || fileNameLabel)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}" data-tip-chips="${escapeHtml(tipChips.join("|"))}" data-tip-sub="${escapeHtml(tipSubMeta)}"${extractionStateAttr}>
       <span class="tree-icon">${iconSvg}</span>
@@ -475,7 +477,7 @@ export function renderSidebarExplorerHtml(): string {
           out.push(renderInlineInputRowHtml("rename", node.depth, inlineEdit.initialValue));
           continue;
         }
-        const indentPx = 8 + node.depth * 14;
+        const indentPx = computeExplorerRowIndentPx(node.depth);
         const folderIcon = node.expanded ? Icons.folderOpen : Icons.folder;
         out.push(
           `<li class="tree-subfolder-row" style="padding-left: ${indentPx}px" data-source-subdir="${escapeHtml(node.subDir)}" data-rel-dir="${escapeHtml(node.relDir)}" data-folder-name="${escapeHtml(node.name)}" data-file-count="${node.fileCount}" data-folder-collapsed="${node.expanded ? "false" : "true"}">

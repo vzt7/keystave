@@ -8575,6 +8575,14 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
 
   assert.ok(WORKBENCH_CSS.includes(".tree-view-mode-switch"));
   assert.ok(WORKBENCH_CSS.includes(".tree-view-mode-btn"));
+  assert.ok(
+    WORKBENCH_CSS.includes(".ks-sidebar-action-btn.tree-view-mode-btn:hover:not(:disabled):not(.active)"),
+    "chronicle toggle hover style must not override active highlight when cursor stays on the button",
+  );
+  assert.ok(
+    WORKBENCH_CSS.includes(".ks-sidebar-action-btn.tree-view-mode-btn.active:hover:not(:disabled)"),
+    "active chronicle toggle preserves sky accent tint while hovered",
+  );
   assert.ok(WORKBENCH_CSS.includes(".chronicle-date-group-header"));
   assert.ok(WORKBENCH_CSS.includes(".chronicle-node-item"));
 });

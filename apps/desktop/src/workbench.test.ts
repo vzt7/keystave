@@ -5987,7 +5987,13 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
 
   const tauriConf = JSON.parse(
     fs.readFileSync(path.resolve(tauriDir, "tauri.conf.json"), "utf8"),
-  ) as { bundle?: { icon?: string[]; resources?: Record<string, string> } };
+  ) as {
+    productName?: string;
+    mainBinaryName?: string;
+    bundle?: { icon?: string[]; resources?: Record<string, string> };
+  };
+  assert.equal(tauriConf.productName, "Keystave");
+  assert.equal(tauriConf.mainBinaryName, "Keystave");
   const configuredIcons = tauriConf.bundle?.icon ?? [];
   assert.ok(configuredIcons.length >= 7, "tauri.conf.json declares cross-platform bundle icons");
   assert.equal(tauriConf.bundle?.resources?.["icons/Assets.car"], "Assets.car");
@@ -6011,8 +6017,46 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
   assert.equal(iconComposerSvg.includes("<text"), false, "Icon Composer SVG must not contain <text>");
 
   const infoPlist = fs.readFileSync(path.resolve(tauriDir, "Info.plist"), "utf8");
+  assert.ok(infoPlist.includes("<key>CFBundleName</key>"));
+  assert.ok(infoPlist.includes("<key>CFBundleDisplayName</key>"));
   assert.ok(infoPlist.includes("<key>CFBundleIconName</key>"));
   assert.ok(infoPlist.includes("<string>Keystave</string>"));
+
+  const os = await import("node:os");
+  const devModuleUrl = new URL("../scripts/dev.mjs", import.meta.url).href;
+  const { prepareMacosDevAppBundle } = (await import(devModuleUrl)) as {
+    prepareMacosDevAppBundle: (targetDir: string, opts?: { iconsDir?: string }) => string;
+  };
+  const tmpTargetDir = fs.mkdtempSync(path.join(os.tmpdir(), "ks-dev-bundle-"));
+  try {
+    const rawBin = path.join(tmpTargetDir, "debug", "keystave-desktop-tauri");
+    fs.mkdirSync(path.dirname(rawBin), { recursive: true });
+    fs.writeFileSync(rawBin, "#!/bin/sh\necho v1\n", { mode: 0o755 });
+    const bundledBin = prepareMacosDevAppBundle(tmpTargetDir, {
+      iconsDir: path.resolve(tauriDir, "icons"),
+    });
+    assert.ok(bundledBin.endsWith(path.join("Keystave.app", "Contents", "MacOS", "Keystave")));
+    assert.equal(fs.readFileSync(bundledBin, "utf8"), "#!/bin/sh\necho v1\n");
+    const bundledPlist = fs.readFileSync(
+      path.join(tmpTargetDir, "debug", "Keystave.app", "Contents", "Info.plist"),
+      "utf8",
+    );
+    assert.ok(bundledPlist.includes("<key>CFBundleDisplayName</key>"));
+    assert.ok(bundledPlist.includes("<string>Keystave</string>"));
+    assert.ok(
+      fs.existsSync(
+        path.join(tmpTargetDir, "debug", "Keystave.app", "Contents", "Resources", "icon.icns"),
+      ),
+    );
+    // Simulate incremental Rust link replacing `rawBin` with a new inode: re-running refreshes `Contents/MacOS/Keystave`
+    const nextTmp = `${rawBin}.next`;
+    fs.writeFileSync(nextTmp, "#!/bin/sh\necho v2\n", { mode: 0o755 });
+    fs.renameSync(nextTmp, rawBin);
+    prepareMacosDevAppBundle(tmpTargetDir, { iconsDir: path.resolve(tauriDir, "icons") });
+    assert.equal(fs.readFileSync(bundledBin, "utf8"), "#!/bin/sh\necho v2\n");
+  } finally {
+    fs.rmSync(tmpTargetDir, { recursive: true, force: true });
+  }
 });
 
 test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if) auto-focus frame unobstructed bounds in 2D and 3D", async () => {

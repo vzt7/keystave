@@ -18,7 +18,7 @@
     "test:agentic": "node --test ../../tests/agentic-e2e/agenticE2e.test.ts",
     "build": "esbuild workbench-bundle=./src/main.tsx canvas-compute-worker=./src/workbench/canvas/worker/canvasComputeWorkerEntry.ts --bundle --format=iife --target=es2022 --log-level=warning --define:process.env.NODE_ENV=\\\"production\\\" --alias:@earendil-works/pi-ai=./src/piAiBrowserShim.ts --outdir=./dist && tailwindcss -i ./src/styles/index.css -o ./dist/workbench-bundle.css && node ./scripts/copy-static.mjs",
     "dev": "node ./scripts/dev.mjs",
-    "start": "pnpm --silent run build && cargo run -q --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault",
+    "start": "node ./scripts/dev.mjs --no-watch",
     "tauri": "tauri"
   },
   "dependencies": {

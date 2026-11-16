@@ -219,7 +219,91 @@ export function resolveCargoTargetDir({ devHost = false } = {}) {
   return devHost ? path.join(baseDir, "dev-host") : baseDir;
 }
 
+const MACOS_DEV_INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>Keystave</string>
+  <key>CFBundleExecutable</key>
+  <string>Keystave</string>
+  <key>CFBundleIconFile</key>
+  <string>icon.icns</string>
+  <key>CFBundleIconName</key>
+  <string>Keystave</string>
+  <key>CFBundleIdentifier</key>
+  <string>app.keystave.desktop</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Keystave</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+`;
+
+/**
+ * Materializes `<targetDir>/debug/Keystave.app` around `keystave-desktop-tauri` on macOS so
+ * LaunchServices, the Dock, the top-left Menu Bar, and Cmd+Tab display `Keystave` instead of
+ * the raw Cargo binary name. Re-links `Contents/MacOS/Keystave` after every Rust build so new
+ * inodes produced by incremental linking take effect immediately.
+ */
+export function prepareMacosDevAppBundle(
+  targetDir,
+  { iconsDir = path.join(DESKTOP_DIR, "src-tauri/icons") } = {},
+) {
+  const debugDir = path.join(targetDir, "debug");
+  const rawBinPath = path.join(debugDir, "keystave-desktop-tauri");
+  const contentsDir = path.join(debugDir, "Keystave.app", "Contents");
+  const macosDir = path.join(contentsDir, "MacOS");
+  const resourcesDir = path.join(contentsDir, "Resources");
+  const bundleBinPath = path.join(macosDir, "Keystave");
+  const plistPath = path.join(contentsDir, "Info.plist");
+
+  fs.mkdirSync(macosDir, { recursive: true });
+  fs.mkdirSync(resourcesDir, { recursive: true });
+
+  if (!fs.existsSync(plistPath) || fs.readFileSync(plistPath, "utf8") !== MACOS_DEV_INFO_PLIST) {
+    fs.writeFileSync(plistPath, MACOS_DEV_INFO_PLIST, "utf8");
+  }
+
+  for (const assetName of ["icon.icns", "Assets.car"]) {
+    const srcAsset = path.join(iconsDir, assetName);
+    const dstAsset = path.join(resourcesDir, assetName);
+    if (!fs.existsSync(srcAsset)) continue;
+    const srcSize = fs.statSync(srcAsset).size;
+    const dstSize = fs.existsSync(dstAsset) ? fs.statSync(dstAsset).size : -1;
+    if (srcSize !== dstSize) {
+      fs.copyFileSync(srcAsset, dstAsset);
+    }
+  }
+
+  if (fs.existsSync(rawBinPath)) {
+    try {
+      fs.unlinkSync(bundleBinPath);
+    } catch {}
+    try {
+      fs.linkSync(rawBinPath, bundleBinPath);
+    } catch {
+      fs.copyFileSync(rawBinPath, bundleBinPath);
+      fs.chmodSync(bundleBinPath, 0o755);
+    }
+  }
+
+  return bundleBinPath;
+}
+
 function resolveDesktopBinaryPath(targetDir) {
+  if (process.platform === "darwin") {
+    return prepareMacosDevAppBundle(targetDir);
+  }
   const binName =
     process.platform === "win32"
       ? "keystave-desktop-tauri.exe"
@@ -531,7 +615,8 @@ async function runDevSupervisor() {
     process.exit(initialBuild.code ?? 1);
   }
 
-  const binPath = resolveDesktopBinaryPath(resolveCargoTargetDir({ devHost: devHostBuild }));
+  const resolvedTargetDir = resolveCargoTargetDir({ devHost: devHostBuild });
+  let binPath = resolveDesktopBinaryPath(resolvedTargetDir);
 
   if (!parsed.watch || parsed.runOnce) {
     await esbuildCtx.dispose();
@@ -728,6 +813,7 @@ async function runDevSupervisor() {
           if (code === 0) {
             await stopDesktopProcess();
             if (isShuttingDown) break;
+            binPath = resolveDesktopBinaryPath(resolvedTargetDir);
             spawnDesktopProcess({ quietBanner: true });
             const elapsed = Math.round(performance.now() - t0);
             console.log(`[hmr] rust restarted (${elapsed}ms · ${changedLabel})`);

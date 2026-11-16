@@ -9,10 +9,14 @@ extern "C" {
 
 type MsgIdNoArgs = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
 type MsgInitBytes = unsafe extern "C" fn(*mut c_void, *mut c_void, *const u8, usize) -> *mut c_void;
+type MsgInitBytesEncoding =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, *const u8, usize, usize) -> *mut c_void;
 type MsgInitId = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
 type MsgBoolNoArgs = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u8;
 type MsgVoidNoArgs = unsafe extern "C" fn(*mut c_void, *mut c_void);
 type MsgVoidWithId = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+
+const NS_UTF8_STRING_ENCODING: usize = 4;
 
 unsafe fn alloc_retained_nsimage(icns_bytes: &[u8]) -> Option<*mut c_void> {
     let msg_id_no_args: MsgIdNoArgs = std::mem::transmute(objc_msgSend as *const ());
@@ -104,6 +108,53 @@ pub fn apply_to_nsapplication(icns_bytes: &[u8]) -> bool {
 
         let sel_release = sel_registerName(c"release".as_ptr());
         msg_void_no_args(ns_image, sel_release);
+        applied
+    }
+}
+
+pub fn apply_process_name(app_name: &str) -> bool {
+    unsafe {
+        let msg_id_no_args: MsgIdNoArgs = std::mem::transmute(objc_msgSend as *const ());
+        let msg_init_utf8: MsgInitBytesEncoding = std::mem::transmute(objc_msgSend as *const ());
+        let msg_void_with_id: MsgVoidWithId = std::mem::transmute(objc_msgSend as *const ());
+        let msg_void_no_args: MsgVoidNoArgs = std::mem::transmute(objc_msgSend as *const ());
+
+        let ns_str_cls = objc_getClass(c"NSString".as_ptr());
+        let ns_proc_cls = objc_getClass(c"NSProcessInfo".as_ptr());
+        if ns_str_cls.is_null() || ns_proc_cls.is_null() {
+            return false;
+        }
+
+        let sel_alloc = sel_registerName(c"alloc".as_ptr());
+        let sel_init_utf8 = sel_registerName(c"initWithBytes:length:encoding:".as_ptr());
+        let sel_release = sel_registerName(c"release".as_ptr());
+        let sel_proc_info = sel_registerName(c"processInfo".as_ptr());
+        let sel_set_name = sel_registerName(c"setProcessName:".as_ptr());
+
+        let str_alloc = msg_id_no_args(ns_str_cls, sel_alloc);
+        if str_alloc.is_null() {
+            return false;
+        }
+        let ns_str = msg_init_utf8(
+            str_alloc,
+            sel_init_utf8,
+            app_name.as_ptr(),
+            app_name.len(),
+            NS_UTF8_STRING_ENCODING,
+        );
+        if ns_str.is_null() {
+            return false;
+        }
+
+        let proc_info = msg_id_no_args(ns_proc_cls, sel_proc_info);
+        let applied = if !proc_info.is_null() {
+            msg_void_with_id(proc_info, sel_set_name, ns_str);
+            true
+        } else {
+            false
+        };
+
+        msg_void_no_args(ns_str, sel_release);
         applied
     }
 }

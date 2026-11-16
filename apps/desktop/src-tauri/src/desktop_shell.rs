@@ -83,6 +83,7 @@ struct ShellState {
 pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Result<()> {
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
+    context.package_info_mut().name = WINDOW_TITLE.to_string();
     if let Some(dev_url) = &options.dev_url {
         apply_dev_url(&mut context, dev_url)?;
     }
@@ -191,6 +192,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             if start_lightweight {
+                let _ = crate::macos_dock_icon::apply_process_name(WINDOW_TITLE);
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             } else {
                 apply_macos_dock_icon();
@@ -947,6 +949,7 @@ fn copy_text_to_system_clipboard(text: &str) {
 
 #[cfg(target_os = "macos")]
 fn apply_macos_dock_icon() {
+    let _ = crate::macos_dock_icon::apply_process_name(WINDOW_TITLE);
     let _ = crate::macos_dock_icon::apply_to_nsapplication(APP_ICON_ICNS_BYTES);
 }
 
@@ -1340,5 +1343,17 @@ mod tests {
             get_ipc_response(&main, remote).is_err(),
             "remote origins must be denied"
         );
+    }
+
+    #[test]
+    fn package_info_and_macos_process_name_use_keystave_brand_name() {
+        let mut context: tauri::Context<MockRuntime> = tauri::generate_context!(test = true);
+        context.package_info_mut().name = WINDOW_TITLE.to_string();
+        assert_eq!(context.package_info().name, "Keystave");
+        #[cfg(target_os = "macos")]
+        {
+            assert!(crate::macos_dock_icon::apply_process_name(WINDOW_TITLE));
+            assert!(crate::macos_dock_icon::can_decode_icns(APP_ICON_ICNS_BYTES));
+        }
     }
 }

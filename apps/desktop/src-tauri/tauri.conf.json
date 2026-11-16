@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["deb", "rpm", "nsis", "msi", "app", "dmg"],
     "publisher": "vzt7",
     "copyright": "Copyright © 2026 vzt7",
@@ -45,6 +46,17 @@
     ],
     "resources": {
       "icons/Assets.car": "Assets.car"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlEOUYyMDQxMTkzQTE3OUMKUldTY0Z6b1pRU0NmbmVCeFROQVNLenp4MXdKalExTGVIMnhZZFdLVFFBRE9ySFlsZUVxa09KOE4K",
+      "endpoints": [
+        "https://github.com/vzt7/keystave/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

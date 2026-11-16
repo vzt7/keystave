@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Workbench window: HUD IPC, native project folder picker & file-manager reveal, external file-drop events, the host-side streaming BYOK relay (and its cancel), assistant conversations (list, load, save, delete), the BYOK settings probes (model list, connection test, models.dev catalog), and dragging / zooming the window from the top bar (data-tauri-drag-region); no other plugin APIs.",
+  "description": "Workbench window: HUD IPC, native project folder picker & file-manager reveal, external file-drop events, the host-side streaming BYOK relay (and its cancel), assistant conversations (list, load, save, delete), the BYOK settings probes (model list, connection test, models.dev catalog), signed in-app updater check / install / restart, and dragging / zooming the window from the top bar (data-tauri-drag-region); no other plugin APIs.",
   "windows": ["main"],
   "permissions": [
     "allow-dispatch-ipc",
@@ -17,6 +17,9 @@
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",
+    "allow-app-update-check",
+    "allow-app-update-install",
+    "allow-app-restart",
     "core:event:allow-listen",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"

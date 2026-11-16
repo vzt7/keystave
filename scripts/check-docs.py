@@ -48,6 +48,7 @@ NON_REPO_FILES = frozenset(
         "canvas-compute-worker.js",
         "CLAUDE.md",
         "models.generated.js",
+        "latest.json",
     }
 )
 PATH_TOKEN = re.compile(r"^[A-Za-z0-9_.\-/]+\.(?:ts|tsx|rs|css|json|ya?ml|toml|py|mjs|js|html|md|svg|png)$")

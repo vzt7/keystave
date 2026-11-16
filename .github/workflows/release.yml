@@ -250,6 +250,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Configure Desktop Signing Environment
+        id: signing
         shell: bash
         env:
           CFG_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -290,8 +291,21 @@ jobs:
             export_nonempty APPLE_TEAM_ID "${CFG_APPLE_TEAM_ID}"
           fi
 
-          export_nonempty TAURI_SIGNING_PRIVATE_KEY "${CFG_TAURI_SIGNING_PRIVATE_KEY}"
-          export_nonempty TAURI_SIGNING_PRIVATE_KEY_PASSWORD "${CFG_TAURI_SIGNING_PRIVATE_KEY_PASSWORD}"
+          if [[ -n "${CFG_TAURI_SIGNING_PRIVATE_KEY}" ]]; then
+            export_nonempty TAURI_SIGNING_PRIVATE_KEY "${CFG_TAURI_SIGNING_PRIVATE_KEY}"
+            export_nonempty TAURI_SIGNING_PRIVATE_KEY_PASSWORD "${CFG_TAURI_SIGNING_PRIVATE_KEY_PASSWORD}"
+            echo "has_updater_key=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "has_updater_key=false" >> "${GITHUB_OUTPUT}"
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("apps/desktop/src-tauri/tauri.conf.json")
+          cfg = json.loads(p.read_text(encoding="utf-8"))
+          cfg.setdefault("bundle", {})["createUpdaterArtifacts"] = False
+          p.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+          PY
+          fi
 
       - name: Build & Upload Desktop Workbench Bundles (Tauri)
         uses: tauri-apps/tauri-action@v1
@@ -301,7 +315,8 @@ jobs:
           projectPath: apps/desktop
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
           args: ${{ matrix.tauri_args }}
-          uploadUpdaterJson: false
+          uploadUpdaterJson: ${{ steps.signing.outputs.has_updater_key == 'true' }}
+          updaterJsonPreferNsis: true
           uploadWorkflowArtifacts: true
           retryAttempts: 2
 
@@ -371,12 +386,19 @@ jobs:
     if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - name: Generate SHA256SUMS.txt, Create Git Tag & Publish Release
+      - name: Checkout release scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.target_sha }}
+          sparse-checkout: scripts
+
+      - name: Generate latest.json, SHA256SUMS.txt, Create Git Tag & Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
           TARGET_SHA: ${{ needs.prepare-release.outputs.target_sha }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
           IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
           KEEP_DRAFT: ${{ inputs.draft }}
         run: |
@@ -394,6 +416,31 @@ jobs:
                 -o "release-assets/${asset_name}" \
                 "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
             done
+
+          python3 scripts/build-updater-manifest.py \
+            --assets-dir release-assets \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${TAG}" \
+            --version "${VERSION}" \
+            --output release-assets/latest.json
+
+          if [[ -f "release-assets/latest.json" ]]; then
+            EXISTING_LATEST_ID="$(
+              gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" \
+                --jq '[.[] | select(.name == "latest.json")][0].id // empty'
+            )"
+            if [[ -n "${EXISTING_LATEST_ID}" ]]; then
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTING_LATEST_ID}"
+            fi
+            curl -fsSL --retry 3 \
+              -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary "@release-assets/latest.json" \
+              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=latest.json" \
+              > /dev/null
+          fi
 
           (cd release-assets && sha256sum * | sort -k 2) > SHA256SUMS.txt
           cat SHA256SUMS.txt

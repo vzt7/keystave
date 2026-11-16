@@ -16,6 +16,7 @@ use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::json;
 
 mod agent_sessions;
+mod app_updater;
 mod brand_icon_bitmaps;
 mod byok_proxy;
 mod desktop_shell;

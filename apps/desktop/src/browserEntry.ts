@@ -39,6 +39,7 @@ import { initKeystavePluginSystem } from "./workbench/pluginHostBootstrap.ts";
 import { wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
 import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireLanguageSelect, wireSettingsModal } from "./workbench/settings/settingsControls.ts";
+import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
 import { wireCanvasThemeSettings } from "./workbench/settings/themeSettings.ts";
 import {
   initLeftSidebarAndRibbonInteractions,
@@ -417,6 +418,20 @@ export {
 } from "./workbench/project/projectModes.ts";
 export { renderSettingsPluginsManager } from "./workbench/settings/pluginManager.ts";
 export {
+  computeUpdateProgressPercent,
+  createInitialAppUpdateState,
+  formatUpdateByteProgress,
+  formatVersionTag,
+  sanitizeUpdaterErrorMessage,
+  shouldShowRibbonUpdateDot,
+  stepAppUpdateState,
+  type AppUpdateAction,
+  type AppUpdatePhase,
+  type AppUpdateUiState,
+  type HostAppUpdateStatus,
+  type HostUpdateInstallEvent,
+} from "./workbench/settings/appUpdateModel.ts";
+export {
   buildNestedSourceTree,
   buildSidebarChronicleGroups,
   buildSidebarFileTreeGroups,
@@ -587,6 +602,7 @@ function mountPanels(): void {
 
 function wireHudControls(): void {
   wireSettingsModal();
+  wireAppUpdater();
   wireCanvasThemeSettings();
   wireLanguageSelect();
   wireToolbarControls();

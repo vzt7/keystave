@@ -12,6 +12,7 @@ import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncPluginAgentToolsToPiRuntime } from "./pluginHostBootstrap.ts";
 import { applyCreateProjectModeSelection } from "./project/projectModes.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
+import { syncAppUpdateSettingsDom } from "./settings/appUpdater.ts";
 import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import { syncSettingsSummaryPill, syncUnifiedToolbarDropdownUi, updateLegendHintText } from "./toolbar/toolbarUi.ts";
@@ -76,6 +77,7 @@ export function applyLanguage(lang: LangCode) {
   syncUnifiedToolbarDropdownUi();
   syncRightDrawerToggleBtn();
   syncByokSettingsAndRuntimeUi(false);
+  syncAppUpdateSettingsDom();
   syncWorkspaceUi();
   wb.editorView?.dispatch({
     effects: refreshDynamicTokensEffect.of(Date.now()),

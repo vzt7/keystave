@@ -568,6 +568,9 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",
+    "allow-app-update-check",
+    "allow-app-update-install",
+    "allow-app-restart",
     "core:event:allow-listen",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
@@ -10394,4 +10397,123 @@ test("sidebar explorer renders compact single-row file items and non-wrapping to
     "folder icons use regular neutral chrome color instead of accent hues",
   );
   assert.ok(!subfolderIconBlock[0].includes("#818cf8"));
+});
+
+test("Signed desktop in-app updater config, HUD DOM, and state machine transitions", async () => {
+  const {
+    computeUpdateProgressPercent,
+    createInitialAppUpdateState,
+    formatUpdateByteProgress,
+    formatVersionTag,
+    shouldShowRibbonUpdateDot,
+    stepAppUpdateState,
+  } = await import("./index.ts");
+
+  const tauriConf = JSON.parse(
+    readFileSync(
+      new URL("../src-tauri/tauri.conf.json", import.meta.url),
+      "utf8",
+    ),
+  ) as {
+    bundle?: { createUpdaterArtifacts?: boolean; targets?: string[] | string };
+    plugins?: {
+      updater?: { pubkey?: string; endpoints?: string[] };
+    };
+  };
+
+  assert.equal(tauriConf.bundle?.createUpdaterArtifacts, true);
+  assert.ok(Array.isArray(tauriConf.bundle?.targets));
+  assert.equal(tauriConf.bundle?.targets?.includes("appimage"), false);
+  assert.ok(tauriConf.bundle?.targets?.includes("app"));
+  assert.ok(tauriConf.bundle?.targets?.includes("deb"));
+  assert.ok(tauriConf.bundle?.targets?.includes("rpm"));
+  assert.ok(tauriConf.bundle?.targets?.includes("nsis"));
+  assert.ok((tauriConf.plugins?.updater?.pubkey ?? "").length > 40);
+  assert.equal(
+    tauriConf.plugins?.updater?.endpoints?.[0],
+    "https://github.com/vzt7/keystave/releases/latest/download/latest.json",
+  );
+
+  for (const domId of [
+    "ribbon-update-dot",
+    "settings-app-update-group",
+    "settings-app-version-pill",
+    "settings-update-status-pill",
+    "settings-check-update-btn",
+    "settings-install-update-btn",
+    "settings-restart-update-btn",
+    "settings-update-detail-card",
+  ]) {
+    assert.ok(INDEX_HTML.includes(`id="${domId}"`), `index.html contains #${domId}`);
+  }
+
+  let state = createInitialAppUpdateState("0.1.0");
+  assert.equal(formatVersionTag(state.currentVersion), "v0.1.0");
+  assert.equal(shouldShowRibbonUpdateDot(state.phase), false);
+
+  // Silent startup failure stays calm in `idle` without surfacing an error banner.
+  state = stepAppUpdateState(state, {
+    type: "check_failed",
+    message: "offline",
+    manual: false,
+  });
+  assert.equal(state.phase, "idle");
+
+  // Manual check with no newer release reports `up_to_date`.
+  state = stepAppUpdateState(state, { type: "start_check" });
+  assert.equal(state.phase, "checking");
+  state = stepAppUpdateState(state, {
+    type: "check_succeeded",
+    manual: true,
+    status: {
+      current_version: "0.1.0",
+      available: false,
+      version: null,
+      pub_date: null,
+      body: null,
+      release_url: "https://github.com/vzt7/keystave/releases/latest",
+    },
+  });
+  assert.equal(state.phase, "up_to_date");
+
+  // Available signed update lights up the ribbon dot and streams download -> install -> restart.
+  state = stepAppUpdateState(state, {
+    type: "check_succeeded",
+    manual: false,
+    status: {
+      current_version: "0.1.0",
+      available: true,
+      version: "0.2.0",
+      pub_date: "2026-11-16",
+      body: "- Faster layout sync",
+      release_url: "https://github.com/vzt7/keystave/releases/tag/v0.2.0",
+    },
+  });
+  assert.equal(state.phase, "available");
+  assert.equal(state.targetVersion, "0.2.0");
+  assert.equal(shouldShowRibbonUpdateDot(state.phase), true);
+
+  state = stepAppUpdateState(state, { type: "start_install" });
+  assert.equal(state.phase, "downloading");
+  state = stepAppUpdateState(state, {
+    type: "install_event",
+    event: { kind: "progress", downloaded_bytes: 5 * 1024 * 1024, total_bytes: 10 * 1024 * 1024 },
+  });
+  assert.equal(computeUpdateProgressPercent(state.downloadedBytes, state.totalBytes), 50);
+  assert.equal(formatUpdateByteProgress(state.downloadedBytes, state.totalBytes), "5.0 MB / 10.0 MB (50%)");
+
+  // Transient install failure preserves `targetVersion` so the user can retry without re-checking.
+  const failedInstall = stepAppUpdateState(state, {
+    type: "install_failed",
+    message: "network interrupted",
+  });
+  assert.equal(failedInstall.phase, "error");
+  assert.equal(failedInstall.targetVersion, "0.2.0");
+
+  state = stepAppUpdateState(state, {
+    type: "install_succeeded",
+    version: "0.2.0",
+  });
+  assert.equal(state.phase, "installed");
+  assert.equal(shouldShowRibbonUpdateDot(state.phase), true);
 });

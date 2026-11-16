@@ -1,8 +1,11 @@
 import { hideSidebarHoverTooltip, showToast } from "../core/dom.ts";
 import { wb } from "../core/state.ts";
 import { applyLanguage } from "../language.ts";
+import { getAppUpdatePhase, syncAppUpdateSettingsDom } from "./appUpdater.ts";
+import { shouldShowRibbonUpdateDot } from "./appUpdateModel.ts";
 import { syncByokSettingsAndRuntimeUi } from "./byokSettings.ts";
 import { renderSettingsPluginsManager } from "./pluginManager.ts";
+import { setActiveSettingsTab } from "./settingsModal.ts";
 
 export function wireSettingsModal(): void {
   // Item 3: Left Sidebar Bottom Settings Button & Settings Modal (`#ks-settings-modal`)
@@ -14,7 +17,10 @@ export function wireSettingsModal(): void {
     sidebarSettingsBtn.onclick = () => {
       hideSidebarHoverTooltip();
       syncByokSettingsAndRuntimeUi(true);
-      if (wb.activeSettingsTab === "plugins") {
+      syncAppUpdateSettingsDom();
+      if (shouldShowRibbonUpdateDot(getAppUpdatePhase())) {
+        setActiveSettingsTab("workspace");
+      } else if (wb.activeSettingsTab === "plugins") {
         renderSettingsPluginsManager();
       }
       settingsModal.classList.add("open");

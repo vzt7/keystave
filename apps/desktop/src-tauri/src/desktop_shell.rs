@@ -20,6 +20,9 @@ use tauri::{
 use tauri::{LogicalPosition, TitleBarStyle};
 
 use crate::agent_sessions;
+use crate::app_updater::{
+    self, AppUpdateStatus, UpdateInstallEvent, UpdateInstallOutcome, UpdaterSlot,
+};
 use crate::brand_icon_bitmaps;
 use crate::byok_proxy::{self, ConnectionTest, LlmApi, RelayStreams, StreamOutcome};
 use crate::mcp_http::{self, McpHttpServer};
@@ -32,6 +35,15 @@ const WINDOW_TITLE: &str = "Keystave";
 const SYNC_WEBVIEW_JS: &str = "window.__ksSyncStateFromTray && window.__ksSyncStateFromTray();";
 const OPEN_MCP_SETTINGS_JS: &str =
     "window.__ksOpenMcpSettingsFromTray && window.__ksOpenMcpSettingsFromTray();";
+const CHECK_UPDATES_FROM_TRAY_JS: &str =
+    "window.__ksCheckForUpdatesFromTray && window.__ksCheckForUpdatesFromTray();";
+
+#[derive(Clone, Copy)]
+enum WakeAction {
+    SyncOnly,
+    OpenMcpSettings,
+    CheckForUpdates,
+}
 #[cfg(target_os = "macos")]
 const APP_ICON_ICNS_BYTES: &[u8] = include_bytes!("../icons/icon.icns");
 /// Overlaid traffic lights, as wry's `inset_traffic_lights` takes them: `x` is the close button's left
@@ -62,6 +74,10 @@ struct ShellState {
     last_tray_model: Mutex<Option<TrayMenuModel>>,
     /// BYOK replies streaming to the webview, so `byok_proxy_cancel` can stop one.
     relay_streams: Arc<RelayStreams>,
+    /// Cached signed release metadata and in-flight install lock for `tauri-plugin-updater`.
+    updater_slot: Arc<UpdaterSlot>,
+    /// Set right before an in-app update install / restart so the lightweight-mode exit guard allows shutdown.
+    allow_exit: Arc<AtomicBool>,
 }
 
 pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Result<()> {
@@ -81,7 +97,10 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
     if let Err(err) = bridge.watch_vault() {
         eprintln!("[keystave] vault watcher not started: {err:#}");
     }
+    let allow_exit = Arc::new(AtomicBool::new(false));
+    let allow_exit_for_run = Arc::clone(&allow_exit);
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ShellState {
             bridge,
             mcp_http_endpoint: mcp_server.endpoint(),
@@ -89,6 +108,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             tray_refresh_pending: AtomicBool::new(false),
             last_tray_model: Mutex::new(None),
             relay_streams: Arc::default(),
+            updater_slot: Arc::default(),
+            allow_exit,
         })
         .invoke_handler(tauri::generate_handler![
             dispatch_ipc,
@@ -103,7 +124,10 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             agent_session_delete,
             byok_list_models,
             byok_test_connection,
-            byok_catalog_models
+            byok_catalog_models,
+            app_update_check,
+            app_update_install,
+            app_restart
         ])
         .on_window_event(|window, event| {
             if window.label() != MAIN_WINDOW_LABEL {
@@ -178,17 +202,17 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             std::thread::spawn(move || mcp_server.serve(mcp_listener));
             refresh_tray(&handle, !start_lightweight);
             if !start_lightweight {
-                mount_main_window(&handle, false)?;
+                mount_main_window(&handle, WakeAction::SyncOnly)?;
             }
             Ok(())
         })
         .build(context)?;
 
-    app.run(|_app, event| {
+    app.run(move |_app, event| {
         // The last window being destroyed (lightweight mode) must not end the process;
-        // explicit quits (`app.exit`, tray "退出", Cmd+Q) carry an exit code or bypass this.
+        // explicit quits (`app.exit`, tray "退出", Cmd+Q) and in-app updater restarts bypass this.
         if let RunEvent::ExitRequested { api, code, .. } = event {
-            if code.is_none() {
+            if code.is_none() && !allow_exit_for_run.load(Ordering::Acquire) {
                 api.prevent_exit();
             }
         }
@@ -257,7 +281,9 @@ async fn dispatch_ipc<R: Runtime>(
 
     match command.as_str() {
         "enter_lightweight_mcp_mode" => spawn_shell_task(app, release_to_tray),
-        "wake_workbench_from_tray" => spawn_shell_task(app, |app| wake_or_mount(app, false)),
+        "wake_workbench_from_tray" => {
+            spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly))
+        }
         "set_app_runtime_mode" => {
             let mode = payload
                 .get("mode")
@@ -267,7 +293,7 @@ async fn dispatch_ipc<R: Runtime>(
             {
                 spawn_shell_task(app, release_to_tray);
             } else {
-                spawn_shell_task(app, |app| wake_or_mount(app, false));
+                spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly));
             }
         }
         "snapshot_state" => {}
@@ -633,6 +659,34 @@ async fn byok_catalog_models(provider: String, base_url: String) -> Result<Catal
     .map_err(|e| format!("{e:#}"))
 }
 
+/// Checks for a signed desktop update (`check_remote = false` returns `current_version` and any
+/// cached update without touching the network).
+#[tauri::command]
+async fn app_update_check<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ShellState>,
+    check_remote: Option<bool>,
+) -> Result<AppUpdateStatus, String> {
+    app_updater::check(&app, &state.updater_slot, check_remote.unwrap_or(true)).await
+}
+
+/// Downloads, verifies and installs the pending signed update, streaming byte progress to `on_event`.
+#[tauri::command]
+async fn app_update_install(
+    state: State<'_, ShellState>,
+    on_event: Channel<UpdateInstallEvent>,
+) -> Result<UpdateInstallOutcome, String> {
+    app_updater::install_pending(&state.updater_slot, &state.allow_exit, on_event).await
+}
+
+/// Relaunches the desktop application after an in-app update is installed on macOS / Linux.
+#[tauri::command]
+fn app_restart<R: Runtime>(app: AppHandle<R>, state: State<'_, ShellState>) -> Result<(), String> {
+    state.allow_exit.store(true, Ordering::Release);
+    app.request_restart();
+    Ok(())
+}
+
 /// Shell actions may create or destroy windows, which must not happen inside synchronous
 /// event handlers (it deadlocks on Windows), so they always run on a worker thread.
 fn spawn_shell_task<R: Runtime>(
@@ -656,11 +710,11 @@ fn is_desktop_mounted<R: Runtime>(app: &AppHandle<R>) -> bool {
     app.get_webview_window(MAIN_WINDOW_LABEL).is_some()
 }
 
-fn mount_main_window<R: Runtime>(app: &AppHandle<R>, open_mcp_settings: bool) -> tauri::Result<()> {
-    let page = if open_mcp_settings {
-        "index.html?openSettings=mcp"
-    } else {
-        "index.html"
+fn mount_main_window<R: Runtime>(app: &AppHandle<R>, action: WakeAction) -> tauri::Result<()> {
+    let page = match action {
+        WakeAction::SyncOnly => "index.html",
+        WakeAction::OpenMcpSettings => "index.html?openSettings=mcp",
+        WakeAction::CheckForUpdates => "index.html?openSettings=updates",
     };
     let icon = Image::new_owned(
         brand_icon_bitmaps::KEYSTAVE_WINDOW_ICON_RGBA_64.to_vec(),
@@ -701,7 +755,7 @@ fn release_to_tray<R: Runtime>(app: &AppHandle<R>) {
     refresh_tray(app, false);
 }
 
-fn wake_or_mount<R: Runtime>(app: &AppHandle<R>, open_mcp_settings: bool) {
+fn wake_or_mount<R: Runtime>(app: &AppHandle<R>, action: WakeAction) {
     let _ = bridge(app).dispatch_ipc_command("wake_workbench_from_tray", json!({}));
     #[cfg(target_os = "macos")]
     {
@@ -714,14 +768,14 @@ fn wake_or_mount<R: Runtime>(app: &AppHandle<R>, open_mcp_settings: bool) {
             let _ = window.show();
             let _ = window.unminimize();
             let _ = window.set_focus();
-            let _ = window.eval(if open_mcp_settings {
-                OPEN_MCP_SETTINGS_JS
-            } else {
-                SYNC_WEBVIEW_JS
+            let _ = window.eval(match action {
+                WakeAction::SyncOnly => SYNC_WEBVIEW_JS,
+                WakeAction::OpenMcpSettings => OPEN_MCP_SETTINGS_JS,
+                WakeAction::CheckForUpdates => CHECK_UPDATES_FROM_TRAY_JS,
             });
         }
         None => {
-            if let Err(err) = mount_main_window(app, open_mcp_settings) {
+            if let Err(err) = mount_main_window(app, action) {
                 eprintln!("[keystave] window remount error: {err}");
             }
         }
@@ -812,10 +866,15 @@ fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
             if is_desktop_mounted(app) {
                 spawn_shell_task(app.clone(), release_to_tray);
             } else {
-                spawn_shell_task(app.clone(), |app| wake_or_mount(app, false));
+                spawn_shell_task(app.clone(), |app| wake_or_mount(app, WakeAction::SyncOnly));
             }
         }
-        "tray_open_mcp_settings" => spawn_shell_task(app.clone(), |app| wake_or_mount(app, true)),
+        "tray_open_mcp_settings" => spawn_shell_task(app.clone(), |app| {
+            wake_or_mount(app, WakeAction::OpenMcpSettings)
+        }),
+        "tray_check_updates" => spawn_shell_task(app.clone(), |app| {
+            wake_or_mount(app, WakeAction::CheckForUpdates)
+        }),
         "tray_copy_mcp_config" => {
             let state = app.state::<ShellState>();
             copy_text_to_system_clipboard(&mcp_client_config_json(&state));
@@ -902,6 +961,7 @@ mod tests {
     fn mock_shell_app(vault: &std::path::Path) -> tauri::App<MockRuntime> {
         let bridge = Arc::new(TauriHostBridge::open_or_init(vault, 320, 240).expect("bridge"));
         mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(ShellState {
                 bridge,
                 mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".into(),
@@ -911,6 +971,8 @@ mod tests {
                 tray_refresh_pending: AtomicBool::new(true),
                 last_tray_model: Mutex::new(None),
                 relay_streams: Arc::default(),
+                updater_slot: Arc::default(),
+                allow_exit: Arc::new(AtomicBool::new(false)),
             })
             .invoke_handler(tauri::generate_handler![
                 dispatch_ipc,
@@ -925,7 +987,10 @@ mod tests {
                 agent_session_delete,
                 byok_list_models,
                 byok_test_connection,
-                byok_catalog_models
+                byok_catalog_models,
+                app_update_check,
+                app_update_install,
+                app_restart
             ])
             .build(tauri::generate_context!(test = true))
             .expect("mock app")
@@ -1216,6 +1281,26 @@ mod tests {
             reveal_err.to_string().contains("does not exist"),
             "{reveal_err}"
         );
+
+        // In-app updater commands are granted to the main window (`checkRemote: false` is offline).
+        let update_status = get_ipc_response(
+            &main,
+            invoke("app_update_check", json!({ "checkRemote": false })),
+        )
+        .expect("app_update_check allowed for the main window")
+        .deserialize::<AppUpdateStatus>()
+        .expect("AppUpdateStatus");
+        assert_eq!(update_status.current_version, env!("CARGO_PKG_VERSION"));
+        assert!(!update_status.available);
+        let install_err = get_ipc_response(
+            &main,
+            invoke("app_update_install", json!({ "onEvent": "__CHANNEL__:2" })),
+        )
+        .expect_err("install without pending update rejected");
+        assert!(
+            install_err.to_string().contains("no pending update"),
+            "{install_err}"
+        );
     }
 
     #[test]
@@ -1235,6 +1320,16 @@ mod tests {
             denied_rev.is_err(),
             "non-main window must be denied snapshot_revisions by the ACL"
         );
+        for (cmd, body) in [
+            ("app_update_check", json!({ "checkRemote": false })),
+            ("app_update_install", json!({ "onEvent": "__CHANNEL__:1" })),
+            ("app_restart", json!({})),
+        ] {
+            assert!(
+                get_ipc_response(&other, invoke(cmd, body)).is_err(),
+                "non-main window must be denied {cmd} by the ACL"
+            );
+        }
 
         let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
             .build()

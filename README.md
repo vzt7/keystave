@@ -50,8 +50,6 @@ Download the installer for your platform from [**Releases**](https://github.com/
 
 Open **Keystave**. On first launch, choose an existing notes folder or create a new project folder—Keystave mounts it in place (`<project_dir>/.keystave/`), with no account, cloud sign-in, or external database required.
 
-> **macOS note:** If Gatekeeper warns about an unverified developer on first open, allow it in **System Settings → Privacy & Security → Open Anyway**.
-
 ### 2. Create a Project & Capture Reasoning
 
 1. **Open or create a project folder**: Click **`+`** in the top bar to pick any local directory. Existing notes folders mount zero-copy as `sources/` without copying files; empty folders initialize with a scenario preset (general notes, architecture & incident review, research, strategy, or worldbuilding).

@@ -112,8 +112,6 @@ jobs:
           | **Linux** | x64 (`amd64`) | `.deb` / `.rpm` | `keystave-cli-v{v}-x86_64-unknown-linux-gnu.tar.gz` |
           | **Linux** | ARM64 (`aarch64`) | `.deb` / `.rpm` | `keystave-cli-v{v}-aarch64-unknown-linux-gnu.tar.gz` |
 
-          > **macOS First-Launch Note:** If macOS Gatekeeper reports an unverified developer, allow it in **System Settings → Privacy & Security → Open Anyway** or run `xattr -cr /Applications/Keystave.app`.
-          >
           > **Checksums:** Verify downloaded files against `SHA256SUMS.txt` (`shasum -a 256 -c SHA256SUMS.txt --ignore-missing`).
           """
           body = "\n".join(line.removeprefix("          ") for line in header.splitlines())

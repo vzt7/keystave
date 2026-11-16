@@ -1079,6 +1079,18 @@
     border-color: rgba(244, 63, 94, 0.36);
     color: #fecdd3;
   }
+  .ks-tree-ctx-item:disabled,
+  .ks-tree-ctx-item.is-disabled {
+    color: var(--text-faint);
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .ks-tree-ctx-item:disabled:hover,
+  .ks-tree-ctx-item.is-disabled:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--text-faint);
+  }
   .ks-tree-ctx-icon {
     display: inline-flex;
     align-items: center;

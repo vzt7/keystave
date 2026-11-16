@@ -813,6 +813,7 @@ export const I18N_EN: Record<string, string> = {
   "modal.relocatePickBtn": "Relocate Folder…",
   "modal.relocateRemoveBtn": "Remove from List",
   "sidebar.noActiveProjectHint": "No local project directory open",
+  "tree.collapseAll": "Collapse All Folders",
   "tree.sourcesEmptyHint": "No documents yet · Click + or right-click to create",
   "tree.ctxOpen": "Open Document",
   "tree.ctxNewNote": "New Document…",

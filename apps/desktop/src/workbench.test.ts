@@ -5390,11 +5390,24 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
     "sources/interviews",
     "sources/interviews/2026",
   ];
-  const treeExpanded = buildNestedSourceTree(sampleSources, sampleSourceDirs, new Set());
+  // Default empty whitelist keeps all nested subfolders collapsed so opening a large repo stays clean
+  const treeDefaultCollapsed = buildNestedSourceTree(sampleSources, sampleSourceDirs);
   // Root level sorts folders (`empty-drafts`, `interviews`) strictly before root file (`zeta.md`)
   assert.deepEqual(
-    treeExpanded.map((n) => (n.kind === "folder" ? `dir:${n.subDir}:${n.fileCount}` : `file:${n.entry.rel_path}`)),
+    treeDefaultCollapsed.map((n) => (n.kind === "folder" ? `dir:${n.subDir}:${n.fileCount}` : `file:${n.entry.rel_path}`)),
     ["dir:empty-drafts:0", "dir:interviews:2", "file:sources/zeta.md"],
+  );
+  const flatDefaultCollapsed = flattenVisibleSourceTree(treeDefaultCollapsed);
+  assert.deepEqual(
+    flatDefaultCollapsed.map((r) => (r.kind === "folder" ? r.relDir : r.entry.rel_path)),
+    ["sources/empty-drafts", "sources/interviews", "sources/zeta.md"],
+  );
+
+  // Expanding `interviews` and `interviews/2026` via the whitelist reveals nested children
+  const treeExpanded = buildNestedSourceTree(
+    sampleSources,
+    sampleSourceDirs,
+    new Set(["interviews", "interviews/2026"]),
   );
   const flatExpanded = flattenVisibleSourceTree(treeExpanded);
   assert.deepEqual(
@@ -5407,14 +5420,6 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
       "[2]sources/interviews/beta.txt",
       "[1]sources/zeta.md",
     ],
-  );
-
-  // Collapsing `interviews` hides its nested children while keeping `empty-drafts` and `zeta.md` visible
-  const treeCollapsed = buildNestedSourceTree(sampleSources, sampleSourceDirs, new Set(["interviews"]));
-  const flatCollapsed = flattenVisibleSourceTree(treeCollapsed);
-  assert.deepEqual(
-    flatCollapsed.map((r) => (r.kind === "folder" ? r.relDir : r.entry.rel_path)),
-    ["sources/empty-drafts", "sources/interviews", "sources/zeta.md"],
   );
 
   // Auto-expanding ancestor subfolders for an active nested source note
@@ -10379,9 +10384,11 @@ test("sidebar explorer renders compact single-row file items and non-wrapping to
   const prevSnap = wb.SNAP;
   const prevFilter = wb.activeSidebarFolderFilter;
   const prevCollapsed = wb.collapsedSidebarFolders;
+  const prevExpandedSubdirs = wb.expandedSourceSubdirs;
   try {
     wb.activeSidebarFolderFilter = "all";
     wb.collapsedSidebarFolders = new Set();
+    wb.expandedSourceSubdirs = new Set(["interviews"]);
     wb.SNAP = {
       has_active_project: true,
       active_project_id: "demo",
@@ -10421,6 +10428,7 @@ test("sidebar explorer renders compact single-row file items and non-wrapping to
     wb.SNAP = prevSnap;
     wb.activeSidebarFolderFilter = prevFilter;
     wb.collapsedSidebarFolders = prevCollapsed;
+    wb.expandedSourceSubdirs = prevExpandedSubdirs;
   }
 
   const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
@@ -10573,4 +10581,108 @@ test("Signed desktop in-app updater config, HUD DOM, and state machine transitio
   });
   assert.equal(state.phase, "installed");
   assert.equal(shouldShowRibbonUpdateDot(state.phase), true);
+});
+
+test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates per-project state, and disables mutating menu items on cases/ & principles/", async () => {
+  const {
+    autoExpandActiveSourceAncestors,
+    buildTierFolderContextMenuItems,
+    collapseAllExplorerFolders,
+    createDefaultCollapsedSidebarFolders,
+    remapExpandedSourceSubdirsOnMove,
+    renderSidebarExplorerHtml,
+    syncSidebarTreeStateForProject,
+  } = await import("./index.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+
+  const prevSnap = wb.SNAP;
+  const prevFilter = wb.activeSidebarFolderFilter;
+  const prevCollapsed = wb.collapsedSidebarFolders;
+  const prevExpanded = wb.expandedSourceSubdirs;
+  const prevByProject = new Map(wb.sidebarTreeStateByProject);
+  const prevActiveTreeProj = wb.activeSidebarTreeProjectId;
+
+  try {
+    wb.sidebarTreeStateByProject.clear();
+    wb.activeSidebarTreeProjectId = "";
+    wb.activeSidebarFolderFilter = "all";
+
+    // 1. Fresh project defaults: `cases/` and `principles/` start collapsed; `sources/` starts expanded with nested subfolders collapsed
+    assert.deepEqual(Array.from(createDefaultCollapsedSidebarFolders()), ["cases", "principles"]);
+    syncSidebarTreeStateForProject("proj-alpha");
+    wb.SNAP = {
+      has_active_project: true,
+      active_project_id: "proj-alpha",
+      active_file_path: "cases/01-kickoff.md",
+      vault_files: [
+        { id: "01-kickoff", rel_path: "cases/01-kickoff.md", title: "Kickoff", kind: "case" },
+        { id: "p-01", rel_path: "principles/p-01.md", title: "Principle", kind: "principle" },
+        { id: "root-doc", rel_path: "sources/readme.md", title: "Readme", kind: "source" },
+        { id: "deep-doc", rel_path: "sources/research/2026/deep.md", title: "Deep", kind: "source" },
+      ],
+      source_dirs: ["sources/research", "sources/research/2026"],
+      scene: { nodes: [], edges: [] },
+      overview: { recent_mutations: [] },
+    } as unknown as typeof wb.SNAP;
+
+    const initialHtml = renderSidebarExplorerHtml();
+    assert.ok(initialHtml.includes('data-folder-tier="cases" data-folder-collapsed="true"'));
+    assert.ok(initialHtml.includes('data-folder-tier="principles" data-folder-collapsed="true"'));
+    assert.ok(initialHtml.includes('data-folder-tier="sources" data-folder-collapsed="false"'));
+    assert.ok(!initialHtml.includes("01-kickoff.md"), "cases/ items stay hidden while collapsed");
+    assert.ok(initialHtml.includes("readme.md"), "root-level source document is visible");
+    assert.ok(
+      initialHtml.includes('data-source-subdir="research"') &&
+        initialHtml.includes('data-folder-collapsed="true"'),
+      "first-level subfolder row is visible but collapsed",
+    );
+    assert.ok(!initialHtml.includes("deep.md"), "nested source document starts hidden until expanded");
+
+    // 2. Auto-reveal expands only the active file's ancestor chain, and per-project state isolates across switches
+    assert.equal(autoExpandActiveSourceAncestors("sources/research/2026/deep.md"), true);
+    assert.ok(renderSidebarExplorerHtml().includes("deep.md"));
+
+    syncSidebarTreeStateForProject("proj-beta");
+    assert.equal(wb.expandedSourceSubdirs.size, 0, "new project starts with clean collapsed subfolders");
+    assert.equal(wb.collapsedSidebarFolders.has("cases"), true);
+
+    syncSidebarTreeStateForProject("proj-alpha");
+    assert.deepEqual(Array.from(wb.expandedSourceSubdirs), ["research", "research/2026"]);
+
+    // 3. Remapping on folder rename/move and Collapse All
+    const remapped = remapExpandedSourceSubdirsOnMove(
+      wb.expandedSourceSubdirs,
+      "research",
+      "archive/research-v2",
+    );
+    assert.deepEqual(Array.from(remapped), ["archive/research-v2", "archive/research-v2/2026"]);
+
+    collapseAllExplorerFolders();
+    assert.equal(wb.expandedSourceSubdirs.size, 0);
+    assert.deepEqual(Array.from(wb.collapsedSidebarFolders).sort(), ["cases", "principles", "sources"]);
+
+    // 4. Tier folder context menu parity: `cases/` and `principles/` expose the same menu items as `sources/` with mutating items disabled
+    assert.deepEqual(buildTierFolderContextMenuItems("sources"), [
+      { id: "new_note", i18nKey: "tree.ctxNewNote", disabled: false },
+      { id: "new_folder", i18nKey: "tree.ctxNewFolder", disabled: false },
+      { id: "reveal_in_finder", i18nKey: "tree.ctxRevealInFinder", disabled: false },
+    ]);
+    for (const systemTier of ["cases", "principles"] as const) {
+      assert.deepEqual(buildTierFolderContextMenuItems(systemTier), [
+        { id: "new_note", i18nKey: "tree.ctxNewNote", disabled: true },
+        { id: "new_folder", i18nKey: "tree.ctxNewFolder", disabled: true },
+        { id: "reveal_in_finder", i18nKey: "tree.ctxRevealInFinder", disabled: false },
+      ]);
+    }
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.activeSidebarFolderFilter = prevFilter;
+    wb.collapsedSidebarFolders = prevCollapsed;
+    wb.expandedSourceSubdirs = prevExpanded;
+    wb.sidebarTreeStateByProject = prevByProject;
+    wb.activeSidebarTreeProjectId = prevActiveTreeProj;
+  }
+
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+  assert.ok(sidebarCss.includes(".ks-tree-ctx-item.is-disabled"));
 });

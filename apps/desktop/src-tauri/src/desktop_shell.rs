@@ -409,42 +409,63 @@ async fn reveal_in_file_manager(
         .map_err(|e| format!("{e:#}"))?
         .ok_or_else(|| "no active project is open".to_string())?;
 
-    let (target_path, select_entry) = match rel_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "sources")
-    {
-        None => (root, false),
-        Some(rel) => {
-            if let Ok(resolved_file) = keystave_core::Vault::resolve_rel_path_in_root(&root, rel) {
-                if resolved_file.exists() {
-                    (resolved_file, true)
-                } else if rel.starts_with("sources/") {
-                    let (_, abs_dir) = keystave_core::Vault::resolve_source_dir_in_root(&root, rel)
-                        .map_err(|e| format!("{e:#}"))?;
-                    if !abs_dir.exists() {
-                        return Err(format!("path '{rel}' does not exist"));
-                    }
-                    (abs_dir, true)
-                } else {
-                    return Err(format!("path '{rel}' does not exist"));
-                }
-            } else {
-                let (_, abs_dir) = keystave_core::Vault::resolve_source_dir_in_root(&root, rel)
-                    .map_err(|e| format!("{e:#}"))?;
-                if !abs_dir.exists() {
-                    return Err(format!("path '{rel}' does not exist"));
-                }
-                (abs_dir, true)
-            }
-        }
-    };
+    let (target_path, select_entry) = resolve_reveal_target_path(&root, rel_path.as_deref())?;
 
     tauri::async_runtime::spawn_blocking(move || {
         open_in_os_file_manager(&target_path, select_entry)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn resolve_reveal_target_path(
+    root: &std::path::Path,
+    rel_path: Option<&str>,
+) -> Result<(PathBuf, bool), String> {
+    let trimmed = rel_path
+        .map(str::trim)
+        .map(|s| s.trim_matches('/'))
+        .filter(|s| !s.is_empty());
+
+    match trimmed {
+        None | Some("sources") => Ok((root.to_path_buf(), false)),
+        Some(tier @ ("cases" | "principles")) => {
+            let tier_dir = root.join(".keystave").join(tier);
+            if tier_dir.exists() {
+                Ok((tier_dir, false))
+            } else {
+                let ks_dir = root.join(".keystave");
+                if ks_dir.exists() {
+                    Ok((ks_dir, false))
+                } else {
+                    Ok((root.to_path_buf(), false))
+                }
+            }
+        }
+        Some(rel) => {
+            if let Ok(resolved_file) = keystave_core::Vault::resolve_rel_path_in_root(root, rel) {
+                if resolved_file.exists() {
+                    Ok((resolved_file, true))
+                } else if rel.starts_with("sources/") {
+                    let (_, abs_dir) = keystave_core::Vault::resolve_source_dir_in_root(root, rel)
+                        .map_err(|e| format!("{e:#}"))?;
+                    if !abs_dir.exists() {
+                        return Err(format!("path '{rel}' does not exist"));
+                    }
+                    Ok((abs_dir, true))
+                } else {
+                    Err(format!("path '{rel}' does not exist"))
+                }
+            } else {
+                let (_, abs_dir) = keystave_core::Vault::resolve_source_dir_in_root(root, rel)
+                    .map_err(|e| format!("{e:#}"))?;
+                if !abs_dir.exists() {
+                    return Err(format!("path '{rel}' does not exist"));
+                }
+                Ok((abs_dir, true))
+            }
+        }
+    }
 }
 
 fn open_in_os_file_manager(
@@ -1355,5 +1376,40 @@ mod tests {
             assert!(crate::macos_dock_icon::apply_process_name(WINDOW_TITLE));
             assert!(crate::macos_dock_icon::can_decode_icns(APP_ICON_ICNS_BYTES));
         }
+    }
+
+    #[test]
+    fn reveal_target_path_resolves_tier_roots_and_nested_entries() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(".keystave/cases")).expect("cases dir");
+        std::fs::create_dir_all(root.join(".keystave/principles")).expect("principles dir");
+        std::fs::create_dir_all(root.join("research")).expect("research dir");
+        std::fs::write(root.join(".keystave/cases/01-kickoff.md"), "# Case\n").expect("case file");
+
+        assert_eq!(
+            resolve_reveal_target_path(root, None).unwrap(),
+            (root.to_path_buf(), false)
+        );
+        assert_eq!(
+            resolve_reveal_target_path(root, Some("sources")).unwrap(),
+            (root.to_path_buf(), false)
+        );
+        assert_eq!(
+            resolve_reveal_target_path(root, Some("cases")).unwrap(),
+            (root.join(".keystave/cases"), false)
+        );
+        assert_eq!(
+            resolve_reveal_target_path(root, Some("principles/")).unwrap(),
+            (root.join(".keystave/principles"), false)
+        );
+        assert_eq!(
+            resolve_reveal_target_path(root, Some("cases/01-kickoff.md")).unwrap(),
+            (root.join(".keystave/cases/01-kickoff.md"), true)
+        );
+        assert_eq!(
+            resolve_reveal_target_path(root, Some("sources/research")).unwrap(),
+            (root.join("research"), true)
+        );
     }
 }

@@ -26,12 +26,14 @@ import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocMo
 import { openCreateDocumentDialog } from "../editor/createDocModal.ts";
 import {
   buildNestedSourceTree,
+  buildTierFolderContextMenuItems,
   canMoveSourceEntryToDir,
   collectAncestorSourceDirs,
   evaluateSourceExtractionStatus,
   extractVaultFileBasename,
   normalizeSourceSubdir,
   parentSourceSubdir,
+  remapExpandedSourceSubdirsOnMove,
   type SidebarFolderTier,
   type SourceTreeNode,
   toggleSidebarFolderCollapsed,
@@ -44,7 +46,8 @@ interface ContextMenuActionItem {
   icon: string;
   label: string;
   danger?: boolean;
-  onSelect: () => void | Promise<void>;
+  disabled?: boolean;
+  onSelect?: () => void | Promise<void>;
 }
 
 interface ContextMenuDivider {
@@ -89,8 +92,18 @@ function openTreeContextMenuAt(clientX: number, clientY: number, entries: Contex
       htmlParts.push(`<div class="ks-tree-ctx-divider" role="separator"></div>`);
       continue;
     }
+    const isDisabled = Boolean(entry.disabled || !entry.onSelect);
+    if (isDisabled) {
+      htmlParts.push(
+        `<button type="button" class="ks-tree-ctx-item ${entry.danger ? "is-danger" : ""} is-disabled" role="menuitem" aria-disabled="true" disabled>
+          <span class="ks-tree-ctx-icon">${entry.icon}</span>
+          <span class="ks-tree-ctx-label">${escapeHtml(entry.label)}</span>
+        </button>`,
+      );
+      continue;
+    }
     const idx = callbacks.length;
-    callbacks.push(entry.onSelect);
+    callbacks.push(entry.onSelect!);
     htmlParts.push(
       `<button type="button" class="ks-tree-ctx-item ${entry.danger ? "is-danger" : ""}" role="menuitem" data-ctx-idx="${idx}">
         <span class="ks-tree-ctx-icon">${entry.icon}</span>
@@ -166,7 +179,7 @@ export function startInlineTreeCreate(
   if (normParent) {
     const parts = normParent.split("/");
     for (let i = 0; i < parts.length; i++) {
-      wb.collapsedSourceSubdirs.delete(parts.slice(0, i + 1).join("/"));
+      wb.expandedSourceSubdirs.add(parts.slice(0, i + 1).join("/"));
     }
   }
   if (
@@ -265,7 +278,7 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
       hooks.syncWorkspaceUi();
       return;
     }
-    wb.collapsedSourceSubdirs.delete(normalizeSourceSubdir(relDir));
+    wb.expandedSourceSubdirs.add(normalizeSourceSubdir(relDir));
     saveSidebarStateToStorage();
     hooks.syncWorkspaceUi();
     showToast(`sources/${relDir}/`, "FOLDER");
@@ -286,6 +299,18 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
       showToast(error, "ERROR");
       hooks.syncWorkspaceUi();
       return;
+    }
+    if (isFolder) {
+      const nextSubDir = edit.parentDir
+        ? `${edit.parentDir}/${normalizedName}`
+        : normalizedName;
+      wb.expandedSourceSubdirs = remapExpandedSourceSubdirsOnMove(
+        wb.expandedSourceSubdirs,
+        normalizeSourceSubdir(edit.targetRelPath),
+        nextSubDir,
+      );
+      saveSidebarStateToStorage();
+      hooks.syncWorkspaceUi();
     }
     const updatedCitations =
       result && typeof result === "object" && "updated_citations" in result
@@ -342,11 +367,26 @@ export function autoExpandActiveSourceAncestors(activeFilePath: string): boolean
   const ancestors = collectAncestorSourceDirs(activeFilePath);
   let changed = false;
   for (const dir of ancestors) {
-    if (wb.collapsedSourceSubdirs.delete(dir)) {
+    if (!wb.expandedSourceSubdirs.has(dir)) {
+      wb.expandedSourceSubdirs.add(dir);
       changed = true;
     }
   }
   return changed;
+}
+
+export function collapseAllExplorerFolders(): void {
+  wb.expandedSourceSubdirs.clear();
+  wb.collapsedSidebarFolders = new Set<SidebarFolderTier>([
+    "cases",
+    "principles",
+    "sources",
+  ]);
+  saveSidebarStateToStorage();
+  if (typeof document !== "undefined") {
+    hideSidebarHoverTooltip();
+    hooks.syncWorkspaceUi();
+  }
 }
 
 export function renderSidebarExplorerHtml(): string {
@@ -492,10 +532,11 @@ export function renderSidebarExplorerHtml(): string {
           <button type="button" class="tree-inline-action-btn" data-tree-quick="new-folder" data-target-subdir="" title="${escapeHtml(t("tree.ctxNewFolder"))}">${Icons.folderPlus}</button>
         </span>`
       : "";
+    const folderIcon = collapsed ? Icons.folder : Icons.folderOpen;
     return `<li class="tree-group-header tree-folder-row ${tierClass}" data-folder-tier="${tier}" data-folder-collapsed="${collapsed ? "true" : "false"}">
       <span class="tree-folder-left">
         <span class="tree-folder-chevron">${Icons.chevronDown}</span>
-        <span class="tree-folder-icon">${Icons.folder}</span>
+        <span class="tree-folder-icon">${folderIcon}</span>
         <span class="tree-folder-name">${escapeHtml(dirLabel)}</span>
       </span>
       <span class="tree-subfolder-right">
@@ -536,7 +577,7 @@ export function renderSidebarExplorerHtml(): string {
       const nestedTree = buildNestedSourceTree(
         sourceFiles,
         sourceDirs,
-        wb.collapsedSourceSubdirs,
+        wb.expandedSourceSubdirs,
       );
       if (nestedTree.length === 0 && !inlineEdit) {
         rows.push(`<li class="tree-empty-hint">${escapeHtml(t("tree.sourcesEmptyHint"))}</li>`);
@@ -570,30 +611,40 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
         hooks.syncWorkspaceUi();
       };
 
-      if (headerEl.dataset.folderTier === "sources") {
-        headerEl.oncontextmenu = (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          openTreeContextMenuAt(ev.clientX, ev.clientY, [
-            {
-              icon: Icons.plus,
-              label: t("tree.ctxNewNote"),
-              onSelect: () => openCreateDocumentDialog(""),
-            },
-            {
-              icon: Icons.folderPlus,
-              label: t("tree.ctxNewFolder"),
-              onSelect: () => startInlineTreeCreate("new_folder", ""),
-            },
-            { kind: "divider" },
-            {
+      headerEl.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const tier = headerEl.dataset.folderTier as SidebarFolderTier | undefined;
+        if (!tier) return;
+        const specs = buildTierFolderContextMenuItems(tier);
+        const entries: ContextMenuEntry[] = [];
+        for (const spec of specs) {
+          if (spec.id === "reveal_in_finder") {
+            entries.push({ kind: "divider" });
+            entries.push({
               icon: Icons.folderOpen,
-              label: t("tree.ctxRevealInFinder"),
-              onSelect: () => revealInFileManager("sources"),
-            },
-          ]);
-        };
-      }
+              label: t(spec.i18nKey),
+              disabled: spec.disabled,
+              onSelect: spec.disabled ? undefined : () => revealInFileManager(tier),
+            });
+          } else if (spec.id === "new_note") {
+            entries.push({
+              icon: Icons.plus,
+              label: t(spec.i18nKey),
+              disabled: spec.disabled,
+              onSelect: spec.disabled ? undefined : () => openCreateDocumentDialog(""),
+            });
+          } else if (spec.id === "new_folder") {
+            entries.push({
+              icon: Icons.folderPlus,
+              label: t(spec.i18nKey),
+              disabled: spec.disabled,
+              onSelect: spec.disabled ? undefined : () => startInlineTreeCreate("new_folder", ""),
+            });
+          }
+        }
+        openTreeContextMenuAt(ev.clientX, ev.clientY, entries);
+      };
     });
 
   // 2. Quick `+` / `+Folder` action buttons on `sources/` header and subfolder rows
@@ -622,10 +673,10 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
         const subDir = folderEl.dataset.sourceSubdir ?? "";
         if (!subDir) return;
         hideSidebarHoverTooltip();
-        if (wb.collapsedSourceSubdirs.has(subDir)) {
-          wb.collapsedSourceSubdirs.delete(subDir);
+        if (wb.expandedSourceSubdirs.has(subDir)) {
+          wb.expandedSourceSubdirs.delete(subDir);
         } else {
-          wb.collapsedSourceSubdirs.add(subDir);
+          wb.expandedSourceSubdirs.add(subDir);
         }
         saveSidebarStateToStorage();
         hooks.syncWorkspaceUi();
@@ -1040,7 +1091,7 @@ export function initSidebarExplorerInteractions(): void {
             hoverExpandTimer = setTimeout(() => {
               hoverExpandTimer = null;
               if (dirToExpand) {
-                wb.collapsedSourceSubdirs.delete(dirToExpand);
+                wb.expandedSourceSubdirs.add(dirToExpand);
                 saveSidebarStateToStorage();
                 hooks.syncWorkspaceUi();
               }
@@ -1102,6 +1153,25 @@ export function initSidebarExplorerInteractions(): void {
             showToast(error, "ERROR");
             return;
           }
+          wb.collapsedSidebarFolders.delete("sources");
+          if (dropSubDir) {
+            const parts = dropSubDir.split("/");
+            for (let i = 0; i < parts.length; i++) {
+              wb.expandedSourceSubdirs.add(parts.slice(0, i + 1).join("/"));
+            }
+          }
+          if (cand.isFolder) {
+            const oldSub = normalizeSourceSubdir(cand.relPath);
+            const movedBase = extractVaultFileBasename(cand.relPath);
+            const nextSub = dropSubDir ? `${dropSubDir}/${movedBase}` : movedBase;
+            wb.expandedSourceSubdirs = remapExpandedSourceSubdirsOnMove(
+              wb.expandedSourceSubdirs,
+              oldSub,
+              nextSub,
+            );
+          }
+          saveSidebarStateToStorage();
+          hooks.syncWorkspaceUi();
           const updatedCitations =
             result && typeof result === "object" && "updated_citations" in result
               ? Number((result as { updated_citations?: number }).updated_citations ?? 0)
@@ -1194,6 +1264,15 @@ export function initSidebarExplorerInteractions(): void {
           showToast(error, "ERROR");
           return;
         }
+        wb.collapsedSidebarFolders.delete("sources");
+        if (subDir) {
+          const parts = subDir.split("/");
+          for (let i = 0; i < parts.length; i++) {
+            wb.expandedSourceSubdirs.add(parts.slice(0, i + 1).join("/"));
+          }
+        }
+        saveSidebarStateToStorage();
+        hooks.syncWorkspaceUi();
         const count = Array.isArray(result) ? result.length : payload.paths.length;
         showToast(tf("tree.importedFilesToast", { n: count }), "IMPORT");
       });

@@ -6,16 +6,66 @@ import type { SidebarTabId } from "../core/types.ts";
 import { syncCanvasDrawerWidth } from "../drawer/drawerMetrics.ts";
 import { syncStageToggleButtons } from "../drawer/rightDrawer.ts";
 import {
+  createDefaultCollapsedSidebarFolders,
   isSidebarFolderFilter,
   isSidebarFolderTier,
   normalizeSourceSubdir,
+  type SidebarFolderTier,
 } from "./fileTreeModel.ts";
 
 let isResizingSidebar = false;
 
+export function syncSidebarTreeStateForProject(projectId: string): void {
+  const cleanProjId = String(projectId ?? "").trim();
+  if (wb.activeSidebarTreeProjectId) {
+    wb.sidebarTreeStateByProject.set(wb.activeSidebarTreeProjectId, {
+      collapsedFolders: new Set(wb.collapsedSidebarFolders),
+      expandedSourceSubdirs: new Set(wb.expandedSourceSubdirs),
+    });
+  }
+  if (!cleanProjId) {
+    wb.activeSidebarTreeProjectId = "";
+    wb.collapsedSidebarFolders = createDefaultCollapsedSidebarFolders();
+    wb.expandedSourceSubdirs = new Set<string>();
+    return;
+  }
+  if (cleanProjId === wb.activeSidebarTreeProjectId) {
+    return;
+  }
+  wb.activeSidebarTreeProjectId = cleanProjId;
+  const saved = wb.sidebarTreeStateByProject.get(cleanProjId);
+  if (saved) {
+    wb.collapsedSidebarFolders = new Set(saved.collapsedFolders);
+    wb.expandedSourceSubdirs = new Set(saved.expandedSourceSubdirs);
+  } else {
+    wb.collapsedSidebarFolders = createDefaultCollapsedSidebarFolders();
+    wb.expandedSourceSubdirs = new Set<string>();
+    wb.sidebarTreeStateByProject.set(cleanProjId, {
+      collapsedFolders: new Set(wb.collapsedSidebarFolders),
+      expandedSourceSubdirs: new Set(wb.expandedSourceSubdirs),
+    });
+  }
+}
+
 export function saveSidebarStateToStorage() {
   try {
+    if (wb.activeSidebarTreeProjectId) {
+      wb.sidebarTreeStateByProject.set(wb.activeSidebarTreeProjectId, {
+        collapsedFolders: new Set(wb.collapsedSidebarFolders),
+        expandedSourceSubdirs: new Set(wb.expandedSourceSubdirs),
+      });
+    }
     if (typeof window === "undefined" || !window.localStorage) return;
+    const projectTreeStates: Record<
+      string,
+      { collapsedFolders: SidebarFolderTier[]; expandedSourceSubdirs: string[] }
+    > = {};
+    for (const [projId, state] of wb.sidebarTreeStateByProject.entries()) {
+      projectTreeStates[projId] = {
+        collapsedFolders: Array.from(state.collapsedFolders),
+        expandedSourceSubdirs: Array.from(state.expandedSourceSubdirs),
+      };
+    }
     window.localStorage.setItem(
       SIDEBAR_STORAGE_KEY,
       JSON.stringify({
@@ -24,7 +74,8 @@ export function saveSidebarStateToStorage() {
         activeTab: wb.activeSidebarTab,
         folderFilter: wb.activeSidebarFolderFilter,
         collapsedFolders: Array.from(wb.collapsedSidebarFolders),
-        collapsedSourceSubdirs: Array.from(wb.collapsedSourceSubdirs),
+        expandedSourceSubdirs: Array.from(wb.expandedSourceSubdirs),
+        projectTreeStates,
       }),
     );
   } catch {
@@ -43,7 +94,11 @@ export function loadSidebarStateFromStorage() {
       activeTab?: SidebarTabId;
       folderFilter?: unknown;
       collapsedFolders?: unknown[];
-      collapsedSourceSubdirs?: unknown[];
+      expandedSourceSubdirs?: unknown[];
+      projectTreeStates?: Record<
+        string,
+        { collapsedFolders?: unknown[]; expandedSourceSubdirs?: unknown[] }
+      >;
     };
     if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
       setSidebarWidth(parsed.widthPx, false);
@@ -57,14 +112,36 @@ export function loadSidebarStateFromStorage() {
     if (isSidebarFolderFilter(parsed.folderFilter)) {
       wb.activeSidebarFolderFilter = parsed.folderFilter;
     }
+    wb.sidebarTreeStateByProject.clear();
+    wb.activeSidebarTreeProjectId = "";
+    if (parsed.projectTreeStates && typeof parsed.projectTreeStates === "object") {
+      for (const [projId, entry] of Object.entries(parsed.projectTreeStates)) {
+        if (!projId || !entry || typeof entry !== "object") continue;
+        const collapsedFolders = Array.isArray(entry.collapsedFolders)
+          ? new Set(entry.collapsedFolders.filter(isSidebarFolderTier))
+          : createDefaultCollapsedSidebarFolders();
+        const expandedSourceSubdirs = Array.isArray(entry.expandedSourceSubdirs)
+          ? new Set(
+              entry.expandedSourceSubdirs
+                .filter((v): v is string => typeof v === "string")
+                .map((v) => normalizeSourceSubdir(v))
+                .filter(Boolean),
+            )
+          : new Set<string>();
+        wb.sidebarTreeStateByProject.set(projId, {
+          collapsedFolders,
+          expandedSourceSubdirs,
+        });
+      }
+    }
     if (Array.isArray(parsed.collapsedFolders)) {
       wb.collapsedSidebarFolders = new Set(
         parsed.collapsedFolders.filter(isSidebarFolderTier),
       );
     }
-    if (Array.isArray(parsed.collapsedSourceSubdirs)) {
-      wb.collapsedSourceSubdirs = new Set(
-        parsed.collapsedSourceSubdirs
+    if (Array.isArray(parsed.expandedSourceSubdirs)) {
+      wb.expandedSourceSubdirs = new Set(
+        parsed.expandedSourceSubdirs
           .filter((v): v is string => typeof v === "string")
           .map((v) => normalizeSourceSubdir(v))
           .filter(Boolean),

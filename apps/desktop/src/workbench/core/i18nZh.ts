@@ -808,6 +808,7 @@ export const I18N_ZH: Record<string, string> = {
   "modal.relocatePickBtn": "重新定位目录…",
   "modal.relocateRemoveBtn": "从列表移除",
   "sidebar.noActiveProjectHint": "尚未打开本地项目目录",
+  "tree.collapseAll": "全部折叠",
   "tree.sourcesEmptyHint": "暂无文档 · 点击 + 或右键新建",
   "tree.ctxOpen": "打开文档",
   "tree.ctxNewNote": "新建文档…",

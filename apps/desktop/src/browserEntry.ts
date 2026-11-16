@@ -435,8 +435,11 @@ export {
   buildNestedSourceTree,
   buildSidebarChronicleGroups,
   buildSidebarFileTreeGroups,
+  buildTierFolderContextMenuItems,
   canMoveSourceEntryToDir,
   collectAncestorSourceDirs,
+  createDefaultCollapsedSidebarFolders,
+  DEFAULT_COLLAPSED_SIDEBAR_FOLDERS,
   evaluateSourceExtractionStatus,
   extractDateFromSectionHeading,
   extractSectionHeadingByNodeIdFromMarkdown,
@@ -448,6 +451,7 @@ export {
   isSidebarFolderTier,
   normalizeSourceSubdir,
   parentSourceSubdir,
+  remapExpandedSourceSubdirsOnMove,
   resolveEffectiveNodeEventTime,
   resolveVaultFileFolderTier,
   SIDEBAR_FOLDER_TIERS,
@@ -468,10 +472,13 @@ export {
   type SourceFileNode,
   type SourceFolderNode,
   type SourceTreeNode,
+  type TierFolderContextMenuItemSpec,
 } from "./workbench/sidebar/fileTreeModel.ts";
 export {
+  autoExpandActiveSourceAncestors,
   cancelInlineTreeEdit,
   closeTreeContextMenu,
+  collapseAllExplorerFolders,
   isTreeContextMenuOpen,
   pinDocToAgentContext,
   renderSidebarExplorerHtml,
@@ -483,6 +490,7 @@ export {
   setSidebarHoverState,
   setSidebarPinnedState,
   setSidebarWidth,
+  syncSidebarTreeStateForProject,
 } from "./workbench/sidebar/leftSidebar.ts";
 export {
   closeActiveCustomSelect,

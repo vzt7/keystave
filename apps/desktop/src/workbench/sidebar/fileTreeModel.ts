@@ -297,6 +297,44 @@ export function resolveVaultFileFolderTier(
   return "cases";
 }
 
+export const DEFAULT_COLLAPSED_SIDEBAR_FOLDERS: readonly SidebarFolderTier[] = [
+  "cases",
+  "principles",
+];
+
+export function createDefaultCollapsedSidebarFolders(): Set<SidebarFolderTier> {
+  return new Set<SidebarFolderTier>(DEFAULT_COLLAPSED_SIDEBAR_FOLDERS);
+}
+
+export interface TierFolderContextMenuItemSpec {
+  id: "new_note" | "new_folder" | "reveal_in_finder";
+  i18nKey: "tree.ctxNewNote" | "tree.ctxNewFolder" | "tree.ctxRevealInFinder";
+  disabled: boolean;
+}
+
+export function buildTierFolderContextMenuItems(
+  tier: SidebarFolderTier,
+): TierFolderContextMenuItemSpec[] {
+  const canMutateTree = tier === "sources";
+  return [
+    {
+      id: "new_note",
+      i18nKey: "tree.ctxNewNote",
+      disabled: !canMutateTree,
+    },
+    {
+      id: "new_folder",
+      i18nKey: "tree.ctxNewFolder",
+      disabled: !canMutateTree,
+    },
+    {
+      id: "reveal_in_finder",
+      i18nKey: "tree.ctxRevealInFinder",
+      disabled: false,
+    },
+  ];
+}
+
 export function toggleSidebarFolderCollapsed(
   collapsed: ReadonlySet<SidebarFolderTier>,
   tier: SidebarFolderTier,
@@ -470,6 +508,34 @@ export function collectAncestorSourceDirs(relPath: string): string[] {
   return ancestors;
 }
 
+/**
+ * Rewrites expanded `sources/` subdirectory keys when a folder is renamed or moved.
+ */
+export function remapExpandedSourceSubdirsOnMove(
+  expanded: ReadonlySet<string>,
+  oldSubDirRaw: string,
+  newSubDirRaw: string,
+): Set<string> {
+  const oldSub = normalizeSourceSubdir(oldSubDirRaw);
+  const newSub = normalizeSourceSubdir(newSubDirRaw);
+  if (!oldSub || oldSub === newSub) {
+    return new Set(expanded);
+  }
+  const next = new Set<string>();
+  const prefix = `${oldSub}/`;
+  for (const entry of expanded) {
+    if (entry === oldSub) {
+      if (newSub) next.add(newSub);
+    } else if (entry.startsWith(prefix)) {
+      const suffix = entry.slice(oldSub.length);
+      next.add(newSub ? `${newSub}${suffix}` : suffix.replace(/^\/+/, ""));
+    } else {
+      next.add(entry);
+    }
+  }
+  return next;
+}
+
 interface MutableFolderBuilder {
   name: string;
   subDir: string;
@@ -480,11 +546,12 @@ interface MutableFolderBuilder {
 /**
  * Builds a deterministic nested `sources` folder/file tree from `sourceFiles` + `sourceDirs`.
  * Folders sort before files at every depth; empty folders from `sourceDirs` are preserved.
+ * Nested subfolders default to collapsed (`expandedSubdirs` whitelist).
  */
 export function buildNestedSourceTree(
   sourceFiles: readonly VaultFileEntry[],
   sourceDirs: readonly string[] = [],
-  collapsedSubdirs: ReadonlySet<string> = new Set(),
+  expandedSubdirs: ReadonlySet<string> = new Set(),
 ): SourceTreeNode[] {
   const root: MutableFolderBuilder = {
     name: "sources",
@@ -556,7 +623,7 @@ export function buildNestedSourceTree(
         subDir: fb.subDir,
         relDir: `sources/${fb.subDir}`,
         depth,
-        expanded: !collapsedSubdirs.has(fb.subDir),
+        expanded: expandedSubdirs.has(fb.subDir),
         children: childBuilt.nodes,
         fileCount: childBuilt.totalFiles,
       });

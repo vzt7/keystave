@@ -56,10 +56,14 @@ import {
   stepSidebarFolderFilter,
   toggleSidebarChronicleViewMode,
 } from "./sidebar/fileTreeModel.ts";
-import { saveSidebarStateToStorage } from "./sidebar/leftSidebar.ts";
+import {
+  saveSidebarStateToStorage,
+  syncSidebarTreeStateForProject,
+} from "./sidebar/leftSidebar.ts";
 import {
   autoExpandActiveSourceAncestors,
   bindRenderedSidebarExplorerRows,
+  collapseAllExplorerFolders,
   renderSidebarExplorerHtml,
 } from "./sidebar/sidebarExplorer.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
@@ -78,6 +82,7 @@ let lastRenderedVaultFileHeadHtml = "";
 let lastRenderedVaultFileListHtml = "";
 let lastRenderedEntityListHtml = "";
 let lastRenderedMutationListHtml = "";
+let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 
 export function computeHorizontalWheelTranslation(
@@ -213,14 +218,23 @@ export function syncWorkspaceUi() {
     const rootFolderLabel = hasActiveProj
       ? `${fileBaseName(activeProjRoot) || activeProjLabel}/`
       : t("top.noActiveProject");
+    const activeProjId = hasActiveProj ? wb.SNAP.active_project_id || "" : "";
     const activeFilePath = wb.SNAP.active_file_path || "";
-    if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
+    if (activeProjId !== lastTreeProjectId) {
+      lastTreeProjectId = activeProjId;
       lastTreeAutoExpandedFilePath = activeFilePath;
-      autoExpandActiveSourceAncestors(activeFilePath);
+      syncSidebarTreeStateForProject(activeProjId);
+    } else if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
+      lastTreeAutoExpandedFilePath = activeFilePath;
+      const expandedAncestors = autoExpandActiveSourceAncestors(activeFilePath);
       const activeEntry = wb.SNAP.vault_files.find((f) => f.rel_path === activeFilePath);
       const activeTier = resolveVaultFileFolderTier(activeEntry?.kind ?? "", activeFilePath);
+      const uncollapsedTier = wb.collapsedSidebarFolders.delete(activeTier);
       if (wb.activeSidebarFolderFilter !== "all" && wb.activeSidebarFolderFilter !== activeTier) {
         wb.activeSidebarFolderFilter = "all";
+      }
+      if (expandedAncestors || uncollapsedTier) {
+        saveSidebarStateToStorage();
       }
     }
 
@@ -250,13 +264,20 @@ export function syncWorkspaceUi() {
     }
 
     const fileListHeadEl = document.getElementById("vault-file-list-head");
+    const collapseAllBtnHtml =
+      activeDocsViewMode === "files" && hasActiveProj
+        ? `<button type="button" class="tree-inline-action-btn tree-collapse-all-btn" id="tree-collapse-all-btn" title="${escapeHtml(t("tree.collapseAll"))}" aria-label="${escapeHtml(t("tree.collapseAll"))}">${Icons.collapseAll}</button>`
+        : "";
     const headHtmlParts: string[] = [
       `<div class="tree-vault-root" data-project-root="${escapeHtml(activeProjRoot || activeProjLabel)}" title="${escapeHtml(activeProjRoot || activeProjLabel)}">
         <span class="tree-vault-root-left">
           <span class="tree-vault-root-icon">${Icons.folder}</span>
           <span class="tree-vault-root-path">${escapeHtml(rootFolderLabel)}</span>
         </span>
-        <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${wb.SNAP.vault_files.length}</span>
+        <span class="tree-vault-root-right">
+          ${collapseAllBtnHtml}
+          <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${wb.SNAP.vault_files.length}</span>
+        </span>
       </div>`,
     ];
 
@@ -335,10 +356,20 @@ export function syncWorkspaceUi() {
         fileListHeadEl.innerHTML = nextVaultHeadHtml;
         const vaultRootEl = fileListHeadEl.querySelector<HTMLElement>(".tree-vault-root");
         if (vaultRootEl) {
-          vaultRootEl.ondblclick = () => {
+          vaultRootEl.ondblclick = (ev) => {
+            if ((ev.target as HTMLElement | null)?.closest("button")) return;
             if (hasActiveProj) {
               void revealInFileManager();
             }
+          };
+        }
+        const collapseAllBtn = fileListHeadEl.querySelector<HTMLButtonElement>(
+          "#tree-collapse-all-btn",
+        );
+        if (collapseAllBtn) {
+          collapseAllBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            collapseAllExplorerFolders();
           };
         }
         fileListHeadEl.querySelectorAll<HTMLButtonElement>(".tree-scope-pill[data-folder-filter]").forEach((pillEl) => {

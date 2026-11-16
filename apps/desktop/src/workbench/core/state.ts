@@ -33,10 +33,11 @@ import { DEFAULT_CANVAS_THEME_ID } from "../canvas/theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "../canvas/viewDimension.ts";
 import { DRAWER_DEFAULT_WIDTH, type RightDrawerOpenState } from "../drawer/drawerModel.ts";
 import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts";
-import type {
-  SidebarDocsViewMode,
-  SidebarFolderFilter,
-  SidebarFolderTier,
+import {
+  createDefaultCollapsedSidebarFolders,
+  type SidebarDocsViewMode,
+  type SidebarFolderFilter,
+  type SidebarFolderTier,
 } from "../sidebar/fileTreeModel.ts";
 import { createInitialSystemTrayRuntimeState, type SystemTrayRuntimeUiState } from "../tray/trayModel.ts";
 import {
@@ -99,8 +100,13 @@ export class WorkbenchState {
   activeSidebarTab: SidebarTabId = "docs";
   activeSidebarFolderFilter: SidebarFolderFilter = "all";
   activeSidebarDocsViewMode: SidebarDocsViewMode = "files";
-  collapsedSidebarFolders = new Set<SidebarFolderTier>();
-  collapsedSourceSubdirs = new Set<string>();
+  collapsedSidebarFolders = createDefaultCollapsedSidebarFolders();
+  expandedSourceSubdirs = new Set<string>();
+  sidebarTreeStateByProject = new Map<
+    string,
+    { collapsedFolders: Set<SidebarFolderTier>; expandedSourceSubdirs: Set<string> }
+  >();
+  activeSidebarTreeProjectId = "";
   treeInlineEdit: {
     mode: "new_note" | "new_folder" | "rename";
     parentDir: string;

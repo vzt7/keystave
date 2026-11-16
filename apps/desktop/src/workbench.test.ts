@@ -10364,6 +10364,11 @@ test("sidebar explorer renders compact single-row file items and non-wrapping to
     const html = renderSidebarExplorerHtml();
     assert.ok(html.includes('<span class="tree-title">01-kickoff.md</span>'));
     assert.ok(html.includes('<span class="tree-title">cto-sync.md</span>'));
+    assert.ok(
+      !html.includes("mgc_quill_pen_line"),
+      "source documents use the regular document icon instead of the quill pen icon",
+    );
+    assert.ok(html.includes("mgc_document_2_line"));
     assert.ok(!html.includes("tree-path"), "compact .tree-item omits secondary path line");
     assert.ok(!html.includes("tree-meta"), "compact .tree-item renders single-row flex children");
     assert.ok(html.includes('data-doc-title="Long Human Title That Lives In Hover Tooltip"'));
@@ -10397,6 +10402,14 @@ test("sidebar explorer renders compact single-row file items and non-wrapping to
     "folder icons use regular neutral chrome color instead of accent hues",
   );
   assert.ok(!subfolderIconBlock[0].includes("#818cf8"));
+
+  const sourceDocIconBlock = sidebarCss.match(/\.tree-item\.kind-source\s+\.tree-icon\s*\{[^}]*\}/);
+  assert.ok(sourceDocIconBlock, ".tree-item.kind-source .tree-icon rule exists");
+  assert.ok(
+    sourceDocIconBlock[0].includes("color: var(--text-muted)"),
+    "source file icons use regular neutral chrome color instead of indigo accent",
+  );
+  assert.ok(!sourceDocIconBlock[0].includes("#818cf8"));
 });
 
 test("Signed desktop in-app updater config, HUD DOM, and state machine transitions", async () => {

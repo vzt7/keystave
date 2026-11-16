@@ -329,7 +329,7 @@ function renderInlineInputRowHtml(
   initialValue: string,
 ): string {
   const indentPx = 8 + Math.max(1, depth) * 14;
-  const iconSvg = mode === "new_folder" ? Icons.folderPlus : Icons.sourceNote;
+  const iconSvg = mode === "new_folder" ? Icons.folderPlus : Icons.fileText;
   const placeholder =
     mode === "new_folder" ? t("tree.inlineFolderPlaceholder") : t("tree.inlineNotePlaceholder");
   return `<li class="tree-inline-edit-row" style="padding-left: ${indentPx}px" data-inline-mode="${escapeHtml(mode)}">
@@ -372,12 +372,7 @@ export function renderSidebarExplorerHtml(): string {
     const scopedPath = vaultPathLabel(activeProjLabel, f.rel_path);
     const basename = extractVaultFileBasename(f.rel_path);
     const fileNameLabel = basename || f.title || f.rel_path;
-    const iconSvg =
-      f.kind === "principle"
-        ? Icons.scale
-        : isSource
-          ? Icons.sourceNote
-          : Icons.fileText;
+    const iconSvg = f.kind === "principle" ? Icons.scale : Icons.fileText;
     const docNodes = isSource
       ? []
       : snap.scene.nodes.filter(
@@ -586,7 +581,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
               onSelect: () => startInlineTreeCreate("new_note", ""),
             },
             {
-              icon: Icons.sourceNote,
+              icon: Icons.fileText,
               label: t("tree.ctxNewNoteModal"),
               onSelect: () => openCreateDocumentDialog("source", ""),
             },
@@ -654,7 +649,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
             onSelect: () => startInlineTreeCreate("new_note", subDir),
           },
           {
-            icon: Icons.sourceNote,
+            icon: Icons.fileText,
             label: t("tree.ctxNewNoteModal"),
             onSelect: () => openCreateDocumentDialog("source", subDir),
           },
@@ -712,7 +707,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
 
       const entries: ContextMenuEntry[] = [
         {
-          icon: kind === "source" ? Icons.sourceNote : Icons.fileText,
+          icon: Icons.fileText,
           label: t("tree.ctxOpen"),
           onSelect: async () => {
             closeMutationDiffInDrawer();

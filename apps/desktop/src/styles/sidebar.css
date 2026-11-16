@@ -318,10 +318,6 @@
     border-color: rgba(245, 158, 11, 0.38);
     background: rgba(245, 158, 11, 0.06);
   }
-  .tree-item.kind-source.active {
-    border-color: rgba(129, 140, 248, 0.38);
-    background: rgba(129, 140, 248, 0.06);
-  }
   .tree-icon {
     display: inline-flex;
     align-items: center;
@@ -331,6 +327,7 @@
     flex-shrink: 0;
     transition: color 0.14s ease;
   }
+  .tree-item:hover .tree-icon { color: var(--text-secondary); }
   .tree-item.active .tree-icon { color: var(--text-primary); }
   .tree-item.kind-case .tree-icon {
     color: #38bdf8;
@@ -347,11 +344,13 @@
     color: #fbbf24;
   }
   .tree-item.kind-source .tree-icon {
-    color: #818cf8;
+    color: var(--text-muted);
   }
-  .tree-item.kind-source:hover .tree-icon,
+  .tree-item.kind-source:hover .tree-icon {
+    color: var(--text-secondary);
+  }
   .tree-item.kind-source.active .tree-icon {
-    color: #a5b4fc;
+    color: var(--text-primary);
   }
   .tree-title {
     font-size: var(--fs-xs);

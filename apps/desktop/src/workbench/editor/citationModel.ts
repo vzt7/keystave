@@ -93,10 +93,10 @@ export function buildSourceExtractionAgentPrompt(input: SourceExtractionPromptIn
   if (excerpt) {
     const loc = anchor ? `${sourcePath}#${anchor}` : sourcePath;
     return lang === "zh"
-      ? `请将来源随写 \`${loc}\` 中的选中段落提炼为结构化节点，结合当前项目已有的因果文档自动判断归属（支持将不同议题的要点拆分投递到多篇不同的 \`cases/*.md\`，若属于新议题可新建 \`cases/*.md\` 文档），建立因果关联并挂载 \`@source: ${loc}\` 溯源引用：\n\n「${excerpt}」`
+      ? `请将文档 \`${loc}\` 中的选中段落提炼为结构化节点，结合当前项目已有的因果脉络自动判断归属（支持将不同议题的要点拆分投递到多篇不同的 \`cases/*.md\`，若属于新议题可新建 \`cases/*.md\`），建立因果关联并挂载 \`@source: ${loc}\` 溯源引用：\n\n「${excerpt}」`
       : `Extract the selected passage from \`${loc}\` into structured nodes, automatically determining the target \`cases/*.md\` document(s) (splitting points across multiple \`cases/*.md\` files by topic or creating a new case document if needed), wiring causal edges, and attaching \`@source: ${loc}\` citations:\n\n"${excerpt}"`;
   }
   return lang === "zh"
-    ? `请读取来源随写 \`${sourcePath}\` 并将其核心要点提炼为结构化节点，结合当前项目已有的因果文档自动判断每个要点的归属（支持将同一篇随写里的不同要点拆分投递到多篇不同的 \`cases/*.md\`，若属于新议题可新建 \`cases/*.md\` 文档），建立因果关联并挂载 \`@source\` 溯源引用。`
-    : `Read the source note \`${sourcePath}\` and extract its key points into structured nodes, automatically determining the target \`cases/*.md\` document for each topic (splitting points across multiple \`cases/*.md\` files or creating a new case document if needed), wiring causal edges, and attaching \`@source\` citations.`;
+    ? `请读取文档 \`${sourcePath}\` 并将其核心要点提炼为结构化节点，结合当前项目已有的因果脉络自动判断每个要点的归属（支持将同一篇文档里的不同要点拆分投递到多篇不同的 \`cases/*.md\`，若属于新议题可新建 \`cases/*.md\`），建立因果关联并挂载 \`@source\` 溯源引用。`
+    : `Read the document \`${sourcePath}\` and extract its key points into structured nodes, automatically determining the target \`cases/*.md\` document for each topic (splitting points across multiple \`cases/*.md\` files or creating a new case document if needed), wiring causal edges, and attaching \`@source\` citations.`;
 }

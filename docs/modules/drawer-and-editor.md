@@ -211,12 +211,11 @@ It also expands the drawer on the document view (leaving `preview` mode), marks 
 
 ## 9. Create-document modal
 
-[`createDocModal.ts`](../../apps/desktop/src/workbench/editor/createDocModal.ts) wires `#create-doc-modal` (markup and layout: [hud-shell.md](hud-shell.md)), opened by `#new-case-btn` and `#new-source-btn`.
+[`createDocModal.ts`](../../apps/desktop/src/workbench/editor/createDocModal.ts) wires `#create-doc-modal` (markup and layout: [hud-shell.md](hud-shell.md)), the unified dialog for creating user Markdown documents (`sources/`), opened via `openCreateDocumentDialog(parentDir)` from `#new-source-btn`, Explorer folder `+` buttons, and Explorer context menus.
 
-- Switching the kind (`[data-doc-kind-tab]`) resets the title and slug defaults, swaps the hint and submit label (创建文档 / Create Document, 创建随写 / Create Note) and shows the source-only fields (linked case, body).
-- Defaults come from `createDocDefaults` (`createDocModel.ts`), dated by the local calendar (`localDateString`): a case is `<date> 关键决策与因果复盘 #<n>` / `<date> Case Review #<n>` with slug `<date>-case-<n>` (`<date>-case` if cleared), a source `<date> 随写与会议原始记录 #<n>` / `<date> Field & Meeting Note #<n>` with slug `<date>-note-<n>` (`<date>-field-note` if cleared).
-- The slug follows the title until edited: lowercase ASCII words when there are at least 3 characters of them, else `<date>-<kind>-<n>`. `#new-doc-path-preview` shows `<project>/<cases|sources>/<slug>.md`, without the `<project>/` part while the snapshot names no project (`vaultPathLabel`; the mutation diff labels paths the same way).
-- Submit calls `create_markdown_file` (case: then centers the camera on the new territory) or `create_source_file`, then opens the drawer on the document view. The source payload comes from `buildCreateSourcePayload` (`createDocModel.ts`) and names the linked case; the host writes `content` as the whole file, so a typed first note is sent there inside a full note (the title heading, a `cases/<id>.md` line for the linked case, the note under a `<date> 原始记录` heading), and without one `content` is left out and the host writes its template.
+- Defaults come from `createDocDefaults` (`createDocModel.ts`), dated by the local calendar (`localDateString`): `<date> 新建文档 #<n>` / `<date> Document #<n>` with slug `<date>-doc-<n>` (`<date>-doc` if cleared).
+- The slug follows `#new-doc-title` until edited: lowercase ASCII words when there are at least 3 characters of them, else `<date>-doc-<n>`. `#new-doc-path-preview` shows `<projectLabel>/sources/[<parentDir>/]<slug>.md` via `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), ...)`, without the `<projectLabel>/` prefix when no project is open.
+- Submit calls `create_source_file` with the payload from `buildCreateSourcePayload` (`createDocModel.ts`) and opens the right drawer on the document view: when `#new-doc-body` has text, `content` is written as `# <title>\n\n<body>\n`; when left blank, `content` is omitted so the host writes its heading template. Structured causal cases (`cases/*.md`) are created and maintained by AI extraction, Cmd+K capture, or MCP rather than manual user authoring.
 
 ## 10. Code map
 

@@ -276,8 +276,8 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
       role: "agent",
       htmlBody:
         wb.currentLang === "zh"
-          ? `<p>已将本次探讨保存至来源随写 <code>${escapeHtml(relPath)}</code>。您可随时在其中自由补充，并将核心结论提炼为节点。</p>`
-          : `<p>Archived this discussion as a free-form source note at <code>${escapeHtml(relPath)}</code>.</p>`,
+          ? `<p>已将本次探讨保存至文档 <code>${escapeHtml(relPath)}</code>。可随时继续补充，并将核心结论提炼为画布节点。</p>`
+          : `<p>Saved this discussion to document <code>${escapeHtml(relPath)}</code>.</p>`,
       followUps: [
         {
           kind: "open_doc",

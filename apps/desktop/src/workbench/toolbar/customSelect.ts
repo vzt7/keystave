@@ -229,7 +229,6 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     "project-select",
     "tray-project-select",
     "whatif-pivot-select",
-    "new-doc-linked-case",
     "lang-select",
     "settings-layout-select",
     "settings-edge-intensity-select",

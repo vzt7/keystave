@@ -293,8 +293,8 @@ export async function runSourceExtractionViaAgent(opts?: {
       role: "agent",
       htmlBody:
         wb.currentLang === "zh"
-          ? `<p>当前项目尚无来源随写文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 随写</b> 创建自由随写。</p>`
-          : `<p>No source manuscript found in <code>sources/*.md</code> yet.</p>`,
+          ? `<p>当前项目尚无文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 新建文档</b> 创建。</p>`
+          : `<p>No document found in <code>sources/*.md</code> yet.</p>`,
     });
     return;
   }
@@ -372,7 +372,7 @@ export async function runSourceExtractionViaAgent(opts?: {
     })),
     {
       kind: "open_doc",
-      label: wb.currentLang === "zh" ? "查看原随写" : "Open source note",
+      label: wb.currentLang === "zh" ? "查看原文档" : "Open source document",
       value: sourceFile.rel_path,
     },
   ];

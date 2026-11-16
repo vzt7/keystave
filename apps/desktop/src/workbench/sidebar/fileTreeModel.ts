@@ -706,12 +706,12 @@ export function evaluateSourceExtractionStatus(
       badgeClass: "is-source-unextracted",
       badgeText: { zh: "待提炼", en: "Unextracted" },
       tooltipText: {
-        zh: "自由随写与参考资料 · 尚未提炼为画布节点（打开后可选中段落提炼）",
-        en: "Free-form Source Note · Not yet extracted into canvas nodes",
+        zh: "项目文档 · 尚未提炼为画布节点（打开后可选中段落或整篇提炼）",
+        en: "Document · Not yet extracted into canvas nodes",
       },
       bannerText: {
-        zh: "尚未提炼为节点 · 可选中段落或点击右侧按钮提炼至目标文档",
-        en: "Not extracted yet · Select text or click Extract to create a node",
+        zh: "尚未提炼为节点 · 可选中段落或点击右侧按钮提炼至脉络卷宗",
+        en: "Not extracted yet · Select text or click Extract to create nodes",
       },
     };
   }
@@ -740,11 +740,11 @@ export function evaluateSourceExtractionStatus(
       badgeClass: "is-source-updated",
       badgeText: { zh: `有更新 · @${citedCount}`, en: `Updated · @${citedCount}` },
       tooltipText: {
-        zh: `随写已更新（待同步提炼）· 已被关联文档引用 ${citedCount} 处`,
-        en: `Source note updated since last extraction · Cited by ${citedCount} nodes`,
+        zh: `文档已更新（待同步提炼）· 已被脉络卷宗引用 ${citedCount} 处`,
+        en: `Document updated since last extraction · Cited by ${citedCount} nodes`,
       },
       bannerText: {
-        zh: `随写内容已更新 · 建议继续提炼或同步至关联文档（已引用 ${citedCount} 处）`,
+        zh: `文档内容已更新 · 建议继续提炼同步至脉络卷宗（已引用 ${citedCount} 处）`,
         en: `Updated since last extraction · Re-extract to sync (${citedCount} citations)`,
       },
     };
@@ -757,12 +757,12 @@ export function evaluateSourceExtractionStatus(
     badgeClass: "is-source-ref",
     badgeText: { zh: `已提炼 · ${citedCount}`, en: `@${citedCount}` },
     tooltipText: {
-      zh: `已提炼为画布节点 · 被文档引用 ${citedCount} 处（不在画布直接展开）`,
-      en: `Free-form Source Note · Cited by ${citedCount} nodes`,
+      zh: `已提炼为画布节点 · 被脉络卷宗引用 ${citedCount} 处`,
+      en: `Document · Cited by ${citedCount} nodes`,
     },
     bannerText: {
-      zh: `已提炼 ${citedCount} 处节点 · 自由随写（不在画布中直接展开）`,
-      en: `Extracted into ${citedCount} nodes · Free-form writing (excluded from canvas)`,
+      zh: `已提炼 ${citedCount} 处节点至画布脉络`,
+      en: `Extracted into ${citedCount} canvas nodes`,
     },
   };
 }

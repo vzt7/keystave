@@ -413,23 +413,20 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 **Dialog switches** (`segmented-track` + `segmented-slider` + `segmented-tab`): `.ks-doc-kind-switch`, `.ks-settings-nav-track`, `.ks-proj-theme-tabs` and `.ks-byok-scope-switcher` share one look.
 - Track: `#060608`, 1px `#1c1c23`, 8px radius, 3px padding.
 - Slider: `#14141a`, 1px `#282833`, 6px radius, shadow `0 2px 8px rgba(0,0,0,0.5)`.
-- Tabs: `7px 12px`, 12–12.5px, `#9696a3`, hover `#d4d4df`, active `#f4f4f8` (600 in the settings and scenario tabs).
-- The doc-kind tabs carry a 6px tier dot (case sky, source indigo) at 0.45 opacity that goes to full opacity, scales to 1.15 and gains an 8px glow when active. Tier identity is never a colored tab border.
+- Tabs: `7px 12px`, 12–12.5px, `#9696a3`, hover `#d4d4df`, active `#f4f4f8` (600 in the settings and scenario tabs). Tier identity is never a colored tab border.
 
 **HUD switches**: the stage toggle (`.stage-mode-segmented`), the drawer's view switch (`#drawer-view-seg`) and the dock tabs (`#bottom-dock-tabs`) have no track; their 5px-radius slider is `#1c1b19` (stage, drawer) or a solid `#121218` with a faint white border (dock).
 
-**Motion.** Every slider moves with `transform: translate3d(...)` on `cubic-bezier(0.22, 1, 0.36, 1)` (0.24s; 0.26s for the doc-kind slider):
-- Equal-width tabs use a fixed step selected by an attribute: `#create-doc-modal[data-doc-modal-kind="source"]` moves the doc-kind slider by `translate3d(calc(100% + 4px), 0, 0)`, as does `data-byok-scope-view="project"`; `data-active-settings-tab`, `data-active-theme-tab` and `data-active-stage-tab` step in multiples of `translate3d(100%, 0, 0)`.
+**Motion.** Every slider moves with `transform: translate3d(...)` on `cubic-bezier(0.22, 1, 0.36, 1)` (0.24s):
+- Equal-width tabs use a fixed step selected by an attribute: `data-byok-scope-view="project"` moves the scope slider by `translate3d(calc(100% + 4px), 0, 0)`; `data-active-settings-tab`, `data-active-theme-tab` and `data-active-stage-tab` step in multiples of `translate3d(100%, 0, 0)`.
 - Variable-width tabs are measured: `computeDrawerSegSliderStyle` reads the active button's `offsetLeft` / `offsetWidth`, and `syncDrawerViewSegSlider` / `syncBottomDockTabSlider` write `--seg-slider-x` / `--seg-slider-w` or `--dock-slider-x` / `--dock-slider-w`, which drive `translate3d` and `width`.
 - The dock's active summary slot and panel enter with `@keyframes ksDockHorizontalSwitchIn` (from opacity 0 and `translate3d(6px, 0, 0)`, 0.2s).
-
-**Field collapse** (`.ks-doc-source-collapse > .ks-doc-source-collapse-inner`): the create-document modal's source-only fields. Closed: `display: grid; grid-template-rows: 0fr`, opacity 0, `translateY(-4px)`, `margin-top: -14px`, no pointer events. `#create-doc-modal[data-doc-modal-kind="source"]` (or `.open`) sets `1fr`, opacity 1 and no offset over 0.26s (opacity 0.22s). The inner element has `min-height: 0; overflow: hidden`.
 
 ### Inputs
 
 **`text-input`** (`.ks-form-field > input / select / textarea`): `#060608`, 1px `#1e1e26`, `#f4f4f8` text, 13.5px, 8px radius, `8.5px 11px`; placeholders `#6c6a64`. Focus sets `#0c0c10`, a `#30303d` border and a 3px halo `rgba(244, 244, 248, 0.06)`. Textareas are at least 76px tall with line height 1.6.
 
-**`input-affix-group`** (`.ks-input-affix-wrap`): one well holding the path prefix (`#new-doc-path-prefix`, `<project_id>/cases/` or `<project_id>/sources/`), the borderless `#new-doc-slug` input (mono 12.5px) and the `.md` suffix. Prefix and suffix are mono 12px `#70707c` on a 2% white wash, split off by 1px `#1c1c23` dividers. The well takes the focus style of `text-input`. No colored path pill floats above the input.
+**`input-affix-group`** (`.ks-input-affix-wrap`): one well holding the path prefix (`#new-doc-path-prefix`, `<projectLabel>/sources/[<parentDir>/]`), the borderless `#new-doc-slug` input (mono 12.5px) and the `.md` suffix. Prefix and suffix are mono 12px `#70707c` on a 2% white wash, split off by 1px `#1c1c23` dividers. The well takes the focus style of `text-input`. No colored path pill floats above the input.
 
 ### Selects and menus
 

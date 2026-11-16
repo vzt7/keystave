@@ -1,27 +1,16 @@
-// Defaults of the create-document dialog (`#create-doc-modal`), dated on the local calendar.
+// Defaults and payload builders for the create-document dialog (`#create-doc-modal`), dated on the local calendar.
 import type { LangCode } from "../core/types.ts";
 
-export type CreateDocKind = "case" | "source";
-
-/** The prefilled title and slug for the `count`-th document of `kind`, and the slug used when the field is cleared. */
+/** The prefilled title and slug for the `count`-th project document, and the slug used when the field is cleared. */
 export function createDocDefaults(
-  kind: CreateDocKind,
   lang: LangCode,
   today: string,
   count: number,
 ): { title: string; slug: string; fallbackSlug: string } {
-  if (kind === "source") {
-    return {
-      title:
-        lang === "zh" ? `${today} 随写与会议原始记录 #${count}` : `${today} Field & Meeting Note #${count}`,
-      slug: `${today}-note-${count}`,
-      fallbackSlug: `${today}-field-note`,
-    };
-  }
   return {
-    title: lang === "zh" ? `${today} 关键决策与因果复盘 #${count}` : `${today} Case Review #${count}`,
-    slug: `${today}-case-${count}`,
-    fallbackSlug: `${today}-case`,
+    title: lang === "zh" ? `${today} 新建文档 #${count}` : `${today} Document #${count}`,
+    slug: `${today}-doc-${count}`,
+    fallbackSlug: `${today}-doc`,
   };
 }
 
@@ -47,13 +36,13 @@ export function vaultPathLabel(projectLabel: string | null | undefined, relPath:
   return projectLabel ? `${projectLabel}/${relPath}` : relPath;
 }
 
-/** What the source tab of the dialog submits. */
+/** What `#create-doc-modal` (or Save as Document) submits. */
 export interface CreateSourceInput {
   slug: string;
   title: string;
   /** The local date, `YYYY-MM-DD`. */
   today: string;
-  /** The optional first note, as typed. */
+  /** The optional initial body text, as typed. */
   body: string;
   linkedCaseId?: string;
   /** Optional relative subfolder under `sources/` (e.g. `"research/notes"`). */
@@ -61,9 +50,8 @@ export interface CreateSourceInput {
 }
 
 /**
- * The `create_source_file` payload of the dialog's source tab. The host writes `content` as the
- * whole file, so a typed first note travels inside a full note: the title, the linked case and the
- * note under a dated heading. Without a note, `content` is left out and the host writes its template.
+ * Builds the `create_source_file` payload. When `body` is provided, writes a clean Markdown document
+ * starting with `# <title>`; when omitted, leaves `content` out so the host writes its blank heading template.
  */
 export function buildCreateSourcePayload(input: CreateSourceInput): {
   source_id: string;
@@ -81,7 +69,7 @@ export function buildCreateSourcePayload(input: CreateSourceInput): {
   return {
     source_id: input.slug,
     title: input.title,
-    ...(body ? { content: `# ${input.title}\n\n${linkLine}## ${input.today} 原始记录\n\n${body}\n` } : {}),
+    ...(body ? { content: `# ${input.title}\n\n${linkLine}${body}\n` } : {}),
     ...(input.linkedCaseId ? { linked_case_id: input.linkedCaseId } : {}),
     ...(parentDir ? { parent_dir: parentDir } : {}),
   };

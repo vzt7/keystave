@@ -182,11 +182,11 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
             : "PRINCIPLES"
           : vf.kind === "source"
             ? wb.currentLang === "zh"
-              ? "来源随写"
-              : "SOURCE NOTE"
+              ? "项目文档"
+              : "DOCUMENT"
             : wb.currentLang === "zh"
-              ? "核心文档"
-              : "DOCUMENT";
+              ? "脉络卷宗"
+              : "CASE";
       const totalLabel = isSource
         ? wb.currentLang === "zh"
           ? `${citedCount} 引用`
@@ -220,11 +220,11 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
               <span class="proj-doc-node-text">${
                 isSource
                   ? wb.currentLang === "zh"
-                    ? "自由随写手稿 · 可提炼为节点"
-                    : "Free-writing source note"
+                    ? "Markdown 文档 · 可随时提炼为画布节点"
+                    : "Markdown document · Extractable to canvas"
                   : wb.currentLang === "zh"
-                    ? "暂无节点 · 点击进入编辑"
-                    : "No nodes yet · Click to edit"
+                    ? "暂无节点"
+                    : "No nodes yet"
               }</span>
             </div>`;
 
@@ -238,19 +238,19 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
             : `+${moreCount} more nodes`
           : isSource
             ? wb.currentLang === "zh"
-              ? "自由随写与参考资料"
-              : "SOURCE NOTE"
+              ? "项目文档"
+              : "DOCUMENT"
             : vf.kind === "principle"
               ? wb.currentLang === "zh"
                 ? "经验与原则沉淀"
                 : "PRINCIPLE"
               : wb.currentLang === "zh"
-                ? "文档节点分组"
-                : "DOCUMENT";
+                ? "脉络卷宗分组"
+                : "CASE";
       const footerCtaText = isSource
         ? wb.currentLang === "zh"
-          ? "打开随写 →"
-          : "Open Note →"
+          ? "打开文档 →"
+          : "Open Document →"
         : wb.currentLang === "zh"
           ? "定位至画布 →"
           : "Locate →";

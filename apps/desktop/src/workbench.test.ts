@@ -1026,13 +1026,13 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
       ),
   );
 
-  // 4. Workbench HUD exposes epistemic funnel attributes, buttons, and unified document creation dialog
+  // 4. Workbench HUD exposes single "+ 新建文档" button and streamlined `#create-doc-modal` (no manual case creation UI)
   const html = INDEX_HTML;
   assert.ok(html.includes('id="new-source-btn"'));
+  assert.equal(html.includes('id="new-case-btn"'), false);
   assert.ok(html.includes('id="create-doc-modal"'));
-  assert.ok(html.includes('data-unified-doc-dialog="case,source"'));
-  assert.ok(html.includes('data-doc-kind-tab="case"'));
-  assert.ok(html.includes('data-doc-kind-tab="source"'));
+  assert.equal(html.includes("data-doc-kind-tab="), false);
+  assert.equal(html.includes('id="new-doc-linked-case"'), false);
   assert.ok(html.includes('class="ks-input-affix-wrap"'));
   assert.ok(html.includes('id="new-doc-path-prefix"'));
 });
@@ -8790,15 +8790,15 @@ test("HUD dates follow the local calendar, not UTC (PIT-35)", async (t) => {
   }
 
   // The create-document defaults are dated by the caller's local day; no fixed year or sample slug.
-  assert.deepEqual(createDocDefaults("case", "en", "2027-01-02", 3), {
-    title: "2027-01-02 Case Review #3",
-    slug: "2027-01-02-case-3",
-    fallbackSlug: "2027-01-02-case",
+  assert.deepEqual(createDocDefaults("en", "2027-01-02", 3), {
+    title: "2027-01-02 Document #3",
+    slug: "2027-01-02-doc-3",
+    fallbackSlug: "2027-01-02-doc",
   });
-  assert.deepEqual(createDocDefaults("source", "zh", "2027-01-02", 1), {
-    title: "2027-01-02 随写与会议原始记录 #1",
-    slug: "2027-01-02-note-1",
-    fallbackSlug: "2027-01-02-field-note",
+  assert.deepEqual(createDocDefaults("zh", "2027-01-02", 1), {
+    title: "2027-01-02 新建文档 #1",
+    slug: "2027-01-02-doc-1",
+    fallbackSlug: "2027-01-02-doc",
   });
   for (const [file, pattern] of [
     ["workbench/editor/createDocModal.ts", /localDateString\(\)/],

@@ -578,12 +578,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
             {
               icon: Icons.plus,
               label: t("tree.ctxNewNote"),
-              onSelect: () => startInlineTreeCreate("new_note", ""),
-            },
-            {
-              icon: Icons.fileText,
-              label: t("tree.ctxNewNoteModal"),
-              onSelect: () => openCreateDocumentDialog("source", ""),
+              onSelect: () => openCreateDocumentDialog(""),
             },
             {
               icon: Icons.folderPlus,
@@ -611,7 +606,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
         const action = btn.dataset.treeQuick;
         const subDir = btn.dataset.targetSubdir ?? "";
         if (action === "new-note") {
-          startInlineTreeCreate("new_note", subDir);
+          openCreateDocumentDialog(subDir);
         } else if (action === "new-folder") {
           startInlineTreeCreate("new_folder", subDir);
         }
@@ -646,12 +641,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
           {
             icon: Icons.plus,
             label: t("tree.ctxNewNote"),
-            onSelect: () => startInlineTreeCreate("new_note", subDir),
-          },
-          {
-            icon: Icons.fileText,
-            label: t("tree.ctxNewNoteModal"),
-            onSelect: () => openCreateDocumentDialog("source", subDir),
+            onSelect: () => openCreateDocumentDialog(subDir),
           },
           {
             icon: Icons.folderPlus,
@@ -738,7 +728,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
           {
             icon: Icons.plus,
             label: t("tree.ctxNewSiblingNote"),
-            onSelect: () => startInlineTreeCreate("new_note", parentSub),
+            onSelect: () => openCreateDocumentDialog(parentSub),
           },
           {
             icon: Icons.edit,
@@ -789,11 +779,11 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
             : "PRINCIPLES"
           : rawKind === "source"
             ? wb.currentLang === "zh"
-              ? "来源随写"
-              : "SOURCE NOTE"
+              ? "项目文档"
+              : "DOCUMENT"
             : wb.currentLang === "zh"
-              ? "核心文档"
-              : "DOCUMENT";
+              ? "脉络卷宗"
+              : "CASE";
       const chips = (el.dataset.tipChips ?? "")
         .split("|")
         .map((c) => c.trim())
@@ -881,7 +871,7 @@ export function initSidebarExplorerInteractions(): void {
         {
           icon: Icons.plus,
           label: t("tree.ctxNewNote"),
-          onSelect: () => startInlineTreeCreate("new_note", ""),
+          onSelect: () => openCreateDocumentDialog(""),
         },
         {
           icon: Icons.folderPlus,

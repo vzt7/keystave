@@ -94,8 +94,7 @@
       <section class="sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
         <div class="sidebar-section-header" data-overflow-x="scroll-hidden">
           <span class="ks-sidebar-action-group">
-            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><span data-i18n="sidebar.newSource">+ 随写</span></button>
-            <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><span data-i18n="sidebar.newDoc">+ 文档</span></button>
+            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建文档 (sources/*.md)"><span data-i18n="sidebar.newSource">+ 新建文档</span></button>
             <button type="button" class="ks-sidebar-action-btn tree-view-mode-btn" id="sidebar-chronicle-toggle-btn" data-docs-view-mode="chronicle" aria-pressed="false" title="开启 / 关闭时间流视图（按时间倒序浏览全项目节点）">
               <svg class="ks-svg-icon" width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
               <span data-i18n="sidebar.viewChronicle">时间流</span>
@@ -1670,64 +1669,44 @@
     </div>
   </div>
 
-  <!-- Unified Create Case / Source Document Modal (#create-doc-modal) -->
-  <div class="ks-modal-backdrop" id="create-doc-modal" data-unified-doc-dialog="case,source" data-doc-modal-kind="case">
+  <!-- Create Document Modal (#create-doc-modal) -->
+  <div class="ks-modal-backdrop" id="create-doc-modal">
     <form class="ks-modal-card" id="create-doc-form">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
           <span class="ks-modal-title" id="create-doc-modal-title" data-i18n="modal.newDocTitle">新建文档</span>
-          <span class="ks-modal-subtitle" id="create-doc-kind-hint" data-i18n="modal.caseHint">自动提取关键节点与关联，并在画布中生成可视化脉络图</span>
+          <span class="ks-modal-subtitle" id="create-doc-kind-hint" data-i18n="modal.sourceHint">在项目文件夹中创建普通 Markdown 文档，后续可随时将重点提炼至画布脉络</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-doc-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
 
-      <div class="ks-doc-kind-switch" role="tablist">
-        <span class="ks-doc-kind-slider" aria-hidden="true"></span>
-        <button type="button" class="ks-doc-kind-tab active" data-doc-kind-tab="case">
-          <i class="kind-dot"></i>
-          <span data-i18n="modal.kindCaseTab">结构化文档</span>
-        </button>
-        <button type="button" class="ks-doc-kind-tab" data-doc-kind-tab="source">
-          <i class="kind-dot"></i>
-          <span data-i18n="modal.kindSourceTab">自由随写与资料</span>
-        </button>
-      </div>
-
       <label class="ks-form-field">
         <span data-i18n="modal.docTitleLabel">文档标题</span>
-        <input type="text" id="new-doc-title" placeholder="例如：2026 Q4 核心方案推演与风险评估" required />
+        <input type="text" id="new-doc-title" data-i18n-placeholder="modal.docTitlePlaceholder" placeholder="例如：会议记录与方案梳理" required />
       </label>
 
       <label class="ks-form-field">
         <span class="ks-form-field-head">
           <span data-i18n="modal.docSlugLabel">保存路径</span>
-          <span class="ks-path-preview-pill" id="new-doc-path-preview">proj-2025-venture/cases/2026-q4-strategy.md</span>
+          <span class="ks-path-preview-pill" id="new-doc-path-preview">sources/doc.md</span>
         </span>
         <div class="ks-input-affix-wrap">
-          <span class="ks-input-prefix" id="new-doc-path-prefix">proj-2025-venture/cases/</span>
-          <input type="text" id="new-doc-slug" placeholder="2026-q4-strategy" required />
+          <span class="ks-input-prefix" id="new-doc-path-prefix">sources/</span>
+          <input type="text" id="new-doc-slug" placeholder="meeting-notes" required />
           <span class="ks-input-suffix">.md</span>
         </div>
       </label>
 
-      <div class="ks-doc-source-collapse" id="new-doc-source-fields">
-        <div class="ks-doc-source-collapse-inner">
-          <label class="ks-form-field">
-            <span data-i18n="modal.docLinkedCaseLabel">关联目标文档</span>
-            <select id="new-doc-linked-case"></select>
-          </label>
-          <label class="ks-form-field">
-            <span data-i18n="modal.docSourceBodyLabel">初始随写或原始记录（可选）</span>
-            <textarea id="new-doc-body" rows="3" placeholder="直接在此随手记录会议纪要、访谈原话或未提炼的想法…"></textarea>
-          </label>
-        </div>
-      </div>
+      <label class="ks-form-field">
+        <span data-i18n="modal.docSourceBodyLabel">初始内容（可选）</span>
+        <textarea id="new-doc-body" rows="3" data-i18n-placeholder="modal.docSourceBodyPlaceholder" placeholder="可直接在此输入初始内容，留空则创建空白文档…"></textarea>
+      </label>
 
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-doc-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
-        <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn"><span id="submit-doc-modal-label" data-i18n="modal.createCaseBtn">创建文档</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn"><span id="submit-doc-modal-label" data-i18n="modal.createDocBtn">创建文档</span></button>
       </div>
     </form>
   </div>

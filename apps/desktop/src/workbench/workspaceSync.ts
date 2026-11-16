@@ -147,7 +147,6 @@ export function syncWorkspaceUi() {
 
   for (const btnId of [
     "new-source-btn",
-    "new-case-btn",
     "top-reveal-project-btn",
     "top-copy-summary-btn",
   ]) {

@@ -32,11 +32,9 @@ function setCreateProjectInitFieldsVisible(visible: boolean): void {
     initFieldsEl.hidden = !visible;
   }
   const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-  const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
   const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
   const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
   if (nameInput) nameInput.disabled = !visible;
-  if (idInput) idInput.disabled = !visible;
   if (descInput) descInput.disabled = !visible;
   if (modeSelect) modeSelect.disabled = !visible;
 }
@@ -231,11 +229,10 @@ export function wireCreateProjectModal(): void {
   const cancelProjModalBtn = document.getElementById("cancel-project-modal-btn");
   const createProjForm = document.getElementById("create-project-form") as HTMLFormElement | null;
   const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-  const newProjIdInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
   const newProjDescInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
   const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
 
-  [newProjNameInput, newProjIdInput, newProjDescInput].forEach((inp) => {
+  [newProjNameInput, newProjDescInput].forEach((inp) => {
     inp?.addEventListener("input", () => {
       wb.createProjFieldsManuallyEdited = true;
     });
@@ -338,21 +335,19 @@ export function wireCreateProjectModal(): void {
         return;
       }
 
-      const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
       const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
       const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
       const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
 
-      const project_id = idInput?.value.trim() || `proj-${Date.now()}`;
       const name = nameInput?.value.trim() || "Keystave Project";
       const mode = modeSelect?.value || "universal_core";
       const description =
         descInput?.value.trim() || "Multi-document bi-temporal causal project";
-      const targetPath = inspection?.path || `/browser-projects/${project_id}`;
+      const fallbackToken = Math.random().toString(16).slice(2, 8);
+      const targetPath = inspection?.path || `/browser-projects/proj-${fallbackToken}`;
 
       const { error } = await callIpcResult("open_or_init_project_directory", {
         path: targetPath,
-        project_id,
         name,
         mode,
         description,

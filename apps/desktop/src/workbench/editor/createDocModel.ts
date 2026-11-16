@@ -25,9 +25,26 @@ export function createDocDefaults(
   };
 }
 
-/** `relPath` as shown to the user: under the active project's id, or bare when no project is known. */
-export function vaultPathLabel(projectId: string | null | undefined, relPath: string): string {
-  return projectId ? `${projectId}/${relPath}` : relPath;
+/** Human-facing label for the active project (`ProjectSummary.name`, falling back to `active_project_id`). */
+export function activeProjectDisplayLabel(
+  snap:
+    | {
+        active_project_id?: string | null;
+        projects?: ReadonlyArray<{ project_id: string; name?: string }>;
+      }
+    | null
+    | undefined,
+): string {
+  const pid = (snap?.active_project_id ?? "").trim();
+  if (!pid) return "";
+  const match = snap?.projects?.find((p) => p.project_id === pid);
+  const name = match?.name?.trim();
+  return name || pid;
+}
+
+/** `relPath` as shown to the user: under the active project's display label, or bare when no project is open. */
+export function vaultPathLabel(projectLabel: string | null | undefined, relPath: string): string {
+  return projectLabel ? `${projectLabel}/${relPath}` : relPath;
 }
 
 /** What the source tab of the dialog submits. */

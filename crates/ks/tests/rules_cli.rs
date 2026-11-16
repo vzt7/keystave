@@ -35,8 +35,8 @@ fn init_workspace(tmp: &TempDir) -> (PathBuf, PathBuf) {
     (ks_home, vault)
 }
 
-fn add_project(tmp: &TempDir, ks_home: &Path, project_id: &str) {
-    let root = tmp.path().join(project_id);
+fn add_project(tmp: &TempDir, ks_home: &Path, dir_name: &str) -> String {
+    let root = tmp.path().join(dir_name);
     let out = Command::new(env!("CARGO_BIN_EXE_keystave"))
         .env("KEYSTAVE_HOME", ks_home)
         .arg("init")
@@ -48,6 +48,7 @@ fn add_project(tmp: &TempDir, ks_home: &Path, project_id: &str) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    keystave_core::resolve_vault_project_id_from_root(&root)
 }
 
 fn stdout(out: &Output) -> String {
@@ -63,10 +64,11 @@ fn stdout(out: &Output) -> String {
 fn rules_print_a_marked_block_for_the_active_project() {
     let tmp = TempDir::new().unwrap();
     let (ks_home, vault) = init_workspace(&tmp);
+    let vault_pid = keystave_core::resolve_vault_project_id_from_root(&vault);
     let printed = stdout(&keystave(&["rules"], &ks_home, &vault));
     assert!(printed.starts_with(RULES_BEGIN_MARKER), "{printed}");
     assert!(printed.trim_end().ends_with(RULES_END_MARKER));
-    assert!(printed.contains("`vault`"), "{printed}");
+    assert!(printed.contains(&format!("`{vault_pid}`")), "{printed}");
     assert!(printed.contains("switch_project: false"));
 }
 
@@ -74,20 +76,21 @@ fn rules_print_a_marked_block_for_the_active_project() {
 fn rules_target_a_named_project_and_refuse_unknown_ones() {
     let tmp = TempDir::new().unwrap();
     let (ks_home, vault) = init_workspace(&tmp);
-    add_project(&tmp, &ks_home, "proj-api");
+    let api_pid = add_project(&tmp, &ks_home, "proj-api");
+    assert!(api_pid.starts_with("proj-api-"), "got {api_pid}");
 
     let printed = stdout(&keystave(
-        &["rules", "--project", "proj-api"],
+        &["rules", "--project", &api_pid],
         &ks_home,
         &vault,
     ));
-    assert!(printed.contains("`proj-api`"));
+    assert!(printed.contains(&format!("`{api_pid}`")));
 
     let refused = keystave(&["rules", "--project", "proj-missing"], &ks_home, &vault);
     assert!(!refused.status.success());
     let err = String::from_utf8_lossy(&refused.stderr);
     assert!(err.contains("Unknown project `proj-missing`"), "{err}");
-    assert!(err.contains("proj-api"), "{err}");
+    assert!(err.contains(&api_pid), "{err}");
 }
 
 #[test]

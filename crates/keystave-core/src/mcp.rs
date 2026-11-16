@@ -409,22 +409,34 @@ pub fn handle_rpc_value_with_options(
 }
 
 pub fn sanitize_project_slug(raw: &str, fallback: &str) -> String {
-    let clean: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
+    let mut clean = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for c in raw.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            clean.push(c.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !clean.is_empty() {
+            clean.push('-');
+            prev_dash = true;
+        }
+    }
     let trimmed = clean.trim_matches('-');
     if trimmed.is_empty() {
         fallback.to_string()
     } else {
         trimmed.to_string()
     }
+}
+
+/// Generates an internal unique `project_id` (`<ascii-slug-prefix>-<6-char-hex>`, or
+/// `proj-<6-char-hex>` when `folder_name` contains no ASCII alphanumeric characters).
+pub fn generate_unique_project_id(folder_name: &str) -> String {
+    let raw_prefix = sanitize_project_slug(folder_name, "proj");
+    let prefix: String = raw_prefix.chars().take(24).collect();
+    let prefix = prefix.trim_end_matches('-');
+    let prefix = if prefix.is_empty() { "proj" } else { prefix };
+    let rand_hex = &uuid::Uuid::new_v4().simple().to_string()[..6];
+    format!("{prefix}-{rand_hex}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -571,19 +583,37 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("project");
-    let default_id = sanitize_project_slug(folder_name, "project");
+    let default_id = generate_unique_project_id(folder_name);
     let mut summary = read_project_summary(&canon_path, &default_id, folder_name);
 
+    let meta_path = canon_path.join(".keystave").join("project.json");
+    let has_explicit_meta_id = meta_path.is_file() && summary.project_id != default_id;
+
     let mut entries = read_registered_projects_in_home(ks_home);
-    if let Some(existing) = entries
-        .iter_mut()
-        .find(|e| paths_match(&e.path, &canon_str))
+    if let Some(idx) = entries
+        .iter()
+        .position(|e| paths_match(&e.path, &canon_str))
     {
-        summary.project_id = existing.project_id.clone();
-        existing.path = canon_str.clone();
-        existing.name = summary.name.clone();
-        existing.mode = summary.mode.clone();
-        existing.description = summary.description.clone();
+        let desired_id = if has_explicit_meta_id {
+            let candidate = sanitize_project_slug(&summary.project_id, &entries[idx].project_id);
+            let taken_elsewhere = entries
+                .iter()
+                .enumerate()
+                .any(|(i, e)| i != idx && e.project_id == candidate);
+            if taken_elsewhere {
+                entries[idx].project_id.clone()
+            } else {
+                candidate
+            }
+        } else {
+            entries[idx].project_id.clone()
+        };
+        entries[idx].project_id = desired_id.clone();
+        entries[idx].path = canon_str.clone();
+        entries[idx].name = summary.name.clone();
+        entries[idx].mode = summary.mode.clone();
+        entries[idx].description = summary.description.clone();
+        summary.project_id = desired_id;
         summary.root_path = canon_str;
         write_registered_projects_in_home(ks_home, &entries)?;
         return Ok(summary);
@@ -596,8 +626,9 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
         unique_id = format!("{base_id}-{suffix}");
         suffix += 1;
     }
-    if unique_id != summary.project_id && canon_path.join(".keystave").is_dir() {
-        let meta_path = canon_path.join(".keystave").join("project.json");
+    if (unique_id != summary.project_id || !meta_path.is_file())
+        && canon_path.join(".keystave").is_dir()
+    {
         let meta = json!({
             "project_id": unique_id,
             "name": summary.name,
@@ -1568,7 +1599,11 @@ mod workspace_resolution_tests {
         Vault::init(&proj_a).expect("init proj_a");
 
         let summary = register_project_in_home(&ks_home, &proj_a).expect("register");
-        assert_eq!(summary.project_id, "notes-a");
+        let pid = summary.project_id.clone();
+        assert!(
+            pid.starts_with("notes-a-") && pid.len() == "notes-a-".len() + 6,
+            "expected notes-a-<6hex>, got {pid}"
+        );
         assert!(!summary.path_missing);
 
         let moved_a = tmp.path().join("notes-a-moved");
@@ -1579,14 +1614,24 @@ mod workspace_resolution_tests {
         assert!(listed_missing[0].path_missing);
         assert_eq!(listed_missing[0].name, "notes-a");
 
-        let relocated = relocate_project_in_home(&ks_home, "notes-a", &moved_a).expect("relocate");
+        let relocated = relocate_project_in_home(&ks_home, &pid, &moved_a).expect("relocate");
         assert!(!relocated.path_missing);
 
-        assert!(remove_project_from_home(&ks_home, "notes-a").expect("remove from list"));
+        assert!(remove_project_from_home(&ks_home, &pid).expect("remove from list"));
         assert!(list_projects_in_home(&ks_home, None).is_empty());
         assert!(
             moved_a.join(".keystave/project.json").is_file(),
             "removing from registry never deletes project files on disk"
+        );
+
+        let cjk_dir = tmp.path().join("读书笔记");
+        Vault::init(&cjk_dir).expect("init cjk_dir");
+        let cjk_summary = register_project_in_home(&ks_home, &cjk_dir).expect("register cjk");
+        assert!(
+            cjk_summary.project_id.starts_with("proj-")
+                && cjk_summary.project_id.len() == "proj-".len() + 6,
+            "pure CJK directory name should generate proj-<6hex>, got {}",
+            cjk_summary.project_id
         );
     }
 }

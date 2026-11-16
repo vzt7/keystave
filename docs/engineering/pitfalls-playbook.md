@@ -81,7 +81,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-05] A path shown without its project, or IPC given a project-prefixed path
 - **Cause**: Each project is an isolated vault: a bare `cases/<slug>.md` is ambiguous to the user, while IPC resolves `rel_path` against the active project root.
-- **Rule**: Show documents as `<active_project_id>/<rel_path>` (new-document path preview, sidebar tooltips and `data-scoped-path`, tab tooltip, overview cards); pass IPC the bare `rel_path` (`data-rel-path`) ([hud-shell.md](../modules/hud-shell.md), [storage-and-schema.md](../architecture/storage-and-schema.md)).
+- **Rule**: Show documents under the active project's display label via `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), relPath)` (new-document path preview, `data-scoped-path`, tab tooltip, overview cards); pass IPC the bare `rel_path` (`data-rel-path`) ([hud-shell.md](../modules/hud-shell.md), [storage-and-schema.md](../architecture/storage-and-schema.md)).
 - **Guard**: `workbench.test.ts` "Sidebar local directory filter pills and zero-indent flat file list (Option C)".
 
 ### [PIT-07] A shadow jumps instead of fading

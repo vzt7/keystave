@@ -7,7 +7,12 @@ import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { closeActiveCustomSelect, refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import { localDateString } from "../../lib/localDate.ts";
-import { buildCreateSourcePayload, createDocDefaults, vaultPathLabel } from "./createDocModel.ts";
+import {
+  activeProjectDisplayLabel,
+  buildCreateSourcePayload,
+  createDocDefaults,
+  vaultPathLabel,
+} from "./createDocModel.ts";
 
 let openCreateDocumentDialogImpl: ((kind: "case" | "source", parentDir?: string) => void) | null =
   null;
@@ -55,7 +60,7 @@ export function wireCreateDocModal(): void {
   const syncDocPathPreview = () => {
     const { fallbackSlug } = createDocDefaults(activeDocModalKind, wb.currentLang, localDateString(), 1);
     const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallbackSlug);
-    const projId = wb.SNAP?.active_project_id;
+    const projLabel = activeProjectDisplayLabel(wb.SNAP);
     const subDir = activeDocModalKind === "source" ? wb.pendingCreateDocParentDir : "";
     const prefix =
       activeDocModalKind === "source"
@@ -64,10 +69,10 @@ export function wireCreateDocModal(): void {
           : "sources"
         : "cases";
     if (docPathPrefix) {
-      docPathPrefix.textContent = vaultPathLabel(projId, `${prefix}/`);
+      docPathPrefix.textContent = vaultPathLabel(projLabel, `${prefix}/`);
     }
     if (docPathPreview) {
-      docPathPreview.textContent = vaultPathLabel(projId, `${prefix}/${slug}.md`);
+      docPathPreview.textContent = vaultPathLabel(projLabel, `${prefix}/${slug}.md`);
     }
   };
 
@@ -196,7 +201,7 @@ export function wireCreateDocModal(): void {
       const { fallbackSlug } = createDocDefaults(activeDocModalKind, wb.currentLang, dateStr, 1);
       const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallbackSlug);
       const title = docTitleInput?.value.trim() || slug;
-      const projId = wb.SNAP?.active_project_id;
+      const projLabel = activeProjectDisplayLabel(wb.SNAP);
       createDocModal.classList.remove("open");
 
       if (activeDocModalKind === "source") {
@@ -219,12 +224,12 @@ export function wireCreateDocModal(): void {
         );
         expandRightDrawer({ view: "doc" });
         const relOut = parentDir ? `sources/${parentDir}/${slug}.md` : `sources/${slug}.md`;
-        showToast(vaultPathLabel(projId, relOut), "SOURCE");
+        showToast(vaultPathLabel(projLabel, relOut), "SOURCE");
       } else {
         await callIpc("create_markdown_file", { case_id: slug, title });
         expandRightDrawer({ view: "doc" });
         centerCameraOnTerritory(slug);
-        showToast(vaultPathLabel(projId, `cases/${slug}.md`), "NEW DOC");
+        showToast(vaultPathLabel(projLabel, `cases/${slug}.md`), "NEW DOC");
       }
     };
   }

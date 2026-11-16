@@ -10,7 +10,7 @@ import {
 } from "../core/dom.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import { vaultPathLabel } from "../editor/createDocModel.ts";
+import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
 import { expandRightDrawer } from "./rightDrawer.ts";
 
 export function closeMutationDiffInDrawer() {
@@ -62,7 +62,7 @@ export async function openMutationDiffInDrawer(mutationId: string) {
   const metaEl = document.getElementById("diff-mut-meta");
   if (metaEl) {
     const docTitle = formatDocHumanTitle(mut.file_path);
-    const pathLabel = vaultPathLabel(wb.SNAP.active_project_id, mut.file_path);
+    const pathLabel = vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), mut.file_path);
     const fileLabel = docTitle && docTitle !== mut.file_path ? `${docTitle} (${pathLabel})` : pathLabel;
     const formattedTime = formatMutationDateTime(mut.created_at);
     metaEl.textContent = formattedTime

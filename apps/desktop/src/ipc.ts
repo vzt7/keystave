@@ -724,11 +724,6 @@ export class KeystaveWorkbenchIpcClient {
       return this.invokeFn<ProjectDirectoryInspection>("inspect_project_directory", { path });
     }
     const baseName = path.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || "project";
-    const slug =
-      `proj-${baseName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")}` || "proj-workspace";
     return {
       path,
       exists: true,
@@ -736,18 +731,16 @@ export class KeystaveWorkbenchIpcClient {
       has_keystave_dir: false,
       existing_source_count: 0,
       suggested_name: baseName,
-      suggested_project_id: slug,
       already_registered_project_id: null,
     };
   }
 
   /**
-   * IPC 13c: `open_or_init_project_directory({ path, name?, project_id?, mode?, description? })`
+   * IPC 13c: `open_or_init_project_directory({ path, name?, mode?, description? })`
    */
   public async openOrInitProjectDirectory(params: {
     path: string;
     name?: string;
-    project_id?: string;
     mode?: string;
     description?: string;
   }): Promise<WorkbenchHudSnapshot> {

@@ -22,6 +22,7 @@ import { wb } from "../core/state.ts";
 import type { VaultFileEntry } from "../core/types.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
 import { openCreateDocumentDialog } from "../editor/createDocModal.ts";
 import {
   buildNestedSourceTree,
@@ -355,7 +356,7 @@ export function renderSidebarExplorerHtml(): string {
     return `<li class="tree-empty-hint">${escapeHtml(t("sidebar.noActiveProjectHint"))}</li>`;
   }
 
-  const activeProjId = snap.active_project_id || "";
+  const activeProjLabel = activeProjectDisplayLabel(snap);
   const activeFilter = wb.activeSidebarFolderFilter;
   const inlineEdit = wb.treeInlineEdit;
 
@@ -368,7 +369,7 @@ export function renderSidebarExplorerHtml(): string {
     }
     const isActive = f.rel_path === snap.active_file_path;
     const isSource = f.kind === "source" || f.rel_path.startsWith("sources/");
-    const scopedPath = activeProjId ? `${activeProjId}/${f.rel_path}` : f.rel_path;
+    const scopedPath = vaultPathLabel(activeProjLabel, f.rel_path);
     const basename = extractVaultFileBasename(f.rel_path);
     const fileNameLabel = basename || f.title || f.rel_path;
     const iconSvg =

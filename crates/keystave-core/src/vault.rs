@@ -626,7 +626,7 @@ impl Vault {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("project");
-        let default_pid = crate::mcp::sanitize_project_slug(folder_name, "project");
+        let default_pid = crate::mcp::generate_unique_project_id(folder_name);
         let default_project_meta = serde_json::to_string_pretty(&serde_json::json!({
             "project_id": default_pid,
             "name": folder_name,

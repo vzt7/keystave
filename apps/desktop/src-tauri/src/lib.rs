@@ -1017,7 +1017,13 @@ mod tests {
             )
             .expect("open_or_init_project_directory");
         assert_eq!(opened["has_active_project"], true);
-        assert_eq!(opened["active_project_id"], "my-notes");
+        let my_notes_pid = opened["active_project_id"]
+            .as_str()
+            .expect("active_project_id");
+        assert!(
+            my_notes_pid.starts_with("my-notes-") && my_notes_pid.len() == "my-notes-".len() + 6,
+            "expected my-notes-<6hex>, got {my_notes_pid}"
+        );
         assert!(
             !proj_dir.join(".keystave/cases/01-kickoff.md").exists(),
             "existing notes folder must not receive starter kickoff case"
@@ -1341,6 +1347,7 @@ mod tests {
             .dispatch_ipc_command("set_viewport_dimension", json!({ "dimension": "3d" }))
             .expect("ipc 1");
         assert_eq!(r1["active_dimension"], "3d");
+        let venture_pid = keystave_core::resolve_vault_project_id_from_root(&proj_venture);
 
         let r2 = bridge
             .dispatch_ipc_command(
@@ -1504,17 +1511,20 @@ mod tests {
                 }),
             )
             .expect("ipc 11 open_or_init_project_directory");
-        assert_eq!(r11["active_project_id"], "proj-sci-fi");
+        let sci_fi_pid = r11["active_project_id"]
+            .as_str()
+            .expect("active_project_id");
+        assert!(
+            sci_fi_pid.starts_with("proj-sci-fi-") && sci_fi_pid.len() == "proj-sci-fi-".len() + 6,
+            "expected proj-sci-fi-<6hex>, got {sci_fi_pid}"
+        );
         assert!(r11["projects"].as_array().unwrap().len() >= 2);
         assert!(proj_sci_fi.join(".keystave/cases/01-kickoff.md").is_file());
 
         let r12 = bridge
-            .dispatch_ipc_command(
-                "switch_project",
-                json!({ "project_id": "proj-2025-venture" }),
-            )
+            .dispatch_ipc_command("switch_project", json!({ "project_id": venture_pid }))
             .expect("ipc 12 switch_project");
-        assert_eq!(r12["active_project_id"], "proj-2025-venture");
+        assert_eq!(r12["active_project_id"], venture_pid);
 
         let r13 = bridge
             .dispatch_ipc_command(
@@ -1664,7 +1674,7 @@ mod tests {
 
         // Switching to another project inherits the Global BYOK config automatically
         let r19 = bridge
-            .dispatch_ipc_command("switch_project", json!({ "project_id": "proj-sci-fi" }))
+            .dispatch_ipc_command("switch_project", json!({ "project_id": sci_fi_pid }))
             .expect("ipc 19 switch_project inherits global byok");
         assert_eq!(r19["byok"]["project_override_enabled"], false);
         assert_eq!(r19["byok"]["effective_config"]["model"], "gpt-4o-mini");
@@ -1693,10 +1703,7 @@ mod tests {
 
         // Switching back to `proj-2025-venture` still uses the Global BYOK config (`gpt-4o-mini`)
         let r21 = bridge
-            .dispatch_ipc_command(
-                "switch_project",
-                json!({ "project_id": "proj-2025-venture" }),
-            )
+            .dispatch_ipc_command("switch_project", json!({ "project_id": venture_pid }))
             .expect("ipc 21 switch_project keeps global default");
         assert_eq!(r21["byok"]["project_override_enabled"], false);
         assert_eq!(r21["byok"]["effective_config"]["model"], "gpt-4o-mini");

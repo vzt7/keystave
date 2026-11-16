@@ -159,6 +159,7 @@ fn mutating_paths_bump_their_domain_revisions() {
     r = next;
 
     // 7. Project creation & switching bumps all domains
+    let first_pid = wb.snapshot_state().expect("snap").active_project_id;
     let second_dir = ws.path().join("proj-second");
     wb.open_or_init_project_directory(
         &second_dir,
@@ -175,7 +176,7 @@ fn mutating_paths_bump_their_domain_revisions() {
     assert!(next.tray > r.tray);
     r = next;
 
-    wb.switch_project("proj-first").expect("switch_project");
+    wb.switch_project(&first_pid).expect("switch_project");
     let next = wb.snapshot_revisions().expect("revisions");
     assert!(next.scene > r.scene);
     assert!(next.files > r.files);

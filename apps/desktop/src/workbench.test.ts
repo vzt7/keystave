@@ -5102,6 +5102,7 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
   assert.equal(indexHtml.includes('id="new-proj-mode-hint-bar"'), false);
+  assert.equal(indexHtml.includes('id="new-proj-id"'), false);
   assert.equal(indexHtml.includes('id="new-proj-git-exclude-row"'), false);
   assert.equal(indexHtml.includes('id="new-proj-git-exclude-cb"'), false);
   assert.equal(indexHtml.includes('id="ai-convert-sources-btn"'), false);
@@ -5514,7 +5515,6 @@ test("Colocated directory mounting and Explorer IPC client rewrite @source citat
 
   await client.openOrInitProjectDirectory({
     path: "/Users/alice/ColocatedNotes",
-    project_id: "colocated-notes",
     name: "Colocated Notes",
     mode: "universal_core",
     description: "Zero-copy colocated folder",
@@ -8763,7 +8763,7 @@ test("HUD dates follow the local calendar, not UTC (PIT-35)", async (t) => {
 
 test("writes with no target stay empty instead of using a sample id or the first node (PIT-37)", async () => {
   const { addedNodeIds, buildAgentNoteSource, distilledPrincipleId } = await import("./workbench/agent/agentWriteModel.ts");
-  const { vaultPathLabel } = await import("./workbench/editor/createDocModel.ts");
+  const { activeProjectDisplayLabel, vaultPathLabel } = await import("./workbench/editor/createDocModel.ts");
   const { resolveWhatIfFormPivot } = await import("./diffAndWhatIf.ts");
 
   // Save as Note links the open case, else none (the host decides), never a sample case.
@@ -8785,7 +8785,15 @@ test("writes with no target stay empty instead of using a sample id or the first
   assert.equal(distilledPrincipleId("Upserted 1 node(s) into q4-plan"), null);
   assert.equal(distilledPrincipleId(undefined), null);
 
-  // Paths show no invented project when the snapshot names none.
+  // Paths show the human-facing project name (never raw `<slug>-<6hex>` when name exists) and no invented project when empty.
+  assert.equal(
+    activeProjectDisplayLabel({
+      active_project_id: "proj-8f3a2c",
+      projects: [{ project_id: "proj-8f3a2c", name: "个人主库" }],
+    }),
+    "个人主库",
+  );
+  assert.equal(activeProjectDisplayLabel({ active_project_id: "", projects: [] }), "");
   assert.equal(vaultPathLabel("proj-a", "cases/x.md"), "proj-a/cases/x.md");
   assert.equal(vaultPathLabel("", "cases/x.md"), "cases/x.md");
   assert.equal(vaultPathLabel(undefined, "sources/"), "sources/");

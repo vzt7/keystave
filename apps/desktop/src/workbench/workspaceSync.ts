@@ -41,6 +41,7 @@ import type { RuntimeSnapshot } from "./core/types.ts";
 import { formatTimelineItemSummary, renderAeonTimelineRuler } from "./dock/timeline.ts";
 import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
+import { activeProjectDisplayLabel, vaultPathLabel } from "./editor/createDocModel.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
@@ -207,11 +208,11 @@ export function syncWorkspaceUi() {
 
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
-    const activeProjId = wb.SNAP.active_project_id || "";
+    const activeProjLabel = activeProjectDisplayLabel(wb.SNAP);
     const activeProjRoot =
       activeProjEntry?.root_path || wb.SNAP.active_project_root || "";
     const rootFolderLabel = hasActiveProj
-      ? `${fileBaseName(activeProjRoot) || activeProjId}/`
+      ? `${fileBaseName(activeProjRoot) || activeProjLabel}/`
       : t("top.noActiveProject");
     const activeFilePath = wb.SNAP.active_file_path || "";
     if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
@@ -251,7 +252,7 @@ export function syncWorkspaceUi() {
 
     const fileListHeadEl = document.getElementById("vault-file-list-head");
     const headHtmlParts: string[] = [
-      `<div class="tree-vault-root" data-project-root="${escapeHtml(activeProjRoot || activeProjId)}" title="${escapeHtml(activeProjRoot || activeProjId)}">
+      `<div class="tree-vault-root" data-project-root="${escapeHtml(activeProjRoot || activeProjLabel)}" title="${escapeHtml(activeProjRoot || activeProjLabel)}">
         <span class="tree-vault-root-left">
           <span class="tree-vault-root-icon">${Icons.folder}</span>
           <span class="tree-vault-root-path">${escapeHtml(rootFolderLabel)}</span>
@@ -424,7 +425,10 @@ export function syncWorkspaceUi() {
   const tabTitleEl = document.getElementById("active-tab-filename");
   if (tabTitleEl) {
     const docHumanTitle = formatDocHumanTitle(wb.SNAP.active_file_path);
-    const fullScopedPath = `${wb.SNAP.active_project_id}/${wb.SNAP.active_file_path}`;
+    const fullScopedPath = vaultPathLabel(
+      activeProjectDisplayLabel(wb.SNAP),
+      wb.SNAP.active_file_path,
+    );
     tabTitleEl.textContent = docHumanTitle
       ? `${docHumanTitle} · ${wb.SNAP.active_file_path}`
       : fullScopedPath;

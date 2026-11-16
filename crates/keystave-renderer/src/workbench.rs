@@ -76,7 +76,6 @@ pub struct ProjectDirectoryInspection {
     pub has_keystave_dir: bool,
     pub existing_source_count: usize,
     pub suggested_name: String,
-    pub suggested_project_id: String,
     pub existing_meta: Option<ProjectSummary>,
 }
 
@@ -1182,9 +1181,9 @@ impl WorkbenchController {
             .and_then(|s| s.to_str())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("project");
-        let suggested_project_id = sanitize_slug(folder_name, "project");
-        let existing_meta = has_keystave_dir
-            .then(|| read_project_summary(&resolved, &suggested_project_id, folder_name));
+        let fallback_slug = sanitize_slug(folder_name, "proj");
+        let existing_meta =
+            has_keystave_dir.then(|| read_project_summary(&resolved, &fallback_slug, folder_name));
         let suggested_name = existing_meta
             .as_ref()
             .map(|m| m.name.clone())
@@ -1198,7 +1197,6 @@ impl WorkbenchController {
             has_keystave_dir,
             existing_source_count,
             suggested_name,
-            suggested_project_id,
             existing_meta,
         })
     }
@@ -1240,7 +1238,11 @@ impl WorkbenchController {
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("project");
-                let slug = sanitize_slug(folder_name, "project");
+                let pid = read_registered_projects_in_home(&self.home_dir)
+                    .into_iter()
+                    .find(|e| same_path(Path::new(&e.path), &target_root))
+                    .map(|e| e.project_id)
+                    .unwrap_or_else(|| keystave_core::generate_unique_project_id(folder_name));
                 let display_name = name
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
@@ -1250,7 +1252,7 @@ impl WorkbenchController {
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| next_vault.config().vault.default_mode.as_str());
                 let desc = description.map(str::trim).unwrap_or("");
-                write_project_meta_json(&target_root, &slug, display_name, resolved_mode, desc)?;
+                write_project_meta_json(&target_root, &pid, display_name, resolved_mode, desc)?;
             }
             let _ = next_vault.sync_all();
             let summary = register_project_in_home(&self.home_dir, &target_root)?;
@@ -1284,13 +1286,17 @@ impl WorkbenchController {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("project");
-        let base_slug = sanitize_slug(folder_name, "project");
+        let project_id = read_registered_projects_in_home(&self.home_dir)
+            .into_iter()
+            .find(|e| same_path(Path::new(&e.path), &target_root))
+            .map(|e| e.project_id)
+            .unwrap_or_else(|| keystave_core::generate_unique_project_id(folder_name));
         let display_name = name
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(folder_name);
         let desc = description.map(str::trim).unwrap_or("");
-        write_project_meta_json(&target_root, &base_slug, display_name, valid_mode, desc)?;
+        write_project_meta_json(&target_root, &project_id, display_name, valid_mode, desc)?;
 
         let mut next_vault = Vault::open(&target_root)?;
         if !has_existing_sources {
@@ -3702,7 +3708,12 @@ mod byok_redaction_tests {
             )
             .expect("mount existing notes");
         assert!(mounted.has_active_project);
-        assert_eq!(mounted.active_project_id, "research-notes");
+        let research_pid = mounted.active_project_id.clone();
+        assert!(
+            research_pid.starts_with("research-notes-")
+                && research_pid.len() == "research-notes-".len() + 6,
+            "expected research-notes-<6hex>, got {research_pid}"
+        );
         assert!(
             !existing_notes_dir
                 .join(".keystave/cases/01-kickoff.md")
@@ -3754,14 +3765,19 @@ mod byok_redaction_tests {
                 None,
             )
             .expect("init empty dir");
-        assert_eq!(fresh_snap.active_project_id, "fresh-project");
+        let fresh_pid = fresh_snap.active_project_id.clone();
+        assert!(
+            fresh_pid.starts_with("fresh-project-")
+                && fresh_pid.len() == "fresh-project-".len() + 6,
+            "expected fresh-project-<6hex>, got {fresh_pid}"
+        );
         assert!(blank_dir.join(".keystave/cases/01-kickoff.md").is_file());
 
         // Remove from registry keeps disk files intact!
         let after_remove = wb
-            .remove_project_from_registry("fresh-project")
+            .remove_project_from_registry(&fresh_pid)
             .expect("remove from registry");
-        assert_eq!(after_remove.active_project_id, "research-notes");
+        assert_eq!(after_remove.active_project_id, research_pid);
         assert!(blank_dir.join(".keystave/cases/01-kickoff.md").is_file());
     }
 

@@ -177,11 +177,11 @@
           <div class="ks-empty-workspace-head">
             <span class="ks-empty-workspace-badge">
               <i class="ks-empty-workspace-dot"></i>
-              <span data-i18n="emptyWorkspace.badge">本地目录工作区 · 零拷贝挂载</span>
+              <span data-i18n="emptyWorkspace.badge">本地文件夹工作区</span>
             </span>
           </div>
           <h2 class="ks-empty-workspace-title" data-i18n="emptyWorkspace.title">选择或新建一个本地项目目录</h2>
-          <p class="ks-empty-workspace-desc" data-i18n="emptyWorkspace.desc">每个项目直接绑定你指定的本地目录：随写与参考笔记保留在目录原位，结构化卷宗与图谱索引存放在该目录下的 .keystave/ 中。</p>
+          <p class="ks-empty-workspace-desc" data-i18n="emptyWorkspace.desc">每个项目对应电脑上的一个本地文件夹，文件夹内原有的笔记保持不变，随时可直接浏览与整理。</p>
           <div class="ks-empty-workspace-actions">
             <button type="button" class="ks-modal-submit-btn" id="empty-workspace-open-btn">
               <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h14a2 2 0 0 0 1.84-1.22l2.1-5A2 2 0 0 0 21.1 10H7.9a2 2 0 0 0-1.84 1.22L4 16.5V6a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v1"/></svg>
@@ -1393,16 +1393,10 @@
       </div>
       <div class="ks-proj-detect-banner" id="new-proj-detect-banner" hidden></div>
       <div class="ks-proj-init-fields" id="new-proj-init-fields">
-      <div class="ks-form-row">
-        <label class="ks-form-field">
-          <span data-i18n="modal.projName">项目名称</span>
-          <input type="text" id="new-proj-name" data-i18n-placeholder="modal.projNamePlaceholder" placeholder="例如：个人全景主库" value="个人全景主库" required />
-        </label>
-        <label class="ks-form-field">
-          <span data-i18n="modal.projId">项目标识</span>
-          <input type="text" id="new-proj-id" data-i18n-placeholder="modal.projIdPlaceholder" placeholder="例如：proj-personal-vault" value="proj-personal-vault" spellcheck="false" autocomplete="off" required />
-        </label>
-      </div>
+      <label class="ks-form-field">
+        <span data-i18n="modal.projName">项目名称</span>
+        <input type="text" id="new-proj-name" data-i18n-placeholder="modal.projNamePlaceholder" placeholder="例如：个人全景主库" value="个人全景主库" required />
+      </label>
       <label class="ks-form-field">
         <span data-i18n="modal.projDesc">项目简介</span>
         <input type="text" id="new-proj-desc" data-i18n-placeholder="modal.projDescPlaceholder" placeholder="例如：统一记录重要事件、思考、关系与决策，沉淀长期经验准则" value="统一记录重要事件、思考、关系与决策，沉淀长期经验准则" />

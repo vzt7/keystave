@@ -10,6 +10,7 @@ import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
 
 let lastOverviewRenderSignature = "";
 let overviewGridResizeObserver: ResizeObserver | null = null;
@@ -254,7 +255,7 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
           ? "定位至画布 →"
           : "Locate →";
 
-      const scopedRelPath = `${wb.SNAP!.active_project_id}/${vf.rel_path}`;
+      const scopedRelPath = vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), vf.rel_path);
       return `<div class="proj-doc-card-slot">
         <div class="proj-doc-card ${isCurrent ? "active" : ""} ${isDimmedDoc ? "is-dimmed-doc" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
           <div class="proj-doc-card-top">
@@ -436,7 +437,10 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
         if (caseId && docKind !== "source") {
           centerCameraOnTerritory(caseId);
         }
-        showToast(`${wb.SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
+        showToast(
+          vaultPathLabel(activeProjectDisplayLabel(wb.SNAP) || "project", relPath),
+          docKind === "source" ? "SOURCE" : "DOCUMENT",
+        );
       } else if (caseId && docKind !== "source") {
         centerCameraOnTerritory(caseId);
       }

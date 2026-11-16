@@ -109,7 +109,6 @@ export interface ProjectDirectoryInspection {
   has_keystave_dir: boolean;
   existing_source_count: number;
   suggested_name: string;
-  suggested_project_id: string;
   already_registered_project_id: string | null;
 }
 

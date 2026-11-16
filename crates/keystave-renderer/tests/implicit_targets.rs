@@ -155,9 +155,9 @@ fn switching_to_a_project_without_documents_opens_the_inbox_not_a_sample_case() 
     for name in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
         let _ = fs::remove_file(project_root.join(".keystave").join(name));
     }
-    keystave_core::register_project_in_home(&ks_home, &project_root).expect("register");
+    let reg = keystave_core::register_project_in_home(&ks_home, &project_root).expect("register");
 
-    let snap = wb.switch_project("empty-proj").expect("switch project");
+    let snap = wb.switch_project(&reg.project_id).expect("switch project");
     assert!(snap.vault_files.is_empty(), "{:?}", snap.vault_files);
     assert_eq!(snap.active_file_path, "cases/inbox-dump.md");
 }

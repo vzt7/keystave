@@ -53,7 +53,6 @@ test("new project modal theme tabs switch cleanly without mismatch between strat
         <option value="knowledge_inquiry">knowledge_inquiry</option>
       </select>
       <input type="text" id="new-proj-name" />
-      <input type="text" id="new-proj-id" />
       <input type="text" id="new-proj-desc" />
       <div id="new-proj-import-md-status"></div>
     </div>
@@ -135,7 +134,6 @@ test("new project modal localizes 5-layer node tags and timeless defaults across
         <option value="universal_core" selected>universal_core</option>
       </select>
       <input type="text" id="new-proj-name" data-i18n-placeholder="modal.projNamePlaceholder" value="个人全景主库" />
-      <input type="text" id="new-proj-id" data-i18n-placeholder="modal.projIdPlaceholder" value="proj-personal-vault" />
       <input type="text" id="new-proj-desc" data-i18n-placeholder="modal.projDescPlaceholder" value="统一记录重要事件、思考、关系与决策，沉淀长期经验准则" />
       <div id="new-proj-import-md-status"></div>
     </div>
@@ -146,14 +144,12 @@ test("new project modal localizes 5-layer node tags and timeless defaults across
   const pills = () =>
     Array.from(document.querySelectorAll<HTMLElement>(".ks-mode-tag-pill")).map((el) => el.textContent);
   const nameInput = document.getElementById("new-proj-name") as HTMLInputElement;
-  const idInput = document.getElementById("new-proj-id") as HTMLInputElement;
   const descInput = document.getElementById("new-proj-desc") as HTMLInputElement;
 
   applyLanguage("en");
   expect(pills()).toEqual(["Fact", "Note", "Idea", "Decision", "Principle"]);
   expect(nameInput.value).toBe("Personal Vault");
   expect(nameInput.placeholder).toBe("e.g. Personal Vault");
-  expect(idInput.value).toBe("proj-personal-vault");
   expect(descInput.value).toContain("personal vault");
 
   // Manual user edits stay intact when switching language back
@@ -204,7 +200,6 @@ test("clicking + opens #create-project-modal immediately before folder selection
             <option value="adr_architect">adr_architect</option>
           </select>
           <input type="text" id="new-proj-name" required />
-          <input type="text" id="new-proj-id" required />
           <input type="text" id="new-proj-desc" />
         </div>
         <button type="submit" id="create-project-submit-btn"><span id="create-project-submit-label"></span></button>
@@ -221,7 +216,6 @@ test("clicking + opens #create-project-modal immediately before folder selection
     const bannerEl = document.getElementById("new-proj-detect-banner")!;
     const initFieldsEl = document.getElementById("new-proj-init-fields")!;
     const nameInput = document.getElementById("new-proj-name") as HTMLInputElement;
-    const idInput = document.getElementById("new-proj-id") as HTMLInputElement;
     const submitBtn = document.getElementById("create-project-submit-btn") as HTMLButtonElement;
     const submitLabelEl = document.getElementById("create-project-submit-label")!;
 
@@ -236,9 +230,10 @@ test("clicking + opens #create-project-modal immediately before folder selection
     expect(bannerEl.hidden).toBe(true);
     expect(initFieldsEl.hidden).toBe(false);
     expect(submitBtn.disabled).toBe(true);
+    expect(document.getElementById("new-proj-id")).toBeNull();
     expect(document.getElementById("new-proj-git-exclude-row")).toBeNull();
 
-    // 2) Inspecting a folder with existing notes enables submit, switches button to "更换目录…", and fills name/slug
+    // 2) Inspecting a folder with existing notes enables submit, switches button to "更换目录…", and shows user-friendly copy
     applyInspectionToCreateProjectModal({
       path: "/Users/alice/Notes/ResearchVault",
       exists: true,
@@ -247,7 +242,6 @@ test("clicking + opens #create-project-modal immediately before folder selection
       existing_source_count: 14,
       already_registered_project_id: null,
       suggested_name: "ResearchVault",
-      suggested_project_id: "researchvault",
     });
 
     expect(folderBarEl.dataset.empty).toBe("false");
@@ -259,16 +253,16 @@ test("clicking + opens #create-project-modal immediately before folder selection
     expect(bannerEl.hidden).toBe(false);
     expect(bannerEl.dataset.detectState).toBe("existing_notes");
     expect(bannerEl.textContent).toContain("14");
+    expect(bannerEl.textContent).not.toContain("零拷贝");
+    expect(bannerEl.textContent).not.toContain("挂载");
     expect(initFieldsEl.hidden).toBe(false);
     expect(nameInput.disabled).toBe(false);
     expect(nameInput.value).toBe("ResearchVault");
-    expect(idInput.value).toBe("researchvault");
 
-    // Switching scenario tab keeps the inspected folder's name & slug instead of overwriting with boilerplate
+    // Switching scenario tab keeps the inspected folder's name instead of overwriting with boilerplate
     const strategyTab = document.querySelector<HTMLButtonElement>('[data-proj-theme-tab="strategy"]')!;
     strategyTab.click();
     expect(nameInput.value).toBe("ResearchVault");
-    expect(idInput.value).toBe("researchvault");
 
     // 3) Empty directory marks `empty_dir`
     applyInspectionToCreateProjectModal({
@@ -279,12 +273,10 @@ test("clicking + opens #create-project-modal immediately before folder selection
       existing_source_count: 0,
       already_registered_project_id: null,
       suggested_name: "FreshProject",
-      suggested_project_id: "freshproject",
     });
     expect(bannerEl.dataset.detectState).toBe("empty_dir");
     expect(initFieldsEl.hidden).toBe(false);
     expect(nameInput.value).toBe("FreshProject");
-    expect(idInput.value).toBe("freshproject");
 
     // 4) Existing `.keystave/` directory hides init form fields, disables required inputs, and changes CTA to open directly
     applyInspectionToCreateProjectModal({
@@ -295,12 +287,10 @@ test("clicking + opens #create-project-modal immediately before folder selection
       existing_source_count: 8,
       already_registered_project_id: null,
       suggested_name: "ExistingKsVault",
-      suggested_project_id: "existingksvault",
     });
     expect(bannerEl.dataset.detectState).toBe("existing_project");
     expect(initFieldsEl.hidden).toBe(true);
     expect(nameInput.disabled).toBe(true);
-    expect(idInput.disabled).toBe(true);
     expect(submitBtn.disabled).toBe(false);
     expect(submitLabelEl.textContent).toBe("直接进入项目");
   } finally {

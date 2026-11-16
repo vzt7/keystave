@@ -231,7 +231,6 @@ export function applyCreateProjectModeSelection(
     });
 
   const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-  const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
   const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
   const sampleName = wb.currentLang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
   const sampleDesc = wb.currentLang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
@@ -240,21 +239,14 @@ export function applyCreateProjectModeSelection(
   if (nameInput) {
     nameInput.placeholder = `${examplePrefix}${sampleName}`;
   }
-  if (idInput) {
-    idInput.placeholder = `${examplePrefix}${preset.sampleSlug}`;
-  }
   if (descInput) {
     descInput.placeholder = `${examplePrefix}${sampleDesc}`;
   }
 
   if (updateSampleInputs && !wb.createProjFieldsManuallyEdited) {
     const inspectedName = wb.pendingProjectDirectoryInspection?.suggested_name;
-    const inspectedId = wb.pendingProjectDirectoryInspection?.suggested_project_id;
     if (nameInput) {
       nameInput.value = inspectedName || sampleName;
-    }
-    if (idInput) {
-      idInput.value = inspectedId || preset.sampleSlug;
     }
     if (descInput) {
       descInput.value = sampleDesc;

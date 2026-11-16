@@ -7,6 +7,7 @@ import { escapeHtml, getAgentComposerInput } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { RouterSectionSnapshot } from "../core/types.ts";
+import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import { isByokReady, resolveByokApiKeyPlaceholder } from "./byokModel.ts";
 
 let lastSyncedProjectIdForByok = "";
@@ -174,20 +175,21 @@ export function syncByokScopeViewChrome() {
       !isGlobalTab && wb.activeProjectByokPolicy === "custom" ? "inline-flex" : "none";
   }
 
+  const projDisplayLabel = activeProjectDisplayLabel(wb.SNAP);
   if (editorScopeTitle) {
     editorScopeTitle.textContent = isGlobalTab
       ? wb.currentLang === "zh"
         ? "服务商与模型参数（对所有项目默认生效）"
         : "Provider & Model Settings (Default for all projects)"
       : wb.currentLang === "zh"
-        ? `当前项目专属设置（仅对 ${wb.SNAP.active_project_id} 生效）`
-        : `Custom Settings for Project (${wb.SNAP.active_project_id})`;
+        ? `当前项目专属设置（仅对 ${projDisplayLabel} 生效）`
+        : `Custom Settings for Project (${projDisplayLabel})`;
   }
 
   if (targetFileCode) {
     targetFileCode.textContent = isGlobalTab
       ? ".keystave/config.toml"
-      : `${wb.SNAP.active_project_id}/.keystave/config.toml`;
+      : `${projDisplayLabel}/.keystave/config.toml`;
   }
 
   if (saveLabel) {
@@ -398,7 +400,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   }
   const projTabId = document.getElementById("byok-scope-project-id");
   if (projTabId) {
-    projTabId.textContent = wb.SNAP.active_project_id;
+    projTabId.textContent = activeProjectDisplayLabel(wb.SNAP);
   }
   const projTabTag = document.getElementById("byok-scope-project-tag");
   if (projTabTag) {

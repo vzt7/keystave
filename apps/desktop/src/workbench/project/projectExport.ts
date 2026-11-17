@@ -1,6 +1,4 @@
-// Lightweight project summary markdown builder and topbar folder/summary actions.
-import { showToast } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
+// Lightweight project summary markdown builder and topbar folder reveal action.
 import { revealInFileManager } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -93,20 +91,6 @@ export function wireProjectTopbarActions(): void {
     revealBtn.onclick = () => {
       if (wb.SNAP?.has_active_project === false) return;
       void revealInFileManager();
-    };
-  }
-
-  const copySummaryBtn = document.getElementById("top-copy-summary-btn");
-  if (copySummaryBtn) {
-    copySummaryBtn.onclick = async () => {
-      if (!wb.SNAP || wb.SNAP.has_active_project === false) return;
-      const md = buildProjectSummaryMarkdown(wb.SNAP);
-      try {
-        await navigator.clipboard?.writeText(md);
-      } catch {
-        // Clipboard permission unavailable in headless test environments
-      }
-      showToast(t("top.copySummaryToast"), "SUMMARY");
     };
   }
 }

@@ -4,6 +4,26 @@
 // fullscreen, where macOS hides them. The browser build, Windows and Linux keep the system title bar.
 
 export type WindowChrome = "system" | "mac-overlay" | "mac-fullscreen";
+export type DesktopOsPlatform = "macos" | "windows" | "linux";
+
+export function resolveDesktopOsPlatform(input?: {
+  hostChrome?: unknown;
+  platform?: string;
+  userAgent?: string;
+}): DesktopOsPlatform {
+  const hostChrome =
+    input?.hostChrome ??
+    (typeof window !== "undefined"
+      ? (window as { __KS_WINDOW_CHROME__?: unknown }).__KS_WINDOW_CHROME__
+      : undefined);
+  if (hostChrome === "mac-overlay") return "macos";
+  const hint = `${input?.platform ?? (typeof navigator !== "undefined" ? navigator.platform : "")} ${
+    input?.userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "")
+  }`.toLowerCase();
+  if (/\bwin/.test(hint)) return "windows";
+  if (/mac|darwin/.test(hint)) return "macos";
+  return "linux";
+}
 
 export function resolveWindowChrome(input: { hostChrome: unknown; fullscreen: boolean }): WindowChrome {
   if (input.hostChrome !== "mac-overlay") return "system";

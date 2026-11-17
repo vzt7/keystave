@@ -155,7 +155,6 @@ export function syncWorkspaceUi() {
   for (const btnId of [
     "new-source-btn",
     "top-reveal-project-btn",
-    "top-copy-summary-btn",
   ]) {
     const btn = document.getElementById(btnId) as HTMLButtonElement | null;
     if (btn) {

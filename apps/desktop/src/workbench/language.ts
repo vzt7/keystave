@@ -1,7 +1,7 @@
 // HUD language switching.
 import { refreshDynamicTokensEffect, setActiveEditorLang } from "../codemirrorKeystavePlugin.ts";
 import { hudStore } from "./core/hudStore.ts";
-import { I18N } from "./core/i18n.ts";
+import { resolveI18nText } from "./core/i18n.ts";
 import { isReactOwned } from "./core/islands.ts";
 import { wb } from "./core/state.ts";
 import type { LangCode } from "./core/types.ts";
@@ -33,7 +33,7 @@ export function applyLanguage(lang: LangCode) {
     if (isReactOwned(el)) return;
     const key = el.getAttribute("data-i18n");
     if (key) {
-      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
+      const resolved = resolveI18nText(wb.currentLang, key);
       if (resolved !== undefined) {
         el.textContent = resolved;
       }
@@ -44,7 +44,7 @@ export function applyLanguage(lang: LangCode) {
     if (isReactOwned(el)) return;
     const key = el.getAttribute("data-i18n-placeholder");
     if (key) {
-      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
+      const resolved = resolveI18nText(wb.currentLang, key);
       if (resolved !== undefined) {
         el.placeholder = resolved;
       }
@@ -55,7 +55,7 @@ export function applyLanguage(lang: LangCode) {
     if (isReactOwned(el)) return;
     const key = el.getAttribute("data-i18n-title");
     if (key) {
-      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
+      const resolved = resolveI18nText(wb.currentLang, key);
       if (resolved !== undefined) {
         el.title = resolved;
       }

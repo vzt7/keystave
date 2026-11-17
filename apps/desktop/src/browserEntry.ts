@@ -289,7 +289,11 @@ export {
   requestUndoMutationWithConfirm,
   type ActionConfirmDialogSpec,
 } from "./workbench/core/modals.ts";
-export { I18N } from "./workbench/core/i18n.ts";
+export { I18N, resolveI18nText } from "./workbench/core/i18n.ts";
+export {
+  resolveDesktopOsPlatform,
+  type DesktopOsPlatform,
+} from "./workbench/core/windowChrome.ts";
 export {
   areRevisionsEqual,
   computeSnapshotUiDigest,

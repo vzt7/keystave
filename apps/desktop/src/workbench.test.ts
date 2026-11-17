@@ -5090,7 +5090,6 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="new-proj-detect-banner"',
     'id="new-proj-init-fields"',
     'id="top-reveal-project-btn"',
-    'id="top-copy-summary-btn"',
     'id="ks-empty-workspace-overlay"',
     'id="ks-tree-context-menu"',
     'id="relocate-project-modal"',
@@ -5111,6 +5110,8 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(indexHtml.includes('id="ai-convert-sources-btn"'), false);
   assert.equal(indexHtml.includes('id="export-project-modal"'), false);
   assert.equal(indexHtml.includes('id="top-export-project-btn"'), false);
+  assert.equal(indexHtml.includes('id="top-copy-summary-btn"'), false);
+  assert.ok(indexHtml.includes('data-i18n="top.revealFolderBtn">在 Finder 中打开</span>'));
 });
 
 test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario cards, sharp Chinese semantic tags, and custom tag derivation", () => {
@@ -8585,6 +8586,30 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
   );
   assert.ok(WORKBENCH_CSS.includes(".chronicle-date-group-header"));
   assert.ok(WORKBENCH_CSS.includes(".chronicle-node-item"));
+});
+
+test("reveal-in-file-manager labels adapt to macOS Finder, Windows Explorer, and Linux File Manager", async () => {
+  const { resolveDesktopOsPlatform, resolveI18nText } = await import("./index.ts");
+
+  assert.equal(resolveDesktopOsPlatform({ hostChrome: "mac-overlay" }), "macos");
+  assert.equal(resolveDesktopOsPlatform({ platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" }), "macos");
+  assert.equal(resolveDesktopOsPlatform({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" }), "windows");
+  assert.equal(resolveDesktopOsPlatform({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
+
+  assert.equal(resolveI18nText("zh", "top.revealFolderBtn", "macos"), "在 Finder 中打开");
+  assert.equal(resolveI18nText("en", "top.revealFolderBtn", "macos"), "Open in Finder");
+  assert.equal(resolveI18nText("zh", "tree.ctxRevealInFinder", "macos"), "在 Finder 中显示");
+  assert.equal(resolveI18nText("en", "tree.ctxRevealInFinder", "macos"), "Reveal in Finder");
+
+  assert.equal(resolveI18nText("zh", "top.revealFolderBtn", "windows"), "在资源管理器中打开");
+  assert.equal(resolveI18nText("en", "top.revealFolderBtn", "windows"), "Open in Explorer");
+  assert.equal(resolveI18nText("zh", "tree.ctxRevealInFinder", "windows"), "在文件资源管理器中显示");
+  assert.equal(resolveI18nText("en", "tree.ctxRevealInFinder", "windows"), "Reveal in File Explorer");
+
+  assert.equal(resolveI18nText("zh", "top.revealFolderBtn", "linux"), "在文件管理器中打开");
+  assert.equal(resolveI18nText("en", "top.revealFolderBtn", "linux"), "Open in File Manager");
+  assert.equal(resolveI18nText("zh", "tree.ctxRevealInFinder", "linux"), "在文件管理器中显示");
+  assert.equal(resolveI18nText("en", "tree.ctxRevealInFinder", "linux"), "Open Containing Folder");
 });
 
 

@@ -3,14 +3,37 @@ import { I18N_EN } from "./i18nEn.ts";
 import { I18N_ZH } from "./i18nZh.ts";
 import { wb } from "./state.ts";
 import type { LangCode } from "./types.ts";
+import { type DesktopOsPlatform, resolveDesktopOsPlatform } from "./windowChrome.ts";
 
 export const I18N: Record<LangCode, Record<string, string>> = {
   zh: I18N_ZH,
   en: I18N_EN,
 };
 
+const PLATFORM_SCOPED_I18N_KEYS = new Set([
+  "top.revealFolderBtn",
+  "top.revealFolderTitle",
+  "tree.ctxRevealInFinder",
+]);
+
+export function resolveI18nText(
+  lang: LangCode,
+  key: string,
+  platform?: DesktopOsPlatform,
+): string | undefined {
+  const dict = I18N[lang];
+  const fallbackDict = I18N.zh;
+  if (PLATFORM_SCOPED_I18N_KEYS.has(key)) {
+    const resolvedPlatform = platform ?? resolveDesktopOsPlatform();
+    const scopedKey = `${key}.${resolvedPlatform}`;
+    if (dict[scopedKey] !== undefined) return dict[scopedKey];
+    if (fallbackDict[scopedKey] !== undefined) return fallbackDict[scopedKey];
+  }
+  return dict[key] ?? fallbackDict[key];
+}
+
 export function t(key: string): string {
-  return I18N[wb.currentLang][key] ?? I18N.zh[key] ?? key;
+  return resolveI18nText(wb.currentLang, key) ?? key;
 }
 
 export function tf(key: string, vars: Record<string, string | number>): string {

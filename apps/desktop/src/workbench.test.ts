@@ -8597,9 +8597,11 @@ test("reveal-in-file-manager labels and icons adapt to macOS Finder, Windows Exp
   assert.equal(resolveDesktopOsPlatform({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
 
   assert.ok(resolveFileManagerIconSvg("macos").includes('data-mgc="mgc_finder_line"'));
+  assert.ok(resolveFileManagerIconSvg("macos").includes("#2A8AF6"));
   assert.ok(resolveFileManagerIconSvg("windows").includes('data-mgc="mgc_explorer_line"'));
+  assert.ok(resolveFileManagerIconSvg("windows").includes("#0078D4"));
   assert.ok(resolveFileManagerIconSvg("linux").includes('data-mgc="mgc_folder_open_line"'));
-  assert.ok(INDEX_HTML.includes('id="top-reveal-project-btn"') && INDEX_HTML.includes('data-mgc="mgc_finder_line"'));
+  assert.ok(INDEX_HTML.includes('id="top-reveal-project-btn"') && INDEX_HTML.includes('data-mgc="mgc_finder_line"') && INDEX_HTML.includes("#2A8AF6"));
 
   assert.equal(resolveI18nText("zh", "top.revealFolderBtn", "macos"), "在 Finder 中打开");
   assert.equal(resolveI18nText("en", "top.revealFolderBtn", "macos"), "Open in Finder");

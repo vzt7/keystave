@@ -23,6 +23,8 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   // Every body-level select menu, React popup/toast layer, and modal backdrop.
   "#ks-react-portal",
   ".ks-custom-select-portal",
+  "#top-open-target-split",
+  "#ks-open-target-portal",
   ".ks-modal-backdrop",
   "#stage-toggle-preview",
   "#sidebar-chronicle-toggle-btn",

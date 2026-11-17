@@ -559,6 +559,8 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-snapshot-revisions",
     "allow-pick-project-directory",
     "allow-reveal-in-file-manager",
+    "allow-list-open-targets",
+    "allow-open-project-with-target",
     "allow-byok-proxy-stream",
     "allow-byok-proxy-cancel",
     "allow-agent-session-list",
@@ -10763,4 +10765,107 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
     /\.tree-folder-chevron\s*\{[^}]*width:\s*12px;/,
     "folder chevron locks exact 12px column width for child icon alignment",
   );
+});
+
+test("multi-app Open With split button model, colored brand icons, and IDE exclusion invariants", async () => {
+  const {
+    buildBrowserFallbackOpenTargets,
+    formatOpenTargetCategoryHeading,
+    formatOpenTargetMenuLabel,
+    formatOpenTargetPrimaryLabel,
+    formatOpenTargetPrimaryTitle,
+    groupOpenTargets,
+    isValidOpenTargetId,
+    OPEN_TARGET_STORAGE_KEY,
+    readPersistedOpenTargetId,
+    resolveDefaultFileManagerTargetId,
+    resolveOpenTargetIconSvg,
+    resolvePreferredOpenTarget,
+    writePersistedOpenTargetId,
+  } = await import("./index.ts");
+
+  assert.equal(resolveDefaultFileManagerTargetId("macos"), "finder");
+  assert.equal(resolveDefaultFileManagerTargetId("windows"), "explorer");
+  assert.equal(resolveDefaultFileManagerTargetId("linux"), "file_manager");
+
+  // Strict non-IDE whitelist
+  for (const allowed of ["finder", "obsidian", "typora", "ghostty", "warp", "iterm2", "terminal", "windows_terminal", "powershell"]) {
+    assert.equal(isValidOpenTargetId(allowed), true, `${allowed} should be allowed`);
+  }
+  for (const excludedIde of ["cursor", "vscode", "windsurf", "zed", "antigravity", "sublime"]) {
+    assert.equal(isValidOpenTargetId(excludedIde), false, `${excludedIde} IDE must stay excluded`);
+  }
+
+  // Remember-last persistence and uninstalled-app fallback
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+  const targets = [
+    { id: "finder" as const, label: "Finder", category: "file_manager" as const },
+    { id: "obsidian" as const, label: "Obsidian", category: "notes" as const, obsidian_vault_registered: false },
+    { id: "ghostty" as const, label: "Ghostty", category: "terminal" as const },
+  ];
+  assert.equal(resolvePreferredOpenTarget(targets, readPersistedOpenTargetId(mockStorage)).id, "finder");
+
+  writePersistedOpenTargetId("obsidian", mockStorage);
+  assert.equal(mem.get(OPEN_TARGET_STORAGE_KEY), "obsidian");
+  assert.equal(resolvePreferredOpenTarget(targets, readPersistedOpenTargetId(mockStorage)).id, "obsidian");
+
+  // When Obsidian is uninstalled on another session, automatically fall back to OS file manager.
+  const withoutObsidian = targets.filter((t) => t.id !== "obsidian");
+  assert.equal(resolvePreferredOpenTarget(withoutObsidian, readPersistedOpenTargetId(mockStorage)).id, "finder");
+  assert.deepEqual(
+    buildBrowserFallbackOpenTargets("windows").map((t) => t.id),
+    ["explorer"],
+  );
+
+  // Localization labels & grouping
+  assert.equal(formatOpenTargetPrimaryLabel(targets[1], "zh"), "在 Obsidian 中打开");
+  assert.equal(formatOpenTargetPrimaryLabel(targets[1], "en"), "Open in Obsidian");
+  assert.equal(formatOpenTargetPrimaryTitle(targets[2], "zh"), "在 Ghostty 中打开项目目录");
+  assert.equal(
+    formatOpenTargetMenuLabel({ id: "terminal", label: "Terminal" }, "zh"),
+    "终端",
+  );
+  assert.equal(formatOpenTargetCategoryHeading("notes", "zh"), "笔记应用");
+  assert.equal(formatOpenTargetCategoryHeading("terminal", "en"), "Terminal");
+
+  const grouped = groupOpenTargets(targets);
+  assert.deepEqual(
+    grouped.map((g) => g.category),
+    ["file_manager", "notes", "terminal"],
+  );
+
+  // Colored vector brand icons (no linearGradient id collisions)
+  const expectedBrandColors: Array<[Parameters<typeof resolveOpenTargetIconSvg>[0], string]> = [
+    ["finder", "#2A8AF6"],
+    ["explorer", "#FBBF24"],
+    ["obsidian", "#7C3AED"],
+    ["typora", "#E14B4B"],
+    ["ghostty", "#7AA2F7"],
+    ["warp", "#2DD4BF"],
+    ["iterm2", "#22C55E"],
+    ["windows_terminal", "#60A5FA"],
+    ["terminal", "#3F3F46"],
+  ];
+  for (const [id, hex] of expectedBrandColors) {
+    const svg = resolveOpenTargetIconSvg(id);
+    assert.ok(svg.includes(hex), `expected brand color ${hex} in SVG for ${id}`);
+    assert.ok(!svg.includes("<linearGradient"), `SVG for ${id} avoids linearGradient IDs`);
+  }
+
+  // HUD markup and CSS invariants
+  assert.ok(INDEX_HTML.includes('id="top-open-target-split"'));
+  assert.ok(INDEX_HTML.includes('id="top-open-target-menu-btn"'));
+  assert.ok(INDEX_HTML.includes('class="ks-open-target-divider"'));
+
+  const topbarCss = readFileSync(new URL("./styles/topbar.css", import.meta.url), "utf8");
+  const modalsCss = readFileSync(new URL("./styles/modals-and-plugins.css", import.meta.url), "utf8");
+  assert.ok(topbarCss.includes(".ks-open-target-split"));
+  assert.ok(modalsCss.includes(".ks-open-target-portal"));
+  assert.ok(!topbarCss.includes("border-left"), "split divider avoids border-left");
 });

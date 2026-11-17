@@ -7,6 +7,8 @@ fn main() {
             "snapshot_revisions",
             "pick_project_directory",
             "reveal_in_file_manager",
+            "list_open_targets",
+            "open_project_with_target",
             "byok_proxy_stream",
             "byok_proxy_cancel",
             "agent_session_list",

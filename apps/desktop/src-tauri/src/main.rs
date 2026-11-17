@@ -24,6 +24,7 @@ mod desktop_shell;
 mod macos_dock_icon;
 mod mcp_http;
 mod model_catalog;
+mod open_targets;
 mod tray_menu;
 
 #[derive(Debug, Clone, PartialEq)]

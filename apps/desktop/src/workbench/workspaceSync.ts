@@ -46,6 +46,7 @@ import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { openRelocateProjectModal } from "./project/createProjectModal.ts";
+import { closeOpenTargetMenu, refreshAvailableOpenTargets } from "./project/projectExport.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
 import {
@@ -155,11 +156,18 @@ export function syncWorkspaceUi() {
   for (const btnId of [
     "new-source-btn",
     "top-reveal-project-btn",
+    "top-open-target-menu-btn",
   ]) {
     const btn = document.getElementById(btnId) as HTMLButtonElement | null;
     if (btn) {
       btn.disabled = !hasActiveProj;
     }
+  }
+  if (!hasActiveProj) {
+    closeOpenTargetMenu();
+  } else if ((wb.SNAP.active_project_root ?? null) !== wb.openTargetsProjectRoot) {
+    wb.openTargetsProjectRoot = wb.SNAP.active_project_root ?? null;
+    void refreshAvailableOpenTargets();
   }
 
   const activeProjEntry =

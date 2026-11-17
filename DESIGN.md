@@ -363,7 +363,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 
 ### Icons
 
-- [`icons.ts`](apps/desktop/src/icons.ts) holds the HUD's inline SVGs: MingCute glyphs (`data-mgc`) on a 24×24 viewBox, stroked in `currentColor` at 1.7–1.8px (2px for `send`, `close` and `check`), drawn at 11–15px. They inherit the text color; native OS file-manager app badges (`finder`, `explorer`) use compact full-color brand SVGs for immediate app recognition.
+- [`icons.ts`](apps/desktop/src/icons.ts) holds the HUD's inline SVGs: MingCute glyphs (`data-mgc`) on a 24×24 viewBox, stroked in `currentColor` at 1.7–1.8px (2px for `send`, `close` and `check`), drawn at 11–15px. They inherit the text color; native OS and external-open app badges (`finder`, `explorer`, `linuxFileManager`, `obsidian`, `typora`, `ghostty`, `warp`, `iterm2`, `terminal`, `windowsTerminal`) use compact full-color brand SVGs for immediate app recognition.
 - React components render them with `<Icon name>` ([`icon.tsx`](apps/desktop/src/components/icon.tsx)), never lucide, although `components.json` names lucide as the shadcn icon library.
 - No emoji in UI chrome, dialog headers or buttons.
 

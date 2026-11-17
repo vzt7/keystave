@@ -2,7 +2,13 @@
 import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
 import { wb } from "./state.ts";
-import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
+import type {
+  OpenProjectTargetOutcome,
+  OpenTargetDescriptor,
+  OpenTargetId,
+  RuntimeSnapshot,
+  WorkbenchRevisions,
+} from "./types.ts";
 
 type TauriInvokeHook = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -65,6 +71,22 @@ export async function revealInFileManager(relPath?: string | null): Promise<void
   const tauriInvoke = getTauriInvoke();
   if (!tauriInvoke) return;
   await tauriInvoke("reveal_in_file_manager", { relPath: relPath ?? null });
+}
+
+export async function listOpenTargets(): Promise<OpenTargetDescriptor[] | null> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return null;
+  const result = await tauriInvoke("list_open_targets");
+  return Array.isArray(result) ? (result as OpenTargetDescriptor[]) : [];
+}
+
+export async function openProjectWithTarget(
+  targetId: OpenTargetId,
+): Promise<OpenProjectTargetOutcome | null> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return null;
+  const result = await tauriInvoke("open_project_with_target", { targetId });
+  return result as OpenProjectTargetOutcome;
 }
 
 export async function listenExternalFileDrop(

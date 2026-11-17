@@ -56,6 +56,7 @@ import {
   type EdgeIntensityMode,
   type LangCode,
   type LayoutAlgorithmId,
+  type OpenTargetDescriptor,
   type ProjectDirectoryInspection,
   type RuntimeSnapshot,
   type SettingsModalTabId,
@@ -350,6 +351,9 @@ export class WorkbenchState {
   canvasRectNeedsSync = false;
 
   createProjFieldsManuallyEdited = false;
+  openTargets: OpenTargetDescriptor[] = [];
+  openTargetsProjectRoot: string | null = null;
+  openTargetsMenuOpen = false;
 }
 
 /** The workbench's one shared mutable state instance. */

@@ -233,3 +233,35 @@ export type CanvasDocScopeMode = "project" | "file";
 export type SettingsModalTabId = "workspace" | "byok" | "mcp" | "plugins";
 export type ByokScopeViewId = "global" | "project";
 export type ByokProjectPolicyId = "inherit" | "custom";
+
+export type OpenTargetId =
+  | "finder"
+  | "explorer"
+  | "file_manager"
+  | "obsidian"
+  | "typora"
+  | "ghostty"
+  | "warp"
+  | "iterm2"
+  | "terminal"
+  | "windows_terminal"
+  | "powershell"
+  | "kitty"
+  | "alacritty"
+  | "gnome_terminal"
+  | "konsole";
+
+export type OpenTargetCategory = "file_manager" | "notes" | "terminal";
+
+export interface OpenTargetDescriptor {
+  id: OpenTargetId;
+  label: string;
+  category: OpenTargetCategory;
+  obsidian_vault_registered?: boolean;
+}
+
+export interface OpenProjectTargetOutcome {
+  target_id: OpenTargetId;
+  launched: boolean;
+  obsidian_vault_registered?: boolean;
+}

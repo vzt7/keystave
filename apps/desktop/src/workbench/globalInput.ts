@@ -35,6 +35,11 @@ import {
 } from "./editor/sourceCitations.ts";
 import { applyProjectOverviewState } from "./overview/projectOverview.ts";
 import {
+  closeOpenTargetMenu,
+  isOpenTargetMenuOpen,
+  openTargetMenuContains,
+} from "./project/projectExport.ts";
+import {
   closeTreeContextMenu,
   isTreeContextMenuOpen,
   treeContextMenuContains,
@@ -49,6 +54,9 @@ export function wireOutsideClickDismissal(): void {
     if (target && isReactOwned(target)) return;
     if (isTreeContextMenuOpen() && !treeContextMenuContains(target)) {
       closeTreeContextMenu();
+    }
+    if (isOpenTargetMenuOpen() && !openTargetMenuContains(target)) {
+      closeOpenTargetMenu();
     }
     if (isSourceExtractConfirmPopoverOpen()) {
       const popEl = document.getElementById("source-extract-confirm-popover");
@@ -173,6 +181,10 @@ export function wireGlobalShortcuts(): void {
           type: "close_tray_menu",
         });
         syncSystemTrayAndLightweightUi();
+        return;
+      }
+      if (isOpenTargetMenuOpen()) {
+        closeOpenTargetMenu();
         return;
       }
       if (isTreeContextMenuOpen()) {

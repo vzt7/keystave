@@ -7,7 +7,7 @@ import {
   type ToastTone,
 } from "../../lib/toast.ts";
 import { wb } from "./state.ts";
-import type { NodeSpatialLayout } from "./types.ts";
+import type { NodeSpatialLayout, OpenTargetId } from "./types.ts";
 import { type DesktopOsPlatform, resolveDesktopOsPlatform } from "./windowChrome.ts";
 
 export function resolveFileManagerIconSvg(platform?: DesktopOsPlatform): string {
@@ -15,6 +15,36 @@ export function resolveFileManagerIconSvg(platform?: DesktopOsPlatform): string 
   if (os === "macos") return Icons.finder;
   if (os === "windows") return Icons.explorer;
   return Icons.folderOpen;
+}
+
+export function resolveOpenTargetIconSvg(targetId: OpenTargetId): string {
+  switch (targetId) {
+    case "finder":
+      return Icons.finder;
+    case "explorer":
+      return Icons.explorer;
+    case "file_manager":
+      return Icons.linuxFileManager;
+    case "obsidian":
+      return Icons.obsidian;
+    case "typora":
+      return Icons.typora;
+    case "ghostty":
+      return Icons.ghostty;
+    case "warp":
+      return Icons.warp;
+    case "iterm2":
+      return Icons.iterm2;
+    case "windows_terminal":
+      return Icons.windowsTerminal;
+    case "terminal":
+    case "powershell":
+    case "kitty":
+    case "alacritty":
+    case "gnome_terminal":
+    case "konsole":
+      return Icons.terminal;
+  }
 }
 
 export type { ShowToastOptions, ToastTone };

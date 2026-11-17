@@ -117,6 +117,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             snapshot_revisions,
             pick_project_directory,
             reveal_in_file_manager,
+            list_open_targets,
+            open_project_with_target,
             byok_proxy_stream,
             byok_proxy_cancel,
             agent_session_list,
@@ -529,6 +531,40 @@ fn active_project_root(state: &ShellState, project_id: &str) -> Result<PathBuf, 
         return Err(format!("project '{project_id}' is not the active project"));
     }
     Ok(root)
+}
+
+/// Installed external open targets for the active project directory (strict non-IDE whitelist).
+#[tauri::command]
+async fn list_open_targets(
+    state: State<'_, ShellState>,
+) -> Result<Vec<crate::open_targets::OpenTargetDescriptor>, String> {
+    let project_root = state
+        .bridge
+        .with_controller(|wb| Ok(wb.active_project_root().map(std::path::Path::to_path_buf)))
+        .map_err(|e| format!("{e:#}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::open_targets::detect_open_targets(project_root.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Opens the active project directory in a host-verified OS file manager, note app, or terminal.
+#[tauri::command]
+async fn open_project_with_target(
+    state: State<'_, ShellState>,
+    target_id: crate::open_targets::OpenTargetId,
+) -> Result<crate::open_targets::OpenProjectTargetOutcome, String> {
+    let project_root = state
+        .bridge
+        .with_controller(|wb| Ok(wb.active_project_root().map(std::path::Path::to_path_buf)))
+        .map_err(|e| format!("{e:#}"))?
+        .ok_or_else(|| "no active project is open".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::open_targets::open_project_with_target_host(target_id, &project_root)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The assistant conversations of a branch in the active project, most recent first.
@@ -1003,6 +1039,8 @@ mod tests {
                 snapshot_revisions,
                 pick_project_directory,
                 reveal_in_file_manager,
+                list_open_targets,
+                open_project_with_target,
                 byok_proxy_stream,
                 byok_proxy_cancel,
                 agent_session_list,
@@ -1306,6 +1344,25 @@ mod tests {
             "{reveal_err}"
         );
 
+        // Open-target listing & strict non-IDE enum validation are granted to the main window.
+        let targets = get_ipc_response(&main, invoke("list_open_targets", json!({})))
+            .expect("list_open_targets allowed for the main window")
+            .deserialize::<Vec<crate::open_targets::OpenTargetDescriptor>>()
+            .expect("OpenTargetDescriptor vec");
+        assert!(
+            !targets.is_empty(),
+            "OS file manager target is always available"
+        );
+        let rejected_ide = get_ipc_response(
+            &main,
+            invoke("open_project_with_target", json!({ "targetId": "cursor" })),
+        )
+        .expect_err("non-whitelisted IDE target rejected cleanly");
+        assert!(
+            rejected_ide.to_string().contains("unknown variant"),
+            "{rejected_ide}"
+        );
+
         // In-app updater commands are granted to the main window (`checkRemote: false` is offline).
         let update_status = get_ipc_response(
             &main,
@@ -1345,6 +1402,8 @@ mod tests {
             "non-main window must be denied snapshot_revisions by the ACL"
         );
         for (cmd, body) in [
+            ("list_open_targets", json!({})),
+            ("open_project_with_target", json!({ "targetId": "finder" })),
             ("app_update_check", json!({ "checkRemote": false })),
             ("app_update_install", json!({ "onEvent": "__CHANNEL__:1" })),
             ("app_restart", json!({})),

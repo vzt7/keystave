@@ -1,6 +1,6 @@
 // HUD language switching.
 import { refreshDynamicTokensEffect, setActiveEditorLang } from "../codemirrorKeystavePlugin.ts";
-import { resolveFileManagerIconSvg } from "./core/dom.ts";
+import { syncOpenTargetPrimaryButton } from "./project/projectExport.ts";
 import { hudStore } from "./core/hudStore.ts";
 import { resolveI18nText } from "./core/i18n.ts";
 import { isReactOwned } from "./core/islands.ts";
@@ -63,12 +63,7 @@ export function applyLanguage(lang: LangCode) {
     }
   });
 
-  const revealIconSlot = document.querySelector<HTMLElement>(
-    "#top-reveal-project-btn .ks-reveal-app-icon",
-  );
-  if (revealIconSlot) {
-    revealIconSlot.innerHTML = resolveFileManagerIconSvg();
-  }
+  syncOpenTargetPrimaryButton();
 
   const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
   if (langSelect) {

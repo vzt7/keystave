@@ -8,6 +8,8 @@
     "allow-snapshot-revisions",
     "allow-pick-project-directory",
     "allow-reveal-in-file-manager",
+    "allow-list-open-targets",
+    "allow-open-project-with-target",
     "allow-byok-proxy-stream",
     "allow-byok-proxy-cancel",
     "allow-agent-session-list",

@@ -260,6 +260,7 @@ export {
   hideSidebarHoverTooltip,
   markSidebarScrolling,
   resolveFileManagerIconSvg,
+  resolveOpenTargetIconSvg,
   showCanvasHoverTooltip,
   showSidebarHoverTooltip,
   showToast,
@@ -414,6 +415,27 @@ export {
   buildProjectSummaryMarkdown,
   type ProjectSummarySnapshotInput,
 } from "./workbench/project/projectExport.ts";
+export {
+  buildBrowserFallbackOpenTargets,
+  formatOpenTargetCategoryHeading,
+  formatOpenTargetDisplayName,
+  formatOpenTargetMenuLabel,
+  formatOpenTargetPrimaryLabel,
+  formatOpenTargetPrimaryTitle,
+  groupOpenTargets,
+  isValidOpenTargetId,
+  OPEN_TARGET_STORAGE_KEY,
+  readPersistedOpenTargetId,
+  resolveDefaultFileManagerTargetId,
+  resolvePreferredOpenTarget,
+  writePersistedOpenTargetId,
+} from "./workbench/project/openTargetsModel.ts";
+export type {
+  OpenProjectTargetOutcome,
+  OpenTargetCategory,
+  OpenTargetDescriptor,
+  OpenTargetId,
+} from "./workbench/core/types.ts";
 export {
   applyCreateProjectModeSelection,
   HUMANISTIC_PROJECT_MODES,

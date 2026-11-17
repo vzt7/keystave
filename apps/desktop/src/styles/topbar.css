@@ -181,6 +181,48 @@
     color: var(--text-primary);
     border-color: transparent;
   }
+  .ks-open-target-split {
+    display: inline-flex;
+    align-items: stretch;
+    border-radius: 6px;
+    border: 1px solid #262522;
+    background: rgba(255, 255, 255, 0.025);
+    flex-shrink: 0;
+    overflow: hidden;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+  }
+  .ks-open-target-split:hover,
+  .ks-open-target-split[data-menu-open="true"] {
+    border-color: #36342f;
+  }
+  .ks-topbar .ks-open-target-split > .ks-btn {
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+  }
+  .ks-topbar .ks-open-target-split > .ks-open-target-primary {
+    padding: 4px 8px;
+  }
+  .ks-open-target-divider {
+    width: 1px;
+    align-self: stretch;
+    background: rgba(255, 255, 255, 0.08);
+    flex-shrink: 0;
+  }
+  .ks-topbar .ks-open-target-split > .ks-open-target-caret {
+    padding: 4px 5.5px;
+    color: var(--text-secondary);
+  }
+  .ks-topbar .ks-open-target-split > .ks-open-target-caret svg {
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-topbar .ks-open-target-split > .ks-open-target-caret[aria-expanded="true"] {
+    background-color: #23211e;
+    color: var(--text-primary);
+  }
+  .ks-topbar .ks-open-target-split > .ks-open-target-caret[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
   .ks-btn:active {
     transform: scale(0.98);
   }

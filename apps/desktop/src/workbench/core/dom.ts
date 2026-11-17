@@ -8,6 +8,14 @@ import {
 } from "../../lib/toast.ts";
 import { wb } from "./state.ts";
 import type { NodeSpatialLayout } from "./types.ts";
+import { type DesktopOsPlatform, resolveDesktopOsPlatform } from "./windowChrome.ts";
+
+export function resolveFileManagerIconSvg(platform?: DesktopOsPlatform): string {
+  const os = platform ?? resolveDesktopOsPlatform();
+  if (os === "macos") return Icons.finder;
+  if (os === "windows") return Icons.explorer;
+  return Icons.folderOpen;
+}
 
 export type { ShowToastOptions, ToastTone };
 

@@ -6,6 +6,7 @@ import {
   fileBaseName,
   getAgentComposerInput,
   hideSidebarHoverTooltip,
+  resolveFileManagerIconSvg,
   showSidebarHoverTooltip,
   showToast,
 } from "../core/dom.ts";
@@ -776,7 +777,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
           if (spec.id === "reveal_in_finder") {
             entries.push({ kind: "divider" });
             entries.push({
-              icon: Icons.folderOpen,
+              icon: resolveFileManagerIconSvg(),
               label: t(spec.i18nKey),
               disabled: spec.disabled,
               onSelect: spec.disabled ? undefined : () => revealInFileManager(tier),
@@ -860,7 +861,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
             onSelect: () => startInlineTreeRename(relDir, true),
           },
           {
-            icon: Icons.folderOpen,
+            icon: resolveFileManagerIconSvg(),
             label: t("tree.ctxRevealInFinder"),
             onSelect: () => revealInFileManager(relDir),
           },
@@ -952,7 +953,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
 
       entries.push(
         {
-          icon: Icons.folderOpen,
+          icon: resolveFileManagerIconSvg(),
           label: t("tree.ctxRevealInFinder"),
           onSelect: () => revealInFileManager(relPath),
         },
@@ -1089,7 +1090,7 @@ export function initSidebarExplorerInteractions(): void {
         },
         { kind: "divider" },
         {
-          icon: Icons.folderOpen,
+          icon: resolveFileManagerIconSvg(),
           label: t("tree.ctxRevealInFinder"),
           onSelect: () => revealInFileManager(),
         },

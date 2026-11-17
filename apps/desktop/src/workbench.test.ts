@@ -8588,13 +8588,18 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
   assert.ok(WORKBENCH_CSS.includes(".chronicle-node-item"));
 });
 
-test("reveal-in-file-manager labels adapt to macOS Finder, Windows Explorer, and Linux File Manager", async () => {
-  const { resolveDesktopOsPlatform, resolveI18nText } = await import("./index.ts");
+test("reveal-in-file-manager labels and icons adapt to macOS Finder, Windows Explorer, and Linux File Manager", async () => {
+  const { resolveDesktopOsPlatform, resolveFileManagerIconSvg, resolveI18nText } = await import("./index.ts");
 
   assert.equal(resolveDesktopOsPlatform({ hostChrome: "mac-overlay" }), "macos");
   assert.equal(resolveDesktopOsPlatform({ platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)" }), "macos");
   assert.equal(resolveDesktopOsPlatform({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" }), "windows");
   assert.equal(resolveDesktopOsPlatform({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
+
+  assert.ok(resolveFileManagerIconSvg("macos").includes('data-mgc="mgc_finder_line"'));
+  assert.ok(resolveFileManagerIconSvg("windows").includes('data-mgc="mgc_explorer_line"'));
+  assert.ok(resolveFileManagerIconSvg("linux").includes('data-mgc="mgc_folder_open_line"'));
+  assert.ok(INDEX_HTML.includes('id="top-reveal-project-btn"') && INDEX_HTML.includes('data-mgc="mgc_finder_line"'));
 
   assert.equal(resolveI18nText("zh", "top.revealFolderBtn", "macos"), "在 Finder 中打开");
   assert.equal(resolveI18nText("en", "top.revealFolderBtn", "macos"), "Open in Finder");

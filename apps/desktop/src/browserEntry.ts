@@ -259,6 +259,7 @@ export {
   hideCanvasHoverTooltip,
   hideSidebarHoverTooltip,
   markSidebarScrolling,
+  resolveFileManagerIconSvg,
   showCanvasHoverTooltip,
   showSidebarHoverTooltip,
   showToast,

@@ -174,6 +174,7 @@ export {
   resetCreateProjectModalState,
   buildProjectSummaryMarkdown,
   I18N,
+  resolveFileManagerIconSvg,
   resolveI18nText,
   resolveDesktopOsPlatform,
   type DesktopOsPlatform,

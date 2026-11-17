@@ -1,4 +1,5 @@
 // Lightweight project summary markdown builder and topbar folder reveal action.
+import { resolveFileManagerIconSvg } from "../core/dom.ts";
 import { revealInFileManager } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -88,6 +89,10 @@ export function buildProjectSummaryMarkdown(
 export function wireProjectTopbarActions(): void {
   const revealBtn = document.getElementById("top-reveal-project-btn");
   if (revealBtn) {
+    const iconSlot = revealBtn.querySelector<HTMLElement>(".ks-reveal-app-icon");
+    if (iconSlot) {
+      iconSlot.innerHTML = resolveFileManagerIconSvg();
+    }
     revealBtn.onclick = () => {
       if (wb.SNAP?.has_active_project === false) return;
       void revealInFileManager();

@@ -3,6 +3,20 @@ import type { WhatIfBranchDetail } from "../../types.ts";
 import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
+import {
+  CAPTION_3D_BADGE_FONT,
+  CAPTION_3D_BADGE_FONT_PX,
+  CAPTION_3D_BADGE_H,
+  CAPTION_3D_BADGE_MAX_TEXT_W,
+  CAPTION_3D_BADGE_PAD_X,
+  CAPTION_3D_BADGE_RADIUS,
+  NO_CAPTION_3D_DECORATIONS,
+  NO_NODE_DECORATORS,
+  placeCaption3DBadges,
+  resolveCaption3DDecorations,
+  type Caption3DDecorations,
+  type NodeDecoratorLookup,
+} from "./captionDecorations3d.ts";
 import type {
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
@@ -22,6 +36,21 @@ import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
 import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "./gl/textAtlas.ts";
 import { resolve3DCaptionLodTier, stepLodDetailAlphas } from "./lod.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
+
+const DIMMED_BADGE_FILL = "rgba(113, 113, 122, 0.16)";
+const DIMMED_BADGE_TEXT = "#71717A";
+
+/** A node's plugin decorator marks for its caption (`captionDecorations3d.ts`). */
+function resolveNodeCaptionDecorations(
+  ctx: CanvasRenderingContext2D,
+  node: NodeSpatialLayout,
+  resolveDecorators: NodeDecoratorLookup,
+): Caption3DDecorations {
+  return resolveCaption3DDecorations(resolveDecorators(node), (text) => {
+    ctx.font = CAPTION_3D_BADGE_FONT;
+    return ctx.measureText(text).width;
+  });
+}
 
 /**
  * De-noised floating micro-caption below a 3D node sculpture (Scheme 3):
@@ -58,6 +87,7 @@ export function drawNodeSandboxCaption3D(
   targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
   targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
   targetTooltipHitBoxes: WorldCardTooltipHitBox[] = [],
+  resolveDecorators: NodeDecoratorLookup = NO_NODE_DECORATORS,
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -79,6 +109,7 @@ export function drawNodeSandboxCaption3D(
   const isWhatIfNode = item.node.branch_id !== "main";
   const wiToken = isWhatIfNode ? getWhatIfBranchVisualToken(item.node.branch_id) : null;
   const wiSelfBadgeText = wiToken ? `⑂ ${wiToken.shortLabel.slice(0, 8)}` : "";
+  const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
   const pillH = Math.round(20.5 + nodeW * 2.0);
   const isTerritorySpotlighted =
     !isDimmed &&
@@ -99,6 +130,11 @@ export function drawNodeSandboxCaption3D(
     if (lodAlphas.reducedAlpha <= 0.01) {
       return;
     }
+    // Decorator marks are full-tier details, as on 2D cards
+    const deco =
+      lodAlphas.fullAlpha > 0.01
+        ? resolveNodeCaptionDecorations(ctx, item.node, resolveDecorators)
+        : NO_CAPTION_3D_DECORATIONS;
 
     let shortLine = "";
     let pillW = Math.round(68 + nodeW * 18);
@@ -109,27 +145,32 @@ export function drawNodeSandboxCaption3D(
       ctx.font = pillFont;
       shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
       const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-      const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
-      pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
+      pillW = Math.max(58, textW + 24 + wiBadgeExtraW + deco.badgesWidth);
     }
 
     // Whisper-quiet floating museum pill at rest (weighted by structural centrality, brightened under territory spotlight)
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
     const pillFill = isDimmed ? "rgba(12, 12, 16, 0.68)" : frame.theme.tokens["caption.pillFill"];
+    // A decorator ring is the pill border (never a base ring, which means `stale`); a what-if border wins
+    const ringHex = !isDimmed && !isWhatIfNode ? deco.ringHex : null;
     const pillStroke = isDimmed
       ? "rgba(113, 113, 122, 0.14)"
       : isWhatIfNode && wiToken
         ? wiToken.badgeBorder
-        : isTerritorySpotlighted || emph > 0.45 || nodeW > 0.55
-          ? hexToRgba(accent, Math.max(0.28 + nodeW * 0.26, isTerritorySpotlighted ? 0.68 : emph * 0.56))
-          : (frame.theme.tokens["caption.pillStroke"] ??
-            `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`);
+        : ringHex
+          ? hexToRgba(ringHex, emph > 0.15 ? 1 : 0.62 + nodeW * 0.22)
+          : isTerritorySpotlighted || emph > 0.45 || nodeW > 0.55
+            ? hexToRgba(accent, Math.max(0.28 + nodeW * 0.26, isTerritorySpotlighted ? 0.68 : emph * 0.56))
+            : (frame.theme.tokens["caption.pillStroke"] ??
+              `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`);
     const pillBorderW = isWhatIfNode
       ? 1.15
-      : isTerritorySpotlighted
+      : isTerritorySpotlighted || ringHex
         ? Math.max(1.15, 0.82 + nodeW * 0.45)
         : 0.82 + nodeW * 0.45;
+    const badgeRightX = pillX + pillW - 5 - wiBadgeExtraW;
+    const badgeY = pillY + (pillH - CAPTION_3D_BADGE_H) * 0.5;
     const baseAlpha = (item.visualOpacity ?? 1.0) * lodAlphas.reducedAlpha;
 
     const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
@@ -293,6 +334,37 @@ export function drawNodeSandboxCaption3D(
             });
           }
         }
+
+        if (deco.badges.length > 0) {
+          placeCaption3DBadges(deco, badgeRightX, (badge, badgeX) => {
+            sharedCanvasCardPass2D.enqueueBox({
+              wx: badgeX,
+              wy: badgeY,
+              ww: badge.width,
+              wh: CAPTION_3D_BADGE_H,
+              radius: CAPTION_3D_BADGE_RADIUS,
+              fillColor: isDimmed ? DIMMED_BADGE_FILL : hexToRgba(badge.accentHex, 0.22),
+              alpha: fullAlpha,
+            });
+            const badgeLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+              text: badge.text,
+              font: CAPTION_3D_BADGE_FONT,
+              fontSizePx: CAPTION_3D_BADGE_FONT_PX,
+              maxWidth: CAPTION_3D_BADGE_MAX_TEXT_W,
+              maxLines: 1,
+              bucket,
+            });
+            sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+              x: badgeX + CAPTION_3D_BADGE_PAD_X - 1,
+              y: badgeY + 9.5 - CAPTION_3D_BADGE_FONT_PX,
+              w: badgeLookup.logicalW,
+              h: badgeLookup.logicalH,
+              lookup: badgeLookup,
+              primaryColor: isDimmed ? DIMMED_BADGE_TEXT : badge.accentHex,
+              primaryAlpha: fullAlpha,
+            });
+          });
+        }
       }
       return;
     }
@@ -379,6 +451,22 @@ export function drawNodeSandboxCaption3D(
           });
         }
       }
+
+      if (deco.badges.length > 0) {
+        ctx.font = CAPTION_3D_BADGE_FONT;
+        placeCaption3DBadges(deco, badgeRightX, (badge, badgeX) => {
+          ctx.fillStyle = isDimmed ? DIMMED_BADGE_FILL : hexToRgba(badge.accentHex, 0.22);
+          drawRoundedRect(ctx, badgeX, badgeY, badge.width, CAPTION_3D_BADGE_H, CAPTION_3D_BADGE_RADIUS);
+          ctx.fill();
+          ctx.fillStyle = isDimmed ? DIMMED_BADGE_TEXT : badge.accentHex;
+          ctx.fillText(
+            badge.text,
+            badgeX + CAPTION_3D_BADGE_PAD_X,
+            badgeY + 9.5,
+            CAPTION_3D_BADGE_MAX_TEXT_W,
+          );
+        });
+      }
       ctx.restore();
     }
     ctx.restore();
@@ -386,12 +474,12 @@ export function drawNodeSandboxCaption3D(
   }
 
   // Measure rest pill dimensions for smooth expansion interpolation
+  const expandDeco = resolveNodeCaptionDecorations(ctx, item.node, resolveDecorators);
   const maxRestTextW = Math.round(104 + nodeW * 24);
   ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
   const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-  const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
-  const pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
+  const pillW = Math.max(58, textW + 24 + wiBadgeExtraW + expandDeco.badgesWidth);
 
   // Shared peek / inspect detail card (fixed logical width, so expanding never re-wraps text)
   const card = resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches);

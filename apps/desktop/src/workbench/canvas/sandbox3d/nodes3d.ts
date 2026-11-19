@@ -8,6 +8,7 @@ import type {
   WorldNodeHitBox,
   WorldSourceChipHitBox,
 } from "../canvasTypes.ts";
+import { NO_NODE_DECORATORS } from "../captionDecorations3d.ts";
 import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/detailCardLayout.ts";
 import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
 import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
@@ -122,6 +123,8 @@ export function drawSandboxNodes3D(
     sharedCanvasGlyphPass.flush(gl, flushParams);
   };
   let flushedBackgroundRestCaptions = false;
+  // Validate the decorator cache once for the whole pass (PIT-27)
+  const resolveNodeDecorators = wb.pluginHost?.createNodeDecoratorResolver() ?? NO_NODE_DECORATORS;
 
   for (const [, item] of captionModels) {
     const cleanId = item.cleanId;
@@ -207,6 +210,7 @@ export function drawSandboxNodes3D(
         nextPluginChipHitBoxes,
         nextCardRelationHitBoxes,
         nextCardTooltipHitBoxes,
+        resolveNodeDecorators,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -225,6 +229,7 @@ export function drawSandboxNodes3D(
         nextPluginChipHitBoxes,
         nextCardRelationHitBoxes,
         nextCardTooltipHitBoxes,
+        resolveNodeDecorators,
       );
     }
 

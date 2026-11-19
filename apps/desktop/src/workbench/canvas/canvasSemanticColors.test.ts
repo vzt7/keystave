@@ -22,6 +22,12 @@ import {
   resolveEdgeRelationStyle,
   type CanvasEdgeHighlightProfileInput,
 } from "./edgeStyling.ts";
+import {
+  CAPTION_3D_MAX_DECORATOR_BADGES,
+  NO_CAPTION_3D_DECORATIONS,
+  placeCaption3DBadges,
+  resolveCaption3DDecorations,
+} from "./captionDecorations3d.ts";
 import { hexToOklab } from "./theme/themeColor.ts";
 import { listCanvasThemes } from "./theme/themeRegistry.ts";
 
@@ -411,5 +417,93 @@ describe("relation line grammar", () => {
       profileInput({ relation: "LINKS", hasSelection: true, selectedCount: 1, isSourceSelected: true }),
     );
     assert.equal(selectedLink.widthScale, 1);
+  });
+});
+
+describe("3D caption decorators (plugin marks)", () => {
+  const measure = (text: string) => text.length * 5;
+
+  it("resolves nothing for a node without decorators", () => {
+    assert.equal(resolveCaption3DDecorations([], measure), NO_CAPTION_3D_DECORATIONS);
+    assert.equal(NO_CAPTION_3D_DECORATIONS.ringHex, null);
+    assert.equal(NO_CAPTION_3D_DECORATIONS.badges.length, 0);
+    assert.equal(NO_CAPTION_3D_DECORATIONS.badgesWidth, 0);
+  });
+
+  it("takes the first ring's color and never a dash: dashes mean negative relations and what-if", () => {
+    const deco = resolveCaption3DDecorations(
+      [
+        { colorHex: "#A1A1AA", badgeText: "HUB · 9E" },
+        { colorHex: "#E4E4E7", ringPulse: true, ring: { colorHex: FALSIFIED, dashed: true } },
+        { colorHex: STALE, ring: { colorHex: STALE } },
+      ],
+      measure,
+    );
+    assert.equal(deco.ringHex, FALSIFIED);
+    assert.deepEqual(Object.keys(deco).sort(), ["badges", "badgesWidth", "ringHex"]);
+    const pulseOnly = resolveCaption3DDecorations([{ colorHex: STALE, ringPulse: true }], measure);
+    assert.equal(pulseOnly.ringHex, STALE, "ringPulse without a ring object rings in the decorator color");
+  });
+
+  it("turns badge texts into at most two badges in their decorator's color", () => {
+    const deco = resolveCaption3DDecorations(
+      [
+        { colorHex: STALE, badgeText: "STALE · 3" },
+        { colorHex: "#E4E4E7", ring: {} },
+        { colorHex: "#A1A1AA", badge: { text: "HUB · 9E" } },
+        { colorHex: FALSIFIED, badgeText: "FALSIFIED · 1" },
+      ],
+      measure,
+    );
+    assert.equal(CAPTION_3D_MAX_DECORATOR_BADGES, 2);
+    assert.deepEqual(
+      deco.badges.map((b) => [b.text, b.accentHex]),
+      [
+        ["STALE · 3", STALE],
+        ["HUB · 9E", "#A1A1AA"],
+      ],
+    );
+    for (const badge of deco.badges) {
+      assert.ok(badge.width > measure(badge.text), "a badge pads its text");
+    }
+    const gaps = deco.badgesWidth - deco.badges.reduce((sum, b) => sum + b.width, 0);
+    assert.ok(gaps > 0, "badgesWidth reserves a gap per badge");
+  });
+
+  it("caches per decorator array, so a still frame measures no text and allocates nothing", () => {
+    let measured = 0;
+    const counting = (text: string) => {
+      measured += 1;
+      return text.length * 5;
+    };
+    const decorators = [{ colorHex: STALE, badgeText: "STALE · 3", ring: {} }];
+    const first = resolveCaption3DDecorations(decorators, counting);
+    const second = resolveCaption3DDecorations(decorators, counting);
+    assert.equal(second, first);
+    assert.equal(measured, 1);
+  });
+
+  it("places badges right to left from the right edge without overlapping", () => {
+    const deco = resolveCaption3DDecorations(
+      [
+        { colorHex: STALE, badgeText: "STALE · 3" },
+        { colorHex: "#A1A1AA", badgeText: "HUB · 9E" },
+      ],
+      measure,
+    );
+    const placed: Array<{ text: string; x: number; w: number }> = [];
+    placeCaption3DBadges(deco, 300, (badge, x) => placed.push({ text: badge.text, x, w: badge.width }));
+    assert.deepEqual(
+      placed.map((p) => p.text).sort(),
+      ["HUB · 9E", "STALE · 3"],
+    );
+    const byX = [...placed].sort((a, b) => a.x - b.x);
+    assert.equal(byX[0]!.text, "STALE · 3", "badges keep their decorator order left to right");
+    assert.equal(byX[1]!.x + byX[1]!.w, 300, "the last badge ends at the right edge");
+    assert.ok(byX[0]!.x + byX[0]!.w < byX[1]!.x, "badges never overlap");
+    assert.ok(
+      300 - byX[0]!.x <= deco.badgesWidth,
+      "the badges fit in the width the pill reserved for them",
+    );
   });
 });

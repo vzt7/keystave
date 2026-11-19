@@ -18,6 +18,7 @@ import type {
   WorldSourceChipHitBox,
   WorldWhatIfChipHitBox,
 } from "./canvasTypes.ts";
+import { NO_NODE_DECORATORS, type NodeDecoratorLookup } from "./captionDecorations3d.ts";
 import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
 import { computeNodeAnimPhase, statusAccentColor } from "./drawPrimitives.ts";
 import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
@@ -640,6 +641,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
   targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
   targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
   targetTooltipHitBoxes: WorldCardTooltipHitBox[] = [],
+  resolveDecorators: NodeDecoratorLookup = NO_NODE_DECORATORS,
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -698,5 +700,6 @@ export function drawSkeuomorphicLowPolyNodeModel(
     targetPluginChipHitBoxes,
     targetRelationHitBoxes,
     targetTooltipHitBoxes,
+    resolveDecorators,
   );
 }

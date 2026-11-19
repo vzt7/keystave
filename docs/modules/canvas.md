@@ -74,7 +74,7 @@ An edge to a card further right runs right-to-left flush with the card border; o
 - **Pass 1, slabs** (`renderSlabsPass`): a half-resolution `ao_splat` texture (`R8`, `MAX` blended contact shadows under nodes), then one instanced plinth per territory (deck `Z = 0`, bevel `Z = -9`) that samples it and holds still; skipped once the volumetric mix reaches 1. Corner props (`drawTerritorySceneProps3D`) and territory captions follow.
 - **Pass 2, sculptures** (`renderNodesPass`): one instanced quad per visible node, raymarched against the theme's `sculpture3d` module; the form comes from the node's mesh shape and layer, the status form from its status ([`canvas-semantics.md`](canvas-semantics.md) §2). During a theme switch the previous and current modules draw weighted by the cross-dissolve.
 
-3D edges are arches between node crowns solved in world space (`compute3DElevatedArchSpline`): they rise and step aside around sculptures near the chord, at most `ARCH_LIFT_MAX_Z` (100) on the tabletop, ease per frame (`stepEdgeSplineOffsets3D`) and cast no ground shadow (`data-3d-edge-shadow="none"`). Each node has a caption pill (status dot, one-line title) that expands into the detail card (§7.2).
+3D edges are arches between node crowns solved in world space (`compute3DElevatedArchSpline`): they rise and step aside around sculptures near the chord, at most `ARCH_LIFT_MAX_Z` (100) on the tabletop, ease per frame (`stepEdgeSplineOffsets3D`) and cast no ground shadow (`data-3d-edge-shadow="none"`). Each node has a caption pill (status dot, one-line title, plugin decorator marks) that expands into the detail card (§7.2).
 
 ### 3.4 2D ⇄ 3D morph
 

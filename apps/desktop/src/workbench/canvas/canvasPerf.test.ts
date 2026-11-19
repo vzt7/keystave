@@ -2128,6 +2128,248 @@ describe("3D captions through the atlas (T2.5)", () => {
   });
 });
 
+describe("3D caption decorators (canvas-semantics §4)", () => {
+  const RING_HEX = "#E4E4E7";
+  const RING_RGB = "228, 228, 231";
+  const BADGE_TEXT = "RISK 9";
+  const DECORATED_ID = "#dec3d-1";
+
+  const buildDecoratorSnapshot = () => {
+    const nodes = [];
+    for (let i = 0; i < 4; i += 1) {
+      nodes.push({
+        node_id: `#dec3d-${i}`,
+        branch_id: "main",
+        case_id: "cdec-0",
+        track: "core",
+        layer: (i % 4) + 1,
+        node_type: "fact",
+        status: "active",
+        mesh_shape: "cube",
+        event_time: "2026-03-10",
+        recorded_at: "2026-03-10",
+        invalidated_at: null,
+        content: `Decorated node ${i}`,
+        line_number: i + 1,
+        pos_2d: { x: i * 200, y: 0, z: 0 },
+        pos_2_5d: { x: i * 200, y: 0, z: 0 },
+        pos_3d: { x: i * 200, y: 0, z: 0 },
+      });
+    }
+    return {
+      revisions: { scene: 7, files: 2, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-dec3d-test",
+      projects: [{ project_id: "proj-dec3d-test", name: "Dec3D", mode: "decision_os", case_count: 1 }],
+      active_dimension: "3d" as const,
+      active_theme_id: "obsidian-studio",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/cdec-0.md",
+      active_file_content: "# Dec",
+      vault_files: [{ rel_path: "cases/cdec-0.md", id: "cdec-0", title: "Decorated Case", kind: "case" }],
+      entity_names: [],
+      overview: {
+        total_cases: 1,
+        active_nodes: 4,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: 4,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 4,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes, edges: [] },
+    };
+  };
+
+  const makeRecordingCtx = () => {
+    const texts: string[] = [];
+    const strokes: string[] = [];
+    const ctx = {
+      canvas: { width: 1280, height: 800 },
+      strokeStyle: "" as unknown,
+      fillStyle: "" as unknown,
+      font: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      save() {},
+      restore() {},
+      scale() {},
+      translate() {},
+      transform() {},
+      setTransform() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      bezierCurveTo() {},
+      quadraticCurveTo() {},
+      arcTo() {},
+      arc() {},
+      ellipse() {},
+      rect() {},
+      clip() {},
+      fill() {},
+      stroke() {
+        strokes.push(String(ctx.strokeStyle));
+      },
+      fillText(t: string) {
+        texts.push(t);
+      },
+      strokeText() {},
+      measureText(t: string) {
+        return { width: t.length * 6 };
+      },
+      setLineDash() {},
+      clearRect() {},
+      fillRect() {},
+      strokeRect() {},
+      drawImage() {},
+      createLinearGradient() {
+        return { addColorStop() {} };
+      },
+      createRadialGradient() {
+        return { addColorStop() {} };
+      },
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, texts, strokes };
+  };
+
+  it("validates the decorator cache once per pass and draws the ring and badge on the caption pill in both renderer modes", () => {
+    resetSceneStaticCache();
+    resetLodAlphaState();
+    setHeadlessTestSnapshot(buildDecoratorSnapshot() as never, { viewMode: "3d" });
+    wb.activeViewMode = "3d";
+    wb.activeLayoutAlgo = "chronological";
+    wb.panX = 640;
+    wb.panY = 400;
+    wb.zoom = 1.0;
+
+    // The host caches one result array per node until the snapshot changes; mirror that here.
+    const decoratedResults = [{ colorHex: RING_HEX, ring: { colorHex: RING_HEX }, badgeText: BADGE_TEXT }];
+    const noResults: never[] = [];
+    let decorate = true;
+    let resolverPasses = 0;
+    let lookups = 0;
+    const previousHost = wb.pluginHost;
+    wb.pluginHost = {
+      slots: { map: () => new Map() },
+      hasCanvasOverlays: () => false,
+      evaluateNodeDecorators: () => [],
+      evaluateCardActionChips: () => [],
+      evaluateLayoutOffsets: () => null,
+      createNodeDecoratorResolver: () => {
+        resolverPasses += 1;
+        return (node: { node_id: string }) => {
+          lookups += 1;
+          return decorate && node.node_id === DECORATED_ID ? decoratedResults : noResults;
+        };
+      },
+    } as unknown as typeof wb.pluginHost;
+
+    const frame = stepFrameTheme("obsidian-studio", 0.016);
+    const originalEnqueueBox = sharedCanvasCardPass2D.enqueueBox;
+    const originalEnqueueGlyph = sharedCanvasGlyphPass.enqueueAxisAlignedGlyph;
+    let runtime: ReturnType<typeof initCanvasGlRuntime> | null = null;
+    try {
+      // Canvas 2D: no WebGL2 in tests, so 3D nodes draw as fallback meshes with their captions
+      setCanvasRendererMode("canvas2d");
+      const cpu = makeRecordingCtx();
+      render3DIsometricSandboxScene(cpu.ctx, frame, 1.0, 1280, 800, null, null);
+      render3DIsometricSandboxScene(cpu.ctx, frame, 1.0, 1280, 800, null, null);
+      assert.equal(resolverPasses, 2, "one decorator resolver per 3D pass (PIT-27)");
+      assert.ok(lookups >= 8, "every visible full-tier caption looks up its decorators");
+      assert.equal(
+        cpu.texts.filter((t) => t === BADGE_TEXT).length,
+        2,
+        "the decorated node's caption carries its badge once per frame",
+      );
+      assert.ok(
+        cpu.strokes.some((s) => s.includes(RING_RGB)),
+        "the decorator ring becomes the caption pill border",
+      );
+
+      // Far zoom: captions below the full tier draw no badge and look up nothing
+      resetLodAlphaState();
+      wb.zoom = 0.3;
+      lookups = 0;
+      const far = makeRecordingCtx();
+      render3DIsometricSandboxScene(far.ctx, frame, 1.0, 1280, 800, null, null);
+      assert.equal(lookups, 0, "no decorator lookups below the full caption tier");
+      assert.ok(!far.texts.includes(BADGE_TEXT));
+      wb.zoom = 1.0;
+      resetLodAlphaState();
+
+      // WebGL2: the ring and badge go through the instanced box and glyph passes
+      const boxes: Array<{ borderColor?: string; fillColor?: string }> = [];
+      let glyphs = 0;
+      sharedCanvasCardPass2D.enqueueBox = (params) => {
+        boxes.push({ borderColor: params.borderColor, fillColor: params.fillColor });
+        return originalEnqueueBox.call(sharedCanvasCardPass2D, params);
+      };
+      sharedCanvasGlyphPass.enqueueAxisAlignedGlyph = (params) => {
+        glyphs += 1;
+        return originalEnqueueGlyph.call(sharedCanvasGlyphPass, params);
+      };
+      const mockGl = createMockWebGL2Context();
+      (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
+      (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
+      (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+      (mockGl as unknown as { getError: () => number }).getError = () => 0;
+      const mainCanvas = {
+        width: 1280,
+        height: 800,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        getContext: (type: string) => (type === "webgl2" ? mockGl : null),
+      } as unknown as HTMLCanvasElement;
+      setCanvasRendererMode("gl");
+      runtime = initCanvasGlRuntime(mainCanvas, null);
+
+      decorate = false;
+      render3DIsometricSandboxScene(makeRecordingCtx().ctx, frame, 1.0, 1280, 800, null, null);
+      const plainGlyphs = glyphs;
+      assert.ok(!boxes.some((b) => b.borderColor?.includes(RING_RGB)));
+
+      decorate = true;
+      boxes.length = 0;
+      glyphs = 0;
+      const glOverlay = makeRecordingCtx();
+      render3DIsometricSandboxScene(glOverlay.ctx, frame, 1.0, 1280, 800, null, null);
+      assert.ok(
+        boxes.some((b) => b.borderColor?.includes(RING_RGB)),
+        "the GL caption pill takes the decorator ring as its border",
+      );
+      assert.ok(
+        boxes.some((b) => b.fillColor?.includes(RING_RGB) && !b.borderColor),
+        "the GL badge is a filled box in the decorator color",
+      );
+      assert.equal(glyphs, plainGlyphs + 1, "the badge adds exactly one glyph block");
+      assert.ok(!glOverlay.texts.includes(BADGE_TEXT), "GL captions never fall back to fillText");
+    } finally {
+      sharedCanvasCardPass2D.enqueueBox = originalEnqueueBox;
+      sharedCanvasGlyphPass.enqueueAxisAlignedGlyph = originalEnqueueGlyph;
+      runtime?.setRequestedMode("canvas2d");
+      sharedCanvasCardPass2D.resetGlHandles();
+      sharedCanvasTerritoryPass2D.resetGlHandles();
+      sharedCanvasGlyphPass.resetGlHandles();
+      sharedCanvasEdgePass.resetGlHandles();
+      setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
+      wb.pluginHost = previousHost;
+      wb.zoom = 1.0;
+    }
+  });
+});
+
 describe("Morph and theme transitions through FBOs (T2.7)", () => {
   it("renders 2D <-> 3D morphs and theme cross-dissolves into two WebGL2 FBOs and composites without offscreenTransitionCanvas", () => {
     const nodes = [];

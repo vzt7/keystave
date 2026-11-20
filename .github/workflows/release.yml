@@ -254,9 +254,9 @@ jobs:
           CFG_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           CFG_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           CFG_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          CFG_APPLE_ID: ${{ secrets.APPLE_ID }}
-          CFG_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          CFG_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CFG_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          CFG_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          CFG_APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           CFG_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           CFG_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -284,12 +284,55 @@ jobs:
             elif [[ -z "${CFG_APPLE_CERTIFICATE}" ]]; then
               export_nonempty APPLE_SIGNING_IDENTITY "-"
             fi
-            export_nonempty APPLE_ID "${CFG_APPLE_ID}"
-            export_nonempty APPLE_PASSWORD "${CFG_APPLE_PASSWORD}"
-            export_nonempty APPLE_TEAM_ID "${CFG_APPLE_TEAM_ID}"
+
+            API_KEY_ID="$(printf '%s' "${CFG_APPLE_API_KEY}" | tr -d '[:space:]')"
+            API_ISSUER_ID="$(printf '%s' "${CFG_APPLE_API_ISSUER}" | tr -d '[:space:]')"
+            if [[ -n "${API_KEY_ID}" || -n "${API_ISSUER_ID}" || -n "${CFG_APPLE_API_KEY_P8}" ]]; then
+              if [[ -z "${API_KEY_ID}" || -z "${API_ISSUER_ID}" || -z "${CFG_APPLE_API_KEY_P8}" ]]; then
+                echo "::error::Incomplete App Store Connect API notarization secrets: APPLE_API_KEY, APPLE_API_ISSUER, and APPLE_API_KEY_P8 must all be set together." >&2
+                exit 1
+              fi
+              API_KEY_PATH="${RUNNER_TEMP}/AuthKey_${API_KEY_ID}.p8"
+              API_KEY_PATH="${API_KEY_PATH}" python3 - <<'PY'
+          import base64, os, sys
+          from pathlib import Path
+
+          raw = os.environ["CFG_APPLE_API_KEY_P8"].strip()
+          if "-----BEGIN PRIVATE KEY-----" in raw:
+              pem = raw + "\n"
+          else:
+              try:
+                  pem = base64.b64decode("".join(raw.split()), validate=True).decode("utf-8").strip() + "\n"
+              except Exception as exc:
+                  print(f"::error::APPLE_API_KEY_P8 is neither raw PEM nor valid base64: {exc}", file=sys.stderr)
+                  sys.exit(1)
+
+          if "-----BEGIN PRIVATE KEY-----" not in pem or "-----END PRIVATE KEY-----" not in pem:
+              print("::error::Decoded APPLE_API_KEY_P8 does not contain a valid PKCS#8 PRIVATE KEY PEM block.", file=sys.stderr)
+              sys.exit(1)
+
+          dest = Path(os.environ["API_KEY_PATH"])
+          fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "w", encoding="utf-8") as fh:
+              fh.write(pem)
+          PY
+              export_nonempty APPLE_API_KEY "${API_KEY_ID}"
+              export_nonempty APPLE_API_ISSUER "${API_ISSUER_ID}"
+              export_nonempty APPLE_API_KEY_PATH "${API_KEY_PATH}"
+            fi
           fi
 
           if [[ -n "${CFG_TAURI_SIGNING_PRIVATE_KEY}" ]]; then
+            python3 - <<'PY'
+          import base64, os, sys
+
+          raw = os.environ["CFG_TAURI_SIGNING_PRIVATE_KEY"]
+          try:
+              base64.b64decode(raw, validate=True)
+          except Exception as exc:
+              print(f"::error::TAURI_SIGNING_PRIVATE_KEY is not valid base64 (check for stray trailing characters such as '%'): {exc}", file=sys.stderr)
+              sys.exit(1)
+          PY
             export_nonempty TAURI_SIGNING_PRIVATE_KEY "${CFG_TAURI_SIGNING_PRIVATE_KEY}"
             export_nonempty TAURI_SIGNING_PRIVATE_KEY_PASSWORD "${CFG_TAURI_SIGNING_PRIVATE_KEY_PASSWORD}"
             echo "has_updater_key=true" >> "${GITHUB_OUTPUT}"
@@ -317,6 +360,11 @@ jobs:
           updaterJsonPreferNsis: true
           uploadWorkflowArtifacts: true
           retryAttempts: 2
+
+      - name: Clean up temporary Apple API key
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/AuthKey_"*.p8
 
       - name: Build, Package & Upload Standalone CLI (`keystave`)
         shell: bash

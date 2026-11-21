@@ -206,8 +206,12 @@ function hasExplicitAtMention(content: string, known: string): boolean {
   while (fromIndex < content.length) {
     const idx = content.indexOf(needle, fromIndex);
     if (idx < 0) return false;
+    const prevCh = idx > 0 ? content[idx - 1] : undefined;
     const nextCh = content[idx + needle.length];
-    if (nextCh === undefined || ENTITY_BOUNDARY_RE.test(nextCh)) {
+    if (
+      (prevCh === undefined || ENTITY_BOUNDARY_RE.test(prevCh)) &&
+      (nextCh === undefined || ENTITY_BOUNDARY_RE.test(nextCh))
+    ) {
       return true;
     }
     fromIndex = idx + 1;
@@ -234,6 +238,8 @@ function extractBoardCardEntities(
 
   if (content.includes("@")) {
     for (const match of content.matchAll(INLINE_AT_RE)) {
+      const atIdx = match.index ?? 0;
+      if (atIdx > 0 && !ENTITY_BOUNDARY_RE.test(content[atIdx - 1]!)) continue;
       const token = match[1]?.replace(/[.!?！？、]+$/, "");
       if (!token) continue;
       if (DATE_TOKEN_RE.test(token)) continue;

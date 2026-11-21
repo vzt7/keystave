@@ -1618,8 +1618,14 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
 describe("RG8 Text Atlas shelf packing, LRU eviction & 48-block frame cap (T2.3)", () => {
   it("builds distinct keys across font size, maxWidth, maxLines, and zoom*dpr buckets", () => {
     assert.equal(resolveTextZoomBucket(0.4, 2), 1.0);
+    assert.equal(resolveTextZoomBucket(0.65, 2), 1.5);
+    assert.equal(resolveTextZoomBucket(0.9, 2), 2.0);
     assert.equal(resolveTextZoomBucket(1.0, 2), 2.0);
+    assert.equal(resolveTextZoomBucket(1.3, 2), 3.0);
     assert.equal(resolveTextZoomBucket(1.8, 2), 4.0);
+    for (const z of [0.4, 0.5, 0.65, 0.75, 0.9, 1.0, 1.3, 1.5, 1.8]) {
+      assert.ok(resolveTextZoomBucket(z, 2) >= z * 2, `bucket must not upscale at zoom ${z}`);
+    }
 
     const k1 = buildTextAtlasKey({
       text: "Hello Keystave",
@@ -1780,6 +1786,153 @@ describe("RG8 Text Atlas shelf packing, LRU eviction & 48-block frame cap (T2.3)
     );
     assert.equal(glyphInstancedCount, 2);
     sharedCanvasGlyphPass.resetGlHandles();
+  });
+
+  it("preserves RG8 anti-aliased glyph coverage via opaque black clear + lighter blend and texel-exact logical bounds", () => {
+    const atlas = new CanvasTextAtlas(256, MAX_NEW_TEXT_BLOCKS_PER_FRAME);
+    atlas.beginFrame();
+
+    const uploadedChunks: Array<{ width: number; height: number; pixels: Uint8Array }> = [];
+    const mockGl = createMockWebGL2Context();
+    (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+    (mockGl as unknown as {
+      texSubImage2D: (
+        target: number,
+        level: number,
+        xoff: number,
+        yoff: number,
+        w: number,
+        h: number,
+        format: number,
+        type: number,
+        pixels: Uint8Array,
+      ) => void;
+    }).texSubImage2D = (_target, _level, _x, _y, w, h, _fmt, _type, pixels) => {
+      uploadedChunks.push({ width: w, height: h, pixels: new Uint8Array(pixels) });
+    };
+
+    const ops: string[] = [];
+    const widthRef = { w: 64, h: 32 };
+    let pixels = new Uint8ClampedArray(widthRef.w * widthRef.h * 4);
+    const ensureSize = () => {
+      const len = widthRef.w * widthRef.h * 4;
+      if (pixels.length !== len) pixels = new Uint8ClampedArray(len);
+    };
+
+    const scratchCtx = {
+      font: "",
+      fillStyle: "",
+      textBaseline: "alphabetic",
+      globalCompositeOperation: "source-over",
+      save() {},
+      restore() {
+        this.globalCompositeOperation = "source-over";
+      },
+      setTransform() {},
+      scale() {},
+      measureText: (s: string) => ({ width: s.length * 6.3 }),
+      clearRect() {
+        ops.push("clearRect");
+        ensureSize();
+        pixels.fill(0);
+      },
+      fillRect() {
+        ops.push(`fillRect:${this.fillStyle}:${this.globalCompositeOperation}`);
+        ensureSize();
+        if (this.fillStyle === "#000000") {
+          for (let p = 0; p < widthRef.w * widthRef.h; p++) {
+            pixels[p * 4 + 0] = 0;
+            pixels[p * 4 + 1] = 0;
+            pixels[p * 4 + 2] = 0;
+            pixels[p * 4 + 3] = 255;
+          }
+        }
+      },
+      fillText() {
+        ops.push(`fillText:${this.fillStyle}:${this.globalCompositeOperation}`);
+        ensureSize();
+        if (this.globalCompositeOperation === "lighter" && this.fillStyle === "#FF0000") {
+          // Simulate anti-aliased edge pixel (128 coverage) + solid core (255) on opaque black ground
+          pixels[0] = 128;
+          pixels[4] = 255;
+        } else if (this.globalCompositeOperation === "lighter" && this.fillStyle === "#00FF00") {
+          // Secondary text preserves R=128 at pixel 0 and adds G=96
+          pixels[1] = 96;
+        }
+      },
+      getImageData(_x: number, _y: number, w: number, h: number) {
+        const out = new Uint8ClampedArray(w * h * 4);
+        for (let row = 0; row < h; row++) {
+          for (let col = 0; col < w; col++) {
+            const dst = (row * w + col) * 4;
+            const src = (row * widthRef.w + col) * 4;
+            out[dst] = pixels[src] ?? 0;
+            out[dst + 1] = pixels[src + 1] ?? 0;
+            out[dst + 2] = pixels[src + 2] ?? 0;
+            out[dst + 3] = pixels[src + 3] ?? 255;
+          }
+        }
+        return { data: out };
+      },
+    };
+
+    const g = globalThis as { OffscreenCanvas?: unknown; document?: unknown };
+    const origOffscreen = g.OffscreenCanvas;
+    const origDoc = g.document;
+    g.OffscreenCanvas = undefined;
+    g.document = {
+      createElement: () => ({
+        get width() {
+          return widthRef.w;
+        },
+        set width(v: number) {
+          widthRef.w = v;
+        },
+        get height() {
+          return widthRef.h;
+        },
+        set height(v: number) {
+          widthRef.h = v;
+        },
+        getContext: () => scratchCtx,
+      }),
+    };
+
+    try {
+      const bucket = resolveTextZoomBucket(1.3, 1);
+      assert.equal(bucket, 1.5);
+      const res = atlas.getOrRasterizeBlock(
+        mockGl,
+        scratchCtx as unknown as CanvasRenderingContext2D,
+        {
+          text: "#n1",
+          secondaryText: "fact",
+          font: '600 10.8px "JetBrains Mono"',
+          secondaryFont: '500 9.8px "JetBrains Mono"',
+          fontSizePx: 10.8,
+          maxWidth: 160,
+          maxLines: 1,
+          bucket,
+          secondaryOffsetX: 30,
+          secondaryOffsetY: 10.8,
+        },
+      );
+      assert.ok(res.entry);
+      assert.equal(res.logicalW, res.entry.pixelW / bucket);
+      assert.equal(res.logicalH, res.entry.pixelH / bucket);
+      assert.ok(!ops.includes("clearRect"), "must clear opaque black, not transparent clearRect");
+      assert.ok(ops.includes("fillRect:#000000:source-over"));
+      assert.ok(ops.includes("fillText:#FF0000:lighter"));
+      assert.ok(ops.includes("fillText:#00FF00:lighter"));
+      assert.equal(uploadedChunks.length, 1);
+      assert.equal(uploadedChunks[0]!.pixels[0], 128, "primary anti-aliased edge coverage preserved");
+      assert.equal(uploadedChunks[0]!.pixels[1], 96, "secondary channel preserved without clobbering primary");
+      assert.equal(uploadedChunks[0]!.pixels[2], 255, "core pixel coverage preserved");
+    } finally {
+      g.OffscreenCanvas = origOffscreen;
+      if (origDoc === undefined) delete g.document;
+      else g.document = origDoc;
+    }
   });
 });
 

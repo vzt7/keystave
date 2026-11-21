@@ -268,7 +268,7 @@ It holds the branch-filtered scene (`filterAndOverlayCounterfactualScene`), node
 
 - **Edges** (`gl/edgePass.ts`): one instance per edge; the vertex shader tessellates 8, 16 or 32 segments by screen length (`resolveEdgeSegmentTier`), the fragment shader draws aura and core in one pass, and particles, chevrons and end caps are sprites placed with the CPU path's phase function.
 - **Cards and territories** (`gl/cardPass.ts`, `gl/territoryPass2d.ts`): instanced SDF rounded boxes with 4-sided 1px borders, bands, status dots and dashed what-if outlines.
-- **Text** (`gl/textAtlas.ts`, `gl/glyphPass.ts`): text blocks rasterized with an `OffscreenCanvas` into a 4096² `RG8` atlas (primary and secondary text, colored in the shader), shelf-packed with LRU eviction, at {0.5, 1, 2} × dpr by zoom; at most `MAX_NEW_TEXT_BLOCKS_PER_FRAME` (48) new blocks per frame, the rest grey placeholders.
+- **Text** (`gl/textAtlas.ts`, `gl/glyphPass.ts`): text blocks rasterized with an `OffscreenCanvas` into a 4096² `RG8` atlas (primary and secondary text, colored in the shader), shelf-packed with LRU eviction, at {0.5, 0.75, 1, 1.5, 2} × dpr by zoom; at most `MAX_NEW_TEXT_BLOCKS_PER_FRAME` (48) new blocks per frame, the rest grey placeholders.
 
 ### 9.9 Snapshots
 

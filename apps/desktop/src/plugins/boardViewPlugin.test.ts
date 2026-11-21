@@ -938,6 +938,12 @@ test("ext.board-view matches @entity boundaries strictly, pulses branch-specific
           status: "stale",
           content: "Branch variant for @Al.",
         }),
+        makeNode({
+          node_id: "#m3",
+          case_id: "case-1",
+          line_number: 15,
+          content: "Contact user@Al.com for details",
+        }),
       ],
       edges: [],
     },
@@ -946,6 +952,7 @@ test("ext.board-view matches @entity boundaries strictly, pulses branch-specific
   assert.deepEqual(indexed.docs[0].cards[0].entities, ["Alice"], "plain 'Algorithm'/'Al' must not match entity 'Al'");
   assert.deepEqual(indexed.docs[0].cards[1].entities, ["Al"]);
   assert.deepEqual(indexed.docs[0].cards[2].entities, ["Al"]);
+  assert.deepEqual(indexed.docs[0].cards[3].entities, [], "email address must not match '@Al' entity");
 
   // 2. Branch-specific reveal pulses only target branch card, and status badge updates color on theme change
   const win = new Window({ width: 1280, height: 720 });

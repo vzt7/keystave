@@ -4,18 +4,27 @@ import { registerGlContextLifecycleListener } from "./glContext.ts";
 
 export const TEXT_ATLAS_SIZE = 4096;
 export const MAX_NEW_TEXT_BLOCKS_PER_FRAME = 48;
-export const TEXT_ZOOM_BUCKETS = [0.5, 1.0, 2.0] as const;
+export const TEXT_ZOOM_BUCKETS = [0.5, 0.75, 1.0, 1.5, 2.0] as const;
 
 export type TextZoomBucket = (typeof TEXT_ZOOM_BUCKETS)[number];
 
 /**
- * Selects the rasterization scale bucket (`{0.5, 1, 2} * dpr`) from the current camera zoom and
- * devicePixelRatio. Logical layout always runs at unscaled world units first so line breaks never
- * shift across zoom buckets (PIT-08).
+ * Selects the rasterization scale bucket (`{0.5, 0.75, 1, 1.5, 2} * dpr`) from the current camera
+ * zoom and devicePixelRatio, always >= `zoom * dpr` up to 2.0 to avoid upscaling low-res tiles.
+ * Logical layout always runs at unscaled world units first so line breaks never shift (PIT-08).
  */
 export function resolveTextZoomBucket(zoom: number, dpr = 1): number {
   const safeDpr = Math.max(1, Number.isFinite(dpr) ? dpr : 1);
-  const bucket: TextZoomBucket = zoom < 0.72 ? 0.5 : zoom < 1.45 ? 1.0 : 2.0;
+  const bucket: TextZoomBucket =
+    zoom <= 0.5
+      ? 0.5
+      : zoom <= 0.75
+        ? 0.75
+        : zoom <= 1.0
+          ? 1.0
+          : zoom <= 1.5
+            ? 1.5
+            : 2.0;
   return bucket * safeDpr;
 }
 
@@ -395,7 +404,9 @@ export class CanvasTextAtlas {
     const scale = Math.max(0.5, req.bucket);
     const pixelW = Math.max(2, Math.ceil(logicalW * scale));
     const pixelH = Math.max(2, Math.ceil(logicalH * scale));
-    const entry = this.allocateSlot(key, pixelW, pixelH, logicalW, logicalH);
+    const quadLogicalW = pixelW / scale;
+    const quadLogicalH = pixelH / scale;
+    const entry = this.allocateSlot(key, pixelW, pixelH, quadLogicalW, quadLogicalH);
     if (!entry) {
       return {
         entry: null,
@@ -413,7 +424,11 @@ export class CanvasTextAtlas {
         if (scratch && typeof scratch.getImageData === "function") {
           scratch.save();
           scratch.setTransform(1, 0, 0, 1, 0, 0);
-          scratch.clearRect(0, 0, pixelW, pixelH);
+          // Opaque black clear prevents getImageData() from un-premultiplying edge AA alpha to 255.
+          scratch.globalCompositeOperation = "source-over";
+          scratch.fillStyle = "#000000";
+          scratch.fillRect(0, 0, pixelW, pixelH);
+          scratch.globalCompositeOperation = "lighter";
           scratch.scale(scale, scale);
           scratch.textBaseline = "alphabetic";
           scratch.font = req.font;
@@ -464,8 +479,8 @@ export class CanvasTextAtlas {
     return {
       entry,
       isPlaceholder: false,
-      logicalW,
-      logicalH,
+      logicalW: quadLogicalW,
+      logicalH: quadLogicalH,
     };
   }
 }

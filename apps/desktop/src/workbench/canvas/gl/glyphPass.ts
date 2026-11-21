@@ -1,5 +1,6 @@
 // WebGL2 instanced text-block / placeholder quad pass backed by `sharedCanvasTextAtlas` (T2.3, T2.4, T2.5).
 import { nextPowerOfTwoCapacity, sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
+import { wb } from "../../core/state.ts";
 import {
   parseCssColorToRgb01,
   parseCssColorToRgba01,
@@ -29,6 +30,7 @@ uniform vec2 u_viewport;
 uniform float u_dpr;
 uniform vec2 u_pan;
 uniform float u_zoom;
+uniform float u_snapPixels;
 
 out vec2 v_uv;
 out vec2 v_local01;
@@ -43,10 +45,13 @@ void main() {
   vec2 axisY = a_axisYUv0.xy;
   vec2 uv0 = a_axisYUv0.zw;
   vec2 uv1 = a_uv1Mode.xy;
+  float mode = a_uv1Mode.z;
 
-  vec2 worldPos = origin + axisX * a_uvQuad.x + axisY * a_uvQuad.y;
-  vec2 logicalScreen = u_pan + worldPos * u_zoom;
-  vec2 physPos = logicalScreen * u_dpr;
+  vec2 physOrigin = (u_pan + origin * u_zoom) * u_dpr;
+  if (u_snapPixels > 0.5 && mode < 0.5 && abs(axisX.y) < 1e-4 && abs(axisY.x) < 1e-4) {
+    physOrigin = floor(physOrigin + 0.5);
+  }
+  vec2 physPos = physOrigin + (axisX * a_uvQuad.x + axisY * a_uvQuad.y) * (u_zoom * u_dpr);
   vec2 ndc = vec2(
     (physPos.x / u_viewport.x) * 2.0 - 1.0,
     1.0 - (physPos.y / u_viewport.y) * 2.0
@@ -179,6 +184,7 @@ interface GlyphProgramHandles {
   u_pan: WebGLUniformLocation | null;
   u_zoom: WebGLUniformLocation | null;
   u_atlasTex: WebGLUniformLocation | null;
+  u_snapPixels: WebGLUniformLocation | null;
 }
 
 export class CanvasGlGlyphPass {
@@ -274,6 +280,7 @@ export class CanvasGlGlyphPass {
       u_pan: gl.getUniformLocation(prog, "u_pan"),
       u_zoom: gl.getUniformLocation(prog, "u_zoom"),
       u_atlasTex: gl.getUniformLocation(prog, "u_atlasTex"),
+      u_snapPixels: gl.getUniformLocation(prog, "u_snapPixels"),
     };
     return true;
   }
@@ -499,6 +506,7 @@ export class CanvasGlGlyphPass {
       panX: number;
       panY: number;
       zoom: number;
+      snapPixels?: boolean;
     },
   ): boolean {
     if (this.instanceCount === 0) return true;
@@ -529,11 +537,14 @@ export class CanvasGlGlyphPass {
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+    const shouldSnap =
+      params.snapPixels ?? (wb.cameraMotionEnergy <= 0 && wb.dimensionMorphFrame === null);
     gl.useProgram(this.handles.program);
     gl.uniform2f(this.handles.u_viewport, physW, physH);
     gl.uniform1f(this.handles.u_dpr, params.dpr);
     gl.uniform2f(this.handles.u_pan, params.panX, params.panY);
     gl.uniform1f(this.handles.u_zoom, params.zoom);
+    gl.uniform1f(this.handles.u_snapPixels, shouldSnap ? 1.0 : 0.0);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);

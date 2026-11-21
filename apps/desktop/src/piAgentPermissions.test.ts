@@ -122,11 +122,16 @@ test("user action tools send the workbench's own commands", async () => {
   });
   const byName = (n: string) => tools.find((t) => t.name === n)!;
   await byName("keystave_navigate").execute("1", { action: "switch_branch", value: " what-if/a " });
+  await byName("keystave_navigate").execute("1b", { action: "set_view", value: " board-view " });
   await byName("keystave_create_document").execute("2", { kind: "case", id: "c-1", title: "新案卷" });
   await byName("keystave_extract_source").execute("3", { source_path: "sources/s.md", target_case_id: "c-1", excerpt: "一段" });
   await byName("keystave_manage_what_if").execute("4", { action: "delete_step", branch_id: "what-if/a", node_id: "#w-1" });
   await byName("keystave_undo").execute("5", { mutation_id: "mut-9" });
-  assert.deepEqual(shown, [["switch_branch", "what-if/a"]]);
+  assert.deepEqual(shown, [
+    ["switch_branch", "what-if/a"],
+    ["set_view", "board-view"],
+  ]);
+  assert.match(byName("keystave_navigate").description, /plugin view id/i);
   assert.deepEqual(sent, [
     ["create_markdown_file", { case_id: "c-1", title: "新案卷" }],
     ["extract_from_source_to_case", { source_path: "sources/s.md", case_id: "c-1", raw_excerpt: "一段" }],

@@ -42,7 +42,7 @@ const NavigateParamsSchema = Type.Object({
   ),
   value: Type.String({
     description:
-      "open_document: cases/<id>.md · focus_node: #node-id · set_time_slice: YYYY-MM-DD or LIVE · highlight_entity: @name · switch_branch: main or what-if/<slug> · set_view: 2d or 3d",
+      "open_document: cases/<id>.md · focus_node: #node-id · set_time_slice: YYYY-MM-DD or LIVE · highlight_entity: @name · switch_branch: main or what-if/<slug> · set_view: 2d, 3d, or a view id listed in <keystave_context>",
   }),
 });
 
@@ -79,7 +79,7 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
     name: "keystave_navigate",
     label: "Show something in the workbench",
     description:
-      "Changes what the user sees, as if they clicked it: open a document, focus a node on the canvas, move the time slice, highlight an @entity thread, switch branch, or switch 2D / 3D. Use it to show what you are talking about.",
+      "Changes what the user sees, as if they clicked it: open a document, focus a node on the canvas, move the time slice, highlight an @entity thread, switch branch, or switch view (2D / 3D / plugin view id). Use it to show what you are talking about.",
     parameters: NavigateParamsSchema,
     execute: async (_id, params) => {
       await deps.navigate(params.action, params.value.trim());

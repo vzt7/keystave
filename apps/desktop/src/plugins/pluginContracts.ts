@@ -1,4 +1,8 @@
-import type { CanvasStyleModule } from "../canvasStyleTypes.ts";
+import type {
+  CanvasStyleModule,
+  CanvasThemeBranchSwatch,
+  CanvasThemeTokens,
+} from "../canvasStyleTypes.ts";
 import { Icons, type IconName } from "../icons.ts";
 import {
   renderShadcnBadgeHtml,
@@ -10,7 +14,10 @@ import {
 import type {
   NodeSpatialLayout,
   SceneEdge,
+  TimelineKeyframePoint,
   VaultFileEntry,
+  WhatIfBranchDetail,
+  WhatIfFocusTarget,
   WorkbenchSnapshot,
 } from "../types.ts";
 
@@ -26,6 +33,7 @@ export type PluginSlotKind =
   | "canvas.decorator"
   | "canvas.cardChip"
   | "canvas.overlay"
+  | "canvas.view"
   | "canvas.layout"
   | "canvas.style"
   | "canvas.toolbar"
@@ -378,6 +386,126 @@ export interface CanvasOverlayExtension {
   draw: (params: CanvasOverlayDrawParams) => void;
 }
 
+/** Something the workbench or host wants the active canvas view to bring into view. */
+export type CanvasRevealTarget =
+  | { readonly kind: "node"; readonly nodeId: string; readonly branchId?: string }
+  | { readonly kind: "territory"; readonly caseId: string }
+  | { readonly kind: "whatIf"; readonly focus: WhatIfFocusTarget }
+  | { readonly kind: "entity"; readonly entity: string }
+  | {
+      readonly kind: "timeSlice";
+      /** The scrubber point being shown; `undefined` when there is none. */
+      readonly point: TimelineKeyframePoint | undefined;
+      readonly prevDate?: string | null;
+      readonly isPlaybackRestart?: boolean;
+      readonly paceFactor?: number;
+      /** Whether the resulting built-in viewport is saved (default `true`). */
+      readonly persist?: boolean;
+    }
+  | {
+      readonly kind: "fit";
+      /** Built-in view: also reset the 3D orbit (default `true`). */
+      readonly resetOrbit?: boolean;
+    };
+
+export type CanvasRelationKind =
+  | "causes"
+  | "supports"
+  | "depends_on"
+  | "links"
+  | "falsifies"
+  | "supersedes";
+
+export interface CanvasRelationTokenStyle {
+  readonly widthScale: number;
+  readonly dash: { readonly period: number; readonly duty: number } | null;
+  readonly fixedHex: string | null;
+}
+
+/** Semantic & theme color tokens supplied to a `canvas.view` plugin. */
+export interface CanvasViewTokens {
+  readonly themeId: string;
+  readonly theme: CanvasThemeTokens;
+  readonly layers: Readonly<Record<1 | 2 | 3 | 4 | 5, string>>;
+  readonly status: Readonly<{
+    active: string;
+    stale: string;
+    falsified: string;
+    folded: string;
+  }>;
+  readonly relations: Readonly<Record<CanvasRelationKind, CanvasRelationTokenStyle>>;
+  readonly branches: readonly CanvasThemeBranchSwatch[];
+}
+
+/** Dimensions and pixel ratio passed to `CanvasViewHandle.resize`. */
+export interface CanvasViewSize {
+  readonly width: number;
+  readonly height: number;
+  readonly dpr: number;
+}
+
+/** Shared workbench state observed by an active `canvas.view` plugin. */
+export interface CanvasViewState {
+  readonly projectId: string | null;
+  readonly branchId: string;
+  readonly showAllWhatIfBranches: boolean;
+  readonly scrubberTimestamp: string | null;
+  readonly highlightedEntity: string | null;
+  readonly scope: "project" | "file";
+  readonly activeFilePath: string;
+  readonly selectedNodeIds: readonly string[];
+  readonly focusedNodeId: string | null;
+  readonly hoveredNodeId: string | null;
+  readonly spotlight: readonly string[] | null;
+  readonly lang: "zh" | "en";
+}
+
+export interface CanvasViewChangeEvent {
+  readonly state: CanvasViewState;
+  readonly graphChanged: boolean;
+  readonly themeChanged: boolean;
+}
+
+/** Handle returned by `CanvasViewExtension.mount()` to receive reveal, resize, and dispose calls. */
+export interface CanvasViewHandle {
+  reveal(target: CanvasRevealTarget): void;
+  resize?(size: CanvasViewSize): void;
+  dispose(): void;
+}
+
+/** Host capability surface provided to an active `canvas.view` plugin. */
+export interface CanvasViewApi {
+  readonly vault: VaultBridge;
+  getSnapshot(): WorkbenchSnapshot;
+  getState(): CanvasViewState;
+  onChange(cb: (event: CanvasViewChangeEvent) => void): Disposable;
+  select(nodeIds: readonly string[], options?: { pinDetail?: boolean }): void;
+  hover(nodeId: string | null): void;
+  openNode(nodeId: string): Promise<void>;
+  openDocument(relPath: string, line?: number): Promise<void>;
+  getTokens(): CanvasViewTokens;
+  getNodeDecorators(node: NodeSpatialLayout): CanvasNodeDecoratorResult[];
+  evaluateDocScope(
+    caseId: string,
+    relPath?: string,
+  ): { isActiveDoc: boolean; isDimmedOtherDoc: boolean; isSelectable: boolean };
+  isNodeKnownAtCurrentTime(node: NodeSpatialLayout): boolean;
+  isNodeVisibleInActiveBranch(node: NodeSpatialLayout): boolean;
+  getWhatIfBranches(): WhatIfBranchDetail[];
+}
+
+/** Full-pane replacement view slot (`docs/modules/canvas-views.md`). */
+export interface CanvasViewExtension {
+  readonly id: string;
+  readonly label: string | { readonly zh: string; readonly en: string };
+  readonly shortLabel?: string | { readonly zh: string; readonly en: string };
+  readonly badge?: string;
+  readonly icon?: IconName | string;
+  readonly order?: number;
+  readonly description?: string | { readonly zh: string; readonly en: string };
+  mount(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle;
+}
+
 export interface CanvasLayoutExtension {
   id: string;
   label: string | { zh: string; en: string };
@@ -457,6 +585,7 @@ export interface PluginSlotTypeMap {
   "canvas.decorator": CanvasNodeDecoratorExtension;
   "canvas.cardChip": CanvasCardActionChipExtension;
   "canvas.overlay": CanvasOverlayExtension;
+  "canvas.view": CanvasViewExtension;
   "canvas.layout": CanvasLayoutExtension;
   "canvas.style": CanvasStyleModule;
   "canvas.toolbar": CanvasToolbarItemExtension;
@@ -636,6 +765,8 @@ export interface PluginContext {
   registerCanvasDecorator(ext: CanvasNodeDecoratorExtension): Disposable;
   registerCardActionChip(ext: CanvasCardActionChipExtension): Disposable;
   registerCanvasOverlay(ext: CanvasOverlayExtension): Disposable;
+  /** Registers a full-pane replacement canvas view (`docs/modules/canvas-views.md`). */
+  registerCanvasView(ext: CanvasViewExtension): Disposable;
   registerLayoutAlgorithm(ext: CanvasLayoutExtension): Disposable;
   /**
    * Adds a canvas style module (an SDF shader module or a territory props painter) that themes can name
@@ -728,6 +859,8 @@ export interface PluginHostEnvironment {
   ) => void;
   activateRightDrawerTab: (tabId: string, expandMode?: "temporary" | "pinned") => void;
   onSlotsChanged?: () => void;
+  /** Called whenever a registered `canvas.view` extension is disposed (plugin stop, reload, or circuit-break). */
+  onCanvasViewUnregistered?: (viewId: string) => void;
 }
 
 // ============================================================================

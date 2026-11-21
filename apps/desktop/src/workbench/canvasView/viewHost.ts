@@ -1,0 +1,870 @@
+// Canvas view host (`docs/modules/canvas-views.md`): mounts `canvas.view` plugins inside
+// `#ks-canvas-view-host`, suspends the built-in canvas, persists per-project view choices,
+// preserves workbench reveal linkages, and handles faults / `headless_mcp` fallback.
+import {
+  type CanvasNodeDecoratorResult,
+  type CanvasRelationKind,
+  type CanvasRelationTokenStyle,
+  type CanvasRevealTarget,
+  type CanvasViewApi,
+  type CanvasViewChangeEvent,
+  type CanvasViewExtension,
+  type CanvasViewHandle as PluginCanvasViewHandle,
+  type CanvasViewSize,
+  type CanvasViewState,
+  type CanvasViewTokens,
+  computeSnapshotStructuralHash,
+  DisposableStore,
+  resolveLocalizedText,
+} from "../../plugins/pluginContracts.ts";
+import { createVaultBridge } from "../../plugins/vaultGraphIndex.ts";
+import type { NodeSpatialLayout, WhatIfBranchDetail, WorkbenchSnapshot } from "../../types.ts";
+import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import { renderAgentContextBar } from "../agent/agentRender.ts";
+import { isNodeKnownAsOf } from "../canvas/asOfTime.ts";
+import { findVaultFileForCaseId } from "../canvas/canvasNavigation.ts";
+import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
+import { COGNITIVE_LAYER_COLORS, statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { resolveEdgeRelationStyle } from "../canvas/edgeStyling.ts";
+import { clearRenderedCanvasHitBoxes } from "../canvas/frameLoop.ts";
+import { setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
+import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
+import { cleanNodeIdOf, hideCanvasHoverTooltip, showToast } from "../core/dom.ts";
+import { installWorkbenchHooks } from "../core/hooks.ts";
+import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
+import { tf } from "../core/i18n.ts";
+import { callIpc } from "../core/ipc.ts";
+import { wb } from "../core/state.ts";
+import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
+import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
+import { jumpToEditorLine } from "../editor/editorCore.ts";
+import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
+import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
+import { setActiveCanvasViewHandle } from "./reveal.ts";
+import type { CanvasViewHandle as DispatcherCanvasViewHandle } from "./types.ts";
+
+export const CANVAS_VIEW_STORAGE_KEY = "keystave_canvas_view_v1";
+
+const RELATION_KINDS: readonly CanvasRelationKind[] = [
+  "causes",
+  "supports",
+  "depends_on",
+  "links",
+  "falsifies",
+  "supersedes",
+];
+
+interface ChangeListenerEntry {
+  cb: (event: CanvasViewChangeEvent) => void;
+}
+
+let testHostEl: HTMLElement | null = null;
+let fallbackHostStub: HTMLElement | null = null;
+
+let mountedViewId: string | null = null;
+let mountedPluginId: string | null = null;
+let mountedLabel = "";
+let mountedHandle: PluginCanvasViewHandle | null = null;
+let mountedStore: DisposableStore | null = null;
+let activeResizeObserver: ResizeObserver | null = null;
+const activeChangeListeners = new Set<ChangeListenerEntry>();
+
+let lastNotifiedStructuralHash = "";
+let lastNotifiedProjectId = "";
+let lastNotifiedThemeId = "";
+let lastNotifiedStateSignature = "";
+let isNotifying = false;
+
+export function setCanvasViewHostElementForTest(el: HTMLElement | null): void {
+  testHostEl = el;
+}
+
+function getOrCreateHeadlessHostStub(): HTMLElement {
+  if (fallbackHostStub) return fallbackHostStub;
+  const children: HTMLElement[] = [];
+  let html = "";
+  let text = "";
+  const stub = {
+    tagName: "DIV",
+    id: "ks-canvas-view-host",
+    hidden: false,
+    clientWidth: 960,
+    clientHeight: 640,
+    dataset: {} as Record<string, string>,
+    style: {} as Record<string, string>,
+    children,
+    childNodes: children,
+    get innerHTML() {
+      return html;
+    },
+    set innerHTML(val: string) {
+      html = val;
+      if (!val) children.length = 0;
+    },
+    get textContent() {
+      return text;
+    },
+    set textContent(val: string) {
+      text = val;
+      if (!val) children.length = 0;
+    },
+    appendChild(child: HTMLElement) {
+      children.push(child);
+      return child;
+    },
+    removeChild(child: HTMLElement) {
+      const idx = children.indexOf(child);
+      if (idx >= 0) children.splice(idx, 1);
+      return child;
+    },
+    replaceChildren(...nodes: HTMLElement[]) {
+      children.length = 0;
+      children.push(...nodes);
+    },
+  };
+  fallbackHostStub = stub as unknown as HTMLElement;
+  return fallbackHostStub;
+}
+
+function resolveViewHostElement(): HTMLElement | null {
+  if (testHostEl) return testHostEl;
+  if (typeof document !== "undefined") {
+    return document.getElementById("ks-canvas-view-host");
+  }
+  return getOrCreateHeadlessHostStub();
+}
+
+function clearHostElement(el: HTMLElement | null): void {
+  if (!el) return;
+  if (typeof (el as { replaceChildren?: () => void }).replaceChildren === "function") {
+    (el as { replaceChildren: () => void }).replaceChildren();
+  }
+  el.innerHTML = "";
+  el.textContent = "";
+}
+
+function syncCanvasViewDomVisibility(viewId: string, hideAllInHeadless = false): void {
+  if (typeof document !== "undefined") {
+    const graphPane = document.getElementById("ks-graph-pane");
+    if (graphPane) {
+      graphPane.setAttribute("data-canvas-view", viewId);
+    }
+    const graphWrap = document.querySelector<HTMLElement>(".graph-canvas-wrap");
+    if (graphWrap) {
+      graphWrap.hidden = viewId !== "builtin" || hideAllInHeadless;
+    }
+  }
+  const hostEl = resolveViewHostElement();
+  if (hostEl) {
+    hostEl.hidden = viewId === "builtin" || hideAllInHeadless;
+  }
+}
+
+function syncToolbarIfDocument(): void {
+  if (typeof document !== "undefined") {
+    syncUnifiedToolbarDropdownUi();
+  }
+}
+
+// ── Per-project persistence (`keystave_canvas_view_v1`) ──
+
+export function loadPersistedCanvasViewsFromStorage(): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const raw = window.localStorage.getItem(CANVAS_VIEW_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return;
+    for (const [projectId, viewId] of Object.entries(parsed)) {
+      if (projectId && typeof viewId === "string" && viewId.trim()) {
+        wb.persistedProjectCanvasViewMap.set(projectId, viewId.trim());
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+export function savePersistedCanvasViewsToStorage(): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const payload = Object.fromEntries(wb.persistedProjectCanvasViewMap.entries());
+    window.localStorage.setItem(CANVAS_VIEW_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function persistViewChoiceForActiveProject(viewId: string): void {
+  const projectId = (wb.SNAP?.active_project_id ?? "").trim();
+  if (!projectId) return;
+  wb.persistedProjectCanvasViewMap.set(projectId, viewId);
+  savePersistedCanvasViewsToStorage();
+}
+
+// ── Shared semantic tokens & workbench state ──
+
+export function buildCanvasViewTokens(themeId?: string): CanvasViewTokens {
+  const manifest = getCanvasTheme(themeId ?? wb.SNAP?.active_theme_id ?? DEFAULT_CANVAS_THEME_ID);
+  const accentPrimary = manifest.tokens["accent.primary"];
+  const relations = {} as Record<CanvasRelationKind, CanvasRelationTokenStyle>;
+  for (const kind of RELATION_KINDS) {
+    const resolved = resolveEdgeRelationStyle(kind);
+    relations[kind] = {
+      widthScale: resolved.widthScale,
+      dash: resolved.dash ? { period: resolved.dash.period, duty: resolved.dash.duty } : null,
+      fixedHex: resolved.fixedHex,
+    };
+  }
+  return {
+    themeId: manifest.id,
+    theme: { ...manifest.tokens },
+    layers: { ...COGNITIVE_LAYER_COLORS },
+    status: {
+      active: accentPrimary,
+      stale: statusAccentColor("stale", "main", accentPrimary),
+      falsified: statusAccentColor("falsified", "main", accentPrimary),
+      folded: statusAccentColor("folded", "main", accentPrimary),
+    },
+    relations,
+    branches: manifest.branch_palette.map((b) => ({ ...b })),
+  };
+}
+
+export function buildCanvasViewState(): CanvasViewState {
+  return {
+    projectId: wb.SNAP?.active_project_id ?? null,
+    branchId: wb.SNAP?.active_branch_id || "main",
+    showAllWhatIfBranches: Boolean(wb.showAllWhatIfBranches),
+    scrubberTimestamp: wb.pendingScrubberTimestamp ?? wb.SNAP?.scrubber_timestamp ?? null,
+    highlightedEntity: wb.SNAP?.highlighted_entity ?? null,
+    scope: wb.canvasScope === "file" ? "file" : "project",
+    activeFilePath: wb.SNAP?.active_file_path ?? "",
+    selectedNodeIds: Array.from(wb.selectedNodeIds),
+    focusedNodeId: wb.focusedNodeId,
+    hoveredNodeId: wb.hoveredNodeId ? cleanNodeIdOf(wb.hoveredNodeId) : null,
+    spotlight: wb.pluginSpotlightSet ? Array.from(wb.pluginSpotlightSet) : null,
+    lang: wb.currentLang === "en" ? "en" : "zh",
+  };
+}
+
+function captureChangeTrackingState(): {
+  state: CanvasViewState;
+  stateSig: string;
+  structuralHash: string;
+  projectId: string;
+  themeId: string;
+} {
+  const state = buildCanvasViewState();
+  const structuralHash = computeSnapshotStructuralHash(
+    (wb.SNAP ?? null) as WorkbenchSnapshot | null,
+  );
+  const themeId = getCanvasTheme(wb.SNAP?.active_theme_id ?? DEFAULT_CANVAS_THEME_ID).id;
+  const projectId = state.projectId ?? "";
+  const stateSig = JSON.stringify([
+    state.projectId,
+    state.branchId,
+    state.showAllWhatIfBranches,
+    state.scrubberTimestamp,
+    state.highlightedEntity,
+    state.scope,
+    state.activeFilePath,
+    state.selectedNodeIds,
+    state.focusedNodeId,
+    state.hoveredNodeId,
+    state.spotlight,
+    state.lang,
+  ]);
+  return { state, stateSig, structuralHash, projectId, themeId };
+}
+
+function resetChangeBaseline(): void {
+  const snap = captureChangeTrackingState();
+  lastNotifiedStructuralHash = snap.structuralHash;
+  lastNotifiedProjectId = snap.projectId;
+  lastNotifiedThemeId = snap.themeId;
+  lastNotifiedStateSignature = snap.stateSig;
+}
+
+export function notifyCanvasViewHostChange(): void {
+  if (
+    !mountedHandle ||
+    !mountedViewId ||
+    !mountedPluginId ||
+    mountedViewId !== wb.activeCanvasViewId ||
+    isNotifying ||
+    activeChangeListeners.size === 0
+  ) {
+    return;
+  }
+
+  const next = captureChangeTrackingState();
+  const graphChanged =
+    next.structuralHash !== lastNotifiedStructuralHash || next.projectId !== lastNotifiedProjectId;
+  const themeChanged = next.themeId !== lastNotifiedThemeId;
+  const stateChanged = next.stateSig !== lastNotifiedStateSignature;
+
+  if (!stateChanged && !graphChanged && !themeChanged) {
+    return;
+  }
+
+  lastNotifiedStructuralHash = next.structuralHash;
+  lastNotifiedProjectId = next.projectId;
+  lastNotifiedThemeId = next.themeId;
+  lastNotifiedStateSignature = next.stateSig;
+
+  const event: CanvasViewChangeEvent = {
+    state: next.state,
+    graphChanged,
+    themeChanged,
+  };
+  const pluginId = mountedPluginId;
+  const listeners = Array.from(activeChangeListeners);
+
+  isNotifying = true;
+  try {
+    for (const listener of listeners) {
+      if (mountedPluginId !== pluginId || !mountedHandle) break;
+      if (wb.pluginHost) {
+        wb.pluginHost.runIsolatedPluginHook(pluginId, "canvas.view.onChange", () => {
+          listener.cb(event);
+        });
+      } else {
+        try {
+          listener.cb(event);
+        } catch (err) {
+          console.warn("[CanvasViewHost] onChange listener error:", err);
+        }
+      }
+    }
+  } finally {
+    isNotifying = false;
+  }
+}
+
+// ── Workbench reveal linkages preserved across non-builtin views ──
+
+function widenDocScopeToProject(): void {
+  wb.canvasScope = "project";
+  if (typeof document !== "undefined") {
+    const graphPane = document.getElementById("ks-graph-pane");
+    graphPane?.setAttribute("data-canvas-scope", "project");
+    syncUnifiedToolbarDropdownUi();
+  }
+}
+
+function areAllNodesSelectableInFileScope(nodes: readonly { case_id: string }[]): boolean {
+  if (!wb.SNAP || wb.canvasScope !== "file") return true;
+  return nodes.every(
+    (node) =>
+      evaluateCanvasDocScopeItem(
+        wb.canvasScope,
+        node.case_id,
+        findVaultFileForCaseId(node.case_id)?.rel_path ?? `cases/${node.case_id}.md`,
+        wb.SNAP!.active_file_path,
+        wb.SNAP!.vault_files,
+        wb.sourceReturnBreadcrumb?.caseId,
+      ).isSelectable,
+  );
+}
+
+function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
+  const needsPreviewExit =
+    target.kind === "node" ||
+    target.kind === "territory" ||
+    target.kind === "whatIf" ||
+    target.kind === "entity";
+  if (needsPreviewExit && wb.activeStageMode === "preview" && typeof document !== "undefined") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
+
+  const sceneNodes = wb.SNAP?.scene?.nodes ?? [];
+  if (target.kind === "node") {
+    const cleanId = cleanNodeIdOf(target.nodeId);
+    const matched = sceneNodes.find(
+      (n) =>
+        cleanNodeIdOf(n.node_id) === cleanId && (!target.branchId || n.branch_id === target.branchId),
+    );
+    if (matched && !areAllNodesSelectableInFileScope([matched])) {
+      widenDocScopeToProject();
+    }
+    return;
+  }
+
+  if (target.kind === "whatIf") {
+    if (target.focus.kind === "branch") {
+      const targetBranchId = target.focus.branchId;
+      const details = getResolvedWhatIfDetails();
+      const matchedDetail = details.find((d) => d.branch_id === targetBranchId);
+      const cleanPivot = cleanNodeIdOf(
+        target.focus.pivotNodeId || matchedDetail?.pivot_node_id || "",
+      );
+      const branchNodes = sceneNodes.filter((n) => n.branch_id === targetBranchId);
+      const pivotNode = cleanPivot
+        ? sceneNodes.find(
+            (n) => (!n.branch_id || n.branch_id === "main") && cleanNodeIdOf(n.node_id) === cleanPivot,
+          )
+        : undefined;
+      const focusNodes = pivotNode ? [pivotNode, ...branchNodes] : branchNodes;
+      if (focusNodes.length > 0 && !areAllNodesSelectableInFileScope(focusNodes)) {
+        widenDocScopeToProject();
+      }
+      const selectionId = cleanPivot || (branchNodes[0] ? cleanNodeIdOf(branchNodes[0].node_id) : "");
+      if (selectionId) {
+        setSingleCanvasNodeSelection(selectionId, false);
+      }
+      return;
+    }
+
+    if (target.focus.kind === "compare-all") {
+      const details = getResolvedWhatIfDetails();
+      const pivotIds = new Set(
+        details.map((d) => cleanNodeIdOf(d.pivot_node_id ?? "")).filter(Boolean),
+      );
+      const whatIfNodes = sceneNodes.filter(
+        (n) => (n.branch_id && n.branch_id !== "main") || pivotIds.has(cleanNodeIdOf(n.node_id)),
+      );
+      if (whatIfNodes.length > 0 && !areAllNodesSelectableInFileScope(whatIfNodes)) {
+        widenDocScopeToProject();
+      }
+    }
+    return;
+  }
+
+  if (target.kind === "entity") {
+    const cleanEntity = target.entity.replace(/^@/, "").trim();
+    if (!cleanEntity) return;
+    const ribbon = wb.SNAP?.scene?.entity_ribbons?.[cleanEntity];
+    const ribbonIds = ribbon ? new Set(ribbon.node_ids.map(cleanNodeIdOf)) : null;
+    const mentionNeedle = `@${cleanEntity}`;
+    const matched = sceneNodes.filter((n) => {
+      if (ribbonIds?.has(cleanNodeIdOf(n.node_id))) return true;
+      return n.content.includes(mentionNeedle);
+    });
+    if (matched.length > 0 && !areAllNodesSelectableInFileScope(matched)) {
+      widenDocScopeToProject();
+    }
+    return;
+  }
+
+  if (target.kind === "timeSlice") {
+    const ids = target.point?.nodeIds;
+    if (!ids || ids.length === 0) return;
+    const idSet = new Set(ids.map(cleanNodeIdOf));
+    const matched = sceneNodes.filter((n) => idSet.has(cleanNodeIdOf(n.node_id)));
+    if (matched.length > 0 && !areAllNodesSelectableInFileScope(matched)) {
+      widenDocScopeToProject();
+    }
+  }
+}
+
+// ── Mount / Teardown & Plugin Host Integration ──
+
+function disposeMountedPluginView(): void {
+  const handle = mountedHandle;
+  const pluginId = mountedPluginId;
+  const store = mountedStore;
+  const observer = activeResizeObserver;
+  const hostEl = resolveViewHostElement();
+
+  mountedViewId = null;
+  mountedPluginId = null;
+  mountedLabel = "";
+  mountedHandle = null;
+  mountedStore = null;
+  activeResizeObserver = null;
+  activeChangeListeners.clear();
+
+  if (observer) {
+    try {
+      observer.disconnect();
+    } catch {
+      // Ignore ResizeObserver teardown errors
+    }
+  }
+  if (store) {
+    try {
+      store.dispose();
+    } catch {
+      // Ignore DisposableStore teardown errors
+    }
+  }
+  if (handle) {
+    if (wb.pluginHost && pluginId) {
+      wb.pluginHost.runIsolatedPluginHook(pluginId, "canvas.view.dispose", () => {
+        handle.dispose();
+      });
+    } else {
+      try {
+        handle.dispose();
+      } catch {
+        // Ignore dispose errors
+      }
+    }
+  }
+  clearHostElement(hostEl);
+}
+
+function buildViewApiForPlugin(pluginId: string, store: DisposableStore): CanvasViewApi {
+  const vault = createVaultBridge(
+    () => (wb.SNAP ?? {}) as unknown as WorkbenchSnapshot,
+    () => (wb.currentLang === "en" ? "en" : "zh"),
+  );
+
+  return {
+    vault,
+    getSnapshot: () => (wb.SNAP ?? {}) as unknown as WorkbenchSnapshot,
+    getState: () => buildCanvasViewState(),
+    onChange: (cb) => {
+      const entry: ChangeListenerEntry = { cb };
+      activeChangeListeners.add(entry);
+      const reg = store.addFn(() => {
+        activeChangeListeners.delete(entry);
+      });
+      return {
+        dispose: () => reg.dispose(),
+      };
+    },
+    select: (nodeIds, options) => {
+      const normalized = Array.from(
+        new Set(nodeIds.map((id) => cleanNodeIdOf(id)).filter(Boolean)),
+      );
+      syncCanvasSelectionState({
+        selectedNodeIds: normalized,
+        pinnedDetailNodeIds: options?.pinDetail ? normalized : [],
+        focusedNodeId: normalized.length > 0 ? normalized[normalized.length - 1] : null,
+      });
+      if (typeof document !== "undefined") {
+        renderSourceAndProvenanceBar();
+        renderAgentContextBar();
+      }
+    },
+    hover: (nodeId) => {
+      const cleanId = nodeId ? cleanNodeIdOf(nodeId) : null;
+      if (wb.hoveredNodeId === cleanId) return;
+      wb.hoveredNodeId = cleanId;
+      const node = cleanId
+        ? (wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId) ?? null)
+        : null;
+      wb.pluginHost?.emitNodeHover(node as NodeSpatialLayout | null);
+      notifyCanvasViewHostChange();
+    },
+    openNode: async (nodeId) => {
+      const cleanId = cleanNodeIdOf(nodeId);
+      if (!cleanId) return;
+      const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+      if (!node) return;
+      const targetRelPath =
+        findVaultFileForCaseId(node.case_id)?.rel_path ?? `cases/${node.case_id}.md`;
+      if (wb.SNAP?.active_file_path !== targetRelPath) {
+        await callIpc("open_markdown_file", { rel_path: targetRelPath });
+      }
+      if (typeof document !== "undefined") {
+        setRightPanelView("doc");
+        expandRightDrawer({ view: "doc" });
+      }
+      jumpToEditorLine(node.line_number, cleanId, true);
+      if (typeof document !== "undefined") {
+        renderSourceAndProvenanceBar();
+      }
+    },
+    openDocument: async (relPath, line) => {
+      if (!relPath) return;
+      if (wb.SNAP?.active_file_path !== relPath) {
+        await callIpc("open_markdown_file", { rel_path: relPath });
+      }
+      if (typeof document !== "undefined") {
+        setRightPanelView("doc");
+        expandRightDrawer({ view: "doc" });
+      }
+      if (typeof line === "number" && Number.isFinite(line) && line > 0) {
+        jumpToEditorLine(line, undefined, true);
+      }
+      if (typeof document !== "undefined") {
+        renderSourceAndProvenanceBar();
+      }
+    },
+    getTokens: () => buildCanvasViewTokens(),
+    getNodeDecorators: (node) =>
+      wb.pluginHost ? wb.pluginHost.evaluateNodeDecorators(node) : [],
+    evaluateDocScope: (caseId, relPath) =>
+      evaluateCanvasDocScopeItem(
+        wb.canvasScope,
+        caseId,
+        relPath ?? findVaultFileForCaseId(caseId)?.rel_path,
+        wb.SNAP?.active_file_path ?? "",
+        wb.SNAP?.vault_files ?? [],
+        wb.sourceReturnBreadcrumb?.caseId,
+      ),
+    isNodeKnownAtCurrentTime: (node) =>
+      isNodeKnownAsOf(node, wb.pendingScrubberTimestamp ?? wb.SNAP?.scrubber_timestamp ?? null),
+    isNodeVisibleInActiveBranch: (node) =>
+      shouldShowNodeInBranchView(
+        node.branch_id,
+        wb.SNAP?.active_branch_id || "main",
+        wb.showAllWhatIfBranches,
+      ),
+    getWhatIfBranches: () => getResolvedWhatIfDetails(),
+  };
+
+  void pluginId;
+}
+
+function dispatchPluginResize(
+  pluginId: string,
+  handle: PluginCanvasViewHandle,
+  size: CanvasViewSize,
+): void {
+  if (!handle.resize || mountedHandle !== handle) return;
+  if (wb.pluginHost) {
+    wb.pluginHost.runIsolatedPluginHook(pluginId, "canvas.view.resize", () => {
+      handle.resize?.(size);
+    });
+  } else {
+    handle.resize(size);
+  }
+}
+
+export function activateBuiltinCanvasView(
+  options: { persist?: boolean; clearPending?: boolean } = {},
+): void {
+  disposeMountedPluginView();
+  wb.activeCanvasViewId = "builtin";
+  if (options.clearPending !== false) {
+    wb.pendingCanvasViewId = null;
+  }
+  if (options.persist !== false) {
+    persistViewChoiceForActiveProject("builtin");
+  }
+  setActiveCanvasViewHandle(null);
+  syncCanvasViewDomVisibility("builtin", false);
+  syncToolbarIfDocument();
+  scheduleInactiveViewDimensionPrewarm();
+}
+
+export function activateCanvasView(
+  viewId: string,
+  options: { persist?: boolean; announce?: boolean } = {},
+): boolean {
+  const cleanId = viewId.trim();
+  if (!cleanId || cleanId === "builtin") {
+    activateBuiltinCanvasView({ persist: options.persist });
+    return true;
+  }
+
+  const entry = wb.pluginHost?.slots.map("canvas.view").get(cleanId);
+  if (!entry || !wb.pluginHost) {
+    return false;
+  }
+
+  const lang = wb.currentLang === "en" ? "en" : "zh";
+  const label = resolveLocalizedText(entry.ext.label, lang) || cleanId;
+
+  if (options.persist !== false) {
+    persistViewChoiceForActiveProject(cleanId);
+  }
+  wb.pendingCanvasViewId = null;
+  wb.activeCanvasViewId = cleanId;
+
+  // Never mount plugin views while running in lightweight `headless_mcp` mode
+  if (wb.systemTrayUiState.runtimeMode === "headless_mcp") {
+    disposeMountedPluginView();
+    setActiveCanvasViewHandle({
+      reveal(target) {
+        applyWorkbenchRevealSideEffects(target);
+        return null;
+      },
+    });
+    syncCanvasViewDomVisibility(cleanId, true);
+    syncToolbarIfDocument();
+    return true;
+  }
+
+  if (mountedViewId === cleanId && mountedHandle) {
+    syncCanvasViewDomVisibility(cleanId, false);
+    syncToolbarIfDocument();
+    if (options.announce) {
+      showToast(label, "VIEW");
+    }
+    return true;
+  }
+
+  disposeMountedPluginView();
+  clearRenderedCanvasHitBoxes();
+  if (typeof document !== "undefined") {
+    hideCanvasHoverTooltip();
+  }
+
+  const hostEl = resolveViewHostElement();
+  if (!hostEl) {
+    activateBuiltinCanvasView({ persist: options.persist !== false });
+    return false;
+  }
+
+  syncCanvasViewDomVisibility(cleanId, false);
+  clearHostElement(hostEl);
+
+  const store = new DisposableStore();
+  const api = buildViewApiForPlugin(entry.pluginId, store);
+
+  mountedViewId = cleanId;
+  mountedPluginId = entry.pluginId;
+  mountedLabel = label;
+  mountedStore = store;
+  resetChangeBaseline();
+
+  const mounted = wb.pluginHost.runIsolatedPluginHook(
+    entry.pluginId,
+    "canvas.view.mount",
+    () => {
+      const handle = entry.ext.mount(hostEl, api);
+      if (!handle || typeof handle.reveal !== "function" || typeof handle.dispose !== "function") {
+        throw new Error(`Plugin view '${cleanId}' did not return a valid CanvasViewHandle`);
+      }
+      return handle;
+    },
+  );
+
+  if (!mounted.ok) {
+    mountedHandle = null;
+    disposeMountedPluginView();
+    activateBuiltinCanvasView({ persist: true });
+    showToast(tf("view.pluginFaultToast", { name: label }), "VIEW");
+    return false;
+  }
+
+  const handle = mounted.value;
+  mountedHandle = handle;
+
+  if (typeof ResizeObserver !== "undefined") {
+    activeResizeObserver = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      const width = Math.max(0, Math.round(rect?.width ?? hostEl.clientWidth ?? 0));
+      const height = Math.max(0, Math.round(rect?.height ?? hostEl.clientHeight ?? 0));
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      dispatchPluginResize(entry.pluginId, handle, { width, height, dpr });
+    });
+    activeResizeObserver.observe(hostEl);
+  }
+
+  const initWidth = Math.max(0, Math.round(hostEl.clientWidth || 0));
+  const initHeight = Math.max(0, Math.round(hostEl.clientHeight || 0));
+  if (initWidth > 0 && initHeight > 0) {
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    dispatchPluginResize(entry.pluginId, handle, { width: initWidth, height: initHeight, dpr });
+  }
+
+  const dispatcherAdapter: DispatcherCanvasViewHandle = {
+    reveal(target: CanvasRevealTarget) {
+      applyWorkbenchRevealSideEffects(target);
+      notifyCanvasViewHostChange();
+      if (mountedHandle === handle && wb.pluginHost) {
+        wb.pluginHost.runIsolatedPluginHook(entry.pluginId, "canvas.view.reveal", () => {
+          handle.reveal(target);
+        });
+      }
+      return null;
+    },
+  };
+  setActiveCanvasViewHandle(dispatcherAdapter);
+  syncToolbarIfDocument();
+
+  if (options.announce) {
+    showToast(label, "VIEW");
+  }
+  return true;
+}
+
+export function handleCanvasViewUnregistered(viewId: string): void {
+  if (wb.activeCanvasViewId !== viewId && mountedViewId !== viewId) return;
+  const fallbackLabel = mountedLabel || viewId;
+  activateBuiltinCanvasView({ persist: false });
+  showToast(tf("view.pluginFallbackToast", { name: fallbackLabel }), "VIEW");
+}
+
+export function restoreCanvasViewForProject(projectId: string): void {
+  const cleanProjectId = projectId.trim();
+  if (!cleanProjectId) return;
+  wb.lastRestoredCanvasViewProjectId = cleanProjectId;
+  loadPersistedCanvasViewsFromStorage();
+  const saved = wb.persistedProjectCanvasViewMap.get(cleanProjectId) ?? "builtin";
+  if (!saved || saved === "builtin") {
+    activateBuiltinCanvasView({ persist: false });
+    return;
+  }
+  if (wb.pluginHost?.slots.map("canvas.view").has(saved)) {
+    activateCanvasView(saved, { persist: false, announce: false });
+    return;
+  }
+  // Hold as pending if no plugin currently claims it yet (async/late activation),
+  // while keeping the built-in canvas active until registered.
+  wb.pendingCanvasViewId = saved;
+  activateBuiltinCanvasView({ persist: false, clearPending: false });
+}
+
+export function syncCanvasViewsWithHost(): void {
+  if (!wb.pluginHost) return;
+  const viewsMap = wb.pluginHost.slots.map("canvas.view");
+  if (wb.pendingCanvasViewId && viewsMap.has(wb.pendingCanvasViewId)) {
+    const pendingId = wb.pendingCanvasViewId;
+    wb.pendingCanvasViewId = null;
+    activateCanvasView(pendingId, { persist: false, announce: false });
+    return;
+  }
+
+  if (wb.activeCanvasViewId === "builtin") return;
+
+  if (!viewsMap.has(wb.activeCanvasViewId)) {
+    handleCanvasViewUnregistered(wb.activeCanvasViewId);
+    return;
+  }
+
+  if (wb.systemTrayUiState.runtimeMode === "headless_mcp") {
+    if (mountedHandle) {
+      disposeMountedPluginView();
+      setActiveCanvasViewHandle({
+        reveal(target) {
+          applyWorkbenchRevealSideEffects(target);
+          return null;
+        },
+      });
+    }
+    syncCanvasViewDomVisibility(wb.activeCanvasViewId, true);
+    return;
+  }
+
+  if (mountedViewId !== wb.activeCanvasViewId || !mountedHandle) {
+    activateCanvasView(wb.activeCanvasViewId, { persist: false, announce: false });
+  }
+}
+
+export function syncCanvasViewRuntimeMode(): void {
+  syncCanvasViewsWithHost();
+}
+
+export function listSortedCanvasViewExtensions(): Array<{
+  pluginId: string;
+  ext: CanvasViewExtension;
+}> {
+  if (!wb.pluginHost) return [];
+  return Array.from(wb.pluginHost.slots.entries("canvas.view"))
+    .map(({ pluginId, ext }) => ({ pluginId, ext }))
+    .sort((a, b) => (a.ext.order ?? 100) - (b.ext.order ?? 100) || a.ext.id.localeCompare(b.ext.id));
+}
+
+export function listAvailableCanvasViewsForAgent(): string[] {
+  return ["2d", "3d", ...listSortedCanvasViewExtensions().map(({ ext }) => ext.id)];
+}
+
+export function resetCanvasViewHostForTest(): void {
+  disposeMountedPluginView();
+  testHostEl = null;
+  fallbackHostStub = null;
+  wb.activeCanvasViewId = "builtin";
+  wb.pendingCanvasViewId = null;
+  wb.lastRestoredCanvasViewProjectId = null;
+  wb.persistedProjectCanvasViewMap.clear();
+  setActiveCanvasViewHandle(null);
+}
+
+installWorkbenchHooks({ syncCanvasViewState: notifyCanvasViewHostChange });

@@ -88,6 +88,8 @@ export interface PiRuntimeVaultContext {
   highlighted_entity: string | null;
   focused_node_id: string | null;
   pinned_node_ids: string[];
+  active_view?: string;
+  available_views?: string[];
   nodes: PiRuntimeNodeSummary[];
   edges: PiRuntimeEdgeSummary[];
 }

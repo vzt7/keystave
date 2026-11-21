@@ -23,6 +23,7 @@ const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => strin
   "canvas.decorator": (ext) => ext.id,
   "canvas.cardChip": (ext) => ext.id,
   "canvas.overlay": (ext) => ext.id,
+  "canvas.view": (ext) => ext.id,
   "canvas.layout": (ext) => ext.id,
   "canvas.style": (ext) => `${ext.slot}:${ext.id}`,
   "canvas.toolbar": (ext) => ext.id,
@@ -34,12 +35,28 @@ const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => strin
   command: (ext) => ext.id,
 };
 
-const RESERVED_TAB_IDS = new Map<PluginSlotKind, Set<string>>(
-  Object.entries(CORE_STATIC_TABS).map(([slot, tabs]) => [
-    slot as PluginSlotKind,
-    new Set(tabs.map((t) => t.id)),
-  ]),
-);
+const RESERVED_TAB_IDS = new Map<PluginSlotKind, Set<string>>([
+  ...Object.entries(CORE_STATIC_TABS).map(
+    ([slot, tabs]) => [slot as PluginSlotKind, new Set(tabs.map((t) => t.id))] as [PluginSlotKind, Set<string>],
+  ),
+  [
+    "canvas.view",
+    new Set([
+      "builtin",
+      "2d",
+      "2.5d",
+      "3d",
+      "2d_workflow",
+      "3d_iso",
+      "3d_low",
+      "3d_west",
+      "3d_top",
+      "3d_space_iso",
+      "3d_space_horizon",
+      "3d_space_zenith",
+    ]),
+  ],
+]);
 
 export class PluginSlotRegistry {
   private readonly bySlot = new Map<PluginSlotKind, Map<string, SlotEntry<unknown>>>();
@@ -89,6 +106,11 @@ export class PluginSlotRegistry {
     if (!manifest.slots.includes(slot)) {
       throw new Error(
         `[Undeclared Slot] Plugin '${pluginId}' registered '${slot}' without listing it in manifest.slots`,
+      );
+    }
+    if (slot === "canvas.view" && !/^[a-z0-9][a-z0-9._-]*$/i.test(key)) {
+      throw new Error(
+        `[Invalid Slot ID] Plugin '${pluginId}' registered invalid 'canvas.view' id '${key}'`,
       );
     }
     if (RESERVED_TAB_IDS.get(slot)?.has(key)) {

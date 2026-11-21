@@ -28,6 +28,16 @@ import {
   setDynamicEditorTokenRules,
 } from "./codemirrorKeystavePlugin.ts";
 import { wb } from "./workbench/core/state.ts";
+import {
+  CANVAS_VIEW_STORAGE_KEY,
+  activateCanvasView,
+  handleCanvasViewUnregistered,
+  resetCanvasViewHostForTest,
+  restoreCanvasViewForProject,
+  syncCanvasViewRuntimeMode,
+  syncCanvasViewsWithHost,
+} from "./workbench/canvasView/viewHost.ts";
+import { revealOnCanvas } from "./workbench/canvasView/reveal.ts";
 import { sharedCanvasCardPass2D } from "./workbench/canvas/gl/cardPass.ts";
 import { sharedCanvasEdgePass } from "./workbench/canvas/gl/edgePass.ts";
 import {
@@ -3171,4 +3181,266 @@ test("Plugin bottom-dock API supports multi-plugin hold reference counting, disp
   assert.strictEqual(host.hasBottomDockHold("ext.risk-radar"), true);
   host.notifyTabLifecycle("bottomDock.tab", "risk-radar", "close");
   assert.strictEqual(host.hasBottomDockHold("ext.risk-radar"), false);
+});
+
+test("canvas.view slot enforces protected/slug IDs, lifecycle dispose, circuit breaker, headless suppression, and pending restore", async () => {
+  const prevPluginHost = wb.pluginHost;
+  const prevSnap = wb.SNAP;
+  const prevRuntimeMode = wb.systemTrayUiState.runtimeMode;
+  const origWindow = (globalThis as any).window;
+  const memStorage = new Map<string, string>();
+  const storageStub = {
+    getItem: (k: string) => memStorage.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memStorage.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memStorage.delete(k);
+    },
+  };
+
+  try {
+    (globalThis as any).window = { localStorage: storageStub };
+    const snap = createMockSnapshot();
+    wb.SNAP = snap as any;
+
+    const env = createMockEnvironment(snap);
+    env.onCanvasViewUnregistered = (viewId) => handleCanvasViewUnregistered(viewId);
+    env.onSlotsChanged = () => syncCanvasViewsWithHost();
+    const host = new KeystavePluginHost(env);
+    wb.pluginHost = host;
+    wb.systemTrayUiState = { ...wb.systemTrayUiState, runtimeMode: "workbench" };
+
+    // 1. Protected IDs & invalid non-slug IDs are rejected
+    for (const badId of [
+      "builtin",
+      "2d",
+      "2.5d",
+      "3d",
+      "2d_workflow",
+      "3d_iso",
+      "3d_space_zenith",
+    ]) {
+      const rec = await host.registerPlugin(
+        defineKeystavePlugin({
+          manifest: {
+            id: `ext.protected-${badId}`,
+            name: "Protected View Test",
+            version: "1.0.0",
+            description: "Rejects reserved view id",
+            slots: ["canvas.view"],
+          },
+          activate(ctx) {
+            ctx.registerCanvasView({
+              id: badId,
+              label: "Bad",
+              mount() {
+                return { reveal() {}, dispose() {} };
+              },
+            });
+          },
+        }),
+        { forceEnable: true },
+      );
+      assert.strictEqual(rec.state, "error");
+      assert.ok(rec.error?.includes("[Protected Slot ID]"), rec.error ?? "");
+    }
+
+    for (const invalidSlug of ["", "bad view", "../escape"]) {
+      const rec = await host.registerPlugin(
+        defineKeystavePlugin({
+          manifest: {
+            id: `ext.invalid-${invalidSlug.length}`,
+            name: "Invalid Slug View",
+            version: "1.0.0",
+            description: "Rejects non-slug view id",
+            slots: ["canvas.view"],
+          },
+          activate(ctx) {
+            ctx.registerCanvasView({
+              id: invalidSlug,
+              label: "Bad Slug",
+              mount() {
+                return { reveal() {}, dispose() {} };
+              },
+            });
+          },
+        }),
+        { forceEnable: true },
+      );
+      assert.strictEqual(rec.state, "error");
+      assert.ok(rec.error?.includes("[Invalid Slot ID]"), rec.error ?? "");
+    }
+
+    // 2. Mount, persistence per project, and dispose + fallback when plugin is stopped
+    let mountCount = 0;
+    let disposeCount = 0;
+    await host.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.view-good",
+          name: "Good View",
+          version: "1.0.0",
+          description: "Valid plugin view",
+          slots: ["canvas.view"],
+        },
+        activate(ctx) {
+          ctx.registerCanvasView({
+            id: "good-view",
+            label: { zh: "好视图", en: "Good View" },
+            mount(hostEl) {
+              mountCount++;
+              const child = { tagName: "DIV", textContent: "mounted" } as unknown as HTMLElement;
+              hostEl.appendChild(child);
+              return {
+                reveal() {},
+                dispose() {
+                  disposeCount++;
+                },
+              };
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+
+    assert.strictEqual(activateCanvasView("good-view", { persist: true, announce: false }), true);
+    assert.strictEqual(wb.activeCanvasViewId, "good-view");
+    assert.strictEqual(mountCount, 1);
+    assert.strictEqual(JSON.parse(memStorage.get(CANVAS_VIEW_STORAGE_KEY)!)["proj-mock"], "good-view");
+
+    // Disable plugin -> disposes handle and falls back to builtin
+    await host.setPluginEnabled("ext.view-good", false);
+    assert.strictEqual(disposeCount, 1);
+    assert.strictEqual(wb.activeCanvasViewId, "builtin");
+
+    // 3. Throwing mount falls back immediately; 3 faults trip circuit-broken
+    await host.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.view-bad-mount",
+          name: "Bad Mount View",
+          version: "1.0.0",
+          description: "Throws in mount",
+          slots: ["canvas.view"],
+        },
+        activate(ctx) {
+          ctx.registerCanvasView({
+            id: "bad-mount",
+            label: "Bad Mount",
+            mount() {
+              throw new Error("mount exploded");
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+    assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
+    assert.strictEqual(wb.activeCanvasViewId, "builtin");
+    assert.strictEqual(host.getPlugin("ext.view-bad-mount")?.state, "active");
+    assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
+    assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
+    assert.strictEqual(host.getPlugin("ext.view-bad-mount")?.state, "circuit-broken");
+
+    // 4. 3 consecutive reveal faults trip circuit breaker and fall back to builtin
+    let revealDisposed = 0;
+    await host.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.view-bad-reveal",
+          name: "Bad Reveal View",
+          version: "1.0.0",
+          description: "Throws on reveal",
+          slots: ["canvas.view"],
+        },
+        activate(ctx) {
+          ctx.registerCanvasView({
+            id: "bad-reveal",
+            label: "Bad Reveal",
+            mount() {
+              return {
+                reveal() {
+                  throw new Error("reveal fault");
+                },
+                dispose() {
+                  revealDisposed++;
+                },
+              };
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+    assert.strictEqual(activateCanvasView("bad-reveal", { persist: false }), true);
+    revealOnCanvas({ kind: "fit" });
+    revealOnCanvas({ kind: "fit" });
+    assert.strictEqual(host.getPlugin("ext.view-bad-reveal")?.state, "active");
+    revealOnCanvas({ kind: "fit" });
+    assert.strictEqual(host.getPlugin("ext.view-bad-reveal")?.state, "circuit-broken");
+    assert.strictEqual(wb.activeCanvasViewId, "builtin");
+    assert.strictEqual(revealDisposed, 1);
+
+    // 5. Pending restore when a persisted plugin view registers late, plus headless_mcp suppression
+    memStorage.set(CANVAS_VIEW_STORAGE_KEY, JSON.stringify({ "proj-late": "late-view" }));
+    resetCanvasViewHostForTest();
+    let lateMounts = 0;
+    let lateDisposes = 0;
+    const lateEnv = createMockEnvironment(snap);
+    lateEnv.onCanvasViewUnregistered = (viewId) => handleCanvasViewUnregistered(viewId);
+    lateEnv.onSlotsChanged = () => syncCanvasViewsWithHost();
+    const lateHost = new KeystavePluginHost(lateEnv);
+    wb.pluginHost = lateHost;
+
+    restoreCanvasViewForProject("proj-late");
+    assert.strictEqual(wb.activeCanvasViewId, "builtin");
+    assert.strictEqual(wb.pendingCanvasViewId, "late-view");
+
+    // Suppress mount in headless_mcp even when restored/activated
+    wb.systemTrayUiState = { ...wb.systemTrayUiState, runtimeMode: "headless_mcp" };
+    await lateHost.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.late-view",
+          name: "Late View",
+          version: "1.0.0",
+          description: "Activates after project restore",
+          slots: ["canvas.view"],
+        },
+        activate(ctx) {
+          ctx.registerCanvasView({
+            id: "late-view",
+            label: "Late View",
+            mount() {
+              lateMounts++;
+              return {
+                reveal() {},
+                dispose() {
+                  lateDisposes++;
+                },
+              };
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+    assert.strictEqual(wb.activeCanvasViewId, "late-view");
+    assert.strictEqual(wb.pendingCanvasViewId, null);
+    assert.strictEqual(lateMounts, 0, "headless_mcp suppresses plugin view mount");
+
+    wb.systemTrayUiState = { ...wb.systemTrayUiState, runtimeMode: "workbench" };
+    syncCanvasViewRuntimeMode();
+    assert.strictEqual(lateMounts, 1, "returning to workbench mounts the suppressed view");
+    assert.strictEqual(lateDisposes, 0);
+  } finally {
+    resetCanvasViewHostForTest();
+    wb.pluginHost = prevPluginHost;
+    wb.SNAP = prevSnap;
+    wb.systemTrayUiState = { ...wb.systemTrayUiState, runtimeMode: prevRuntimeMode };
+    if (origWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWindow;
+  }
 });

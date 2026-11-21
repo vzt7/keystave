@@ -4,6 +4,7 @@ import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -495,6 +496,7 @@ export function applyScrubberIndex(
   }
 
   wb.pluginHost?.emitTemporalChange(targetDate ?? "LIVE");
+  hooks.syncCanvasViewState();
   scheduleScrubberTimestampIpc(targetDate);
 
   const paceFactor = options?.continuousScrub

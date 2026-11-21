@@ -12,12 +12,14 @@ import { onAgentComposerInput } from "./agent/agentComposer.ts";
 import { piAgentRuntime } from "./agent/agentRuntime.ts";
 import type { RightPanelView } from "./agent/agentTypes.ts";
 import { revealOnCanvas } from "./canvasView/reveal.ts";
+import { handleCanvasViewUnregistered, syncCanvasViewsWithHost } from "./canvasView/viewHost.ts";
 import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
 import { syncCanvasSelectionState } from "./canvas/selection.ts";
 import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
+import { hooks } from "./core/hooks.ts";
 import { hudStore } from "./core/hudStore.ts";
 import { callIpc } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
@@ -170,6 +172,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     setSpotlight: (nodeIds) => {
       wb.pluginSpotlightSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
       wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
+      hooks.syncCanvasViewState();
     },
     getSpotlight: () => wb.pluginSpotlightSet,
     setViewportDimension: (dim) => {
@@ -308,6 +311,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       setRightPanelView(tabId as RightPanelView);
       expandRightDrawer({ view: tabId as RightPanelView, mode: expandMode });
     },
+    onCanvasViewUnregistered: (viewId) => handleCanvasViewUnregistered(viewId),
     onSlotsChanged: () => {
       if (wb.pluginHost) {
         wb.canonicalSpatialLayoutCache.clear();
@@ -323,6 +327,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         ) {
           setSpatialLayoutAlgorithm("dag_layered", false);
         }
+        syncCanvasViewsWithHost();
         wb.pluginHost.syncDynamicDomSlots();
         syncSettingsSummaryPill();
         syncUnifiedToolbarDropdownUi();
@@ -349,6 +354,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
 
   // Bundled plugins activate synchronously so the first HUD render already sees their slots
   host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
+  syncCanvasViewsWithHost();
 
   // Hook dynamic editor tokens and Pi Agent tools
   syncPluginAgentToolsToPiRuntime();

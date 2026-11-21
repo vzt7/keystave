@@ -1,6 +1,7 @@
 // Theme, view preset and spatial layout actions.
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { activateBuiltinCanvasView } from "../canvasView/viewHost.ts";
 import { resetCustomDraggedPositions } from "../canvas/customPositions.ts";
 import { buildDimensionMorphPlan, resolveDimensionMorphCamera } from "../canvas/dimensionMorph.ts";
 import {
@@ -18,6 +19,7 @@ import { nextCanvasThemeId } from "../canvas/theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "../canvas/viewDimension.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
@@ -55,6 +57,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
       showToast(getCanvasThemeLabel(themeId), "THEME");
     }
   }
+  hooks.syncCanvasViewState();
 }
 
 export function cycleVisualTheme() {
@@ -178,6 +181,9 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
 }
 
 export function applyViewPreset(preset: ViewPresetId, announce = true) {
+  if (wb.activeCanvasViewId !== "builtin") {
+    activateBuiltinCanvasView({ persist: true });
+  }
   const prevMode = wb.activeViewMode;
   wb.activeViewPreset = preset;
   if (preset === "2d_workflow") {
@@ -260,6 +266,10 @@ export const VIEW_PRESET_CYCLE_ORDER: readonly ViewPresetId[] = [
 ];
 
 export function cycleViewPresetOrMode(): ViewPresetId {
+  if (wb.activeCanvasViewId !== "builtin") {
+    applyViewPreset(wb.activeViewPreset, true);
+    return wb.activeViewPreset;
+  }
   const domOrder =
     typeof document !== "undefined"
       ? Array.from(

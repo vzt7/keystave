@@ -1,6 +1,7 @@
 // HUD language switching.
 import { refreshDynamicTokensEffect, setActiveEditorLang } from "../codemirrorKeystavePlugin.ts";
 import { syncOpenTargetPrimaryButton } from "./project/projectExport.ts";
+import { hooks } from "./core/hooks.ts";
 import { hudStore } from "./core/hudStore.ts";
 import { resolveI18nText } from "./core/i18n.ts";
 import { isReactOwned } from "./core/islands.ts";
@@ -25,6 +26,7 @@ export function applyLanguage(lang: LangCode) {
   hudStore.getState().setLang(lang);
   if (typeof document === "undefined") {
     syncPluginAgentToolsToPiRuntime();
+    hooks.syncCanvasViewState();
     return;
   }
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en-US";
@@ -94,4 +96,5 @@ export function applyLanguage(lang: LangCode) {
   refreshAllCustomSelects();
   syncDrawerViewSegSlider(false);
   syncBottomDockTabSlider(false);
+  hooks.syncCanvasViewState();
 }

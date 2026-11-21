@@ -80,6 +80,7 @@ function resolveCanvasThemeLabel(theme: CanvasThemeManifest): string {
 }
 
 let renderedCustomThemeRowsKey = "";
+let renderedPluginViewRowsKey = "";
 
 /**
  * Rows for vault themes in `#theme-droplist-custom`, after the static built-in buttons in
@@ -117,6 +118,55 @@ function syncCustomThemeDroplistRows(menuEl: HTMLElement) {
     const tag = document.createElement("span");
     tag.className = "ks-droplist-tag";
     tag.textContent = "VAULT";
+    row.append(left, tag);
+    container.appendChild(row);
+  }
+}
+
+/**
+ * Rows for registered `canvas.view` plugins inside `#view-mode-droplist-plugins`, after the
+ * built-in 2D/2.5D/3D presets.
+ */
+function syncPluginViewDroplistRows(menuEl: HTMLElement): void {
+  const container = menuEl.querySelector<HTMLElement>("#view-mode-droplist-plugins");
+  if (!container) return;
+  const lang = wb.currentLang === "en" ? "en" : "zh";
+  const entries = wb.pluginHost
+    ? Array.from(wb.pluginHost.slots.entries("canvas.view")).sort(
+        (a, b) => (a.ext.order ?? 100) - (b.ext.order ?? 100) || a.ext.id.localeCompare(b.ext.id),
+      )
+    : [];
+  container.hidden = entries.length === 0;
+  const rowsKey = `${lang}|${entries
+    .map(
+      ({ ext }) =>
+        `${ext.id}:${resolveLocalizedText(ext.label, lang)}:${ext.badge ?? ""}:${ext.order ?? 100}`,
+    )
+    .join(",")}`;
+  if (rowsKey === renderedPluginViewRowsKey) return;
+  renderedPluginViewRowsKey = rowsKey;
+  container.replaceChildren();
+  if (entries.length === 0) return;
+
+  const divider = document.createElement("div");
+  divider.className = "ks-droplist-divider";
+  container.appendChild(divider);
+
+  for (const { ext } of entries) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "ks-droplist-item";
+    row.dataset.canvasView = ext.id;
+    const left = document.createElement("span");
+    left.className = "ks-droplist-item-left";
+    const dot = document.createElement("i");
+    dot.className = "ks-droplist-dot";
+    const label = document.createElement("span");
+    label.textContent = resolveLocalizedText(ext.label, lang) || ext.id;
+    left.append(dot, label);
+    const tag = document.createElement("span");
+    tag.className = "ks-droplist-tag";
+    tag.textContent = ext.badge ?? "VIEW";
     row.append(left, tag);
     container.appendChild(row);
   }
@@ -222,12 +272,25 @@ export function syncUnifiedToolbarDropdownUi() {
   if (viewBtnEl) {
     viewBtnEl.style.removeProperty("min-width");
   }
+  const activePluginViewExt =
+    wb.activeCanvasViewId !== "builtin"
+      ? wb.pluginHost?.slots.map("canvas.view").get(wb.activeCanvasViewId)?.ext
+      : undefined;
+  const isBuiltinViewActive = !activePluginViewExt;
   const viewLabelEl = document.getElementById("view-mode-trigger-label");
   const viewBadgeEl = document.getElementById("view-mode-angle-badge");
   if (viewLabelEl) {
-    const modeKey = wb.activeViewMode === "2d" ? "canvas.mode2d" : "canvas.mode3d";
-    viewLabelEl.setAttribute("data-i18n", modeKey);
-    viewLabelEl.textContent = t(modeKey);
+    if (isBuiltinViewActive) {
+      const modeKey = wb.activeViewMode === "2d" ? "canvas.mode2d" : "canvas.mode3d";
+      viewLabelEl.setAttribute("data-i18n", modeKey);
+      viewLabelEl.textContent = t(modeKey);
+    } else {
+      const lang = wb.currentLang === "en" ? "en" : "zh";
+      viewLabelEl.removeAttribute("data-i18n");
+      viewLabelEl.textContent =
+        resolveLocalizedText(activePluginViewExt.shortLabel ?? activePluginViewExt.label, lang) ||
+        activePluginViewExt.id;
+    }
   }
   if (viewBadgeEl) {
     const badgeMap: Record<ViewPresetId, string> = {
@@ -244,8 +307,18 @@ export function syncUnifiedToolbarDropdownUi() {
   }
   const viewMenuEl = document.getElementById("view-mode-droplist-menu");
   if (viewMenuEl) {
+    syncPluginViewDroplistRows(viewMenuEl);
     viewMenuEl.querySelectorAll<HTMLElement>("[data-view-preset]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.viewPreset === wb.activeViewPreset);
+      btn.classList.toggle(
+        "active",
+        isBuiltinViewActive && btn.dataset.viewPreset === wb.activeViewPreset,
+      );
+    });
+    viewMenuEl.querySelectorAll<HTMLElement>("[data-canvas-view]").forEach((btn) => {
+      btn.classList.toggle(
+        "active",
+        !isBuiltinViewActive && btn.dataset.canvasView === wb.activeCanvasViewId,
+      );
     });
     syncMenuHoverPillIfIdle(viewMenuEl);
   }

@@ -6,6 +6,7 @@ import {
   type PiSessionStore,
 } from "../../piAgentRuntime.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import { findSnapNode, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -163,6 +164,8 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       highlighted_entity: ctxEntity,
       focused_node_id: ctxNodeId,
       pinned_node_ids: ctxItems.filter((c) => c.kind === "node").map((c) => c.value),
+      active_view: wb.activeCanvasViewId === "builtin" ? wb.activeViewMode : wb.activeCanvasViewId,
+      available_views: listAvailableCanvasViewsForAgent(),
       nodes: (wb.SNAP?.scene.nodes ?? []).map((n) => ({
         node_id: n.node_id,
         branch_id: n.branch_id,

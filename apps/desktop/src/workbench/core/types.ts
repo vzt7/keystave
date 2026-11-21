@@ -2,11 +2,12 @@
 import type {
   ProjectDirectoryInspection,
   SystemTrayStatusSnapshot,
+  TimelineKeyframePoint,
   WhatIfBranchDetail,
 } from "../../types.ts";
 import type { CanvasThemeCatalogSnapshot } from "../canvas/theme/themeTypes.ts";
 
-export type { ProjectDirectoryInspection };
+export type { ProjectDirectoryInspection, TimelineKeyframePoint };
 
 interface Vec3 {
   x: number;
@@ -160,17 +161,6 @@ export interface RuntimeSnapshot {
   };
   /** Built-in and vault canvas themes; absent from the browser build's mock snapshots. */
   canvas_theme_catalog?: CanvasThemeCatalogSnapshot;
-}
-
-export interface TimelineKeyframePoint {
-  date: string | null;
-  label: string;
-  summary: string;
-  factCount: number;
-  noteCount: number;
-  decisionCount: number;
-  falsifiedCount: number;
-  nodeIds: string[];
 }
 
 // ── Comprehensive Multi-Language (i18n) System (`zh` ⇄ `en`) ──

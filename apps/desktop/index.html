@@ -198,7 +198,7 @@
       </section>
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
-      <section class="ks-graph-pane" id="ks-graph-pane" data-3d-theme-models="cosmos,sky,metropolis,oasis,studio" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
+      <section class="ks-graph-pane" id="ks-graph-pane" data-3d-theme-models="cosmos,sky,metropolis,oasis,studio" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs" data-canvas-view="builtin">
         <div class="pane-tab-bar" data-toolbar-density="full">
           <div class="pane-tab-group">
             <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap" data-hover-droplist="true" data-click-action="toggle-scope">
@@ -308,6 +308,7 @@
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dSpaceZenith">3D 全维空间 · 穹顶俯瞰</span></span>
                   <span class="ks-droplist-tag">Zenith 72°</span>
                 </button>
+                <div class="ks-droplist-custom" id="view-mode-droplist-plugins" hidden></div>
               </div>
             </div>
 
@@ -416,6 +417,7 @@
             </div>
           </div>
         </div>
+        <div class="ks-canvas-view-host" id="ks-canvas-view-host" hidden></div>
 
         <!-- Item 2: Two-Layer Authoritative Zero-Gradient Chronograph Bottom Dock -->
         <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-timeline-item-truncation="none" data-timeline-item-max-lines="2" data-temporal-transition="smooth-node-morph">

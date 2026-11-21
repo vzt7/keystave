@@ -75,6 +75,8 @@ import {
   resolveTextZoomBucket,
 } from "./gl/textAtlas.ts";
 import { edgeParticlePhaseAt } from "./edgeStyling.ts";
+import { clearRenderedCanvasHitBoxes, startCanvasFrameLoop } from "./frameLoop.ts";
+import { prewarmInactiveViewDimension } from "./dimensionPrewarm.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
   computeEdgeRouteSignature3D,
@@ -3200,6 +3202,103 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       setHeadlessTestSnapshot(null);
       wb.activeViewMode = "3d";
       wb.activeLayoutAlgo = "dag_layered";
+    }
+  });
+
+  it("suspends built-in rendering, hit boxes, and prewarm while a non-builtin view is active without refitting on resume", () => {
+    const prevRaf = (globalThis as any).requestAnimationFrame;
+    const prevResizeObserver = (globalThis as any).ResizeObserver;
+    const prevViewId = wb.activeCanvasViewId;
+    const prevPanX = wb.panX;
+    const prevPanY = wb.panY;
+    const prevZoom = wb.zoom;
+    const prevTargetPanX = wb.targetPanX;
+    const prevTargetPanY = wb.targetPanY;
+    const prevTargetZoom = wb.targetZoom;
+
+    let scheduledRaf: ((nowMs?: number) => void) | null = null;
+    let drawOpCount = 0;
+
+    try {
+      (globalThis as any).ResizeObserver = undefined;
+      (globalThis as any).requestAnimationFrame = (cb: (nowMs?: number) => void) => {
+        scheduledRaf = cb;
+        return 1;
+      };
+
+      const snap = buildP3TestSnapshot(8, 8, 2);
+      setHeadlessTestSnapshot(snap as never);
+      wb.panX = -210;
+      wb.panY = 145;
+      wb.zoom = 1.35;
+      wb.targetPanX = -210;
+      wb.targetPanY = 145;
+      wb.targetZoom = 1.35;
+      wb.activeCanvasViewId = "ext.board-view";
+
+      wb.renderedNodeHitBoxes.push({
+        nodeId: "n0",
+        branchId: "main",
+        caseId: "c0",
+        x1: 0,
+        y1: 0,
+        x2: 10,
+        y2: 10,
+      } as any);
+      clearRenderedCanvasHitBoxes();
+      assert.equal(wb.renderedNodeHitBoxes.length, 0);
+
+      const canvas = {
+        width: 800,
+        height: 600,
+        clientWidth: 800,
+        clientHeight: 600,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+      } as unknown as HTMLCanvasElement;
+      const ctx = new Proxy(
+        {},
+        {
+          get: (_target, prop) => {
+            if (prop === "canvas") return canvas;
+            return () => {
+              drawOpCount++;
+            };
+          },
+        },
+      ) as unknown as CanvasRenderingContext2D;
+
+      startCanvasFrameLoop(canvas, ctx, { hoveredNodeId: null } as any);
+      assert.ok(scheduledRaf, "frame loop schedules rAF");
+      for (const t of [16, 32, 48]) {
+        const next = scheduledRaf!;
+        scheduledRaf = null;
+        next(t);
+      }
+
+      assert.equal(drawOpCount, 0, "suspended built-in loop performs 0 draw ops");
+      assert.equal(wb.renderedNodeHitBoxes.length, 0, "suspended loop emits 0 hit boxes");
+      assert.equal(prewarmInactiveViewDimension(), null, "inactive view prewarm skips when suspended");
+
+      // Returning to built-in keeps the user's exact viewport without any refit
+      wb.activeCanvasViewId = "builtin";
+      assert.equal(wb.panX, -210);
+      assert.equal(wb.panY, 145);
+      assert.equal(wb.zoom, 1.35);
+      assert.ok(prewarmInactiveViewDimension() !== null);
+    } finally {
+      setHeadlessTestSnapshot(null);
+      wb.renderedNodeHitBoxes.length = 0;
+      wb.activeCanvasViewId = prevViewId;
+      wb.panX = prevPanX;
+      wb.panY = prevPanY;
+      wb.zoom = prevZoom;
+      wb.targetPanX = prevTargetPanX;
+      wb.targetPanY = prevTargetPanY;
+      wb.targetZoom = prevTargetZoom;
+      if (prevRaf === undefined) delete (globalThis as any).requestAnimationFrame;
+      else (globalThis as any).requestAnimationFrame = prevRaf;
+      if (prevResizeObserver === undefined) delete (globalThis as any).ResizeObserver;
+      else (globalThis as any).ResizeObserver = prevResizeObserver;
     }
   });
 });

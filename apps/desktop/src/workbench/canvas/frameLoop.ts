@@ -43,7 +43,8 @@ const reusableSpringState: ZoomDampingSpringState = {
   pivotAroundAnchor: true,
 };
 
-function clearRenderedHitBoxes() {
+/** Clears cached canvas hit-test arrays (used between frames and when suspending the built-in canvas). */
+export function clearRenderedCanvasHitBoxes() {
   wb.renderedNodeHitBoxes.length = 0;
   wb.renderedSourceChipHitBoxes.length = 0;
   wb.renderedWhatIfChipHitBoxes.length = 0;
@@ -65,7 +66,10 @@ export function startCanvasFrameLoop(
   observeCanvasBoundingRect(canvas);
 
   function renderFrame(nowMs = performance.now()) {
-    if (wb.systemTrayUiState.runtimeMode === "headless_mcp") {
+    if (
+      wb.systemTrayUiState.runtimeMode === "headless_mcp" ||
+      wb.activeCanvasViewId !== "builtin"
+    ) {
       lastFrameTimeMs = nowMs;
       requestAnimationFrame(renderFrame);
       return;
@@ -78,7 +82,7 @@ export function startCanvasFrameLoop(
     animTick += dt;
     beginFrame(nowMs);
 
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const rect = getCachedCanvasBoundingRect(canvas);
     const glRuntime = getActiveCanvasGlRuntime();
     if (glRuntime) {
@@ -398,7 +402,7 @@ export function startCanvasFrameLoop(
       // Before the dissolve only the outgoing layer is visible; it belongs to the inactive mode,
       // so its hit boxes would not match the live camera: keep the board inert until the dissolve
       renderTransitionLayer(ctx!, dimTransition.fromMode);
-      clearRenderedHitBoxes();
+      clearRenderedCanvasHitBoxes();
     } else if (isDimensionMorphing) {
       // Dissolve: outgoing and incoming scenes render into FBOs and are composited
       sharedCanvasTransitionPass.renderCrossDissolveTransition({

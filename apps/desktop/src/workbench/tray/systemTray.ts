@@ -1,5 +1,6 @@
 // System tray and lightweight-mode UI sync and interactions.
 import type { SystemTrayStatusSnapshot, TrayIconStatusMode } from "../../types.ts";
+import { syncCanvasViewRuntimeMode } from "../canvasView/viewHost.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
@@ -46,6 +47,7 @@ export function syncSystemTrayAndLightweightUi() {
       type: "sync_from_snapshot",
       tray: wb.SNAP.system_tray,
     });
+    syncCanvasViewRuntimeMode();
   }
   const isLightweight = isLightweightMcpMode(wb.systemTrayUiState);
   const mcpCalls = wb.SNAP.system_tray?.mcp_call_count ?? wb.systemTrayUiState.mcpCallCount;

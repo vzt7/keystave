@@ -1,4 +1,5 @@
 // Canvas node selection state machine and its sync into `wb`.
+import { hooks } from "../core/hooks.ts";
 import { wb } from "../core/state.ts";
 
 export interface CanvasNodeSelectionState {
@@ -90,6 +91,7 @@ export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
     wb.pluginHost.emitNodeSelect(Array.from(wb.selectedNodeIds), selNode);
     wb.pluginHost.refreshActiveDynamicPanels();
   }
+  hooks.syncCanvasViewState();
 }
 
 export function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) {

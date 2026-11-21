@@ -15,7 +15,13 @@ let prewarmScheduled = false;
  * Returns the warmed dimension, or `null` when no scene is loaded.
  */
 export function prewarmInactiveViewDimension(): "2d" | "3d" | null {
-  if (!wb.SNAP?.scene) return null;
+  if (
+    !wb.SNAP?.scene ||
+    wb.activeCanvasViewId !== "builtin" ||
+    wb.systemTrayUiState.runtimeMode === "headless_mcp"
+  ) {
+    return null;
+  }
   const inactiveMode = wb.activeViewMode === "3d" ? "2d" : "3d";
   computeProjectSpatialLayout({ mode: inactiveMode });
   if (inactiveMode === "3d") {
@@ -26,7 +32,14 @@ export function prewarmInactiveViewDimension(): "2d" | "3d" | null {
 
 /** Schedules `prewarmInactiveViewDimension` for the next idle period; repeated calls coalesce. */
 export function scheduleInactiveViewDimensionPrewarm(): void {
-  if (typeof window === "undefined" || prewarmScheduled) return;
+  if (
+    typeof window === "undefined" ||
+    prewarmScheduled ||
+    wb.activeCanvasViewId !== "builtin" ||
+    wb.systemTrayUiState.runtimeMode === "headless_mcp"
+  ) {
+    return;
+  }
   prewarmScheduled = true;
   const run = () => {
     prewarmScheduled = false;

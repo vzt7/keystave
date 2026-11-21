@@ -46,6 +46,8 @@ export const I18N_ZH: Record<string, string> = {
   "view.opt3dSpaceIso": "3D 全维空间 · 全景星图",
   "view.opt3dSpaceHorizon": "3D 全维空间 · 水平仰望",
   "view.opt3dSpaceZenith": "3D 全维空间 · 穹顶俯瞰",
+  "view.pluginFallbackToast": "扩展视图「{name}」已停用，已切回默认画布",
+  "view.pluginFaultToast": "扩展视图「{name}」发生异常，已切回默认画布",
   "cmdk.title": "AI 助理",
   "cmdk.placeholder":
     "输入自然语言（例如：2026-06-28 和 @老张 复盘后决定启动二期方案，由 #f-102 触发）...",

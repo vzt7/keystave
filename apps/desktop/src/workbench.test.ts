@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { defineKeystavePlugin, KeystavePluginHost, type PluginHostEnvironment } from "./pluginSystem.ts";
+import { resetCanvasViewHostForTest } from "./workbench/canvasView/viewHost.ts";
+import { wb } from "./workbench/core/state.ts";
+import { syncUnifiedToolbarDropdownUi } from "./workbench/toolbar/toolbarUi.ts";
 
 import {
   CARD_SLOT_HEIGHT,
@@ -10868,4 +10872,305 @@ test("multi-app Open With split button model, colored brand icons, and IDE exclu
   assert.ok(topbarCss.includes(".ks-open-target-split"));
   assert.ok(modalsCss.includes(".ks-open-target-portal"));
   assert.ok(!topbarCss.includes("border-left"), "split divider avoids border-left");
+});
+
+test("canvas.view host markup, CSS rules, droplist rows, and toolbar view switching", async () => {
+  // Static markup & CSS contracts in index.html + canvas-stage.css
+  assert.ok(INDEX_HTML.includes('id="ks-canvas-view-host"'));
+  assert.ok(INDEX_HTML.includes('id="view-mode-droplist-plugins"'));
+  assert.ok(INDEX_HTML.includes('data-canvas-view="builtin"'));
+  assert.ok(WORKBENCH_CSS.includes(".ks-canvas-view-host[hidden]"));
+  assert.ok(WORKBENCH_CSS.includes(".graph-canvas-wrap[hidden]"));
+  assert.ok(
+    WORKBENCH_CSS.includes('#ks-graph-pane:not([data-canvas-view="builtin"]) #layout-dropdown-wrap'),
+  );
+  assert.ok(
+    WORKBENCH_CSS.includes('#ks-graph-pane:not([data-canvas-view="builtin"]) #canvas-zoom-hud'),
+  );
+  assert.ok(
+    WORKBENCH_CSS.includes('#ks-graph-pane:not([data-canvas-view="builtin"]) #view-mode-angle-badge'),
+  );
+
+  // Runtime droplist & switching test using lightweight fake DOM elements
+  const makeFakeEl = (tagName = "div") => {
+    const attrs = new Map<string, string>();
+    const classes = new Set<string>();
+    const children: any[] = [];
+    let innerHtml = "";
+    let text = "";
+    const el: any = {
+      tagName: tagName.toUpperCase(),
+      id: "",
+      type: "",
+      hidden: false,
+      clientWidth: 960,
+      clientHeight: 640,
+      offsetTop: 0,
+      offsetHeight: 28,
+      style: {
+        transition: "",
+        opacity: "",
+        height: "",
+        transform: "",
+        removeProperty() {},
+      },
+      dataset: {} as Record<string, string>,
+      children,
+      childNodes: children,
+      classList: {
+        add(...names: string[]) {
+          for (const n of names) classes.add(n);
+        },
+        remove(...names: string[]) {
+          for (const n of names) classes.delete(n);
+        },
+        toggle(name: string, force?: boolean) {
+          const on = force !== undefined ? force : !classes.has(name);
+          if (on) classes.add(name);
+          else classes.delete(name);
+          return on;
+        },
+        contains(name: string) {
+          return classes.has(name);
+        },
+      },
+      get className() {
+        return Array.from(classes).join(" ");
+      },
+      set className(val: string) {
+        classes.clear();
+        for (const c of val.split(/\s+/).filter(Boolean)) classes.add(c);
+      },
+      get innerHTML() {
+        return innerHtml;
+      },
+      set innerHTML(val: string) {
+        innerHtml = val;
+        if (!val) children.length = 0;
+      },
+      get textContent() {
+        if (text) return text;
+        return children.map((c) => c.textContent).join("");
+      },
+      set textContent(val: string) {
+        text = String(val ?? "");
+      },
+      setAttribute(k: string, v: string) {
+        attrs.set(k, String(v));
+        if (k.startsWith("data-")) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          el.dataset[camel] = String(v);
+        }
+      },
+      getAttribute(k: string) {
+        return attrs.get(k) ?? null;
+      },
+      removeAttribute(k: string) {
+        attrs.delete(k);
+      },
+      hasAttribute(k: string) {
+        return attrs.has(k);
+      },
+      appendChild(child: any) {
+        children.push(child);
+        return child;
+      },
+      prepend(...nodes: any[]) {
+        children.unshift(...nodes);
+      },
+      append(...nodes: any[]) {
+        for (const n of nodes) children.push(n);
+      },
+      replaceChildren(...nodes: any[]) {
+        children.length = 0;
+        children.push(...nodes);
+      },
+      matches() {
+        return false;
+      },
+      querySelector(sel: string) {
+        if (sel === ":scope > .ks-menu-hover-pill") {
+          return children.find((c) => c.classList.contains("ks-menu-hover-pill")) ?? null;
+        }
+        return el.querySelectorAll(sel)[0] ?? null;
+      },
+      querySelectorAll(sel: string) {
+        const out: any[] = [];
+        const walk = (node: any) => {
+          for (const ch of node.children ?? []) {
+            if (sel === "[data-canvas-view]" && typeof ch.dataset?.canvasView === "string") {
+              out.push(ch);
+            } else if (sel === "[data-view-preset]" && typeof ch.dataset?.viewPreset === "string") {
+              out.push(ch);
+            } else if (sel === ".ks-droplist-item.active" && ch.classList?.contains("active")) {
+              out.push(ch);
+            } else if (sel === "#view-mode-droplist-plugins" && ch.id === "view-mode-droplist-plugins") {
+              out.push(ch);
+            }
+            walk(ch);
+          }
+        };
+        walk(el);
+        return out;
+      },
+    };
+    return el;
+  };
+
+  const graphPane = makeFakeEl("section");
+  graphPane.id = "ks-graph-pane";
+  graphPane.setAttribute("data-canvas-view", "builtin");
+  const graphWrap = makeFakeEl("div");
+  const viewHostEl = makeFakeEl("div");
+  viewHostEl.id = "ks-canvas-view-host";
+  viewHostEl.hidden = true;
+  const viewCycleBtn = makeFakeEl("button");
+  viewCycleBtn.id = "view-mode-cycle-btn";
+  const viewLabelEl = makeFakeEl("span");
+  viewLabelEl.id = "view-mode-trigger-label";
+  const viewBadgeEl = makeFakeEl("span");
+  viewBadgeEl.id = "view-mode-angle-badge";
+  const viewMenuEl = makeFakeEl("div");
+  viewMenuEl.id = "view-mode-droplist-menu";
+  const preset2d = makeFakeEl("button");
+  preset2d.setAttribute("data-view-preset", "2d_workflow");
+  const preset3d = makeFakeEl("button");
+  preset3d.setAttribute("data-view-preset", "3d_iso");
+  const pluginsContainer = makeFakeEl("div");
+  pluginsContainer.id = "view-mode-droplist-plugins";
+  pluginsContainer.hidden = true;
+  viewMenuEl.append(preset2d, preset3d, pluginsContainer);
+
+  const byId = new Map<string, any>([
+    ["ks-graph-pane", graphPane],
+    ["ks-canvas-view-host", viewHostEl],
+    ["view-mode-cycle-btn", viewCycleBtn],
+    ["view-mode-trigger-label", viewLabelEl],
+    ["view-mode-angle-badge", viewBadgeEl],
+    ["view-mode-droplist-menu", viewMenuEl],
+    ["view-mode-droplist-plugins", pluginsContainer],
+  ]);
+
+  const origDoc = (globalThis as any).document;
+  const prevPluginHost = wb.pluginHost;
+  const prevViewMode = wb.activeViewMode;
+  const prevViewPreset = wb.activeViewPreset;
+  const prevLang = wb.currentLang;
+
+  try {
+    (globalThis as any).document = {
+      getElementById: (id: string) => byId.get(id) ?? null,
+      querySelector: (sel: string) => (sel === ".graph-canvas-wrap" ? graphWrap : null),
+      querySelectorAll: () => [],
+      createElement: (tag: string) => makeFakeEl(tag),
+    };
+
+    const { activateCanvasView, applyViewPreset, cycleViewPresetOrMode } = await import("./index.ts");
+    const env: PluginHostEnvironment = {
+      getSnapshot: () => ({} as any),
+      getLang: () => "zh",
+      getSelectedNodeIds: () => [],
+      getHoveredNodeId: () => null,
+      getViewportState: () => ({
+        mode: "3d",
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        layoutAlgo: "dag_layered",
+        themeId: "cosmos",
+      }),
+      focusNode() {},
+      focusTerritory() {},
+      selectNodes() {},
+      pulseNodes() {},
+      setSpotlight() {},
+      getSpotlight: () => null,
+      setViewportDimension() {},
+      setLayoutAlgorithm() {},
+      openFile: async () => {},
+      scrollToNode() {},
+      openCopilotWithPrompt() {},
+      showToast() {},
+      activateSidebarTab() {},
+      activateBottomDockTab() {},
+      activateRightDrawerTab() {},
+    };
+    const host = new KeystavePluginHost(env);
+    wb.pluginHost = host;
+    wb.currentLang = "zh";
+    let disposedCount = 0;
+
+    await host.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.test-board",
+          name: "Test Board",
+          version: "1.0.0",
+          description: "Toolbar droplist switch test",
+          slots: ["canvas.view"],
+        },
+        activate(ctx) {
+          ctx.registerCanvasView({
+            id: "board-view",
+            label: { zh: "文档看板", en: "Board View" },
+            badge: "BOARD",
+            mount(hostNode) {
+              const marker = makeFakeEl("div");
+              marker.textContent = "board-mounted";
+              hostNode.appendChild(marker);
+              return {
+                reveal() {},
+                dispose() {
+                  disposedCount++;
+                },
+              };
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+
+    syncUnifiedToolbarDropdownUi();
+    assert.equal(pluginsContainer.hidden, false);
+    const pluginBtns = pluginsContainer.querySelectorAll("[data-canvas-view]");
+    assert.equal(pluginBtns.length, 1);
+    assert.equal(pluginBtns[0].dataset.canvasView, "board-view");
+    assert.ok(pluginBtns[0].textContent.includes("文档看板"));
+    assert.ok(pluginBtns[0].textContent.includes("BOARD"));
+
+    assert.equal(activateCanvasView("board-view", { persist: false, announce: false }), true);
+    assert.equal(wb.activeCanvasViewId, "board-view");
+    assert.equal(graphPane.getAttribute("data-canvas-view"), "board-view");
+    assert.equal(graphWrap.hidden, true);
+    assert.equal(viewHostEl.hidden, false);
+    assert.equal(viewLabelEl.textContent, "文档看板");
+    assert.equal(viewLabelEl.hasAttribute("data-i18n"), false);
+    assert.equal(pluginBtns[0].classList.contains("active"), true);
+    assert.equal(preset3d.classList.contains("active"), false);
+
+    // Clicking cycle button returns from plugin view back to built-in view preset
+    const returnedPreset = cycleViewPresetOrMode();
+    assert.equal(returnedPreset, wb.activeViewPreset);
+    assert.equal(wb.activeCanvasViewId, "builtin");
+    assert.equal(disposedCount, 1);
+    assert.equal(graphPane.getAttribute("data-canvas-view"), "builtin");
+    assert.equal(graphWrap.hidden, false);
+    assert.equal(viewHostEl.hidden, true);
+
+    // Switching directly back to a plugin view and leaving via applyViewPreset
+    assert.equal(activateCanvasView("board-view", { persist: false, announce: false }), true);
+    applyViewPreset("2d_workflow", false);
+    assert.equal(wb.activeCanvasViewId, "builtin");
+    assert.equal(disposedCount, 2);
+    assert.equal(preset2d.classList.contains("active"), true);
+  } finally {
+    resetCanvasViewHostForTest();
+    wb.pluginHost = prevPluginHost;
+    wb.activeViewMode = prevViewMode;
+    wb.activeViewPreset = prevViewPreset;
+    wb.currentLang = prevLang;
+    if (origDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = origDoc;
+  }
 });

@@ -184,6 +184,22 @@ export interface SceneEdge {
   relation: string;
 }
 
+export interface TimelineKeyframePoint {
+  date: string | null;
+  label: string;
+  summary: string;
+  factCount: number;
+  noteCount: number;
+  decisionCount: number;
+  falsifiedCount: number;
+  nodeIds: string[];
+}
+
+export type WhatIfFocusTarget =
+  | { kind: "branch"; branchId: string; pivotNodeId?: string }
+  | { kind: "compare-all" }
+  | { kind: "main"; pivotNodeId?: string; fromCompareAll?: boolean };
+
 export interface MutationRecord {
   mutation_id: string;
   case_id: string;

@@ -1,5 +1,6 @@
 import { setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
+import { activateCanvasView, restoreCanvasViewForProject } from "../canvasView/viewHost.ts";
 import { hasCustomDraggedPositionsForActiveLayout } from "../canvas/customPositions.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
@@ -94,6 +95,17 @@ export function wireToolbarControls(): void {
         }
       };
     });
+  // Delegated: plugin `canvas.view` rows in `#view-mode-droplist-plugins` are added at runtime.
+  const viewModeMenu = document.getElementById("view-mode-droplist-menu");
+  if (viewModeMenu) {
+    viewModeMenu.onclick = (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-canvas-view]");
+      const viewId = btn?.getAttribute("data-canvas-view");
+      if (!viewId) return;
+      ev.stopPropagation();
+      activateCanvasView(viewId, { persist: true, announce: true });
+    };
+  }
 
   // External Canvas Theme Style Switcher Button (`#theme-dropdown-wrap` on canvas toolbar)
   const themeCycleBtn = document.getElementById("theme-cycle-btn");
@@ -181,6 +193,7 @@ export function wireToolbarControls(): void {
       wb.showAllWhatIfBranches = false;
       await callIpc("switch_project", { project_id: pid });
       restoreCanvasViewportForProject(pid);
+      restoreCanvasViewForProject(pid);
       const proj = wb.SNAP?.projects.find((p) => p.project_id === pid);
       showToast(proj?.name ?? pid, "PROJECT");
     };

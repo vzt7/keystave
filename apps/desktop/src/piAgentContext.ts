@@ -29,6 +29,8 @@ export interface CanvasContextInput {
   highlighted_entity: string | null;
   focused_node_id: string | null;
   pinned_node_ids: string[];
+  active_view?: string;
+  available_views?: string[];
   nodes: CanvasNode[];
   edges: unknown[];
 }
@@ -71,6 +73,13 @@ export function describeCanvasContext(ctx: CanvasContextInput): string {
     .slice(0, MAX_PINNED);
   const count = (status: string) => visible.filter((n) => n.status === status).length;
 
+  const availableViews =
+    ctx.available_views && ctx.available_views.length > 0 ? ctx.available_views : null;
+  const viewLine =
+    ctx.active_view || availableViews
+      ? `View: ${quoteVaultText(ctx.active_view || "3d")} (available: ${(availableViews ?? ["2d", "3d"]).map((v) => quoteVaultText(v)).join(", ")})`
+      : "";
+
   const lines = [
     `Project: ${quoteVaultText(ctx.project_name)} (${ctx.project_id}, mode ${ctx.project_mode})`,
     branch === "main"
@@ -78,6 +87,7 @@ export function describeCanvasContext(ctx: CanvasContextInput): string {
       : `Branch: ${branch} (counterfactual sandbox: its steps live only in SQLite; mainline documents are read-only here)`,
     `Time slice: ${ctx.scrubber_timestamp ?? "live"}`,
     `Active doc: ${ctx.active_file_path}`,
+    viewLine,
     ctx.highlighted_entity ? `Highlighted entity: @${quoteVaultText(ctx.highlighted_entity)}` : "",
     focused ? `Focused node: ${describeNode(focused)}` : "",
     ...pinned.map((n) => `Pinned: ${describeNode(n)}`),

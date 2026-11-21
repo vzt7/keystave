@@ -64,6 +64,8 @@ export const I18N_EN: Record<string, string> = {
   "view.opt3dSpaceIso": "3D Volumetric · Starfield",
   "view.opt3dSpaceHorizon": "3D Volumetric · Horizon",
   "view.opt3dSpaceZenith": "3D Volumetric · Zenith",
+  "view.pluginFallbackToast": "View \"{name}\" stopped; returned to the default canvas",
+  "view.pluginFaultToast": "View \"{name}\" encountered an error; returned to the default canvas",
   "cmdk.title": "AI Copilot",
   "cmdk.placeholder":
     "Describe an event or decision (e.g. 2026-06-28 Decided with @Zhang to launch phase-2 plan, triggered by #f-102)...",

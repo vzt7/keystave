@@ -13,6 +13,10 @@ import {
   loadCanvasViewportStateFromStorage,
   saveCanvasViewportStateToStorage,
 } from "./workbench/canvas/viewport.ts";
+import {
+  loadPersistedCanvasViewsFromStorage,
+  notifyCanvasViewHostChange,
+} from "./workbench/canvasView/viewHost.ts";
 import { hooks, installWorkbenchHooks } from "./workbench/core/hooks.ts";
 import { callIpc, pollSnapshotIfChanged } from "./workbench/core/ipc.ts";
 import { wireModalBackdrops } from "./workbench/core/modals.ts";
@@ -584,11 +588,25 @@ export {
   type WhatIfViewState,
   type WhatIfViewStepResult,
 } from "./diffAndWhatIf.ts";
+export {
+  CANVAS_VIEW_STORAGE_KEY,
+  activateBuiltinCanvasView,
+  activateCanvasView,
+  buildCanvasViewState,
+  buildCanvasViewTokens,
+  listAvailableCanvasViewsForAgent,
+  loadPersistedCanvasViewsFromStorage,
+  notifyCanvasViewHostChange,
+  resetCanvasViewHostForTest,
+  restoreCanvasViewForProject,
+  syncCanvasViewsWithHost,
+} from "./workbench/canvasView/viewHost.ts";
 
 installWorkbenchHooks({
   onSnapshotApplied: applySnapshotToWorkspace,
   syncWorkspaceUi,
   renderAgentPanel,
+  syncCanvasViewState: notifyCanvasViewHostChange,
   runAgentNavigation: navigateForAgent,
   extractSourceViaAgent: runSourceExtractionViaAgent,
 });
@@ -607,6 +625,7 @@ function restorePersistedHudState(): void {
   registerPiWebUiCustomElements();
   loadCustomNodePositionsFromStorage();
   loadCanvasViewportStateFromStorage();
+  loadPersistedCanvasViewsFromStorage();
   loadSidebarStateFromStorage();
   setActiveSidebarTab(wb.activeSidebarTab, false);
   window.addEventListener("beforeunload", () => {

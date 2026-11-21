@@ -767,6 +767,8 @@ export class KeystavePluginHost {
       registerCanvasDecorator: (ext) => register("canvas.decorator", ext),
       registerCardActionChip: (ext) => register("canvas.cardChip", ext),
       registerCanvasOverlay: (ext) => register("canvas.overlay", ext),
+      registerCanvasView: (ext) =>
+        register("canvas.view", ext, (viewId) => env.onCanvasViewUnregistered?.(viewId)),
       registerLayoutAlgorithm: (ext) => register("canvas.layout", ext),
       registerCanvasStyle: (ext) => {
         let uninstall: (() => void) | null = null;
@@ -846,6 +848,25 @@ export class KeystavePluginHost {
         this.recordHookError(pluginId, slotName, err);
       }
     };
+  }
+
+  /**
+   * Runs a synchronous plugin hook (`canvas.view.*`, etc.) inside the host circuit breaker and
+   * returns whether it completed without throwing.
+   */
+  runIsolatedPluginHook<T>(
+    pluginId: string,
+    slotName: string,
+    fn: () => T,
+  ): { ok: true; value: T } | { ok: false; error: unknown } {
+    try {
+      const value = fn();
+      this.hookSucceeded(pluginId, slotName);
+      return { ok: true, value };
+    } catch (err) {
+      this.recordHookError(pluginId, slotName, err);
+      return { ok: false, error: err };
+    }
   }
 
   private snapshotSignature(snap: WorkbenchSnapshot, lang: "zh" | "en"): string {

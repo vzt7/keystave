@@ -237,6 +237,11 @@ export class WorkbenchState {
   persistedProjectViewportMap = new Map<string, CanvasViewportPersistedState>();
   lastRestoredViewportProjectId: string | null = null;
 
+  activeCanvasViewId = "builtin";
+  pendingCanvasViewId: string | null = null;
+  lastRestoredCanvasViewProjectId: string | null = null;
+  persistedProjectCanvasViewMap = new Map<string, string>();
+
   pendingPersistedPluginLayoutAlgo: string | null = null;
 
   renderedNodeHitBoxes: WorldNodeHitBox[] = [];

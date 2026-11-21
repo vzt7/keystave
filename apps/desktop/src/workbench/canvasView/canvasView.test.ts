@@ -15,6 +15,10 @@ import {
   restoreOrFitProjectCanvasViewport,
 } from "../canvas/cameraFocus.ts";
 import { setHeadlessTestSnapshot } from "../canvas/headlessSnapshot.ts";
+import { KeystavePluginHost, defineKeystavePlugin, type CanvasRevealTarget as PluginRevealTarget, type CanvasViewApi, type CanvasViewChangeEvent, type PluginHostEnvironment } from "../../pluginSystem.ts";
+import { navigateForAgent } from "../agent/agentFeedActions.ts";
+import { COGNITIVE_LAYER_COLORS } from "../canvas/drawPrimitives.ts";
+import { syncCanvasSelectionState } from "../canvas/selection.ts";
 import { wb } from "../core/state.ts";
 import type { TimelineKeyframePoint } from "../core/types.ts";
 import { builtinCanvasView } from "./builtinView.ts";
@@ -24,6 +28,12 @@ import {
   revealOnCanvas,
   setActiveCanvasViewHandle,
 } from "./reveal.ts";
+import {
+  activateCanvasView,
+  notifyCanvasViewHostChange,
+  resetCanvasViewHostForTest,
+  syncCanvasViewsWithHost,
+} from "./viewHost.ts";
 import type { CanvasRevealTarget, CanvasViewHandle } from "./types.ts";
 
 const CAMERA_FIELDS = [
@@ -294,5 +304,298 @@ describe("camera access rule", () => {
       [],
       "runtime modules must not import cameraFocus re-exports via browserEntry.ts or index.ts",
     );
+  });
+});
+
+describe("canvas view host bridges, tokens, reveal linkages, and assistant set_view", () => {
+  it("syncs selection/hover/spotlight, deduplicates onChange, preserves reveal linkages, exposes tokens, and routes set_view", async () => {
+    const prevPluginHost = wb.pluginHost;
+    const prevSnap = wb.SNAP;
+    const prevScope = wb.canvasScope;
+    const prevHovered = wb.hoveredNodeId;
+    const prevSpotlight = wb.pluginSpotlightSet;
+    const prevViewMode = wb.activeViewMode;
+    const prevViewPreset = wb.activeViewPreset;
+    const origDoc = (globalThis as any).document;
+
+    const makeMockSnap = () => ({
+      revisions: { scene: 1, files: 1, overview: 1, hud: 1 },
+      has_active_project: true,
+      active_project_id: "proj-vh",
+      projects: [],
+      vault_files: [
+        { id: "c1", rel_path: "cases/c1.md", title: "Case 1", kind: "case" },
+        { id: "c2", rel_path: "cases/c2.md", title: "Case 2", kind: "case" },
+      ],
+      source_dirs: [],
+      entity_names: ["Alice"],
+      active_file_path: "cases/c1.md",
+      active_file_content: "# c1",
+      active_theme_id: "cosmos",
+      active_dimension: "3d" as const,
+      active_branch_id: "main",
+      show_what_if_overlay: false,
+      highlighted_entity: null,
+      scrubber_timestamp: null,
+      overview: {
+        active_nodes: 2,
+        stale_nodes: 0,
+        falsified_nodes: 0,
+        branches: ["main", "what-if/plan-b"],
+        what_if_details: [
+          {
+            branch_id: "what-if/plan-b",
+            title: "Plan B",
+            pivot_node_id: "n1",
+            step_count: 1,
+          },
+        ],
+        recent_mutations: [],
+      },
+      scene: {
+        nodes: [
+          {
+            node_id: "n1",
+            branch_id: "main",
+            case_id: "c1",
+            track: "main",
+            layer: 1,
+            node_type: "fact",
+            status: "active",
+            mesh_shape: "box",
+            event_time: "2026-06-01",
+            recorded_at: "2026-06-01T00:00:00Z",
+            invalidated_at: null,
+            content: "Baseline fact",
+            line_number: 5,
+            pos_2d: { x: 0, y: 0, z: 0 },
+            pos_2_5d: { x: 0, y: 0, z: 0 },
+            pos_3d: { x: 0, y: 0, z: 0 },
+          },
+          {
+            node_id: "n2",
+            branch_id: "main",
+            case_id: "c2",
+            track: "main",
+            layer: 2,
+            node_type: "note",
+            status: "stale",
+            mesh_shape: "box",
+            event_time: "2026-06-02",
+            recorded_at: "2026-06-02T00:00:00Z",
+            invalidated_at: null,
+            content: "Cross-doc note",
+            line_number: 7,
+            pos_2d: { x: 100, y: 0, z: 0 },
+            pos_2_5d: { x: 100, y: 0, z: 0 },
+            pos_3d: { x: 100, y: 0, z: 0 },
+          },
+          {
+            node_id: "w1",
+            branch_id: "what-if/plan-b",
+            case_id: "c1",
+            track: "main",
+            layer: 3,
+            node_type: "hypothesis",
+            status: "active",
+            mesh_shape: "octahedron",
+            event_time: "2026-06-03",
+            recorded_at: "2026-06-03T00:00:00Z",
+            invalidated_at: null,
+            content: "Try Plan B",
+            line_number: 9,
+            pos_2d: { x: 50, y: 60, z: 0 },
+            pos_2_5d: { x: 50, y: 60, z: 0 },
+            pos_3d: { x: 50, y: 60, z: 0 },
+          },
+        ],
+        edges: [],
+      },
+    });
+
+    try {
+      setHeadlessTestSnapshot(makeMockSnap() as any);
+      const env: PluginHostEnvironment = {
+        getSnapshot: () => wb.SNAP as any,
+        getLang: () => "zh",
+        getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
+        getHoveredNodeId: () => wb.hoveredNodeId,
+        getViewportState: () => ({
+          mode: "3d",
+          zoom: 1,
+          panX: 0,
+          panY: 0,
+          layoutAlgo: "dag_layered",
+          themeId: wb.SNAP?.active_theme_id ?? "cosmos",
+        }),
+        focusNode() {},
+        focusTerritory() {},
+        selectNodes(ids, opts) {
+          syncCanvasSelectionState({
+            selectedNodeIds: ids,
+            pinnedDetailNodeIds: opts?.pinDetailCard ? ids : [],
+            focusedNodeId: ids[ids.length - 1] ?? null,
+          });
+        },
+        pulseNodes() {},
+        setSpotlight(ids) {
+          wb.pluginSpotlightSet = ids ? new Set(ids) : null;
+          notifyCanvasViewHostChange();
+        },
+        getSpotlight: () => wb.pluginSpotlightSet,
+        setViewportDimension() {},
+        setLayoutAlgorithm() {},
+        openFile: async () => {},
+        scrollToNode() {},
+        openCopilotWithPrompt() {},
+        showToast() {},
+        activateSidebarTab() {},
+        activateBottomDockTab() {},
+        activateRightDrawerTab() {},
+        onSlotsChanged: () => syncCanvasViewsWithHost(),
+      };
+      const host = new KeystavePluginHost(env);
+      wb.pluginHost = host;
+
+      let viewApi!: CanvasViewApi;
+      const revealed: PluginRevealTarget[] = [];
+      const changeEvents: CanvasViewChangeEvent[] = [];
+
+      await host.registerPlugin(
+        defineKeystavePlugin({
+          manifest: {
+            id: "ext.mock-view",
+            name: "Mock View",
+            version: "1.0.0",
+            description: "Host bridge test view",
+            slots: ["canvas.view"],
+          },
+          activate(ctx) {
+            ctx.registerCanvasView({
+              id: "mock-view",
+              label: "Mock View",
+              mount(_el, api) {
+                viewApi = api;
+                api.onChange((ev) => changeEvents.push(ev));
+                return {
+                  reveal(target) {
+                    revealed.push(target);
+                  },
+                  dispose() {},
+                };
+              },
+            });
+          },
+        }),
+        { forceEnable: true },
+      );
+
+      // Switch via assistant set_view
+      await navigateForAgent("set_view", "mock-view");
+      assert.equal(wb.activeCanvasViewId, "mock-view");
+
+      // Duplicate sync emits nothing; selection / graph / theme changes emit once with exact flags
+      notifyCanvasViewHostChange();
+      assert.equal(changeEvents.length, 0);
+
+      let selectEventIds: string[] = [];
+      let hoverEventId: string | null = null;
+      host.events.on("nodeSelect", (e) => {
+        selectEventIds = e.selectedNodeIds;
+      });
+      host.events.on("nodeHover", (n) => {
+        hoverEventId = n?.node_id ?? null;
+      });
+
+      viewApi.select(["#n1", "n2"], { pinDetail: true });
+      assert.deepEqual(Array.from(wb.selectedNodeIds), ["n1", "n2"]);
+      assert.deepEqual(Array.from(wb.pinnedDetailNodeIds), ["n1", "n2"]);
+      assert.equal(wb.focusedNodeId, "n2");
+      assert.deepEqual(selectEventIds, ["n1", "n2"]);
+      assert.equal(changeEvents.length, 1);
+      assert.equal(changeEvents[0].graphChanged, false);
+      assert.equal(changeEvents[0].themeChanged, false);
+
+      viewApi.hover("#n1");
+      assert.equal(wb.hoveredNodeId, "n1");
+      assert.equal(hoverEventId, "n1");
+      assert.equal(changeEvents.length, 2);
+      viewApi.hover(null);
+      assert.equal(wb.hoveredNodeId, null);
+      assert.equal(changeEvents.length, 3);
+
+      // Graph content mutation -> graphChanged: true
+      wb.SNAP!.scene.nodes[0].content = "Updated fact text";
+      notifyCanvasViewHostChange();
+      assert.equal(changeEvents.length, 4);
+      assert.equal(changeEvents[3].graphChanged, true);
+      assert.equal(changeEvents[3].themeChanged, false);
+
+      // Theme switch -> themeChanged: true
+      wb.SNAP!.active_theme_id = "sky";
+      notifyCanvasViewHostChange();
+      assert.equal(changeEvents.length, 5);
+      assert.equal(changeEvents[4].themeChanged, true);
+      assert.equal(changeEvents[4].graphChanged, false);
+
+      // Reveal preserves workbench linkages & returns null so timeline skips camera lead
+      wb.canvasScope = "file";
+      const res = revealOnCanvas({ kind: "node", nodeId: "n2" });
+      assert.equal(res, null);
+      assert.equal(wb.canvasScope, "project", "revealing another doc widens file scope to project");
+      assert.deepEqual(revealed[0], { kind: "node", nodeId: "n2" });
+
+      revealOnCanvas({ kind: "whatIf", focus: { kind: "branch", branchId: "what-if/plan-b" } });
+      assert.equal(wb.focusedNodeId, "n1", "what-if branch reveal selects pivot node");
+
+      // focus_node navigation reaches plugin view
+      (globalThis as any).document = {
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      };
+      await navigateForAgent("focus_node", "n1");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(revealed.some((t) => t.kind === "node" && t.nodeId === "n1"), true);
+
+      // Semantic tokens reflect layers, status, and all 6 relation styles
+      const tokens = viewApi.getTokens();
+      assert.equal(tokens.themeId, "sky");
+      assert.deepEqual(tokens.layers, COGNITIVE_LAYER_COLORS);
+      assert.equal(tokens.status.stale, "#F59E0B");
+      assert.equal(tokens.status.falsified, "#F43F5E");
+      assert.deepEqual(Object.keys(tokens.relations).sort(), [
+        "causes",
+        "depends_on",
+        "falsifies",
+        "links",
+        "supersedes",
+        "supports",
+      ]);
+
+      // Unknown view is refused with available list; 2d/3d return to builtin
+      await assert.rejects(
+        () => navigateForAgent("set_view", "no-such-view"),
+        /Available views: 2d, 3d, mock-view/,
+      );
+      await navigateForAgent("set_view", "2d");
+      assert.equal(wb.activeCanvasViewId, "builtin");
+      assert.equal(wb.activeViewPreset, "2d_workflow");
+    } finally {
+      resetCanvasViewHostForTest();
+      setHeadlessTestSnapshot(null);
+      wb.pluginHost = prevPluginHost;
+      wb.SNAP = prevSnap;
+      wb.canvasScope = prevScope;
+      wb.hoveredNodeId = prevHovered;
+      wb.pluginSpotlightSet = prevSpotlight;
+      wb.activeViewMode = prevViewMode;
+      wb.activeViewPreset = prevViewPreset;
+      wb.selectedNodeIds.clear();
+      wb.pinnedDetailNodeIds.clear();
+      wb.focusedNodeId = null;
+      if (origDoc === undefined) delete (globalThis as any).document;
+      else (globalThis as any).document = origDoc;
+    }
   });
 });

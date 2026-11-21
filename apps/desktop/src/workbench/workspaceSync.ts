@@ -12,6 +12,8 @@ import { formatMutationDateTime } from "../lib/localDate.ts";
 import { renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow } from "./agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "./canvasView/reveal.ts";
+import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
+import { hooks } from "./core/hooks.ts";
 import { pushJumpReturnPoint, renderJumpReturnBar, selectNodeOnCanvas } from "./canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import {
@@ -737,6 +739,7 @@ export function syncWorkspaceUi() {
   syncAgentWorkbenchUi();
   wb.pluginHost?.syncDynamicDomSlots();
   wb.pluginHost?.refreshActiveDynamicPanels();
+  hooks.syncCanvasViewState();
 }
 
 function syncAgentWorkbenchUi() {
@@ -761,6 +764,9 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
     restoreCanvasViewportForProject(data.active_project_id);
   }
+  if (data.active_project_id && wb.lastRestoredCanvasViewProjectId !== data.active_project_id) {
+    restoreCanvasViewForProject(data.active_project_id);
+  }
   if (applyCanvasThemeCatalog(data.canvas_theme_catalog)) {
     reportCanvasThemeLoadErrors();
   }
@@ -769,5 +775,6 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
     wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
   }
   wb.pluginHost?.emitGraphChange(data);
+  hooks.syncCanvasViewState();
   scheduleInactiveViewDimensionPrewarm();
 }

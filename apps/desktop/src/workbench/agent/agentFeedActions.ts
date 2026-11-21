@@ -1,6 +1,8 @@
 // Agent feed, context bar and activity click/input handlers.
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { activateCanvasView, listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import { cleanNodeIdOf, escapeHtml, showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
@@ -183,6 +185,7 @@ export function onAgentFeedHover(ev: MouseEvent, entering: boolean) {
   const ref = (ev.target as HTMLElement).closest<HTMLElement>(".ap-ref.ref-node");
   if (!ref) return;
   wb.hoveredNodeId = entering ? cleanNodeIdOf(ref.dataset.refNode ?? "") : null;
+  hooks.syncCanvasViewState();
 }
 
 // ── Actions ──
@@ -195,9 +198,16 @@ export async function navigateForAgent(action: string, value: string) {
   if (action === "highlight_entity") return executeAgentActionChip("highlight_entity", value, "");
   if (action === "open_document") return executeAgentActionChip("open_doc", value, "");
   if (action === "set_view") {
-    if (value !== "2d" && value !== "3d") throw new Error("set_view takes 2d or 3d");
-    applyViewPreset(value === "2d" ? "2d_workflow" : "3d_iso");
-    return;
+    const target = value.trim();
+    if (target === "2d" || target === "3d") {
+      applyViewPreset(target === "2d" ? "2d_workflow" : "3d_iso");
+      return;
+    }
+    if (activateCanvasView(target, { persist: true, announce: true })) {
+      return;
+    }
+    const available = listAvailableCanvasViewsForAgent();
+    throw new Error(`Unknown canvas view '${target}'. Available views: ${available.join(", ")}`);
   }
   throw new Error(`Unknown navigation: ${action}`);
 }

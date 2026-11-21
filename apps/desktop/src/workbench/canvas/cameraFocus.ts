@@ -1,6 +1,7 @@
 // Camera framing: fit, reset, and focus on a territory, node, what-if scenario, timeline slice or entity.
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
+import type { WhatIfFocusTarget } from "../../types.ts";
 import type { TimelineKeyframePoint } from "../core/types.ts";
 import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
@@ -398,10 +399,7 @@ export function centerCameraOnNode(
   });
 }
 
-export type WhatIfFocusTarget =
-  | { kind: "branch"; branchId: string; pivotNodeId?: string }
-  | { kind: "compare-all" }
-  | { kind: "main"; pivotNodeId?: string; fromCompareAll?: boolean };
+export type { WhatIfFocusTarget };
 
 /**
  * Deterministic auto-locator & adaptive zoom framer for Parallel Deduction (`平行推演` / `what-if`):

@@ -11,6 +11,7 @@
 //   5. `pluginDomMounter.ts`      — Dirty-checked DOM slot reconciler & custom modal manager
 //   6. `pluginHostKernel.ts`      — `KeystavePluginHost` lifecycle state machine & circuit breaker
 //   7. `riskRadarPlugin.ts`       — Official Risk Radar plugin
+//   8. `boardViewPlugin.ts`       — Official Read-Only Document Board view plugin
 
 export * from "./plugins/pluginContracts.ts";
 export * from "./plugins/vaultGraphIndex.ts";
@@ -19,3 +20,4 @@ export * from "./plugins/pluginPersistenceStore.ts";
 export * from "./plugins/pluginDomMounter.ts";
 export * from "./plugins/pluginHostKernel.ts";
 export * from "./plugins/riskRadarPlugin.ts";
+export * from "./plugins/boardViewPlugin.ts";

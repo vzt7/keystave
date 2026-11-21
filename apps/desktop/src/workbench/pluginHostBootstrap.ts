@@ -2,6 +2,7 @@
 import { refreshDynamicTokensEffect, setDynamicEditorTokenRules } from "../codemirrorKeystavePlugin.ts";
 import { reassembleMarkdownFrontmatterAndBody, splitMarkdownFrontmatterAndBody } from "../frontmatterParser.ts";
 import {
+  createBoardViewExtensionPlugin,
   createRiskRadarExtensionPlugin,
   formatPluginAgentMarkdownToHtml,
   KeystavePluginHost,
@@ -353,7 +354,10 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
   wb.pluginHost = host;
 
   // Bundled plugins activate synchronously so the first HUD render already sees their slots
-  host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
+  host.registerBuiltinPlugins([
+    createRiskRadarExtensionPlugin(),
+    createBoardViewExtensionPlugin(),
+  ]);
   syncCanvasViewsWithHost();
 
   // Hook dynamic editor tokens and Pi Agent tools

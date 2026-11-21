@@ -21,7 +21,7 @@ import { createVaultBridge } from "../../plugins/vaultGraphIndex.ts";
 import type { NodeSpatialLayout, WhatIfBranchDetail, WorkbenchSnapshot } from "../../types.ts";
 import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { renderAgentContextBar } from "../agent/agentRender.ts";
-import { isNodeKnownAsOf } from "../canvas/asOfTime.ts";
+import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { findVaultFileForCaseId } from "../canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
 import { COGNITIVE_LAYER_COLORS, statusAccentColor } from "../canvas/drawPrimitives.ts";
@@ -604,6 +604,10 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
         wb.SNAP?.active_branch_id || "main",
         wb.showAllWhatIfBranches,
       ),
+    getNodeStatusAtCurrentTime: (node) =>
+      statusAsOf(node, wb.pendingScrubberTimestamp ?? wb.SNAP?.scrubber_timestamp ?? null),
+    createNodeDecoratorResolver: () =>
+      wb.pluginHost ? wb.pluginHost.createNodeDecoratorResolver() : () => [],
     getWhatIfBranches: () => getResolvedWhatIfDetails(),
   };
 

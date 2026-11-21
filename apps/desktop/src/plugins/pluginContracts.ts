@@ -491,6 +491,8 @@ export interface CanvasViewApi {
   ): { isActiveDoc: boolean; isDimmedOtherDoc: boolean; isSelectable: boolean };
   isNodeKnownAtCurrentTime(node: NodeSpatialLayout): boolean;
   isNodeVisibleInActiveBranch(node: NodeSpatialLayout): boolean;
+  getNodeStatusAtCurrentTime(node: NodeSpatialLayout): string;
+  createNodeDecoratorResolver(): (node: NodeSpatialLayout) => CanvasNodeDecoratorResult[];
   getWhatIfBranches(): WhatIfBranchDetail[];
 }
 

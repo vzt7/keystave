@@ -1,0 +1,744 @@
+// Bundled Read-Only Document Board (`ext.board-view`, `docs/modules/canvas-views.md`):
+// covers columns & document line order, semantic tokens, scope/scrubber/entity/what-if/risk-radar
+// linkages, mouse & keyboard navigation, all reveal targets, `stress-10k` windowing/perf, and XSS-safe DOM.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { Window } from "happy-dom";
+import {
+  BOARD_COL_STRIDE,
+  BOARD_PAD_X,
+  buildBoardProjectIndex,
+  type CanvasViewApi,
+  computeBoardVisibleCardRange,
+  computeBoardVisibleColumnRange,
+  createBoardViewExtensionPlugin,
+  createRiskRadarExtensionPlugin,
+  KeystavePluginHost,
+  type PluginHostEnvironment,
+} from "../pluginSystem.ts";
+import type { NodeSpatialLayout, SceneEdge, WorkbenchSnapshot } from "../types.ts";
+import { COGNITIVE_LAYER_COLORS } from "../workbench/canvas/drawPrimitives.ts";
+import { setHeadlessTestSnapshot } from "../workbench/canvas/headlessSnapshot.ts";
+import { syncCanvasSelectionState } from "../workbench/canvas/selection.ts";
+import { revealOnCanvas } from "../workbench/canvasView/reveal.ts";
+import {
+  activateCanvasView,
+  notifyCanvasViewHostChange,
+  resetCanvasViewHostForTest,
+  setCanvasViewHostElementForTest,
+  syncCanvasViewsWithHost,
+} from "../workbench/canvasView/viewHost.ts";
+import { wb } from "../workbench/core/state.ts";
+
+function makeNode(over: Partial<NodeSpatialLayout> & { node_id: string; case_id: string }): NodeSpatialLayout {
+  return {
+    branch_id: "main",
+    track: "main",
+    layer: 1,
+    node_type: "fact",
+    status: "active",
+    mesh_shape: "box",
+    event_time: "2026-06-05",
+    recorded_at: "2026-06-05T09:00:00Z",
+    invalidated_at: null,
+    content: "Default content",
+    line_number: 10,
+    sources: [],
+    pos_2d: { x: 0, y: 0, z: 0 },
+    pos_2_5d: { x: 0, y: 0, z: 0 },
+    pos_3d: { x: 0, y: 0, z: 0 },
+    ...over,
+  };
+}
+
+function createHostEnv(): PluginHostEnvironment {
+  return {
+    getSnapshot: () => (wb.SNAP ?? {}) as unknown as WorkbenchSnapshot,
+    getLang: () => (wb.currentLang === "en" ? "en" : "zh"),
+    getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
+    getHoveredNodeId: () => wb.hoveredNodeId,
+    getViewportState: () => ({
+      mode: "3d",
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      layoutAlgo: "dag_layered",
+      themeId: wb.SNAP?.active_theme_id ?? "cosmos",
+    }),
+    focusNode() {},
+    focusTerritory() {},
+    selectNodes(ids, opts) {
+      syncCanvasSelectionState({
+        selectedNodeIds: ids,
+        pinnedDetailNodeIds: opts?.pinDetailCard ? ids : [],
+        focusedNodeId: ids[ids.length - 1] ?? null,
+      });
+    },
+    pulseNodes() {},
+    setSpotlight(ids) {
+      wb.pluginSpotlightSet = ids ? new Set(ids) : null;
+      notifyCanvasViewHostChange();
+    },
+    getSpotlight: () => wb.pluginSpotlightSet,
+    setViewportDimension() {},
+    setLayoutAlgorithm() {},
+    openFile: async () => {},
+    scrollToNode() {},
+    openCopilotWithPrompt() {},
+    showToast() {},
+    activateSidebarTab() {},
+    activateBottomDockTab() {},
+    activateRightDrawerTab() {},
+    onSlotsChanged: () => syncCanvasViewsWithHost(),
+  };
+}
+
+function buildSampleBoardSnapshot(): WorkbenchSnapshot {
+  return {
+    active_project_id: "proj-board",
+    projects: [
+      {
+        project_id: "proj-board",
+        name: "Board Proj",
+        mode: "general",
+        description: "Board test",
+        case_count: 2,
+        node_count: 6,
+        edge_count: 3,
+      },
+    ],
+    active_dimension: "3d",
+    active_theme_id: "cosmos",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/case-1.md",
+    active_file_content: "# Case 1",
+    vault_files: [
+      { id: "source-1", rel_path: "sources/notes.md", title: "Source Notes", kind: "source" },
+      { id: "case-1", rel_path: "cases/case-1.md", title: "Alpha Investigation", kind: "case" },
+      { id: "empty-case", rel_path: "cases/empty.md", title: "Empty Case", kind: "case" },
+      { id: "case-2", rel_path: "cases/case-2.md", title: "Beta Analysis", kind: "case" },
+      { id: "prin-1", rel_path: "principles/core.md", title: "Core Principles", kind: "principle" },
+    ],
+    entity_names: ["Alice", "Bob", "Carol", "Dave"],
+    overview: {
+      total_cases: 2,
+      active_nodes: 4,
+      falsified_nodes: 1,
+      stale_nodes: 1,
+      branches: ["main", "what-if/alt"],
+      what_if_details: [
+        {
+          branch_id: "what-if/alt",
+          parent_branch_id: "main",
+          pivot_node_id: "f1",
+          case_id: "case-1",
+          title: "Alt Plan",
+          hypothesis: "Alternate reasoning path",
+          node_count: 1,
+        },
+      ],
+      recent_mutations: [],
+    },
+    scene: {
+      nodes: [
+        // Deliberately unsorted by line_number to verify board sorts by Markdown line_number
+        makeNode({
+          node_id: "#d1",
+          case_id: "case-1",
+          layer: 4,
+          node_type: "decision",
+          status: "stale",
+          event_time: "2026-06-10",
+          recorded_at: "2026-06-10T10:00:00Z",
+          line_number: 25,
+          content: "Line 1 decision @Alice @Bob @Carol @Dave\nLine 2 extra detail\nLine 3 clipped @source: sources/notes.md#L1-L4",
+          sources: ["sources/notes.md#L1-L4", "sources/notes.md#L8-L9"],
+        }),
+        makeNode({
+          node_id: "#f1",
+          case_id: "case-1",
+          layer: 1,
+          node_type: "fact",
+          status: "active",
+          event_time: "2026-06-01",
+          recorded_at: "2026-06-01T10:00:00Z",
+          line_number: 8,
+          content: "First fact written at line 8 with @Alice",
+          sources: ["sources/notes.md#L2-L3"],
+        }),
+        makeNode({
+          node_id: "#n1",
+          case_id: "case-1",
+          layer: 2,
+          node_type: "note",
+          status: "falsified",
+          event_time: "2026-06-06",
+          recorded_at: "2026-06-06T10:00:00Z",
+          invalidated_at: "2026-06-12T10:00:00Z",
+          line_number: 16,
+          content: "Falsified assumption with <img src=x onerror=alert(1)> raw text",
+          sources: [],
+        }),
+        makeNode({
+          node_id: "#w1",
+          case_id: "case-1",
+          branch_id: "what-if/alt",
+          layer: 3,
+          node_type: "hypothesis",
+          status: "active",
+          event_time: "2026-06-11",
+          recorded_at: "2026-06-11T10:00:00Z",
+          line_number: 99,
+          content: "Counterfactual hypothesis step in alt branch",
+          sources: [],
+        }),
+        makeNode({
+          node_id: "#f2",
+          case_id: "case-2",
+          layer: 1,
+          node_type: "fact",
+          status: "active",
+          event_time: "2026-06-03",
+          recorded_at: "2026-06-03T10:00:00Z",
+          line_number: 12,
+          content: "Second doc fact mentioning @Bob",
+          sources: ["sources/notes.md#L5-L6"],
+        }),
+        makeNode({
+          node_id: "#p1",
+          case_id: "prin-1",
+          layer: 5,
+          node_type: "principle",
+          status: "active",
+          event_time: "2026-06-04",
+          recorded_at: "2026-06-04T10:00:00Z",
+          line_number: 6,
+          content: "Never ship without source traceability",
+          sources: ["sources/notes.md#L7-L8"],
+        }),
+      ],
+      edges: [
+        { source_id: "#f1", target_id: "#n1", branch_id: "main", polarity: "positive", relation: "causes" },
+        { source_id: "#n1", target_id: "#d1", branch_id: "main", polarity: "positive", relation: "causes" },
+        { source_id: "#f1", target_id: "#f2", branch_id: "main", polarity: "positive", relation: "links" },
+      ],
+    },
+  };
+}
+
+function buildStress10kSnapshot(): WorkbenchSnapshot {
+  const numCols = 120;
+  const totalNodes = 10000;
+  const vaultFiles: WorkbenchSnapshot["vault_files"] = [];
+  const nodes: NodeSpatialLayout[] = [];
+  const edges: SceneEdge[] = [];
+
+  for (let c = 0; c < numCols; c++) {
+    const kind = c >= 117 ? "principle" : "case";
+    vaultFiles!.push({
+      id: `doc-${c}`,
+      rel_path: `${kind === "principle" ? "principles" : "cases"}/doc-${c}.md`,
+      title: `Document ${c}`,
+      kind,
+    });
+  }
+
+  for (let i = 0; i < totalNodes; i++) {
+    const colIdx = i % numCols;
+    const rowIdx = Math.floor(i / numCols);
+    const status = i % 37 === 0 ? "falsified" : i % 19 === 0 ? "stale" : "active";
+    nodes.push(
+      makeNode({
+        node_id: `#n-${i}`,
+        case_id: `doc-${colIdx}`,
+        layer: ((i % 5) + 1) as 1 | 2 | 3 | 4 | 5,
+        node_type: colIdx >= 117 ? "principle" : status === "falsified" ? "decision" : "fact",
+        status,
+        line_number: 5 + rowIdx * 2,
+        content: `Node ${i} event @Alice @Bob in doc-${colIdx}`,
+        sources: i % 3 === 0 ? ["sources/Notes.md#L1"] : [],
+      }),
+    );
+    if (i > 0) {
+      edges.push({
+        source_id: `#n-${i - 1}`,
+        target_id: `#n-${i}`,
+        branch_id: "main",
+        polarity: "positive",
+        relation: "causes",
+      });
+      if (i > 2) {
+        edges.push({
+          source_id: `#n-${i - 2}`,
+          target_id: `#n-${i}`,
+          branch_id: "main",
+          polarity: "positive",
+          relation: "supports",
+        });
+      }
+    }
+  }
+
+  return {
+    active_project_id: "proj-stress-10k",
+    projects: [
+      {
+        project_id: "proj-stress-10k",
+        name: "Stress 10K",
+        mode: "general",
+        description: "Synthetic stress-10k",
+        case_count: numCols,
+        node_count: totalNodes,
+        edge_count: edges.length,
+      },
+    ],
+    active_dimension: "3d",
+    active_theme_id: "cosmos",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/doc-0.md",
+    active_file_content: "# doc-0",
+    vault_files: vaultFiles,
+    entity_names: ["Alice", "Bob"],
+    overview: {
+      total_cases: numCols,
+      active_nodes: 9000,
+      falsified_nodes: 270,
+      stale_nodes: 520,
+      branches: ["main"],
+      recent_mutations: [],
+    },
+    scene: {
+      nodes,
+      edges,
+    },
+  };
+}
+
+function setElementDimensions(el: HTMLElement, width: number, height: number): void {
+  Object.defineProperty(el, "clientWidth", { value: width, configurable: true });
+  Object.defineProperty(el, "clientHeight", { value: height, configurable: true });
+}
+
+test("pure board windowing helpers compute bounded column and row ranges", () => {
+  const c0 = computeBoardVisibleColumnRange(0, 1280, 120);
+  assert.equal(c0.startCol, 0);
+  assert.ok(c0.endCol > 4 && c0.endCol <= 10, `expected <=10 cols at 1280px, got ${c0.endCol}`);
+
+  const cMid = computeBoardVisibleColumnRange(BOARD_PAD_X + BOARD_COL_STRIDE * 40, 1280, 120);
+  assert.equal(cMid.startCol, 38);
+  assert.ok(cMid.endCol - cMid.startCol <= 10);
+
+  const r0 = computeBoardVisibleCardRange(0, 620, 100);
+  assert.equal(r0.startRow, 0);
+  assert.ok(r0.endRow <= 12);
+
+  const index = buildBoardProjectIndex(buildSampleBoardSnapshot());
+  assert.deepEqual(
+    index.docs.map((d) => d.id),
+    ["case-1", "case-2", "prin-1"],
+    "sources and 0-node cases are omitted; populated cases come first then principles",
+  );
+  assert.deepEqual(
+    index.docs[0].cards.map((c) => c.cleanId),
+    ["f1", "n1", "d1", "w1"],
+    "cards inside a document sort by Markdown line_number",
+  );
+});
+
+test("ext.board-view renders document columns/cards, tokens, workbench linkages, inputs, reveals, and XSS-safe DOM", async () => {
+  const win = new Window({ width: 1280, height: 720 });
+  const doc = win.document as unknown as Document;
+  const hostEl = doc.createElement("div") as unknown as HTMLElement;
+  setElementDimensions(hostEl, 1280, 720);
+
+  const prevPluginHost = wb.pluginHost;
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  const prevScope = wb.canvasScope;
+  const prevHovered = wb.hoveredNodeId;
+  const prevSpotlight = wb.pluginSpotlightSet;
+  const prevShowAllBranches = wb.showAllWhatIfBranches;
+  const prevScrubber = wb.pendingScrubberTimestamp;
+  const origDoc = (globalThis as any).document;
+
+  try {
+    // Allow viewHost/dom helpers to inspect the happy-dom document when needed
+    (globalThis as any).document = doc;
+    setCanvasViewHostElementForTest(hostEl);
+    setHeadlessTestSnapshot(buildSampleBoardSnapshot() as any);
+    wb.currentLang = "zh";
+    wb.canvasScope = "project";
+    wb.showAllWhatIfBranches = false;
+    wb.pendingScrubberTimestamp = null;
+
+    const host = new KeystavePluginHost(createHostEnv());
+    wb.pluginHost = host;
+    host.registerBuiltinPlugins([
+      createRiskRadarExtensionPlugin(),
+      createBoardViewExtensionPlugin(),
+    ]);
+
+    assert.equal(activateCanvasView("ext.board-view", { persist: false, announce: false }), true);
+    const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
+    assert.ok(viewport, "viewport should be mounted");
+    setElementDimensions(viewport, 1280, 720);
+
+    // 1. Columns order, header counts, and Markdown line_number card order
+    const cols = Array.from(viewport.querySelectorAll(".ks-board-col")) as HTMLElement[];
+    assert.deepEqual(
+      cols.map((c) => c.dataset.caseId),
+      ["case-1", "case-2", "prin-1"],
+    );
+    const col1Cards = Array.from(cols[0].querySelectorAll(".ks-board-card")) as HTMLElement[];
+    assert.deepEqual(
+      col1Cards.map((c) => c.dataset.nodeId),
+      ["f1", "n1", "d1"],
+      "what-if branch w1 is hidden on main branch and mainline cards follow line_number order",
+    );
+
+    const headerCounts = Array.from(cols[0].querySelectorAll(".ks-board-count-pill")).map((el) => el.textContent);
+    assert.deepEqual(headerCounts, ["3", "1", "1"], "col 1 shows total 3, stale 1, falsified 1");
+
+    // 2. Card anatomy: layer dot color, status dot/color, max 3 @entities, @SRC count, literal textContent
+    const d1El = col1Cards[2];
+    assert.equal(d1El.dataset.status, "stale");
+    assert.equal(d1El.querySelectorAll(".ks-board-chip").length, 3, "caps inline entity chips at 3");
+    assert.equal(d1El.querySelector(".ks-board-src")?.textContent, "@SRC · 2");
+
+    const n1El = col1Cards[1];
+    assert.equal(n1El.dataset.status, "falsified");
+    assert.equal(n1El.querySelectorAll("img").length, 0, "HTML inside node content must not parse");
+    assert.ok(n1El.querySelector(".ks-board-card-body")?.textContent?.includes("<img src=x"));
+    assert.equal(col1Cards[0].querySelector(".ks-board-dot")?.getAttribute("style")?.includes("#45BF82") || (col1Cards[0].querySelector(".ks-board-dot") as HTMLElement).style.background !== "", true);
+    assert.equal(COGNITIVE_LAYER_COLORS[1], "#45BF82");
+
+    // 3. Risk Radar decorator badge/border & spotlight linkage
+    assert.ok(
+      n1El.textContent?.includes("RISK"),
+      "Risk Radar decorator badge must render on falsified root card",
+    );
+    wb.pluginSpotlightSet = new Set(["n1"]);
+    notifyCanvasViewHostChange();
+    assert.equal(n1El.getAttribute("data-spotlight-hit"), "true");
+    assert.equal(col1Cards[0].getAttribute("data-spotlight-dim"), "true");
+    wb.pluginSpotlightSet = null;
+    notifyCanvasViewHostChange();
+
+    // 4. File scope dims non-active columns
+    wb.canvasScope = "file";
+    notifyCanvasViewHostChange();
+    assert.equal(cols[0].getAttribute("data-dimmed"), "false");
+    assert.equal(cols[1].getAttribute("data-dimmed"), "true");
+    assert.equal(cols[2].getAttribute("data-dimmed"), "true");
+    wb.canvasScope = "project";
+    notifyCanvasViewHostChange();
+
+    // 5. Highlighted entity marks matching cards and chips
+    wb.SNAP!.highlighted_entity = "Bob";
+    notifyCanvasViewHostChange();
+    assert.equal(d1El.getAttribute("data-entity-match"), "true");
+    assert.equal(col1Cards[0].getAttribute("data-entity-dim"), "true");
+    wb.SNAP!.highlighted_entity = null;
+    notifyCanvasViewHostChange();
+
+    // 6. Time slice scrubber hides future nodes and restores pre-invalidation status
+    wb.pendingScrubberTimestamp = "2026-06-08";
+    notifyCanvasViewHostChange();
+    const sliceCol1Cards = Array.from(cols[0].querySelectorAll(".ks-board-card")) as HTMLElement[];
+    assert.deepEqual(
+      sliceCol1Cards.map((c) => c.dataset.nodeId),
+      ["f1", "n1"],
+      "d1 recorded 2026-06-10 is hidden at 2026-06-08",
+    );
+    assert.equal(
+      sliceCol1Cards[1].dataset.status,
+      "active",
+      "n1 invalidated 2026-06-12 renders as active at 2026-06-08",
+    );
+    wb.pendingScrubberTimestamp = null;
+    notifyCanvasViewHostChange();
+
+    // 7. Switching to what-if branch reveals counterfactual card
+    wb.SNAP!.active_branch_id = "what-if/alt";
+    notifyCanvasViewHostChange();
+    const wiCol1Cards = Array.from(cols[0].querySelectorAll(".ks-board-card")) as HTMLElement[];
+    assert.deepEqual(
+      wiCol1Cards.map((c) => c.dataset.nodeId),
+      ["f1", "n1", "d1", "w1"],
+    );
+    wb.SNAP!.active_branch_id = "main";
+    notifyCanvasViewHostChange();
+
+    // 8. Theme switch updates board CSS variables without structural index rebuild
+    const buildsBeforeTheme = viewport.getAttribute("data-structural-builds");
+    wb.SNAP!.active_theme_id = "sky";
+    notifyCanvasViewHostChange();
+    assert.ok(viewport.style.getPropertyValue("--ks-board-ground"));
+    assert.equal(viewport.getAttribute("data-structural-builds"), buildsBeforeTheme);
+
+    // 9. Interactions: click, Shift+click, hover, keyboard arrows, background click clear
+    const f1El = viewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
+    const f2El = viewport.querySelector('.ks-board-card[data-node-id="f2"]') as HTMLElement;
+    f1El.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.deepEqual(Array.from(wb.selectedNodeIds), ["f1"]);
+    assert.equal(f1El.getAttribute("data-selected"), "true");
+
+    f2El.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true, shiftKey: true }));
+    assert.deepEqual(Array.from(wb.selectedNodeIds), ["f1", "f2"]);
+
+    f2El.dispatchEvent(new (win as any).MouseEvent("mouseover", { bubbles: true }));
+    assert.equal(wb.hoveredNodeId, "f2");
+    viewport.dispatchEvent(new (win as any).MouseEvent("mouseleave", { bubbles: false }));
+    assert.equal(wb.hoveredNodeId, null);
+
+    // Arrow navigation: down -> up -> right -> left
+    f1El.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    viewport.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    assert.deepEqual(Array.from(wb.selectedNodeIds), ["n1"]);
+    viewport.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    assert.deepEqual(Array.from(wb.selectedNodeIds), ["f1"]);
+    viewport.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    assert.deepEqual(Array.from(wb.selectedNodeIds), ["f2"]);
+    viewport.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    assert.deepEqual(Array.from(wb.selectedNodeIds), ["f1"]);
+
+    // Background click clears selection
+    viewport.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.deepEqual(Array.from(wb.selectedNodeIds), []);
+
+    // 10. All 6 reveal targets
+    revealOnCanvas({ kind: "node", nodeId: "d1" });
+    assert.equal(
+      viewport.querySelector('.ks-board-card[data-node-id="d1"]')?.getAttribute("data-pulsed"),
+      "true",
+    );
+    revealOnCanvas({ kind: "territory", caseId: "case-2" });
+    revealOnCanvas({ kind: "entity", entity: "Bob" });
+    revealOnCanvas({ kind: "whatIf", focus: { kind: "branch", branchId: "what-if/alt" } });
+    revealOnCanvas({ kind: "timeSlice", point: undefined });
+    revealOnCanvas({ kind: "fit" });
+    assert.equal(viewport.scrollLeft, 0);
+
+    // 11. Verify openNode & openDocument actions on double-click, Enter, and column header click
+    const boardViewExt = host.slots.map("canvas.view").get("ext.board-view")!.ext;
+    const directHost = doc.createElement("div") as unknown as HTMLElement;
+    setElementDimensions(directHost, 1280, 720);
+    const openedNodes: string[] = [];
+    const openedDocs: string[] = [];
+    let selectedSpy: string[] = ["f1"];
+    const spyApi: CanvasViewApi = {
+      vault: host.slots.map("canvas.view").size ? (createHostEnv() as any) : ({} as any),
+      getSnapshot: () => buildSampleBoardSnapshot(),
+      getState: () => ({
+        projectId: "proj-board",
+        branchId: "main",
+        showAllWhatIfBranches: false,
+        scrubberTimestamp: null,
+        highlightedEntity: null,
+        scope: "project",
+        activeFilePath: "cases/case-1.md",
+        selectedNodeIds: selectedSpy,
+        focusedNodeId: selectedSpy[0] ?? null,
+        hoveredNodeId: null,
+        spotlight: null,
+        lang: "zh",
+      }),
+      onChange: () => ({ dispose() {} }),
+      select(ids) {
+        selectedSpy = [...ids];
+      },
+      hover() {},
+      openNode: async (nodeId) => {
+        openedNodes.push(nodeId);
+      },
+      openDocument: async (relPath) => {
+        openedDocs.push(relPath);
+      },
+      getTokens: () => ({
+        themeId: "cosmos",
+        theme: {
+          "canvas.ground": "#0D0D11",
+          "canvas.grid": "#1B1B22",
+          "accent.primary": "#38BDF8",
+          "accent.core": "#BAE6FD",
+          "surface.wall": "#141418",
+          "surface.wallPrinciple": "#1F1A12",
+          "surface.deck": "#191920",
+          "surface.deckPrinciple": "#262015",
+          "surface.plate3d": "#141413",
+          "surface.card": "#141413",
+          "surface.cardRaised": "#1C1B19",
+          "caption.pillFill": "#141413",
+          "caption.pillStroke": null,
+          "tier.principle": "#F59E0B",
+          "ink.primary": "#FAF9F5",
+          "ink.body": "#D4D2CA",
+          "ink.muted": "#A09D96",
+          "ink.faint": "#6C6A64",
+          "branch.palette": "auto",
+          "motion.transitionSec": "0.3",
+          "material.accentMix": "0.65",
+        },
+        layers: COGNITIVE_LAYER_COLORS,
+        status: { active: "#38BDF8", stale: "#F59E0B", falsified: "#F43F5E", folded: "#6C6A64" },
+        relations: {
+          causes: { widthScale: 1, dash: null, fixedHex: null },
+          supports: { widthScale: 0.7, dash: null, fixedHex: null },
+          depends_on: { widthScale: 0.9, dash: { period: 4.2, duty: 0.42 }, fixedHex: null },
+          links: { widthScale: 1, dash: null, fixedHex: null },
+          falsifies: { widthScale: 1, dash: { period: 10, duty: 0.6 }, fixedHex: "#F43F5E" },
+          supersedes: { widthScale: 0.9, dash: { period: 10, duty: 0.6 }, fixedHex: "#A1A1AA" },
+        },
+        branches: [],
+      }),
+      getNodeDecorators: () => [],
+      evaluateDocScope: () => ({ isActiveDoc: true, isDimmedOtherDoc: false, isSelectable: true }),
+      isNodeKnownAtCurrentTime: () => true,
+      isNodeVisibleInActiveBranch: () => true,
+      getNodeStatusAtCurrentTime: (n) => n.status,
+      createNodeDecoratorResolver: () => () => [],
+      getWhatIfBranches: () => [],
+    };
+    const spyHandle = boardViewExt.mount(directHost, spyApi);
+    const directViewport = directHost.querySelector(".ks-board-viewport") as HTMLElement;
+    const directColHead = directViewport.querySelector(".ks-board-col-head") as HTMLElement;
+    const directCard = directViewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
+    directColHead.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    directCard.dispatchEvent(new (win as any).MouseEvent("dblclick", { bubbles: true }));
+    directViewport.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    assert.deepEqual(openedDocs, ["cases/case-1.md"]);
+    assert.deepEqual(openedNodes, ["f1", "f1"]);
+    spyHandle.dispose();
+  } finally {
+    resetCanvasViewHostForTest();
+    setHeadlessTestSnapshot(null);
+    wb.pluginHost = prevPluginHost;
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    wb.canvasScope = prevScope;
+    wb.hoveredNodeId = prevHovered;
+    wb.pluginSpotlightSet = prevSpotlight;
+    wb.showAllWhatIfBranches = prevShowAllBranches;
+    wb.pendingScrubberTimestamp = prevScrubber;
+    wb.selectedNodeIds.clear();
+    wb.pinnedDetailNodeIds.clear();
+    wb.focusedNodeId = null;
+    if (origDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = origDoc;
+    win.close();
+  }
+});
+
+test("ext.board-view keeps DOM bounded and responsive (<16ms per interaction) on stress-10k (120 columns / 10,000 nodes)", () => {
+  const win = new Window({ width: 1280, height: 720 });
+  const doc = win.document as unknown as Document;
+  const hostEl = doc.createElement("div") as unknown as HTMLElement;
+  setElementDimensions(hostEl, 1280, 720);
+
+  const prevPluginHost = wb.pluginHost;
+  const prevSnap = wb.SNAP;
+  const prevScope = wb.canvasScope;
+  const prevHovered = wb.hoveredNodeId;
+  const prevSpotlight = wb.pluginSpotlightSet;
+
+  try {
+    setCanvasViewHostElementForTest(hostEl);
+    setHeadlessTestSnapshot(buildStress10kSnapshot() as any);
+    wb.canvasScope = "project";
+
+    const host = new KeystavePluginHost(createHostEnv());
+    wb.pluginHost = host;
+    host.registerBuiltinPlugins([createBoardViewExtensionPlugin()]);
+
+    assert.equal(activateCanvasView("ext.board-view", { persist: false, announce: false }), true);
+    const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
+    setElementDimensions(viewport, 1280, 720);
+
+    // Trigger resize so viewport dimensions match 1280x720 window
+    hostEl.dispatchEvent(new (win as any).Event("resize"));
+    const mountedCols = viewport.querySelectorAll(".ks-board-col");
+    const mountedCards = viewport.querySelectorAll(".ks-board-card");
+    assert.ok(mountedCols.length <= 12, `expected <=12 mounted columns, got ${mountedCols.length}`);
+    assert.ok(mountedCards.length <= 160, `expected <=160 mounted cards, got ${mountedCards.length}`);
+
+    // Scroll column 0 vertically, scroll far right so col 0 unmounts, then scroll back -> scrollTop preserved
+    const col0Scroll = mountedCols[0].querySelector(".ks-board-col-scroll") as HTMLElement;
+    setElementDimensions(col0Scroll, 284, 620);
+    col0Scroll.scrollTop = 1400;
+    col0Scroll.dispatchEvent(new (win as any).Event("scroll"));
+
+    const t0 = performance.now();
+    viewport.scrollLeft = BOARD_PAD_X + BOARD_COL_STRIDE * 60;
+    viewport.dispatchEvent(new (win as any).Event("scroll"));
+    const hScrollMs = performance.now() - t0;
+    assert.ok(hScrollMs < 16, `horizontal scroll took ${hScrollMs.toFixed(2)}ms (>= 16ms)`);
+
+    const midCols = viewport.querySelectorAll(".ks-board-col");
+    assert.ok(midCols.length <= 12);
+    assert.ok(
+      Array.from(midCols).every((c) => (c as HTMLElement).dataset.caseId !== "doc-0"),
+      "col doc-0 unmounts once scrolled far off-screen",
+    );
+
+    const t1 = performance.now();
+    syncCanvasSelectionState({
+      selectedNodeIds: ["n-60"],
+      pinnedDetailNodeIds: [],
+      focusedNodeId: "n-60",
+    });
+    const selMs = performance.now() - t1;
+    assert.ok(selMs < 16, `selection sync took ${selMs.toFixed(2)}ms (>= 16ms)`);
+
+    viewport.scrollLeft = 0;
+    viewport.dispatchEvent(new (win as any).Event("scroll"));
+    const restoredCol0Scroll = viewport.querySelector('.ks-board-col[data-case-id="doc-0"] .ks-board-col-scroll') as HTMLElement;
+    assert.equal(restoredCol0Scroll.scrollTop, 1400, "per-column scrollTop is preserved across unmounts");
+
+    // Structural index must NOT rebuild across scroll, select, hover, scope, spotlight, or theme changes
+    wb.hoveredNodeId = "n-0";
+    notifyCanvasViewHostChange();
+    wb.canvasScope = "file";
+    notifyCanvasViewHostChange();
+    wb.pluginSpotlightSet = new Set(["n-0"]);
+    notifyCanvasViewHostChange();
+    wb.SNAP!.active_theme_id = "sky";
+    notifyCanvasViewHostChange();
+    assert.equal(
+      viewport.getAttribute("data-structural-builds"),
+      "1",
+      "structural index builds only once across non-graph changes",
+    );
+  } finally {
+    resetCanvasViewHostForTest();
+    setHeadlessTestSnapshot(null);
+    wb.pluginHost = prevPluginHost;
+    wb.SNAP = prevSnap;
+    wb.canvasScope = prevScope;
+    wb.hoveredNodeId = prevHovered;
+    wb.pluginSpotlightSet = prevSpotlight;
+    wb.selectedNodeIds.clear();
+    wb.pinnedDetailNodeIds.clear();
+    wb.focusedNodeId = null;
+    win.close();
+  }
+});
+
+test("ext.board-view keeps zero innerHTML calls and respects Editorial Obsidian CSS rules", () => {
+  const pluginSrc = readFileSync(new URL("./boardViewPlugin.ts", import.meta.url), "utf8");
+  assert.equal(
+    pluginSrc.includes("innerHTML"),
+    false,
+    "boardViewPlugin.ts must construct all DOM via createElement + textContent without innerHTML",
+  );
+
+  const boardCss = readFileSync(new URL("../styles/board-view.css", import.meta.url), "utf8");
+  assert.equal(/\bborder-left\b/.test(boardCss), false, "no left-border highlights in board-view.css");
+  assert.equal(/\b999px\b/.test(boardCss), false, "no 999px stadium pills in board-view.css");
+});

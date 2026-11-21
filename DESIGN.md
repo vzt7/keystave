@@ -461,6 +461,8 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 **`timeline-dock`** (`#aeon-scrubber-dock`): solid `#08080b` with no gradients and no left-border highlights. The 36px header holds the tabs and summary; the 66px panel opens above it with a top hairline and an upward shadow. Layers and open / pin behavior: [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) §2.
 
+**Document board** (`#ks-canvas-view-host`, `.ks-board-viewport`, `.ks-board-card`): styled in [`board-view.css`](apps/desktop/src/styles/board-view.css) with canvas ground `--ks-board-ground`, card surfaces `--ks-board-card` and `--ks-board-card-raised` (6px radius), uniform 4-sided 1px `--border-hairline` strokes, and 4.5px–5px circular dots (no `border-left` highlights or stadium pills). Falsified cards drop to 0.56 opacity with strikethrough body text.
+
 ## Motion
 
 ### Easing and durations

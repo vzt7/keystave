@@ -15,6 +15,7 @@ Plugins are **bundled, trusted, in-process modules** compiled into `workbench-bu
 | `pluginDomMounter.ts` | Ordered DOM slot mounting (`syncDynamicDomSlots`), dirty-checked panel refresh, plugin modals |
 | `vaultGraphIndex.ts` | Snapshot-memoized graph index behind `ctx.vault`, risk engine |
 | `riskRadarPlugin.ts` | The official Risk Radar plugin |
+| `boardViewPlugin.ts` | The official Read-Only Document Board plugin (`ext.board-view`) |
 
 Core HUD tabs (`docs`, `entities`, `mutations`, `timeline`, `what-if`, `doc`, `agent`) are static DOM in `index.html`, not plugins. `CORE_STATIC_TABS` gives them an `order` so plugin tabs interleave correctly, and no plugin may register those ids (`[Protected Slot ID]`).
 
@@ -67,12 +68,17 @@ Plugins register capabilities against formal slot contracts via `PluginContext` 
 
 ## 5. Bundled Plugins
 
-**`ext.risk-radar`** (the only bundled plugin today):
+**`ext.risk-radar`**:
 - Evaluates cascade blast radius, ungrounded hypothesis risk, and falsified dependency exposure.
 - **Left Sidebar (`risk-radar`)**: Renders structured Editorial Obsidian `.entity-chip.entity-card.ks-plugin-list-card` cards with tab header icon + item count badge, active-state header filter button (`headerActions[].active`), status dot, semantic `RISK <score>` pill (`data-tone`), and diagnostic reason + blast radius + citation subtitle.
 - **Right Drawer (`risk-radar` / "Risk Audit")**: Provides interactive KPI filter buttons (`all` / `critical` / `warning`) and **in-place inline accordion expansion** inside each `.ks-plugin-rank-item` (`data-expanded-audit-for`) displaying full node content, diagnostic reasons, downstream blast chips (`[data-audit-downstream-jump]`), and 1-click actions (Spotlight Blast, Jump to Doc, Ask AI Copilot).
 - **Bottom Dock (`risk-radar` / "Risk Spotlight") & Canvas Integration** (no canvas toolbar button: the dock tab and `ext.risk-radar.toggle-spotlight` / `Alt+Shift+R` are the entry points): Filter pills with match count badges (`all`, `stale`, `falsified`, `unverified`, `hubs`) plus a shortcut to the audit drawer; activating a non-`all` filter holds Layer 2 open via `ctx.ui.holdBottomDockOpen()` until reset or tab close. Switching filters invalidates decorator caches, updates canvas badges (`STALE · N`, `FALSIFIED · N`, `NO @SRC · N`, `HUB · NE`; [`canvas-semantics.md`](canvas-semantics.md) §4), and dims non-spotlight nodes (`0.18–0.20` alpha + `0.86` emphasis boost).
 - Also provides `overview.kpi` health score card, `editor.headerAction` & `sidebar.headerAction` quick triggers, `RISK` action chip on expanded canvas cards, `@risk(...)` editor syntax token, `/risk` slash command, and `audit_causal_risk` agent tool.
+
+**`ext.board-view`** ([`boardViewPlugin.ts`](../../apps/desktop/src/plugins/boardViewPlugin.ts), [`board-view.css`](../../apps/desktop/src/styles/board-view.css)):
+- Registers the read-only Document Board view (`createBoardViewExtensionPlugin`) in `canvas.view`, grouping populated `case` and `principle` documents into columns (`cases` first, then `principles` in `vault_files` order, omitting empty or `source` documents) with cards ordered by ascending Markdown `line_number`.
+- Links directly to workbench state and tokens (`COGNITIVE_LAYER_COLORS`, `getNodeStatusAtCurrentTime`, `branch_palette`, `evaluateDocScope`, `createNodeDecoratorResolver`, `pluginSpotlightSet`, `highlightedEntity`, bi-temporal as-of slice, and `what-if/` branches) and opens documents or nodes in the right drawer via `openDocument` and `openNode`.
+- Constructs all DOM via `textContent` (no raw HTML injection), pools detached column/card DOM nodes, and windows both axes (`computeBoardVisibleColumnRange`, `computeBoardVisibleCardRange`) to stay `<16ms` per interaction on `stress-10k` (120 columns, 10,000 nodes).
 
 ## 6. Settings Pane
 

@@ -1,6 +1,7 @@
 // HUD language switching.
 import { refreshDynamicTokensEffect, setActiveEditorLang } from "../codemirrorKeystavePlugin.ts";
 import { syncOpenTargetPrimaryButton } from "./project/projectExport.ts";
+import { renderJumpReturnBar } from "./canvas/canvasNavigation.ts";
 import { hooks } from "./core/hooks.ts";
 import { hudStore } from "./core/hudStore.ts";
 import { resolveI18nText } from "./core/i18n.ts";
@@ -84,6 +85,7 @@ export function applyLanguage(lang: LangCode) {
   syncByokSettingsAndRuntimeUi(false);
   syncAppUpdateSettingsDom();
   syncWorkspaceUi();
+  renderJumpReturnBar();
   wb.editorView?.dispatch({
     effects: refreshDynamicTokensEffect.of(Date.now()),
   });

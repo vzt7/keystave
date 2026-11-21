@@ -152,7 +152,7 @@ When the snapshot's `active_project_id` changes, `restoreOrFitProjectCanvasViewp
 
 ### 6.4 Jump return
 
-A jump pushes the current place on `wb.jumpReturnStack` (`pushJumpReturnPoint` in `canvasNavigation.ts`, at most 12 entries): a causal or `@source` row on a detail card, a `#node-id` or `@source` pill in the editor, a chronicle node in the sidebar. While the stack is not empty, `#ks-jump-return-pill` floats on the canvas (返回 · <title> / Back · <title>, a depth badge, a clear button). Clicking it, or `Alt+ArrowLeft` outside inputs, restores the last entry's pan, zoom, file and selection (`popJumpReturnPoint`).
+A jump pushes the current place on `wb.jumpReturnStack` (`pushJumpReturnPoint` in `canvasNavigation.ts`, at most 12 entries; cleared on project switch): a causal or `@source` row on a detail card, a `#node-id` or `@source` pill in the editor, a chronicle node in the sidebar. While non-empty, `#ks-jump-return-pill` floats at `#ks-graph-pane` top-left below `.pane-tab-bar`, shifts right by `--sidebar-width` when pinned, and shows an arrow, optional stack count, short title (`formatJumpReturnDisplayLabel`), and clear button. Clicking it, or `Alt+ArrowLeft` outside inputs, restores the target across built-in and `canvas.view` views (`popJumpReturnPoint`).
 
 ## 7. Selection and node detail cards
 

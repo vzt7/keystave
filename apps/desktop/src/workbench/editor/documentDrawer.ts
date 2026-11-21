@@ -43,6 +43,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   ".ks-plugin-list-card",
   "#aeon-scrubber-dock",
   "#canvas-zoom-hud",
+  "#ks-jump-return-pill",
   ".pane-tab-bar",
   ".proj-doc-card-slot",
   ".cm-ks-autocomplete-menu",

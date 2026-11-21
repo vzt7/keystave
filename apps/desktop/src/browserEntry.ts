@@ -85,6 +85,7 @@ export {
 } from "./workbench/canvas/cameraFocus.ts";
 export {
   clearJumpReturnStack,
+  formatJumpReturnDisplayLabel,
   jumpToNodeInProject,
   popJumpReturnPoint,
   pushJumpReturnPoint,

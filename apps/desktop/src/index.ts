@@ -89,6 +89,7 @@ export {
   popJumpReturnPoint,
   clearJumpReturnStack,
   renderJumpReturnBar,
+  formatJumpReturnDisplayLabel,
   normalizeCognitiveLayerRank,
   resolveCognitiveLayerAccentColor,
   statusAccentColor,

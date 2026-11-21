@@ -14,7 +14,12 @@ import { detectExternalAgentMutationAndFollow } from "./agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "./canvasView/reveal.ts";
 import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
 import { hooks } from "./core/hooks.ts";
-import { pushJumpReturnPoint, renderJumpReturnBar, selectNodeOnCanvas } from "./canvas/canvasNavigation.ts";
+import {
+  clearJumpReturnStack,
+  pushJumpReturnPoint,
+  renderJumpReturnBar,
+  selectNodeOnCanvas,
+} from "./canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import {
   applyCanvasThemeCatalog,
@@ -762,6 +767,7 @@ function reportCanvasThemeLoadErrors() {
 
 export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
+    clearJumpReturnStack();
     restoreCanvasViewportForProject(data.active_project_id);
   }
   if (data.active_project_id && wb.lastRestoredCanvasViewProjectId !== data.active_project_id) {

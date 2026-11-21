@@ -102,6 +102,7 @@
   }
   .ks-workspace[data-sidebar-resizing="true"] .ks-sidebar,
   .ks-workspace[data-sidebar-resizing="true"] .pane-tab-bar,
+  .ks-workspace[data-sidebar-resizing="true"] .ks-jump-return-pill,
   .ks-workspace[data-sidebar-resizing="true"] .project-overview-drawer,
   .ks-workspace[data-sidebar-resizing="true"] .aeon-scrubber-dock,
   .ks-workspace[data-sidebar-resizing="true"] .unified-main-stage[data-stage-mode="preview"] .ks-editor-pane {

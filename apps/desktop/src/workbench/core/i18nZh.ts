@@ -227,6 +227,8 @@ export const I18N_ZH: Record<string, string> = {
   "canvas.mode2d": "2D 视图",
   "canvas.mode3d": "3D 视图",
   "canvas.resetView": "重置视角",
+  "canvas.jumpBackTip": "返回：{target} (Alt+←)",
+  "canvas.jumpClearTip": "清空跳转记录",
   "legend.stale": "待复核",
   "legend.falsified": "已证伪",
   "legend.whatIf": "平行推演",

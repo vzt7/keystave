@@ -246,6 +246,8 @@ export const I18N_EN: Record<string, string> = {
   "canvas.mode2d": "2D View",
   "canvas.mode3d": "3D View",
   "canvas.resetView": "Reset View",
+  "canvas.jumpBackTip": "Back to {target} (Alt+Left)",
+  "canvas.jumpClearTip": "Clear jump history",
   "legend.stale": "Needs Review",
   "legend.falsified": "Falsified",
   "legend.whatIf": "What-If",

@@ -11174,3 +11174,256 @@ test("canvas.view host markup, CSS rules, droplist rows, and toolbar view switch
     else (globalThis as any).document = origDoc;
   }
 });
+
+test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works in plugin views, and clears on project switch", async () => {
+  const { Window } = await import("happy-dom");
+  const {
+    clearJumpReturnStack,
+    formatJumpReturnDisplayLabel,
+    popJumpReturnPoint,
+    pushJumpReturnPoint,
+    renderJumpReturnBar,
+    setHeadlessTestSnapshot,
+  } = await import("./index.ts");
+  const { applySnapshotToWorkspace } = await import("./workbench/workspaceSync.ts");
+  const { applyLanguage } = await import("./workbench/language.ts");
+  const { getActiveCanvasViewHandle, setActiveCanvasViewHandle } = await import(
+    "./workbench/canvasView/reveal.ts"
+  );
+
+  const prevDoc = (globalThis as any).document;
+  const prevSNAP = wb.SNAP;
+  const prevLang = wb.currentLang;
+  const prevFocused = wb.focusedNodeId;
+  const prevSelected = new Set(wb.selectedNodeIds);
+  const prevActiveViewId = wb.activeCanvasViewId;
+  const prevViewHandle = getActiveCanvasViewHandle();
+  const prevLastViewportProj = wb.lastRestoredViewportProjectId;
+  const prevLastViewProj = wb.lastRestoredCanvasViewProjectId;
+  const prevMotionEnergy = wb.cameraMotionEnergy;
+
+  const domWindow = new Window({ url: "http://localhost/" });
+  const doc = domWindow.document;
+  doc.body.innerHTML = `
+    <div class="ks-workspace" id="ks-workspace" data-sidebar-state="pinned">
+      <section class="ks-graph-pane" id="ks-graph-pane" data-canvas-view="builtin">
+        <div class="pane-tab-bar"></div>
+        <div class="graph-canvas-wrap"></div>
+        <div class="ks-canvas-view-host" id="ks-canvas-view-host" hidden></div>
+      </section>
+    </div>
+  `;
+
+  try {
+    (globalThis as any).document = doc;
+    setHeadlessTestSnapshot({
+      active_project_id: "proj-jump-a",
+      projects: [],
+      active_dimension: "2.5d",
+      active_theme_id: "studio",
+      active_branch_id: "main",
+      show_what_if_overlay: false,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/01-gateway-outage.md",
+      active_file_content: "",
+      entity_names: [],
+      vault_files: [
+        {
+          id: "01-gateway-outage",
+          rel_path: "cases/01-gateway-outage.md",
+          title: "API 网关连接池耗尽复盘",
+          kind: "case",
+        },
+      ],
+      overview: {
+        total_cases: 1,
+        active_nodes: 2,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 0,
+        node_count: 2,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 2,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: {
+        nodes: [
+          {
+            node_id: "#f-101",
+            case_id: "01-gateway-outage",
+            branch_id: "main",
+            track: "main",
+            node_type: "fact",
+            layer: 1,
+            content: "上游重试风暴导致连接池在峰值阶段彻底打满",
+            status: "active",
+            event_time: "2026-06-01",
+            recorded_at: "2026-06-01T00:00:00Z",
+            invalidated_at: null,
+            mesh_shape: "cube",
+            line_number: 4,
+            pos_2d: { x: 0, y: 0, z: 0 },
+            pos_2_5d: { x: 0, y: 0, z: 0 },
+            pos_3d: { x: 0, y: 0, z: 0 },
+          },
+          {
+            node_id: "#d-202",
+            case_id: "01-gateway-outage",
+            branch_id: "main",
+            track: "main",
+            node_type: "decision",
+            layer: 4,
+            content: "上线自适应熔断与重试退避策略",
+            status: "active",
+            event_time: "2026-06-02",
+            recorded_at: "2026-06-02T00:00:00Z",
+            invalidated_at: null,
+            mesh_shape: "citadel",
+            line_number: 8,
+            pos_2d: { x: 200, y: 0, z: 0 },
+            pos_2_5d: { x: 200, y: 0, z: 0 },
+            pos_3d: { x: 200, y: 0, z: 0 },
+          },
+        ],
+        edges: [],
+        entity_ribbons: {},
+      },
+    } as any);
+
+    wb.lastRestoredViewportProjectId = "proj-jump-a";
+    wb.lastRestoredCanvasViewProjectId = "proj-jump-a";
+    wb.currentLang = "zh";
+    wb.activeCanvasViewId = "builtin";
+    clearJumpReturnStack();
+
+    // 1. Default label helper omits 「...」· #id boilerplate, and legacy badges strip cleanly
+    assert.equal(formatJumpReturnDisplayLabel("「上游重试风暴」· #f-101"), "上游重试风暴");
+    assert.equal(formatJumpReturnDisplayLabel("  2025 W 合伙立项  "), "2025 W 合伙立项");
+
+    wb.focusedNodeId = "f-101";
+    wb.selectedNodeIds = new Set(["f-101"]);
+    pushJumpReturnPoint();
+    assert.equal(wb.jumpReturnStack.length, 1);
+    assert.ok(!wb.jumpReturnStack[0].label.includes("#f-101"));
+    assert.ok(!wb.jumpReturnStack[0].label.includes("「"));
+
+    // 2. Pill mounts directly onto #ks-graph-pane (sibling of .graph-canvas-wrap and plugin view host),
+    //    omits dot & "返回 ·", hides depth badge at depth 1, and reuses the same DOM buttons across updates
+    const pill = doc.getElementById("ks-jump-return-pill") as HTMLElement | null;
+    assert.ok(pill, "#ks-jump-return-pill should be created");
+    assert.equal(pill.parentElement?.id, "ks-graph-pane");
+    assert.equal(pill.hidden, false);
+    assert.ok(pill.classList.contains("visible"));
+    assert.equal(pill.querySelector(".ks-jump-return-dot"), null);
+
+    const backBtn = pill.querySelector("#ks-jump-return-back-btn") as HTMLButtonElement;
+    const clearBtn = pill.querySelector("#ks-jump-return-clear-btn") as HTMLButtonElement;
+    const depthEl = pill.querySelector(".ks-jump-return-depth") as HTMLElement;
+    const textEl = pill.querySelector(".ks-jump-return-text") as HTMLElement;
+    assert.equal(depthEl.hidden, true);
+    assert.ok(!textEl.textContent?.includes("返回 ·"));
+    assert.ok(backBtn.title.includes("返回：") && backBtn.title.includes("Alt+←"));
+    assert.equal(clearBtn.title, "清空跳转记录");
+
+    // 3. Depth 2 shows numeric counter without noisy prefix; repeated renders preserve DOM identity (PIT-21)
+    wb.focusedNodeId = "d-202";
+    wb.selectedNodeIds = new Set(["d-202"]);
+    pushJumpReturnPoint();
+    assert.equal(wb.jumpReturnStack.length, 2);
+    assert.equal(depthEl.hidden, false);
+    assert.equal(depthEl.textContent, "2");
+    renderJumpReturnBar();
+    assert.equal(pill.querySelector("#ks-jump-return-back-btn"), backBtn);
+    assert.equal(pill.querySelector("#ks-jump-return-clear-btn"), clearBtn);
+
+    // 4. Language switching updates localized button tooltips & aria-labels even without snapshots
+    applyLanguage("en");
+    assert.ok(backBtn.title.includes("Back to ") && backBtn.title.includes("Alt+Left"));
+    assert.equal(backBtn.getAttribute("aria-label"), backBtn.title);
+    assert.equal(clearBtn.title, "Clear jump history");
+    assert.equal(clearBtn.getAttribute("aria-label"), "Clear jump history");
+
+    // 5. Popping while a plugin view (`canvas.view`) is active reveals via CanvasViewHandle without
+    //    mutating built-in cameraMotionEnergy
+    const forwardedTargets: unknown[] = [];
+    wb.activeCanvasViewId = "ext.board-view";
+    wb.cameraMotionEnergy = 0;
+    setActiveCanvasViewHandle({
+      reveal(target) {
+        forwardedTargets.push(target);
+        return null;
+      },
+    });
+    const poppedInPlugin = await popJumpReturnPoint();
+    assert.equal(poppedInPlugin?.nodeId, "d-202");
+    assert.equal(wb.cameraMotionEnergy, 0);
+    assert.deepEqual(forwardedTargets, [{ kind: "node", nodeId: "d-202", branchId: "main" }]);
+
+    // 6. Project switch via applySnapshotToWorkspace clears the old project's jump-return stack
+    const switchedSnap = {
+      ...wb.SNAP!,
+      active_project_id: "proj-jump-b",
+      latest_frame: {
+        ...wb.SNAP!.latest_frame,
+        node_count: 0,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 0,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: {
+        nodes: [],
+        edges: [],
+        entity_ribbons: {},
+      },
+    };
+    wb.SNAP = switchedSnap;
+    applySnapshotToWorkspace(switchedSnap, "switch_project");
+    assert.equal(wb.jumpReturnStack.length, 0);
+    assert.equal(pill.hidden, true);
+    assert.equal(pill.classList.contains("visible"), false);
+
+    // 7. CSS & drawer outside-click contracts
+    const overviewCss = readFileSync(new URL("./styles/overview-and-hud.css", import.meta.url), "utf8");
+    const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+    const drawerSrc = readFileSync(new URL("./workbench/editor/documentDrawer.ts", import.meta.url), "utf8");
+    const jumpCssSection = overviewCss.slice(overviewCss.indexOf(".ks-jump-return-pill"));
+    assert.ok(jumpCssSection.includes("top: 48px;"));
+    assert.ok(jumpCssSection.includes("border-radius: 6px;"));
+    assert.ok(
+      jumpCssSection.includes('.ks-workspace[data-sidebar-state="pinned"] .ks-jump-return-pill'),
+    );
+    assert.ok(jumpCssSection.includes("left: calc(var(--sidebar-width, 248px) + 12px);"));
+    assert.ok(!jumpCssSection.includes("999px"), "DESIGN.md bans 999px stadium pills");
+    assert.ok(!jumpCssSection.includes("border-left"), "DESIGN.md bans border-left dividers/highlights");
+    assert.ok(
+      sidebarCss.includes('.ks-workspace[data-sidebar-resizing="true"] .ks-jump-return-pill'),
+    );
+    assert.ok(drawerSrc.includes('"#ks-jump-return-pill"'));
+  } finally {
+    clearJumpReturnStack();
+    setActiveCanvasViewHandle(prevViewHandle);
+    wb.activeCanvasViewId = prevActiveViewId;
+    wb.cameraMotionEnergy = prevMotionEnergy;
+    wb.lastRestoredViewportProjectId = prevLastViewportProj;
+    wb.lastRestoredCanvasViewProjectId = prevLastViewProj;
+    wb.focusedNodeId = prevFocused;
+    wb.selectedNodeIds = prevSelected;
+    if (wb.currentLang !== prevLang) {
+      applyLanguage(prevLang);
+    }
+    if (prevSNAP) {
+      setHeadlessTestSnapshot(prevSNAP);
+    } else {
+      wb.SNAP = null;
+    }
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+  }
+});

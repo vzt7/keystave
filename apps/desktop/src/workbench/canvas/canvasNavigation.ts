@@ -1,12 +1,14 @@
 // Selecting a node on the canvas, opening its source location, and multi-step jump return history.
 import { Icons } from "../../icons.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import {
   cleanNodeIdOf,
-  escapeHtml,
   findSnapNode,
   formatDocHumanTitle,
-  formatNodeHumanBadge,
+  formatNodeHumanSummary,
 } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
+import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { VaultFileEntry } from "../core/types.ts";
@@ -15,6 +17,24 @@ import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
+
+const LEGACY_JUMP_BADGE_RE = /^「(.+)」\s*·\s*#[A-Za-z0-9._:-]+$/;
+
+interface JumpReturnPillRefs {
+  backBtn: HTMLButtonElement;
+  depthSpan: HTMLSpanElement;
+  textSpan: HTMLSpanElement;
+  clearBtn: HTMLButtonElement;
+}
+
+const pillRefsByElement = new WeakMap<HTMLElement, JumpReturnPillRefs>();
+
+export function formatJumpReturnDisplayLabel(rawLabel: string): string {
+  const trimmed = (rawLabel ?? "").trim();
+  if (!trimmed) return "";
+  const match = trimmed.match(LEGACY_JUMP_BADGE_RE);
+  return match ? match[1].trim() : trimmed;
+}
 
 export function pushJumpReturnPoint(customLabel?: string) {
   const activeNodeId =
@@ -33,7 +53,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
 
   const label =
     customLabel?.trim() ||
-    (cleanNodeId ? formatNodeHumanBadge(cleanNodeId, 14) : formatDocHumanTitle(fileRelPath));
+    (cleanNodeId ? formatNodeHumanSummary(cleanNodeId, 16) : formatDocHumanTitle(fileRelPath));
   const top = wb.jumpReturnStack[wb.jumpReturnStack.length - 1];
   if (top && top.nodeId === cleanNodeId && top.fileRelPath === fileRelPath && top.label === label) {
     top.panX = wb.targetPanX;
@@ -67,7 +87,9 @@ export async function popJumpReturnPoint() {
   wb.targetPanX = entry.panX;
   wb.targetPanY = entry.panY;
   wb.targetZoom = entry.zoom;
-  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+  if (wb.activeCanvasViewId === "builtin") {
+    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+  }
 
   if (entry.fileRelPath && wb.SNAP && entry.fileRelPath !== wb.SNAP.active_file_path) {
     await callIpc("open_markdown_file", { rel_path: entry.fileRelPath });
@@ -76,6 +98,14 @@ export async function popJumpReturnPoint() {
     setSingleCanvasNodeSelection(entry.nodeId, false);
     jumpToEditorLine(entry.lineNumber, entry.nodeId, false);
   }
+  if (wb.activeCanvasViewId !== "builtin") {
+    if (entry.nodeId) {
+      revealOnCanvas({ kind: "node", nodeId: entry.nodeId, branchId: entry.branchId });
+    } else if (entry.caseId) {
+      revealOnCanvas({ kind: "territory", caseId: entry.caseId });
+    }
+  }
+  hooks.syncCanvasViewState();
   if (typeof document !== "undefined") {
     renderSourceAndProvenanceBar();
   }
@@ -87,10 +117,25 @@ export function clearJumpReturnStack() {
   renderJumpReturnBar();
 }
 
+function getOrCreateJumpReturnPillRefs(pillEl: HTMLElement): JumpReturnPillRefs | null {
+  const cached = pillRefsByElement.get(pillEl);
+  if (cached) return cached;
+  const backBtn = pillEl.querySelector<HTMLButtonElement>("#ks-jump-return-back-btn");
+  const depthSpan = pillEl.querySelector<HTMLSpanElement>(".ks-jump-return-depth");
+  const textSpan = pillEl.querySelector<HTMLSpanElement>(".ks-jump-return-text");
+  const clearBtn = pillEl.querySelector<HTMLButtonElement>("#ks-jump-return-clear-btn");
+  if (!backBtn || !depthSpan || !textSpan || !clearBtn) return null;
+  const refs = { backBtn, depthSpan, textSpan, clearBtn };
+  pillRefsByElement.set(pillEl, refs);
+  return refs;
+}
+
 export function renderJumpReturnBar() {
   if (typeof document === "undefined") return;
-  const wrapEl = document.querySelector<HTMLElement>(".graph-canvas-wrap");
-  if (!wrapEl) return;
+  const hostEl =
+    document.getElementById("ks-graph-pane") ??
+    document.querySelector<HTMLElement>(".graph-canvas-wrap");
+  if (!hostEl) return;
 
   let pillEl = document.getElementById("ks-jump-return-pill");
   const top = wb.jumpReturnStack[wb.jumpReturnStack.length - 1];
@@ -105,36 +150,71 @@ export function renderJumpReturnBar() {
     pillEl = document.createElement("div");
     pillEl.id = "ks-jump-return-pill";
     pillEl.className = "ks-jump-return-pill";
-    wrapEl.appendChild(pillEl);
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.id = "ks-jump-return-back-btn";
+    backBtn.className = "ks-jump-return-main";
+
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "ks-jump-return-icon";
+    iconSpan.setAttribute("aria-hidden", "true");
+    iconSpan.innerHTML = Icons.arrowLeft;
+
+    const depthSpan = document.createElement("span");
+    depthSpan.className = "ks-jump-return-depth";
+
+    const textSpan = document.createElement("span");
+    textSpan.className = "ks-jump-return-text";
+
+    backBtn.append(iconSpan, depthSpan, textSpan);
+
+    const sepSpan = document.createElement("span");
+    sepSpan.className = "ks-jump-return-sep";
+    sepSpan.setAttribute("aria-hidden", "true");
+
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.id = "ks-jump-return-clear-btn";
+    clearBtn.className = "ks-jump-return-clear";
+    clearBtn.innerHTML = Icons.close;
+
+    backBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void popJumpReturnPoint();
+    });
+    clearBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      clearJumpReturnStack();
+    });
+
+    pillEl.append(backBtn, sepSpan, clearBtn);
+    pillRefsByElement.set(pillEl, { backBtn, depthSpan, textSpan, clearBtn });
   }
-  const backPrefix = wb.currentLang === "zh" ? "返回" : "Back";
-  const depthBadge =
-    wb.jumpReturnStack.length > 1 ? `<span class="ks-jump-return-depth">${wb.jumpReturnStack.length}</span>` : "";
-  const titleHint =
-    wb.currentLang === "zh"
-      ? `返回上一跳转位置 (Alt + ←)`
-      : `Return to previous location (Alt + Left)`;
+  if (pillEl.parentElement !== hostEl) {
+    hostEl.appendChild(pillEl);
+  }
+
+  const displayLabel = formatJumpReturnDisplayLabel(top.label);
+  const fullTarget =
+    (top.nodeId ? formatNodeHumanSummary(top.nodeId, 42) : formatDocHumanTitle(top.fileRelPath)) ||
+    displayLabel;
+  const backTitle = tf("canvas.jumpBackTip", { target: fullTarget || displayLabel });
+  const clearTitle = t("canvas.jumpClearTip");
+
   pillEl.hidden = false;
   pillEl.classList.add("visible");
-  pillEl.innerHTML = `
-    <button type="button" class="ks-jump-return-main" id="ks-jump-return-back-btn" title="${escapeHtml(titleHint)}">
-      <span class="ks-jump-return-dot" data-slot="badge-dot" aria-hidden="true"></span>
-      ${Icons.arrowLeft}
-      <span class="ks-jump-return-text">${escapeHtml(backPrefix)} · ${escapeHtml(top.label)}</span>
-      ${depthBadge}
-    </button>
-    <button type="button" class="ks-jump-return-clear" id="ks-jump-return-clear-btn" aria-label="Clear jump history">
-      ${Icons.close}
-    </button>
-  `;
-  pillEl.querySelector<HTMLButtonElement>("#ks-jump-return-back-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    void popJumpReturnPoint();
-  });
-  pillEl.querySelector<HTMLButtonElement>("#ks-jump-return-clear-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    clearJumpReturnStack();
-  });
+  const refs = getOrCreateJumpReturnPillRefs(pillEl);
+  if (refs) {
+    refs.textSpan.textContent = displayLabel;
+    refs.depthSpan.hidden = wb.jumpReturnStack.length <= 1;
+    refs.depthSpan.textContent =
+      wb.jumpReturnStack.length > 1 ? String(wb.jumpReturnStack.length) : "";
+    refs.backBtn.title = backTitle;
+    refs.backBtn.setAttribute("aria-label", backTitle);
+    refs.clearBtn.title = clearTitle;
+    refs.clearBtn.setAttribute("aria-label", clearTitle);
+  }
 }
 
 export async function selectNodeOnCanvas(

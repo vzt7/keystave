@@ -390,6 +390,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 - **`button-icon-close`** (`.ks-modal-close-btn`): 28×28px, 6px radius, a 15px stroke `×` in `#70707c`; hover fills `#16161e`. Dialogs never use a boxed "Esc" text button.
 - **`sidebar-action-button`** (`.ks-sidebar-action-btn`: `#new-source-btn` + 随写, `#new-case-btn` + 文档, `#sidebar-chronicle-toggle-btn` 时间流): transparent, no visible border, `--text-secondary`, `5px 8px`, 28px minimum height, 6px radius; hover fills `#1c1b19` with `#faf9f5` text. No dots; tier dots live in the tree's scope pills and rows below.
 - **Zoom readout** (`#canvas-zoom-label`, `.canvas-zoom-readout`): the zoom percentage is itself the reset button (`data-hud-action="reset-view"`), with no border, fill or separate reset icon. It inherits the zoom HUD's mono metrics with tabular numbers; hover turns the glyphs `--text-primary`, and `:focus-visible` draws a 1px `--border-strong` outline. A click resets and fits the view ([`canvas.md`](docs/modules/canvas.md) §6.2).
+- **Jump-return HUD** (`#ks-jump-return-pill`): matches `#canvas-zoom-hud` (`#0e0e13`, 1px `--border-hairline`, 6px radius, floating top-left below `.pane-tab-bar`), holding an arrow, optional stack count and concise target label on `#ks-jump-return-back-btn`, a 1px `--border-hairline` divider (`.ks-jump-return-sep`), and `#ks-jump-return-clear-btn`.
 
 ### Dialogs
 

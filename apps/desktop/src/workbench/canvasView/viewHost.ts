@@ -552,7 +552,11 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
     openNode: async (nodeId) => {
       const cleanId = cleanNodeIdOf(nodeId);
       if (!cleanId) return;
-      const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+      const activeBranch = wb.SNAP?.active_branch_id || "main";
+      const candidates =
+        wb.SNAP?.scene?.nodes.filter((n) => cleanNodeIdOf(n.node_id) === cleanId) ?? [];
+      const node =
+        candidates.find((n) => (n.branch_id || "main") === activeBranch) ?? candidates[0];
       if (!node) return;
       const targetRelPath =
         findVaultFileForCaseId(node.case_id)?.rel_path ?? `cases/${node.case_id}.md`;
@@ -730,10 +734,15 @@ export function activateCanvasView(
   );
 
   if (!mounted.ok) {
+    const alreadyFellBack = wb.activeCanvasViewId === "builtin" && mountedViewId === null;
     mountedHandle = null;
     disposeMountedPluginView();
-    activateBuiltinCanvasView({ persist: true });
-    showToast(tf("view.pluginFaultToast", { name: label }), "VIEW");
+    if (alreadyFellBack) {
+      persistViewChoiceForActiveProject("builtin");
+    } else {
+      activateBuiltinCanvasView({ persist: true });
+      showToast(tf("view.pluginFaultToast", { name: label }), "VIEW");
+    }
     return false;
   }
 

@@ -39,6 +39,7 @@ import {
   syncCanvasViewsWithHost,
 } from "./workbench/canvasView/viewHost.ts";
 import { revealOnCanvas } from "./workbench/canvasView/reveal.ts";
+import { toastManager } from "./lib/toast.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "./types.ts";
 import type { NodeRiskAssessment } from "./plugins/pluginContracts.ts";
 import { resolveRiskRadarNodeDecoration } from "./plugins/riskRadarPlugin.ts";
@@ -2991,12 +2992,25 @@ test("canvas.view slot enforces protected/slug IDs, lifecycle dispose, circuit b
       }),
       { forceEnable: true },
     );
-    assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
-    assert.strictEqual(wb.activeCanvasViewId, "builtin");
-    assert.strictEqual(host.getPlugin("ext.view-bad-mount")?.state, "active");
-    assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
-    assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
-    assert.strictEqual(host.getPlugin("ext.view-bad-mount")?.state, "circuit-broken");
+    const origToastAdd = toastManager.add;
+    let badMountToastCount = 0;
+    (toastManager as { add: typeof toastManager.add }).add = (opts) => {
+      if (opts?.data?.badge === "VIEW") {
+        badMountToastCount++;
+      }
+      return origToastAdd(opts);
+    };
+    try {
+      assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
+      assert.strictEqual(wb.activeCanvasViewId, "builtin");
+      assert.strictEqual(host.getPlugin("ext.view-bad-mount")?.state, "active");
+      assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
+      assert.strictEqual(activateCanvasView("bad-mount", { persist: true }), false);
+      assert.strictEqual(host.getPlugin("ext.view-bad-mount")?.state, "circuit-broken");
+      assert.strictEqual(badMountToastCount, 3, "3rd consecutive mount fault must emit only 1 fallback toast");
+    } finally {
+      (toastManager as { add: typeof toastManager.add }).add = origToastAdd;
+    }
 
     // 4. 3 consecutive reveal faults trip circuit breaker and fall back to builtin
     let revealDisposed = 0;

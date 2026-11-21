@@ -741,4 +741,323 @@ test("ext.board-view keeps zero innerHTML calls and respects Editorial Obsidian 
   const boardCss = readFileSync(new URL("../styles/board-view.css", import.meta.url), "utf8");
   assert.equal(/\bborder-left\b/.test(boardCss), false, "no left-border highlights in board-view.css");
   assert.equal(/\b999px\b/.test(boardCss), false, "no 999px stadium pills in board-view.css");
+  assert.match(boardCss, /\.ks-board-card\s*\{[^}]*border-radius:\s*6px;/, "cards use 6px radius matching DESIGN.md");
+});
+
+test("ext.board-view file scope blocks unselectable cards and lets modifier shortcuts pass through", () => {
+  const win = new Window({ width: 1280, height: 720 });
+  const doc = win.document as unknown as Document;
+  const hostEl = doc.createElement("div") as unknown as HTMLElement;
+  setElementDimensions(hostEl, 1280, 720);
+
+  const ext = createBoardViewExtensionPlugin();
+  let capturedView: any = null;
+  ext.activate({
+    registerCanvasView(viewExt: any) {
+      capturedView = viewExt;
+      return { dispose() {} };
+    },
+  } as any);
+
+  const openedDocs: string[] = [];
+  const openedNodes: string[] = [];
+  let selectedSpy: string[] = ["f1"];
+  let hoveredSpy: string | null = null;
+  let listener: ((ev: any) => void) | null = null;
+  const sampleSnap = buildSampleBoardSnapshot();
+
+  const api: CanvasViewApi = {
+    vault: {} as any,
+    getSnapshot: () => sampleSnap,
+    getState: () => ({
+      projectId: "proj-board",
+      branchId: "main",
+      showAllWhatIfBranches: false,
+      scrubberTimestamp: null,
+      highlightedEntity: null,
+      scope: "file",
+      activeFilePath: "cases/case-1.md",
+      selectedNodeIds: selectedSpy,
+      focusedNodeId: selectedSpy[0] ?? null,
+      hoveredNodeId: hoveredSpy,
+      spotlight: null,
+      lang: "en",
+    }),
+    onChange: (cb) => {
+      listener = cb;
+      return {
+        dispose() {
+          listener = null;
+        },
+      };
+    },
+    select(ids) {
+      selectedSpy = [...ids];
+      listener?.({ state: api.getState(), graphChanged: false, themeChanged: false });
+    },
+    hover(id) {
+      hoveredSpy = id;
+      listener?.({ state: api.getState(), graphChanged: false, themeChanged: false });
+    },
+    openNode: async (nodeId) => {
+      openedNodes.push(nodeId);
+    },
+    openDocument: async (relPath) => {
+      openedDocs.push(relPath);
+    },
+    getTokens: () => ({
+      themeId: "cosmos",
+      theme: {
+        "canvas.ground": "#0D0D11",
+        "canvas.grid": "#1B1B22",
+        "accent.primary": "#38BDF8",
+        "accent.core": "#BAE6FD",
+        "surface.wall": "#141418",
+        "surface.wallPrinciple": "#1F1A12",
+        "surface.deck": "#191920",
+        "surface.deckPrinciple": "#262015",
+        "surface.plate3d": "#141413",
+        "surface.card": "#141413",
+        "surface.cardRaised": "#1C1B19",
+        "caption.pillFill": "#141413",
+        "caption.pillStroke": null,
+        "tier.principle": "#F59E0B",
+        "ink.primary": "#FAF9F5",
+        "ink.body": "#D4D2CA",
+        "ink.muted": "#A09D96",
+        "ink.faint": "#6C6A64",
+        "branch.palette": "auto",
+        "motion.transitionSec": "0.3",
+        "material.accentMix": "0.65",
+      },
+      layers: COGNITIVE_LAYER_COLORS,
+      status: { active: "#38BDF8", stale: "#F59E0B", falsified: "#F43F5E", folded: "#6C6A64" },
+      relations: {
+        causes: { widthScale: 1, dash: null, fixedHex: null },
+        supports: { widthScale: 0.7, dash: null, fixedHex: null },
+        depends_on: { widthScale: 0.9, dash: { period: 4.2, duty: 0.42 }, fixedHex: null },
+        links: { widthScale: 1, dash: null, fixedHex: null },
+        falsifies: { widthScale: 1, dash: { period: 10, duty: 0.6 }, fixedHex: "#F43F5E" },
+        supersedes: { widthScale: 0.9, dash: { period: 10, duty: 0.6 }, fixedHex: "#A1A1AA" },
+      },
+      branches: [],
+    }),
+    getNodeDecorators: () => [],
+    evaluateDocScope: (caseId) => ({
+      isActiveDoc: caseId === "case-1",
+      isDimmedOtherDoc: caseId !== "case-1",
+      isSelectable: caseId === "case-1",
+    }),
+    isNodeKnownAtCurrentTime: () => true,
+    isNodeVisibleInActiveBranch: () => true,
+    getNodeStatusAtCurrentTime: (n) => n.status,
+    createNodeDecoratorResolver: () => () => [],
+    getWhatIfBranches: () => [],
+  };
+
+  const handle = capturedView.mount(hostEl, api);
+  try {
+    const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
+    const case1Col = viewport.querySelector('.ks-board-col[data-case-id="case-1"]') as HTMLElement;
+    const case2Col = viewport.querySelector('.ks-board-col[data-case-id="case-2"]') as HTMLElement;
+    assert.equal(case1Col.getAttribute("data-selectable"), "true");
+    assert.equal(case2Col.getAttribute("data-selectable"), "false");
+
+    const f2Card = case2Col.querySelector('.ks-board-card[data-node-id="f2"]') as HTMLElement;
+    f2Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.deepEqual(selectedSpy, ["f1"], "clicking a dimmed non-active card must not change selection");
+    f2Card.dispatchEvent(new (win as any).MouseEvent("dblclick", { bubbles: true }));
+    assert.deepEqual(openedNodes, [], "double-clicking a dimmed card must not open node");
+
+    hoveredSpy = "f1";
+    f2Card.dispatchEvent(new (win as any).MouseEvent("mouseover", { bubbles: true }));
+    assert.equal(hoveredSpy, null, "hovering a dimmed non-active card clears active hover instead of hovering it");
+
+    const case2Head = case2Col.querySelector(".ks-board-col-head") as HTMLElement;
+    case2Head.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.deepEqual(openedDocs, ["cases/case-2.md"], "column header remains clickable in file scope");
+
+    // ArrowRight/ArrowLeft skip unselectable columns instead of entering case-2
+    viewport.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    assert.deepEqual(selectedSpy, ["f1"]);
+
+    // Modifier-held shortcuts pass through without defaultPrevented or changing selection/opening nodes
+    const altLeft = new (win as any).KeyboardEvent("keydown", {
+      key: "ArrowLeft",
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    viewport.dispatchEvent(altLeft);
+    assert.equal(altLeft.defaultPrevented, false);
+
+    const metaEnter = new (win as any).KeyboardEvent("keydown", {
+      key: "Enter",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    viewport.dispatchEvent(metaEnter);
+    assert.equal(metaEnter.defaultPrevented, false);
+    assert.deepEqual(selectedSpy, ["f1"]);
+    assert.deepEqual(openedNodes, []);
+  } finally {
+    handle.dispose();
+    win.close();
+  }
+});
+
+test("ext.board-view matches @entity boundaries strictly, pulses branch-specific reveals, and refreshes status colors", () => {
+  // 1. Entity extraction avoids false substring hits on short known names like `Al`
+  const entitySnap: WorkbenchSnapshot = {
+    active_project_id: "proj-entity",
+    active_branch_id: "main",
+    show_what_if_overlay: true,
+    vault_files: [{ id: "case-1", rel_path: "cases/case-1.md", title: "Case 1", kind: "case" }],
+    entity_names: ["Al", "Alice"],
+    scene: {
+      nodes: [
+        makeNode({
+          node_id: "#m1",
+          case_id: "case-1",
+          line_number: 5,
+          content: "Algorithm mentions Al without prefix and @Alice",
+        }),
+        makeNode({
+          node_id: "#m2",
+          case_id: "case-1",
+          line_number: 8,
+          status: "stale",
+          content: "Compare @Al, with mainline",
+        }),
+        makeNode({
+          node_id: "#m2",
+          case_id: "case-1",
+          branch_id: "what-if/alt",
+          line_number: 12,
+          status: "stale",
+          content: "Branch variant for @Al.",
+        }),
+      ],
+      edges: [],
+    },
+  };
+  const indexed = buildBoardProjectIndex(entitySnap);
+  assert.deepEqual(indexed.docs[0].cards[0].entities, ["Alice"], "plain 'Algorithm'/'Al' must not match entity 'Al'");
+  assert.deepEqual(indexed.docs[0].cards[1].entities, ["Al"]);
+  assert.deepEqual(indexed.docs[0].cards[2].entities, ["Al"]);
+
+  // 2. Branch-specific reveal pulses only target branch card, and status badge updates color on theme change
+  const win = new Window({ width: 1280, height: 720 });
+  const doc = win.document as unknown as Document;
+  const hostEl = doc.createElement("div") as unknown as HTMLElement;
+  setElementDimensions(hostEl, 1280, 720);
+
+  const ext = createBoardViewExtensionPlugin();
+  let capturedView: any = null;
+  ext.activate({
+    registerCanvasView(viewExt: any) {
+      capturedView = viewExt;
+      return { dispose() {} };
+    },
+  } as any);
+
+  let staleHex = "#F59E0B";
+  const changeListeners = new Set<(ev: any) => void>();
+  const api: CanvasViewApi = {
+    vault: {} as any,
+    getSnapshot: () => entitySnap,
+    getState: () => ({
+      projectId: "proj-entity",
+      branchId: "main",
+      showAllWhatIfBranches: true,
+      scrubberTimestamp: null,
+      highlightedEntity: null,
+      scope: "project",
+      activeFilePath: "cases/case-1.md",
+      selectedNodeIds: [],
+      focusedNodeId: null,
+      hoveredNodeId: null,
+      spotlight: null,
+      lang: "en",
+    }),
+    onChange: (cb) => {
+      changeListeners.add(cb);
+      return {
+        dispose() {
+          changeListeners.delete(cb);
+        },
+      };
+    },
+    select() {},
+    hover() {},
+    openNode: async () => {},
+    openDocument: async () => {},
+    getTokens: () => ({
+      themeId: "cosmos",
+      theme: {
+        "canvas.ground": "#0D0D11",
+        "canvas.grid": "#1B1B22",
+        "accent.primary": "#38BDF8",
+        "accent.core": "#BAE6FD",
+        "surface.wall": "#141418",
+        "surface.wallPrinciple": "#1F1A12",
+        "surface.deck": "#191920",
+        "surface.deckPrinciple": "#262015",
+        "surface.plate3d": "#141413",
+        "surface.card": "#141413",
+        "surface.cardRaised": "#1C1B19",
+        "caption.pillFill": "#141413",
+        "caption.pillStroke": null,
+        "tier.principle": "#F59E0B",
+        "ink.primary": "#FAF9F5",
+        "ink.body": "#D4D2CA",
+        "ink.muted": "#A09D96",
+        "ink.faint": "#6C6A64",
+        "branch.palette": "auto",
+        "motion.transitionSec": "0.3",
+        "material.accentMix": "0.65",
+      },
+      layers: COGNITIVE_LAYER_COLORS,
+      status: { active: "#38BDF8", stale: staleHex, falsified: "#F43F5E", folded: "#6C6A64" },
+      relations: {
+        causes: { widthScale: 1, dash: null, fixedHex: null },
+        supports: { widthScale: 0.7, dash: null, fixedHex: null },
+        depends_on: { widthScale: 0.9, dash: { period: 4.2, duty: 0.42 }, fixedHex: null },
+        links: { widthScale: 1, dash: null, fixedHex: null },
+        falsifies: { widthScale: 1, dash: { period: 10, duty: 0.6 }, fixedHex: "#F43F5E" },
+        supersedes: { widthScale: 0.9, dash: { period: 10, duty: 0.6 }, fixedHex: "#A1A1AA" },
+      },
+      branches: [],
+    }),
+    getNodeDecorators: () => [],
+    evaluateDocScope: () => ({ isActiveDoc: true, isDimmedOtherDoc: false, isSelectable: true }),
+    isNodeKnownAtCurrentTime: () => true,
+    isNodeVisibleInActiveBranch: () => true,
+    getNodeStatusAtCurrentTime: (n) => n.status,
+    createNodeDecoratorResolver: () => () => [],
+    getWhatIfBranches: () => [],
+  };
+
+  const handle = capturedView.mount(hostEl, api);
+  try {
+    handle.reveal({ kind: "node", nodeId: "m2", branchId: "what-if/alt" });
+    const mainM2 = hostEl.querySelector('.ks-board-card[data-node-id="m2"][data-branch-id="main"]') as HTMLElement;
+    const branchM2 = hostEl.querySelector('.ks-board-card[data-node-id="m2"][data-branch-id="what-if/alt"]') as HTMLElement;
+    assert.equal(mainM2.getAttribute("data-pulsed"), "false");
+    assert.equal(branchM2.getAttribute("data-pulsed"), "true");
+
+    const badgeBefore = mainM2.querySelector(".ks-board-badge:not([hidden])") as HTMLElement;
+    assert.ok(badgeBefore, "stale card renders visible status badge");
+    const colorBefore = badgeBefore.style.color;
+
+    staleHex = "#22D3EE";
+    for (const cb of changeListeners) {
+      cb({ state: api.getState(), graphChanged: false, themeChanged: true });
+    }
+    assert.notEqual(badgeBefore.style.color, colorBefore, "status badge color refreshes when status token changes");
+  } finally {
+    handle.dispose();
+    win.close();
+  }
 });

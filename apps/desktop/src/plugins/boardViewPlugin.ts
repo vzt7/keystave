@@ -81,6 +81,7 @@ export interface BoardSliceProjection {
   readonly columns: readonly BoardVisibleColumn[];
   readonly columnIndexById: ReadonlyMap<string, number>;
   readonly cardLocationById: ReadonlyMap<string, { colIdx: number; rowIdx: number }>;
+  readonly cardLocationByKey: ReadonlyMap<string, { colIdx: number; rowIdx: number }>;
 }
 
 /** Visible column range `[startCol, endCol)` with overscan for horizontal windowing. */
@@ -197,6 +198,22 @@ function formatBoardNodeTypeLabel(typeKey: string, lang: "zh" | "en"): string {
 const DATE_TOKEN_RE = /^\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?$/;
 const INLINE_AT_RE = /@([^\s@#,;，。；：()（）[\]"']+)/g;
 const SOURCE_CITATION_RE = /@source:\s*[^\n]+/gi;
+const ENTITY_BOUNDARY_RE = /[\s@#,;，。；：、()（）[\]"'.!?！？]/;
+
+function hasExplicitAtMention(content: string, known: string): boolean {
+  const needle = `@${known}`;
+  let fromIndex = 0;
+  while (fromIndex < content.length) {
+    const idx = content.indexOf(needle, fromIndex);
+    if (idx < 0) return false;
+    const nextCh = content[idx + needle.length];
+    if (nextCh === undefined || ENTITY_BOUNDARY_RE.test(nextCh)) {
+      return true;
+    }
+    fromIndex = idx + 1;
+  }
+  return false;
+}
 
 function extractBoardCardEntities(
   content: string,
@@ -217,7 +234,7 @@ function extractBoardCardEntities(
 
   if (content.includes("@")) {
     for (const match of content.matchAll(INLINE_AT_RE)) {
-      const token = match[1];
+      const token = match[1]?.replace(/[.!?！？、]+$/, "");
       if (!token) continue;
       if (DATE_TOKEN_RE.test(token)) continue;
       const lower = token.toLowerCase();
@@ -233,12 +250,12 @@ function extractBoardCardEntities(
       }
       add(token);
     }
-  }
 
-  for (const known of knownEntityNames) {
-    if (!known || all.has(known)) continue;
-    if (content.includes(`@${known}`) || content.includes(known)) {
-      add(known);
+    for (const known of knownEntityNames) {
+      if (!known || all.has(known)) continue;
+      if (hasExplicitAtMention(content, known)) {
+        add(known);
+      }
     }
   }
 
@@ -384,6 +401,8 @@ function projectBoardSlice(
   const columns: BoardVisibleColumn[] = [];
   const columnIndexById = new Map<string, number>();
   const cardLocationById = new Map<string, { colIdx: number; rowIdx: number }>();
+  const cardLocationByKey = new Map<string, { colIdx: number; rowIdx: number }>();
+  const locPriorityById = new Map<string, number>();
 
   for (const doc of index.docs) {
     const visibleCards: BoardVisibleCard[] = [];
@@ -414,7 +433,11 @@ function projectBoardSlice(
     columnIndexById.set(doc.id, colIdx);
 
     visibleCards.forEach((card, rowIdx) => {
-      if (!cardLocationById.has(card.cleanId)) {
+      cardLocationByKey.set(card.key, { colIdx, rowIdx });
+      const priority = card.branchId === state.branchId ? 2 : card.branchId === "main" ? 1 : 0;
+      const prevPriority = locPriorityById.get(card.cleanId) ?? -1;
+      if (priority > prevPriority) {
+        locPriorityById.set(card.cleanId, priority);
         cardLocationById.set(card.cleanId, { colIdx, rowIdx });
       }
     });
@@ -425,6 +448,7 @@ function projectBoardSlice(
     columns,
     columnIndexById,
     cardLocationById,
+    cardLocationByKey,
   };
 }
 
@@ -520,6 +544,7 @@ interface MountedCardDom {
   lastLang: "zh" | "en" | "";
   lastTypeKey: string;
   lastStatus: string;
+  lastStatusBadgeKey: string;
   lastSelectedStr: string;
   lastFocusedStr: string;
   lastHoveredStr: string;
@@ -558,6 +583,7 @@ interface MountedColumnDom {
   lastTitle: string;
   lastTierColor: string;
   lastDimmedStr: string;
+  lastSelectableStr: string;
   lastTotalStr: string;
   lastStaleKey: string;
   lastFalsifiedKey: string;
@@ -599,6 +625,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   let viewportW = host.clientWidth > 0 ? host.clientWidth : DEFAULT_VIEWPORT_W;
   let viewportH = host.clientHeight > 0 ? host.clientHeight : DEFAULT_VIEWPORT_H;
   let pulsedNodeId: string | null = null;
+  let pulsedCardKey: string | null = null;
   let pulseTimer: ReturnType<typeof setTimeout> | null = null;
 
   const scrollTopByDocId = new Map<string, number>();
@@ -717,6 +744,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       lastLang: "",
       lastTypeKey: "",
       lastStatus: "",
+      lastStatusBadgeKey: "",
       lastSelectedStr: "",
       lastFocusedStr: "",
       lastHoveredStr: "",
@@ -807,13 +835,15 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.el.setAttribute("data-branch-id", card.branchId);
       }
       if (cardDom.lastStatus !== card.effectiveStatus) {
+        cardDom.lastStatus = card.effectiveStatus;
         cardDom.el.setAttribute("data-status", card.effectiveStatus);
       }
 
       const isSelected = selectedSet.has(card.cleanId);
       const isFocused = state.focusedNodeId === card.cleanId;
       const isHovered = state.hoveredNodeId === card.cleanId;
-      const isPulsed = pulsedNodeId === card.cleanId;
+      const isPulsed =
+        pulsedCardKey !== null ? card.key === pulsedCardKey : pulsedNodeId === card.cleanId;
 
       const selectedStr = isSelected ? "true" : "false";
       if (cardDom.lastSelectedStr !== selectedStr) {
@@ -875,18 +905,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
 
       if (cardDom.lastLang !== state.lang || cardDom.lastTypeKey !== card.typeKey) {
+        cardDom.lastLang = state.lang;
         cardDom.lastTypeKey = card.typeKey;
         cardDom.typeEl.textContent = formatBoardNodeTypeLabel(card.typeKey, state.lang);
       }
 
-      if (cardDom.lastLang !== state.lang || cardDom.lastStatus !== card.effectiveStatus) {
-        cardDom.lastLang = state.lang;
-        cardDom.lastStatus = card.effectiveStatus;
-        if (card.effectiveStatus === "stale" || card.effectiveStatus === "falsified") {
-          const stHex =
-            card.effectiveStatus === "falsified"
-              ? activeTokens.status.falsified
-              : activeTokens.status.stale;
+      const stHex =
+        card.effectiveStatus === "falsified"
+          ? activeTokens.status.falsified
+          : card.effectiveStatus === "stale"
+            ? activeTokens.status.stale
+            : "";
+      const statusBadgeKey = stHex ? `${state.lang}|${card.effectiveStatus}|${stHex}` : "";
+      if (cardDom.lastStatusBadgeKey !== statusBadgeKey) {
+        cardDom.lastStatusBadgeKey = statusBadgeKey;
+        if (stHex) {
           cardDom.statusBadgeEl.hidden = false;
           cardDom.statusDotEl.style.background = stHex;
           cardDom.statusBadgeEl.style.borderColor = stHex;
@@ -1076,6 +1109,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       lastTitle: "",
       lastTierColor: "",
       lastDimmedStr: "",
+      lastSelectableStr: "",
       lastTotalStr: "",
       lastStaleKey: "",
       lastFalsifiedKey: "",
@@ -1216,6 +1250,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         colDom.lastDimmedStr = dimmedStr;
         colDom.el.setAttribute("data-dimmed", dimmedStr);
       }
+      const selectableStr = scopeResult.isSelectable ? "true" : "false";
+      if (colDom.lastSelectableStr !== selectableStr) {
+        colDom.lastSelectableStr = selectableStr;
+        colDom.el.setAttribute("data-selectable", selectableStr);
+      }
 
       const totalStr = String(col.cards.length);
       if (colDom.lastTotalStr !== totalStr) {
@@ -1298,8 +1337,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     renderWindow();
   };
 
-  const triggerPulse = (nodeId: string) => {
+  const triggerPulse = (nodeId: string, cardKey?: string) => {
     pulsedNodeId = nodeId;
+    pulsedCardKey = cardKey ?? null;
     if (pulseTimer !== null) {
       clearTimeout(pulseTimer);
       pulseTimer = null;
@@ -1309,6 +1349,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       pulseTimer = null;
       if (disposed) return;
       pulsedNodeId = null;
+      pulsedCardKey = null;
       renderWindow();
     }, PULSE_DURATION_MS);
   };
@@ -1329,6 +1370,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
     const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
     if (cardEl) {
+      const parentCol = cardEl.closest?.(".ks-board-col") as HTMLElement | null;
+      if (parentCol?.getAttribute("data-selectable") === "false") {
+        return;
+      }
       viewportEl.focus?.({ preventScroll: true });
       const nodeId = cardEl.dataset.nodeId ?? "";
       if (!nodeId) return;
@@ -1354,6 +1399,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   viewportEl.addEventListener("dblclick", (ev) => {
     const targetEl = ev.target as HTMLElement | null;
     const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
+    const parentCol = cardEl?.closest?.(".ks-board-col") as HTMLElement | null;
+    if (parentCol?.getAttribute("data-selectable") === "false") {
+      return;
+    }
     const nodeId = cardEl?.dataset.nodeId;
     if (nodeId) {
       void api.openNode(nodeId);
@@ -1363,7 +1412,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   viewportEl.addEventListener("mouseover", (ev) => {
     const targetEl = ev.target as HTMLElement | null;
     const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
-    if (cardEl?.dataset.nodeId) {
+    const parentCol = cardEl?.closest?.(".ks-board-col") as HTMLElement | null;
+    if (cardEl?.dataset.nodeId && parentCol?.getAttribute("data-selectable") !== "false") {
       api.hover(cardEl.dataset.nodeId);
     } else if (api.getState().hoveredNodeId !== null) {
       api.hover(null);
@@ -1378,14 +1428,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   viewportEl.addEventListener("keydown", (ev) => {
     const keyEv = ev as KeyboardEvent;
+    if (keyEv.metaKey || keyEv.ctrlKey || keyEv.altKey) return;
     const state = api.getState();
     const proj = ensureSliceProjection(state);
     if (proj.columns.length === 0) return;
 
+    const isColSelectable = (col: BoardVisibleColumn): boolean =>
+      api.evaluateDocScope(col.id, col.relPath).isSelectable;
     const currentId = state.focusedNodeId ?? state.selectedNodeIds[0] ?? null;
 
     if (keyEv.key === "Enter") {
       if (currentId) {
+        const curLoc = proj.cardLocationById.get(currentId);
+        if (curLoc && !isColSelectable(proj.columns[curLoc.colIdx])) {
+          return;
+        }
         keyEv.preventDefault();
         void api.openNode(currentId);
       }
@@ -1403,26 +1460,44 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
     keyEv.preventDefault();
     const loc = currentId ? proj.cardLocationById.get(currentId) : undefined;
-    let nextColIdx = loc ? loc.colIdx : 0;
-    let nextRowIdx = loc ? loc.rowIdx : 0;
-
-    if (!loc) {
-      const firstCard = proj.columns[0].cards[0];
+    if (!loc || !isColSelectable(proj.columns[loc.colIdx])) {
+      const firstSelectableColIdx = proj.columns.findIndex(isColSelectable);
+      if (firstSelectableColIdx < 0) return;
+      const firstCard = proj.columns[firstSelectableColIdx].cards[0];
       if (!firstCard) return;
-      scrollLocationIntoView(0, 0);
+      scrollLocationIntoView(firstSelectableColIdx, 0);
       api.select([firstCard.cleanId], { pinDetail: false });
       return;
     }
+
+    let nextColIdx = loc.colIdx;
+    let nextRowIdx = loc.rowIdx;
 
     if (keyEv.key === "ArrowDown") {
       nextRowIdx = Math.min(proj.columns[nextColIdx].cards.length - 1, nextRowIdx + 1);
     } else if (keyEv.key === "ArrowUp") {
       nextRowIdx = Math.max(0, nextRowIdx - 1);
     } else if (keyEv.key === "ArrowRight") {
-      nextColIdx = Math.min(proj.columns.length - 1, nextColIdx + 1);
+      let foundColIdx = -1;
+      for (let c = nextColIdx + 1; c < proj.columns.length; c++) {
+        if (isColSelectable(proj.columns[c])) {
+          foundColIdx = c;
+          break;
+        }
+      }
+      if (foundColIdx < 0) return;
+      nextColIdx = foundColIdx;
       nextRowIdx = Math.min(proj.columns[nextColIdx].cards.length - 1, nextRowIdx);
     } else if (keyEv.key === "ArrowLeft") {
-      nextColIdx = Math.max(0, nextColIdx - 1);
+      let foundColIdx = -1;
+      for (let c = nextColIdx - 1; c >= 0; c--) {
+        if (isColSelectable(proj.columns[c])) {
+          foundColIdx = c;
+          break;
+        }
+      }
+      if (foundColIdx < 0) return;
+      nextColIdx = foundColIdx;
       nextRowIdx = Math.min(proj.columns[nextColIdx].cards.length - 1, nextRowIdx);
     }
 
@@ -1456,10 +1531,14 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
       if (target.kind === "node") {
         const cleanId = target.nodeId.replace(/^#/, "");
-        const loc = proj.cardLocationById.get(cleanId);
+        const targetKey = target.branchId ? `${cleanId}::${target.branchId}` : null;
+        const loc = targetKey
+          ? (proj.cardLocationByKey.get(targetKey) ?? proj.cardLocationById.get(cleanId))
+          : proj.cardLocationById.get(cleanId);
         if (loc) {
+          const card = proj.columns[loc.colIdx]?.cards[loc.rowIdx];
           scrollLocationIntoView(loc.colIdx, loc.rowIdx);
-          triggerPulse(cleanId);
+          triggerPulse(cleanId, targetKey && card?.key === targetKey ? targetKey : card?.key);
         }
         return;
       }
@@ -1558,6 +1637,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     dispose() {
       if (disposed) return;
       disposed = true;
+      pulsedNodeId = null;
+      pulsedCardKey = null;
       if (pulseTimer !== null) {
         clearTimeout(pulseTimer);
         pulseTimer = null;

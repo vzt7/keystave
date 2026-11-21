@@ -11,11 +11,7 @@ import { Icons } from "../icons.ts";
 import { formatMutationDateTime } from "../lib/localDate.ts";
 import { renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow } from "./agent/agentSkills.ts";
-import {
-  centerCameraOnNode,
-  focusEntityThreadOnCanvas,
-  restoreOrFitProjectCanvasViewport,
-} from "./canvas/cameraFocus.ts";
+import { restoreCanvasViewportForProject, revealOnCanvas } from "./canvasView/reveal.ts";
 import { pushJumpReturnPoint, renderJumpReturnBar, selectNodeOnCanvas } from "./canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import {
@@ -432,7 +428,7 @@ export function syncWorkspaceUi() {
             void selectNodeOnCanvas(caseId, lineNumber, nodeId, false);
           }
           if (cleanId) {
-            centerCameraOnNode(cleanId);
+            revealOnCanvas({ kind: "node", nodeId: cleanId });
           }
           syncWorkspaceUi();
         };
@@ -578,7 +574,7 @@ export function syncWorkspaceUi() {
           });
           void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
             if (next) {
-              focusEntityThreadOnCanvas(next);
+              revealOnCanvas({ kind: "entity", entity: next });
             }
           });
           showToast(next ? `@${name}` : "All Entities", "ENTITY");
@@ -763,7 +759,7 @@ function reportCanvasThemeLoadErrors() {
 
 export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
-    restoreOrFitProjectCanvasViewport(data.active_project_id);
+    restoreCanvasViewportForProject(data.active_project_id);
   }
   if (applyCanvasThemeCatalog(data.canvas_theme_catalog)) {
     reportCanvasThemeLoadErrors();

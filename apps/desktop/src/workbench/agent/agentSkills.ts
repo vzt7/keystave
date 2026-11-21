@@ -1,5 +1,5 @@
 // Agent skills and actions: quick skills, Q&A, what-if, principles, external follow.
-import { centerCameraOnNode, centerCameraOnTerritory, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import { cleanNodeIdOf, escapeHtml, fileBaseName, findSnapNode, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -63,8 +63,7 @@ export function focusNodeFromAgent(nodeId: string) {
     expandRightDrawer({ exitPreviewToCanvas: true });
   }
   wb.focusedNodeId = cleanId;
-  centerCameraOnNode(cleanId);
-  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
+  revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.85 });
   if (nodeObj) {
     void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false);
   }
@@ -382,7 +381,7 @@ export async function runSourceExtractionViaAgent(opts?: {
   if (writtenNodeIds.length > 0) {
     const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
     wb.focusedNodeId = lastId;
-    centerCameraOnNode(lastId);
+    revealOnCanvas({ kind: "node", nodeId: lastId });
     const targetNames = writtenCaseFiles.map((f) => fileBaseName(f)).join(", ");
     showToast(
       `#${writtenNodeIds.join(", #")} ← ${fileBaseName(sourceFile.rel_path)}${targetNames ? ` (${targetNames})` : ""}`,
@@ -555,10 +554,13 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
   setActiveBottomDockTab("what-if");
   applyBottomDockOpenState("click_inside");
   renderWhatIfBottomDock(true);
-  focusWhatIfScenarioOnCanvas({
-    kind: "branch",
-    branchId,
-    pivotNodeId: b.pivot,
+  revealOnCanvas({
+    kind: "whatIf",
+    focus: {
+      kind: "branch",
+      branchId,
+      pivotNodeId: b.pivot,
+    },
   });
   msg.card.done = true;
   msg.card.meta = `${branchId} · ${t("agent.created")}`;
@@ -658,23 +660,28 @@ export function detectExternalAgentMutationAndFollow() {
   }
   showToast(latest.summary, latest.source_channel.replace(/^mcp:/, "").toUpperCase());
   if (wb.autoFollowExternalAgent) {
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.9);
     const branchMatch = latest.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
     const nodeMatch = latest.summary.match(/#([a-z0-9_-]+)/i);
     if (
       branchMatch &&
       (wb.SNAP?.active_branch_id === branchMatch[1] || wb.showAllWhatIfBranches)
     ) {
-      focusWhatIfScenarioOnCanvas({
-        kind: "branch",
-        branchId: branchMatch[1],
-        pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
-      });
+      revealOnCanvas(
+        {
+          kind: "whatIf",
+          focus: {
+            kind: "branch",
+            branchId: branchMatch[1],
+            pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
+          },
+        },
+        { motionEnergy: 0.9 },
+      );
     } else if (nodeMatch) {
       wb.focusedNodeId = nodeMatch[1];
-      centerCameraOnNode(nodeMatch[1]);
+      revealOnCanvas({ kind: "node", nodeId: nodeMatch[1] }, { motionEnergy: 0.9 });
     } else if (latest.case_id) {
-      centerCameraOnTerritory(latest.case_id);
+      revealOnCanvas({ kind: "territory", caseId: latest.case_id }, { motionEnergy: 0.9 });
     }
   }
 }

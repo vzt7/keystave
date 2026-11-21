@@ -8,7 +8,7 @@ import {
   type WhatIfConfirmActionKind,
 } from "../../diffAndWhatIf.ts";
 import { Icons } from "../../icons.ts";
-import { centerCameraOnNode, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import {
   applyCanvasNodeSelection,
   getCurrentCanvasSelectionState,
@@ -176,9 +176,12 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
       wb.showAllWhatIfBranches = false;
       await callIpc("promote_what_if_branch", { branch_id: targetBranch });
       renderWhatIfBottomDock(true);
-      focusWhatIfScenarioOnCanvas({
-        kind: "main",
-        pivotNodeId: branchDetail?.pivot_node_id,
+      revealOnCanvas({
+        kind: "whatIf",
+        focus: {
+          kind: "main",
+          pivotNodeId: branchDetail?.pivot_node_id,
+        },
       });
       showToast(`${toastBranchName} · ${t("whatif.promotedToast")}`, "PROMOTED");
     } else {
@@ -189,11 +192,14 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
       }
       renderWhatIfBottomDock(true);
       if (wb.showAllWhatIfBranches) {
-        focusWhatIfScenarioOnCanvas({ kind: "compare-all" });
+        revealOnCanvas({ kind: "whatIf", focus: { kind: "compare-all" } });
       } else if ((wb.SNAP?.active_branch_id || "main") === "main") {
-        focusWhatIfScenarioOnCanvas({
-          kind: "main",
-          pivotNodeId: branchDetail?.pivot_node_id,
+        revealOnCanvas({
+          kind: "whatIf",
+          focus: {
+            kind: "main",
+            pivotNodeId: branchDetail?.pivot_node_id,
+          },
         });
       }
       showToast(`${toastBranchName} · ${t("whatif.discardedToast")}`, "DISCARDED");
@@ -483,12 +489,17 @@ export function renderWhatIfBottomDock(forceRebuild = false) {
         compare_with_main: true,
       });
       renderWhatIfBottomDock(true);
-      focusWhatIfScenarioOnCanvas({
-        kind: "branch",
-        branchId: next.activeBranchId,
-        pivotNodeId: pivotId,
-      });
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+      revealOnCanvas(
+        {
+          kind: "whatIf",
+          focus: {
+            kind: "branch",
+            branchId: next.activeBranchId,
+            pivotNodeId: pivotId,
+          },
+        },
+        { motionEnergy: 0.72 },
+      );
       const clickedDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === bid);
       showToast(
         `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(bid, clickedDetail?.title)}`,
@@ -644,10 +655,9 @@ function renderWhatIfSandboxDrawerBar() {
     row.addEventListener("click", () => {
       const cid = row.dataset.wiFocusNode;
       if (!cid) return;
-      centerCameraOnNode(cid, { branchId: activeBranch });
+      revealOnCanvas({ kind: "node", nodeId: cid, branchId: activeBranch }, { motionEnergy: 0.52 });
       const nextSel = applyCanvasNodeSelection(getCurrentCanvasSelectionState(), cid, false);
       syncCanvasSelectionState(nextSel);
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.52);
     });
   });
 

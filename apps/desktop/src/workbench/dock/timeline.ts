@@ -1,7 +1,7 @@
 // Timeline dock: keyframes, zoomable multi-LOD ruler, scrubber, hover popover, more menu, and adaptive playback.
 import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
-import { focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -503,7 +503,9 @@ export function applyScrubberIndex(
   let leadDelaySec = 0;
   lastStepBaseLeadSec = 0;
   if (wb.timelineFollowCamera) {
-    const focused = focusTimelineSliceOnCanvas(pt, {
+    const focused = revealOnCanvas({
+      kind: "timeSlice",
+      point: pt,
       prevDate,
       isPlaybackRestart: options?.isPlaybackRestart,
       paceFactor,
@@ -1368,7 +1370,7 @@ export function toggleTimelineFollowCameraMode(): void {
   const curIdx = getCurrentScrubberIndex();
   updateKineticTrackVisuals(curIdx, wb.timelinePoints.length);
   if (wb.timelineFollowCamera) {
-    focusTimelineSliceOnCanvas(wb.timelinePoints[curIdx]);
+    revealOnCanvas({ kind: "timeSlice", point: wb.timelinePoints[curIdx] });
   }
 }
 

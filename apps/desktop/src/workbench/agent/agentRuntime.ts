@@ -5,7 +5,7 @@ import {
   type PiLlmStreamOutcome,
   type PiSessionStore,
 } from "../../piAgentRuntime.ts";
-import { focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { findSnapNode, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
@@ -223,10 +223,13 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     setActiveBottomDockTab("what-if");
     applyBottomDockOpenState("click_inside");
     renderWhatIfBottomDock(true);
-    focusWhatIfScenarioOnCanvas({
-      kind: "branch",
-      branchId,
-      pivotNodeId: params.pivot_node_id,
+    revealOnCanvas({
+      kind: "whatIf",
+      focus: {
+        kind: "branch",
+        branchId,
+        pivotNodeId: params.pivot_node_id,
+      },
     });
     return {
       branch_id: branchId,

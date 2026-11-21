@@ -11,7 +11,7 @@ import {
 import { onAgentComposerInput } from "./agent/agentComposer.ts";
 import { piAgentRuntime } from "./agent/agentRuntime.ts";
 import type { RightPanelView } from "./agent/agentTypes.ts";
-import { centerCameraOnNode, centerCameraOnTerritory } from "./canvas/cameraFocus.ts";
+import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
 import { syncCanvasSelectionState } from "./canvas/selection.ts";
@@ -119,15 +119,13 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           expandRightDrawer({ view: "doc" });
         }
       }
-      centerCameraOnNode(cleanId);
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
+      revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.85 });
     },
     focusTerritory: (caseId) => {
       if (wb.activeStageMode === "preview") {
         expandRightDrawer({ exitPreviewToCanvas: true });
       }
-      centerCameraOnTerritory(caseId);
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
+      revealOnCanvas({ kind: "territory", caseId }, { motionEnergy: 0.85 });
     },
     selectNodes: (nodeIds, options) => {
       wb.selectedNodeIds.clear();
@@ -209,8 +207,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           jumpToEditorLine(node.line_number, cleanId, true);
         }
       }
-      centerCameraOnNode(cleanId);
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.7);
+      revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.7 });
     },
     replaceActiveFileBody: (newBodyOrFullMarkdown) => {
       if (!wb.SNAP || !wb.SNAP.active_file_path) return false;

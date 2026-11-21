@@ -1,8 +1,5 @@
 // Modal-first colocated folder picker, 3-state directory adaptation (`#create-project-modal`), and `#relocate-project-modal`.
-import {
-  resetCameraViewAndFit,
-  restoreOrFitProjectCanvasViewport,
-} from "../canvas/cameraFocus.ts";
+import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import {
@@ -313,7 +310,7 @@ export function wireCreateProjectModal(): void {
         await callIpc("switch_project", { project_id: regId });
         wb.pendingProjectDirectoryInspection = null;
         createProjModal.classList.remove("open");
-        restoreOrFitProjectCanvasViewport(regId);
+        restoreCanvasViewportForProject(regId);
         showToast(existingEntry?.name || inspection.suggested_name, "PROJECT");
         return;
       }
@@ -330,7 +327,7 @@ export function wireCreateProjectModal(): void {
         }
         wb.pendingProjectDirectoryInspection = null;
         createProjModal.classList.remove("open");
-        resetCameraViewAndFit(true);
+        revealOnCanvas({ kind: "fit" });
         showToast(inspection.suggested_name, "PROJECT");
         return;
       }
@@ -360,7 +357,7 @@ export function wireCreateProjectModal(): void {
       wb.pendingProjectDirectoryInspection = null;
       createProjModal.classList.remove("open");
       wb.showAllWhatIfBranches = false;
-      resetCameraViewAndFit(true);
+      revealOnCanvas({ kind: "fit" });
       showToast(name, "NEW PROJECT");
     };
   }
@@ -394,7 +391,7 @@ export function wireCreateProjectModal(): void {
         return;
       }
       closeRelocate();
-      resetCameraViewAndFit(true);
+      revealOnCanvas({ kind: "fit" });
       showToast(picked, "RELOCATED");
     };
   }

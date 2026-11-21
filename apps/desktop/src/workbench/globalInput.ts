@@ -2,7 +2,7 @@
 import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent/agentConversations.ts";
 import { toggleAgentPanel } from "./agent/agentPanel.ts";
 import { renderAgentContextBar } from "./agent/agentRender.ts";
-import { resetCameraViewAndFit } from "./canvas/cameraFocus.ts";
+import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { popJumpReturnPoint } from "./canvas/canvasNavigation.ts";
 import {
   applyCanvasNodeSelection,
@@ -137,7 +137,7 @@ export function wireGlobalShortcuts(): void {
       !(ev.target as HTMLElement | null)?.closest?.("input, textarea, .cm-editor")
     ) {
       ev.preventDefault();
-      resetCameraViewAndFit(true);
+      revealOnCanvas({ kind: "fit" });
     } else if (
       mod &&
       !ev.shiftKey &&

@@ -1,5 +1,5 @@
 import { stepWhatIfViewState, type WhatIfStepRelationKind } from "../../diffAndWhatIf.ts";
-import { focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
@@ -41,10 +41,13 @@ export function wireWhatIfDockControls(): void {
         compare_with_main: true,
       });
       renderWhatIfBottomDock(true);
-      focusWhatIfScenarioOnCanvas({
-        kind: "main",
-        pivotNodeId: prevDetail?.pivot_node_id,
-        fromCompareAll: wasShowAll,
+      revealOnCanvas({
+        kind: "whatIf",
+        focus: {
+          kind: "main",
+          pivotNodeId: prevDetail?.pivot_node_id,
+          fromCompareAll: wasShowAll,
+        },
       });
       showToast(t("whatif.switchedMainToast"), "MAIN");
     };
@@ -79,11 +82,11 @@ export function wireWhatIfDockControls(): void {
       }
       renderWhatIfBottomDock(true);
       if (wb.showAllWhatIfBranches) {
-        focusWhatIfScenarioOnCanvas({ kind: "compare-all" });
+        revealOnCanvas({ kind: "whatIf", focus: { kind: "compare-all" } });
       } else if (next.activeBranchId !== "main") {
-        focusWhatIfScenarioOnCanvas({ kind: "branch", branchId: next.activeBranchId });
+        revealOnCanvas({ kind: "whatIf", focus: { kind: "branch", branchId: next.activeBranchId } });
       } else {
-        focusWhatIfScenarioOnCanvas({ kind: "main", fromCompareAll: true });
+        revealOnCanvas({ kind: "whatIf", focus: { kind: "main", fromCompareAll: true } });
       }
       showToast(
         wb.showAllWhatIfBranches ? t("whatif.showAllOnToast") : t("whatif.showAllOffToast"),
@@ -110,10 +113,13 @@ export function wireWhatIfDockControls(): void {
         });
       }
       renderWhatIfBottomDock(true);
-      focusWhatIfScenarioOnCanvas({
-        kind: "main",
-        pivotNodeId: prevDetail?.pivot_node_id,
-        fromCompareAll: wasShowAll,
+      revealOnCanvas({
+        kind: "whatIf",
+        focus: {
+          kind: "main",
+          pivotNodeId: prevDetail?.pivot_node_id,
+          fromCompareAll: wasShowAll,
+        },
       });
       showToast(t("whatif.switchedMainToast"), "MAIN");
     };
@@ -208,10 +214,13 @@ export function wireCreateWhatIfModal(): void {
       setActiveBottomDockTab("what-if");
       applyBottomDockOpenState("click_inside");
       renderWhatIfBottomDock(true);
-      focusWhatIfScenarioOnCanvas({
-        kind: "branch",
-        branchId: createdBranchId,
-        pivotNodeId,
+      revealOnCanvas({
+        kind: "whatIf",
+        focus: {
+          kind: "branch",
+          branchId: createdBranchId,
+          pivotNodeId,
+        },
       });
       showToast(`${t("whatif.createdToast")}: ${createdBranchId}`, "WHAT-IF");
     };
@@ -289,10 +298,13 @@ export function wireWhatIfStepModal(): void {
         relation,
       });
       renderWhatIfBottomDock(true);
-      focusWhatIfScenarioOnCanvas({
-        kind: "branch",
-        branchId,
-        pivotNodeId: targetNodeId,
+      revealOnCanvas({
+        kind: "whatIf",
+        focus: {
+          kind: "branch",
+          branchId,
+          pivotNodeId: targetNodeId,
+        },
       });
       showToast(
         editNodeId ? t("whatif.stepUpdatedToast") : t("whatif.stepAddedToast"),

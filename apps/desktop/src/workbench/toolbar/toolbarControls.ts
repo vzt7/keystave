@@ -1,5 +1,5 @@
 import { setAgentSubView } from "../agent/agentSkills.ts";
-import { resetCameraViewAndFit, restoreOrFitProjectCanvasViewport } from "../canvas/cameraFocus.ts";
+import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { hasCustomDraggedPositionsForActiveLayout } from "../canvas/customPositions.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
@@ -180,7 +180,7 @@ export function wireToolbarControls(): void {
       stopTimelinePlayback();
       wb.showAllWhatIfBranches = false;
       await callIpc("switch_project", { project_id: pid });
-      restoreOrFitProjectCanvasViewport(pid);
+      restoreCanvasViewportForProject(pid);
       const proj = wb.SNAP?.projects.find((p) => p.project_id === pid);
       showToast(proj?.name ?? pid, "PROJECT");
     };
@@ -195,9 +195,8 @@ export function wireCanvasDocScopeToggle(): void {
       wb.hoveredNodeId = null;
       wb.hoveredTerritoryId = null;
     }
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.38);
     syncWorkspaceUi();
-    resetCameraViewAndFit(false);
+    revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.38 });
     showToast(
       wb.canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
       "SCOPE",
@@ -229,7 +228,7 @@ export function wireCanvasControls(): void {
   if (zoomReadoutBtn) {
     zoomReadoutBtn.onclick = (ev) => {
       ev.stopPropagation();
-      resetCameraViewAndFit(true);
+      revealOnCanvas({ kind: "fit" });
     };
   }
 

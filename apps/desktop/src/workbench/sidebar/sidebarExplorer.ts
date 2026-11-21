@@ -1,6 +1,6 @@
 // Nested `sources/` Explorer tree, context menu, inline creation/rename, OS Trash, and 3-way DnD.
 import { Icons } from "../../icons.ts";
-import { centerCameraOnTerritory } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import {
   escapeHtml,
   fileBaseName,
@@ -891,7 +891,7 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
         expandRightDrawer(kind === "source" ? { view: "doc" } : {});
       }
       if (cid && kind !== "source") {
-        centerCameraOnTerritory(cid);
+        revealOnCanvas({ kind: "territory", caseId: cid });
       }
     };
 

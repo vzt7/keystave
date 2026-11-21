@@ -6,6 +6,7 @@
   - [storage-and-schema.md](../architecture/storage-and-schema.md): what-if branch data (SQLite only, promote / discard and their undo, §4) and the `as_of_time` rules (§5).
   - [host-and-ipc.md §3](../architecture/host-and-ipc.md): the scrubber and what-if commands this doc calls.
   - [canvas.md](canvas.md): the render pipeline, hit tests and saved node positions that the encoding in §5 plugs into.
+  - [canvas-views.md](canvas-views.md): the reveal dispatcher (`revealOnCanvas`) that routes timeline slice and what-if focus requests to the active canvas view.
   - [canvas-themes.md §6](canvas-themes.md): `branch.palette`, the source of branch colors.
   - [drawer-and-editor.md](drawer-and-editor.md): the document drawer that hosts the sandbox bar and the Diff view that uses the line diff in `diffAndWhatIf.ts`.
   - [hud-shell.md](hud-shell.md): global click and `Esc` routing (`globalInput.ts`), i18n.
@@ -19,7 +20,7 @@ The bottom dock under the canvas has two tabs. **Timeline** (时间轴) replays 
 1. **No CSS gradients** (`linear-gradient` / `radial-gradient`) anywhere in `#aeon-scrubber-dock`, including inline styles set from `workbench/dock/`. `bottom-dock.css` has none; `workbench.test.ts` only asserts the `data-timeline-gradients="none"` marker, so check new dock CSS by hand.
 2. **The dock never resizes the canvas.** `#aeon-scrubber-dock` is a fixed 36px row and `.aeon-dock-sheet` is absolutely positioned at its bottom, so Layer 2 grows upward over the canvas. Camera framing subtracts `BOTTOM_DOCK_OPEN_INSET_PX` (68px, `sceneBounds.ts`) while Layer 2 is open ([PIT-23](../engineering/pitfalls-playbook.md)).
 3. **Open and close only through `applyBottomDockOpenState`**, which steps the pure `stepBottomDockOpenState` (`workbench/core/hudModels.ts`) and mirrors the result to the DOM (§2.2). Never set `data-dock-open` directly.
-4. **Branch view changes go through `stepWhatIfViewState`**: a single branch and compare-all are mutually exclusive. Then call `set_active_branch` (with `compare_with_main: true`), `renderWhatIfBottomDock(true)` and `focusWhatIfScenarioOnCanvas`, in that order.
+4. **Branch view changes go through `stepWhatIfViewState`**: a single branch and compare-all are mutually exclusive. Then call `set_active_branch` (with `compare_with_main: true`), `renderWhatIfBottomDock(true)` and `revealOnCanvas` (`kind: "whatIf"`, [canvas-views.md](canvas-views.md)), in that order.
 5. **Mainline positions never depend on branches.** `computeTerritoryNodeOffsets` solves `main` nodes on their own and only then places branch nodes in swimlanes below, so creating, switching or comparing branches never moves a mainline node.
 6. **The HUD never edits `main` to show a branch.** The status overlay (`filterAndOverlayCounterfactualScene`) returns copies of the nodes; the branch rules themselves (SQLite only, never written to `.md`) are in [storage-and-schema.md](../architecture/storage-and-schema.md).
 7. **Branch colors stay apart from status colors and mainline accents.** They come from the theme's `branch.palette` ([canvas-themes.md §6.2–6.3](canvas-themes.md)); `workbench.test.ts` checks the fallback `WHAT_IF_BRANCH_PALETTES` against the status colors, the mainline accents and each other with the §6.2 thresholds.
@@ -83,7 +84,7 @@ A single delegated pointer handler (`updateTimelineHoverAtClientX`) drives `#tim
 | click `#time-scrubber-label` | back to the live point |
 | `#timeline-play-btn` (`toggleTimelinePlayback`, icon-only) | advance across points (or pivots when `wb.timelineKeyframesOnly` is active) using choreography-coupled dwell (`computeTimelinePlaybackStepDelayMs`), restarting from `0` when at the end |
 | `#timeline-speed-btn` | cycle 0.25× / 0.5× / 1.0× / 1.5× / 2.0× / 4.0× (`formatTimelinePlaybackSpeed`, coupling camera glide and node morph via `computeTimelineChoreographyPaceFactor`) |
-| `#timeline-more-btn` (`toggleTimelineMoreMenu`) | open `#timeline-more-menu` above the dock with enhancement toggles: **关键拐点过滤** (`wb.timelineKeyframesOnly`) and **视角跟随变化** (`wb.timelineFollowCamera`, calling `focusTimelineSliceOnCanvas` ahead of the temporal morph via `computeTimelineCameraLeadDelaySec`); an active toggle lights `.tl-more-active-dot` |
+| `#timeline-more-btn` (`toggleTimelineMoreMenu`) | open `#timeline-more-menu` above the dock with enhancement toggles: **关键拐点过滤** (`wb.timelineKeyframesOnly`) and **视角跟随变化** (`wb.timelineFollowCamera`, calling `revealOnCanvas` with `kind: "timeSlice"` — `focusTimelineSliceOnCanvas` on the built-in canvas — ahead of the temporal morph via `computeTimelineCameraLeadDelaySec`); an active toggle lights `.tl-more-active-dot` |
 
 All buttons in `#bottom-dock-panel-timeline .timeline-transport-group` share a uniform `44px × 44px` square footprint. Any manual move stops playback. Scrubbing and zoomed panning call `preventDefault()` on `mousedown`, lock `body.ks-timeline-dragging` (`ew-resize`, `user-select: none`) and release on both `mouseup` and `window` `blur` ([PIT-46](../engineering/pitfalls-playbook.md)). `#time-scrubber-input` is an invisible range input (`pointer-events: none`) that holds the index.
 

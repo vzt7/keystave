@@ -1,5 +1,5 @@
 // Project overview drawer.
-import { centerCameraOnTerritory } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import {
   type ProjectOverviewOpenState,
@@ -435,14 +435,14 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
         void callIpc("open_markdown_file", { rel_path: relPath });
         expandRightDrawer(docKind === "source" ? { view: "doc" } : {});
         if (caseId && docKind !== "source") {
-          centerCameraOnTerritory(caseId);
+          revealOnCanvas({ kind: "territory", caseId });
         }
         showToast(
           vaultPathLabel(activeProjectDisplayLabel(wb.SNAP) || "project", relPath),
           docKind === "source" ? "SOURCE" : "DOCUMENT",
         );
       } else if (caseId && docKind !== "source") {
-        centerCameraOnTerritory(caseId);
+        revealOnCanvas({ kind: "territory", caseId });
       }
     };
     slot.onclick = handleActivate;

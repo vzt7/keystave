@@ -1,7 +1,7 @@
 // Mutation diff view in the right drawer.
 import { computeMarkdownLineDiff, resolveMutationBeforeAfterMarkdown } from "../../diffAndWhatIf.ts";
 import { formatMutationDateTime } from "../../lib/localDate.ts";
-import { centerCameraOnNode, centerCameraOnTerritory, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import {
   escapeHtml,
@@ -117,19 +117,22 @@ export async function openMutationDiffInDrawer(mutationId: string) {
     branchMatch &&
     (wb.SNAP?.active_branch_id === branchMatch[1] || wb.showAllWhatIfBranches)
   ) {
-    focusWhatIfScenarioOnCanvas({
-      kind: "branch",
-      branchId: branchMatch[1],
-      pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
-    });
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+    revealOnCanvas(
+      {
+        kind: "whatIf",
+        focus: {
+          kind: "branch",
+          branchId: branchMatch[1],
+          pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
+        },
+      },
+      { motionEnergy: 0.72 },
+    );
   } else if (nodeMatch) {
     const cleanId = nodeMatch[1].replace(/^#/, "");
     setSingleCanvasNodeSelection(cleanId, false);
-    centerCameraOnNode(cleanId);
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+    revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.72 });
   } else if (mut.case_id) {
-    centerCameraOnTerritory(mut.case_id);
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.55);
+    revealOnCanvas({ kind: "territory", caseId: mut.case_id }, { motionEnergy: 0.55 });
   }
 }

@@ -1,7 +1,7 @@
 // Opening source citations, extracting a source via the AI assistant, and the provenance bar.
 import { EditorView } from "@codemirror/view";
 import { Icons } from "../../icons.ts";
-import { centerCameraOnNode, centerCameraOnTerritory } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import {
   cleanNodeIdOf,
   escapeHtml,
@@ -401,10 +401,10 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
         await callIpc("open_markdown_file", { rel_path: crumb.caseRelPath });
         if (crumb.nodeId) {
           wb.focusedNodeId = crumb.nodeId;
-          centerCameraOnNode(crumb.nodeId);
+          revealOnCanvas({ kind: "node", nodeId: crumb.nodeId });
           jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
         } else if (crumb.caseId) {
-          centerCameraOnTerritory(crumb.caseId);
+          revealOnCanvas({ kind: "territory", caseId: crumb.caseId });
         }
       };
     }

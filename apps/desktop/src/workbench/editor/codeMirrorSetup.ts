@@ -9,7 +9,7 @@ import {
   resolveKeystaveEditorCompletions,
 } from "../../codemirrorKeystavePlugin.ts";
 import { reassembleMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
-import { centerCameraOnNode, focusEntityThreadOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { escapeHtml, formatNodeHumanBadge, showToast } from "../core/dom.ts";
@@ -274,7 +274,7 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       const next = wb.SNAP?.highlighted_entity === entityName ? null : entityName;
       void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
         if (next) {
-          focusEntityThreadOnCanvas(next);
+          revealOnCanvas({ kind: "entity", entity: next });
         }
       });
       showToast(next ? `@${entityName}` : "All Entities", "ENTITY");
@@ -282,7 +282,7 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       const cleanNodeId = raw.replace(/^#/, "");
       pushJumpReturnPoint();
       setSingleCanvasNodeSelection(cleanNodeId, false);
-      centerCameraOnNode(cleanNodeId);
+      revealOnCanvas({ kind: "node", nodeId: cleanNodeId });
       renderSourceAndProvenanceBar();
     } else if (kind === "source_ref") {
       pushJumpReturnPoint();

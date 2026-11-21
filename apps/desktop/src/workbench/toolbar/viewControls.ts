@@ -1,6 +1,6 @@
 // Theme, view preset and spatial layout actions.
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
-import { resetCameraViewAndFit } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { resetCustomDraggedPositions } from "../canvas/customPositions.ts";
 import { buildDimensionMorphPlan, resolveDimensionMorphCamera } from "../canvas/dimensionMorph.ts";
 import {
@@ -330,7 +330,7 @@ export function setSpatialLayoutAlgorithm(
   if (isReclickActive) {
     resetCustomDraggedPositions(announce);
     if (wb.SNAP && wb.SNAP.scene) {
-      resetCameraViewAndFit(false);
+      revealOnCanvas({ kind: "fit", resetOrbit: false });
     }
     if (typeof document !== "undefined") {
       syncSettingsSummaryPill();
@@ -347,15 +347,16 @@ export function setSpatialLayoutAlgorithm(
       mode: wb.activeViewMode,
       algo,
       onSettled: () => {
-        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.75);
         if (wb.SNAP && wb.SNAP.scene) {
-          resetCameraViewAndFit(false);
+          revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.75 });
+        } else {
+          wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.75);
         }
         scheduleInactiveViewDimensionPrewarm();
       },
     });
     if (!workerJob.scheduled) {
-      resetCameraViewAndFit(false);
+      revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.75 });
       scheduleInactiveViewDimensionPrewarm();
     } else {
       saveCanvasViewportStateToStorage();

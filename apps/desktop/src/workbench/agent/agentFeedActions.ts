@@ -1,5 +1,5 @@
 // Agent feed, context bar and activity click/input handlers.
-import { centerCameraOnTerritory, focusEntityThreadOnCanvas, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { cleanNodeIdOf, escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
@@ -227,9 +227,10 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     await callIpc("set_active_branch", { branch_id: val, compare_with_main: true });
     setActiveBottomDockTab("what-if");
     renderWhatIfBottomDock(true);
-    focusWhatIfScenarioOnCanvas(
-      val === "main" ? { kind: "main" } : { kind: "branch", branchId: val },
-    );
+    revealOnCanvas({
+      kind: "whatIf",
+      focus: val === "main" ? { kind: "main" } : { kind: "branch", branchId: val },
+    });
     showToast(val, "BRANCH");
     return;
   }
@@ -237,7 +238,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     ensureCanvasStageForAgentAction();
     const cleanEntity = val.replace(/^@/, "");
     await callIpc("highlight_entity_thread", { entity_name: cleanEntity });
-    focusEntityThreadOnCanvas(cleanEntity);
+    revealOnCanvas({ kind: "entity", entity: cleanEntity });
     showToast(`@${cleanEntity}`, "ENTITY");
     return;
   }
@@ -245,7 +246,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     await callIpc("open_markdown_file", { rel_path: val });
     expandRightDrawer({ view: "doc" });
     const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === val);
-    if (vf && vf.kind !== "source") centerCameraOnTerritory(vf.id);
+    if (vf && vf.kind !== "source") revealOnCanvas({ kind: "territory", caseId: vf.id });
     return;
   }
   if (kind === "exec_weave") {

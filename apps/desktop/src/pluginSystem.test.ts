@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   type PluginHostEnvironment,
+  type PluginSlotKind,
   KeystavePluginHost,
   computeSnapshotCacheSignature,
   computeSnapshotStructuralHash,
@@ -38,18 +39,6 @@ import {
   syncCanvasViewsWithHost,
 } from "./workbench/canvasView/viewHost.ts";
 import { revealOnCanvas } from "./workbench/canvasView/reveal.ts";
-import { sharedCanvasCardPass2D } from "./workbench/canvas/gl/cardPass.ts";
-import { sharedCanvasEdgePass } from "./workbench/canvas/gl/edgePass.ts";
-import {
-  initCanvasGlRuntime,
-  setCanvasRendererMode,
-} from "./workbench/canvas/gl/glContext.ts";
-import { sharedCanvasGlyphPass } from "./workbench/canvas/gl/glyphPass.ts";
-import { sharedCanvasOverlayTexturePass } from "./workbench/canvas/gl/overlayTexturePass.ts";
-import { sharedCanvasTerritoryPass2D } from "./workbench/canvas/gl/territoryPass2d.ts";
-import { render2DWorkflowScene } from "./workbench/canvas/render2d.ts";
-import { render3DIsometricSandboxScene } from "./workbench/canvas/render3d.ts";
-import { stepFrameTheme } from "./workbench/canvas/theme/frameTheme.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "./types.ts";
 import type { NodeRiskAssessment } from "./plugins/pluginContracts.ts";
 import { resolveRiskRadarNodeDecoration } from "./plugins/riskRadarPlugin.ts";
@@ -533,92 +522,47 @@ test("15th extension slot (command) executes by ID and keyboard shortcut, and Ri
   );
 });
 
-test("canvas.overlay under-nodes renders causal heatmap auras in 2D and 3D using unified projectPoint", async () => {
+test("canvas.overlay slot and legacy overlay registration methods are retired", async () => {
   const snap = createMockSnapshot();
-  // Ensure node-alpha has degree >= 2 for causal heatmap threshold
-  snap.scene!.edges.push({
-    branch_id: "main",
-    source_id: "#node-beta",
-    target_id: "#node-alpha",
-    relation: "supports",
-    polarity: "positive",
-  });
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
 
-  // Degree-gated aura overlay drawn at the card anchor (2D card centre = wx + 114, wy + 41)
+  assert.strictEqual("hasCanvasOverlays" in host, false, "host must not expose hasCanvasOverlays");
+  assert.strictEqual("drawCanvasOverlays" in host, false, "host must not expose drawCanvasOverlays");
+
+  const rec = await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.retired-overlay",
+        name: "Retired Overlay",
+        version: "1.0.0",
+        description: "Verifies retired canvas.overlay slot is rejected",
+        slots: ["canvas.overlay" as unknown as PluginSlotKind],
+      },
+      activate() {},
+    }),
+    { forceEnable: true },
+  );
+  assert.strictEqual(rec.state, "error");
+  assert.match(rec.error ?? "", /\[Unknown Slot\]/);
+
+  let ctxHadLegacyMethod = true;
   await host.registerPlugin(
     defineKeystavePlugin({
       manifest: {
-        id: "ext.degree-aura",
-        name: "Degree Aura",
+        id: "ext.check-context-surface",
+        name: "Context Surface Check",
         version: "1.0.0",
-        description: "under-nodes overlay",
-        slots: ["canvas.overlay"],
+        description: "Verifies registerCanvasOverlay is removed from PluginContext",
+        slots: [],
       },
       activate(ctx) {
-        ctx.registerCanvasOverlay({
-          id: "ext.degree-aura.overlay",
-          layer: "under-nodes",
-          draw: ({ ctx: c, nodePositions, projectPoint, mode, snapshot }) => {
-            const degMap = evaluateSceneNodeDegrees(snapshot);
-            for (const [cleanId, pos] of nodePositions.entries()) {
-              if ((degMap.get(cleanId) ?? 0) < 2) continue;
-              const pt =
-                mode === "3d"
-                  ? projectPoint(pos.wx, pos.wy, pos.wz)
-                  : projectPoint(pos.wx + 114, pos.wy + 41, 0);
-              c.beginPath();
-              c.arc(pt.x, pt.y, 48, 0, Math.PI * 2);
-              c.stroke();
-            }
-          },
-        });
+        ctxHadLegacyMethod = "registerCanvasOverlay" in ctx;
       },
     }),
     { forceEnable: true },
   );
-
-  const drawnArcs: Array<{ x: number; y: number; r: number }> = [];
-  const mockCtx = {
-    save() {},
-    restore() {},
-    beginPath() {},
-    arc(x: number, y: number, r: number) {
-      drawnArcs.push({ x, y, r });
-    },
-    fill() {},
-    stroke() {},
-    setLineDash() {},
-    createRadialGradient() {
-      return { addColorStop() {} };
-    },
-    fillStyle: "",
-    strokeStyle: "",
-    lineWidth: 1,
-  } as unknown as CanvasRenderingContext2D;
-
-  const nodePositions = new Map<string, { wx: number; wy: number; wz: number }>([
-    ["node-alpha", { wx: 100, wy: 200, wz: 0 }],
-    ["node-beta", { wx: 300, wy: 200, wz: 0 }],
-  ]);
-
-  // 2D mode: projectPoint returns world coordinates (wx, wy) directly
-  host.drawCanvasOverlays("under-nodes", {
-    ctx: mockCtx,
-    mode: "2d",
-    zoom: 1,
-    panX: 0,
-    panY: 0,
-    animTick: 0,
-    snapshot: snap,
-    nodePositions,
-    projectPoint: (wx, wy) => ({ x: wx, y: wy }),
-  });
-
-  assert.ok(drawnArcs.length >= 1, "under-nodes overlay must draw heatmap aura ring arcs in 2D");
-  assert.strictEqual(drawnArcs[0].x, 100 + 114, "2D center X must be wx + 114 via projectPoint");
-  assert.strictEqual(drawnArcs[0].y, 200 + 41, "2D center Y must be wy + 41 via projectPoint");
+  assert.strictEqual(ctxHadLegacyMethod, false);
 });
 
 test("EditorTokenRuleExtension colorHex propagates into scanKeystaveLineTokens and Risk Radar @risk(...) token", async () => {
@@ -2744,296 +2688,6 @@ test("canvas.style modules install through the host and leave with their plugin"
   await bareHost.registerPlugin(lanterns("ext.lanterns-bare"), { forceEnable: true });
   assert.strictEqual(bareHost.getPlugin("ext.lanterns-bare")?.state, "error");
   assert.strictEqual(bareHost.slots.map("canvas.style").size, 0);
-});
-
-test("T2.6 plugin under-nodes texture path has zero cost without under-nodes overlays and composites under-nodes via GL texture while over-nodes draws on #ks-canvas-overlay", async () => {
-  const snap = createMockSnapshot();
-  const env = createMockEnvironment(snap);
-  const host = new KeystavePluginHost(env);
-  await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
-
-  // Risk Radar registers decorators and card chips, not canvas.overlay: zero cost in GL mode
-  assert.strictEqual(host.hasCanvasOverlays(), false);
-  assert.strictEqual(host.hasCanvasOverlays("under-nodes"), false);
-  assert.strictEqual(host.hasCanvasOverlays("over-nodes"), false);
-
-  const prevHost = wb.pluginHost;
-  const prevSnap = wb.SNAP;
-  wb.pluginHost = host;
-  wb.SNAP = snap as unknown as typeof wb.SNAP;
-  const frame = stepFrameTheme("obsidian-studio", 0.016);
-  const orderLog: string[] = [];
-  const offscreenOps: string[] = [];
-  const overlayOps: string[] = [];
-
-  const makeRecording2DCtx = (tag: string, log: string[]): CanvasRenderingContext2D =>
-    ({
-      canvas: { width: 1280, height: 800 },
-      save() {},
-      restore() {},
-      scale() {},
-      translate() {},
-      rotate() {},
-      transform() {},
-      setTransform() {},
-      clearRect() {
-        log.push(`${tag}:clearRect`);
-      },
-      fillRect() {},
-      strokeRect() {},
-      beginPath() {},
-      closePath() {},
-      moveTo() {},
-      lineTo() {},
-      bezierCurveTo() {},
-      quadraticCurveTo() {},
-      arc() {
-        log.push(`${tag}:arc`);
-      },
-      ellipse() {},
-      rect() {},
-      clip() {},
-      fill() {},
-      stroke() {
-        log.push(`${tag}:stroke`);
-      },
-      fillText() {},
-      strokeText() {},
-      measureText(text: string) {
-        return { width: text.length * 6 };
-      },
-      setLineDash() {},
-      createLinearGradient() {
-        return { addColorStop() {} };
-      },
-      createRadialGradient() {
-        return { addColorStop() {} };
-      },
-      drawImage() {},
-    }) as unknown as CanvasRenderingContext2D;
-
-  const offscreenCtx = makeRecording2DCtx("offscreen", offscreenOps);
-  const overlayCtx = makeRecording2DCtx("overlay", overlayOps);
-  const mockGl = {
-    drawingBufferWidth: 1280,
-    drawingBufferHeight: 800,
-    VERTEX_SHADER: 0x8b31,
-    FRAGMENT_SHADER: 0x8b30,
-    COMPILE_STATUS: 0x8b81,
-    LINK_STATUS: 0x8b82,
-    ARRAY_BUFFER: 0x8892,
-    STATIC_DRAW: 0x88e4,
-    DYNAMIC_DRAW: 0x88e8,
-    FLOAT: 0x1406,
-    TEXTURE_2D: 0x0de1,
-    TEXTURE0: 0x84c0,
-    TEXTURE_MIN_FILTER: 0x2801,
-    TEXTURE_MAG_FILTER: 0x2800,
-    TEXTURE_WRAP_S: 0x2802,
-    TEXTURE_WRAP_T: 0x2803,
-    LINEAR: 0x2601,
-    CLAMP_TO_EDGE: 0x812f,
-    RGBA: 0x1908,
-    RG8: 0x822b,
-    RG: 0x8227,
-    UNSIGNED_BYTE: 0x1401,
-    UNPACK_ALIGNMENT: 0x0cf5,
-    UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
-    UNPACK_FLIP_Y_WEBGL: 0x9240,
-    FRAMEBUFFER: 0x8d40,
-    COLOR_ATTACHMENT0: 0x8ce0,
-    FRAMEBUFFER_COMPLETE: 0x8cd5,
-    RG16F: 0x822f,
-    HALF_FLOAT: 0x140b,
-    RGBA8: 0x8058,
-    R8: 0x8229,
-    RED: 0x1903,
-    COLOR_BUFFER_BIT: 0x4000,
-    DEPTH_BUFFER_BIT: 0x0100,
-    DEPTH_TEST: 0x0b71,
-    BLEND: 0x0be2,
-    MIN: 0x8007,
-    MAX: 0x8008,
-    FUNC_ADD: 0x8006,
-    ONE: 1,
-    ONE_MINUS_SRC_ALPHA: 0x0303,
-    TRIANGLES: 0x0004,
-    TRIANGLE_STRIP: 0x0005,
-    getExtension: () => ({}),
-    getError: () => 0,
-    createShader: () => ({}),
-    shaderSource: () => {},
-    compileShader: () => {},
-    getShaderParameter: () => true,
-    deleteShader: () => {},
-    createProgram: () => ({}),
-    attachShader: () => {},
-    linkProgram: () => {},
-    getProgramParameter: () => true,
-    deleteProgram: () => {},
-    useProgram: () => {},
-    getUniformLocation: () => ({}),
-    uniform1f: () => {},
-    uniform1i: () => {},
-    uniform2f: () => {},
-    uniform3f: () => {},
-    uniform4f: () => {},
-    uniform3fv: () => {},
-    createVertexArray: () => ({}),
-    bindVertexArray: () => {},
-    deleteVertexArray: () => {},
-    createBuffer: () => ({}),
-    bindBuffer: () => {},
-    bufferData: () => {},
-    bufferSubData: () => {},
-    deleteBuffer: () => {},
-    enableVertexAttribArray: () => {},
-    vertexAttribPointer: () => {},
-    vertexAttribDivisor: () => {},
-    createTexture: () => ({}),
-    bindTexture: () => {},
-    deleteTexture: () => {},
-    activeTexture: () => {},
-    pixelStorei: () => {},
-    texParameteri: () => {},
-    texImage2D: () => {
-      orderLog.push("gl:texImage2D");
-    },
-    texSubImage2D: () => {},
-    createFramebuffer: () => ({}),
-    bindFramebuffer: () => {},
-    framebufferTexture2D: () => {},
-    checkFramebufferStatus: () => 0x8cd5,
-    viewport: () => {},
-    clearColor: () => {},
-    clear: () => {},
-    enable: () => {},
-    disable: () => {},
-    blendEquation: () => {},
-    blendFunc: () => {},
-    drawArrays: () => {
-      orderLog.push("gl:drawArrays:under-nodes-quad");
-    },
-    drawArraysInstanced: () => {
-      orderLog.push("gl:drawArraysInstanced");
-    },
-  } as unknown as WebGL2RenderingContext;
-
-  const glCanvas = {
-    width: 1280,
-    height: 800,
-    addEventListener() {},
-    removeEventListener() {},
-    getContext(type: string) {
-      return type === "webgl2" ? mockGl : null;
-    },
-  } as unknown as HTMLCanvasElement;
-  const overlayCanvas = {
-    width: 1280,
-    height: 800,
-    getContext(type: string) {
-      return type === "2d" ? overlayCtx : null;
-    },
-  } as unknown as HTMLCanvasElement;
-
-  setCanvasRendererMode("gl");
-  const runtime = initCanvasGlRuntime(glCanvas, overlayCanvas);
-  assert.strictEqual(runtime.isGlActive(), true);
-  sharedCanvasOverlayTexturePass.resetDiagnostics();
-  sharedCanvasOverlayTexturePass.setSurfaceFactoryForTest(() => ({
-    canvas: { width: 1280, height: 800 } as unknown as HTMLCanvasElement,
-    ctx: offscreenCtx,
-    resize() {},
-  }));
-
-  try {
-    // 1. With only Risk Radar registered, no under-nodes texture upload or draw occurs in 2D or 3D
-    render2DWorkflowScene(overlayCtx, frame, 1.0, null, 1280, 800, null);
-    render3DIsometricSandboxScene(overlayCtx, frame, 1.0, 1280, 800, null, null);
-    assert.deepStrictEqual(sharedCanvasOverlayTexturePass.getDiagnostics(), {
-      uploadCount: 0,
-      drawCount: 0,
-      lastPixelWidth: 0,
-      lastPixelHeight: 0,
-    });
-    assert.strictEqual(offscreenOps.length, 0);
-
-    // 2. Register both an `under-nodes` and an `over-nodes` plugin overlay
-    await host.registerPlugin(
-      defineKeystavePlugin({
-        manifest: {
-          id: "ext.layer-order-probe",
-          name: "Layer Order Probe",
-          version: "1.0.0",
-          description: "Probes under-nodes and over-nodes overlay layering in GL mode",
-          slots: ["canvas.overlay"],
-        },
-        activate(ctx) {
-          ctx.registerCanvasOverlay({
-            id: "ext.layer-order-probe.under",
-            layer: "under-nodes",
-            draw: ({ ctx: c, mode }) => {
-              orderLog.push(`plugin:under-nodes:${mode}`);
-              c.beginPath();
-              c.arc(100, 100, 24, 0, Math.PI * 2);
-              c.stroke();
-            },
-          });
-          ctx.registerCanvasOverlay({
-            id: "ext.layer-order-probe.over",
-            layer: "over-nodes",
-            draw: ({ ctx: c, mode }) => {
-              orderLog.push(`plugin:over-nodes:${mode}`);
-              c.beginPath();
-              c.arc(200, 200, 12, 0, Math.PI * 2);
-              c.stroke();
-            },
-          });
-        },
-      }),
-      { forceEnable: true },
-    );
-
-    assert.strictEqual(host.hasCanvasOverlays("under-nodes"), true);
-    assert.strictEqual(host.hasCanvasOverlays("over-nodes"), true);
-
-    orderLog.length = 0;
-    offscreenOps.length = 0;
-    overlayOps.length = 0;
-    render2DWorkflowScene(overlayCtx, frame, 1.0, null, 1280, 800, null);
-
-    const diag2d = sharedCanvasOverlayTexturePass.getDiagnostics();
-    assert.strictEqual(diag2d.uploadCount, 1, "2D frame must upload under-nodes offscreen canvas once");
-    assert.strictEqual(diag2d.drawCount, 1, "2D frame must composite under-nodes fullscreen quad once");
-    assert.ok(offscreenOps.includes("offscreen:arc"), "under-nodes overlay must draw on offscreen 2D ctx");
-    assert.ok(overlayOps.includes("overlay:arc"), "over-nodes overlay must draw on #ks-canvas-overlay ctx");
-
-    const underIdx2d = orderLog.indexOf("gl:drawArrays:under-nodes-quad");
-    const overIdx2d = orderLog.indexOf("plugin:over-nodes:2d");
-    assert.ok(underIdx2d >= 0 && overIdx2d > underIdx2d, "under-nodes GL quad must render before over-nodes overlay");
-
-    // 3. Verify 3D mode also composites under-nodes via GL texture and draws over-nodes on overlay
-    orderLog.length = 0;
-    render3DIsometricSandboxScene(overlayCtx, frame, 1.0, 1280, 800, null, null);
-    const diag3d = sharedCanvasOverlayTexturePass.getDiagnostics();
-    assert.strictEqual(diag3d.uploadCount, 2, "3D frame must upload under-nodes offscreen canvas once");
-    assert.strictEqual(diag3d.drawCount, 2, "3D frame must composite under-nodes fullscreen quad once");
-    const underIdx3d = orderLog.indexOf("gl:drawArrays:under-nodes-quad");
-    const overIdx3d = orderLog.indexOf("plugin:over-nodes:3d");
-    assert.ok(underIdx3d >= 0 && overIdx3d > underIdx3d, "3D under-nodes GL quad must render before over-nodes overlay");
-  } finally {
-    sharedCanvasOverlayTexturePass.setSurfaceFactoryForTest(null);
-    sharedCanvasOverlayTexturePass.resetDiagnostics();
-    sharedCanvasOverlayTexturePass.resetGlHandles();
-    sharedCanvasCardPass2D.resetGlHandles();
-    sharedCanvasTerritoryPass2D.resetGlHandles();
-    sharedCanvasGlyphPass.resetGlHandles();
-    sharedCanvasEdgePass.resetGlHandles();
-    runtime.setRequestedMode("canvas2d");
-    setCanvasRendererMode("canvas2d");
-    wb.pluginHost = prevHost;
-    wb.SNAP = prevSnap;
-  }
 });
 
 test("Risk radar canvas marks keep the status hues for statuses (canvas-semantics.md §4)", () => {

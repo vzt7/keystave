@@ -9,9 +9,8 @@ import {
 } from "./sandbox3d/edges3d.ts";
 import { renderSandboxGpuBase3D } from "./sandbox3d/gpuScene3d.ts";
 import {
-  drawOverNodeOverlays3D,
   drawSandboxNodes3D,
-  drawUnderNodeOverlays3D,
+  orderSandboxCaptions3D,
 } from "./sandbox3d/nodes3d.ts";
 import { placeSandboxNodes3D, prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
 import {
@@ -51,7 +50,7 @@ export function render3DIsometricSandboxScene(
   markFramePhase("layout");
   let gpuPass!: ReturnType<typeof renderSandboxGpuBase3D>;
   let edgeRoutes!: ReturnType<typeof routeSandboxEdges3D>;
-  let captionPass!: ReturnType<typeof drawUnderNodeOverlays3D>;
+  let captionPass!: ReturnType<typeof orderSandboxCaptions3D>;
   let nodePass!: ReturnType<typeof drawSandboxNodes3D>;
   runScheduledCanvasPasses("3d", {
     slabs: () => {
@@ -88,16 +87,8 @@ export function render3DIsometricSandboxScene(
       drawSandboxEdges3D(snap, ctx, frame, animTick, scene, edgeRoutes);
       markFramePhase("edges");
     },
-    under_node_overlays: () => {
-      captionPass = drawUnderNodeOverlays3D(
-        snap,
-        ctx,
-        animTick,
-        scene,
-        gpuPass,
-        viewportW,
-        viewportH,
-      );
+    caption_order: () => {
+      captionPass = orderSandboxCaptions3D(scene, gpuPass);
       markFramePhase("captions");
     },
     sculptures: () => {
@@ -113,10 +104,6 @@ export function render3DIsometricSandboxScene(
         captionPass,
       );
       markFramePhase("nodes");
-    },
-    overlay: () => {
-      drawOverNodeOverlays3D(snap, ctx, animTick, scene, captionPass);
-      markFramePhase("overlay");
     },
   });
   setFrameSceneCounts(

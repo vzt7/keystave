@@ -1325,18 +1325,36 @@ function createMockWebGL2Context(): WebGL2RenderingContext {
 describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback (T2.1)", () => {
   it("runs §5.7 pass scheduler in canonical 3D and 2D pass order", () => {
     const executed3d = runScheduledCanvasPasses("3d", {
-      overlay: () => {},
+      node_captions: () => {},
       sculptures: () => {},
+      caption_order: () => {},
       backdrop: () => {},
       edges: () => {},
       slabs: () => {},
     });
-    assert.deepEqual(executed3d, ["backdrop", "slabs", "edges", "sculptures", "overlay"]);
-    assert.equal(CANVAS_PASS_ORDER_3D[0], "territory_field");
-    assert.equal(CANVAS_PASS_ORDER_3D[CANVAS_PASS_ORDER_3D.length - 1], "overlay");
+    assert.deepEqual(executed3d, [
+      "backdrop",
+      "slabs",
+      "edges",
+      "caption_order",
+      "sculptures",
+      "node_captions",
+    ]);
+    assert.deepEqual(CANVAS_PASS_ORDER_3D, [
+      "territory_field",
+      "backdrop",
+      "ao_splat",
+      "slabs",
+      "territory_captions",
+      "what_if_rings",
+      "edges",
+      "particles",
+      "caption_order",
+      "sculptures",
+      "node_captions",
+    ]);
 
     const executed2d = runScheduledCanvasPasses("2d", {
-      overlay: () => {},
       cards2d: () => {},
       edges: () => {},
       territories2d: () => {},
@@ -1347,9 +1365,14 @@ describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback 
       "territories2d",
       "edges",
       "cards2d",
-      "overlay",
     ]);
-    assert.equal(CANVAS_PASS_ORDER_2D[0], "backdrop2d");
+    assert.deepEqual(CANVAS_PASS_ORDER_2D, [
+      "backdrop2d",
+      "territories2d",
+      "edges",
+      "particles",
+      "cards2d",
+    ]);
   });
 
   it("acquires WebGL2 on #bitemporal-graph-canvas without drawImage copies and falls back to canvas2d on webglcontextlost", () => {
@@ -2265,7 +2288,6 @@ describe("3D caption decorators (canvas-semantics §4)", () => {
     const previousHost = wb.pluginHost;
     wb.pluginHost = {
       slots: { map: () => new Map() },
-      hasCanvasOverlays: () => false,
       evaluateNodeDecorators: () => [],
       evaluateCardActionChips: () => [],
       evaluateLayoutOffsets: () => null,

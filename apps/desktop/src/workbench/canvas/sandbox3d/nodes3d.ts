@@ -1,4 +1,4 @@
-// 3D node sculptures, captions, plugin overlays and node hit boxes.
+// 3D node sculptures, captions and node hit boxes.
 import { sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
@@ -16,28 +16,19 @@ import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
-import { sharedCanvasOverlayTexturePass } from "../gl/overlayTexturePass.ts";
 import { drawNodeSandboxCaption3D } from "../nodeCaption3d.ts";
 import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
-const reusableNodePos3d = new Map<string, { wx: number; wy: number; wz: number }>();
-
-/** Orders node captions, collects node world positions and draws plugin `under-nodes` overlays. */
-export function drawUnderNodeOverlays3D(
-  snap: RuntimeSnapshot,
-  ctx: CanvasRenderingContext2D,
-  animTick: number,
+/** Orders node captions so focused/selected/hovered cards draw above overlapping cards. */
+export function orderSandboxCaptions3D(
   scene: SandboxScene3D,
   gpuPass: SandboxGpuPass3D,
-  viewportW = 1280,
-  viewportH = 800,
 ) {
-  const { isNodeSelected, rig, selectedCleanId } = scene;
-  const { sortedModels, visibleModels } = gpuPass;
-  // Order caption pass so focused/selected/hovered cards always draw on the highest z-layer above overlapping cards
+  const { isNodeSelected, selectedCleanId } = scene;
+  const { visibleModels } = gpuPass;
   const captionModels = orderItemsByCanvasLayerRank(visibleModels, ([, entry]) => {
     const cleanId = entry.cleanId;
     return {
@@ -53,31 +44,10 @@ export function drawUnderNodeOverlays3D(
       depth: entry.depth,
     };
   });
-  const nodePos3d = reusableNodePos3d;
-  if (wb.pluginHost && wb.pluginHost.hasCanvasOverlays()) {
-    nodePos3d.clear();
-    for (let i = 0; i < sortedModels.length; i++) {
-      const item = sortedModels[i][1];
-      const cleanId = item.cleanId;
-      if (!nodePos3d.has(cleanId) || item.node.branch_id === "main") {
-        nodePos3d.set(cleanId, { wx: item.wx, wy: item.wy, wz: item.wz });
-      }
-    }
-    sharedCanvasOverlayTexturePass.drawUnderNodeOverlays({
-      snap,
-      fallbackCtx: ctx,
-      mode: "3d",
-      animTick,
-      viewportW,
-      viewportH,
-      nodePositions: nodePos3d,
-      projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
-    });
-  }
-  return { captionModels, nodePos3d };
+  return { captionModels };
 }
 
-export type SandboxCaptionPass3D = ReturnType<typeof drawUnderNodeOverlays3D>;
+export type SandboxCaptionPass3D = ReturnType<typeof orderSandboxCaptions3D>;
 
 /** Renders the GPU sculpture pass, node models and captions; publishes node / chip / swimlane hit boxes. */
 export function drawSandboxNodes3D(
@@ -244,28 +214,4 @@ export function drawSandboxNodes3D(
   wb.renderedCardTooltipHitBoxes = nextCardTooltipHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
   return { visibleNodeCount: captionModels.length };
-}
-
-/** Draws plugin `over-nodes` overlays. */
-export function drawOverNodeOverlays3D(
-  snap: RuntimeSnapshot,
-  ctx: CanvasRenderingContext2D,
-  animTick: number,
-  scene: SandboxScene3D,
-  captionPass: SandboxCaptionPass3D,
-) {
-  if (!wb.pluginHost?.hasCanvasOverlays("over-nodes")) return;
-  const { rig } = scene;
-  const { nodePos3d } = captionPass;
-  wb.pluginHost.drawCanvasOverlays("over-nodes", {
-    ctx,
-    mode: "3d",
-    zoom: wb.zoom,
-    panX: wb.panX,
-    panY: wb.panY,
-    animTick,
-    snapshot: snap,
-    nodePositions: nodePos3d,
-    projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
-  });
 }

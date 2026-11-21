@@ -32,7 +32,6 @@ export type PluginSlotKind =
   | "rightDrawer.tab"
   | "canvas.decorator"
   | "canvas.cardChip"
-  | "canvas.overlay"
   | "canvas.view"
   | "canvas.layout"
   | "canvas.style"
@@ -368,24 +367,6 @@ export interface CanvasCardActionChipExtension {
   ) => CanvasCardActionChipResult | null;
 }
 
-export interface CanvasOverlayDrawParams {
-  ctx: CanvasRenderingContext2D;
-  mode: "2d" | "3d";
-  zoom: number;
-  panX: number;
-  panY: number;
-  animTick: number;
-  snapshot: WorkbenchSnapshot;
-  nodePositions: ReadonlyMap<string, { wx: number; wy: number; wz: number }>;
-  projectPoint: (wx: number, wy: number, wz?: number) => { x: number; y: number };
-}
-
-export interface CanvasOverlayExtension {
-  id: string;
-  layer: "under-nodes" | "over-nodes";
-  draw: (params: CanvasOverlayDrawParams) => void;
-}
-
 /** Something the workbench or host wants the active canvas view to bring into view. */
 export type CanvasRevealTarget =
   | { readonly kind: "node"; readonly nodeId: string; readonly branchId?: string }
@@ -586,7 +567,6 @@ export interface PluginSlotTypeMap {
   "rightDrawer.tab": RightDrawerTabExtension;
   "canvas.decorator": CanvasNodeDecoratorExtension;
   "canvas.cardChip": CanvasCardActionChipExtension;
-  "canvas.overlay": CanvasOverlayExtension;
   "canvas.view": CanvasViewExtension;
   "canvas.layout": CanvasLayoutExtension;
   "canvas.style": CanvasStyleModule;
@@ -766,7 +746,6 @@ export interface PluginContext {
   registerRightDrawerTab(ext: RightDrawerTabExtension): Disposable;
   registerCanvasDecorator(ext: CanvasNodeDecoratorExtension): Disposable;
   registerCardActionChip(ext: CanvasCardActionChipExtension): Disposable;
-  registerCanvasOverlay(ext: CanvasOverlayExtension): Disposable;
   /** Registers a full-pane replacement canvas view (`docs/modules/canvas-views.md`). */
   registerCanvasView(ext: CanvasViewExtension): Disposable;
   registerLayoutAlgorithm(ext: CanvasLayoutExtension): Disposable;

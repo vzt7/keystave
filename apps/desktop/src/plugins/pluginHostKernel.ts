@@ -12,7 +12,6 @@ import {
   type CanvasBridge,
   type CanvasCardActionChipResult,
   type CanvasNodeDecoratorResult,
-  type CanvasOverlayDrawParams,
   type CommandExtension,
   type Disposable,
   DisposableStore,
@@ -36,7 +35,12 @@ import {
 } from "./pluginContracts.ts";
 import { PluginDomMounter } from "./pluginDomMounter.ts";
 import { PluginPersistenceStore } from "./pluginPersistenceStore.ts";
-import { PluginEventBus, PluginSlotRegistry, type SlotEntry } from "./pluginSlotRegistry.ts";
+import {
+  PluginEventBus,
+  PluginSlotRegistry,
+  type SlotEntry,
+  isValidPluginSlotKind,
+} from "./pluginSlotRegistry.ts";
 import { createVaultBridge } from "./vaultGraphIndex.ts";
 
 // ============================================================================
@@ -296,6 +300,13 @@ export class KeystavePluginHost {
   private async startInternal(rec: InstalledPluginRecord, chain: string[]): Promise<void> {
     const manifest = rec.definition.manifest;
     const id = manifest.id;
+
+    for (const slot of manifest.slots) {
+      if (!isValidPluginSlotKind(slot)) {
+        this.markFailed(rec, `[Unknown Slot] Plugin '${id}' declares unknown slot '${String(slot)}'`);
+        return;
+      }
+    }
 
     for (const depId of manifest.dependencies ?? []) {
       const dep = this.plugins.get(depId);
@@ -766,7 +777,6 @@ export class KeystavePluginHost {
         ),
       registerCanvasDecorator: (ext) => register("canvas.decorator", ext),
       registerCardActionChip: (ext) => register("canvas.cardChip", ext),
-      registerCanvasOverlay: (ext) => register("canvas.overlay", ext),
       registerCanvasView: (ext) =>
         register("canvas.view", ext, (viewId) => env.onCanvasViewUnregistered?.(viewId)),
       registerLayoutAlgorithm: (ext) => register("canvas.layout", ext),
@@ -1085,31 +1095,6 @@ export class KeystavePluginHost {
       }
     }
     return false;
-  }
-
-  hasCanvasOverlays(layer?: "under-nodes" | "over-nodes"): boolean {
-    for (const { ext } of this.slots.entries("canvas.overlay")) {
-      if (!layer || ext.layer === layer) return true;
-    }
-    return false;
-  }
-
-  drawCanvasOverlays(layer: "under-nodes" | "over-nodes", params: CanvasOverlayDrawParams): number {
-    let drawnCount = 0;
-    for (const { pluginId, ext } of this.slots.entries("canvas.overlay")) {
-      if (ext.layer !== layer) continue;
-      params.ctx.save();
-      try {
-        ext.draw(params);
-        this.hookSucceeded(pluginId, "canvas.overlay");
-        drawnCount++;
-      } catch (err) {
-        this.recordHookError(pluginId, "canvas.overlay", err);
-      } finally {
-        params.ctx.restore();
-      }
-    }
-    return drawnCount;
   }
 
   // ── DOM slot mounting delegation ──

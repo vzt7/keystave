@@ -58,7 +58,6 @@ import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
-import { sharedCanvasOverlayTexturePass } from "../gl/overlayTexturePass.ts";
 import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "../gl/textAtlas.ts";
 import { cardObstacleBounds2D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
@@ -88,49 +87,11 @@ let reusableOutFanOffsetByEdgeIdx = new Float32Array(0);
 let reusableInFanOffsetByEdgeIdx = new Float32Array(0);
 let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
 let lastGeometryDigest2d = 0;
-const reusableNodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
 const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
 const reusableBundleTrunks2D: EdgeBundleTrunk[] = [];
 const reusableBundleFrame2D = createEdgeBundleFrame();
 const reusableBundleControls2D = createEdgeBundleControls();
 const reusableBundleBadges2D: EdgeBundleBadge[] = [];
-
-
-/** Collects node world positions and draws plugin `under-nodes` overlays. */
-export function drawUnderNodeOverlays2D(
-  snap: RuntimeSnapshot,
-  ctx: CanvasRenderingContext2D,
-  animTick: number,
-  scene: WorkflowScene2D,
-  viewportW = 1280,
-  viewportH = 800,
-) {
-  const nodePos2d = reusableNodePos2d;
-  if (wb.pluginHost && wb.pluginHost.hasCanvasOverlays()) {
-    const { primaryWorkflowEntries } = scene;
-    nodePos2d.clear();
-    for (let i = 0; i < primaryWorkflowEntries.length; i++) {
-      const item = primaryWorkflowEntries[i][1];
-      const cleanId = item.cleanId;
-      if (!nodePos2d.has(cleanId) || item.node.branch_id === "main") {
-        nodePos2d.set(cleanId, { wx: item.wx, wy: item.wy, wz: 0 });
-      }
-    }
-    sharedCanvasOverlayTexturePass.drawUnderNodeOverlays({
-      snap,
-      fallbackCtx: ctx,
-      mode: "2d",
-      animTick,
-      viewportW,
-      viewportH,
-      nodePositions: nodePos2d,
-      projectPoint: (wx, wy) => ({ x: wx, y: wy }),
-    });
-  }
-  return { nodePos2d };
-}
-
-export type WorkflowOverlayPass2D = ReturnType<typeof drawUnderNodeOverlays2D>;
 
 /** Resolves edge ports, fan-out offsets, card obstacles and draw order for this frame's edges. */
 export function routeWorkflowEdges2D(
@@ -1351,26 +1312,4 @@ export function drawWorkflowEdges2D(
   if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
     drawEdgeBundleBadgesCpu(ctx, edgeRoutes.bundleBadges);
   }
-}
-
-/** Draws plugin `over-nodes` overlays. */
-export function drawOverNodeOverlays2D(
-  snap: RuntimeSnapshot,
-  ctx: CanvasRenderingContext2D,
-  animTick: number,
-  overlayPass: WorkflowOverlayPass2D,
-) {
-  if (!wb.pluginHost?.hasCanvasOverlays("over-nodes")) return;
-  const { nodePos2d } = overlayPass;
-  wb.pluginHost.drawCanvasOverlays("over-nodes", {
-    ctx,
-    mode: "2d",
-    zoom: wb.zoom,
-    panX: wb.panX,
-    panY: wb.panY,
-    animTick,
-    snapshot: snap,
-    nodePositions: nodePos2d,
-    projectPoint: (wx, wy) => ({ x: wx, y: wy }),
-  });
 }

@@ -2,7 +2,7 @@
 
 - **Owns**: `workbench/canvas/` (except `theme/` and `edgeStyling.ts`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
 - **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (toolbar, camera rig and zoom spring, scope, framing, highlight, detail card, drag kinds, spotlight, persistence and jump return, route memo, morph, canvas markup); [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) (§9.11)
-- **Related**: [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, overview, shortcuts, settings); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (its rationale)
+- **Related**: [`canvas-views.md`](canvas-views.md) (reveal routing, plugin views); [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, overview, shortcuts, settings); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (its rationale)
 
 The canvas is the central stage of the workbench (`#ks-graph-pane` in `#unified-main-stage`). It draws the active project's documents as territories with their causal nodes and edges in 2D, 2.5D or 3D, and is where the user selects, inspects, drags and frames them.
 
@@ -20,7 +20,7 @@ PIT ids refer to [`pitfalls-playbook.md`](../engineering/pitfalls-playbook.md).
 8. Programmatic framing takes bounds from layout geometry (`collectDeterministicSceneWorldGeometry`), never from last frame's hit boxes, against the settled viewport (PIT-17, PIT-23). Canvas buffer sizes round the same way on every path, so drawer transitions never reallocate the framebuffer (PIT-44).
 9. Selection highlights only what was selected: the spotlight is the selected nodes or the hovered territory's nodes, never a graph traversal (§7.1).
 10. `file` scope dims and disables other documents in place; it never hides or moves them (§2.2).
-11. Cards, badges and pills follow [`DESIGN.md`](../../DESIGN.md): no left-border highlight. The plugin canvas contracts (`canvas.overlay`, `canvas.decorator`, `canvas.layout`, `canvas.style`, `canvas.toolbar`) are the same in both renderer modes.
+11. Cards, badges and pills follow [`DESIGN.md`](../../DESIGN.md): no left-border highlight. The plugin canvas contracts (`canvas.decorator`, `canvas.cardChip`, `canvas.layout`, `canvas.style`, `canvas.toolbar`; full-pane replacement views use `canvas.view` in [`canvas-views.md`](canvas-views.md)) are the same in both renderer modes.
 12. Toolbar markup is static in [`index.html`](../../apps/desktop/index.html) (PIT-02): a new built-in layout, view preset or theme needs its static droplist button. The toolbar never clips its buttons (§2.1, PIT-29).
 
 ## 2. Toolbar
@@ -57,10 +57,10 @@ Clicking `#scope-toggle-btn` toggles `wb.canvasScope` between `project` (全部�
 
 `startCanvasFrameLoop` (`frameLoop.ts`) runs every animation frame with `dt` clamped to 4–33ms: it reads the canvas size from a `ResizeObserver` cache (`getCachedCanvasBoundingRect`), steps the zoom spring (§6.1), the 2D ⇄ 3D transition, the volumetric mix, the orbit and the frame theme (`stepFrameTheme`), then calls `render2DWorkflowScene` or `render3DIsometricSandboxScene`. In lightweight mode (`runtimeMode === "headless_mcp"`) it schedules frames but draws nothing. Each scene runs its passes in a fixed order through `runScheduledCanvasPasses`:
 
-- 2D (`CANVAS_PASS_ORDER_2D`): `backdrop2d` → `territories2d` → `under_node_overlays` → `edges` → `particles` → `cards2d` → `overlay`.
-- 3D (`CANVAS_PASS_ORDER_3D`): `territory_field` → `backdrop` → `ao_splat` → `slabs` → `territory_captions` → `what_if_rings` → `edges` → `particles` → `under_node_overlays` → `sculptures` → `node_captions` → `overlay`.
+- 2D (`CANVAS_PASS_ORDER_2D`): `backdrop2d` → `territories2d` → `edges` → `particles` → `cards2d`.
+- 3D (`CANVAS_PASS_ORDER_3D`): `territory_field` → `backdrop` → `ao_splat` → `slabs` → `territory_captions` → `what_if_rings` → `edges` → `particles` → `caption_order` → `sculptures` → `node_captions`.
 
-In `gl` mode the instanced passes of §9.8 draw the backdrop, decks, rest cards, edges and text; the overlay's Canvas 2D draws what changes with interaction: expanded and emphasized cards and captions, plugin decorator rings and `over-nodes` plugin overlays.
+In `gl` mode the instanced passes of §9.8 draw the backdrop, decks, rest cards, edges and text; the overlay's Canvas 2D draws what changes with interaction: expanded and emphasized cards and captions, and plugin decorator rings.
 
 ### 3.3 2D scene and 3D passes
 
@@ -269,7 +269,6 @@ It holds the branch-filtered scene (`filterAndOverlayCounterfactualScene`), node
 - **Edges** (`gl/edgePass.ts`): one instance per edge; the vertex shader tessellates 8, 16 or 32 segments by screen length (`resolveEdgeSegmentTier`), the fragment shader draws aura and core in one pass, and particles, chevrons and end caps are sprites placed with the CPU path's phase function.
 - **Cards and territories** (`gl/cardPass.ts`, `gl/territoryPass2d.ts`): instanced SDF rounded boxes with 4-sided 1px borders, bands, status dots and dashed what-if outlines.
 - **Text** (`gl/textAtlas.ts`, `gl/glyphPass.ts`): text blocks rasterized with an `OffscreenCanvas` into a 4096² `RG8` atlas (primary and secondary text, colored in the shader), shelf-packed with LRU eviction, at {0.5, 1, 2} × dpr by zoom; at most `MAX_NEW_TEXT_BLOCKS_PER_FRAME` (48) new blocks per frame, the rest grey placeholders.
-- **Plugin `under-nodes` overlays** (`gl/overlayTexturePass.ts`): drawn offscreen and uploaded as a texture, only while a plugin registers one; `over-nodes` overlays draw on `#ks-canvas-overlay`.
 
 ### 9.9 Snapshots
 
@@ -280,7 +279,7 @@ The HUD polls `snapshot_revisions` every 2 seconds and fetches `snapshot_state` 
 - A cold built-in layout solve with ≥ `WORKER_LAYOUT_NODE_THRESHOLD` (800) nodes runs in a Worker (`scheduleWorkerLayoutAndRoutingSolve` in `worker/canvasComputeWorker.ts`, loaded from `canvas-compute-worker.js` next to the bundle for `script-src 'self'`) and pre-solves 2D/3D routes (`batchPreSolveEdgeRoutes`) into the route memos.
 - While running (`wb.pendingWorkerLayoutKey`), `computeProjectSpatialLayout` returns `wb.lastSettledSpatialLayoutByMode`. On completion the cache fills, `wb.layoutSolveGeneration` advances (`SceneStatic`), the camera refits and nodes ease into place.
 - Plugin layouts solve on the main thread, as does the fallback `setTimeout(0)` path if the Worker fails to load.
-- Rendering stays on the main thread for synchronous hit testing (PIT-19), `canvas.decorator` / `canvas.overlay` plugins and drawer transitions (PIT-44); `__ksPerf.probeOffscreenWorker()` probes OffscreenCanvas-in-Worker support.
+- Rendering stays on the main thread for synchronous hit testing (PIT-19), `canvas.decorator` plugins and drawer transitions (PIT-44); `__ksPerf.probeOffscreenWorker()` probes OffscreenCanvas-in-Worker support.
 
 ### 9.11 Testing
 

@@ -22,7 +22,6 @@ const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => strin
   "rightDrawer.tab": (ext) => ext.id,
   "canvas.decorator": (ext) => ext.id,
   "canvas.cardChip": (ext) => ext.id,
-  "canvas.overlay": (ext) => ext.id,
   "canvas.view": (ext) => ext.id,
   "canvas.layout": (ext) => ext.id,
   "canvas.style": (ext) => `${ext.slot}:${ext.id}`,
@@ -34,6 +33,10 @@ const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => strin
   "agent.slashCommand": (ext) => ext.command,
   command: (ext) => ext.id,
 };
+
+export function isValidPluginSlotKind(slot: unknown): slot is PluginSlotKind {
+  return typeof slot === "string" && Object.prototype.hasOwnProperty.call(SLOT_KEY_OF, slot);
+}
 
 const RESERVED_TAB_IDS = new Map<PluginSlotKind, Set<string>>([
   ...Object.entries(CORE_STATIC_TABS).map(
@@ -97,6 +100,11 @@ export class PluginSlotRegistry {
     onDispose?: (key: string) => void,
   ): Disposable {
     const pluginId = manifest.id;
+    if (!isValidPluginSlotKind(slot)) {
+      throw new Error(
+        `[Unknown Slot] Plugin '${pluginId}' attempted to register unknown slot '${String(slot)}'`,
+      );
+    }
     const key = SLOT_KEY_OF[slot](ext);
     if (store.disposed) {
       throw new Error(

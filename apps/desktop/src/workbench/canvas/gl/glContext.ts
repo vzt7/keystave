@@ -17,20 +17,17 @@ export const CANVAS_PASS_ORDER_3D = [
   "what_if_rings",
   "edges",
   "particles",
-  "under_node_overlays",
+  "caption_order",
   "sculptures",
   "node_captions",
-  "overlay",
 ] as const;
 
 export const CANVAS_PASS_ORDER_2D = [
   "backdrop2d",
   "territories2d",
-  "under_node_overlays",
   "edges",
   "particles",
   "cards2d",
-  "overlay",
 ] as const;
 
 export type CanvasPass3DName = (typeof CANVAS_PASS_ORDER_3D)[number];

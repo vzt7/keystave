@@ -4,8 +4,6 @@ import { runScheduledCanvasPasses } from "./gl/glContext.ts";
 import { markFramePhase, setFrameSceneCounts } from "./perf/frameProfiler.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 import {
-  drawOverNodeOverlays2D,
-  drawUnderNodeOverlays2D,
   drawWorkflowEdges2D,
   routeWorkflowEdges2D,
 } from "./workflow2d/edges2d.ts";
@@ -34,7 +32,6 @@ export function render2DWorkflowScene(
   placeWorkflowNodes2D(frame, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
   markFramePhase("place");
   let territoryPass!: ReturnType<typeof drawWorkflowTerritories2D>;
-  let overlayPass!: ReturnType<typeof drawUnderNodeOverlays2D>;
   let edgeRoutes!: ReturnType<typeof routeWorkflowEdges2D>;
   let nodePass!: ReturnType<typeof drawWorkflowNodeCards2D>;
   runScheduledCanvasPasses("2d", {
@@ -49,10 +46,6 @@ export function render2DWorkflowScene(
         scene,
       );
       markFramePhase("layout");
-    },
-    under_node_overlays: () => {
-      overlayPass = drawUnderNodeOverlays2D(snap, ctx, animTick, scene, viewportW, viewportH);
-      markFramePhase("overlay");
     },
     edges: () => {
       edgeRoutes = routeWorkflowEdges2D(snap, scene, viewportW, viewportH);
@@ -72,10 +65,6 @@ export function render2DWorkflowScene(
         activelyDraggedNodeId,
       );
       markFramePhase("nodes");
-    },
-    overlay: () => {
-      drawOverNodeOverlays2D(snap, ctx, animTick, overlayPass);
-      markFramePhase("overlay");
     },
   });
   setFrameSceneCounts(

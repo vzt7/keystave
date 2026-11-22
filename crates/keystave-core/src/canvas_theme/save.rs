@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::params::module_entry_yaml;
 use super::{
-    builtin_layers, ks_dir_layers, parse_layer, resolve_layer, token_kind,
-    CanvasThemeModuleParams, CanvasThemeName, CanvasThemeSource, ThemeLayer, TokenKind,
-    BUILTIN_THEME_FILES, CANVAS_THEME_SCHEMA,
+    builtin_layers, ks_dir_layers, parse_layer, resolve_layer, token_kind, CanvasThemeModuleParams,
+    CanvasThemeName, CanvasThemeSource, ThemeLayer, TokenKind, BUILTIN_THEME_FILES,
+    CANVAS_THEME_SCHEMA,
 };
 
 /// A theme as the settings panel sends it: a name, the theme it extends, and only the tokens,

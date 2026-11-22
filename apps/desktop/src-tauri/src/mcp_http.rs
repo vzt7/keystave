@@ -22,43 +22,32 @@ use serde_json::{json, Value};
 
 pub const DEFAULT_MCP_HTTP_PORT: u16 = 4319;
 pub const MCP_HTTP_PATH: &str = "/api/mcp";
-/// Where 0.1 stored the token before it moved into `config.toml`; migrated and removed on launch.
-#[cfg(test)]
-const LEGACY_TOKEN_FILE_REL: &str = ".keystave/mcp-http-token";
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
 /// Reads `[mcp] http_token` from the vault's gitignored `.keystave/config.toml`, creating it on
-/// first use (adopting a token from the legacy `.keystave/mcp-http-token` file if present).
+/// first use.
 #[cfg(test)]
 pub fn load_or_create_access_token(vault_root: &Path) -> Result<String> {
     load_or_create_access_token_in_ks_dir(&vault_root.join(".keystave"))
 }
 
 /// Reads `[mcp] http_token` from `<ks_dir>/config.toml` (typically `~/.keystave/config.toml`),
-/// creating it on first use (adopting a legacy `mcp-http-token` file in `ks_dir` if present).
+/// creating it on first use.
 pub fn load_or_create_access_token_in_ks_dir(ks_dir: &Path) -> Result<String> {
     if let Some(token) = Vault::read_mcp_http_token_from_ks_dir(ks_dir) {
         return Ok(token);
     }
-    let legacy_path = ks_dir.join("mcp-http-token");
-    let token = std::fs::read_to_string(&legacy_path)
-        .ok()
-        .map(|raw| raw.trim().to_string())
-        .filter(|t| t.len() >= 32)
-        .unwrap_or_else(|| {
-            format!(
-                "ks_{}{}",
-                uuid::Uuid::new_v4().simple(),
-                uuid::Uuid::new_v4().simple()
-            )
-        });
+    let token = format!(
+        "ks_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
     Vault::write_mcp_http_token_to_ks_dir(ks_dir, &token).with_context(|| {
         format!(
             "storing [mcp] http_token in {}",
             config_file_path_in_ks_dir(ks_dir).display()
         )
     })?;
-    let _ = std::fs::remove_file(&legacy_path);
     Ok(token)
 }
 
@@ -473,25 +462,6 @@ mod tests {
         assert_eq!(
             Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
             Some(first.as_str())
-        );
-    }
-
-    #[test]
-    fn legacy_token_file_is_migrated_into_config_toml() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let legacy = tmp.path().join(LEGACY_TOKEN_FILE_REL);
-        std::fs::create_dir_all(legacy.parent().expect("parent")).expect("mkdir");
-        let old = "ks_0123456789abcdef0123456789abcdef0123456789abcdef";
-        std::fs::write(&legacy, old).expect("legacy token");
-
-        assert_eq!(load_or_create_access_token(tmp.path()).expect("token"), old);
-        assert!(
-            !legacy.exists(),
-            "legacy token file must be removed after migration"
-        );
-        assert_eq!(
-            Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
-            Some(old)
         );
     }
 

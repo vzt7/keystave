@@ -11,9 +11,6 @@
 //! `.gitignore` only lists the files it knew about when it was created and transcripts can hold
 //! anything the user discussed. Writes go to a temp file and are renamed into place, so a crash
 //! never leaves half a transcript.
-//!
-//! Before conversations existed a branch had one transcript, `<branch>.jsonl`; it becomes the
-//! branch's `default` conversation the first time the branch is touched.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -25,7 +22,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 pub const SESSIONS_DIR: &str = ".keystave/agent-sessions";
-/// The conversation a branch starts with (and the one a pre-conversation transcript becomes).
+/// The conversation a branch starts with.
 pub const DEFAULT_CONVERSATION: &str = "default";
 /// A saved transcript is capped; the webview trims older turns before it gets near this.
 pub const MAX_SESSION_BYTES: usize = 8 * 1024 * 1024;
@@ -90,26 +87,8 @@ pub fn conversation_file(
     Ok(branch_dir(project_root, branch_id)?.join(format!("{conversation_id}.jsonl")))
 }
 
-/// Moves a pre-conversation `<branch>.jsonl` into the branch folder as its `default` conversation.
-fn migrate_single_transcript(project_root: &Path, branch_id: &str) -> Result<()> {
-    let legacy = project_root
-        .join(SESSIONS_DIR)
-        .join(format!("{}.jsonl", encode_branch(branch_id)?));
-    if !legacy.is_file() {
-        return Ok(());
-    }
-    let target = conversation_file(project_root, branch_id, DEFAULT_CONVERSATION)?;
-    if target.exists() {
-        return Ok(());
-    }
-    fs::create_dir_all(target.parent().context("conversation file has a folder")?)?;
-    fs::rename(&legacy, &target)
-        .with_context(|| format!("moving {} into {}", legacy.display(), target.display()))
-}
-
 /// The branch's conversations, most recently written first.
 pub fn list(project_root: &Path, branch_id: &str) -> Result<Vec<ConversationSummary>> {
-    migrate_single_transcript(project_root, branch_id)?;
     let dir = branch_dir(project_root, branch_id)?;
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -199,7 +178,6 @@ fn clean_title(raw: &str) -> String {
 
 /// A conversation's saved transcript; empty when none was saved. Unreadable lines are skipped.
 pub fn load(project_root: &Path, branch_id: &str, conversation_id: &str) -> Result<Vec<Value>> {
-    migrate_single_transcript(project_root, branch_id)?;
     let path = conversation_file(project_root, branch_id, conversation_id)?;
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -222,7 +200,6 @@ pub fn save(
     title: Option<&str>,
     messages: &[Value],
 ) -> Result<()> {
-    migrate_single_transcript(project_root, branch_id)?;
     let path = conversation_file(project_root, branch_id, conversation_id)?;
     if messages.is_empty() {
         return delete(project_root, branch_id, conversation_id);
@@ -284,7 +261,6 @@ fn read_stored_title(path: &Path) -> String {
 
 /// Removes a conversation (a missing one is not an error), and the branch folder once empty.
 pub fn delete(project_root: &Path, branch_id: &str, conversation_id: &str) -> Result<()> {
-    migrate_single_transcript(project_root, branch_id)?;
     let path = conversation_file(project_root, branch_id, conversation_id)?;
     match fs::remove_file(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -414,28 +390,6 @@ mod tests {
         let title = &listed.iter().find(|c| c.id == "c-c").unwrap().title;
         assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
         assert!(title.ends_with('…'));
-    }
-
-    #[test]
-    fn a_single_branch_transcript_becomes_the_default_conversation() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let sessions = tmp.path().join(SESSIONS_DIR);
-        fs::create_dir_all(&sessions).unwrap();
-        fs::write(
-            sessions.join("main.jsonl"),
-            "{\"role\":\"user\",\"content\":\"旧的对话\"}\n",
-        )
-        .unwrap();
-
-        let listed = list(tmp.path(), "main").unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, DEFAULT_CONVERSATION);
-        assert_eq!(listed[0].title, "旧的对话");
-        assert!(!sessions.join("main.jsonl").exists(), "moved, not copied");
-        assert_eq!(
-            load(tmp.path(), "main", DEFAULT_CONVERSATION).unwrap(),
-            vec![json!({ "role": "user", "content": "旧的对话" })]
-        );
     }
 
     #[test]

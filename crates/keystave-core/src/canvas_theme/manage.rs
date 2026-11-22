@@ -102,8 +102,7 @@ pub fn rename_theme_in_ks_dir(
     .to_yaml("# Canvas theme renamed in the Keystave settings panel (schema 1, docs/modules/canvas-themes.md).\n")?;
     let file = format!(".keystave/themes/{to}.yml");
     let mut diagnostics = Vec::new();
-    let layer = parse_layer(&body, to, &file, CanvasThemeSource::Vault, &mut diagnostics)?
-        .ok_or_else(|| "the renamed theme is not a schema 1 file".to_string())?;
+    let layer = parse_layer(&body, to, &file, CanvasThemeSource::Vault, &mut diagnostics)?;
     vault.remove(from);
     vault.insert(layer.id.clone(), layer.clone());
     resolve_layer(&layer, &builtin_layers(&mut Vec::new()), &vault)?;
@@ -186,15 +185,9 @@ mod tests {
     }
 
     #[test]
-    fn renaming_moves_the_file_and_upgrades_a_legacy_one() {
+    fn renaming_moves_the_file_and_updates_its_id_and_name() {
         let tmp = TempDir::new().expect("tempdir");
-        let dir = themes_dir(tmp.path());
-        fs::create_dir_all(&dir).expect("dir");
-        fs::write(
-            dir.join("blueprint_cad.yml"),
-            "id: \"blueprint_cad\"\nname: \"Architectural Blueprint\"\nbackground_color: \"#0F2537\"\npositive_edge_color: \"#38BDF8\"\n",
-        )
-        .expect("write");
+        save(tmp.path(), "blueprint_cad", "sky");
         let renamed = rename_vault_theme(
             tmp.path(),
             "blueprint_cad",
@@ -208,14 +201,10 @@ mod tests {
         assert!(renamed.ends_with("blueprint.yml"));
         assert_eq!(files(tmp.path()), ["blueprint.yml"]);
         let catalog = CanvasThemeCatalog::load(tmp.path());
-        assert!(
-            catalog.diagnostics.is_empty(),
-            "no legacy warning: {:?}",
-            catalog.diagnostics
-        );
+        assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
         let blueprint = catalog.get("blueprint").expect("renamed");
         assert_eq!(blueprint.name.zh, "工程蓝图");
-        assert_eq!(blueprint.token("accent.primary"), "#38BDF8");
+        assert_eq!(blueprint.token("accent.primary"), "#7AA2F7");
         assert_eq!(blueprint.modules.backdrop3d, "topo", "still extends sky");
     }
 
@@ -228,7 +217,6 @@ mod tests {
         for (from, to, expected) in [
             ("night", "dusk", "already exists"),
             ("night", "cosmos", "built-in"),
-            ("night", "glass", "built-in"),
             ("night", "Night", "lower-case"),
             ("night", "night-2", "`night-blue`"),
             ("nope", "x", "not a theme file"),

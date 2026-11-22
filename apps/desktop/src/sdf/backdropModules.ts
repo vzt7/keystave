@@ -68,50 +68,6 @@ const TOPO_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, fl
   col += KS_PAL(6) * max(aaLine(g.x, 0.0), aaLine(g.y, 0.0)) * 0.018 * gridFade * (1.0 - horizonMix) * ksPatternFade(wPos, gratStep);
 }`;
 
-// 天空浮岛 Celestial Sky (before it became the contour map): dusk-slate cloud-sea terraces with jade breeze filaments.
-const CLOUDSEA_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
-  // ── THEME 1: CELESTIAL SKY (天空浮岛 · Calibrated Twilight Cloud-Sea Terraces & Breeze Filaments) ──
-  col = KS_PAL(0);
-  horizonCol = KS_PAL(1);
-
-  // Sculpted 3D Topographic Cloud-Sea Terraces appear only outside the Intra-Island Clear Zone (islandClearMask)
-  float waveHarmonic = sin(wPos.x * 0.0055 + u_time * 0.16) * 16.0 + cos(wPos.y * 0.0055 - u_time * 0.13) * 16.0;
-  float field = (u_slabCount > 0) ? (max(0.0, dSmoothArch) + waveHarmonic) : ((wPos.x + wPos.y) * 0.35 + waveHarmonic);
-  float stepPitch = 84.0;
-  float terraceIdx = clamp(floor(field / stepPitch), 0.0, 8.0);
-  float terraceFract = fract(field / stepPitch);
-  float contourDist = min(terraceFract, 1.0 - terraceFract) * stepPitch;
-  float contourLine = aaLine(contourDist, 0.38);
-  float terraceLipShadow = exp(-terraceFract * 6.0) * 0.12;
-
-  vec3 cloudShelfNear = KS_PAL(2);
-  vec3 cloudShelfFar = KS_PAL(3);
-  vec3 shelfCol = mix(cloudShelfNear, cloudShelfFar, terraceIdx / 8.0);
-  shelfCol *= (1.0 - terraceLipShadow);
-  col = mix(col, shelfCol, 0.68 * (1.0 - horizonMix * 0.6) * islandClearMask);
-
-  // Delicate twilight celadon-gold contour rims in outer sky basin only
-  float contourFade = (1.0 - terraceIdx / 9.0) * (1.0 - horizonMix * 0.8) * islandClearMask;
-  col += mix(KS_PAL(4), KS_PAL(5), 0.4) * contourLine * 0.095 * contourFade;
-
-  // Linear diagonal wind-breeze filaments drifting across the outer sky basin (gridFade includes islandClearMask)
-  float windCoordY = (wPos.y - wPos.x * 0.42);
-  float windLane = abs(fract(windCoordY / 176.0 + 0.5) - 0.5) * 176.0;
-  float windLine = aaLine(windLane, 0.32);
-  float windPacket = pow(0.5 + 0.5 * sin((wPos.x + wPos.y * 0.42) * 0.009 - u_time * 1.4 + floor(windCoordY / 176.0) * 2.3), 8.0);
-  col += KS_PAL(6) * windLine * windPacket * 0.13 * gridFade;
-
-  // Subtle twilight luminous motes in outer periphery only
-  col += evalCrispWorldStars(
-    wPos + vec2(u_time * 6.0, -u_time * 3.0),
-    210.0,
-    0.20,
-    u_time,
-    KS_PAL(7),
-    KS_PAL(8)
-  ) * 0.45 * islandClearMask;
-}`;
-
 // 赛博夜城 Cyber Metropolis: a night city plan seen from far above. Avenues and streets in faint violet over
 // a district glow that changes only across whole districts; no packets, vias or lit plates, since anything
 // that moves or blinks on the floor would compete with the edges.
@@ -131,36 +87,6 @@ const MOTHERBOARD_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizon
   float street = max(aaLine(st.x, 0.0), aaLine(st.y, 0.0));
   col += KS_PAL(3) * avenue * 0.044 * gridFade * ksPatternFade(wPos, avenueStep);
   col += KS_PAL(2) * street * 0.018 * gridFade * ksPatternFade(wPos, streetStep);
-}`;
-
-// Night-water basin with sandstone joints and turquoise caustics (Monument Oasis before it became a dry court).
-const BASIN_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
-  // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Calibrated Nocturnal Oasis Basin & Shimmering Stone Joints) ──
-  col = KS_PAL(0);
-  horizonCol = KS_PAL(1);
-
-  float stonePitch = 144.0;
-  vec2 stoneCell = floor(wPos / stonePitch + 0.5);
-  vec2 stoneDist = abs(fract(wPos / stonePitch + 0.5) - 0.5) * stonePitch;
-  float stoneJoint = max(aaLine(stoneDist.x, 0.0), aaLine(stoneDist.y, 0.0));
-  float diagJoint = aaLine(abs(stoneDist.x + stoneDist.y - 32.0), 0.35) * step(stoneDist.x + stoneDist.y, 36.0);
-
-  // Gentle directional water-caustic shimmer gliding across submerged stone joints
-  float causticWave = 0.5 + 0.5 * sin((wPos.x * 0.011 + wPos.y * 0.009) - u_time * 1.2 + hash21(stoneCell) * 3.14);
-  float causticGlint = pow(causticWave, 4.0);
-
-  col += KS_PAL(2) * (stoneJoint * 0.040 + diagJoint * 0.06) * gridFade;
-  col += KS_PAL(3) * stoneJoint * causticGlint * 0.08 * gridFade;
-
-  // Subtle drifting warm golden oasis dust motes
-  col += evalCrispWorldStars(
-    wPos + vec2(u_time * 4.0, -u_time * 4.5),
-    200.0,
-    0.22,
-    u_time,
-    KS_PAL(4),
-    KS_PAL(5)
-  ) * 0.52 * islandClearMask;
 }`;
 
 // 砂岩石庭 Sandstone Court: a honed sandstone floor. A slow mottle between two stone tones, and large
@@ -211,22 +137,6 @@ export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
     ],
   },
   {
-    id: "cloudsea",
-    slot: "backdrop3d",
-    chunk: { key: "backdrop.cloudsea", glsl: CLOUDSEA_GLSL },
-    palette: [
-      { key: "floor", label: FLOOR, color: [0.046, 0.074, 0.124] },
-      { key: "horizon", label: HORIZON, color: [0.03, 0.05, 0.09] },
-      entry("shelfNear", "近处云层", "Near cloud shelf", [0.07, 0.112, 0.176]),
-      entry("shelfFar", "远处云层", "Far cloud shelf", [0.04, 0.066, 0.11]),
-      entry("contourCool", "等高线冷色", "Contour cool", [0.28, 0.68, 0.64]),
-      entry("contourWarm", "等高线暖色", "Contour warm", [0.78, 0.66, 0.42]),
-      entry("wind", "风带", "Breeze", [0.36, 0.8, 0.56]),
-      entry("starA", "微光 A", "Motes A", [0.38, 0.84, 0.76]),
-      entry("starB", "微光 B", "Motes B", [0.92, 0.78, 0.48]),
-    ],
-  },
-  {
     id: "topo",
     slot: "backdrop3d",
     chunk: { key: "backdrop.topo", glsl: TOPO_GLSL },
@@ -251,19 +161,6 @@ export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
       entry("plateSeam", "大道", "Avenues", [0.54, 0.44, 1.0]),
       entry("glowA", "街区光 A", "District glow A", [0.5, 0.36, 1.0]),
       entry("glowB", "街区光 B", "District glow B", [0.0, 0.74, 1.0]),
-    ],
-  },
-  {
-    id: "basin",
-    slot: "backdrop3d",
-    chunk: { key: "backdrop.basin", glsl: BASIN_GLSL },
-    palette: [
-      { key: "floor", label: FLOOR, color: [0.034, 0.09, 0.096] },
-      { key: "horizon", label: HORIZON, color: [0.018, 0.05, 0.056] },
-      entry("joint", "石缝", "Stone joints", [0.52, 0.42, 0.28]),
-      entry("caustic", "水光", "Caustics", [0.14, 0.56, 0.58]),
-      entry("moteA", "微尘 A", "Motes A", [0.96, 0.76, 0.36]),
-      entry("moteB", "微尘 B", "Motes B", [0.28, 0.84, 0.78]),
     ],
   },
   {

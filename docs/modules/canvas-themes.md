@@ -1,7 +1,7 @@
 # Canvas Theme System
 
 - **Owns**: `crates/keystave-core/src/canvas_theme.rs` and [`canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme), [`src/sdf/`](../../apps/desktop/src/sdf) (except `nodeForms.ts`), `src/canvasStyleTypes.ts`, `workbench/settings/themeDraftModel.ts`, `themeSettings.ts`
-- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, former ids, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (slab decks, calm background)
+- **Tests**: the `canvas_theme` unit tests in `keystave-core`; [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs) (switch time, persistence, live vault themes); the canvas theme, theme settings and style module tests in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts) (slab decks, calm background)
 - **Related**: [`host-and-ipc.md`](../architecture/host-and-ipc.md) §3 (theme command payloads); [`plugin-kernel.md`](plugin-kernel.md) (`canvas.style` slot); [`domain-modes.md`](domain-modes.md) (layer `mesh_shape`); [`timeline-and-what-if.md`](timeline-and-what-if.md) §5.1 (branch colors); [`DESIGN.md`](../../DESIGN.md) (HUD chrome); [`canvas.md`](canvas.md) (the render passes that read a `FrameTheme`)
 
 A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and what-if branch colors. Themes are data files (five built-ins plus the vault's `.keystave/themes/*.yml`) that the host resolves into a catalog; the HUD reads colors from the resolved theme and draws with the bundled style modules it names.
@@ -9,7 +9,7 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 ## 1. Rules
 
 1. Built-in values are written only in `crates/keystave-core/assets/canvas-themes/*.yml`. The HUD copy `builtinThemes.generated.ts` is generated from them (`KEYSTAVE_WRITE_GENERATED=1 cargo test -p keystave-core canvas_theme`); the same test fails when it is stale.
-2. Never branch on a theme id in render code: passes read a `FrameTheme`, other HUD code uses `themeRegistry.ts`, Rust converts with `VisualTheme::from_canvas_theme`. `workbench.test.ts` fails on a theme id literal (`cosmos`, `metropolis`, `oasis` or a former id) outside `workbench/canvas/theme/`.
+2. Never branch on a theme id in render code: passes read a `FrameTheme`, other HUD code uses `themeRegistry.ts`, Rust converts with `VisualTheme::from_canvas_theme`. `workbench.test.ts` fails on a theme id literal (`cosmos`, `metropolis`, `oasis`) outside `workbench/canvas/theme/`.
 3. Theme files are data: tokens are strictly parsed colors and numbers, so a file cannot carry CSS or markup, and module ids resolve only against bundled modules. Never load theme or module code from the vault or a URL.
 4. Status colors are fixed, not tokens: `falsified` `#F43F5E`, `stale` `#F59E0B`, dimmed `#52525B`. Accent and branch colors are validated against them (§6.2), so no theme can make a stale node and a what-if branch look alike.
 5. Loading never fails: a broken file becomes a diagnostic and the built-in it would replace stays. The HUD maps an unknown theme id to the default theme (`studio`) and an unknown module id to the default theme's module.
@@ -30,7 +30,7 @@ A canvas theme is the art direction of the 2D / 3D graph canvas: ground, grid, t
 [`workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme) is the only HUD folder that names a theme:
 - `applySnapshotToWorkspace` installs the snapshot's catalog through `applyCanvasThemeCatalog` (once per `revision`) and, when a file failed to load, toasts the first error (`theme.loadError`). `computeSnapshotUiDigest` includes the `revision`, so a theme file edit alone re-syncs the HUD. Before the first snapshot the generated built-ins stand in.
 - Whenever the catalog or the style registry changes, module ids and params are re-checked: an id this build lacks falls back to the default theme's module (else the slot's first) and drops that slot's params; bad params are dropped or clamped (§5.6). Each adds a warning to `getCanvasThemeDiagnostics()`.
-- `getCanvasTheme(id)` accepts a current or former id; `listCanvasThemes()` / `nextCanvasThemeId()` give the toolbar and cycle order (built-ins, then vault-only themes by id).
+- `getCanvasTheme(id)` returns the theme or the default; `listCanvasThemes()` / `nextCanvasThemeId()` give the toolbar and cycle order (built-ins, then vault-only themes by id).
 
 ### 2.3 How the canvas reads a theme
 
@@ -71,13 +71,13 @@ A vault theme lists only what it changes; the built-in presets are complete exam
 # <vault>/.keystave/themes/my-night.yml
 schema: 1
 id: my-night
-extends: cosmos            # a former id such as `maquette` works too
+extends: cosmos
 name: { zh: 我的夜色, en: My Night }    # or a single string
 tokens:
   accent.primary: "#7AA2F7"
   caption.pillStroke: "rgba(122, 162, 247, 0.30)"
 modules:                   # module ids per slot: §5.1
-  backdrop3d: basin
+  backdrop3d: flagstone
   territory3d: carbon
   edge: ribbon
   card: { use: outline, params: { radius: 2 } }   # params: §5.6
@@ -109,14 +109,6 @@ An entry may also be `{ params: {...} }` to tune the module the theme inherits. 
 
 `DERIVED_TOKENS` fills a derived token a file leaves out. Not tokens: the status colors (rule 4); edge colors (positive edges follow their nodes, negative and dimmed ones the status colors; the look is the `edge` module); the particle speed (`EDGE_PARTICLE_SPEED`, shared so particles do not jump during a switch). Module-specific looks are module params (§5.6).
 
-A file may still carry the retired `fx` (bloom, depth of field): it loads with a warning, no canvas pass ever drew it, and saving the theme drops it.
-
-### 4.4 Legacy files and id aliases
-
-- **Legacy files** (schema-less, from older `Vault::init` versions): a byte-identical copy of a `LEGACY_V0_THEME_TEMPLATES` entry is skipped. An edited one is migrated in memory with a warning: `background_color` → `canvas.ground`; its bloom, depth of field and edge colors are dropped. With a built-in's id it `extends` that built-in; with its own id it `extends` the built-in with the nearest ground in OKLab and takes `positive_edge_color` as `accent.primary` if that passes §6.2.
-- **Id aliases** (`THEME_ID_ALIASES`): `maquette` → `cosmos`, `glass` → `sky`, `tabletop` → `metropolis`, `terrain` → `oasis`. `canonical_canvas_theme_id` maps them wherever an id is read: catalog lookup (so `default_theme` and `set_visual_theme`), `extends`, and a vault file's own `id` (with a rename warning).
-- `ResolvedCanvasTheme.aliases` lets the HUD's `getCanvasTheme` accept them too. `set_visual_theme` replies with the current id; `config.toml` keeps a former id until the next switch.
-
 ## 5. Style Modules
 
 A theme names one module per slot; slots combine freely. A file without `edge`, `backdrop2d` or `card` gets `filament`, `dots` or `obsidian` (`MODULE_DEFAULTS`).
@@ -125,18 +117,18 @@ A theme names one module per slot; slots combine freely. A file without `edge`, 
 
 | Slot | Drawn by (fallback) | Built-in modules | Source |
 | :--- | :--- | :--- | :--- |
-| `backdrop3d` | WebGL2 world floor (flat `canvas.ground`) | `starchart`, `topo`, `motherboard`, `flagstone`, `dotgrid`; `cloudsea`, `basin` (former `sky`, `oasis` floors, still animated) | [`backdropModules.ts`](../../apps/desktop/src/sdf/backdropModules.ts) |
+| `backdrop3d` | WebGL2 world floor (flat `canvas.ground`) | `starchart`, `topo`, `motherboard`, `flagstone`, `dotgrid` | [`backdropModules.ts`](../../apps/desktop/src/sdf/backdropModules.ts) |
 | `territory3d` | WebGL2 slab (Canvas2D island in `surface.wall*` / `surface.deck*`) | `indigo`, `slate`, `carbon`, `sandstone`, `graphite`: one `territory.plinth` chunk, five `SdfSlabStyle`s | `territoryModules.ts` |
-| `sculpture3d` | WebGL2 node sculptures (`mesh_family`) | `orrery`, `terrace`, `mainframe`, `obelisk`, `plaster`; `cloud` (former `sky` pedestal) | `sculptureModules.ts` |
+| `sculpture3d` | WebGL2 node sculptures (`mesh_family`) | `orrery`, `terrace`, `mainframe`, `obelisk`, `plaster` | `sculptureModules.ts` |
 | `mesh_family` | Canvas2D meshes without WebGL2 | `plaster`, `frosted`, `boardgame`, `contour` | [`meshes3d.ts`](../../apps/desktop/src/meshes3d.ts) |
-| `territory_props` | 3D corner scenery (GL card pass, else Canvas2D) | `astrolabe`, `survey`, `helipad`, `courtyard`, `none`; `bonsai` (former `sky` props) | `sandboxProps3d.ts` |
+| `territory_props` | 3D corner scenery (GL card pass, else Canvas2D) | `astrolabe`, `survey`, `helipad`, `courtyard`, `none` | `sandboxProps3d.ts` |
 | `edge` | 2D and 3D edges | `filament` `{0, 0, 1, comet}`, `ribbon` `{6, 0.14, 0.85, comet}`, `packet` `{0, 0, 0.8, packet}` (packets only on highlighted edges, §2.5), `solid` `{0, 0, 1.1, none}` as `{ ribbonWidth, ribbonAlpha, coreWidth, particle }` | `edgeStyles.ts` |
 | `backdrop2d` | 2D ground | `dots` `{dots, 22, 1.2}`, `lines` `{lines, 44, 0.8}`, `plain` `{none, 22, 1.2}` as `{ pattern, spacing, size }` | `backdrop2dStyles.ts` |
 | `card` | 2D node cards | `obsidian` `{7.5, 1, 0.11, 1}`, `outline` `{4, 0.55, 0.22, 0}` as `{ radius, bodyAlpha, borderAlpha, headerBand }` | `cardStyles.ts` |
 
 - Every built-in sculpture module draws the shared layer forms of §5.4 (`ksLayerForm`) on its own pedestal, and differs from the others only in that pedestal and its material; zones are `1` body, `2` lens (layer or status color), `3` fittings, `4` frame, `5` cowl, `6` mount. Every `mesh_family` draws the same fallback forms and only picks materials.
 - `edge` changes the positive wire, its translucent band and what travels along it; negative and what-if edges keep their dashes in every style. `backdrop2d` draws in `canvas.grid` on `canvas.ground`, world-locked, with the pitch doubled below 70% zoom and again below 35%. `card` takes its colors from `surface.card*`.
-- `sdf_world: <built-in id>` is shorthand for that world's three WebGL slots (`SDF_WORLD_PRESETS`, §7.2); explicit slot entries in the same file win. The former `sky` and `oasis` modules stay registered for vault themes that name them.
+- `sdf_world: <built-in id>` is shorthand for that world's three WebGL slots (`SDF_WORLD_PRESETS`, §7.2); explicit slot entries in the same file win.
 
 ### 5.2 Contract
 
@@ -179,7 +171,7 @@ A `modules` entry can carry params: `territory3d: { use: sandstone, params: { de
 
 | Slot | Params |
 | :--- | :--- |
-| `backdrop3d` | palette colors: `floor`, `horizon`, then `starchart`: `haze`, `majorGrid`, `crosshair`, `starA`, `starB`; `topo`: `lowland`, `upland`, `contour`, `indexContour`, `graticule`; `cloudsea`: `shelfNear`, `shelfFar`, `contourCool`, `contourWarm`, `wind`, `starA`, `starB`; `motherboard`: `subSeam`, `plateSeam`, `glowA`, `glowB`; `flagstone`: `flagA`, `flagB`, `joint`; `basin`: `joint`, `caustic`, `moteA`, `moteB`; `dotgrid`: `dot` |
+| `backdrop3d` | palette colors: `floor`, `horizon`, then `starchart`: `haze`, `majorGrid`, `crosshair`, `starA`, `starB`; `topo`: `lowland`, `upland`, `contour`, `indexContour`, `graticule`; `motherboard`: `subSeam`, `plateSeam`, `glowA`, `glowB`; `flagstone`: `flagA`, `flagB`, `joint`; `dotgrid`: `dot` |
 | `territory3d` | colors `top`, `topPrinciple`, `side`, `rim`, `rimPrinciple`; `patternWeight` 0–2, `deckOpacity` 0–1 |
 | `sculpture3d` | colors `bodyIdle`, `bodyEmphasis`, `sky`, `ground`; `roughness`, `metallic`, `subsurface` 0–1 |
 | `edge` | `ribbonWidth` 0–16, `ribbonAlpha` 0–1, `coreWidth` 0–3 |
@@ -193,11 +185,10 @@ Shader colors are linear values before tone mapping, written as hex with each ch
 
 ### 6.1 Resolution pipeline
 
-1. Parse the presets and vault files. Errors: unknown top-level keys, a second file with the same id, a non-slug module id, bad params. Warnings: unknown tokens and slots, the retired `fx`, an `i18n_key` in a vault file.
-2. Skip untouched legacy templates, migrate edited ones (§4.4).
-3. Resolve `extends` (at most 4 steps; a cycle or a missing parent is an error), merge tokens, modules and params, then fill `MODULE_DEFAULTS`, `SHARED_TOKEN_DEFAULTS` and `DERIVED_TOKENS`. `name` and `i18n_key` are not inherited; a theme without `name` is named by its id.
-4. Validate (§6.2). An error drops the theme with a diagnostic (a replaced built-in stays).
-5. Emit built-ins in order (each possibly replaced), then vault-only themes by id, with a content `revision` hash.
+1. Parse the presets and vault files. Errors: unknown top-level keys, a second file with the same id, a non-slug module id, bad params. Warnings: unknown tokens and slots, an `i18n_key` in a vault file.
+2. Resolve `extends` (at most 4 steps; a cycle or a missing parent is an error), merge tokens, modules and params, then fill `MODULE_DEFAULTS`, `SHARED_TOKEN_DEFAULTS` and `DERIVED_TOKENS`. `name` and `i18n_key` are not inherited; a theme without `name` is named by its id.
+3. Validate (§6.2). An error drops the theme with a diagnostic (a replaced built-in stays).
+4. Emit built-ins in order (each possibly replaced), then vault-only themes by id, with a content `revision` hash.
 
 ### 6.2 Validation rules
 
@@ -234,10 +225,10 @@ The HUD expands swatches with `themeBranchPalette(theme)`, so every branch color
 
 | Command | Theme behavior |
 | :--- | :--- |
-| `set_visual_theme` | Switches to any catalog id (a former id selects its renamed theme; unknown is an error) and writes a change to the primary root's `[vault] default_theme`, so it survives restarts and project switches |
-| `save_canvas_theme` | `CanvasThemeDraft { id, name, extends, tokens, modules, module_params }` ([`save.rs`](../../crates/keystave-core/src/canvas_theme/save.rs)). Refuses former ids, and a built-in id unless `extends` is that id. `extends` equal to `id` updates in place: laid over the existing file, which keeps its `extends`, tokens and fx (a slot switched to another module drops its old params); for a built-in without a file it writes an override. Checked as the loader will (warnings are errors), written normalized through a staging file and a rename, then reloaded and activated. A rejected draft writes nothing |
+| `set_visual_theme` | Switches to any catalog id (unknown is an error) and writes a change to the primary root's `[vault] default_theme`, so it survives restarts and project switches |
+| `save_canvas_theme` | `CanvasThemeDraft { id, name, extends, tokens, modules, module_params }` ([`save.rs`](../../crates/keystave-core/src/canvas_theme/save.rs)). Refuses a built-in id unless `extends` is that id. `extends` equal to `id` updates in place: laid over the existing file, which keeps its `extends` and tokens (a slot switched to another module drops its old params); for a built-in without a file it writes an override. Checked as the loader will (warnings are errors), written normalized through a staging file and a rename, then reloaded and activated. A rejected draft writes nothing |
 | `delete_canvas_theme` | Deletes the vault file ([`manage.rs`](../../crates/keystave-core/src/canvas_theme/manage.rs)); refuses a vault-only theme others extend. Deleting a built-in's override brings the built-in back; if the active theme is gone, the default becomes active |
-| `rename_canvas_theme` | Moves the file to `<new_id>.yml`, optionally with a new `{ zh, en }` name, rewritten as schema 1 (comments are lost). Refuses a built-in's override, a built-in, former or taken `new_id`, and a theme others extend. The active theme follows |
+| `rename_canvas_theme` | Moves the file to `<new_id>.yml`, optionally with a new `{ zh, en }` name, rewritten as schema 1 (comments are lost). Refuses a built-in's override, a built-in or taken `new_id`, and a theme others extend. The active theme follows |
 
 After each write the catalog reloads at once. Snapshots carry `active_theme_id` and the full `canvas_theme_catalog`, so the HUD can dissolve from any theme.
 
@@ -246,7 +237,7 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 - **Action bar** `#canvas-theme-action-bar`: active name, a badge (`内置预设`, `内置预设 · 已修改` or `自定义主题`), `恢复默认` / `Restore default` (overridden built-in only: confirms through `#ks-action-confirm-modal`, then deletes the override), `编辑当前主题` / `Edit current theme`, `新建主题`.
 - **Customize panel** `#canvas-theme-customize`, hidden until opened. Edit mode fills the active theme and saves to its own id. Create mode shows `新主题名称` / `New theme name` and `复制初始参数自` / `Copy initial settings from`, and fills the hidden file id with `suggestCustomThemeId` (ASCII slug of the name, else `<base>-custom`; `-2`, `-3`, ... when taken).
 - **Fields**: colors `accent.primary`, `canvas.ground`, `surface.card`; a select per slot (8); sliders for the two number tokens; a group per slot with rows cloned from `#theme-param-row-template` for each `listModuleParamSpecs` entry, so a new param needs no markup. A custom vault theme in edit mode also gets `#theme-custom-manage` (rename the file id or delete, each behind an inline confirmation).
-- **Save**: `buildCanvasThemeDraft` checks the name (1–40 characters) and id (`THEME_ID`), refuses other built-in ids and former ids, and keeps only what differs from the base (for a newly chosen module, what differs from its own values). Host errors show in `#theme-custom-status`.
+- **Save**: `buildCanvasThemeDraft` checks the name (1–40 characters) and id (`THEME_ID`), refuses other built-in ids, and keeps only what differs from the base (for a newly chosen module, what differs from its own values). Host errors show in `#theme-custom-status`.
 
 ## 7. Built-in Themes
 
@@ -265,13 +256,13 @@ After each write the catalog reloads at once. Snapshots carry `active_theme_id` 
 
 ### 7.2 Themes
 
-| Id (former) | Name | `canvas.ground` | `accent.primary` | `surface.card` | backdrop3d / territory3d / sculpture3d | mesh / props | edge |
+| Id | Name | `canvas.ground` | `accent.primary` | `surface.card` | backdrop3d / territory3d / sculpture3d | mesh / props | edge |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `studio`, default | 石墨工作台 Graphite Studio | `#0E0E10` graphite | `#E8E4DA` ivory, achromatic | `#151518` | `dotgrid` / `graphite` / `plaster` | `plaster` / `none` | `solid` |
-| `cosmos` (`maquette`) | 深空星图 Deep Cosmos | `#0B0E15` indigo tint | `#5AB8F5` sky blue, 240° | `#11151D` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` |
-| `sky` (`glass`) | 等高线图 Contour Map | `#071213` petrol tint | `#5CCB8F` jade, 157° | `#0D191A` | `topo` / `slate` / `terrace` | `frosted` / `survey` | `ribbon` |
-| `metropolis` (`tabletop`) | 赛博夜城 Cyber Metropolis | `#0F0D15` violet tint | `#8F7CFF` violet, 287° | `#16141D` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` |
-| `oasis` (`terrain`) | 砂岩石庭 Sandstone Court | `#130F0C` warm stone tint | `#2CC5B8` verdigris, 186° | `#1A1613` | `flagstone` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` |
+| `cosmos` | 深空星图 Deep Cosmos | `#0B0E15` indigo tint | `#5AB8F5` sky blue, 240° | `#11151D` | `starchart` / `indigo` / `orrery` | `plaster` / `astrolabe` | `filament` |
+| `sky` | 等高线图 Contour Map | `#071213` petrol tint | `#5CCB8F` jade, 157° | `#0D191A` | `topo` / `slate` / `terrace` | `frosted` / `survey` | `ribbon` |
+| `metropolis` | 赛博夜城 Cyber Metropolis | `#0F0D15` violet tint | `#8F7CFF` violet, 287° | `#16141D` | `motherboard` / `carbon` / `mainframe` | `boardgame` / `helipad` | `packet` |
+| `oasis` | 砂岩石庭 Sandstone Court | `#130F0C` warm stone tint | `#2CC5B8` verdigris, 186° | `#1A1613` | `flagstone` / `sandstone` / `obelisk` | `contour` / `courtyard` | `solid` |
 
 Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and takes the shared base. The 3D worlds (floor patterns show only outside the islands; every theme draws the §5.4 forms):
 - **`studio`**: flat graphite floor with a dot grid that fades out when zoomed far out, and graphite plinths, closest to the HUD chrome; no corner props. Matte plaster forms on a plain round plate.
@@ -301,7 +292,7 @@ Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and 
 
 | File / folder | Responsibility |
 | :--- | :--- |
-| [`canvas_theme.rs`](../../crates/keystave-core/src/canvas_theme.rs) | Parsing, legacy migration, aliases, `extends`, validation, branch palette, `CanvasThemeCatalog`, `themes_dir_signature` |
+| [`canvas_theme.rs`](../../crates/keystave-core/src/canvas_theme.rs) | Parsing, `extends`, validation, branch palette, `CanvasThemeCatalog`, `themes_dir_signature` |
 | `canvas_theme/color.rs`, `params.rs` | OKLab math, contrast, `auto_branch_hues`; module param grammar |
 | `canvas_theme/save.rs`, `manage.rs` | `save_vault_theme`, `delete_vault_theme`, `rename_vault_theme` |
 | `assets/canvas-themes/*.yml` | The five built-in presets |

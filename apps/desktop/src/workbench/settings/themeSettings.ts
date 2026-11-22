@@ -630,7 +630,7 @@ export function wireCanvasThemeSettings(): void {
       if (panelState === "create" && !idTouched) {
         const idInput = byId<HTMLInputElement>("theme-custom-id");
         if (idInput) {
-          const existingIds = listCanvasThemes().flatMap((th) => [th.id, ...th.aliases]);
+          const existingIds = listCanvasThemes().map((th) => th.id);
           idInput.value = suggestCustomThemeId(target.value, base.id, existingIds);
         }
       }
@@ -659,7 +659,7 @@ export function wireCanvasThemeSettings(): void {
         const idInput = byId<HTMLInputElement>("theme-custom-id");
         if (nameInput) nameInput.value = currentName;
         if (idInput && !idTouched) {
-          const existingIds = listCanvasThemes().flatMap((th) => [th.id, ...th.aliases]);
+          const existingIds = listCanvasThemes().map((th) => th.id);
           idInput.value = suggestCustomThemeId(currentName, nextBase.id, existingIds);
         }
         syncCustomizeModeUi(nextBase);

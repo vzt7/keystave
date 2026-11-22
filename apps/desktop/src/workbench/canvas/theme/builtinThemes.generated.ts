@@ -10,7 +10,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "en": "Graphite Studio"
     },
     "i18n_key": "theme.studio",
-    "aliases": [],
     "source": "builtin",
     "tokens": {
       "accent.core": "#F6F3EC",
@@ -92,9 +91,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "en": "Deep Cosmos"
     },
     "i18n_key": "theme.cosmos",
-    "aliases": [
-      "maquette"
-    ],
     "source": "builtin",
     "tokens": {
       "accent.core": "#9DD3FA",
@@ -176,9 +172,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "en": "Contour Map"
     },
     "i18n_key": "theme.sky",
-    "aliases": [
-      "glass"
-    ],
     "source": "builtin",
     "tokens": {
       "accent.core": "#9FE3BE",
@@ -260,9 +253,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "en": "Cyber Metropolis"
     },
     "i18n_key": "theme.metropolis",
-    "aliases": [
-      "tabletop"
-    ],
     "source": "builtin",
     "tokens": {
       "accent.core": "#C0B4FF",
@@ -344,9 +334,6 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "en": "Sandstone Court"
     },
     "i18n_key": "theme.oasis",
-    "aliases": [
-      "terrain"
-    ],
     "source": "builtin",
     "tokens": {
       "accent.core": "#7FE0D6",

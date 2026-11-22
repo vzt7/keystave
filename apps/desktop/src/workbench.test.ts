@@ -3884,7 +3884,6 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const pinned = {
     studio: {
       i18n_key: "theme.studio",
-      aliases: [],
       source: "builtin",
       tokens: {
         "canvas.ground": "#0E0E10",
@@ -3914,7 +3913,6 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     },
     cosmos: {
       i18n_key: "theme.cosmos",
-      aliases: ["maquette"],
       source: "builtin",
       tokens: {
         "canvas.ground": "#0B0E15",
@@ -3944,7 +3942,6 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     },
     sky: {
       i18n_key: "theme.sky",
-      aliases: ["glass"],
       source: "builtin",
       tokens: {
         "canvas.ground": "#071213",
@@ -3974,7 +3971,6 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     },
     metropolis: {
       i18n_key: "theme.metropolis",
-      aliases: ["tabletop"],
       source: "builtin",
       tokens: {
         "canvas.ground": "#0F0D15",
@@ -4004,7 +4000,6 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     },
     oasis: {
       i18n_key: "theme.oasis",
-      aliases: ["terrain"],
       source: "builtin",
       tokens: {
         "canvas.ground": "#130F0C",
@@ -4049,13 +4044,13 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     "material.accentMix": "0.38",
   } as const;
   for (const theme of listCanvasThemes()) {
-    const { i18n_key, aliases, source, modules } = theme;
+    const { i18n_key, source, modules } = theme;
     const tokens: Record<string, string | null> = { ...theme.tokens };
     for (const [key, value] of Object.entries(sharedBase)) {
       assert.equal(tokens[key], value, `${theme.id} ${key}`);
       delete tokens[key];
     }
-    assert.deepEqual({ i18n_key, aliases, source, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
+    assert.deepEqual({ i18n_key, source, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
     assert.equal(theme.branch_palette.length, 6, `${theme.id} resolves 6 branch colors`);
     assert.deepEqual(theme.module_params, {}, `${theme.id} sets no module params`);
     assert.ok(i18n_key && I18N.zh[i18n_key] && I18N.en[i18n_key], `${theme.id} needs a display name in both languages`);
@@ -4068,11 +4063,6 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   assert.equal(nextCanvasThemeId("cosmos"), "sky");
   assert.equal(nextCanvasThemeId("studio"), "cosmos");
   assert.equal(nextCanvasThemeId("no-such-theme"), "studio");
-  // The ids from before the P4 rename still select their themes
-  assert.equal(getCanvasTheme("maquette").id, "cosmos");
-  assert.equal(getCanvasTheme("glass").id, "sky");
-  assert.equal(getCanvasTheme("tabletop").id, "metropolis");
-  assert.equal(getCanvasTheme("terrain").id, "oasis");
 
   // 3. The static toolbar droplist (PIT-02: markup stays in index.html) lists the registry themes in order
   const optionIds = [...INDEX_HTML.matchAll(/data-theme-opt="([^"]+)"/g)].map((match) => match[1]);
@@ -4146,7 +4136,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const themeDir = path.join("workbench", "canvas", "theme");
   // (`sky` and `studio` are left out: they are also ordinary tone and label names.)
-  const idLiteral = /["'](cosmos|metropolis|oasis|maquette|glass|tabletop|terrain)["']/;
+  const idLiteral = /["'](cosmos|metropolis|oasis)["']/;
   for (const file of fs.readdirSync(srcDir, { recursive: true }).map(String)) {
     if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file.startsWith(themeDir)) continue;
     const match = fs.readFileSync(path.join(srcDir, file), "utf8").match(idLiteral);
@@ -4169,7 +4159,6 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     id: "my-night",
     name: { zh: "我的夜色", en: "My Night" },
     i18n_key: null,
-    aliases: [],
     source: "vault" as const,
     tokens: { ...cosmos.tokens, "accent.primary": "#7AA2F7" },
     // A module id from a newer build: the HUD keeps the theme and swaps in the default module
@@ -4196,7 +4185,6 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
       wb.currentLang = "en";
       assert.equal(getCanvasThemeLabel("my-night"), "My Night");
       assert.equal(getCanvasThemeLabel("sky"), "Contour Map");
-      assert.equal(getCanvasThemeLabel("glass"), "Contour Map", "a former id labels its renamed theme");
       wb.currentLang = "zh";
       assert.equal(getCanvasThemeLabel("my-night"), "我的夜色");
     } finally {
@@ -4335,15 +4323,14 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
     territory3d: { deckOpacity: 0.6 },
   });
 
-  // 3. Names, ids and built-in ids (current and former) are refused before any IPC
+  // 3. Names, ids and built-in ids are refused before any IPC
   const errorOf = (patch: Partial<typeof form>) =>
     buildCanvasThemeDraft({ ...form, ...patch }, cosmos, listCanvasThemes()).errorKey;
   assert.equal(errorOf({ name: "  " }), "themeCustom.errorName");
   assert.equal(errorOf({ id: "Night Desk" }), "themeCustom.errorId");
   assert.equal(errorOf({ id: "sky" }), "themeCustom.errorBuiltinId");
-  assert.equal(errorOf({ id: "glass" }), "themeCustom.errorBuiltinId");
   // 4. A vault base fills its name and id, and saving under that id updates it in place
-  const vaultBase = { ...cosmos, id: "night-desk", i18n_key: null, aliases: [], source: "vault" as const };
+  const vaultBase = { ...cosmos, id: "night-desk", i18n_key: null, source: "vault" as const };
   const vaultForm = themeDraftFormFromTheme(vaultBase, "Night Desk");
   assert.equal(vaultForm.id, "night-desk");
   assert.equal(vaultForm.name, "Night Desk");
@@ -4421,9 +4408,9 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
   ];
   const builtinBackdropCount = listSdfStyleModules("backdrop3d").length;
   const shaders = buildSdfFragmentShaders(allModules);
-  assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3, 4]);
   assert.deepEqual([...shaders.codes.territory3d.entries()], [["territory.plinth", 0]]);
-  assert.equal(shaders.codes.sculpture3d.size, 6);
+  assert.equal(shaders.codes.sculpture3d.size, 5);
   for (const source of [shaders.backdrop, shaders.slab, shaders.node]) {
     assert.ok(!source.includes("KS_FN") && !source.includes("/*KS_"), "every placeholder is filled");
   }
@@ -4539,10 +4526,10 @@ test("Module params: specs per slot, checks against the module, resolved styles 
   const spec = (slot: Parameters<typeof listModuleParamSpecs>[0], id: string, key: string) =>
     listModuleParamSpecs(slot, id).find((candidate) => candidate.key === key);
   assert.deepEqual(
-    listModuleParamSpecs("backdrop3d", "basin").map((candidate) => candidate.key),
-    ["floor", "horizon", "joint", "caustic", "moteA", "moteB"],
+    listModuleParamSpecs("backdrop3d", "flagstone").map((candidate) => candidate.key),
+    ["floor", "horizon", "flagA", "flagB", "joint"],
   );
-  assert.equal(spec("backdrop3d", "basin", "floor")?.defaultValue, tripleToHex([0.034, 0.09, 0.096]));
+  assert.equal(spec("backdrop3d", "flagstone", "floor")?.defaultValue, tripleToHex([0.0608, 0.0523, 0.0453]));
   assert.deepEqual(hexToTriple("#FF0033"), [1, 0, 0.2]);
   assert.deepEqual(spec("territory3d", "sandstone", "deckOpacity"), {
     key: "deckOpacity",
@@ -4584,7 +4571,6 @@ test("Module params: specs per slot, checks against the module, resolved styles 
     ...getCanvasTheme("oasis"),
     id: "dune",
     i18n_key: null,
-    aliases: [],
     source: "vault" as const,
     tokens: { ...getCanvasTheme("oasis").tokens, "motion.transitionSec": "1", "material.accentMix": "0.6" },
     modules: { ...getCanvasTheme("oasis").modules, sculpture3d: "nebula-stone", card: "outline" },
@@ -5247,7 +5233,7 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
   const baseSnap = {
     active_project_id: "proj-atlas-growth",
     active_dimension: "3d" as const,
-    active_theme_id: "maquette",
+    active_theme_id: "cosmos",
     active_branch_id: "main",
     show_what_if_overlay: false,
     scrubber_timestamp: null,
@@ -5955,7 +5941,7 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
       },
     ],
     active_dimension: "2d" as const,
-    active_theme_id: "maquette",
+    active_theme_id: "cosmos",
     active_branch_id: "what-if/delay-launch",
     show_what_if_overlay: true,
     scrubber_timestamp: null,
@@ -6961,7 +6947,7 @@ test("selected-node incident edge highlighting (2D & 3D) and 0-node territory ca
       active_project_id: "proj-zero-bounds",
       projects: [],
       active_dimension: "3d" as const,
-      active_theme_id: "maquette",
+      active_theme_id: "cosmos",
       active_branch_id: "main",
       show_what_if_overlay: true,
       scrubber_timestamp: null,

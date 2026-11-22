@@ -153,8 +153,8 @@ mod tests {
     #[test]
     fn entries_write_back_as_ids_or_use_and_params() {
         assert_eq!(
-            module_entry_yaml(Some("basin"), None),
-            serde_yaml::Value::from("basin")
+            module_entry_yaml(Some("flagstone"), None),
+            serde_yaml::Value::from("flagstone")
         );
         let set = params("deckOpacity: 0.4\n").expect("valid");
         let written =

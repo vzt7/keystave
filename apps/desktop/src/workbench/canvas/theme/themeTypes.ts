@@ -10,7 +10,7 @@ import type { NodeMeshFamilyId } from "../../../meshes3d.ts";
 export type { CanvasThemeBranchSwatch, CanvasThemeTokens };
 
 /** Built-in corner scenery (`drawTerritorySceneProps3D` in `sandboxProps3d.ts`); plugins can add more. */
-export const BUILTIN_TERRITORY_PROPS_IDS = ["astrolabe", "bonsai", "survey", "helipad", "courtyard", "none"] as const;
+export const BUILTIN_TERRITORY_PROPS_IDS = ["astrolabe", "survey", "helipad", "courtyard", "none"] as const;
 
 /** One module param from a theme file: a number, or a `#RRGGBB` color (`CanvasThemeParam` in Rust). */
 export type CanvasThemeParam = number | string;
@@ -58,8 +58,6 @@ export interface CanvasThemeManifest {
   readonly name: { readonly zh: string; readonly en: string };
   /** I18N key of the display name; built-in themes only. */
   readonly i18n_key: string | null;
-  /** Former ids that still select this theme (`maquette` for `cosmos`, ...). */
-  readonly aliases: readonly string[];
   readonly source: "builtin" | "vault";
   readonly tokens: CanvasThemeTokens;
   readonly modules: CanvasThemeModules;

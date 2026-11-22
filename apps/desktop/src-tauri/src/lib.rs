@@ -1368,10 +1368,6 @@ mod tests {
                 .expect("ipc 4");
             assert_eq!(r4["theme_id"], theme_id);
         }
-        let r4 = bridge
-            .dispatch_ipc_command("set_visual_theme", json!({ "theme_id": "glass" }))
-            .expect("ipc 4 with a former id");
-        assert_eq!(r4["theme_id"], "sky");
 
         let saved = bridge
             .dispatch_ipc_command(

@@ -280,27 +280,6 @@ fn theme_choice_survives_restart_and_project_switch() {
 }
 
 #[test]
-fn former_theme_ids_select_the_renamed_themes() {
-    let tmp = TempDir::new().expect("tempdir");
-    Vault::init(tmp.path()).expect("init vault");
-    // A config written before the rename keeps its theme.
-    Vault::write_default_theme_to_root(tmp.path(), "glass").expect("write old id");
-    let mut wb = WorkbenchController::new(Vault::open(tmp.path()).expect("open"), 640, 360)
-        .expect("init workbench");
-    assert_eq!(wb.view.theme.id, "sky");
-
-    let sw = wb.set_visual_theme("terrain").expect("switch by former id");
-    assert_eq!(sw.theme_id, "oasis");
-    assert_eq!(sw.frame.active_theme_id, "oasis");
-    let reopened = Vault::open(tmp.path()).expect("reopen vault");
-    assert_eq!(
-        reopened.config().vault.default_theme,
-        "oasis",
-        "the next save stores the current id"
-    );
-}
-
-#[test]
 fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
     let tmp = TempDir::new().expect("tempdir");
     let vault = Vault::init(tmp.path()).expect("init vault");
@@ -316,7 +295,7 @@ fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
 
     let night = |accent: &str, name: &str| {
         format!(
-            "schema: 1\nid: my-night\nextends: maquette\nname: {name}\ntokens:\n  accent.primary: \"{accent}\"\n"
+            "schema: 1\nid: my-night\nextends: cosmos\nname: {name}\ntokens:\n  accent.primary: \"{accent}\"\n"
         )
     };
     std::fs::write(themes_dir.join("my-night.yml"), night("#7AA2F7", "Night"))

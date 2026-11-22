@@ -13,8 +13,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::templates;
-
 mod color;
 mod manage;
 mod params;
@@ -44,15 +42,6 @@ const BUILTIN_THEME_FILES: [(&str, &str); 5] = [
         include_str!("../assets/canvas-themes/metropolis.yml"),
     ),
     ("oasis", include_str!("../assets/canvas-themes/oasis.yml")),
-];
-
-/// The built-in ids before the P4 rename (`docs/modules/canvas-themes.md` §4.4). They stay valid
-/// wherever a theme id is read: `default_theme`, `set_visual_theme`, `extends` and vault file ids.
-const THEME_ID_ALIASES: [(&str, &str); 4] = [
-    ("maquette", "cosmos"),
-    ("glass", "sky"),
-    ("tabletop", "metropolis"),
-    ("terrain", "oasis"),
 ];
 
 /// Node status colors a theme accent or principle tier must not resemble (`docs/modules/canvas-themes.md` §6.2).
@@ -227,8 +216,6 @@ pub struct ResolvedCanvasTheme {
     pub name: CanvasThemeName,
     /// I18N key of the display name; built-in themes only.
     pub i18n_key: Option<String>,
-    /// Former ids that still select this theme (§4.4).
-    pub aliases: Vec<String>,
     pub source: CanvasThemeSource,
     pub tokens: BTreeMap<String, Option<String>>,
     pub modules: CanvasThemeModules,
@@ -345,13 +332,13 @@ impl CanvasThemeCatalog {
         Self::with_revision(themes, diagnostics)
     }
 
-    /// The theme with this id or former id.
+    /// The theme with this id.
     pub fn get(&self, id: &str) -> Option<&ResolvedCanvasTheme> {
-        let id = canonical_canvas_theme_id(id.trim());
+        let id = id.trim();
         self.themes.iter().find(|theme| theme.id == id)
     }
 
-    /// The theme with this id or former id, else the default theme, else the first theme.
+    /// The theme with this id, else the default theme, else the first theme.
     pub fn resolve_or_default(&self, id: &str) -> &ResolvedCanvasTheme {
         self.get(id)
             .or_else(|| self.get(DEFAULT_CANVAS_THEME_ID))
@@ -373,15 +360,6 @@ impl CanvasThemeCatalog {
             revision: format!("{:016x}", hasher.finish()),
         }
     }
-}
-
-/// The current id for `id`: a pre-P4 built-in id maps to the theme it was renamed to, any other id
-/// is returned unchanged.
-pub fn canonical_canvas_theme_id(id: &str) -> &str {
-    THEME_ID_ALIASES
-        .iter()
-        .find(|(former, _)| *former == id)
-        .map_or(id, |&(_, current)| current)
 }
 
 /// A cheap fingerprint of `<vault_root>/.keystave/themes/` (names, sizes, modification times), so
@@ -452,9 +430,6 @@ struct ThemeFileV1 {
     tokens: BTreeMap<String, serde_yaml::Value>,
     #[serde(default)]
     modules: BTreeMap<String, ModuleEntryField>,
-    /// Bloom and depth of field from before the canvas drew neither: read so older files still load.
-    #[serde(default)]
-    fx: Option<serde_yaml::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -464,26 +439,14 @@ enum ThemeNameField {
     Localized { zh: String, en: String },
 }
 
-/// The pre-schema format `Vault::init` used to write (`background_color`, `positive_edge_color`, ...).
-#[derive(Debug, Deserialize)]
-struct LegacyThemeFileV0 {
-    id: String,
-    #[serde(default)]
-    name: Option<String>,
-    background_color: String,
-    #[serde(default)]
-    positive_edge_color: Option<String>,
-}
-
 fn builtin_layers(diagnostics: &mut Vec<CanvasThemeDiagnostic>) -> BTreeMap<String, ThemeLayer> {
     let mut layers = BTreeMap::new();
     for (id, raw) in BUILTIN_THEME_FILES {
         let file = format!("builtin:{id}.yml");
         match parse_layer(raw, id, &file, CanvasThemeSource::Builtin, diagnostics) {
-            Ok(Some(layer)) => {
+            Ok(layer) => {
                 layers.insert(layer.id.clone(), layer);
             }
-            Ok(None) => {}
             Err(message) => report(
                 diagnostics,
                 id,
@@ -544,7 +507,7 @@ fn ks_dir_layers(
             }
         };
         match parse_layer(&raw, &stem, &file, CanvasThemeSource::Vault, diagnostics) {
-            Ok(Some(layer)) => {
+            Ok(layer) => {
                 if layers.contains_key(&layer.id) {
                     report(
                         diagnostics,
@@ -557,7 +520,6 @@ fn ks_dir_layers(
                     layers.insert(layer.id.clone(), layer);
                 }
             }
-            Ok(None) => {}
             Err(message) => report(
                 diagnostics,
                 &stem,
@@ -570,26 +532,15 @@ fn ks_dir_layers(
     layers
 }
 
-/// Parses one file. `Ok(None)` is an untouched copy of a legacy template, which is skipped.
+/// Parses one schema 1 theme file.
 fn parse_layer(
     raw: &str,
     file_stem: &str,
     file: &str,
     source: CanvasThemeSource,
     diagnostics: &mut Vec<CanvasThemeDiagnostic>,
-) -> Result<Option<ThemeLayer>, String> {
-    let value: serde_yaml::Value =
-        serde_yaml::from_str(raw).map_err(|err| format!("not valid YAML: {err}"))?;
-    let is_legacy = value.get("schema").is_none() && value.get("background_color").is_some();
-    if is_legacy {
-        if templates::LEGACY_V0_THEME_TEMPLATES.contains(&raw) {
-            return Ok(None);
-        }
-        let legacy: LegacyThemeFileV0 = serde_yaml::from_value(value)
-            .map_err(|err| format!("not a valid legacy theme file: {err}"))?;
-        return migrate_legacy(legacy, file_stem, file, diagnostics).map(Some);
-    }
-    let parsed: ThemeFileV1 = serde_yaml::from_value(value)
+) -> Result<ThemeLayer, String> {
+    let parsed: ThemeFileV1 = serde_yaml::from_str(raw)
         .map_err(|err| format!("not a valid schema 1 theme file: {err}"))?;
     if parsed.schema != CANVAS_THEME_SCHEMA {
         return Err(format!(
@@ -598,7 +549,7 @@ fn parse_layer(
         ));
     }
     check_id(&parsed.id, file_stem)?;
-    let id = canonical_id_or_warn(&parsed.id, file, diagnostics);
+    let id = parsed.id;
     let mut warn = |message: String| {
         report(
             diagnostics,
@@ -703,13 +654,8 @@ fn parse_layer(
         }
         modules.insert(slot, module);
     }
-    if parsed.fx.is_some() {
-        warn("`fx` is no longer used: no canvas pass draws bloom or depth of field".to_string());
-    }
-    let extends = parsed
-        .extends
-        .map(|parent| canonical_canvas_theme_id(parent.trim()).to_string());
-    Ok(Some(ThemeLayer {
+    let extends = parsed.extends.map(|parent| parent.trim().to_string());
+    Ok(ThemeLayer {
         id,
         file: file.to_string(),
         source,
@@ -719,139 +665,7 @@ fn parse_layer(
         tokens,
         modules,
         module_params,
-    }))
-}
-
-/// How far a migrated legacy accent moves towards white for `accent.core` (the built-ins' ratio).
-const LEGACY_ACCENT_CORE_MIX: f64 = 0.4;
-
-/// Maps a modified legacy file onto schema 1, keeping the ground.
-///
-/// A file with a built-in's id (or former id) overrides that built-in. Its edge colors were the old
-/// offscreen wgpu renderer's, so only the ground changes. A file with its own id describes a whole
-/// theme: it extends the built-in whose ground is nearest (its modules paint the 3D world), the
-/// ground also sets the grid, and `positive_edge_color` becomes the accent when it stays clear of the
-/// status colors. `negative_edge_color` is always dropped: negative edges use the `falsified` color.
-fn migrate_legacy(
-    legacy: LegacyThemeFileV0,
-    file_stem: &str,
-    file: &str,
-    diagnostics: &mut Vec<CanvasThemeDiagnostic>,
-) -> Result<ThemeLayer, String> {
-    check_id(&legacy.id, file_stem)?;
-    let id = canonical_id_or_warn(&legacy.id, file, diagnostics);
-    let ground = check_token(
-        "canvas.ground",
-        TokenKind::Hex,
-        Some(legacy.background_color),
-    )?
-    .unwrap_or_default();
-    let mut tokens = BTreeMap::from([("canvas.ground".to_string(), Some(ground.clone()))]);
-
-    let overrides_builtin = BUILTIN_THEME_FILES
-        .iter()
-        .any(|(builtin, _)| *builtin == id);
-    let (parent, mapping) = if overrides_builtin {
-        (
-            id.clone(),
-            "`background_color` now sets `canvas.ground` and the edge colors were ignored"
-                .to_string(),
-        )
-    } else {
-        let parent = nearest_builtin_by_ground(&ground);
-        tokens.insert(
-            "canvas.grid".to_string(),
-            mix_hex(&ground, "#FFFFFF", GRID_GROUND_MIX),
-        );
-        let accent = match legacy.positive_edge_color.map(legacy_accent) {
-            Some(Ok(accent)) => {
-                tokens.insert(
-                    "accent.core".to_string(),
-                    mix_hex(&accent, "#FFFFFF", LEGACY_ACCENT_CORE_MIX),
-                );
-                tokens.insert("accent.primary".to_string(), Some(accent));
-                "`positive_edge_color` sets `accent.primary`".to_string()
-            }
-            Some(Err(why)) => format!("`positive_edge_color` was ignored ({why})"),
-            None => format!("the accent is `{parent}`'s"),
-        };
-        let mapping = format!(
-            "extends `{parent}` (the nearest ground), `background_color` sets `canvas.ground` and \
-             `canvas.grid`, {accent}, and `negative_edge_color` was ignored (negative edges use the \
-             `falsified` status color)"
-        );
-        (parent, mapping)
-    };
-    report(
-        diagnostics,
-        &id,
-        file,
-        CanvasThemeDiagnosticLevel::Warning,
-        format!(
-            "legacy theme file (no `schema`): {mapping}; rewrite it as a schema 1 file to silence \
-             this warning"
-        ),
-    );
-
-    let name = legacy.name.map(|text| CanvasThemeName {
-        zh: text.clone(),
-        en: text,
-    });
-    Ok(ThemeLayer {
-        id,
-        file: file.to_string(),
-        source: CanvasThemeSource::Vault,
-        extends: Some(parent),
-        name,
-        i18n_key: None,
-        tokens,
-        modules: BTreeMap::new(),
-        module_params: BTreeMap::new(),
     })
-}
-
-/// A legacy `positive_edge_color` as `accent.primary`, or why it cannot be one.
-fn legacy_accent(color: String) -> Result<String, String> {
-    let accent = check_token("accent.primary", TokenKind::Hex, Some(color))?.unwrap_or_default();
-    check_accent_separation(&accent)?;
-    Ok(accent)
-}
-
-/// The built-in whose `canvas.ground` is nearest to `ground` in OKLab (the first one on a tie).
-fn nearest_builtin_by_ground(ground: &str) -> String {
-    let layers = builtin_layers(&mut Vec::new());
-    let target = oklab(ground);
-    BUILTIN_THEME_FILES
-        .iter()
-        .filter_map(|(id, _)| {
-            let builtin_ground = layers.get(*id)?.tokens.get("canvas.ground")?.as_deref()?;
-            Some((delta_e(target?, oklab(builtin_ground)?), *id))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map_or(DEFAULT_CANVAS_THEME_ID, |(_, id)| id)
-        .to_string()
-}
-
-/// The canonical id for a file's `id`, with a warning when the file still uses a former id.
-fn canonical_id_or_warn(
-    id: &str,
-    file: &str,
-    diagnostics: &mut Vec<CanvasThemeDiagnostic>,
-) -> String {
-    let canonical = canonical_canvas_theme_id(id);
-    if canonical != id {
-        report(
-            diagnostics,
-            canonical,
-            file,
-            CanvasThemeDiagnosticLevel::Warning,
-            format!(
-                "theme `{id}` is now called `{canonical}`; the file still applies to it, rename it \
-                 to `{canonical}.yml` with `id: {canonical}`"
-            ),
-        );
-    }
-    canonical.to_string()
 }
 
 fn resolve_or_report(
@@ -985,11 +799,6 @@ fn resolve_layer(
             en: layer.id.clone(),
         }),
         i18n_key: layer.i18n_key.clone(),
-        aliases: THEME_ID_ALIASES
-            .iter()
-            .filter(|(_, current)| *current == layer.id)
-            .map(|(former, _)| (*former).to_string())
-            .collect(),
         source: layer.source,
         tokens,
         modules: CanvasThemeModules {
@@ -1322,7 +1131,7 @@ mod tests {
 
     const MY_NIGHT: &str = r##"schema: 1
 id: my-night
-extends: maquette
+extends: cosmos
 name: { zh: 我的夜色, en: My Night }
 tokens:
   accent.primary: "#7aa2f7"
@@ -1363,103 +1172,6 @@ modules:
             catalog.resolve_or_default("no-such-theme").id,
             DEFAULT_CANVAS_THEME_ID
         );
-    }
-
-    #[test]
-    fn untouched_legacy_files_are_skipped() {
-        let names = [
-            "maquette.yml",
-            "glass.yml",
-            "tabletop.yml",
-            "terrain.yml",
-            "tva_timeline.yml",
-            "blueprint_cad.yml",
-            "outer_wilds_stars.yml",
-        ];
-        let files: Vec<(&str, &str)> = names
-            .into_iter()
-            .zip(templates::LEGACY_V0_THEME_TEMPLATES)
-            .collect();
-        let tmp = vault_with(&files);
-        let catalog = CanvasThemeCatalog::load(tmp.path());
-        assert_eq!(catalog.themes, CanvasThemeCatalog::builtin().themes);
-        assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
-        assert_eq!(
-            CanvasThemeCatalog::load(TempDir::new().unwrap().path()).themes,
-            catalog.themes
-        );
-    }
-
-    #[test]
-    fn an_edited_legacy_file_is_migrated_over_its_builtin() {
-        let edited = templates::THEME_MAQUETTE_YML.replace("#121214", "#101820");
-        let tmp = vault_with(&[("maquette.yml", &edited)]);
-        let catalog = CanvasThemeCatalog::load(tmp.path());
-        let cosmos = catalog.resolve_or_default("maquette");
-        assert_eq!(
-            cosmos.id, "cosmos",
-            "the legacy id is a former id of cosmos"
-        );
-        assert_eq!(cosmos.source, CanvasThemeSource::Vault);
-        assert_eq!(cosmos.token("canvas.ground"), "#101820");
-        assert_eq!(
-            cosmos.token("accent.primary"),
-            "#5AB8F5",
-            "legacy edge colors are not mapped"
-        );
-        assert_eq!(
-            cosmos.token("surface.deck"),
-            "#161B25",
-            "the rest is inherited"
-        );
-        assert_eq!(
-            catalog.themes[1].id, "cosmos",
-            "an override keeps its built-in position"
-        );
-        assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "cosmos"
-            && d.level == CanvasThemeDiagnosticLevel::Warning
-            && d.message.contains("legacy")));
-    }
-
-    #[test]
-    fn a_legacy_file_with_its_own_id_extends_the_nearest_ground_and_keeps_its_accent() {
-        // Edited legacy v0 theme files with non-built-in ids.
-        let blueprint = "id: \"blueprint_cad\"\nname: \"Custom Architectural Blueprint\"\nbackground_color: \"#0F2537\"\npositive_edge_color: \"#38BDF8\"\nnegative_edge_color: \"#FB7185\"\n";
-        let timeline = "id: \"tva_timeline\"\nname: \"Custom Sacred Timeline\"\nbackground_color: \"#0A0B0E\"\npositive_edge_color: \"#F5A623\"\nnegative_edge_color: \"#FF3B30\"\n";
-        let tmp = vault_with(&[
-            ("blueprint_cad.yml", blueprint),
-            ("tva_timeline.yml", timeline),
-        ]);
-        let catalog = CanvasThemeCatalog::load(tmp.path());
-        let [blueprint, timeline, sky, studio] = ["blueprint_cad", "tva_timeline", "sky", "studio"]
-            .map(|id| {
-                catalog
-                    .get(id)
-                    .unwrap_or_else(|| panic!("{id}: {:?}", catalog.diagnostics))
-            });
-
-        assert_eq!(blueprint.modules, sky.modules, "sky has the nearest ground");
-        assert_eq!(blueprint.token("canvas.ground"), "#0F2537");
-        assert_eq!(blueprint.token("canvas.grid"), "#1D3243");
-        assert_eq!(blueprint.token("accent.primary"), "#38BDF8");
-        assert_eq!(blueprint.token("accent.core"), "#88D7FB");
-        assert_eq!(blueprint.token("surface.card"), sky.token("surface.card"));
-
-        assert_eq!(
-            timeline.modules, studio.modules,
-            "studio has the nearest ground"
-        );
-        assert_eq!(
-            timeline.token("accent.primary"),
-            studio.token("accent.primary"),
-            "an amber accent would read as the stale status"
-        );
-        assert!(catalog
-            .diagnostics
-            .iter()
-            .any(|d| d.theme_id == "tva_timeline"
-                && d.level == CanvasThemeDiagnosticLevel::Warning
-                && d.message.contains("`stale`")));
     }
 
     #[test]
@@ -1546,22 +1258,6 @@ modules:
     }
 
     #[test]
-    fn a_file_with_the_retired_fx_still_loads_with_a_warning() {
-        let tmp = vault_with(&[(
-            "dusk.yml",
-            "schema: 1\nid: dusk\nextends: studio\nfx:\n  bloom: 4\n  dof: 0.2\n",
-        )]);
-        let catalog = CanvasThemeCatalog::load(tmp.path());
-        assert_eq!(
-            catalog.get("dusk").map(|t| t.source),
-            Some(CanvasThemeSource::Vault)
-        );
-        assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "dusk"
-            && d.level == CanvasThemeDiagnosticLevel::Warning
-            && d.message.contains("`fx` is no longer used")));
-    }
-
-    #[test]
     fn a_vault_file_can_replace_a_builtin_on_top_of_it() {
         let tmp = vault_with(&[(
             "sky.yml",
@@ -1573,7 +1269,6 @@ modules:
         assert_eq!(sky.token("canvas.ground"), "#000000");
         assert_eq!(sky.token("accent.primary"), "#5CCB8F");
         assert_eq!(sky.i18n_key, None, "a replacement names itself");
-        assert_eq!(sky.aliases, ["glass"], "it still answers to the former id");
     }
 
     #[test]
@@ -1614,33 +1309,6 @@ modules:
                 CanvasThemeSource::Builtin
             );
         }
-    }
-
-    #[test]
-    fn former_builtin_ids_select_the_renamed_themes() {
-        let catalog = CanvasThemeCatalog::builtin();
-        for (former, current) in THEME_ID_ALIASES {
-            assert_eq!(catalog.get(former).map(|t| t.id.as_str()), Some(current));
-            assert_eq!(catalog.resolve_or_default(former).id, current);
-            assert_eq!(catalog.get(current).expect("theme").aliases, [former]);
-        }
-        assert!(catalog.get("studio").expect("studio").aliases.is_empty());
-
-        // A schema 1 file saved under a former id still overrides the renamed built-in.
-        let tmp = vault_with(&[(
-            "glass.yml",
-            "schema: 1\nid: glass\nextends: glass\ntokens:\n  canvas.ground: \"#000\"\n",
-        )]);
-        let catalog = CanvasThemeCatalog::load(tmp.path());
-        let sky = catalog.resolve_or_default("glass");
-        assert_eq!(sky.id, "sky");
-        assert_eq!(sky.source, CanvasThemeSource::Vault);
-        assert_eq!(sky.token("canvas.ground"), "#000000");
-        assert_eq!(sky.token("accent.primary"), "#5CCB8F");
-        assert_eq!(catalog.themes[2].id, "sky");
-        assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "sky"
-            && d.level == CanvasThemeDiagnosticLevel::Warning
-            && d.message.contains("now called `sky`")));
     }
 
     #[test]
@@ -1762,7 +1430,7 @@ modules:
         let tmp = vault_with(&[
             ("a.yml", "schema: 1\nid: a\nextends: b\n"),
             ("b.yml", "schema: 1\nid: b\nextends: a\n"),
-            ("c.yml", "schema: 1\nid: c\nextends: maquette\ni18n_key: theme.glass\ntokens:\n  accent.secondary: \"#FFFFFF\"\n"),
+            ("c.yml", "schema: 1\nid: c\nextends: cosmos\ni18n_key: theme.sky\ntokens:\n  accent.secondary: \"#FFFFFF\"\n"),
         ]);
         let catalog = CanvasThemeCatalog::load(tmp.path());
         assert!(errors_for(&catalog, "a")
@@ -1813,7 +1481,7 @@ modules:
     fn explicit_slots_win_over_the_sdf_world_shorthand() {
         let tmp = vault_with(&[(
             "mixed.yml",
-            "schema: 1\nid: mixed\nextends: maquette\nmodules:\n  sdf_world: oasis\n  sculpture3d: orrery\n",
+            "schema: 1\nid: mixed\nextends: cosmos\nmodules:\n  sdf_world: oasis\n  sculpture3d: orrery\n",
         )]);
         let catalog = CanvasThemeCatalog::load(tmp.path());
         assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);

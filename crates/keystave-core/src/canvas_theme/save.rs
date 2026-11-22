@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::params::module_entry_yaml;
 use super::{
-    builtin_layers, canonical_canvas_theme_id, ks_dir_layers, parse_layer, resolve_layer,
-    token_kind, CanvasThemeModuleParams, CanvasThemeName, CanvasThemeSource, ThemeLayer, TokenKind,
-    BUILTIN_THEME_FILES, CANVAS_THEME_SCHEMA, THEME_ID_ALIASES,
+    builtin_layers, ks_dir_layers, parse_layer, resolve_layer, token_kind,
+    CanvasThemeModuleParams, CanvasThemeName, CanvasThemeSource, ThemeLayer, TokenKind,
+    BUILTIN_THEME_FILES, CANVAS_THEME_SCHEMA,
 };
 
 /// A theme as the settings panel sends it: a name, the theme it extends, and only the tokens,
@@ -143,7 +143,6 @@ pub(super) fn is_builtin_id(id: &str) -> bool {
     BUILTIN_THEME_FILES
         .iter()
         .any(|(builtin, _)| *builtin == id)
-        || THEME_ID_ALIASES.iter().any(|(former, _)| *former == id)
 }
 
 /// Writes `body` to `<ks_dir>/themes/<id>.yml` through a staging file and a rename, so the 2 s snapshot
@@ -173,19 +172,12 @@ pub fn save_vault_theme(vault_root: &Path, draft: &CanvasThemeDraft) -> Result<P
 }
 
 /// Checks `draft` against the built-ins and `<ks_dir>/themes/*.yml`, then writes it and returns the
-/// file's path. Former built-in ids are refused, and a canonical built-in id is only accepted when
-/// the draft extends that same built-in id (customizing the built-in in place); a custom theme of the
-/// same id is overwritten, or updated in place when the draft extends its own id. Warnings the
-/// loader would only report (an unknown token or slot) are errors here, and a rejected draft writes
-/// nothing.
+/// file's path. A built-in id is only accepted when the draft extends that same built-in id
+/// (customizing the built-in in place); a custom theme of the same id is overwritten, or updated in
+/// place when the draft extends its own id. Warnings the loader would only report (an unknown token
+/// or slot) are errors here, and a rejected draft writes nothing.
 pub fn save_theme_in_ks_dir(ks_dir: &Path, draft: &CanvasThemeDraft) -> Result<PathBuf, String> {
     let id = draft.id.as_str();
-    if THEME_ID_ALIASES.iter().any(|(former, _)| *former == id) {
-        return Err(format!(
-            "`{id}` is a former built-in theme id; use `{}`",
-            canonical_canvas_theme_id(id)
-        ));
-    }
     if is_builtin_id(id) && draft.extends.trim() != id {
         return Err(format!(
             "`{id}` is a built-in theme id; save the theme under another id"
@@ -194,7 +186,7 @@ pub fn save_theme_in_ks_dir(ks_dir: &Path, draft: &CanvasThemeDraft) -> Result<P
     let mut vault = ks_dir_layers(ks_dir, &mut Vec::new());
     let updated = vault
         .get(id)
-        .filter(|_| canonical_canvas_theme_id(draft.extends.trim()) == id)
+        .filter(|_| draft.extends.trim() == id)
         .cloned();
     let header = "# Canvas theme saved from the Keystave settings panel (schema 1, docs/modules/canvas-themes.md).\n";
     let draft_body = match &updated {
@@ -211,8 +203,7 @@ pub fn save_theme_in_ks_dir(ks_dir: &Path, draft: &CanvasThemeDraft) -> Result<P
         &file,
         CanvasThemeSource::Vault,
         &mut diagnostics,
-    )?
-    .ok_or_else(|| "the theme is not a schema 1 file".to_string())?;
+    )?;
     if let Some(problem) = diagnostics.first() {
         return Err(problem.message.clone());
     }
@@ -223,7 +214,7 @@ pub fn save_theme_in_ks_dir(ks_dir: &Path, draft: &CanvasThemeDraft) -> Result<P
     resolve_layer(&layer, &builtins, &vault)?;
 
     let path = write_theme_file_in_ks_dir(ks_dir, id, &body)?;
-    // An updated `<id>.yaml` (or a former-id file) is replaced by the `<id>.yml` just written.
+    // An updated `<id>.yaml` is replaced by the `<id>.yml` just written.
     if let Some(existing) = updated {
         let previous = layer_path_in_ks_dir(ks_dir, &existing.file);
         if previous != path {
@@ -309,9 +300,8 @@ mod tests {
 
     #[test]
     fn a_rejected_theme_writes_nothing() {
-        let cases: [(CanvasThemeDraft, &str); 5] = [
+        let cases: [(CanvasThemeDraft, &str); 4] = [
             (draft("sky", &[], &[]), "built-in"),
-            (draft("glass", &[], &[]), "built-in"),
             (draft("bad", &[("accent.primary", "#F59E0B")], &[]), "stale"),
             (
                 draft("bad", &[("accent.secondary", "#FFFFFF")], &[]),

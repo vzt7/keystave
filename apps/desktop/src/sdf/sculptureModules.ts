@@ -91,27 +91,6 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     },
   },
   {
-    id: "cloud",
-    slot: "sculpture3d",
-    chunk: {
-      key: "sculpture.cloud",
-      glsl: pedestalChunk(
-        "sky: a soft cloud-stone cushion",
-        `  vec2 base = vec2(sdCappedCylinder(p - vec3(0.0, 0.0, 1.0), 8.4, 0.2) - 0.95, 3.0);`,
-      ),
-    },
-    // Celadon jade with a gilded sky
-    material: {
-      bodyIdle: [0.36, 0.58, 0.52],
-      bodyEmphasis: [0.54, 0.76, 0.68],
-      sky: [0.85, 0.77, 0.43],
-      ground: [0.18, 0.28, 0.26],
-      roughness: 0.26,
-      metallic: 0.18,
-      subsurface: 0.32,
-    },
-  },
-  {
     id: "terrace",
     slot: "sculpture3d",
     chunk: {

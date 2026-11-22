@@ -33,7 +33,6 @@ import { getTerritoryPropsPainter } from "./theme/styleRegistry.ts";
  * of each territory island (`propAlpha = 0.16..0.28`, with an extra `0.72` attenuation on the
  * top-right `NE` corner so decorative elements never compete with or resemble interactive 3D nodes):
  * - `astrolabe` (深空星图 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
- * - `bonsai`: Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub (Celestial Sky before the contour map)
  * - `survey` (等高线图 Contour Map): Flat Benchmark Disc + SW Two-Segment Scale Bar
  * - `helipad` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
  * - `courtyard` (砂岩石庭 Sandstone Court): Sunken 2-Step Sandstone Courtyard Plinth + SW Stone Paver
@@ -85,56 +84,7 @@ export function drawTerritorySceneProps3D(
   const seX = maxX - 36;
   const seY = maxY - 32;
 
-  if (gl && (props === "bonsai" || props === "survey" || props === "helipad" || props === "courtyard" || props === "astrolabe" || !getTerritoryPropsPainter(props))) {
-    if (props === "bonsai") {
-      const enqueueCloud = (wx: number, wy: number, wz: number, scale: number, a: number) => {
-        const c0 = rig.projectPoint(wx, wy, wz);
-        const cL = rig.projectPoint(wx - 10 * scale, wy + 3 * scale, wz - 1);
-        const cR = rig.projectPoint(wx + 11 * scale, wy - 2.5 * scale, wz - 0.5);
-        sharedCanvasCardPass2D.enqueueCircle({
-          cx: c0.x,
-          cy: c0.y,
-          r: 8.8 * scale,
-          fillColor: "rgba(136, 184, 196, 0.46)",
-          alpha: a,
-        });
-        sharedCanvasCardPass2D.enqueueCircle({
-          cx: cL.x,
-          cy: cL.y,
-          r: 6.6 * scale,
-          fillColor: "rgba(136, 184, 196, 0.46)",
-          alpha: a,
-        });
-        sharedCanvasCardPass2D.enqueueCircle({
-          cx: cR.x,
-          cy: cR.y,
-          r: 7.0 * scale,
-          fillColor: "rgba(136, 184, 196, 0.46)",
-          alpha: a,
-        });
-      };
-      const bob1 = Math.sin(animTick * 0.9 + minX * 0.01) * 1.5;
-      const bob2 = Math.cos(animTick * 0.8 + minY * 0.01) * 1.5;
-      enqueueCloud(neX, neY, 2 + bob1, 0.72, neAlpha);
-      enqueueCloud(swX, swY, 2 + bob2, 0.76, propAlpha);
-      const bCanopy1 = rig.projectPoint(seX + 3.5, seY - 2, 8);
-      const bCanopy2 = rig.projectPoint(seX - 3, seY + 1.5, 6);
-      sharedCanvasCardPass2D.enqueueCircle({
-        cx: bCanopy1.x,
-        cy: bCanopy1.y,
-        r: 6.4,
-        fillColor: "rgba(16, 148, 120, 0.55)",
-        alpha: propAlpha,
-      });
-      sharedCanvasCardPass2D.enqueueCircle({
-        cx: bCanopy2.x,
-        cy: bCanopy2.y,
-        r: 5.1,
-        fillColor: "rgba(16, 148, 120, 0.55)",
-        alpha: propAlpha,
-      });
-      return;
-    }
+  if (gl && (props === "survey" || props === "helipad" || props === "courtyard" || props === "astrolabe" || !getTerritoryPropsPainter(props))) {
     if (props === "survey") {
       // A benchmark disc (NE) and a two-segment scale bar (SW), flat on the deck like map symbols
       const bench = rig.projectPoint(neX, neY, 0.6);
@@ -275,51 +225,7 @@ export function drawTerritorySceneProps3D(
   ctx.save();
   ctx.globalAlpha *= propAlpha;
 
-  if (props === "bonsai") {
-    // ── `bonsai`: Whisper-faint Mist Wisp & Low Terrace Bonsai (zero bright floating lantern) ──
-    const drawCloudCluster = (wx: number, wy: number, wz: number, scale: number) => {
-      const c0 = rig.projectPoint(wx, wy, wz);
-      const cL = rig.projectPoint(wx - 10 * scale, wy + 3 * scale, wz - 1);
-      const cR = rig.projectPoint(wx + 11 * scale, wy - 2.5 * scale, wz - 0.5);
-      ctx.fillStyle = "rgba(42, 98, 116, 0.34)";
-      ctx.beginPath();
-      ctx.arc(c0.x, c0.y + 2 * scale, 8.5 * scale, 0, Math.PI * 2);
-      ctx.arc(cL.x, cL.y + 1.5 * scale, 6.4 * scale, 0, Math.PI * 2);
-      ctx.arc(cR.x, cR.y + 1.5 * scale, 6.8 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "rgba(136, 184, 196, 0.46)";
-      ctx.beginPath();
-      ctx.arc(c0.x, c0.y, 8.8 * scale, 0, Math.PI * 2);
-      ctx.arc(cL.x, cL.y, 6.6 * scale, 0, Math.PI * 2);
-      ctx.arc(cR.x, cR.y, 7.0 * scale, 0, Math.PI * 2);
-      ctx.fill();
-    };
-
-    const bob1 = Math.sin(animTick * 0.9 + minX * 0.01) * 1.5;
-    const bob2 = Math.cos(animTick * 0.8 + minY * 0.01) * 1.5;
-    ctx.save();
-    ctx.globalAlpha *= 0.72;
-    drawCloudCluster(neX, neY, 2 + bob1, 0.72);
-    ctx.restore();
-    drawCloudCluster(swX, swY, 2 + bob2, 0.76);
-
-    // Low Celadon Bonsai Shrub on SE terrace corner (capped at Z <= 8)
-    const bBase = rig.projectPoint(seX, seY, 0);
-    const bTrunk = rig.projectPoint(seX + 2, seY - 1.5, 6);
-    const bCanopy1 = rig.projectPoint(seX + 3.5, seY - 2, 8);
-    const bCanopy2 = rig.projectPoint(seX - 3, seY + 1.5, 6);
-    ctx.strokeStyle = "rgba(108, 84, 68, 0.65)";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(bBase.x, bBase.y);
-    ctx.quadraticCurveTo(bBase.x - 2, (bBase.y + bTrunk.y) * 0.5, bTrunk.x, bTrunk.y);
-    ctx.stroke();
-    ctx.fillStyle = "rgba(16, 148, 120, 0.55)";
-    ctx.beginPath();
-    ctx.ellipse(bCanopy1.x, bCanopy1.y, 8.5, 4.2, 0, 0, Math.PI * 2);
-    ctx.ellipse(bCanopy2.x, bCanopy2.y, 6.8, 3.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (props === "survey") {
+  if (props === "survey") {
     // ── 等高线图 (Contour Map): benchmark disc (NE) and two-segment scale bar (SW), flat map symbols ──
     const bench = rig.projectPoint(neX, neY, 0.6);
     ctx.save();

@@ -182,21 +182,19 @@ const sameParam = (a: CanvasThemeParam | undefined, b: CanvasThemeParam) =>
 
 /**
  * Checks the form and builds a draft with only what differs from the base theme. A new id `extends`
- * the base; the base's own id (a vault theme) updates that theme in place. `catalog` is the current
- * theme list: built-in ids and their former ids cannot be saved over. The host validates the colors
- * (§6.2) again before writing.
+ * the base; the base's own id (a vault theme) updates that theme in place. Built-in ids cannot be
+ * saved over under a different base. The host validates the colors (§6.2) again before writing.
  */
 export function buildCanvasThemeDraft(
   form: ThemeDraftForm,
   base: CanvasThemeManifest,
-  catalog: readonly CanvasThemeManifest[],
+  _catalog: readonly CanvasThemeManifest[],
 ): ThemeDraftResult {
   const name = form.name.trim();
   if (name.length === 0 || [...name].length > MAX_NAME_CHARS) return { errorKey: "themeCustom.errorName" };
   const id = form.id.trim();
   if (!THEME_ID.test(id)) return { errorKey: "themeCustom.errorId" };
-  const isAlias = catalog.some((theme) => theme.aliases.includes(id));
-  if (isAlias || (isBuiltinThemeId(id) && id !== base.id)) {
+  if (isBuiltinThemeId(id) && id !== base.id) {
     return { errorKey: "themeCustom.errorBuiltinId", errorVars: { id } };
   }
 

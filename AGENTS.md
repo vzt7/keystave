@@ -65,7 +65,7 @@ Find the first row whose paths match the files you will change and read that doc
 | Visual tokens, typography, components, motion (easing, what to animate) | [`DESIGN.md`](DESIGN.md) |
 | Fixture and stress projects | [`tests/datasets/README.md`](tests/datasets/README.md), [`canvas.md`](docs/modules/canvas.md) |
 
-`docs/plans/` holds plans in progress and `docs/archive/` finished plans, audits and perf reports ([`docs/archive/README.md`](docs/archive/README.md)): records, not specs, so they are not routed.
+`docs/plans/` holds plans in progress; finished plans and historical records live in git history, not routed specs.
 
 ---
 
@@ -73,7 +73,7 @@ Find the first row whose paths match the files you will change and read that doc
 
 1. **Docs move with the code.**
    - Update the doc that owns the paths you changed, in the same commit. A new module gets a doc under `docs/modules/` with an **Owns / Tests / Related** header and a row in §2.
-   - One fact lives in one place: elsewhere, link it. Docs state the current behavior; history belongs in git and `docs/archive/`.
+   - One fact lives in one place: elsewhere, link it. Docs state the current behavior; history belongs in git.
    - A recurring bug gets the next `PIT-NN` entry with its guard test.
    - `python3 scripts/check-docs.py` must pass: links and heading anchors, file paths, identifiers written in backticks, router coverage, the lists the code defines (MCP tools, IPC commands, modes, themes; full lists only in their owner doc), and the size budget (40KB per doc, 800 characters per line). A rule about code that does not exist yet is marked "(planned)".
 2. **Commit when the gates pass**, without waiting to be asked: inspect `git status` and `git diff --stat`, stage only task-relevant sources, tests and docs (never temporary files or secrets), use Conventional Commits (`feat(<scope>):`, `fix(<scope>):`, `docs(<scope>):`, `refactor(<scope>):`), and split orthogonal changes into separate commits.
@@ -109,7 +109,7 @@ pnpm --filter @keystave/desktop run test:agentic
 | **M2 Bi-Temporal & Modes** | [`m2_acceptance.rs`](crates/keystave-core/tests/m2_acceptance.rs) | Non-destructive `falsified` and downstream `stale`; `as_of_time` accuracy; 500-node layout `<3ms` |
 | **M3 Workbench** | [`m3_acceptance.rs`](crates/keystave-renderer/tests/m3_acceptance.rs) | 300 nodes + 500 edges host scene step `<8.3ms`; live growth `<100ms`; theme switch `<16ms`; no GPU crate, starts without a GPU (gate 4). Does not measure the webview canvas |
 | **Desktop & HUD** | [`lib.rs`](apps/desktop/src-tauri/src/lib.rs) tests, [`workbench.test.ts`](apps/desktop/src/workbench.test.ts), [`reactHouseRules.test.ts`](apps/desktop/src/reactHouseRules.test.ts), `src/**/*.test.tsx` (Vitest) | IPC coverage, HUD DOM invariants against `index.html`, React house rules, component markup |
-| **Canvas Performance** | [`canvasPerf.test.ts`](apps/desktop/src/workbench/canvas/canvasPerf.test.ts) | The performance rules in [`canvas.md`](docs/modules/canvas.md); measured `stress-10k` at 60fps ([P2](docs/archive/perf-reports/2026-11-08-p2.md), [P3](docs/archive/perf-reports/2026-11-08-p3.md) reports) |
+| **Canvas Performance** | [`canvasPerf.test.ts`](apps/desktop/src/workbench/canvas/canvasPerf.test.ts) | The performance rules in [`canvas.md`](docs/modules/canvas.md); measured `stress-10k` at 60fps |
 
 ### Mock data
 

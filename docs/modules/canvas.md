@@ -2,7 +2,7 @@
 
 - **Owns**: `workbench/canvas/` (except `theme/` and `edgeStyling.ts`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
 - **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (toolbar, camera rig and zoom spring, scope, framing, highlight, detail card, drag kinds, spotlight, persistence and jump return, route memo, morph, canvas markup); [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) (§9.11)
-- **Related**: [`canvas-views.md`](canvas-views.md) (reveal routing, plugin views); [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, overview, shortcuts, settings); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots); [`canvas-performance-design.md`](../archive/canvas-performance-design.md) (its rationale)
+- **Related**: [`canvas-views.md`](canvas-views.md) (reveal routing, plugin views); [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, overview, shortcuts, settings); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots)
 
 The canvas is the central stage of the workbench (`#ks-graph-pane` in `#unified-main-stage`). It draws the active project's documents as territories with their causal nodes and edges in 2D, 2.5D or 3D, and is where the user selects, inspects, drags and frames them.
 
@@ -217,8 +217,6 @@ Targets, on Apple Silicon at 1440p, dpr 2, in the Tauri window:
 | S11 | no long task over 50ms |
 | 3D sculptures | every node drawn, no cap |
 
-Measured results are in the [P2](../archive/perf-reports/2026-11-08-p2.md) and [P3](../archive/perf-reports/2026-11-08-p3.md) reports.
-
 ### 9.2 Frame-loop rules
 
 1. Per-frame work scales with what is visible. Anything that walks the whole graph runs once when the snapshot or the view state changes (§9.3).
@@ -285,7 +283,7 @@ The HUD polls `snapshot_revisions` every 2 seconds and fetches `snapshot_state` 
 
 - `canvasPerf.test.ts` unit-tests each mechanism of §9.3–§9.10 and §3.1 (cache keys, culling, LOD, grid, route memos and budget, draw order, buffer growth, pass order, context-loss fallback, particle phase, atlas, FBO transitions, revision polling, drawer sizing, Worker offload).
 - Its operation counts are the CI guard, on a synthetic snapshot (`headlessSnapshot.ts`): `SceneStatic` built once over 100 frames, obstacle checks below E × 64, hit boxes and rounded rects only for visible nodes.
-- Visual checks (the themes across the view presets) and timing (the §9.1 scenarios, reported in `docs/archive/perf-reports/`) are manual.
+- Visual checks (the themes across the view presets) and timing (the §9.1 scenarios) are manual.
 
 ## 10. Code map
 

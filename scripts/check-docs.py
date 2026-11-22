@@ -7,7 +7,7 @@ Exit status 1 lists every problem as `file:line: message`. Checks:
 
 - links: every relative Markdown link resolves to a file or folder, and a `#anchor` to a heading.
 - paths: every file path written in backticks exists (vault paths and build outputs excepted).
-- router: every doc under docs/ outside archive/ and plans/ is linked from AGENTS.md §2,
+- router: every doc under docs/ outside plans/ is linked from AGENTS.md §2,
   and every doc that §2 links exists.
 - registries: lists the code defines (MCP tools, Tauri commands, dispatch_ipc commands, built-in
   modes, built-in canvas themes) match the doc that owns them, and only that doc lists them in full.
@@ -17,7 +17,7 @@ Exit status 1 lists every problem as `file:line: message`. Checks:
   third-party APIs and protocols.
 - budgets: a doc stays under 40,000 bytes and its prose lines under 800 characters.
 
-docs/archive/ and docs/plans/ are records, not specs: only their links are checked.
+docs/plans/ are records, not specs: only their links are checked.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-UNROUTED_PREFIXES = ("docs/archive/", "docs/plans/")
+UNROUTED_PREFIXES = ("docs/plans/",)
 ROOT_DOCS = ("AGENTS.md", "README.md", "DESIGN.md", "tests/datasets/README.md")
 
 # Backticked names that are not repository files: vault files, build outputs, files in other

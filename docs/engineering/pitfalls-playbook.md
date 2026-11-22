@@ -206,6 +206,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 ### [PIT-28] Canvas ground missing in the desktop window
 - **Cause**: The canvas skipped its ground under Tauri, assuming a native GPU surface behind the webview that the host never presents.
 - **Rule**: Both canvas modes always paint their ground. The host holds no GPU resources: no `wgpu` or other GPU crate in `keystave-renderer`, and an underlay assumption only together with host code that presents it ([canvas.md](../modules/canvas.md), [host-and-ipc.md](../architecture/host-and-ipc.md)).
+- **Why WebView canvas + headless Rust host**: Rust→WASM drops native SQLite WAL/FTS5, filesystem watching, the OS tray, and `POST /api/mcp`; a native `wgpu` surface under a transparent WebView introduces cross-OS compositing drift, frame-latency desync, and split hit-testing; pure native Rust GUI drops CodeMirror 6 CJK/IME editing and CSS typography.
 - **Guard**: `workbench.test.ts` "Canvas backdrop paints the theme ground inside the Tauri window"; `m3_acceptance.rs` `m3_exit_gate_4_the_host_holds_no_gpu`.
 
 ## Performance

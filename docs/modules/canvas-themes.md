@@ -297,8 +297,6 @@ Every built-in uses `backdrop2d: dots` and `card: obsidian`, sets no params and 
 1. **Per-project override**: should a project be able to pin a theme? Switching projects keeps the vault-wide theme ([`domain-modes.md`](domain-modes.md) §2, "Visual Theme Decoupling").
 2. **Light canvas** (`paper`): needs a light ink ladder and contrast checks against the dark HUD frame, and would revisit fixed status colors.
 
-The audit, migration plan, design-change notes and answered questions are archived in [`canvas-themes-history.md`](../archive/canvas-themes-history.md).
-
 ## 9. Code map
 
 | File / folder | Responsibility |

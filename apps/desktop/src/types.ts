@@ -137,25 +137,6 @@ export interface WorkbenchHudSnapshot {
   system_tray?: SystemTrayStatusSnapshot;
 }
 
-export interface CardRasterizeInput {
-  node_id: string;
-  node_type: string;
-  status: "active" | "falsified" | "stale" | "folded";
-  event_time: string | null;
-  recorded_at: string;
-  invalidated_at: string | null;
-  entities: string[];
-  content: string;
-}
-
-export interface RasterizedCardBitmap {
-  node_id: string;
-  width: number;
-  height: number;
-  rgba8: Uint8ClampedArray;
-  glyph_pixel_count: number;
-}
-
 export interface NodeSpatialLayout {
   node_id: string;
   branch_id: string;

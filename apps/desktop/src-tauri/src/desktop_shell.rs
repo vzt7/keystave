@@ -259,9 +259,8 @@ async fn dispatch_ipc<R: Runtime>(
     }
     let (cmd, args) = (command.clone(), payload.clone());
     let (snapshot, answer, error) = tauri::async_runtime::spawn_blocking(move || {
-        // Like the former `/api/ipc` route, a failed command still answers with the current
-        // snapshot so the HUD re-syncs; the failure is logged host-side and sent along as
-        // `{ snapshot, error }` for callers that report it (`callIpcResult`).
+        // A failed command still answers with the current snapshot so the HUD re-syncs; the failure
+        // is logged host-side and sent along as `{ snapshot, error }` for callers that report it (`callIpcResult`).
         let (answer, error) =
             match bridge.dispatch_ipc_command_with_revisions(&cmd, args, known_revisions) {
                 Ok(value) => (Some(value), None),

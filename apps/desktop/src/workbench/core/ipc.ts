@@ -217,15 +217,6 @@ export async function fetchSnapshotRevisions(): Promise<WorkbenchRevisions | nul
     }
     return null;
   }
-  const res = await fetch("/api/ipc", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ command: "snapshot_revisions", payload: {} }),
-  });
-  const raw = await res.json();
-  if (raw && typeof raw === "object" && "scene" in raw) {
-    return raw as WorkbenchRevisions;
-  }
   return null;
 }
 
@@ -416,21 +407,5 @@ export async function callIpcResult(
     return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData), result: ipcValueOf(rawData) };
   }
 
-  const res = await fetch("/api/ipc", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(
-      knownRevisions ? { command, payload, knownRevisions } : { command, payload },
-    ),
-  });
-  const rawData = await res.json();
-  if (isSlimSnapshotResponse(rawData)) {
-    return {
-      snapshot: applySlimSnapshot(rawData),
-      error: ipcErrorOf(rawData),
-      result: ipcValueOf(rawData),
-    };
-  }
-  const data = unwrapSnapshot(rawData);
-  return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData), result: ipcValueOf(rawData) };
+  return { snapshot: wb.SNAP as unknown as RuntimeSnapshot, error: null, result: null };
 }

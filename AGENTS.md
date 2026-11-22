@@ -46,7 +46,7 @@ Find the first row whose paths match the files you will change and read that doc
 | :--- | :--- |
 | `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/mcp_http.rs` | [`docs/architecture/mcp.md`](docs/architecture/mcp.md) |
 | `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `apps/desktop/src-tauri/examples/agent_ipc_stdio.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.ts`, `tests/agentic-e2e/` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
-| `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `src/ipc.ts`, `workbench/core/ipc.ts`, `workbench/tray/` | [`docs/architecture/host-and-ipc.md`](docs/architecture/host-and-ipc.md) |
+| `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `workbench/core/ipc.ts`, `workbench/tray/` | [`docs/architecture/host-and-ipc.md`](docs/architecture/host-and-ipc.md) |
 | `src/sdf/nodeForms.ts`, `workbench/canvas/{edgeStyling,edgeBundling,edgeBundleBadges,captionDecorations3d}.ts` | [`docs/modules/canvas-semantics.md`](docs/modules/canvas-semantics.md) |
 | `crates/keystave-core/src/canvas_theme*`, `crates/keystave-core/assets/canvas-themes/`, `workbench/canvas/theme/`, `src/sdf/`, `src/canvasStyleTypes.ts`, `workbench/settings/theme*.ts` | [`docs/modules/canvas-themes.md`](docs/modules/canvas-themes.md) |
 | `crates/keystave-core/src/mode.rs`, `workbench/project/projectModes.ts` | [`docs/modules/domain-modes.md`](docs/modules/domain-modes.md) |
@@ -55,7 +55,7 @@ Find the first row whose paths match the files you will change and read that doc
 | `workbench/dock/`, `src/diffAndWhatIf.ts` | [`docs/modules/timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) |
 | `workbench/drawer/`, `workbench/editor/`, `src/codemirrorKeystavePlugin.ts`, `src/frontmatterParser.ts` | [`docs/modules/drawer-and-editor.md`](docs/modules/drawer-and-editor.md) |
 | `workbench/canvasView/` | [`docs/modules/canvas-views.md`](docs/modules/canvas-views.md) |
-| `workbench/canvas/`, `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` | [`docs/modules/canvas.md`](docs/modules/canvas.md) |
+| `workbench/canvas/`, `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `scripts/gen-stress-project.py` | [`docs/modules/canvas.md`](docs/modules/canvas.md) |
 | `src/styles/`, `src/components/ui/`, `src/components/icon.tsx`, `src/shadcnPrimitives.ts`, `src/icons.ts` | [`DESIGN.md`](DESIGN.md) |
 | everything else in `apps/desktop/src/` and `apps/desktop/index.html` | [`docs/modules/hud-shell.md`](docs/modules/hud-shell.md) |
 

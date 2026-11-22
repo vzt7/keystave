@@ -7,12 +7,9 @@ import { wb } from "./workbench/core/state.ts";
 import { syncUnifiedToolbarDropdownUi } from "./workbench/toolbar/toolbarUi.ts";
 
 import {
-  CARD_SLOT_HEIGHT,
-  CARD_SLOT_WIDTH,
   HUMANISTIC_PROJECT_MODES,
   KeystaveCameraRig3D,
   KeystavePiAgentRuntime,
-  KeystaveWorkbenchIpcClient,
   applyCreateProjectModeSelection,
   switchCreateProjectThemeTab,
   buildNestedSourceTree,
@@ -34,7 +31,6 @@ import {
   isVolumetric3DSceneActive,
   isVolumetric3DViewPreset,
   parseSourceCitationSpec,
-  rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   resolveActiveTerritorySpotlightId,
   resolveCanvasBackgroundDragKind,
@@ -125,44 +121,6 @@ test("Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles lo
   assert.equal(roundTrip, sampleMd);
 });
 
-test("Offscreen 2D Canvas rasterizer generates 128x64 RGBA8 bitmap for CJK node cards", () => {
-  const activeCard = rasterizeNodeCardToRgba8({
-    node_id: "#f-101",
-    node_type: "fact",
-    status: "active",
-    event_time: "2026-06-17",
-    recorded_at: "2026-06-17",
-    invalidated_at: null,
-    entities: ["W女士"],
-    content: "签署合作意向书但未约定违约止损条款",
-  });
-
-  assert.equal(activeCard.width, CARD_SLOT_WIDTH);
-  assert.equal(activeCard.height, CARD_SLOT_HEIGHT);
-  assert.equal(activeCard.rgba8.byteLength, CARD_SLOT_WIDTH * CARD_SLOT_HEIGHT * 4);
-  assert.ok(activeCard.glyph_pixel_count > 100);
-
-  // Top-left border pixel is Sacred Gold [245, 166, 35, 255]
-  assert.equal(activeCard.rgba8[0], 245);
-  assert.equal(activeCard.rgba8[1], 166);
-  assert.equal(activeCard.rgba8[2], 35);
-
-  const falsifiedCard = rasterizeNodeCardToRgba8({
-    node_id: "#n-301",
-    node_type: "idea",
-    status: "falsified",
-    event_time: "2026-06-18",
-    recorded_at: "2026-06-18",
-    invalidated_at: "2026-06-26",
-    entities: ["W女士"],
-    content: "无需正式协议即可先行投入研发",
-  });
-  // Top-left border pixel is Crimson [255, 59, 48, 255]
-  assert.equal(falsifiedCard.rgba8[0], 255);
-  assert.equal(falsifiedCard.rgba8[1], 59);
-  assert.equal(falsifiedCard.rgba8[2], 48);
-});
-
 test("CodeMirror 6 Live-Preview scanner tokenizes Keystave pills and resolves cursor node ID", () => {
   const line = "- [note] #n-301 (falsified @2026-06-26) @2026-06-18 @W女士 假说内容";
   const tokens = scanKeystaveLineTokens(line, 0);
@@ -190,88 +148,7 @@ test("CodeMirror 6 Live-Preview scanner tokenizes Keystave pills and resolves cu
   assert.equal(extractNodeIdAtCursorLine(sampleDoc, 4), "#d-401");
 });
 
-test("KeystaveWorkbenchIpcClient dispatches all IPC commands and Obsidian file operations", async () => {
-  const invokedCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
-  const client = new KeystaveWorkbenchIpcClient(async <T>(cmd: string, args?: Record<string, unknown>) => {
-    invokedCalls.push({ cmd, args });
-    return {} as T;
-  });
-
-  // 1. set_viewport_dimension & shortcuts 1 / 2 / 3
-  await client.handleViewportShortcut("3");
-  assert.equal(client.getSnapshot().active_dimension, "3d");
-  await client.handleViewportShortcut("1");
-  assert.equal(client.getSnapshot().active_dimension, "2d");
-  await client.setViewportDimension("2.5d");
-  assert.equal(client.getSnapshot().active_dimension, "2.5d");
-
-  // 2. set_scrubber_timestamp
-  await client.setScrubberTimestamp("2026-06-20");
-  assert.equal(client.getSnapshot().scrubber_timestamp, "2026-06-20");
-  assert.equal(client.getSnapshot().latest_frame.restored_falsified_nodes_at_scrubber, 1);
-
-  // 3. highlight_entity_thread
-  await client.highlightEntityThread("W女士");
-  assert.equal(client.getSnapshot().highlighted_entity, "W女士");
-
-  // 4. set_visual_theme
-  await client.setVisualTheme("glass");
-  assert.equal(client.getSnapshot().active_theme_id, "glass");
-
-  // 5. set_active_branch
-  await client.setActiveBranch("what-if/accept-offer", true);
-  assert.equal(client.getSnapshot().active_branch_id, "what-if/accept-offer");
-
-  // 6. submit_cmd_k_dump
-  const beforeNodes = client.getSnapshot().latest_frame.node_count;
-  await client.submitCmdKDump("2026-06-26 发现 @W女士 违约，立即触发止损条款", "2025-w-partnership");
-  assert.equal(client.getSnapshot().latest_frame.node_count, beforeNodes + 1);
-
-  // 7. undo_last_mutation
-  const latestMutationId = client.getSnapshot().recent_mutations[0].mutation_id;
-  await client.undoLastMutation(latestMutationId);
-  assert.equal(client.getSnapshot().latest_frame.node_count, beforeNodes);
-
-  // 8. open_markdown_file & save_markdown_file
-  await client.openMarkdownFile("principles/core-principles.md");
-  assert.equal(client.getSnapshot().active_file_path, "principles/core-principles.md");
-  await client.saveMarkdownFile("principles/core-principles.md", "# Updated Principles\n");
-  assert.equal(client.getSnapshot().active_file_content, "# Updated Principles\n");
-
-  // 9. distill_principle and create_what_if_branch
-  const beforePrinNodes = client.getSnapshot().latest_frame.node_count;
-  await client.distillPrinciple("双重穿透核验原则", "涉及大额资金前置锁定必须穿透核验底层资质", ["#f-102"]);
-  assert.equal(client.getSnapshot().latest_frame.node_count, beforePrinNodes + 1);
-  assert.equal(client.getSnapshot().recent_mutations[0].source_channel, "gui-agent-distill");
-
-  await client.createWhatIfBranch(
-    "what-if/escrow-account",
-    "#d-401",
-    "反事实：使用共管账户锁定首期款",
-    "平行分支行动：分阶段释放资金",
-  );
-  assert.equal(client.getSnapshot().active_branch_id, "what-if/escrow-account");
-  assert.ok(client.getSnapshot().what_if_branches.includes("what-if/escrow-account"));
-
-  const cmdNames = invokedCalls.map((c) => c.cmd);
-  assert.ok(cmdNames.includes("set_viewport_dimension"));
-  assert.ok(cmdNames.includes("set_scrubber_timestamp"));
-  assert.ok(cmdNames.includes("highlight_entity_thread"));
-  assert.ok(cmdNames.includes("set_visual_theme"));
-  assert.ok(cmdNames.includes("set_active_branch"));
-  assert.ok(cmdNames.includes("submit_cmd_k_dump"));
-  assert.ok(cmdNames.includes("undo_last_mutation"));
-  assert.ok(cmdNames.includes("open_markdown_file"));
-  assert.ok(cmdNames.includes("save_markdown_file"));
-  assert.ok(cmdNames.includes("distill_principle"));
-  assert.ok(cmdNames.includes("create_what_if_branch"));
-  assert.ok(!cmdNames.includes("simulate_external_agent_trigger"));
-});
-
 test("index.html HUD has the unified Preview/Canvas toggle, progressive Document Drawer, two-layer bottom dock, and settings panes", async () => {
-  const client = new KeystaveWorkbenchIpcClient();
-  await client.setScrubberTimestamp("2026-06-20");
-  assert.equal(client.getSnapshot().scrubber_timestamp, "2026-06-20");
   const html = INDEX_HTML;
 
   assert.ok(html.includes('href="/workbench-bundle.css"'));
@@ -462,10 +339,6 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   );
   assert.deepEqual(thickLeftBorderSelectors, [".cm-cursor, .cm-dropCursor"]);
 
-  for (const theme of ["glass", "tabletop", "terrain"] as const) {
-    await client.setVisualTheme(theme);
-    assert.equal(client.getSnapshot().active_theme_id, theme);
-  }
 });
 
 test("canvas toolbar drops badges, then labels, until it fits beside the sidebar and drawer", async () => {
@@ -1001,38 +874,7 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   assert.equal(parsed.endLine, 10);
   assert.equal(parsed.label, "6月17日晚间语音通话随记 · L6-10");
 
-  // 3. KeystaveWorkbenchIpcClient supports createSourceFile & extractFromSourceToCase
-  const client = new KeystaveWorkbenchIpcClient();
-  const initialFiles = client.getSnapshot().vault_files.length;
-  await client.createSourceFile(
-    "2026-06-29-due-diligence-memo",
-    "6月29日供应链穿透核验随写",
-    "## 现场访谈随记\n\n- 发现二道贩子伪造海关报关单原件。\n",
-    "2025-w-partnership",
-  );
-  assert.equal(client.getSnapshot().vault_files.length, initialFiles + 1);
-  assert.equal(
-    client.getSnapshot().active_file_path,
-    "sources/2026-06-29-due-diligence-memo.md",
-  );
-
-  const beforeNodes = client.getSnapshot().latest_frame.node_count;
-  await client.extractFromSourceToCase(
-    "sources/2026-06-29-due-diligence-memo.md",
-    "2025-w-partnership",
-    "发现二道贩子伪造海关报关单原件",
-    "L3-L5",
-  );
-  assert.equal(client.getSnapshot().latest_frame.node_count, beforeNodes + 1);
-  assert.ok(
-    client
-      .getSnapshot()
-      .active_file_content.includes(
-        '- @source: sources/2026-06-29-due-diligence-memo.md#L3-L5',
-      ),
-  );
-
-  // 4. Workbench HUD exposes single "+ 新建文档" button and streamlined `#create-doc-modal` (no manual case creation UI)
+  // 3. Workbench HUD exposes single "+ 新建文档" button and streamlined `#create-doc-modal` (no manual case creation UI)
   const html = INDEX_HTML;
   assert.ok(html.includes('id="new-source-btn"'));
   assert.equal(html.includes('id="new-case-btn"'), false);
@@ -1046,83 +888,23 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
 test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct config.toml api_key, multi-model list, and models.dev / Magpie catalog unlock it", async () => {
   const { getCatalogModelsForProvider } = await import("./index.ts");
 
-  // 1. Default snapshot has BYOK disabled (`byok_configured: false`) -> AI Copilot is dimmed (`data-byok-ready="false"`) and shows hijack view
-  const client = new KeystaveWorkbenchIpcClient();
-  assert.equal(client.getSnapshot().byok?.byok_configured, false);
-  const unconfiguredByok = client.getSnapshot().byok;
-  assert.ok(unconfiguredByok);
-  assert.equal(isByokReady(unconfiguredByok), false);
+  // 1. Unconfigured BYOK keeps AI Copilot dimmed (`data-byok-ready="false"`) and shows hijack view
+  assert.equal(isByokReady({ byok_configured: false, effective_config: { enabled: false } }), false);
+  assert.equal(isByokReady({ effective_config: { enabled: false } }), false);
   assert.ok(INDEX_HTML.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
   assert.ok(INDEX_HTML.includes('id="agent-byok-hijack-view"'));
   assert.ok(INDEX_HTML.includes('data-tool-tab="prompt"'));
   assert.ok(INDEX_HTML.includes('data-tool-panel="prompt"'));
   assert.ok(!INDEX_HTML.includes('Windsurf'));
 
-  // 2. Configure BYOK with direct `api_key` in config.toml and multiple models (`models: [...]`)
-  await client.configureByokProvider({
-    scope: "global",
-    enabled: true,
-    override_global: false,
-    provider: "magpie",
-    model: "claude-sonnet-4-20250514",
-    models: ["claude-sonnet-4-20250514", "gpt-4.1", "deepseek-chat"],
-    base_url: "http://127.0.0.1:3425/v1",
-    api_key: "sk-direct-config-toml",
-  });
-  const snapAfterEnable = client.getSnapshot();
-  assert.equal(snapAfterEnable.byok?.byok_configured, true);
-  assert.equal(snapAfterEnable.byok?.effective_config.provider, "magpie");
-  assert.equal(snapAfterEnable.byok?.effective_config.model, "claude-sonnet-4-20250514");
-  assert.deepEqual(snapAfterEnable.byok?.effective_config.models, [
-    "claude-sonnet-4-20250514",
-    "gpt-4.1",
-    "deepseek-chat",
-  ]);
-  // The key stays host-side: snapshots only say one is stored, plus a masked hint.
-  assert.equal(snapAfterEnable.byok?.effective_config.api_key_set, true);
-  assert.equal(snapAfterEnable.byok?.effective_config.api_key_hint, "••••toml");
-  assert.ok(!JSON.stringify(snapAfterEnable).includes("sk-direct-config-toml"));
-
-  // Re-saving without a key keeps it for the same endpoint, but re-pointing base_url drops it.
-  await client.configureByokProvider({
-    scope: "global",
-    enabled: true,
-    override_global: false,
-    provider: "magpie",
-    model: "gpt-4.1",
-    base_url: "http://127.0.0.1:3425/v1",
-  });
-  assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, true);
-  // The settings form sends the normalized `openai-compatible` id for gateways like magpie
-  await client.configureByokProvider({
-    scope: "global",
-    enabled: true,
-    override_global: false,
-    provider: "openai-compatible",
-    model: "gpt-4.1",
-    base_url: "http://127.0.0.1:3425/v1",
-  });
-  assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, true);
-  await client.configureByokProvider({
-    scope: "global",
-    enabled: true,
-    override_global: false,
-    provider: "magpie",
-    model: "claude-sonnet-4-20250514",
-    models: ["claude-sonnet-4-20250514", "gpt-4.1", "deepseek-chat"],
-    base_url: "http://127.0.0.1:3426/v1",
-  });
-  assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, false);
-
-  const readyByok = snapAfterEnable.byok;
-  assert.ok(readyByok);
-  assert.equal(isByokReady(readyByok), true);
+  // 2. Configured BYOK readiness & masked key placeholder (raw api_key stays host-side)
+  assert.equal(isByokReady({ byok_configured: true, effective_config: { enabled: true } }), true);
   assert.equal(
-    resolveByokApiKeyPlaceholder(readyByok.effective_config, "zh", "default"),
+    resolveByokApiKeyPlaceholder({ api_key_set: true, api_key_hint: "••••toml" }, "zh", "default"),
     "已保存 ••••toml（留空保持不变）",
   );
   assert.equal(
-    resolveByokApiKeyPlaceholder(readyByok.effective_config, "en", "default"),
+    resolveByokApiKeyPlaceholder({ api_key_set: true, api_key_hint: "••••toml" }, "en", "default"),
     "Saved ••••toml (leave empty to keep)",
   );
   assert.equal(resolveByokApiKeyPlaceholder({ api_key_set: false }, "zh", "default"), "default");
@@ -1244,11 +1026,6 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
 test("GPU SDF Raymarching Studio Renderer and every built-in theme maintain zero-drift camera ray alignment", async () => {
   const { KeystaveCameraRig3D, KeystaveSdfStudioRenderer } = await import("./index.ts");
 
-  const client = new KeystaveWorkbenchIpcClient();
-  for (const theme of ["cosmos", "sky", "metropolis", "oasis", "studio"] as const) {
-    await client.setVisualTheme(theme);
-    assert.equal(client.getSnapshot().active_theme_id, theme);
-  }
   assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos" class="dark" data-window-chrome="system">'));
   assert.ok(INDEX_HTML.includes('id="theme-dropdown-wrap"'));
   assert.ok(INDEX_HTML.includes('id="theme-cycle-btn"'));
@@ -1309,8 +1086,6 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(toggleCanvasDocScope("file"), "project");
 
   // 2. HUD renders unified #scope-dropdown-wrap (toggle + hover-droplist select) and removes legacy dual buttons
-  const client = new KeystaveWorkbenchIpcClient();
-  const snap = client.getSnapshot();
   const hudHtml = INDEX_HTML;
   assert.ok(hudHtml.includes('id="scope-dropdown-wrap"'));
   assert.ok(hudHtml.includes('id="scope-toggle-btn"'));
@@ -1323,8 +1098,12 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(hudHtml.includes('id="scope-btn-file"'), false);
 
   // 3. In "project" mode, all documents are selectable and undimmed
-  const files = snap.vault_files;
-  const activeRelPath = snap.active_file_path;
+  const files = [
+    { id: "c1", rel_path: "cases/c1.md", title: "Case 1", kind: "case" as const },
+    { id: "c2", rel_path: "cases/c2.md", title: "Case 2", kind: "case" as const },
+    { id: "s1", rel_path: "sources/s1.md", title: "Source 1", kind: "source" as const },
+  ];
+  const activeRelPath = "cases/c1.md";
   const activeMatch = resolveActiveCanvasDocMatch(activeRelPath, files);
   assert.ok(activeMatch.activeCaseId);
 
@@ -3375,7 +3154,6 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
 });
 
 test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {
-  const client = new KeystaveWorkbenchIpcClient();
   const html = INDEX_HTML;
 
   // 1. Topbar no longer contains `#branch-select` or `#top-undo-btn` / `.undo-top-btn`
@@ -3513,32 +3291,22 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.equal(resolvedPair.beforeMarkdown, beforeMd);
   assert.equal(resolvedPair.afterMarkdown, afterMd);
 
-  // 5. `resolveWhatIfBranchesByPivot` & IPC lifecycle (`createWhatIfBranch` -> `promoteWhatIfBranch` / `discardWhatIfBranch`)
-  await client.createWhatIfBranch(
-    "escrow-guard",
-    "#f-101",
-    "假设引入第三方共管账户",
-    "首期风险敞口下降 80%",
-  );
-  const afterCreate = client.getSnapshot();
-  assert.equal(afterCreate.active_branch_id, "what-if/escrow-guard");
+  // 5. `resolveWhatIfBranchesByPivot` groups counterfactual branches by pivot node ID
   const pivotMap = resolveWhatIfBranchesByPivot(
-    afterCreate.what_if_branches,
-    afterCreate.what_if_details,
+    ["what-if/escrow-guard"],
+    [
+      {
+        branch_id: "what-if/escrow-guard",
+        parent_branch_id: "main",
+        pivot_node_id: "#f-101",
+        case_id: "2025-w-partnership",
+        title: "假设引入第三方共管账户",
+        hypothesis: "首期风险敞口下降 80%",
+        node_count: 2,
+      },
+    ],
   );
   assert.ok((pivotMap.byPivotNodeId.get("f-101") ?? []).some((d) => d.branch_id === "what-if/escrow-guard"));
-
-  // Promote `what-if/escrow-guard` into mainline `.md`
-  await client.promoteWhatIfBranch("what-if/escrow-guard");
-  assert.equal(client.getSnapshot().active_branch_id, "main");
-  assert.equal(client.getSnapshot().what_if_branches.includes("what-if/escrow-guard"), false);
-  assert.ok(client.getSnapshot().active_file_content.includes("假设引入第三方共管账户"));
-  assert.ok(client.getSnapshot().recent_mutations[0].summary.includes("what-if/escrow-guard"));
-
-  // Discard `what-if/accept-offer`
-  assert.ok(client.getSnapshot().what_if_branches.includes("what-if/accept-offer"));
-  await client.discardWhatIfBranch("what-if/accept-offer");
-  assert.equal(client.getSnapshot().what_if_branches.includes("what-if/accept-offer"), false);
 
   // 6. 3-Layer What-If Counterfactual Branch & Mainline Distinction Architecture:
   //    (a) Visual Encoding Layer (`resolveWhatIfBranchVisualToken` & `WHAT_IF_BRANCH_PALETTES`):
@@ -3929,54 +3697,24 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
   popState = stepWhatIfConfirmPopoverState(popState, { type: "cancel" });
   assert.equal(popState.isOpen, false);
 
-  // 3. IPC Promote & Discard Undo Compatibility + Diff view compatibility for `what-if:discard`
-  const client = new KeystaveWorkbenchIpcClient();
-  let snap = await client.createWhatIfBranch(
-    "undo-check",
-    "#f-101",
-    "验证合入与放弃均可从变更历史撤销恢复",
-    "分阶段托管资金并设置里程碑验收",
-  );
-  assert.ok(snap.what_if_branches.includes("what-if/undo-check"));
-  const mdBefore = snap.active_file_content;
-
-  // Promote -> Undo restores both `.md` content and `what-if/undo-check` branch
-  snap = await client.promoteWhatIfBranch("what-if/undo-check");
-  assert.equal(snap.what_if_branches.includes("what-if/undo-check"), false);
-  assert.notEqual(snap.active_file_content, mdBefore);
-  const promoteMut = snap.recent_mutations[0];
-  assert.equal(promoteMut.source_channel, "what-if:promote");
-
-  snap = await client.undoLastMutation(promoteMut.mutation_id);
-  assert.equal(snap.active_file_content, mdBefore);
-  assert.equal(
-    snap.what_if_branches.includes("what-if/undo-check"),
-    true,
-    "Undoing promote restores the what-if branch",
-  );
-
-  // Discard -> records `what-if:discard` mutation -> Diff resolves discarded nodes -> Undo restores branch
-  snap = await client.discardWhatIfBranch("what-if/undo-check");
-  assert.equal(snap.what_if_branches.includes("what-if/undo-check"), false);
-  assert.equal(snap.active_file_content, mdBefore);
-  const discardMut = snap.recent_mutations[0];
-  assert.equal(discardMut.source_channel, "what-if:discard");
-
+  // 3. Diff view compatibility for `what-if:discard`
   const diffPreview = resolveMutationBeforeAfterMarkdown(
-    discardMut.mutation_id,
-    snap.recent_mutations,
-    snap.active_file_path,
-    snap.active_file_content,
+    "mut-discard-check",
+    [
+      {
+        mutation_id: "mut-discard-check",
+        case_id: "2025-w-partnership",
+        source_channel: "what-if:discard",
+        created_at: "2026-07-01T00:00:00Z",
+        summary: "Discard what-if/undo-check",
+        previous_markdown: "## what-if/undo-check\n- [decision] #wi-1 分阶段托管资金并设置里程碑验收\n",
+      },
+    ],
+    "cases/2025-w-partnership.md",
+    "# Mainline\n",
   );
   assert.ok(diffPreview.beforeMarkdown.includes("what-if/undo-check"));
   assert.equal(diffPreview.afterMarkdown, "");
-
-  snap = await client.undoLastMutation(discardMut.mutation_id);
-  assert.equal(
-    snap.what_if_branches.includes("what-if/undo-check"),
-    true,
-    "Undoing discard restores the what-if branch",
-  );
 
   // 4. `#whatif-confirm-popover` exists in the served HUD
   assert.ok(INDEX_HTML.includes('id="whatif-confirm-popover"'));
@@ -4976,90 +4714,51 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(trayState.workbenchWindowVisible, true);
   assert.equal(trayState.desktopShellReleased, false);
 
-  // 2. Verify KeystaveWorkbenchIpcClient lightweight mode & built-in MCP JSON-RPC dispatch
-  const client = new KeystaveWorkbenchIpcClient();
-  let snap = await client.enterLightweightMcpMode();
-  assert.equal(snap.system_tray?.runtime_mode, "headless_mcp");
-  assert.equal(snap.system_tray?.gpu_rendering_suspended, true);
-  assert.equal(snap.system_tray?.window_visible, false);
-  assert.equal(snap.system_tray?.desktop_shell_released, true);
-  assert.equal(snap.system_tray?.close_to_tray_enabled, true);
-  assert.equal(snap.system_tray?.mcp_project_scope, "all");
-  assert.equal(snap.system_tray?.tray_icon_status_mode, "none");
-  assert.equal(snap.system_tray?.tray_menu_show_status, false);
-  assert.equal(snap.latest_frame.frame_time_micros, 0);
-
-  snap = await client.setMcpProjectScope("proj-2025-venture");
-  assert.equal(snap.system_tray?.mcp_project_scope, "proj-2025-venture");
-  snap = await client.setMcpProjectScope("all");
-  assert.equal(snap.system_tray?.mcp_project_scope, "all");
-
-  snap = await client.configureSystemTrayDisplay({
-    icon_status_mode: "mode",
-    menu_show_status: true,
-  });
-  assert.equal(snap.system_tray?.tray_icon_status_mode, "mode");
-  assert.equal(snap.system_tray?.tray_menu_show_status, true);
-  snap = await client.configureSystemTrayDisplay({
-    icon_status_mode: "none",
-    menu_show_status: false,
-  });
-  assert.equal(snap.system_tray?.tray_icon_status_mode, "none");
-  assert.equal(snap.system_tray?.tray_menu_show_status, false);
-
-  snap = await client.setCloseToTrayEnabled(false);
-  assert.equal(snap.system_tray?.close_to_tray_enabled, false);
-  snap = await client.setCloseToTrayEnabled(true);
-  assert.equal(snap.system_tray?.close_to_tray_enabled, true);
-
-  snap = await client.setActiveProjectMode("adr_architect");
-  assert.equal(snap.active_mode, "adr_architect");
-  snap = await client.setActiveProjectMode("decision_os");
-  assert.equal(snap.active_mode, "decision_os");
-
-  const rpcRes = await client.dispatchBuiltinMcpRpc({
-    agent_name: "mcp:tray-test",
-    rpc: {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: "keystave_upsert",
-        arguments: {
-          case_id: "w-supply-crisis",
-          nodes: [{ id: "f-tray-01", node_type: "fact", content: "Background MCP write" }],
-        },
-      },
-    },
-  });
-  snap = rpcRes.snapshot;
-  assert.equal(snap.system_tray?.last_mcp_agent, "mcp:tray-test");
-  assert.equal(snap.system_tray?.last_mcp_tool, "keystave_upsert");
-  assert.ok((snap.system_tray?.mcp_call_count ?? 0) >= 2);
-
-  // Lightweight mode shows `#ks-lightweight-mcp-hud`; the top bar has no redundant tray button
-  assert.ok(snap.system_tray);
+  // 2. Snapshot sync toggles lightweight mode & `#ks-lightweight-mcp-hud` without a redundant topbar tray button
   const lwTrayState = stepSystemTrayRuntimeState(createInitialSystemTrayRuntimeState(), {
     type: "sync_from_snapshot",
-    tray: snap.system_tray,
+    tray: {
+      tray_icon_visible: true,
+      runtime_mode: "headless_mcp",
+      window_visible: false,
+      desktop_shell_released: true,
+      close_to_tray_enabled: true,
+      mcp_project_scope: "all",
+      tray_icon_status_mode: "none",
+      tray_menu_show_status: false,
+      gpu_rendering_suspended: true,
+      builtin_mcp_active: true,
+      builtin_mcp_stdio_cmd: "keystave mcp",
+      builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
+      mcp_call_count: 2,
+      last_mcp_tool: "keystave_upsert",
+      last_mcp_agent: "mcp:tray-test",
+    },
   });
   assert.equal(isLightweightMcpMode(lwTrayState), true);
   assert.ok(!INDEX_HTML.includes('id="ks-system-tray-btn"'));
   assert.ok(INDEX_HTML.includes('id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" hidden'));
   assert.ok(INDEX_HTML.includes('id="lightweight-wake-workbench-btn"'));
 
-  // Wake full workbench from tray
-  snap = await client.wakeWorkbenchFromTray();
-  assert.equal(snap.system_tray?.runtime_mode, "workbench");
-  assert.equal(snap.system_tray?.gpu_rendering_suspended, false);
-  assert.equal(snap.system_tray?.window_visible, true);
-  assert.equal(snap.system_tray?.desktop_shell_released, false);
-  assert.ok(snap.latest_frame.frame_time_micros > 0);
-
-  assert.ok(snap.system_tray);
   const wbTrayState = stepSystemTrayRuntimeState(lwTrayState, {
     type: "sync_from_snapshot",
-    tray: snap.system_tray,
+    tray: {
+      tray_icon_visible: true,
+      runtime_mode: "workbench",
+      window_visible: true,
+      desktop_shell_released: false,
+      close_to_tray_enabled: true,
+      mcp_project_scope: "all",
+      tray_icon_status_mode: "none",
+      tray_menu_show_status: false,
+      gpu_rendering_suspended: false,
+      builtin_mcp_active: true,
+      builtin_mcp_stdio_cmd: "keystave mcp",
+      builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
+      mcp_call_count: 2,
+      last_mcp_tool: "keystave_upsert",
+      last_mcp_agent: "mcp:tray-test",
+    },
   });
   assert.equal(isLightweightMcpMode(wbTrayState), false);
   assert.ok(INDEX_HTML.includes('id="settings-mcp-runtime-strip"'));
@@ -5521,56 +5220,6 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.ok(summaryMd.includes('root_path: "/Users/alice/ResearchVault"'));
   assert.ok(summaryMd.includes("`sources/interviews/2026/alpha.markdown`"));
   assert.ok(summaryMd.includes("`cases/arch-review.md`"));
-});
-
-test("Colocated directory mounting and Explorer IPC client rewrite @source citations on move", async () => {
-  const client = new KeystaveWorkbenchIpcClient();
-  const inspected = await client.inspectProjectDirectory("/Users/alice/ColocatedNotes");
-  assert.equal(inspected.suggested_name, "ColocatedNotes");
-
-  await client.openOrInitProjectDirectory({
-    path: "/Users/alice/ColocatedNotes",
-    name: "Colocated Notes",
-    mode: "universal_core",
-    description: "Zero-copy colocated folder",
-  });
-  assert.equal(client.getSnapshot().vault_name, "Colocated Notes");
-  assert.equal(client.getSnapshot().active_project_root, "/Users/alice/ColocatedNotes");
-
-  await client.createSourceDirectory("interviews/q3");
-  assert.ok(client.getSnapshot().source_dirs?.includes("sources/interviews/q3"));
-
-  await client.createSourceFile("cto-sync", "CTO Sync", "# CTO Sync\nLine 2\nLine 3", undefined, "interviews/q3");
-  assert.equal(client.getSnapshot().active_file_path, "sources/interviews/q3/cto-sync.md");
-
-  await client.saveMarkdownFile(
-    "cases/01-kickoff.md",
-    [
-      "---",
-      "case_id: 01-kickoff",
-      'title: "Kickoff"',
-      "---",
-      "# Kickoff",
-      "- [fact] #f-10 @2026-07-01 Sync summary",
-      '  - @source: sources/interviews/q3/cto-sync.md#L1-L3 "CTO Sync"',
-    ].join("\n"),
-  );
-
-  await client.moveSourceEntry("sources/interviews/q3", "archive", "q3-interviews");
-  assert.ok(client.getSnapshot().source_dirs?.includes("sources/archive/q3-interviews"));
-  assert.ok(
-    client
-      .getSnapshot()
-      .active_file_content.includes('sources/archive/q3-interviews/cto-sync.md#L1-L3 "CTO Sync"'),
-  );
-
-  await client.trashVaultEntry("sources/archive/q3-interviews/cto-sync.md");
-  assert.equal(
-    client
-      .getSnapshot()
-      .vault_files.some((f) => f.rel_path === "sources/archive/q3-interviews/cto-sync.md"),
-    false,
-  );
 });
 
 test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, case sky-blue key color, and entity-selected node focus z-layer elevation", () => {
@@ -6989,77 +6638,7 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
   );
   assert.equal(fallbackByPivot.byPivotNodeId.get("d-201")?.[0]?.node_count, 2);
 
-  // 3. Multi-Step Sandbox IPC (`upsertWhatIfNode` / `deleteWhatIfNode` / `promoteWhatIfBranch` / `undoLastMutation`)
-  const client = new KeystaveWorkbenchIpcClient();
-  let snap = await client.createWhatIfBranch(
-    "multi-step-deduction",
-    "#f-101",
-    "测试分叉后多步因果推演与证伪试算",
-    "第一步：要求共管账户验资",
-  );
-  const mdBaseline = snap.active_file_content;
-  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 2);
-
-  // Append a 3rd step (`falsifies` against `#d-202`) and a 4th step (`outcome`)
-  snap = await client.upsertWhatIfNode({
-    branch_id: "what-if/multi-step-deduction",
-    node_type: "decision",
-    content: "否决无担保预付款方案",
-    target_node_id: "#d-202",
-    relation: "falsifies",
-  });
-  assert.equal(snap.active_file_content, mdBaseline, "Sandbox upsert never mutates mainline .md");
-  const falsifyStep = client
-    .getWhatIfBranchSteps("what-if/multi-step-deduction")
-    .find((s) => s.content.includes("否决无担保预付款方案"));
-  assert.ok(falsifyStep);
-
-  snap = await client.upsertWhatIfNode({
-    branch_id: "what-if/multi-step-deduction",
-    node_type: "outcome",
-    content: "锁定零本金敞口并平稳切换备选团队",
-    target_node_id: falsifyStep.node_id,
-    relation: "causes",
-  });
-  const outcomeStep = client
-    .getWhatIfBranchSteps("what-if/multi-step-deduction")
-    .find((s) => s.content.includes("锁定零本金敞口"));
-  assert.ok(outcomeStep);
-
-  // Edit `outcomeStep` in-place
-  snap = await client.upsertWhatIfNode({
-    branch_id: "what-if/multi-step-deduction",
-    node_id: outcomeStep.node_id,
-    node_type: "outcome",
-    content: "锁定零本金敞口并在7日内完成备选团队切换",
-    target_node_id: falsifyStep.node_id,
-    relation: "supports",
-  });
-  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 4);
-  assert.equal(
-    snap.what_if_details?.find((d) => d.branch_id === "what-if/multi-step-deduction")?.node_count,
-    4,
-  );
-
-  // Reject deleting baseline `main` node from sandbox; allow deleting counterfactual step
-  await assert.rejects(() => client.deleteWhatIfNode("what-if/multi-step-deduction", "#f-101"));
-  snap = await client.deleteWhatIfNode("what-if/multi-step-deduction", outcomeStep.node_id);
-  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 3);
-  assert.equal(
-    snap.what_if_details?.find((d) => d.branch_id === "what-if/multi-step-deduction")?.node_count,
-    3,
-  );
-
-  // Promote weaves all 3 remaining steps (including `! falsifies: #d-202`) into `.md`, and Undo restores byte-exact `.md` + all 3 sandbox steps
-  snap = await client.promoteWhatIfBranch("what-if/multi-step-deduction");
-  assert.ok(snap.active_file_content.includes("否决无担保预付款方案"));
-  assert.ok(snap.active_file_content.includes("! falsifies: #d-202"));
-  const promoteMutId = snap.recent_mutations[0].mutation_id;
-  snap = await client.undoLastMutation(promoteMutId);
-  assert.equal(snap.active_file_content, mdBaseline);
-  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 3);
-
-  // 4. index.html markup & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` and `#whatif-step-modal`
+  // 3. index.html markup & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` and `#whatif-step-modal`
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
   for (const requiredToken of [
@@ -8661,7 +8240,7 @@ test("the HUD offers no simulated external-agent write", () => {
 });
 
 test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", () => {
-  // `ipc.ts` keeps its browser-preview mock snapshot; tests and comments may name sample ids.
+  // Tests and comments may name sample ids.
   const SAMPLE_LITERALS = [
     '"f-101"',
     '"#f-101"',
@@ -8683,7 +8262,7 @@ test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", (
         walk(new URL(`${entry.name}/`, dir));
         continue;
       }
-      if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name) || entry.name === "ipc.ts") continue;
+      if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;
       const fileUrl = new URL(entry.name, dir);
       const code = readFileSync(fileUrl, "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -8712,7 +8291,7 @@ test("HUD runtime code dates writes locally and never targets the scene's first 
         walk(new URL(`${entry.name}/`, dir));
         continue;
       }
-      if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name) || entry.name === "ipc.ts") continue;
+      if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;
       const fileUrl = new URL(entry.name, dir);
       const code = readFileSync(fileUrl, "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")

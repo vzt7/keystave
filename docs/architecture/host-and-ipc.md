@@ -49,7 +49,7 @@ Both probes take the endpoint from the form, so they never send the stored key a
 
 ## 3. Workbench commands (`dispatch_ipc`)
 
-Workbench commands accepted by `dispatch_ipc` (`callIpc` in [`workbench/core/ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts) falls back to `fetch("/api/ipc")` only outside the desktop shell, where no host route exists).
+Workbench commands accepted by `dispatch_ipc` (`callIpc` in [`workbench/core/ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts) invokes Tauri `dispatch_ipc` and is a no-op outside the desktop shell; UI IPC never uses HTTP).
 
 All `rel_path` arguments are relative to the active project's Vault root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
 

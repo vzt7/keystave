@@ -1,6 +1,6 @@
 # Canvas
 
-- **Owns**: `workbench/canvas/` (except `theme/` and `edgeStyling.ts`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `src/cardAtlasRasterizer.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
+- **Owns**: `workbench/canvas/` (except `theme/` and `edgeStyling.ts`), `workbench/layout/`, `workbench/toolbar/`, `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts`, `scripts/gen-stress-project.py` (`workbench/` = `apps/desktop/src/workbench/`, `src/` = `apps/desktop/src/`)
 - **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts) (toolbar, camera rig and zoom spring, scope, framing, highlight, detail card, drag kinds, spotlight, persistence and jump return, route memo, morph, canvas markup); [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) (§9.11)
 - **Related**: [`canvas-views.md`](canvas-views.md) (reveal routing, plugin views); [`canvas-themes.md`](canvas-themes.md) (each theme's look, style modules); [`canvas-semantics.md`](canvas-semantics.md) (what node colors, forms and edge lines mean); [`timeline-and-what-if.md`](timeline-and-what-if.md) (what-if swimlanes and rings, the scrubber); [`hud-shell.md`](hud-shell.md) (stage, overview, shortcuts, settings); [`drawer-and-editor.md`](drawer-and-editor.md) (the drawer, source citations); [`host-and-ipc.md`](../architecture/host-and-ipc.md) (snapshot revisions, canvas commands, lightweight mode); [`plugin-kernel.md`](plugin-kernel.md) §3 (`canvas.*` slots)
 
@@ -304,4 +304,3 @@ Files under `workbench/canvas/` unless a path is given; the sections above name 
 | `workbench/layout/` | Layout solver (`projectLayout.ts`, `territoryNodeOffsets.ts`), causal tiers, geometry and ports |
 | `workbench/toolbar/` | Toolbar wiring and actions; `customSelect.ts` is the HUD-wide custom select and menu hover pill ([`DESIGN.md`](../../DESIGN.md)) |
 | `src/sdfStudioRenderer.ts`, `src/cameraRig3d.ts`, `src/meshes3d.ts` | SDF passes; camera rig and zoom spring; Canvas 2D node meshes |
-| `src/cardAtlasRasterizer.ts` | 128×64 RGBA8 card rasterizer, exported from `src/index.ts` and tested; no render path calls it |

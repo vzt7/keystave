@@ -504,9 +504,9 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     let tmp = TempDir::new().unwrap();
     let mut vault = Vault::init(tmp.path()).unwrap();
 
-    // 1. Verify all built-in Mode Schemas (`decision_os`, `kinship_chronicle`, `knowledge_inquiry`, `narrative_engine`, plus legacy `adr_architect`)
+    // 1. Verify built-in Mode Schemas (`decision_os`, `research_inquiry`, `knowledge_inquiry`, `narrative_engine`, `adr_architect`)
     let m_decision = ModeSchema::load_from_vault(tmp.path(), "decision_os").unwrap();
-    let m_kinship = ModeSchema::load_from_vault(tmp.path(), "kinship_chronicle").unwrap();
+    let m_research = ModeSchema::load_from_vault(tmp.path(), "research_inquiry").unwrap();
     let m_inquiry = ModeSchema::load_from_vault(tmp.path(), "knowledge_inquiry").unwrap();
     let m_narrative = ModeSchema::load_from_vault(tmp.path(), "narrative_engine").unwrap();
     let m_adr = ModeSchema::load_from_vault(tmp.path(), "adr_architect").unwrap();
@@ -519,11 +519,11 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     assert_eq!(m_decision.resolve_node_type("心法"), (5, false));
     assert_eq!(m_decision.resolve_node_type("idea"), (3, true));
 
-    assert_eq!(m_kinship.resolve_node_type("往事"), (1, false));
-    assert_eq!(m_kinship.resolve_node_type("心结"), (2, false));
-    assert_eq!(m_kinship.resolve_node_type("轶事"), (3, true));
-    assert_eq!(m_kinship.resolve_node_type("转折"), (4, false));
-    assert_eq!(m_kinship.resolve_node_type("家风"), (5, false));
+    assert_eq!(m_research.resolve_node_type("线索"), (1, false));
+    assert_eq!(m_research.resolve_node_type("推论"), (2, false));
+    assert_eq!(m_research.resolve_node_type("疑点"), (3, true));
+    assert_eq!(m_research.resolve_node_type("定论"), (4, false));
+    assert_eq!(m_research.resolve_node_type("模型"), (5, false));
 
     assert_eq!(m_inquiry.resolve_node_type("摘录"), (1, false));
     assert_eq!(m_inquiry.resolve_node_type("思辨"), (2, false));

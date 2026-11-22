@@ -33,8 +33,8 @@
     },
     {
       "id": "ds-mode-compat-edges",
-      "mode": "self_mastery",
-      "scenario": "模式兼容边界：自定义 modes/clinical_trial.yml、旧版 relationship_bond 与 unknown_modes 容错降级",
+      "mode": "decision_os",
+      "scenario": "模式兼容边界：自定义 modes/clinical_trial.yml、跨场景中文语义标签与 unknown_modes 容错降级",
       "expected": {
         "total_cases": 3,
         "source_files": 1,

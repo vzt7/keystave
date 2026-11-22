@@ -2,7 +2,7 @@
 
 ## 1. 4-Theme × 7-Scenario Taxonomy & 5-Layer Mapping
 
-Keystave organizes domain scenarios into **4 Theme Tabs** (`#new-proj-theme-tabs`: `universal`, `strategy`, `humanistic`, `creative`) and **7 Focused Scenarios** (`#new-proj-mode-cards`), while retaining backward compatibility with legacy aliases (`self_mastery`, `relationship_bond`, `kinship_chronicle` via `LEGACY_PROJECT_MODE_PRESETS` and `ModeSchema::builtin`).
+Keystave organizes domain scenarios into **4 Theme Tabs** (`#new-proj-theme-tabs`: `universal`, `strategy`, `humanistic`, `creative`) and **7 Focused Scenarios** (`#new-proj-mode-cards`).
 
 Both **Chinese semantic tags**, **English tags**, and **arbitrary user-defined custom `[自定义词]` tags** map deterministically to the 5-layer causal DAG:
 
@@ -12,12 +12,12 @@ Both **Chinese semantic tags**, **English tags**, and **arbitrary user-defined c
 | **Tab 2: 工程与博弈** (`strategy`) | `adr_architect` | **系统架构 · 决策与排障复盘** | `现象`, `指标`, `故障`, `metric`, `incident` | `根因`, `假说`, `推演`, `hypothesis` | `排查`, `权宜`, `workaround` | `决议`, `里程碑`, `修复`, `decision`, `milestone` | `规范`, `红线`, `guideline` | `@服务/模块/指标` |
 | **Tab 2: 工程与博弈** (`strategy`) | `venture_decision` | **筹划博弈 · 商业与财富操盘** | `局势`, `情报`, `fact` | `推演`, `赔率`, `note`, `hypothesis` | `变数`, `预案`, `idea` | `拍板`, `复盘`, `盈亏`, `decision` | `纪律`, `护城河`, `principle` | `@项目/标的/对手方` |
 | **Tab 3: 求真与复盘** (`humanistic`) | `research_inquiry` | **抽丝剥茧 · 深度背调与求真** | `线索`, `实证`, `fact` | `推论`, `归因`, `note`, `hypothesis` | `疑点`, `反例`, `idea` | `定论`, `证伪`, `decision`, `outcome` | `模型`, `定律`, `principle` | `@主体/信源/维度` |
-| **Tab 3: 求真与复盘** (`humanistic`) | `decision_os` (`self_mastery`) | **知行破局 · 习惯与心智重塑** | `痛点`, `经历`, `fact` | `盲区`, `觉察`, `note`, `hypothesis` | `实验`, `闪念`, `idea` | `验证`, `抉择`, `结果`, `decision` | `内化`, `心法`, `principle` | `@习惯/技能/触发点` |
+| **Tab 3: 求真与复盘** (`humanistic`) | `decision_os` | **知行破局 · 习惯与心智重塑** | `痛点`, `经历`, `fact` | `盲区`, `觉察`, `note`, `hypothesis` | `实验`, `闪念`, `idea` | `验证`, `抉择`, `结果`, `decision` | `内化`, `心法`, `principle` | `@习惯/技能/触发点` |
 | **Tab 4: 专题与叙事** (`creative`) | `knowledge_inquiry` | **格物致知 · 读书与思想碰撞** | `摘录`, `fact` | `思辨`, `note`, `hypothesis` | `存疑`, `idea` | `新解`, `结果`, `decision`, `outcome` | `通识`, `principle` | `@著作/命题/作者` |
 | **Tab 4: 专题与叙事** (`creative`) | `narrative_engine` | **造物叙事 · 故事与世界观构建** | `设定`, `canon`, `world_lore` | `伏笔`, `clue`, `foreshadow`, `thread` | `脑洞`, `draft` | `名场面`, `回收`, `scene`, `payoff` | `法则`, `theme`, `principle` | `@角色/阵营/地点` |
 
 ### Cross-Scenario Mixing & Custom `[自定义词]` Tag Derivation
-1. **Cross-Scenario Tag Mixing**: Any node tag from any of the 10 built-in modes can be freely mixed inside a single document (`universal_core` includes all built-in tags natively, and `ModeSchema::resolve_node_type` falls back across all layers).
+1. **Cross-Scenario Tag Mixing**: Any node tag from any of the 7 built-in modes can be freely mixed inside a single document (`universal_core` includes all built-in tags natively, and `ModeSchema::resolve_node_type` falls back across all layers).
 2. **Arbitrary Custom Tag Derivation**: Users can write any custom `[自定义词]` followed by `#node-id` (e.g., `- [体检] #body-01`, `- [梦境] #dream-02`, `- [养生铁律] #rule-01`). `infer_custom_tag_layer` in `crates/keystave-core/src/mode.rs` and `classifyNodeTagSubkind` in `apps/desktop/src/codemirrorKeystavePlugin.ts` automatically infer the semantic layer (Layers 1–5) from suffix/keyword heuristics, defaulting to Layer 1 (`fact` / `sphere`) when no heuristic matches.
 
 ---
@@ -34,7 +34,7 @@ Each `.keystave/modes/<mode_id>.yml` file specifies:
   - `elevation_offset`: Float Y/Z elevation offset
 - `structuring_guide`: Prompt instructions used by `keystave_upsert` and built-in BYOK structuring.
 
-Resolution (`ModeSchema::load_from_vault` in [`mode.rs`](../../crates/keystave-core/src/mode.rs)): a case's frontmatter `mode` loads `modes/<mode>.yml` when the file exists, else the built-in of that id. `Vault::init` writes all ten built-ins (`universal_core`, `self_mastery`, `decision_os`, `relationship_bond`, `kinship_chronicle`, `venture_decision`, `research_inquiry`, `knowledge_inquiry`, `narrative_engine`, `adr_architect`). A custom mode is any further `modes/<id>.yml` (`[a-z0-9_-]` id).
+Resolution (`ModeSchema::load_from_vault` in [`mode.rs`](../../crates/keystave-core/src/mode.rs)): a case's frontmatter `mode` loads `modes/<mode>.yml` when the file exists, else the built-in of that id. `Vault::init` writes all seven built-ins (`universal_core`, `decision_os`, `venture_decision`, `research_inquiry`, `knowledge_inquiry`, `narrative_engine`, `adr_architect`). A custom mode is any further `modes/<id>.yml` (`[a-z0-9_-]` id).
 
 - Writes refuse a mode the vault cannot load (`ModeSchema::require_known`): `keystave_upsert` / `Vault::upsert` with such a `case_meta.mode`, `set_active_project_mode`, and `open_or_init_project_directory` (built-ins only via `ModeSchema::require_builtin`).
 - A hand-written case whose frontmatter names an unknown mode still loads with the `decision_os` schema, and `Vault::overview` (`keystave_overview`, the snapshot's `overview`) lists it in `unknown_modes` (`case_id`, `mode`).

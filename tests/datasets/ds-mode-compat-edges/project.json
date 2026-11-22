@@ -1,6 +1,6 @@
 {
   "project_id": "ds-mode-compat-edges",
-  "name": "模式兼容与边界：自定义模式、旧版预设与未知模式容错",
-  "mode": "self_mastery",
-  "description": "覆盖 legacy 内置模式（self_mastery / relationship_bond）、项目自定义 modes/clinical_trial.yml 以及 unknown_modes 降级"
+  "name": "模式兼容与边界：自定义模式、跨场景标签与未知模式容错",
+  "mode": "decision_os",
+  "description": "覆盖项目自定义 modes/clinical_trial.yml、跨场景中文语义标签混排以及 unknown_modes 降级"
 }

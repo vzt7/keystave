@@ -1,11 +1,11 @@
 ---
 case_id: "02-mentor-boundary"
 title: "跨团队协作承诺与边界复盘"
-mode: "relationship_bond"
+mode: "decision_os"
 track: "Collaboration"
-tags: ["legacy-mode", "boundary"]
+tags: ["cross-mode", "boundary"]
 status: "active"
-summary: "验证旧版内置模式预设 relationship_bond 的向后兼容加载。"
+summary: "验证跨场景中文语义标签在内置模式下的解析与混排。"
 ---
 
 # 跨团队协作承诺与边界复盘

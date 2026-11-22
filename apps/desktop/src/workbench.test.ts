@@ -76,7 +76,6 @@ import {
 } from "./workbench/tray/trayModel.ts";
 import { KEYSTAVE_VAULT_PROMPT } from "./workbench/agent/agentInteractions.ts";
 import { I18N } from "./workbench/core/i18n.ts";
-import { LEGACY_PROJECT_MODE_PRESETS } from "./workbench/project/projectModes.ts";
 
 // The HUD markup and modular CSS Tauri serves. Markup tests assert against `index.html` directly;
 // CSS tests assert against `src/styles/*.css`; attributes the runtime derives from a snapshot are
@@ -4836,7 +4835,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.deepEqual(HUMANISTIC_PROJECT_MODES[5].tagsEn, ["Excerpt", "Insight", "Doubt", "Thesis", "Wisdom"]);
   assert.deepEqual(HUMANISTIC_PROJECT_MODES[6].tagsEn, ["Canon", "Clue", "Draft", "Scene", "Theme"]);
 
-  for (const preset of [...HUMANISTIC_PROJECT_MODES, ...LEGACY_PROJECT_MODE_PRESETS]) {
+  for (const preset of HUMANISTIC_PROJECT_MODES) {
     assert.equal(preset.tagsEn.length, 5, `expected 5 English tags for ${preset.modeId}`);
     for (const field of [
       preset.sampleNameZh,
@@ -4849,7 +4848,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
     }
   }
 
-  // 2. Verify applyCreateProjectModeSelection returns the matched preset and supports legacy aliases
+  // 2. Verify applyCreateProjectModeSelection returns the matched preset
   const tabsInOrder = [...INDEX_HTML.matchAll(/data-proj-theme-tab="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(tabsInOrder, ["universal", "strategy", "humanistic", "creative"]);
 
@@ -4942,18 +4941,6 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.equal(adrPreset.themeTab, "strategy");
   assert.equal(adrPreset.sampleSlug, "proj-system-architecture");
 
-  const selfMasteryPreset = applyCreateProjectModeSelection("self_mastery", false);
-  assert.equal(selfMasteryPreset.modeId, "decision_os");
-  assert.equal(selfMasteryPreset.themeTab, "humanistic");
-
-  const bondPreset = applyCreateProjectModeSelection("relationship_bond", false);
-  assert.equal(bondPreset.modeId, "relationship_bond");
-  assert.equal(bondPreset.themeTab, "humanistic");
-
-  const kinshipPreset = applyCreateProjectModeSelection("kinship_chronicle", false);
-  assert.equal(kinshipPreset.modeId, "kinship_chronicle");
-  assert.equal(kinshipPreset.sampleSlug, "proj-family-chronicle");
-
   const venturePreset = applyCreateProjectModeSelection("venture_decision", false);
   assert.equal(venturePreset.modeId, "venture_decision");
   assert.equal(venturePreset.themeTab, "strategy");
@@ -4985,16 +4972,6 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.equal(resolveChineseNodeTypeLabel("decision", "decision_os"), "验证");
   assert.equal(resolveChineseNodeTypeLabel("principle", "decision_os"), "内化");
 
-  assert.equal(resolveChineseNodeTypeLabel("fact", "relationship_bond"), "言行");
-  assert.equal(resolveChineseNodeTypeLabel("note", "relationship_bond"), "底色");
-  assert.equal(resolveChineseNodeTypeLabel("decision", "relationship_bond"), "分寸");
-  assert.equal(resolveChineseNodeTypeLabel("principle", "relationship_bond"), "识人经");
-
-  assert.equal(resolveChineseNodeTypeLabel("fact", "kinship_chronicle"), "口述");
-  assert.equal(resolveChineseNodeTypeLabel("note", "kinship_chronicle"), "渊源");
-  assert.equal(resolveChineseNodeTypeLabel("decision", "kinship_chronicle"), "考证");
-  assert.equal(resolveChineseNodeTypeLabel("principle", "kinship_chronicle"), "家训");
-
   assert.equal(resolveChineseNodeTypeLabel("fact", "venture_decision"), "局势");
   assert.equal(resolveChineseNodeTypeLabel("note", "venture_decision"), "推演");
   assert.equal(resolveChineseNodeTypeLabel("decision", "venture_decision"), "拍板");
@@ -5020,7 +4997,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.equal(resolveChineseNodeTypeLabel("体检", "universal_core"), "体检");
 
   // 4. Verify CodeMirror 6 Live-Preview scanner tokenizes both built-in Chinese tags and arbitrary custom [自定义词] tags
-  setActiveEditorDomainMode("kinship_chronicle");
+  setActiveEditorDomainMode("research_inquiry");
   const cnTokens = scanKeystaveLineTokens("- [口述] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈", 0);
   const nodeTypeTok = cnTokens.find((t) => t.kind === "node_type");
   assert.ok(nodeTypeTok, "Chinese semantic tag [口述] must be tokenized as node_type");
@@ -5042,7 +5019,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   const enZhTagTokens = scanKeystaveLineTokens("- [痛点] #f-102 @2026-06-18 Behavioral friction", 0);
   assert.equal(enZhTagTokens.find((t) => t.kind === "node_type")?.label, "Pain");
   setActiveEditorLang("zh");
-  setActiveEditorDomainMode("kinship_chronicle");
+  setActiveEditorDomainMode("research_inquiry");
   assert.equal(nodeTypeTok?.subkind, "fact");
 
   const customTokens = scanKeystaveLineTokens("- [体检] #body-01 @2026-07-01 @自己 年度体检指标复盘", 0);
@@ -5057,7 +5034,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
 
   const enMappedTokens = scanKeystaveLineTokens("- [decision] #d-202 @2026-06-20 @母亲 核实族谱迁徙年份", 0);
   const enMappedTok = enMappedTokens.find((t) => t.kind === "node_type");
-  assert.equal(enMappedTok?.label, "考证");
+  assert.equal(enMappedTok?.label, "定论");
   assert.equal(enMappedTok?.subkind, "decision");
   setActiveEditorDomainMode("universal_core");
 

@@ -1,6 +1,6 @@
 ---
 principles_set: "core-principles"
-mode: "self_mastery"
+mode: "decision_os"
 ---
 
 # 模式兼容验证原则库

@@ -293,21 +293,17 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
   const projModeLabel =
     rawProjMode === "universal_core"
       ? t("mode.universalCore")
-      : rawProjMode === "relationship_bond"
-        ? t("mode.relationshipBond")
-        : rawProjMode === "kinship_chronicle"
-          ? t("mode.kinshipChronicle")
-          : rawProjMode === "venture_decision"
-            ? t("mode.ventureDecision")
-            : rawProjMode === "research_inquiry"
-              ? t("mode.researchInquiry")
-              : rawProjMode === "knowledge_inquiry"
-                ? t("mode.knowledgeInquiry")
-                : rawProjMode === "narrative_engine"
-                  ? t("mode.narrativeEngine")
-                  : rawProjMode === "adr_architect"
-                    ? t("mode.adrArchitect")
-                    : t("mode.decisionOs");
+      : rawProjMode === "venture_decision"
+        ? t("mode.ventureDecision")
+        : rawProjMode === "research_inquiry"
+          ? t("mode.researchInquiry")
+          : rawProjMode === "knowledge_inquiry"
+            ? t("mode.knowledgeInquiry")
+            : rawProjMode === "narrative_engine"
+              ? t("mode.narrativeEngine")
+              : rawProjMode === "adr_architect"
+                ? t("mode.adrArchitect")
+                : t("mode.decisionOs");
 
   const pluginKpis = wb.pluginHost ? wb.pluginHost.evaluateOverviewKpis() : [];
   const pluginKpisHtml = pluginKpis

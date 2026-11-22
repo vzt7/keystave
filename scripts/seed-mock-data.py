@@ -30,10 +30,7 @@ DEFAULT_DATASET_ROOT = ROOT / "tests" / "datasets"
 TIERS = ("cases", "sources", "principles")
 BUILTIN_MODES = (
     "universal_core",
-    "self_mastery",
     "decision_os",
-    "relationship_bond",
-    "kinship_chronicle",
     "venture_decision",
     "research_inquiry",
     "knowledge_inquiry",

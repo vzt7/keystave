@@ -13,19 +13,19 @@ python3 scripts/seed-mock-data.py --vault ./demo-vault --only ds-adr-incident,ds
 
 Machine-checked expected counts and unknown-mode invariants live in [`manifest.json`](manifest.json) and are guarded across platforms by [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs).
 
-| Dataset ID | Mode | Scenario & Edge Cases Covered |
+| Dataset ID | Mode ([schema](../../docs/modules/domain-modes.md)) | Scenario & Edge Cases Covered |
 | :--- | :--- | :--- |
-| `ds-universal-custom` | `universal_core` | Chinese semantic tags + custom `[自定义词]` 5-layer heuristic inference (`[睡眠梦境]` L3, `[作息方案]` L4, `[养生铁律]` L5), multi-format section heading date inheritance (`YYYY年M月D日`, `YYYY/MM/DD`, `YYYY.MM`), undated observations |
-| `ds-adr-incident` | `adr_architect` | Outage metrics & flamegraph citations, falsified Redis hypothesis, downstream `stale` workaround, mid-chain `(revalidated @2026-09-12)` firewall protecting downstream milestone `#d-402`, plus unextracted `sources/2026-09-11-oncall-transcript.md` for Agentic E2E |
-| `ds-venture-bitemporal` | `venture_decision` | Deal memo with backfilled `(recorded @2026-05-20)` vs `@2026-02-10` event time (`as_of_time` time-travel visibility gap) and `! supersedes:` strategy replacement |
-| `ds-research-forensics` | `research_inquiry` | Patent prior-art forensics across two cases with `#Lstart-Lend` citations and cross-case `<- depends_on:` reverse `stale` cascade |
-| `ds-knowledge-dialectic` | `knowledge_inquiry` | Epistemology reading notes, mixed CJK/ASCII FTS5 trigram recall (`FTS5`, `波普尔`, `贝叶斯`), distilled principle, plus zero-entry `principles/open-questions.md` (`principle_docs` hash tracking) |
-| `ds-mode-compat-edges` | `self_mastery` | Legacy built-in modes (`self_mastery`, `relationship_bond`), project-bundled custom `modes/clinical_trial.yml`, and unregistered `quantum_ledger` frontmatter reported in `unknown_modes` |
-| `proj-atlas-growth` | `decision_os` | SaaS pricing reset, channel audit (falsified click-fraud hypothesis), onboarding funnel, enterprise pilot, churn postmortem, partner integration |
-| `proj-supply-chain` | `decision_os` | Dual sourcing, chip stockpile counterfactual, factory quality incident with `stale` cascade, logistics reroute, tariff compliance |
-| `proj-mobile-platform` | `adr_architect` | ADR-101..105: state management, offline sync, crash budget, package slimming, release train |
-| `proj-orion-lore` | `narrative_engine` | Narrative bible: canon, folded Layer-3 drafts, foreshadowing, payoff, continuity corrections |
-| `proj-stress-mesh` | `decision_os` | 120-node / 135-edge chain spread across 2026 with a multi-hop `stale` cascade for layout and timeline scrubber passes |
+| `ds-universal-custom` | universal_core | Chinese semantic tags + custom `[自定义词]` 5-layer heuristic inference (`[睡眠梦境]` L3, `[作息方案]` L4, `[养生铁律]` L5), multi-format section heading date inheritance (`YYYY年M月D日`, `YYYY/MM/DD`, `YYYY.MM`), undated observations |
+| `ds-adr-incident` | adr_architect | Outage metrics & flamegraph citations, falsified Redis hypothesis, downstream `stale` workaround, mid-chain `(revalidated @2026-09-12)` firewall protecting downstream milestone `#d-402`, plus unextracted `sources/2026-09-11-oncall-transcript.md` for Agentic E2E |
+| `ds-venture-bitemporal` | venture_decision | Deal memo with backfilled `(recorded @2026-05-20)` vs `@2026-02-10` event time (`as_of_time` time-travel visibility gap) and `! supersedes:` strategy replacement |
+| `ds-research-forensics` | research_inquiry | Patent prior-art forensics across two cases with `#Lstart-Lend` citations and cross-case `<- depends_on:` reverse `stale` cascade |
+| `ds-knowledge-dialectic` | knowledge_inquiry | Epistemology reading notes, mixed CJK/ASCII FTS5 trigram recall (`FTS5`, `波普尔`, `贝叶斯`), distilled principle, plus zero-entry `principles/open-questions.md` (`principle_docs` hash tracking) |
+| `ds-mode-compat-edges` | decision_os | Cross-mode Chinese semantic tags, project-bundled custom `modes/clinical_trial.yml`, and unregistered `quantum_ledger` frontmatter reported in `unknown_modes` |
+| `proj-atlas-growth` | decision_os | SaaS pricing reset, channel audit (falsified click-fraud hypothesis), onboarding funnel, enterprise pilot, churn postmortem, partner integration |
+| `proj-supply-chain` | decision_os | Dual sourcing, chip stockpile counterfactual, factory quality incident with `stale` cascade, logistics reroute, tariff compliance |
+| `proj-mobile-platform` | adr_architect | ADR-101..105: state management, offline sync, crash budget, package slimming, release train |
+| `proj-orion-lore` | narrative_engine | Narrative bible: canon, folded Layer-3 drafts, foreshadowing, payoff, continuity corrections |
+| `proj-stress-mesh` | decision_os | 120-node / 135-edge chain spread across 2026 with a multi-hop `stale` cascade for layout and timeline scrubber passes |
 
 ## Layout of a Dataset Project
 

@@ -82,25 +82,12 @@ export function resolveChineseNodeTypeLabel(
     if (lower === "idea" || lower === "impulse" || lower === "draft") return "灵感";
     if (lower === "decision" || lower === "outcome" || lower === "action") return "定夺";
     if (lower === "principle" || lower === "mindset") return "准则";
-  } else if (modeId === "decision_os" || modeId === "self_mastery") {
+  } else if (modeId === "decision_os") {
     if (lower === "fact" || lower === "trigger") return "痛点";
     if (lower === "note" || lower === "reflection") return "盲区";
     if (lower === "idea" || lower === "impulse" || lower === "practice") return "实验";
     if (lower === "decision" || lower === "outcome") return "验证";
     if (lower === "principle" || lower === "mindset") return "内化";
-  } else if (modeId === "relationship_bond") {
-    if (lower === "fact" || lower === "event") return "言行";
-    if (lower === "note" || lower === "bond") return "底色";
-    if (lower === "idea" || lower === "memory") return "磨合";
-    if (lower === "decision" || lower === "outcome" || lower === "turning_point") return "分寸";
-    if (lower === "principle" || lower === "heritage") return "识人经";
-  } else if (modeId === "kinship_chronicle") {
-    if (lower === "fact" || lower === "event" || lower === "trigger") return "口述";
-    if (lower === "note" || lower === "bond" || lower === "reflection") return "渊源";
-    if (lower === "idea" || lower === "memory" || lower === "draft") return "疑云";
-    if (lower === "decision" || lower === "turning_point" || lower === "action") return "考证";
-    if (lower === "outcome") return "传承";
-    if (lower === "principle" || lower === "heritage") return "家训";
   } else if (modeId === "venture_decision") {
     if (lower === "fact" || lower === "metric" || lower === "event") return "局势";
     if (lower === "note" || lower === "hypothesis") return "推演";

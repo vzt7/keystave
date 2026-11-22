@@ -9,12 +9,9 @@ use crate::templates;
 
 /// The built-in domain modes: `ModeSchema::builtin` knows them and `Vault::init` writes each to
 /// `.keystave/modes/<id>.yml`. A vault may add its own modes as further files there.
-pub const BUILTIN_MODE_IDS: [&str; 10] = [
+pub const BUILTIN_MODE_IDS: [&str; 7] = [
     "universal_core",
-    "self_mastery",
     "decision_os",
-    "relationship_bond",
-    "kinship_chronicle",
     "venture_decision",
     "research_inquiry",
     "knowledge_inquiry",
@@ -155,9 +152,6 @@ impl ModeSchema {
     pub fn builtin(mode_id: &str) -> Result<Self> {
         let raw = match mode_id {
             "universal_core" => templates::MODE_UNIVERSAL_CORE_YML,
-            "self_mastery" => templates::MODE_SELF_MASTERY_YML,
-            "relationship_bond" => templates::MODE_RELATIONSHIP_BOND_YML,
-            "kinship_chronicle" => templates::MODE_KINSHIP_CHRONICLE_YML,
             "venture_decision" => templates::MODE_VENTURE_DECISION_YML,
             "research_inquiry" => templates::MODE_RESEARCH_INQUIRY_YML,
             "knowledge_inquiry" => templates::MODE_KNOWLEDGE_INQUIRY_YML,

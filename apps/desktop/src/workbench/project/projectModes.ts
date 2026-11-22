@@ -8,9 +8,6 @@ export interface HumanisticProjectModePreset {
     | "universal_core"
     | "adr_architect"
     | "decision_os"
-    | "self_mastery"
-    | "relationship_bond"
-    | "kinship_chronicle"
     | "venture_decision"
     | "research_inquiry"
     | "knowledge_inquiry"
@@ -129,44 +126,8 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
   },
 ];
 
-export const LEGACY_PROJECT_MODE_PRESETS: readonly HumanisticProjectModePreset[] = [
-  {
-    modeId: "relationship_bond",
-    themeTab: "humanistic",
-    titleKey: "mode.relationshipBond",
-    descKey: "mode.relationshipDesc",
-    entityScopeKey: "mode.relationshipEntity",
-    tagsZh: ["言行", "底色", "磨合", "分寸", "识人经"],
-    tagsEn: ["Event", "Motive", "Signal", "Boundary", "Wisdom"],
-    sampleNameZh: "核心人际观察与关系经营",
-    sampleNameEn: "Core Relationships & People Insight",
-    sampleSlug: "proj-relationship-trust",
-    sampleDescZh: "通过具体言行细节看清品性底色，把控伴侣、挚友与合作者的交往边界与默契",
-    sampleDescEn: "Discern character through deeds and words to cultivate healthy boundaries and deep trust",
-  },
-  {
-    modeId: "kinship_chronicle",
-    themeTab: "humanistic",
-    titleKey: "mode.kinshipChronicle",
-    descKey: "mode.kinshipDesc",
-    entityScopeKey: "mode.kinshipEntity",
-    tagsZh: ["口述", "渊源", "疑云", "考证", "家训"],
-    tagsEn: ["Event", "Lineage", "Lore", "Milestone", "Heritage"],
-    sampleNameZh: "家族口述史与世系寻根",
-    sampleNameEn: "Family Oral History & Lineage",
-    sampleSlug: "proj-family-chronicle",
-    sampleDescZh: "记录长辈口述往事、核实家族迁徙脉络，传承家族记忆与家训",
-    sampleDescEn: "Preserve oral histories, verify family lineage, and pass down shared heritage",
-  },
-];
-
 export function resolveProjectModePreset(modeId: string): HumanisticProjectModePreset {
-  const normalizedId = modeId === "self_mastery" ? "decision_os" : modeId;
-  return (
-    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === normalizedId) ??
-    LEGACY_PROJECT_MODE_PRESETS.find((m) => m.modeId === normalizedId) ??
-    HUMANISTIC_PROJECT_MODES[0]
-  );
+  return HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === modeId) ?? HUMANISTIC_PROJECT_MODES[0];
 }
 
 export function switchCreateProjectThemeTab(

@@ -1115,8 +1115,7 @@ impl WorkbenchController {
             &self.active_project_id,
         );
         let active_mode = match active_summary.mode.as_str() {
-            "universal_core" | "self_mastery" | "relationship_bond" | "kinship_chronicle"
-            | "venture_decision" | "research_inquiry" | "knowledge_inquiry"
+            "universal_core" | "venture_decision" | "research_inquiry" | "knowledge_inquiry"
             | "narrative_engine" | "adr_architect" => active_summary.mode.as_str(),
             _ => "decision_os",
         };
@@ -1127,9 +1126,6 @@ impl WorkbenchController {
                 "现象",
                 "初始系统现象、压测指标与故障现场记录",
             ),
-            "self_mastery" => ("Self-Mastery", "痛点", "初始行为痛点与触发场景记录"),
-            "relationship_bond" => ("Trust-Network", "言行", "初始关键言行细节与相处记录"),
-            "kinship_chronicle" => ("Kinship-Lineage", "口述", "初始长辈口述往事与史料记录"),
             "venture_decision" => ("Venture-Strategy", "局势", "初始市场局势与核心筹码记录"),
             "research_inquiry" => ("Deep-Probe", "线索", "初始一手调查线索与实证记录"),
             "knowledge_inquiry" => ("Inquiry-Stream", "摘录", "初始原典摘录或见闻记录"),
@@ -3386,12 +3382,6 @@ fn render_starter_kickoff_case_md(name: &str, valid_mode: &str, description: &st
         ),
         "adr_architect" => format!(
             "---\ncase_id: 01-kickoff\ntitle: \"{name} · 架构选型与排障复盘\"\nmode: {valid_mode}\ntrack: System-Architecture\ntags: [architecture, rca]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 架构选型与排障复盘\n\n## 现象指标与架构决议\n- [现象] #f-101 @{today} @核心服务 记录压测基线指标、线上异常现象或架构演进背景\n- [根因] #n-102 @{today} @核心服务 根因推演：定位系统瓶颈机制与关键技术约束\n  <- causes: #f-101\n- [决议] #d-103 @{today} @核心服务 架构决议：敲定技术改造方案并明确架构红线\n  <- causes: #n-102\n"
-        ),
-        "relationship_bond" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 观人于微与关系经营\"\nmode: {valid_mode}\ntrack: Trust-Network\ntags: [relationship, trust]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 观人于微与关系经营\n\n## 言行细节与交往分寸\n- [言行] #f-101 @{today} @关键人物 记录对方在具体事项中的言行表现与履约细节\n- [底色] #n-102 @{today} @关键人物 品性底色：从言行细节洞察其真实诉求与性格边界\n  <- causes: #f-101\n- [分寸] #d-103 @{today} @关键人物 交往分寸：明确双方后续合作的信任边界与默契准则\n  <- causes: #n-102\n"
-        ),
-        "kinship_chronicle" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 家族口述与岁月立传\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, heritage]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 家族口述与岁月立传\n\n## 长辈口述与世系考证\n- [口述] #f-101 @{today} @长辈 记录长辈亲口讲述的家族旧事与老物件史料\n- [渊源] #n-102 @{today} @长辈 世系渊源：梳理家族迁徙脉络与人物关系来龙去脉\n  <- causes: #f-101\n- [考证] #d-103 @{today} @长辈 史实考证：交叉印证后确认家族关键历史转折点\n  <- causes: #n-102\n"
         ),
         "venture_decision" => format!(
             "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\nmode: {valid_mode}\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @{today} @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n- [推演] #n-102 @{today} @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  <- causes: #f-101\n- [拍板] #d-103 @{today} @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  <- causes: #n-102\n"

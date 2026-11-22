@@ -644,20 +644,8 @@ impl Vault {
             templates::MODE_UNIVERSAL_CORE_YML,
         )?;
         write_if_missing(
-            &modes_dir.join("self_mastery.yml"),
-            templates::MODE_SELF_MASTERY_YML,
-        )?;
-        write_if_missing(
             &modes_dir.join("decision_os.yml"),
             templates::MODE_DECISION_OS_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("relationship_bond.yml"),
-            templates::MODE_RELATIONSHIP_BOND_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("kinship_chronicle.yml"),
-            templates::MODE_KINSHIP_CHRONICLE_YML,
         )?;
         write_if_missing(
             &modes_dir.join("venture_decision.yml"),

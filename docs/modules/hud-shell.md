@@ -96,7 +96,7 @@ Numbered so code and plans can cite them ("§4 rule 8"). Parts marked **planned*
 
 - **Left** (`.topbar-left`): `#brand-logo`, `#project-select` (options `<name> (<case_count>)`; selecting a `path_missing` entry opens `#relocate-project-modal`, otherwise saves the old viewport, stops playback and calls `switch_project`), `#new-project-btn` (picks a local folder, §7), and `#save-status-badge` (`data-sync-state="synced" | "syncing" | "editing"`, `setSaveStatus` in `editor/editorCore.ts`).
 - **Center** (`.topbar-center`): `#stage-mode-segmented` (`data-active-stage-tab="canvas" | "preview"`) with `#stage-toggle-canvas` (空间画布) and `#stage-toggle-preview` (文档编辑, `Cmd+\`, [`drawer-and-editor.md`](drawer-and-editor.md)).
-- **Right** (`.topbar-right`): `#top-open-target-split` (`#top-reveal-project-btn` + `#top-open-target-menu-btn`, remember-last split action for OS file manager / Obsidian / Typora / terminals via `list_open_targets` and `open_project_with_target`, `resolveOpenTargetIconSvg`, body portal `#ks-open-target-portal`, Copy Path) and `#toggle-right-drawer-btn` ([`drawer-and-editor.md`](drawer-and-editor.md)). Hidden `#cursor-node-indicator` and `#theme-select` stay legacy write targets.
+- **Right** (`.topbar-right`): `#top-open-target-split` (`#top-reveal-project-btn` + `#top-open-target-menu-btn`, remember-last split action for OS file manager / Obsidian / Typora / terminals via `list_open_targets` and `open_project_with_target`, `resolveOpenTargetIconSvg`, body portal `#ks-open-target-portal`, Copy Path) and `#toggle-right-drawer-btn` ([`drawer-and-editor.md`](drawer-and-editor.md)).
 
 Custom portals (`#ks-custom-select-portal`, `#ks-open-target-portal`) attach to `document.body`, as `.ks-topbar` clips overflow ([PIT-03](../engineering/pitfalls-playbook.md)). Tray/lightweight mode omits topbar controls ([`host-and-ipc.md` §4](../architecture/host-and-ipc.md)).
 
@@ -164,7 +164,7 @@ The header shows the project mode, name and description and a KPI strip (documen
 
 ## 9. Settings modal
 
-`#ks-settings-modal` is a legacy dialog (`.ks-modal-backdrop`, `.ks-settings-card`, `min(980px, 94vw)` by `min(740px, 90vh)`). `#ribbon-settings-btn` opens it through the hidden `#sidebar-settings-btn` at the last active tab; `openSettingsModalAtTab(tab)` ([`settingsModal.ts`](../../apps/desktop/src/workbench/settings/settingsModal.ts)) opens it at a given tab for the tray menu and the assistant's onboarding buttons. `setActiveSettingsTab` sets `data-active-settings-tab`, marks the `[data-settings-tab]` button and sets `hidden` on every other `.ks-settings-pane[data-settings-pane]` ([PIT-14](../engineering/pitfalls-playbook.md)).
+`#ks-settings-modal` is a legacy dialog (`.ks-modal-backdrop`, `.ks-settings-card`, `min(980px, 94vw)` by `min(740px, 90vh)`). `#ribbon-settings-btn` opens it at the last active tab; `openSettingsModalAtTab(tab)` ([`settingsModal.ts`](../../apps/desktop/src/workbench/settings/settingsModal.ts)) opens it at a given tab for the tray menu and the assistant's onboarding buttons. `setActiveSettingsTab` sets `data-active-settings-tab`, marks the `[data-settings-tab]` button and sets `hidden` on every other `.ks-settings-pane[data-settings-pane]` ([PIT-14](../engineering/pitfalls-playbook.md)).
 
 | Tab (`data-settings-tab`) | Label | Owner |
 | :--- | :--- | :--- |

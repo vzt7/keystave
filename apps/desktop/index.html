@@ -44,14 +44,6 @@
     </div>
 
     <div class="topbar-right">
-      <span id="cursor-node-indicator" class="cursor-link-indicator">#f-101</span>
-      <select class="ks-select" id="theme-select" title="Switch Sandbox World Theme">
-        <option value="studio" data-i18n="theme.studio">石墨工作台</option>
-        <option value="cosmos" data-i18n="theme.cosmos">深空星图</option>
-        <option value="sky" data-i18n="theme.sky">等高线图</option>
-        <option value="metropolis" data-i18n="theme.metropolis">赛博夜城</option>
-        <option value="oasis" data-i18n="theme.oasis">砂岩石庭</option>
-      </select>
       <div class="ks-open-target-split" id="top-open-target-split">
         <button type="button" class="ks-btn ks-top-export-btn ks-open-target-primary" id="top-reveal-project-btn" data-i18n-title="top.revealFolderTitle" title="在 Finder 中打开项目目录">
           <span class="ks-reveal-app-icon" aria-hidden="true"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_finder_line" width="14" height="14" viewBox="0 0 24 24" fill="none"><rect x="2" y="2" width="20" height="20" rx="4.5" fill="#2A8AF6"/><path d="M12.6 2H17.5A4.5 4.5 0 0 1 22 6.5v11a4.5 4.5 0 0 1-4.5 4.5h-4.3c-.6-2.4-.5-5 .2-7.8H11c-1.1-3-.4-7.4 1.6-12.2Z" fill="#DCEEFF"/><path d="M12.6 2c-2 4.8-2.7 9.2-1.6 12.2h2.4c-.7 2.8-.8 5.4-.2 7.8" stroke="#194B8C" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.1 8.5v2" stroke="#10233D" stroke-width="1.7" stroke-linecap="round"/><path d="M16.1 8.5v2" stroke="#10233D" stroke-width="1.7" stroke-linecap="round"/><path d="M7.2 15.6c1.4 1.6 3.1 2.4 4.8 2.4 1.8 0 3.4-.8 4.8-2.4" stroke="#10233D" stroke-width="1.6" stroke-linecap="round"/><rect x="2.4" y="2.4" width="19.2" height="19.2" rx="4.1" stroke="rgba(255,255,255,0.2)" stroke-width="0.8"/></svg></span>
@@ -133,10 +125,6 @@
         <ul id="sidebar-mutation-list"></ul>
       </section>
 
-      <!-- Hidden compatibility triggers for settings modal -->
-      <button type="button" id="sidebar-settings-btn" style="display:none" aria-hidden="true">
-        <span id="sidebar-settings-summary-pill">中文 · 分层</span>
-      </button>
     </aside>
 
     <!-- Unified Main Stage: Integrates Spatial Canvas + Real-Width Content Drawer / Full-Bleed Preview -->
@@ -352,12 +340,6 @@
         <div class="graph-canvas-wrap">
           <canvas id="bitemporal-graph-canvas"></canvas>
           <canvas id="ks-canvas-overlay" class="ks-canvas-overlay" aria-hidden="true"></canvas>
-          <div id="wgpu-telemetry-bar">Initializing Sandbox Engine...</div>
-
-          <div class="graph-legend-bar" id="graph-legend-bar">
-            <span style="color:var(--text-faint)" data-i18n="legend.hint">· 点击节点定位文档 · 按住 Shift 拖拽旋转视角</span>
-          </div>
-
           <div class="canvas-zoom-hud" id="canvas-zoom-hud">
             <button type="button" class="canvas-zoom-readout" id="canvas-zoom-label" data-hud-action="reset-view" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">92%</button>
             <span class="canvas-hud-sep" aria-hidden="true"></span>
@@ -569,9 +551,9 @@
             </div>
             <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" hidden></div>
             <div class="ks-doc-header" id="ks-doc-header">
-              <div class="doc-path-line"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span id="active-tab-filename">cases/2025-w-partnership.md</span></div>
+              <div class="doc-path-line"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span id="active-tab-filename">cases/getting-started.md</span></div>
               <div class="doc-title-row">
-                <h1 class="obs-doc-title" id="obs-doc-title">2025 W 合伙立项与止损复盘</h1>
+                <h1 class="obs-doc-title" id="obs-doc-title">Keystave</h1>
               </div>
               <div class="obs-properties-grid" id="obs-properties-grid"></div>
               <div class="source-manuscript-bar" id="source-manuscript-bar" style="display:none"></div>
@@ -1219,7 +1201,6 @@
               <span class="ks-byok-scope-badge is-disabled" id="settings-byok-effective-badge">未开启</span>
               <span class="ks-sr-only" id="settings-byok-env-status">未填写密钥</span>
               <button type="button" class="ks-byok-enable-toggle-btn" id="byok-enabled-toggle-btn"><span id="byok-enabled-toggle-label" data-i18n="settings.byokEnabledOff">开启内置模型</span></button>
-              <input type="checkbox" id="settings-byok-enabled-checkbox" class="ks-sr-only" tabindex="-1" aria-hidden="true" />
             </div>
           </div>
 
@@ -1239,15 +1220,12 @@
               <span class="ks-byok-scope-tab-title">
                 <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
                 <span data-i18n="settings.byokScopeProject">当前项目配置</span>
-                <code id="byok-scope-project-id">2025-risk-audit</code>
+                <code id="byok-scope-project-id">current-project</code>
               </span>
               <span class="ks-byok-scope-tab-tag" id="byok-scope-project-tag">使用全局</span>
               <span class="ks-byok-scope-tab-meta" id="byok-scope-project-summary"></span>
             </button>
           </div>
-
-          <!-- Hidden checkbox kept synced for backward test & programmatic compatibility -->
-          <input type="checkbox" id="settings-byok-override-checkbox" class="ks-sr-only" tabindex="-1" aria-hidden="true" />
 
           <!-- 3. Project Routing Policy Row (Only visible when Scope == Project) -->
           <div class="ks-byok-project-policy-bar" id="byok-project-policy-bar" style="display:none">

@@ -29,16 +29,10 @@ import { refreshAllCustomSelects } from "./customSelect.ts";
 import {
   getLayoutDisplayLabel,
   getCanvasThemeLabel,
-  syncSettingsSummaryPill,
   syncUnifiedToolbarDropdownUi,
-  updateLegendHintText,
 } from "./toolbarUi.ts";
 
 export function applyVisualTheme(themeId: string, announce = true) {
-  if (typeof document !== "undefined") {
-    const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-    if (themeSelect) themeSelect.value = themeId;
-  }
   if (wb.SNAP) {
     wb.SNAP.active_theme_id = themeId;
     hudStore.getState().patchSnapshot({ active_theme_id: themeId });
@@ -51,7 +45,6 @@ export function applyVisualTheme(themeId: string, announce = true) {
     }
     void callIpc("set_visual_theme", { theme_id: themeId });
     syncUnifiedToolbarDropdownUi();
-    syncSettingsSummaryPill();
     refreshAllCustomSelects();
     if (announce) {
       showToast(getCanvasThemeLabel(themeId), "THEME");
@@ -234,9 +227,7 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
 
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.78);
   saveCanvasViewportStateToStorage();
-  syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
-  updateLegendHintText();
   refreshAllCustomSelects();
 
   if (announce) {
@@ -343,7 +334,6 @@ export function setSpatialLayoutAlgorithm(
       revealOnCanvas({ kind: "fit", resetOrbit: false });
     }
     if (typeof document !== "undefined") {
-      syncSettingsSummaryPill();
       syncUnifiedToolbarDropdownUi();
       refreshAllCustomSelects();
     }
@@ -376,7 +366,6 @@ export function setSpatialLayoutAlgorithm(
     scheduleInactiveViewDimensionPrewarm();
   }
   if (typeof document !== "undefined") {
-    syncSettingsSummaryPill();
     syncUnifiedToolbarDropdownUi();
     refreshAllCustomSelects();
     if (announce) {

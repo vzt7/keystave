@@ -265,13 +265,6 @@ export function wireCanvasControls(): void {
       }
     });
   }
-
-  const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-  if (themeSelect) {
-    themeSelect.onchange = () => {
-      applyVisualTheme(themeSelect.value, false);
-    };
-  }
 }
 
 export function wireOpenCmdKButton(): void {

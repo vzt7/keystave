@@ -118,8 +118,6 @@ export function applyPersistedCanvasViewportState(
       wb.SNAP.active_theme_id = nextThemeId;
     }
     if (typeof document !== "undefined") {
-      const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-      if (themeSelect) themeSelect.value = nextThemeId;
       const graphPane = document.getElementById("ks-graph-pane");
       if (graphPane) {
         graphPane.setAttribute("data-world-sim", nextThemeId);

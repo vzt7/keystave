@@ -23,7 +23,6 @@ import {
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import {
   applyCanvasThemeCatalog,
-  getCanvasTheme,
   getCanvasThemeDiagnostics,
 } from "./canvas/theme/themeRegistry.ts";
 import {
@@ -73,12 +72,7 @@ import {
   syncActiveTreeItemInDom,
 } from "./sidebar/sidebarExplorer.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
-import {
-  getLayoutShortBadge,
-  syncSettingsSummaryPill,
-  syncUnifiedToolbarDropdownUi,
-  updateLegendHintText,
-} from "./toolbar/toolbarUi.ts";
+import { syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 
 let lastLoadedFilePath = "";
@@ -206,18 +200,12 @@ export function syncWorkspaceUi() {
     }
   }
 
-  const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-  if (themeSelect) {
-    themeSelect.value = wb.SNAP.active_theme_id;
-  }
-
   const settingsLayoutSelect = document.getElementById(
     "settings-layout-select",
   ) as HTMLSelectElement | null;
   if (settingsLayoutSelect) {
     settingsLayoutSelect.value = wb.activeLayoutAlgo;
   }
-  syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
   syncCanvasThemeSettings();
   refreshAllCustomSelects();
@@ -630,27 +618,6 @@ export function syncWorkspaceUi() {
       const totalDocs = wb.SNAP.vault_files.length;
       countSpan.textContent = wb.canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
     }
-  }
-
-  updateLegendHintText();
-
-  const telemetryEl = document.getElementById("wgpu-telemetry-bar");
-  if (telemetryEl) {
-    const f = wb.SNAP.latest_frame;
-    const restoredBadge =
-      f.restored_falsified_nodes_at_scrubber > 0
-        ? ` · <span class="restored-pill">+${f.restored_falsified_nodes_at_scrubber}</span>`
-        : "";
-    const worldTitle = escapeHtml(getCanvasTheme(wb.SNAP.active_theme_id).id.toUpperCase());
-    const algoBadge = getLayoutShortBadge(wb.activeLayoutAlgo);
-    const modeTag =
-      wb.activeViewMode === "3d"
-        ? `2.5D SANDBOX // ${worldTitle} · ${algoBadge}`
-        : `2D WORKFLOW // ${worldTitle} · ${algoBadge}`;
-    telemetryEl.innerHTML = `
-      <span class="telemetry-chip">${Icons.layers} <strong>${modeTag}</strong></span>
-      <span class="telemetry-chip">${wb.SNAP.vault_files.length} Docs · ${f.active_visible_nodes_at_scrubber}/${f.node_count} Nodes · ${f.edge_count} Edges${restoredBadge}</span>
-    `;
   }
 
   renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);

@@ -18,7 +18,7 @@ import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncAppUpdateSettingsDom } from "./settings/appUpdater.ts";
 import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
-import { syncSettingsSummaryPill, syncUnifiedToolbarDropdownUi, updateLegendHintText } from "./toolbar/toolbarUi.ts";
+import { syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
 import { syncWorkspaceUi } from "./workspaceSync.ts";
 
 export function applyLanguage(lang: LangCode) {
@@ -78,8 +78,6 @@ export function applyLanguage(lang: LangCode) {
     applyCreateProjectModeSelection(projModeSelect.value || "universal_core", true);
   }
 
-  updateLegendHintText();
-  syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
   syncRightDrawerToggleBtn();
   syncByokSettingsAndRuntimeUi(false);

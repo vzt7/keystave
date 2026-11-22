@@ -671,11 +671,6 @@
     flex-shrink: 0;
   }
 
-  /* Hidden legacy corner bars (kept in DOM for telemetry/i18n compatibility, zero visual clutter) */
-  #wgpu-telemetry-bar,
-  .graph-legend-bar {
-    display: none !important;
-  }
   .legend-dot {
     display: inline-block;
     width: 6.5px;

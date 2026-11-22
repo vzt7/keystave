@@ -1,7 +1,6 @@
 // CodeMirror woven-line highlight, save status badge, save and jump-to-line.
 import { StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
-import { formatNodeHumanBadge } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -100,12 +99,6 @@ export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusE
   }
 
   if (nodeId) {
-    const cleanId = nodeId.replace(/^#/, "");
-    wb.focusedNodeId = cleanId;
-    const statusEl = document.getElementById("cursor-node-indicator");
-    if (statusEl) {
-      statusEl.textContent = `${formatNodeHumanBadge(cleanId, 14)} · L${fileLineNumber}`;
-      statusEl.title = `#${cleanId} · L${fileLineNumber}`;
-    }
+    wb.focusedNodeId = nodeId.replace(/^#/, "");
   }
 }

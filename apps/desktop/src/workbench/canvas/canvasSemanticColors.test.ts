@@ -354,10 +354,10 @@ describe("canvas legend (#canvas-help-popover)", () => {
     assert.ok(swatch("supersedes").includes(`stroke="${resolveEdgeRelationStyle("SUPERSEDES").fixedHex}"`));
   });
 
-  it("lives in one place: the hidden legacy bar keeps only the mode hint", () => {
-    const bar = html.slice(html.indexOf('id="graph-legend-bar"'), html.indexOf('id="canvas-zoom-hud"'));
-    assert.ok(bar.includes('data-i18n="legend.hint"'));
-    assert.ok(!bar.includes("legend-dot"));
+  it("keeps the legend inside the help popover without legacy corner bars", () => {
+    assert.equal(html.includes('id="graph-legend-bar"'), false);
+    assert.equal(html.includes('id="wgpu-telemetry-bar"'), false);
+    assert.ok(html.includes('id="canvas-help-popover"'));
   });
 });
 

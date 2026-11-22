@@ -1362,7 +1362,6 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
   }
 
   const settingsLayoutSelect = new SimpleSelect();
-  const pillEl = { id: "sidebar-settings-summary-pill", textContent: "" };
 
   (globalThis as Record<string, unknown>).document = {
     documentElement: { lang: "zh-CN" },
@@ -1384,7 +1383,6 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
     },
     getElementById: (id: string) => {
       if (id === "settings-layout-select") return settingsLayoutSelect;
-      if (id === "sidebar-settings-summary-pill") return pillEl;
       return null;
     },
     querySelector: () => null,
@@ -1440,22 +1438,22 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
       "#settings-layout-select must receive dynamic <option> for plugin layout algorithm",
     );
 
-    // 2. Switch to plugin.helix and verify #sidebar-settings-summary-pill uses localized label (not layout.short.plugin.helix)
+    // 2. Switch to plugin.helix and verify getLayoutDisplayLabel returns localized plugin layout label
     setSpatialLayoutAlgorithm("plugin.helix", false);
     applyLanguage("zh");
     assert.strictEqual(injectedOpt?.textContent, "螺旋布局");
     assert.strictEqual(
-      pillEl.textContent,
-      "中文 · 螺旋布局",
-      "#sidebar-settings-summary-pill must display localized plugin layout label in Chinese",
+      getLayoutDisplayLabel("plugin.helix"),
+      "螺旋布局",
+      "getLayoutDisplayLabel must return localized plugin layout label in Chinese",
     );
 
     applyLanguage("en");
     assert.strictEqual(injectedOpt?.textContent, "Helix Layout");
     assert.strictEqual(
-      pillEl.textContent,
-      "EN · Helix Layout",
-      "#sidebar-settings-summary-pill must display localized plugin layout label in English",
+      getLayoutDisplayLabel("plugin.helix"),
+      "Helix Layout",
+      "getLayoutDisplayLabel must return localized plugin layout label in English",
     );
 
     // 3. Verify buildSlashPopoverItems discovers `agent.tool` entries (and deduplicates `audit_causal_risk` which has `/risk` slash command, while exposing `helix_Cluster_Audit` as `/tool helix_Cluster_Audit`)

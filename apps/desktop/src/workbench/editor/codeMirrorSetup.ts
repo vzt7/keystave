@@ -12,7 +12,7 @@ import { reassembleMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
-import { escapeHtml, formatNodeHumanBadge, showToast } from "../core/dom.ts";
+import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -120,11 +120,6 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
           const cleanId = nodeId ? nodeId.replace(/^#/, "") : null;
           if (cleanId && wb.focusedNodeId !== cleanId) {
             wb.focusedNodeId = cleanId;
-            const statusEl = document.getElementById("cursor-node-indicator");
-            if (statusEl) {
-              statusEl.textContent = formatNodeHumanBadge(cleanId, 16);
-              statusEl.title = `#${cleanId}`;
-            }
             renderSourceAndProvenanceBar();
           }
         },

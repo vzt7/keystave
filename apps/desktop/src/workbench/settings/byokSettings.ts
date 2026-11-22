@@ -30,9 +30,6 @@ export function syncProviderPresetCardsHighlight(prov: PiProviderKind) {
 export function syncByokEnableToggleUi() {
   const toggleBtn = document.getElementById("byok-enabled-toggle-btn");
   const toggleLabel = document.getElementById("byok-enabled-toggle-label");
-  const enabledCheckbox = document.getElementById(
-    "settings-byok-enabled-checkbox",
-  ) as HTMLInputElement | null;
   if (toggleBtn) {
     toggleBtn.classList.toggle("active", wb.editingByokEnabled);
     toggleBtn.classList.toggle("is-enabled", wb.editingByokEnabled);
@@ -45,9 +42,6 @@ export function syncByokEnableToggleUi() {
     toggleLabel.textContent = t(
       wb.editingByokEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff",
     );
-  }
-  if (enabledCheckbox) {
-    enabledCheckbox.checked = wb.editingByokEnabled;
   }
 }
 
@@ -150,13 +144,6 @@ export function syncByokScopeViewChrome() {
   document.querySelectorAll<HTMLElement>("[data-byok-proj-policy]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.byokProjPolicy === wb.activeProjectByokPolicy);
   });
-
-  const overrideCheckbox = document.getElementById(
-    "settings-byok-override-checkbox",
-  ) as HTMLInputElement | null;
-  if (overrideCheckbox) {
-    overrideCheckbox.checked = !isGlobalTab && wb.activeProjectByokPolicy === "custom";
-  }
 
   const policyBar = document.getElementById("byok-project-policy-bar");
   const inheritedCard = document.getElementById("byok-project-inherited-card");

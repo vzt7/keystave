@@ -300,10 +300,6 @@
     color: #faf9f5;
     animation: ksSyncSpin 0.65s linear infinite;
   }
-  .cursor-link-indicator,
-  .topbar-right #theme-select {
-    display: none;
-  }
   .ks-icon-only-btn {
     width: 26px;
     height: 26px;

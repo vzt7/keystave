@@ -1,4 +1,4 @@
-// Toolbar dropdown labels, settings summary pill and legend hint.
+// Toolbar dropdown labels.
 import { resolveLocalizedText } from "../../pluginSystem.ts";
 import {
   DEFAULT_CANVAS_THEME_ID,
@@ -7,35 +7,9 @@ import {
 } from "../canvas/theme/themeRegistry.ts";
 import type { CanvasThemeManifest } from "../canvas/theme/themeTypes.ts";
 import { t } from "../core/i18n.ts";
-import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
+import { wb } from "../core/state.ts";
 import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type ViewPresetId } from "../core/types.ts";
 import { snapMenuHoverPillToItem } from "./customSelect.ts";
-
-export function syncSettingsSummaryPill() {
-  if (typeof document === "undefined") return;
-  const pill = document.getElementById("sidebar-settings-summary-pill");
-  if (!pill) return;
-  const langLabel = wb.currentLang === "zh" ? "中文" : "EN";
-  const algoLabel = isBuiltinLayoutAlgo(wb.activeLayoutAlgo)
-    ? t(`layout.short.${wb.activeLayoutAlgo}`)
-    : getLayoutDisplayLabel(wb.activeLayoutAlgo);
-  pill.textContent = `${langLabel} · ${algoLabel}`;
-}
-
-export function updateLegendHintText() {
-  if (typeof document === "undefined") return;
-  const hintEl = document.querySelector<HTMLElement>('[data-i18n^="legend.hint"]');
-  if (hintEl) {
-    const key =
-      wb.activeViewMode === "3d"
-        ? isVolumetric3DSceneActive()
-          ? "legend.hint3dSpace"
-          : "legend.hint3d"
-        : "legend.hint2d";
-    hintEl.setAttribute("data-i18n", key);
-    hintEl.textContent = t(key);
-  }
-}
 
 function getLayoutI18nKey(algo: LayoutAlgorithmId): string {
   if (algo === "dag_layered") return "layout.dag";
@@ -56,17 +30,6 @@ export function getLayoutDisplayLabel(algo: LayoutAlgorithmId): string {
     return resolveLocalizedText(pluginExt.label, wb.currentLang);
   }
   return algo;
-}
-
-export function getLayoutShortBadge(algo: LayoutAlgorithmId): string {
-  if (isBuiltinLayoutAlgo(algo)) {
-    return t(`layout.short.${algo}`).toUpperCase();
-  }
-  const pluginExt = wb.pluginHost?.slots.map("canvas.layout").get(algo)?.ext;
-  if (pluginExt) {
-    return resolveLocalizedText(pluginExt.label, wb.currentLang).toUpperCase();
-  }
-  return algo.toUpperCase();
 }
 
 /** Display name of a canvas theme: its I18N string for a built-in, its own name for a vault theme. */

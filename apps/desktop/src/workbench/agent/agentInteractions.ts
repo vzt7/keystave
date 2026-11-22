@@ -360,9 +360,6 @@ export function initAgentPanelInteractions() {
   });
 
   // 2-Scope BYOK Switcher (`global` vs `project`), Enable Toggle & Multi-Model Chip Manager
-  const byokOverrideCheckbox = document.getElementById(
-    "settings-byok-override-checkbox",
-  ) as HTMLInputElement | null;
   const byokProviderSelect = document.getElementById(
     "settings-byok-provider-select",
   ) as HTMLSelectElement | null;
@@ -510,20 +507,6 @@ export function initAgentPanelInteractions() {
         : "Copied Global Default parameters into project form",
       "BYOK",
     );
-  });
-
-  byokOverrideCheckbox?.addEventListener("change", () => {
-    if (!wb.SNAP?.byok) return;
-    if (byokOverrideCheckbox.checked) {
-      wb.activeByokScopeTab = "project";
-      wb.activeProjectByokPolicy = "custom";
-      populateByokEditorFieldsFromConfig(wb.SNAP.byok.project_config);
-    } else {
-      wb.activeProjectByokPolicy = "inherit";
-      populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
-    }
-    syncByokScopeViewChrome();
-    void refreshByokModels({ auto: true });
   });
 
   const applyProviderDefaultsToInputs = (prov: PiProviderKind) => {

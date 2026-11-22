@@ -8,13 +8,13 @@ import { renderSettingsPluginsManager } from "./pluginManager.ts";
 import { setActiveSettingsTab } from "./settingsModal.ts";
 
 export function wireSettingsModal(): void {
-  // Item 3: Left Sidebar Bottom Settings Button & Settings Modal (`#ks-settings-modal`)
-  const sidebarSettingsBtn = document.getElementById("sidebar-settings-btn");
+  // Left Ribbon Bottom Settings Gear & Settings Modal (`#ks-settings-modal`)
+  const ribbonSettingsBtn = document.getElementById("ribbon-settings-btn");
   const settingsModal = document.getElementById("ks-settings-modal");
   const closeSettingsModalBtn = document.getElementById("close-settings-modal-btn");
 
-  if (sidebarSettingsBtn && settingsModal) {
-    sidebarSettingsBtn.onclick = () => {
+  if (ribbonSettingsBtn && settingsModal) {
+    ribbonSettingsBtn.addEventListener("click", () => {
       hideSidebarHoverTooltip();
       syncByokSettingsAndRuntimeUi(true);
       syncAppUpdateSettingsDom();
@@ -24,10 +24,6 @@ export function wireSettingsModal(): void {
         renderSettingsPluginsManager();
       }
       settingsModal.classList.add("open");
-    };
-    // The ribbon gear mirrors the sidebar button (inline `onclick` is blocked by the CSP).
-    document.getElementById("ribbon-settings-btn")?.addEventListener("click", () => {
-      sidebarSettingsBtn.click();
     });
   }
   if (closeSettingsModalBtn && settingsModal) {

@@ -44,7 +44,7 @@ import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
 import { setActiveSidebarTab, setSidebarPinnedState } from "./sidebar/leftSidebar.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
-import { syncSettingsSummaryPill, syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
+import { syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
 import { applyViewPreset, setSpatialLayoutAlgorithm } from "./toolbar/viewControls.ts";
 
 export function getKeystavePluginHost(): KeystavePluginHost | null {
@@ -330,7 +330,6 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         }
         syncCanvasViewsWithHost();
         wb.pluginHost.syncDynamicDomSlots();
-        syncSettingsSummaryPill();
         syncUnifiedToolbarDropdownUi();
         syncPluginAgentToolsToPiRuntime();
         setDynamicEditorTokenRules(wb.pluginHost.getDynamicEditorTokenRules());

@@ -43,7 +43,7 @@ Clicking `#scope-toggle-btn` toggles `wb.canvasScope` between `project` (全部�
 
 ### 2.4 Zoom readout and help
 
-`#canvas-zoom-hud` (bottom right) holds `#canvas-zoom-label`, the reset control of §6.2, and `#canvas-help-btn`, which toggles `#canvas-help-popover`: the legend, the drag controls per view (§8) and global shortcuts. The legacy bars `#graph-legend-bar` (mode hint only) and `#wgpu-telemetry-bar` stay in the DOM, hidden.
+`#canvas-zoom-hud` (bottom right) holds `#canvas-zoom-label`, the reset control of §6.2, and `#canvas-help-btn`, which toggles `#canvas-help-popover`: the legend, the drag controls per view (§8) and global shortcuts.
 
 ## 3. Renderer
 

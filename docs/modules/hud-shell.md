@@ -14,7 +14,6 @@
   - [`domain-modes.md`](domain-modes.md): the project modes offered when creating a project.
   - [`host-and-ipc.md`](../architecture/host-and-ipc.md): IPC, snapshot polling, system tray and lightweight mode.
   - [`DESIGN.md`](../../DESIGN.md): visual tokens, components, sliders, custom selects.
-  - [`hud-react-migration.md`](../plans/hud-react-migration.md): the plan for moving panels to React.
 
 The HUD shell is the frame around the canvas: the top bar, the ribbon and left sidebar, the project and document dialogs, the project overview, the settings modal, global keyboard input and language. It also owns how the HUD boots, how a snapshot reaches every panel, and how React panels live next to the legacy DOM code.
 
@@ -73,7 +72,7 @@ The HUD has one React root. `#ks-react-root` (hidden, in `index.html`) receives 
 
 ## 4. React and legacy coexistence
 
-Numbered so code and plans can cite them ("§4 rule 8"). Parts marked **planned** land with the first migrated panel or dialog ([`hud-react-migration.md`](../plans/hud-react-migration.md) Phase 1).
+Numbered so code and tests can cite them ("§4 rule 8"). Parts marked **planned** land with the first migrated panel or dialog.
 
 1. **One owner per subtree.** A React-owned container carries `data-react-island="<name>"`. Legacy code never touches it, `#ks-react-root` or `#ks-react-portal` (`REACT_OWNED_SELECTOR` in `workbench/core/islands.ts`); React code never queries outside its island and uses refs and the store instead (§1 rule 1).
 2. **Document-wide legacy walkers skip React-owned DOM** via `isReactOwned()`: `applyLanguage` (`data-i18n*` walks), `initCustomSelectsAndMenuHoverTransitions` and the select upgrade in `toolbar/customSelect.ts`, and `wireModalBackdrops` / `closeAllKsModals` in `core/modals.ts` (`islandGuards.test.tsx`). Components never use `data-i18n*`; they render `t()` and subscribe to `lang` in the store.

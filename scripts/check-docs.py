@@ -7,8 +7,7 @@ Exit status 1 lists every problem as `file:line: message`. Checks:
 
 - links: every relative Markdown link resolves to a file or folder, and a `#anchor` to a heading.
 - paths: every file path written in backticks exists (vault paths and build outputs excepted).
-- router: every doc under docs/ outside plans/ is linked from AGENTS.md §2,
-  and every doc that §2 links exists.
+- router: every doc under docs/ is linked from AGENTS.md §2, and every doc that §2 links exists.
 - registries: lists the code defines (MCP tools, Tauri commands, dispatch_ipc commands, built-in
   modes, built-in canvas themes) match the doc that owns them, and only that doc lists them in full.
 - identifiers: every camelCase / snake_case / PascalCase / SCREAMING_CASE name, `#dom-id` and
@@ -17,7 +16,7 @@ Exit status 1 lists every problem as `file:line: message`. Checks:
   third-party APIs and protocols.
 - budgets: a doc stays under 40,000 bytes and its prose lines under 800 characters.
 
-docs/plans/ are records, not specs: only their links are checked.
+Local drafts under docs/plans/ are gitignored and skipped.
 """
 
 from __future__ import annotations
@@ -80,7 +79,9 @@ def tracked_files() -> list[str]:
 
 def doc_files(files: list[str]) -> list[str]:
     docs = [d for d in ROOT_DOCS if (ROOT / d).is_file()]
-    docs += sorted(f for f in files if f.startswith("docs/") and f.endswith(".md"))
+    docs += sorted(
+        f for f in files if f.startswith("docs/") and not f.startswith("docs/plans/") and f.endswith(".md")
+    )
     return docs
 
 

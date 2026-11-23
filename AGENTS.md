@@ -65,7 +65,7 @@ Find the first row whose paths match the files you will change and read that doc
 | Visual tokens, typography, components, motion (easing, what to animate) | [`DESIGN.md`](DESIGN.md) |
 | Fixture and stress projects | [`tests/datasets/README.md`](tests/datasets/README.md), [`canvas.md`](docs/modules/canvas.md) |
 
-`docs/plans/` holds plans in progress; finished plans and historical records live in git history, not routed specs.
+Local working plans under `docs/plans/` are gitignored and never committed; finished plans and historical records live in git history, not routed specs.
 
 ---
 

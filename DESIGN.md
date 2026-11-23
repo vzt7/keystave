@@ -373,7 +373,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 
 [`shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts) renders shadcn-style markup for legacy and plugin code: `renderShadcnBadgeHtml`, `renderShadcnButtonHtml`, `renderShadcnCardHtml`, `renderShadcnInputHtml` and `renderShadcnSwitchHtml`, each tagged with `data-slot` (`badge`, `badge-dot`, `button`, `card`, `input`, `switch`). Its `SHADCN_EDITORIAL_OBSIDIAN_TOKENS` object mirrors the shadcn ladder for tests. A primary button gets `.ks-modal-submit-btn`, other buttons `.ks-btn`.
 
-Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `button.tsx`, `dialog.tsx` and `toast.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and the migration plan: [`hud-shell.md`](docs/modules/hud-shell.md) §3 and [`hud-react-migration.md`](docs/plans/hud-react-migration.md).
+Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `button.tsx`, `dialog.tsx` and `toast.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and coexistence rules: [`hud-shell.md`](docs/modules/hud-shell.md) §3–§4.
 
 ### Chips and badges
 

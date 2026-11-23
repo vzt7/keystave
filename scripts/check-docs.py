@@ -35,7 +35,7 @@ ROOT_DOCS = ("AGENTS.md", "README.md", "DESIGN.md", "tests/datasets/README.md")
 
 # Backticked names that are not repository files: vault files, build outputs, files in other
 # repositories (an agent's CLAUDE.md) and in third-party packages.
-VAULT_PREFIXES = (".keystave/", "cases/", "sources/", "principles/", "assets/", "modes/", "themes/", "~/")
+VAULT_PREFIXES = (".keystave/", "cases/", "sources/", "principles/", "modes/", "themes/", "~/")
 NON_REPO_FILES = frozenset(
     {
         "config.toml",

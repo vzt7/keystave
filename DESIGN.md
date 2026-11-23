@@ -358,7 +358,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 
 ### Wordmark and app icon
 
-- The `KEYSTAVE` wordmark is Optima Bold outlines converted to SVG paths (`viewBox="0 0 501.5 73.3"`, `brandWordmark` in [`icons.ts`](apps/desktop/src/icons.ts)), shown in `#brand-logo` (`data-brand-wordmark="optima-flared-humanist"`) at 11.5px height in `#faf9f5` through `currentColor`. Exports: [`keystave-wordmark-dark.svg`](docs/design/keystave-wordmark-dark.svg) (`#FAF9F5`) and [`keystave-wordmark-light.svg`](docs/design/keystave-wordmark-light.svg) (`#141413`).
+- The `KEYSTAVE` wordmark is Optima Bold outlines converted to SVG paths (`viewBox="0 0 501.5 73.3"`, `brandWordmark` in [`icons.ts`](apps/desktop/src/icons.ts)), shown in `#brand-logo` (`data-brand-wordmark="optima-flared-humanist"`) at 11.5px height in `#faf9f5` through `currentColor`. Exports: [`keystave-wordmark-dark.svg`](assets/brand/keystave-wordmark-dark.svg) (`#FAF9F5`) and [`keystave-wordmark-light.svg`](assets/brand/keystave-wordmark-light.svg) (`#141413`).
 - The app, Dock and tray icons use a stacked two-line `KEY / STAVE` wordmark ([`key-stave-stacked.svg`](apps/desktop/src-tauri/icons/Keystave.icon/Assets/key-stave-stacked.svg)) in the Icon Composer document [`Keystave.icon`](apps/desktop/src-tauri/icons/Keystave.icon). [`build-macos-icon.py`](scripts/build-macos-icon.py) builds every platform icon in `src-tauri/icons/` and the tray mask and window icon in `brand_icon_bitmaps.rs`; how the host applies them is in [`host-and-ipc.md`](docs/architecture/host-and-ipc.md).
 
 ### Icons

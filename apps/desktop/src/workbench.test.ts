@@ -5594,11 +5594,11 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
   assert.ok(indexHtml.includes('<span class="ks-sr-only">Keystave</span>'));
 
   const darkWordmarkSvg = fs.readFileSync(
-    path.resolve(repoRoot, "docs/design/keystave-wordmark-dark.svg"),
+    path.resolve(repoRoot, "assets/brand/keystave-wordmark-dark.svg"),
     "utf8",
   );
   const lightWordmarkSvg = fs.readFileSync(
-    path.resolve(repoRoot, "docs/design/keystave-wordmark-light.svg"),
+    path.resolve(repoRoot, "assets/brand/keystave-wordmark-light.svg"),
     "utf8",
   );
   assert.ok(darkWordmarkSvg.includes('fill="#FAF9F5"'));

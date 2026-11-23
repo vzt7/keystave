@@ -3,9 +3,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/design/keystave-wordmark-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/design/keystave-wordmark-light.svg" />
-    <img src="docs/design/keystave-wordmark-light.svg" alt="KEYSTAVE" height="24" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/keystave-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/keystave-wordmark-light.svg" />
+    <img src="assets/brand/keystave-wordmark-light.svg" alt="KEYSTAVE" height="24" />
   </picture>
 </p>
 

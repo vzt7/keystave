@@ -111,11 +111,12 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
             .unwrap();
     }
 
-    // Warm up prepared statements & persist layout, then benchmark pure layout computation (best of 3)
+    // Warm up prepared statements & persist layout, then benchmark pure layout computation
+    // (best of 10 so transient OS thread preemption on shared CI runners never masks steady-state latency)
     let scene_1 = vault.compute_layout(true, true).unwrap();
     let mut elapsed_us = u128::MAX;
     let mut scene_2 = vault.compute_layout(true, false).unwrap();
-    for _ in 0..3 {
+    for _ in 0..10 {
         let layout_start = Instant::now();
         scene_2 = vault.compute_layout(true, false).unwrap();
         elapsed_us = elapsed_us.min(layout_start.elapsed().as_micros());

@@ -1810,10 +1810,20 @@ impl Vault {
         include_what_if_branches: bool,
         persist_to_sqlite: bool,
     ) -> Result<crate::layout::SceneLayout> {
-        let default_mode = self.config.vault.default_mode.clone();
-        let mode_schema = self.get_mode_schema(&default_mode)?;
+        if !self
+            .mode_cache
+            .contains_key(&self.config.vault.default_mode)
+        {
+            let mode_id = self.config.vault.default_mode.clone();
+            let loaded = ModeSchema::load_from_vault(&self.root, &mode_id)?;
+            self.mode_cache.insert(mode_id, loaded);
+        }
+        let mode_schema = self
+            .mode_cache
+            .get(&self.config.vault.default_mode)
+            .expect("default mode schema cached above");
         self.db
-            .compute_scene_layout(&mode_schema, include_what_if_branches, persist_to_sqlite)
+            .compute_scene_layout(mode_schema, include_what_if_branches, persist_to_sqlite)
     }
 
     /// Accepts unstructured natural language (from `Cmd+K` or CLI), recalls relevant `principles` and context,

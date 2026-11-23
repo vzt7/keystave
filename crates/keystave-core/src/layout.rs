@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use rusqlite::params;
@@ -121,7 +121,13 @@ struct RawNodeRow {
     invalidated_at: Option<String>,
     content: String,
     line_number: i64,
-    sources_json: String,
+    sources: Vec<String>,
+}
+
+fn row_str<'a>(r: &'a rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<&'a str> {
+    r.get_ref(idx)?.as_str().map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(idx, rusqlite::types::Type::Text, Box::new(e))
+    })
 }
 
 impl GraphDb {
@@ -173,6 +179,12 @@ impl GraphDb {
                     .get(&case_id)
                     .cloned()
                     .unwrap_or_else(|| MAIN_BRANCH.to_string());
+                let sources_raw = r.get_ref(11)?.as_str().unwrap_or("");
+                let sources: Vec<String> = if sources_raw.is_empty() || sources_raw == "[]" {
+                    Vec::new()
+                } else {
+                    serde_json::from_str(sources_raw).unwrap_or_default()
+                };
                 Ok(RawNodeRow {
                     id: r.get(0)?,
                     branch_id: r.get(1)?,
@@ -186,7 +198,7 @@ impl GraphDb {
                     invalidated_at: r.get(8)?,
                     line_number: r.get(9)?,
                     content: r.get(10)?,
-                    sources_json: r.get(11)?,
+                    sources,
                 })
             })?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
@@ -204,40 +216,61 @@ impl GraphDb {
                 .then_with(|| a.branch_id.cmp(&b.branch_id))
         });
 
-        // 1. Collect sorted tracks, branches, and dates for deterministic index mapping
-        let mut track_set = BTreeSet::new();
-        let mut branch_set = BTreeSet::new();
-        let mut time_keys = BTreeSet::new();
+        // 1. Resolve deterministic track, branch, and time bucket indices without cloning strings.
+        // `raw_nodes` is already sorted by `event_time`, so distinct `Some(event_time)` ranks are
+        // assigned in a single linear pass without a `BTreeSet` or `HashMap`.
+        let resolved_buckets: Vec<(usize, usize, usize)> = {
+            let mut tracks: Vec<&str> = Vec::new();
+            let mut branches: Vec<&str> = Vec::new();
 
-        for row in &raw_nodes {
-            track_set.insert(row.track.clone());
-            branch_set.insert(row.branch_id.clone());
-            if let Some(ref et) = row.event_time {
-                time_keys.insert(et.clone());
+            for row in &raw_nodes {
+                let t = row.track.as_str();
+                if !tracks.contains(&t) {
+                    tracks.push(t);
+                }
+                let b = row.branch_id.as_str();
+                if b != MAIN_BRANCH && !branches.contains(&b) {
+                    branches.push(b);
+                }
             }
-        }
+            tracks.sort_unstable();
+            branches.sort_unstable();
 
-        let track_index: HashMap<String, usize> = track_set
-            .into_iter()
-            .enumerate()
-            .map(|(i, t)| (t, i))
-            .collect();
-
-        let mut branch_index: HashMap<String, usize> = HashMap::new();
-        branch_index.insert(MAIN_BRANCH.to_string(), 0);
-        let mut next_b_idx = 1usize;
-        for b in branch_set {
-            if b != MAIN_BRANCH {
-                branch_index.insert(b, next_b_idx);
-                next_b_idx += 1;
-            }
-        }
-
-        let time_index: HashMap<String, usize> = time_keys
-            .into_iter()
-            .enumerate()
-            .map(|(i, tk)| (tk, i))
-            .collect();
+            let mut prev_some_et: Option<&str> = None;
+            let mut cur_time_idx = 0usize;
+            raw_nodes
+                .iter()
+                .map(|r| {
+                    let t_idx = tracks.binary_search(&r.track.as_str()).unwrap_or(0);
+                    let b_idx = if r.branch_id == MAIN_BRANCH {
+                        0
+                    } else {
+                        branches
+                            .binary_search(&r.branch_id.as_str())
+                            .map(|i| i + 1)
+                            .unwrap_or(0)
+                    };
+                    let x_bucket = match r.event_time.as_deref() {
+                        Some(et) => {
+                            match prev_some_et {
+                                None => {
+                                    prev_some_et = Some(et);
+                                    cur_time_idx = 0;
+                                }
+                                Some(prev) if prev != et => {
+                                    prev_some_et = Some(et);
+                                    cur_time_idx += 1;
+                                }
+                                _ => {}
+                            }
+                            cur_time_idx
+                        }
+                        None => r.line_number as usize,
+                    };
+                    (t_idx, b_idx, x_bucket)
+                })
+                .collect()
+        };
 
         let mut layer_shapes: [&str; 6] = [
             "sphere",
@@ -260,15 +293,7 @@ impl GraphDb {
             HashMap::with_capacity(raw_nodes.len());
         let mut node_layouts: Vec<NodeSpatialLayout> = Vec::with_capacity(raw_nodes.len());
 
-        for r in raw_nodes {
-            let t_idx = *track_index.get(r.track.as_str()).unwrap_or(&0);
-            let b_idx = *branch_index.get(r.branch_id.as_str()).unwrap_or(&0);
-            let x_bucket = r
-                .event_time
-                .as_deref()
-                .and_then(|et| time_index.get(et).copied())
-                .unwrap_or(r.line_number as usize);
-
+        for (r, (t_idx, b_idx, x_bucket)) in raw_nodes.into_iter().zip(resolved_buckets) {
             let slot_entry = bucket_occupancy
                 .entry((b_idx, t_idx, x_bucket))
                 .or_insert(0);
@@ -315,8 +340,6 @@ impl GraphDb {
                 (t_idx as f64) * 20.0 + branch_z_3d,
             );
 
-            let sources: Vec<String> = serde_json::from_str(&r.sources_json).unwrap_or_default();
-
             node_layouts.push(NodeSpatialLayout {
                 node_id: r.id,
                 branch_id: r.branch_id,
@@ -331,7 +354,7 @@ impl GraphDb {
                 invalidated_at: r.invalidated_at,
                 content: r.content,
                 line_number: r.line_number.max(0) as usize,
-                sources,
+                sources: r.sources,
                 pos_2d,
                 pos_2_5d,
                 pos_3d,
@@ -374,36 +397,32 @@ impl GraphDb {
                 "SELECT source_id, target_id, branch_id, polarity, relation FROM edges WHERE branch_id = 'main'"
             };
             let mut edge_stmt = self.conn.prepare_cached(edge_sql)?;
-            let edge_rows = edge_stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })?;
+            let mut edge_rows = edge_stmt.query([])?;
 
-            for er in edge_rows {
-                let (source_id, target_id, branch_id, polarity, relation) = er?;
+            while let Some(r) = edge_rows.next()? {
+                let source_str = row_str(r, 0)?;
+                let target_str = row_str(r, 1)?;
+                let branch_str = row_str(r, 2)?;
                 let src_idx = node_lookup
-                    .get(&(source_id.as_str(), branch_id.as_str()))
-                    .or_else(|| node_lookup.get(&(source_id.as_str(), MAIN_BRANCH)));
+                    .get(&(source_str, branch_str))
+                    .or_else(|| node_lookup.get(&(source_str, MAIN_BRANCH)));
                 let dst_idx = node_lookup
-                    .get(&(target_id.as_str(), branch_id.as_str()))
-                    .or_else(|| node_lookup.get(&(target_id.as_str(), MAIN_BRANCH)));
+                    .get(&(target_str, branch_str))
+                    .or_else(|| node_lookup.get(&(target_str, MAIN_BRANCH)));
 
                 if let (Some(&s_i), Some(&d_i)) = (src_idx, dst_idx) {
                     let s_node = &node_layouts[s_i];
                     let d_node = &node_layouts[d_i];
-                    let arch = if polarity == "negative" { 1.5 } else { 0.0 };
+                    let polarity_str = row_str(r, 3)?;
+                    let relation_str = row_str(r, 4)?;
+                    let arch = if polarity_str == "negative" { 1.5 } else { 0.0 };
 
                     edge_layouts.push(EdgeCurveLayout {
-                        source_id,
-                        target_id,
-                        branch_id,
-                        polarity,
-                        relation,
+                        source_id: source_str.to_string(),
+                        target_id: target_str.to_string(),
+                        branch_id: branch_str.to_string(),
+                        polarity: polarity_str.to_string(),
+                        relation: relation_str.to_string(),
                         curve_2d: CubicBezier3D::from_endpoints(s_node.pos_2d, d_node.pos_2d, 0.0),
                         curve_2_5d: CubicBezier3D::from_endpoints(
                             s_node.pos_2_5d,
@@ -422,22 +441,27 @@ impl GraphDb {
             let mut ent_stmt = self.conn.prepare_cached(
                 "SELECT entity_name, node_id FROM node_entities WHERE branch_id = 'main'",
             )?;
-            let rows =
-                ent_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut rows = ent_stmt.query([])?;
 
             let mut grouped: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-            for r in rows {
-                let (ename, nid) = r?;
-                if let Some(&idx) = node_lookup.get(&(nid.as_str(), MAIN_BRANCH)) {
-                    grouped.entry(ename).or_default().push(idx);
+            while let Some(r) = rows.next()? {
+                let nid = row_str(r, 1)?;
+                if let Some(&idx) = node_lookup.get(&(nid, MAIN_BRANCH)) {
+                    let ename = row_str(r, 0)?;
+                    if let Some(vec) = grouped.get_mut(ename) {
+                        vec.push(idx);
+                    } else {
+                        grouped.insert(ename.to_string(), vec![idx]);
+                    }
                 }
             }
 
             for (entity_name, mut indices) in grouped {
                 indices.sort_unstable();
-                let mut segments_2d = Vec::with_capacity(indices.len());
-                let mut segments_2_5d = Vec::with_capacity(indices.len());
-                let mut segments_3d = Vec::with_capacity(indices.len());
+                let seg_cap = indices.len().saturating_sub(1);
+                let mut segments_2d = Vec::with_capacity(seg_cap);
+                let mut segments_2_5d = Vec::with_capacity(seg_cap);
+                let mut segments_3d = Vec::with_capacity(seg_cap);
 
                 for pair in indices.windows(2) {
                     let s_node = &node_layouts[pair[0]];

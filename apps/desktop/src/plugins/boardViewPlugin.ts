@@ -543,6 +543,7 @@ interface MountedCardDom {
   bodyEl: HTMLElement;
   footEl: HTMLElement;
   chipsEl: HTMLElement;
+  chipEls: HTMLElement[];
   srcEl: HTMLElement;
   lastTranslateY: number;
   lastNodeId: string;
@@ -638,6 +639,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const mountedColumns = new Map<string, MountedColumnDom>();
   const columnPool: MountedColumnDom[] = [];
   const cardPool: MountedCardDom[] = [];
+  const chipPool: HTMLElement[] = [];
   let suppressColScroll = false;
 
   const viewportEl = createEl("div", "ks-board-viewport");
@@ -743,6 +745,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       bodyEl,
       footEl,
       chipsEl,
+      chipEls: [],
       srcEl,
       lastTranslateY: -1,
       lastNodeId: "",
@@ -808,22 +811,30 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     for (let r = startRow; r < endRow; r++) {
       keepKeys.add(cards[r].key);
     }
+    const reusableCards: MountedCardDom[] = [];
     for (const [key, mountedCard] of colDom.cards.entries()) {
       if (!keepKeys.has(key)) {
-        mountedCard.el.remove();
         colDom.cards.delete(key);
-        cardPool.push(mountedCard);
+        reusableCards.push(mountedCard);
       }
     }
+    let reuseCardIdx = 0;
 
     for (let r = startRow; r < endRow; r++) {
       const card = cards[r];
       let cardDom = colDom.cards.get(card.key);
       if (!cardDom) {
-        cardDom = cardPool.pop() ?? createCardDom(card.key);
-        cardDom.key = card.key;
-        colDom.cards.set(card.key, cardDom);
-        colDom.spacerEl.appendChild(cardDom.el);
+        if (reuseCardIdx < reusableCards.length) {
+          // Reuse an already-attached card element in-place (avoids remove/appendChild subtree churn)
+          cardDom = reusableCards[reuseCardIdx++];
+          cardDom.key = card.key;
+          colDom.cards.set(card.key, cardDom);
+        } else {
+          cardDom = cardPool.pop() ?? createCardDom(card.key);
+          cardDom.key = card.key;
+          colDom.cards.set(card.key, cardDom);
+          colDom.spacerEl.appendChild(cardDom.el);
+        }
       }
 
       const y = BOARD_COL_LIST_PAD_Y + r * BOARD_CARD_STRIDE;
@@ -1019,23 +1030,30 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
       if (cardDom.lastChipsKey !== chipsKey) {
         cardDom.lastChipsKey = chipsKey;
-        if (chipsKey) {
-          const chipNodes: HTMLElement[] = [];
-          for (const ent of card.entities) {
-            const chip = createEl("span", "ks-board-chip");
-            chip.textContent = `@${ent}`;
-            if (cleanHighlightedEntity && ent === cleanHighlightedEntity) {
-              chip.setAttribute("data-entity-active", "true");
-            }
-            chipNodes.push(chip);
+        const needed = card.entities.length;
+        while (cardDom.chipEls.length > needed) {
+          const extra = cardDom.chipEls.pop()!;
+          extra.remove();
+          chipPool.push(extra);
+        }
+        for (let i = 0; i < needed; i++) {
+          const ent = card.entities[i];
+          let chip = cardDom.chipEls[i];
+          if (!chip) {
+            chip = chipPool.pop() ?? createEl("span", "ks-board-chip");
+            cardDom.chipEls.push(chip);
+            cardDom.chipsEl.appendChild(chip);
           }
-          if (typeof (cardDom.chipsEl as { replaceChildren?: (...n: HTMLElement[]) => void }).replaceChildren === "function") {
-            cardDom.chipsEl.replaceChildren(...chipNodes);
-          } else {
-            cardDom.chipsEl.append(...chipNodes);
+          const nextText = `@${ent}`;
+          if (chip.textContent !== nextText) {
+            chip.textContent = nextText;
           }
-        } else if (typeof (cardDom.chipsEl as { replaceChildren?: (...n: HTMLElement[]) => void }).replaceChildren === "function") {
-          cardDom.chipsEl.replaceChildren();
+          const isActive = Boolean(cleanHighlightedEntity && ent === cleanHighlightedEntity);
+          const curActive = chip.getAttribute("data-entity-active") === "true";
+          if (isActive !== curActive) {
+            if (isActive) chip.setAttribute("data-entity-active", "true");
+            else chip.removeAttribute("data-entity-active");
+          }
         }
       }
 
@@ -1048,6 +1066,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           cardDom.srcEl.hidden = true;
         }
       }
+    }
+
+    for (let i = reuseCardIdx; i < reusableCards.length; i++) {
+      const unusedCard = reusableCards[i];
+      unusedCard.el.remove();
+      cardPool.push(unusedCard);
     }
   };
 
@@ -1188,20 +1212,16 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     for (let c = startCol; c < endCol; c++) {
       visibleIds.add(cols[c].id);
     }
+    const reusableColumns: MountedColumnDom[] = [];
     for (const [colId, colDom] of mountedColumns.entries()) {
       if (!visibleIds.has(colId)) {
         scrollTopByDocId.set(colId, colDom.scrollEl.scrollTop);
         colDom.mounted = false;
-        for (const cardDom of colDom.cards.values()) {
-          cardDom.el.remove();
-          cardPool.push(cardDom);
-        }
-        colDom.cards.clear();
-        colDom.el.remove();
-        columnPool.push(colDom);
         mountedColumns.delete(colId);
+        reusableColumns.push(colDom);
       }
     }
+    let reuseColIdx = 0;
 
     const resolveDecorators = api.createNodeDecoratorResolver();
     const selectedSet = new Set(state.selectedNodeIds);
@@ -1217,9 +1237,17 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       let colDom = mountedColumns.get(col.id);
       const isNewMount = !colDom;
       if (!colDom) {
-        colDom = acquireColumnDom(col);
-        mountedColumns.set(col.id, colDom);
-        trackEl.appendChild(colDom.el);
+        if (reuseColIdx < reusableColumns.length) {
+          // Reuse an already-attached column and its attached cards in-place
+          colDom = reusableColumns[reuseColIdx++];
+          colDom.id = col.id;
+          colDom.mounted = true;
+          mountedColumns.set(col.id, colDom);
+        } else {
+          colDom = acquireColumnDom(col);
+          mountedColumns.set(col.id, colDom);
+          trackEl.appendChild(colDom.el);
+        }
       }
 
       const colKey = `${col.id}|${col.relPath}|${col.kind}`;
@@ -1304,6 +1332,17 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         branchOrder,
         isNewMount ? (scrollTopByDocId.get(col.id) ?? 0) : undefined,
       );
+    }
+
+    for (let i = reuseColIdx; i < reusableColumns.length; i++) {
+      const unusedCol = reusableColumns[i];
+      for (const cardDom of unusedCol.cards.values()) {
+        cardDom.el.remove();
+        cardPool.push(cardDom);
+      }
+      unusedCol.cards.clear();
+      unusedCol.el.remove();
+      columnPool.push(unusedCol);
     }
   };
 
@@ -1653,6 +1692,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       mountedColumns.clear();
       columnPool.length = 0;
       cardPool.length = 0;
+      chipPool.length = 0;
       scrollTopByDocId.clear();
       viewportEl.remove();
     },

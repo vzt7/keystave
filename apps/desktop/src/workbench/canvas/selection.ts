@@ -91,7 +91,7 @@ export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
     wb.pluginHost.emitNodeSelect(Array.from(wb.selectedNodeIds), selNode);
     wb.pluginHost.refreshActiveDynamicPanels();
   }
-  hooks.syncCanvasViewState();
+  hooks.syncCanvasViewState({ skipGraphHash: true });
 }
 
 export function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) {

@@ -69,6 +69,7 @@ let mountedStore: DisposableStore | null = null;
 let activeResizeObserver: ResizeObserver | null = null;
 const activeChangeListeners = new Set<ChangeListenerEntry>();
 
+let lastNotifiedSnapshotRef: WorkbenchSnapshot | null = null;
 let lastNotifiedStructuralHash = "";
 let lastNotifiedProjectId = "";
 let lastNotifiedThemeId = "";
@@ -248,17 +249,20 @@ export function buildCanvasViewState(): CanvasViewState {
   };
 }
 
-function captureChangeTrackingState(): {
+function captureChangeTrackingState(skipGraphHash = false): {
+  snapRef: WorkbenchSnapshot | null;
   state: CanvasViewState;
   stateSig: string;
   structuralHash: string;
   projectId: string;
   themeId: string;
 } {
+  const snapRef = (wb.SNAP ?? null) as WorkbenchSnapshot | null;
   const state = buildCanvasViewState();
-  const structuralHash = computeSnapshotStructuralHash(
-    (wb.SNAP ?? null) as WorkbenchSnapshot | null,
-  );
+  const structuralHash =
+    skipGraphHash && snapRef === lastNotifiedSnapshotRef && lastNotifiedStructuralHash !== ""
+      ? lastNotifiedStructuralHash
+      : computeSnapshotStructuralHash(snapRef);
   const themeId = getCanvasTheme(wb.SNAP?.active_theme_id ?? DEFAULT_CANVAS_THEME_ID).id;
   const projectId = state.projectId ?? "";
   const stateSig = JSON.stringify([
@@ -275,18 +279,19 @@ function captureChangeTrackingState(): {
     state.spotlight,
     state.lang,
   ]);
-  return { state, stateSig, structuralHash, projectId, themeId };
+  return { snapRef, state, stateSig, structuralHash, projectId, themeId };
 }
 
 function resetChangeBaseline(): void {
-  const snap = captureChangeTrackingState();
+  const snap = captureChangeTrackingState(false);
+  lastNotifiedSnapshotRef = snap.snapRef;
   lastNotifiedStructuralHash = snap.structuralHash;
   lastNotifiedProjectId = snap.projectId;
   lastNotifiedThemeId = snap.themeId;
   lastNotifiedStateSignature = snap.stateSig;
 }
 
-export function notifyCanvasViewHostChange(): void {
+export function notifyCanvasViewHostChange(options?: { skipGraphHash?: boolean }): void {
   if (
     !mountedHandle ||
     !mountedViewId ||
@@ -298,7 +303,7 @@ export function notifyCanvasViewHostChange(): void {
     return;
   }
 
-  const next = captureChangeTrackingState();
+  const next = captureChangeTrackingState(Boolean(options?.skipGraphHash));
   const graphChanged =
     next.structuralHash !== lastNotifiedStructuralHash || next.projectId !== lastNotifiedProjectId;
   const themeChanged = next.themeId !== lastNotifiedThemeId;
@@ -308,6 +313,7 @@ export function notifyCanvasViewHostChange(): void {
     return;
   }
 
+  lastNotifiedSnapshotRef = next.snapRef;
   lastNotifiedStructuralHash = next.structuralHash;
   lastNotifiedProjectId = next.projectId;
   lastNotifiedThemeId = next.themeId;
@@ -474,6 +480,8 @@ function disposeMountedPluginView(): void {
   mountedStore = null;
   activeResizeObserver = null;
   activeChangeListeners.clear();
+  lastNotifiedSnapshotRef = null;
+  lastNotifiedStructuralHash = "";
 
   if (observer) {
     try {
@@ -547,7 +555,7 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
         ? (wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId) ?? null)
         : null;
       wb.pluginHost?.emitNodeHover(node as NodeSpatialLayout | null);
-      notifyCanvasViewHostChange();
+      notifyCanvasViewHostChange({ skipGraphHash: true });
     },
     openNode: async (nodeId) => {
       const cleanId = cleanNodeIdOf(nodeId);

@@ -1,4 +1,4 @@
-// Canvas semantic color rules (`docs/modules/canvas-semantics.md`): layer, status and relation
+// Canvas semantic color rules (`docs/standards/frontend-and-canvas.md`): layer, status and relation
 // colors mean the same in every theme.
 import assert from "node:assert/strict";
 import fs from "node:fs";

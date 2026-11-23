@@ -1,4 +1,4 @@
-// Static guards for the React islands (docs/modules/hud-shell.md §3.1, and §4 rules 5 and 8, cited below as §4.5 and §4.8).
+// Static guards for the React islands (docs/standards/frontend-and-canvas.md §3.1, and §4 rules 5 and 8, cited below as §4.5 and §4.8).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";

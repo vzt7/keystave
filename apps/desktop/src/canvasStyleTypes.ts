@@ -1,4 +1,4 @@
-// Canvas style modules a bundled plugin can add through `canvas.style` (`docs/modules/canvas-themes.md` §5.5):
+// Canvas style modules a bundled plugin can add through `canvas.style` (`docs/modules/canvas-engine.md` §5.5):
 // an SDF shader module (`sdf/styleTypes.ts`), a Canvas2D territory props painter, or an edge, 2D grid or
 // 2D card style preset.
 import type { KeystaveCameraRig3D } from "./cameraRig3d.ts";

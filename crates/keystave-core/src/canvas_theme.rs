@@ -1,4 +1,4 @@
-//! Canvas themes (`docs/modules/canvas-themes.md`): the schema 1 theme file, the built-in presets in
+//! Canvas themes (`docs/standards/schemas-and-modes.md`): the schema 1 theme file, the built-in presets in
 //! `assets/canvas-themes/`, and the catalog that layers the vault's `.keystave/themes/*.yml` over them.
 //!
 //! A theme file is data only. Every token value is checked against a strict color grammar, so a
@@ -44,7 +44,7 @@ const BUILTIN_THEME_FILES: [(&str, &str); 5] = [
     ("oasis", include_str!("../assets/canvas-themes/oasis.yml")),
 ];
 
-/// Node status colors a theme accent or principle tier must not resemble (`docs/modules/canvas-themes.md` §6.2).
+/// Node status colors a theme accent or principle tier must not resemble (`docs/standards/schemas-and-modes.md` §6.2).
 const STATUS_COLORS: [(&str, &str); 2] = [("falsified", "#F43F5E"), ("stale", "#F59E0B")];
 const MIN_ACCENT_STATUS_DELTA_E: f64 = 0.15;
 const MIN_ACCENT_STATUS_HUE_GAP: f64 = 30.0;
@@ -973,7 +973,7 @@ fn check_rgb_function(text: &str) -> Option<String> {
     Some(text.to_string())
 }
 
-/// Keeps the accent from reading as a node status (`docs/modules/canvas-themes.md` §6.2).
+/// Keeps the accent from reading as a node status (`docs/standards/schemas-and-modes.md` §6.2).
 fn check_accent_separation(accent_hex: &str) -> Result<(), String> {
     check_status_separation("accent.primary", accent_hex)
 }
@@ -1351,7 +1351,7 @@ modules:
     #[test]
     fn builtin_branch_palettes_follow_the_auto_rule() {
         let catalog = CanvasThemeCatalog::builtin();
-        // `docs/modules/canvas-themes.md` §7.3
+        // `docs/standards/schemas-and-modes.md` §7.3
         let expected = [
             (
                 "cosmos",

@@ -1,4 +1,4 @@
-// Plugin `canvas.decorator` marks on 3D caption pills (`docs/modules/canvas-semantics.md` §4).
+// Plugin `canvas.decorator` marks on 3D caption pills (`docs/standards/frontend-and-canvas.md` §4).
 //
 // In 3D a decorator never draws at the sculpture's base, where a ring already means `stale`: its ring
 // becomes the caption pill's border and its badge a small pill after the title. A dashed ring stays

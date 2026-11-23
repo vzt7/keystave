@@ -2689,7 +2689,7 @@ test("canvas.style modules install through the host and leave with their plugin"
   assert.strictEqual(bareHost.slots.map("canvas.style").size, 0);
 });
 
-test("Risk radar canvas marks keep the status hues for statuses (canvas-semantics.md §4)", () => {
+test("Risk radar canvas marks keep the status hues for statuses (frontend-and-canvas.md §4)", () => {
   const STALE = "#F59E0B";
   const FALSIFIED = "#F43F5E";
   const deltaE = (a: string, b: string): number => {

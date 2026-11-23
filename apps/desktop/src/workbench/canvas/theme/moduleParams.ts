@@ -1,4 +1,4 @@
-// Module params (`docs/modules/canvas-themes.md` §5.6): what each slot's modules let a theme change, with
+// Module params (`docs/modules/canvas-engine.md` §5.6): what each slot's modules let a theme change, with
 // ranges and defaults; the check of a theme's `module_params` against them; and the styles the render
 // passes read once a theme's params are applied. The settings panel renders its param rows from
 // `listModuleParamSpecs`, so a new module or param needs no new markup.

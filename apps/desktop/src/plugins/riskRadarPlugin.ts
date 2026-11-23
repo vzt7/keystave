@@ -24,7 +24,7 @@ export {
   type RiskEvaluationThresholds,
 };
 
-/** The fixed node status colors (`docs/modules/canvas-themes.md` §1 rule 4). */
+/** The fixed node status colors (`docs/standards/schemas-and-modes.md` §1 rule 4). */
 const RISK_STATUS_HEX = { stale: "#F59E0B", falsified: "#F43F5E" } as const;
 /** Marks that are not a node status (hubs, unverified nodes): the HUD's secondary zinc. */
 const RISK_NEUTRAL_HEX = "#A1A1AA";
@@ -44,7 +44,7 @@ function riskRing(badgeText: string, colorHex: string, item: NodeRiskAssessment)
 }
 
 /**
- * The canvas mark for a node while no risk filter is active (`docs/modules/canvas-semantics.md` §4):
+ * The canvas mark for a node while no risk filter is active (`docs/standards/frontend-and-canvas.md` §4):
  * critical risk takes the node's own status color, so the radar never paints an active node in the
  * stale amber or the falsified rose; hubs get a neutral badge without a ring.
  */

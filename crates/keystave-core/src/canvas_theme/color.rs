@@ -1,5 +1,5 @@
 //! Color math for theme validation and derived colors: OKLab / OKLCH distances
-//! (`docs/modules/canvas-themes.md` §6.2), WCAG contrast, and the auto branch palette (§6.3).
+//! (`docs/standards/schemas-and-modes.md` §6.2), WCAG contrast, and the auto branch palette (§6.3).
 
 use super::normalize_hex;
 

@@ -1,4 +1,4 @@
-// HUD state shared by React components and legacy modules (docs/plans/hud-react-migration.md D3).
+// HUD state shared by React components and legacy modules (docs/standards/frontend-and-canvas.md D3).
 // Updates replace objects, never mutate them. Per-frame canvas state stays on `wb` and never enters here.
 import { createStore } from "zustand/vanilla";
 import type { LangCode, RuntimeSnapshot } from "./types.ts";

@@ -1,4 +1,4 @@
-// Bundled Read-Only Document Board (`ext.board-view`, `docs/modules/canvas-views.md`):
+// Bundled Read-Only Document Board (`ext.board-view`, `docs/modules/canvas-engine.md`):
 // covers columns & document line order, semantic tokens, scope/scrubber/entity/what-if/risk-radar
 // linkages, mouse & keyboard navigation, all reveal targets, `stress-10k` windowing/perf, and XSS-safe DOM.
 import assert from "node:assert/strict";

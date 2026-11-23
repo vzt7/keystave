@@ -1,4 +1,4 @@
-// Node form grammar (`docs/modules/canvas-semantics.md` §2): one silhouette per cognitive layer, the same
+// Node form grammar (`docs/standards/frontend-and-canvas.md` §2): one silhouette per cognitive layer, the same
 // in every theme and in both renderers (the SDF sculptures and the Canvas2D fallback meshes). Themes
 // change material and pedestal only; a node's status changes its form (a falsified node is cleaved, a
 // stale one wears a ring), never its archetype.

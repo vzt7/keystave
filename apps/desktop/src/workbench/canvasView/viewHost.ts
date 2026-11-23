@@ -1,4 +1,4 @@
-// Canvas view host (`docs/modules/canvas-views.md`): mounts `canvas.view` plugins inside
+// Canvas view host (`docs/modules/canvas-engine.md`): mounts `canvas.view` plugins inside
 // `#ks-canvas-view-host`, suspends the built-in canvas, persists per-project view choices,
 // preserves workbench reveal linkages, and handles faults / `headless_mcp` fallback.
 import {

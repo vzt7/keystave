@@ -1,0 +1,44 @@
+# Engineering Watchlist, Known Limits & Ongoing Trade-Offs
+
+- **Owns**: cross-cutting architectural watchpoints, unguarded invariants, platform quirks, and open design trade-offs
+- **Related**: recurring bug history (`PIT-01..47`): [`pitfalls.md`](pitfalls.md); HUD & React Islands rules: [`frontend-and-canvas.md`](../standards/frontend-and-canvas.md); visual system: [`DESIGN.md`](../../DESIGN.md); canvas engine: [`canvas-engine.md`](../modules/canvas-engine.md); plugin kernel: [`plugin-kernel.md`](../modules/plugin-kernel.md)
+
+While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never recur, this watchlist tracks **active constraints, invariants without automated test coverage, and deliberate architectural boundaries** reviewers and agents must keep in mind.
+
+---
+
+## 1. Invariants Reliant on Code Review (No Automated Guard Yet)
+
+1. **Acyclic TypeScript module graph (`workbench/core/hooks.ts`).** Lower layers (pure models → `wb` state → core → canvas → panels → `browserEntry.ts`) must never import upward, including `import type`. No lint rule or test currently checks cycle freedom; verify import direction when adding cross-panel calls.
+2. **Opaque, flush-left CodeMirror gutter (`PIT-11`).** `.cm-gutters` must keep `background: var(--bg-drawer)` with `.cm-scroller` left padding `0` and `.drawer-view-doc` `inset: 0` in `canvas` mode so scrolled lines never bleed behind line numbers. Check visually after editing `drawer-editor.css`.
+3. **Zero CSS gradients in `#aeon-scrubber-dock`.** `workbench.test.ts` checks `data-timeline-gradients="none"` on markup, not computed rules in `bottom-dock.css` or inline JS styles. Inspect any new dock styling manually.
+4. **Assistant excluded-tool boundary.** Settings (including canvas themes), API keys, project switching/mounting, and domain modes must never be exposed as LLM tools (`classifyToolCall` covers registered tools, not whether a new tool violates scope).
+5. **Release CSP parity (`PIT-24`).** `brand_assets_and_frontend_entry` scans `index.html` for inline `onclick=`, but does not statically scan `.ts`/`.tsx` bundles for `eval` or `new Function`, and `pnpm dev` runs without the release CSP header. Always verify new asset origins or worker scripts against `tauri.conf.json`.
+6. **Configured-model prompt pass-through (`PIT-33`).** `piHostTools.test.ts` tests `hasLlmProvider()`, while the caller branch in `answerAgentQuestion` (`agentSkills.ts`) that bypasses keyword shortcuts when a provider is configured relies on code review and full-stack Agentic E2E.
+
+---
+
+## 2. Incremental React Islands & CSS Debt
+
+- **Dual-paradigm HUD state**: Only `<HudRoot>`, `<Toaster>`, and Base UI `button.tsx` / `dialog.tsx` / `toast.tsx` live in React today; sidebars, drawers, docks, modals, and the assistant feed remain imperative DOM reconciled via HTML string comparison (`lastRendered*Html` in `workspaceSync.ts`). Every new legacy walker or outside-click check must respect `isReactOwned()` (`REACT_OWNED_SELECTOR`).
+- **Planned modal coordination**:
+  - `(planned)` Blocking global shortcuts (`Cmd+K`, `Cmd+J`, `Cmd+\`, `Cmd+0`, plugin shortcuts) in `globalInput.ts` while `isModalOpen()` is true.
+  - `(planned)` Moving `openPluginCustomModal` (`pluginDomMounter.ts`) onto Base UI `Dialog` via `closeHostPopups` without changing `ctx.ui.openModal`.
+- **Literal hex colors in component stylesheets**: Most legacy CSS sheets repeat hex literals from the Dialog (cool) and Warm token families rather than referencing CSS custom properties in [`tokens.css`](../../apps/desktop/src/styles/tokens.css); prefer existing variables in `tokens.css` over introducing new literals ([`DESIGN.md`](../../DESIGN.md)).
+
+---
+
+## 3. Platform, Runtime & Offline Constraints
+
+- **Host M3 benchmark vs WebView frame rate**: `m3_acceptance.rs` measures the Rust `SceneView` CPU step (`<8.3ms`), not WebGL2 GPU frame time. On macOS, Tauri's `WKWebView` caps `requestAnimationFrame` near `60Hz`; canvas GPU/CPU pass budgets (`stress-10k` p95 ≤ `16.6ms`, `stress-3k` p95 ≤ `8.3ms`) are guarded structurally in CI by operation counts in [`canvasPerf.test.ts`](../../apps/desktop/src/workbench/canvas/canvasPerf.test.ts) and timed interactively via `window.__ksPerf`.
+- **Main-thread canvas rendering**: Layout and obstacle-avoiding route pre-solving offload to `canvas-compute-worker.js` at ≥ 800 nodes, whereas WebGL2 rendering stays on the main thread to preserve zero-lag synchronous affine hit-testing (`PIT-19`), `canvas.decorator` plugin evaluation, and jitter-free drawer width holds (`PIT-44`).
+- **Windows WebView2 window creation**: Creating or destroying `WebviewWindow` synchronously inside Tauri tray/window event handlers deadlocks on Windows; `release_to_tray` and `wake_or_mount` in `desktop_shell.rs` must always dispatch shell window operations onto a worker thread.
+- **Offline typography fallback**: `index.html` loads Plus Jakarta Sans and JetBrains Mono from Google Fonts; offline environments fall back cleanly to `Inter`, `SF Pro` / `PingFang SC`, and `SF Mono` / system monospace.
+
+---
+
+## 4. Open Design Boundaries
+
+1. **Vault-wide vs per-project canvas themes**: `[vault] default_theme` lives in `~/.keystave/config.toml` so switching projects never unexpectedly flashes the visual world; per-project theme pinning remains intentionally unimplemented unless user workflows demand it.
+2. **Dark-only HUD & fixed status hues**: Editorial Obsidian chrome and status colors (`#F43F5E` rose, `#F59E0B` amber) assume dark surfaces. Any future light canvas preset (`paper`) would require a dedicated light ink ladder and contrast validation against the dark HUD frame.
+3. **Third-party plugin sandboxing**: `KeystavePluginHost` runs trusted bundled modules in-process with full webview IPC reach. Supporting external/community plugins in the future requires an isolated Worker or `sandbox` iframe over `postMessage` RPC with declarative manifest contributions—never dynamic `import()` into this kernel.

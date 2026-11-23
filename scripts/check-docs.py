@@ -238,11 +238,11 @@ class Registry:
 
 
 REGISTRIES = (
-    Registry("MCP tools", "docs/architecture/mcp.md", mcp_tool_names, "## 3."),
-    Registry("Tauri commands", "docs/architecture/host-and-ipc.md", tauri_command_names, "## 2."),
-    Registry("dispatch_ipc commands", "docs/architecture/host-and-ipc.md", dispatch_ipc_command_names, "## 3."),
-    Registry("built-in modes", "docs/modules/domain-modes.md", builtin_mode_ids),
-    Registry("built-in canvas themes", "docs/modules/canvas-themes.md", builtin_theme_ids),
+    Registry("Tauri commands", "docs/standards/ipc-and-mcp-contracts.md", tauri_command_names, "## 1."),
+    Registry("dispatch_ipc commands", "docs/standards/ipc-and-mcp-contracts.md", dispatch_ipc_command_names, "## 2."),
+    Registry("MCP tools", "docs/standards/ipc-and-mcp-contracts.md", mcp_tool_names, "## 4."),
+    Registry("built-in modes", "docs/standards/schemas-and-modes.md", builtin_mode_ids),
+    Registry("built-in canvas themes", "docs/standards/schemas-and-modes.md", builtin_theme_ids),
 )
 
 

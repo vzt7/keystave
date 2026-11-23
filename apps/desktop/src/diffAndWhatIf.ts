@@ -412,7 +412,7 @@ export interface WhatIfBranchPaletteSpec {
  * Curated Editorial Obsidian counterfactual branch palettes.
  * Intentionally distinct from mainline baseline accents (`#38BDF8`, `#06B6D4`, `#14B8A6`, `#10B981`)
  * and from the `falsified` (`#F43F5E`) and `stale` (`#F59E0B`) status colors, so a branch never reads
- * as a node status. `workbench.test.ts` enforces the separation (OKLab, `canvas-themes.md` §6.2).
+ * as a node status. `workbench.test.ts` enforces the separation (OKLab, `schemas-and-modes.md` §6.2).
  */
 export const WHAT_IF_BRANCH_PALETTES: readonly WhatIfBranchPaletteSpec[] = [
   {

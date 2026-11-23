@@ -1,4 +1,4 @@
-// React-owned DOM (docs/modules/hud-shell.md §4 rule 1): a container marked
+// React-owned DOM (docs/standards/frontend-and-canvas.md §4 rule 1): a container marked
 // `data-react-island`, the root and the popup portal. Legacy code never reads or writes inside them.
 export const REACT_OWNED_SELECTOR = "[data-react-island], #ks-react-root, #ks-react-portal";
 

@@ -91,7 +91,7 @@ const BACK_EDGE_GAP_FULL = -40;
 const BACK_EDGE_GAP_NONE = 24;
 
 /**
- * Resolves the 2D port pair of an edge (`docs/modules/canvas.md` §3.3):
+ * Resolves the 2D port pair of an edge (`docs/modules/canvas-engine.md` §3.3):
  * - A target clearly to the right keeps the card terminals: the source's right output (`●`) to the
  *   target's left input (`○`), in every layout algorithm.
  * - A target in the same column or to the left attaches at the cards' top / bottom centers: down the

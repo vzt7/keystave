@@ -1,0 +1,90 @@
+# Frontend Engineering Baseline & Canvas Visual Semantics
+
+- **Owns**:
+  - Canvas semantics: [`src/sdf/nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts), [`workbench/canvas/edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts), [`workbench/canvas/edgeBundling.ts`](../../apps/desktop/src/workbench/canvas/edgeBundling.ts), [`workbench/canvas/edgeBundleBadges.ts`](../../apps/desktop/src/workbench/canvas/edgeBundleBadges.ts), [`workbench/canvas/captionDecorations3d.ts`](../../apps/desktop/src/workbench/canvas/captionDecorations3d.ts)
+  - React Islands baseline: [`workbench/hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx), [`workbench/ui/`](../../apps/desktop/src/workbench/ui), [`workbench/core/hudStore.ts`](../../apps/desktop/src/workbench/core/hudStore.ts), [`workbench/core/islands.ts`](../../apps/desktop/src/workbench/core/islands.ts), [`src/styles/react-islands.css`](../../apps/desktop/src/styles/react-islands.css)
+- **Tests**: [`reactHouseRules.test.ts`](../../apps/desktop/src/reactHouseRules.test.ts), [`islandGuards.test.tsx`](../../apps/desktop/src/workbench/islandGuards.test.tsx), [`hudRoot.test.tsx`](../../apps/desktop/src/workbench/hudRoot.test.tsx), [`hudStore.test.tsx`](../../apps/desktop/src/workbench/core/hudStore.test.tsx), [`PluginSlot.test.tsx`](../../apps/desktop/src/workbench/ui/PluginSlot.test.tsx), [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts), [`canvasNodeForms.test.ts`](../../apps/desktop/src/workbench/canvas/canvasNodeForms.test.ts), [`canvasEdgeBundling.test.ts`](../../apps/desktop/src/workbench/canvas/canvasEdgeBundling.test.ts)
+- **Related**: visual tokens, components & motion: [`DESIGN.md`](../../DESIGN.md); HUD panels & editor: [`workbench-and-editor.md`](../modules/workbench-and-editor.md); canvas render passes & themes: [`canvas-engine.md`](../modules/canvas-engine.md); theme schema: [`schemas-and-modes.md` §3](schemas-and-modes.md#3-canvas-theme-manifest-schema-1)
+
+---
+
+## 1. HUD Engineering Baseline
+
+1. **Single markup source per subtree ([PIT-02](../lessons/pitfalls.md)).** [`apps/desktop/index.html`](../../apps/desktop/index.html) holds the shell, canvas, and legacy panels; a migrated panel's markup lives only in its React component inside `[data-react-island="<name>"]`. `workbench.test.ts` asserts `INDEX_HTML` directly, and `*.test.tsx` (Vitest) asserts migrated components.
+2. **Pure snapshot-derived attributes.** Runtime attributes (`data-byok-ready` from `byokModel.ts`, lightweight mode from `trayModel.ts`) come from pure functions shared by runtime and tests.
+3. **`.ts` never imports `.tsx`** (`#components/*` included), keeping every `.ts` module runnable under `node --test` (guarded by `reactHouseRules.test.ts`).
+4. **State boundary (`wb` vs `hudStore`).** Cross-module mutable state lives on `wb` (`workbench/core/state.ts`); `hudStore` (`workbench/core/hudStore.ts`, `zustand/vanilla`) holds immutable `snapshot` and `lang` references for React components (`useHudStore(selector)`). Per-frame canvas state (`panX`, `zoom`, hover/mix maps, `latest_frame`) stays exclusively on `wb` so animation frames never trigger React renders.
+5. **Acyclic module graph.** Lower layers (pure models → state → core → canvas → panels → orchestration) never import upward; upward calls route through `workbench/core/hooks.ts` (`onSnapshotApplied`, `renderAgentPanel`, `mountHudRoot`, `runAgentNavigation`, `extractSourceViaAgent`, `syncCanvasViewState`).
+6. **UI, localization & date baseline.**
+   - Custom `.ks-modal-backdrop > .ks-modal-card` or Base UI `Dialog` only—never `window.alert` / `confirm` / `prompt`; no inline `on*=` or `eval` ([PIT-24](../lessons/pitfalls.md)); no emoji; uniform 4-sided `1px` borders with `4.5–5px` status dots and zero left-border highlights ([`DESIGN.md`](../../DESIGN.md)).
+   - Every visible string is localized (`data-i18n*` on legacy DOM, `t()` / `tf()` in runtime & React components), guarded across `i18nZh.ts` and `i18nEn.ts`.
+   - Every HUD-generated date uses `localDateString()` (`src/lib/localDate.ts`), never UTC `toISOString()`, and runtime code never references starter-sample IDs (`#f-101`, `2025-w-partnership`; [PIT-35, PIT-37](../lessons/pitfalls.md)).
+
+---
+
+## 2. React Islands & Tailwind v4 Coexistence
+
+`<HudRoot>` (`mountHudRoot()` in [`hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx)) mounts synchronously via `flushSync` into hidden `#ks-react-root` before legacy panel wiring (`data-hud-mounted="true"`), portaling migrated panels into `[data-react-island]` hosts and all Base UI popups + `<Toaster>` into `#ks-react-portal` (`hudPortalContainer()` in `src/lib/portal.ts`, `--z-react-portal: 700`, `isolation: isolate`). `<PluginSlot>` renders an empty `data-plugin-host` element handed to `PluginDomMounter` via ref so plugins remain DOM-based.
+
+### 2.1 Tailwind v4 Next to Legacy CSS
+
+`pnpm --filter @keystave/desktop run build` compiles `src/styles/index.css` via Tailwind CLI into `dist/workbench-bundle.css`. Unlayered legacy stylesheets beat layered Tailwind rules and keep rendering unchanged:
+
+1. **No global Preflight; `.tsx`-only scanning.** `index.css` declares `@layer theme, base, components, utilities`, imports Tailwind with `source(none)`, and scans `@source "../**/*.tsx"` plus `@source not "../**/*.test.tsx"`. `reactHouseRules.test.ts` fails if any generated utility collides with a class in `index.html`, legacy CSS, or `.ts` modules.
+2. **Layered reset & scoped Preflight.** The universal `*` reset sits in `@layer base` (`tokens.css`); `react-islands.css` scopes Preflight rules under `[data-react-island]` and `#ks-react-portal` while excluding `[data-plugin-host]`.
+3. **Mapped tokens, dark only.** `tokens.css` defines shadcn variables (`--background`, `--primary`, `--border`, `--ring`, `--radius`); `@theme inline` in `react-islands.css` maps `--color-*` and radius scales under `<html class="dark">`. `components.json` uses Base UI style `base-nova` with `package.json#imports` aliases (`#components/*`, `#lib/*`, `#hooks/*`).
+
+### 2.2 Coexistence & House Rules
+
+1. **Strict DOM ownership.** Legacy walkers (`applyLanguage`, `customSelect.ts`, `core/modals.ts`) skip `REACT_OWNED_SELECTOR` (`[data-react-island]`, `#ks-react-root`, `#ks-react-portal`) via `isReactOwned()` (`islandGuards.test.tsx`). Legacy mutations that React reads call `patchSnapshot`.
+2. **Escape & outside-click layering.** Base UI popups `preventDefault()` + `stopPropagation()` on `Escape`, and `wireGlobalShortcuts` exits early on `ev.defaultPrevented`, so one `Esc` closes one layer (`dialog.test.tsx`, `drawerInput.test.tsx`). Outside-mousedown listeners treat `#ks-react-portal` and `[data-react-island]` as inside (`toast.test.tsx`).
+3. **Guarded component rules (`reactHouseRules.test.ts`).** `dangerouslySetInnerHTML` is allowlisted solely on `<Icon>` (`src/components/icon.tsx`, rendering trusted `icons.ts` strokes; `lucide-react` is forbidden in `src/components/` and `package.json`). Generated `src/components/ui/*.tsx` components default portal `container` to `hudPortalContainer()` and forbid `border-l` / `border-s`, gradients, emoji, and native prompts.
+
+---
+
+## 3. Canvas Visual Semantics
+
+Node colors, 3D silhouettes, and edge line styles carry identical meaning across every canvas theme and across both WebGL2 and Canvas 2D renderers; themes change only ground, materials, pedestals, and wire texture.
+
+### 3.1 Cognitive Layer & Status Colors
+
+- `statusAccentColor(status, branchId, mainlineAccentHex, layerOrType?)` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` never branch on theme ID: `falsified` (`#F43F5E`), `stale` (`#F59E0B`), and what-if branch swatches win; active mainline nodes use fixed `COGNITIVE_LAYER_COLORS` (`resolveCognitiveLayerAccentColor`, `normalizeCognitiveLayerRank` clamping 1–5):
+  - Layer 1 `fact`: `#45BF82` (158°) · Layer 2 `note`: `#2DBED7` (212°) · Layer 4 `decision`: `#6D9DF5` (262°) · Layer 3 `idea`: `#C487E8` (312°) — OKLCH `L ≈ 0.72`, ≥ 30° apart and `ΔE_OK ≥ 0.15` from status colors.
+  - Layer 5 `principle`: `#EDE8D9` (primary ivory, never resembling `stale` amber).
+- `#canvas-help-popover` renders the canonical legend checked by `canvasSemanticColors.test.ts`.
+
+### 3.2 Node Forms
+
+`selectNodeMeshArchetype` ([`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts)) maps the mode layer's `mesh_shape` to 5 heights (`NODE_FORM_TOP_Z`, under caption roof `wz + 32 * scale`):
+
+| `mesh_shape` (Layer) | Shader Archetype (`arch`) | Form & Top Z |
+| :--- | :--- | :--- |
+| `sphere` (L1) | `fact_ashlar` (0) | Low wide block girded by a lens band (`12`) |
+| `octahedron` (L2) | `note_prism` (1) | Hexagonal shaft with crystal tip (`21`) |
+| `capsule` (L3) | `idea_capsule` (2) | Capsule floating over socket and ring (`23`) |
+| `monolith` (L4) | `decision_stave` (3) | Tall slab with vertical inlay (`27`) |
+| `hex_prism` (L5) | `principle_keystone` (4) | Keystone wedge on column under crown band (`29`) |
+
+- **Status forms (`ksStatusForm`, `encodeSculptureCode = arch + 5 × statusForm`)**: `stale` adds a base ring (`drawStatusBaseRing` in Canvas 2D); `falsified` cleaves the upper part along a tilted plane at `FALSIFIED_CLEAVE_HEIGHT` (60%), lighting cut faces in rose and desaturating the body (`buildFalsifiedMeshVariant` on `NODE_FORM_MESHES`). Under 4px screen radius sculptures draw flat layer glyphs; under 1.5px a point.
+
+### 3.3 Edge Relations, Status Hue & Document Bundling
+
+`resolveEdgeRelationStyle` ([`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts)):
+
+| Relation | Line (`widthScale`) | Mark | Color |
+| :--- | :--- | :--- | :--- |
+| `causes` | solid (`1.0`) | chevron at `EDGE_CHEVRON_T` (also at rest) | endpoint gradient |
+| `supports` | solid, thin (`0.7`) | chevron | endpoint gradient |
+| `depends_on` | dots, period `4.2` (`0.9`) | chevron | endpoint gradient |
+| `links` | solid, quiet at rest (`0.5×` width, alpha `0.14`, no idle particles via `isAssociativeEdgeRelation`) | chevron when highlighted | endpoint gradient |
+| `falsifies` | long dashes, period `10` (`1.0`) | cross at `EDGE_RELATION_MARK_T` | falsified rose `#F43F5E` |
+| `supersedes` | long dashes, period `10` (`0.9`) | bar at `EDGE_RELATION_MARK_T` | neutral `#A1A1AA` |
+
+- **Dash priority (`resolveEdgeWireDash`)**: negative relation dashes > what-if branch dashes > `depends_on` dots; `packet` style streams packets only when highlighted (`packetStreamAlpha` in `0.56..0.85`) so resting `packet` wires stay solid.
+- **Endpoint status hue hold**: when exactly one endpoint of a positive edge is `stale` or `falsified`, `EDGE_STATUS_COLOR_HOLD` (`0.3` via `edgeColorMixAt`) confines the status hue to the nearest 30% of the wire.
+- **Cross-document bundling (`groupEdgeBundles` in [`edgeBundling.ts`](../../apps/desktop/src/workbench/canvas/edgeBundling.ts))**: ≥ `EDGE_BUNDLE_MIN_SIZE` (`2`) positive mainline edges between compact document pairs share a centroid trunk (`computeEdgeBundleControls`, `EDGE_BUNDLE_PINCH`, `applyEdgeBundlePortReach2D`, `resolveBundleTrunkArchLift3D`, `finalizeEdgeBundleTrunk`) with a neutral member-count pill ([`edgeBundleBadges.ts`](../../apps/desktop/src/workbench/canvas/edgeBundleBadges.ts)) at ≥ reduced LOD. Hovering, selecting, or spotlighting either endpoint (`isEdgeBundleFocus`) peels the edge smoothly onto its individual route; `full` edge intensity disables bundling.
+
+### 3.4 Plugin Marks & View Token Parity
+
+- Plugin `canvas.decorator` rings are always solid (dashes mean negative relations or what-if) and reserve status hues for actual node statuses (`resolveRiskRadarNodeDecoration`). In 3D, decorators style the caption pill border and up to `CAPTION_3D_MAX_DECORATOR_BADGES` (`2`) badges (`resolveCaption3DDecorations` in [`captionDecorations3d.ts`](../../apps/desktop/src/workbench/canvas/captionDecorations3d.ts)), never the sculpture base (which means `stale`), validated once per pass via `createNodeDecoratorResolver` ([PIT-27](../lessons/pitfalls.md)).
+- Custom `canvas.view` plugins consume `CanvasViewApi.getTokens()` (`buildCanvasViewTokens` in `viewHost.ts`), keeping layer colors, status accents, relation styles, branch palettes, and theme ink identical across built-in and plugin views.

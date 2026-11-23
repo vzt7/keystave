@@ -1,4 +1,4 @@
-// Built-in `backdrop2d` style modules (`docs/modules/canvas-themes.md` §5.1): data presets for the 2D
+// Built-in `backdrop2d` style modules (`docs/modules/canvas-engine.md` §5.1): data presets for the 2D
 // canvas grid that `drawScreenBackdrop` reads. The colors are the theme's `canvas.ground` and `canvas.grid`.
 import type { Backdrop2dStyle, Backdrop2dStyleModule } from "../../canvasStyleTypes.ts";
 import { blendStyle } from "./styleBlend.ts";

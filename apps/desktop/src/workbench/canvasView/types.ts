@@ -1,4 +1,4 @@
-// Canvas view contract (`docs/modules/canvas-views.md`): what the workbench asks of whichever view
+// Canvas view contract (`docs/modules/canvas-engine.md`): what the workbench asks of whichever view
 // fills the canvas pane.
 import type { CanvasRevealTarget } from "../../plugins/pluginContracts.ts";
 import type { WhatIfFocusTarget } from "../../types.ts";

@@ -3329,7 +3329,7 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.notEqual(tok0.accentHex, tok1.accentHex);
   assert.notEqual(tok1.accentHex, tok2.accentHex);
 
-  //        - Semantic separation (`docs/modules/canvas-themes.md` §6.2): no branch may read as `falsified`
+  //        - Semantic separation (`docs/standards/schemas-and-modes.md` §6.2): no branch may read as `falsified`
   //          (`#F43F5E`) or `stale` (`#F59E0B`), nor as a mainline theme accent
   const toOklab = (hex: string): [number, number, number] => {
     const lin = (c: number) => {
@@ -3879,7 +3879,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const { resolveWhatIfBranchVisualToken } = await import("./diffAndWhatIf.ts");
 
   // 1. The built-in manifests (generated from `crates/keystave-core/assets/canvas-themes/`) carry exactly
-  //    the values signed off in the P4 redesign review (`docs/modules/canvas-themes.md` §7.2)
+  //    the values signed off in the P4 redesign review (`docs/standards/schemas-and-modes.md` §7.2)
   const pinned = {
     studio: {
       i18n_key: "theme.studio",

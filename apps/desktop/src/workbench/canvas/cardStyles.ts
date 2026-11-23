@@ -1,4 +1,4 @@
-// Built-in `card` style modules (`docs/modules/canvas-themes.md` §5.1): data presets for the 2D node card
+// Built-in `card` style modules (`docs/modules/canvas-engine.md` §5.1): data presets for the 2D node card
 // frame that `nodeCards2d.ts` reads. The colors are the theme's `surface.card` / `surface.cardRaised`.
 import type { CardStyle, CardStyleModule } from "../../canvasStyleTypes.ts";
 import { blendStyle } from "./styleBlend.ts";

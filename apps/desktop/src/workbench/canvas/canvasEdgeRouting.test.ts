@@ -1,4 +1,4 @@
-// 2D edge ports and routing (`docs/modules/canvas.md` §3.3): forward edges run from a card's right
+// 2D edge ports and routing (`docs/modules/canvas-engine.md` §3.3): forward edges run from a card's right
 // output to the next card's left input; backward and same-column edges attach to card tops and
 // bottoms, sliding there continuously so a drag never makes an endpoint jump.
 import assert from "node:assert/strict";

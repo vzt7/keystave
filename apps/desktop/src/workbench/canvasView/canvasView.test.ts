@@ -1,4 +1,4 @@
-// Reveal dispatcher (`docs/modules/canvas-views.md`): every camera request outside the built-in canvas
+// Reveal dispatcher (`docs/modules/canvas-engine.md`): every camera request outside the built-in canvas
 // goes through `revealOnCanvas`, which hands it to the active canvas view.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";

@@ -233,11 +233,11 @@ components:
 
 ## Overview
 
-Keystave's HUD (named **Editorial Obsidian** in the code) is a dark, low-contrast frame around the canvas. Chrome is flat near-black with 1px hairline borders; depth comes from shadows on things that float (menus, the peeking sidebar, dialogs). Color is kept for meaning: document tiers, node status, and the canvas, whose look comes from canvas themes ([`canvas-themes.md`](docs/modules/canvas-themes.md)), not from CSS.
+Keystave's HUD (named **Editorial Obsidian** in the code) is a dark, low-contrast frame around the canvas. Chrome is flat near-black with 1px hairline borders; depth comes from shadows on things that float (menus, the peeking sidebar, dialogs). Color is kept for meaning: document tiers, node status, and the canvas, whose look comes from canvas themes ([`schemas-and-modes.md`](docs/standards/schemas-and-modes.md)), not from CSS.
 
 This file specifies what the HUD looks like and how it moves. It owns [`apps/desktop/src/styles/`](apps/desktop/src/styles) (tokens in [`tokens.css`](apps/desktop/src/styles/tokens.css), then one file per area), [`src/components/ui/`](apps/desktop/src/components/ui), [`icon.tsx`](apps/desktop/src/components/icon.tsx), [`shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts) and [`icons.ts`](apps/desktop/src/icons.ts).
 
-Behavior lives with its module: the right drawer in [`drawer-and-editor.md`](docs/modules/drawer-and-editor.md), the bottom dock in [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md), the shell, sidebar and settings modal in [`hud-shell.md`](docs/modules/hud-shell.md), the assistant in [`assistant.md`](docs/modules/assistant.md), the canvas in [`canvas.md`](docs/modules/canvas.md).
+Behavior lives with its module: the shell, sidebar, settings modal and right drawer in [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md), the bottom dock in [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md), the assistant in [`assistant.md`](docs/modules/assistant.md), the canvas in [`canvas-engine.md`](docs/modules/canvas-engine.md).
 
 Key traits:
 - Uniform 1px borders on all four sides; semantic state is a 4.5–6px circular dot, never a colored left edge.
@@ -264,7 +264,7 @@ Most component CSS writes colors as literal hex values in one of two families, l
 ### Semantic hues
 
 - **Document tiers**: `cases/` sky `#38bdf8`, `principles/` amber `#f59e0b`, `sources/` indigo `#818cf8`. They color tier dots, tree icons, the create-document kind dot and the active tree row's tint.
-- **Node status**: active emerald `#10b981`, stale amber `#f59e0b`, falsified rose `#f43f5e`. HUD dots use these. On the canvas the stale and falsified colors are fixed in every theme and active nodes take a cognitive-layer color ([`canvas-themes.md`](docs/modules/canvas-themes.md) §1, §2.4).
+- **Node status**: active emerald `#10b981`, stale amber `#f59e0b`, falsified rose `#f43f5e`. HUD dots use these. On the canvas the stale and falsified colors are fixed in every theme and active nodes take a cognitive-layer color ([`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) §3.1).
 - **Coral** `#cc785c` appears once, on the assistant's suggestion-row icon hover.
 - A hue never colors a structural border. The one tinted fill is an active sidebar tree row: about 6% of the tier hue with a tier-tinted border.
 
@@ -305,8 +305,8 @@ Most component CSS writes colors as literal hex values in one of two families, l
 
 - **Top bar** (`.ks-topbar`): 44px tall on `#08080a`, three grid tracks with the stage toggle centered. On macOS the title bar overlays it: the traffic lights sit at x 18–78px and the left track's 84px inset starts the wordmark at 96px.
 - **Ribbon** (`.ks-ribbon`): 44px column; 30px icon buttons with 6px radius and 15.5px glyphs.
-- **Left sidebar** (`.ks-sidebar`): an out-of-flow overlay beside the ribbon, `--sidebar-width` 248px by default, 180–420px. States and resizing: [`hud-shell.md`](docs/modules/hud-shell.md) §6.
-- **Right drawer** (`#ks-editor-pane`): a flex sibling of the canvas. Widths, caps and states: [`drawer-and-editor.md`](docs/modules/drawer-and-editor.md) §2.2 and §3.
+- **Left sidebar** (`.ks-sidebar`): an out-of-flow overlay beside the ribbon, `--sidebar-width` 248px by default, 180–420px. States and resizing: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §2.2.
+- **Right drawer** (`#ks-editor-pane`): a flex sibling of the canvas. Widths, caps and states: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1.
 - **Bottom dock** (`#aeon-scrubber-dock`): a 36px bar with a 66px panel above it. Layers and states: [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) §2.
 
 ### Dialog sizes
@@ -325,13 +325,13 @@ Density comes from removing boxes, not from tighter spacing: a dialog has one re
 
 ### Responsive behavior
 
-The stylesheets have no width breakpoints; the only `@media` rules are `prefers-reduced-motion` (Motion). Narrow windows are handled in code: the drawer's shown width is capped by the stage ([`drawer-and-editor.md`](docs/modules/drawer-and-editor.md) §2.2), and the canvas toolbar drops badges, then labels ([`canvas.md`](docs/modules/canvas.md) §2.1). Dialogs cap at `94vw` and `90vh`.
+The stylesheets have no width breakpoints; the only `@media` rules are `prefers-reduced-motion` (Motion). Narrow windows are handled in code: the drawer's shown width is capped by the stage ([`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1), and the canvas toolbar drops badges, then labels ([`canvas-engine.md`](docs/modules/canvas-engine.md) §3). Dialogs cap at `94vw` and `90vh`.
 
 ## Elevation & Depth
 
 | Level | Treatment | Use |
 |---|---|---|
-| Canvas floor | The canvas theme's ground ([`canvas-themes.md`](docs/modules/canvas-themes.md)) | 2D / 2.5D / 3D canvas |
+| Canvas floor | The canvas theme's ground ([`schemas-and-modes.md`](docs/standards/schemas-and-modes.md)) | 2D / 2.5D / 3D canvas |
 | Docked chrome | Flat fill, `--border-hairline` dividers, no shadow | Top bar, ribbon, pinned sidebar, right drawer, dock (`#08080b`) |
 | Recessed well | `#060608` + 1px `#1e1e26` (`#1c1c23` for segmented tracks) | Dialog inputs, affix wells, segmented tracks |
 | Floating panel | Sidebar peek: `20px 0 48px rgba(0,0,0,0.78), 4px 0 14px rgba(0,0,0,0.45)`; overview drawer: `0 24px 56px rgba(0,0,0,0.78), inset 0 -1px 0 rgba(255,255,255,0.05)`; open dock sheet: `0 -14px 34px rgba(0,0,0,0.62)` | Collapsed sidebar on hover, project overview, dock panel |
@@ -359,7 +359,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 ### Wordmark and app icon
 
 - The `KEYSTAVE` wordmark is Optima Bold outlines converted to SVG paths (`viewBox="0 0 501.5 73.3"`, `brandWordmark` in [`icons.ts`](apps/desktop/src/icons.ts)), shown in `#brand-logo` (`data-brand-wordmark="optima-flared-humanist"`) at 11.5px height in `#faf9f5` through `currentColor`. Exports: [`keystave-wordmark-dark.svg`](assets/brand/keystave-wordmark-dark.svg) (`#FAF9F5`) and [`keystave-wordmark-light.svg`](assets/brand/keystave-wordmark-light.svg) (`#141413`).
-- The app, Dock and tray icons use a stacked two-line `KEY / STAVE` wordmark ([`key-stave-stacked.svg`](apps/desktop/src-tauri/icons/Keystave.icon/Assets/key-stave-stacked.svg)) in the Icon Composer document [`Keystave.icon`](apps/desktop/src-tauri/icons/Keystave.icon). [`build-macos-icon.py`](scripts/build-macos-icon.py) builds every platform icon in `src-tauri/icons/` and the tray mask and window icon in `brand_icon_bitmaps.rs`; how the host applies them is in [`host-and-ipc.md`](docs/architecture/host-and-ipc.md).
+- The app, Dock and tray icons use a stacked two-line `KEY / STAVE` wordmark ([`key-stave-stacked.svg`](apps/desktop/src-tauri/icons/Keystave.icon/Assets/key-stave-stacked.svg)) in the Icon Composer document [`Keystave.icon`](apps/desktop/src-tauri/icons/Keystave.icon). [`build-macos-icon.py`](scripts/build-macos-icon.py) builds every platform icon in `src-tauri/icons/` and the tray mask and window icon in `brand_icon_bitmaps.rs`; how the host applies them is in [`system-and-host.md`](docs/arch/system-and-host.md).
 
 ### Icons
 
@@ -373,7 +373,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 
 [`shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts) renders shadcn-style markup for legacy and plugin code: `renderShadcnBadgeHtml`, `renderShadcnButtonHtml`, `renderShadcnCardHtml`, `renderShadcnInputHtml` and `renderShadcnSwitchHtml`, each tagged with `data-slot` (`badge`, `badge-dot`, `button`, `card`, `input`, `switch`). Its `SHADCN_EDITORIAL_OBSIDIAN_TOKENS` object mirrors the shadcn ladder for tests. A primary button gets `.ks-modal-submit-btn`, other buttons `.ks-btn`.
 
-Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `button.tsx`, `dialog.tsx` and `toast.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and coexistence rules: [`hud-shell.md`](docs/modules/hud-shell.md) §3–§4.
+Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `button.tsx`, `dialog.tsx` and `toast.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and coexistence rules: [`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) §2.
 
 ### Chips and badges
 
@@ -389,7 +389,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 - **`button-hud`** (`.ks-btn`): `#141413` fill, `--border-hairline` border, `--text-secondary`, `4.5px 9px`, 6px radius.
 - **`button-icon-close`** (`.ks-modal-close-btn`): 28×28px, 6px radius, a 15px stroke `×` in `#70707c`; hover fills `#16161e`. Dialogs never use a boxed "Esc" text button.
 - **`sidebar-action-button`** (`.ks-sidebar-action-btn`: `#new-source-btn` + 随写, `#new-case-btn` + 文档, `#sidebar-chronicle-toggle-btn` 时间流): transparent, no visible border, `--text-secondary`, `5px 8px`, 28px minimum height, 6px radius; hover fills `#1c1b19` with `#faf9f5` text. No dots; tier dots live in the tree's scope pills and rows below.
-- **Zoom readout** (`#canvas-zoom-label`, `.canvas-zoom-readout`): the zoom percentage is itself the reset button (`data-hud-action="reset-view"`), with no border, fill or separate reset icon. It inherits the zoom HUD's mono metrics with tabular numbers; hover turns the glyphs `--text-primary`, and `:focus-visible` draws a 1px `--border-strong` outline. A click resets and fits the view ([`canvas.md`](docs/modules/canvas.md) §6.2).
+- **Zoom readout** (`#canvas-zoom-label`, `.canvas-zoom-readout`): the zoom percentage is itself the reset button (`data-hud-action="reset-view"`), with no border, fill or separate reset icon. It inherits the zoom HUD's mono metrics with tabular numbers; hover turns the glyphs `--text-primary`, and `:focus-visible` draws a 1px `--border-strong` outline. A click resets and fits the view ([`canvas-engine.md`](docs/modules/canvas-engine.md) §4).
 - **Jump-return HUD** (`#ks-jump-return-pill`): matches `#canvas-zoom-hud` (`#0e0e13`, 1px `--border-hairline`, 6px radius, floating top-left below `.pane-tab-bar`), holding an arrow, optional stack count and concise target label on `#ks-jump-return-back-btn`, a 1px `--border-hairline` divider (`.ks-jump-return-sep`), and `#ks-jump-return-clear-btn`.
 
 ### Dialogs
@@ -398,7 +398,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 **`settings-row`** (`.ks-settings-row`): a flat row on the dialog surface, transparent, no outer border, a 1px `#1c1c23` bottom divider (none on the last row), `13px 2px` padding. Only the controls inside a row are recessed wells; row selects are at least 210px wide.
 
-**Settings groups** (`.ks-settings-group-head` > `.ks-settings-group-title` + `.ks-settings-group-desc`): the one section header in every settings pane, a 12px / 600 `#9696a3` title with an optional 12px `#70707c` description and no box. Groups are separated by `.ks-settings-group + .ks-settings-group` (20px margin, 18px padding, `#1c1c23` hairline). Lists inside a pane are hairline-divided rows. The modal's tabs and their content are in [`hud-shell.md`](docs/modules/hud-shell.md) §9.
+**Settings groups** (`.ks-settings-group-head` > `.ks-settings-group-title` + `.ks-settings-group-desc`): the one section header in every settings pane, a 12px / 600 `#9696a3` title with an optional 12px `#70707c` description and no box. Groups are separated by `.ks-settings-group + .ks-settings-group` (20px margin, 18px padding, `#1c1c23` hairline). Lists inside a pane are hairline-divided rows. The modal's tabs and their content are in [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §3.
 
 **Create-project form** (`#create-project-modal`): name and id side by side (`.ks-form-row`, the id in mono), the summary, a four-column scenario switch, scenario cards, then the import well. Scenario cards (`.ks-proj-mode-card`, unified 106px height, 1px `#1e1e26`, 8px radius; active `#14141a` with a `#4a4a5a` border; descriptions clamped at 2 lines with native title tooltip) carry the only border, and their layer chain is dot + text. The import well (`.ks-import-md-bar`) is a dashed line that turns solid with `.has-files`; its file list is flat rows with dot-only badges.
 
@@ -431,7 +431,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 ### Selects and menus
 
-**Native select baseline** ([PIT-04](docs/engineering/pitfalls-playbook.md)): every styled `<select>` sets `appearance: none`, an SVG chevron 9–11px from the right edge (12–13px), and `padding-right` of 28–34px.
+**Native select baseline** ([PIT-04](docs/lessons/pitfalls.md)): every styled `<select>` sets `appearance: none`, an SVG chevron 9–11px from the right edge (12–13px), and `padding-right` of 28–34px.
 
 **`custom-select`** (`.ks-custom-select`, `.ks-custom-select-btn`, `.ks-custom-select-portal`): `initCustomSelectsAndMenuHoverTransitions` upgrades a fixed list of selects with `upgradeSelectToCustomSelect` ([`customSelect.ts`](apps/desktop/src/workbench/toolbar/customSelect.ts)). The native select stays in the DOM, visually hidden, and keeps the value.
 - The trigger matches `text-input`; `.ks-cs-inline` (selects with `.ks-select`) is a compact 6px-radius variant, transparent in the top bar.
@@ -443,7 +443,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 - Items (`.ks-droplist-item`, `.ks-cs-option`): `6.5px 8px`, 6px radius, `--text-secondary`; hover changes only the text color to `--text-primary`, never a horizontal shift.
 - The active / selected item has a white wash (4.5% droplist, 5.5% option), a `rgba(255,255,255,0.11)` border, ivory text (`#faf9f5` droplist, `#f4f4f8` option) and weight 600; an active droplist dot turns emerald.
 
-**`menu-hover-pill`** (`.ks-menu-hover-pill`): one pill per menu slides under the hovered item ([PIT-13](docs/engineering/pitfalls-playbook.md)).
+**`menu-hover-pill`** (`.ks-menu-hover-pill`): one pill per menu slides under the hovered item ([PIT-13](docs/lessons/pitfalls.md)).
 - Look: 6px radius, 1px `rgba(255,255,255,0.06)` border, no pointer events, under the items. The fill is `#242320` in toolbar droplists and `#181820` in the select portal and the BYOK model portal, to match the dialog surface.
 - `attachMenuHoverPill(menu, itemSelector)` sets `data-has-hover-pill="true"` and finds or creates the pill on every hover, so a re-rendered menu keeps working. It glides with `translate3d(0, <offsetTop>px, 0)` and the item's height (0.18s on the spatial curve, opacity 0.14s) and fades out on mouse leave; `glideMenuHoverPillToItem` does the same for keyboard highlights.
 - On open, `snapMenuHoverPillToItem` places the hidden pill on the active or selected item with transitions off, so the first hover slides from there instead of from the top.
@@ -451,14 +451,14 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 ### Spatial workbench panels
 
-**Node detail card** (canvas-drawn, `workbench/canvas/detailCard/`): tokens in [`detailCardTokens.ts`](apps/desktop/src/workbench/canvas/detailCard/detailCardTokens.ts); content, tiers and sizing in [`canvas.md`](docs/modules/canvas.md) §7.2.
+**Node detail card** (canvas-drawn, `workbench/canvas/detailCard/`): tokens in [`detailCardTokens.ts`](apps/desktop/src/workbench/canvas/detailCard/detailCardTokens.ts); content, tiers and sizing in [`canvas-engine.md`](docs/modules/canvas-engine.md) §5.
 - Type: 11px minimum (`DETAIL_CARD_MIN_FONT_PX`); header 12px / 500, body 13px on a 20px line, section titles and meta 11px, buttons 12px / 500, in Plus Jakarta Sans and JetBrains Mono.
 - Ink: `#FAF9F5` → `#D4D2CA` → `#A09D96` → `#6C6A64`; status tones `#FBBF24` (warning) and `#FB7185` (danger). Dividers `rgba(250,249,245,0.08)`, row hover `rgba(250,249,245,0.06)`.
 - Buttons are 26px tall, 6px radius, a 1px `rgba(250,249,245,0.16)` stroke and a 5px dot. The 3D plate keeps the theme's `surface.plate3d` hue (`detailCardPlateSurface3D`).
 
 **`doc-drawer`** (`#ks-editor-pane`): a `--bg-drawer` surface with square corners and no shadow, separated from the canvas by a 1px `--border-hairline` left edge that brightens to `rgba(255,255,255,0.14)` while the grip is hovered or dragged.
-- The left-edge grip's 2px × 34px pill (`rgba(255,255,255,0.34)`) is invisible when closed, at 0.22 opacity while expanded, and at full opacity, 52px tall and `rgba(255,255,255,0.42)` on hover or drag. Widths, states and dismissal: [`drawer-and-editor.md`](docs/modules/drawer-and-editor.md) §2.2–§4.
-- The CodeMirror gutter (`.cm-gutters`) is opaque `var(--bg-drawer)` (never `transparent`) with a `rgba(255,255,255,0.04)` right hairline. It runs flush against the drawer's left edge: `.cm-scroller` has no left padding and the canvas-mode document view is `inset: 0`; preview mode puts its 14px of space inside the gutter ([PIT-11](docs/engineering/pitfalls-playbook.md)).
+- The left-edge grip's 2px × 34px pill (`rgba(255,255,255,0.34)`) is invisible when closed, at 0.22 opacity while expanded, and at full opacity, 52px tall and `rgba(255,255,255,0.42)` on hover or drag. Widths, states and dismissal: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1.
+- The CodeMirror gutter (`.cm-gutters`) is opaque `var(--bg-drawer)` (never `transparent`) with a `rgba(255,255,255,0.04)` right hairline. It runs flush against the drawer's left edge: `.cm-scroller` has no left padding and the canvas-mode document view is `inset: 0`; preview mode puts its 14px of space inside the gutter ([PIT-11](docs/lessons/pitfalls.md)).
 
 **`timeline-dock`** (`#aeon-scrubber-dock`): solid `#08080b` with no gradients and no left-border highlights. The 36px header holds the tabs and summary; the 66px panel opens above it with a top hairline and an upward shadow. Layers and open / pin behavior: [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) §2.
 
@@ -474,17 +474,17 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 | `--ease-spring` | `cubic-bezier(0.16, 1, 0.3, 1)` | Longer layout moves: sidebar slide, stage-mode margins, dock panel, zoom HUD lift; the modal card's entry uses the same curve as a literal |
 | Fade | `ease` | Color, background and border changes |
 
-Color and border fades take 0.12–0.16s; sliders, menus and popovers 0.16–0.26s. The modal card enters from `translateY(8px) scale(0.975)` over 0.22s while the backdrop fades in over 0.18s; the right drawer's width moves over 0.24s. Canvas motion (zoom spring, 2D ⇄ 3D morph) is in [`canvas.md`](docs/modules/canvas.md) §6.1 and §3.4, and the theme cross-fade in [`canvas-themes.md`](docs/modules/canvas-themes.md) §6.4.
+Color and border fades take 0.12–0.16s; sliders, menus and popovers 0.16–0.26s. The modal card enters from `translateY(8px) scale(0.975)` over 0.22s while the backdrop fades in over 0.18s; the right drawer's width moves over 0.24s. Canvas motion (zoom spring, 2D ⇄ 3D morph) is in [`canvas-engine.md`](docs/modules/canvas-engine.md) §2.3 and §4, and the theme cross-fade in [`canvas-engine.md`](docs/modules/canvas-engine.md) §2.2.
 
 ### What to animate
 
 1. Animate `transform` (`translate3d`, `scale`, `rotate`) and `opacity`. Menu items never shift on hover.
 2. Collapse height with a single-child grid: the container animates `grid-template-rows: 0fr ⇄ 1fr` with opacity, and its one child has `min-height: 0; overflow: hidden` (`.ks-doc-source-collapse`, `.aeon-dock-layer-content`).
-3. The right drawer is the one width transition, `0px ⇄ var(--drawer-w)` on `width` and `flex-basis`. `.drawer-head` and `.drawer-full-body` keep `min-width: var(--drawer-w)`, so text never re-wraps mid-transition; only a deliberate width drag re-wraps live ([PIT-06](docs/engineering/pitfalls-playbook.md); the canvas hold is in [`drawer-and-editor.md`](docs/modules/drawer-and-editor.md) §2.3).
+3. The right drawer is the one width transition, `0px ⇄ var(--drawer-w)` on `width` and `flex-basis`. `.drawer-head` and `.drawer-full-body` keep `min-width: var(--drawer-w)`, so text never re-wraps mid-transition; only a deliberate width drag re-wraps live ([PIT-06](docs/lessons/pitfalls.md); the canvas hold is in [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1).
 
 ### Shadow transitions
 
-A shadow that fades in or out keeps the same list in both states (count, order, `inset` positions), with alpha 0 at rest; never transition to or from `box-shadow: none` when the list has an `inset` entry ([PIT-07](docs/engineering/pitfalls-playbook.md)). Examples: `.ks-sidebar` (two outer shadows, visible while the collapsed sidebar peeks) and `.project-overview-drawer` (one outer plus one `inset`).
+A shadow that fades in or out keeps the same list in both states (count, order, `inset` positions), with alpha 0 at rest; never transition to or from `box-shadow: none` when the list has an `inset` entry ([PIT-07](docs/lessons/pitfalls.md)). Examples: `.ks-sidebar` (two outer shadows, visible while the collapsed sidebar peeks) and `.project-overview-drawer` (one outer plus one `inset`).
 
 ### Reduced motion
 
@@ -513,8 +513,8 @@ Under `prefers-reduced-motion: reduce`, the assistant panel turns off the new-co
 
 Change the CSS first, then the YAML token and the component entry here (a variant is its own `components:` entry, such as `-hover`), and keep the front matter valid YAML. Prefer a variable in [`tokens.css`](apps/desktop/src/styles/tokens.css) to a new literal.
 
-## Known gaps
+## Known gaps (tracked in [`watchlist.md`](docs/lessons/watchlist.md))
 
 - Component CSS repeats most colors as literal hex values, so the two families above are a convention, not variables.
 - Fonts load from Google Fonts at runtime; without a network the HUD renders in Inter or the system font.
-- Canvas colors do not come from CSS: the canvas reads canvas theme tokens resolved by `keystave-core` ([`canvas-themes.md`](docs/modules/canvas-themes.md)).
+- Canvas colors do not come from CSS: the canvas reads canvas theme tokens resolved by `keystave-core` ([`schemas-and-modes.md`](docs/standards/schemas-and-modes.md)).

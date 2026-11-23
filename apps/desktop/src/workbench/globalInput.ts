@@ -107,7 +107,7 @@ export function wireGlobalShortcuts(): void {
   window.addEventListener("keydown", (ev) => {
     // A key the focused widget already handled is not also a shortcut: CodeMirror calls
     // `preventDefault()` when its keymap runs (Esc closing autocomplete, `Shift-Mod-k`), so one
-    // press acts once (hud-shell.md §4 rule 4).
+    // press acts once (frontend-and-canvas.md §4 rule 4).
     if (ev.defaultPrevented) return;
     if (wb.pluginHost && (ev.metaKey || ev.ctrlKey || ev.altKey) && wb.pluginHost.matchAndExecuteShortcut(ev)) {
       ev.preventDefault();

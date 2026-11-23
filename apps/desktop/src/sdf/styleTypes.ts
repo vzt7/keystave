@@ -1,4 +1,4 @@
-// Contracts for the SDF studio renderer's style modules (`docs/modules/canvas-themes.md` §5). A canvas
+// Contracts for the SDF studio renderer's style modules (`docs/modules/canvas-engine.md` §5). A canvas
 // theme picks one module per slot; the renderer generates each pass's shader from the registered chunks.
 
 export type SdfStyleSlot = "backdrop3d" | "territory3d" | "sculpture3d";

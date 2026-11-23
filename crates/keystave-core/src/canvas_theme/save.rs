@@ -1,6 +1,6 @@
 //! `save_canvas_theme`: writes a theme from the settings panel to the primary root's
 //! `.keystave/themes/<id>.yml`, after checking it exactly as the loader will read it
-//! (`docs/modules/canvas-themes.md` §6.5).
+//! (`docs/standards/schemas-and-modes.md` §6.5).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -188,7 +188,7 @@ pub fn save_theme_in_ks_dir(ks_dir: &Path, draft: &CanvasThemeDraft) -> Result<P
         .get(id)
         .filter(|_| draft.extends.trim() == id)
         .cloned();
-    let header = "# Canvas theme saved from the Keystave settings panel (schema 1, docs/modules/canvas-themes.md).\n";
+    let header = "# Canvas theme saved from the Keystave settings panel (schema 1, docs/standards/schemas-and-modes.md).\n";
     let draft_body = match &updated {
         Some(existing) => ThemeFileBody::from_layer(existing).overlay(draft),
         None => ThemeFileBody::from_draft(draft),

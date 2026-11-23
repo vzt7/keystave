@@ -1,4 +1,4 @@
-// What the canvas shows at a scrubber date: the `as_of_time` rules of storage-and-schema.md §5.
+// What the canvas shows at a scrubber date: the `as_of_time` rules of storage-and-bitemporal.md §5.
 
 export interface AsOfTimeNode {
   status: string;

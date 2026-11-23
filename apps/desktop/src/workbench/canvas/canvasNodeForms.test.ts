@@ -1,4 +1,4 @@
-// Node form grammar (`docs/modules/canvas-semantics.md` §2): one silhouette per cognitive layer in every
+// Node form grammar (`docs/standards/frontend-and-canvas.md` §2): one silhouette per cognitive layer in every
 // theme and renderer, status shown by form, themes vary only material and pedestal.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

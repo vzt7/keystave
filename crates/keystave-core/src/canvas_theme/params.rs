@@ -1,4 +1,4 @@
-//! Inline module params (`docs/modules/canvas-themes.md` §5.6): a `modules` entry may be
+//! Inline module params (`docs/standards/schemas-and-modes.md` §5.6): a `modules` entry may be
 //! `{ use: <module>, params: { <name>: <number | hex color> } }` instead of a bare module id. The host
 //! checks the grammar and merges params along `extends`; the HUD, which owns the modules, checks each
 //! name against the module's param list and clamps it to the param's range.

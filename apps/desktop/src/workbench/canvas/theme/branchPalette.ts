@@ -1,5 +1,5 @@
 // What-if branch colors of a canvas theme. The host resolves `branch.palette` into swatches
-// (`docs/modules/canvas-themes.md` §6.3); this expands them into the HUD's branch palette specs.
+// (`docs/standards/schemas-and-modes.md` §6.3); this expands them into the HUD's branch palette specs.
 import type { WhatIfBranchPaletteSpec } from "../../../diffAndWhatIf.ts";
 import { hexToRgbaString } from "./themeColor.ts";
 import type { CanvasThemeManifest } from "./themeTypes.ts";

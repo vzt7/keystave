@@ -1,5 +1,5 @@
 // Streamlined create-document dialog (`#create-doc-modal`) tests
-// (docs/modules/drawer-and-editor.md §9, `create_source_file` in docs/architecture/host-and-ipc.md §3).
+// (docs/modules/workbench-and-editor.md §9, `create_source_file` in docs/standards/ipc-and-mcp-contracts.md §3).
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { wb } from "../core/state.ts";

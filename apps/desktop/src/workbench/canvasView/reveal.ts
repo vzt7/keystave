@@ -1,4 +1,4 @@
-// Reveal dispatcher (`docs/modules/canvas-views.md`): the one way for the workbench outside the
+// Reveal dispatcher (`docs/modules/canvas-engine.md`): the one way for the workbench outside the
 // built-in canvas to move the canvas. Requests go to the active canvas view, the built-in canvas
 // unless another view has been made active.
 import type { CanvasViewportPersistedState } from "../canvas/canvasTypes.ts";

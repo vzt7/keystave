@@ -1,6 +1,6 @@
 // Input that reaches the right drawer from the editor and from body-level popovers: one key press
-// acts once (docs/modules/hud-shell.md §4 rule 4), and clicks in popovers the drawer opened keep a
-// `temporary` drawer open (docs/modules/drawer-and-editor.md §4).
+// acts once (docs/standards/frontend-and-canvas.md §4 rule 4), and clicks in popovers the drawer opened keep a
+// `temporary` drawer open (docs/modules/workbench-and-editor.md §4).
 import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import type { RuntimeSnapshot } from "../core/types.ts";

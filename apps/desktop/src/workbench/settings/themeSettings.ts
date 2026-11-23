@@ -1,6 +1,6 @@
 // Canvas theme settings: the gallery of every catalog theme and the customize panel that saves, renames
 // and deletes vault themes (`save_canvas_theme`, `rename_canvas_theme`, `delete_canvas_theme`;
-// `docs/modules/canvas-themes.md` §6.5). The markup is static in `index.html`; vault theme cards, select
+// `docs/modules/canvas-engine.md` §6.5). The markup is static in `index.html`; vault theme cards, select
 // options and module param rows (cloned from `#theme-param-row-template`) are built here with `textContent`.
 import { listModuleParamSpecs } from "../canvas/theme/moduleParams.ts";
 import { getCanvasStyleRevision, listCanvasStyleModuleIds } from "../canvas/theme/styleRegistry.ts";

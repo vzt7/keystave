@@ -1,4 +1,4 @@
-// Pure model of the canvas theme customize panel (`docs/modules/canvas-themes.md` §6.5): turns the
+// Pure model of the canvas theme customize panel (`docs/modules/canvas-engine.md` §6.5): turns the
 // form into the `save_canvas_theme` draft. The runtime and `workbench.test.ts` both call it.
 import { BUILTIN_CANVAS_THEMES } from "../canvas/theme/builtinThemes.generated.ts";
 import { listModuleParamSpecs } from "../canvas/theme/moduleParams.ts";

@@ -1,4 +1,4 @@
-# Built-in canvas theme 深空星图 Deep Cosmos (schema 1, docs/modules/canvas-themes.md).
+# Built-in canvas theme 深空星图 Deep Cosmos (schema 1, docs/standards/schemas-and-modes.md).
 # The HUD copy in apps/desktop/src/workbench/canvas/theme/builtinThemes.generated.ts is generated from this file.
 schema: 1
 id: cosmos

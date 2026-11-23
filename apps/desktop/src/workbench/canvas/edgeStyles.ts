@@ -1,4 +1,4 @@
-// Built-in `edge` style modules (`docs/modules/canvas-themes.md` §5.1): data presets the 2D and 3D edge
+// Built-in `edge` style modules (`docs/modules/canvas-engine.md` §5.1): data presets the 2D and 3D edge
 // passes read. Negative and what-if edges keep their dashes in every style; the style changes the
 // positive wire, its band and what travels along it.
 import type { EdgeStyle, EdgeStyleModule } from "../../canvasStyleTypes.ts";

@@ -65,7 +65,7 @@ export function syncPluginAgentToolsToPiRuntime() {
   piAgentRuntime.setDynamicPluginTools(specs);
 }
 
-/** Plugin edits write `wb.SNAP` in place; the store gets a replaced copy (hud-react-migration.md D3). */
+/** Plugin edits write `wb.SNAP` in place; the store gets a replaced copy (frontend-and-canvas.md D3). */
 function setActiveFileContent(content: string): void {
   if (!wb.SNAP) return;
   wb.SNAP.active_file_content = content;

@@ -13,7 +13,7 @@ python3 scripts/seed-mock-data.py --vault ./demo-vault --only ds-adr-incident,ds
 
 Machine-checked expected counts and unknown-mode invariants live in [`manifest.json`](manifest.json) and are guarded across platforms by [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs).
 
-| Dataset ID | Mode ([schema](../../docs/modules/domain-modes.md)) | Scenario & Edge Cases Covered |
+| Dataset ID | Mode ([schema](../../docs/standards/schemas-and-modes.md)) | Scenario & Edge Cases Covered |
 | :--- | :--- | :--- |
 | `ds-universal-custom` | universal_core | Chinese semantic tags + custom `[自定义词]` 5-layer heuristic inference (`[睡眠梦境]` L3, `[作息方案]` L4, `[养生铁律]` L5), multi-format section heading date inheritance (`YYYY年M月D日`, `YYYY/MM/DD`, `YYYY.MM`), undated observations |
 | `ds-adr-incident` | adr_architect | Outage metrics & flamegraph citations, falsified Redis hypothesis, downstream `stale` workaround, mid-chain `(revalidated @2026-09-12)` firewall protecting downstream milestone `#d-402`, plus unextracted `sources/2026-09-11-oncall-transcript.md` for Agentic E2E |

@@ -1,4 +1,4 @@
-// Cross-document edge bundles (`docs/modules/canvas-semantics.md` §3.4). Positive mainline edges between
+// Cross-document edge bundles (`docs/standards/frontend-and-canvas.md` §3.4). Positive mainline edges between
 // the same two documents share one trunk at rest, with a count badge on it, and fan out to their own
 // nodes near the ends; an edge leaves the trunk for its own route while either end is in focus.
 // The 2D and 3D edge passes route each edge as usual and then bend its control points onto the trunk,

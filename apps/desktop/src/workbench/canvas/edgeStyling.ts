@@ -350,7 +350,7 @@ export interface CanvasEdgeHighlightProfileResult {
 /**
  * Relations that associate rather than cause (`-> links`). Unless the edge intensity is `full`, they
  * rest as thin, faint wires without particles and draw like any edge once an endpoint is in focus
- * (`docs/modules/canvas-semantics.md` §3): they are mostly long cross-document arcs to principles and
+ * (`docs/standards/frontend-and-canvas.md` §3): they are mostly long cross-document arcs to principles and
  * would otherwise outweigh the causal chains inside a document.
  */
 export function isAssociativeEdgeRelation(relation: string | null | undefined): boolean {
@@ -359,7 +359,7 @@ export function isAssociativeEdgeRelation(relation: string | null | undefined): 
 
 export type EdgeRelationKind = "causes" | "supports" | "depends_on" | "links" | "falsifies" | "supersedes";
 
-/** How a relation draws its wire, the same in every theme (`docs/modules/canvas-semantics.md` §3). */
+/** How a relation draws its wire, the same in every theme (`docs/standards/frontend-and-canvas.md` §3). */
 export interface EdgeRelationStyle {
   readonly kind: EdgeRelationKind;
   /** Multiplier for the core, aura and ribbon widths. */
@@ -780,7 +780,7 @@ export interface EdgeEndpointColorPair {
 
 /**
  * How far along the wire a status color (stale, falsified) reaches from its own endpoint before the
- * other endpoint's color takes over (`docs/modules/canvas-semantics.md` §3).
+ * other endpoint's color takes over (`docs/standards/frontend-and-canvas.md` §3).
  */
 export const EDGE_STATUS_COLOR_HOLD = 0.3;
 

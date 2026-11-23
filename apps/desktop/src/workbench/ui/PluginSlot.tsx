@@ -1,4 +1,4 @@
-// Host element for a plugin DOM slot inside a React island (docs/plans/hud-react-migration.md D6).
+// Host element for a plugin DOM slot inside a React island (docs/standards/frontend-and-canvas.md D6).
 // React renders the empty host and never touches its children; `mount` fills it, for example through
 // `PluginDomMounter`, so plugins keep their `render(ctx) => teardown` contract.
 import { useEffect, useRef } from "react";

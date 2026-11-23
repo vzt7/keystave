@@ -1,0 +1,128 @@
+# Host IPC & MCP Protocol Contracts
+
+- **Owns**: `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/mcp_http.rs`, `apps/desktop/src/workbench/core/ipc.ts` (plus command tables implemented in `apps/desktop/src-tauri/src/{desktop_shell,lib}.rs`)
+- **Tests**: [`mcp_e2e.rs`](../../crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs), [`rules_cli.rs`](../../crates/ks/tests/rules_cli.rs), [`mcp_protocol.rs`](../../crates/keystave-core/tests/mcp_protocol.rs), [`agent_rules_snapshot.rs`](../../crates/keystave-renderer/tests/agent_rules_snapshot.rs), `mcp_http.rs` & `lib.rs` tests, [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
+- **Related**: host security boundary & tray lifecycle: [`system-and-host.md`](../arch/system-and-host.md); vault storage & bi-temporal rules: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); built-in assistant tool risk gate: [`assistant.md`](../modules/assistant.md)
+
+---
+
+## 1. Tauri Commands
+
+Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/desktop/src-tauri/src/desktop_shell.rs) and [`build.rs`](../../apps/desktop/src-tauri/build.rs) (app ACL), granted only to the `main` window by [`capabilities/main-window.json`](../../apps/desktop/src-tauri/capabilities/main-window.json).
+
+| Tauri command | Args | Behavior |
+| :--- | :--- | :--- |
+| `dispatch_ipc` | `{ command: string, payload?: object, knownRevisions?: WorkbenchRevisions }` | Runs one workbench command (§2) on a blocking worker, applies shell side effects (lightweight release, wake, tray refresh), and returns `{ snapshot, snapshot_omitted?, revisions, result?, error? }`. |
+| `snapshot_revisions` | `{}` | Returns the 5 monotonic domain counters (`WorkbenchRevisions { scene, files, mutations, config, tray }`) in `< 100 B` without building `WorkbenchHudSnapshot`. `pollSnapshotIfChanged` (`workbench/core/ipc.ts`) polls every 2 s and calls `snapshot_state` only when a counter advances ([PIT-42](../lessons/pitfalls.md)). |
+| `pick_project_directory` | `{ title?: string }` | Opens native OS folder picker (`rfd::FileDialog::pick_folder`) and returns `string \| null`. |
+| `reveal_in_file_manager` | `{ relPath?: string }` | Reveals active project folder (or resolved `relPath` inside it) in Finder / Explorer / `xdg-open`. |
+| `list_open_targets` | `{}` | Returns installed non-IDE external targets (`OpenTargetDescriptor[]`: file manager, Obsidian/Typora, terminals) + Obsidian registration status. |
+| `open_project_with_target` | `{ targetId }` | Launches whitelisted `OpenTargetId` against `active_project_root` via argv / `obsidian://open` without shell interpolation. |
+| `byok_proxy_stream` | `{ api: 'openai_chat' \| 'anthropic_messages', body: object, requestId: string, onEvent: Channel }` | Attaches the host-stored BYOK key to the configured endpoint (`<base_url>/chat/completions` or `.../v1/messages`) and streams SSE events (`{ kind: 'data', data }` → `{ kind: 'end' }`). Timeouts: 20 s connect, 120 s head, 10 min body. |
+| `agent_session_list` | `{ projectId: string, branchId: string }` | Lists conversations of that branch of the **active** project, newest write first (`[{ id, title, updated_at_ms }]`); refuses any other `projectId`. |
+| `agent_session_load` | `{ projectId: string, branchId: string, conversationId?: string }` | Loads transcript messages of `conversationId` (`default` if omitted) on the **active** project; path is constructed host-side from percent-encoded `branchId` + `[A-Za-z0-9_-]{1,64}` id. |
+| `agent_session_save` | `{ projectId: string, branchId: string, conversationId?: string, title?: string, messages: object[] }` | Atomically writes conversation JSONL (`[]` deletes; ≤ 8 MB; `title` ≤ 120 chars; every message requires string `role`; active project only). |
+| `agent_session_delete` | `{ projectId: string, branchId: string, conversationId: string }` | Deletes conversation file (missing is no-op) and removes the branch folder if empty. |
+| `byok_proxy_cancel` | `{ requestId: string }` | Cancels in-flight `byok_proxy_stream` at next event and drops connection. |
+| `byok_list_models` | `{ draft: { scope: 'global' \| 'project', provider, base_url, api_key? } }` | Probes `GET <base_url>/models` (Anthropic: `/v1/models`) for the form; attaches stored key via `WorkbenchController::draft_router_config` only when `provider` and `base_url` match saved config (20 s timeout). |
+| `byok_test_connection` | `{ draft, model: string }` | Sends a tiny probe turn (`max_tokens` 8; OpenAI `max_completion_tokens` 16) and returns `{ ok, status, latency_ms, message }`. |
+| `byok_catalog_models` | `{ provider, baseUrl }` | Fetches `https://models.dev/api.json` (6 h in-memory cache, keyless) and matches provider models; loopback endpoints return empty so local models come from `byok_list_models`. |
+| `app_update_check` | `{ checkRemote?: boolean }` | Returns `AppUpdateStatus`; queries signed HTTPS `latest.json` when `checkRemote != false` and caches any newer `Update` in `UpdaterSlot`. |
+| `app_update_install` | `{ onEvent: Channel }` | Verifies Minisign signature and installs cached `Update`, streaming `UpdateInstallEvent` (`progress`, `downloaded`, `installed`) and setting `allow_exit`. |
+| `app_restart` | `{}` | Sets `allow_exit` and calls `app.request_restart()`. |
+
+When `knownRevisions` matches post-command `WorkbenchRevisions`, `dispatch_ipc` replies `{ snapshot: null, snapshot_omitted: true, revisions }` to avoid serializing multi-MB snapshots on view-only or read-only calls (`ipc_reply` in `desktop_shell.rs`; `callIpc` / `callIpcResult` in `workbench/core/ipc.ts`).
+
+---
+
+## 2. Workbench Commands (`dispatch_ipc`)
+
+All `rel_path` values use logical prefixes relative to the active project (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`). What-if mutation commands require an explicit `branch_id` / `branch_slug` ([PIT-37](../lessons/pitfalls.md)).
+
+| Command | Payload | Behavior |
+| :--- | :--- | :--- |
+| `snapshot_revisions` | `{}` | Checks external project switches, runs 30 s safety `sync_all()` + `.keystave/themes/` fingerprint check, and returns `WorkbenchRevisions`. |
+| `snapshot_state` | `{}` | Returns full `WorkbenchHudSnapshot` (`revisions`, `has_active_project`, `active_project_root`, `projects`, `vault_files`, `source_dirs`, scene `nodes`/`edges`, scrubber state, `canvas_theme_catalog`). |
+| `switch_project` | `{ project_id: string }` | Switches active project in `~/.keystave/projects.json` and opens its first document. |
+| `inspect_project_directory` | `{ path: string }` | Read-only folder inspection (`exists`, `is_dir`, `has_keystave_dir`, `existing_source_count`, `suggested_name`, `already_registered_project_id`). |
+| `open_or_init_project_directory` | `{ path: string, name?: string, mode?: string, description?: string }` | Mounts existing `<path>/.keystave/` or initializes `.keystave/` in place (`ModeSchema::require_builtin`, `generate_unique_project_id`, starter `.keystave/cases/01-kickoff.md` only if zero existing sources), registers, and switches. |
+| `relocate_project_directory` | `{ project_id: string, new_path: string }` | Updates a `path_missing` project's path in `~/.keystave/projects.json` while preserving `project_id`, and switches to it. |
+| `remove_project_from_registry` | `{ project_id: string }` | Removes `project_id` from `~/.keystave/projects.json` without deleting disk files; switches to next valid project or empty-workspace state. |
+| `open_markdown_file` | `{ rel_path: string }` | Opens `cases/*.md`, `sources/<subpath>`, or `principles/*.md`. |
+| `save_markdown_file` | `{ rel_path: string, content: string }` | Saves Markdown and syncs SQLite + layout in `<5ms`. |
+| `create_markdown_file` | `{ case_id: string, title: string }` | Creates `cases/<case_id>.md` with one mode-matched starter node dated today. |
+| `create_source_file` | `{ source_id: string, title: string, content?: string, linked_case_id?: string, parent_dir?: string }` | Creates `sources/[<parent_dir>/]<source_id>.{md,markdown,txt}` and opens it. |
+| `create_source_directory` | `{ rel_dir: string }` | Creates nested directory `sources/<rel_dir>` and refreshes `source_dirs`. |
+| `move_source_entry` | `{ from_rel: string, to_rel: string }` | Moves/renames source file or directory and rewrites matching `@source:` citations across `cases/*.md` with undo snapshots. |
+| `trash_vault_entry` | `{ rel_path: string }` | Moves entry to OS Trash and forgets removed cases/principles from SQLite. |
+| `import_external_paths_to_source_dir` | `{ external_paths: string[], target_dir?: string }` | Copies dropped external files/folders into `<project_dir>/[<target_dir>]` with `-copy` collision suffixes. |
+| `extract_from_source_to_case` | `{ source_path: string, case_id: string, raw_excerpt?: string, line_range?: string }` | Extracts causal nodes from a source note into `cases/<case_id>.md` with `- @source:` citation (undated clauses dated today). |
+| `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | Updates host viewport dimension state. |
+| `set_scrubber_timestamp` | `{ timestamp: string \| null }` | Sets historical scrubber timestamp (`null` = `LIVE`). |
+| `highlight_entity_thread` | `{ entity_name: string \| null }` | Toggles `@entity` trajectory highlight. |
+| `save_canvas_theme` | `{ theme: CanvasThemeDraft }` | Validates and writes `~/.keystave/themes/<id>.yml` (`extends == id` updates in place; built-in ids refused unless overriding via `extends == id`), reloads catalog, and activates it. |
+| `delete_canvas_theme` | `{ theme_id: string }` | Deletes custom theme file (refuses if extended by others); falls back to built-in or `studio`. |
+| `rename_canvas_theme` | `{ theme_id: string, new_id: string, name?: { zh, en } \| null }` | Renames custom theme file to `<new_id>.yml` (refuses overrides, taken/built-in ids, and extended themes); active theme follows. |
+| `set_visual_theme` | `{ theme_id: string }` | Switches active theme in `canvas_theme_catalog` and persists `[vault] default_theme` in `~/.keystave/config.toml`. |
+| `set_active_branch` | `{ branch_id: string, compare_with_main: boolean }` | Switches `main` or `what-if/*` branch. |
+| `submit_cmd_k_dump` | `{ case_id?: string, raw_text: string }` | Structures `raw_text` via `StructurerRouter` (`router.rs`) or deterministic offline clause parser (undated clauses dated today) into `.md`. |
+| `distill_principle` | `{ title: string, content: string, linked_nodes?: string[] }` | Appends principle to `principles/core-principles.md` with `-> links:` edges. |
+| `create_what_if_branch` | `{ branch_slug: string, pivot_node_id?: string, title?: string, hypothesis?: string, decision_content?: string }` | Creates SQLite-only `what-if/<slug>` branch seeded with hypothesis + decision steps dated today (no sample fallback). |
+| `upsert_what_if_node` | `{ branch_id: string, case_id?: string, node_id?: string, node_type?: string, content: string, target_node_id?: string, relation?: string, event_time?: string, entities?: string[] }` | Inserts/edits counterfactual step strictly in SQLite and recomputes branch `falsified`/`stale` cascades. |
+| `delete_what_if_node` | `{ branch_id: string, node_id: string }` | Deletes counterfactual-only step from `what-if/<slug>` (refuses deleting baseline `main` nodes). |
+| `revalidate_stale_node` | `{ case_id: string, node_id: string, branch_id?: string, revalidated_at?: string }` | Marks `stale` node `active` with `(revalidated @YYYY-MM-DD)` (default today), halting upstream `stale` cascade with undo snapshot. |
+| `invalidate_node` | `{ case_id: string, target_node_id: string, falsified_by_node_id?: string, invalidated_at?: string, branch_id?: string }` | Marks target `falsified` (default today), cascades `stale` downstream, and weaves into `.md` with undo snapshot. |
+| `promote_what_if_branch` | `{ branch_id: string, case_id?: string }` | Weaves `what-if/*` branch into mainline `cases/<case_id>.md` (with `mutation_log` + `what_if_snapshot_json`) and returns to `"main"`. |
+| `discard_what_if_branch` | `{ branch_id: string }` | Deletes `what-if/*` branch from SQLite (recording undo snapshot) without touching `.md`. |
+| `set_mcp_permission` | `{ level: 'read_only' \| 'confirm_writes' \| 'allow_writes' }` | Persists `[mcp] permission` in `~/.keystave/config.toml`. |
+| `set_agent_permission` | `{ level: 'read_only' \| 'confirm_writes' \| 'confirm_risky' \| 'autonomous' }` | Persists `[agent] permission` in `~/.keystave/config.toml` (unknown values normalize to `confirm_risky`). |
+| `configure_byok_provider` | `{ scope?: 'global' \| 'project', enabled?: boolean, override_global?: boolean, provider: string, model: string, models?: string[], base_url: string, api_key?: string, api_key_env?: string }` | Saves global BYOK config or per-project routing override while keeping all API keys in `0600` `~/.keystave/config.toml` (`api_key_hint` only in snapshots). |
+| `set_app_runtime_mode` | `{ mode: 'workbench' \| 'headless_mcp' }` | Switches between Full Workbench and Lightweight Background Mode. |
+| `enter_lightweight_mcp_mode` | `{}` | Releases Desktop Window & WebView into OS System Tray (`headless_mcp`). |
+| `wake_workbench_from_tray` | `{}` | Remounts and focuses the Full Desktop Workbench from tray. |
+| `set_close_to_tray_enabled` | `{ enabled: boolean }` | Controls whether window close (`×`) releases to tray (`true` default) or exits. |
+| `set_mcp_project_scope` | `{ scope: 'all' \| string }` | Persists MCP project scope (`"all"` or pinned `<project_id>`) in `~/.keystave/tray-config.json`. |
+| `configure_system_tray_display` | `{ icon_status_mode?: string, menu_show_status?: boolean }` | Persists tray icon status text and menu status rows in `tray-config.json`. |
+| `set_active_project_mode` | `{ mode: string }` | Validates (`ModeSchema::require_known`) and stores active project's mode in `.keystave/project.json`. |
+| `rebuild_active_vault_index` | `{}` | Cold-rebuilds `.keystave/graph.sqlite` from `.md` files. |
+| `set_camera_orbit` | `{ yaw?: number, pitch?: number }` | Stores 3D orbit angles in host `SceneView` (slim reply when `knownRevisions` match). |
+| `agent_tool_call` | `{ tool: string, arguments: object }` | Executes host-side assistant tools (`keystave_recall`, `keystave_overview`, `keystave_upsert`, `keystave_invalidate`, `keystave_read_document` ≤ 200 KB, `keystave_edit_document` undoable exact replace; refuses mainline `.md` edits on `what-if/*`) under channel `agent`. |
+| `dispatch_builtin_mcp_rpc` | `{ agent_name?: string, rpc: JsonRpcRequest }` | Runs an MCP `2026-07-28` JSON-RPC call via `keystave_core::handle_rpc_value_with_options`, updates tray telemetry, and returns `{ snapshot, rpc_response }`. |
+| `undo_last_mutation` | `{ mutation_id?: string }` | Restores `previous_markdown` (and `what_if_snapshot_json` if present) from `mutation_log`. |
+
+---
+
+## 3. MCP Transports and HTTP Access Control
+
+The stateless JSON-RPC 2.0 MCP dispatcher in [`crates/keystave-core/src/mcp.rs`](../../crates/keystave-core/src/mcp.rs) powers `keystave mcp` (CLI stdio), `keystave-desktop-tauri --mcp` (stdio), `POST /api/mcp` ([`mcp_http.rs`](../../apps/desktop/src-tauri/src/mcp_http.rs), default loopback port `4319` with fallback to next free port), and `dispatch_builtin_mcp_rpc`.
+
+`POST /api/mcp` access checks (no CORS headers are ever sent):
+1. `Host` must be `127.0.0.1:<port>`, `localhost:<port>`, or `[::1]:<port>` (`403` otherwise — defeats DNS rebinding).
+2. `Origin` header must be absent (`403` otherwise — blocks browser cross-site requests).
+3. `Authorization: Bearer <token>` must match `[mcp] http_token` in `0600` `~/.keystave/config.toml` (`401` + `WWW-Authenticate` otherwise).
+4. Any other path or method returns `404` / `405`.
+
+Protocol revision **`2026-07-28`**: every request is stateless and carries `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in `_meta` (`server/discover` advertises `supportedVersions: ["2026-07-28"]`; every result carries `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`). Legacy handshake `initialize` or unsupported versions return `-32022`; missing version/capabilities return `-32602`. All tools declare `openWorldHint: false`; `keystave_recall` and `keystave_overview` set `readOnlyHint: true`, while write tools set `readOnlyHint: false, destructiveHint: false`.
+
+---
+
+## 4. MCP Tools
+
+| Tool | Required Args | Optional Args | Behavior & Output |
+| :--- | :--- | :--- | :--- |
+| `keystave_recall` | — | `project_id` (`"<id>"`, `"all"`, `"*"`), `project_ids[]`, `cross_project` (`bool`), `switch_project` (`bool`), `query`, `entities[]`, `case_ids[]`, `tags[]`, `as_of_time`, `hop_depth` (`2`), `include_principles` (`true`) | Hybrid FTS5 + `@entity` + N-hop causal traversal + `as_of_time` filter + matched `principles/*.md` (excludes `folded` nodes by default). Supports cross-project recall when `mcp_project_scope == "all"`, stamping `project_id` and `searched_projects[]`. |
+| `keystave_upsert` | `case_id`, `nodes[]` (`id`, `node_type`, `content`) | `project_id`, `switch_project`, `case_meta`, `branch_id` (`"main"`), `section_heading`, node `event_time`, `recorded_at`, `entities[]`, `sources[]`, `is_folded`, `causes[]`, `supports[]`, `depends_on[]`, `links[]`, `falsifies[]`, `supersedes[]` | Snapshots `mutation_log`, weaves nodes/edges into `cases/<case_id>.md` (`<5ms`), or writes SQLite-only sandbox steps when `branch_id` is `what-if/*`. Refuses unknown `case_meta.mode` and rewrites that drop existing edges. |
+| `keystave_invalidate` | `case_id`, `target_node_id` | `project_id`, `switch_project`, `branch_id` (`"main"`), `falsified_by_node_id`, `invalidated_at` | Non-destructively marks target `falsified @date` (default `local_today()`), inserts `--[FALSIFIES]->`, and cascades `stale` to positive dependents. |
+| `keystave_branch_what_if` | `branch_id`, `pivot_node_id`, `case_id`, `title` | `project_id`, `switch_project`, `hypothesis`, `nodes[]` | Creates `what-if/<slug>` in SQLite without touching mainline `.md`. |
+| `keystave_overview` | — | `project_id`, `switch_project`, `branch_id` (`"main"`) | Returns cases, tracks, top `@entity` counts, `stale` count, `recent_mutations`, `unknown_modes[]`, `mcp_project_scope`, `active_project_id`, and (when scope is `"all"`) `available_projects[]`. |
+
+---
+
+## 5. MCP Write Permission, Agent Rules & `keystave` CLI
+
+- **Write permission (`[mcp] permission` in `~/.keystave/config.toml`)**:
+  - `allow_writes` *(default)*: writes execute immediately.
+  - `confirm_writes` ([`mcp_confirm.rs`](../../crates/keystave-core/src/mcp_confirm.rs)): write calls return `resultType: "input_required"` with `inputRequests.keystave_confirm` (`elicitation/create`, boolean `confirm`) and a 5-minute blake3-MAC `requestState` bound to tool + arguments. Retrying with `inputResponses.keystave_confirm` (`action: "accept"`, `confirm: true`) + matching `requestState` executes the write; declines return `isError`, tampered states return `-32602`, and clients lacking `elicitation` receive `-32021`.
+  - `read_only`: writes return `isError`.
+- **Agent usage rules ([`agent_rules.rs`](../../crates/keystave-core/src/agent_rules.rs))**: served in `server/discover.instructions` (`mcp_server_instructions()`), mirrored into `system_tray.mcp_agent_rules`, and written idempotently between `<!-- keystave:rules:begin -->` / `<!-- keystave:rules:end -->` by `keystave rules [--project <id>] [--format markdown|cursor] [--write <file>]` (`cursor` prepends `alwaysApply: true`). Contract: recall before touching recorded topics; `keystave_upsert` settled decisions/root causes; `keystave_invalidate` only with user agreement after upserting evidence; `keystave_branch_what_if` for options; pass `project_id` with `switch_project: false`.
+- **CLI ([`crates/ks/src/main.rs`](../../crates/ks/src/main.rs))**: `keystave init [path]`, `status [--vault]`, `rebuild [--vault]`, `undo [--vault]`, `mcp [--vault]`, `rules [...]`. Vault resolution (`try_resolve_default_workspace_vault_path`): `--vault` → `$KEYSTAVE_VAULT` → current/ancestor dir where `is_initialized_vault_dir` holds (ignoring `~/.keystave`) → active valid project in `~/.keystave/projects.json` (`register_project_in_home` / `record_default_workspace_vault_path`).

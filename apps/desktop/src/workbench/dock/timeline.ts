@@ -105,7 +105,7 @@ export type TimelineSourceNode = Pick<
   "node_id" | "node_type" | "status" | "event_time" | "recorded_at" | "invalidated_at" | "content"
 >;
 
-/** `recorded_at` of a node with no date at all (storage-and-schema.md §2.1): not a day anything happened. */
+/** `recorded_at` of a node with no date at all (storage-and-bitemporal.md §2.1): not a day anything happened. */
 const UNDATED_RECORDED_DAY = "1970-01-01";
 
 interface TimelineDayTally {

@@ -1,5 +1,5 @@
 //! `delete_canvas_theme` / `rename_canvas_theme`: managing the primary root's vault theme files from the
-//! settings panel (`docs/modules/canvas-themes.md` §6.5).
+//! settings panel (`docs/standards/schemas-and-modes.md` §6.5).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -99,7 +99,7 @@ pub fn rename_theme_in_ks_dir(
         name: name.or_else(|| existing.name.clone()),
         ..ThemeFileBody::from_layer(&existing)
     }
-    .to_yaml("# Canvas theme renamed in the Keystave settings panel (schema 1, docs/modules/canvas-themes.md).\n")?;
+    .to_yaml("# Canvas theme renamed in the Keystave settings panel (schema 1, docs/standards/schemas-and-modes.md).\n")?;
     let file = format!(".keystave/themes/{to}.yml");
     let mut diagnostics = Vec::new();
     let layer = parse_layer(&body, to, &file, CanvasThemeSource::Vault, &mut diagnostics)?;

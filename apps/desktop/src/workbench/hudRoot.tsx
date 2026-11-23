@@ -1,4 +1,4 @@
-// The single React root of the HUD (docs/plans/hud-react-migration.md D4). <HudRoot> portals
+// The single React root of the HUD (docs/standards/frontend-and-canvas.md D4). <HudRoot> portals
 // global Base UI overlays (<Toaster />) into #ks-react-portal and each migrated panel into its
 // container in index.html.
 import { type ReactNode, StrictMode } from "react";

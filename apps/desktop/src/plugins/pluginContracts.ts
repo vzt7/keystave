@@ -477,7 +477,7 @@ export interface CanvasViewApi {
   getWhatIfBranches(): WhatIfBranchDetail[];
 }
 
-/** Full-pane replacement view slot (`docs/modules/canvas-views.md`). */
+/** Full-pane replacement view slot (`docs/modules/canvas-engine.md`). */
 export interface CanvasViewExtension {
   readonly id: string;
   readonly label: string | { readonly zh: string; readonly en: string };
@@ -746,12 +746,12 @@ export interface PluginContext {
   registerRightDrawerTab(ext: RightDrawerTabExtension): Disposable;
   registerCanvasDecorator(ext: CanvasNodeDecoratorExtension): Disposable;
   registerCardActionChip(ext: CanvasCardActionChipExtension): Disposable;
-  /** Registers a full-pane replacement canvas view (`docs/modules/canvas-views.md`). */
+  /** Registers a full-pane replacement canvas view (`docs/modules/canvas-engine.md`). */
   registerCanvasView(ext: CanvasViewExtension): Disposable;
   registerLayoutAlgorithm(ext: CanvasLayoutExtension): Disposable;
   /**
    * Adds a canvas style module (an SDF shader module or a territory props painter) that themes can name
-   * in `modules` (`docs/modules/canvas-themes.md` §5.5). Throws on an invalid or duplicate module.
+   * in `modules` (`docs/modules/canvas-engine.md` §5.5). Throws on an invalid or duplicate module.
    */
   registerCanvasStyle(ext: CanvasStyleModule): Disposable;
   registerCanvasToolbarItem(ext: CanvasToolbarItemExtension): Disposable;

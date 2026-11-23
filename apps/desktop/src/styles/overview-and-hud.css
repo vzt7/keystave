@@ -640,7 +640,7 @@
     border: 1px dashed var(--text-secondary);
     box-sizing: border-box;
   }
-  /* Edge relation swatches: the canvas line style of each relation (canvas-semantics.md §3.1) */
+  /* Edge relation swatches: the canvas line style of each relation (frontend-and-canvas.md §3.1) */
   .legend-edge {
     display: inline-block;
     width: 18px;

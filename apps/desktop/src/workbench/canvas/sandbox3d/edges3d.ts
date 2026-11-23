@@ -1091,7 +1091,7 @@ export function drawSandboxEdges3D(
     }
     const allowParticles = edgeLodTier === "full" || isEdgeHighlighted;
 
-    // Relation marks (canvas-semantics.md §3.1): the resting causal chevron and the negative mark
+    // Relation marks (frontend-and-canvas.md §3.1): the resting causal chevron and the negative mark
     const markCurve = {
       sx: startX,
       sy: startY,

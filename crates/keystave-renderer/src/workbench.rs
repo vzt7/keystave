@@ -289,7 +289,7 @@ pub struct WorkbenchHudSnapshot {
     pub scene: SceneLayout,
     pub byok: ByokConfigSnapshot,
     pub system_tray: SystemTrayStatusSnapshot,
-    /// Built-in and vault canvas themes with their load diagnostics (`docs/modules/canvas-themes.md`).
+    /// Built-in and vault canvas themes with their load diagnostics (`docs/standards/schemas-and-modes.md`).
     pub canvas_theme_catalog: CanvasThemeCatalog,
     /// The assistant's `[agent] permission` level (one of `AGENT_PERMISSION_LEVELS`).
     pub agent_permission: String,

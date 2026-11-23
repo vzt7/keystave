@@ -1,7 +1,7 @@
 /**
  * Canvas2D node meshes & studio-shaded renderer (`meshes3d.ts`), drawn when WebGL2 is unavailable.
  *
- * Every node draws its layer form (`NODE_FORM_MESHES`, `docs/modules/canvas-semantics.md` §2), cleaved
+ * Every node draws its layer form (`NODE_FORM_MESHES`, `docs/standards/frontend-and-canvas.md` §2), cleaved
  * when falsified and ringed when stale. A canvas theme's `meshFamily` module only picks the materials
  * (`NodeMeshFamilyId`): `plaster` (matte white plaster, default), `frosted` (frosted glass over a lit
  * core), `boardgame` (lacquered wood and enamel) or `contour` (survey-stone grey with a colored crown).
@@ -68,7 +68,7 @@ const FALLBACK_PEDESTAL = loft("plinth", 12, [
 ]);
 
 /**
- * The layer forms of `docs/modules/canvas-semantics.md` §2 as lofted regular polygons, sized like the SDF
+ * The layer forms of `docs/standards/frontend-and-canvas.md` §2 as lofted regular polygons, sized like the SDF
  * forms (`NODE_LAYER_FORM_GLSL`). Lofts are regular, so the decision stave becomes a square pillar and
  * the principle keystone a square frustum. `crown` parts take the status or layer color.
  */

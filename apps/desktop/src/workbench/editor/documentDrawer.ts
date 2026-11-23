@@ -15,7 +15,7 @@ import {
 let isResizingDrawer = false;
 
 /**
- * A mousedown here never counts as outside the drawer (drawer-and-editor.md §4): controls that open or
+ * A mousedown here never counts as outside the drawer (workbench-and-editor.md §4): controls that open or
  * feed the drawer, then the body-level popovers that belong to its content. A new popover the drawer
  * appends to `body` joins the second group.
  */

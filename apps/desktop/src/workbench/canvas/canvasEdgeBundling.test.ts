@@ -1,4 +1,4 @@
-// Cross-document edge bundles (`docs/modules/canvas-semantics.md` §3.4): positive mainline edges between
+// Cross-document edge bundles (`docs/standards/frontend-and-canvas.md` §3.4): positive mainline edges between
 // two documents share a trunk at rest with a count badge, and leave it while an end is in focus.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

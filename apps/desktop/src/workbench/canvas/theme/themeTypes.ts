@@ -1,4 +1,4 @@
-// Canvas theme manifest: the data a theme supplies to the render passes (`docs/modules/canvas-themes.md`).
+// Canvas theme manifest: the data a theme supplies to the render passes (`docs/standards/schemas-and-modes.md`).
 // The shape matches `ResolvedCanvasTheme` in `crates/keystave-core/src/canvas_theme.rs`, which sends it in
 // the snapshot's `canvas_theme_catalog`.
 import type {

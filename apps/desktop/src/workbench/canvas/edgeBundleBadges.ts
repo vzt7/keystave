@@ -1,4 +1,4 @@
-// Count badges on cross-document edge bundles (`docs/modules/canvas-semantics.md` §3.4), drawn by the
+// Count badges on cross-document edge bundles (`docs/standards/frontend-and-canvas.md` §3.4), drawn by the
 // 2D and 3D edge passes in their own coordinates: through the instanced box and glyph passes, or the
 // Canvas2D context when WebGL2 is unavailable.
 import { drawRoundedRect } from "./drawPrimitives.ts";

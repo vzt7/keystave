@@ -23,8 +23,10 @@ export interface AgentActionChip {
     | "switch_branch"
     | "highlight_entity"
     | "open_doc"
+    | "open_canvas"
     | "exec_weave"
     | "run_skill"
+    | "confirm_onboard_execute"
     | "open_activity"
     | "save_to_source";
   label: string;
@@ -115,13 +117,14 @@ export interface AgentPopoverItem {
 }
 
 export interface AgentSlashCommand {
-  id: "summary" | "stale" | "entity" | "whatif" | "distill" | "weave" | "extract";
+  id: "onboard" | "summary" | "stale" | "entity" | "whatif" | "distill" | "weave" | "extract";
   aliases: string[];
   skill: string;
   icon: string;
 }
 
 export const AGENT_SLASH_COMMANDS: AgentSlashCommand[] = [
+  { id: "onboard", aliases: ["梳理", "onboard", "digest"], skill: "onboard_project", icon: Icons.sparkles },
   { id: "summary", aliases: ["总结", "summary", "audit"], skill: "audit_project", icon: Icons.activity },
   { id: "stale", aliases: ["诊断", "stale", "diagnose"], skill: "inspect_stale", icon: Icons.search },
   { id: "entity", aliases: ["实体", "entity", "trace"], skill: "trace_entities", icon: Icons.users },

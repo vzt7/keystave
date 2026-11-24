@@ -1,7 +1,7 @@
 // Agent feed, context bar and activity click/input handlers.
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateCanvasView, listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
-import { cleanNodeIdOf, escapeHtml, showToast } from "../core/dom.ts";
+import { cleanNodeIdOf, escapeHtml, getAgentComposerInput, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
@@ -28,13 +28,19 @@ import {
   toggleAgentContextExpanded,
 } from "./agentRender.ts";
 import {
+  copyExternalMcpOnboardPrompt,
   executeDistillPrincipleWrite,
   executeSemanticWeaveToMarkdown,
   executeWhatIfBranch,
   focusNodeFromAgent,
+  openCanvasLensFromAgent,
   runAgentQuickSkill,
+  runModeKickoffInterview,
+  runOnboardingExecuteConfirmed,
+  runOnboardingScanPlan,
   setAgentSubView,
   syncFollowSettingSelect,
+  writeProjectAgentRulesFromUi,
 } from "./agentSkills.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip } from "./agentTypes.ts";
 import { buildAgentNoteSource } from "./agentWriteModel.ts";
@@ -94,11 +100,41 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     return;
   }
 
+  const sourceToggle = target.closest<HTMLInputElement>("input[data-onboard-source]");
+  if (sourceToggle) {
+    const relPath = sourceToggle.dataset.onboardSource ?? "";
+    if (relPath) {
+      if (sourceToggle.checked) wb.selectedOnboardingSources.add(relPath);
+      else wb.selectedOnboardingSources.delete(relPath);
+      renderAgentChatFeed(true);
+    }
+    return;
+  }
+
+  const onboardBtn = target.closest<HTMLElement>("[data-onboard]");
+  if (onboardBtn) {
+    const actionKind = onboardBtn.dataset.onboard ?? "";
+    if (actionKind === "scan_plan") {
+      await runOnboardingScanPlan([]);
+    } else if (actionKind === "scan_selected") {
+      await runOnboardingScanPlan([...wb.selectedOnboardingSources]);
+    } else if (actionKind === "kickoff") {
+      await runModeKickoffInterview();
+    } else if (actionKind === "direct_chat") {
+      getAgentComposerInput()?.focus();
+    }
+    return;
+  }
+
   const suggest = target.closest<HTMLElement>("[data-suggest]");
   if (suggest) {
     const run = suggest.dataset.suggest ?? "";
     if (run.startsWith("skill:")) {
       const skill = run.slice(6);
+      if (skill === "onboard_project") {
+        await runOnboardingScanPlan([...wb.selectedOnboardingSources]);
+        return;
+      }
       const cmd = AGENT_SLASH_COMMANDS.find((c) => c.skill === skill);
       pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(suggest.textContent?.trim() ?? (cmd ? `/${slashToken(cmd)}` : skill))}</p>` });
       await runAgentQuickSkill(skill);
@@ -301,6 +337,14 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     showToast(`${t("source.savedToast")} ${relPath}`, "SOURCE");
     return;
   }
+  if (kind === "open_canvas") {
+    openCanvasLensFromAgent();
+    return;
+  }
+  if (kind === "confirm_onboard_execute") {
+    await runOnboardingExecuteConfirmed();
+    return;
+  }
   if (kind === "run_skill") {
     await runAgentQuickSkill(val);
     return;
@@ -312,6 +356,16 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
 
 export async function onAgentActivityClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
+  if (target.closest("[data-act-copy-onboard]")) {
+    await copyExternalMcpOnboardPrompt();
+    return;
+  }
+  const writeRuleBtn = target.closest<HTMLElement>("[data-act-write-rules]");
+  if (writeRuleBtn) {
+    const ruleTarget = writeRuleBtn.dataset.actWriteRules ?? "";
+    if (ruleTarget) await writeProjectAgentRulesFromUi(ruleTarget);
+    return;
+  }
   if (target.closest("#agent-activity-follow-btn")) {
     wb.autoFollowExternalAgent = !wb.autoFollowExternalAgent;
     syncFollowSettingSelect();

@@ -27,7 +27,7 @@ When `callIpc` receives a new snapshot, it updates `wb.SNAP` and `hudStore`, the
 
 A 44px three-track grid (`data-tauri-drag-region="deep"`, no `#branch-select` or `#top-undo-btn`):
 - **Left**: `#brand-logo`, `#project-select` (`path_missing` entries open `#relocate-project-modal`, else `switch_project`), `#new-project-btn`, and `#save-status-badge` (`synced | syncing | editing`).
-- **Center**: `#stage-mode-segmented` (`#stage-toggle-canvas` ⇄ `#stage-toggle-preview`, `Cmd+\`).
+- **Center**: `#stage-mode-segmented` (`#stage-toggle-canvas` | `#stage-toggle-agent` *(default)* | `#stage-toggle-preview`, `Cmd+\`), keeping the same underlying layout shell while defaulting to the full-stage Agent chat view and treating Canvas and Docs as secondary inspection lenses.
 - **Right**: `#top-open-target-split` (`#top-reveal-project-btn` + `#top-open-target-menu-btn` via `#ks-open-target-portal`, remembering the last non-IDE app from `list_open_targets` / `open_project_with_target` + Copy Path) and `#toggle-right-drawer-btn`. Portals mount on `document.body` so `.ks-topbar` overflow never clips them ([PIT-03](../lessons/pitfalls.md)).
 
 ### 2.2 Ribbon & Left Sidebar (`#ks-ribbon` + `aside#ks-sidebar`)
@@ -47,7 +47,10 @@ Panel behaviors:
 
 ## 3. Onboarding, Project Overview, Settings & Global Input
 
-- **Onboarding & project modals (`createProjectModal.ts`, `modals.ts`)**: When `has_active_project === false`, `#ks-empty-workspace-overlay` covers the stage (offering `#empty-workspace-open-btn` and `path_missing` relocation). `#create-project-modal` opens modal-first without auto-popping the OS picker; `#new-proj-repick-btn` runs `pick_project_directory` + `inspect_project_directory` (`applyInspectionToCreateProjectModal`) to adapt across already-registered (`switch_project`), existing `.keystave/`, and fresh folders (4-tab × 7-scenario selector synced with `#new-proj-mode`). Missing folders open `#relocate-project-modal` (`relocate_project_directory` / `remove_project_from_registry`).
+- **Onboarding & project modals (`createProjectModal.ts`, `modals.ts`)**:
+  - When `has_active_project === false`, `#ks-empty-workspace-overlay` covers the stage (offering `#empty-workspace-open-btn` and `path_missing` relocation).
+  - `#create-project-modal` opens modal-first without auto-popping the OS picker; `#new-proj-repick-btn` runs `pick_project_directory` + `inspect_project_directory` (`applyInspectionToCreateProjectModal`) to adapt across already-registered (`switch_project`), existing `.keystave/`, and fresh folders (4-tab × 7-scenario selector synced with `#new-proj-mode`).
+  - Submitting a newly imported or created project lands directly on the `对话` (`agent`) stage so the Agent Launchpad or two-phase post-import onboarding guides the next step instead of an empty canvas. Missing folders open `#relocate-project-modal` (`relocate_project_directory` / `remove_project_from_registry`).
 - **Project overview drawer (`#project-overview-drawer`, `overview/`)**: Floating overlay below the canvas toolbar driven by `stepProjectOverviewOpenState` (hover preview with 130 ms close, click to pin, outside mousedown or `Esc` to close), displaying project mode/KPIs (including `overview.kpi` plugins) and expandable `.proj-doc-card-slot` cards (`resolveOverviewCardHoverPlacement`).
 - **Settings modal (`#ks-settings-modal`, `settingsModal.ts`)**: Four panes (`workspace`, `mcp`, `byok` owned by [`assistant.md`](assistant.md), `plugins` owned by [`plugin-kernel.md`](plugin-kernel.md)), toggling `hidden` + `data-active-settings-tab` ([PIT-14](../lessons/pitfalls.md)):
   - `workspace`: `#lang-select`, `#settings-layout-select`, `#settings-edge-intensity-select`, `#settings-territory-padding-select`, `#settings-canvas-theme-group`, and signed in-app updater `#settings-app-update-group` (`appUpdater.ts` / `stepAppUpdateState` in `appUpdateModel.ts`, lighting `#ribbon-update-dot` when an update is available/installed).

@@ -110,19 +110,23 @@ test("invalidate finds the case of its target and reports the cascade", async ()
   await assert.rejects(hostInvalidate(deps, { target_node_id: "x-1" }), /not in this project/);
 });
 
-test("document tools read, edit with an undoable diff, and give an overview", async () => {
+test("document tools read, edit with an undoable diff, list sources, and give an overview", async () => {
   const { calls, deps } = fakeHost({}, {
     keystave_read_document: { content: "---\ntitle: W\n---\n- [fact] #f-102 失约", bytes: 40, truncated: false },
     keystave_edit_document: { mutation_id: "mut-3", replacements: 1 },
     keystave_overview: { cases: [{}, {}] },
+    keystave_list_sources: { total_sources: 3, sources: [{ rel_path: "sources/a.md", extracted: false }] },
   });
-  const [read, edit, overview] = buildHostDocumentTools(deps);
+  const [read, edit, overview, listSources] = buildHostDocumentTools(deps);
   assert.match(text(await read.execute("1", { path: "cases/w.md" })), /^cases\/w\.md \(40 bytes\)\n\n---/);
   const edited = await edit.execute("2", { path: "cases/w.md", old_text: "失约", new_text: "延期" });
   assert.equal(edited.details.mutationId, "mut-3");
   assert.equal(edited.details.diffCode, "- 失约\n+ 延期");
   assert.equal(calls[1].args.old_text, "失约");
   assert.equal((await overview.execute("3", {})).details.traceResult, "2 cases");
+  const listed = await listSources.execute("4", { unextracted_only: true });
+  assert.equal(listed.details.traceResult, "1 / 3 files");
+  assert.equal(calls[3].args.unextracted_only, true);
 });
 
 function runtimeOn(adapter: Partial<KeystavePiHostAdapter>) {

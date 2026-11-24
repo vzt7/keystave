@@ -1,4 +1,5 @@
 // Modal-first colocated folder picker, 3-state directory adaptation (`#create-project-modal`), and `#relocate-project-modal`.
+import { setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -11,6 +12,7 @@ import {
 import { wb } from "../core/state.ts";
 import type { ProjectDirectoryInspection } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
+import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
 import {
   applyCreateProjectModeSelection,
   type ProjectThemeTabId,
@@ -327,7 +329,9 @@ export function wireCreateProjectModal(): void {
         }
         wb.pendingProjectDirectoryInspection = null;
         createProjModal.classList.remove("open");
-        revealOnCanvas({ kind: "fit" });
+        setRightPanelView("agent");
+        setStageMode("preview");
+        setAgentSubView("chat");
         showToast(inspection.suggested_name, "PROJECT");
         return;
       }
@@ -357,7 +361,9 @@ export function wireCreateProjectModal(): void {
       wb.pendingProjectDirectoryInspection = null;
       createProjModal.classList.remove("open");
       wb.showAllWhatIfBranches = false;
-      revealOnCanvas({ kind: "fit" });
+      setRightPanelView("agent");
+      setStageMode("preview");
+      setAgentSubView("chat");
       showToast(name, "NEW PROJECT");
     };
   }

@@ -154,13 +154,21 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes("ks-left-sidebar"));
   assert.ok(html.includes("ks-graph-pane"));
 
-  // 1. Unified 2-Tab Stage Toggle (Spatial Canvas ⇄ Document Editor without AI Assistant tab), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
+  // 1. Unified 3-Tab Stage Toggle (Canvas | Chat (default) | Docs), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
   assert.ok(html.includes('id="brand-logo"'));
   assert.ok(html.includes("Keystave"));
+  assert.ok(html.includes('data-active-stage-tab="agent"'));
   assert.ok(html.includes('data-stage-toggle="canvas"'));
+  assert.ok(html.includes('data-stage-toggle="agent"'));
   assert.ok(html.includes('data-stage-toggle="preview"'));
-  assert.ok(html.includes('<span data-i18n="top.stagePreview">文档编辑</span>'));
-  assert.equal(html.includes('data-stage-toggle="agent"'), false);
+  assert.ok(html.includes('<span data-i18n="top.stageCanvas">画布</span>'));
+  assert.ok(html.includes('<span data-i18n="top.stageAgent">对话</span>'));
+  assert.ok(html.includes('<span data-i18n="top.stagePreview">文档</span>'));
+  assert.ok(
+    html.indexOf('id="stage-toggle-canvas"') < html.indexOf('id="stage-toggle-agent"') &&
+      html.indexOf('id="stage-toggle-agent"') < html.indexOf('id="stage-toggle-preview"'),
+    "Stage tabs must be ordered: 画布 | 对话 | 文档",
+  );
   assert.equal(html.includes('id="open-cmdk-btn"'), false);
   assert.ok(html.includes('id="save-status-badge"'));
   assert.ok(html.includes('id="save-status-text"'));
@@ -217,8 +225,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-active-reclick="reset-positions"'));
   assert.equal(html.includes("canvas-node-inspector"), false);
 
-  // 6. Docked Right-Container AI Agent Panel (`文档 | 助理`) & External MCP Activity / Settings
-  assert.ok(html.includes('data-right-view="doc"'));
+  // 6. Docked Right-Container AI Agent Panel (`文档 | 助理`, Agent-first default) & External MCP Activity / Settings
+  assert.ok(html.includes('data-right-view="agent"'));
   assert.ok(html.includes('data-right-view-btn="agent"'));
   assert.ok(html.includes('data-drawer-rest="tucked-ghosted"'));
   assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
@@ -273,7 +281,14 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-byok-storage="direct-config-toml-multi-model"'));
   assert.ok(html.includes('data-byok-ready="false"'));
   assert.ok(html.includes('id="agent-byok-hijack-view"'));
-  assert.ok(html.includes('data-byok-hijack-view="mcp-first-onboarding"'));
+  assert.ok(html.includes('data-byok-hijack-view="dual-agent-launchpad"'));
+  assert.ok(html.includes('id="agent-launchpad-builtin-card"'));
+  assert.ok(html.includes('id="agent-launchpad-mcp-card"'));
+  assert.ok(html.includes('id="agent-quick-enable-btn"'));
+  assert.ok(html.includes('data-write-project-rules="agents_md"'));
+  assert.ok(html.includes('data-write-project-rules="claude_md"'));
+  assert.ok(html.includes('data-write-project-rules="cursor_rule"'));
+  assert.ok(html.includes('id="agent-copy-onboard-prompt-btn"'));
   assert.ok(!html.includes('id="agent-hijack-open-mcp-btn"'));
   assert.ok(html.includes('id="agent-hijack-open-byok-btn"'));
   assert.ok(html.includes('data-tool-tab="prompt"'));
@@ -446,6 +461,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",
+    "allow-probe-agent-environment",
     "allow-app-update-check",
     "allow-app-update-install",
     "allow-app-restart",

@@ -6,6 +6,7 @@ import { buildUserActionTools } from "./piUserActions.ts";
 
 test("tool calls are classified by what they would do, arguments included", () => {
   assert.equal(classifyToolCall("keystave_recall", {}), "read");
+  assert.equal(classifyToolCall("keystave_list_sources", { unextracted_only: true }), "read");
   assert.equal(classifyToolCall("keystave_read_document", { path: "cases/a.md" }), "read");
   assert.equal(classifyToolCall("keystave_invalidate", { target_node_id: "n-1" }), "read", "audit only");
   assert.equal(classifyToolCall("keystave_invalidate", { target_node_id: "n-1", apply: true }), "write");

@@ -341,8 +341,8 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
     effUrlSummary.textContent = isByokConfigured
       ? eff.base_url
       : wb.currentLang === "zh"
-        ? "如果你没有使用 Claude Code 或 Cursor 等外部工具，可在此开启内置对话模型"
-        : "Enable a built-in model here if you aren't connecting an external tool via MCP";
+        ? "配置 API Key 或本地 Ollama / LM Studio，直接在「对话」中梳理与追问项目"
+        : "Configure an API key or local Ollama / LM Studio to chat and organize projects directly in Chat";
   }
 
   const badgeEl = document.getElementById("settings-byok-effective-badge");

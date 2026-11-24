@@ -102,6 +102,57 @@ export interface SystemTrayStatusSnapshot {
   mcp_agent_rules?: string;
 }
 
+export interface SourceFileSummary {
+  rel_path: string;
+  title: string;
+  size_bytes: number;
+  modified_at_ms: number;
+  extracted: boolean;
+  citation_count: number;
+}
+
+export interface SourceInventorySummary {
+  total_sources: number;
+  extracted_sources: number;
+  unextracted_sources: number;
+  recent_unextracted?: SourceFileSummary[];
+}
+
+export interface LocalModelRuntimeProbe {
+  id: string;
+  label: string;
+  base_url: string;
+  reachable: boolean;
+  models: string[];
+}
+
+export interface EnvKeyProbe {
+  provider: string;
+  env_var: string;
+  present: boolean;
+}
+
+export interface ExternalAgentCliProbe {
+  id: string;
+  label: string;
+  installed: boolean;
+}
+
+export interface ProjectRuleFileProbe {
+  target: "agents_md" | "claude_md" | "cursor_rule" | string;
+  rel_path: string;
+  exists: boolean;
+  has_keystave_rules: boolean;
+}
+
+export interface AgentEnvironmentProbe {
+  local_runtimes: LocalModelRuntimeProbe[];
+  env_keys: EnvKeyProbe[];
+  keystave_cli_installed: boolean;
+  external_clients: ExternalAgentCliProbe[];
+  project_rule_files: ProjectRuleFileProbe[];
+}
+
 export interface ProjectDirectoryInspection {
   path: string;
   exists: boolean;
@@ -110,6 +161,7 @@ export interface ProjectDirectoryInspection {
   existing_source_count: number;
   suggested_name: string;
   already_registered_project_id: string | null;
+  existing_agent_rule_files?: string[];
 }
 
 export interface WorkbenchHudSnapshot {

@@ -21,6 +21,10 @@ import {
 import { CONTEXT_CHIP_LIMIT, layoutContextChips } from "./agentContextChipsModel.ts";
 import { feedScrollAfterRender } from "./agentConversationModel.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
+import {
+  pickBestLocalRuntime,
+  resolveProjectOnboardingState,
+} from "./agentOnboardingModel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 import {
@@ -261,6 +265,10 @@ function chipIcon(c: AgentActionChip): string {
       return Icons.user;
     case "open_doc":
       return Icons.fileText;
+    case "open_canvas":
+      return Icons.layers;
+    case "confirm_onboard_execute":
+      return Icons.check;
     case "exec_weave":
       return Icons.edit;
     case "save_to_source":
@@ -361,12 +369,76 @@ function renderAgentResultCard(msg: AgentChatMessage): string {
 function renderAgentEmptyState(): string {
   if (!wb.SNAP) return "";
   const ov = wb.SNAP.overview;
+  const onboard = resolveProjectOnboardingState(wb.SNAP);
   const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
   const stale = mainNodes.filter((n) => n.status === "stale");
   const pivot = stale[0] ?? mainNodes.find((n) => n.node_type === "decision");
-  const proj = wb.SNAP.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP.projects[0];
+
+  if (onboard.kind === "imported_sources") {
+    const selectedCount = wb.selectedOnboardingSources.size;
+    const sourceItemsHtml = onboard.candidateSources
+      .slice(0, 8)
+      .map((src) => {
+        const checked = wb.selectedOnboardingSources.has(src.relPath);
+        const shortPath = src.relPath.replace(/^sources\//, "");
+        return `<label class="ap-onboard-source-item${checked ? " is-selected" : ""}" title="${escapeHtml(src.relPath)}">
+          <input type="checkbox" data-onboard-source="${escapeHtml(src.relPath)}"${checked ? " checked" : ""} />
+          <span class="ap-onboard-source-name">${escapeHtml(shortPath)}</span>
+        </label>`;
+      })
+      .join("");
+    const primaryAction =
+      selectedCount > 0
+        ? `<button type="button" class="ks-modal-submit-btn" data-onboard="scan_selected">${escapeHtml(tf("agent.onboardScanSelectedBtn", { n: selectedCount }))}</button>`
+        : `<button type="button" class="ks-modal-submit-btn" data-onboard="scan_plan">${escapeHtml(t("agent.onboardScanPlanBtn"))}</button>`;
+    const secondaryScanAll =
+      selectedCount > 0
+        ? `<button type="button" class="ks-btn" data-onboard="scan_plan">${escapeHtml(t("agent.onboardScanPlanBtn"))}</button>`
+        : "";
+    return `<div class="ap-empty">
+      <div class="ap-onboard-card" data-onboard-kind="imported_sources">
+        <span class="ap-onboard-badge"><i></i><span>${escapeHtml(tf("agent.onboardImportedBadge", { n: onboard.unextractedSources || onboard.totalSources }))}</span></span>
+        <div class="ap-onboard-title">${escapeHtml(tf("agent.onboardImportedTitle", { name: onboard.projectName }))}</div>
+        <p class="ap-onboard-desc">${escapeHtml(t("agent.onboardImportedDesc"))}</p>
+        ${
+          sourceItemsHtml
+            ? `<div class="ap-onboard-source-hint">${escapeHtml(t("agent.onboardSelectHint"))}</div>
+               <div class="ap-onboard-source-list">${sourceItemsHtml}</div>`
+            : ""
+        }
+        <div class="ap-onboard-actions">
+          ${primaryAction}
+          ${secondaryScanAll}
+          <button type="button" class="ks-btn" data-onboard="direct_chat">${escapeHtml(t("agent.onboardDirectChatBtn"))}</button>
+        </div>
+      </div>
+      <div class="ap-empty-tip">${escapeHtml(t("agent.emptyTip"))}</div>
+    </div>`;
+  }
+
+  if (onboard.kind === "empty_kickoff") {
+    return `<div class="ap-empty">
+      <div class="ap-onboard-card" data-onboard-kind="empty_kickoff">
+        <span class="ap-onboard-badge is-empty"><i></i><span>${escapeHtml(t("agent.onboardEmptyBadge"))}</span></span>
+        <div class="ap-onboard-title">${escapeHtml(tf("agent.onboardEmptyTitle", { name: onboard.projectName }))}</div>
+        <p class="ap-onboard-desc">${escapeHtml(t("agent.onboardEmptyDesc"))}</p>
+        <div class="ap-onboard-actions">
+          <button type="button" class="ks-modal-submit-btn" data-onboard="kickoff">${escapeHtml(t("agent.onboardKickoffBtn"))}</button>
+          <button type="button" class="ks-btn" data-onboard="direct_chat">${escapeHtml(t("agent.onboardDirectChatBtn"))}</button>
+        </div>
+      </div>
+      <div class="ap-empty-tip">${escapeHtml(t("agent.emptyTip"))}</div>
+    </div>`;
+  }
 
   const suggestions: Array<{ icon: string; label: string; run: string }> = [];
+  if (onboard.unextractedSources > 0) {
+    suggestions.push({
+      icon: Icons.sparkles,
+      label: tf("agent.onboardUnextractedSuggest", { n: onboard.unextractedSources }),
+      run: "skill:onboard_project",
+    });
+  }
   if (stale.length > 0) {
     suggestions.push({ icon: Icons.search, label: tf("agent.suggestStale", { n: stale.length }), run: "skill:inspect_stale" });
   }
@@ -390,7 +462,7 @@ function renderAgentEmptyState(): string {
 
   return `<div class="ap-empty">
     <div class="ap-empty-title">${escapeHtml(t("agent.emptyTitle"))}</div>
-    <div class="ap-empty-sub">${escapeHtml(proj?.name ?? "")}</div>
+    <div class="ap-empty-sub">${escapeHtml(onboard.projectName)}</div>
     <div class="ap-empty-stats">
       <span><b>${wb.SNAP.vault_files.length}</b>${escapeHtml(t("ov.docs"))}</span>
       <span class="st-active"><b>${ov.active_nodes}</b>${escapeHtml(t("ov.active"))}</span>
@@ -434,7 +506,7 @@ export function renderAgentChatFeed(force = false) {
   renderAgentConversationBar();
   const emptySig =
     wb.agentChatHistory.length === 0
-      ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}`
+      ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}:${wb.SNAP.vault_files.length}:${wb.SNAP.overview.source_inventory?.unextracted_sources ?? -1}:${[...wb.selectedOnboardingSources].sort().join(",")}`
       : "";
   const sig = `${wb.currentLang}|${wb.agentFeedVersion}|${wb.agentChatHistory.length}|${emptySig}`;
   if (!force && sig === wb.agentFeedSignature) return;
@@ -615,6 +687,26 @@ export function renderAgentActivity(force = false) {
     const label = followBtn.querySelector("span");
     if (label) label.textContent = t(wb.autoFollowExternalAgent ? "agent.followOn" : "agent.followOff");
   }
+  const onboardBar = document.getElementById("agent-activity-onboard-bar");
+  if (onboardBar && wb.SNAP) {
+    const onboard = resolveProjectOnboardingState(wb.SNAP);
+    const mcpCalls = wb.SNAP.system_tray?.mcp_call_count ?? 0;
+    const mcpAgent = wb.SNAP.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
+    const statusText =
+      mcpCalls > 0 && mcpAgent
+        ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
+        : t("agent.launchpadMcpTag");
+    const extraInfo =
+      onboard.unextractedSources > 0
+        ? ` · ${tf("agent.onboardImportedBadge", { n: onboard.unextractedSources })}`
+        : "";
+    onboardBar.innerHTML = `<span>${escapeHtml(statusText + extraInfo)}</span>
+      <span class="ap-activity-onboard-btns">
+        <button type="button" class="ap-mini-btn" data-act-copy-onboard="true">${Icons.sparkles}<span>${escapeHtml(t("agent.copyOnboardPrompt"))}</span></button>
+        <button type="button" class="ap-mini-btn" data-act-write-rules="agents_md">${Icons.fileText}<span>AGENTS.md</span></button>
+      </span>`;
+  }
+
   if (!listEl || !wb.SNAP) return;
   const muts = wb.SNAP.overview.recent_mutations ?? [];
   const sig = `${wb.currentLang}|${muts.map((m) => m.mutation_id).join(",")}`;
@@ -649,10 +741,71 @@ export function renderAgentActivity(force = false) {
     .join("");
 }
 
+/** Syncs dynamic host-probed hints, MCP live status, and project-rule badges in the Dual-Track Launchpad. */
+export function renderAgentLaunchpadDynamicUi() {
+  if (typeof document === "undefined") return;
+  const snap = wb.SNAP;
+  const probe = wb.agentEnvProbe;
+
+  const projectChip = document.getElementById("agent-launchpad-project-chip");
+  if (projectChip && snap && snap.has_active_project !== false) {
+    const onboard = resolveProjectOnboardingState(snap);
+    if (onboard.unextractedSources > 0) {
+      projectChip.hidden = false;
+      projectChip.textContent = tf("agent.onboardImportedBadge", { n: onboard.unextractedSources });
+    } else if (onboard.projectName) {
+      projectChip.hidden = false;
+      projectChip.textContent = onboard.projectName;
+    } else {
+      projectChip.hidden = true;
+    }
+  }
+
+  const mcpStatusEl = document.getElementById("agent-launchpad-mcp-status");
+  if (mcpStatusEl && snap) {
+    const calls = snap.system_tray?.mcp_call_count ?? 0;
+    const agent = snap.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
+    if (calls > 0 && agent) {
+      mcpStatusEl.classList.add("is-connected");
+      mcpStatusEl.textContent = tf("agent.launchpadMcpConnected", { agent, n: calls });
+    } else {
+      mcpStatusEl.classList.remove("is-connected");
+      mcpStatusEl.textContent = t("agent.launchpadMcpTag");
+    }
+  }
+
+  const localBanner = document.getElementById("agent-launchpad-local-detect");
+  if (localBanner) {
+    const local = pickBestLocalRuntime(probe);
+    if (local) {
+      localBanner.hidden = false;
+      localBanner.innerHTML = `<span>${escapeHtml(tf("agent.quickLocalDetected", { runtime: local.runtimeLabel, model: local.model }))}</span>
+        <button type="button" class="ks-btn cmdk-trigger" data-quick-local-enable="true" data-local-base-url="${escapeHtml(local.baseUrl)}" data-local-model="${escapeHtml(local.model)}">${escapeHtml(t("agent.quickLocalEnableBtn"))}</button>`;
+    } else {
+      localBanner.hidden = true;
+      localBanner.innerHTML = "";
+    }
+  }
+
+  const ruleStatusMap = new Map(
+    (probe?.project_rule_files ?? []).map((r) => [r.target, r]),
+  );
+  document.querySelectorAll<HTMLElement>("[data-write-project-rules]").forEach((btn) => {
+    const target = btn.dataset.writeProjectRules ?? "";
+    const status = ruleStatusMap.get(target);
+    const installed = Boolean(status?.has_keystave_rules);
+    btn.setAttribute("data-installed", installed ? "true" : "false");
+    btn.title = status
+      ? `${status.rel_path}${installed ? ` (${t("agent.writeRulesInstalled")})` : ""}`
+      : target;
+  });
+}
+
 export function renderAgentPanel() {
   renderAgentContextBar();
   renderAgentChatFeed();
   renderAgentActivity();
   renderAgentIntentHint();
+  renderAgentLaunchpadDynamicUi();
   syncAgentUnreadBadge();
 }

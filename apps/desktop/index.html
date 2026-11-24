@@ -28,17 +28,21 @@
       </span>
     </div>
 
-    <!-- Center Segmented Toggle: Integrates Spatial Canvas & Document Editor -->
+    <!-- Center Segmented Toggle: Canvas | Chat (Default) | Docs -->
     <div class="topbar-center">
-      <div class="stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="canvas">
+      <div class="stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="agent">
         <span class="stage-seg-slider" aria-hidden="true"></span>
-        <button class="stage-seg-btn active" id="stage-toggle-canvas" data-stage="canvas" data-stage-toggle="canvas" title="空间画布 (Spatial Canvas)">
+        <button class="stage-seg-btn" id="stage-toggle-canvas" data-stage="canvas" data-stage-toggle="canvas" title="画布 (Canvas)">
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_cube_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>
-          <span data-i18n="top.stageCanvas">空间画布</span>
+          <span data-i18n="top.stageCanvas">画布</span>
         </button>
-        <button class="stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview" title="文档编辑 (⌘\)">
+        <button class="stage-seg-btn active" id="stage-toggle-agent" data-stage="agent" data-stage-toggle="agent" title="对话 (⌘K)">
+          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg>
+          <span data-i18n="top.stageAgent">对话</span>
+        </button>
+        <button class="stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview" title="文档 (⌘\)">
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
-          <span data-i18n="top.stagePreview">文档编辑</span>
+          <span data-i18n="top.stagePreview">文档</span>
         </button>
       </div>
     </div>
@@ -127,8 +131,8 @@
 
     </aside>
 
-    <!-- Unified Main Stage: Integrates Spatial Canvas + Real-Width Content Drawer / Full-Bleed Preview -->
-    <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer">
+    <!-- Unified Main Stage: Agent-First Focus Stage ⇄ Spatial Canvas + Real-Width Content Drawer ⇄ Full-Bleed Docs -->
+    <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="preview" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer">
       <section class="ks-lightweight-mcp-hud" id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" hidden>
         <div class="ks-lw-card">
           <div class="ks-lw-head">
@@ -504,18 +508,18 @@
         </div>
       </section>
 
-      <!-- Layer B: Right Content-Area Drawer (occupies real width 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
+      <!-- Layer B: Right Content-Area Drawer (occupies real width 300-920px in Canvas mode, default 560px; full-bleed in Agent Focus / Doc Preview mode).
            Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
-      <section class="ks-editor-pane canvas-doc-drawer" id="ks-editor-pane" data-drawer-state="expanded" data-drawer-expand-mode="temporary" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
+      <section class="ks-editor-pane canvas-doc-drawer" id="ks-editor-pane" data-drawer-state="expanded" data-drawer-expand-mode="temporary" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="agent">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" id="drawer-view-seg" role="tablist" aria-label="Right panel view" data-overflow-x="scroll-hidden">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
-            <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
-            <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg><span data-i18n="panel.agent">助理</span></button>
+            <button type="button" class="drawer-seg-btn" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
+            <button type="button" class="drawer-seg-btn active" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg><span data-i18n="panel.agent">助理</span></button>
           </div>
-          <div class="drawer-head-actions active" data-for="doc"></div>
-          <div class="drawer-head-actions" data-for="agent">
+          <div class="drawer-head-actions" data-for="doc"></div>
+          <div class="drawer-head-actions active" data-for="agent">
             <div class="ap-subview-seg" role="tablist">
               <button type="button" class="active" data-agent-subview-btn="chat"><span data-i18n="agent.chat">对话</span></button>
               <button type="button" data-agent-subview-btn="activity"><span data-i18n="agent.activity">活动</span><span class="ap-unread" id="agent-activity-unread"></span></button>
@@ -569,167 +573,248 @@
             </div>
             <div class="ap-feed" id="agent-chat-feed"></div>
 
-            <!-- Onboarding View when BYOK is Unconfigured -->
-            <div class="ap-byok-hijack" id="agent-byok-hijack-view" data-byok-hijack-view="mcp-first-onboarding">
-              <div class="ap-hijack-sheet">
+            <!-- Dual-Track Agent Launchpad (Equal Built-in Agent + External MCP Agent) when Built-in BYOK is not yet active -->
+            <div class="ap-byok-hijack" id="agent-byok-hijack-view" data-byok-hijack-view="dual-agent-launchpad">
+              <div class="ap-hijack-sheet ap-launchpad-sheet">
                 <div class="ap-hijack-badge-row">
-                  <span class="ap-hijack-status-tag" id="agent-hijack-status-tag" data-i18n="agent.hijackBadge">内置对话模型尚未开启</span>
+                  <span class="ap-hijack-status-tag" id="agent-hijack-status-tag" data-i18n="agent.hijackBadge">Agent 驱动工作台 · 任选一种方式即可开始</span>
+                  <span class="ap-launchpad-project-chip" id="agent-launchpad-project-chip" hidden></span>
                 </div>
-                <div class="ap-hijack-title" data-i18n="agent.hijackTitle">连接外部 AI 工具，或开启内置对话模型</div>
-                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">一次连接 Claude Code、Cursor、DSH、OpenCode、Codex CLI 等外部工具即可访问工作区全部项目，或配置内置模型在右侧直接对话。</div>
+                <div class="ap-hijack-title" data-i18n="agent.hijackTitle">启用内置 Agent，或接入外部 Agent (MCP)</div>
+                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">在 Keystave 中，你只需与 Agent 对话或协作来整理笔记与决策；画布和 Markdown 原文随时作为辅助检视。两种方式平等支持，也可同时开启。</div>
 
-                <div class="ap-hijack-tabs" id="agent-hijack-tool-tabs" role="tablist" aria-label="Tool Integrations">
-                  <span class="ap-hijack-tab-slider" aria-hidden="true"></span>
-                  <button type="button" class="ap-hijack-tab-btn active" data-tool-tab="prompt" role="tab" aria-selected="true">
-                    <span data-i18n="agent.toolPrompt">Prompt</span>
-                  </button>
-                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="rules" role="tab" aria-selected="false">
-                    <span data-i18n="agent.toolRules">项目规则</span>
-                  </button>
-                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="claude_code" role="tab" aria-selected="false">
-                    <span>Claude Code</span>
-                  </button>
-                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="cursor" role="tab" aria-selected="false">
-                    <span>Cursor</span>
-                  </button>
-                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="dsh" role="tab" aria-selected="false">
-                    <span>DSH</span>
-                  </button>
-                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="opencode" role="tab" aria-selected="false">
-                    <span>OpenCode</span>
-                  </button>
-                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="codex" role="tab" aria-selected="false">
-                    <span>Codex CLI</span>
-                  </button>
-                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="pi" role="tab" aria-selected="false">
-                    <span>Pi</span>
-                  </button>
-                </div>
-
-                <div class="ap-hijack-panels" id="agent-hijack-tool-panels">
-                  <!-- Tab 1: Prompt -->
-                  <div class="ap-hijack-panel active" data-tool-panel="prompt" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span data-i18n="agent.toolPromptTitle">Prompt</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolPromptHint">直接发送给你的 AI Agent，让其自动完成 Keystave MCP 接入</span>
+                <div class="ap-launchpad-grid">
+                  <!-- Track A: Built-in Agent (In-App Direct Chat) -->
+                  <div class="ap-launchpad-card" id="agent-launchpad-builtin-card">
+                    <div class="ap-launchpad-card-head">
+                      <span class="ap-launchpad-card-title">
+                        <i class="ap-launchpad-dot is-builtin"></i>
+                        <span data-i18n="agent.launchpadBuiltinTitle">内置 Agent</span>
+                      </span>
+                      <span class="ap-launchpad-tag" data-i18n="agent.launchpadBuiltinTag">应用内直接对话</span>
                     </div>
-                    <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd" id="ap-hijack-prompt-snippet">Connect to Keystave MCP (command: keystave mcp) and call keystave_overview to inspect all projects in the workspace.</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="prompt">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyPrompt">复制 Prompt</span>
+                    <p class="ap-launchpad-card-desc" data-i18n="agent.launchpadBuiltinDesc">填入 API Key 或连接本机 Ollama / LM Studio，直接在「对话」中梳理导入文档、追问决策与推演。</p>
+
+                    <div class="ap-launchpad-local-banner" id="agent-launchpad-local-detect" hidden></div>
+
+                    <div class="ap-quick-provider-row" id="agent-quick-provider-row" role="tablist" aria-label="Built-in Provider">
+                      <button type="button" class="ap-quick-provider-btn active" data-quick-provider="openai-compatible" data-i18n="settings.providerCompatTitle">OpenAI 兼容服务</button>
+                      <button type="button" class="ap-quick-provider-btn" data-quick-provider="openai" data-i18n="settings.providerOpenaiTitle">OpenAI</button>
+                      <button type="button" class="ap-quick-provider-btn" data-quick-provider="anthropic" data-i18n="settings.providerAnthropicTitle">Anthropic</button>
+                    </div>
+
+                    <div class="ap-quick-form">
+                      <label class="ap-quick-field">
+                        <span data-i18n="agent.quickBaseUrl">接口地址</span>
+                        <input type="text" id="agent-quick-baseurl-input" placeholder="http://127.0.0.1:11434/v1" value="http://127.0.0.1:11434/v1" spellcheck="false" autocomplete="off" />
+                      </label>
+                      <label class="ap-quick-field">
+                        <span data-i18n="agent.quickApiKey">API Key（本地模型可留空）</span>
+                        <input type="password" id="agent-quick-apikey-input" placeholder="sk-..." autocomplete="off" />
+                      </label>
+                      <label class="ap-quick-field">
+                        <span data-i18n="agent.quickModel">模型 ID</span>
+                        <input type="text" id="agent-quick-model-input" placeholder="qwen2.5:14b / deepseek-chat / gpt-4.1" value="qwen2.5:14b" spellcheck="false" autocomplete="off" />
+                      </label>
+                    </div>
+
+                    <div class="ap-quick-status" id="agent-quick-status" role="status" aria-live="polite"></div>
+
+                    <div class="ap-launchpad-card-foot">
+                      <button type="button" class="ks-modal-submit-btn ap-quick-enable-btn" id="agent-quick-enable-btn">
+                        <span data-i18n="agent.quickEnableBtn">保存并启用内置 Agent</span>
+                      </button>
+                      <button type="button" class="ks-btn" id="agent-hijack-open-byok-btn">
+                        <span data-i18n="agent.hijackOpenByokBtn">完整模型设置…</span>
                       </button>
                     </div>
                   </div>
 
-                  <!-- Tab: Project rules (host-rendered, see keystave_core::agent_rules) -->
-                  <div class="ap-hijack-panel" data-tool-panel="rules" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span data-i18n="agent.toolRules">项目规则</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolRulesHint">粘贴到仓库的 AGENTS.md、CLAUDE.md 或 .cursor/rules，外部 Agent 每次对话都会照此检索与记录</span>
+                  <!-- Track B: External Agent (MCP Protocol) -->
+                  <div class="ap-launchpad-card" id="agent-launchpad-mcp-card">
+                    <div class="ap-launchpad-card-head">
+                      <span class="ap-launchpad-card-title">
+                        <i class="ap-launchpad-dot is-mcp"></i>
+                        <span data-i18n="agent.launchpadMcpTitle">外部 Agent (MCP)</span>
+                      </span>
+                      <span class="ap-launchpad-tag" id="agent-launchpad-mcp-status" data-i18n="agent.launchpadMcpTag">等待连接</span>
                     </div>
-                    <div class="ap-hijack-cmd-row ap-hijack-cmd-row-block">
-                      <code class="ap-hijack-mcp-cmd ap-hijack-rules-code">keystave rules --write AGENTS.md</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="rules">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyRules">复制规则</span>
-                      </button>
-                    </div>
-                  </div>
+                    <p class="ap-launchpad-card-desc" data-i18n="agent.launchpadMcpDesc">将 Claude Code、Cursor、Codex CLI、OpenCode、DSH 或 Pi 接入工作区，并把项目规则一键写入当前目录。</p>
 
-                  <!-- Tab 2: Claude Code -->
-                  <div class="ap-hijack-panel" data-tool-panel="claude_code" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span>Claude Code</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolClaudeHint">在任意终端运行一次以下命令即可接入工作区全部项目</span>
-                    </div>
-                    <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">claude mcp add keystave -- keystave mcp</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="claude_code">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyCmd">复制配置</span>
+                    <div class="ap-hijack-tabs" id="agent-hijack-tool-tabs" role="tablist" aria-label="Tool Integrations">
+                      <span class="ap-hijack-tab-slider" aria-hidden="true"></span>
+                      <button type="button" class="ap-hijack-tab-btn active" data-tool-tab="prompt" role="tab" aria-selected="true">
+                        <span data-i18n="agent.toolPrompt">Prompt</span>
+                      </button>
+                      <button type="button" class="ap-hijack-tab-btn" data-tool-tab="rules" role="tab" aria-selected="false">
+                        <span data-i18n="agent.toolRules">项目规则</span>
+                      </button>
+                      <button type="button" class="ap-hijack-tab-btn" data-tool-tab="claude_code" role="tab" aria-selected="false">
+                        <span>Claude Code</span>
+                      </button>
+                      <button type="button" class="ap-hijack-tab-btn" data-tool-tab="cursor" role="tab" aria-selected="false">
+                        <span>Cursor</span>
+                      </button>
+                      <button type="button" class="ap-hijack-tab-btn" data-tool-tab="dsh" role="tab" aria-selected="false">
+                        <span>DSH</span>
+                      </button>
+                      <button type="button" class="ap-hijack-tab-btn" data-tool-tab="opencode" role="tab" aria-selected="false">
+                        <span>OpenCode</span>
+                      </button>
+                      <button type="button" class="ap-hijack-tab-btn" data-tool-tab="codex" role="tab" aria-selected="false">
+                        <span>Codex CLI</span>
+                      </button>
+                      <button type="button" class="ap-hijack-tab-btn" data-tool-tab="pi" role="tab" aria-selected="false">
+                        <span>Pi</span>
                       </button>
                     </div>
-                  </div>
 
-                  <!-- Tab 3: Cursor -->
-                  <div class="ap-hijack-panel" data-tool-panel="cursor" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span>Cursor</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolCursorHint">粘贴到全局 ~/.cursor/mcp.json 或项目 .cursor/mcp.json 配置文件中</span>
-                    </div>
-                    <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="cursor">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyCmd">复制配置</span>
-                      </button>
-                    </div>
-                  </div>
+                    <div class="ap-hijack-panels" id="agent-hijack-tool-panels">
+                      <!-- Tab 1: Prompt -->
+                      <div class="ap-hijack-panel active" data-tool-panel="prompt" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span data-i18n="agent.toolPromptTitle">Prompt</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolPromptHint">直接发送给你的 AI Agent，让其自动完成 Keystave MCP 接入</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row">
+                          <code class="ap-hijack-mcp-cmd" id="ap-hijack-prompt-snippet">Connect to Keystave MCP (command: keystave mcp) and call keystave_overview to inspect all projects in the workspace.</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="prompt">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyPrompt">复制 Prompt</span>
+                          </button>
+                        </div>
+                      </div>
 
-                  <!-- Tab 4: DSH (DeepSeek Harness) -->
-                  <div class="ap-hijack-panel" data-tool-panel="dsh" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span>DSH (DeepSeek Harness)</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolDshHint">在终端运行以下命令将 Keystave 添加到 DSH (DeepSeek Harness)</span>
-                    </div>
-                    <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">dsh mcp add keystave -- keystave mcp</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="dsh">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyCmd">复制配置</span>
-                      </button>
-                    </div>
-                  </div>
+                      <!-- Tab: Project rules (host-rendered, see keystave_core::agent_rules) -->
+                      <div class="ap-hijack-panel" data-tool-panel="rules" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span data-i18n="agent.toolRules">项目规则</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolRulesHint">写入或粘贴到项目的 AGENTS.md、CLAUDE.md 或 .cursor/rules，外部 Agent 每次对话都会照此检索与记录</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row ap-hijack-cmd-row-block">
+                          <code class="ap-hijack-mcp-cmd ap-hijack-rules-code">keystave rules --write AGENTS.md</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="rules">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyRules">复制规则</span>
+                          </button>
+                        </div>
+                      </div>
 
-                  <!-- Tab 5: OpenCode -->
-                  <div class="ap-hijack-panel" data-tool-panel="opencode" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span>OpenCode</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolOpenCodeHint">在终端运行以下命令将 Keystave 添加到 OpenCode</span>
-                    </div>
-                    <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">opencode mcp add keystave -- keystave mcp</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="opencode">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyCmd">复制配置</span>
-                      </button>
-                    </div>
-                  </div>
+                      <!-- Tab 2: Claude Code -->
+                      <div class="ap-hijack-panel" data-tool-panel="claude_code" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span>Claude Code</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolClaudeHint">在任意终端运行一次以下命令即可接入工作区全部项目</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row">
+                          <code class="ap-hijack-mcp-cmd">claude mcp add keystave -- keystave mcp</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="claude_code">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyCmd">复制配置</span>
+                          </button>
+                        </div>
+                      </div>
 
-                  <!-- Tab 6: Codex CLI -->
-                  <div class="ap-hijack-panel" data-tool-panel="codex" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span>Codex CLI</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolCodexHint">在终端启动 Codex CLI 时附加此参数即可接入工作区全部项目</span>
-                    </div>
-                    <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">codex --mcp "keystave mcp"</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="codex">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyCmd">复制配置</span>
-                      </button>
-                    </div>
-                  </div>
+                      <!-- Tab 3: Cursor -->
+                      <div class="ap-hijack-panel" data-tool-panel="cursor" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span>Cursor</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolCursorHint">粘贴到全局 ~/.cursor/mcp.json 或项目 .cursor/mcp.json 配置文件中</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row">
+                          <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="cursor">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyCmd">复制配置</span>
+                          </button>
+                        </div>
+                      </div>
 
-                  <!-- Tab 7: Pi -->
-                  <div class="ap-hijack-panel" data-tool-panel="pi" role="tabpanel">
-                    <div class="ap-hijack-panel-meta">
-                      <span class="ap-hijack-panel-name"><i></i><span>Pi</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolPiHint">粘贴到 Pi 的 ~/.pi/agent/mcp.json 配置文件中</span>
+                      <!-- Tab 4: DSH (DeepSeek Harness) -->
+                      <div class="ap-hijack-panel" data-tool-panel="dsh" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span>DSH (DeepSeek Harness)</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolDshHint">在终端运行以下命令将 Keystave 添加到 DSH (DeepSeek Harness)</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row">
+                          <code class="ap-hijack-mcp-cmd">dsh mcp add keystave -- keystave mcp</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="dsh">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyCmd">复制配置</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Tab 5: OpenCode -->
+                      <div class="ap-hijack-panel" data-tool-panel="opencode" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span>OpenCode</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolOpenCodeHint">在终端运行以下命令将 Keystave 添加到 OpenCode</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row">
+                          <code class="ap-hijack-mcp-cmd">opencode mcp add keystave -- keystave mcp</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="opencode">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyCmd">复制配置</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Tab 6: Codex CLI -->
+                      <div class="ap-hijack-panel" data-tool-panel="codex" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span>Codex CLI</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolCodexHint">在终端启动 Codex CLI 时附加此参数即可接入工作区全部项目</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row">
+                          <code class="ap-hijack-mcp-cmd">codex --mcp "keystave mcp"</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="codex">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyCmd">复制配置</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Tab 7: Pi -->
+                      <div class="ap-hijack-panel" data-tool-panel="pi" role="tabpanel">
+                        <div class="ap-hijack-panel-meta">
+                          <span class="ap-hijack-panel-name"><i></i><span>Pi</span></span>
+                          <span class="ap-hijack-panel-hint" data-i18n="agent.toolPiHint">粘贴到 Pi 的 ~/.pi/agent/mcp.json 配置文件中</span>
+                        </div>
+                        <div class="ap-hijack-cmd-row">
+                          <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }</code>
+                          <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="pi">
+                            <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            <span data-i18n="agent.copyCmd">复制配置</span>
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }</code>
-                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="pi">
-                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        <span data-i18n="agent.copyCmd">复制配置</span>
+
+                    <div class="ap-launchpad-rules-bar" id="agent-launchpad-rules-bar">
+                      <span class="ap-launchpad-rules-label" data-i18n="agent.writeRulesLabel">一键写入当前项目规则：</span>
+                      <div class="ap-launchpad-rules-btns">
+                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="agents_md">
+                          <i class="ap-rule-dot"></i><span>AGENTS.md</span>
+                        </button>
+                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="claude_md">
+                          <i class="ap-rule-dot"></i><span>CLAUDE.md</span>
+                        </button>
+                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="cursor_rule">
+                          <i class="ap-rule-dot"></i><span>Cursor Rule</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="ap-launchpad-card-foot">
+                      <button type="button" class="ks-btn cmdk-trigger" id="agent-copy-onboard-prompt-btn">
+                        <span data-i18n="agent.copyOnboardPrompt">复制项目梳理指令</span>
+                      </button>
+                      <button type="button" class="ks-btn" id="agent-open-activity-btn">
+                        <span data-i18n="agent.openActivityConsole">查看实时协作台 →</span>
                       </button>
                     </div>
                   </div>
-                </div>
-                <div class="ap-hijack-fallback-bar">
-                  <span class="ap-hijack-fallback-label" data-i18n="agent.hijackFallbackHint">配置 API Key 或本地模型，在右侧面板中直接对话。</span>
-                  <button type="button" class="ks-btn cmdk-trigger" id="agent-hijack-open-byok-btn"><span data-i18n="agent.hijackOpenByokBtn">配置内置模型 (BYOK) →</span></button>
                 </div>
               </div>
             </div>
@@ -739,6 +824,7 @@
                 <span data-i18n="agent.activity">活动</span>
                 <button type="button" class="ap-follow-toggle active" id="agent-activity-follow-btn"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_target_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M2 12h2"/><path d="M20 12h2"/></svg><span>自动跟随：开</span></button>
               </div>
+              <div class="ap-activity-onboard-bar" id="agent-activity-onboard-bar"></div>
               <ul class="ap-activity-list" id="agent-activity-list"></ul>
             </div>
             <div class="ap-composer">

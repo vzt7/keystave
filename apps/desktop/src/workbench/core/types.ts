@@ -1,13 +1,22 @@
 // Snapshot, layout and HUD types shared across the workbench modules.
 import type {
+  AgentEnvironmentProbe,
   ProjectDirectoryInspection,
+  SourceFileSummary,
+  SourceInventorySummary,
   SystemTrayStatusSnapshot,
   TimelineKeyframePoint,
   WhatIfBranchDetail,
 } from "../../types.ts";
 import type { CanvasThemeCatalogSnapshot } from "../canvas/theme/themeTypes.ts";
 
-export type { ProjectDirectoryInspection, TimelineKeyframePoint };
+export type {
+  AgentEnvironmentProbe,
+  ProjectDirectoryInspection,
+  SourceFileSummary,
+  SourceInventorySummary,
+  TimelineKeyframePoint,
+};
 
 interface Vec3 {
   x: number;
@@ -135,6 +144,7 @@ export interface RuntimeSnapshot {
     total_principles: number;
     branches: string[];
     what_if_details?: WhatIfBranchDetail[];
+    source_inventory?: SourceInventorySummary;
     recent_mutations: Array<{
       mutation_id: string;
       case_id: string;

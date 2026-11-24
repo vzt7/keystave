@@ -46,9 +46,14 @@ import {
   onAgentFeedInput,
   toggleAgentFollowCanvas,
 } from "./agentFeedActions.ts";
-import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./agentRender.ts";
+import { renderAgentActivity, renderAgentIntentHint, renderAgentLaunchpadDynamicUi, renderAgentPanel } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { setAgentSubView } from "./agentSkills.ts";
+import {
+  copyExternalMcpOnboardPrompt,
+  refreshAgentEnvironmentProbe,
+  setAgentSubView,
+  writeProjectAgentRulesFromUi,
+} from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
 import { buildMcpClientSnippet, resolveMcpCopyText, resolveMcpWorkspaceVaultPath } from "../tray/trayModel.ts";
 
@@ -116,13 +121,132 @@ export function initAgentPanelInteractions() {
     });
   });
 
-  // Hijack Onboarding View CTA: the optional BYOK fallback
+  // Dual-Track Launchpad: Track A (Inline Built-in Agent quick-setup) + Track B (External MCP + 1-click rules)
   document.getElementById("agent-hijack-open-byok-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     openSettingsModalAtTab("byok");
     wb.editingByokEnabled = true;
     syncByokEnableToggleUi();
   });
+
+  const quickBaseUrlInput = document.getElementById("agent-quick-baseurl-input") as HTMLInputElement | null;
+  const quickApiKeyInput = document.getElementById("agent-quick-apikey-input") as HTMLInputElement | null;
+  const quickModelInput = document.getElementById("agent-quick-model-input") as HTMLInputElement | null;
+  const quickStatusEl = document.getElementById("agent-quick-status");
+  let quickProvider: PiProviderKind = "openai-compatible";
+
+  const applyQuickProviderPreset = (prov: PiProviderKind) => {
+    quickProvider = prov;
+    document.querySelectorAll<HTMLElement>("[data-quick-provider]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.quickProvider === prov);
+    });
+    if (prov === "openai") {
+      if (quickBaseUrlInput) quickBaseUrlInput.value = "https://api.openai.com/v1";
+      if (quickModelInput) quickModelInput.value = "gpt-4.1";
+    } else if (prov === "anthropic") {
+      if (quickBaseUrlInput) quickBaseUrlInput.value = "https://api.anthropic.com";
+      if (quickModelInput) quickModelInput.value = "claude-sonnet-4-20250514";
+    } else {
+      if (quickBaseUrlInput) quickBaseUrlInput.value = "http://127.0.0.1:11434/v1";
+      if (quickModelInput) quickModelInput.value = "qwen2.5:14b";
+    }
+    if (quickStatusEl) {
+      const envHit = wb.agentEnvProbe?.env_keys.find((k) => k.provider === prov && k.present);
+      quickStatusEl.removeAttribute("data-state");
+      quickStatusEl.textContent = envHit
+        ? t("agent.quickEnvHint").replace("{env}", envHit.env_var)
+        : "";
+    }
+  };
+
+  document.querySelectorAll<HTMLElement>("[data-quick-provider]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      applyQuickProviderPreset(normalizePiProvider(btn.dataset.quickProvider));
+    });
+  });
+
+  const activateBuiltInAgentQuick = async (params: {
+    provider: PiProviderKind;
+    baseUrl: string;
+    model: string;
+    apiKey?: string;
+  }) => {
+    const cleanModel = params.model.trim() || "qwen2.5:14b";
+    const cleanUrl = params.baseUrl.trim() || "http://127.0.0.1:11434/v1";
+    if (quickStatusEl) {
+      quickStatusEl.removeAttribute("data-state");
+      quickStatusEl.textContent = t("agent.quickEnabling");
+    }
+    const { error } = await callIpcResult("configure_byok_provider", {
+      scope: "global",
+      enabled: true,
+      override_global: false,
+      provider: params.provider,
+      model: cleanModel,
+      models: [cleanModel],
+      base_url: cleanUrl,
+      api_key: params.apiKey?.trim() || undefined,
+    });
+    if (error) {
+      if (quickStatusEl) {
+        quickStatusEl.setAttribute("data-state", "error");
+        quickStatusEl.textContent = error;
+      }
+      showToast(error, "AGENT");
+      return;
+    }
+    if (quickApiKeyInput) quickApiKeyInput.value = "";
+    if (quickStatusEl) {
+      quickStatusEl.setAttribute("data-state", "ok");
+      quickStatusEl.textContent = "";
+    }
+    syncByokSettingsAndRuntimeUi(true);
+    renderAgentPanel();
+    showToast(t("agent.quickEnabledToast"), "AGENT");
+  };
+
+  document.getElementById("agent-quick-enable-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void activateBuiltInAgentQuick({
+      provider: quickProvider,
+      baseUrl: quickBaseUrlInput?.value ?? "http://127.0.0.1:11434/v1",
+      model: quickModelInput?.value ?? "qwen2.5:14b",
+      apiKey: quickApiKeyInput?.value,
+    });
+  });
+
+  document.getElementById("agent-launchpad-local-detect")?.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-quick-local-enable]");
+    if (!btn) return;
+    ev.stopPropagation();
+    void activateBuiltInAgentQuick({
+      provider: "openai-compatible",
+      baseUrl: btn.dataset.localBaseUrl || "http://127.0.0.1:11434/v1",
+      model: btn.dataset.localModel || "qwen2.5:14b",
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-write-project-rules]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const target = btn.dataset.writeProjectRules ?? "";
+      if (target) void writeProjectAgentRulesFromUi(target);
+    });
+  });
+
+  document.getElementById("agent-copy-onboard-prompt-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void copyExternalMcpOnboardPrompt();
+  });
+
+  document.getElementById("agent-open-activity-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    setAgentSubView("activity");
+  });
+
+  renderAgentLaunchpadDynamicUi();
+  void refreshAgentEnvironmentProbe();
 
   // Hijack Onboarding View → Tool Tabs Switcher & Sliding Pill
   const toolTabsEl =
@@ -400,11 +524,11 @@ export function initAgentPanelInteractions() {
     showToast(
       wb.editingByokEnabled
         ? wb.currentLang === "zh"
-          ? "已启用内置 BYOK 兜底引擎，助理对话已解锁"
-          : "Built-in BYOK fallback enabled; Copilot chat unlocked"
+          ? "已启用内置 Agent，可以直接开始对话"
+          : "Built-in Agent enabled; Chat is ready"
         : wb.currentLang === "zh"
-          ? "已关闭内置 BYOK 兜底，助理面板已置灰并恢复 MCP 引导"
-          : "Built-in BYOK disabled; Copilot dimmed with MCP onboarding",
+          ? "已关闭内置 Agent，返回 Agent 接入启动台"
+          : "Built-in Agent disabled; showing Agent setup launchpad",
       "BYOK",
     );
   });

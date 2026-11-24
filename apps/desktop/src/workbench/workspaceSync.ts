@@ -9,8 +9,8 @@ import {
 import { renderEntityGazeAvatarHtml } from "../entityAvatar.ts";
 import { Icons } from "../icons.ts";
 import { formatMutationDateTime } from "../lib/localDate.ts";
-import { renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
-import { detectExternalAgentMutationAndFollow } from "./agent/agentSkills.ts";
+import { renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
+import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "./canvasView/reveal.ts";
 import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
 import { hooks } from "./core/hooks.ts";
@@ -717,6 +717,14 @@ export function syncWorkspaceUi() {
 function syncAgentWorkbenchUi() {
   syncAgentProjectScope();
   syncByokSettingsAndRuntimeUi();
+  if (wb.SNAP) {
+    const nextRoot = wb.SNAP.has_active_project === false ? null : (wb.SNAP.active_project_root ?? "");
+    if (nextRoot !== wb.agentEnvProbeProjectRoot) {
+      wb.selectedOnboardingSources.clear();
+      void refreshAgentEnvironmentProbe();
+    }
+  }
+  renderAgentLaunchpadDynamicUi();
   if (wb.rightPanelView === "agent") {
     renderAgentPanel();
   }

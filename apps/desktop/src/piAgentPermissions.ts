@@ -17,7 +17,12 @@ export type ToolGate = "allow" | "confirm" | "block";
 export const PERMISSION_LEVELS: AgentPermissionLevel[] = ["read_only", "confirm_writes", "confirm_risky", "autonomous"];
 export const DEFAULT_PERMISSION: AgentPermissionLevel = "confirm_risky";
 
-const READ_TOOLS = new Set(["keystave_recall", "keystave_overview", "keystave_read_document"]);
+const READ_TOOLS = new Set([
+  "keystave_recall",
+  "keystave_overview",
+  "keystave_list_sources",
+  "keystave_read_document",
+]);
 const DANGER_TOOLS = new Set(["keystave_manage_what_if", "keystave_undo"]);
 
 const GATES: Record<AgentPermissionLevel, Record<ToolRisk, ToolGate>> = {

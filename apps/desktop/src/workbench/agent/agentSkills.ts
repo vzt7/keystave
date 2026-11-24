@@ -3,11 +3,11 @@ import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import { cleanNodeIdOf, escapeHtml, fileBaseName, findSnapNode, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpc, callIpcResult, probeAgentEnvironment } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
-import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { expandRightDrawer, setStageMode } from "../drawer/rightDrawer.ts";
 import {
   buildSourceExtractionAgentPrompt,
   type SourceExtractionPromptInput,
@@ -19,12 +19,20 @@ import { summarizeToolCall } from "./agentConfirm.ts";
 import { extractionSourceLabel } from "./agentConversationModel.ts";
 import { startAgentConversation } from "./agentConversations.ts";
 import {
+  buildColdStartExecutePrompt,
+  buildColdStartScanPlanPrompt,
+  buildExternalMcpOnboardPrompt,
+  buildModeKickoffInterviewPrompt,
+  resolveProjectOnboardingState,
+} from "./agentOnboardingModel.ts";
+import {
   askAgentConfirmation,
   patchStreamingAgentMessage,
   pushAgentMessage,
   renderAgentActivity,
   renderAgentChatFeed,
   renderAgentContextBar,
+  renderAgentLaunchpadDynamicUi,
   replaceAgentMessage,
   syncAgentProjectScope,
   syncAgentUnreadBadge,
@@ -390,10 +398,203 @@ export async function runSourceExtractionViaAgent(opts?: {
   }
 }
 
+export async function refreshAgentEnvironmentProbe(): Promise<void> {
+  if (!wb.SNAP || wb.SNAP.has_active_project === false) {
+    wb.agentEnvProbe = await probeAgentEnvironment();
+    wb.agentEnvProbeProjectRoot = null;
+    renderAgentLaunchpadDynamicUi();
+    return;
+  }
+  const root = wb.SNAP.active_project_root ?? "";
+  wb.agentEnvProbeProjectRoot = root;
+  const probe = await probeAgentEnvironment();
+  if (probe) {
+    wb.agentEnvProbe = probe;
+  }
+  renderAgentLaunchpadDynamicUi();
+}
+
+export async function writeProjectAgentRulesFromUi(target: string): Promise<void> {
+  if (!wb.SNAP || wb.SNAP.has_active_project === false) return;
+  const { error, result } = await callIpcResult("write_project_agent_rules", { target });
+  if (error) {
+    showToast(error, "RULES");
+    return;
+  }
+  const relPath =
+    result && typeof result === "object" && "rel_path" in result
+      ? String((result as { rel_path?: unknown }).rel_path ?? target)
+      : target;
+  showToast(tf("agent.writeRulesSuccess", { path: relPath }), "RULES");
+  await refreshAgentEnvironmentProbe();
+}
+
+export async function copyExternalMcpOnboardPrompt(): Promise<void> {
+  if (!wb.SNAP) return;
+  const onboard = resolveProjectOnboardingState(wb.SNAP);
+  const prompt = buildExternalMcpOnboardPrompt({
+    projectId: onboard.projectId,
+    projectName: onboard.projectName,
+    unextractedCount: onboard.unextractedSources || onboard.totalSources,
+    selectedSources: [...wb.selectedOnboardingSources],
+    lang: wb.currentLang,
+  });
+  try {
+    await navigator.clipboard?.writeText(prompt);
+  } catch {
+    // Clipboard may be unavailable in headless environments
+  }
+  showToast(t("agent.copiedOnboardPrompt"), "MCP");
+}
+
+/**
+ * Phase 1 of post-import onboarding: strictly read-only scan of imported `sources/` that produces
+ * a topic-grouped extraction plan and awaits explicit user confirmation before writing.
+ */
+export async function runOnboardingScanPlan(
+  selectedSources?: string[],
+  opts?: { echoUser?: boolean },
+): Promise<void> {
+  if (!wb.SNAP) return;
+  syncAgentProjectScope();
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
+  const onboard = resolveProjectOnboardingState(wb.SNAP);
+  const picked = (selectedSources ?? []).filter(Boolean);
+  const prompt = buildColdStartScanPlanPrompt({
+    projectName: onboard.projectName,
+    totalSources: onboard.unextractedSources || onboard.totalSources,
+    selectedSources: picked,
+    lang: wb.currentLang,
+  });
+
+  for (const relPath of picked) {
+    const key = `doc:${relPath}`;
+    if (!wb.agentPinnedContext.some((p) => p.key === key)) {
+      wb.agentPinnedContext.push({
+        key,
+        kind: "doc",
+        value: relPath,
+        label: fileBaseName(relPath),
+        removable: true,
+        pinned: true,
+      });
+    }
+  }
+  if (picked.length > 0) renderAgentContextBar(true);
+
+  if (opts?.echoUser !== false) {
+    pushAgentMessage({
+      role: "user",
+      htmlBody: `<p>${escapeHtml(
+        picked.length > 0
+          ? tf("agent.onboardScanSelectedBtn", { n: picked.length })
+          : t("agent.onboardScanPlanBtn"),
+      )}</p>`,
+    });
+  }
+
+  const turn = await runStreamingAgentTurn(prompt, {
+    lang: wb.currentLang,
+    intentOverride: "ask",
+  });
+  if (!turn) return;
+
+  finishStreamingAgentTurn(turn, [
+    {
+      kind: "confirm_onboard_execute",
+      label: t("agent.onboardConfirmExecBtn"),
+      value: "confirm",
+      accent: "emerald",
+    },
+  ]);
+}
+
+/** Phase 2 of post-import onboarding: executes the user-confirmed extraction plan. */
+export async function runOnboardingExecuteConfirmed(): Promise<void> {
+  if (!wb.SNAP) return;
+  syncAgentProjectScope();
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
+  const prompt = buildColdStartExecutePrompt(wb.currentLang);
+  pushAgentMessage({
+    role: "user",
+    htmlBody: `<p>${escapeHtml(t("agent.onboardConfirmExecBtn"))}</p>`,
+  });
+  const turn = await runStreamingAgentTurn(prompt, {
+    lang: wb.currentLang,
+    intentOverride: "weave",
+  });
+  if (!turn) return;
+
+  const writeDets = turn.piResult.toolDetails
+    .filter((d) => d.details?.kind === "write_diff")
+    .map((d) => d.details);
+  const writtenNodeIds = Array.from(
+    new Set(
+      writeDets.flatMap((w) =>
+        Array.isArray(w?.nodeIds)
+          ? w.nodeIds.map(String)
+          : w?.nodeId
+            ? [String(w.nodeId)]
+            : [],
+      ),
+    ),
+  );
+  wb.selectedOnboardingSources.clear();
+  const followUps: AgentActionChip[] = [
+    {
+      kind: "open_canvas",
+      label: t("agent.onboardViewCanvasBtn"),
+      value: "fit",
+      accent: "gold",
+    },
+    ...writtenNodeIds.slice(0, 2).map((nid) => ({
+      kind: "focus_node" as const,
+      label: wb.currentLang === "zh" ? `在画布定位 #${nid}` : `Locate #${nid}`,
+      value: nid,
+      accent: "indigo" as const,
+    })),
+  ];
+  finishStreamingAgentTurn(turn, followUps);
+}
+
+/** Conversational 3-question kickoff for newly created empty projects (confirms before writing). */
+export async function runModeKickoffInterview(): Promise<void> {
+  if (!wb.SNAP) return;
+  syncAgentProjectScope();
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
+  const onboard = resolveProjectOnboardingState(wb.SNAP);
+  const prompt = buildModeKickoffInterviewPrompt(
+    onboard.projectName,
+    onboard.projectMode,
+    wb.currentLang,
+  );
+  pushAgentMessage({
+    role: "user",
+    htmlBody: `<p>${escapeHtml(t("agent.onboardKickoffBtn"))}</p>`,
+  });
+  const turn = await runStreamingAgentTurn(prompt, {
+    lang: wb.currentLang,
+    intentOverride: "ask",
+  });
+  if (!turn) return;
+  finishStreamingAgentTurn(turn, []);
+}
+
+export function openCanvasLensFromAgent() {
+  setStageMode("canvas");
+  expandRightDrawer({ view: "agent", mode: "pinned" });
+  revealOnCanvas({ kind: "fit" });
+}
+
 export async function runAgentQuickSkill(skillId: string) {
   if (!wb.SNAP) return;
   syncAgentProjectScope();
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
+
+  if (skillId === "onboard_project") {
+    await runOnboardingScanPlan([...wb.selectedOnboardingSources], { echoUser: false });
+    return;
+  }
 
   if (skillId === "extract_source") {
     await runSourceExtractionViaAgent();

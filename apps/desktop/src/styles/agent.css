@@ -1380,11 +1380,342 @@
   .ap-hijack-sheet {
     margin: auto 0;
     width: 100%;
-    max-width: 640px;
+    max-width: 920px;
     align-self: center;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+  .ap-launchpad-project-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid #262522;
+    background: #111116;
+    color: #d4d2ca;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .ap-launchpad-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 14px;
+    align-items: stretch;
+  }
+  .ap-launchpad-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 18px;
+    border-radius: 10px;
+    border: 1px solid #1f1f27;
+    background: #0b0b10;
+    min-width: 0;
+  }
+  .ap-launchpad-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ap-launchpad-card-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f4f4f8;
+  }
+  .ap-launchpad-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #f59e0b;
+  }
+  .ap-launchpad-dot.is-builtin {
+    background: #6d9df5;
+  }
+  .ap-launchpad-dot.is-mcp {
+    background: #10b981;
+  }
+  .ap-launchpad-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid #24242f;
+    background: #121218;
+    color: #9696a3;
+    font-size: 11px;
+    font-family: var(--font-mono);
+  }
+  .ap-launchpad-tag.is-connected {
+    border-color: rgba(16, 185, 129, 0.32);
+    color: #10b981;
+  }
+  .ap-launchpad-card-desc {
+    margin: 0;
+    font-size: 12px;
+    color: #9696a3;
+    line-height: 1.55;
+  }
+  .ap-launchpad-local-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    background: rgba(16, 185, 129, 0.06);
+    font-size: 12px;
+    color: #d4d2ca;
+  }
+  .ap-launchpad-local-banner[hidden] {
+    display: none;
+  }
+  .ap-quick-provider-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ap-quick-provider-btn {
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid #1f1f27;
+    background: #09090d;
+    color: #9696a3;
+    font-size: 11.5px;
+    font-weight: 500;
+    font-family: var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+  }
+  .ap-quick-provider-btn:hover {
+    color: #f4f4f8;
+    border-color: #30303d;
+  }
+  .ap-quick-provider-btn.active {
+    background: #171720;
+    border-color: #363430;
+    color: #faf9f5;
+    font-weight: 600;
+  }
+  .ap-quick-form {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .ap-quick-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11.5px;
+    color: #9696a3;
+  }
+  .ap-quick-field input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid #24242e;
+    background: #060608;
+    color: #f4f4f8;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
+    transition: border-color 0.15s ease;
+  }
+  .ap-quick-field input:focus {
+    border-color: #4b4b5c;
+  }
+  .ap-quick-status {
+    min-height: 16px;
+    font-size: 11.5px;
+    color: #9696a3;
+    line-height: 1.45;
+  }
+  .ap-quick-status[data-state="ok"] {
+    color: #10b981;
+  }
+  .ap-quick-status[data-state="error"] {
+    color: #f43f5e;
+  }
+  .ap-launchpad-rules-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-top: 4px;
+    border-top: 1px solid #1a1a22;
+  }
+  .ap-launchpad-rules-label {
+    font-size: 11.5px;
+    color: #9696a3;
+  }
+  .ap-launchpad-rules-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ap-rule-write-btn {
+    font-size: 11.5px;
+    padding: 4px 9px;
+  }
+  .ap-rule-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #52525b;
+    flex-shrink: 0;
+  }
+  .ap-rule-write-btn[data-installed="true"] .ap-rule-dot {
+    background: #10b981;
+  }
+  .ap-rule-write-btn[data-installed="true"] {
+    border-color: rgba(16, 185, 129, 0.32);
+    color: #d4d2ca;
+  }
+  .ap-launchpad-card-foot {
+    margin-top: auto;
+    padding-top: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ap-quick-enable-btn {
+    padding: 7px 14px;
+    font-size: 12px;
+  }
+  /* ── Post-Import Guided Onboarding Card (inside #agent-chat-feed empty state) ── */
+  .ap-onboard-card {
+    width: 100%;
+    max-width: 680px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px 20px;
+    border-radius: 10px;
+    border: 1px solid #22222c;
+    background: #0d0d13;
+    text-align: left;
+  }
+  .ap-onboard-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+    color: #a1a1aa;
+  }
+  .ap-onboard-badge i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #818cf8;
+    flex-shrink: 0;
+  }
+  .ap-onboard-badge.is-empty i {
+    background: #10b981;
+  }
+  .ap-onboard-title {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 600;
+    color: #faf9f5;
+    line-height: 1.38;
+  }
+  .ap-onboard-desc {
+    margin: 0;
+    font-size: 12.5px;
+    color: #9696a3;
+    line-height: 1.55;
+  }
+  .ap-onboard-source-hint {
+    font-size: 11.5px;
+    color: #8b8b98;
+  }
+  .ap-onboard-source-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 6px;
+    max-height: 184px;
+    overflow-y: auto;
+  }
+  .ap-onboard-source-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid #1e1e27;
+    background: #09090d;
+    color: #d4d2ca;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+    cursor: pointer;
+    min-width: 0;
+    transition: border-color 0.14s ease, background 0.14s ease;
+  }
+  .ap-onboard-source-item:hover {
+    border-color: #343442;
+    background: #121219;
+  }
+  .ap-onboard-source-item.is-selected {
+    border-color: rgba(129, 140, 248, 0.45);
+    background: rgba(129, 140, 248, 0.08);
+    color: #faf9f5;
+  }
+  .ap-onboard-source-item input {
+    margin: 0;
+    accent-color: #faf9f5;
+    flex-shrink: 0;
+  }
+  .ap-onboard-source-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .ap-onboard-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+  .ap-activity-onboard-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 9px 11px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border: 1px solid #1e1e27;
+    background: #0b0b10;
+    font-size: 11.5px;
+    color: #9696a3;
+  }
+  .ap-activity-onboard-bar:empty {
+    display: none;
+  }
+  .ap-activity-onboard-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
   }
   .ap-hijack-badge-row {
     display: flex;

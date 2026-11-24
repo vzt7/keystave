@@ -24,7 +24,6 @@ import {
 import { closeWhatIfConfirmPopover } from "./dock/whatIfDock.ts";
 import {
   closeRightDrawer,
-  expandRightDrawer,
   setRightPanelView,
   setStageMode,
 } from "./drawer/rightDrawer.ts";
@@ -222,10 +221,6 @@ export function wireGlobalShortcuts(): void {
         return;
       }
       if (closeAllKsModals()) {
-        return;
-      }
-      if (wb.activeStageMode === "preview" && wb.rightPanelView === "agent") {
-        expandRightDrawer({ exitPreviewToCanvas: true });
         return;
       }
       if (

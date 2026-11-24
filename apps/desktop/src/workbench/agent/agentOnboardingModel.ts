@@ -1,0 +1,270 @@
+// Pure post-import onboarding state resolution and two-phase (plan -> confirm -> execute) prompt builders.
+import type { AgentEnvironmentProbe, LangCode, RuntimeSnapshot, SourceFileSummary } from "../core/types.ts";
+
+export type ProjectOnboardingKind = "imported_sources" | "empty_kickoff" | "populated";
+
+export interface ProjectOnboardingState {
+  kind: ProjectOnboardingKind;
+  projectId: string;
+  projectName: string;
+  projectMode: string;
+  totalSources: number;
+  extractedSources: number;
+  unextractedSources: number;
+  candidateSources: Array<{ relPath: string; title: string; extracted: boolean }>;
+  mainNodeCount: number;
+  staleCount: number;
+  falsifiedCount: number;
+}
+
+function citedSourceRelPathsFromScene(snap: Pick<RuntimeSnapshot, "scene">): Set<string> {
+  const cited = new Set<string>();
+  for (const node of snap.scene?.nodes ?? []) {
+    if (node.branch_id !== "main") continue;
+    for (const raw of node.sources ?? []) {
+      const cleaned = raw
+        .trim()
+        .replace(/^(?:-\s*)?@(?:source|引用|来源):\s*/i, "")
+        .trim();
+      const rel = cleaned.split(/\s+/)[0]?.split("#")[0]?.replace(/\\/g, "/") ?? "";
+      if (rel.startsWith("sources/")) cited.add(rel);
+    }
+  }
+  return cited;
+}
+
+export function resolveProjectOnboardingState(
+  snap: Pick<RuntimeSnapshot, "active_project_id" | "projects" | "vault_files" | "overview" | "scene">,
+): ProjectOnboardingState {
+  const proj =
+    snap.projects.find((p) => p.project_id === snap.active_project_id) ?? snap.projects[0];
+  const projectId = snap.active_project_id || proj?.project_id || "";
+  const projectName = proj?.name || projectId || "Project";
+  const projectMode = proj?.mode || "universal_core";
+
+  const mainNodes = (snap.scene?.nodes ?? []).filter((n) => n.branch_id === "main");
+  const mainNodeCount = mainNodes.length;
+  const staleCount = snap.overview?.stale_nodes ?? mainNodes.filter((n) => n.status === "stale").length;
+  const falsifiedCount =
+    snap.overview?.falsified_nodes ?? mainNodes.filter((n) => n.status === "falsified").length;
+
+  const inv = snap.overview?.source_inventory;
+  let totalSources = 0;
+  let extractedSources = 0;
+  let unextractedSources = 0;
+  let candidateSources: Array<{ relPath: string; title: string; extracted: boolean }> = [];
+
+  if (inv) {
+    totalSources = inv.total_sources;
+    extractedSources = inv.extracted_sources;
+    unextractedSources = inv.unextracted_sources;
+    candidateSources = (inv.recent_unextracted ?? []).map((s: SourceFileSummary) => ({
+      relPath: s.rel_path,
+      title: s.title || s.rel_path.replace(/^sources\//, ""),
+      extracted: s.extracted,
+    }));
+  } else {
+    const sourceFiles = (snap.vault_files ?? []).filter(
+      (f) => f.kind === "source" || f.rel_path.startsWith("sources/"),
+    );
+    const cited = citedSourceRelPathsFromScene(snap);
+    totalSources = sourceFiles.length;
+    extractedSources = sourceFiles.filter((f) => cited.has(f.rel_path)).length;
+    unextractedSources = Math.max(0, totalSources - extractedSources);
+    candidateSources = sourceFiles
+      .filter((f) => !cited.has(f.rel_path))
+      .slice(0, 12)
+      .map((f) => ({
+        relPath: f.rel_path,
+        title: f.title || f.rel_path.replace(/^sources\//, ""),
+        extracted: false,
+      }));
+  }
+
+  let kind: ProjectOnboardingKind = "populated";
+  if (totalSources > 0 && mainNodeCount === 0) {
+    kind = "imported_sources";
+  } else if (totalSources === 0 && mainNodeCount <= 1) {
+    kind = "empty_kickoff";
+  }
+
+  return {
+    kind,
+    projectId,
+    projectName,
+    projectMode,
+    totalSources,
+    extractedSources,
+    unextractedSources,
+    candidateSources,
+    mainNodeCount,
+    staleCount,
+    falsifiedCount,
+  };
+}
+
+export interface DetectedLocalModel {
+  runtimeId: string;
+  runtimeLabel: string;
+  baseUrl: string;
+  model: string;
+  models: string[];
+}
+
+/** Picks the first reachable local OpenAI-compatible runtime that already exposes at least one model. */
+export function pickBestLocalRuntime(
+  probe: AgentEnvironmentProbe | null | undefined,
+): DetectedLocalModel | null {
+  if (!probe) return null;
+  for (const rt of probe.local_runtimes ?? []) {
+    if (rt.reachable && Array.isArray(rt.models) && rt.models.length > 0) {
+      return {
+        runtimeId: rt.id,
+        runtimeLabel: rt.label,
+        baseUrl: rt.base_url,
+        model: rt.models[0]!,
+        models: rt.models,
+      };
+    }
+  }
+  return null;
+}
+
+export interface ColdStartScanPlanInput {
+  projectName: string;
+  totalSources: number;
+  selectedSources?: readonly string[];
+  lang: LangCode;
+}
+
+/**
+ * Phase 1 (read-only): instructs the agent to inspect `sources/` and propose a topic-grouped
+ * extraction plan WITHOUT calling any write tools until the user explicitly confirms.
+ */
+export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): string {
+  const picked = (input.selectedSources ?? []).map((s) => s.trim()).filter(Boolean);
+  if (input.lang === "zh") {
+    const scopeLine =
+      picked.length > 0
+        ? `优先围绕以下 ${picked.length} 篇已勾选文档进行盘点：${picked.map((p) => `\`${p}\``).join("、")}。`
+        : `当前项目「${input.projectName}」共有 ${input.totalSources} 篇原始文档（\`sources/\`）。请先调用 \`keystave_overview\` 与 \`keystave_list_sources\`（\`unextracted_only: true\`），并挑选最具代表性的核心文档用 \`keystave_read_document\` 阅读。`;
+    return [
+      `【阶段 1 · 只读扫描与梳理计划】${scopeLine}`,
+      `注意：本阶段严格只读，**不要**调用 \`keystave_upsert\`、\`keystave_create_document\` 或 \`keystave_edit_document\` 写入任何文件。`,
+      `请输出一份清晰的「项目梳理计划」，包含：`,
+      `1. 建议拆分的脉络主题（拟创建的 \`cases/<slug>.md\` 清单及各自覆盖范围）；`,
+      `2. 首批计划提炼的 \`sources/\` 文档清单；`,
+      `3. 识别出的关键对象（\`@实体\`）与核心决策/待验证问题；`,
+      `4. 预计写入的节点数量与主要因果关联方向。`,
+      `最后请询问我是否确认按此计划开始提炼，或需要调整范围。`,
+    ].join("\n");
+  }
+  const scopeLine =
+    picked.length > 0
+      ? `Focus on these ${picked.length} selected source document(s): ${picked.map((p) => `\`${p}\``).join(", ")}.`
+      : `Project "${input.projectName}" has ${input.totalSources} source document(s) under \`sources/\`. First call \`keystave_overview\` and \`keystave_list_sources\` (\`unextracted_only: true\`), then read the most representative notes with \`keystave_read_document\`.`;
+  return [
+    `[Phase 1 · Read-Only Scan & Extraction Plan] ${scopeLine}`,
+    `Important: stay strictly read-only in this turn—do NOT call \`keystave_upsert\`, \`keystave_create_document\`, or \`keystave_edit_document\` yet.`,
+    `Present a clear Extraction Plan containing:`,
+    `1. Proposed causal case topics (\`cases/<slug>.md\` files and scope);`,
+    `2. The first batch of \`sources/\` files to digest;`,
+    `3. Key \`@entities\`, decisions, and open questions discovered;`,
+    `4. Estimated nodes and causal links to write.`,
+    `Then ask me to confirm or adjust the plan before executing any writes.`,
+  ].join("\n");
+}
+
+/** Phase 2 (after explicit user confirmation): executes the confirmed plan with `@source` provenance. */
+export function buildColdStartExecutePrompt(lang: LangCode): string {
+  if (lang === "zh") {
+    return [
+      `我已确认上述梳理计划，请开始执行阶段 2 提炼：`,
+      `- 按确认的主题划分创建或更新对应的 \`cases/<slug>.md\`（使用 \`keystave_create_document\` / \`keystave_upsert\`）；`,
+      `- 每个节点务必附上准确的 \`@source: sources/<file>.md#L<start>-L<end>\` 溯源引用和有方向的因果边（\`causes\` / \`supports\` / \`depends_on\` / \`falsifies\` 等）；`,
+      `- 完成后汇总本次新建的脉络文档、关键 \`#node-id\` 列表，并提示我可随时切到「画布」查看因果脉络。`,
+    ].join("\n");
+  }
+  return [
+    `I confirm the extraction plan above—please proceed with Phase 2:`,
+    `- Create or update the planned \`cases/<slug>.md\` files via \`keystave_create_document\` / \`keystave_upsert\`;`,
+    `- Attach exact \`@source: sources/<file>.md#L<start>-L<end>\` citations and polarized causal edges (\`causes\`, \`supports\`, \`depends_on\`, \`falsifies\`, etc.) to each node;`,
+    `- Summarize the created cases and key \`#node-id\` entries when finished so I can inspect them on the Canvas if needed.`,
+  ].join("\n");
+}
+
+const MODE_KICKOFF_ANGLE: Record<string, { zh: string; en: string }> = {
+  adr_architect: {
+    zh: "系统架构选型、性能指标约束、故障排查线索或备选技术方案",
+    en: "architecture trade-offs, performance constraints, incident root causes, or candidate designs",
+  },
+  venture_decision: {
+    zh: "当前博弈局势、关键假设与变数、核心对手方/标的及止损底线",
+    en: "current stakes, key assumptions, counterparties/targets, and downside guardrails",
+  },
+  research_inquiry: {
+    zh: "核心调研命题、已有线索与信源、目前最关键的疑点或待证伪假设",
+    en: "the core inquiry question, existing clues/sources, and top hypotheses to verify or falsify",
+  },
+  decision_os: {
+    zh: "当前想攻克的痛点或习惯、常见触发盲区以及准备尝试的小步实验",
+    en: "the core friction or habit, blind spots/triggers, and the first small experiment to run",
+  },
+  knowledge_inquiry: {
+    zh: "正在精读的主题/著作、引发思考的核心命题以及存疑的对立观点",
+    en: "the books/topics under study, central theses, and competing arguments",
+  },
+  narrative_engine: {
+    zh: "核心世界观设定、主要角色阵营与当前想埋设的关键伏笔/冲突",
+    en: "core worldbuilding canon, key characters/factions, and major plot threads or conflicts",
+  },
+  universal_core: {
+    zh: "这个项目的目标背景、目前已经确认的关键事实，以及近期最需要推进的决策或问题",
+    en: "project background, confirmed facts so far, and the top decision or open question ahead",
+  },
+};
+
+/** Mode-tailored 3-question kickoff interview for newly created empty projects (read-only first turn). */
+export function buildModeKickoffInterviewPrompt(
+  projectName: string,
+  projectMode: string,
+  lang: LangCode,
+): string {
+  const angle = MODE_KICKOFF_ANGLE[projectMode] ?? MODE_KICKOFF_ANGLE.universal_core!;
+  if (lang === "zh") {
+    return [
+      `我刚刚新建了项目「${projectName}」，希望通过对话完成冷启动建档。`,
+      `请先围绕「${angle.zh}」向我提出 3 个简短、具体的问题，帮我梳理出首批事实、假设与决策脉络。`,
+      `注意：等我回答后，请先列出拟写入的节点草案并等我确认，再写入 \`cases/\`。`,
+    ].join("\n");
+  }
+  return [
+    `I just created project "${projectName}" and want to bootstrap it through conversation.`,
+    `Ask me 3 brief, concrete questions focused on ${angle.en} to help map our initial facts, hypotheses, and decisions.`,
+    `Wait for my answers, propose the initial nodes for confirmation first, and only write into \`cases/\` after I approve.`,
+  ].join("\n");
+}
+
+/** Ready-to-paste prompt for external MCP agents (Claude Code / Cursor / Codex / OpenCode / Pi). */
+export function buildExternalMcpOnboardPrompt(input: {
+  projectId: string;
+  projectName: string;
+  unextractedCount: number;
+  selectedSources?: readonly string[];
+  lang: LangCode;
+}): string {
+  const target = input.projectId ? `project_id: "${input.projectId}"` : "the active Keystave project";
+  const picked = (input.selectedSources ?? []).map((s) => s.trim()).filter(Boolean);
+  if (input.lang === "zh") {
+    const scope =
+      picked.length > 0
+        ? `重点读取 ${picked.join(", ")}`
+        : `调用 keystave_list_sources(unextracted_only: true) 扫描未提炼的 ${input.unextractedCount} 篇原始文档，并用 keystave_read_document 阅读核心内容`;
+    return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 梳理计划」，等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
+  }
+  const scope =
+    picked.length > 0
+      ? `read ${picked.join(", ")}`
+      : `call keystave_list_sources(unextracted_only: true) to inspect the ${input.unextractedCount} unextracted note(s) and read key files via keystave_read_document`;
+  return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan for my confirmation before calling keystave_upsert with @source citations.`;
+}

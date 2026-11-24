@@ -3,6 +3,7 @@ import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
 import { wb } from "./state.ts";
 import type {
+  AgentEnvironmentProbe,
   OpenProjectTargetOutcome,
   OpenTargetDescriptor,
   OpenTargetId,
@@ -87,6 +88,17 @@ export async function openProjectWithTarget(
   if (!tauriInvoke) return null;
   const result = await tauriInvoke("open_project_with_target", { targetId });
   return result as OpenProjectTargetOutcome;
+}
+
+export async function probeAgentEnvironment(): Promise<AgentEnvironmentProbe | null> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return null;
+  try {
+    const result = await tauriInvoke("probe_agent_environment", {});
+    return result && typeof result === "object" ? (result as AgentEnvironmentProbe) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function listenExternalFileDrop(

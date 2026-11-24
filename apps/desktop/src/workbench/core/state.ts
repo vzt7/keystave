@@ -49,6 +49,7 @@ import {
 import {
   isVolumetric3DLayoutAlgo,
   isVolumetric3DViewPreset,
+  type AgentEnvironmentProbe,
   type ByokCatalogModel,
   type ByokProjectPolicyId,
   type ByokScopeViewId,
@@ -79,10 +80,10 @@ export class WorkbenchState {
   currentFrontmatterLineCount = 0;
   saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-  activeStageMode: "canvas" | "preview" = "canvas";
+  activeStageMode: "canvas" | "preview" = "preview";
   canvasDrawerState: "closed" | "expanded" = "expanded";
   rightDrawerState: RightDrawerOpenState = {
-    stageMode: "canvas",
+    stageMode: "preview",
     drawerState: "expanded",
     isOpen: true,
     expandMode: "temporary",
@@ -283,8 +284,11 @@ export class WorkbenchState {
   actionConfirmModalState: ActionConfirmModalState = createInitialActionConfirmModalState();
   actionConfirmPendingCallback: (() => void | Promise<void>) | null = null;
 
-  rightPanelView: RightPanelView = "doc";
+  rightPanelView: RightPanelView = "agent";
   agentSubView: AgentPanelSubView = "chat";
+  agentEnvProbe: AgentEnvironmentProbe | null = null;
+  agentEnvProbeProjectRoot: string | null = null;
+  selectedOnboardingSources = new Set<string>();
   agentChatHistory: AgentChatMessage[] = [];
   agentFollowCanvas = true;
   agentLockedNodeId: string | null = null;

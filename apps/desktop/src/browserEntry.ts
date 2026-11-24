@@ -67,8 +67,23 @@ import { applySnapshotToWorkspace, syncWorkspaceUi } from "./workbench/workspace
 export { buildSlashPopoverItems } from "./workbench/agent/agentComposer.ts";
 export { openAgentPanel, toggleAgentPanel } from "./workbench/agent/agentPanel.ts";
 export {
+  buildColdStartExecutePrompt,
+  buildColdStartScanPlanPrompt,
+  buildExternalMcpOnboardPrompt,
+  buildModeKickoffInterviewPrompt,
+  pickBestLocalRuntime,
+  resolveProjectOnboardingState,
+  type ColdStartScanPlanInput,
+  type DetectedLocalModel,
+  type ProjectOnboardingKind,
+  type ProjectOnboardingState,
+} from "./workbench/agent/agentOnboardingModel.ts";
+export {
   buildSourceExtractionAgentPrompt,
   runAgentQuickSkill,
+  runModeKickoffInterview,
+  runOnboardingExecuteConfirmed,
+  runOnboardingScanPlan,
   runSourceExtractionViaAgent,
   setAgentSubView,
   type SourceExtractionPromptInput,

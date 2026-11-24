@@ -281,16 +281,18 @@ export function setStageMode(mode: "canvas" | "preview") {
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
 
-  if (mode === "preview") {
-    requestAnimationFrame(() => {
-      wb.editorView?.requestMeasure();
-      // The assistant keeps its scroll position; only the document editor takes focus.
-      if (wb.rightPanelView === "doc") wb.editorView?.focus();
-    });
-  } else {
-    requestAnimationFrame(() => {
-      wb.editorView?.requestMeasure();
-    });
+  if (typeof requestAnimationFrame === "function") {
+    if (mode === "preview") {
+      requestAnimationFrame(() => {
+        wb.editorView?.requestMeasure();
+        // The assistant keeps its scroll position; only the document editor takes focus.
+        if (wb.rightPanelView === "doc") wb.editorView?.focus();
+      });
+    } else {
+      requestAnimationFrame(() => {
+        wb.editorView?.requestMeasure();
+      });
+    }
   }
 }
 
@@ -392,14 +394,21 @@ export function setRightPanelView(view: RightPanelView) {
 
 export function syncStageToggleButtons() {
   if (typeof document === "undefined") return;
-  const activeStageTab: "canvas" | "preview" =
-    wb.activeStageMode === "preview" ? "preview" : "canvas";
+  const activeStageTab: "canvas" | "agent" | "preview" =
+    wb.activeStageMode === "canvas"
+      ? "canvas"
+      : wb.rightPanelView === "agent"
+        ? "agent"
+        : "preview";
   document
     .getElementById("stage-mode-segmented")
     ?.setAttribute("data-active-stage-tab", activeStageTab);
   document
     .getElementById("stage-toggle-canvas")
     ?.classList.toggle("active", activeStageTab === "canvas");
+  document
+    .getElementById("stage-toggle-agent")
+    ?.classList.toggle("active", activeStageTab === "agent");
   document
     .getElementById("stage-toggle-preview")
     ?.classList.toggle("active", activeStageTab === "preview");

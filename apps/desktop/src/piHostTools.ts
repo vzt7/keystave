@@ -300,6 +300,15 @@ const EditDocumentParamsSchema = Type.Object({
 
 const OverviewParamsSchema = Type.Object({});
 
+const ListSourcesParamsSchema = Type.Object({
+  dir: Type.Optional(Type.String({ description: "Optional subdirectory under sources/ to filter by" })),
+  unextracted_only: Type.Optional(
+    Type.Boolean({ description: "When true, return only source notes not yet cited by any case node" }),
+  ),
+  query: Type.Optional(Type.String({ description: "Optional substring filter on path or title" })),
+  limit: Type.Optional(Type.Integer({ description: "Max files to return (default 50, max 200)" })),
+});
+
 /** Document and overview tools; offered only when a host can run them. */
 export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[] {
   const readTool: AgentTool<typeof ReadDocumentParamsSchema, any> = {
@@ -344,17 +353,36 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
   const overviewTool: AgentTool<typeof OverviewParamsSchema, any> = {
     name: "keystave_overview",
     label: "Project overview",
-    description: "Lists the project's cases, tracks, top @entities, node counts by status and recent changes.",
+    description:
+      "Lists the project's cases, tracks, top @entities, node counts by status, source_inventory (total/extracted/unextracted sources/ notes) and recent changes.",
     parameters: OverviewParamsSchema,
     execute: async () => {
       const result: any = await deps.callTool("keystave_overview", {});
+      const unextracted = Number(result?.source_inventory?.unextracted_sources ?? 0);
       return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
         kind: "overview",
         traceDetail: "project",
-        traceResult: `${Array.isArray(result?.cases) ? result.cases.length : 0} cases`,
+        traceResult: `${Array.isArray(result?.cases) ? result.cases.length : 0} cases${unextracted > 0 ? ` · ${unextracted} sources` : ""}`,
       });
     },
   };
 
-  return [readTool, editTool, overviewTool];
+  const listSourcesTool: AgentTool<typeof ListSourcesParamsSchema, any> = {
+    name: "keystave_list_sources",
+    label: "List source documents",
+    description:
+      "Lists free-form Markdown/text documents in the project's sources/ folder together with extraction status (whether any mainline node cites them via @source). Use during project onboarding or to find unextracted notes.",
+    parameters: ListSourcesParamsSchema,
+    execute: async (_id, params) => {
+      const result: any = await deps.callTool("keystave_list_sources", { ...params });
+      const sources = Array.isArray(result?.sources) ? result.sources : [];
+      return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
+        kind: "list_sources",
+        traceDetail: params.dir ? `sources/${params.dir}` : params.unextracted_only ? "unextracted" : "all sources",
+        traceResult: `${sources.length} / ${Number(result?.total_sources ?? sources.length)} files`,
+      });
+    },
+  };
+
+  return [readTool, editTool, overviewTool, listSourcesTool];
 }

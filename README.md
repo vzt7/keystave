@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <strong>Local-first causal memory and 2D / 3D spatial timeline workbench for humans and AI agents.</strong>
+  <strong>Agent-first local causal memory workbench — talk to your AI agent; inspect in 2D / 3D space and plain Markdown whenever you need the big picture.</strong>
 </p>
 
 <p align="center">
-  Keystave keeps your notes, decisions, and reasoning in plain local Markdown files, turning them into a live causal graph that tracks what happened, when you learned it, why a decision was made, and what needs review when an earlier assumption turns out to be wrong.
+  Keystave mounts any local folder of notes in place and puts an AI agent (built-in or external via MCP) in charge of organizing your facts, reasoning, and decisions into a live bi-temporal causal graph—tracking what happened, when you learned it, why a decision was made, and what needs review when an assumption breaks.
 </p>
 
 <p align="center">
@@ -30,17 +30,17 @@
 
 ## Highlights
 
-- **Plain Markdown, Three-Tier Vault**: Capture free-form notes in `sources/`, structure causal nodes and decisions in `cases/`, and distill reusable rules into `principles/`. Your `.md` files remain the source of truth and work with Git or any editor.
-- **Non-Destructive Invalidation & Time Travel**: Never overwrite history when a premise fails. Mark a node `falsified` to automatically flag dependent conclusions as `stale`, then either confirm a `stale` conclusion still holds (re-validate) or let it follow the falsification, with one click on its card. Drag the bottom timeline to see what was known at any point in the past.
-- **Parallel What-If Sandbox**: Fork any node into an isolated `what-if/*` scenario to explore alternative decisions side by side without touching your main documents, then promote or discard with one click.
-- **2D, 2.5D & Volumetric 3D Canvas**: Switch smoothly between 2D cards, 2.5D tabletops, and full 3D volumetric space across seven layouts and five visual themes, even on vaults with thousands of nodes.
-- **Built for AI Agents (MCP + Optional Assistant)**: Connect Claude Code, Cursor, Codex, OpenCode, or Pi via MCP (stdio or local HTTP), and drop the generated project rules into `AGENTS.md`, `CLAUDE.md` or Cursor so agents know when to recall, record and falsify. Or use the optional built-in assistant with your own API key or local model. Close the window anytime to keep a lightweight MCP service running in the system tray.
+- **Agent-First Workflow (Built-in Agent & External MCP as Equal First-Class Engines)**: Work primarily through natural language in the **Chat** stage using a built-in model (auto-detecting local Ollama / LM Studio, or your own OpenAI / Anthropic / OpenAI-compatible API key), or connect **Claude Code, Cursor, Codex CLI, OpenCode, DSH, or Pi** via MCP with 1-click project rules injection (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/keystave.mdc`). Close the window anytime to keep a lightweight MCP daemon running in the system tray.
+- **Zero-Copy Import & Guided Two-Phase Onboarding**: Point Keystave at any existing notes folder or Git repository—your original files stay untouched as `sources/`. Immediately after import, the Agent scans your folder read-only, proposes a topic-grouped extraction plan, and waits for your confirmation before writing structured causal nodes into `.keystave/cases/` with exact `@source` line citations.
+- **Non-Destructive Invalidation & Time Travel**: Never overwrite history when a premise fails. When evidence disproves an earlier assumption, the Agent (or you) marks it `falsified`, automatically flags downstream dependents as `stale`, and lets you re-validate or update conclusions with full undo. Scrub the bottom timeline to see what was known on any past date.
+- **Parallel What-If Sandbox**: Ask the Agent to fork any decision into an isolated SQLite-only `what-if/*` branch to explore alternatives without touching mainline Markdown, then promote or discard with one click.
+- **On-Demand 2D / 2.5D / 3D Canvas & Plain Markdown**: Switch top-bar tabs (**Canvas | Chat | Docs**) anytime to audit causal chains visually across seven layouts and five themes, or inspect and edit the underlying plain Markdown files directly.
 
 ---
 
 ## Quick Start
 
-### 1. Download & Launch
+### 1. Download & Import a Local Folder
 
 Download the installer for your platform from [**Releases**](https://github.com/vzt7/keystave/releases):
 
@@ -48,24 +48,30 @@ Download the installer for your platform from [**Releases**](https://github.com/
 - **Windows**: `Keystave_<version>_x64-setup.exe` / `.msi` (x64) or `Keystave_<version>_arm64-setup.exe` (ARM64)
 - **Linux**: `.deb` or `.rpm` (`x86_64` and `ARM64`)
 
-Open **Keystave**. On first launch, choose an existing notes folder or create a new project folder—Keystave mounts it in place (`<project_dir>/.keystave/`), with no account, cloud sign-in, or external database required.
+Open **Keystave** and choose an existing notes folder or create a new directory. Keystave mounts it zero-copy (`<project_dir>/.keystave/`) with no account, cloud sync, or external database required, and opens directly into the **Chat** stage.
 
-### 2. Create a Project & Capture Reasoning
+### 2. Activate Your Agent (Core Step)
 
-1. **Open or create a project folder**: Click **`+`** in the top bar to pick any local directory. Existing notes folders mount zero-copy as `sources/` without copying files; empty folders initialize with a scenario preset (general notes, architecture & incident review, research, strategy, or worldbuilding).
-2. **Write in three tiers**: Organize raw notes and nested subfolders directly in `<project_dir>/` (`sources/`), map facts, hypotheses, and decisions in `.keystave/cases/`, and distill lasting takeaways into `.keystave/principles/`.
-3. **Explore across space and time**: Toggle between the **Spatial Canvas** (`2D` / `2.5D` / `3D`) and the **Document Editor** (`⌘\` / `Ctrl+\`), drag the bottom **Timeline** to inspect what was known on any past date, or fork any card into a **`what-if/*`** sandbox branch to compare alternatives before committing.
+The **Chat** launchpad presents two equal paths side by side—activate either (or both):
 
-### 3. Connect Your AI Agent (Optional)
+- **Built-in Agent (In-App Chat)**: If Ollama or LM Studio is running locally, Keystave detects it for 1-click activation. Otherwise pick a provider preset (`OpenAI-Compatible`, `OpenAI`, or `Anthropic`), paste your API key (stored strictly in local `0600 ~/.keystave/config.toml`), and click **Save & Activate Built-in Agent**.
+- **External Agent (MCP)**: Copy the 1-click setup snippet for **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, or **Pi**, click **Write `AGENTS.md` / `CLAUDE.md` / Cursor Rule** to inject Keystave's project rules directly into your folder, and monitor live writes in the **Activity** view.
 
-- **External Coding & Research Agents (MCP)**: Open **Settings → MCP Integration** (or click **Copy MCP Config** in the system tray menu) to copy a one-click configuration for **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, or **Pi**, regulated by your write permission (`allow_writes`, `confirm_writes`, or `read_only`). Copy **Project rules** from the same tab into your project's `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/keystave.mdc` so agents automatically recall prior decisions and record new ones. Closing the main window releases UI memory while keeping MCP active in the system tray.
-- **Built-in Assistant (BYOK or Local Models)**: Press `⌘K` (`Ctrl+K`) to open the assistant panel, then configure **Settings → AI Model** with your own API key (OpenAI, Anthropic, or any OpenAI-compatible provider) or a local Ollama / LM Studio endpoint.
+### 3. Let Your Agent Digest the Project & Start Conversing
+
+- **Imported an existing notes folder?** Click **Scan All Notes & Propose Plan** (or check specific priority files first). The Agent runs a strictly read-only scan via `keystave_overview`, `keystave_list_sources`, and `keystave_read_document`, presents a proposed topic plan, and writes structured nodes into `.keystave/cases/` only after you click **Confirm Plan & Start Extraction**.
+- **Started an empty project?** Click **Start 3-Question Kickoff** so the Agent interviews you based on your project mode and drafts your initial causal graph for confirmation.
+- **Day-to-day**: Just talk to the Agent—ask why an earlier decision was made, log new findings, flag contradictions, compare `what-if/*` options, or distill recurring lessons into `principles/`. Every write is recorded and undoable.
+
+### 4. Inspect on the Canvas & Docs Whenever You Need
+
+Use the top bar (**Canvas | Chat | Docs**) or click any `#node-id`, `@YYYY-MM-DD`, `what-if/<slug>`, or file chip inside an Agent reply to jump straight to the **Spatial Canvas** (`2D` / `2.5D` / `3D`, Timeline scrubber, What-If dock) or the **Markdown Editor** (`⌘\` / `Ctrl+\`).
 
 ---
 
-## Markdown Format at a Glance
+## Under the Hood: Plain Markdown Maintained by Your Agent
 
-Cases live in `cases/<slug>.md` as standard Markdown lists with lightweight inline tags and indented causal links:
+You don't need to write Keystave's causal syntax by hand—your Agent maintains it for you in plain local Markdown under `.keystave/cases/<slug>.md`, so everything stays human-readable, Git-friendly, and inspectable in any editor:
 
 ```markdown
 ---
@@ -86,10 +92,10 @@ status: "active"
   - <- causes: #i-201
 ```
 
-- **Node tags**: `[fact]`, `[note]`, `[idea]`, `[decision]`, `[principle]` and each mode's own tags (such as `[决议]` or `[canon]`); any other `[tag]` is mapped to one of the five layers.
-- **Modifiers** in parentheses: `folded`, `recorded @date` (when the vault learned it, if different from the event date), `falsified @date`, `stale`, `revalidated @date`. Keystave writes them for you.
-- **Positive links**: `<- causes`, `<- supports`, `<- depends_on`, `-> links`
-- **Negative links**: `! falsifies` (marks target `falsified` and cascades `stale` downstream), `! supersedes`
+- **Three tiers**: Free-form notes stay in place in `<project_dir>/` (`sources/`), structured causal nodes live in `.keystave/cases/`, and reusable rules live in `.keystave/principles/`.
+- **Node layers**: `[fact]`, `[note]`, `[idea]`, `[decision]`, `[principle]` and domain-mode tags (such as `[决议]` or `[canon]`).
+- **Bi-temporal modifiers**: `folded`, `recorded @date`, `falsified @date`, `stale`, `revalidated @date`.
+- **Polarized links**: Positive (`<- causes`, `<- supports`, `<- depends_on`, `-> links`) and negative (`! falsifies`, `! supersedes`).
 
 ---
 

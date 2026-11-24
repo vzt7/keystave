@@ -55,7 +55,7 @@ Open **Keystave** and choose an existing notes folder or create a new directory.
 The **Chat** launchpad presents two equal paths side by side—activate either (or both):
 
 - **Built-in Agent (In-App Chat)**: If Ollama or LM Studio is running locally, Keystave detects it for 1-click activation. Otherwise pick a provider preset (`OpenAI-Compatible`, `OpenAI`, or `Anthropic`), paste your API key (stored strictly in local `0600 ~/.keystave/config.toml`), and click **Save & Activate Built-in Agent**.
-- **External Agent (MCP)**: Copy the 1-click setup snippet for **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, or **Pi**, click **Write `AGENTS.md` / `CLAUDE.md` / Cursor Rule** to inject Keystave's project rules directly into your folder, and monitor live writes in the **Activity** view.
+- **External Agent (MCP)**: Copy the setup snippet for **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, or **Pi**, click **`AGENTS.md` / `CLAUDE.md` / Cursor Rule** (confirmed via popover) to inject Keystave's project rules into your folder, and monitor live writes in the **Activity** view.
 
 ### 3. Let Your Agent Digest the Project & Start Conversing
 
@@ -65,7 +65,7 @@ The **Chat** launchpad presents two equal paths side by side—activate either (
 
 ### 4. Inspect on the Canvas & Docs Whenever You Need
 
-Use the top bar (**Canvas | Chat | Docs**) or click any `#node-id`, `@YYYY-MM-DD`, `what-if/<slug>`, or file chip inside an Agent reply to jump straight to the **Spatial Canvas** (`2D` / `2.5D` / `3D`, Timeline scrubber, What-If dock) or the **Markdown Editor** (`⌘\` / `Ctrl+\`).
+Use the top bar (**Canvas | Chat**), the drawer switch (**Copilot | Docs**), or click any `#node-id`, `@YYYY-MM-DD`, `what-if/<slug>`, or file chip inside an Agent reply to jump straight to the **Spatial Canvas** (`2D` / `2.5D` / `3D`, Timeline scrubber, What-If dock) or the **Markdown Editor**.
 
 ---
 

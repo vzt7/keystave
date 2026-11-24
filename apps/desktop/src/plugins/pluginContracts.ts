@@ -75,8 +75,8 @@ export const CORE_STATIC_TABS: Readonly<
     { id: "what-if", order: 20 },
   ],
   "rightDrawer.tab": [
-    { id: "doc", order: 10 },
-    { id: "agent", order: 20 },
+    { id: "agent", order: 10 },
+    { id: "doc", order: 20 },
   ],
 };
 

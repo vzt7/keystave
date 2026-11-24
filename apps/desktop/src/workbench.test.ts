@@ -154,20 +154,18 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes("ks-left-sidebar"));
   assert.ok(html.includes("ks-graph-pane"));
 
-  // 1. Unified 3-Tab Stage Toggle (Canvas | Chat (default) | Docs), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
+  // 1. Unified 2-Tab Stage Toggle (Canvas | Chat (default)), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
   assert.ok(html.includes('id="brand-logo"'));
   assert.ok(html.includes("Keystave"));
   assert.ok(html.includes('data-active-stage-tab="agent"'));
   assert.ok(html.includes('data-stage-toggle="canvas"'));
   assert.ok(html.includes('data-stage-toggle="agent"'));
-  assert.ok(html.includes('data-stage-toggle="preview"'));
+  assert.equal(html.includes('id="stage-toggle-preview"'), false, "Top bar Docs tab is removed");
   assert.ok(html.includes('<span data-i18n="top.stageCanvas">画布</span>'));
   assert.ok(html.includes('<span data-i18n="top.stageAgent">对话</span>'));
-  assert.ok(html.includes('<span data-i18n="top.stagePreview">文档</span>'));
   assert.ok(
-    html.indexOf('id="stage-toggle-canvas"') < html.indexOf('id="stage-toggle-agent"') &&
-      html.indexOf('id="stage-toggle-agent"') < html.indexOf('id="stage-toggle-preview"'),
-    "Stage tabs must be ordered: 画布 | 对话 | 文档",
+    html.indexOf('id="stage-toggle-canvas"') < html.indexOf('id="stage-toggle-agent"'),
+    "Stage tabs must be ordered: 画布 | 对话",
   );
   assert.equal(html.includes('id="open-cmdk-btn"'), false);
   assert.ok(html.includes('id="save-status-badge"'));
@@ -225,9 +223,19 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-active-reclick="reset-positions"'));
   assert.equal(html.includes("canvas-node-inspector"), false);
 
-  // 6. Docked Right-Container AI Agent Panel (`文档 | 助理`, Agent-first default) & External MCP Activity / Settings
+  // 6. Docked Right-Container AI Agent Panel (`助理 | 文档`, Agent-first default) & External MCP Activity / Settings
   assert.ok(html.includes('data-right-view="agent"'));
   assert.ok(html.includes('data-right-view-btn="agent"'));
+  assert.ok(html.includes('data-right-view-btn="doc"'));
+  assert.ok(
+    html.indexOf('data-right-view-btn="agent"') < html.indexOf('data-right-view-btn="doc"'),
+    "Drawer tabs must be ordered: 助理 | 文档",
+  );
+  assert.ok(html.includes('class="ap-subview-slider"'));
+  assert.ok(html.includes('class="ap-quick-provider-slider"'));
+  assert.ok(html.includes('id="project-rules-confirm-popover"'));
+  assert.equal(html.includes('class="ap-rule-dot"'), false, "no green rule dots");
+  assert.equal(html.includes('class="ap-launchpad-dot'), false, "no launchpad header dots");
   assert.ok(html.includes('data-drawer-rest="tucked-ghosted"'));
   assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
   assert.ok(html.includes('class="drawer-seg-slider"'));

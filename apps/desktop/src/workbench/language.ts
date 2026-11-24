@@ -9,7 +9,11 @@ import { isReactOwned } from "./core/islands.ts";
 import { wb } from "./core/state.ts";
 import type { LangCode } from "./core/types.ts";
 import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
-import { syncDrawerViewSegSlider, syncRightDrawerToggleBtn } from "./drawer/rightDrawer.ts";
+import {
+  syncAgentSubviewSlider,
+  syncDrawerViewSegSlider,
+  syncRightDrawerToggleBtn,
+} from "./drawer/rightDrawer.ts";
 import { renderSourceAndProvenanceBar } from "./editor/sourceCitations.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncPluginAgentToolsToPiRuntime } from "./pluginHostBootstrap.ts";
@@ -95,6 +99,7 @@ export function applyLanguage(lang: LangCode) {
   renderSettingsPluginsManager();
   refreshAllCustomSelects();
   syncDrawerViewSegSlider(false);
+  syncAgentSubviewSlider();
   syncBottomDockTabSlider(false);
   hooks.syncCanvasViewState();
 }

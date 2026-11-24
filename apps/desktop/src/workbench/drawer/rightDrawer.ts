@@ -359,6 +359,29 @@ export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
   }
 }
 
+export function syncAgentSubviewSlider() {
+  if (typeof document === "undefined") return;
+  const segEl =
+    document.getElementById("agent-subview-seg") ??
+    document.querySelector<HTMLElement>(".ap-subview-seg");
+  if (!segEl) return;
+  const buttons = Array.from(segEl.querySelectorAll<HTMLElement>("button[data-agent-subview-btn]"));
+  if (buttons.length === 0) return;
+  let activeIdx = buttons.findIndex((b) => b.classList.contains("active"));
+  if (activeIdx < 0) activeIdx = 0;
+  const style = computeDrawerSegSliderStyle(
+    activeIdx,
+    buttons.map((b) => ({
+      offsetLeft: b.offsetLeft,
+      offsetWidth: b.offsetWidth,
+    })),
+  );
+  if (style && style.widthPx > 0) {
+    segEl.style.setProperty("--subview-slider-w", `${style.widthPx}px`);
+    segEl.style.setProperty("--subview-slider-x", `${style.translateXPx}px`);
+  }
+}
+
 export function setRightPanelView(view: RightPanelView) {
   const prevView = wb.rightPanelView;
   wb.rightPanelView = view;
@@ -387,19 +410,20 @@ export function setRightPanelView(view: RightPanelView) {
     // changed while hidden; clearing it here rebuilt the feed and jumped it to the bottom.
     wb.agentContextSignature = "";
     hooks.renderAgentPanel();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => syncAgentSubviewSlider());
+    }
   } else if (view === "doc") {
-    requestAnimationFrame(() => wb.editorView?.requestMeasure());
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => wb.editorView?.requestMeasure());
+    }
   }
 }
 
 export function syncStageToggleButtons() {
   if (typeof document === "undefined") return;
-  const activeStageTab: "canvas" | "agent" | "preview" =
-    wb.activeStageMode === "canvas"
-      ? "canvas"
-      : wb.rightPanelView === "agent"
-        ? "agent"
-        : "preview";
+  const activeStageTab: "canvas" | "agent" =
+    wb.activeStageMode === "canvas" ? "canvas" : "agent";
   document
     .getElementById("stage-mode-segmented")
     ?.setAttribute("data-active-stage-tab", activeStageTab);
@@ -409,9 +433,6 @@ export function syncStageToggleButtons() {
   document
     .getElementById("stage-toggle-agent")
     ?.classList.toggle("active", activeStageTab === "agent");
-  document
-    .getElementById("stage-toggle-preview")
-    ?.classList.toggle("active", activeStageTab === "preview");
   document.querySelectorAll<HTMLElement>(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
     const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
     tabEl.classList.toggle("active", wb.sidebarPinnedOpen && tabId === wb.activeSidebarTab);

@@ -157,10 +157,9 @@ export function wireToolbarControls(): void {
     };
   }
 
-  // Unified 3-Tab Stage Mode Toggle (Canvas | Chat | Docs)
+  // Unified 2-Tab Stage Mode Toggle (Canvas | Chat)
   const stageBtnCanvas = document.getElementById("stage-toggle-canvas");
   const stageBtnAgent = document.getElementById("stage-toggle-agent");
-  const stageBtnPreview = document.getElementById("stage-toggle-preview");
   if (stageBtnCanvas) {
     stageBtnCanvas.onclick = () => {
       setStageMode("canvas");
@@ -171,12 +170,6 @@ export function wireToolbarControls(): void {
       setRightPanelView("agent");
       setStageMode("preview");
       setAgentSubView("chat");
-    };
-  }
-  if (stageBtnPreview) {
-    stageBtnPreview.onclick = () => {
-      setRightPanelView("doc");
-      setStageMode("preview");
     };
   }
 

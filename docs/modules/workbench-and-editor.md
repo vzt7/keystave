@@ -27,7 +27,7 @@ When `callIpc` receives a new snapshot, it updates `wb.SNAP` and `hudStore`, the
 
 A 44px three-track grid (`data-tauri-drag-region="deep"`, no `#branch-select` or `#top-undo-btn`):
 - **Left**: `#brand-logo`, `#project-select` (`path_missing` entries open `#relocate-project-modal`, else `switch_project`), `#new-project-btn`, and `#save-status-badge` (`synced | syncing | editing`).
-- **Center**: `#stage-mode-segmented` (`#stage-toggle-canvas` | `#stage-toggle-agent` *(default)* | `#stage-toggle-preview`, `Cmd+\`), keeping the same underlying layout shell while defaulting to the full-stage Agent chat view and treating Canvas and Docs as secondary inspection lenses.
+- **Center**: `#stage-mode-segmented` (`#stage-toggle-canvas` | `#stage-toggle-agent` *(default)*, `Cmd+\`), a unified two-tab segmented track keeping the same layout shell while defaulting to the full-stage Agent chat view and treating Canvas as a secondary inspection lens.
 - **Right**: `#top-open-target-split` (`#top-reveal-project-btn` + `#top-open-target-menu-btn` via `#ks-open-target-portal`, remembering the last non-IDE app from `list_open_targets` / `open_project_with_target` + Copy Path) and `#toggle-right-drawer-btn`. Portals mount on `document.body` so `.ks-topbar` overflow never clips them ([PIT-03](../lessons/pitfalls.md)).
 
 ### 2.2 Ribbon & Left Sidebar (`#ks-ribbon` + `aside#ks-sidebar`)
@@ -68,7 +68,7 @@ Panel behaviors:
 - **Width cap & transition hold (`drawerModel.ts`, `drawerMetrics.ts`, `rightDrawer.ts`)**: Default `560px` (`300..920px`), capped by `resolveCanvasDrawerMaxWidth = max(300, min(920, round(0.72 × stage), round(stage − pinnedSidebar − 280)))` so the canvas keeps ≥ `CANVAS_MIN_VISIBLE_WIDTH` (`280px`) for its toolbar ([PIT-29](../lessons/pitfalls.md)). Every state change goes through `applyRightDrawerState`, arming `wb.drawerTransitionHoldUntilMs` (`+260ms`) so the canvas skips intermediate framebuffer resizes ([PIT-44](../lessons/pitfalls.md)).
 - **`temporary` vs `pinned` (`stepRightDrawerState`)**: `#toggle-right-drawer-btn` cycles `closed → temporary → pinned → closed` (hovering over closed previews `data-drawer-hover="true"`; clicking inside settles as `temporary`). Programmatic `expandRightDrawer` opens `temporary` by default and never downgrades an open `pinned` drawer.
   - **Dismissal ([PIT-12](../lessons/pitfalls.md))**: A `temporary` drawer closes on `Esc`, grip click, width drag `< 300px` (reopening past `360px` in the same drag), and capture-phase mousedown outside `DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT` (`documentDrawer.ts`: exempting `#ks-react-portal`, select/autocomplete/context/extract/conversation portals, modals, sidebar rows, dock, toolbar, overview cards). A `pinned` drawer ignores those and stops resize at `300px`; `Cmd+K` / `Cmd+J` closes either mode when showing the assistant. Persisted in `keystave_right_drawer_state_v2`.
-- **Header views (`#drawer-view-seg`)**: Switches `doc`, `agent`, and plugin `rightDrawer.tab` views with measured `.drawer-seg-slider` (`computeDrawerSegSliderStyle`) and per-view `.drawer-head-actions`.
+- **Header views (`#drawer-view-seg`)**: Switches `agent` (`助理`, first), `doc` (`文档`, second), and plugin `rightDrawer.tab` views inside a unified recessed track with measured `.drawer-seg-slider` (`computeDrawerSegSliderStyle`) and per-view `.drawer-head-actions`.
 
 ### 4.2 Lossless Frontmatter, Live-Preview Pills & Autocomplete
 

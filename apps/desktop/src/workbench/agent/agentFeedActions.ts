@@ -34,13 +34,13 @@ import {
   executeWhatIfBranch,
   focusNodeFromAgent,
   openCanvasLensFromAgent,
+  requestWriteProjectRulesWithPopover,
   runAgentQuickSkill,
   runModeKickoffInterview,
   runOnboardingExecuteConfirmed,
   runOnboardingScanPlan,
   setAgentSubView,
   syncFollowSettingSelect,
-  writeProjectAgentRulesFromUi,
 } from "./agentSkills.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip } from "./agentTypes.ts";
 import { buildAgentNoteSource } from "./agentWriteModel.ts";
@@ -362,8 +362,9 @@ export async function onAgentActivityClick(ev: MouseEvent) {
   }
   const writeRuleBtn = target.closest<HTMLElement>("[data-act-write-rules]");
   if (writeRuleBtn) {
+    ev.stopPropagation();
     const ruleTarget = writeRuleBtn.dataset.actWriteRules ?? "";
-    if (ruleTarget) await writeProjectAgentRulesFromUi(ruleTarget);
+    if (ruleTarget) requestWriteProjectRulesWithPopover(writeRuleBtn, ruleTarget);
     return;
   }
   if (target.closest("#agent-activity-follow-btn")) {

@@ -7,6 +7,8 @@ import {
   buildModeKickoffInterviewPrompt,
   pickBestLocalRuntime,
   resolveProjectOnboardingState,
+  resolveProjectRuleTargetRelPath,
+  stepProjectRulesConfirmPopoverState,
 } from "./agentOnboardingModel.ts";
 
 test("resolveProjectOnboardingState classifies imported sources, empty kickoff, and populated projects", () => {
@@ -242,4 +244,59 @@ test("pickBestLocalRuntime picks the first reachable local server with models", 
     model: "qwen2.5-14b-instruct",
     models: ["qwen2.5-14b-instruct"],
   });
+});
+
+test("stepProjectRulesConfirmPopoverState gates 1-click project rules and local model activation behind explicit confirmation", () => {
+  assert.deepEqual(resolveProjectRuleTargetRelPath("agents_md"), {
+    target: "agents_md",
+    relPath: "AGENTS.md",
+  });
+  assert.deepEqual(resolveProjectRuleTargetRelPath("cursor_rule"), {
+    target: "cursor_rule",
+    relPath: ".cursor/rules/keystave.mdc",
+  });
+  assert.equal(resolveProjectRuleTargetRelPath("../evil"), null);
+
+  let state = stepProjectRulesConfirmPopoverState(
+    { isOpen: false, actionKey: null, payload: null },
+    {
+      type: "toggle",
+      actionKey: "rules:agents_md",
+      payload: {
+        kind: "write_project_rules",
+        target: "agents_md",
+        relPath: "AGENTS.md",
+        exists: true,
+        hasRules: false,
+      },
+    },
+  );
+  assert.equal(state.isOpen, true);
+  assert.equal(state.actionKey, "rules:agents_md");
+  assert.equal(state.payload?.kind, "write_project_rules");
+
+  // Re-clicking the same trigger toggles closed; clicking a different rule switches target in place.
+  const toggledClosed = stepProjectRulesConfirmPopoverState(state, {
+    type: "toggle",
+    actionKey: "rules:agents_md",
+    payload: state.payload!,
+  });
+  assert.equal(toggledClosed.isOpen, false);
+
+  state = stepProjectRulesConfirmPopoverState(state, {
+    type: "toggle",
+    actionKey: "rules:claude_md",
+    payload: {
+      kind: "write_project_rules",
+      target: "claude_md",
+      relPath: "CLAUDE.md",
+      exists: false,
+      hasRules: false,
+    },
+  });
+  assert.equal(state.isOpen, true);
+  assert.equal(state.actionKey, "rules:claude_md");
+
+  state = stepProjectRulesConfirmPopoverState(state, { type: "confirm" });
+  assert.equal(state.isOpen, false);
 });

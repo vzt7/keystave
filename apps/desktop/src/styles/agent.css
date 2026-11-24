@@ -1380,43 +1380,45 @@
   .ap-hijack-sheet {
     margin: auto 0;
     width: 100%;
-    max-width: 920px;
+    max-width: 880px;
     align-self: center;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
   .ap-launchpad-project-chip {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 8px;
-    border-radius: 6px;
-    border: 1px solid #262522;
-    background: #111116;
-    color: #d4d2ca;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #70707c;
     font-family: var(--font-mono);
     font-size: 11px;
   }
   .ap-launchpad-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-    gap: 14px;
+    gap: 24px 32px;
     align-items: stretch;
+    margin-top: 4px;
+    padding-top: 18px;
+    border-top: 1px solid #1c1c23;
   }
   .ap-launchpad-card {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 16px 18px;
-    border-radius: 10px;
-    border: 1px solid #1f1f27;
-    background: #0b0b10;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
     min-width: 0;
   }
   .ap-launchpad-card-head {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
@@ -1424,39 +1426,24 @@
   .ap-launchpad-card-title {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     font-size: 13.5px;
     font-weight: 600;
     color: #f4f4f8;
-  }
-  .ap-launchpad-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: #f59e0b;
-  }
-  .ap-launchpad-dot.is-builtin {
-    background: #6d9df5;
-  }
-  .ap-launchpad-dot.is-mcp {
-    background: #10b981;
   }
   .ap-launchpad-tag {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 2px 7px;
-    border-radius: 5px;
-    border: 1px solid #24242f;
-    background: #121218;
-    color: #9696a3;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #70707c;
     font-size: 11px;
     font-family: var(--font-mono);
   }
   .ap-launchpad-tag.is-connected {
-    border-color: rgba(16, 185, 129, 0.32);
-    color: #10b981;
+    color: #d4d4df;
   }
   .ap-launchpad-card-desc {
     margin: 0;
@@ -1469,26 +1456,55 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 9px 11px;
-    border-radius: 8px;
-    border: 1px solid rgba(16, 185, 129, 0.28);
-    background: rgba(16, 185, 129, 0.06);
+    padding: 0 0 10px;
+    border: none;
+    border-bottom: 1px solid #1c1c23;
+    border-radius: 0;
+    background: transparent;
     font-size: 12px;
-    color: #d4d2ca;
+    color: #c8c8d4;
   }
   .ap-launchpad-local-banner[hidden] {
     display: none;
   }
   .ap-quick-provider-row {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
+    align-items: center;
+    padding: 2px;
+    gap: 0;
+    border-radius: 7px;
+    background: #060608;
+    border: 1px solid #1c1c23;
+  }
+  .ap-quick-provider-slider {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc((100% - 4px) / 3);
+    border-radius: 5px;
+    background: #181820;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .ap-quick-provider-row[data-active-quick-provider="openai"] .ap-quick-provider-slider {
+    transform: translate3d(100%, 0, 0);
+  }
+  .ap-quick-provider-row[data-active-quick-provider="anthropic"] .ap-quick-provider-slider {
+    transform: translate3d(200%, 0, 0);
   }
   .ap-quick-provider-btn {
-    padding: 6px 8px;
-    border-radius: 6px;
-    border: 1px solid #1f1f27;
-    background: #09090d;
+    position: relative;
+    z-index: 1;
+    padding: 5.5px 8px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
     color: #9696a3;
     font-size: 11.5px;
     font-weight: 500;
@@ -1497,16 +1513,15 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+    transition: color 0.16s ease;
   }
-  .ap-quick-provider-btn:hover {
-    color: #f4f4f8;
-    border-color: #30303d;
+  .ap-quick-provider-btn:hover:not(.active) {
+    color: #d4d4df;
   }
   .ap-quick-provider-btn.active {
-    background: #171720;
-    border-color: #363430;
-    color: #faf9f5;
+    background: transparent;
+    border-color: transparent;
+    color: #f4f4f8;
     font-weight: 600;
   }
   .ap-quick-form {
@@ -1526,7 +1541,7 @@
     box-sizing: border-box;
     padding: 7px 10px;
     border-radius: 6px;
-    border: 1px solid #24242e;
+    border: 1px solid #1e1e26;
     background: #060608;
     color: #f4f4f8;
     font-family: var(--font-mono);
@@ -1535,7 +1550,7 @@
     transition: border-color 0.15s ease;
   }
   .ap-quick-field input:focus {
-    border-color: #4b4b5c;
+    border-color: #3a3a4a;
   }
   .ap-quick-status {
     min-height: 16px;
@@ -1543,8 +1558,11 @@
     color: #9696a3;
     line-height: 1.45;
   }
+  .ap-quick-status:empty {
+    display: none;
+  }
   .ap-quick-status[data-state="ok"] {
-    color: #10b981;
+    color: #d4d4df;
   }
   .ap-quick-status[data-state="error"] {
     color: #f43f5e;
@@ -1553,8 +1571,8 @@
     display: flex;
     flex-direction: column;
     gap: 7px;
-    padding-top: 4px;
-    border-top: 1px solid #1a1a22;
+    padding-top: 10px;
+    border-top: 1px solid #1c1c23;
   }
   .ap-launchpad-rules-label {
     font-size: 11.5px;
@@ -1568,20 +1586,16 @@
   .ap-rule-write-btn {
     font-size: 11.5px;
     padding: 4px 9px;
-  }
-  .ap-rule-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #52525b;
-    flex-shrink: 0;
-  }
-  .ap-rule-write-btn[data-installed="true"] .ap-rule-dot {
-    background: #10b981;
+    font-family: var(--font-mono);
   }
   .ap-rule-write-btn[data-installed="true"] {
-    border-color: rgba(16, 185, 129, 0.32);
-    color: #d4d2ca;
+    border-color: #30303d;
+    color: #f4f4f8;
+  }
+  .ap-rule-write-btn[data-confirm-active="true"] {
+    background: #242320;
+    border-color: #363430;
+    color: #faf9f5;
   }
   .ap-launchpad-card-foot {
     margin-top: auto;
@@ -1596,37 +1610,27 @@
     padding: 7px 14px;
     font-size: 12px;
   }
-  /* ── Post-Import Guided Onboarding Card (inside #agent-chat-feed empty state) ── */
+  /* ── Post-Import Guided Onboarding (flat Editorial surface inside #agent-chat-feed empty state) ── */
   .ap-onboard-card {
     width: 100%;
-    max-width: 680px;
+    max-width: 640px;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 18px 20px;
-    border-radius: 10px;
-    border: 1px solid #22222c;
-    background: #0d0d13;
+    gap: 10px;
+    padding: 4px 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
     text-align: left;
   }
   .ap-onboard-badge {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-family: var(--font-mono);
-    color: #a1a1aa;
-  }
-  .ap-onboard-badge i {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #818cf8;
-    flex-shrink: 0;
-  }
-  .ap-onboard-badge.is-empty i {
-    background: #10b981;
+    color: #70707c;
   }
   .ap-onboard-title {
     font-family: var(--font-display);
@@ -1643,37 +1647,37 @@
   }
   .ap-onboard-source-hint {
     font-size: 11.5px;
-    color: #8b8b98;
+    color: #70707c;
   }
   .ap-onboard-source-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 6px;
-    max-height: 184px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    max-height: 196px;
     overflow-y: auto;
+    border-top: 1px solid #1c1c23;
   }
   .ap-onboard-source-item {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 6px 9px;
-    border-radius: 6px;
-    border: 1px solid #1e1e27;
-    background: #09090d;
-    color: #d4d2ca;
-    font-size: 11.5px;
+    gap: 8px;
+    padding: 7px 4px;
+    border: none;
+    border-bottom: 1px solid #1c1c23;
+    border-radius: 0;
+    background: transparent;
+    color: #c8c8d4;
+    font-size: 12px;
     font-family: var(--font-mono);
     cursor: pointer;
     min-width: 0;
-    transition: border-color 0.14s ease, background 0.14s ease;
+    transition: color 0.14s ease, background 0.14s ease;
   }
   .ap-onboard-source-item:hover {
-    border-color: #343442;
-    background: #121219;
+    background: rgba(255, 255, 255, 0.03);
+    color: #faf9f5;
   }
   .ap-onboard-source-item.is-selected {
-    border-color: rgba(129, 140, 248, 0.45);
-    background: rgba(129, 140, 248, 0.08);
     color: #faf9f5;
   }
   .ap-onboard-source-item input {
@@ -1692,7 +1696,7 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    padding-top: 4px;
+    padding-top: 6px;
   }
   .ap-activity-onboard-bar {
     display: flex;
@@ -1700,11 +1704,12 @@
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 9px 11px;
+    padding: 6px 2px 10px;
     margin-bottom: 8px;
-    border-radius: 8px;
-    border: 1px solid #1e1e27;
-    background: #0b0b10;
+    border: none;
+    border-bottom: 1px solid #1c1c23;
+    border-radius: 0;
+    background: transparent;
     font-size: 11.5px;
     color: #9696a3;
   }
@@ -1728,60 +1733,53 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
-    color: #9696a3;
-  }
-  .ap-hijack-status-tag::before {
-    content: "";
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #f59e0b;
-    flex-shrink: 0;
+    font-size: 11.5px;
+    color: #70707c;
   }
   .ap-hijack-title {
-    margin-top: 4px;
+    margin-top: 2px;
     font-family: var(--font-display);
-    font-size: 15px;
+    font-size: 15.5px;
     font-weight: 600;
     letter-spacing: -0.2px;
     color: #f4f4f8;
     line-height: 1.38;
   }
   .ap-hijack-desc {
-    font-size: 12px;
+    font-size: 12.5px;
     color: #9696a3;
     line-height: 1.55;
   }
 
-  /* ── Hijack Tool Tabs Switcher & Distinct Panels ── */
+  /* ── Hijack Tool Tabs Switcher (Unified Track + Sliding Pill) & Flat Panels ── */
   .ap-hijack-tabs {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 3px;
-    background: #09090d;
+    gap: 0;
+    padding: 2px;
+    background: #060608;
     border: 1px solid rgba(255, 255, 255, 0.045);
-    border-radius: 8px;
+    border-radius: 7px;
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    margin-top: 4px;
+    margin-top: 2px;
   }
   .ap-hijack-tabs::-webkit-scrollbar {
     display: none;
   }
   .ap-hijack-tab-slider {
     position: absolute;
-    top: 3px;
-    bottom: 3px;
+    top: 2px;
+    bottom: 2px;
     left: 0;
     width: var(--hijack-tab-w, 0px);
-    transform: translate3d(var(--hijack-tab-x, 3px), 0, 0);
-    border-radius: 6px;
+    transform: translate3d(var(--hijack-tab-x, 2px), 0, 0);
+    border-radius: 5px;
     background: #181820;
-    border: 1px solid rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
     opacity: 0;
     transition:
       transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
@@ -1799,8 +1797,8 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 11px;
-    border-radius: 6px;
+    padding: 5px 10px;
+    border-radius: 5px;
     border: 1px solid transparent;
     background: transparent;
     color: #9696a3;
@@ -1810,17 +1808,15 @@
     cursor: pointer;
     white-space: nowrap;
     transition:
-      background 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-      color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.18s ease,
       transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
     flex-shrink: 0;
   }
   .ap-hijack-tab-btn:active {
-    transform: scale(0.97);
+    transform: scale(0.98);
   }
   .ap-hijack-tab-btn:hover:not(.active) {
-    background: rgba(255, 255, 255, 0.04);
+    background: transparent;
     color: #d4d4df;
   }
   .ap-hijack-tab-btn.active {
@@ -1829,7 +1825,7 @@
   }
   .ap-hijack-tabs:not([data-slider-ready="true"]) .ap-hijack-tab-btn.active {
     background: #181820;
-    border-color: rgba(255, 255, 255, 0.055);
+    border-color: rgba(255, 255, 255, 0.06);
   }
   .ap-hijack-panels {
     display: flex;
@@ -1840,12 +1836,12 @@
   .ap-hijack-panel {
     display: none;
     flex-direction: column;
-    gap: 12px;
-    background: #0f0f14;
+    gap: 8px;
+    background: transparent;
     border: none;
-    border-radius: 10px;
-    padding: 16px 18px;
-    animation: apPanelFadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    border-radius: 0;
+    padding: 4px 0 2px;
+    animation: apPanelFadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ap-hijack-panel.active {
     display: flex;
@@ -1862,34 +1858,18 @@
   }
   .ap-hijack-panel-meta {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    align-items: baseline;
+    gap: 6px;
     min-width: 0;
+    flex-wrap: wrap;
   }
   .ap-hijack-panel-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 13.5px;
-    font-weight: 600;
-    color: #f4f4f8;
-    line-height: 1.35;
-  }
-  .ap-hijack-panel-name i {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #10b981;
-    display: inline-block;
-    flex-shrink: 0;
+    display: none;
   }
   .ap-hijack-panel-hint {
-    font-size: 12px;
-    color: #9696a3;
+    font-size: 11.5px;
+    color: #8b8b98;
     line-height: 1.5;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .ap-hijack-cmd-row {
     display: flex;
@@ -1925,7 +1905,7 @@
     font-size: 11.5px;
     color: #d4d4df;
     background: #060608;
-    border: none;
+    border: 1px solid #1e1e26;
     border-radius: 7px;
     padding: 0 12px;
     overflow-x: auto;

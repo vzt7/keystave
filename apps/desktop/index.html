@@ -28,7 +28,7 @@
       </span>
     </div>
 
-    <!-- Center Segmented Toggle: Canvas | Chat (Default) | Docs -->
+    <!-- Center Segmented Toggle: Canvas | Chat (Default) -->
     <div class="topbar-center">
       <div class="stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="agent">
         <span class="stage-seg-slider" aria-hidden="true"></span>
@@ -39,10 +39,6 @@
         <button class="stage-seg-btn active" id="stage-toggle-agent" data-stage="agent" data-stage-toggle="agent" title="对话 (⌘K)">
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg>
           <span data-i18n="top.stageAgent">对话</span>
-        </button>
-        <button class="stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview" title="文档 (⌘\)">
-          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
-          <span data-i18n="top.stagePreview">文档</span>
         </button>
       </div>
     </div>
@@ -509,22 +505,23 @@
       </section>
 
       <!-- Layer B: Right Content-Area Drawer (occupies real width 300-920px in Canvas mode, default 560px; full-bleed in Agent Focus / Doc Preview mode).
-           Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
+           Hosts two views behind one segmented switch: 助理 (docked Agent panel) | 文档 (pure document container). -->
       <section class="ks-editor-pane canvas-doc-drawer" id="ks-editor-pane" data-drawer-state="expanded" data-drawer-expand-mode="temporary" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="agent">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" id="drawer-view-seg" role="tablist" aria-label="Right panel view" data-overflow-x="scroll-hidden">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
-            <button type="button" class="drawer-seg-btn" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg><span data-i18n="panel.agent">助理</span></button>
+            <button type="button" class="drawer-seg-btn" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
           </div>
-          <div class="drawer-head-actions" data-for="doc"></div>
           <div class="drawer-head-actions active" data-for="agent">
-            <div class="ap-subview-seg" role="tablist">
+            <div class="ap-subview-seg" id="agent-subview-seg" role="tablist" data-active-subview="chat">
+              <span class="ap-subview-slider" aria-hidden="true"></span>
               <button type="button" class="active" data-agent-subview-btn="chat"><span data-i18n="agent.chat">对话</span></button>
               <button type="button" data-agent-subview-btn="activity"><span data-i18n="agent.activity">活动</span><span class="ap-unread" id="agent-activity-unread"></span></button>
             </div>
           </div>
+          <div class="drawer-head-actions" data-for="doc"></div>
         </header>
 
         <div class="drawer-full-body">
@@ -587,20 +584,18 @@
                   <!-- Track A: Built-in Agent (In-App Direct Chat) -->
                   <div class="ap-launchpad-card" id="agent-launchpad-builtin-card">
                     <div class="ap-launchpad-card-head">
-                      <span class="ap-launchpad-card-title">
-                        <i class="ap-launchpad-dot is-builtin"></i>
-                        <span data-i18n="agent.launchpadBuiltinTitle">内置 Agent</span>
-                      </span>
+                      <span class="ap-launchpad-card-title" data-i18n="agent.launchpadBuiltinTitle">内置 Agent</span>
                       <span class="ap-launchpad-tag" data-i18n="agent.launchpadBuiltinTag">应用内直接对话</span>
                     </div>
                     <p class="ap-launchpad-card-desc" data-i18n="agent.launchpadBuiltinDesc">填入 API Key 或连接本机 Ollama / LM Studio，直接在「对话」中梳理导入文档、追问决策与推演。</p>
 
                     <div class="ap-launchpad-local-banner" id="agent-launchpad-local-detect" hidden></div>
 
-                    <div class="ap-quick-provider-row" id="agent-quick-provider-row" role="tablist" aria-label="Built-in Provider">
-                      <button type="button" class="ap-quick-provider-btn active" data-quick-provider="openai-compatible" data-i18n="settings.providerCompatTitle">OpenAI 兼容服务</button>
-                      <button type="button" class="ap-quick-provider-btn" data-quick-provider="openai" data-i18n="settings.providerOpenaiTitle">OpenAI</button>
-                      <button type="button" class="ap-quick-provider-btn" data-quick-provider="anthropic" data-i18n="settings.providerAnthropicTitle">Anthropic</button>
+                    <div class="ap-quick-provider-row" id="agent-quick-provider-row" role="tablist" aria-label="Built-in Provider" data-active-quick-provider="openai-compatible">
+                      <span class="ap-quick-provider-slider" aria-hidden="true"></span>
+                      <button type="button" class="ap-quick-provider-btn active" data-quick-provider="openai-compatible" role="tab" aria-selected="true" data-i18n="settings.providerCompatTitle">OpenAI 兼容服务</button>
+                      <button type="button" class="ap-quick-provider-btn" data-quick-provider="openai" role="tab" aria-selected="false" data-i18n="settings.providerOpenaiTitle">OpenAI</button>
+                      <button type="button" class="ap-quick-provider-btn" data-quick-provider="anthropic" role="tab" aria-selected="false" data-i18n="settings.providerAnthropicTitle">Anthropic</button>
                     </div>
 
                     <div class="ap-quick-form">
@@ -633,10 +628,7 @@
                   <!-- Track B: External Agent (MCP Protocol) -->
                   <div class="ap-launchpad-card" id="agent-launchpad-mcp-card">
                     <div class="ap-launchpad-card-head">
-                      <span class="ap-launchpad-card-title">
-                        <i class="ap-launchpad-dot is-mcp"></i>
-                        <span data-i18n="agent.launchpadMcpTitle">外部 Agent (MCP)</span>
-                      </span>
+                      <span class="ap-launchpad-card-title" data-i18n="agent.launchpadMcpTitle">外部 Agent (MCP)</span>
                       <span class="ap-launchpad-tag" id="agent-launchpad-mcp-status" data-i18n="agent.launchpadMcpTag">等待连接</span>
                     </div>
                     <p class="ap-launchpad-card-desc" data-i18n="agent.launchpadMcpDesc">将 Claude Code、Cursor、Codex CLI、OpenCode、DSH 或 Pi 接入工作区，并把项目规则一键写入当前目录。</p>
@@ -673,7 +665,7 @@
                       <!-- Tab 1: Prompt -->
                       <div class="ap-hijack-panel active" data-tool-panel="prompt" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span data-i18n="agent.toolPromptTitle">Prompt</span></span>
+                          <span class="ap-hijack-panel-name"><span data-i18n="agent.toolPromptTitle">Prompt</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolPromptHint">直接发送给你的 AI Agent，让其自动完成 Keystave MCP 接入</span>
                         </div>
                         <div class="ap-hijack-cmd-row">
@@ -688,7 +680,7 @@
                       <!-- Tab: Project rules (host-rendered, see keystave_core::agent_rules) -->
                       <div class="ap-hijack-panel" data-tool-panel="rules" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span data-i18n="agent.toolRules">项目规则</span></span>
+                          <span class="ap-hijack-panel-name"><span data-i18n="agent.toolRules">项目规则</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolRulesHint">写入或粘贴到项目的 AGENTS.md、CLAUDE.md 或 .cursor/rules，外部 Agent 每次对话都会照此检索与记录</span>
                         </div>
                         <div class="ap-hijack-cmd-row ap-hijack-cmd-row-block">
@@ -703,7 +695,7 @@
                       <!-- Tab 2: Claude Code -->
                       <div class="ap-hijack-panel" data-tool-panel="claude_code" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span>Claude Code</span></span>
+                          <span class="ap-hijack-panel-name"><span>Claude Code</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolClaudeHint">在任意终端运行一次以下命令即可接入工作区全部项目</span>
                         </div>
                         <div class="ap-hijack-cmd-row">
@@ -718,7 +710,7 @@
                       <!-- Tab 3: Cursor -->
                       <div class="ap-hijack-panel" data-tool-panel="cursor" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span>Cursor</span></span>
+                          <span class="ap-hijack-panel-name"><span>Cursor</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolCursorHint">粘贴到全局 ~/.cursor/mcp.json 或项目 .cursor/mcp.json 配置文件中</span>
                         </div>
                         <div class="ap-hijack-cmd-row">
@@ -733,7 +725,7 @@
                       <!-- Tab 4: DSH (DeepSeek Harness) -->
                       <div class="ap-hijack-panel" data-tool-panel="dsh" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span>DSH (DeepSeek Harness)</span></span>
+                          <span class="ap-hijack-panel-name"><span>DSH (DeepSeek Harness)</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolDshHint">在终端运行以下命令将 Keystave 添加到 DSH (DeepSeek Harness)</span>
                         </div>
                         <div class="ap-hijack-cmd-row">
@@ -748,7 +740,7 @@
                       <!-- Tab 5: OpenCode -->
                       <div class="ap-hijack-panel" data-tool-panel="opencode" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span>OpenCode</span></span>
+                          <span class="ap-hijack-panel-name"><span>OpenCode</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolOpenCodeHint">在终端运行以下命令将 Keystave 添加到 OpenCode</span>
                         </div>
                         <div class="ap-hijack-cmd-row">
@@ -763,7 +755,7 @@
                       <!-- Tab 6: Codex CLI -->
                       <div class="ap-hijack-panel" data-tool-panel="codex" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span>Codex CLI</span></span>
+                          <span class="ap-hijack-panel-name"><span>Codex CLI</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolCodexHint">在终端启动 Codex CLI 时附加此参数即可接入工作区全部项目</span>
                         </div>
                         <div class="ap-hijack-cmd-row">
@@ -778,7 +770,7 @@
                       <!-- Tab 7: Pi -->
                       <div class="ap-hijack-panel" data-tool-panel="pi" role="tabpanel">
                         <div class="ap-hijack-panel-meta">
-                          <span class="ap-hijack-panel-name"><i></i><span>Pi</span></span>
+                          <span class="ap-hijack-panel-name"><span>Pi</span></span>
                           <span class="ap-hijack-panel-hint" data-i18n="agent.toolPiHint">粘贴到 Pi 的 ~/.pi/agent/mcp.json 配置文件中</span>
                         </div>
                         <div class="ap-hijack-cmd-row">
@@ -794,14 +786,14 @@
                     <div class="ap-launchpad-rules-bar" id="agent-launchpad-rules-bar">
                       <span class="ap-launchpad-rules-label" data-i18n="agent.writeRulesLabel">一键写入当前项目规则：</span>
                       <div class="ap-launchpad-rules-btns">
-                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="agents_md">
-                          <i class="ap-rule-dot"></i><span>AGENTS.md</span>
+                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="agents_md" aria-haspopup="dialog" aria-expanded="false">
+                          <span>AGENTS.md</span>
                         </button>
-                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="claude_md">
-                          <i class="ap-rule-dot"></i><span>CLAUDE.md</span>
+                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="claude_md" aria-haspopup="dialog" aria-expanded="false">
+                          <span>CLAUDE.md</span>
                         </button>
-                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="cursor_rule">
-                          <i class="ap-rule-dot"></i><span>Cursor Rule</span>
+                        <button type="button" class="ks-btn ap-rule-write-btn" data-write-project-rules="cursor_rule" aria-haspopup="dialog" aria-expanded="false">
+                          <span>Cursor Rule</span>
                         </button>
                       </div>
                     </div>
@@ -1477,6 +1469,7 @@
   <!-- Agent conversation menu: body-level (the drawer clips), placed under #agent-conversations-btn. -->
   <div class="ap-conv-menu" id="agent-conversation-menu" role="menu" aria-label="Conversations"></div>
   <div class="source-extract-confirm-popover" id="source-extract-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
+  <div class="source-extract-confirm-popover project-rules-confirm-popover" id="project-rules-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
 
   <!-- Create New Project Modal -->
   <div class="ks-modal-backdrop" id="create-project-modal" data-project-mode-selector="humanistic-cards" data-active-theme-tab="universal">

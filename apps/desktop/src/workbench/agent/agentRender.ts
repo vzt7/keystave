@@ -11,6 +11,7 @@ import {
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
+import { syncAgentSubviewSlider } from "../drawer/rightDrawer.ts";
 import {
   bumpAgentFeed,
   computeAgentContextItems,
@@ -76,6 +77,7 @@ export function syncAgentUnreadBadge() {
   if (!badge) return;
   badge.textContent = wb.agentUnreadActivity > 9 ? "9+" : String(wb.agentUnreadActivity);
   badge.classList.toggle("visible", wb.agentUnreadActivity > 0);
+  syncAgentSubviewSlider();
 }
 
 // ── Project Scope & Context Chips ──
@@ -397,7 +399,7 @@ function renderAgentEmptyState(): string {
         : "";
     return `<div class="ap-empty">
       <div class="ap-onboard-card" data-onboard-kind="imported_sources">
-        <span class="ap-onboard-badge"><i></i><span>${escapeHtml(tf("agent.onboardImportedBadge", { n: onboard.unextractedSources || onboard.totalSources }))}</span></span>
+        <span class="ap-onboard-badge"><span>${escapeHtml(tf("agent.onboardImportedBadge", { n: onboard.unextractedSources || onboard.totalSources }))}</span></span>
         <div class="ap-onboard-title">${escapeHtml(tf("agent.onboardImportedTitle", { name: onboard.projectName }))}</div>
         <p class="ap-onboard-desc">${escapeHtml(t("agent.onboardImportedDesc"))}</p>
         ${
@@ -419,7 +421,7 @@ function renderAgentEmptyState(): string {
   if (onboard.kind === "empty_kickoff") {
     return `<div class="ap-empty">
       <div class="ap-onboard-card" data-onboard-kind="empty_kickoff">
-        <span class="ap-onboard-badge is-empty"><i></i><span>${escapeHtml(t("agent.onboardEmptyBadge"))}</span></span>
+        <span class="ap-onboard-badge is-empty"><span>${escapeHtml(t("agent.onboardEmptyBadge"))}</span></span>
         <div class="ap-onboard-title">${escapeHtml(tf("agent.onboardEmptyTitle", { name: onboard.projectName }))}</div>
         <p class="ap-onboard-desc">${escapeHtml(t("agent.onboardEmptyDesc"))}</p>
         <div class="ap-onboard-actions">
@@ -703,7 +705,7 @@ export function renderAgentActivity(force = false) {
     onboardBar.innerHTML = `<span>${escapeHtml(statusText + extraInfo)}</span>
       <span class="ap-activity-onboard-btns">
         <button type="button" class="ap-mini-btn" data-act-copy-onboard="true">${Icons.sparkles}<span>${escapeHtml(t("agent.copyOnboardPrompt"))}</span></button>
-        <button type="button" class="ap-mini-btn" data-act-write-rules="agents_md">${Icons.fileText}<span>AGENTS.md</span></button>
+        <button type="button" class="ap-mini-btn" data-act-write-rules="agents_md" aria-haspopup="dialog" aria-expanded="false">${Icons.fileText}<span>AGENTS.md</span></button>
       </span>`;
   }
 
@@ -780,7 +782,7 @@ export function renderAgentLaunchpadDynamicUi() {
     if (local) {
       localBanner.hidden = false;
       localBanner.innerHTML = `<span>${escapeHtml(tf("agent.quickLocalDetected", { runtime: local.runtimeLabel, model: local.model }))}</span>
-        <button type="button" class="ks-btn cmdk-trigger" data-quick-local-enable="true" data-local-base-url="${escapeHtml(local.baseUrl)}" data-local-model="${escapeHtml(local.model)}">${escapeHtml(t("agent.quickLocalEnableBtn"))}</button>`;
+        <button type="button" class="ks-btn cmdk-trigger" data-quick-local-enable="true" data-local-runtime="${escapeHtml(local.runtimeLabel)}" data-local-base-url="${escapeHtml(local.baseUrl)}" data-local-model="${escapeHtml(local.model)}" aria-haspopup="dialog" aria-expanded="false">${escapeHtml(t("agent.quickLocalEnableBtn"))}</button>`;
     } else {
       localBanner.hidden = true;
       localBanner.innerHTML = "";
@@ -790,11 +792,21 @@ export function renderAgentLaunchpadDynamicUi() {
   const ruleStatusMap = new Map(
     (probe?.project_rule_files ?? []).map((r) => [r.target, r]),
   );
+  const baseRuleLabel: Record<string, string> = {
+    agents_md: "AGENTS.md",
+    claude_md: "CLAUDE.md",
+    cursor_rule: "Cursor Rule",
+  };
   document.querySelectorAll<HTMLElement>("[data-write-project-rules]").forEach((btn) => {
     const target = btn.dataset.writeProjectRules ?? "";
     const status = ruleStatusMap.get(target);
     const installed = Boolean(status?.has_keystave_rules);
     btn.setAttribute("data-installed", installed ? "true" : "false");
+    const labelSpan = btn.querySelector("span");
+    const label = baseRuleLabel[target] ?? target;
+    if (labelSpan) {
+      labelSpan.textContent = installed ? `${label} ✓` : label;
+    }
     btn.title = status
       ? `${status.rel_path}${installed ? ` (${t("agent.writeRulesInstalled")})` : ""}`
       : target;

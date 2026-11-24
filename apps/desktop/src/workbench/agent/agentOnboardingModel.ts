@@ -268,3 +268,79 @@ export function buildExternalMcpOnboardPrompt(input: {
       : `call keystave_list_sources(unextracted_only: true) to inspect the ${input.unextractedCount} unextracted note(s) and read key files via keystave_read_document`;
   return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan for my confirmation before calling keystave_upsert with @source citations.`;
 }
+
+export type ProjectRulesTargetId = "agents_md" | "claude_md" | "cursor_rule";
+
+export type AgentQuickConfirmPayload =
+  | {
+      kind: "write_project_rules";
+      target: ProjectRulesTargetId;
+      relPath: string;
+      exists: boolean;
+      hasRules: boolean;
+    }
+  | {
+      kind: "enable_local_model";
+      runtimeLabel: string;
+      baseUrl: string;
+      model: string;
+    };
+
+export interface ProjectRulesConfirmPopoverState {
+  isOpen: boolean;
+  actionKey: string | null;
+  payload: AgentQuickConfirmPayload | null;
+}
+
+export type ProjectRulesConfirmPopoverAction =
+  | {
+      type: "toggle" | "open";
+      actionKey: string;
+      payload: AgentQuickConfirmPayload;
+    }
+  | {
+      type: "close" | "confirm" | "cancel";
+    };
+
+export function resolveProjectRuleTargetRelPath(target: string): {
+  target: ProjectRulesTargetId;
+  relPath: string;
+} | null {
+  switch (target.trim()) {
+    case "agents_md":
+      return { target: "agents_md", relPath: "AGENTS.md" };
+    case "claude_md":
+      return { target: "claude_md", relPath: "CLAUDE.md" };
+    case "cursor_rule":
+      return { target: "cursor_rule", relPath: ".cursor/rules/keystave.mdc" };
+    default:
+      return null;
+  }
+}
+
+export function stepProjectRulesConfirmPopoverState(
+  prev: ProjectRulesConfirmPopoverState,
+  action: ProjectRulesConfirmPopoverAction,
+): ProjectRulesConfirmPopoverState {
+  if (action.type !== "toggle" && action.type !== "open") {
+    return {
+      ...prev,
+      isOpen: false,
+    };
+  }
+  const cleanKey = action.actionKey.trim();
+  if (!cleanKey) {
+    return {
+      isOpen: false,
+      actionKey: null,
+      payload: null,
+    };
+  }
+  const nextOpen =
+    action.type === "toggle" ? !(prev.isOpen && prev.actionKey === cleanKey) : true;
+  return {
+    isOpen: nextOpen,
+    actionKey: cleanKey,
+    payload: action.payload,
+  };
+}

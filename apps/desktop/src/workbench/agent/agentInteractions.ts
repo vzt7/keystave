@@ -5,7 +5,11 @@ import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, SettingsModalTabId } from "../core/types.ts";
-import { expandRightDrawer, syncDrawerViewSegSlider } from "../drawer/rightDrawer.ts";
+import {
+  expandRightDrawer,
+  syncAgentSubviewSlider,
+  syncDrawerViewSegSlider,
+} from "../drawer/rightDrawer.ts";
 import { initByokModelCombobox } from "../settings/byokModelCombobox.ts";
 import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts";
 import {
@@ -51,8 +55,9 @@ import { piAgentRuntime } from "./agentRuntime.ts";
 import {
   copyExternalMcpOnboardPrompt,
   refreshAgentEnvironmentProbe,
+  requestEnableLocalModelWithPopover,
+  requestWriteProjectRulesWithPopover,
   setAgentSubView,
-  writeProjectAgentRulesFromUi,
 } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
 import { buildMcpClientSnippet, resolveMcpCopyText, resolveMcpWorkspaceVaultPath } from "../tray/trayModel.ts";
@@ -120,6 +125,16 @@ export function initAgentPanelInteractions() {
       setAgentSubView((btn.dataset.agentSubviewBtn as AgentPanelSubView) || "chat");
     });
   });
+  const subviewSegEl = document.getElementById("agent-subview-seg");
+  if (subviewSegEl) {
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => syncAgentSubviewSlider());
+      ro.observe(subviewSegEl);
+    }
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => syncAgentSubviewSlider());
+    }
+  }
 
   // Dual-Track Launchpad: Track A (Inline Built-in Agent quick-setup) + Track B (External MCP + 1-click rules)
   document.getElementById("agent-hijack-open-byok-btn")?.addEventListener("click", (ev) => {
@@ -135,10 +150,14 @@ export function initAgentPanelInteractions() {
   const quickStatusEl = document.getElementById("agent-quick-status");
   let quickProvider: PiProviderKind = "openai-compatible";
 
+  const quickProviderRowEl = document.getElementById("agent-quick-provider-row");
   const applyQuickProviderPreset = (prov: PiProviderKind) => {
     quickProvider = prov;
+    quickProviderRowEl?.setAttribute("data-active-quick-provider", prov);
     document.querySelectorAll<HTMLElement>("[data-quick-provider]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.quickProvider === prov);
+      const isActive = btn.dataset.quickProvider === prov;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-selected", isActive ? "true" : "false");
     });
     if (prov === "openai") {
       if (quickBaseUrlInput) quickBaseUrlInput.value = "https://api.openai.com/v1";
@@ -220,18 +239,23 @@ export function initAgentPanelInteractions() {
     const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-quick-local-enable]");
     if (!btn) return;
     ev.stopPropagation();
-    void activateBuiltInAgentQuick({
-      provider: "openai-compatible",
-      baseUrl: btn.dataset.localBaseUrl || "http://127.0.0.1:11434/v1",
-      model: btn.dataset.localModel || "qwen2.5:14b",
-    });
+    const baseUrl = btn.dataset.localBaseUrl || "http://127.0.0.1:11434/v1";
+    const model = btn.dataset.localModel || "qwen2.5:14b";
+    const runtimeLabel = btn.dataset.localRuntime || "Ollama";
+    requestEnableLocalModelWithPopover(btn, { runtimeLabel, baseUrl, model }, () =>
+      activateBuiltInAgentQuick({
+        provider: "openai-compatible",
+        baseUrl,
+        model,
+      }),
+    );
   });
 
   document.querySelectorAll<HTMLElement>("[data-write-project-rules]").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const target = btn.dataset.writeProjectRules ?? "";
-      if (target) void writeProjectAgentRulesFromUi(target);
+      if (target) requestWriteProjectRulesWithPopover(btn, target);
     });
   });
 
@@ -297,11 +321,34 @@ export function initAgentPanelInteractions() {
   });
 
   if (toolTabsEl) {
+    toolTabsEl.addEventListener(
+      "wheel",
+      (ev) => {
+        const res = computeHorizontalWheelTranslation(
+          ev.deltaX,
+          ev.deltaY,
+          toolTabsEl.scrollLeft,
+          toolTabsEl.scrollWidth,
+          toolTabsEl.clientWidth,
+        );
+        if (res.shouldTranslate) {
+          ev.preventDefault();
+          toolTabsEl.scrollLeft = res.nextScrollLeft;
+        }
+      },
+      { passive: false },
+    );
     if (typeof ResizeObserver !== "undefined") {
       const ro = new ResizeObserver(() => syncHijackToolTabSlider(false));
       ro.observe(toolTabsEl);
     }
-    requestAnimationFrame(() => syncHijackToolTabSlider(false));
+    if (typeof MutationObserver !== "undefined") {
+      const mo = new MutationObserver(() => syncHijackToolTabSlider(false));
+      mo.observe(toolTabsEl, { childList: true, subtree: true, characterData: true });
+    }
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => syncHijackToolTabSlider(false));
+    }
   }
 
   // Conversations (`#agent-conversation-bar`): a new one from the bar or the menu; the menu

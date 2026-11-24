@@ -27,7 +27,6 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   "#ks-open-target-portal",
   ".ks-modal-backdrop",
   "#stage-toggle-agent",
-  "#stage-toggle-preview",
   "#sidebar-chronicle-toggle-btn",
   "#vault-file-list .tree-item",
   ".tree-scope-pill",
@@ -49,6 +48,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   ".proj-doc-card-slot",
   ".cm-ks-autocomplete-menu",
   "#source-extract-confirm-popover",
+  "#project-rules-confirm-popover",
   "#agent-conversation-menu",
 ].join(", ");
 

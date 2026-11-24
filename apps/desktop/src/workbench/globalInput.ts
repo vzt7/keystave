@@ -2,6 +2,10 @@
 import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent/agentConversations.ts";
 import { toggleAgentPanel } from "./agent/agentPanel.ts";
 import { renderAgentContextBar } from "./agent/agentRender.ts";
+import {
+  closeProjectRulesConfirmPopover,
+  isProjectRulesConfirmPopoverOpen,
+} from "./agent/agentSkills.ts";
 import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { popJumpReturnPoint } from "./canvas/canvasNavigation.ts";
 import {
@@ -64,6 +68,15 @@ export function wireOutsideClickDismissal(): void {
         closeSourceExtractConfirmPopover("close");
       }
     }
+    if (isProjectRulesConfirmPopoverOpen()) {
+      const popEl = document.getElementById("project-rules-confirm-popover");
+      const clickedRuleTrigger = target?.closest(
+        "[data-write-project-rules], [data-act-write-rules], [data-quick-local-enable]",
+      );
+      if (target && !eventTargetsElement(ev, popEl) && !clickedRuleTrigger) {
+        closeProjectRulesConfirmPopover("close");
+      }
+    }
     if (wb.whatIfConfirmPopoverState.isOpen) {
       const popEl = document.getElementById("whatif-confirm-popover");
       const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
@@ -124,7 +137,7 @@ export function wireGlobalShortcuts(): void {
     } else if (mod && ev.key === "\\") {
       ev.preventDefault();
       if (wb.activeStageMode === "canvas") {
-        setRightPanelView("doc");
+        setRightPanelView("agent");
         setStageMode("preview");
       } else {
         setStageMode("canvas");
@@ -196,6 +209,10 @@ export function wireGlobalShortcuts(): void {
       }
       if (isSourceExtractConfirmPopoverOpen()) {
         closeSourceExtractConfirmPopover("close");
+        return;
+      }
+      if (isProjectRulesConfirmPopoverOpen()) {
+        closeProjectRulesConfirmPopover("close");
         return;
       }
       if (wb.whatIfConfirmPopoverState.isOpen) {

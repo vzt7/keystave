@@ -888,7 +888,9 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
         syncActiveTreeItemInDom(fileListEl, p);
         wb.sourceReturnBreadcrumb = null;
         void callIpc("open_markdown_file", { rel_path: p });
-        expandRightDrawer(kind === "source" ? { view: "doc" } : {});
+        expandRightDrawer(
+          kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {},
+        );
       }
       if (cid && kind !== "source") {
         revealOnCanvas({ kind: "territory", caseId: cid });
@@ -910,7 +912,9 @@ export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
             closeMutationDiffInDrawer();
             wb.sourceReturnBreadcrumb = null;
             await callIpc("open_markdown_file", { rel_path: relPath });
-            expandRightDrawer(kind === "source" ? { view: "doc" } : {});
+            expandRightDrawer(
+              kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {},
+            );
           },
         },
       ];

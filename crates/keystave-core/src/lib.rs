@@ -1,5 +1,5 @@
 // `mcp_tool_definitions` is one `serde_json::json!` literal deeper than the default limit of 128.
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 pub mod agent_rules;
 pub mod ast;
@@ -38,7 +38,8 @@ pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
     InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationRecord, OverviewResponse,
     ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode, RelatedCaseSummary,
-    RevalidateRequest, RevalidateResponse, UnknownModeUse, WhatIfBranchDetail, MAIN_BRANCH,
+    RevalidateRequest, RevalidateResponse, SourceFileSummary, SourceInventorySummary,
+    UnknownModeUse, WhatIfBranchDetail, MAIN_BRANCH,
 };
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,

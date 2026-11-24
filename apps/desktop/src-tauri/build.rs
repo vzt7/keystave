@@ -18,6 +18,7 @@ fn main() {
             "byok_list_models",
             "byok_test_connection",
             "byok_catalog_models",
+            "probe_agent_environment",
             "app_update_check",
             "app_update_install",
             "app_restart",

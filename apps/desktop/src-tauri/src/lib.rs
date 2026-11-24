@@ -795,6 +795,14 @@ impl TauriHostBridge {
                 )?;
                 Ok(res)
             }
+            "write_project_agent_rules" => {
+                let target = payload
+                    .get("target")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'target' string")?;
+                let res = wb.write_project_agent_rules(target)?;
+                Ok(res)
+            }
             "dispatch_builtin_mcp_rpc" => {
                 let agent_name = payload
                     .get("agent_name")
@@ -1074,6 +1082,66 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("#d-401"));
+
+        // Write a fresh unextracted source note and verify both `keystave_overview` (`source_inventory`)
+        // and `keystave_list_sources` report it, and `write_project_agent_rules` writes AGENTS.md / CLAUDE.md / Cursor rules.
+        std::fs::write(
+            tmp.path().join("imported-notes.md"),
+            "# Imported Notes\nRaw project context\n",
+        )
+        .expect("write source");
+        let list_res = agent_tool(
+            &bridge,
+            "keystave_list_sources",
+            json!({ "unextracted_only": true }),
+        )
+        .expect("list_sources");
+        assert!(
+            list_res["result"]["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["rel_path"] == "sources/imported-notes.md" && s["extracted"] == false),
+            "{list_res}"
+        );
+        let ov_res = agent_tool(&bridge, "keystave_overview", json!({})).expect("overview");
+        assert!(
+            ov_res["result"]["source_inventory"]["unextracted_sources"]
+                .as_u64()
+                .unwrap_or(0)
+                >= 1,
+            "{ov_res}"
+        );
+
+        let rules_res = bridge
+            .dispatch_ipc_command(
+                "write_project_agent_rules",
+                json!({ "target": "agents_md" }),
+            )
+            .expect("write AGENTS.md");
+        assert_eq!(rules_res["result"]["rel_path"], "AGENTS.md");
+        assert_eq!(rules_res["result"]["created"], true);
+        let agents_md = std::fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap();
+        assert!(agents_md.contains("<!-- keystave:rules:begin -->"));
+        assert!(agents_md.contains("keystave_list_sources"));
+
+        let cursor_res = bridge
+            .dispatch_ipc_command(
+                "write_project_agent_rules",
+                json!({ "target": "cursor_rule" }),
+            )
+            .expect("write cursor rule");
+        assert_eq!(
+            cursor_res["result"]["rel_path"],
+            ".cursor/rules/keystave.mdc"
+        );
+        assert!(tmp.path().join(".cursor/rules/keystave.mdc").is_file());
+        assert!(
+            bridge
+                .dispatch_ipc_command("write_project_agent_rules", json!({ "target": "../evil" }))
+                .is_err(),
+            "non-whitelisted rules target must be rejected"
+        );
 
         let edit = agent_tool(
             &bridge,
@@ -1735,7 +1803,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            5
+            7
         );
         assert_eq!(r23_tools["snapshot"]["system_tray"]["mcp_call_count"], 1);
 

@@ -24,7 +24,9 @@ use crate::app_updater::{
     self, AppUpdateStatus, UpdateInstallEvent, UpdateInstallOutcome, UpdaterSlot,
 };
 use crate::brand_icon_bitmaps;
-use crate::byok_proxy::{self, ConnectionTest, LlmApi, RelayStreams, StreamOutcome};
+use crate::byok_proxy::{
+    self, AgentEnvironmentProbe, ConnectionTest, LlmApi, RelayStreams, StreamOutcome,
+};
 use crate::mcp_http::{self, McpHttpServer};
 use crate::model_catalog::{self, CatalogResult};
 use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
@@ -128,6 +130,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             byok_list_models,
             byok_test_connection,
             byok_catalog_models,
+            probe_agent_environment,
             app_update_check,
             app_update_install,
             app_restart
@@ -717,6 +720,24 @@ async fn byok_catalog_models(provider: String, base_url: String) -> Result<Catal
     .map_err(|e| format!("{e:#}"))
 }
 
+/// Probes local model servers (Ollama / LM Studio), env API key presence (booleans only),
+/// external agent CLI installation, and active project rule files for the Agent Setup Launchpad.
+#[tauri::command]
+async fn probe_agent_environment(
+    state: State<'_, ShellState>,
+) -> Result<AgentEnvironmentProbe, String> {
+    let project_root = state
+        .bridge
+        .with_controller(|wb| Ok(wb.active_project_root().map(PathBuf::from)))
+        .ok()
+        .flatten();
+    tauri::async_runtime::spawn_blocking(move || {
+        byok_proxy::probe_agent_environment(project_root.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Checks for a signed desktop update (`check_remote = false` returns `current_version` and any
 /// cached update without touching the network).
 #[tauri::command]
@@ -1049,6 +1070,7 @@ mod tests {
                 byok_list_models,
                 byok_test_connection,
                 byok_catalog_models,
+                probe_agent_environment,
                 app_update_check,
                 app_update_install,
                 app_restart
@@ -1328,6 +1350,20 @@ mod tests {
             let err = get_ipc_response(&main, invoke(cmd, body)).expect_err("bad url rejected");
             assert!(err.to_string().contains("must be http(s)"), "{cmd}: {err}");
         }
+
+        // Agent environment probe is granted to the main window and exposes zero secret values.
+        let env_probe = get_ipc_response(&main, invoke("probe_agent_environment", json!({})))
+            .expect("probe_agent_environment allowed for the main window")
+            .deserialize::<AgentEnvironmentProbe>()
+            .expect("AgentEnvironmentProbe");
+        assert!(
+            env_probe.local_runtimes.iter().any(|r| r.id == "ollama")
+                && env_probe
+                    .project_rule_files
+                    .iter()
+                    .any(|f| f.rel_path == "AGENTS.md"),
+            "unexpected probe: {env_probe:?}"
+        );
 
         // File-manager reveal is granted to the main window (fails cleanly on missing path without spawning OS UI).
         let reveal_err = get_ipc_response(

@@ -277,6 +277,31 @@ pub struct OverviewResponse {
     /// `.keystave/modes/<id>.yml`); they are indexed as `decision_os`. Filled by `Vault::overview`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unknown_modes: Vec<UnknownModeUse>,
+    /// Summary of free-form notes under `sources/` (counts and recent unextracted files).
+    /// Filled by `Vault::overview` so both built-in and external MCP agents see imported notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_inventory: Option<SourceInventorySummary>,
+}
+
+/// Summary of one free-form document in the project's `sources/` tier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceFileSummary {
+    pub rel_path: String,
+    pub title: String,
+    pub size_bytes: u64,
+    pub modified_at_ms: u64,
+    pub extracted: bool,
+    pub citation_count: usize,
+}
+
+/// Counts and recent unextracted entries across the project's `sources/` tier.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceInventorySummary {
+    pub total_sources: usize,
+    pub extracted_sources: usize,
+    pub unextracted_sources: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_unextracted: Vec<SourceFileSummary>,
 }
 
 /// A case that names a domain mode the vault does not know (see [`OverviewResponse::unknown_modes`]).
@@ -284,6 +309,24 @@ pub struct OverviewResponse {
 pub struct UnknownModeUse {
     pub case_id: String,
     pub mode: String,
+}
+
+fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches('-')
+        .trim()
+        .trim_start_matches("@source:")
+        .trim_start_matches("@引用:")
+        .trim_start_matches("@来源:")
+        .trim();
+    let token = trimmed.split_whitespace().next()?;
+    let path_part = token.split('#').next()?.replace('\\', "/");
+    if path_part.starts_with("sources/") && path_part.len() > "sources/".len() {
+        Some(path_part)
+    } else {
+        None
+    }
 }
 
 pub struct GraphDb {
@@ -2048,7 +2091,32 @@ impl GraphDb {
             active_project_id: None,
             available_projects: Vec::new(),
             unknown_modes: Vec::new(),
+            source_inventory: None,
         })
+    }
+
+    /// Counts how many mainline nodes cite each `sources/<path>` file via `@source:` entries.
+    pub fn source_citation_counts(&self) -> Result<BTreeMap<String, usize>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT sources_json FROM nodes WHERE branch_id = 'main' AND sources_json != '[]'",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for row in rows {
+            let raw_json = row?;
+            let Ok(entries) = serde_json::from_str::<Vec<String>>(&raw_json) else {
+                continue;
+            };
+            let mut seen_in_node: BTreeSet<String> = BTreeSet::new();
+            for raw in entries {
+                if let Some(rel) = normalize_source_citation_rel_path(&raw) {
+                    if seen_in_node.insert(rel.clone()) {
+                        *counts.entry(rel).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        Ok(counts)
     }
 
     #[allow(clippy::too_many_arguments)]

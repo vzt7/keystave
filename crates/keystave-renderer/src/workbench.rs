@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
-use keystave_core::agent_rules::{render_agent_rules, RulesFormat};
+use keystave_core::agent_rules::{
+    render_agent_rules, upsert_agent_rules, RulesFormat, RULES_BEGIN_MARKER,
+};
 pub use keystave_core::ProjectSummary;
 use keystave_core::{
     delete_theme_in_ks_dir, delete_vault_theme, dispatch_tool_call_with_channel,
@@ -77,6 +79,8 @@ pub struct ProjectDirectoryInspection {
     pub existing_source_count: usize,
     pub suggested_name: String,
     pub existing_meta: Option<ProjectSummary>,
+    #[serde(default)]
+    pub existing_agent_rule_files: Vec<String>,
 }
 
 /// Redacted view of a `[router]` section for the HUD snapshot: the API key itself never leaves
@@ -891,7 +895,7 @@ impl WorkbenchController {
             "keystave_invalidate" | "keystave_upsert" | "keystave_edit_document"
         );
         let result = match tool {
-            "keystave_recall" | "keystave_overview" => {
+            "keystave_recall" | "keystave_overview" | "keystave_list_sources" => {
                 let vault = self.require_vault_mut()?;
                 dispatch_tool_call_with_channel(vault, tool, args, AGENT_CHANNEL)?
             }
@@ -955,7 +959,7 @@ impl WorkbenchController {
         );
         if !is_write_tool && known_revisions == Some(self.revisions) {
             let result = match tool {
-                "keystave_recall" | "keystave_overview" => {
+                "keystave_recall" | "keystave_overview" | "keystave_list_sources" => {
                     let vault = self.require_vault_mut()?;
                     dispatch_tool_call_with_channel(vault, tool, args, AGENT_CHANNEL)?
                 }
@@ -1185,6 +1189,16 @@ impl WorkbenchController {
             .map(|m| m.name.clone())
             .unwrap_or_else(|| folder_name.to_string());
 
+        let existing_agent_rule_files = if is_dir {
+            ["AGENTS.md", "CLAUDE.md", ".cursor/rules/keystave.mdc"]
+                .into_iter()
+                .filter(|rel| resolved.join(rel).is_file())
+                .map(str::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         Ok(ProjectDirectoryInspection {
             path: resolved_str,
             exists,
@@ -1194,7 +1208,55 @@ impl WorkbenchController {
             existing_source_count,
             suggested_name,
             existing_meta,
+            existing_agent_rule_files,
         })
+    }
+
+    /// Writes or refreshes the marked Keystave external-agent rules block (`<!-- keystave:rules:begin -->`)
+    /// inside a whitelisted rules file of the active project (`AGENTS.md`, `CLAUDE.md`, or
+    /// `.cursor/rules/keystave.mdc`). User-triggered via UI only; never exposed as an agent tool.
+    pub fn write_project_agent_rules(&mut self, target: &str) -> Result<Value> {
+        let (rel_path, format) = match target.trim() {
+            "agents_md" => ("AGENTS.md", RulesFormat::Markdown),
+            "claude_md" => ("CLAUDE.md", RulesFormat::Markdown),
+            "cursor_rule" => (".cursor/rules/keystave.mdc", RulesFormat::Cursor),
+            other => bail!("Unsupported agent rules target: {other}"),
+        };
+        let root = self.require_vault()?.root().to_path_buf();
+        let project_id = if self.active_project_id.trim().is_empty() {
+            resolve_vault_project_id_from_root(&root)
+        } else {
+            self.active_project_id.clone()
+        };
+        let abs_path = root.join(rel_path);
+        let existed = abs_path.is_file();
+        let existing = existed.then(|| fs::read_to_string(&abs_path)).transpose()?;
+        let had_rules_before = existing
+            .as_deref()
+            .is_some_and(|s| s.contains(RULES_BEGIN_MARKER));
+        let rendered = render_agent_rules(&project_id, format);
+        let next_content = upsert_agent_rules(existing.as_deref(), &rendered)?;
+        if let Some(parent) = abs_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let changed = existing.as_deref() != Some(next_content.as_str());
+        if changed {
+            fs::write(&abs_path, next_content.as_bytes())?;
+            self.revisions.files += 1;
+            self.revisions.tray += 1;
+        }
+        let snapshot = self.snapshot_state()?;
+        Ok(json!({
+            "snapshot": snapshot,
+            "result": {
+                "target": target.trim(),
+                "rel_path": rel_path,
+                "project_id": project_id,
+                "created": !existed,
+                "updated": changed,
+                "already_installed": had_rules_before && !changed,
+            }
+        }))
     }
 
     /// Mounts an existing `.keystave/` directory or initializes `<raw_path>/.keystave/` in-place
@@ -2821,7 +2883,13 @@ impl WorkbenchController {
             .unwrap_or_else(|| resolve_vault_project_id_from_root(&current_root));
 
         let is_write_mcp_tool = method == "tools/call"
-            && !matches!(tool_label.as_str(), "keystave_recall" | "keystave_overview");
+            && !matches!(
+                tool_label.as_str(),
+                "keystave_recall"
+                    | "keystave_overview"
+                    | "keystave_list_sources"
+                    | "keystave_read_document"
+            );
 
         if vault_pid != self.active_project_id {
             let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
@@ -3071,6 +3139,7 @@ fn empty_overview_response() -> OverviewResponse {
         active_project_id: None,
         available_projects: Vec::new(),
         unknown_modes: Vec::new(),
+        source_inventory: None,
     }
 }
 

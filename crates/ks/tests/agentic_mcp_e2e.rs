@@ -208,7 +208,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
     assert!(instructions.contains("switch_project: false"));
 
     let tools = agent.rpc("tools/list", json!({}));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
 
     // Turn 2: Cross-project entity recall across all workspace projects (`@苏晴` appears in both
     // `ds-venture-bitemporal` and `ds-research-forensics`).

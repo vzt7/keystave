@@ -13,11 +13,13 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
+use keystave_core::agent_rules::RULES_BEGIN_MARKER;
 use keystave_core::{RouterSection, StructurerRouter};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -374,6 +376,181 @@ fn error_message(body: &Value) -> String {
         format!("{cut}…")
     } else {
         line
+    }
+}
+
+/// Fast loopback-only probe timeout for auto-detecting local runtimes (Ollama / LM Studio).
+const LOCAL_PROBE_TIMEOUT: Duration = Duration::from_millis(600);
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct LocalModelRuntimeProbe {
+    pub id: String,
+    pub label: String,
+    pub base_url: String,
+    pub reachable: bool,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct EnvKeyProbe {
+    pub provider: String,
+    pub env_var: String,
+    pub present: bool,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct ExternalAgentCliProbe {
+    pub id: String,
+    pub label: String,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct ProjectRuleFileProbe {
+    pub target: String,
+    pub rel_path: String,
+    pub exists: bool,
+    pub has_keystave_rules: bool,
+}
+
+/// Host-side environment readiness snapshot for the Agent Setup Launchpad.
+/// Never returns any secret values—only booleans, model IDs, and project rule file flags.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct AgentEnvironmentProbe {
+    pub local_runtimes: Vec<LocalModelRuntimeProbe>,
+    pub env_keys: Vec<EnvKeyProbe>,
+    pub keystave_cli_installed: bool,
+    pub external_clients: Vec<ExternalAgentCliProbe>,
+    pub project_rule_files: Vec<ProjectRuleFileProbe>,
+}
+
+fn probe_local_openai_runtime(id: &str, label: &str, base_url: &str) -> LocalModelRuntimeProbe {
+    let url = LlmApi::OpenAiChat.models_url(base_url);
+    let models = match agent(LOCAL_PROBE_TIMEOUT).get(&url).call() {
+        Ok(mut resp) if (200..300).contains(&resp.status().as_u16()) => read_body(&mut resp)
+            .ok()
+            .and_then(|txt| serde_json::from_str::<Value>(&txt).ok())
+            .map(|v| parse_model_ids(&v))
+            .unwrap_or_default(),
+        _ => {
+            return LocalModelRuntimeProbe {
+                id: id.to_string(),
+                label: label.to_string(),
+                base_url: base_url.to_string(),
+                reachable: false,
+                models: Vec::new(),
+            };
+        }
+    };
+    LocalModelRuntimeProbe {
+        id: id.to_string(),
+        label: label.to_string(),
+        base_url: base_url.to_string(),
+        reachable: true,
+        models,
+    }
+}
+
+fn executable_on_path(bin: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                if dir.join(format!("{bin}.{ext}")).is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn inspect_project_rule_files(project_root: Option<&Path>) -> Vec<ProjectRuleFileProbe> {
+    let targets = [
+        ("agents_md", "AGENTS.md"),
+        ("claude_md", "CLAUDE.md"),
+        ("cursor_rule", ".cursor/rules/keystave.mdc"),
+    ];
+    targets
+        .into_iter()
+        .map(|(target, rel_path)| {
+            let Some(root) = project_root else {
+                return ProjectRuleFileProbe {
+                    target: target.to_string(),
+                    rel_path: rel_path.to_string(),
+                    exists: false,
+                    has_keystave_rules: false,
+                };
+            };
+            let abs = root.join(rel_path);
+            let exists = abs.is_file();
+            let has_keystave_rules = exists
+                && std::fs::read_to_string(&abs)
+                    .map(|s| s.contains(RULES_BEGIN_MARKER))
+                    .unwrap_or(false);
+            ProjectRuleFileProbe {
+                target: target.to_string(),
+                rel_path: rel_path.to_string(),
+                exists,
+                has_keystave_rules,
+            }
+        })
+        .collect()
+}
+
+/// Probes local model servers (Ollama / LM Studio), env API key presence (booleans only),
+/// installed external agent CLIs on `PATH`, and active project rule files (`AGENTS.md`,
+/// `CLAUDE.md`, `.cursor/rules/keystave.mdc`).
+pub fn probe_agent_environment(project_root: Option<&Path>) -> AgentEnvironmentProbe {
+    let local_runtimes = vec![
+        probe_local_openai_runtime("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
+        probe_local_openai_runtime("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
+    ];
+    let env_keys = [
+        ("openai", "OPENAI_API_KEY"),
+        ("anthropic", "ANTHROPIC_API_KEY"),
+        ("openai-compatible", "DEEPSEEK_API_KEY"),
+        ("openai-compatible", "OPENROUTER_API_KEY"),
+    ]
+    .into_iter()
+    .map(|(provider, env_var)| EnvKeyProbe {
+        provider: provider.to_string(),
+        env_var: env_var.to_string(),
+        present: std::env::var(env_var)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false),
+    })
+    .collect();
+    let keystave_cli_installed = executable_on_path("keystave");
+    let external_clients = [
+        ("claude_code", "Claude Code", "claude"),
+        ("cursor", "Cursor", "cursor"),
+        ("dsh", "DSH", "dsh"),
+        ("opencode", "OpenCode", "opencode"),
+        ("codex", "Codex CLI", "codex"),
+        ("pi", "Pi", "pi"),
+    ]
+    .into_iter()
+    .map(|(id, label, bin)| ExternalAgentCliProbe {
+        id: id.to_string(),
+        label: label.to_string(),
+        installed: executable_on_path(bin),
+    })
+    .collect();
+    let project_rule_files = inspect_project_rule_files(project_root);
+    AgentEnvironmentProbe {
+        local_runtimes,
+        env_keys,
+        keystave_cli_installed,
+        external_clients,
+        project_rule_files,
     }
 }
 

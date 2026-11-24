@@ -19,6 +19,7 @@
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",
+    "allow-probe-agent-environment",
     "allow-app-update-check",
     "allow-app-update-install",
     "allow-app-restart",

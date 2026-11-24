@@ -1278,6 +1278,40 @@ fn execute_single_vault_tool(
             }
             Ok(serde_json::to_value(res)?)
         }
+        "keystave_list_sources" => {
+            let dir = args.get("dir").and_then(Value::as_str);
+            let unextracted_only = args
+                .get("unextracted_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let query = args.get("query").and_then(Value::as_str);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| (n as usize).min(200))
+                .unwrap_or(50);
+            let sources = vault.list_sources(dir, unextracted_only, query, limit)?;
+            let inventory = vault.source_inventory_summary(0)?;
+            Ok(json!({
+                "total_sources": inventory.total_sources,
+                "extracted_sources": inventory.extracted_sources,
+                "unextracted_sources": inventory.unextracted_sources,
+                "returned": sources.len(),
+                "sources": sources,
+            }))
+        }
+        "keystave_read_document" => {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("Missing 'path' string"))?;
+            let (clean_rel, content, truncated) = vault.read_document(path, 200_000)?;
+            Ok(json!({
+                "path": clean_rel,
+                "content": content,
+                "truncated": truncated,
+            }))
+        }
         _ => anyhow::bail!("Unknown MCP tool: {tool_name}"),
     }
 }
@@ -1548,12 +1582,44 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_overview",
             "title": "Vault overview",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            "description": "Call when you do not yet know what the vault holds. Returns the overview: available projects (when scope is 'all'), active_project_id, mcp_project_scope, cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
+            "description": "Call when you do not yet know what the vault holds. Returns the overview: available projects (when scope is 'all'), active_project_id, mcp_project_scope, cases, tracks, top @entities, active/falsified/stale node counts, source_inventory (total/extracted/unextracted sources/ notes), and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "project_id": { "type": "string", "description": "Optional target project ID to inspect or switch to when MCP project scope is 'all'" },
                     "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to inspect without switching)" }
+                }
+            }
+        },
+        {
+            "name": "keystave_list_sources",
+            "title": "List source notes",
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            "description": "Call when onboarding a newly imported project or finding unextracted notes to digest into cases/. Lists free-form Markdown/text documents in the project's sources/ tier together with extraction status (whether any mainline node cites them via @source).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all'" },
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the active default project to it (defaults to true; set false for a read-only listing)" },
+                    "dir": { "type": "string", "description": "Optional subdirectory under sources/ to filter by" },
+                    "unextracted_only": { "type": "boolean", "default": false, "description": "Return only source documents not yet cited by any case node" },
+                    "query": { "type": "string", "description": "Optional case-insensitive substring filter on path or title" },
+                    "limit": { "type": "integer", "default": 50, "description": "Maximum number of source entries to return (1..200)" }
+                }
+            }
+        },
+        {
+            "name": "keystave_read_document",
+            "title": "Read a vault document",
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            "description": "Call when you need the full text of a source note, case, or principle in the project. Reads a Markdown or text document by logical rel_path (`sources/<subpath>`, `cases/<slug>.md`, or `principles/<slug>.md`), capped at 200 KB.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all'" },
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the active default project to it (defaults to true; set false to read without switching)" },
+                    "path": { "type": "string", "description": "Logical vault path, e.g. `sources/architecture-notes.md` or `cases/01-kickoff.md`" }
                 }
             }
         }

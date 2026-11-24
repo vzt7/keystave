@@ -166,9 +166,12 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         "a handshake client is told which version to speak"
     );
 
-    // Verify Step B: 5 MCP tools exposed
+    // Verify Step B: 7 MCP tools exposed (recall, upsert, invalidate, branch_what_if, overview, list_sources, read_document)
     let tools = lines[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 7);
+    let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(tool_names.contains(&"keystave_list_sources"));
+    assert!(tool_names.contains(&"keystave_read_document"));
 
     // Verify Step C: `keystave_recall` recalled `2025-w-partnership` + `#prin-001` & `#prin-002` + `W女士` trajectory
     let recall_data = &lines[2]["result"]["structuredContent"];

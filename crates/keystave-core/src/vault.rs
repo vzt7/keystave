@@ -15,7 +15,7 @@ use crate::error::{KeystaveError, Result};
 use crate::graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, GraphDb, InvalidateRequest, InvalidateResponse,
     OverviewResponse, RecallRequest, RecallResponse, RevalidateRequest, RevalidateResponse,
-    UnknownModeUse, MAIN_BRANCH,
+    SourceFileSummary, SourceInventorySummary, UnknownModeUse, MAIN_BRANCH,
 };
 use crate::mode::ModeSchema;
 use crate::templates;
@@ -1940,10 +1940,137 @@ impl Vault {
             .into_iter()
             .filter(|u| !ModeSchema::is_known(&self.root, &u.mode))
             .collect();
+        let source_inventory = self.source_inventory_summary(12)?;
         Ok(OverviewResponse {
             unknown_modes,
+            source_inventory: Some(source_inventory),
             ..overview
         })
+    }
+
+    /// Lists free-form notes in the project's `sources/` tier along with size, mtime, and whether
+    /// any mainline causal node already cites them via `@source:`.
+    pub fn list_sources(
+        &self,
+        dir: Option<&str>,
+        unextracted_only: bool,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SourceFileSummary>> {
+        let scan = scan_source_tree(&self.root)?;
+        let citations = self.db.source_citation_counts()?;
+        let dir_prefix = dir
+            .map(|d| d.trim().replace('\\', "/"))
+            .map(|d| {
+                d.trim_start_matches("sources/")
+                    .trim_matches('/')
+                    .to_string()
+            })
+            .filter(|d| !d.is_empty());
+        let query_lower = query
+            .map(|q| q.trim().to_lowercase())
+            .filter(|q| !q.is_empty());
+
+        let mut items: Vec<SourceFileSummary> = Vec::with_capacity(scan.files.len());
+        for rel_path in scan.files {
+            if let Some(ref prefix) = dir_prefix {
+                let sub = rel_path.strip_prefix("sources/").unwrap_or(&rel_path);
+                let prefix_slash = format!("{prefix}/");
+                if sub != prefix && !sub.starts_with(&prefix_slash) {
+                    continue;
+                }
+            }
+            let citation_count = citations.get(&rel_path).copied().unwrap_or(0);
+            let extracted = citation_count > 0;
+            if unextracted_only && extracted {
+                continue;
+            }
+            let title = Path::new(&rel_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&rel_path)
+                .to_string();
+            if let Some(ref q) = query_lower {
+                if !rel_path.to_lowercase().contains(q) && !title.to_lowercase().contains(q) {
+                    continue;
+                }
+            }
+            let (size_bytes, modified_at_ms) =
+                Self::resolve_rel_path_in_root(&self.root, &rel_path)
+                    .ok()
+                    .and_then(|abs| fs::metadata(abs).ok())
+                    .map(|meta| {
+                        let mtime = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as u64)
+                            .unwrap_or(0);
+                        (meta.len(), mtime)
+                    })
+                    .unwrap_or((0, 0));
+            items.push(SourceFileSummary {
+                rel_path,
+                title,
+                size_bytes,
+                modified_at_ms,
+                extracted,
+                citation_count,
+            });
+        }
+
+        items.sort_by(|a, b| {
+            b.modified_at_ms
+                .cmp(&a.modified_at_ms)
+                .then_with(|| a.rel_path.cmp(&b.rel_path))
+        });
+        if limit > 0 && items.len() > limit {
+            items.truncate(limit);
+        }
+        Ok(items)
+    }
+
+    pub fn source_inventory_summary(&self, recent_limit: usize) -> Result<SourceInventorySummary> {
+        let all = self.list_sources(None, false, None, 0)?;
+        let total_sources = all.len();
+        let extracted_sources = all.iter().filter(|s| s.extracted).count();
+        let unextracted_sources = total_sources.saturating_sub(extracted_sources);
+        let recent_unextracted = all
+            .into_iter()
+            .filter(|s| !s.extracted)
+            .take(recent_limit)
+            .collect();
+        Ok(SourceInventorySummary {
+            total_sources,
+            extracted_sources,
+            unextracted_sources,
+            recent_unextracted,
+        })
+    }
+
+    /// Reads any logical vault document (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`),
+    /// returning `(normalized_rel_path, content, truncated)` capped at `max_bytes`.
+    pub fn read_document(
+        &self,
+        rel_path: &str,
+        max_bytes: usize,
+    ) -> Result<(String, String, bool)> {
+        let clean_rel = rel_path.trim().replace('\\', "/");
+        let abs_path = Self::resolve_rel_path_in_root(&self.root, &clean_rel)?;
+        let text = fs::read_to_string(&abs_path).map_err(|_| {
+            KeystaveError::InvalidInput(format!("Document `{clean_rel}` does not exist"))
+        })?;
+        let truncated = max_bytes > 0 && text.len() > max_bytes;
+        let content = if truncated {
+            let mut end = max_bytes.min(text.len());
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text[..end].to_string()
+        } else {
+            text
+        };
+        Ok((clean_rel, content, truncated))
     }
 
     pub fn snapshot_hash(&self) -> Result<String> {

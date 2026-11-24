@@ -52,7 +52,13 @@ impl McpPermission {
 
 /// Whether a tool changes the vault. Unknown names count as writes.
 pub fn is_write_tool(name: &str) -> bool {
-    !matches!(name, "keystave_recall" | "keystave_overview")
+    !matches!(
+        name,
+        "keystave_recall"
+            | "keystave_overview"
+            | "keystave_list_sources"
+            | "keystave_read_document"
+    )
 }
 
 /// The elicitation form asking the user to allow one write (form mode, one boolean).

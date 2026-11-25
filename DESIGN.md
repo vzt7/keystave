@@ -411,15 +411,15 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 ### Segmented controls
 
-**Dialog switches** (`segmented-track` + `segmented-slider` + `segmented-tab`): `.ks-doc-kind-switch`, `.ks-settings-nav-track`, `.ks-proj-theme-tabs` and `.ks-byok-scope-switcher` share one look.
-- Track: `#060608`, 1px `#1c1c23`, 8px radius, 3px padding.
+**Dialog switches** (`segmented-track` + `segmented-slider` + `segmented-tab`): `.ks-doc-kind-switch`, `.ks-settings-nav-track`, `.ks-proj-theme-tabs`, `.ks-byok-scope-switcher` and `.ks-byok-provider-cards` share one look.
+- Track: `#060608`, 1px `#1c1c23`, 8px radius, 3px padding (`4px` in `.ks-byok-provider-cards`).
 - Slider: `#14141a`, 1px `#282833`, 6px radius, shadow `0 2px 8px rgba(0,0,0,0.5)`.
 - Tabs: `7px 12px`, 12–12.5px, `#9696a3`, hover `#d4d4df`, active `#f4f4f8` (600 in the settings and scenario tabs). Tier identity is never a colored tab border.
 
 **HUD switches**: the stage toggle (`.stage-mode-segmented`), the drawer's view switch (`#drawer-view-seg`), the assistant subview (`#agent-subview-seg`), and the launchpad switches (`#agent-quick-provider-row`, `#agent-hijack-tool-tabs`) each sit inside one unified recessed track with a 5px-radius sliding pill; `#bottom-dock-tabs` sits directly on the dock header with a `#121218` slider.
 
 **Motion.** Every slider moves with `transform: translate3d(...)` on `cubic-bezier(0.22, 1, 0.36, 1)` (0.24s):
-- Equal-width tabs use a fixed step selected by an attribute: `data-byok-scope-view="project"` moves the scope slider by `translate3d(calc(100% + 4px), 0, 0)`; `data-active-settings-tab`, `data-active-theme-tab`, `data-active-stage-tab` and `data-active-quick-provider` step in multiples of `translate3d(100%, 0, 0)`.
+- Equal-width tabs use a fixed step selected by an attribute: `data-byok-scope-view="project"` moves `.ks-byok-scope-slider` by `translate3d(calc(100% + 4px), 0, 0)`, and `data-active-provider-preset` moves `.ks-byok-provider-slider` by `translate3d(calc(100% + 4px), 0, 0)` / `translate3d(calc(200% + 8px), 0, 0)`; `data-active-settings-tab`, `data-active-theme-tab`, `data-active-stage-tab` and `data-active-quick-provider` step in multiples of `translate3d(100%, 0, 0)`.
 - Variable-width tabs are measured: `computeDrawerSegSliderStyle` reads the active button's `offsetLeft` / `offsetWidth`, and `syncDrawerViewSegSlider` / `syncAgentSubviewSlider` / `syncBottomDockTabSlider` write `--seg-slider-x` / `--seg-slider-w`, `--subview-slider-x` / `--subview-slider-w` or `--dock-slider-x` / `--dock-slider-w`, which drive `translate3d` and `width`.
 - The dock's active summary slot and panel enter with `@keyframes ksDockHorizontalSwitchIn` (from opacity 0 and `translate3d(6px, 0, 0)`, 0.2s).
 

@@ -20,10 +20,14 @@ export function normalizePiProvider(raw: string | undefined): PiProviderKind {
 }
 
 export function syncProviderPresetCardsHighlight(prov: PiProviderKind) {
+  const container = document.getElementById("byok-provider-preset-cards");
+  container?.setAttribute("data-active-provider-preset", prov);
   document
     .querySelectorAll<HTMLElement>("#byok-provider-preset-cards [data-provider-preset]")
     .forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.providerPreset === prov);
+      const isActive = btn.dataset.providerPreset === prov;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-selected", isActive ? "true" : "false");
     });
 }
 

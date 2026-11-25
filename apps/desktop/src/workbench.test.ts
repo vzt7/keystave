@@ -351,6 +351,20 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('id="byok-endpoint-editor-card"'));
   assert.ok(html.includes('id="settings-byok-provider-select"'));
   assert.ok(html.includes('class="ks-byok-scope-slider"'));
+  assert.ok(html.includes('class="ks-byok-provider-slider"'));
+  assert.ok(html.includes('data-active-provider-preset="openai-compatible"'));
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ks-byok-provider-slider\s*\{[^}]*transition:\s*transform 0\.24s cubic-bezier\(0\.22, 1, 0\.36, 1\)/,
+  );
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ks-byok-provider-cards\[data-active-provider-preset="openai"\]\s+\.ks-byok-provider-slider\s*\{[^}]*translate3d\(calc\(100% \+ 4px\), 0, 0\)/,
+  );
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ks-byok-provider-cards\[data-active-provider-preset="anthropic"\]\s+\.ks-byok-provider-slider\s*\{[^}]*translate3d\(calc\(200% \+ 8px\), 0, 0\)/,
+  );
   assert.equal(html.includes("ks-settings-diag"), false);
   // No left-edge highlight bars: markup never sets `border-left` inline, and the only thick
   // `border-left` rule in the stylesheet is the CodeMirror caret.

@@ -1365,16 +1365,17 @@
             </div>
 
             <!-- Single Clean 3-Provider Selector (OpenAI-Compatible / OpenAI / Anthropic) -->
-            <div class="ks-byok-provider-cards" id="byok-provider-preset-cards" data-slot="segmented-control">
-              <button type="button" class="ks-provider-preset-btn active" data-provider-preset="openai-compatible">
+            <div class="ks-byok-provider-cards" id="byok-provider-preset-cards" data-slot="segmented-control" role="tablist" aria-label="Provider Presets" data-active-provider-preset="openai-compatible">
+              <span class="ks-byok-provider-slider" aria-hidden="true"></span>
+              <button type="button" class="ks-provider-preset-btn active" role="tab" aria-selected="true" data-provider-preset="openai-compatible">
                 <span class="ks-provider-preset-name" data-i18n="settings.providerCompatTitle">OpenAI 兼容服务</span>
                 <span class="ks-provider-preset-sub" data-i18n="settings.providerCompatSub">Ollama / DeepSeek / 硅基流动 / 第三方或本地接口</span>
               </button>
-              <button type="button" class="ks-provider-preset-btn" data-provider-preset="openai">
+              <button type="button" class="ks-provider-preset-btn" role="tab" aria-selected="false" data-provider-preset="openai">
                 <span class="ks-provider-preset-name" data-i18n="settings.providerOpenaiTitle">OpenAI</span>
                 <span class="ks-provider-preset-sub" data-i18n="settings.providerOpenaiSub">GPT-4.1 / o3 / o4-mini 官方接口</span>
               </button>
-              <button type="button" class="ks-provider-preset-btn" data-provider-preset="anthropic">
+              <button type="button" class="ks-provider-preset-btn" role="tab" aria-selected="false" data-provider-preset="anthropic">
                 <span class="ks-provider-preset-name" data-i18n="settings.providerAnthropicTitle">Anthropic</span>
                 <span class="ks-provider-preset-sub" data-i18n="settings.providerAnthropicSub">Claude Sonnet / Opus 官方接口</span>
               </button>

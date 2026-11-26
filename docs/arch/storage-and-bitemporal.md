@@ -18,7 +18,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 <project_dir>/                       # Explicit user project folder (any local directory, Obsidian vault, or Git repo)
 ├── <any nested folder>/*.{md,markdown,txt}   # Tier 1 (`sources/`): free-form notes & transcripts in place (zero copy)
 └── .keystave/                       # Project-local Keystave metadata & causal layer
-    ├── .gitignore                   # `*` — ignores all `.keystave/` internals without touching `<project_dir>/.gitignore`
+    ├── .gitignore                   # `KEYSTAVE_DIR_GITIGNORE`: ignores `graph.sqlite` (+ WAL/SHM), `*.lock`, `config.toml`, `agent-sessions/`; cases, principles, modes, themes and `project.json` stay committable
     ├── project.json                 # `ProjectSummary` (`project_id`, `name`, `mode`, `description`)
     ├── config.toml                  # Non-secret per-project BYOK routing overrides (`provider`, `model`, `models`, `base_url`)
     ├── graph.sqlite                 # Derived SQLite WAL + FTS5 cache + `what-if/*` sandboxes + `mutation_log` (rebuildable)
@@ -29,7 +29,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
     └── themes/*.yml                 # Optional project-local canvas themes (`docs/standards/schemas-and-modes.md` §3)
 ```
 
-- **Starter content & Git coexistence**: `Vault::init` writes `.keystave/modes/*.yml`, `.keystave/config.toml`, `.keystave/.gitignore` (`*`), `.keystave/principles/core-principles.md`, and—only when the folder has neither existing cases nor existing source notes—one tutorial case `.keystave/cases/getting-started.md` dated today. `Vault::init_bare` omits starter cases (`open_or_init_project_directory` writes a mode-matched `.keystave/cases/01-kickoff.md` only when `<project_dir>` has zero existing source notes). Keystave never creates or modifies `<project_dir>/.gitignore` or `.git/info/exclude`.
+- **Starter content & Git coexistence**: `Vault::init` writes `.keystave/modes/*.yml`, `.keystave/config.toml`, `.keystave/.gitignore` (`KEYSTAVE_DIR_GITIGNORE`), `.keystave/principles/core-principles.md`, and—only when the folder has neither existing cases nor existing source notes—one tutorial case `.keystave/cases/getting-started.md` dated today. `Vault::init_bare` omits starter cases (`open_or_init_project_directory` writes a mode-matched `.keystave/cases/01-kickoff.md` only when `<project_dir>` has zero existing source notes). Keystave never creates or modifies `<project_dir>/.gitignore` or `.git/info/exclude`.
 - **Gitignore-aware `sources/` discovery & Explorer mutations**: `scan_source_tree` walks `<project_dir>` via `ignore::WalkBuilder` (respecting `.gitignore` inside a Git repo while skipping `.git/`, `.keystave/`, `.obsidian/`, `node_modules/`, `target/`, `dist/`), discovering `.md`, `.markdown`, and `.txt` files plus empty folders at any depth.
   - `WorkbenchController::move_source_entry` moves/renames a source file or folder and calls `Vault::rewrite_source_citations_on_move` to rewrite matching `@source: sources/<old>...` citations across `.keystave/cases/*.md` (preserving `#Lstart-Lend` and `"label"`, snapshotting `previous_markdown` into `mutation_log`, and re-syncing SQLite).
   - `WorkbenchController::trash_vault_entry` moves a file or source folder to the OS Trash (`trash::delete`, falling back to `.keystave/.trash/` in headless tests) and calls `GraphDb::forget_document` for removed cases/principles.

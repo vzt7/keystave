@@ -210,7 +210,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
       const matched = files.find(
         (tItem) =>
           tItem.id === n.case_id ||
-          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+          (tItem.kind === "principle" && n.tier === "principle"),
       );
       if (matched) {
         territoryKey = matched.id;

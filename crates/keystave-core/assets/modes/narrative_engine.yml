@@ -1,0 +1,74 @@
+schema: 1
+id: "narrative_engine"
+extends: "_core"
+name:
+  zh: "造物叙事 · 故事与世界观构建"
+  en: "Narrative Engine · Story & Worldbuilding"
+description:
+  zh: "编织小说传记与多线剧本大纲，追踪人物动机、伏笔回收与平行结局推演。"
+  en: "Weave multi-thread stories and world lore, tracking character motives, foreshadowing, and payoffs."
+entity_label:
+  zh: "登场角色/阵营/地点"
+  en: "Character / Faction / Location"
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  设定:
+    class: evidence
+    aliases: ["正史", "人物小传", "canon", "bio"]
+    label: { zh: "设定", en: "Canon" }
+  伏笔:
+    class: claim
+    aliases: ["暗线", "clue", "foreshadow", "thread"]
+    label: { zh: "伏笔", en: "Foreshadow" }
+  悬念:
+    class: question
+    maturity: draft
+    aliases: ["未解之谜", "mystery"]
+    label: { zh: "悬念", en: "Mystery" }
+  脑洞:
+    class: option
+    maturity: draft
+    aliases: ["废案", "支线草稿"]
+    label: { zh: "脑洞", en: "Draft" }
+  人物抉择:
+    class: decision
+    aliases: ["转折抉择", "choice"]
+    label: { zh: "人物抉择", en: "Choice" }
+  名场面:
+    class: outcome
+    aliases: ["回收", "scene", "payoff"]
+    label: { zh: "名场面", en: "Payoff" }
+  动机:
+    class: goal
+    aliases: ["执念", "叙事目标", "motive"]
+    label: { zh: "动机", en: "Motive" }
+  法则:
+    class: principle
+    aliases: ["世界法则", "world_lore", "theme"]
+    label: { zh: "法则", en: "World Lore" }
+status_labels:
+  evidence:
+    falsified: { zh: "吃书作废", en: "Retconned" }
+  goal:
+    falsified: { zh: "执念破灭", en: "Thwarted" }
+structuring_guide:
+  zh: |
+    将小说大纲、人物命运与世界观设定归入以下节点：
+    - [设定] / [正史] / [人物小传] / [canon] (evidence): 已锁定的背景正史、人物前史与时空坐标。
+    - [伏笔] / [暗线] / [foreshadow] (claim): 埋下的悬念线索与暗线铺垫。
+    - [悬念] (question): 尚未揭示的谜团或叙事疑问。
+    - [脑洞] / [draft] (option): 备选剧情走向或支线草稿。
+    - [人物抉择] / [decision] (decision): 角色在关键关头做出的取舍。
+    - [名场面] / [回收] / [scene] / [payoff] (outcome): 高潮章节落地事件与伏笔回收。
+    - [动机] / [motive] (goal): 角色的核心执念或章节叙事目标。
+    - [法则] / [world_lore] (principle): 世界观底层铁律与主题母题（存入 principles/*.md）。
+  en: |
+    Structure story arcs, character choices, and worldbuilding into semantic nodes:
+    - [canon] / [bio] (evidence): established lore, character backstories, and timeline facts.
+    - [foreshadow] / [thread] (claim): planted setups and narrative threads.
+    - [mystery] (question): open narrative mysteries.
+    - [draft] (option): alternate plot branches and brainstorms.
+    - [choice] (decision): pivotal character choices.
+    - [scene] / [payoff] (outcome): key scenes and resolved payoffs.
+    - [motive] (goal): character motivations and arc objectives.
+    - [world_lore] / [theme] (principle): world rules and core themes in principles/*.md.

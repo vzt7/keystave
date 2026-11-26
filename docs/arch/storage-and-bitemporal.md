@@ -38,19 +38,19 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 
 ## 2. SQLite Schema Contract (`.keystave/graph.sqlite`)
 
-Authoritative DDL: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs). Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
+Authoritative DDL: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs) (`PRAGMA user_version = 1`; legacy `user_version < 1` caches are dropped and rebuilt automatically, while `user_version > 1` opens read-only). Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
 
 | Table | Primary Key | Key Columns & Constraints |
 | :--- | :--- | :--- |
-| `cases` | `case_id` | `title`, `file_path UNIQUE`, `content_hash` (BLAKE3), `mode`, `track`, `tags_json`, `status`, `summary` |
-| `nodes` | `(id, branch_id)` | `case_id`, `sources_json` (`@source` citations), `layer (1..5)`, `node_type`, `event_time`, `recorded_at`, `invalidated_at`, `revalidated_at`, `status IN ('active','falsified','stale')`, `is_folded`, `content`, `section_heading`, `line_number`, `layout_x/y/z` |
+| `cases` | `case_id` | `title`, `file_path UNIQUE`, `content_hash` (BLAKE3), `track`, `tags_json`, `status`, `summary` |
+| `nodes` | `(id, branch_id)` | `case_id`, `sources_json` (`@source` citations), `kind`, `class`, `maturity IN ('draft','working','settled')`, `rank`, `mesh_shape`, `event_time`, `recorded_at`, `invalidated_at`, `revalidated_at`, `status IN ('active','falsified','stale')`, `is_folded`, `content`, `section_heading`, `line_number`, `layout_x/y/z` |
 | `edges` | `(source_id, target_id, relation, branch_id)` | `polarity IN ('positive','negative')`, `relation IN ('CAUSES','SUPPORTS','DEPENDS_ON','LINKS','FALSIFIES','SUPERSEDES')` |
 | `node_entities` | `(node_id, branch_id, entity_name)` | `case_id`, `event_time` (indexed by `(entity_name, branch_id, event_time)`) |
-| `nodes_fts` | Virtual `fts5` | `tokenize = 'trigram'` over `case_id`, `node_type`, `entities`, `tags`, `content` (`node_id`, `branch_id` unindexed) |
-| `principles` | `id` | `principles_set`, `file_path`, `content_hash`, `mode`, `node_type`, `title`, `tags_json`, ... (one row per principle) |
+| `nodes_fts` | Virtual `fts5` | `tokenize = 'trigram'` over `case_id`, `kind`, `class`, `entities`, `tags`, `content` (`node_id`, `branch_id` unindexed) |
+| `principles` | `id` | `principles_set`, `file_path`, `content_hash`, `kind`, `class` (`'principle'`), `title`, `tags_json`, `derived_from_json`, `content`, `line_number` |
 | `principle_docs` | `file_path` | `principles_set`, `content_hash`: tracks empty principle files so `sync_all` stays a no-op ([PIT-38](../lessons/pitfalls.md)) |
 | `branches` | `branch_id` | `parent_branch_id`, `pivot_node_id`, `title`, `hypothesis` (`main` or `what-if/<slug>`) |
-| `mutation_log` | `mutation_id` | `case_id`, `file_path`, `source_channel`, `summary`, `previous_markdown` (full byte snapshot), `after_hash`, `what_if_snapshot_json` (restores promoted/discarded sandbox branches on undo), `undone` |
+| `mutation_log` | `mutation_id` | `case_id`, `file_path`, `source_channel`, `summary`, `previous_markdown`, `files_snapshot_json` (atomic multi-file byte snapshots), `after_hash`, `what_if_snapshot_json`, `undone` |
 
 ## 3. Sync, Watcher & Byte-Exact Undo Protocol
 

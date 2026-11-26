@@ -350,13 +350,16 @@
             <div class="canvas-help-popover" id="canvas-help-popover" role="dialog" aria-label="Canvas Legend and Shortcuts">
               <div class="chp-section">
                 <div class="chp-title"><span data-i18n="help.legendTitle">节点与连线图例</span><span>Legend</span></div>
-                <div class="chp-legend-label" data-i18n="legend.layersLabel">有效节点按认知层级着色</div>
-                <div class="chp-legend-grid chp-legend-layers">
-                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="1" style="background:#45BF82"></i><span data-i18n="legend.layer1">事实</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="2" style="background:#2DBED7"></i><span data-i18n="legend.layer2">剖析</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="3" style="background:#C487E8"></i><span data-i18n="legend.layer3">灵感</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="4" style="background:#6D9DF5"></i><span data-i18n="legend.layer4">决策</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" data-legend-layer="5" style="background:#EDE8D9"></i><span data-i18n="legend.layer5">准则</span></span>
+                <div class="chp-legend-label" data-i18n="legend.classesLabel">有效节点按语义类着色与徽章区分</div>
+                <div class="chp-legend-grid chp-legend-classes">
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-class="evidence" style="background:#45BF82"></i><span data-i18n="legend.class.evidence">事实</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-class="claim" style="background:#2DBED7"></i><span data-i18n="legend.class.claim">推断</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot legend-dot-ring" data-legend-class="question" style="--legend-accent:#C487E8"></i><span data-i18n="legend.class.question">疑问</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot legend-dot-hollow" data-legend-class="option" style="--legend-accent:#6D9DF5"></i><span data-i18n="legend.class.option">方案</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-class="decision" style="background:#6D9DF5"></i><span data-i18n="legend.class.decision">决策</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot legend-dot-bullseye" data-legend-class="outcome" style="--legend-accent:#45BF82"></i><span data-i18n="legend.class.outcome">结果</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot legend-dot-bullseye" data-legend-class="goal" style="--legend-accent:#EDE8D9"></i><span data-i18n="legend.class.goal">目标</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" data-legend-class="principle" style="background:#EDE8D9"></i><span data-i18n="legend.class.principle">原则</span></span>
                 </div>
                 <div class="chp-legend-label" data-i18n="legend.statusLabel">状态与分支</div>
                 <div class="chp-legend-grid">

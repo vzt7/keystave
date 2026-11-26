@@ -613,7 +613,7 @@ mod tests {
                     "name": "keystave_upsert",
                     "arguments": {
                         "case_id": "adr-201-wal-checkpoint-storm",
-                        "nodes": [{ "id": "f-109", "node_type": "fact", "content": "probe" }]
+                        "nodes": [{ "id": "f-109", "kind": "fact", "content": "probe" }]
                     }
                 }
             }),
@@ -626,7 +626,7 @@ mod tests {
             "case_id": "adr-201-wal-checkpoint-storm",
             "nodes": [{
                 "id": "f-109",
-                "node_type": "fact",
+                "kind": "fact",
                 "content": "Canary shard p99 stabilized at 2.9ms after sqlite3_reset pool fix",
                 "event_time": "2026-09-12",
                 "entities": ["SqliteStore"],

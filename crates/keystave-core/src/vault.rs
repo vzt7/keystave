@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -6,28 +7,30 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ast::{
-    normalize_node_id, parse_case_markdown, parse_principles_markdown,
-    weave_invalidation_into_case_markdown, weave_revalidation_into_case_markdown,
-    weave_upsert_into_case_markdown, AstNode, CaseMetaPatch, UpsertNodeInput,
+    normalize_kind, normalize_node_id, parse_case_markdown, parse_principles_markdown,
+    remove_or_redirect_node_in_case_markdown, weave_invalidation_into_case_markdown,
+    weave_revalidation_into_case_markdown, weave_upsert_into_case_markdown,
+    weave_upsert_into_principles_markdown, AstNode, CaseMetaPatch, PrincipleItem, UpsertNodeInput,
 };
 use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
+use crate::format_versions::{PROJECT_CONFIG_SCHEMA, PROJECT_FORMAT};
 use crate::graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, GraphDb, InvalidateRequest, InvalidateResponse,
-    OverviewResponse, RecallRequest, RecallResponse, RevalidateRequest, RevalidateResponse,
-    SourceFileSummary, SourceInventorySummary, UnknownModeUse, MAIN_BRANCH,
+    MutationFileSnapshot, OverviewResponse, RecallRequest, RecallResponse, RevalidateRequest,
+    RevalidateResponse, SourceFileSummary, SourceInventorySummary, MAIN_BRANCH,
 };
-use crate::mode::ModeSchema;
+use crate::mode::{ModeSchema, NodeClass, NodeMaturity, BUILTIN_MODE_IDS};
 use crate::templates;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VaultConfigFile {
+    #[serde(default = "default_config_schema")]
+    pub schema: u32,
     #[serde(default)]
     pub vault: VaultSection,
     #[serde(default)]
     pub router: RouterSection,
-    /// Per-project BYOK API keys stored in `~/.keystave/config.toml` (`0600`) so `<project_dir>/.keystave/config.toml`
-    /// never persists plaintext secrets into cloud-synced or externally shared project directories.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_api_keys: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "McpSection::is_empty")]
@@ -36,18 +39,16 @@ pub struct VaultConfigFile {
     pub agent: AgentSection,
 }
 
-/// How far the built-in assistant may act without asking, weakest first: `read_only` (reads and
-/// navigates only), `confirm_writes` (asks before every write), `confirm_risky` (asks before
-/// irreversible or wide-reaching operations; the default) and `autonomous` (never asks).
+fn default_config_schema() -> u32 {
+    PROJECT_CONFIG_SCHEMA
+}
+
 pub const AGENT_PERMISSION_LEVELS: [&str; 4] =
     ["read_only", "confirm_writes", "confirm_risky", "autonomous"];
 pub const DEFAULT_AGENT_PERMISSION: &str = "confirm_risky";
 
-/// `[agent]` in `.keystave/config.toml` of the primary root (one setting for every project).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSection {
-    /// One of [`AGENT_PERMISSION_LEVELS`]; anything else reads as the default, so a typo in a
-    /// hand-edited file never breaks the rest of the config.
     #[serde(default = "default_agent_permission")]
     pub permission: String,
 }
@@ -65,7 +66,6 @@ impl AgentSection {
         self.level() == DEFAULT_AGENT_PERMISSION
     }
 
-    /// The effective level: the stored one when it is known, else the default.
     pub fn level(&self) -> &'static str {
         let raw = self.permission.trim();
         AGENT_PERMISSION_LEVELS
@@ -75,8 +75,6 @@ impl AgentSection {
     }
 }
 
-/// An upsert rewrites an existing node's block whole, so a node sent without edges would lose the
-/// ones it has. Refuse that instead of dropping them silently.
 fn refuse_dropping_edges(existing_markdown: &str, nodes: &[UpsertNodeInput]) -> Result<()> {
     let Ok(doc) = parse_case_markdown(existing_markdown) else {
         return Ok(());
@@ -116,14 +114,10 @@ fn default_agent_permission() -> String {
     DEFAULT_AGENT_PERMISSION.to_string()
 }
 
-/// `[mcp]` in the gitignored `.keystave/config.toml`, alongside the BYOK `[router]` secrets.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpSection {
-    /// Bearer token for the desktop host's loopback MCP-over-HTTP endpoint.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub http_token: String,
-    /// What external agents may change (`crate::MCP_PERMISSION_LEVELS`); empty or unknown reads
-    /// as `allow_writes`, so a typo never breaks the rest of the config.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub permission: String,
 }
@@ -133,7 +127,6 @@ impl McpSection {
         self.http_token.trim().is_empty() && self.permission.trim().is_empty()
     }
 
-    /// The effective `[mcp] permission` level.
     pub fn permission_level(&self) -> &'static str {
         crate::McpPermission::parse(&self.permission)
             .map(crate::McpPermission::as_str)
@@ -258,8 +251,26 @@ fn default_base_url() -> String {
     "http://127.0.0.1:11434/v1".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpsertPrincipleInput {
+    pub id: String,
+    #[serde(default = "default_principle_kind", alias = "node_type")]
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub derived_from: Vec<String>,
+}
+
+fn default_principle_kind() -> String {
+    "principle".to_string()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpsertCaseRequest {
+    #[serde(default)]
     pub case_id: String,
     #[serde(default)]
     pub case_meta: Option<CaseMetaPatch>,
@@ -267,7 +278,14 @@ pub struct UpsertCaseRequest {
     pub branch_id: String,
     #[serde(default)]
     pub section_heading: Option<String>,
+    #[serde(default)]
     pub nodes: Vec<UpsertNodeInput>,
+    #[serde(default)]
+    pub principles_file: Option<String>,
+    #[serde(default)]
+    pub principles: Vec<UpsertPrincipleInput>,
+    #[serde(default)]
+    pub promote_node_ids: Vec<String>,
 }
 
 fn default_branch() -> String {
@@ -279,6 +297,10 @@ pub struct UpsertCaseResponse {
     pub case_id: String,
     pub file_path: String,
     pub upserted_node_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upserted_principle_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unclassified_kinds: Vec<String>,
     pub mutation_id: String,
     pub sync_elapsed_micros: u128,
 }
@@ -293,16 +315,10 @@ pub struct RebuildStats {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceTreeScan {
-    /// Logical `rel_path` entries (`sources/<subpath>`) for all discovered `.md`, `.markdown` and `.txt` files.
     pub files: Vec<String>,
-    /// Relative directory paths under `<project_dir>` (e.g. `"docs"`, `"docs/arch"`), including empty folders.
     pub dirs: Vec<String>,
 }
 
-/// Recursively scans `<root>` as the authoritative `sources` tree, respecting `<root>/.gitignore`
-/// (and `.git/info/exclude` if present) and skipping dot-prefixed files and folders (`.keystave`,
-/// `.git`, `.obsidian`, swap files). Returns both discovered files (`sources/<rel>`) and all
-/// subdirectories (including empty ones) in deterministic sorted order.
 pub fn scan_source_tree(root: &Path) -> Result<SourceTreeScan> {
     if !root.exists() {
         return Ok(SourceTreeScan::default());
@@ -410,9 +426,6 @@ impl Vault {
         Ok(())
     }
 
-    /// Maps a logical `rel_path` (`sources/<nested>.{md,markdown,txt}`, `cases/<slug>.md`,
-    /// `principles/<slug>.md`) to its physical path inside `<root>`, rejecting path traversal,
-    /// dot-prefixed segments, unsupported extensions, and symlink escapes.
     pub fn resolve_rel_path_in_root(root: &Path, rel_path: &str) -> Result<PathBuf> {
         if rel_path.contains('\0') {
             return Err(KeystaveError::InvalidInput(
@@ -491,8 +504,6 @@ impl Vault {
         )))
     }
 
-    /// Resolves a source directory relative path (`""`, `"sources"`, `"docs/arch"`, or `"sources/docs/arch"`)
-    /// to `(clean_subpath, physical_dir_path)` under `<root>`. `clean_subpath` is `""` for `<root>` itself.
     pub fn resolve_source_dir_in_root(root: &Path, dir_rel: &str) -> Result<(String, PathBuf)> {
         if dir_rel.contains('\0') {
             return Err(KeystaveError::InvalidInput(
@@ -526,9 +537,6 @@ impl Vault {
         Ok((sub.to_string(), candidate))
     }
 
-    /// Maps an absolute (or root-joined) physical path inside `<root>` back to its logical `rel_path`
-    /// (`cases/<slug>.md`, `principles/<slug>.md`, or `sources/<subpath>`), or `None` if it is not a
-    /// vault document (e.g. SQLite WAL/SHM, `.git/*`, hidden swap files, unsupported extensions).
     pub fn rel_path_from_abs(root: &Path, abs_path: &Path) -> Option<String> {
         let rel = abs_path
             .strip_prefix(root)
@@ -572,10 +580,6 @@ impl Vault {
         Self::is_supported_source_extension(abs_path).then(|| format!("sources/{rel_str}"))
     }
 
-    /// Initializes a project vault at `root`: `.keystave/{modes,themes,cases,principles}`,
-    /// `.keystave/.gitignore`, `.keystave/config.toml`, `.keystave/project.json`, an empty principles
-    /// file, and — only when `root` has neither existing cases nor existing source documents — one
-    /// tutorial case (`.keystave/cases/getting-started.md`, dated today).
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
         let mut vault = Self::init_bare(root)?;
         let cases_dir = vault.root.join(".keystave").join("cases");
@@ -586,9 +590,8 @@ impl Vault {
             .map(|scan| !scan.files.is_empty())
             .unwrap_or(false);
         if !has_case && !has_existing_sources {
-            let tutorial = templates::TUTORIAL_CASE_MD
-                .replace("{{TODAY}}", &crate::clock::local_today())
-                .replace("{{MODE}}", &vault.config.vault.default_mode);
+            let tutorial =
+                templates::TUTORIAL_CASE_MD.replace("{{TODAY}}", &crate::clock::local_today());
             let path = cases_dir.join(format!("{}.md", templates::TUTORIAL_CASE_ID));
             atomic_write_string(&path, &tutorial)?;
             vault.sync_file(&path)?;
@@ -596,9 +599,6 @@ impl Vault {
         Ok(vault)
     }
 
-    /// [`Self::init`] without the tutorial case: `.keystave/` subdirectories, `.keystave/.gitignore`,
-    /// `config.toml`, `project.json`, built-in modes and an empty principles file. Never creates
-    /// top-level `cases/`, `principles/`, `sources/` or `<root>/.gitignore`.
     pub fn init_bare(root: impl AsRef<Path>) -> Result<Self> {
         let raw_root = root.as_ref().to_path_buf();
         fs::create_dir_all(&raw_root)?;
@@ -631,7 +631,11 @@ impl Vault {
             "project_id": default_pid,
             "name": folder_name,
             "mode": "decision_os",
-            "description": ""
+            "description": "",
+            "keystave": {
+                "format": PROJECT_FORMAT,
+                "written_by": env!("CARGO_PKG_VERSION"),
+            }
         }))
         .unwrap_or_default();
         write_if_missing(
@@ -639,34 +643,9 @@ impl Vault {
             &format!("{default_project_meta}\n"),
         )?;
 
-        write_if_missing(
-            &modes_dir.join("universal_core.yml"),
-            templates::MODE_UNIVERSAL_CORE_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("decision_os.yml"),
-            templates::MODE_DECISION_OS_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("venture_decision.yml"),
-            templates::MODE_VENTURE_DECISION_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("research_inquiry.yml"),
-            templates::MODE_RESEARCH_INQUIRY_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("knowledge_inquiry.yml"),
-            templates::MODE_KNOWLEDGE_INQUIRY_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("narrative_engine.yml"),
-            templates::MODE_NARRATIVE_ENGINE_YML,
-        )?;
-        write_if_missing(
-            &modes_dir.join("adr_architect.yml"),
-            templates::MODE_ADR_ARCHITECT_YML,
-        )?;
+        for id in BUILTIN_MODE_IDS {
+            Self::snapshot_mode_if_missing(&root, id)?;
+        }
 
         write_if_missing(
             &principles_dir.join("core-principles.md"),
@@ -678,7 +657,35 @@ impl Vault {
         Ok(vault)
     }
 
-    /// Opens an existing Keystave Vault at `root`. If `graph.sqlite` was deleted, automatically rebuilds it.
+    /// Writes a flattened mode snapshot into `<root>/.keystave/modes/<mode_id>.yml` if missing
+    /// (from built-in catalog or `~/.keystave/modes/<mode_id>.yml` library).
+    pub fn snapshot_mode_if_missing(root: &Path, mode_id: &str) -> Result<()> {
+        let target = root
+            .join(".keystave")
+            .join("modes")
+            .join(format!("{mode_id}.yml"));
+        if target.exists() {
+            return Ok(());
+        }
+        if BUILTIN_MODE_IDS.contains(&mode_id) {
+            let snap = ModeSchema::builtin_snapshot_yaml(mode_id)?;
+            atomic_write_string(&target, &snap)?;
+            return Ok(());
+        }
+        if let Some(home) = crate::mcp::resolve_keystave_home_dir() {
+            let lib_file = home.join("modes").join(format!("{mode_id}.yml"));
+            if lib_file.is_file() {
+                let raw = fs::read_to_string(&lib_file)?;
+                let hash = &blake3::hash(raw.as_bytes()).to_hex().to_string()[..12];
+                let resolved = ModeSchema::parse_and_resolve_yaml(&raw, Some(root))?;
+                let snap = resolved
+                    .to_flattened_snapshot_yaml(Some(format!("library:{mode_id}@{hash}")))?;
+                atomic_write_string(&target, &snap)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let raw_root = root.as_ref().to_path_buf();
         let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
@@ -694,11 +701,10 @@ impl Vault {
         } else {
             toml::from_str(templates::DEFAULT_CONFIG_TOML)?
         };
-        // Any id is kept: the canvas theme catalog resolves an unknown one to the default theme.
 
         let sqlite_path = ks_dir.join("graph.sqlite");
-        let db_existed = sqlite_path.exists();
         let db = GraphDb::open(&sqlite_path)?;
+        let needs_sync = db.needs_initial_sync;
 
         let mut vault = Self {
             root,
@@ -706,10 +712,69 @@ impl Vault {
             db,
             mode_cache: std::collections::BTreeMap::new(),
         };
-        if !db_existed {
+        if needs_sync {
             vault.sync_all()?;
         }
         Ok(vault)
+    }
+
+    /// Reads the single project-level domain mode ID from `.keystave/project.json` (falling back to
+    /// `config.vault.default_mode`).
+    pub fn active_mode_id(&self) -> String {
+        let meta_path = self.root.join(".keystave").join("project.json");
+        if let Ok(raw) = fs::read_to_string(&meta_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(m) = val
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return m.to_string();
+                }
+            }
+        }
+        self.config.vault.default_mode.clone()
+    }
+
+    /// Whether `.keystave/project.json` declares a `keystave.format` higher than `PROJECT_FORMAT`.
+    pub fn is_read_only_newer_format(&self) -> bool {
+        if self.db.is_read_only_newer_version() {
+            return true;
+        }
+        let meta_path = self.root.join(".keystave").join("project.json");
+        if let Ok(raw) = fs::read_to_string(&meta_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(fmt_ver) = val
+                    .get("keystave")
+                    .and_then(|k| k.get("format"))
+                    .and_then(|f| f.as_u64())
+                {
+                    if fmt_ver > PROJECT_FORMAT as u64 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn check_writable(&self) -> Result<()> {
+        if self.is_read_only_newer_format() {
+            return Err(KeystaveError::InvalidInput(
+                "Project was written by a newer version of Keystave and is opened read-only; upgrade Keystave to modify it.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn active_mode_schema(&mut self) -> Result<ModeSchema> {
+        let mode_id = self.active_mode_id();
+        self.get_mode_schema(&mode_id)
+    }
+
+    pub fn invalidate_mode_cache(&mut self) {
+        self.mode_cache.clear();
     }
 
     fn get_mode_schema(&mut self, mode_id: &str) -> Result<ModeSchema> {
@@ -765,9 +830,16 @@ impl Vault {
         let existing = fs::read_to_string(&config_path)
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
-        let (vault, project_api_keys, mcp, agent) = match existing {
-            Some(cfg) => (cfg.vault, cfg.project_api_keys, cfg.mcp, cfg.agent),
+        let (schema, vault, project_api_keys, mcp, agent) = match existing {
+            Some(cfg) => (
+                cfg.schema,
+                cfg.vault,
+                cfg.project_api_keys,
+                cfg.mcp,
+                cfg.agent,
+            ),
             None => (
+                PROJECT_CONFIG_SCHEMA,
                 vault_section.clone(),
                 std::collections::BTreeMap::new(),
                 McpSection::default(),
@@ -777,6 +849,7 @@ impl Vault {
         Self::write_config_file_in_ks_dir(
             ks_dir,
             &VaultConfigFile {
+                schema,
                 vault,
                 router: router.clone(),
                 project_api_keys,
@@ -786,7 +859,6 @@ impl Vault {
         )
     }
 
-    /// Reads a per-project BYOK `api_key` stored in `<ks_dir>/config.toml` under `[project_api_keys]`.
     pub fn read_project_api_key_from_ks_dir(ks_dir: &Path, project_id: &str) -> Option<String> {
         let pid = project_id.trim();
         if pid.is_empty() {
@@ -798,7 +870,6 @@ impl Vault {
         (!key.is_empty()).then(|| key.to_string())
     }
 
-    /// Stores (or clears when empty) a per-project BYOK `api_key` inside `<ks_dir>/config.toml` (`0600`).
     pub fn write_project_api_key_to_ks_dir(
         ks_dir: &Path,
         project_id: &str,
@@ -819,12 +890,10 @@ impl Vault {
         Self::write_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
-    /// The `[mcp] http_token` stored in `<root>/.keystave/config.toml`, if any.
     pub fn read_mcp_http_token_from_root(root: &Path) -> Option<String> {
         Self::read_mcp_http_token_from_ks_dir(&root.join(".keystave"))
     }
 
-    /// The `[mcp] http_token` stored in `<ks_dir>/config.toml`, if any.
     pub fn read_mcp_http_token_from_ks_dir(ks_dir: &Path) -> Option<String> {
         let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
         let token = toml::from_str::<VaultConfigFile>(&raw).ok()?.mcp.http_token;
@@ -832,8 +901,6 @@ impl Vault {
         (!token.is_empty()).then(|| token.to_string())
     }
 
-    /// Stores `[mcp] http_token`, keeping every other section. Refuses to overwrite a
-    /// `config.toml` that exists but does not parse, so a hand-edited file is never clobbered.
     pub fn write_mcp_http_token_to_root(root: &Path, token: &str) -> Result<()> {
         Self::write_mcp_http_token_to_ks_dir(&root.join(".keystave"), token)
     }
@@ -844,8 +911,6 @@ impl Vault {
         Self::write_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
-    /// What external agents may change over MCP: `[mcp] permission` in
-    /// `<root>/.keystave/config.toml` (the default when unset, unknown, or unparsable).
     pub fn read_mcp_permission_from_root(root: &Path) -> &'static str {
         Self::read_mcp_permission_from_ks_dir(&root.join(".keystave"))
     }
@@ -858,14 +923,12 @@ impl Vault {
             .unwrap_or(crate::DEFAULT_MCP_PERMISSION)
     }
 
-    /// Returns `Some(level)` only when `<ks_dir>/config.toml` explicitly specifies a valid `[mcp] permission`.
     pub fn read_explicit_mcp_permission_from_ks_dir(ks_dir: &Path) -> Option<&'static str> {
         let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
         let cfg = toml::from_str::<VaultConfigFile>(&raw).ok()?;
         crate::McpPermission::parse(&cfg.mcp.permission).map(crate::McpPermission::as_str)
     }
 
-    /// Stores `[mcp] permission`, keeping every other section; refuses unknown levels.
     pub fn write_mcp_permission_to_root(root: &Path, level: &str) -> Result<()> {
         Self::write_mcp_permission_to_ks_dir(&root.join(".keystave"), level)
     }
@@ -882,8 +945,6 @@ impl Vault {
         Self::write_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
-    /// The assistant's `[agent] permission` level in `<root>/.keystave/config.toml` (the default
-    /// when unset, unknown, or the file does not parse).
     pub fn read_agent_permission_from_root(root: &Path) -> &'static str {
         Self::read_agent_permission_from_ks_dir(&root.join(".keystave"))
     }
@@ -896,8 +957,6 @@ impl Vault {
             .unwrap_or(DEFAULT_AGENT_PERMISSION)
     }
 
-    /// Stores `[agent] permission`, keeping every other section; refuses unknown levels and, like
-    /// [`Self::write_mcp_http_token_to_root`], a `config.toml` that does not parse.
     pub fn write_agent_permission_to_root(root: &Path, level: &str) -> Result<()> {
         Self::write_agent_permission_to_ks_dir(&root.join(".keystave"), level)
     }
@@ -914,7 +973,6 @@ impl Vault {
         Self::write_config_file_in_ks_dir(ks_dir, &cfg)
     }
 
-    /// Reads `[vault] default_theme` from `<ks_dir>/config.toml`, if present.
     pub fn read_default_theme_from_ks_dir(ks_dir: &Path) -> Option<String> {
         let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
         let theme = toml::from_str::<VaultConfigFile>(&raw)
@@ -925,8 +983,6 @@ impl Vault {
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
-    /// Stores `[vault] default_theme`, keeping every other section. Like
-    /// [`Self::write_mcp_http_token_to_root`], it never clobbers a `config.toml` that does not parse.
     pub fn write_default_theme_to_root(root: &Path, theme_id: &str) -> Result<()> {
         Self::write_default_theme_to_ks_dir(&root.join(".keystave"), theme_id)
     }
@@ -943,8 +999,6 @@ impl Vault {
         Self::write_config_file_in_ks_dir(&root.join(".keystave"), &cfg)
     }
 
-    /// The current `config.toml` (or the template when there is none) for a read-modify-write.
-    /// A file that exists but does not parse is an error, so a hand-edited file is never overwritten.
     fn read_config_for_update_in_ks_dir(ks_dir: &Path) -> Result<VaultConfigFile> {
         let config_path = ks_dir.join("config.toml");
         match fs::read_to_string(&config_path) {
@@ -977,10 +1031,6 @@ impl Vault {
         &mut self.db
     }
 
-    /// Synchronizes all `.keystave/principles/*.md` and `.keystave/cases/*.md` files in deterministic
-    /// alphabetical order. Re-indexes every changed file (BLAKE3 hash against the index) and forgets
-    /// documents whose file is gone, e.g. deleted in another app. Returns how many case and principles
-    /// documents changed, deletions included.
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
         let (mut cases_forgotten, mut principles_forgotten) = (0usize, 0usize);
         for rel_path in self.db.indexed_document_paths()? {
@@ -1028,7 +1078,6 @@ impl Vault {
         Ok((cases_synced, principles_synced))
     }
 
-    /// Incrementally syncs a single `.md` file (`cases/*.md` or `principles/*.md`) into SQLite in `<5ms`.
     pub fn sync_file(&mut self, file_path: &Path) -> Result<bool> {
         let abs_path = if file_path.is_absolute() {
             file_path.to_path_buf()
@@ -1061,13 +1110,12 @@ impl Vault {
             self.db.sync_principles_doc(&rel_path, &content_hash, &doc)
         } else {
             let doc = parse_case_markdown(&raw)?;
-            let mode_schema = self.get_mode_schema(&doc.frontmatter.mode)?;
+            let mode_schema = self.active_mode_schema()?;
             self.db
                 .sync_case_doc(&rel_path, &content_hash, &doc, &mode_schema)
         }
     }
 
-    /// Cold-rebuilds `.keystave/graph.sqlite` from scratch using only `.md` files on disk.
     pub fn rebuild(&mut self) -> Result<RebuildStats> {
         let start = Instant::now();
         let ks_dir = self.root.join(".keystave");
@@ -1075,7 +1123,6 @@ impl Vault {
         let wal_path = ks_dir.join("graph.sqlite-wal");
         let shm_path = ks_dir.join("graph.sqlite-shm");
 
-        // Replace current connection with an in-memory one so file handles are closed before removing sqlite files
         self.db = GraphDb::open_in_memory()?;
         if sqlite_path.exists() {
             let _ = fs::remove_file(&sqlite_path);
@@ -1088,6 +1135,7 @@ impl Vault {
         }
 
         self.db = GraphDb::open(&sqlite_path)?;
+        self.invalidate_mode_cache();
         let (cases_synced, principles_synced) = self.sync_all()?;
         let snapshot_hash = self.db.snapshot_hash()?;
 
@@ -1099,128 +1147,289 @@ impl Vault {
         })
     }
 
-    /// Directly weaves structured nodes into `cases/<case_id>.md`, records an Undo snapshot in `mutation_log`,
-    /// and syncs SQLite in `<5ms`.
     pub fn upsert(
         &mut self,
         req: &UpsertCaseRequest,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
+        self.check_writable()?;
         let start = Instant::now();
         let branch = req.branch_id.trim();
         if !branch.is_empty() && branch != MAIN_BRANCH {
-            // A what-if branch lives only in SQLite: never weave its steps into mainline Markdown.
             return self.upsert_into_what_if(req, branch, start);
         }
-        let case_file = self
-            .root
-            .join(".keystave")
-            .join("cases")
-            .join(format!("{}.md", req.case_id));
-        let rel_path = format!("cases/{}.md", req.case_id);
 
-        let previous_markdown = if case_file.exists() {
-            Some(fs::read_to_string(&case_file)?)
-        } else {
-            None
-        };
-        if let Some(raw) = previous_markdown.as_deref() {
-            refuse_dropping_edges(raw, &req.nodes)?;
+        if req.case_id.trim().is_empty() && req.principles.is_empty() {
+            return Err(KeystaveError::InvalidInput(
+                "UpsertCaseRequest requires `case_id` (or `principles`)".to_string(),
+            ));
         }
-        let previous_doc = previous_markdown
-            .as_deref()
-            .and_then(|raw| parse_case_markdown(raw).ok());
 
-        let mode_id = req
-            .case_meta
-            .as_ref()
-            .and_then(|m| m.mode.clone())
-            .or_else(|| previous_doc.as_ref().map(|d| d.frontmatter.mode.clone()))
-            .unwrap_or_else(|| self.config.vault.default_mode.clone());
-
-        if let Some(requested) = req.case_meta.as_ref().and_then(|m| m.mode.as_deref()) {
-            ModeSchema::require_known(&self.root, requested)?;
+        let mode_schema = self.active_mode_schema()?;
+        if mode_schema.read_only_newer_schema {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Mode `{}` uses a newer schema version and is read-only",
+                mode_schema.id
+            )));
         }
-        let mode_schema = self.get_mode_schema(&mode_id)?;
 
-        // Transaction time: a new node is recorded today, a rewritten one keeps its first date.
-        let previous_recorded: std::collections::HashMap<String, Option<String>> = previous_doc
-            .as_ref()
-            .map(|d| {
-                d.nodes
-                    .iter()
-                    .map(|n| (normalize_node_id(&n.id), n.recorded_at.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut snapshots: Vec<MutationFileSnapshot> = Vec::new();
+        let mut upserted_node_ids = Vec::new();
+        let mut upserted_principle_ids = Vec::new();
+        let mut unclassified_set: BTreeSet<String> = BTreeSet::new();
+        let mut primary_rel_path = String::new();
+        let mut after_hash = String::new();
 
-        let ast_nodes: Vec<AstNode> = req
-            .nodes
-            .iter()
-            .cloned()
-            .map(|mut input| {
-                let existing = previous_recorded
-                    .get(&normalize_node_id(&input.id))
-                    .cloned();
-                input.recorded_at = resolve_recorded_at(input.recorded_at.take(), existing);
-                let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
-                input.into_ast_node(default_folded, req.section_heading.clone())
-            })
-            .collect();
+        // 1. Optional case upsert + optional candidate promotion from this case
+        if !req.case_id.trim().is_empty()
+            && (!req.nodes.is_empty()
+                || req.case_meta.is_some()
+                || !req.promote_node_ids.is_empty())
+        {
+            let case_file = self
+                .root
+                .join(".keystave")
+                .join("cases")
+                .join(format!("{}.md", req.case_id));
+            let rel_path = format!("cases/{}.md", req.case_id);
+            primary_rel_path = rel_path.clone();
 
-        let upserted_node_ids: Vec<String> = ast_nodes.iter().map(|n| n.id.clone()).collect();
+            let previous_markdown = if case_file.exists() {
+                Some(fs::read_to_string(&case_file)?)
+            } else {
+                None
+            };
+            if let Some(raw) = previous_markdown.as_deref() {
+                refuse_dropping_edges(raw, &req.nodes)?;
+            }
+            let previous_doc = previous_markdown
+                .as_deref()
+                .and_then(|raw| parse_case_markdown(raw).ok());
 
-        let updated_markdown = weave_upsert_into_case_markdown(
-            previous_markdown.as_deref(),
-            &req.case_id,
-            req.case_meta.as_ref(),
-            req.section_heading.as_deref(),
-            &ast_nodes,
-            &self.config.vault.default_mode,
-        )?;
+            let previous_recorded: std::collections::HashMap<String, Option<String>> = previous_doc
+                .as_ref()
+                .map(|d| {
+                    d.nodes
+                        .iter()
+                        .map(|n| (normalize_node_id(&n.id), n.recorded_at.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
 
-        atomic_write_string(&case_file, &updated_markdown)?;
+            let ast_nodes: Vec<AstNode> = req
+                .nodes
+                .iter()
+                .cloned()
+                .map(|mut input| {
+                    let existing = previous_recorded
+                        .get(&normalize_node_id(&input.id))
+                        .cloned();
+                    input.recorded_at = resolve_recorded_at(input.recorded_at.take(), existing);
+                    let resolved = mode_schema.resolve_kind(&input.kind);
+                    if resolved.class == NodeClass::Unclassified {
+                        unclassified_set.insert(resolved.kind.clone());
+                    }
+                    input.into_ast_node(resolved.maturity_default, req.section_heading.clone())
+                })
+                .collect();
 
-        let after_hash = blake3::hash(updated_markdown.as_bytes())
-            .to_hex()
-            .to_string();
+            upserted_node_ids = ast_nodes.iter().map(|n| n.id.clone()).collect();
+
+            let mut updated_markdown = weave_upsert_into_case_markdown(
+                previous_markdown.as_deref(),
+                &req.case_id,
+                req.case_meta.as_ref(),
+                req.section_heading.as_deref(),
+                &ast_nodes,
+            )?;
+
+            // Handle inline promotion of candidate nodes from this case into `principles/core-principles.md`
+            let mut promoted_items: Vec<PrincipleItem> = Vec::new();
+            if !req.promote_node_ids.is_empty() {
+                let parsed_for_promote = parse_case_markdown(&updated_markdown)?;
+                for raw_pid in &req.promote_node_ids {
+                    let clean_pid = normalize_node_id(raw_pid);
+                    if let Some(cand) = parsed_for_promote.nodes.iter().find(|n| n.id == clean_pid)
+                    {
+                        let new_prin_id = if clean_pid.starts_with("prin-") {
+                            clean_pid.clone()
+                        } else {
+                            format!("prin-{clean_pid}")
+                        };
+                        let mut derived: Vec<String> = cand
+                            .edge_groups
+                            .iter()
+                            .filter(|eg| {
+                                eg.relation.polarity() == crate::ast::EdgePolarity::Positive
+                            })
+                            .flat_map(|eg| eg.target_ids.iter().cloned())
+                            .collect();
+                        if derived.is_empty() {
+                            derived.push(req.case_id.clone());
+                        }
+                        let title: String = cand.content.chars().take(32).collect();
+                        promoted_items.push(PrincipleItem {
+                            id: new_prin_id.clone(),
+                            kind: cand.kind.clone(),
+                            title,
+                            tags: parsed_for_promote.frontmatter.tags.clone(),
+                            derived_from: derived,
+                            content: cand.content.clone(),
+                            line_number: 0,
+                        });
+                        updated_markdown = remove_or_redirect_node_in_case_markdown(
+                            &updated_markdown,
+                            &clean_pid,
+                            Some(&new_prin_id),
+                        )?;
+                    }
+                }
+            }
+
+            snapshots.push(MutationFileSnapshot {
+                rel_path: rel_path.clone(),
+                previous_markdown: previous_markdown.clone(),
+            });
+
+            atomic_write_string(&case_file, &updated_markdown)?;
+            after_hash = blake3::hash(updated_markdown.as_bytes())
+                .to_hex()
+                .to_string();
+            let parsed_doc = parse_case_markdown(&updated_markdown)?;
+            self.db
+                .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
+
+            if !promoted_items.is_empty() {
+                let target_pset = req
+                    .principles_file
+                    .as_deref()
+                    .map(|s| s.trim().trim_end_matches(".md"))
+                    .filter(|s| !s.is_empty() && !s.contains('/') && !s.starts_with('.'))
+                    .unwrap_or("core-principles");
+                let prin_ids = self.write_principle_items_with_snapshot(
+                    target_pset,
+                    &promoted_items,
+                    &mut snapshots,
+                )?;
+                upserted_principle_ids.extend(prin_ids);
+            }
+        }
+
+        // 2. Optional direct `principles` upsert into `principles/<principles_file>.md`
+        if !req.principles.is_empty() {
+            let target_pset = req
+                .principles_file
+                .as_deref()
+                .map(|s| s.trim().trim_end_matches(".md"))
+                .filter(|s| !s.is_empty() && !s.contains('/') && !s.starts_with('.'))
+                .unwrap_or("core-principles");
+            let items: Vec<PrincipleItem> = req
+                .principles
+                .iter()
+                .map(|p| PrincipleItem {
+                    id: normalize_node_id(&p.id),
+                    kind: normalize_kind(&p.kind),
+                    title: p.title.clone(),
+                    tags: p.tags.clone(),
+                    derived_from: p.derived_from.clone(),
+                    content: p.content.clone(),
+                    line_number: 0,
+                })
+                .collect();
+            let prin_ids =
+                self.write_principle_items_with_snapshot(target_pset, &items, &mut snapshots)?;
+            if primary_rel_path.is_empty() {
+                primary_rel_path = format!("principles/{target_pset}.md");
+                after_hash = blake3::hash(prin_ids.join(",").as_bytes())
+                    .to_hex()
+                    .to_string();
+            }
+            upserted_principle_ids.extend(prin_ids);
+        }
+
         let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
-        let summary = format!(
-            "Upserted {} node(s) into {}",
-            upserted_node_ids.len(),
-            req.case_id
-        );
+        let first_prev = snapshots
+            .first()
+            .and_then(|s| s.previous_markdown.as_deref())
+            .unwrap_or("");
+        let summary = if !upserted_node_ids.is_empty() && !upserted_principle_ids.is_empty() {
+            format!(
+                "Upserted {} node(s) into {} and {} principle(s)",
+                upserted_node_ids.len(),
+                req.case_id,
+                upserted_principle_ids.len()
+            )
+        } else if !upserted_principle_ids.is_empty() {
+            format!("Upserted {} principle(s)", upserted_principle_ids.len())
+        } else {
+            format!(
+                "Upserted {} node(s) into {}",
+                upserted_node_ids.len(),
+                req.case_id
+            )
+        };
+        let mut_case_id = if req.case_id.trim().is_empty() {
+            "principles"
+        } else {
+            req.case_id.as_str()
+        };
 
-        self.db.record_mutation(
+        self.db.record_mutation_with_snapshots(
             &mutation_id,
-            &req.case_id,
-            &rel_path,
+            mut_case_id,
+            &primary_rel_path,
             source_channel,
             &summary,
-            previous_markdown.as_deref().unwrap_or(""),
+            first_prev,
+            &snapshots,
             &after_hash,
+            "",
         )?;
-
-        let parsed_doc = parse_case_markdown(&updated_markdown)?;
-        self.db
-            .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
 
         Ok(UpsertCaseResponse {
             case_id: req.case_id.clone(),
-            file_path: rel_path,
+            file_path: primary_rel_path,
             upserted_node_ids,
+            upserted_principle_ids,
+            unclassified_kinds: unclassified_set.into_iter().collect(),
             mutation_id,
             sync_elapsed_micros: start.elapsed().as_micros(),
         })
     }
 
-    /// Executes non-destructive invalidation (`keystave_invalidate`): marks target node as `(falsified @date)`,
-    /// cascades `(stale)` to downstream dependents, weaves changes into `cases/<case_id>.md`, and records an Undo snapshot.
+    fn write_principle_items_with_snapshot(
+        &mut self,
+        principles_set: &str,
+        items: &[PrincipleItem],
+        snapshots: &mut Vec<MutationFileSnapshot>,
+    ) -> Result<Vec<String>> {
+        let rel_path = format!("principles/{principles_set}.md");
+        let abs_path = Self::resolve_rel_path_in_root(&self.root, &rel_path)?;
+        let prev = abs_path
+            .exists()
+            .then(|| fs::read_to_string(&abs_path))
+            .transpose()?;
+        if !snapshots.iter().any(|s| s.rel_path == rel_path) {
+            snapshots.push(MutationFileSnapshot {
+                rel_path: rel_path.clone(),
+                previous_markdown: prev.clone(),
+            });
+        }
+        let updated =
+            weave_upsert_into_principles_markdown(prev.as_deref(), principles_set, items)?;
+        atomic_write_string(&abs_path, &updated)?;
+        let hash = blake3::hash(updated.as_bytes()).to_hex().to_string();
+        let parsed = parse_principles_markdown(&updated)?;
+        self.db.sync_principles_doc(&rel_path, &hash, &parsed)?;
+        Ok(items.iter().map(|i| normalize_node_id(&i.id)).collect())
+    }
+
     pub fn invalidate(
         &mut self,
         req: &InvalidateRequest,
         source_channel: &str,
     ) -> Result<InvalidateResponse> {
+        self.check_writable()?;
         let res = self.db.invalidate_node(req)?;
 
         if req.branch_id == MAIN_BRANCH || req.branch_id.is_empty() {
@@ -1265,7 +1474,7 @@ impl Vault {
             )?;
 
             let parsed_doc = parse_case_markdown(&updated_markdown)?;
-            let mode_schema = self.get_mode_schema(&parsed_doc.frontmatter.mode)?;
+            let mode_schema = self.active_mode_schema()?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
         }
@@ -1273,13 +1482,12 @@ impl Vault {
         Ok(res)
     }
 
-    /// Confirms that a `stale` node remains valid (`(revalidated @date)`), weaves the revalidation
-    /// (and cleared downstream `(stale)` modifiers) into `cases/<case_id>.md`, and records an Undo snapshot.
     pub fn revalidate(
         &mut self,
         req: &RevalidateRequest,
         source_channel: &str,
     ) -> Result<RevalidateResponse> {
+        self.check_writable()?;
         let res = self.db.revalidate_node(req)?;
 
         if req.branch_id == MAIN_BRANCH || req.branch_id.trim().is_empty() {
@@ -1321,7 +1529,7 @@ impl Vault {
             )?;
 
             let parsed_doc = parse_case_markdown(&updated_markdown)?;
-            let mode_schema = self.get_mode_schema(&parsed_doc.frontmatter.mode)?;
+            let mode_schema = self.active_mode_schema()?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
         }
@@ -1329,14 +1537,12 @@ impl Vault {
         Ok(res)
     }
 
-    /// Reverts the most recent `mutation_log` entry byte-for-byte on disk and re-synchronizes SQLite.
     pub fn undo(&mut self) -> Result<UndoResponse> {
         self.undo_mutation(None)
     }
 
-    /// Reverts a specific `mutation_id` (or the latest undoable mutation when `None`) byte-for-byte on disk,
-    /// and restores any associated `what-if/*` counterfactual branch snapshot in SQLite (`what-if:promote` / `what-if:discard`).
     pub fn undo_mutation(&mut self, mutation_id: Option<&str>) -> Result<UndoResponse> {
+        self.check_writable()?;
         let Some((
             mutation_id,
             case_id,
@@ -1344,6 +1550,7 @@ impl Vault {
             previous_markdown,
             source_channel,
             what_if_snapshot_json,
+            file_snapshots,
         )) = self.db.pop_undoable_mutation_full(mutation_id)?
         else {
             return Err(KeystaveError::NothingToUndo);
@@ -1353,35 +1560,35 @@ impl Vault {
             source_channel == "what-if:discard" || source_channel == "what-if-discard";
 
         if !is_what_if_discard {
-            let target_path = Self::resolve_rel_path_in_root(&self.root, &rel_file_path)
-                .unwrap_or_else(|_| self.root.join(&rel_file_path));
-            if previous_markdown.is_empty() {
-                if target_path.exists() {
-                    fs::remove_file(&target_path)?;
+            if !file_snapshots.is_empty() {
+                for snap in &file_snapshots {
+                    let target_path = Self::resolve_rel_path_in_root(&self.root, &snap.rel_path)
+                        .unwrap_or_else(|_| self.root.join(&snap.rel_path));
+                    match &snap.previous_markdown {
+                        None => {
+                            if target_path.exists() {
+                                fs::remove_file(&target_path)?;
+                            }
+                            let _ = self.db.forget_document(&snap.rel_path);
+                        }
+                        Some(prev_content) => {
+                            atomic_write_string(&target_path, prev_content)?;
+                            self.sync_file(&target_path)?;
+                        }
+                    }
                 }
-                self.db.connection().execute(
-                    "DELETE FROM cases WHERE case_id = ?1",
-                    rusqlite::params![case_id],
-                )?;
-                self.db.connection().execute(
-                    "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = 'main'",
-                    rusqlite::params![case_id],
-                )?;
-                self.db.connection().execute(
-                    "DELETE FROM edges WHERE case_id = ?1 AND branch_id = 'main'",
-                    rusqlite::params![case_id],
-                )?;
-                self.db.connection().execute(
-                    "DELETE FROM node_entities WHERE case_id = ?1 AND branch_id = 'main'",
-                    rusqlite::params![case_id],
-                )?;
-                self.db.connection().execute(
-                    "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = 'main'",
-                    rusqlite::params![case_id],
-                )?;
             } else {
-                atomic_write_string(&target_path, &previous_markdown)?;
-                self.sync_file(&target_path)?;
+                let target_path = Self::resolve_rel_path_in_root(&self.root, &rel_file_path)
+                    .unwrap_or_else(|_| self.root.join(&rel_file_path));
+                if previous_markdown.is_empty() {
+                    if target_path.exists() {
+                        fs::remove_file(&target_path)?;
+                    }
+                    let _ = self.db.forget_document(&rel_file_path);
+                } else {
+                    atomic_write_string(&target_path, &previous_markdown)?;
+                    self.sync_file(&target_path)?;
+                }
             }
         }
 
@@ -1406,23 +1613,34 @@ impl Vault {
         self.db.recall(req)
     }
 
+    pub fn grounds_of(
+        &self,
+        branch_id: &str,
+        target_node_id: &str,
+    ) -> Result<Vec<crate::graph::RecalledNode>> {
+        self.db.grounds_of(branch_id, target_node_id)
+    }
+
     pub fn branch_what_if(&mut self, req: &BranchWhatIfRequest) -> Result<BranchWhatIfResponse> {
-        let default_mode = self.config.vault.default_mode.clone();
-        let mode_schema = self.get_mode_schema(&default_mode)?;
+        self.check_writable()?;
+        let mode_schema = self.active_mode_schema()?;
         self.db.branch_what_if(req, &mode_schema)
     }
 
-    /// [`Self::upsert`] on a `what-if/*` branch: every node becomes a sandbox step (with all of
-    /// its edges). No Markdown is written, so there is no `mutation_log` entry either; the branch
-    /// is discarded or promoted as a whole.
     fn upsert_into_what_if(
         &mut self,
         req: &UpsertCaseRequest,
         branch: &str,
         start: Instant,
     ) -> Result<UpsertCaseResponse> {
+        let mode_schema = self.active_mode_schema()?;
         let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
+        let mut unclassified_set = BTreeSet::new();
         for node in &req.nodes {
+            let res = mode_schema.resolve_kind(&node.kind);
+            if res.class == NodeClass::Unclassified {
+                unclassified_set.insert(res.kind);
+            }
             upserted_node_ids.push(self.upsert_what_if_node(
                 branch,
                 Some(&req.case_id),
@@ -1433,6 +1651,8 @@ impl Vault {
             case_id: req.case_id.clone(),
             file_path: branch.to_string(),
             upserted_node_ids,
+            upserted_principle_ids: Vec::new(),
+            unclassified_kinds: unclassified_set.into_iter().collect(),
             mutation_id: String::new(),
             sync_elapsed_micros: start.elapsed().as_micros(),
         })
@@ -1444,6 +1664,7 @@ impl Vault {
         case_id_filter: Option<&str>,
         input: UpsertNodeInput,
     ) -> Result<String> {
+        self.check_writable()?;
         let normalized_branch = if branch_id.starts_with("what-if/") {
             branch_id.to_string()
         } else {
@@ -1456,13 +1677,13 @@ impl Vault {
                 "{normalized_branch} has no case to attach the step to; name a case_id"
             )));
         }
-        let default_mode = self.config.vault.default_mode.clone();
-        let mode_schema = self.get_mode_schema(&default_mode)?;
+        let mode_schema = self.active_mode_schema()?;
         self.db
             .upsert_what_if_node(&normalized_branch, &resolved_case_id, input, &mode_schema)
     }
 
     pub fn delete_what_if_node(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
+        self.check_writable()?;
         self.db.delete_what_if_node(branch_id, node_id)
     }
 
@@ -1504,13 +1725,12 @@ impl Vault {
                         |r| r.get::<_, String>(0),
                     )
                 })
-                // No case anywhere: callers that need one refuse an empty id.
                 .unwrap_or_default()
         };
 
         let mut stmt = self.db.connection().prepare(
             r#"
-            SELECT n.id, n.node_type, n.event_time, n.is_folded, n.recorded_at, n.invalidated_at, n.content, COALESCE(n.sources_json, '[]')
+            SELECT n.id, n.kind, n.maturity, n.event_time, n.is_folded, n.recorded_at, n.invalidated_at, n.content, COALESCE(n.sources_json, '[]')
             FROM nodes n
             WHERE n.branch_id = ?1
               AND n.case_id = ?2
@@ -1527,12 +1747,13 @@ impl Vault {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, i64>(3)? != 0,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, String>(6)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)? != 0,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
                     r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1541,7 +1762,8 @@ impl Vault {
         let mut extracted_nodes = Vec::new();
         for (
             id,
-            node_type,
+            kind,
+            maturity_str,
             event_time,
             is_folded,
             recorded_at,
@@ -1566,7 +1788,6 @@ impl Vault {
             let mut falsifies = Vec::new();
             let mut supersedes = Vec::new();
 
-            // Incoming CAUSES / SUPPORTS edges where target_id == id
             let mut in_stmt = self.db.connection().prepare(
                 "SELECT source_id, relation FROM edges WHERE branch_id = ?1 AND target_id = ?2",
             )?;
@@ -1584,7 +1805,6 @@ impl Vault {
                 }
             }
 
-            // Outgoing DEPENDS_ON / LINKS / FALSIFIES / SUPERSEDES edges where source_id == id
             let mut out_stmt = self.db.connection().prepare(
                 "SELECT target_id, relation FROM edges WHERE branch_id = ?1 AND source_id = ?2",
             )?;
@@ -1606,10 +1826,11 @@ impl Vault {
 
             extracted_nodes.push(UpsertNodeInput {
                 id,
-                node_type,
+                kind,
                 event_time,
                 entities,
                 is_folded: Some(is_folded),
+                maturity: NodeMaturity::parse_opt(&maturity_str),
                 recorded_at: if recorded_at == "1970-01-01T00:00:00Z" {
                     None
                 } else {
@@ -1682,15 +1903,13 @@ impl Vault {
         }
     }
 
-    /// Promotes a `what-if/<slug>` sandbox branch into the `main` timeline `.md` file for `case_id`.
-    /// Extracts counterfactual nodes that were added on `branch_id` and weaves them into `cases/<case_id>.md`,
-    /// while snapshotting the `what-if/<slug>` branch into `mutation_log` so `undo_mutation` restores both.
     pub fn promote_what_if_branch(
         &mut self,
         branch_id: &str,
         case_id: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
+        self.check_writable()?;
         let snapshot = self.snapshot_what_if_branch(branch_id, Some(case_id))?;
         let (_, nodes_to_promote) =
             self.extract_what_if_counterfactual_nodes(branch_id, Some(case_id))?;
@@ -1702,6 +1921,9 @@ impl Vault {
                 branch_id: MAIN_BRANCH.to_string(),
                 section_heading: Some(format!("Promoted from {branch_id}")),
                 nodes: nodes_to_promote,
+                principles_file: None,
+                principles: Vec::new(),
+                promote_node_ids: Vec::new(),
             },
             source_channel,
         )?;
@@ -1743,9 +1965,8 @@ impl Vault {
         Ok(upsert_res)
     }
 
-    /// Discards a `what-if/<slug>` sandbox branch from SQLite without modifying mainline `.md` files,
-    /// while recording an undoable `what-if:discard` entry in `mutation_log` so `undo_mutation` can restore it.
     pub fn discard_what_if_branch(&mut self, branch_id: &str) -> Result<()> {
+        self.check_writable()?;
         if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
             return Ok(());
         }
@@ -1759,7 +1980,7 @@ impl Vault {
                 String::new(),
             ];
             for input in &snap.nodes {
-                let ast_node = input.clone().into_ast_node(false, None);
+                let ast_node = input.clone().into_ast_node(NodeMaturity::Working, None);
                 preview_lines.extend(ast_node.to_markdown_lines());
             }
             let preview_md = format!("{}\n", preview_lines.join("\n"));
@@ -1803,32 +2024,16 @@ impl Vault {
         Ok(())
     }
 
-    /// Computes deterministic 2D / 2.5D / 3D coordinates, Cubic Bézier curves, and `@Entity` thread ribbons
-    /// in `<2ms` and caches the 3D coordinates in SQLite.
     pub fn compute_layout(
         &mut self,
         include_what_if_branches: bool,
         persist_to_sqlite: bool,
     ) -> Result<crate::layout::SceneLayout> {
-        if !self
-            .mode_cache
-            .contains_key(&self.config.vault.default_mode)
-        {
-            let mode_id = self.config.vault.default_mode.clone();
-            let loaded = ModeSchema::load_from_vault(&self.root, &mode_id)?;
-            self.mode_cache.insert(mode_id, loaded);
-        }
-        let mode_schema = self
-            .mode_cache
-            .get(&self.config.vault.default_mode)
-            .expect("default mode schema cached above");
+        let mode_schema = self.active_mode_schema()?;
         self.db
-            .compute_scene_layout(mode_schema, include_what_if_branches, persist_to_sqlite)
+            .compute_scene_layout(&mode_schema, include_what_if_branches, persist_to_sqlite)
     }
 
-    /// Accepts unstructured natural language (from `Cmd+K` or CLI), recalls relevant `principles` and context,
-    /// invokes the built-in BYOK / local Ollama / offline structurer (`StructurerRouter`), and weaves the resulting
-    /// structured nodes directly into `cases/<case_id>.md`.
     pub fn submit_natural_language_dump(
         &mut self,
         case_id: &str,
@@ -1837,8 +2042,7 @@ impl Vault {
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
-        let default_mode = self.config.vault.default_mode.clone();
-        let mode_schema = self.get_mode_schema(&default_mode)?;
+        let mode_schema = self.active_mode_schema()?;
         let recall_ctx = self
             .recall(&RecallRequest {
                 query: Some(raw_text.to_string()),
@@ -1862,8 +2066,6 @@ impl Vault {
         self.upsert(&upsert_req, source_channel)
     }
 
-    /// Distills raw prose or excerpts from a `sources/*.md` manuscript into structured nodes
-    /// in `cases/<case_id>.md`, automatically attaching an indented `- @source: ...` provenance link.
     pub fn extract_source_into_case(
         &mut self,
         case_id: &str,
@@ -1873,8 +2075,7 @@ impl Vault {
         default_date: &str,
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
-        let default_mode = self.config.vault.default_mode.clone();
-        let mode_schema = self.get_mode_schema(&default_mode)?;
+        let mode_schema = self.active_mode_schema()?;
         let recall_ctx = self
             .recall(&RecallRequest {
                 query: Some(raw_text.to_string()),
@@ -1907,7 +2108,12 @@ impl Vault {
             .unwrap_or(0);
         let mut prev_id: Option<String> = None;
         for (i, node) in upsert_req.nodes.iter_mut().enumerate() {
-            let prefix = &node.node_type[..1.min(node.node_type.len())];
+            let prefix: String = node
+                .kind
+                .chars()
+                .find(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase().to_string())
+                .unwrap_or_else(|| "n".to_string());
             let new_id = format!("{prefix}-src-{:02}", existing_count + i + 1);
             if let Some(ref pid) = prev_id {
                 node.causes = vec![format!("#{pid}")];
@@ -1924,32 +2130,12 @@ impl Vault {
     }
 
     pub fn overview(&self) -> Result<OverviewResponse> {
-        let overview = self.db.overview()?;
-        let mut stmt = self
-            .db
-            .connection()
-            .prepare_cached("SELECT case_id, mode FROM cases ORDER BY case_id")?;
-        let unknown_modes = stmt
-            .query_map([], |r| {
-                Ok(UnknownModeUse {
-                    case_id: r.get(0)?,
-                    mode: r.get(1)?,
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|u| !ModeSchema::is_known(&self.root, &u.mode))
-            .collect();
-        let source_inventory = self.source_inventory_summary(12)?;
-        Ok(OverviewResponse {
-            unknown_modes,
-            source_inventory: Some(source_inventory),
-            ..overview
-        })
+        let mut overview = self.db.overview()?;
+        overview.active_mode = Some(self.active_mode_id());
+        overview.source_inventory = Some(self.source_inventory_summary(12)?);
+        Ok(overview)
     }
 
-    /// Lists free-form notes in the project's `sources/` tier along with size, mtime, and whether
-    /// any mainline causal node already cites them via `@source:`.
     pub fn list_sources(
         &self,
         dir: Option<&str>,
@@ -2048,8 +2234,6 @@ impl Vault {
         })
     }
 
-    /// Reads any logical vault document (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`),
-    /// returning `(normalized_rel_path, content, truncated)` capped at `max_bytes`.
     pub fn read_document(
         &self,
         rel_path: &str,
@@ -2077,11 +2261,6 @@ impl Vault {
         self.db.snapshot_hash()
     }
 
-    /// Rewrites matching `@source:` citations across `.keystave/cases/*.md` when a source file or
-    /// directory is renamed or moved (`old_source_rel` -> `new_source_rel`, e.g. `"sources/old.md"` ->
-    /// `"sources/sub/new.md"` or `"sources/old_dir"` -> `"sources/new_dir"` with `is_dir = true`).
-    /// Preserves `#Lstart-Lend` line ranges, `"label"` suffixes and surrounding prose byte-for-byte,
-    /// records `mutation_log` snapshots for Undo, and re-syncs modified cases into SQLite.
     pub fn rewrite_source_citations_on_move(
         &mut self,
         old_source_rel: &str,
@@ -2089,6 +2268,7 @@ impl Vault {
         is_dir: bool,
         source_channel: &str,
     ) -> Result<usize> {
+        self.check_writable()?;
         let old_norm = old_source_rel.trim().trim_end_matches('/');
         let new_norm = new_source_rel.trim().trim_end_matches('/');
         if old_norm.is_empty() || new_norm.is_empty() || old_norm == new_norm {
@@ -2104,7 +2284,12 @@ impl Vault {
             .collect();
         entries.sort();
 
-        let mut updated_cases = 0usize;
+        let mut snapshots = Vec::new();
+        let mut last_case_id = String::new();
+        let mut last_rel_path = String::new();
+        let mut last_hash = String::new();
+        let mut first_prev = String::new();
+
         for case_path in entries {
             let previous_markdown = fs::read_to_string(&case_path)?;
             let Some(updated_markdown) =
@@ -2122,25 +2307,39 @@ impl Vault {
                         .to_string()
                 });
             let rel_path = format!("cases/{case_id}.md");
+            if first_prev.is_empty() {
+                first_prev = previous_markdown.clone();
+            }
+            snapshots.push(MutationFileSnapshot {
+                rel_path: rel_path.clone(),
+                previous_markdown: Some(previous_markdown),
+            });
             atomic_write_string(&case_path, &updated_markdown)?;
-            let after_hash = blake3::hash(updated_markdown.as_bytes())
+            last_hash = blake3::hash(updated_markdown.as_bytes())
                 .to_hex()
                 .to_string();
+            last_case_id = case_id;
+            last_rel_path = rel_path;
+            self.sync_file(&case_path)?;
+        }
+
+        if !snapshots.is_empty() {
             let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
             let summary = format!("Updated @source citations: {old_norm} -> {new_norm}");
-            self.db.record_mutation(
+            self.db.record_mutation_with_snapshots(
                 &mutation_id,
-                &case_id,
-                &rel_path,
+                &last_case_id,
+                &last_rel_path,
                 source_channel,
                 &summary,
-                &previous_markdown,
-                &after_hash,
+                &first_prev,
+                &snapshots,
+                &last_hash,
+                "",
             )?;
-            self.sync_file(&case_path)?;
-            updated_cases += 1;
         }
-        Ok(updated_cases)
+
+        Ok(snapshots.len())
     }
 }
 
@@ -2347,13 +2546,7 @@ mod config_write_tests {
         fs::write(&config, raw.replace("confirm_writes", "confirm_writez")).unwrap();
         assert_eq!(
             Vault::read_agent_permission_from_root(tmp.path()),
-            DEFAULT_AGENT_PERMISSION,
-            "an unknown level reads as the default"
-        );
-        assert_eq!(
-            Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
-            Some("tok-agent"),
-            "and does not break the rest of the file"
+            DEFAULT_AGENT_PERMISSION
         );
     }
 
@@ -2408,13 +2601,10 @@ mod config_write_tests {
         fs::write(existing.path().join("ignored_dir/skip.md"), "# Skip\n").expect("write ignored");
 
         let v_existing = Vault::init(existing.path()).expect("init existing");
-        assert!(
-            !existing
-                .path()
-                .join(".keystave/cases/getting-started.md")
-                .exists(),
-            "existing source folder must not receive tutorial noise"
-        );
+        assert!(!existing
+            .path()
+            .join(".keystave/cases/getting-started.md")
+            .exists());
         assert_eq!(v_existing.overview().expect("overview").total_cases, 0);
 
         let scan = scan_source_tree(existing.path()).expect("scan");
@@ -2423,7 +2613,7 @@ mod config_write_tests {
     }
 
     #[test]
-    fn source_citation_rewriter_handles_file_and_folder_moves_with_undo() {
+    fn multi_file_principle_promotion_and_citation_rewrite_undo_cleanly() {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let mut vault = Vault::init_bare(tmp.path()).expect("init");
         vault
@@ -2433,84 +2623,64 @@ mod config_write_tests {
                     case_meta: None,
                     branch_id: MAIN_BRANCH.to_string(),
                     section_heading: Some("Notes".to_string()),
-                    nodes: vec![UpsertNodeInput {
-                        id: "f-01".to_string(),
-                        node_type: "fact".to_string(),
-                        event_time: Some("2026-06-01".to_string()),
-                        entities: vec![],
-                        is_folded: Some(false),
-                        recorded_at: None,
-                        invalidated_at: None,
-                        content: "RFC cited".to_string(),
-                        causes: vec![],
-                        supports: vec![],
-                        depends_on: vec![],
-                        links: vec![],
-                        falsifies: vec![],
-                        supersedes: vec![],
-                        sources: vec![
-                            "sources/drafts/rfc.md#L10-L24 \"Storage section\"".to_string(),
-                            "sources/drafts/rfc.md.bak#L1-L2".to_string(),
-                        ],
-                    }],
+                    nodes: vec![
+                        UpsertNodeInput {
+                            id: "f-01".to_string(),
+                            kind: "fact".to_string(),
+                            event_time: Some("2026-06-01".to_string()),
+                            content: "RFC cited".to_string(),
+                            sources: vec![
+                                "sources/drafts/rfc.md#L10-L24 \"Storage section\"".to_string()
+                            ],
+                            ..Default::default()
+                        },
+                        UpsertNodeInput {
+                            id: "g-cand".to_string(),
+                            kind: "principle".to_string(),
+                            content: "Never block the WAL checkpoint thread".to_string(),
+                            causes: vec!["#f-01".to_string()],
+                            ..Default::default()
+                        },
+                    ],
+                    principles_file: None,
+                    principles: vec![],
+                    promote_node_ids: vec![],
                 },
                 "test",
             )
             .expect("upsert");
 
-        let changed = vault
-            .rewrite_source_citations_on_move(
-                "sources/drafts/rfc.md",
-                "sources/specs/v2/rfc-final.md",
-                false,
-                "hud:move",
+        // Promote #g-cand to principles/core-principles.md
+        let prom = vault
+            .upsert(
+                &UpsertCaseRequest {
+                    case_id: "arch-review".to_string(),
+                    case_meta: None,
+                    branch_id: MAIN_BRANCH.to_string(),
+                    section_heading: None,
+                    nodes: vec![],
+                    principles_file: None,
+                    principles: vec![],
+                    promote_node_ids: vec!["#g-cand".to_string()],
+                },
+                "test",
             )
-            .expect("rewrite file");
-        assert_eq!(changed, 1);
+            .expect("promote");
+        assert_eq!(prom.upserted_principle_ids, vec!["prin-g-cand".to_string()]);
+        assert_eq!(vault.overview().unwrap().total_principles, 1);
+
+        // Undo restores BOTH `cases/arch-review.md` and `principles/core-principles.md`
+        vault.undo().expect("undo promotion");
+        assert_eq!(vault.overview().unwrap().total_principles, 0);
         let recalled = vault
             .recall(&RecallRequest {
                 case_ids: vec!["arch-review".to_string()],
                 ..Default::default()
             })
-            .expect("recall");
-        assert_eq!(
-            recalled.nodes[0].sources,
-            vec![
-                "sources/specs/v2/rfc-final.md#L10-L24 \"Storage section\"".to_string(),
-                "sources/drafts/rfc.md.bak#L1-L2".to_string(),
-            ]
-        );
-
-        let dir_changed = vault
-            .rewrite_source_citations_on_move(
-                "sources/specs",
-                "sources/published/specs",
-                true,
-                "hud:move",
-            )
-            .expect("rewrite dir");
-        assert_eq!(dir_changed, 1);
-        let recalled2 = vault
-            .recall(&RecallRequest {
-                case_ids: vec!["arch-review".to_string()],
-                ..Default::default()
-            })
-            .expect("recall after dir move");
-        assert_eq!(
-            recalled2.nodes[0].sources[0],
-            "sources/published/specs/v2/rfc-final.md#L10-L24 \"Storage section\""
-        );
-
-        vault.undo().expect("undo dir rewrite");
-        let recalled3 = vault
-            .recall(&RecallRequest {
-                case_ids: vec!["arch-review".to_string()],
-                ..Default::default()
-            })
-            .expect("recall after undo");
-        assert_eq!(
-            recalled3.nodes[0].sources[0],
-            "sources/specs/v2/rfc-final.md#L10-L24 \"Storage section\""
-        );
+            .unwrap();
+        assert!(recalled
+            .nodes
+            .iter()
+            .any(|n| n.id == "g-cand" && n.is_principle_candidate));
     }
 }

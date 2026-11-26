@@ -1,0 +1,74 @@
+schema: 1
+id: "universal_core"
+extends: "_core"
+name:
+  zh: "全维通用 · 个人万象记录"
+  en: "Universal Core · Personal Vault"
+description:
+  zh: "不设限的个人万象主库，记录生活中遇到的任何事件、思考、目标与决定，沉淀长期准则。"
+  en: "All-purpose personal vault for events, reflections, goals, decisions, outcomes, and principles."
+entity_label:
+  zh: "人物/地点/领域"
+  en: "Person / Place / Domain"
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  记录:
+    class: evidence
+    aliases: ["经历", "事件", "见闻", "现象"]
+    label: { zh: "记录", en: "Record" }
+  剖析:
+    class: claim
+    aliases: ["洞察", "觉察", "归因"]
+    label: { zh: "剖析", en: "Analysis" }
+  灵感:
+    class: claim
+    maturity: draft
+    aliases: ["闪念"]
+    label: { zh: "灵感", en: "Spark" }
+  疑问:
+    class: question
+    maturity: draft
+    aliases: ["纠结", "待查"]
+    label: { zh: "疑问", en: "Question" }
+  预案:
+    class: option
+    maturity: draft
+    aliases: ["打算", "待办", "尝试"]
+    label: { zh: "预案", en: "Option" }
+  定夺:
+    class: decision
+    aliases: ["抉择", "拍板", "决议"]
+    label: { zh: "定夺", en: "Decision" }
+  结果:
+    class: outcome
+    aliases: ["蜕变", "修复"]
+    label: { zh: "结果", en: "Outcome" }
+  目标:
+    class: goal
+    aliases: ["心愿", "北极星"]
+    label: { zh: "目标", en: "Goal" }
+  准则:
+    class: principle
+    aliases: ["心法", "红线"]
+    label: { zh: "准则", en: "Principle" }
+structuring_guide:
+  zh: |
+    将日常事件、跨领域思考与决策归入八类语义节点：
+    - [记录] / [fact] (evidence): 客观发生的事、见闻、原始信息或指标。
+    - [剖析] / [note] (claim): 原因拆解、洞察推演；未成形想法用 [灵感] / [idea] (draft)。
+    - [疑问] / [question] (question): 尚未想通的纠结或待核实问题。
+    - [预案] / [option] (option): 备选方案或待验证尝试。
+    - [定夺] / [decision] (decision): 最终做出的取舍与行动承诺。
+    - [结果] / [outcome] (outcome): 决定之后实际发生的结果与里程碑。
+    - [目标] / [goal] (goal): 想要达成的状态或诉求。
+    - [准则] / [principle] (principle): 可跨案例复用的长期经验准则（沉淀至 principles/*.md）。
+  en: |
+    Classify events, reflections, and decisions into the eight semantic classes:
+    - [fact] (evidence): observed facts, events, and measurements.
+    - [note] / [idea] (claim): causal analysis and hypotheses ([idea] defaults to draft).
+    - [question] (question): open doubts or items to verify.
+    - [option] (option): candidate plans or experiments.
+    - [decision] (decision): committed choices and actions.
+    - [outcome] (outcome): actual results and milestones after decisions.
+    - [goal] (goal): desired state or objective.
+    - [principle] (principle): reusable rules distilled into principles/*.md.

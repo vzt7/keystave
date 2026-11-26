@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::graph::{GraphDb, MAIN_BRANCH};
-use crate::mode::ModeSchema;
+use crate::mode::{ModeSchema, NodeClass, NodeMaturity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewportDimension {
@@ -61,9 +61,14 @@ pub struct NodeSpatialLayout {
     pub node_id: String,
     pub branch_id: String,
     pub case_id: String,
+    #[serde(default = "default_case_tier")]
+    pub tier: String,
     pub track: String,
-    pub layer: u8,
-    pub node_type: String,
+    pub kind: String,
+    pub class: NodeClass,
+    #[serde(default)]
+    pub maturity: NodeMaturity,
+    pub rank: u8,
     pub status: String,
     pub mesh_shape: String,
     pub event_time: Option<String>,
@@ -76,6 +81,10 @@ pub struct NodeSpatialLayout {
     pub pos_2d: Vec3,
     pub pos_2_5d: Vec3,
     pub pos_3d: Vec3,
+}
+
+fn default_case_tier() -> String {
+    "case".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,9 +121,12 @@ struct RawNodeRow {
     id: String,
     branch_id: String,
     case_id: String,
+    tier: String,
     track: String,
-    layer: u8,
-    node_type: String,
+    kind: String,
+    class: NodeClass,
+    maturity: NodeMaturity,
+    rank: u8,
     status: String,
     event_time: Option<String>,
     recorded_at: String,
@@ -157,14 +169,14 @@ impl GraphDb {
 
         let sql = if include_what_if_branches {
             r#"
-            SELECT id, branch_id, case_id, layer, node_type, status,
+            SELECT id, branch_id, case_id, tier, kind, class, maturity, rank, status,
                    event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]')
             FROM nodes
             WHERE is_folded = 0 OR status = 'falsified'
             "#
         } else {
             r#"
-            SELECT id, branch_id, case_id, layer, node_type, status,
+            SELECT id, branch_id, case_id, tier, kind, class, maturity, rank, status,
                    event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]')
             FROM nodes
             WHERE branch_id = 'main' AND (is_folded = 0 OR status = 'falsified')
@@ -179,7 +191,9 @@ impl GraphDb {
                     .get(&case_id)
                     .cloned()
                     .unwrap_or_else(|| MAIN_BRANCH.to_string());
-                let sources_raw = r.get_ref(11)?.as_str().unwrap_or("");
+                let class_str = r.get_ref(5)?.as_str().unwrap_or("unclassified");
+                let mat_str = r.get_ref(6)?.as_str().unwrap_or("working");
+                let sources_raw = r.get_ref(14)?.as_str().unwrap_or("");
                 let sources: Vec<String> = if sources_raw.is_empty() || sources_raw == "[]" {
                     Vec::new()
                 } else {
@@ -189,22 +203,24 @@ impl GraphDb {
                     id: r.get(0)?,
                     branch_id: r.get(1)?,
                     case_id,
+                    tier: r.get(3)?,
                     track,
-                    layer: r.get(3)?,
-                    node_type: r.get(4)?,
-                    status: r.get(5)?,
-                    event_time: r.get(6)?,
-                    recorded_at: r.get(7)?,
-                    invalidated_at: r.get(8)?,
-                    line_number: r.get(9)?,
-                    content: r.get(10)?,
+                    kind: r.get(4)?,
+                    class: NodeClass::parse_any(class_str),
+                    maturity: NodeMaturity::parse_opt(mat_str).unwrap_or(NodeMaturity::Working),
+                    rank: r.get(7)?,
+                    status: r.get(8)?,
+                    event_time: r.get(9)?,
+                    recorded_at: r.get(10)?,
+                    invalidated_at: r.get(11)?,
+                    line_number: r.get(12)?,
+                    content: r.get(13)?,
                     sources,
                 })
             })?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
         };
 
-        // Sort deterministically in Rust (faster than SQLite temp B-tree sort over joined strings)
         raw_nodes.sort_unstable_by(|a, b| {
             let et_a = a.event_time.as_deref().unwrap_or("9999-99-99");
             let et_b = b.event_time.as_deref().unwrap_or("9999-99-99");
@@ -216,9 +232,6 @@ impl GraphDb {
                 .then_with(|| a.branch_id.cmp(&b.branch_id))
         });
 
-        // 1. Resolve deterministic track, branch, and time bucket indices without cloning strings.
-        // `raw_nodes` is already sorted by `event_time`, so distinct `Some(event_time)` ranks are
-        // assigned in a single linear pass without a `BTreeSet` or `HashMap`.
         let resolved_buckets: Vec<(usize, usize, usize)> = {
             let mut tracks: Vec<&str> = Vec::new();
             let mut branches: Vec<&str> = Vec::new();
@@ -272,23 +285,9 @@ impl GraphDb {
                 .collect()
         };
 
-        let mut layer_shapes: [&str; 6] = [
-            "sphere",
-            "sphere",
-            "octahedron",
-            "capsule",
-            "monolith",
-            "hex_prism",
-        ];
-        let mut layer_elevations: [f64; 6] = [0.0; 6];
-        for l in 1..=5u8 {
-            if let Some(cfg) = mode_schema.layers.get(&l) {
-                layer_shapes[l as usize] = cfg.mesh_shape.as_str();
-                layer_elevations[l as usize] = cfg.elevation_offset;
-            }
-        }
+        // Pre-cache resolved shapes & elevations per distinct kind so 10k-node layouts don't re-scan `kinds`
+        let mut kind_cache: HashMap<String, (String, f64)> = HashMap::new();
 
-        // 2. Compute non-overlapping (pos_2d, pos_2_5d, pos_3d) for each node, moving strings by value
         let mut bucket_occupancy: HashMap<(usize, usize, usize), usize> =
             HashMap::with_capacity(raw_nodes.len());
         let mut node_layouts: Vec<NodeSpatialLayout> = Vec::with_capacity(raw_nodes.len());
@@ -300,23 +299,34 @@ impl GraphDb {
             let slot = *slot_entry;
             *slot_entry += 1;
 
-            let l_idx = (r.layer as usize).min(5);
-            let mesh_shape = layer_shapes[l_idx].to_string();
-            let elevation_offset = layer_elevations[l_idx];
+            let (mesh_shape, elevation_offset) = if r.tier == "principle" {
+                (
+                    NodeClass::Principle.default_mesh_shape().to_string(),
+                    NodeClass::Principle.default_elevation_offset(),
+                )
+            } else if let Some(cached) = kind_cache.get(&r.kind) {
+                cached.clone()
+            } else {
+                let res = mode_schema.resolve_kind(&r.kind);
+                let pair = (res.mesh_shape, res.elevation_offset);
+                kind_cache.insert(r.kind.clone(), pair.clone());
+                pair
+            };
 
+            let rank = r.rank.clamp(1, 6);
             let base_x = (x_bucket as f64) * 18.0 + (slot as f64) * 3.8;
 
-            // 2D Orthographic Blueprint: strictly Z = 0.0, distinct (X, Y) per (branch, track, layer, slot)
+            // 2D Orthographic Blueprint
             let pos_2d = Vec3::new(
                 base_x,
                 (t_idx as f64) * 32.0
-                    + (r.layer as f64 - 1.0) * 4.5
+                    + (rank as f64 - 1.0) * 4.2
                     + (slot as f64) * 2.2
                     + (b_idx as f64) * 160.0,
                 0.0,
             );
 
-            // 2.5D Tactical Sandbox: main branch on base plane + layer elevation; what-if branches elevated at Z >= +4.0
+            // 2.5D Tactical Sandbox
             let branch_z_2_5d = if b_idx == 0 {
                 0.0
             } else {
@@ -328,7 +338,7 @@ impl GraphDb {
                 elevation_offset + branch_z_2_5d,
             );
 
-            // 3D Chronos Corridor: full 3D perspective depth across tracks and what-if branches
+            // 3D Chronos Corridor
             let branch_z_3d = if b_idx == 0 {
                 0.0
             } else {
@@ -336,7 +346,7 @@ impl GraphDb {
             };
             let pos_3d = Vec3::new(
                 base_x,
-                (r.layer as f64 - 2.5) * 6.0 + (slot as f64) * 2.4,
+                (rank as f64 - 3.0) * 5.2 + (slot as f64) * 2.4,
                 (t_idx as f64) * 20.0 + branch_z_3d,
             );
 
@@ -344,9 +354,12 @@ impl GraphDb {
                 node_id: r.id,
                 branch_id: r.branch_id,
                 case_id: r.case_id,
+                tier: r.tier,
                 track: r.track,
-                layer: r.layer,
-                node_type: r.node_type,
+                kind: r.kind,
+                class: r.class,
+                maturity: r.maturity,
+                rank,
                 status: r.status,
                 mesh_shape,
                 event_time: r.event_time,
@@ -361,14 +374,12 @@ impl GraphDb {
             });
         }
 
-        // Build zero-allocation borrowed lookup table `(&str, &str) -> usize`
         let mut node_lookup: HashMap<(&str, &str), usize> =
             HashMap::with_capacity(node_layouts.len());
         for (idx, nl) in node_layouts.iter().enumerate() {
             node_lookup.insert((nl.node_id.as_str(), nl.branch_id.as_str()), idx);
         }
 
-        // 3. Optionally persist computed 3D coordinates back to SQLite `nodes`
         if persist_to_sqlite && !node_layouts.is_empty() {
             let tx = self.conn.transaction()?;
             {
@@ -388,7 +399,6 @@ impl GraphDb {
             tx.commit()?;
         }
 
-        // 4. Generate 3D Cubic Bézier control points for all edges (scanning primary key order without temp sort)
         let mut edge_layouts = Vec::new();
         {
             let edge_sql = if include_what_if_branches {
@@ -435,7 +445,6 @@ impl GraphDb {
             }
         }
 
-        // 5. Generate `@entity` Thread Ribbons across chronological nodes on main branch
         let mut entity_ribbons = BTreeMap::new();
         {
             let mut ent_stmt = self.conn.prepare_cached(

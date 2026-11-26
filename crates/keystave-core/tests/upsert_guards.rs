@@ -28,7 +28,7 @@ fn upsert_args(branch: &str) -> Value {
     json!({
         "case_id": "2025-w-partnership",
         "branch_id": branch,
-        "nodes": [{ "id": "n-950", "node_type": "note", "content": "外部补充", "supports": ["d-401"] }]
+        "nodes": [{ "id": "n-950", "kind": "note", "content": "外部补充", "supports": ["d-401"] }]
     })
 }
 
@@ -67,7 +67,7 @@ fn rewriting_a_node_without_its_edges_is_refused() {
         json!({ "name": "keystave_upsert", "arguments": upsert_args("main") }),
     );
     assert_eq!(first["result"]["isError"], false, "{first}");
-    let bare = json!({ "case_id": "2025-w-partnership", "nodes": [{ "id": "n-950", "node_type": "note", "content": "改写" }] });
+    let bare = json!({ "case_id": "2025-w-partnership", "nodes": [{ "id": "n-950", "kind": "note", "content": "改写" }] });
     let refused = rpc(
         &mut vault,
         "tools/call",

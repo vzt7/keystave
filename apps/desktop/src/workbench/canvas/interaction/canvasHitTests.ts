@@ -62,7 +62,7 @@ export const collectSwimlaneDragSnapshot = (
         const matched = Array.from(territories.values()).find(
           (tItem) =>
             tItem.case_id === n.case_id ||
-            (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+            (tItem.kind === "principle" && n.tier === "principle"),
         );
         if (matched) {
           territoryKey = matched.case_id;
@@ -165,7 +165,7 @@ export const collectTerritoryCustomNodeSnapshot = (
         const matched = Array.from(territories.values()).find(
           (tItem) =>
             tItem.case_id === n.case_id ||
-            (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+            (tItem.kind === "principle" && n.tier === "principle"),
         );
         if (matched) {
           nodeTerritoryId = matched.case_id;

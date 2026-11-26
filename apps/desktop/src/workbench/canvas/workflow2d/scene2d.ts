@@ -268,7 +268,8 @@ export function placeWorkflowNodes2D(
         effectiveStatus,
         n.branch_id,
         accentPrimary,
-        n.layer || n.node_type,
+        n.class || n.kind,
+        frame.theme.tokens["ink.muted"],
       );
     }
     const targetAccentHex = animCache.cachedTargetAccentHex;

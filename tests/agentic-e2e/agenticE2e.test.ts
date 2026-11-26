@@ -527,8 +527,11 @@ class HeadlessWorkbenchHost {
             node_id: n.node_id,
             branch_id: n.branch_id,
             case_id: n.case_id,
-            layer: n.layer,
-            node_type: n.node_type,
+            tier: n.tier,
+            kind: n.kind,
+            class: n.class,
+            maturity: n.maturity,
+            rank: n.rank,
             status: n.status,
             event_time: n.event_time ?? null,
             recorded_at: n.recorded_at ?? "",
@@ -558,14 +561,14 @@ class HeadlessWorkbenchHost {
         const added = (snap.scene?.nodes ?? [])
           .map((n: any) => ({
             id: String(n.node_id).replace(/^#/, ""),
-            node_type: String(n.node_type ?? "fact"),
+            kind: String(n.kind ?? "fact"),
           }))
           .filter((n: { id: string }) => !beforeIds.has(n.id));
         const newest = added.at(-1);
         const latestMut = snap.overview?.recent_mutations?.[0];
         return {
           node_id: newest?.id ?? null,
-          node_type: newest?.node_type ?? null,
+          kind: newest?.kind ?? null,
           file_path: snap.active_file_path,
           markdown_line: `+ ${rawText.trim()}`,
           mutation_id: latestMut?.mutation_id,
@@ -1147,7 +1150,7 @@ test(
                   nodes: [
                     {
                       id: "f-108",
-                      node_type: "fact",
+                      kind: "fact",
                       content: "Idle pooled connections leaked unfinalized prepared statements (missing sqlite3_reset), pinning WAL snapshots",
                       event_time: "2026-09-11",
                       entities: ["周工", "SqliteStore"],
@@ -1329,7 +1332,7 @@ test(
               name: "keystave_upsert",
               args: {
                 case_id: "adr-201-wal-checkpoint-storm",
-                nodes: [{ id: "f-999", node_type: "fact", content: "Blocked fact" }],
+                nodes: [{ id: "f-999", kind: "fact", content: "Blocked fact" }],
               },
             },
           ],
@@ -1487,7 +1490,7 @@ test(
                 nodes: [
                   {
                     id: "wi-step-202",
-                    node_type: "decision",
+                    kind: "decision",
                     content: "Add automatic LME spot fallback clause if assay slips >14d",
                     supports: ["#v-401"],
                   },

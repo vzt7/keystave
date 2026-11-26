@@ -85,7 +85,7 @@ export function renderSandboxGpuBase3D(
     const isOtherDoc = item.isDimmedOtherDoc;
     const branchAlpha = item.branchFocus.alphaMultiplier;
     const archetypeCode = encodeSculptureCode(
-      selectNodeMeshArchetype(item.node.mesh_shape, item.node.layer),
+      selectNodeMeshArchetype(item.node.mesh_shape, item.node.class || item.node.rank),
       resolveSculptureStatusForm(item.effectiveStatus),
     );
     const accentHex = isOtherDoc ? "#52525B" : item.smoothAccent;

@@ -8,6 +8,7 @@ pub mod clock;
 pub mod error;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
+pub mod format_versions;
 pub mod graph;
 pub mod layout;
 pub mod mcp;
@@ -19,11 +20,13 @@ pub mod vault;
 pub mod watcher;
 
 pub use ast::{
-    extract_date_from_section_heading, normalize_node_id, parse_case_markdown,
-    parse_principles_markdown, weave_invalidation_into_case_markdown,
-    weave_revalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode,
+    extract_date_from_section_heading, is_valid_node_id, normalize_kind, normalize_node_id,
+    parse_case_markdown, parse_principles_markdown, remove_or_redirect_node_in_case_markdown,
+    weave_invalidation_into_case_markdown, weave_revalidation_into_case_markdown,
+    weave_upsert_into_case_markdown, weave_upsert_into_principles_markdown, AstNode,
     CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
-    ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
+    ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, PrinciplesFrontmatter, ResolvedGraphEdge,
+    UpsertNodeInput,
 };
 pub use canvas_theme::{
     delete_theme_in_ks_dir, delete_vault_theme, rename_theme_in_ks_dir, rename_vault_theme,
@@ -34,12 +37,16 @@ pub use canvas_theme::{
 };
 pub use clock::{local_today, resolve_recorded_at};
 pub use error::{KeystaveError, Result};
+pub use format_versions::{
+    GRAPH_DB_VERSION, MODE_SCHEMA, PROJECT_CONFIG_SCHEMA, PROJECT_FORMAT, SESSION_VERSION,
+    THEME_SCHEMA,
+};
 pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
-    InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationRecord, OverviewResponse,
-    ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode, RelatedCaseSummary,
-    RevalidateRequest, RevalidateResponse, SourceFileSummary, SourceInventorySummary,
-    UnknownModeUse, WhatIfBranchDetail, MAIN_BRANCH,
+    InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationFileSnapshot, MutationRecord,
+    OverviewResponse, ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode,
+    RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SourceFileSummary,
+    SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail, MAIN_BRANCH,
 };
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,
@@ -58,15 +65,19 @@ pub use mcp::{
     run_mcp_stdio, sanitize_project_slug, serve_mcp_stdio,
     try_resolve_default_workspace_vault_path, update_active_project_id_in_home,
     update_workspace_active_project_id, write_mcp_tray_config_in_home,
-    write_registered_projects_in_home, write_workspace_mcp_tray_config, JsonRpcError,
-    JsonRpcRequest, JsonRpcResponse, McpCallOptions, RegisteredProjectEntry, MCP_PROTOCOL_VERSION,
+    write_project_meta_preserving_extra, write_registered_projects_in_home,
+    write_workspace_mcp_tray_config, JsonRpcError, JsonRpcRequest, JsonRpcResponse, McpCallOptions,
+    RegisteredProjectEntry, MCP_PROTOCOL_VERSION,
 };
 pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVELS};
-pub use mode::{LayerConfig, ModeSchema, BUILTIN_MODE_IDS};
+pub use mode::{
+    is_valid_mode_id, normalize_kind_key, ClassVisualOverride, KindSpec, LocalizedText, ModeSchema,
+    NodeClass, NodeMaturity, ResolvedKind, BUILTIN_MODE_IDS,
+};
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{
     scan_source_tree, AgentSection, McpSection, RebuildStats, RouterSection, SourceTreeScan,
-    UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault, VaultConfigFile, VaultSection,
-    AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
+    UndoResponse, UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput, Vault,
+    VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
 };
 pub use watcher::{is_vault_document, is_vault_document_in_root, VaultWatcher};

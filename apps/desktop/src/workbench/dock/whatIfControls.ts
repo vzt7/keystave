@@ -278,7 +278,7 @@ export function wireWhatIfStepModal(): void {
       // The target the form shows, else the branch's own pivot; else the step links to nothing.
       const targetNodeId = targetSelect?.value.trim() || detail?.pivot_node_id || "";
       const relation = (relationSelect?.value.trim() || "causes") as WhatIfStepRelationKind;
-      const nodeType = typeSelect?.value.trim() || "outcome";
+      const nodeKind = typeSelect?.value.trim() || "outcome";
       const content =
         contentInput?.value.trim() ||
         (targetNodeId
@@ -292,7 +292,7 @@ export function wireWhatIfStepModal(): void {
         branch_id: branchId,
         case_id: detail?.case_id || undefined,
         node_id: editNodeId || undefined,
-        node_type: nodeType,
+        kind: nodeKind,
         content,
         target_node_id: targetNodeId,
         relation,

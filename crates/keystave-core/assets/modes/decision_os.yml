@@ -1,0 +1,72 @@
+schema: 1
+id: "decision_os"
+extends: "_core"
+name:
+  zh: "知行破局 · 习惯与心智重塑"
+  en: "Decision OS · Life & Self Mastery"
+description:
+  zh: "重大抉择复盘、情绪与心智盲区觉察、最小实验破局与人生心法内化。"
+  en: "Major decision reviews, blind-spot awareness, minimal experiments, and personal principles."
+entity_label:
+  zh: "关键人物/习惯/触发点"
+  en: "Person / Habit / Trigger"
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  痛点:
+    class: evidence
+    aliases: ["经历", "言行", "症结"]
+    label: { zh: "痛点", en: "Ground Truth" }
+  觉察:
+    class: claim
+    aliases: ["盲区", "心结", "体悟"]
+    label: { zh: "觉察", en: "Reflection" }
+  闪念:
+    class: claim
+    maturity: draft
+    label: { zh: "闪念", en: "Spark" }
+  纠结:
+    class: question
+    maturity: draft
+    label: { zh: "纠结", en: "Dilemma" }
+  实验:
+    class: option
+    maturity: draft
+    aliases: ["试探", "磨合"]
+    label: { zh: "实验", en: "Experiment" }
+  抉择:
+    class: decision
+    aliases: ["边界", "分寸", "约定"]
+    label: { zh: "抉择", en: "Decision" }
+  验证:
+    class: outcome
+    aliases: ["蜕变", "转折"]
+    label: { zh: "验证", en: "Validation" }
+  愿景:
+    class: goal
+    aliases: ["习惯目标"]
+    label: { zh: "愿景", en: "Goal" }
+  心法:
+    class: principle
+    aliases: ["内化", "相处之道"]
+    label: { zh: "心法", en: "Mindset" }
+structuring_guide:
+  zh: |
+    将人生抉择、习惯重塑与心智复盘归入以下节点：
+    - [痛点] / [经历] (evidence): 真实境遇、触发事件或关键言行。
+    - [觉察] / [盲区] (claim): 认知盲区与动机剖析；直觉念头用 [闪念] (draft)。
+    - [纠结] (question): 尚未厘清的内在冲突或疑问。
+    - [实验] (option): 最小破局实验或备选做法。
+    - [抉择] (decision): 正式做出的取舍与边界约定。
+    - [验证] / [结果] (outcome): 实践反馈与真实改变。
+    - [愿景] / [目标] (goal): 期望养成的状态或诉求。
+    - [心法] / [内化] (principle): 可长期践行的个人心法（存入 principles/*.md）。
+  en: |
+    Map personal decisions, habit experiments, and reflections into structured nodes:
+    - [fact] (evidence): concrete triggers, experiences, and observed behaviors.
+    - [note] / [idea] (claim): blind-spot reflections and intuition sparks.
+    - [question] (question): unresolved dilemmas.
+    - [option] (option): minimal experiments to test.
+    - [decision] (decision): committed choices and boundaries.
+    - [outcome] (outcome): validation results and real-world changes.
+    - [goal] (goal): target habit or desired state.
+    - [principle] (principle): internalized life principles in principles/*.md.

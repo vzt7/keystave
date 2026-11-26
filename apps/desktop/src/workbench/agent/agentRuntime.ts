@@ -170,8 +170,11 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
         node_id: n.node_id,
         branch_id: n.branch_id,
         case_id: n.case_id,
-        layer: n.layer,
-        node_type: n.node_type,
+        tier: n.tier,
+        kind: n.kind,
+        class: n.class,
+        maturity: n.maturity,
+        rank: n.rank,
         status: n.status,
         event_time: n.event_time,
         recorded_at: n.recorded_at,
@@ -205,7 +208,7 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     const newNode = newNodeId ? findSnapNode(newNodeId) : undefined;
     return {
       node_id: newNodeId,
-      node_type: newNode?.node_type ?? null,
+      kind: newNode?.kind ?? null,
       file_path: snap.active_file_path,
       markdown_line: `+ ${rawText.trim()}`,
       mutation_id: latestMut?.mutation_id,

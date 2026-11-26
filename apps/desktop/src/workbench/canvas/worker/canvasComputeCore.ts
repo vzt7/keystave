@@ -188,7 +188,7 @@ export function batchPreSolveEdgeRoutes(params: {
       const matched = territoryList.find(
         (tItem) =>
           tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+          (tItem.kind === "principle" && n.tier === "principle"),
       );
       if (matched) territoryKey = matched.case_id;
     }
@@ -206,7 +206,7 @@ export function batchPreSolveEdgeRoutes(params: {
       const matched = territoryList.find(
         (tItem) =>
           tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+          (tItem.kind === "principle" && n.tier === "principle"),
       );
       if (matched) territoryKey = matched.case_id;
     }

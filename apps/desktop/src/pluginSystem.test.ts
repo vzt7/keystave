@@ -51,8 +51,10 @@ function createMockSnapshot(): WorkbenchSnapshot {
     branch_id: "main",
     case_id: "case-alpha",
     track: "market",
-    layer: 1,
-    node_type: "event",
+    tier: "case",
+    rank: 1,
+    kind: "event",
+    class: "evidence",
     status: "active",
     mesh_shape: "box",
     event_time: "2026-03-01",
@@ -71,8 +73,10 @@ function createMockSnapshot(): WorkbenchSnapshot {
     branch_id: "main",
     case_id: "case-alpha",
     track: "market",
-    layer: 2,
-    node_type: "decision",
+    tier: "case",
+    rank: 4,
+    kind: "decision",
+    class: "decision",
     status: "falsified",
     mesh_shape: "cylinder",
     event_time: "2026-03-05",
@@ -784,7 +788,7 @@ test("Round 3.4: Plugin agent.tool bridges to KeystavePiAgentRuntime and formatP
     }),
     executeUpsert: async () => ({
       node_id: "n-1",
-      node_type: "note",
+      kind: "note",
       file_path: "cases/case-alpha.md",
       markdown_line: "- [note] #n-1 test",
     }),
@@ -1829,11 +1833,15 @@ test("Round 6.2: activationTimeoutMs guard and O(1) VaultGraphIndex extended fil
         slots: ["command"],
       },
       activate(ctx) {
-        const grounded = ctx.vault.getNodes({ layer: 1, hasSources: true });
+        const grounded = ctx.vault.getNodes({ class: "evidence", hasSources: true });
+        const byClassPrefix = ctx.vault.searchNodes("class:decision");
+        const byKindPrefix = ctx.vault.searchNodes("kind:event churn");
         const degA = ctx.vault.getNodeDegree("#node-alpha");
         ctx.registerCommand({
           id: "ext.vault-filters.check",
-          title: escapePluginHtml("Check:" + grounded.length + ":" + degA.total),
+          title: escapePluginHtml(
+            "Check:" + grounded.length + ":" + degA.total + ":" + byClassPrefix.length + ":" + byKindPrefix.length,
+          ),
           run: () => {},
         });
       },
@@ -1842,8 +1850,8 @@ test("Round 6.2: activationTimeoutMs guard and O(1) VaultGraphIndex extended fil
   assert.strictEqual(vaultRec.state, "active");
   assert.strictEqual(
     host.slots.map("command").get("ext.vault-filters.check")?.ext.title,
-    "Check:1:1",
-    "Plugins must query VaultGraphIndex extended filters (layer, hasSources, getNodeDegree)",
+    "Check:1:1:1:1",
+    "Plugins must query VaultGraphIndex extended filters (class, class:/kind: search prefixes, hasSources, getNodeDegree)",
   );
 
   // Verify O(1) VaultGraphIndex memoization identity
@@ -1887,8 +1895,10 @@ test("Round 7.1: Full-graph FNV-1a structural checksum invalidates caches on mid
     branch_id: "main",
     case_id: "case-alpha",
     track: "strategy",
-    layer: 5,
-    node_type: "outcome",
+    tier: "case",
+    rank: 5,
+    kind: "outcome",
+    class: "outcome",
     status: "active",
     mesh_shape: "octahedron",
     event_time: "2026-03-04",
@@ -2348,7 +2358,9 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     node_id: "#node-gamma",
     content: "Unverified decision node without source",
     status: "active",
-    node_type: "decision",
+    kind: "decision",
+    class: "decision",
+    rank: 4,
     sources: [],
   });
   const env = createMockEnvironment(snap);

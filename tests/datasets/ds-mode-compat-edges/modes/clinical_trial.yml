@@ -1,39 +1,41 @@
+schema: 1
 id: "clinical_trial"
-name: "临床队列 · 剂量观察与不良反应裁定 (Clinical Trial)"
-description: "用于验证项目级自定义 .keystave/modes/clinical_trial.yml 加载、五层网格映射与写入校验。"
-entity_label: "受试队列/药物/生物标志物"
-
-layers:
-  1:
-    label: "入组观测 (Observation)"
-    node_types: ["入组观测", "临床体征", "cohort_obs"]
-    default_folded: false
-    mesh_shape: "sphere"
-    elevation_offset: 0.0
-  2:
-    label: "药代分析 (PK/PD Analysis)"
-    node_types: ["药代分析", "归因评估", "pk_analysis"]
-    default_folded: false
-    mesh_shape: "octahedron"
-    elevation_offset: 1.0
-  3:
-    label: "不良反应待查 (Adverse Signal)"
-    node_types: ["不良反应待查", "混杂信号", "adverse_signal"]
+extends: "decision_os"
+name:
+  zh: "临床队列 · 剂量观察与不良反应裁定"
+  en: "Clinical Trial · Dose & Adverse Signal"
+description:
+  zh: "用于验证项目级自定义 .keystave/modes/clinical_trial.yml 加载、extends 继承与词汇解析。"
+  en: "Validates project-scoped custom .keystave/modes/clinical_trial.yml loading, extends inheritance, and kind resolution."
+entity_label:
+  zh: "受试队列/药物/生物标志物"
+  en: "Cohort / Compound / Biomarker"
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  入组观测:
+    class: evidence
+    aliases: ["临床体征", "cohort_obs"]
+    label: { zh: "入组观测", en: "Observation" }
+  药代分析:
+    class: claim
+    aliases: ["归因评估", "pk_analysis"]
+    label: { zh: "药代分析", en: "PK/PD Analysis" }
+  不良反应待查:
+    class: question
+    maturity: draft
     default_folded: true
-    mesh_shape: "capsule"
-    elevation_offset: -0.5
-  4:
-    label: "剂量裁定 (Dose Verdict)"
-    node_types: ["剂量裁定", "方案修订", "dose_verdict"]
-    default_folded: false
-    mesh_shape: "monolith"
-    elevation_offset: 2.0
-  5:
-    label: "伦理红线 (Ethics Rule)"
-    node_types: ["伦理红线", "trial_ethics"]
-    default_folded: false
-    mesh_shape: "hex_prism"
-    elevation_offset: 3.0
-
-structuring_guide: |
-  将临床队列随访记录归入 [入组观测]、[药代分析]、[不良反应待查]、[剂量裁定]、[伦理红线] 五层。
+    aliases: ["混杂信号", "adverse_signal"]
+    label: { zh: "不良反应待查", en: "Adverse Signal" }
+  剂量裁定:
+    class: decision
+    aliases: ["方案修订", "dose_verdict"]
+    label: { zh: "剂量裁定", en: "Dose Verdict" }
+  伦理红线:
+    class: principle
+    aliases: ["trial_ethics"]
+    label: { zh: "伦理红线", en: "Ethics Rule" }
+structuring_guide:
+  zh: |
+    将临床队列随访记录归入 [入组观测]、[药代分析]、[不良反应待查]、[剂量裁定]、[伦理红线] 节点。
+  en: |
+    Classify clinical cohort records into [cohort_obs], [pk_analysis], [adverse_signal], [dose_verdict], and [trial_ethics].

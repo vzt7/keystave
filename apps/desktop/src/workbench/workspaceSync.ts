@@ -1,10 +1,11 @@
 // Applies a snapshot to every HUD panel.
 import {
   getActiveEditorDomainMode,
+  getActiveEditorModeSchema,
   refreshDynamicTokensEffect,
-  resolveChineseNodeTypeLabel,
-  resolveEnglishNodeTypeLabel,
+  resolveNodeTypeLabel,
   setActiveEditorDomainMode,
+  setActiveEditorModeSchema,
 } from "../codemirrorKeystavePlugin.ts";
 import { renderEntityGazeAvatarHtml } from "../entityAvatar.ts";
 import { Icons } from "../icons.ts";
@@ -171,9 +172,18 @@ export function syncWorkspaceUi() {
     wb.SNAP.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id) ??
     (hasActiveProj ? wb.SNAP.projects?.[0] : undefined);
   const prevEditorMode = getActiveEditorDomainMode();
-  const nextEditorMode = activeProjEntry?.mode ?? "decision_os";
-  setActiveEditorDomainMode(nextEditorMode);
-  if (prevEditorMode !== nextEditorMode) {
+  const prevSchemaId = getActiveEditorModeSchema()?.id ?? "";
+  const nextEditorMode =
+    wb.SNAP.active_mode_schema?.id ?? activeProjEntry?.mode ?? "decision_os";
+  if (wb.SNAP.active_mode_schema) {
+    setActiveEditorModeSchema(wb.SNAP.active_mode_schema);
+  } else {
+    setActiveEditorDomainMode(nextEditorMode);
+  }
+  if (
+    prevEditorMode !== nextEditorMode ||
+    prevSchemaId !== (wb.SNAP.active_mode_schema?.id ?? "")
+  ) {
     wb.editorView?.dispatch({
       effects: refreshDynamicTokensEffect.of(Date.now()),
     });
@@ -326,10 +336,12 @@ export function syncWorkspaceUi() {
           );
           for (const item of group.items) {
             const isFocused = wb.focusedNodeId === item.cleanId;
-            const typeLabel =
-              wb.currentLang === "zh"
-                ? resolveChineseNodeTypeLabel(item.nodeType, activeProjMode)
-                : resolveEnglishNodeTypeLabel(item.nodeType).toUpperCase();
+            const rawLabel = resolveNodeTypeLabel(
+              item.nodeKind,
+              activeProjMode,
+              wb.currentLang,
+            );
+            const typeLabel = wb.currentLang === "zh" ? rawLabel : rawLabel.toUpperCase();
             const summaryText = formatTimelineItemSummary(item.content, item.nodeId);
             groupsHtml.push(
               `<li class="chronicle-node-item status-${escapeHtml(item.status)} ${isFocused ? "active" : ""}" data-chronicle-node-id="${escapeHtml(item.nodeId)}" data-clean-id="${escapeHtml(item.cleanId)}" data-case-id="${escapeHtml(item.caseId)}" data-rel-path="${escapeHtml(item.docRelPath)}" data-line-number="${item.lineNumber}" data-doc-title="${escapeHtml(item.docTitle)}" data-event-time="${escapeHtml(dateLabel)}" data-node-type-label="${escapeHtml(typeLabel)}" data-node-summary="${escapeHtml(summaryText)}">

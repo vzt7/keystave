@@ -13,7 +13,7 @@
         "falsified_nodes": 1,
         "stale_nodes": 1,
         "total_edges": 9,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     },
     {
@@ -28,13 +28,13 @@
         "falsified_nodes": 0,
         "stale_nodes": 0,
         "total_edges": 5,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     },
     {
       "id": "ds-mode-compat-edges",
-      "mode": "decision_os",
-      "scenario": "模式兼容边界：自定义 modes/clinical_trial.yml、跨场景中文语义标签与 unknown_modes 容错降级",
+      "mode": "clinical_trial",
+      "scenario": "模式兼容边界：自定义 modes/clinical_trial.yml、extends 继承中文语义标签与旧 frontmatter 兼容保留",
       "expected": {
         "total_cases": 3,
         "source_files": 1,
@@ -43,12 +43,7 @@
         "falsified_nodes": 0,
         "stale_nodes": 0,
         "total_edges": 7,
-        "unknown_modes": [
-          {
-            "case_id": "03-imported-foreign-mode",
-            "mode": "quantum_ledger"
-          }
-        ]
+        "unclassified_kinds": []
       }
     },
     {
@@ -63,22 +58,53 @@
         "falsified_nodes": 0,
         "stale_nodes": 0,
         "total_edges": 5,
-        "unknown_modes": []
+        "unclassified_kinds": []
+      }
+    },
+    {
+      "id": "ds-schema-v2-classes",
+      "mode": "universal_core",
+      "scenario": "Schema v2 全语义类基准：覆盖 8 个固定语义类、maturity 三档、@[带空格实体] 与代码块/任务列表隔离",
+      "expected": {
+        "total_cases": 1,
+        "source_files": 1,
+        "total_principles": 1,
+        "active_nodes": 8,
+        "falsified_nodes": 1,
+        "stale_nodes": 0,
+        "total_edges": 11,
+        "unclassified_kinds": []
       }
     },
     {
       "id": "ds-universal-custom",
       "mode": "universal_core",
-      "scenario": "个人万象记录：自定义中文 [标签] 五层启发式推断、多格式章节日期自动继承与无日期节点",
+      "scenario": "个人万象记录：未声明自定义 [标签] 归入 unclassified_kinds、多格式章节日期自动继承与无日期节点",
       "expected": {
         "total_cases": 1,
         "source_files": 1,
         "total_principles": 1,
-        "active_nodes": 5,
+        "active_nodes": 6,
         "falsified_nodes": 0,
         "stale_nodes": 0,
         "total_edges": 6,
-        "unknown_modes": []
+        "unclassified_kinds": [
+          {
+            "kind": "作息方案",
+            "count": 1,
+            "case_ids": ["2026-sleep-and-metabolism"]
+          },
+          {
+            "kind": "养生铁律",
+            "count": 1,
+            "case_ids": ["2026-sleep-and-metabolism"]
+          },
+          {
+            "kind": "睡眠梦境",
+            "count": 1,
+            "case_ids": ["2026-sleep-and-metabolism"]
+          }
+        ]
       }
     },
     {
@@ -93,7 +119,7 @@
         "falsified_nodes": 1,
         "stale_nodes": 0,
         "total_edges": 6,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     },
     {
@@ -108,7 +134,7 @@
         "falsified_nodes": 5,
         "stale_nodes": 2,
         "total_edges": 34,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     },
     {
@@ -119,11 +145,11 @@
         "total_cases": 5,
         "source_files": 2,
         "total_principles": 3,
-        "active_nodes": 17,
+        "active_nodes": 19,
         "falsified_nodes": 2,
-        "stale_nodes": 3,
+        "stale_nodes": 4,
         "total_edges": 25,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     },
     {
@@ -134,11 +160,11 @@
         "total_cases": 5,
         "source_files": 2,
         "total_principles": 2,
-        "active_nodes": 13,
+        "active_nodes": 17,
         "falsified_nodes": 1,
         "stale_nodes": 0,
         "total_edges": 20,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     },
     {
@@ -153,7 +179,7 @@
         "falsified_nodes": 3,
         "stale_nodes": 78,
         "total_edges": 135,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     },
     {
@@ -164,11 +190,11 @@
         "total_cases": 5,
         "source_files": 3,
         "total_principles": 3,
-        "active_nodes": 16,
+        "active_nodes": 17,
         "falsified_nodes": 2,
         "stale_nodes": 4,
         "total_edges": 24,
-        "unknown_modes": []
+        "unclassified_kinds": []
       }
     }
   ]

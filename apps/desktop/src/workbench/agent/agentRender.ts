@@ -374,7 +374,7 @@ function renderAgentEmptyState(): string {
   const onboard = resolveProjectOnboardingState(wb.SNAP);
   const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
   const stale = mainNodes.filter((n) => n.status === "stale");
-  const pivot = stale[0] ?? mainNodes.find((n) => n.node_type === "decision");
+  const pivot = stale[0] ?? mainNodes.find((n) => n.class === "decision");
 
   if (onboard.kind === "imported_sources") {
     const selectedCount = wb.selectedOnboardingSources.size;

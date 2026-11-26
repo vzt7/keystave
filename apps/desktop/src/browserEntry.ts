@@ -147,8 +147,11 @@ export {
 } from "./workbench/canvas/interaction/pointerDrag.ts";
 export { prewarmInactiveViewDimension } from "./workbench/canvas/dimensionPrewarm.ts";
 export {
-  normalizeCognitiveLayerRank,
-  resolveCognitiveLayerAccentColor,
+  NODE_CLASS_COLORS,
+  SEMANTIC_HUE_FAMILIES,
+  normalizeNodeClass,
+  resolveNodeClassAccentColor,
+  resolveNodeClassBadgeStyle,
   statusAccentColor,
 } from "./workbench/canvas/drawPrimitives.ts";
 export {

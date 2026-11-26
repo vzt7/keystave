@@ -553,7 +553,7 @@ function renderWhatIfSandboxDrawerBar() {
   const stepsHtml = branchSteps
     .map((step) => {
       const cid = step.node_id.replace(/^#/, "");
-      const typeLabel = resolveNodeTypeLabel(step.node_type, undefined, wb.currentLang);
+      const typeLabel = resolveNodeTypeLabel(step.kind, undefined, wb.currentLang);
       const relInfo = resolveCounterfactualStepRelation(cid, activeBranch, wb.SNAP?.scene.edges ?? []);
       const isNegative =
         relInfo.relation === "falsifies" || relInfo.relation === "supersedes";
@@ -578,7 +578,7 @@ function renderWhatIfSandboxDrawerBar() {
                 : "";
       return `<div class="wi-sb-step-item" data-wi-focus-node="${escapeHtml(cid)}">
         <div class="wi-sb-step-main">
-          <span class="wi-sb-step-tag" title="[${escapeHtml(step.node_type)}] #${escapeHtml(cid)}">[${escapeHtml(typeLabel)}] #${escapeHtml(cid)}</span>
+          <span class="wi-sb-step-tag" title="[${escapeHtml(step.kind)}] #${escapeHtml(cid)}">[${escapeHtml(typeLabel)}] #${escapeHtml(cid)}</span>
           ${relPrefix ? `<span class="wi-sb-step-rel ${isNegative ? "is-negative" : ""}" title="#${escapeHtml(relInfo.targetNodeId ?? "")}">${escapeHtml(relPrefix)}</span>` : ""}
           <span class="wi-sb-step-text" title="${escapeHtml(step.content)}">${escapeHtml(step.content)}</span>
         </div>

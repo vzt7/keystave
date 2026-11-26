@@ -180,7 +180,7 @@ test("a mousedown on an autocomplete item applies it and keeps a temporary drawe
 
   mousedownOn(item);
 
-  expect(view.state.doc.toString()).toMatch(/^- \[\w+\]/);
+  expect(view.state.doc.toString()).toMatch(/^- \[[^\][\s]+\]/);
   expect(wb.canvasDrawerState).toBe("expanded");
 });
 

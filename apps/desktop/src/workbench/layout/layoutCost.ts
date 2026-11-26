@@ -3,71 +3,16 @@ import type { LayoutAlgorithmId, NodeSpatialLayout } from "../core/types.ts";
 import { segmentIntersectsCardBox2D, segmentsProperlyIntersect2D } from "./layoutGeometry.ts";
 
 export function resolveSemanticCausalTier(n: NodeSpatialLayout): number {
-  const nt = (n.node_type || "").toLowerCase();
-  if (
-    nt === "fact" ||
-    nt === "canon" ||
-    nt === "incident" ||
-    nt === "metric" ||
-    nt === "经历" ||
-    nt === "往事" ||
-    nt === "摘录" ||
-    nt === "设定" ||
-    n.layer === 1
-  ) {
-    return 0;
-  }
-  if (
-    nt === "note" ||
-    nt === "hypothesis" ||
-    nt === "clue" ||
-    nt === "foreshadow" ||
-    nt === "world_lore" ||
-    nt === "idea" ||
-    nt === "workaround" ||
-    nt === "draft" ||
-    nt === "觉察" ||
-    nt === "心结" ||
-    nt === "思辨" ||
-    nt === "伏笔" ||
-    nt === "闪念" ||
-    nt === "轶事" ||
-    nt === "存疑" ||
-    nt === "脑洞" ||
-    n.layer === 2 ||
-    n.layer === 3
-  ) {
-    return 1;
-  }
-  if (
-    nt === "decision" ||
-    nt === "scene" ||
-    nt === "adr" ||
-    nt === "guideline" ||
-    nt === "抉择" ||
-    nt === "转折" ||
-    nt === "新解" ||
-    nt === "名场面" ||
-    n.layer === 4
-  ) {
-    return 2;
-  }
-  if (
-    nt === "outcome" ||
-    nt === "principle" ||
-    nt === "payoff" ||
-    nt === "theme" ||
-    nt === "invariant" ||
-    nt === "心法" ||
-    nt === "家风" ||
-    nt === "通识" ||
-    nt === "法则" ||
-    nt === "结果" ||
-    n.layer >= 5
-  ) {
-    return 3;
-  }
-  return 1;
+  const cls = n.class;
+  if (cls === "evidence") return 0;
+  if (cls === "claim" || cls === "question" || cls === "unclassified") return 1;
+  if (cls === "option" || cls === "decision") return 2;
+  if (cls === "outcome" || cls === "goal" || cls === "principle") return 3;
+  const r = Number.isFinite(n.rank) ? n.rank : 2;
+  if (r <= 1) return 0;
+  if (r === 2) return 1;
+  if (r <= 4) return 2;
+  return 3;
 }
 
 export function evaluateIntraTerritoryLayoutCost(

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs;
 use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -7,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::ast::{normalize_node_id, AstNode, ParsedCaseDoc, ParsedPrinciplesDoc, UpsertNodeInput};
 use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
-use crate::mode::ModeSchema;
+use crate::format_versions::GRAPH_DB_VERSION;
+use crate::mode::{ModeSchema, NodeClass, NodeMaturity};
 
 pub const MAIN_BRANCH: &str = "main";
 const DETERMINISTIC_EPOCH: &str = "1970-01-01T00:00:00Z";
@@ -22,6 +24,10 @@ pub struct RecallRequest {
     pub case_ids: Vec<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub classes: Vec<NodeClass>,
+    #[serde(default)]
+    pub maturity: Vec<NodeMaturity>,
     #[serde(default)]
     pub as_of_time: Option<String>,
     #[serde(default = "default_hop_depth")]
@@ -53,6 +59,8 @@ impl Default for RecallRequest {
             entities: Vec::new(),
             case_ids: Vec::new(),
             tags: Vec::new(),
+            classes: Vec::new(),
+            maturity: Vec::new(),
             as_of_time: None,
             hop_depth: 2,
             include_principles: true,
@@ -82,6 +90,7 @@ pub struct MatchedPrinciple {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
     pub id: String,
+    pub kind: String,
     pub title: String,
     pub content: String,
     pub tags: Vec<String>,
@@ -95,8 +104,11 @@ pub struct RecalledNode {
     pub id: String,
     pub case_id: String,
     pub branch_id: String,
-    pub layer: u8,
-    pub node_type: String,
+    pub kind: String,
+    pub class: NodeClass,
+    pub maturity: NodeMaturity,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_principle_candidate: bool,
     pub event_time: Option<String>,
     pub recorded_at: String,
     pub invalidated_at: Option<String>,
@@ -124,7 +136,8 @@ pub struct EntityTrajectoryPoint {
     pub project_id: Option<String>,
     pub case_id: String,
     pub node_id: String,
-    pub node_type: String,
+    pub kind: String,
+    pub class: NodeClass,
     pub event_time: Option<String>,
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -227,6 +240,13 @@ pub struct EntityStat {
     pub case_count: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MutationFileSnapshot {
+    pub rel_path: String,
+    /// `None` means the file did not exist prior to the mutation and should be deleted on undo.
+    pub previous_markdown: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MutationRecord {
     pub mutation_id: String,
@@ -252,6 +272,13 @@ pub struct WhatIfBranchDetail {
     pub node_count: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnclassifiedKindUse {
+    pub kind: String,
+    pub count: usize,
+    pub case_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OverviewResponse {
     pub total_cases: usize,
@@ -268,22 +295,19 @@ pub struct OverviewResponse {
     pub what_if_details: Vec<WhatIfBranchDetail>,
     pub recent_mutations: Vec<MutationRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_project_scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub available_projects: Vec<ProjectSummary>,
-    /// Cases whose frontmatter names a mode the vault cannot load (neither built-in nor a
-    /// `.keystave/modes/<id>.yml`); they are indexed as `decision_os`. Filled by `Vault::overview`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unknown_modes: Vec<UnknownModeUse>,
-    /// Summary of free-form notes under `sources/` (counts and recent unextracted files).
-    /// Filled by `Vault::overview` so both built-in and external MCP agents see imported notes.
+    pub unclassified_kinds: Vec<UnclassifiedKindUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_inventory: Option<SourceInventorySummary>,
 }
 
-/// Summary of one free-form document in the project's `sources/` tier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceFileSummary {
     pub rel_path: String,
@@ -294,7 +318,6 @@ pub struct SourceFileSummary {
     pub citation_count: usize,
 }
 
-/// Counts and recent unextracted entries across the project's `sources/` tier.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceInventorySummary {
     pub total_sources: usize,
@@ -302,13 +325,6 @@ pub struct SourceInventorySummary {
     pub unextracted_sources: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_unextracted: Vec<SourceFileSummary>,
-}
-
-/// A case that names a domain mode the vault does not know (see [`OverviewResponse::unknown_modes`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnknownModeUse {
-    pub case_id: String,
-    pub mode: String,
 }
 
 fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
@@ -331,22 +347,57 @@ fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
 
 pub struct GraphDb {
     pub(crate) conn: Connection,
+    pub(crate) needs_initial_sync: bool,
+    pub(crate) read_only_newer_version: bool,
 }
 
 impl GraphDb {
     pub fn open(sqlite_path: &Path) -> Result<Self> {
         if let Some(parent) = sqlite_path.parent() {
-            std::fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(sqlite_path)?;
-        let db = Self { conn };
+        let existed = sqlite_path.exists();
+        let mut conn = Connection::open(sqlite_path)?;
+        let mut needs_initial_sync = !existed;
+        let mut read_only_newer_version = false;
+
+        if existed {
+            let user_version: i32 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap_or(0);
+            if user_version > GRAPH_DB_VERSION {
+                // Newer DB format: never overwrite on disk; fall back to an in-memory index.
+                drop(conn);
+                conn = Connection::open_in_memory()?;
+                needs_initial_sync = true;
+                read_only_newer_version = true;
+            } else if user_version < GRAPH_DB_VERSION {
+                // Legacy unversioned DB: drop file + WAL/SHM and rebuild cleanly from Markdown.
+                drop(conn);
+                let _ = fs::remove_file(sqlite_path);
+                let _ = fs::remove_file(sqlite_path.with_extension("sqlite-wal"));
+                let _ = fs::remove_file(sqlite_path.with_extension("sqlite-shm"));
+                conn = Connection::open(sqlite_path)?;
+                needs_initial_sync = true;
+            }
+        }
+
+        let db = Self {
+            conn,
+            needs_initial_sync,
+            read_only_newer_version,
+        };
         db.init_pragmas_and_schema()?;
         Ok(db)
     }
 
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
-        let db = Self { conn };
+        let db = Self {
+            conn,
+            needs_initial_sync: false,
+            read_only_newer_version: false,
+        };
         db.init_pragmas_and_schema()?;
         Ok(db)
     }
@@ -355,20 +406,24 @@ impl GraphDb {
         &self.conn
     }
 
+    pub fn is_read_only_newer_version(&self) -> bool {
+        self.read_only_newer_version
+    }
+
     fn init_pragmas_and_schema(&self) -> Result<()> {
-        self.conn.execute_batch(
+        self.conn.execute_batch(&format!(
             r#"
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
             PRAGMA foreign_keys = ON;
             PRAGMA busy_timeout = 5000;
+            PRAGMA user_version = {GRAPH_DB_VERSION};
 
             CREATE TABLE IF NOT EXISTS cases (
                 case_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 file_path TEXT NOT NULL UNIQUE,
                 content_hash TEXT NOT NULL,
-                mode TEXT NOT NULL,
                 track TEXT NOT NULL DEFAULT 'main',
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 status TEXT NOT NULL DEFAULT 'active',
@@ -380,8 +435,14 @@ impl GraphDb {
                 id TEXT NOT NULL,
                 branch_id TEXT NOT NULL DEFAULT 'main',
                 case_id TEXT NOT NULL,
-                layer INTEGER NOT NULL CHECK (layer BETWEEN 1 AND 5),
-                node_type TEXT NOT NULL,
+                tier TEXT NOT NULL DEFAULT 'case'
+                    CHECK (tier IN ('case', 'principle')),
+                kind TEXT NOT NULL,
+                class TEXT NOT NULL
+                    CHECK (class IN ('evidence', 'claim', 'question', 'option', 'decision', 'outcome', 'goal', 'principle', 'unclassified')),
+                maturity TEXT NOT NULL DEFAULT 'working'
+                    CHECK (maturity IN ('draft', 'working', 'settled')),
+                rank INTEGER NOT NULL DEFAULT 2,
                 event_time DATETIME,
                 recorded_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z',
                 invalidated_at DATETIME,
@@ -402,6 +463,7 @@ impl GraphDb {
             CREATE INDEX IF NOT EXISTS idx_nodes_case_branch ON nodes(case_id, branch_id);
             CREATE INDEX IF NOT EXISTS idx_nodes_bitemporal ON nodes(branch_id, event_time, recorded_at, invalidated_at);
             CREATE INDEX IF NOT EXISTS idx_nodes_status ON nodes(branch_id, status);
+            CREATE INDEX IF NOT EXISTS idx_nodes_class ON nodes(branch_id, class, status);
 
             CREATE TABLE IF NOT EXISTS edges (
                 source_id TEXT NOT NULL,
@@ -430,7 +492,6 @@ impl GraphDb {
 
             CREATE INDEX IF NOT EXISTS idx_entities_lookup ON node_entities(entity_name, branch_id, event_time);
 
-            -- One row per principles file, so a file with no principle still records its hash.
             CREATE TABLE IF NOT EXISTS principle_docs (
                 file_path TEXT PRIMARY KEY,
                 principles_set TEXT NOT NULL,
@@ -442,8 +503,8 @@ impl GraphDb {
                 principles_set TEXT NOT NULL,
                 file_path TEXT NOT NULL,
                 content_hash TEXT NOT NULL,
-                mode TEXT NOT NULL,
-                node_type TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                class TEXT NOT NULL DEFAULT 'principle',
                 title TEXT NOT NULL,
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 derived_from_json TEXT NOT NULL DEFAULT '[]',
@@ -455,7 +516,8 @@ impl GraphDb {
                 node_id UNINDEXED,
                 branch_id UNINDEXED,
                 case_id,
-                node_type,
+                kind,
+                class,
                 entities,
                 tags,
                 content,
@@ -481,29 +543,17 @@ impl GraphDb {
                 source_channel TEXT NOT NULL,
                 summary TEXT NOT NULL,
                 previous_markdown TEXT NOT NULL,
+                files_snapshot_json TEXT NOT NULL DEFAULT '[]',
                 after_hash TEXT NOT NULL,
                 what_if_snapshot_json TEXT NOT NULL DEFAULT '',
                 undone INTEGER NOT NULL DEFAULT 0,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
-            "#,
-        )?;
-        let _ = self.conn.execute(
-            "ALTER TABLE nodes ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'",
-            [],
-        );
-        let _ = self
-            .conn
-            .execute("ALTER TABLE nodes ADD COLUMN revalidated_at DATETIME", []);
-        let _ = self.conn.execute(
-            "ALTER TABLE mutation_log ADD COLUMN what_if_snapshot_json TEXT NOT NULL DEFAULT ''",
-            [],
-        );
+            "#
+        ))?;
         Ok(())
     }
 
-    /// Synchronizes a parsed `cases/*.md` document into SQLite in a single `<5ms` transaction.
-    /// Returns `Ok(true)` if the database was updated, or `Ok(false)` if the `BLAKE3` content hash was unchanged.
     pub fn sync_case_doc(
         &mut self,
         rel_file_path: &str,
@@ -549,13 +599,12 @@ impl GraphDb {
 
         tx.prepare_cached(
             r#"
-            INSERT INTO cases (case_id, title, file_path, content_hash, mode, track, tags_json, status, summary, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            INSERT INTO cases (case_id, title, file_path, content_hash, track, tags_json, status, summary, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
             ON CONFLICT(case_id) DO UPDATE SET
                 title = excluded.title,
                 file_path = excluded.file_path,
                 content_hash = excluded.content_hash,
-                mode = excluded.mode,
                 track = excluded.track,
                 tags_json = excluded.tags_json,
                 status = excluded.status,
@@ -568,7 +617,6 @@ impl GraphDb {
             doc.frontmatter.title,
             rel_file_path,
             content_hash,
-            doc.frontmatter.mode,
             doc.frontmatter.track,
             tags_json,
             doc.frontmatter.status,
@@ -576,9 +624,10 @@ impl GraphDb {
             DETERMINISTIC_EPOCH,
         ])?;
 
-        // Clean existing main-branch rows for this case
-        tx.prepare_cached("DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2")?
-            .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached(
+            "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'case'",
+        )?
+        .execute(params![case_id, MAIN_BRANCH])?;
         tx.prepare_cached("DELETE FROM edges WHERE case_id = ?1 AND branch_id = ?2")?
             .execute(params![case_id, MAIN_BRANCH])?;
         tx.prepare_cached("DELETE FROM node_entities WHERE case_id = ?1 AND branch_id = ?2")?
@@ -610,6 +659,39 @@ impl GraphDb {
         Ok(true)
     }
 
+    /// Re-classifies all indexed nodes when the project's active `ModeSchema` changes.
+    pub fn reclassify_nodes_with_mode(&mut self, mode_schema: &ModeSchema) -> Result<()> {
+        let rows: Vec<(String, String, String, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, branch_id, tier, kind FROM nodes")?;
+            let mapped =
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            mapped.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let tx = self.conn.transaction()?;
+        {
+            let mut upd = tx.prepare_cached(
+                "UPDATE nodes SET class = ?1, rank = ?2 WHERE id = ?3 AND branch_id = ?4",
+            )?;
+            let mut upd_fts = tx.prepare_cached(
+                "UPDATE nodes_fts SET class = ?1 WHERE node_id = ?2 AND branch_id = ?3",
+            )?;
+            for (id, branch_id, tier, kind) in rows {
+                let (cls, rank) = if tier == "principle" {
+                    (NodeClass::Principle, NodeClass::Principle.default_rank())
+                } else {
+                    let res = mode_schema.resolve_kind(&kind);
+                    (res.class, res.rank)
+                };
+                upd.execute(params![cls.as_str(), rank, id, branch_id])?;
+                let _ = upd_fts.execute(params![cls.as_str(), id, branch_id]);
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn insert_ast_node_in_tx(
         tx: &rusqlite::Transaction<'_>,
         case_id: &str,
@@ -619,7 +701,8 @@ impl GraphDb {
         node: &AstNode,
         mode_schema: &ModeSchema,
     ) -> Result<()> {
-        let (layer, _) = mode_schema.resolve_node_type(&node.node_type);
+        let resolved = mode_schema.resolve_kind(&node.kind);
+        let effective_maturity = node.maturity.unwrap_or(resolved.maturity_default);
         let effective_event_time = node.effective_event_time();
         let recorded_at = node
             .recorded_at
@@ -628,26 +711,28 @@ impl GraphDb {
             .unwrap_or_else(|| DETERMINISTIC_EPOCH.to_string());
 
         let layout_x = idx as f64 * 10.0;
-        let layout_y = layer as f64 * 5.0;
+        let layout_y = resolved.rank as f64 * 5.0;
         let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
         let sources_json = serde_json::to_string(&node.sources)?;
 
         tx.prepare_cached(
             r#"
             INSERT OR REPLACE INTO nodes (
-                id, branch_id, case_id, layer, node_type,
+                id, branch_id, case_id, tier, kind, class, maturity, rank,
                 event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, sources_json,
                 layout_x, layout_y, layout_z
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            ) VALUES (?1, ?2, ?3, 'case', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             "#,
         )?
         .execute(params![
             node.id,
             branch_id,
             case_id,
-            layer,
-            node.node_type,
+            resolved.kind,
+            resolved.class.as_str(),
+            effective_maturity.as_str(),
+            resolved.rank,
             effective_event_time,
             recorded_at,
             node.invalidated_at,
@@ -700,15 +785,16 @@ impl GraphDb {
         let entities_joined = node.entities.join(" ");
         tx.prepare_cached(
             r#"
-            INSERT INTO nodes_fts (node_id, branch_id, case_id, node_type, entities, tags, content)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            INSERT INTO nodes_fts (node_id, branch_id, case_id, kind, class, entities, tags, content)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
             "#,
         )?
         .execute(params![
             node.id,
             branch_id,
             case_id,
-            node.node_type,
+            resolved.kind,
+            resolved.class.as_str(),
             entities_joined,
             case_tags_joined,
             node.content,
@@ -717,8 +803,6 @@ impl GraphDb {
         Ok(())
     }
 
-    /// Synchronizes a parsed `principles/*.md` file into SQLite.
-    /// The file path of every indexed case and principles document (`cases/<id>.md`, `principles/<set>.md`).
     pub fn indexed_document_paths(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT file_path FROM cases UNION SELECT file_path FROM principle_docs ORDER BY 1",
@@ -729,9 +813,6 @@ impl GraphDb {
         Ok(paths)
     }
 
-    /// Drops the main-branch index rows of the document at `rel_file_path` (a case or a principles
-    /// file) once the file is gone. What-if steps live only in SQLite and stay. Returns whether the
-    /// document was indexed.
     pub fn forget_document(&mut self, rel_file_path: &str) -> Result<bool> {
         let existing_case_id: Option<String> = self
             .conn
@@ -772,7 +853,11 @@ impl GraphDb {
             .optional()?;
         if let Some(case_id) = &case_id {
             tx.execute("DELETE FROM cases WHERE case_id = ?1", params![case_id])?;
-            for table in ["nodes", "edges", "node_entities", "nodes_fts"] {
+            tx.execute(
+                "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'case'",
+                params![case_id, MAIN_BRANCH],
+            )?;
+            for table in ["edges", "node_entities", "nodes_fts"] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE case_id = ?1 AND branch_id = ?2"),
                     params![case_id, MAIN_BRANCH],
@@ -792,12 +877,14 @@ impl GraphDb {
                     params![rel_file_path],
                 )?;
             }
-            for table in ["nodes", "nodes_fts"] {
-                tx.execute(
-                    &format!("DELETE FROM {table} WHERE case_id = ?1 AND branch_id = ?2"),
-                    params![set, MAIN_BRANCH],
-                )?;
-            }
+            tx.execute(
+                "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'principle'",
+                params![set, MAIN_BRANCH],
+            )?;
+            tx.execute(
+                "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
+                params![set, MAIN_BRANCH],
+            )?;
         }
         tx.commit()?;
         if !stale_reset_candidates.is_empty() {
@@ -831,11 +918,11 @@ impl GraphDb {
             params![rel_file_path],
         )?;
         tx.execute(
-            "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2",
+            "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'principle'",
             params![doc.frontmatter.principles_set, MAIN_BRANCH],
         )?;
         tx.execute(
-            "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2",
+            "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
             params![doc.frontmatter.principles_set, MAIN_BRANCH],
         )?;
 
@@ -847,17 +934,16 @@ impl GraphDb {
             tx.execute(
                 r#"
                 INSERT OR REPLACE INTO principles (
-                    id, principles_set, file_path, content_hash, mode,
-                    node_type, title, tags_json, derived_from_json, content, line_number
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                    id, principles_set, file_path, content_hash,
+                    kind, class, title, tags_json, derived_from_json, content, line_number
+                ) VALUES (?1, ?2, ?3, ?4, ?5, 'principle', ?6, ?7, ?8, ?9, ?10)
                 "#,
                 params![
                     p.id,
                     doc.frontmatter.principles_set,
                     rel_file_path,
                     content_hash,
-                    doc.frontmatter.mode,
-                    p.node_type,
+                    p.kind,
                     p.title,
                     tags_json,
                     df_json,
@@ -866,7 +952,6 @@ impl GraphDb {
                 ],
             )?;
 
-            // Also mirror Principle as a Layer 5 node so `-> links: #prin-001` resolves in the graph
             let full_text = if p.title.is_empty() {
                 p.content.clone()
             } else {
@@ -875,17 +960,17 @@ impl GraphDb {
             tx.execute(
                 r#"
                 INSERT OR REPLACE INTO nodes (
-                    id, branch_id, case_id, layer, node_type,
+                    id, branch_id, case_id, tier, kind, class, maturity, rank,
                     event_time, recorded_at, invalidated_at, status, is_folded,
                     content, section_heading, line_number,
                     layout_x, layout_y, layout_z
-                ) VALUES (?1, ?2, ?3, 5, ?4, NULL, ?5, NULL, 'active', 0, ?6, ?7, ?8, ?9, 25.0, 0.0)
+                ) VALUES (?1, ?2, ?3, 'principle', ?4, 'principle', 'settled', 6, NULL, ?5, NULL, 'active', 0, ?6, ?7, ?8, ?9, 30.0, 0.0)
                 "#,
                 params![
                     p.id,
                     MAIN_BRANCH,
                     doc.frontmatter.principles_set,
-                    p.node_type,
+                    p.kind,
                     DETERMINISTIC_EPOCH,
                     full_text,
                     p.title,
@@ -896,14 +981,14 @@ impl GraphDb {
 
             tx.execute(
                 r#"
-                INSERT INTO nodes_fts (node_id, branch_id, case_id, node_type, entities, tags, content)
-                VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)
+                INSERT INTO nodes_fts (node_id, branch_id, case_id, kind, class, entities, tags, content)
+                VALUES (?1, ?2, ?3, ?4, 'principle', '', ?5, ?6)
                 "#,
                 params![
                     p.id,
                     MAIN_BRANCH,
                     doc.frontmatter.principles_set,
-                    p.node_type,
+                    p.kind,
                     tags_joined,
                     full_text,
                 ],
@@ -918,8 +1003,6 @@ impl GraphDb {
         Ok(true)
     }
 
-    /// Ensures any node targeted by a negative `FALSIFIES`/`SUPERSEDES` edge is marked `'falsified'`
-    /// and its positive downstream dependents are marked `'stale'`.
     pub fn recompute_falsification_cascades(&self, branch_id: &str) -> Result<()> {
         let mut stmt = self.conn.prepare(
             r#"
@@ -954,8 +1037,6 @@ impl GraphDb {
         Ok(())
     }
 
-    /// Finds downstream dependent nodes reachable from `target_id` without passing through any
-    /// explicitly revalidated (`status = 'active' AND revalidated_at IS NOT NULL`) node.
     fn find_unrevalidated_downstream_nodes(
         &self,
         branch_id: &str,
@@ -997,7 +1078,6 @@ impl GraphDb {
         Ok(rows)
     }
 
-    /// Finds all downstream nodes that depend on `target_id` via positive `CAUSES`, `SUPPORTS`, or `DEPENDS_ON` edges.
     pub fn find_downstream_dependent_nodes(
         &self,
         branch_id: &str,
@@ -1032,9 +1112,166 @@ impl GraphDb {
         Ok(rows)
     }
 
-    /// Executes `keystave_invalidate` on SQLite: non-destructively marks `target_node_id` as `'falsified'`,
-    /// records `invalidated_at`, inserts `--[FALSIFIES]->` edge if `falsified_by_node_id` is given,
-    /// and cascades `'stale'` to all downstream nodes.
+    /// Traverses upstream positive support edges (`CAUSES`, `SUPPORTS`, `DEPENDS_ON`) up to 16 hops
+    /// to return the grounding chain behind a `decision` or `claim` node.
+    pub fn grounds_of(&self, branch_id: &str, target_node_id: &str) -> Result<Vec<RecalledNode>> {
+        let b_id = if branch_id.trim().is_empty() {
+            MAIN_BRANCH
+        } else {
+            branch_id.trim()
+        };
+        let root_id = normalize_node_id(target_node_id);
+        let mut visited: BTreeSet<String> = BTreeSet::new();
+        visited.insert(root_id.clone());
+        let mut queue: VecDeque<(String, usize)> = VecDeque::from([(root_id.clone(), 0)]);
+
+        let mut up_stmt = self.conn.prepare_cached(
+            r#"
+            SELECT source_id FROM edges
+            WHERE branch_id = ?1 AND target_id = ?2 AND relation IN ('CAUSES', 'SUPPORTS')
+            UNION
+            SELECT target_id FROM edges
+            WHERE branch_id = ?1 AND source_id = ?2 AND relation = 'DEPENDS_ON'
+            "#,
+        )?;
+
+        let mut upstream_ids = Vec::new();
+        while let Some((curr, depth)) = queue.pop_front() {
+            if depth >= 16 {
+                continue;
+            }
+            let parents = up_stmt.query_map(params![b_id, curr], |r| r.get::<_, String>(0))?;
+            for p in parents {
+                let pid = p?;
+                if visited.insert(pid.clone()) {
+                    upstream_ids.push(pid.clone());
+                    queue.push_back((pid, depth + 1));
+                }
+            }
+        }
+
+        let mut out = Vec::new();
+        for uid in upstream_ids {
+            if let Some(node) = self.fetch_recalled_node_by_id(b_id, &uid, None, true)? {
+                out.push(node);
+            }
+        }
+        out.sort_by(|a, b| {
+            a.class
+                .default_rank()
+                .cmp(&b.class.default_rank())
+                .then_with(|| a.event_time.cmp(&b.event_time))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(out)
+    }
+
+    fn fetch_recalled_node_by_id(
+        &self,
+        branch_id: &str,
+        node_id: &str,
+        as_of_time: Option<&str>,
+        include_folded: bool,
+    ) -> Result<Option<RecalledNode>> {
+        let row_opt = self
+            .conn
+            .prepare_cached(
+                r#"
+                SELECT id, case_id, branch_id, tier, kind, class, maturity,
+                       event_time, recorded_at, invalidated_at, status, is_folded, content, COALESCE(sources_json, '[]')
+                FROM nodes
+                WHERE branch_id = ?1 AND id = ?2
+                "#,
+            )?
+            .query_row(params![branch_id, node_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, i64>(11)? != 0,
+                    row.get::<_, String>(12)?,
+                    row.get::<_, String>(13)?,
+                ))
+            })
+            .optional()?;
+
+        let Some((
+            id,
+            case_id,
+            b_id,
+            tier,
+            kind,
+            class_str,
+            maturity_str,
+            event_time,
+            recorded_at,
+            invalidated_at,
+            status,
+            is_folded,
+            content,
+            sources_json,
+        )) = row_opt
+        else {
+            return Ok(None);
+        };
+
+        if tier == "principle" {
+            return Ok(None);
+        }
+
+        if !is_visible_at_time(as_of_time, event_time.as_deref(), &recorded_at) {
+            return Ok(None);
+        }
+
+        let effective_status =
+            compute_effective_status(as_of_time, &status, invalidated_at.as_deref());
+
+        if is_folded && !include_folded && effective_status == "active" && as_of_time.is_none() {
+            return Ok(None);
+        }
+
+        let mut ent_stmt = self.conn.prepare_cached(
+            "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
+        )?;
+        let entities: Vec<String> = ent_stmt
+            .query_map(params![branch_id, id], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
+        let class = NodeClass::parse_any(&class_str);
+        let maturity = NodeMaturity::parse_opt(&maturity_str).unwrap_or(NodeMaturity::Working);
+
+        Ok(Some(RecalledNode {
+            project_id: None,
+            id,
+            case_id,
+            branch_id: b_id,
+            kind,
+            class,
+            maturity,
+            is_principle_candidate: class == NodeClass::Principle,
+            event_time,
+            recorded_at,
+            invalidated_at: if effective_status == "falsified" {
+                invalidated_at
+            } else {
+                None
+            },
+            status: effective_status,
+            is_folded,
+            entities,
+            content,
+            sources,
+        }))
+    }
+
     pub fn invalidate_node(&mut self, req: &InvalidateRequest) -> Result<InvalidateResponse> {
         let target_id = normalize_node_id(&req.target_node_id);
         let invalidated_at = req
@@ -1099,9 +1336,6 @@ impl GraphDb {
         })
     }
 
-    /// Confirms that a `stale` node remains valid (`status = 'active'`, `revalidated_at = date`),
-    /// stopping the upstream `stale` cascade through `target_node_id` and clearing `stale` on
-    /// downstream dependents that were only stale through this node.
     pub fn revalidate_node(&mut self, req: &RevalidateRequest) -> Result<RevalidateResponse> {
         let target_id = normalize_node_id(&req.target_node_id);
         let branch_id = if req.branch_id.trim().is_empty() {
@@ -1168,7 +1402,6 @@ impl GraphDb {
         })
     }
 
-    /// High-SNR Bi-Temporal Context Recall (`keystave_recall`).
     pub fn recall(&self, req: &RecallRequest) -> Result<RecallResponse> {
         let branch_id = if req.branch_id.is_empty() {
             MAIN_BRANCH
@@ -1182,7 +1415,7 @@ impl GraphDb {
         // 1. Entity lookup & trajectories (`@entity`)
         let mut entity_stmt = self.conn.prepare_cached(
             r#"
-            SELECT n.case_id, n.id, n.node_type, n.event_time, n.recorded_at, n.invalidated_at, n.status, n.content
+            SELECT n.case_id, n.id, n.kind, n.class, n.event_time, n.recorded_at, n.invalidated_at, n.status, n.content
             FROM node_entities ne
             JOIN nodes n ON n.id = ne.node_id AND n.branch_id = ne.branch_id
             WHERE ne.branch_id = ?1 AND ne.entity_name = ?2
@@ -1190,7 +1423,12 @@ impl GraphDb {
             "#,
         )?;
         for raw_entity in &req.entities {
-            let ent = raw_entity.trim().trim_start_matches('@');
+            let ent = raw_entity
+                .trim()
+                .trim_start_matches('@')
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim();
             if ent.is_empty() {
                 continue;
             }
@@ -1199,11 +1437,12 @@ impl GraphDb {
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                     row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
                 ))
             })?;
 
@@ -1212,7 +1451,8 @@ impl GraphDb {
                 let (
                     case_id,
                     node_id,
-                    node_type,
+                    kind,
+                    class_str,
                     event_time,
                     recorded_at,
                     invalidated_at,
@@ -1241,7 +1481,8 @@ impl GraphDb {
                     project_id: None,
                     case_id,
                     node_id,
-                    node_type,
+                    kind,
+                    class: NodeClass::parse_any(&class_str),
                     event_time,
                     status: effective_status,
                     invalidated_at: effective_inv,
@@ -1288,7 +1529,7 @@ impl GraphDb {
                         let mut stmt = self.conn.prepare_cached(
                             r#"
                             SELECT id FROM nodes
-                            WHERE branch_id = ?1 AND (content LIKE ?2 OR id LIKE ?2 OR case_id LIKE ?2)
+                            WHERE branch_id = ?1 AND (content LIKE ?2 OR id LIKE ?2 OR case_id LIKE ?2 OR kind LIKE ?2)
                             UNION
                             SELECT node_id FROM node_entities
                             WHERE branch_id = ?1 AND entity_name LIKE ?2
@@ -1308,7 +1549,7 @@ impl GraphDb {
             }
         }
 
-        // 3. When neither `query` nor `entities` was specified, seed from `case_ids` / `tags` (or all nodes)
+        // 3. When neither `query` nor `entities` was specified, seed from `case_ids` / `tags` / `classes` (or all nodes)
         if !has_query && req.entities.is_empty() {
             for cid in &req.case_ids {
                 let mut stmt = self
@@ -1336,7 +1577,24 @@ impl GraphDb {
                 }
             }
 
-            if seed_node_ids.is_empty() && req.case_ids.is_empty() && req.tags.is_empty() {
+            if seed_node_ids.is_empty() && !req.classes.is_empty() {
+                for cls in &req.classes {
+                    let mut stmt = self.conn.prepare_cached(
+                        "SELECT id FROM nodes WHERE branch_id = ?1 AND tier = 'case' AND class = ?2",
+                    )?;
+                    let ids = stmt
+                        .query_map(params![branch_id, cls.as_str()], |r| r.get::<_, String>(0))?;
+                    for id in ids {
+                        seed_node_ids.insert(id?);
+                    }
+                }
+            }
+
+            if seed_node_ids.is_empty()
+                && req.case_ids.is_empty()
+                && req.tags.is_empty()
+                && req.classes.is_empty()
+            {
                 let mut stmt = self
                     .conn
                     .prepare_cached("SELECT id FROM nodes WHERE branch_id = ?1")?;
@@ -1373,48 +1631,54 @@ impl GraphDb {
             }
         }
 
-        // 6. Fetch recalled nodes, applying Bi-Temporal `as_of_time` filter and default folded filter
+        // 6. Fetch recalled nodes, separating Tier-3 `principles/*.md` rows from Tier-2 case nodes
         let mut recalled_nodes = Vec::new();
         let mut visible_node_ids = BTreeSet::new();
         let mut touched_case_ids = BTreeSet::new();
         let mut linked_principle_ids = BTreeSet::new();
 
+        let mut node_stmt = self.conn.prepare_cached(
+            r#"
+            SELECT id, case_id, branch_id, tier, kind, class, maturity,
+                   event_time, recorded_at, invalidated_at, status, is_folded, content, COALESCE(sources_json, '[]')
+            FROM nodes
+            WHERE branch_id = ?1 AND id = ?2
+            "#,
+        )?;
+        let mut ent_stmt = self.conn.prepare_cached(
+            "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
+        )?;
+
         for node_id in &visited_ids {
-            let row_opt = self
-                .conn
-                .query_row(
-                    r#"
-                    SELECT id, case_id, branch_id, layer, node_type,
-                           event_time, recorded_at, invalidated_at, status, is_folded, content, COALESCE(sources_json, '[]')
-                    FROM nodes
-                    WHERE branch_id = ?1 AND id = ?2
-                    "#,
-                    params![branch_id, node_id],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                            row.get::<_, u8>(3)?,
-                            row.get::<_, String>(4)?,
-                            row.get::<_, Option<String>>(5)?,
-                            row.get::<_, String>(6)?,
-                            row.get::<_, Option<String>>(7)?,
-                            row.get::<_, String>(8)?,
-                            row.get::<_, i64>(9)? != 0,
-                            row.get::<_, String>(10)?,
-                            row.get::<_, String>(11)?,
-                        ))
-                    },
-                )
+            let row_opt = node_stmt
+                .query_row(params![branch_id, node_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, String>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, String>(10)?,
+                        row.get::<_, i64>(11)? != 0,
+                        row.get::<_, String>(12)?,
+                        row.get::<_, String>(13)?,
+                    ))
+                })
                 .optional()?;
 
             if let Some((
                 id,
                 case_id,
                 b_id,
-                layer,
-                node_type,
+                tier,
+                kind,
+                class_str,
+                maturity_str,
                 event_time,
                 recorded_at,
                 invalidated_at,
@@ -1424,8 +1688,21 @@ impl GraphDb {
                 sources_json,
             )) = row_opt
             {
-                if layer == 5 {
+                // Tier-3 principle rows live in `principles` table and surface via `matched_principles`.
+                // Tier-2 `class == 'principle'` rows inside `cases/*.md` are principle candidates and stay recalled!
+                if tier == "principle" {
                     linked_principle_ids.insert(id);
+                    continue;
+                }
+
+                let class = NodeClass::parse_any(&class_str);
+                let maturity =
+                    NodeMaturity::parse_opt(&maturity_str).unwrap_or(NodeMaturity::Working);
+
+                if !req.classes.is_empty() && !req.classes.contains(&class) {
+                    continue;
+                }
+                if !req.maturity.is_empty() && !req.maturity.contains(&maturity) {
                     continue;
                 }
 
@@ -1443,8 +1720,6 @@ impl GraphDb {
                     invalidated_at.as_deref(),
                 );
 
-                // Filter out active folded Layer 3 draft nodes unless `include_folded` is true
-                // or the node was explicitly falsified (historical mistake worth showing)
                 if is_folded
                     && !req.include_folded
                     && effective_status == "active"
@@ -1453,9 +1728,6 @@ impl GraphDb {
                     continue;
                 }
 
-                let mut ent_stmt = self.conn.prepare(
-                    "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
-                )?;
                 let entities: Vec<String> = ent_stmt
                     .query_map(params![branch_id, id], |r| r.get(0))?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1469,8 +1741,10 @@ impl GraphDb {
                     id,
                     case_id,
                     branch_id: b_id,
-                    layer,
-                    node_type,
+                    kind,
+                    class,
+                    maturity,
+                    is_principle_candidate: class == NodeClass::Principle,
                     event_time,
                     recorded_at,
                     invalidated_at: if effective_status == "falsified" {
@@ -1487,8 +1761,6 @@ impl GraphDb {
             }
         }
 
-        // If `as_of_time` is active, recompute whether a node is `stale` at `as_of_time`
-        // (i.e. only if its upstream dependency was ALREADY falsified at or before `as_of_time`!)
         if req.as_of_time.is_some() {
             let falsified_at_time: BTreeSet<String> = recalled_nodes
                 .iter()
@@ -1512,7 +1784,7 @@ impl GraphDb {
             }
         }
 
-        // 7. Collect edges between visible nodes (or linking to principles) using idx_edges_source
+        // 7. Collect edges between visible nodes (or linking to principles)
         let mut recalled_edges = Vec::new();
         let mut edge_stmt = self.conn.prepare_cached(
             "SELECT source_id, target_id, polarity, relation FROM edges WHERE branch_id = ?1 AND source_id = ?2 ORDER BY target_id, relation",
@@ -1575,16 +1847,17 @@ impl GraphDb {
                 .collect();
 
             let mut p_stmt = self.conn.prepare(
-                "SELECT id, title, content, tags_json, derived_from_json FROM principles ORDER BY id",
+                "SELECT id, kind, title, content, tags_json, derived_from_json FROM principles ORDER BY id",
             )?;
             let p_rows = p_stmt.query_map([], |row| {
-                let tags_str: String = row.get(3)?;
-                let df_str: String = row.get(4)?;
+                let tags_str: String = row.get(4)?;
+                let df_str: String = row.get(5)?;
                 Ok(MatchedPrinciple {
                     project_id: None,
                     id: row.get(0)?,
-                    title: row.get(1)?,
-                    content: row.get(2)?,
+                    kind: row.get(1)?,
+                    title: row.get(2)?,
+                    content: row.get(3)?,
                     tags: serde_json::from_str(&tags_str).unwrap_or_default(),
                     derived_from: serde_json::from_str(&df_str).unwrap_or_default(),
                 })
@@ -1594,7 +1867,10 @@ impl GraphDb {
             for pr in p_rows {
                 let p = pr?;
                 let mut is_match = linked_principle_ids.contains(&p.id)
-                    || p.derived_from.iter().any(|c| touched_case_ids.contains(c))
+                    || p.derived_from.iter().any(|d| {
+                        let clean_d = normalize_node_id(d);
+                        touched_case_ids.contains(&clean_d) || visible_node_ids.contains(&clean_d)
+                    })
                     || p.tags.iter().any(|t| case_tag_set.contains(t));
 
                 if !is_match {
@@ -1621,7 +1897,6 @@ impl GraphDb {
                 all_principles.push(p);
             }
 
-            // If still empty and we have core principles in the vault, return them as high-priority guardrails
             if matched_principles.is_empty() && !all_principles.is_empty() {
                 matched_principles = all_principles;
             }
@@ -1638,7 +1913,6 @@ impl GraphDb {
         })
     }
 
-    /// Creates an isolated `what-if/<slug>` counterfactual branch in SQLite without touching `main` `.md` files.
     pub fn branch_what_if(
         &mut self,
         req: &BranchWhatIfRequest,
@@ -1672,22 +1946,21 @@ impl GraphDb {
             ],
         )?;
 
-        // Copy parent branch nodes & edges for this case into the what-if branch
         tx.execute(
             r#"
             INSERT OR REPLACE INTO nodes (
-                id, branch_id, case_id, layer, node_type,
+                id, branch_id, case_id, tier, kind, class, maturity, rank,
                 event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, sources_json,
                 layout_x, layout_y, layout_z
             )
             SELECT
-                id, ?1, case_id, layer, node_type,
+                id, ?1, case_id, tier, kind, class, maturity, rank,
                 event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, COALESCE(sources_json, '[]'),
                 layout_x, layout_y, 15.0
             FROM nodes
-            WHERE branch_id = ?2 AND case_id = ?3
+            WHERE branch_id = ?2 AND case_id = ?3 AND tier = 'case'
             "#,
             params![branch_id, parent_branch, req.case_id],
         )?;
@@ -1714,10 +1987,9 @@ impl GraphDb {
 
         let mut inserted_ids = Vec::new();
         for (idx, mut input) in req.nodes.iter().cloned().enumerate() {
-            // Seed steps of a new branch are new nodes: recorded today unless the caller says.
             input.recorded_at = resolve_recorded_at(input.recorded_at.take(), None);
-            let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
-            let ast_node = input.into_ast_node(default_folded, None);
+            let resolved = mode_schema.resolve_kind(&input.kind);
+            let ast_node = input.into_ast_node(resolved.maturity_default, None);
             inserted_ids.push(ast_node.id.clone());
             Self::insert_ast_node_in_tx(
                 &tx,
@@ -1759,8 +2031,6 @@ impl GraphDb {
         Ok(())
     }
 
-    /// Appends or edits an individual counterfactual node inside an existing `what-if/<slug>` SQLite sandbox branch
-    /// without touching `main` or any `.md` files, and recomputes counterfactual `falsified` / `stale` cascades.
     pub fn upsert_what_if_node(
         &mut self,
         branch_id_raw: &str,
@@ -1803,7 +2073,6 @@ impl GraphDb {
         }
         input.id = clean_id.clone();
 
-        // Transaction time: a new step is recorded today, a rewritten one keeps its first date.
         let existing_recorded: Option<Option<String>> = self
             .conn
             .query_row(
@@ -1837,11 +2106,10 @@ impl GraphDb {
             (max_ln.max(99) + 1) as usize
         };
 
-        let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
-        let ast_node = input.into_ast_node(default_folded, None);
+        let resolved = mode_schema.resolve_kind(&input.kind);
+        let ast_node = input.into_ast_node(resolved.maturity_default, None);
 
         let tx = self.conn.transaction()?;
-        // Ensure branch metadata row exists
         tx.execute(
             r#"
             INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
@@ -1853,8 +2121,6 @@ impl GraphDb {
                 DETERMINISTIC_EPOCH,
             ],
         )?;
-        // Remove previous self-owned edges / entities / FTS rows for this node on `branch_id`
-        // while keeping downstream children (`CAUSES`/`SUPPORTS` where `source_id = clean_id`) intact.
         tx.execute(
             "DELETE FROM edges WHERE branch_id = ?1 AND target_id = ?2 AND relation IN ('CAUSES', 'SUPPORTS')",
             params![branch_id, clean_id],
@@ -1888,7 +2154,6 @@ impl GraphDb {
         Ok(clean_id)
     }
 
-    /// Removes a counterfactual node from a `what-if/<slug>` SQLite sandbox branch without touching `main` or `.md` files.
     pub fn delete_what_if_node(&mut self, branch_id_raw: &str, node_id_raw: &str) -> Result<bool> {
         let trimmed = branch_id_raw.trim();
         if trimmed.is_empty() || trimmed == MAIN_BRANCH {
@@ -1940,23 +2205,22 @@ impl GraphDb {
         Ok(deleted > 0)
     }
 
-    /// Returns global vault status and statistics (`keystave_overview` / `ks status`).
     pub fn overview(&self) -> Result<OverviewResponse> {
         let total_cases: usize = self
             .conn
             .query_row("SELECT COUNT(*) FROM cases", [], |r| r.get(0))?;
         let active_nodes: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND layer < 5 AND status = 'active'",
+            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND tier = 'case' AND status = 'active'",
             [],
             |r| r.get(0),
         )?;
         let falsified_nodes: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND layer < 5 AND status = 'falsified'",
+            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND tier = 'case' AND status = 'falsified'",
             [],
             |r| r.get(0),
         )?;
         let stale_nodes: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND layer < 5 AND status = 'stale'",
+            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND tier = 'case' AND status = 'stale'",
             [],
             |r| r.get(0),
         )?;
@@ -2050,6 +2314,32 @@ impl GraphDb {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
+        let mut unc_stmt = self.conn.prepare(
+            r#"
+            SELECT kind, case_id
+            FROM nodes
+            WHERE branch_id = 'main' AND tier = 'case' AND class = 'unclassified'
+            ORDER BY kind, case_id
+            "#,
+        )?;
+        let unc_rows =
+            unc_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut unc_map: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
+        for ur in unc_rows {
+            let (kind, cid) = ur?;
+            let entry = unc_map.entry(kind).or_insert_with(|| (0, BTreeSet::new()));
+            entry.0 += 1;
+            entry.1.insert(cid);
+        }
+        let unclassified_kinds: Vec<UnclassifiedKindUse> = unc_map
+            .into_iter()
+            .map(|(kind, (count, case_set))| UnclassifiedKindUse {
+                kind,
+                count,
+                case_ids: case_set.into_iter().collect(),
+            })
+            .collect();
+
         let mut mut_stmt = self.conn.prepare(
             r#"
             SELECT mutation_id, case_id, file_path, source_channel, summary, after_hash, undone, created_at, COALESCE(previous_markdown, '')
@@ -2087,15 +2377,15 @@ impl GraphDb {
             branches,
             what_if_details,
             recent_mutations,
+            active_mode: None,
             mcp_project_scope: None,
             active_project_id: None,
             available_projects: Vec::new(),
-            unknown_modes: Vec::new(),
+            unclassified_kinds,
             source_inventory: None,
         })
     }
 
-    /// Counts how many mainline nodes cite each `sources/<path>` file via `@source:` entries.
     pub fn source_citation_counts(&self) -> Result<BTreeMap<String, usize>> {
         let mut stmt = self.conn.prepare(
             "SELECT sources_json FROM nodes WHERE branch_id = 'main' AND sources_json != '[]'",
@@ -2130,13 +2420,14 @@ impl GraphDb {
         previous_markdown: &str,
         after_hash: &str,
     ) -> Result<()> {
-        self.record_mutation_with_what_if(
+        self.record_mutation_with_snapshots(
             mutation_id,
             case_id,
             rel_file_path,
             source_channel,
             summary,
             previous_markdown,
+            &[],
             after_hash,
             "",
         )
@@ -2154,11 +2445,43 @@ impl GraphDb {
         after_hash: &str,
         what_if_snapshot_json: &str,
     ) -> Result<()> {
+        self.record_mutation_with_snapshots(
+            mutation_id,
+            case_id,
+            rel_file_path,
+            source_channel,
+            summary,
+            previous_markdown,
+            &[],
+            after_hash,
+            what_if_snapshot_json,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_mutation_with_snapshots(
+        &self,
+        mutation_id: &str,
+        case_id: &str,
+        rel_file_path: &str,
+        source_channel: &str,
+        summary: &str,
+        previous_markdown: &str,
+        files_snapshots: &[MutationFileSnapshot],
+        after_hash: &str,
+        what_if_snapshot_json: &str,
+    ) -> Result<()> {
+        let files_json = if files_snapshots.is_empty() {
+            "[]".to_string()
+        } else {
+            serde_json::to_string(files_snapshots)?
+        };
         self.conn.execute(
             r#"
             INSERT INTO mutation_log (
-                mutation_id, case_id, file_path, source_channel, summary, previous_markdown, after_hash, what_if_snapshot_json, undone
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+                mutation_id, case_id, file_path, source_channel, summary,
+                previous_markdown, files_snapshot_json, after_hash, what_if_snapshot_json, undone
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)
             "#,
             params![
                 mutation_id,
@@ -2167,6 +2490,7 @@ impl GraphDb {
                 source_channel,
                 summary,
                 previous_markdown,
+                files_json,
                 after_hash,
                 what_if_snapshot_json
             ],
@@ -2184,26 +2508,40 @@ impl GraphDb {
     ) -> Result<Option<(String, String, String, String)>> {
         Ok(self
             .pop_undoable_mutation_full(mutation_id)?
-            .map(|(mid, cid, fpath, prev_md, _, _)| (mid, cid, fpath, prev_md)))
+            .map(|(mid, cid, fpath, prev_md, _, _, _)| (mid, cid, fpath, prev_md)))
     }
 
     #[allow(clippy::type_complexity)]
     pub fn pop_undoable_mutation_full(
         &self,
         mutation_id: Option<&str>,
-    ) -> Result<Option<(String, String, String, String, String, String)>> {
+    ) -> Result<
+        Option<(
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Vec<MutationFileSnapshot>,
+        )>,
+    > {
         if let Some(target_id) = mutation_id.filter(|s| !s.trim().is_empty()) {
             let row = self
                 .conn
                 .query_row(
                     r#"
-                    SELECT mutation_id, case_id, file_path, previous_markdown, source_channel, COALESCE(what_if_snapshot_json, '')
+                    SELECT mutation_id, case_id, file_path, previous_markdown, source_channel,
+                           COALESCE(what_if_snapshot_json, ''), COALESCE(files_snapshot_json, '[]')
                     FROM mutation_log
                     WHERE mutation_id = ?1 AND undone = 0
                     LIMIT 1
                     "#,
                     params![target_id],
                     |r| {
+                        let files_raw: String = r.get(6)?;
+                        let files: Vec<MutationFileSnapshot> =
+                            serde_json::from_str(&files_raw).unwrap_or_default();
                         Ok((
                             r.get::<_, String>(0)?,
                             r.get::<_, String>(1)?,
@@ -2211,6 +2549,7 @@ impl GraphDb {
                             r.get::<_, String>(3)?,
                             r.get::<_, String>(4)?,
                             r.get::<_, String>(5)?,
+                            files,
                         ))
                     },
                 )
@@ -2223,7 +2562,8 @@ impl GraphDb {
             .conn
             .query_row(
                 r#"
-                SELECT mutation_id, case_id, file_path, previous_markdown, source_channel, COALESCE(what_if_snapshot_json, '')
+                SELECT mutation_id, case_id, file_path, previous_markdown, source_channel,
+                       COALESCE(what_if_snapshot_json, ''), COALESCE(files_snapshot_json, '[]')
                 FROM mutation_log
                 WHERE undone = 0
                 ORDER BY rowid DESC
@@ -2231,6 +2571,9 @@ impl GraphDb {
                 "#,
                 [],
                 |r| {
+                    let files_raw: String = r.get(6)?;
+                    let files: Vec<MutationFileSnapshot> =
+                        serde_json::from_str(&files_raw).unwrap_or_default();
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -2238,6 +2581,7 @@ impl GraphDb {
                         r.get::<_, String>(3)?,
                         r.get::<_, String>(4)?,
                         r.get::<_, String>(5)?,
+                        files,
                     ))
                 },
             )
@@ -2253,19 +2597,16 @@ impl GraphDb {
         Ok(())
     }
 
-    /// Computes a deterministic BLAKE3 hash over the entire derived graph state
-    /// (`cases`, `nodes`, `edges`, `node_entities`, `principles`, `branches`).
-    /// Used to verify 100% rebuild idempotency (`ks rebuild`).
     pub fn snapshot_hash(&self) -> Result<String> {
         let mut hasher = blake3::Hasher::new();
 
         // 1. cases
         let mut s1 = self.conn.prepare(
-            "SELECT case_id, title, file_path, content_hash, mode, track, tags_json, status, summary, updated_at FROM cases ORDER BY case_id",
+            "SELECT case_id, title, file_path, content_hash, track, tags_json, status, summary, updated_at FROM cases ORDER BY case_id",
         )?;
         let r1 = s1.query_map([], |r| {
             Ok(format!(
-                "CASE|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                "CASE|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
@@ -2275,7 +2616,6 @@ impl GraphDb {
                 r.get::<_, String>(6)?,
                 r.get::<_, String>(7)?,
                 r.get::<_, String>(8)?,
-                r.get::<_, String>(9)?,
             ))
         })?;
         for line in r1 {
@@ -2285,7 +2625,7 @@ impl GraphDb {
         // 2. nodes
         let mut s2 = self.conn.prepare(
             r#"
-            SELECT id, branch_id, case_id, layer, node_type,
+            SELECT id, branch_id, case_id, tier, kind, class, maturity, rank,
                    COALESCE(event_time, ''), recorded_at, COALESCE(invalidated_at, ''),
                    status, is_folded, content, COALESCE(section_heading, ''), COALESCE(line_number, 0),
                    layout_x, layout_y, layout_z
@@ -2295,23 +2635,26 @@ impl GraphDb {
         )?;
         let r2 = s2.query_map([], |r| {
             Ok(format!(
-                "NODE|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2}|{:.2}|{:.2}\n",
+                "NODE|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2}|{:.2}|{:.2}\n",
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
+                r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
-                r.get::<_, String>(7)?,
+                r.get::<_, i64>(7)?,
                 r.get::<_, String>(8)?,
-                r.get::<_, i64>(9)?,
+                r.get::<_, String>(9)?,
                 r.get::<_, String>(10)?,
                 r.get::<_, String>(11)?,
                 r.get::<_, i64>(12)?,
-                r.get::<_, f64>(13)?,
-                r.get::<_, f64>(14)?,
-                r.get::<_, f64>(15)?,
+                r.get::<_, String>(13)?,
+                r.get::<_, String>(14)?,
+                r.get::<_, i64>(15)?,
+                r.get::<_, f64>(16)?,
+                r.get::<_, f64>(17)?,
+                r.get::<_, f64>(18)?,
             ))
         })?;
         for line in r2 {
@@ -2357,7 +2700,7 @@ impl GraphDb {
 
         // 5. principles
         let mut s5 = self.conn.prepare(
-            "SELECT id, principles_set, file_path, content_hash, mode, node_type, title, tags_json, derived_from_json, content FROM principles ORDER BY id",
+            "SELECT id, principles_set, file_path, content_hash, kind, class, title, tags_json, derived_from_json, content FROM principles ORDER BY id",
         )?;
         let r5 = s5.query_map([], |r| {
             Ok(format!(

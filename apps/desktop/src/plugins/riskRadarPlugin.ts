@@ -638,7 +638,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                             ? "FALSIFIED"
                             : item.node.status === "stale"
                               ? "STALE"
-                              : `L${item.node.layer}`;
+                              : (item.node.class ?? "evidence").toUpperCase();
                         const reasonsHtml =
                           item.reasons.length > 0
                             ? item.reasons

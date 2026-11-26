@@ -43,7 +43,8 @@ export function computeSceneNodeWeights(
   nodes: Array<{
     node_id: string;
     case_id?: string;
-    node_type?: string;
+    class?: string;
+    kind?: string;
     content?: string;
     sources?: string[];
   }>,
@@ -132,13 +133,13 @@ export function computeSceneNodeWeights(
     const twoHopNeighborScore = neighborDegSum * 0.35 * twoHopDamping;
 
     // Semantic & provenance bonus
-    const nType = (n.node_type ?? "").toLowerCase();
+    const nClass = (n.class ?? n.kind ?? "").toLowerCase();
     const typeBonus =
-      nType === "principle"
+      nClass === "principle"
         ? 0.85
-        : nType === "decision" || nType === "outcome"
+        : nClass === "decision" || nClass === "outcome" || nClass === "goal"
           ? 0.45
-          : nType === "hypothesis"
+          : nClass === "claim" || nClass === "option" || nClass === "question"
             ? 0.25
             : 0.0;
     const sourceCount =

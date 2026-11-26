@@ -17,7 +17,7 @@ import {
 import { setHeadlessTestSnapshot } from "../canvas/headlessSnapshot.ts";
 import { KeystavePluginHost, defineKeystavePlugin, type CanvasRevealTarget as PluginRevealTarget, type CanvasViewApi, type CanvasViewChangeEvent, type PluginHostEnvironment } from "../../pluginSystem.ts";
 import { navigateForAgent } from "../agent/agentFeedActions.ts";
-import { COGNITIVE_LAYER_COLORS } from "../canvas/drawPrimitives.ts";
+import { NODE_CLASS_COLORS } from "../canvas/drawPrimitives.ts";
 import { syncCanvasSelectionState } from "../canvas/selection.ts";
 import { wb } from "../core/state.ts";
 import type { TimelineKeyframePoint } from "../core/types.ts";
@@ -60,8 +60,9 @@ const node = (id: string, caseId: string, x: number, entities: string[] = []) =>
   case_id: caseId,
   track: "core",
   line_number: 3,
-  node_type: "fact",
-  layer: 1,
+  kind: "fact",
+  class: "evidence" as const,
+  rank: 1,
   status: "active",
   mesh_shape: "sphere",
   event_time: "2026-06-01",
@@ -359,8 +360,9 @@ describe("canvas view host bridges, tokens, reveal linkages, and assistant set_v
             branch_id: "main",
             case_id: "c1",
             track: "main",
-            layer: 1,
-            node_type: "fact",
+            rank: 1,
+            kind: "fact",
+            class: "evidence",
             status: "active",
             mesh_shape: "box",
             event_time: "2026-06-01",
@@ -377,8 +379,9 @@ describe("canvas view host bridges, tokens, reveal linkages, and assistant set_v
             branch_id: "main",
             case_id: "c2",
             track: "main",
-            layer: 2,
-            node_type: "note",
+            rank: 2,
+            kind: "note",
+            class: "claim",
             status: "stale",
             mesh_shape: "box",
             event_time: "2026-06-02",
@@ -395,8 +398,9 @@ describe("canvas view host bridges, tokens, reveal linkages, and assistant set_v
             branch_id: "what-if/plan-b",
             case_id: "c1",
             track: "main",
-            layer: 3,
-            node_type: "hypothesis",
+            rank: 2,
+            kind: "hypothesis",
+            class: "claim",
             status: "active",
             mesh_shape: "octahedron",
             event_time: "2026-06-03",
@@ -561,7 +565,10 @@ describe("canvas view host bridges, tokens, reveal linkages, and assistant set_v
       // Semantic tokens reflect layers, status, and all 6 relation styles
       const tokens = viewApi.getTokens();
       assert.equal(tokens.themeId, "sky");
-      assert.deepEqual(tokens.layers, COGNITIVE_LAYER_COLORS);
+      assert.deepEqual(tokens.classes, {
+        ...NODE_CLASS_COLORS,
+        unclassified: tokens.theme["ink.muted"],
+      });
       assert.equal(tokens.status.stale, "#F59E0B");
       assert.equal(tokens.status.falsified, "#F43F5E");
       assert.deepEqual(Object.keys(tokens.relations).sort(), [

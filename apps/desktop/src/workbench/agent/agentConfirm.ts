@@ -29,7 +29,9 @@ export function summarizeToolCall(tool: string, args: Record<string, unknown>, a
         title: tf("agent.confirmUpsert", { n: nodes.length || 1, target }),
         detail: clip(
           nodes.length
-            ? nodes.map((n) => `+ [${str(n.node_type)}] ${n.id ? id(n.id) : ""} ${str(n.content)}`).join("\n")
+            ? nodes
+                .map((n) => `+ [${str(n.kind) || str(n.node_type)}] ${n.id ? id(n.id) : ""} ${str(n.content)}`)
+                .join("\n")
             : str(args.raw_text),
         ),
       };

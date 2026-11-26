@@ -98,14 +98,14 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
                     "nodes": [
                         {
                             "id": "f-201",
-                            "node_type": "fact",
+                            "kind": "fact",
                             "event_time": "2026-10-15",
                             "entities": ["老张"],
                             "content": "老张口头承诺给15%干股，催促本周先交付核心算法原型"
                         },
                         {
                             "id": "d-201",
-                            "node_type": "decision",
+                            "kind": "decision",
                             "event_time": "2026-10-15",
                             "entities": ["老张"],
                             "content": "启动48小时冷却期，在签署正式书面合伙与权属协议前暂不交付原型代码",
@@ -291,7 +291,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
                     "nodes": [
                         {
                             "id": "f-sc-101",
-                            "node_type": "fact",
+                            "kind": "fact",
                             "event_time": "2026-11-02",
                             "entities": ["W女士", "鹿特丹港"],
                             "content": "鹿特丹港主航道检修导致集装箱滞留14天，W女士同步预警核心控制器库存不足"

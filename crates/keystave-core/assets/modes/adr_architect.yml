@@ -1,0 +1,69 @@
+schema: 1
+id: "adr_architect"
+extends: "_core"
+name:
+  zh: "系统架构 · 决策与排障复盘"
+  en: "System Architecture · ADR & Root-Cause"
+description:
+  zh: "梳理系统架构选型（ADR）、线上故障根因排查（RCA）与性能演进；当压测或故障推翻早期假设时，自动预警下游决议。"
+  en: "Track architectural decisions (ADRs), benchmarks, and incident root-cause analysis with stale cascades."
+entity_label:
+  zh: "服务/模块/指标"
+  en: "Service / Module / Metric"
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  现象:
+    class: evidence
+    aliases: ["指标", "故障", "symptom"]
+    label: { zh: "现象", en: "Incident" }
+  根因:
+    class: claim
+    aliases: ["假说", "推演", "root_cause"]
+    label: { zh: "根因", en: "Root Cause" }
+  排查:
+    class: question
+    maturity: draft
+    aliases: ["probe"]
+    label: { zh: "排查", en: "Probe" }
+  权宜:
+    class: option
+    maturity: draft
+    aliases: ["选型备选", "alternative"]
+    label: { zh: "权宜", en: "Workaround" }
+  决议:
+    class: decision
+    aliases: ["adr"]
+    label: { zh: "决议", en: "Decision" }
+  修复:
+    class: outcome
+    aliases: ["上线", "fix"]
+    label: { zh: "修复", en: "Fix" }
+  SLO:
+    class: goal
+    aliases: ["性能目标", "slo"]
+    label: { zh: "SLO", en: "SLO" }
+  红线:
+    class: principle
+    aliases: ["架构规范", "invariant"]
+    label: { zh: "红线", en: "Guideline" }
+structuring_guide:
+  zh: |
+    将系统架构选型（ADR）与线上故障复盘（RCA）归入以下节点：
+    - [现象] / [指标] / [故障] / [metric] / [incident] (evidence): 压测数据、监控告警与故障现象。
+    - [根因] / [假说] / [hypothesis] (claim): 根因定位、瓶颈归因与架构推演。
+    - [排查] / [probe] (question): 待验证的排查点与未知项。
+    - [权宜] / [workaround] (option): 架构备选方案或临时止血手段。
+    - [决议] / [decision] (decision): 正式敲定的架构选型或改造决议。
+    - [修复] / [里程碑] / [milestone] (outcome): 修复上线效果与实测指标结果。
+    - [SLO] / [goal] (goal): 可用性、延迟或容量目标。
+    - [红线] / [规范] / [guideline] (principle): 团队长期遵守的架构规范（存入 principles/*.md）。
+  en: |
+    Structure ADRs and incident postmortems into semantic nodes:
+    - [metric] / [incident] (evidence): benchmarks, telemetry, and symptoms.
+    - [hypothesis] / [root_cause] (claim): root-cause analysis and architectural theses.
+    - [probe] (question): open diagnostic questions.
+    - [workaround] / [alternative] (option): candidate designs or temporary mitigations.
+    - [decision] / [adr] (decision): committed architectural decisions.
+    - [fix] / [milestone] (outcome): rollout results and verified post-fix metrics.
+    - [slo] (goal): latency, reliability, or capacity targets.
+    - [guideline] (principle): architectural invariants stored in principles/*.md.

@@ -168,7 +168,7 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     .join(",");
   const nodes = snap.scene?.nodes ?? [];
   const edges = snap.scene?.edges ?? [];
-  const nodesSig = `${nodes.length}:${nodes.map((n) => `${n.node_id}:${n.node_type ?? ""}:${n.status}:${n.branch_id}:${n.content ?? ""}`).join(",")}`;
+  const nodesSig = `${nodes.length}:${nodes.map((n) => `${n.node_id}:${n.kind ?? ""}:${n.class ?? ""}:${n.maturity ?? ""}:${n.status}:${n.branch_id}:${n.content ?? ""}`).join(",")}`;
   const edgesSig = `${edges.length}:${edges.map((e) => `${e.source_id}->${e.target_id}:${e.relation ?? ""}:${e.branch_id ?? ""}`).join(",")}`;
   const tray = snap.system_tray;
   const traySig = tray

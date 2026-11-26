@@ -2,7 +2,10 @@
 // displays each populated case / principle document as a column of cards in Markdown line order,
 // keeps all DOM updates safe via `textContent` (without HTML string injection), and windows both axes to stay
 // responsive at 60fps on `stress-10k` (120 columns / 10,000 nodes).
+import { isNodeClass, isPrincipleTierNode, resolveNodeKindLabel } from "../modeCatalog.ts";
 import type {
+  ModeSchemaManifest,
+  NodeClass,
   NodeSpatialLayout,
   VaultFileEntry,
   WorkbenchSnapshot,
@@ -41,8 +44,8 @@ export interface BoardIndexedCard {
   readonly cleanId: string;
   readonly branchId: string;
   readonly key: string;
-  readonly layerRank: 1 | 2 | 3 | 4 | 5;
-  readonly typeKey: string;
+  readonly nodeClass: NodeClass;
+  readonly kindKey: string;
   readonly displayText: string;
   readonly eventDate: string | null;
   readonly entities: readonly string[];
@@ -118,81 +121,17 @@ export function computeBoardVisibleCardRange(
   return { startRow, endRow };
 }
 
-function normalizeBoardLayerRank(
-  layer: number | undefined,
-  nodeType: string | undefined,
-): 1 | 2 | 3 | 4 | 5 {
-  if (typeof layer === "number" && Number.isFinite(layer) && layer >= 1 && layer <= 5) {
-    return Math.round(layer) as 1 | 2 | 3 | 4 | 5;
-  }
-  const token = String(nodeType ?? "").trim().toLowerCase();
-  if (
-    token === "principle" ||
-    token === "invariant" ||
-    token === "axiom" ||
-    token === "guardrail" ||
-    token === "rule"
-  ) {
-    return 5;
-  }
-  if (
-    token === "decision" ||
-    token === "commitment" ||
-    token === "fix" ||
-    token === "conclusion" ||
-    token === "adr"
-  ) {
-    return 4;
-  }
-  if (
-    token === "idea" ||
-    token === "hypothesis" ||
-    token === "option" ||
-    token === "proposal" ||
-    token === "experiment"
-  ) {
-    return 3;
-  }
-  if (
-    token === "note" ||
-    token === "reference" ||
-    token === "constraint" ||
-    token === "context" ||
-    token === "log"
-  ) {
-    return 2;
-  }
-  return 1;
+function normalizeBoardNodeClass(rawClass: string | undefined): NodeClass {
+  return isNodeClass(rawClass) ? rawClass : "evidence";
 }
 
-const NODE_TYPE_ZH: Record<string, string> = {
-  fact: "事实",
-  observation: "观察",
-  event: "事件",
-  note: "笔记",
-  reference: "参考",
-  constraint: "约束",
-  context: "背景",
-  log: "记录",
-  idea: "设想",
-  hypothesis: "假设",
-  option: "选项",
-  proposal: "提案",
-  experiment: "实验",
-  decision: "决策",
-  commitment: "承诺",
-  fix: "修复",
-  conclusion: "结论",
-  adr: "ADR",
-  principle: "原则",
-  invariant: "不变量",
-};
-
-function formatBoardNodeTypeLabel(typeKey: string, lang: "zh" | "en"): string {
-  if (lang === "zh") {
-    return NODE_TYPE_ZH[typeKey] ?? typeKey.toUpperCase();
-  }
-  return typeKey.toUpperCase();
+function formatBoardNodeKindLabel(
+  kindKey: string,
+  lang: "zh" | "en",
+  modeOrSchema?: ModeSchemaManifest | string | null,
+): string {
+  const resolved = resolveNodeKindLabel(kindKey, modeOrSchema, lang);
+  return lang === "en" ? resolved.toUpperCase() : resolved;
 }
 
 const DATE_TOKEN_RE = /^\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?$/;
@@ -331,10 +270,10 @@ export function buildBoardProjectIndex(snapshot: WorkbenchSnapshot | null | unde
     const node = sceneNodes[i];
     let targetDocId = node.case_id;
     if (!docMetaMap.has(targetDocId)) {
-      if (firstPrinciple && (node.layer === 5 || node.node_type === "principle")) {
+      if (firstPrinciple && isPrincipleTierNode(node)) {
         targetDocId = firstPrinciple.id;
       } else {
-        const isPrinciple = node.layer === 5 || node.node_type === "principle";
+        const isPrinciple = isPrincipleTierNode(node);
         const kind: "case" | "principle" = isPrinciple ? "principle" : "case";
         const fallbackId = targetDocId || "default";
         targetDocId = fallbackId;
@@ -354,7 +293,7 @@ export function buildBoardProjectIndex(snapshot: WorkbenchSnapshot | null | unde
     const bucket = docMetaMap.get(targetDocId)!;
     const cleanId = node.node_id.replace(/^#/, "");
     const branchId = node.branch_id && node.branch_id.trim() ? node.branch_id : "main";
-    const typeKey = String(node.node_type || "fact").trim().toLowerCase();
+    const kindKey = String(node.kind || "evidence").trim();
     const { entities, allEntities } = extractBoardCardEntities(node.content ?? "", entityNames);
 
     bucket.rawCards.push({
@@ -362,8 +301,8 @@ export function buildBoardProjectIndex(snapshot: WorkbenchSnapshot | null | unde
       cleanId,
       branchId,
       key: `${cleanId}::${branchId}`,
-      layerRank: normalizeBoardLayerRank(node.layer, node.node_type),
-      typeKey,
+      nodeClass: normalizeBoardNodeClass(node.class),
+      kindKey,
       displayText: formatBoardCardBodyText(node.content ?? ""),
       eventDate: normalizeEventDate(node.event_time),
       entities,
@@ -909,22 +848,28 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         }
       }
 
-      const layerHex = activeTokens.layers[card.layerRank];
+      const classHex = activeTokens.classes[card.nodeClass] ?? activeTokens.classes.evidence;
       const dotColor =
         card.effectiveStatus === "falsified"
           ? activeTokens.status.falsified
           : card.effectiveStatus === "stale"
             ? activeTokens.status.stale
-            : layerHex;
+            : classHex;
       if (cardDom.lastDotColor !== dotColor) {
         cardDom.lastDotColor = dotColor;
         cardDom.dotEl.style.background = dotColor;
       }
 
-      if (cardDom.lastLang !== state.lang || cardDom.lastTypeKey !== card.typeKey) {
+      const snap = api.getSnapshot();
+      const activeMode =
+        snap?.active_mode_schema ??
+        snap?.projects?.find((p) => p.project_id === snap?.active_project_id)?.mode ??
+        "decision_os";
+      const typeSig = `${typeof activeMode === "string" ? activeMode : activeMode.id}:${card.kindKey}`;
+      if (cardDom.lastLang !== state.lang || cardDom.lastTypeKey !== typeSig) {
         cardDom.lastLang = state.lang;
-        cardDom.lastTypeKey = card.typeKey;
-        cardDom.typeEl.textContent = formatBoardNodeTypeLabel(card.typeKey, state.lang);
+        cardDom.lastTypeKey = typeSig;
+        cardDom.typeEl.textContent = formatBoardNodeKindLabel(card.kindKey, state.lang, activeMode);
       }
 
       const stHex =

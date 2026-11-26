@@ -51,7 +51,7 @@ Find the first row whose paths match the files you will change and read that doc
 | Paths | Doc |
 | :--- | :--- |
 | `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/mcp_http.rs`, `workbench/core/ipc.ts` | [`docs/standards/ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md) |
-| `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, `crates/keystave-core/assets/canvas-themes/`, `workbench/project/projectModes.ts` | [`docs/standards/schemas-and-modes.md`](docs/standards/schemas-and-modes.md) |
+| `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, `crates/keystave-core/assets/{modes,canvas-themes}/`, `src/modeCatalog.ts`, `workbench/project/{projectModes,builtinModes.generated}.ts` | [`docs/standards/schemas-and-modes.md`](docs/standards/schemas-and-modes.md) |
 | `crates/keystave-core/` (rest), `scripts/seed-mock-data.py`, `tests/datasets/` | [`docs/arch/storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md) |
 | `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `apps/desktop/src-tauri/examples/agent_ipc_stdio.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.ts`, `tests/agentic-e2e/` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
 | `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `workbench/tray/` | [`docs/arch/system-and-host.md`](docs/arch/system-and-host.md) (command tables: [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)) |

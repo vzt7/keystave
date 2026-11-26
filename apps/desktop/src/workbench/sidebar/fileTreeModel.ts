@@ -133,7 +133,8 @@ export function extractSectionHeadingByNodeIdFromMarkdown(
 export interface SidebarChronicleItemView {
   nodeId: string;
   cleanId: string;
-  nodeType: string;
+  nodeKind: string;
+  nodeClass: string;
   status: string;
   branchId: string;
   eventTime: string | null;
@@ -190,7 +191,7 @@ export function buildSidebarChronicleGroups(
   const undatedItems: SidebarChronicleItemView[] = [];
 
   for (const n of candidateNodes) {
-    if (n.layer === 5 && n.node_type === "principle") {
+    if (n.tier === "principle") {
       continue;
     }
     const cleanId = n.node_id.replace(/^#/, "");
@@ -204,7 +205,8 @@ export function buildSidebarChronicleGroups(
     const itemView: SidebarChronicleItemView = {
       nodeId: n.node_id.startsWith("#") ? n.node_id : `#${cleanId}`,
       cleanId,
-      nodeType: n.node_type,
+      nodeKind: n.kind,
+      nodeClass: n.class,
       status: n.status,
       branchId: n.branch_id || "main",
       eventTime: effectiveDate,

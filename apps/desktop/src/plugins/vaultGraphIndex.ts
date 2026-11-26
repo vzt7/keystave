@@ -216,14 +216,14 @@ export function evaluateSceneRiskAssessments(
     }
 
     if (
-      (n.node_type === "decision" || n.node_type === "principle" || n.node_type === "hypothesis") &&
+      (n.class === "decision" || n.class === "principle" || n.class === "claim") &&
       !hasSourceCitation
     ) {
       score += 24;
       reasons.push(
         lang === "zh"
-          ? `关键${n.node_type === "decision" ? "决策" : "结论"}缺少 @source 原始证据引用`
-          : `Key ${n.node_type} lacks @source citation`,
+          ? `关键${n.class === "decision" ? "决策" : "结论"}缺少 @source 原始证据引用`
+          : `Key ${n.kind || n.class} lacks @source citation`,
       );
     }
 
@@ -282,8 +282,12 @@ export function createVaultBridge(
         if (filter.branchId !== undefined && (n.branch_id ?? "main") !== filter.branchId) {
           return false;
         }
-        if (filter.layer !== undefined && n.layer !== filter.layer) return false;
-        if (filter.nodeType !== undefined && n.node_type !== filter.nodeType) return false;
+        if (filter.class !== undefined && n.class !== filter.class) return false;
+        if (filter.kind !== undefined && n.kind !== filter.kind) return false;
+        if (filter.maturity !== undefined && (n.maturity ?? "working") !== filter.maturity) {
+          return false;
+        }
+        if (filter.tier !== undefined && (n.tier ?? "case") !== filter.tier) return false;
         if (filter.track !== undefined && n.track !== filter.track) return false;
         if (filter.hasSources !== undefined) {
           const has = Array.isArray(n.sources) && n.sources.length > 0;
@@ -318,13 +322,39 @@ export function createVaultBridge(
       const q = query.trim().toLowerCase();
       const idx = getOrBuildVaultGraphIndex(getSnapshot());
       if (!q) return [...idx.nodes];
-      return idx.nodes.filter(
-        (n) =>
-          n.node_id.toLowerCase().includes(q) ||
-          n.content.toLowerCase().includes(q) ||
-          n.track.toLowerCase().includes(q) ||
-          (n.sources ?? []).some((src: string) => src.toLowerCase().includes(q)),
-      );
+
+      // Support structured prefix tokens (`class:<x>`, `kind:<x>`) alongside free-text terms
+      const tokens = q.split(/\s+/).filter(Boolean);
+      const classFilters: string[] = [];
+      const kindFilters: string[] = [];
+      const freeTerms: string[] = [];
+      for (const tok of tokens) {
+        if (tok.startsWith("class:") && tok.length > 6) {
+          classFilters.push(tok.slice(6));
+        } else if (tok.startsWith("kind:") && tok.length > 5) {
+          kindFilters.push(tok.slice(5));
+        } else {
+          freeTerms.push(tok);
+        }
+      }
+
+      return idx.nodes.filter((n) => {
+        if (classFilters.length > 0 && !classFilters.includes((n.class ?? "").toLowerCase())) {
+          return false;
+        }
+        if (kindFilters.length > 0 && !kindFilters.includes((n.kind ?? "").toLowerCase())) {
+          return false;
+        }
+        return freeTerms.every(
+          (term) =>
+            n.node_id.toLowerCase().includes(term) ||
+            n.content.toLowerCase().includes(term) ||
+            (n.kind ?? "").toLowerCase().includes(term) ||
+            (n.class ?? "").toLowerCase().includes(term) ||
+            n.track.toLowerCase().includes(term) ||
+            (n.sources ?? []).some((src: string) => src.toLowerCase().includes(term)),
+        );
+      });
     },
     listFiles: (kind?: VaultFileEntry["kind"]) => {
       const snap = getSnapshot();

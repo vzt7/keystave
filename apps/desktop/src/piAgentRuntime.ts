@@ -57,8 +57,11 @@ import { buildUserActionTools, type NavigateAction } from "./piUserActions.ts";
 export interface PiRuntimeNodeSummary {
   node_id: string;
   case_id: string;
-  node_type: string;
-  layer: number;
+  tier?: string;
+  kind: string;
+  class: string;
+  maturity?: string;
+  rank: number;
   status: string;
   event_time: string | null;
   recorded_at: string;
@@ -97,7 +100,7 @@ export interface PiRuntimeVaultContext {
 export interface PiUpsertExecutionResult {
   /** The node the write added, `null` when no new id shows in the scene (e.g. a rewrite). */
   node_id: string | null;
-  node_type: string | null;
+  kind: string | null;
   file_path: string;
   markdown_line: string;
   mutation_id?: string;
@@ -1123,7 +1126,7 @@ export class KeystavePiAgentRuntime {
           const byEnt = matchedNodes.filter((n) => n.entities.includes(entityFilter));
           if (byEnt.length > 0) matchedNodes = byEnt;
         }
-        const principles = vctx.nodes.filter((n) => n.node_type === "principle" || n.layer >= 5);
+        const principles = vctx.nodes.filter((n) => n.class === "principle" || n.tier === "principle");
         const staleNodes = matchedNodes.filter((n) => n.status === "stale");
         const falsifiedNodes = matchedNodes.filter((n) => n.status === "falsified");
 
@@ -1178,7 +1181,7 @@ export class KeystavePiAgentRuntime {
         if (params.nodes?.length || (onWhatIf && this.adapter.upsertWhatIfNode)) {
           const nodes = params.nodes?.length
             ? params.nodes
-            : [{ node_type: "note", content: String(params.raw_text ?? "") }];
+            : [{ kind: "claim", content: String(params.raw_text ?? "") }];
           return hostUpsert(this.hostDeps(), { ...params, nodes });
         }
         if (!params.raw_text) throw new Error("Pass nodes, or raw_text for a plain-language note.");
@@ -1189,12 +1192,12 @@ export class KeystavePiAgentRuntime {
           traceDetail: nodeId ? `${res.file_path} · #${nodeId}` : res.file_path,
           traceResult: `1 node woven · SQLite WAL synced`,
           nodeId,
-          nodeType: res.node_type ?? undefined,
+          nodeKind: res.kind ?? undefined,
           filePath: res.file_path,
           diffCode: res.markdown_line,
           mutationId: res.mutation_id,
         };
-        const woven = nodeId ? `Woven node #${nodeId}${res.node_type ? ` (${res.node_type})` : ""}` : "Woven";
+        const woven = nodeId ? `Woven node #${nodeId}${res.kind ? ` (${res.kind})` : ""}` : "Woven";
         return {
           content: [
             {
@@ -1807,7 +1810,7 @@ export class KeystavePiAgentRuntime {
         ? vctx.nodes.find((n) => cleanId(n.node_id) === cleanId(vctx.focused_node_id!))
         : undefined;
       const staleNodes = vctx.nodes.filter((n) => n.status === "stale");
-      const decisions = vctx.nodes.filter((n) => n.node_type === "decision");
+      const decisions = vctx.nodes.filter((n) => n.class === "decision");
       const pivot = focusNode ?? staleNodes[0] ?? decisions[0] ?? vctx.nodes[0];
       const pivotId = pivot ? `#${cleanId(pivot.node_id)}` : "";
       const isZh = this.lang === "zh";
@@ -1997,9 +2000,10 @@ export class KeystavePiAgentRuntime {
     const writeMsg = toolResultMsgs.find((m) => m.toolName === "keystave_upsert");
     if (writeMsg?.details) {
       const d = writeMsg.details;
+      const label = String(d.nodeKind ?? d.nodeType ?? "node").toUpperCase();
       return isZh
-        ? `<p>已通过 <code>pi-agent-core</code> 调用 <code>keystave_upsert</code> 将输入结构化为 <b>${d.nodeType.toUpperCase()}</b> 节点 <code>#${d.nodeId}</code>，写入 <code>${d.filePath}</code> 并同步至 SQLite。</p>`
-        : `<p>Structured input via <code>pi-agent-core</code> → <code>keystave_upsert</code> as <b>${d.nodeType.toUpperCase()}</b> node <code>#${d.nodeId}</code> in <code>${d.filePath}</code>.</p>`;
+        ? `<p>已通过 <code>pi-agent-core</code> 调用 <code>keystave_upsert</code> 将输入结构化为 <b>${label}</b> 节点 <code>#${d.nodeId}</code>，写入 <code>${d.filePath}</code> 并同步至 SQLite。</p>`
+        : `<p>Structured input via <code>pi-agent-core</code> → <code>keystave_upsert</code> as <b>${label}</b> node <code>#${d.nodeId}</code> in <code>${d.filePath}</code>.</p>`;
     }
 
     // Check if `keystave_invalidate` audit ran
@@ -2083,11 +2087,11 @@ export class KeystavePiAgentRuntime {
     }
 
     // Project / Audit summary (`/总结` / `/audit`)
-    const facts = vctx.nodes.filter((n) => n.node_type === "fact");
-    const decisions = vctx.nodes.filter((n) => n.node_type === "decision");
+    const facts = vctx.nodes.filter((n) => n.class === "evidence");
+    const decisions = vctx.nodes.filter((n) => n.class === "decision");
     const falsified = vctx.nodes.filter((n) => n.status === "falsified");
     const stale = vctx.nodes.filter((n) => n.status === "stale");
-    const principles = vctx.nodes.filter((n) => n.node_type === "principle" || n.layer >= 5);
+    const principles = vctx.nodes.filter((n) => n.class === "principle" || n.tier === "principle");
 
     if (
       /^\/(总结|summary|audit)(?=\s|$)/i.test(userText) ||
@@ -2131,7 +2135,7 @@ export class KeystavePiAgentRuntime {
     const rows = picked
       .map(
         (n) =>
-          `<li><code>#${cleanId(n.node_id)}</code> ${n.node_type} · ${n.status}${n.event_time ? ` · <code>@${n.event_time}</code>` : ""} — ${n.content}</li>`,
+          `<li><code>#${cleanId(n.node_id)}</code> ${n.kind} · ${n.status}${n.event_time ? ` · <code>@${n.event_time}</code>` : ""} — ${n.content}</li>`,
       )
       .join("");
 

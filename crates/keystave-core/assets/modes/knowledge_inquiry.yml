@@ -1,0 +1,68 @@
+schema: 1
+id: "knowledge_inquiry"
+extends: "_core"
+name:
+  zh: "格物致知 · 读书与思想碰撞"
+  en: "Reading & Philosophical Inquiry"
+description:
+  zh: "连接阅读摘录与人生见闻，记录跨书思辨、旧知证伪迭代与个人底层通识。"
+  en: "Connect book excerpts with lived observations, cross-book dialectics, and enduring wisdom."
+entity_label:
+  zh: "作者/著作/核心命题"
+  en: "Author / Work / Thesis"
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  摘录:
+    class: evidence
+    aliases: ["见闻", "excerpt"]
+    label: { zh: "摘录", en: "Excerpt" }
+  思辨:
+    class: claim
+    aliases: ["洞见", "dialectic"]
+    label: { zh: "思辨", en: "Dialectic" }
+  存疑:
+    class: question
+    maturity: draft
+    label: { zh: "存疑", en: "Open Question" }
+  视角:
+    class: option
+    maturity: draft
+    aliases: ["解读备选", "lens"]
+    label: { zh: "视角", en: "Lens" }
+  新解:
+    class: decision
+    aliases: ["定论", "synthesis"]
+    label: { zh: "新解", en: "Synthesis" }
+  践行:
+    class: outcome
+    aliases: ["印证"]
+    label: { zh: "印证", en: "Application" }
+  研读主题:
+    class: goal
+    aliases: ["母题追问"]
+    label: { zh: "研读主题", en: "Inquiry Goal" }
+  通识:
+    class: principle
+    aliases: ["母题"]
+    label: { zh: "通识", en: "Wisdom" }
+structuring_guide:
+  zh: |
+    将读书札记、跨书思辨与认知迭代归入以下节点：
+    - [摘录] / [见闻] / [excerpt] (evidence): 书籍原典摘录、一手观察或史实。
+    - [思辨] / [洞见] (claim): 跨文本的观点碰撞、论证与批判审视。
+    - [存疑] (question): 尚未想通的追问或逻辑张力。
+    - [视角] (option): 备选解释框架或思想实验。
+    - [新解] / [synthesis] (decision): 打破旧知后确立的阶段性新解。
+    - [印证] / [结果] (outcome): 新解在现实或后续阅读中的印证结果。
+    - [研读主题] (goal): 本轮主题阅读想要攻克的命题。
+    - [通识] / [母题] (principle): 跨领域复用的底层通识（存入 principles/*.md）。
+  en: |
+    Organize reading notes and philosophical inquiry into semantic nodes:
+    - [excerpt] (evidence): primary passages, citations, and observations.
+    - [dialectic] (claim): cross-book arguments, critiques, and insights.
+    - [question] (question): open tensions and unresolved inquiries.
+    - [lens] (option): alternative interpretive lenses.
+    - [synthesis] (decision): synthesized positions after testing prior beliefs.
+    - [outcome] (outcome): real-world or subsequent reading confirmation.
+    - [goal] (goal): overarching inquiry theme.
+    - [wisdom] (principle): enduring cross-domain mental models in principles/*.md.

@@ -1,0 +1,63 @@
+schema: 1
+id: "_core"
+name:
+  zh: "核心基础语义"
+  en: "Core Semantic Base"
+description:
+  zh: "八个固定语义类的跨场景基础词汇与默认配置。"
+  en: "Cross-scenario base vocabulary and defaults for the eight semantic classes."
+entity_label:
+  zh: "实体"
+  en: "Entity"
+classes:
+  - evidence
+  - claim
+  - question
+  - option
+  - decision
+  - outcome
+  - goal
+  - principle
+kinds:
+  fact:
+    class: evidence
+    aliases: ["事实", "记录", "event", "trigger", "incident", "metric"]
+    label: { zh: "事实", en: "Fact" }
+  note:
+    class: claim
+    aliases: ["剖析", "思考", "analysis", "reflection", "insight", "hypothesis"]
+    label: { zh: "剖析", en: "Note" }
+  idea:
+    class: claim
+    maturity: draft
+    aliases: ["灵感", "闪念", "impulse", "spark"]
+    label: { zh: "灵感", en: "Idea" }
+  question:
+    class: question
+    maturity: draft
+    aliases: ["问题", "疑点", "存疑", "doubt"]
+    label: { zh: "问题", en: "Question" }
+  option:
+    class: option
+    maturity: draft
+    aliases: ["备选", "方案", "workaround", "draft"]
+    label: { zh: "备选", en: "Option" }
+  decision:
+    class: decision
+    aliases: ["决策", "决定", "定夺", "conclusion", "practice"]
+    label: { zh: "决策", en: "Decision" }
+  outcome:
+    class: outcome
+    aliases: ["结果", "里程碑", "milestone", "result"]
+    label: { zh: "结果", en: "Outcome" }
+  goal:
+    class: goal
+    aliases: ["目标", "诉求", "objective"]
+    label: { zh: "目标", en: "Goal" }
+  principle:
+    class: principle
+    aliases: ["准则", "原则", "规范", "铁律", "guideline", "mindset", "framework", "wisdom"]
+    label: { zh: "准则", en: "Principle" }
+status_labels:
+  goal:
+    falsified: { zh: "已放弃", en: "Abandoned" }

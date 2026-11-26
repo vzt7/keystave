@@ -6,7 +6,7 @@ import { formatNodeStatusHumanLabel } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { WorldWhatIfChipHitBox } from "../canvasTypes.ts";
-import { truncateTextToWidth } from "../drawPrimitives.ts";
+import { resolveNodeClassBadgeStyle, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import type { LodDetailAlphas } from "../lod.ts";
 import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
@@ -405,6 +405,7 @@ export interface RestCardGlRenderInput {
   cleanId: string;
   node: {
     branch_id: string;
+    class?: string;
     content: string;
     line_number: number;
   };
@@ -598,14 +599,41 @@ export function enqueueRestNodeCardGl2D(
     });
   }
 
-  // 3. Category Status Dot
-  sharedCanvasCardPass2D.enqueueCircle({
-    cx: x + 11.5,
-    cy: y + hdrH * 0.5 + 0.5,
-    r: 3.3 + nodeWeight * 1.1,
-    fillColor: accent,
-    alpha: baseAlpha,
-  });
+  // 3. Category Badge Dot (solid / bullseye / ring_dot / hollow per NodeClass)
+  const dotCx = x + 11.5;
+  const dotCy = y + hdrH * 0.5 + 0.5;
+  const dotR = 3.3 + nodeWeight * 1.1;
+  const badgeStyle =
+    effectiveStatus !== "active" || nodeBranchToken.isWhatIf
+      ? "solid"
+      : resolveNodeClassBadgeStyle(node.class);
+  if (badgeStyle === "solid") {
+    sharedCanvasCardPass2D.enqueueCircle({
+      cx: dotCx,
+      cy: dotCy,
+      r: dotR,
+      fillColor: accent,
+      alpha: baseAlpha,
+    });
+  } else {
+    sharedCanvasCardPass2D.enqueueCircle({
+      cx: dotCx,
+      cy: dotCy,
+      r: dotR,
+      borderColor: accent,
+      borderWidth: badgeStyle === "hollow" ? 1.35 : 1.2,
+      alpha: baseAlpha,
+    });
+    if (badgeStyle === "bullseye" || badgeStyle === "ring_dot") {
+      sharedCanvasCardPass2D.enqueueCircle({
+        cx: dotCx,
+        cy: dotCy,
+        r: dotR * (badgeStyle === "bullseye" ? 0.44 : 0.34),
+        fillColor: accent,
+        alpha: baseAlpha,
+      });
+    }
+  }
 
   if (lodAlphas.reducedAlpha <= 0.01) {
     return;

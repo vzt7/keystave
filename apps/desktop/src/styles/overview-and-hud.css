@@ -629,10 +629,33 @@
   .chp-title + .chp-legend-label {
     margin-top: 0;
   }
-  /* Five layers on one row, in canvas order from fact to principle */
-  .chp-legend-grid.chp-legend-layers {
-    grid-template-columns: repeat(5, auto);
-    justify-content: space-between;
+  /* Eight semantic classes in a 4x2 grid, pairing hue families with solid / ring / bullseye / hollow badges */
+  .chp-legend-grid.chp-legend-classes {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px 8px;
+  }
+  .legend-dot.legend-dot-hollow {
+    background: transparent;
+    border: 1.4px solid var(--legend-accent, #6D9DF5);
+    box-sizing: border-box;
+  }
+  .legend-dot.legend-dot-ring,
+  .legend-dot.legend-dot-bullseye {
+    position: relative;
+    background: transparent;
+    border: 1.25px solid var(--legend-accent, #C487E8);
+    box-sizing: border-box;
+  }
+  .legend-dot.legend-dot-ring::after,
+  .legend-dot.legend-dot-bullseye::after {
+    content: "";
+    position: absolute;
+    inset: 1.4px;
+    border-radius: 50%;
+    background: var(--legend-accent, #45BF82);
+  }
+  .legend-dot.legend-dot-ring::after {
+    inset: 1.7px;
   }
   /* What-if nodes take their branch color: a hollow dashed mark instead of one fixed hue */
   .legend-dot.legend-dot-whatif {

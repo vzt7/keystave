@@ -40,7 +40,7 @@ fn raw(vault: &mut Vault, method: &str, params: Value) -> Value {
 fn upsert_args() -> Value {
     json!({
         "case_id": "2025-w-partnership",
-        "nodes": [{ "id": "n-950", "node_type": "note", "content": "外部补充", "supports": ["d-401"] }]
+        "nodes": [{ "id": "n-950", "kind": "note", "content": "外部补充", "supports": ["d-401"] }]
     })
 }
 
@@ -153,7 +153,7 @@ fn upsert_writes_the_advertised_sources_as_citations() {
                 "case_id": "2025-w-partnership",
                 "nodes": [{
                     "id": "n-951",
-                    "node_type": "note",
+                    "kind": "note",
                     "content": "访谈记录佐证",
                     "supports": ["d-401"],
                     "sources": ["sources/interview.md#L1-L2"]

@@ -24,10 +24,10 @@ fn yesterday() -> String {
 
 /// A node that happened on 2026-01-10 and has been in the vault since that day, so snapshots
 /// before today already know it.
-fn node(id: &str, node_type: &str, content: &str, causes: &[&str]) -> UpsertNodeInput {
+fn node(id: &str, kind: &str, content: &str, causes: &[&str]) -> UpsertNodeInput {
     UpsertNodeInput {
         id: id.to_string(),
-        node_type: node_type.to_string(),
+        kind: kind.to_string(),
         event_time: Some("2026-01-10".to_string()),
         recorded_at: Some("2026-01-10".to_string()),
         content: content.to_string(),
@@ -71,6 +71,7 @@ fn upsert_one(vault: &mut Vault, case_id: &str, branch_id: &str, input: UpsertNo
                 branch_id: branch_id.to_string(),
                 section_heading: None,
                 nodes: vec![input],
+                ..Default::default()
             },
             "test",
         )
@@ -80,7 +81,7 @@ fn upsert_one(vault: &mut Vault, case_id: &str, branch_id: &str, input: UpsertNo
 fn undated_record(id: &str, event_time: Option<&str>, content: &str) -> UpsertNodeInput {
     UpsertNodeInput {
         id: id.to_string(),
-        node_type: "fact".to_string(),
+        kind: "fact".to_string(),
         event_time: event_time.map(str::to_string),
         content: content.to_string(),
         ..Default::default()
@@ -106,6 +107,7 @@ fn vault_with_premise_and_decision() -> (TempDir, Vault) {
                         &["#h-01"],
                     ),
                 ],
+                ..Default::default()
             },
             "test",
         )

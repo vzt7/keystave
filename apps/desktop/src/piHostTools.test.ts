@@ -23,8 +23,8 @@ const view = (over: Partial<HostVaultView> = {}): HostVaultView => ({
   active_file_path: "cases/w.md",
   scrubber_timestamp: null,
   nodes: [
-    { node_id: "d-401", case_id: "w", node_type: "decision", content: "终止谈判", branch_id: "main" },
-    { node_id: "f-102", case_id: "w", node_type: "fact", content: "关键节点失约", branch_id: "main" },
+    { node_id: "d-401", case_id: "w", kind: "decision", class: "decision", content: "终止谈判", branch_id: "main" },
+    { node_id: "f-102", case_id: "w", kind: "fact", class: "evidence", content: "关键节点失约", branch_id: "main" },
   ],
   edges: [{ source_id: "f-102", target_id: "d-401" }],
   ...over,
@@ -66,7 +66,7 @@ test("recall asks the host for the active branch and the user's time slice", asy
 test("upsert on main writes structured nodes into the open case", async () => {
   const { calls, deps } = fakeHost({}, { keystave_upsert: { file_path: "cases/w.md", mutation_id: "mut-1" } });
   const result = await hostUpsert(deps, {
-    nodes: [{ node_type: "note", content: "补充复盘", supports: ["#d-401"] }],
+    nodes: [{ kind: "note", content: "补充复盘", supports: ["#d-401"] }],
   });
   const sent = calls[0].args;
   assert.equal(calls[0].tool, "keystave_upsert");
@@ -80,14 +80,14 @@ test("upsert on main writes structured nodes into the open case", async () => {
 test("on a what-if branch upsert writes sandbox steps and never mainline Markdown", async () => {
   const { calls, steps, deps } = fakeHost({ active_branch_id: "what-if/a" });
   const result = await hostUpsert(deps, {
-    nodes: [{ id: "w-1", node_type: "decision", content: "接受占股", causes: ["d-401"], supports: ["f-102"] }],
+    nodes: [{ id: "w-1", kind: "decision", content: "接受占股", causes: ["d-401"], supports: ["f-102"] }],
   });
   assert.equal(calls.length, 0);
   assert.deepEqual(steps[0], {
     branch_id: "what-if/a",
     case_id: "w",
     node_id: "w-1",
-    node_type: "decision",
+    kind: "decision",
     content: "接受占股",
     target_node_id: "d-401",
     relation: "causes",
@@ -144,7 +144,7 @@ function runtimeOn(adapter: Partial<KeystavePiHostAdapter>) {
       nodes: [],
       edges: [],
     }),
-    executeUpsert: async () => ({ node_id: "n", node_type: "note", file_path: "cases/w.md", markdown_line: "" }),
+    executeUpsert: async () => ({ node_id: "n", kind: "note", file_path: "cases/w.md", markdown_line: "" }),
     ...adapter,
   });
 }
@@ -200,12 +200,12 @@ test("upsert preserves @source citations, normalizes case_id, and generates dist
     case_id: "cases/w-supply.md",
     nodes: [
       {
-        node_type: "fact",
+        kind: "fact",
         content: "港口清关延误三天",
         sources: ["@source: sources/2026-06-17-w-meeting.md#L4-L6 \"会议记录\""],
       },
       {
-        node_type: "decision",
+        kind: "decision",
         content: "启用备选空运航线",
         sources: ["sources/2026-06-17-w-meeting.md#L10-L12 \"会议记录\""],
       },

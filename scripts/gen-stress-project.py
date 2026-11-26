@@ -445,7 +445,8 @@ def generate_graph(
     return cases_nodes, stats
 
 
-KEYSTAVE_DIR_GITIGNORE = """# Derived SQLite graph + FTS5 cache (rebuildable via `keystave rebuild` or on launch)
+KEYSTAVE_DIR_GITIGNORE = """# keystave:gitignore:begin v1
+# Derived SQLite graph + FTS5 cache (rebuildable via `keystave rebuild` or on launch)
 graph.sqlite
 graph.sqlite-wal
 graph.sqlite-shm
@@ -454,6 +455,7 @@ graph.sqlite-shm
 config.toml
 tray-config.json
 agent-sessions/
+# keystave:gitignore:end
 """
 
 
@@ -543,6 +545,7 @@ def write_project_files(
     (ks_dir / ".gitignore").write_text(KEYSTAVE_DIR_GITIGNORE, encoding="utf-8")
 
     project_meta = {
+        "keystave": {"format": 1, "written_by": "0.1.0"},
         "project_id": project_id,
         "name": project_name,
         "mode": "decision_os",
@@ -558,7 +561,6 @@ def write_project_files(
     prin_lines = [
         "---",
         'principles_set: "core-principles"',
-        'mode: "decision_os"',
         "---",
         "",
         "# 核心经验与决策原则库",
@@ -601,7 +603,6 @@ def write_project_files(
             "---",
             f'case_id: "{case_id}"',
             f'title: "{title}"',
-            'mode: "decision_os"',
             f'track: "{track}"',
             'tags: ["stress", "generated"]',
             'status: "active"',

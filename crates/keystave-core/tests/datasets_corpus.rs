@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use keystave_core::{
-    parse_case_markdown, InvalidateRequest, ModeSchema, RecallRequest, UnknownModeUse, Vault,
+    parse_case_markdown, InvalidateRequest, ModeSchema, NodeClass, RecallRequest,
+    UnclassifiedKindUse, Vault,
 };
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -30,7 +31,8 @@ struct ExpectedStats {
     falsified_nodes: usize,
     stale_nodes: usize,
     total_edges: usize,
-    unknown_modes: Vec<UnknownModeUse>,
+    #[serde(default)]
+    unclassified_kinds: Vec<UnclassifiedKindUse>,
 }
 
 fn repo_root() -> PathBuf {
@@ -204,8 +206,8 @@ fn all_datasets_match_manifest_and_rebuild_deterministically() {
             entry.id
         );
         assert_eq!(
-            ov.unknown_modes, entry.expected.unknown_modes,
-            "{}: unknown_modes",
+            ov.unclassified_kinds, entry.expected.unclassified_kinds,
+            "{}: unclassified_kinds",
             entry.id
         );
 
@@ -367,19 +369,32 @@ fn universal_custom_tags_and_knowledge_fts_recall_work_end_to_end() {
     assert_eq!(by_id["u-501"].effective_event_time(), None);
 
     assert_eq!(
-        schema.resolve_node_type(&by_id["u-301"].node_type),
-        (3, true)
+        schema.resolve_kind(&by_id["u-101"].kind).class,
+        NodeClass::Evidence
     );
     assert_eq!(
-        schema.resolve_node_type(&by_id["u-401"].node_type),
-        (4, false)
+        schema.resolve_kind(&by_id["u-201"].kind).class,
+        NodeClass::Claim
     );
     assert_eq!(
-        schema.resolve_node_type(&by_id["u-501"].node_type),
-        (5, false)
+        schema.resolve_kind(&by_id["u-301"].kind).class,
+        NodeClass::Unclassified
+    );
+    assert_eq!(
+        schema.resolve_kind(&by_id["u-401"].kind).class,
+        NodeClass::Unclassified
+    );
+    assert_eq!(
+        schema.resolve_kind(&by_id["u-402"].kind).class,
+        NodeClass::Decision
+    );
+    assert_eq!(
+        schema.resolve_kind(&by_id["u-501"].kind).class,
+        NodeClass::Unclassified
     );
 
-    let _uni_ov = uni_vault.overview().unwrap();
+    let uni_ov = uni_vault.overview().unwrap();
+    assert_eq!(uni_ov.unclassified_kinds.len(), 3);
     let (_know_tmp, mut know_vault) = open_seeded_dataset("ds-knowledge-dialectic");
     let fts = know_vault
         .recall(&RecallRequest {

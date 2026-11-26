@@ -1,0 +1,69 @@
+schema: 1
+id: "venture_decision"
+extends: "_core"
+name:
+  zh: "筹划博弈 · 商业与财富操盘"
+  en: "Venture & Capital Strategy"
+description:
+  zh: "专为创业立项、商业谈判、资产配置与重大利益博弈设计，盯住局势筹码、变数与止损纪律。"
+  en: "Assess market signals, game out risks and odds, and enforce strict execution discipline."
+entity_label:
+  zh: "项目/标的/对手方"
+  en: "Venture / Asset / Counterparty"
+classes: [evidence, claim, question, option, decision, outcome, goal, principle]
+kinds:
+  局势:
+    class: evidence
+    aliases: ["情报", "信号", "signal"]
+    label: { zh: "局势", en: "Signal" }
+  推演:
+    class: claim
+    aliases: ["博弈", "赔率", "逻辑", "风险", "thesis", "risk"]
+    label: { zh: "推演", en: "Thesis" }
+  变数:
+    class: question
+    maturity: draft
+    aliases: ["wildcard"]
+    label: { zh: "变数", en: "Wildcard" }
+  预案:
+    class: option
+    maturity: draft
+    aliases: ["设想", "hedge"]
+    label: { zh: "预案", en: "Playbook" }
+  拍板:
+    class: decision
+    aliases: ["操作", "下注", "call"]
+    label: { zh: "拍板", en: "Call" }
+  盈亏:
+    class: outcome
+    aliases: ["复盘", "pnl"]
+    label: { zh: "盈亏", en: "P&L" }
+  回报目标:
+    class: goal
+    aliases: ["底线", "OKR", "target"]
+    label: { zh: "回报目标", en: "Target" }
+  纪律:
+    class: principle
+    aliases: ["护城河", "discipline"]
+    label: { zh: "纪律", en: "Discipline" }
+structuring_guide:
+  zh: |
+    将商业筹划、谈判博弈与资产配置归入以下节点：
+    - [局势] / [情报] (evidence): 市场客观信号、对手方动态与基本面事实。
+    - [推演] / [赔率] / [风险] (claim): 商业逻辑链、赔率测算与风险判断。
+    - [变数] (question): 尚未明朗的关键不确定性。
+    - [预案] (option): 备选交易方案或对冲预案。
+    - [拍板] / [操作] (decision): 最终下注动作、仓位分配与条款敲定。
+    - [盈亏] / [复盘] (outcome): 实际兑现结果与阶段复盘。
+    - [回报目标] / [底线] (goal): 预期收益目标或谈判底线。
+    - [纪律] / [护城河] (principle): 操盘铁律与止损红线（存入 principles/*.md）。
+  en: |
+    Map venture strategy, negotiations, and capital allocation into structured nodes:
+    - [signal] (evidence): market data, filings, and counterparty moves.
+    - [thesis] / [risk] (claim): odds analysis, theses, and risk assessments.
+    - [wildcard] (question): unresolved market or deal uncertainties.
+    - [hedge] (option): alternative structures or contingency plans.
+    - [call] (decision): executed positions, allocations, and deal terms.
+    - [pnl] (outcome): realized outcomes and post-trade reviews.
+    - [target] (goal): return targets, OKRs, or walk-away lines.
+    - [discipline] (principle): ironclad risk and execution rules in principles/*.md.

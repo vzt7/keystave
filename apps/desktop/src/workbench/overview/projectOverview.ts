@@ -160,7 +160,7 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
         : wb.SNAP!.scene.nodes.filter(
             (n) =>
               n.branch_id === "main" &&
-              (n.case_id === vf.id || (vf.kind === "principle" && n.layer === 5)),
+              (n.case_id === vf.id || (vf.kind === "principle" && n.tier === "principle")),
           );
       const citedNodes = isSource
         ? wb.SNAP!.scene.nodes.filter(

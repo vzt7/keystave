@@ -551,14 +551,18 @@ export function drawSkeuomorphicLowPolyNodeModel(
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
-  const archetype = selectNodeMeshArchetype(item.node.mesh_shape, item.node.layer);
+  const archetype = selectNodeMeshArchetype(
+    item.node.mesh_shape,
+    item.node.class || item.node.rank,
+  );
   const meshFamily = frame.theme.modules.mesh_family;
   const asset = resolveNodeMeshForStatus(meshFamily, archetype, item.effectiveStatus);
   const layerAccentHex = statusAccentColor(
     item.effectiveStatus,
     item.node.branch_id,
     frame.theme.tokens["accent.primary"],
-    item.node.layer || item.node.node_type,
+    item.node.class || item.node.kind,
+    frame.theme.tokens["ink.muted"],
   );
   const palette = resolveMeshMaterialPalette(
     meshFamily,

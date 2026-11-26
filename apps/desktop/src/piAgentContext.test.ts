@@ -14,7 +14,8 @@ import {
 
 const node = (id: string, status: string, content: string, extra: Record<string, unknown> = {}) => ({
   node_id: id,
-  node_type: "fact",
+  kind: "fact",
+  class: "evidence",
   status,
   event_time: "2026-06-29",
   content,
@@ -75,8 +76,8 @@ test("the canvas context block names what the user is looking at", () => {
   assert.match(block, /Branch: what-if\/escrow/);
   assert.match(block, /Time slice: 2026-06-01/);
   assert.match(block, /Highlighted entity: @W女士/);
-  assert.match(block, /Focused node: #n-2 \[fact, falsified, @2026-06-29\] 回款承诺/);
-  assert.match(block, /Pinned: #d-3 \[fact, stale, @2026-06-29\] 继续投资/);
+  assert.match(block, /Focused node: #n-2 \[fact:evidence, falsified, @2026-06-29\] 回款承诺/);
+  assert.match(block, /Pinned: #d-3 \[fact:evidence, stale, @2026-06-29\] 继续投资/);
   assert.match(block, /Graph: 3 nodes \(1 active, 1 stale, 1 falsified\), 2 edges/);
   assert.match(describeCanvasContext(canvas()), /Time slice: live/);
 });

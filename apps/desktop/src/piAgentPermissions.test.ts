@@ -57,7 +57,7 @@ function gatedRuntime(adapter: Partial<KeystavePiHostAdapter> = {}) {
       nodes: [],
       edges: [],
     }),
-    executeUpsert: async () => ({ node_id: "n", node_type: "note", file_path: "cases/w.md", markdown_line: "" }),
+    executeUpsert: async () => ({ node_id: "n", kind: "note", file_path: "cases/w.md", markdown_line: "" }),
     runCommand: async (command, payload) => {
       commands.push({ command, payload });
     },

@@ -513,8 +513,9 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
           node_id: "#f-101",
           branch_id: "main",
           case_id: "2025-w-partnership",
-          layer: 1,
-          node_type: "fact",
+          rank: 1,
+          kind: "fact",
+          class: "evidence",
           status: "active",
           event_time: "2026-06-17",
           recorded_at: "2026-06-17",
@@ -527,8 +528,9 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
           node_id: "#n-201",
           branch_id: "main",
           case_id: "2025-w-partnership",
-          layer: 2,
-          node_type: "note",
+          rank: 2,
+          kind: "note",
+          class: "claim",
           status: "falsified",
           event_time: "2026-06-18",
           recorded_at: "2026-06-18",
@@ -541,8 +543,9 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
           node_id: "#d-401",
           branch_id: "main",
           case_id: "2025-w-partnership",
-          layer: 4,
-          node_type: "decision",
+          rank: 4,
+          kind: "decision",
+          class: "decision",
           status: "stale",
           event_time: "2026-06-19",
           recorded_at: "2026-06-19",
@@ -555,8 +558,10 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
           node_id: "#prin-001",
           branch_id: "main",
           case_id: "core-principles",
-          layer: 5,
-          node_type: "principle",
+          tier: "principle",
+          rank: 6,
+          kind: "principle",
+          class: "principle",
           status: "active",
           event_time: null,
           recorded_at: "2026-06-30",
@@ -580,7 +585,7 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
       upsertedLines.push(rawText);
       return {
         node_id: "d-409",
-        node_type: "decision",
+        kind: "decision",
         file_path: "cases/2025-w-partnership.md",
         markdown_line: `+ - [decision] #d-409 ${rawText}`,
         mutation_id: "mut-pi-001",
@@ -2107,15 +2112,15 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   //     - Evaluates 1-hop degree (65%), 2-hop neighborhood relational density (25%), and semantic/cross-doc bonus (10%)
   //     - Log-damps weights into `[0 .. 1]`, scaling 2D cards (`0.95 .. 1.10`) and 3D sculptures (`0.88 .. 1.35`)
   const weightSampleNodes = [
-    { node_id: "#d-hub-a", case_id: "case-a", node_type: "decision", sources: ["sources/a.md#L1-L4"] },
-    { node_id: "#p-hub-b", case_id: "case-b", node_type: "principle" },
-    { node_id: "#n-bridge", case_id: "case-a", node_type: "note" },
-    { node_id: "#n-isolated-pair", case_id: "case-c", node_type: "note" },
-    { node_id: "#f-leaf-1", case_id: "case-a", node_type: "fact" },
-    { node_id: "#f-leaf-2", case_id: "case-a", node_type: "fact" },
-    { node_id: "#f-leaf-3", case_id: "case-b", node_type: "fact" },
-    { node_id: "#f-leaf-4", case_id: "case-c", node_type: "fact" },
-    { node_id: "#f-leaf-5", case_id: "case-c", node_type: "fact" },
+    { node_id: "#d-hub-a", case_id: "case-a", class: "decision", kind: "decision", sources: ["sources/a.md#L1-L4"] },
+    { node_id: "#p-hub-b", case_id: "case-b", class: "principle", kind: "principle" },
+    { node_id: "#n-bridge", case_id: "case-a", class: "claim", kind: "note" },
+    { node_id: "#n-isolated-pair", case_id: "case-c", class: "claim", kind: "note" },
+    { node_id: "#f-leaf-1", case_id: "case-a", class: "evidence", kind: "fact" },
+    { node_id: "#f-leaf-2", case_id: "case-a", class: "evidence", kind: "fact" },
+    { node_id: "#f-leaf-3", case_id: "case-b", class: "evidence", kind: "fact" },
+    { node_id: "#f-leaf-4", case_id: "case-c", class: "evidence", kind: "fact" },
+    { node_id: "#f-leaf-5", case_id: "case-c", class: "evidence", kind: "fact" },
   ];
   const weightSampleEdges = [
     { source_id: "#f-leaf-1", target_id: "#d-hub-a", polarity: "positive" },
@@ -2206,9 +2211,23 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     node_id: `#${id}`,
     branch_id: "main",
     case_id: caseId,
+    tier: caseId.startsWith("prin-") ? "principle" : "case",
     track: "Core",
-    layer,
-    node_type: nodeType,
+    rank: layer >= 5 ? 6 : layer,
+    kind: nodeType,
+    class: (
+      layer === 1
+        ? "evidence"
+        : layer === 2
+          ? "claim"
+          : layer === 3
+            ? "question"
+            : layer === 4
+              ? "decision"
+              : nodeType === "outcome" || nodeType === "payoff"
+                ? "outcome"
+                : "principle"
+    ) as import("./types.ts").NodeClass,
     status: "active",
     mesh_shape: "octahedron",
     event_time: `2026-01-${String((idx % 28) + 1).padStart(2, "0")}`,
@@ -3506,19 +3525,19 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
         node_id: "#wi-201",
         branch_id: "what-if/escrow-guard",
         event_time: "2026-06-18",
-        layer: 3,
+        rank: 3,
       },
       {
         node_id: "#wi-202",
         branch_id: "what-if/escrow-guard",
         event_time: "2026-06-25",
-        layer: 4,
+        rank: 4,
       },
       {
         node_id: "#wi-301",
         branch_id: "what-if/accept-offer",
         event_time: "2026-06-26",
-        layer: 4,
+        rank: 4,
       },
     ],
     edges: [
@@ -5000,15 +5019,15 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
 
   assert.equal(resolveChineseNodeTypeLabel("incident", "adr_architect"), "现象");
   assert.equal(resolveChineseNodeTypeLabel("hypothesis", "adr_architect"), "根因");
-  assert.equal(resolveChineseNodeTypeLabel("workaround", "adr_architect"), "排查");
-  assert.equal(resolveChineseNodeTypeLabel("milestone", "adr_architect"), "决议");
-  assert.equal(resolveChineseNodeTypeLabel("guideline", "adr_architect"), "规范");
+  assert.equal(resolveChineseNodeTypeLabel("workaround", "adr_architect"), "权宜");
+  assert.equal(resolveChineseNodeTypeLabel("milestone", "adr_architect"), "修复");
+  assert.equal(resolveChineseNodeTypeLabel("guideline", "adr_architect"), "红线");
 
   assert.equal(resolveChineseNodeTypeLabel("fact", "decision_os"), "痛点");
-  assert.equal(resolveChineseNodeTypeLabel("note", "decision_os"), "盲区");
-  assert.equal(resolveChineseNodeTypeLabel("idea", "decision_os"), "实验");
-  assert.equal(resolveChineseNodeTypeLabel("decision", "decision_os"), "验证");
-  assert.equal(resolveChineseNodeTypeLabel("principle", "decision_os"), "内化");
+  assert.equal(resolveChineseNodeTypeLabel("note", "decision_os"), "觉察");
+  assert.equal(resolveChineseNodeTypeLabel("option", "decision_os"), "实验");
+  assert.equal(resolveChineseNodeTypeLabel("outcome", "decision_os"), "验证");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "decision_os"), "心法");
 
   assert.equal(resolveChineseNodeTypeLabel("fact", "venture_decision"), "局势");
   assert.equal(resolveChineseNodeTypeLabel("note", "venture_decision"), "推演");
@@ -5034,19 +5053,21 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   assert.equal(resolveChineseNodeTypeLabel("口述", "universal_core"), "口述");
   assert.equal(resolveChineseNodeTypeLabel("体检", "universal_core"), "体检");
 
-  // 4. Verify CodeMirror 6 Live-Preview scanner tokenizes both built-in Chinese tags and arbitrary custom [自定义词] tags
+  // 4. Verify CodeMirror 6 Live-Preview scanner tokenizes mode tags, custom [自定义词] tags (as unclassified), GFM task lists (skipped), and @[Spaced Entity]
   setActiveEditorDomainMode("research_inquiry");
-  const cnTokens = scanKeystaveLineTokens("- [口述] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈", 0);
+  const cnTokens = scanKeystaveLineTokens("- [史料] #f-201 @2026-06-18 @[New York] 老屋夏夜的长谈", 0);
   const nodeTypeTok = cnTokens.find((t) => t.kind === "node_type");
-  assert.ok(nodeTypeTok, "Chinese semantic tag [口述] must be tokenized as node_type");
-  assert.equal(nodeTypeTok?.label, "口述");
+  assert.ok(nodeTypeTok, "Chinese semantic tag [史料] must be tokenized as node_type");
+  assert.equal(nodeTypeTok?.label, "线索");
+  assert.equal(cnTokens.find((t) => t.kind === "entity_tag")?.label, "@New York");
+  assert.deepEqual(scanKeystaveLineTokens("- [x] #not-a-node GFM task item", 0), []);
 
   // 5. Verify English UI mode (`lang = "en"`) renders English node labels instead of Chinese (`痛点` / `记录`)
-  assert.equal(resolveEnglishNodeTypeLabel("fact"), "Fact");
-  assert.equal(resolveEnglishNodeTypeLabel("turning_point"), "Turning Point");
-  assert.equal(resolveEnglishNodeTypeLabel("痛点"), "Pain");
-  assert.equal(resolveEnglishNodeTypeLabel("记录"), "Fact");
-  assert.equal(resolveEnglishNodeTypeLabel("体检"), "体检");
+  assert.equal(resolveEnglishNodeTypeLabel("fact", "decision_os"), "Fact");
+  assert.equal(resolveEnglishNodeTypeLabel("turning_point", "universal_core"), "Turning Point");
+  assert.equal(resolveEnglishNodeTypeLabel("痛点", "decision_os"), "Ground Truth");
+  assert.equal(resolveEnglishNodeTypeLabel("记录", "universal_core"), "Record");
+  assert.equal(resolveEnglishNodeTypeLabel("体检", "universal_core"), "体检");
   assert.equal(resolveNodeTypeLabel("fact", "decision_os", "en"), "Fact");
   assert.equal(resolveNodeTypeLabel("fact", "decision_os", "zh"), "痛点");
 
@@ -5055,20 +5076,21 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
   const enFactTokens = scanKeystaveLineTokens("- [fact] #f-101 @2026-06-18 Initial observation", 0);
   assert.equal(enFactTokens.find((t) => t.kind === "node_type")?.label, "Fact");
   const enZhTagTokens = scanKeystaveLineTokens("- [痛点] #f-102 @2026-06-18 Behavioral friction", 0);
-  assert.equal(enZhTagTokens.find((t) => t.kind === "node_type")?.label, "Pain");
+  assert.equal(enZhTagTokens.find((t) => t.kind === "node_type")?.label, "Ground Truth");
   setActiveEditorLang("zh");
   setActiveEditorDomainMode("research_inquiry");
-  assert.equal(nodeTypeTok?.subkind, "fact");
+  assert.equal(nodeTypeTok?.subkind, "evidence");
 
   const customTokens = scanKeystaveLineTokens("- [体检] #body-01 @2026-07-01 @自己 年度体检指标复盘", 0);
   const customTok = customTokens.find((t) => t.kind === "node_type");
   assert.ok(customTok, "Custom tag [体检] followed by #id must be tokenized as node_type");
   assert.equal(customTok?.label, "体检");
+  assert.equal(customTok?.subkind, "unclassified");
 
   const customPrincipleTokens = scanKeystaveLineTokens("- [养生铁律] #rule-01 晚上11点前必须入睡", 0);
   const customPrincipleTok = customPrincipleTokens.find((t) => t.kind === "node_type");
   assert.equal(customPrincipleTok?.label, "养生铁律");
-  assert.equal(customPrincipleTok?.subkind, "principle");
+  assert.equal(customPrincipleTok?.subkind, "unclassified", "undeclared tag must never guess class by substring");
 
   const enMappedTokens = scanKeystaveLineTokens("- [decision] #d-202 @2026-06-20 @母亲 核实族谱迁徙年份", 0);
   const enMappedTok = enMappedTokens.find((t) => t.kind === "node_type");
@@ -5201,8 +5223,9 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
           case_id: "arch-review",
           branch_id: "main",
           track: "main",
-          node_type: "fact",
-          layer: 1,
+          kind: "fact",
+          class: "evidence",
+          rank: 1,
           status: "active",
           mesh_shape: "card",
           content: "Verified latency",
@@ -5793,9 +5816,21 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
     node_id: `#${id}`,
     branch_id: branchId,
     case_id: caseId,
+    tier: caseId.startsWith("prin") || caseId === "core-principles" ? "principle" : "case",
     track: "Core",
-    layer,
-    node_type: nodeType,
+    rank: layer >= 5 ? 6 : layer,
+    kind: nodeType,
+    class: (
+      nodeType === "fact"
+        ? "evidence"
+        : nodeType === "decision"
+          ? "decision"
+          : nodeType === "outcome"
+            ? "outcome"
+            : nodeType === "principle"
+              ? "principle"
+              : "claim"
+    ) as import("./types.ts").NodeClass,
     status: "active",
     mesh_shape: "octahedron",
     event_time: "2026-07-01",
@@ -6900,9 +6935,11 @@ test("selected-node incident edge highlighting (2D & 3D) and 0-node territory ca
       node_id: "#f-1",
       branch_id: "main",
       case_id: "case-populated",
+      tier: "case",
       track: "Core",
-      layer: 1,
-      node_type: "fact",
+      rank: 1,
+      kind: "fact",
+      class: "evidence" as const,
       status: "active",
       mesh_shape: "octahedron",
       event_time: "2026-06-01",
@@ -6919,9 +6956,11 @@ test("selected-node incident edge highlighting (2D & 3D) and 0-node territory ca
       node_id: "#d-1",
       branch_id: "main",
       case_id: "case-populated",
+      tier: "case",
       track: "Core",
-      layer: 4,
-      node_type: "decision",
+      rank: 4,
+      kind: "decision",
+      class: "decision" as const,
       status: "active",
       mesh_shape: "cube",
       event_time: "2026-06-02",
@@ -7008,8 +7047,10 @@ test("selected-node incident edge highlighting (2D & 3D) and 0-node territory ca
         ...baseNodes[0],
         node_id: "#prin-101",
         case_id: "core-principles",
-        layer: 5,
-        node_type: "principle",
+        tier: "principle",
+        rank: 6,
+        kind: "principle",
+        class: "principle" as const,
         content: "先锁定止损协议再投入资源",
       },
     ];
@@ -7083,8 +7124,8 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
 
   // 2. Causal relations: direction, polarity, per-direction limit + totals, branch isolation, falsifier
   const mk = (id: string, content: string, branch = "main", line = 1) => ({
-    node_id: id, branch_id: branch, case_id: "pricing", track: "Growth", layer: 1,
-    node_type: "fact", status: "active", mesh_shape: "box", event_time: "2026-01-12",
+    node_id: id, branch_id: branch, case_id: "pricing", track: "Growth", rank: 1,
+    kind: "fact", class: "evidence" as const, status: "active", mesh_shape: "box", event_time: "2026-01-12",
     recorded_at: "2026-01-12T08:00:00Z", invalidated_at: null, content, line_number: line,
     sources: [], pos_2d: { x: 0, y: 0, z: 0 }, pos_2_5d: { x: 0, y: 0, z: 0 }, pos_3d: { x: 0, y: 0, z: 0 },
   });
@@ -7093,7 +7134,7 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   });
   const scene = {
     nodes: [
-      { ...mk("#d-401", "决策：不做全量降价，改为三年期预付折扣 + 功能分层", "main", 23), node_type: "decision",
+      { ...mk("#d-401", "决策：不做全量降价，改为三年期预付折扣 + 功能分层", "main", 23), kind: "decision", class: "decision" as const, rank: 4,
         status: "falsified", invalidated_at: "2026-02-03T09:00:00Z" },
       mk("n-301", "价格弹性测算：客单价下调 12% 需新增 40% 客户"),
       mk("f-009", "大客户集中投诉迁移摩擦"),
@@ -7533,8 +7574,8 @@ test("Node detail card: relation rows read as sentences about this node, and pee
 
     // 2. On B's card, "A causes B" reads 由 A 导致 / caused by A
     const mk = (id: string, content: string) => ({
-      node_id: id, branch_id: "main", case_id: "ops", track: "Ops", layer: 1,
-      node_type: "fact", status: "active", mesh_shape: "box", event_time: "2026-03-02",
+      node_id: id, branch_id: "main", case_id: "ops", track: "Ops", rank: 1,
+      kind: "fact", class: "evidence" as const, status: "active", mesh_shape: "box", event_time: "2026-03-02",
       recorded_at: "2026-03-02T08:00:00Z", invalidated_at: null, content, line_number: 1,
       sources: [], pos_2d: { x: 0, y: 0, z: 0 }, pos_2_5d: { x: 0, y: 0, z: 0 }, pos_3d: { x: 0, y: 0, z: 0 },
     });
@@ -8034,8 +8075,9 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
       node_id: "#f-101",
       case_id: "case-a",
       branch_id: "main",
-      node_type: "fact",
-      layer: 1,
+      kind: "fact",
+      class: "evidence" as const,
+      rank: 1,
       track: "Core",
       status: "active",
       content: "尽调访谈记录",
@@ -8053,8 +8095,9 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
       node_id: "#n-201",
       case_id: "case-a",
       branch_id: "main",
-      node_type: "note",
-      layer: 2,
+      kind: "note",
+      class: "claim" as const,
+      rank: 2,
       track: "Core",
       status: "active",
       content: "显式日期覆盖章节日期",
@@ -8072,8 +8115,9 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
       node_id: "#d-301",
       case_id: "case-a",
       branch_id: "main",
-      node_type: "decision",
-      layer: 4,
+      kind: "decision",
+      class: "decision" as const,
+      rank: 4,
       track: "Core",
       status: "stale",
       content: "待定时间动作",
@@ -8348,13 +8392,22 @@ test("timeline points come from the scene alone: no sample dates, real live coun
   const labels = { liveTick: "Latest", liveSummary: "All of it" };
   const n = (
     node_id: string,
-    node_type: string,
+    kind: string,
     event_time: string | null,
     recorded_at: string,
     extra: { status?: string; invalidated_at?: string | null; content?: string } = {},
   ) => ({
     node_id,
-    node_type,
+    kind,
+    class: (
+      kind === "fact"
+        ? "evidence"
+        : kind === "decision"
+          ? "decision"
+          : kind === "outcome"
+            ? "outcome"
+            : "claim"
+    ) as import("./types.ts").NodeClass,
     status: extra.status ?? "active",
     event_time,
     recorded_at,
@@ -8749,16 +8802,14 @@ test("territory title hover spotlight (Scheme A) isolates all nodes in the hover
 });
 
 test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized edge relations, #node-ids, and @entities/@today", () => {
-  // 1. Node type tag completion after `- [`
+  // 1. Node kind tag completion after `- [` reads active mode's explicit kinds + standard classes
   const adrTags = resolveKeystaveEditorCompletions({
     linePrefix: "- [",
     modeId: "adr_architect",
   });
-  assert.equal(adrTags.length, 5);
-  assert.equal(adrTags[0].label, "[fact]");
-  assert.equal(adrTags[0].detail, "现象");
-  assert.equal(adrTags[0].insertText, "[fact] ");
+  assert.ok(adrTags.length >= 8);
   assert.equal(adrTags[0].replaceFromOffset, 2);
+  assert.ok(adrTags.some((t) => t.label === "[现象]" && t.detail === "现象" && t.insertText === "[现象] "));
 
   const filteredTag = resolveKeystaveEditorCompletions({
     linePrefix: "- [dec",
@@ -8786,8 +8837,8 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
   const nodeItems = resolveKeystaveEditorCompletions({
     linePrefix: "  - <- depends_on: #f-",
     nodes: [
-      { id: "#f-101", node_type: "fact", content: "Redis 集群连接池峰值达到 98%" },
-      { id: "#d-202", node_type: "decision", content: "扩容代理层并启用读写分离" },
+      { id: "#f-101", kind: "fact", content: "Redis 集群连接池峰值达到 98%" },
+      { id: "#d-202", kind: "decision", content: "扩容代理层并启用读写分离" },
     ],
   });
   assert.equal(nodeItems.length, 1);
@@ -8798,7 +8849,7 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
   // Exact single match closes the completion list automatically
   const exactNodeMatch = resolveKeystaveEditorCompletions({
     linePrefix: "  - <- depends_on: #f-101",
-    nodes: [{ id: "#f-101", node_type: "fact", content: "Redis 集群连接池峰值达到 98%" }],
+    nodes: [{ id: "#f-101", kind: "fact", content: "Redis 集群连接池峰值达到 98%" }],
   });
   assert.equal(exactNodeMatch.length, 0);
 
@@ -8826,8 +8877,7 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
     modeId: "adr_architect",
     lang: "en",
   });
-  assert.equal(enAdrTags[0].label, "[fact]");
-  assert.equal(enAdrTags[0].detail, "Incident");
+  assert.ok(enAdrTags.some((t) => t.label === "[现象]" && t.detail === "Incident"));
 
   const enEdges = resolveKeystaveEditorCompletions({
     linePrefix: "  - <- cau",
@@ -8845,14 +8895,14 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
   assert.equal(enAt[1].detail, "Entity · @entity");
 });
 
-test("Default 2.5D per-project config persistence, 5-layer cognitive colors, human-readable labels, and jump return history", async () => {
+test("Default 2.5D per-project config persistence, semantic class colors, human-readable labels, and jump return history", async () => {
   const {
     applyPersistedCanvasViewportState,
     saveCanvasViewportStateToStorage,
     restoreOrFitProjectCanvasViewport,
     setHeadlessTestSnapshot,
-    normalizeCognitiveLayerRank,
-    resolveCognitiveLayerAccentColor,
+    normalizeNodeClass,
+    resolveNodeClassAccentColor,
     statusAccentColor,
     formatNodeHumanSummary,
     formatNodeHumanBadge,
@@ -8914,8 +8964,9 @@ test("Default 2.5D per-project config persistence, 5-layer cognitive colors, hum
           case_id: "01-gateway-outage",
           branch_id: "main",
           track: "main",
-          node_type: "fact",
-          layer: 1,
+          kind: "fact",
+          class: "evidence",
+          rank: 1,
           content: "上游重试风暴导致连接池在 12 秒内打满",
           status: "active",
           event_time: "2026-11-08",
@@ -8932,8 +8983,9 @@ test("Default 2.5D per-project config persistence, 5-layer cognitive colors, hum
           case_id: "01-gateway-outage",
           branch_id: "main",
           track: "main",
-          node_type: "decision",
-          layer: 4,
+          kind: "decision",
+          class: "decision",
+          rank: 4,
           content: "接入自适应熔断与指数退避限流策略",
           status: "stale",
           event_time: "2026-11-09",
@@ -8984,21 +9036,21 @@ test("Default 2.5D per-project config persistence, 5-layer cognitive colors, hum
   assert.equal(restoredAlpha.themeId, "sky");
   assert.equal(restoredAlpha.canvasScope, "file");
 
-  // 2. All 5 cognitive layers (`1..5`: Fact, Note, Idea, Decision, Principle) resolve to distinct semantic colors
-  assert.equal(normalizeCognitiveLayerRank("fact"), 1);
-  assert.equal(normalizeCognitiveLayerRank("note"), 2);
-  assert.equal(normalizeCognitiveLayerRank("idea"), 3);
-  assert.equal(normalizeCognitiveLayerRank("decision"), 4);
-  assert.equal(normalizeCognitiveLayerRank("principle"), 5);
+  // 2. Semantic classes resolve to the 5 hue families + neutral muted color
+  assert.equal(normalizeNodeClass("fact"), "evidence");
+  assert.equal(normalizeNodeClass("note"), "claim");
+  assert.equal(normalizeNodeClass("question"), "question");
+  assert.equal(normalizeNodeClass("decision"), "decision");
+  assert.equal(normalizeNodeClass("principle"), "principle");
 
-  const layerColors = [1, 2, 3, 4, 5].map((layer) =>
-    resolveCognitiveLayerAccentColor(layer),
+  const familyColors = (["evidence", "claim", "question", "decision", "principle"] as const).map(
+    (cls) => resolveNodeClassAccentColor(cls),
   );
-  assert.equal(new Set(layerColors).size, 5, "Each cognitive layer 1..5 must have a distinct accent color");
-  assert.equal(statusAccentColor("active", "main", "#5AB8F5", 1), layerColors[0]);
-  assert.equal(statusAccentColor("active", "main", "#5AB8F5", 5), layerColors[4]);
-  assert.equal(statusAccentColor("stale", "main", "#5AB8F5", 1), "#F59E0B");
-  assert.equal(statusAccentColor("falsified", "main", "#5AB8F5", 4), "#F43F5E");
+  assert.equal(new Set(familyColors).size, 5, "Each of the 5 hue families must have a distinct accent color");
+  assert.equal(statusAccentColor("active", "main", "#5AB8F5", "evidence"), familyColors[0]);
+  assert.equal(statusAccentColor("active", "main", "#5AB8F5", "principle"), familyColors[4]);
+  assert.equal(statusAccentColor("stale", "main", "#5AB8F5", "evidence"), "#F59E0B");
+  assert.equal(statusAccentColor("falsified", "main", "#5AB8F5", "decision"), "#F43F5E");
 
   // 3. Human-readable formatters replace opaque `#id` / English log strings with natural titles & snippets
   assert.equal(formatNodeHumanSummary("#f-101", 10), "上游重试风暴导致连接…");
@@ -10840,8 +10892,9 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
             case_id: "01-gateway-outage",
             branch_id: "main",
             track: "main",
-            node_type: "fact",
-            layer: 1,
+            kind: "fact",
+            class: "evidence",
+            rank: 1,
             content: "上游重试风暴导致连接池在峰值阶段彻底打满",
             status: "active",
             event_time: "2026-06-01",
@@ -10858,8 +10911,9 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
             case_id: "01-gateway-outage",
             branch_id: "main",
             track: "main",
-            node_type: "decision",
-            layer: 4,
+            kind: "decision",
+            class: "decision",
+            rank: 4,
             content: "上线自适应熔断与重试退避策略",
             status: "active",
             event_time: "2026-06-02",

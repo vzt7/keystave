@@ -35,13 +35,14 @@ fn m3_exit_gate_1_120fps_rigid_sync_300_nodes_500_edges() {
 
         nodes.push(UpsertNodeInput {
             id,
-            node_type: if i % 5 == 0 {
+            kind: if i % 5 == 0 {
                 "decision".to_string()
             } else if i % 3 == 0 {
                 "note".to_string()
             } else {
                 "fact".to_string()
             },
+            maturity: None,
             event_time: Some(rec_date.clone()),
             entities: vec![format!("实体{}", i % 6)],
             is_folded: Some(false),
@@ -66,6 +67,7 @@ fn m3_exit_gate_1_120fps_rigid_sync_300_nodes_500_edges() {
                 branch_id: "main".to_string(),
                 section_heading: Some("300 Nodes & 500+ Edges Benchmark".to_string()),
                 nodes,
+                ..Default::default()
             },
             "m3-bench",
         )
@@ -161,7 +163,8 @@ fn m3_exit_gate_2_dual_end_live_growth_under_100ms() {
                 section_heading: Some("External MCP Live Write".to_string()),
                 nodes: vec![UpsertNodeInput {
                     id: "d-999".to_string(),
-                    node_type: "decision".to_string(),
+                    kind: "decision".to_string(),
+                    maturity: None,
                     event_time: Some("2026-10-15".to_string()),
                     entities: vec!["合伙人A".to_string()],
                     is_folded: Some(false),
@@ -176,6 +179,7 @@ fn m3_exit_gate_2_dual_end_live_growth_under_100ms() {
                     supersedes: vec![],
                     sources: vec![],
                 }],
+                ..Default::default()
             },
             "mcp-cc",
         )

@@ -135,7 +135,7 @@ pub fn date_to_day_index(date_str: &str) -> f32 {
 mod tests {
     use std::collections::BTreeMap;
 
-    use keystave_core::{NodeSpatialLayout, SceneLayout, Vec3};
+    use keystave_core::{NodeClass, NodeMaturity, NodeSpatialLayout, SceneLayout, Vec3};
 
     use super::SceneView;
 
@@ -145,8 +145,11 @@ mod tests {
             branch_id: "main".to_string(),
             case_id: "case".to_string(),
             track: String::new(),
-            layer: 1,
-            node_type: "fact".to_string(),
+            tier: "case".to_string(),
+            kind: "fact".to_string(),
+            class: NodeClass::Evidence,
+            maturity: NodeMaturity::Working,
+            rank: 0,
             status: "active".to_string(),
             mesh_shape: String::new(),
             event_time: event_time.map(str::to_string),

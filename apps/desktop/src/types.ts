@@ -3,6 +3,56 @@ export type ViewportDimension = "2d" | "2.5d" | "3d";
 /** A canvas theme id; the HUD resolves it through `workbench/canvas/theme/themeRegistry.ts`. */
 export type VisualThemeId = string;
 
+export type NodeClass =
+  | "evidence"
+  | "claim"
+  | "question"
+  | "option"
+  | "decision"
+  | "outcome"
+  | "goal"
+  | "principle"
+  | "unclassified";
+
+export type NodeMaturity = "draft" | "working" | "settled";
+
+export interface ModeLocalizedText {
+  zh: string;
+  en: string;
+}
+
+export interface ModeKindSpec {
+  class: NodeClass;
+  maturity?: NodeMaturity;
+  aliases?: string[];
+  label?: ModeLocalizedText;
+  rank?: number;
+  mesh_shape?: string;
+}
+
+export interface ModeSchemaManifest {
+  schema: number;
+  id: string;
+  origin?: string | null;
+  extends?: string | null;
+  name: ModeLocalizedText;
+  description: ModeLocalizedText;
+  entity_label: ModeLocalizedText;
+  classes: NodeClass[];
+  kinds: Record<string, ModeKindSpec>;
+  status_labels?: Record<string, Record<string, ModeLocalizedText>>;
+  visual?: Record<string, { rank?: number; mesh_shape?: string }>;
+  structuring_guide?: ModeLocalizedText | null;
+  lint?: Record<string, string>;
+  read_only_newer_schema?: boolean;
+}
+
+export interface UnclassifiedKindUse {
+  kind: string;
+  count: number;
+  case_ids: string[];
+}
+
 /**
  * The host's per-step scene counts (`keystave_renderer::FrameTelemetry`). The host renders
  * nothing: `frame_time_micros` is its CPU scene step, not a frame of the canvas.
@@ -169,6 +219,7 @@ export interface WorkbenchHudSnapshot {
   active_project_root?: string;
   vault_name: string;
   active_mode: string;
+  active_mode_schema?: ModeSchemaManifest;
   active_dimension: ViewportDimension;
   active_theme_id: VisualThemeId | string;
   active_branch_id: string;
@@ -193,9 +244,12 @@ export interface NodeSpatialLayout {
   node_id: string;
   branch_id: string;
   case_id: string;
+  tier?: string;
   track: string;
-  layer: number;
-  node_type: string;
+  kind: string;
+  class: NodeClass;
+  maturity?: NodeMaturity;
+  rank: number;
   status: string;
   mesh_shape: string;
   event_time: string | null;
@@ -248,6 +302,7 @@ export interface WorkbenchSnapshot {
   has_active_project?: boolean;
   active_project_id?: string;
   active_project_root?: string;
+  active_mode_schema?: ModeSchemaManifest;
   projects?: Array<{
     project_id: string;
     name: string;
@@ -271,6 +326,7 @@ export interface WorkbenchSnapshot {
   source_dirs?: string[];
   entity_names?: string[];
   overview?: {
+    active_mode?: string;
     total_cases?: number;
     active_nodes?: number;
     falsified_nodes?: number;
@@ -278,6 +334,7 @@ export interface WorkbenchSnapshot {
     total_edges?: number;
     total_principles?: number;
     branches?: string[];
+    unclassified_kinds?: UnclassifiedKindUse[];
     what_if_details?: WhatIfBranchDetail[];
     recent_mutations?: MutationRecord[];
   };

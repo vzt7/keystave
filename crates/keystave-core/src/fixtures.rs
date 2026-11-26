@@ -49,7 +49,6 @@ pub fn init_with_w_partnership_sample(root: impl AsRef<Path>) -> Result<Vault> {
 
 pub const SAMPLE_PRINCIPLES_MD: &str = r##"---
 principles_set: "core-principles"
-mode: "decision_os"
 ---
 
 # 核心经验与决策原则库
@@ -68,7 +67,6 @@ mode: "decision_os"
 pub const SAMPLE_CASE_W_PARTNERSHIP_MD: &str = r##"---
 case_id: "2025-w-partnership"
 title: "W 合伙立项与止损复盘"
-mode: "decision_os"
 track: "Track-A-Venture"
 tags: ["partnership", "equity", "contract"]
 status: "closed"

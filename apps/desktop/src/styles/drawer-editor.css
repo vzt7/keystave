@@ -751,20 +751,43 @@
   .cm-ks-node_type {
     color: #d4d2ca;
   }
-  .cm-ks-type-fact::before {
-    background: #10b981;
+  .cm-ks-type-evidence::before,
+  .cm-ks-type-outcome::before {
+    background: #45bf82;
   }
-  .cm-ks-type-note::before {
-    background: #38bdf8;
+  .cm-ks-type-outcome::before {
+    background: transparent;
+    border: 1.4px solid #45bf82;
+    box-sizing: border-box;
   }
-  .cm-ks-type-idea::before {
-    background: #a78bfa;
+  .cm-ks-type-claim::before {
+    background: #2dbed7;
+  }
+  .cm-ks-type-question::before {
+    background: transparent;
+    border: 1.4px solid #c487e8;
+    box-sizing: border-box;
+  }
+  .cm-ks-type-option::before {
+    background: transparent;
+    border: 1.4px solid #6d9df5;
+    box-sizing: border-box;
   }
   .cm-ks-type-decision::before {
-    background: #818cf8;
+    background: #6d9df5;
   }
   .cm-ks-type-principle::before {
-    background: #d9c38c;
+    background: #ede8d9;
+  }
+  .cm-ks-type-goal::before {
+    background: transparent;
+    border: 1.4px solid #ede8d9;
+    box-sizing: border-box;
+  }
+  .cm-ks-type-unclassified::before {
+    background: transparent;
+    border: 1.3px solid #a09d96;
+    box-sizing: border-box;
   }
   .cm-ks-node_id {
     color: #faf9f5;

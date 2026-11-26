@@ -295,6 +295,8 @@ pub struct WorkbenchHudSnapshot {
     pub system_tray: SystemTrayStatusSnapshot,
     /// Built-in and vault canvas themes with their load diagnostics (`docs/standards/schemas-and-modes.md`).
     pub canvas_theme_catalog: CanvasThemeCatalog,
+    /// Resolved active domain mode schema (`schema: 1`) for the open project (or `decision_os` when empty).
+    pub active_mode_schema: ModeSchema,
     /// The assistant's `[agent] permission` level (one of `AGENT_PERMISSION_LEVELS`).
     pub agent_permission: String,
     /// What external agents may change over MCP (`[mcp] permission`, `MCP_PERMISSION_LEVELS`).
@@ -1138,7 +1140,7 @@ impl WorkbenchController {
         };
         let today = local_today();
         let template = format!(
-            "---\ncase_id: {slug}\ntitle: \"{title}\"\nmode: {active_mode}\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @{today} {first_text}\n"
+            "---\ncase_id: {slug}\ntitle: \"{title}\"\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @{today} {first_text}\n"
         );
         self.save_markdown_file(&rel_path, &template)
     }
@@ -1523,14 +1525,14 @@ impl WorkbenchController {
             .current_scene
             .nodes
             .iter()
-            .filter(|n| n.node_type == "principle" || n.layer >= 5)
+            .filter(|n| n.tier == "principle")
             .count();
         let show_overlay = self.show_what_if_overlay;
 
         let vault = self.require_vault_mut()?;
         let abs_path = Vault::resolve_rel_path_in_root(vault.root(), rel_path)?;
         let previous_md = fs::read_to_string(&abs_path).unwrap_or_else(|_| {
-            "---\nprinciples_set: \"core-principles\"\nmode: \"decision_os\"\n---\n\n# 核心经验与决策原则库\n".to_string()
+            "---\nprinciples_set: \"core-principles\"\n---\n\n# 核心经验与决策原则库\n".to_string()
         });
 
         let raw_id = principle_id
@@ -1646,7 +1648,8 @@ impl WorkbenchController {
             nodes: vec![
                 UpsertNodeInput {
                     id: note_id.clone(),
-                    node_type: "note".to_string(),
+                    kind: "note".to_string(),
+                    maturity: None,
                     event_time: Some(today.clone()),
                     entities: vec![],
                     is_folded: Some(false),
@@ -1663,7 +1666,8 @@ impl WorkbenchController {
                 },
                 UpsertNodeInput {
                     id: dec_id,
-                    node_type: "decision".to_string(),
+                    kind: "decision".to_string(),
+                    maturity: None,
                     event_time: Some(today),
                     entities: vec![],
                     is_folded: Some(false),
@@ -1756,7 +1760,7 @@ impl WorkbenchController {
         branch_id: &str,
         case_id: Option<String>,
         node_id: Option<String>,
-        node_type: &str,
+        kind: &str,
         content: &str,
         target_node_id: &str,
         relation: &str,
@@ -1803,7 +1807,7 @@ impl WorkbenchController {
                     .filter(|n| n.branch_id == normalized_branch || n.branch_id == "main")
                     .map(|n| n.node_id.trim_start_matches('#').to_string())
                     .collect();
-                let prefix = match node_type.trim() {
+                let prefix = match kind.trim() {
                     "decision" => "w-dec",
                     "outcome" => "w-out",
                     "fact" => "w-evt",
@@ -1825,11 +1829,12 @@ impl WorkbenchController {
 
         let input = UpsertNodeInput {
             id: resolved_id,
-            node_type: if node_type.trim().is_empty() {
+            kind: if kind.trim().is_empty() {
                 "note".to_string()
             } else {
-                node_type.trim().to_string()
+                kind.trim().to_string()
             },
+            maturity: None,
             event_time: Some(ts),
             entities: vec![],
             is_folded: Some(false),
@@ -2711,12 +2716,28 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
+    /// Returns the resolved `ModeSchema` (`schema: 1`) for the open project, or `decision_os`.
+    pub fn active_mode_schema(&self) -> ModeSchema {
+        self.vault
+            .as_ref()
+            .and_then(|v| {
+                let mode_id = v.active_mode_id();
+                ModeSchema::load_from_vault(v.root(), &mode_id).ok()
+            })
+            .unwrap_or_else(|| {
+                ModeSchema::builtin("decision_os").expect("builtin decision_os mode")
+            })
+    }
+
     /// IPC 19E: Switches the active project's epistemic domain mode to a built-in
-    /// (`keystave_core::BUILTIN_MODE_IDS`) or a custom `.keystave/modes/<id>.yml`.
+    /// (`keystave_core::BUILTIN_MODE_IDS`) or a custom `.keystave/modes/<id>.yml`, reclassifying
+    /// all indexed nodes in SQLite without rewriting Markdown.
     pub fn set_active_project_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
         let valid_mode = mode.trim();
+        let show_overlay = self.show_what_if_overlay;
         let root = self.require_vault()?.root().to_path_buf();
         ModeSchema::require_known(&root, valid_mode)?;
+        let _ = Vault::snapshot_mode_if_missing(&root, valid_mode);
         let meta = read_project_summary(&root, &self.active_project_id, &self.active_project_id);
         let _ = write_project_meta_json(
             &root,
@@ -2726,6 +2747,12 @@ impl WorkbenchController {
             &meta.description,
         );
         let _ = register_project_in_home(&self.home_dir, &root);
+        let vault = self.require_vault_mut()?;
+        vault.invalidate_mode_cache();
+        let schema = vault.active_mode_schema()?;
+        vault.db_mut().reclassify_nodes_with_mode(&schema)?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
         self.revisions.config += 1;
         self.revisions.files += 1;
         self.snapshot_state()
@@ -3060,6 +3087,7 @@ impl WorkbenchController {
         let projects = list_projects_in_home(&self.home_dir, self.active_project_root());
         let byok = self.resolve_byok_snapshot();
         let system_tray = self.resolve_system_tray_snapshot();
+        let active_mode_schema = self.active_mode_schema();
 
         Ok(WorkbenchHudSnapshot {
             has_active_project,
@@ -3083,6 +3111,7 @@ impl WorkbenchController {
             byok,
             system_tray,
             canvas_theme_catalog: self.canvas_themes.clone(),
+            active_mode_schema,
             agent_permission: self.agent_permission.clone(),
             mcp_permission: self.mcp_permission.clone(),
             revisions: self.revisions,
@@ -3097,19 +3126,13 @@ pub fn write_project_meta_json(
     mode: &str,
     description: &str,
 ) -> Result<()> {
-    let ks_dir = project_root.join(".keystave");
-    fs::create_dir_all(&ks_dir)?;
-    let meta = json!({
-        "project_id": project_id,
-        "name": name,
-        "mode": mode,
-        "description": description,
-    });
-    fs::write(
-        ks_dir.join("project.json"),
-        serde_json::to_string_pretty(&meta)?,
-    )?;
-    Ok(())
+    keystave_core::mcp::write_project_meta_preserving_extra(
+        project_root,
+        project_id,
+        name,
+        mode,
+        description,
+    )
 }
 
 fn empty_scene_layout() -> SceneLayout {
@@ -3123,6 +3146,7 @@ fn empty_scene_layout() -> SceneLayout {
 
 fn empty_overview_response() -> OverviewResponse {
     OverviewResponse {
+        active_mode: Some("decision_os".to_string()),
         total_cases: 0,
         active_nodes: 0,
         falsified_nodes: 0,
@@ -3138,7 +3162,7 @@ fn empty_overview_response() -> OverviewResponse {
         mcp_project_scope: None,
         active_project_id: None,
         available_projects: Vec::new(),
-        unknown_modes: Vec::new(),
+        unclassified_kinds: Vec::new(),
         source_inventory: None,
     }
 }
@@ -3447,25 +3471,25 @@ fn render_starter_kickoff_case_md(name: &str, valid_mode: &str, description: &st
     let today = local_today();
     match valid_mode {
         "universal_core" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\nmode: {valid_mode}\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @{today} @自己 记录真实发生的客观事件、见闻或关键节点\n- [剖析] #n-102 @{today} @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  <- causes: #f-101\n- [定夺] #d-103 @{today} @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  <- causes: #n-102\n"
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @{today} @自己 记录真实发生的客观事件、见闻或关键节点\n- [剖析] #n-102 @{today} @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  - <- causes: #f-101\n- [定夺] #d-103 @{today} @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  - <- causes: #n-102\n"
         ),
         "adr_architect" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 架构选型与排障复盘\"\nmode: {valid_mode}\ntrack: System-Architecture\ntags: [architecture, rca]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 架构选型与排障复盘\n\n## 现象指标与架构决议\n- [现象] #f-101 @{today} @核心服务 记录压测基线指标、线上异常现象或架构演进背景\n- [根因] #n-102 @{today} @核心服务 根因推演：定位系统瓶颈机制与关键技术约束\n  <- causes: #f-101\n- [决议] #d-103 @{today} @核心服务 架构决议：敲定技术改造方案并明确架构红线\n  <- causes: #n-102\n"
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 架构选型与排障复盘\"\ntrack: System-Architecture\ntags: [architecture, rca]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 架构选型与排障复盘\n\n## 现象指标与架构决议\n- [现象] #f-101 @{today} @核心服务 记录压测基线指标、线上异常现象或架构演进背景\n- [根因] #n-102 @{today} @核心服务 根因推演：定位系统瓶颈机制与关键技术约束\n  - <- causes: #f-101\n- [决议] #d-103 @{today} @核心服务 架构决议：敲定技术改造方案并明确架构红线\n  - <- causes: #n-102\n"
         ),
         "venture_decision" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\nmode: {valid_mode}\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @{today} @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n- [推演] #n-102 @{today} @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  <- causes: #f-101\n- [拍板] #d-103 @{today} @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  <- causes: #n-102\n"
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @{today} @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n- [推演] #n-102 @{today} @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  - <- causes: #f-101\n- [拍板] #d-103 @{today} @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  - <- causes: #n-102\n"
         ),
         "research_inquiry" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 抽丝剥茧与深度求真\"\nmode: {valid_mode}\ntrack: Deep-Probe\ntags: [investigation, truth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 抽丝剥茧与深度求真\n\n## 一手线索与交叉验证\n- [线索] #f-101 @{today} @核心主体 汇总一手访谈、实测数据与客观反常现象\n- [推论] #n-102 @{today} @核心主体 因果推论：顺着一手线索推导背后的真实运行机制\n  <- causes: #f-101\n- [定论] #d-103 @{today} @核心主体 核实定论：排除伪命题干扰后得出经得起检验的结论\n  <- causes: #n-102\n"
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 抽丝剥茧与深度求真\"\ntrack: Deep-Probe\ntags: [investigation, truth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 抽丝剥茧与深度求真\n\n## 一手线索与交叉验证\n- [线索] #f-101 @{today} @核心主体 汇总一手访谈、实测数据与客观反常现象\n- [推论] #n-102 @{today} @核心主体 因果推论：顺着一手线索推导背后的真实运行机制\n  - <- causes: #f-101\n- [定论] #d-103 @{today} @核心主体 核实定论：排除伪命题干扰后得出经得起检验的结论\n  - <- causes: #n-102\n"
         ),
         "knowledge_inquiry" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\nmode: {valid_mode}\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @{today} @核心命题 记录触动思考的原典段落或现实见闻\n- [思辨] #n-102 @{today} @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  <- causes: #f-101\n- [新解] #d-103 @{today} @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  <- causes: #n-102\n"
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @{today} @核心命题 记录触动思考的原典段落或现实见闻\n- [思辨] #n-102 @{today} @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  - <- causes: #f-101\n- [新解] #d-103 @{today} @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  - <- causes: #n-102\n"
         ),
         "narrative_engine" => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\nmode: {valid_mode}\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @{today} @主角 确立故事开篇的时代背景与核心人物处境\n- [伏笔] #n-102 @{today} @主角 埋下影响后续命运走向的关键悬念与暗线\n  <- causes: #f-101\n- [名场面] #d-103 @{today} @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  <- causes: #n-102\n"
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @{today} @主角 确立故事开篇的时代背景与核心人物处境\n- [伏笔] #n-102 @{today} @主角 埋下影响后续命运走向的关键悬念与暗线\n  - <- causes: #f-101\n- [名场面] #d-103 @{today} @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  - <- causes: #n-102\n"
         ),
         _ => format!(
-            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 知行破局与心智重塑\"\nmode: {valid_mode}\ntrack: Self-Mastery\ntags: [mastery, growth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 知行破局与心智重塑\n\n## 痛点盲区与破局验证\n- [痛点] #f-101 @{today} @核心习惯 捕捉反复出现的行为卡点或情绪失控触发场景\n- [盲区] #n-102 @{today} @核心习惯 认知盲区：剖析逃避行为背后的底层恐惧与惯性假设\n  <- causes: #f-101\n- [验证] #d-103 @{today} @核心习惯 最小验证：执行微习惯破局实验并记录真实正反馈\n  <- causes: #n-102\n"
+            "---\ncase_id: 01-kickoff\ntitle: \"{name} · 知行破局与心智重塑\"\ntrack: Self-Mastery\ntags: [mastery, growth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 知行破局与心智重塑\n\n## 痛点盲区与破局验证\n- [痛点] #f-101 @{today} @核心习惯 捕捉反复出现的行为卡点或情绪失控触发场景\n- [盲区] #n-102 @{today} @核心习惯 认知盲区：剖析逃避行为背后的底层恐惧与惯性假设\n  - <- causes: #f-101\n- [验证] #d-103 @{today} @核心习惯 最小验证：执行微习惯破局实验并记录真实正反馈\n  - <- causes: #n-102\n"
         ),
     }
 }

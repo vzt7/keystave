@@ -96,7 +96,8 @@ export function drawNodeSandboxCaption3D(
         item.effectiveStatus,
         item.node.branch_id,
         frame.theme.tokens["accent.primary"],
-        item.node.layer || item.node.node_type,
+        item.node.class || item.node.kind,
+        frame.theme.tokens["ink.muted"],
       ));
   const bx = item.topX;
   const by = item.topY;

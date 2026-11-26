@@ -1,18 +1,31 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{KeystaveError, Result};
+use crate::mode::{normalize_kind_key, NodeMaturity};
 
 /// Normalizes a node ID by trimming whitespace and stripping an optional leading `#`.
 pub fn normalize_node_id(raw: &str) -> String {
     raw.trim().trim_start_matches('#').to_string()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Normalizes a node `kind` tag (delegates to [`crate::mode::normalize_kind_key`]).
+pub fn normalize_kind(raw: &str) -> String {
+    normalize_kind_key(raw)
+}
+
+pub fn is_valid_node_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/'))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaseFrontmatter {
     pub case_id: String,
     pub title: String,
-    #[serde(default = "default_mode")]
-    pub mode: String,
     #[serde(default = "default_track")]
     pub track: String,
     #[serde(default)]
@@ -21,10 +34,8 @@ pub struct CaseFrontmatter {
     pub status: String,
     #[serde(default)]
     pub summary: String,
-}
-
-fn default_mode() -> String {
-    "decision_os".to_string()
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
 }
 
 fn default_track() -> String {
@@ -43,16 +54,28 @@ impl CaseFrontmatter {
             .map(|t| format!("\"{}\"", escape_yaml_str(t)))
             .collect::<Vec<_>>()
             .join(", ");
-        format!(
-            "---\ncase_id: \"{}\"\ntitle: \"{}\"\nmode: \"{}\"\ntrack: \"{}\"\ntags: [{}]\nstatus: \"{}\"\nsummary: \"{}\"\n---",
-            escape_yaml_str(&self.case_id),
-            escape_yaml_str(&self.title),
-            escape_yaml_str(&self.mode),
-            escape_yaml_str(&self.track),
-            tags_rendered,
-            escape_yaml_str(&self.status),
-            escape_yaml_str(&self.summary),
-        )
+        let mut lines = vec![
+            "---".to_string(),
+            format!("case_id: \"{}\"", escape_yaml_str(&self.case_id)),
+            format!("title: \"{}\"", escape_yaml_str(&self.title)),
+            format!("track: \"{}\"", escape_yaml_str(&self.track)),
+            format!("tags: [{tags_rendered}]"),
+            format!("status: \"{}\"", escape_yaml_str(&self.status)),
+            format!("summary: \"{}\"", escape_yaml_str(&self.summary)),
+        ];
+        for (k, v) in &self.extra {
+            if k == "mode" {
+                continue;
+            }
+            if let Ok(rendered) = serde_yaml::to_string(&BTreeMap::from([(k, v)])) {
+                let clean = rendered.trim();
+                if !clean.is_empty() && clean != "{}" {
+                    lines.push(clean.to_string());
+                }
+            }
+        }
+        lines.push("---".to_string());
+        lines.join("\n")
     }
 }
 
@@ -60,11 +83,11 @@ fn escape_yaml_str(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrinciplesFrontmatter {
     pub principles_set: String,
-    #[serde(default = "default_mode")]
-    pub mode: String,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,10 +194,13 @@ pub struct ResolvedGraphEdge {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AstNode {
     pub id: String,
-    pub node_type: String,
+    #[serde(alias = "node_type")]
+    pub kind: String,
     pub event_time: Option<String>,
     pub entities: Vec<String>,
     pub is_folded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maturity: Option<NodeMaturity>,
     pub recorded_at: Option<String>,
     pub invalidated_at: Option<String>,
     #[serde(default)]
@@ -190,7 +216,6 @@ pub struct AstNode {
 
 /// Extracts a normalized ISO date (`YYYY-MM-DD` or `YYYY-MM`) from a Markdown `##` section heading
 /// when a node inside that section does not declare an inline `@date` token.
-/// Supports `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYY-MM`, `YYYY/MM`, `YYYY.MM`, and `YYYY年M月(D日)?`.
 pub fn extract_date_from_section_heading(section_heading: &str) -> Option<String> {
     let trimmed = section_heading.trim().trim_start_matches('#').trim();
     if trimmed.len() < 6 {
@@ -307,8 +332,6 @@ pub fn extract_date_from_section_heading(section_heading: &str) -> Option<String
 }
 
 impl AstNode {
-    /// Returns the explicit inline `@event_time` if present, or inherits a normalized date (`YYYY-MM-DD` / `YYYY-MM`)
-    /// from the enclosing `##` `section_heading` without mutating the raw Markdown line.
     pub fn effective_event_time(&self) -> Option<String> {
         if let Some(ref et) = self.event_time {
             let trimmed = et.trim().trim_start_matches('@').trim();
@@ -321,7 +344,6 @@ impl AstNode {
             .and_then(extract_date_from_section_heading)
     }
 
-    /// Expands inline edge declarations on `self` into directed graph edges `(source_id, target_id, polarity, relation)`.
     pub fn resolved_edges(&self) -> Vec<ResolvedGraphEdge> {
         let mut out = Vec::new();
         let current_id = normalize_node_id(&self.id);
@@ -332,12 +354,7 @@ impl AstNode {
                     continue;
                 }
                 let (source_id, target_id) = match group.relation {
-                    // `- <- causes: #src` means `src --[CAUSES]-> current_id`
                     EdgeRelation::Causes | EdgeRelation::Supports => (ref_id, current_id.clone()),
-                    // `- <- depends_on: #src` means `current_id --[DEPENDS_ON]-> src`
-                    // `- -> links: #prin` means `current_id --[LINKS]-> prin`
-                    // `- ! falsifies: #old` means `current_id --[FALSIFIES]-> old`
-                    // `- ! supersedes: #old` means `current_id --[SUPERSEDES]-> old`
                     EdgeRelation::DependsOn
                     | EdgeRelation::Links
                     | EdgeRelation::Falsifies
@@ -354,12 +371,11 @@ impl AstNode {
         out
     }
 
-    /// Formats the node and its indented inline edges into canonical Markdown lines.
     pub fn to_markdown_lines(&self) -> Vec<String> {
         let mut parts = Vec::new();
         parts.push(format!(
             "- [{}] #{}",
-            self.node_type.to_ascii_lowercase(),
+            normalize_kind(&self.kind),
             normalize_node_id(&self.id)
         ));
         if let Some(ref et) = self.event_time {
@@ -368,15 +384,27 @@ impl AstNode {
             }
         }
         for ent in &self.entities {
-            let trimmed = ent.trim().trim_start_matches('@');
+            let trimmed = ent
+                .trim()
+                .trim_start_matches('@')
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim();
             if !trimmed.is_empty() {
-                parts.push(format!("@{trimmed}"));
+                if trimmed.chars().any(char::is_whitespace) {
+                    parts.push(format!("@[{trimmed}]"));
+                } else {
+                    parts.push(format!("@{trimmed}"));
+                }
             }
         }
 
         let mut modifiers = Vec::new();
         if self.is_folded {
             modifiers.push("folded".to_string());
+        }
+        if let Some(mat) = self.maturity {
+            modifiers.push(mat.as_str().to_string());
         }
         if let Some(ref rec) = self.recorded_at {
             let rec_trimmed = rec.trim().trim_start_matches('@');
@@ -438,7 +466,7 @@ impl AstNode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParsedCaseDoc {
     pub frontmatter: CaseFrontmatter,
     pub nodes: Vec<AstNode>,
@@ -447,7 +475,8 @@ pub struct ParsedCaseDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrincipleItem {
     pub id: String,
-    pub node_type: String,
+    #[serde(alias = "node_type")]
+    pub kind: String,
     pub title: String,
     pub tags: Vec<String>,
     pub derived_from: Vec<String>,
@@ -455,13 +484,91 @@ pub struct PrincipleItem {
     pub line_number: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl PrincipleItem {
+    pub fn to_markdown_lines(&self) -> Vec<String> {
+        let tags_rendered = self
+            .tags
+            .iter()
+            .map(|t| format!("\"{}\"", escape_yaml_str(t)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let df_rendered = self
+            .derived_from
+            .iter()
+            .map(|d| format!("\"#{}\"", escape_yaml_str(&normalize_node_id(d))))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let kind_str = if self.kind.trim().is_empty() {
+            "principle".to_string()
+        } else {
+            normalize_kind(&self.kind)
+        };
+        vec![
+            format!(
+                "## [{}] #{} {}",
+                kind_str,
+                normalize_node_id(&self.id),
+                self.title.trim()
+            ),
+            format!("- tags: [{tags_rendered}]"),
+            format!("- derived_from: [{df_rendered}]"),
+            format!("- content: \"{}\"", escape_yaml_str(self.content.trim())),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParsedPrinciplesDoc {
     pub frontmatter: PrinciplesFrontmatter,
     pub principles: Vec<PrincipleItem>,
 }
 
-/// Splits a markdown document into `(frontmatter_yaml, body_start_line_1_indexed, body_str)`.
+/// Tracks fenced code blocks (` ``` ` / `~~~`) and HTML comments (`<!-- ... -->`) so example
+/// snippets inside Markdown prose are never parsed as causal nodes.
+#[derive(Debug, Default)]
+struct FenceScanner {
+    active_fence: Option<(char, usize)>,
+    in_html_comment: bool,
+}
+
+impl FenceScanner {
+    fn should_skip_line(&mut self, line: &str) -> bool {
+        let trimmed = line.trim_start();
+
+        if let Some((fence_ch, min_len)) = self.active_fence {
+            let run = trimmed.chars().take_while(|&c| c == fence_ch).count();
+            if run >= min_len && trimmed[run..].trim().is_empty() {
+                self.active_fence = None;
+            }
+            return true;
+        }
+
+        if self.in_html_comment {
+            if trimmed.contains("-->") {
+                self.in_html_comment = false;
+            }
+            return true;
+        }
+
+        for fence_ch in ['`', '~'] {
+            let run = trimmed.chars().take_while(|&c| c == fence_ch).count();
+            if run >= 3 {
+                self.active_fence = Some((fence_ch, run));
+                return true;
+            }
+        }
+
+        if let Some(after_open) = trimmed.strip_prefix("<!--") {
+            if !after_open.contains("-->") {
+                self.in_html_comment = true;
+            }
+            return true;
+        }
+
+        false
+    }
+}
+
 fn split_frontmatter(raw: &str) -> Result<(&str, usize, &str)> {
     let trimmed = raw.trim_start_matches('\u{feff}');
     if !trimmed.starts_with("---") {
@@ -479,7 +586,6 @@ fn split_frontmatter(raw: &str) -> Result<(&str, usize, &str)> {
             message: "Invalid YAML frontmatter opening line".to_string(),
         })?;
 
-    // Find closing `\n---`
     let mut search_offset = 0;
     while let Some(pos) = after_open[search_offset..].find("\n---") {
         let idx = search_offset + pos;
@@ -503,45 +609,63 @@ fn split_frontmatter(raw: &str) -> Result<(&str, usize, &str)> {
 }
 
 /// Parses a `cases/*.md` file into `ParsedCaseDoc`.
+/// Tolerant by design: fenced code blocks, HTML comments, GFM task lists (`- [ ]` / `- [x]`),
+/// and malformed node lines are treated as prose rather than failing the document.
 pub fn parse_case_markdown(raw: &str) -> Result<ParsedCaseDoc> {
     let (yaml_str, body_start_line, body) = split_frontmatter(raw)?;
     let frontmatter: CaseFrontmatter = serde_yaml::from_str(yaml_str)?;
 
     let mut nodes: Vec<AstNode> = Vec::new();
     let mut current_section: Option<String> = None;
+    let mut scanner = FenceScanner::default();
+    let mut last_line_was_node_block = false;
 
     for (idx, line) in body.lines().enumerate() {
         let line_no = body_start_line + idx;
+        if scanner.should_skip_line(line) {
+            last_line_was_node_block = false;
+            continue;
+        }
         let trimmed_end = line.trim_end();
 
         if let Some(heading) = trimmed_end.strip_prefix("## ") {
             current_section = Some(heading.trim().to_string());
+            last_line_was_node_block = false;
             continue;
         }
 
-        // Check for top-level semantic node `- [<type>] #<id> ...`
         if trimmed_end.starts_with("- [") {
             if let Some(node) =
-                parse_node_declaration_line(trimmed_end, current_section.clone(), line_no)?
+                parse_node_declaration_line(trimmed_end, current_section.clone(), line_no)
             {
                 nodes.push(node);
+                last_line_was_node_block = true;
                 continue;
             }
+            last_line_was_node_block = false;
+            continue;
         }
 
-        // Check for 2-space indented inline edge or @source declaration `  - ...`
-        if (trimmed_end.starts_with("  - ") || trimmed_end.starts_with("\t- ")) && !nodes.is_empty()
+        if (trimmed_end.starts_with("  - ") || trimmed_end.starts_with("\t- "))
+            && last_line_was_node_block
+            && !nodes.is_empty()
         {
             let trimmed_start = trimmed_end.trim_start();
-            if let Some(edge_group) = parse_inline_edge_line(trimmed_start)? {
+            if let Some(edge_group) = parse_inline_edge_line(trimmed_start) {
                 if let Some(last_node) = nodes.last_mut() {
                     last_node.edge_groups.push(edge_group);
                 }
+                continue;
             } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
                 if let Some(last_node) = nodes.last_mut() {
                     last_node.sources.push(source_ref);
                 }
+                continue;
             }
+        }
+
+        if !trimmed_end.is_empty() {
+            last_line_was_node_block = false;
         }
     }
 
@@ -552,42 +676,55 @@ fn parse_node_declaration_line(
     line: &str,
     section_heading: Option<String>,
     line_number: usize,
-) -> Result<Option<AstNode>> {
-    let rest = match line.strip_prefix("- [") {
-        Some(r) => r,
-        None => return Ok(None),
-    };
-    let close_bracket = match rest.find(']') {
-        Some(p) => p,
-        None => return Ok(None),
-    };
-    let node_type = rest[..close_bracket].trim().to_ascii_lowercase();
-    let mut cursor = rest[close_bracket + 1..].trim_start();
+) -> Option<AstNode> {
+    let rest = line.strip_prefix("- [")?;
+    let close_bracket = rest.find(']')?;
+    let raw_bracket = &rest[..close_bracket];
 
+    // GFM task-list checkboxes (`- [ ]`, `- [x]`, `- [X]`) are never causal nodes.
+    if matches!(raw_bracket, " " | "x" | "X") {
+        return None;
+    }
+
+    let kind = normalize_kind(raw_bracket);
+    let kind_chars = kind.chars().count();
+    if kind.is_empty() || kind_chars > 24 || kind.contains('[') {
+        return None;
+    }
+
+    let mut cursor = rest[close_bracket + 1..].trim_start();
     if !cursor.starts_with('#') {
-        return Ok(None);
+        return None;
     }
     let id_end = cursor.find(char::is_whitespace).unwrap_or(cursor.len());
     let id = normalize_node_id(&cursor[1..id_end]);
-    if id.is_empty() {
-        return Err(KeystaveError::AstParse {
-            line: line_number,
-            message: "Empty node ID after `#`".to_string(),
-        });
+    if !is_valid_node_id(&id) {
+        return None;
     }
     cursor = cursor[id_end..].trim_start();
 
     let mut event_time: Option<String> = None;
     let mut entities: Vec<String> = Vec::new();
     let mut is_folded = false;
+    let mut maturity: Option<NodeMaturity> = None;
     let mut recorded_at: Option<String> = None;
     let mut invalidated_at: Option<String> = None;
     let mut revalidated_at: Option<String> = None;
     let mut status = NodeStatus::Active;
 
-    // Loop over leading `@...` tokens and `(...)` modifier groups
     loop {
         cursor = cursor.trim_start();
+        if let Some(after_at_bracket) = cursor.strip_prefix("@[") {
+            if let Some(end_bracket) = after_at_bracket.find(']') {
+                let ent_val = after_at_bracket[..end_bracket].trim();
+                if !ent_val.is_empty() {
+                    entities.push(ent_val.to_string());
+                    cursor = &after_at_bracket[end_bracket + 1..];
+                    continue;
+                }
+            }
+        }
+
         if cursor.starts_with('@') {
             let token_end = cursor.find(char::is_whitespace).unwrap_or(cursor.len());
             let val = &cursor[1..token_end];
@@ -609,6 +746,7 @@ fn parse_node_declaration_line(
                 if try_parse_modifiers(
                     inside,
                     &mut is_folded,
+                    &mut maturity,
                     &mut recorded_at,
                     &mut invalidated_at,
                     &mut revalidated_at,
@@ -625,12 +763,13 @@ fn parse_node_declaration_line(
 
     let content = cursor.trim().to_string();
 
-    Ok(Some(AstNode {
+    Some(AstNode {
         id,
-        node_type,
+        kind,
         event_time,
         entities,
         is_folded,
+        maturity,
         recorded_at,
         invalidated_at,
         revalidated_at,
@@ -640,12 +779,13 @@ fn parse_node_declaration_line(
         line_number,
         edge_groups: Vec::new(),
         sources: Vec::new(),
-    }))
+    })
 }
 
 fn try_parse_modifiers(
     inside: &str,
     is_folded: &mut bool,
+    maturity: &mut Option<NodeMaturity>,
     recorded_at: &mut Option<String>,
     invalidated_at: &mut Option<String>,
     revalidated_at: &mut Option<String>,
@@ -657,6 +797,7 @@ fn try_parse_modifiers(
     }
 
     let mut temp_folded = *is_folded;
+    let mut temp_maturity = *maturity;
     let mut temp_recorded = recorded_at.clone();
     let mut temp_invalidated = invalidated_at.clone();
     let mut temp_revalidated = revalidated_at.clone();
@@ -665,6 +806,8 @@ fn try_parse_modifiers(
     for part in parts {
         if part.eq_ignore_ascii_case("folded") {
             temp_folded = true;
+        } else if let Some(mat) = NodeMaturity::parse_opt(part) {
+            temp_maturity = Some(mat);
         } else if part.eq_ignore_ascii_case("stale") {
             if temp_status != NodeStatus::Falsified {
                 temp_status = NodeStatus::Stale;
@@ -710,6 +853,7 @@ fn try_parse_modifiers(
     }
 
     *is_folded = temp_folded;
+    *maturity = temp_maturity;
     *recorded_at = temp_recorded;
     *invalidated_at = temp_invalidated;
     *revalidated_at = temp_revalidated;
@@ -717,11 +861,8 @@ fn try_parse_modifiers(
     true
 }
 
-fn parse_inline_edge_line(trimmed: &str) -> Result<Option<InlineEdgeGroup>> {
-    let body = match trimmed.strip_prefix("- ") {
-        Some(b) => b.trim(),
-        None => return Ok(None),
-    };
+fn parse_inline_edge_line(trimmed: &str) -> Option<InlineEdgeGroup> {
+    let body = trimmed.strip_prefix("- ")?.trim();
 
     let (relation, targets_str) = if let Some(r) = body.strip_prefix("<- causes:") {
         (EdgeRelation::Causes, r)
@@ -733,26 +874,25 @@ fn parse_inline_edge_line(trimmed: &str) -> Result<Option<InlineEdgeGroup>> {
         (EdgeRelation::Links, r)
     } else if let Some(r) = body.strip_prefix("! falsifies:") {
         (EdgeRelation::Falsifies, r)
-    } else if let Some(r) = body.strip_prefix("! supersedes:") {
-        (EdgeRelation::Supersedes, r)
     } else {
-        return Ok(None);
+        let r = body.strip_prefix("! supersedes:")?;
+        (EdgeRelation::Supersedes, r)
     };
 
     let target_ids: Vec<String> = targets_str
         .split(',')
         .map(normalize_node_id)
-        .filter(|s| !s.is_empty())
+        .filter(|s| is_valid_node_id(s))
         .collect();
 
     if target_ids.is_empty() {
-        return Ok(None);
+        return None;
     }
 
-    Ok(Some(InlineEdgeGroup {
+    Some(InlineEdgeGroup {
         relation,
         target_ids,
-    }))
+    })
 }
 
 fn parse_inline_source_line(trimmed: &str) -> Option<String> {
@@ -775,34 +915,39 @@ pub fn parse_principles_markdown(raw: &str) -> Result<ParsedPrinciplesDoc> {
 
     let mut principles: Vec<PrincipleItem> = Vec::new();
     let mut current: Option<PrincipleItem> = None;
+    let mut scanner = FenceScanner::default();
 
     for (idx, line) in body.lines().enumerate() {
         let line_no = body_start_line + idx;
+        if scanner.should_skip_line(line) {
+            continue;
+        }
         let trimmed = line.trim();
 
-        // Check `## [principle] #prin-001 Title`
         if let Some(rest) = trimmed.strip_prefix("## [") {
             if let Some(prev) = current.take() {
                 principles.push(prev);
             }
             if let Some(close_bracket) = rest.find(']') {
-                let node_type = rest[..close_bracket].trim().to_ascii_lowercase();
+                let kind = normalize_kind(&rest[..close_bracket]);
                 let after_type = rest[close_bracket + 1..].trim_start();
                 if let Some(after_hash) = after_type.strip_prefix('#') {
                     let id_end = after_hash
                         .find(char::is_whitespace)
                         .unwrap_or(after_hash.len());
                     let id = normalize_node_id(&after_hash[..id_end]);
-                    let title = after_hash[id_end..].trim().to_string();
-                    current = Some(PrincipleItem {
-                        id,
-                        node_type,
-                        title,
-                        tags: Vec::new(),
-                        derived_from: Vec::new(),
-                        content: String::new(),
-                        line_number: line_no,
-                    });
+                    if is_valid_node_id(&id) {
+                        let title = after_hash[id_end..].trim().to_string();
+                        current = Some(PrincipleItem {
+                            id,
+                            kind,
+                            title,
+                            tags: Vec::new(),
+                            derived_from: Vec::new(),
+                            content: String::new(),
+                            line_number: line_no,
+                        });
+                    }
                 }
             }
             continue;
@@ -833,10 +978,94 @@ pub fn parse_principles_markdown(raw: &str) -> Result<ParsedPrinciplesDoc> {
     })
 }
 
+/// Losslessly weaves new or updated `PrincipleItem` entries into a `principles/*.md` document.
+pub fn weave_upsert_into_principles_markdown(
+    existing_raw: Option<&str>,
+    principles_set: &str,
+    items: &[PrincipleItem],
+) -> Result<String> {
+    if let Some(raw) = existing_raw {
+        let (orig_yaml, _, body) = split_frontmatter(raw)?;
+        let mut body_lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
+
+        for item in items {
+            let target_id = normalize_node_id(&item.id);
+            if let Some((start_idx, end_idx)) = find_principle_span(&body_lines, &target_id) {
+                body_lines.splice(start_idx..end_idx, item.to_markdown_lines());
+            } else {
+                if !body_lines
+                    .last()
+                    .map(|l| l.trim().is_empty())
+                    .unwrap_or(true)
+                {
+                    body_lines.push(String::new());
+                }
+                body_lines.extend(item.to_markdown_lines());
+            }
+        }
+
+        let mut out = format!("---\n{orig_yaml}\n---\n{}", body_lines.join("\n"));
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        Ok(out)
+    } else {
+        let mut lines = vec![
+            "---".to_string(),
+            format!("principles_set: \"{}\"", escape_yaml_str(principles_set)),
+            "---".to_string(),
+            String::new(),
+            "# 核心经验与决策原则库".to_string(),
+        ];
+        for item in items {
+            lines.push(String::new());
+            lines.extend(item.to_markdown_lines());
+        }
+        let mut out = lines.join("\n");
+        out.push('\n');
+        Ok(out)
+    }
+}
+
+fn find_principle_span(lines: &[String], target_id: &str) -> Option<(usize, usize)> {
+    let mut scanner = FenceScanner::default();
+    let mut match_start: Option<usize> = None;
+
+    for (idx, line) in lines.iter().enumerate() {
+        if scanner.should_skip_line(line) {
+            continue;
+        }
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("## [") {
+            if let Some(start) = match_start {
+                let mut end = idx;
+                while end > start && lines[end - 1].trim().is_empty() {
+                    end -= 1;
+                }
+                return Some((start, end));
+            }
+            if let Some(close_bracket) = rest.find(']') {
+                let after_type = rest[close_bracket + 1..].trim_start();
+                if let Some(after_hash) = after_type.strip_prefix('#') {
+                    let id_end = after_hash
+                        .find(char::is_whitespace)
+                        .unwrap_or(after_hash.len());
+                    if normalize_node_id(&after_hash[..id_end]) == target_id {
+                        match_start = Some(idx);
+                    }
+                }
+            }
+        } else if trimmed.starts_with("# ") && match_start.is_some() {
+            return match_start.map(|s| (s, idx));
+        }
+    }
+
+    match_start.map(|s| (s, lines.len()))
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CaseMetaPatch {
     pub title: Option<String>,
-    pub mode: Option<String>,
     pub track: Option<String>,
     pub tags: Option<Vec<String>>,
     pub status: Option<String>,
@@ -846,13 +1075,16 @@ pub struct CaseMetaPatch {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpsertNodeInput {
     pub id: String,
-    pub node_type: String,
+    #[serde(alias = "node_type")]
+    pub kind: String,
     #[serde(default)]
     pub event_time: Option<String>,
     #[serde(default)]
     pub entities: Vec<String>,
     #[serde(default)]
     pub is_folded: Option<bool>,
+    #[serde(default)]
+    pub maturity: Option<NodeMaturity>,
     #[serde(default)]
     pub recorded_at: Option<String>,
     #[serde(default)]
@@ -876,7 +1108,11 @@ pub struct UpsertNodeInput {
 }
 
 impl UpsertNodeInput {
-    pub fn into_ast_node(self, default_folded: bool, section_heading: Option<String>) -> AstNode {
+    pub fn into_ast_node(
+        self,
+        default_maturity: NodeMaturity,
+        section_heading: Option<String>,
+    ) -> AstNode {
         let mut edge_groups = Vec::new();
         if !self.causes.is_empty() {
             edge_groups.push(InlineEdgeGroup {
@@ -945,12 +1181,15 @@ impl UpsertNodeInput {
             NodeStatus::Active
         };
 
+        let explicit_maturity = self.maturity.filter(|&m| m != default_maturity);
+
         AstNode {
             id: normalize_node_id(&self.id),
-            node_type: self.node_type.to_ascii_lowercase(),
+            kind: normalize_kind(&self.kind),
             event_time: self.event_time,
             entities: self.entities,
-            is_folded: self.is_folded.unwrap_or(default_folded),
+            is_folded: self.is_folded.unwrap_or(false),
+            maturity: explicit_maturity,
             recorded_at: self.recorded_at,
             invalidated_at: self.invalidated_at,
             revalidated_at: None,
@@ -965,14 +1204,12 @@ impl UpsertNodeInput {
 }
 
 /// Losslessly weaves new or updated `AstNode`s into an existing (or newly created) case Markdown string.
-/// Preserves existing frontmatter formatting (unless patched), headings, comments, and 2-space indentation.
 pub fn weave_upsert_into_case_markdown(
     existing_raw: Option<&str>,
     case_id: &str,
     meta_patch: Option<&CaseMetaPatch>,
     section_heading: Option<&str>,
     nodes_to_upsert: &[AstNode],
-    default_mode: &str,
 ) -> Result<String> {
     let normalized_section = section_heading.map(|s| s.trim().trim_start_matches('#').trim());
 
@@ -983,10 +1220,6 @@ pub fn weave_upsert_into_case_markdown(
         if let Some(patch) = meta_patch {
             if let Some(ref title) = patch.title {
                 fm.title = title.clone();
-                fm_dirty = true;
-            }
-            if let Some(ref mode) = patch.mode {
-                fm.mode = mode.clone();
                 fm_dirty = true;
             }
             if let Some(ref track) = patch.track {
@@ -1017,16 +1250,16 @@ pub fn weave_upsert_into_case_markdown(
         let mut body_lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
         let mut remaining_new_nodes: Vec<&AstNode> = Vec::new();
 
-        // First update any nodes whose #id already exists in the document
         for node in nodes_to_upsert {
             let target_id = normalize_node_id(&node.id);
             if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &target_id) {
                 let mut merged_node = node.clone();
-                if merged_node.sources.is_empty() {
-                    if let Ok(Some(existing_node)) =
-                        parse_node_block(&body_lines[start_idx..end_idx])
-                    {
+                if let Some(existing_node) = parse_node_block(&body_lines[start_idx..end_idx]) {
+                    if merged_node.sources.is_empty() {
                         merged_node.sources = existing_node.sources;
+                    }
+                    if merged_node.maturity.is_none() {
+                        merged_node.maturity = existing_node.maturity;
                     }
                 }
                 let replacement = merged_node.to_markdown_lines();
@@ -1036,7 +1269,6 @@ pub fn weave_upsert_into_case_markdown(
             }
         }
 
-        // Next insert remaining new nodes under `normalized_section` (or at the end of the file)
         if !remaining_new_nodes.is_empty() {
             let mut rendered_new_lines: Vec<String> = Vec::new();
             for node in remaining_new_nodes {
@@ -1068,13 +1300,9 @@ pub fn weave_upsert_into_case_markdown(
         }
         Ok(out)
     } else {
-        // Creating a brand new case markdown file
         let title = meta_patch
             .and_then(|p| p.title.clone())
             .unwrap_or_else(|| case_id.to_string());
-        let mode = meta_patch
-            .and_then(|p| p.mode.clone())
-            .unwrap_or_else(|| default_mode.to_string());
         let track = meta_patch
             .and_then(|p| p.track.clone())
             .unwrap_or_else(default_track);
@@ -1089,11 +1317,11 @@ pub fn weave_upsert_into_case_markdown(
         let fm = CaseFrontmatter {
             case_id: case_id.to_string(),
             title: title.clone(),
-            mode,
             track,
             tags,
             status,
             summary,
+            extra: BTreeMap::new(),
         };
 
         let sec_title = normalized_section
@@ -1116,8 +1344,52 @@ pub fn weave_upsert_into_case_markdown(
     }
 }
 
-/// Losslessly weaves non-destructive invalidation `(falsified @date)`, optional `! falsifies` edge,
-/// and downstream `(stale)` status modifiers into an existing case Markdown document.
+/// Removes a node by ID from a case Markdown document and optionally rewrites incoming edges pointing
+/// to `removed_id` so they point to `replacement_target_id` instead (used by principle promotion).
+pub fn remove_or_redirect_node_in_case_markdown(
+    existing_raw: &str,
+    removed_id: &str,
+    replacement_target_id: Option<&str>,
+) -> Result<String> {
+    let (orig_yaml, _, body) = split_frontmatter(existing_raw)?;
+    let mut body_lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
+    let norm_removed = normalize_node_id(removed_id);
+
+    if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &norm_removed) {
+        body_lines.drain(start_idx..end_idx);
+    }
+
+    if let Some(new_target_raw) = replacement_target_id {
+        let norm_new = normalize_node_id(new_target_raw);
+        // Rewrite remaining nodes that referenced `norm_removed`
+        let parsed_after =
+            parse_case_markdown(&format!("---\n{orig_yaml}\n---\n{}", body_lines.join("\n")))?;
+        for node in parsed_after.nodes {
+            let mut changed = false;
+            let mut updated_node = node.clone();
+            for eg in &mut updated_node.edge_groups {
+                for tid in &mut eg.target_ids {
+                    if normalize_node_id(tid) == norm_removed {
+                        *tid = norm_new.clone();
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                if let Some((s, e)) = find_node_line_span(&body_lines, &updated_node.id) {
+                    body_lines.splice(s..e, updated_node.to_markdown_lines());
+                }
+            }
+        }
+    }
+
+    let mut out = format!("---\n{orig_yaml}\n---\n{}", body_lines.join("\n"));
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 pub fn weave_invalidation_into_case_markdown(
     existing_raw: &str,
     target_node_id: &str,
@@ -1134,9 +1406,8 @@ pub fn weave_invalidation_into_case_markdown(
         .map(|s| normalize_node_id(s))
         .collect();
 
-    // 1. Update target_node_id to falsified @invalidated_at
     if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &norm_target) {
-        if let Some(mut node) = parse_node_block(&body_lines[start_idx..end_idx])? {
+        if let Some(mut node) = parse_node_block(&body_lines[start_idx..end_idx]) {
             node.status = NodeStatus::Falsified;
             node.invalidated_at = Some(invalidated_at.trim().trim_start_matches('@').to_string());
             node.revalidated_at = None;
@@ -1145,12 +1416,11 @@ pub fn weave_invalidation_into_case_markdown(
         }
     }
 
-    // 2. If falsified_by_node_id is in this document, ensure it has `  - ! falsifies: #target`
     if let Some(by_raw) = falsified_by_node_id {
         let norm_by = normalize_node_id(by_raw);
         if !norm_by.is_empty() {
             if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &norm_by) {
-                if let Some(mut by_node) = parse_node_block(&body_lines[start_idx..end_idx])? {
+                if let Some(mut by_node) = parse_node_block(&body_lines[start_idx..end_idx]) {
                     let mut added = false;
                     for eg in &mut by_node.edge_groups {
                         if eg.relation == EdgeRelation::Falsifies {
@@ -1178,13 +1448,12 @@ pub fn weave_invalidation_into_case_markdown(
         }
     }
 
-    // 3. Mark any downstream stale nodes present in this document as `(stale)`
     for stale_id in &norm_stale {
         if stale_id == &norm_target {
             continue;
         }
         if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, stale_id) {
-            if let Some(mut stale_node) = parse_node_block(&body_lines[start_idx..end_idx])? {
+            if let Some(mut stale_node) = parse_node_block(&body_lines[start_idx..end_idx]) {
                 if stale_node.status == NodeStatus::Active {
                     stale_node.status = NodeStatus::Stale;
                     stale_node.revalidated_at = None;
@@ -1202,8 +1471,6 @@ pub fn weave_invalidation_into_case_markdown(
     Ok(out)
 }
 
-/// Losslessly weaves `(revalidated @date)` onto `target_node_id` (clearing `(stale)`)
-/// and clears `(stale)` on any `cleared_downstream_ids` that are no longer stale after revalidation.
 pub fn weave_revalidation_into_case_markdown(
     existing_raw: &str,
     target_node_id: &str,
@@ -1217,7 +1484,7 @@ pub fn weave_revalidation_into_case_markdown(
     let clean_date = revalidated_at.trim().trim_start_matches('@').to_string();
 
     if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &norm_target) {
-        if let Some(mut node) = parse_node_block(&body_lines[start_idx..end_idx])? {
+        if let Some(mut node) = parse_node_block(&body_lines[start_idx..end_idx]) {
             node.status = NodeStatus::Active;
             node.invalidated_at = None;
             node.revalidated_at = Some(clean_date);
@@ -1232,7 +1499,7 @@ pub fn weave_revalidation_into_case_markdown(
             continue;
         }
         if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &norm_cid) {
-            if let Some(mut child_node) = parse_node_block(&body_lines[start_idx..end_idx])? {
+            if let Some(mut child_node) = parse_node_block(&body_lines[start_idx..end_idx]) {
                 if child_node.status == NodeStatus::Stale {
                     child_node.status = NodeStatus::Active;
                     let replaced = child_node.to_markdown_lines();
@@ -1249,33 +1516,34 @@ pub fn weave_revalidation_into_case_markdown(
     Ok(out)
 }
 
-fn parse_node_block(block_lines: &[String]) -> Result<Option<AstNode>> {
+fn parse_node_block(block_lines: &[String]) -> Option<AstNode> {
     if block_lines.is_empty() {
-        return Ok(None);
+        return None;
     }
-    let mut node = match parse_node_declaration_line(block_lines[0].trim_end(), None, 1)? {
-        Some(n) => n,
-        None => return Ok(None),
-    };
+    let mut node = parse_node_declaration_line(block_lines[0].trim_end(), None, 1)?;
     for line in &block_lines[1..] {
         let trimmed = line.trim_end();
         if trimmed.starts_with("  - ") || trimmed.starts_with("\t- ") {
             let trimmed_start = trimmed.trim_start();
-            if let Some(eg) = parse_inline_edge_line(trimmed_start)? {
+            if let Some(eg) = parse_inline_edge_line(trimmed_start) {
                 node.edge_groups.push(eg);
             } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
                 node.sources.push(source_ref);
             }
         }
     }
-    Ok(Some(node))
+    Some(node)
 }
 
 fn find_node_line_span(lines: &[String], target_id: &str) -> Option<(usize, usize)> {
+    let mut scanner = FenceScanner::default();
     for (idx, line) in lines.iter().enumerate() {
+        if scanner.should_skip_line(line) {
+            continue;
+        }
         let trimmed = line.trim_end();
         if trimmed.starts_with("- [") {
-            if let Ok(Some(node)) = parse_node_declaration_line(trimmed, None, idx + 1) {
+            if let Some(node) = parse_node_declaration_line(trimmed, None, idx + 1) {
                 if node.id == target_id {
                     let mut end_idx = idx + 1;
                     while end_idx < lines.len() {
@@ -1297,8 +1565,15 @@ fn find_node_line_span(lines: &[String], target_id: &str) -> Option<(usize, usiz
 fn find_section_insert_index(lines: &[String], section_title: &str) -> Option<usize> {
     let mut in_target_section = false;
     let mut last_non_empty_in_section = 0;
+    let mut scanner = FenceScanner::default();
 
     for (idx, line) in lines.iter().enumerate() {
+        if scanner.should_skip_line(line) {
+            if in_target_section {
+                last_non_empty_in_section = idx + 1;
+            }
+            continue;
+        }
         let trimmed = line.trim_end();
         if let Some(h) = trimmed.strip_prefix("## ") {
             if in_target_section {
@@ -1360,11 +1635,10 @@ mod section_date_tests {
 
     #[test]
     fn inherits_section_date_without_mutating_markdown_round_trip() {
-        let raw = "---\ncase_id: \"c-1\"\ntitle: \"Case 1\"\nmode: \"decision_os\"\ntrack: \"main\"\ntags: []\nstatus: \"active\"\nsummary: \"\"\n---\n\n## 2026-04-12 阶段复盘\n- [fact] #f-101 @SearchService 未显式写日期的节点自动继承章节日期\n- [decision] #d-201 @2026-04-15 @SearchService 显式写了日期的节点优先使用行内日期\n## 未归档思考\n- [idea] #i-301 无日期章节下的节点保持未标注时间\n";
+        let raw = "---\ncase_id: \"c-1\"\ntitle: \"Case 1\"\ntrack: \"main\"\ntags: []\nstatus: \"active\"\nsummary: \"\"\n---\n\n## 2026-04-12 阶段复盘\n- [fact] #f-101 @SearchService 未显式写日期的节点自动继承章节日期\n- [decision] #d-201 @2026-04-15 @SearchService 显式写了日期的节点优先使用行内日期\n## 未归档思考\n- [idea] #i-301 无日期章节下的节点保持未标注时间\n";
         let parsed = parse_case_markdown(raw).unwrap();
         assert_eq!(parsed.nodes.len(), 3);
 
-        // Node 0: no inline @date -> raw `event_time` is None, `effective_event_time()` inherits `2026-04-12`
         assert_eq!(parsed.nodes[0].event_time, None);
         assert_eq!(
             parsed.nodes[0].effective_event_time(),
@@ -1375,13 +1649,45 @@ mod section_date_tests {
             vec!["- [fact] #f-101 @SearchService 未显式写日期的节点自动继承章节日期".to_string()]
         );
 
-        // Node 1: explicit @2026-04-15 overrides section heading `2026-04-12`
         assert_eq!(
             parsed.nodes[1].effective_event_time(),
             Some("2026-04-15".to_string())
         );
-
-        // Node 2: undated section and no inline @date -> stays None
         assert_eq!(parsed.nodes[2].effective_event_time(), None);
+    }
+
+    #[test]
+    fn skips_code_fences_task_lists_and_malformed_lines_and_parses_bracketed_entities() {
+        let raw = r#"---
+case_id: "c-tol"
+title: "Tolerance"
+---
+
+```markdown
+- [fact] #fake-in-fence Should be ignored
+```
+
+<!--
+- [fact] #fake-in-comment Should be ignored
+-->
+
+- [ ] #123 GFM unchecked task list
+- [x] #456 GFM checked task list
+- [note] # Heading-like space after hash does not fail parse
+- [fact] #real-01 @2026-06-01 @[New York] (settled) Valid node with spaced entity
+"#;
+        let parsed = parse_case_markdown(raw).expect("tolerant parse succeeds");
+        assert_eq!(parsed.nodes.len(), 1);
+        let n = &parsed.nodes[0];
+        assert_eq!(n.id, "real-01");
+        assert_eq!(n.entities, vec!["New York".to_string()]);
+        assert_eq!(n.maturity, Some(NodeMaturity::Settled));
+        assert_eq!(
+            n.to_markdown_lines(),
+            vec![
+                "- [fact] #real-01 @2026-06-01 @[New York] (settled) Valid node with spaced entity"
+                    .to_string()
+            ]
+        );
     }
 }

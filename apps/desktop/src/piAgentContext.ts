@@ -11,7 +11,9 @@
 
 interface CanvasNode {
   node_id: string;
-  node_type: string;
+  kind: string;
+  class?: string;
+  maturity?: string;
   status: string;
   event_time: string | null;
   content: string;
@@ -55,7 +57,14 @@ function quoteVaultText(text: string, max = MAX_NODE_CHARS): string {
 }
 
 function describeNode(node: CanvasNode): string {
-  const facts = [node.node_type, node.status, node.event_time ? `@${node.event_time}` : ""].filter(Boolean);
+  const tag =
+    node.class && node.class !== node.kind ? `${node.kind}:${node.class}` : node.kind;
+  const facts = [
+    tag,
+    node.maturity && node.maturity !== "working" ? node.maturity : "",
+    node.status,
+    node.event_time ? `@${node.event_time}` : "",
+  ].filter(Boolean);
   return `#${cleanId(node.node_id)} [${facts.join(", ")}] ${quoteVaultText(node.content)}`;
 }
 

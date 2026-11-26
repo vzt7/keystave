@@ -31,9 +31,15 @@ describe("layer archetypes", () => {
     assert.equal(selectNodeMeshArchetype("hex_prism", 5), "principle_keystone");
   });
 
-  it("fall back to the layer for a shape a custom mode invents", () => {
+  it("fall back to semantic class or rank for a shape a custom mode invents", () => {
     assert.deepEqual(
-      [1, 2, 3, 4, 5, 9].map((layer) => selectNodeMeshArchetype("torus", layer)),
+      (["evidence", "claim", "question", "decision", "principle"] as const).map((cls) =>
+        selectNodeMeshArchetype("torus", cls),
+      ),
+      ["fact_ashlar", "note_prism", "idea_capsule", "decision_stave", "principle_keystone"],
+    );
+    assert.deepEqual(
+      [1, 2, 3, 4, 6, 9].map((rank) => selectNodeMeshArchetype("torus", rank)),
       ["fact_ashlar", "note_prism", "idea_capsule", "decision_stave", "principle_keystone", "principle_keystone"],
     );
     assert.equal(selectNodeMeshArchetype("", 0), "fact_ashlar");

@@ -46,12 +46,17 @@
 
 Node colors, 3D silhouettes, and edge line styles carry identical meaning across every canvas theme and across both WebGL2 and Canvas 2D renderers; themes change only ground, materials, pedestals, and wire texture.
 
-### 3.1 Cognitive Layer & Status Colors
+### 3.1 Semantic Class Colors & 2D Badge Differentiation
 
-- `statusAccentColor(status, branchId, mainlineAccentHex, layerOrType?)` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` never branch on theme ID: `falsified` (`#F43F5E`), `stale` (`#F59E0B`), and what-if branch swatches win; active mainline nodes use fixed `COGNITIVE_LAYER_COLORS` (`resolveCognitiveLayerAccentColor`, `normalizeCognitiveLayerRank` clamping 1–5):
-  - Layer 1 `fact`: `#45BF82` (158°) · Layer 2 `note`: `#2DBED7` (212°) · Layer 4 `decision`: `#6D9DF5` (262°) · Layer 3 `idea`: `#C487E8` (312°) — OKLCH `L ≈ 0.72`, ≥ 30° apart and `ΔE_OK ≥ 0.15` from status colors.
-  - Layer 5 `principle`: `#EDE8D9` (primary ivory, never resembling `stale` amber).
-- `#canvas-help-popover` renders the canonical legend checked by `canvasSemanticColors.test.ts`.
+- `statusAccentColor(status, branchId, mainlineAccentHex, classOrKind?, inkMutedHex?)` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` never branch on theme ID: `falsified` (`#F43F5E`), `stale` (`#F59E0B`), and what-if branch swatches win; active mainline nodes use fixed `NODE_CLASS_COLORS` across 5 semantic hue families (`SEMANTIC_HUE_FAMILIES`, `resolveNodeClassAccentColor`, `normalizeNodeClass`):
+  - `observe` `#45BF82` (158°): `evidence` (solid badge) · `outcome` (bullseye badge)
+  - `reason` `#2DBED7` (212°): `claim` (solid badge)
+  - `inquire` `#C487E8` (312°): `question` (inner-dot ring badge)
+  - `act` `#6D9DF5` (262°): `option` (hollow ring badge) · `decision` (solid badge)
+  - `guide` `#EDE8D9` (ivory, never resembling `stale` amber): `principle` (solid badge) · `goal` (bullseye badge)
+  - `neutral` `ink.muted` (`#A09D96` default, never `#52525B`): `unclassified` (hollow ring badge)
+- `maturity: "draft"` softens 2D card alpha (`0.84×`) with a solid border (dashes remain exclusive to negative edges and what-if).
+- `#canvas-help-popover` renders the 8-class legend checked by `canvasSemanticColors.test.ts`.
 
 ### 3.2 Node Forms
 
@@ -87,4 +92,4 @@ Node colors, 3D silhouettes, and edge line styles carry identical meaning across
 ### 3.4 Plugin Marks & View Token Parity
 
 - Plugin `canvas.decorator` rings are always solid (dashes mean negative relations or what-if) and reserve status hues for actual node statuses (`resolveRiskRadarNodeDecoration`). In 3D, decorators style the caption pill border and up to `CAPTION_3D_MAX_DECORATOR_BADGES` (`2`) badges (`resolveCaption3DDecorations` in [`captionDecorations3d.ts`](../../apps/desktop/src/workbench/canvas/captionDecorations3d.ts)), never the sculpture base (which means `stale`), validated once per pass via `createNodeDecoratorResolver` ([PIT-27](../lessons/pitfalls.md)).
-- Custom `canvas.view` plugins consume `CanvasViewApi.getTokens()` (`buildCanvasViewTokens` in `viewHost.ts`), keeping layer colors, status accents, relation styles, branch palettes, and theme ink identical across built-in and plugin views.
+- Custom `canvas.view` plugins consume `CanvasViewApi.getTokens()` (`buildCanvasViewTokens` in `viewHost.ts`), keeping semantic `classes` colors, status accents, relation styles, branch palettes, and theme ink identical across built-in and plugin views.

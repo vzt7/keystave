@@ -8,8 +8,9 @@ import { BUILTIN_SCULPTURE_MODULES } from "../../sdf/sculptureModules.ts";
 import { BUILTIN_TERRITORY_MODULES } from "../../sdf/territoryModules.ts";
 import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 import {
-  COGNITIVE_LAYER_COLORS,
-  resolveCognitiveLayerAccentColor,
+  NODE_CLASS_COLORS,
+  SEMANTIC_HUE_FAMILIES,
+  resolveNodeClassAccentColor,
   statusAccentColor,
 } from "./drawPrimitives.ts";
 import {
@@ -66,41 +67,55 @@ const linearTripleToHex = (rgb: readonly number[]): string =>
     })
     .join("")}`;
 
-describe("cognitive layer colors", () => {
-  const layers = [1, 2, 3, 4, 5] as const;
+describe("semantic class & hue family colors", () => {
+  const chromaticFamilies = ["observe", "reason", "inquire", "act"] as const;
+  const classes = [
+    "evidence",
+    "claim",
+    "question",
+    "option",
+    "decision",
+    "outcome",
+    "goal",
+    "principle",
+  ] as const;
 
-  it("are fixed per layer and ignore the theme accent", () => {
-    for (const layer of layers) {
-      assert.equal(resolveCognitiveLayerAccentColor(layer), COGNITIVE_LAYER_COLORS[layer]);
+  it("are fixed per semantic class and ignore the theme accent", () => {
+    for (const cls of classes) {
+      assert.equal(resolveNodeClassAccentColor(cls), NODE_CLASS_COLORS[cls]);
       for (const accent of ["#5AB8F5", "#8F7CFF", "#5CCB8F", "#E8E4DA"]) {
         assert.equal(
-          statusAccentColor("active", "main", accent, layer),
-          COGNITIVE_LAYER_COLORS[layer],
-          `layer ${layer} under accent ${accent}`,
+          statusAccentColor("active", "main", accent, cls),
+          NODE_CLASS_COLORS[cls],
+          `class ${cls} under accent ${accent}`,
         );
       }
     }
+    assert.equal(
+      statusAccentColor("active", "main", "#5AB8F5", "unclassified", "#A09D96"),
+      "#A09D96",
+      "unclassified uses ink.muted, never #52525B",
+    );
   });
 
-  it("stay at least 30° of hue apart and clear of the status colors", () => {
-    for (const a of layers) {
-      for (const b of layers) {
-        if (a >= b) continue;
-        const ca = COGNITIVE_LAYER_COLORS[a];
-        const cb = COGNITIVE_LAYER_COLORS[b];
-        assert.ok(hueGap(ca, cb) >= 30, `layers ${a} and ${b}: ${hueGap(ca, cb).toFixed(1)}° apart`);
-        assert.ok(deltaE(ca, cb) >= 0.08, `layers ${a} and ${b}: ΔE ${deltaE(ca, cb).toFixed(3)}`);
+  it("keep chromatic hue families at least 30° apart and clear of status colors", () => {
+    for (let i = 0; i < chromaticFamilies.length; i++) {
+      const ca = SEMANTIC_HUE_FAMILIES[chromaticFamilies[i]!];
+      for (let j = i + 1; j < chromaticFamilies.length; j++) {
+        const cb = SEMANTIC_HUE_FAMILIES[chromaticFamilies[j]!];
+        assert.ok(hueGap(ca, cb) >= 30, `${chromaticFamilies[i]} and ${chromaticFamilies[j]}: ${hueGap(ca, cb).toFixed(1)}° apart`);
+        assert.ok(deltaE(ca, cb) >= 0.08, `${chromaticFamilies[i]} and ${chromaticFamilies[j]}: ΔE ${deltaE(ca, cb).toFixed(3)}`);
       }
       for (const status of STATUS_COLORS) {
-        const color = COGNITIVE_LAYER_COLORS[a];
-        assert.ok(hueGap(color, status) >= 30, `layer ${a} vs ${status}: ${hueGap(color, status).toFixed(1)}°`);
-        assert.ok(deltaE(color, status) >= 0.15, `layer ${a} vs ${status}: ΔE ${deltaE(color, status).toFixed(3)}`);
+        assert.ok(hueGap(ca, status) >= 30, `${chromaticFamilies[i]} vs ${status}: ${hueGap(ca, status).toFixed(1)}°`);
+        assert.ok(deltaE(ca, status) >= 0.15, `${chromaticFamilies[i]} vs ${status}: ΔE ${deltaE(ca, status).toFixed(3)}`);
       }
     }
   });
 
-  it("draws principles in ivory, not in a gold that reads as stale", () => {
-    assert.ok(chroma(COGNITIVE_LAYER_COLORS[5]) <= 0.04, "Layer 5 is near-achromatic");
+  it("draws principle and goal in warm ivory, not in a gold that reads as stale", () => {
+    assert.ok(chroma(NODE_CLASS_COLORS.principle) <= 0.04, "principle is near-achromatic");
+    assert.ok(chroma(NODE_CLASS_COLORS.goal) <= 0.04, "goal is near-achromatic");
   });
 
   it("keeps principle territory trim clear of the stale amber in every slab module", () => {
@@ -171,7 +186,7 @@ describe("calm canvas background", () => {
 });
 
 describe("edge status hue", () => {
-  const fact = COGNITIVE_LAYER_COLORS[1];
+  const fact = NODE_CLASS_COLORS.evidence;
 
   it("holds a status color near its own endpoint only", () => {
     const toStale = resolveEdgeEndpointColors({
@@ -209,7 +224,7 @@ describe("edge status hue", () => {
     const neither = resolveEdgeEndpointColors({
       mainlineAccentHex: "#5AB8F5",
       sourceAccentHex: fact,
-      targetAccentHex: COGNITIVE_LAYER_COLORS[4],
+      targetAccentHex: NODE_CLASS_COLORS.decision,
       sourceStatus: "active",
       targetStatus: "active",
     });
@@ -321,12 +336,23 @@ describe("canvas legend (#canvas-help-popover)", () => {
     html.indexOf('data-i18n="help.controlsTitle"'),
   );
 
-  it("shows each cognitive layer in its canvas color", () => {
-    for (const layer of [1, 2, 3, 4, 5] as const) {
-      const match = legend.match(new RegExp(`data-legend-layer="${layer}" style="background:(#[0-9A-Fa-f]{6})"`));
-      assert.ok(match, `layer ${layer} has a legend dot`);
-      assert.equal(match[1].toUpperCase(), COGNITIVE_LAYER_COLORS[layer]);
-      assert.ok(legend.includes(`"legend.layer${layer}"`), `layer ${layer} is labelled`);
+  it("shows each semantic class in its canvas color and badge style", () => {
+    for (const cls of [
+      "evidence",
+      "claim",
+      "question",
+      "option",
+      "decision",
+      "outcome",
+      "goal",
+      "principle",
+    ] as const) {
+      const match = legend.match(
+        new RegExp(`data-legend-class="${cls}" style="(?:background:|--legend-accent:)(#[0-9A-Fa-f]{6})"`),
+      );
+      assert.ok(match, `class ${cls} has a legend dot`);
+      assert.equal(match[1].toUpperCase(), NODE_CLASS_COLORS[cls]);
+      assert.ok(legend.includes(`"legend.class.${cls}"`), `class ${cls} is labelled`);
     }
   });
 
@@ -348,7 +374,11 @@ describe("canvas legend (#canvas-help-popover)", () => {
       return legend.slice(start, legend.indexOf("</svg>", start));
     };
     const stops = [...swatch("causes").matchAll(/stop-color="(#[0-9A-F]{6})"/g)].map((m) => m[1]);
-    assert.deepEqual(stops, [COGNITIVE_LAYER_COLORS[1], COGNITIVE_LAYER_COLORS[4]], "causes blends two layer colors");
+    assert.deepEqual(
+      stops,
+      [NODE_CLASS_COLORS.evidence, NODE_CLASS_COLORS.decision],
+      "causes blends two semantic class colors",
+    );
     assert.ok(swatch("depends_on").includes("stroke-dasharray"), "depends_on is dotted");
     assert.ok(swatch("falsifies").includes(`stroke="${FALSIFIED}"`));
     assert.ok(swatch("supersedes").includes(`stroke="${resolveEdgeRelationStyle("SUPERSEDES").fixedHex}"`));

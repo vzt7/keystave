@@ -629,15 +629,13 @@ pub fn register_project_in_home(ks_home: &Path, project_root: &Path) -> Result<P
     if (unique_id != summary.project_id || !meta_path.is_file())
         && canon_path.join(".keystave").is_dir()
     {
-        let meta = json!({
-            "project_id": unique_id,
-            "name": summary.name,
-            "mode": summary.mode,
-            "description": summary.description,
-        });
-        if let Ok(text) = serde_json::to_string_pretty(&meta) {
-            let _ = fs::write(&meta_path, format!("{text}\n"));
-        }
+        let _ = write_project_meta_preserving_extra(
+            &canon_path,
+            &unique_id,
+            &summary.name,
+            &summary.mode,
+            &summary.description,
+        );
     }
     summary.project_id = unique_id.clone();
     summary.root_path = canon_str.clone();
@@ -694,16 +692,13 @@ pub fn relocate_project_in_home(
     summary.root_path = canon_str.clone();
     summary.path_missing = false;
 
-    let meta_path = canon_path.join(".keystave").join("project.json");
-    let meta = json!({
-        "project_id": summary.project_id,
-        "name": summary.name,
-        "mode": summary.mode,
-        "description": summary.description,
-    });
-    if let Ok(text) = serde_json::to_string_pretty(&meta) {
-        let _ = fs::write(&meta_path, format!("{text}\n"));
-    }
+    let _ = write_project_meta_preserving_extra(
+        &canon_path,
+        &summary.project_id,
+        &summary.name,
+        &summary.mode,
+        &summary.description,
+    );
 
     entries[idx].path = canon_str;
     entries[idx].name = summary.name.clone();
@@ -800,6 +795,55 @@ pub fn try_resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -
 /// Convenience wrapper around [`try_resolve_default_workspace_vault_path`].
 pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Option<PathBuf> {
     try_resolve_default_workspace_vault_path(explicit_vault)
+}
+
+/// Writes `<project_root>/.keystave/project.json`, preserving unknown top-level keys from any
+/// existing JSON object and stamping `"keystave": { "format": PROJECT_FORMAT, "written_by": ... }`.
+/// Refuses to overwrite a file written by a newer `keystave.format` version.
+pub fn write_project_meta_preserving_extra(
+    project_root: &Path,
+    project_id: &str,
+    name: &str,
+    mode: &str,
+    description: &str,
+) -> Result<()> {
+    let ks_dir = project_root.join(".keystave");
+    fs::create_dir_all(&ks_dir)?;
+    let meta_path = ks_dir.join("project.json");
+    let mut obj = if let Ok(raw) = fs::read_to_string(&meta_path) {
+        serde_json::from_str::<serde_json::Map<String, Value>>(&raw).unwrap_or_default()
+    } else {
+        serde_json::Map::new()
+    };
+    let existing_format = obj
+        .get("keystave")
+        .and_then(|v| v.get("format"))
+        .and_then(Value::as_u64)
+        .unwrap_or(1) as u32;
+    if existing_format > crate::PROJECT_FORMAT {
+        anyhow::bail!(
+            "Refusing to overwrite project.json written by newer format {} (supported <= {})",
+            existing_format,
+            crate::PROJECT_FORMAT
+        );
+    }
+    let mut ks_meta = obj
+        .remove("keystave")
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .unwrap_or_default();
+    ks_meta.insert("format".to_string(), json!(crate::PROJECT_FORMAT));
+    ks_meta.insert("written_by".to_string(), json!(env!("CARGO_PKG_VERSION")));
+    obj.insert("keystave".to_string(), Value::Object(ks_meta));
+    obj.insert("project_id".to_string(), json!(project_id));
+    obj.insert("name".to_string(), json!(name));
+    obj.insert("mode".to_string(), json!(mode));
+    obj.insert("description".to_string(), json!(description));
+    let text = serde_json::to_string_pretty(&Value::Object(obj))?;
+    fs::write(&meta_path, format!("{text}\n"))?;
+    Ok(())
 }
 
 pub fn read_project_summary(
@@ -1481,6 +1525,8 @@ pub fn mcp_tool_definitions() -> Value {
                     "entities": { "type": "array", "items": { "type": "string" }, "description": "Optional @entity names to recall cross-case trajectories, e.g. ['老张', 'W女士']" },
                     "case_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by case IDs" },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by tags, e.g. ['partnership', 'equity']" },
+                    "classes": { "type": "array", "items": { "type": "string", "enum": ["evidence", "claim", "question", "option", "decision", "outcome", "goal", "principle", "unclassified"] }, "description": "Optional filter by semantic node classes" },
+                    "maturity": { "type": "array", "items": { "type": "string", "enum": ["draft", "working", "settled"] }, "description": "Optional filter by author-declared node maturity" },
                     "as_of_time": { "type": "string", "description": "Optional ISO-8601 cognitive time-travel timestamp to restore historical snapshot" },
                     "hop_depth": { "type": "integer", "default": 2, "description": "Number of causal hops to expand" },
                     "include_principles": { "type": "boolean", "default": true, "description": "Whether to automatically include matching principles from principles/*.md" }
@@ -1489,21 +1535,19 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "keystave_upsert",
-            "title": "Write nodes into a case",
-            "description": "Call when the user settles a decision or a root cause is confirmed, to record the conclusion with the nodes it rests on. Writes bi-temporal nodes (@time, @entity, polarized causal edges, @source citations) into cases/<case_id>.md and syncs SQLite in <5ms. An existing id is rewritten whole, so list its edges (a rewrite that would drop them is refused). With a what-if/* branch_id the nodes become sandbox steps in SQLite and no Markdown changes. Recorded in the mutation log (undoable).",
+            "title": "Write nodes or principles into the vault",
+            "description": "Call when the user settles a decision, confirms a root cause, or distills a reusable principle. Writes bi-temporal nodes (@time, @entity, polarized causal edges, @source citations) into cases/<case_id>.md and/or reusable principles into principles/<principles_file>.md, syncing SQLite in <5ms. An existing id is rewritten whole, so list its edges (a rewrite that would drop them is refused). With a what-if/* branch_id the nodes become sandbox steps in SQLite and no Markdown changes. Recorded in the mutation log (undoable).",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
-                "required": ["case_id", "nodes"],
                 "properties": {
                     "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
                     "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to write without switching)" },
-                    "case_id": { "type": "string", "description": "Target case ID (creates cases/<case_id>.md if missing)" },
+                    "case_id": { "type": "string", "description": "Target case ID (creates cases/<case_id>.md if missing; required when writing case nodes or promoting case nodes)" },
                     "case_meta": {
                         "type": "object",
                         "properties": {
                             "title": { "type": "string" },
-                            "mode": { "type": "string" },
                             "track": { "type": "string" },
                             "tags": { "type": "array", "items": { "type": "string" } },
                             "status": { "type": "string", "enum": ["active", "closed", "archived"] },
@@ -1516,10 +1560,11 @@ pub fn mcp_tool_definitions() -> Value {
                         "type": "array",
                         "items": {
                             "type": "object",
-                            "required": ["id", "node_type", "content"],
+                            "required": ["id", "kind", "content"],
                             "properties": {
                                 "id": { "type": "string" },
-                                "node_type": { "type": "string", "description": "fact, note, idea, decision, outcome, canon, scene, etc." },
+                                "kind": { "type": "string", "description": "Scenario kind tag from the project's active mode (e.g. fact, note, question, option, decision, outcome, goal, principle, or mode-defined localized tag)" },
+                                "maturity": { "type": "string", "enum": ["draft", "working", "settled"], "description": "Optional author-declared maturity (defaults from kind or 'working')" },
                                 "event_time": { "type": "string", "description": "ISO-8601 date the event happened" },
                                 "recorded_at": { "type": "string", "description": "ISO-8601 date the vault learned it. Omit it: a new node is recorded today and a rewritten one keeps its first date. Set it only when importing notes that were known earlier" },
                                 "entities": { "type": "array", "items": { "type": "string" } },
@@ -1534,6 +1579,28 @@ pub fn mcp_tool_definitions() -> Value {
                                 "sources": { "type": "array", "items": { "type": "string" }, "description": "Notes in the project's sources/ folder this node rests on, as sources/<file>.md#L<start>-L<end> (optionally followed by a quoted title). Cite code, logs or tests in content instead" }
                             }
                         }
+                    },
+                    "principles_file": { "type": "string", "default": "core-principles", "description": "Target principles file stem under principles/<stem>.md" },
+                    "principles": {
+                        "type": "array",
+                        "description": "Optional reusable principles to write directly into principles/<principles_file>.md",
+                        "items": {
+                            "type": "object",
+                            "required": ["id", "title", "content"],
+                            "properties": {
+                                "id": { "type": "string" },
+                                "kind": { "type": "string", "default": "principle" },
+                                "title": { "type": "string" },
+                                "content": { "type": "string" },
+                                "tags": { "type": "array", "items": { "type": "string" } },
+                                "derived_from": { "type": "array", "items": { "type": "string" } }
+                            }
+                        }
+                    },
+                    "promote_node_ids": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional case node IDs in case_id to promote into principles/<principles_file>.md (removing or redirecting edges in the case atomically)"
                     }
                 }
             }
@@ -1582,7 +1649,7 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_overview",
             "title": "Vault overview",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            "description": "Call when you do not yet know what the vault holds. Returns the overview: available projects (when scope is 'all'), active_project_id, mcp_project_scope, cases, tracks, top @entities, active/falsified/stale node counts, source_inventory (total/extracted/unextracted sources/ notes), and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
+            "description": "Call when you do not yet know what the vault holds. Returns the overview: available projects (when scope is 'all'), active_project_id, mcp_project_scope, active_mode, unclassified_kinds, cases, tracks, top @entities, active/falsified/stale node counts, source_inventory (total/extracted/unextracted sources/ notes), and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

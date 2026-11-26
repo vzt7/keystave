@@ -203,10 +203,11 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
             const nextItems = resolveKeystaveEditorCompletions({
               linePrefix,
               modeId: activeMode,
+              modeSchema: wb.SNAP.active_mode_schema ?? null,
               lang: wb.currentLang,
               nodes: wb.SNAP.scene.nodes.map((n) => ({
                 id: n.node_id,
-                node_type: n.node_type,
+                kind: n.kind,
                 content: n.content,
               })),
               entities: wb.SNAP.entity_names,

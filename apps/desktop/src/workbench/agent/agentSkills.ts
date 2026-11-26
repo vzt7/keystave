@@ -95,7 +95,7 @@ function getPrincipleCandidates(): AgentPrincipleDraft["candidates"] {
     .filter(
       (n) =>
         n.branch_id === "main" &&
-        (n.status === "falsified" || n.status === "stale" || n.node_type === "decision"),
+        (n.status === "falsified" || n.status === "stale" || n.class === "decision"),
     )
     .slice(0, 8)
     .map((n) => ({ id: `#${cleanNodeIdOf(n.node_id)}`, label: n.content, status: n.status }));

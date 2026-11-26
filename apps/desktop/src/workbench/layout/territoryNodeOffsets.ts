@@ -10,25 +10,22 @@ import {
 } from "./layoutCost.ts";
 
 /**
- * Maps a node's 5-layer epistemic tier (`Layer 1..5`) to a vertical 3D world-space altitude `Z`:
- * - Layer 1 (`fact`, `canon`, `pain_point`, `evidence`, `clue`): `-220`
- * - Layer 2 (`hypothesis`, `note`, `blind_spot`, `foreshadow`, `world_lore`): `-40`
- * - Layer 3 (`derivation`, `idea`, `draft`, `experiment`): `+140`
- * - Layer 4 (`decision`, `scene`, `action`, `validation`): `+320`
- * - Layer 5 (`principle`, `outcome`, `payoff`, `habit`): `+500`
+ * Maps a node's layout `rank` (`1..6`) to a vertical 3D world-space altitude `Z` (`-220` .. `+500`).
  */
 export function resolveNodeLayerAltitudeZ(n: NodeSpatialLayout, localRank = 0): number {
-  const rawLayer = Number.isFinite(n.layer) && n.layer >= 1 && n.layer <= 5
-    ? Math.round(n.layer)
-    : Math.min(5, Math.max(1, resolveSemanticCausalTier(n) + 1));
+  const rawRank =
+    Number.isFinite(n.rank) && n.rank >= 1 && n.rank <= 6
+      ? Math.round(n.rank)
+      : Math.min(6, Math.max(1, resolveSemanticCausalTier(n) * 2 + 1));
   const baseAltitudes: Record<number, number> = {
     1: -220,
-    2: -40,
-    3: 140,
-    4: 320,
-    5: 500,
+    2: -76,
+    3: 68,
+    4: 212,
+    5: 356,
+    6: 500,
   };
-  const baseZ = baseAltitudes[rawLayer] ?? 0;
+  const baseZ = baseAltitudes[rawRank] ?? 0;
   const microStep = ((localRank % 3) - 1) * 24;
   return baseZ + microStep;
 }
@@ -477,7 +474,7 @@ export function computeTerritoryNodeOffsets(
         const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
         if (branchCmp !== 0) return branchCmp;
         if (b.deg !== a.deg) return b.deg - a.deg;
-        if (b.n.layer !== a.n.layer) return b.n.layer - a.n.layer;
+        if ((b.n.rank ?? 1) !== (a.n.rank ?? 1)) return (b.n.rank ?? 1) - (a.n.rank ?? 1);
         return a.docIdx - b.docIdx;
       });
 
@@ -655,9 +652,9 @@ export function computeTerritoryNodeOffsets(
     const byLayer = new Map<number, Array<{ n: NodeSpatialLayout; docIdx: number }>>();
     nodesInTerr.forEach((n, docIdx) => {
       const layerNum =
-        Number.isFinite(n.layer) && n.layer >= 1 && n.layer <= 5
-          ? Math.round(n.layer)
-          : Math.min(5, Math.max(1, resolveSemanticCausalTier(n) + 1));
+        Number.isFinite(n.rank) && n.rank >= 1 && n.rank <= 6
+          ? Math.round(n.rank)
+          : Math.min(6, Math.max(1, resolveSemanticCausalTier(n) * 2 + 1));
       const list = byLayer.get(layerNum) ?? [];
       list.push({ n, docIdx });
       byLayer.set(layerNum, list);
@@ -727,7 +724,7 @@ export function computeTerritoryNodeOffsets(
         const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
         if (branchCmp !== 0) return branchCmp;
         if (b.deg !== a.deg) return b.deg - a.deg;
-        if (b.n.layer !== a.n.layer) return b.n.layer - a.n.layer;
+        if ((b.n.rank ?? 1) !== (a.n.rank ?? 1)) return (b.n.rank ?? 1) - (a.n.rank ?? 1);
         return a.docIdx - b.docIdx;
       });
 

@@ -23,7 +23,8 @@ fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
         section_heading: Some("2026-07 决策与经验沉淀".to_string()),
         nodes: vec![UpsertNodeInput {
             id: "o-501".to_string(),
-            node_type: "outcome".to_string(),
+            kind: "outcome".to_string(),
+            maturity: None,
             event_time: Some("2026-07-05".to_string()),
             entities: vec!["W女士".to_string()],
             is_folded: Some(false),
@@ -38,6 +39,7 @@ fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
             supersedes: vec![],
             sources: vec![],
         }],
+        ..Default::default()
     };
 
     let res = vault.upsert(&upsert_req, "mcp").unwrap();
@@ -102,11 +104,12 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
             };
             nodes.push(UpsertNodeInput {
                 id: node_id,
-                node_type: if n_idx % 4 == 0 {
+                kind: if n_idx % 4 == 0 {
                     "fact".to_string()
                 } else {
                     "note".to_string()
                 },
+                maturity: None,
                 event_time: Some(format!("2026-08-{:02}", (n_idx % 28) + 1)),
                 entities: vec![entity],
                 is_folded: Some(false),
@@ -133,7 +136,6 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
                     case_id,
                     case_meta: Some(CaseMetaPatch {
                         title: Some(format!("Benchmark Case {c_idx}")),
-                        mode: Some("decision_os".to_string()),
                         track: Some("Track-Bench".to_string()),
                         tags: Some(if c_idx == 0 {
                             vec!["partnership".to_string(), "equity".to_string()]
@@ -146,6 +148,7 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
                     branch_id: "main".to_string(),
                     section_heading: Some("Bench Section".to_string()),
                     nodes,
+                    ..Default::default()
                 },
                 "cli",
             )
@@ -161,6 +164,8 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
         entities: vec!["老张".to_string()],
         case_ids: vec![],
         tags: vec!["partnership".to_string()],
+        classes: vec![],
+        maturity: vec![],
         as_of_time: None,
         hop_depth: 2,
         include_principles: true,
@@ -218,7 +223,6 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                 case_id: "2026-zhang-venture".to_string(),
                 case_meta: Some(CaseMetaPatch {
                     title: Some("老张注资合作推演".to_string()),
-                    mode: Some("decision_os".to_string()),
                     track: Some("Track-A".to_string()),
                     tags: Some(vec!["partnership".to_string()]),
                     status: Some("active".to_string()),
@@ -229,7 +233,8 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                 nodes: vec![
                     UpsertNodeInput {
                         id: "h-01".to_string(),
-                        node_type: "note".to_string(),
+                        kind: "note".to_string(),
+                        maturity: None,
                         event_time: Some("2026-06-20".to_string()),
                         entities: vec!["老张".to_string()],
                         is_folded: Some(false),
@@ -246,7 +251,8 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                     },
                     UpsertNodeInput {
                         id: "d-01".to_string(),
-                        node_type: "decision".to_string(),
+                        kind: "decision".to_string(),
+                        maturity: None,
                         event_time: Some("2026-06-21".to_string()),
                         entities: vec!["老张".to_string()],
                         is_folded: Some(false),
@@ -263,7 +269,8 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                     },
                     UpsertNodeInput {
                         id: "f-02".to_string(),
-                        node_type: "fact".to_string(),
+                        kind: "fact".to_string(),
+                        maturity: None,
                         event_time: Some("2026-06-26".to_string()),
                         entities: vec!["老张".to_string()],
                         is_folded: Some(false),
@@ -279,6 +286,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                         sources: vec![],
                     },
                 ],
+                ..Default::default()
             },
             "mcp",
         )
@@ -349,7 +357,8 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
             hypothesis: "在注资未到账前绝不砍掉现金流业务".to_string(),
             nodes: vec![UpsertNodeInput {
                 id: "d-alt-01".to_string(),
-                node_type: "decision".to_string(),
+                kind: "decision".to_string(),
+                maturity: None,
                 event_time: Some("2026-06-21".to_string()),
                 entities: vec!["老张".to_string()],
                 is_folded: Some(false),

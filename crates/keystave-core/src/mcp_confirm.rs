@@ -110,24 +110,75 @@ fn describe_write(tool: &str, args: &Value) -> String {
     match tool {
         "keystave_upsert" => {
             let branch = s("branch_id");
-            let target = if branch.is_empty() || branch == "main" {
-                format!("cases/{}.md", s("case_id"))
-            } else {
+            let case_id = s("case_id");
+            let target = if !branch.is_empty() && branch != "main" {
                 format!("the {branch} sandbox")
+            } else if !case_id.is_empty() {
+                format!("cases/{case_id}.md")
+            } else {
+                let pfile = s("principles_file");
+                format!(
+                    "principles/{}.md",
+                    if pfile.is_empty() {
+                        "core-principles"
+                    } else {
+                        &pfile
+                    }
+                )
             };
             let nodes = args
                 .get("nodes")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            if nodes.is_empty() {
+                let principles = args
+                    .get("principles")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let preview: Vec<String> = principles
+                    .iter()
+                    .take(PREVIEW_NODES)
+                    .map(|p| {
+                        let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
+                        format!(
+                            "[{}] #{} {}",
+                            {
+                                let k = field("kind");
+                                if k.is_empty() {
+                                    "principle"
+                                } else {
+                                    k
+                                }
+                            },
+                            field("id").trim_start_matches('#'),
+                            clip(field("title"))
+                        )
+                    })
+                    .collect();
+                return format!(
+                    "write {} principle(s) into {target}: {}",
+                    principles.len(),
+                    preview.join("; ")
+                );
+            }
             let preview: Vec<String> = nodes
                 .iter()
                 .take(PREVIEW_NODES)
                 .map(|n| {
                     let field = |k: &str| n.get(k).and_then(Value::as_str).unwrap_or("");
+                    let kind = {
+                        let k = field("kind");
+                        if k.is_empty() {
+                            field("node_type")
+                        } else {
+                            k
+                        }
+                    };
                     format!(
                         "[{}] #{} {}",
-                        field("node_type"),
+                        kind,
                         field("id").trim_start_matches('#'),
                         clip(field("content"))
                     )
@@ -276,7 +327,7 @@ mod tests {
     fn the_form_says_what_would_change() {
         let form = confirm_elicitation(
             "keystave_upsert",
-            &json!({ "case_id": "w", "branch_id": "what-if/a", "nodes": [{ "id": "#n-1", "node_type": "note", "content": "补充" }] }),
+            &json!({ "case_id": "w", "branch_id": "what-if/a", "nodes": [{ "id": "#n-1", "kind": "note", "content": "补充" }] }),
         );
         let message = form["message"].as_str().unwrap();
         assert!(

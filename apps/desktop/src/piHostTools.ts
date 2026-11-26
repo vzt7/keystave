@@ -13,12 +13,25 @@ const RESULT_CHARS = 12000;
 const DOCUMENT_CHARS = 30000;
 const DIFF_LINE_CHARS = 160;
 const EDGE_FIELDS = ["causes", "supports", "depends_on", "links", "falsifies", "supersedes"] as const;
-const ID_PREFIX: Record<string, string> = { fact: "f", note: "n", idea: "i", decision: "d", outcome: "o" };
+const ID_PREFIX: Record<string, string> = {
+  fact: "f",
+  evidence: "e",
+  note: "n",
+  claim: "c",
+  idea: "i",
+  question: "q",
+  option: "o",
+  decision: "d",
+  outcome: "r",
+  goal: "g",
+  principle: "p",
+};
 
 interface HostNode {
   node_id: string;
   case_id: string;
-  node_type: string;
+  kind: string;
+  class?: string;
   content: string;
   branch_id: string;
 }
@@ -41,7 +54,7 @@ export interface WhatIfStep {
   branch_id: string;
   case_id?: string;
   node_id: string;
-  node_type: string;
+  kind: string;
   content: string;
   target_node_id?: string;
   relation?: (typeof EDGE_FIELDS)[number];
@@ -80,6 +93,14 @@ export const HostRecallParamsSchema = Type.Object({
   query: Type.Optional(Type.String({ description: "Keywords or a question (FTS5 + substring match)" })),
   entities: Type.Optional(Type.Array(Type.String(), { description: "@entity names to follow across cases" })),
   case_ids: Type.Optional(Type.Array(Type.String(), { description: "Limit to these case ids" })),
+  classes: Type.Optional(
+    Type.Array(Type.String(), {
+      description: "Filter by semantic class: evidence, claim, question, option, decision, outcome, goal, principle",
+    }),
+  ),
+  maturity: Type.Optional(
+    Type.Array(Type.String(), { description: "Filter by maturity: draft, working, settled" }),
+  ),
   as_of_time: Type.Optional(
     Type.String({ description: "ISO date to recall the graph as it was then; defaults to the user's time slice" }),
   ),
@@ -98,6 +119,8 @@ export async function hostRecall(
     query: params.query || seed?.content,
     entities,
     case_ids: params.case_ids ?? [],
+    ...(params.classes?.length ? { classes: params.classes } : {}),
+    ...(params.maturity?.length ? { maturity: params.maturity } : {}),
     as_of_time: params.as_of_time ?? view.scrubber_timestamp ?? undefined,
     hop_depth: params.hop_depth ?? 2,
     include_principles: params.include_principles ?? true,
@@ -125,7 +148,14 @@ const UpsertNodeSchema = Type.Object({
   id: Type.Optional(
     Type.String({ description: "An existing node id to rewrite that node, or a new id; generated when omitted" }),
   ),
-  node_type: Type.String({ description: "fact, note, idea, decision, outcome, …" }),
+  kind: Type.Optional(
+    Type.String({
+      description:
+        "Mode vocabulary tag or standard class (evidence, claim, question, option, decision, outcome, goal, principle)",
+    }),
+  ),
+  node_type: Type.Optional(Type.String({ description: "Alias of kind" })),
+  maturity: Type.Optional(Type.String({ description: "draft | working | settled" })),
   content: Type.String({ description: "The node's text (one line)" }),
   event_time: Type.Optional(Type.String({ description: "When it happened, YYYY-MM-DD" })),
   entities: Type.Optional(Type.Array(Type.String(), { description: "@entity names, without @" })),
@@ -160,8 +190,8 @@ export const UpsertParamsSchema = Type.Object({
   ),
 });
 
-function newNodeId(nodeType: string, taken: Set<string>): string {
-  const prefix = ID_PREFIX[nodeType] ?? "n";
+function newNodeId(kind: string, taken: Set<string>): string {
+  const prefix = ID_PREFIX[kind.toLowerCase()] ?? "n";
   for (let attempt = 0; ; attempt++) {
     const id = `${prefix}-${(Date.now() + attempt).toString(36).slice(-5)}`;
     if (!taken.has(id)) {
@@ -181,14 +211,17 @@ export async function hostUpsert(
   const branch = view.active_branch_id || "main";
   const taken = new Set(view.nodes.map((n) => cleanId(n.node_id)));
   const nodes = (params.nodes ?? []).map((n) => {
-    const id = n.id ? cleanId(n.id) : newNodeId(n.node_type, taken);
+    const resolvedKind = (n.kind ?? n.node_type ?? "claim").trim() || "claim";
+    const id = n.id ? cleanId(n.id) : newNodeId(resolvedKind, taken);
     taken.add(id);
     const cleanedSources = n.sources
       ?.map((s) => s.trim().replace(/^-?\s*@source:\s*/i, ""))
       .filter(Boolean);
+    const { node_type: _legacyType, ...rest } = n;
     return {
-      ...n,
+      ...rest,
       id,
+      kind: resolvedKind,
       ...Object.fromEntries(EDGE_FIELDS.filter((f) => n[f]).map((f) => [f, n[f]!.map(cleanId)])),
       ...(cleanedSources && cleanedSources.length > 0 ? { sources: cleanedSources } : {}),
     };
@@ -207,7 +240,7 @@ export async function hostUpsert(
           (params.case_id ? cleanCaseId(params.case_id) : undefined) ??
           view.nodes.find((n) => cleanId(n.node_id) === edges[0]?.target)?.case_id,
         node_id: node.id,
-        node_type: node.node_type,
+        kind: node.kind,
         content: node.content,
         target_node_id: edges[0]?.target,
         relation: edges[0]?.relation,
@@ -226,7 +259,7 @@ export async function hostUpsert(
         nodeId: nodes[0].id,
         nodeIds: nodes.map((n) => n.id),
         filePath: branch,
-        diffCode: nodes.map((n) => `+ - [${n.node_type}] #${n.id} ${clipLine(n.content)}`).join("\n"),
+        diffCode: nodes.map((n) => `+ - [${n.kind}] #${n.id} ${clipLine(n.content)}`).join("\n"),
       },
     );
   }
@@ -247,12 +280,12 @@ export async function hostUpsert(
     traceResult: `${nodes.length} node(s) woven · undoable`,
     nodeId: nodes[0].id,
     nodeIds: nodes.map((n) => n.id),
-    nodeType: nodes[0].node_type,
+    nodeKind: nodes[0].kind,
     filePath,
     mutationId: result?.mutation_id,
     diffCode: nodes
       .flatMap((n) => [
-        `+ - [${n.node_type}] #${n.id} ${clipLine(n.content)}`,
+        `+ - [${n.kind}] #${n.id} ${clipLine(n.content)}`,
         ...(n.sources ?? []).map((s) => `+   - @source: ${clipLine(s)}`),
       ])
       .join("\n"),

@@ -15,7 +15,12 @@ import type {
 import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/detailCardLayout.ts";
 import { drawNodeDetailCardContent, resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
 import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
-import { drawRoundedRect, truncateTextToWidth, wrapCjkTextCached } from "../drawPrimitives.ts";
+import {
+  drawRoundedRect,
+  resolveNodeClassBadgeStyle,
+  truncateTextToWidth,
+  wrapCjkTextCached,
+} from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
 import { enqueueRestNodeCardGl2D, sharedCanvasCardPass2D } from "../gl/cardPass.ts";
@@ -220,6 +225,7 @@ export function drawWorkflowNodeCards2D(
     const cardLodAlphas: LodDetailAlphas = isHighlightedOrExpanding
       ? { tier: "full", reducedAlpha: 1, fullAlpha: 1 }
       : baseCardLodAlphas;
+    const draftAlpha = item.node.maturity === "draft" ? 0.84 : 1.0;
     const baseAlpha =
       (isOtherDoc
         ? 0.28
@@ -230,7 +236,8 @@ export function drawWorkflowNodeCards2D(
               smoothExpand,
             )) *
       item.temporalPresence *
-      item.branchFocus.alphaMultiplier;
+      item.branchFocus.alphaMultiplier *
+      draftAlpha;
     const nodeDecorators =
       cardLodAlphas.fullAlpha > 0.01 ? resolveNodeDecorators(item.node) : [];
 
@@ -472,11 +479,34 @@ function drawRestCardContent2D(
     ctx.fill();
   }
 
-  // Category Color Dot (always drawn in minimal, reduced, and full tiers)
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.arc(x + 11.5, y + hdrH * 0.5 + 0.5, 3.3 + item.nodeWeight * 1.1, 0, Math.PI * 2);
-  ctx.fill();
+  // Category Badge Dot (solid / bullseye / ring_dot / hollow per NodeClass)
+  const dotCx = x + 11.5;
+  const dotCy = y + hdrH * 0.5 + 0.5;
+  const dotR = 3.3 + item.nodeWeight * 1.1;
+  const badgeStyle =
+    item.effectiveStatus !== "active" || nodeBranchToken.isWhatIf
+      ? "solid"
+      : resolveNodeClassBadgeStyle(item.node.class);
+  if (badgeStyle === "solid") {
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(dotCx, dotCy, dotR, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.save();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = badgeStyle === "hollow" ? 1.35 : 1.2;
+    ctx.beginPath();
+    ctx.arc(dotCx, dotCy, dotR, 0, Math.PI * 2);
+    ctx.stroke();
+    if (badgeStyle === "bullseye" || badgeStyle === "ring_dot") {
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(dotCx, dotCy, dotR * (badgeStyle === "bullseye" ? 0.44 : 0.34), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 
   if (lodAlphas.reducedAlpha <= 0.01) {
     return;

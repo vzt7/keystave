@@ -24,7 +24,7 @@ import { renderAgentContextBar } from "../agent/agentRender.ts";
 import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { findVaultFileForCaseId } from "../canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
-import { COGNITIVE_LAYER_COLORS, statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { NODE_CLASS_COLORS, statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { resolveEdgeRelationStyle } from "../canvas/edgeStyling.ts";
 import { clearRenderedCanvasHitBoxes } from "../canvas/frameLoop.ts";
 import { setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
@@ -220,7 +220,7 @@ export function buildCanvasViewTokens(themeId?: string): CanvasViewTokens {
   return {
     themeId: manifest.id,
     theme: { ...manifest.tokens },
-    layers: { ...COGNITIVE_LAYER_COLORS },
+    classes: { ...NODE_CLASS_COLORS, unclassified: manifest.tokens["ink.muted"] },
     status: {
       active: accentPrimary,
       stale: statusAccentColor("stale", "main", accentPrimary),

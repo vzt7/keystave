@@ -227,7 +227,7 @@ function runtimeWith(
       edges: [],
       ...vault,
     }),
-    executeUpsert: async () => ({ node_id: "n", node_type: "note", file_path: "cases/a.md", markdown_line: "" }),
+    executeUpsert: async () => ({ node_id: "n", kind: "note", file_path: "cases/a.md", markdown_line: "" }),
   });
   runtime.setEndpointConfig({ provider: "openai", baseUrl: "https://llm.example/v1", modelId: "gpt-test", apiKeySet: true });
   runtime.setRetryDelays([0, 0]);
@@ -395,8 +395,9 @@ test("agent requests carry the canvas context the user is looking at", async () 
       {
         node_id: "n-7",
         case_id: "a",
-        node_type: "decision",
-        layer: 3,
+        kind: "decision",
+        class: "decision",
+        rank: 4,
         status: "stale",
         event_time: "2026-04-02",
         recorded_at: "2026-04-02",

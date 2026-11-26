@@ -1,6 +1,6 @@
 # Schemas, Domain Modes & Theme Manifests
 
-- **Owns**: `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, [`crates/keystave-core/src/canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`apps/desktop/src/workbench/project/projectModes.ts`](../../apps/desktop/src/workbench/project/projectModes.ts)
+- **Owns**: `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, [`crates/keystave-core/src/canvas_theme/`](../../crates/keystave-core/src/canvas_theme), [`crates/keystave-core/assets/modes/`](../../crates/keystave-core/assets/modes), [`crates/keystave-core/assets/canvas-themes/`](../../crates/keystave-core/assets/canvas-themes), [`apps/desktop/src/modeCatalog.ts`](../../apps/desktop/src/modeCatalog.ts), [`apps/desktop/src/workbench/project/projectModes.ts`](../../apps/desktop/src/workbench/project/projectModes.ts), [`apps/desktop/src/workbench/project/builtinModes.generated.ts`](../../apps/desktop/src/workbench/project/builtinModes.generated.ts)
 - **Tests**: `ast`, `mode` & `canvas_theme` tests in `keystave-core`; [`mode_ids.rs`](../../crates/keystave-core/tests/mode_ids.rs); [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs); [`m3_acceptance.rs`](../../crates/keystave-renderer/tests/m3_acceptance.rs); [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts); [`canvasSemanticColors.test.ts`](../../apps/desktop/src/workbench/canvas/canvasSemanticColors.test.ts)
 - **Related**: vault tiers, SQLite DDL & bi-temporal rules: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); canvas style modules & runtime blending: [`canvas-engine.md`](../modules/canvas-engine.md); theme-invariant layer/status semantics: [`frontend-and-canvas.md` §3](frontend-and-canvas.md#3-canvas-visual-semantics)
 
@@ -14,7 +14,6 @@
 ---
 case_id: "2026-q2-search-migration"
 title: "Q2 Search Index Migration Review"
-mode: "decision_os"
 track: "Core-Platform"
 tags: ["search", "latency", "sqlite"]
 status: "active"
@@ -22,10 +21,10 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 ---
 
 ## 2026-04 Benchmark & Root Cause
-- [fact] #f-101 @2026-04-10 @SearchService Cold-start latency reached 420ms on 1,000-node vaults
+- [fact] #f-101 @2026-04-10 @SearchService @[Query Planner] Cold-start latency reached 420ms on 1,000-node vaults
   - @source: sources/2026-04-10-bench-notes.md#L4-L12 "Q2 benchmark log"
 - [idea] #n-301 @2026-04-11 @SearchService (folded, falsified @2026-04-14) External vector daemon is required for sub-10ms CJK recall
-- [note] #i-201 @2026-04-14 @SearchService SQLite FTS5 trigram achieves 1.8ms p99 recall without IPC overhead
+- [note] #i-201 @2026-04-14 @SearchService (settled) SQLite FTS5 trigram achieves 1.8ms p99 recall without IPC overhead
   - <- causes: #f-101
   - ! falsifies: #n-301
 - [decision] #d-401 @2026-04-15 @SearchService Adopt embedded SQLite WAL + FTS5 trigram as the default index
@@ -33,15 +32,16 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
   - -> links: #prin-001
 ```
 
-1. **Node line**: `- [<node_type>] #<node_id> [@<event_time>] [@<entity_name>...] [(<modifier>...)] <content>`
-   - `[<node_type>]`: Case-insensitive tag (`fact`, `note`, `idea`, `decision`, `outcome`, Chinese mode tags, or custom `[自定义词]`), mapped to `Layer 1..5` (§2).
+1. **Node line**: `- [<kind>] #<node_id> [@<event_time>] [@<entity_name> | @[<Entity Name>]...] [(<modifier>...)] <content>`
+   - `[<kind>]`: NFKC + ASCII-lowercased scenario vocabulary tag (`fact`, `note`, `idea`, `question`, `option`, `decision`, `outcome`, `goal`, `principle`, Chinese mode tags, or custom `[自定义词]`), mapped via `ModeSchema::resolve_kind` to one of the 8 fixed semantic classes (`NodeClass` in §2) or `unclassified`.
    - `#<node_id>`: Node ID (`#f-101` or `#case_id/node_id`).
    - `@<event_time>`: Token starting with a digit (ISO-8601 date/timestamp). When omitted inline, `AstNode::effective_event_time()` inherits a normalized ISO date (`YYYY-MM-DD` or `YYYY-MM` parsed by `extract_date_from_section_heading` from `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYY-MM`, or `YYYY年M月(D日)?`) from the enclosing `## <heading>` during SQLite indexing—without injecting `@date` into the Markdown line (preserving byte-exact round-trip). Priority: `explicit inline @date` > `enclosing ## heading date` > `None (Undated)`.
-   - `@<entity_name>`: Token starting with a non-digit.
-   - `(<modifier>, ...)`: Optional modifiers `folded`, `recorded @YYYY-MM-DD`, `falsified @YYYY-MM-DD`, `revalidated @YYYY-MM-DD`, `stale`:
+   - `@<entity_name>` / `@[<Entity Name>]`: Bare token starting with a non-digit, or bracketed `@[...]` for entities containing spaces.
+   - `(<modifier>, ...)`: Optional modifiers `folded`, `draft` / `working` / `settled` (`Maturity`, omitted when equal to the `kind` default), `recorded @YYYY-MM-DD`, `falsified @YYYY-MM-DD`, `revalidated @YYYY-MM-DD`, `stale`:
      - `recorded @…` (`nodes.recorded_at`, transaction time): resolved by `keystave_core::resolve_recorded_at`—explicit caller `recorded_at` wins; otherwise a **new** node gets `keystave_core::local_today()` and a **rewritten** node keeps its first recorded date. Emitted into Markdown only when it differs from `@<event_time>`. Hand-written nodes without the modifier index as effective event time, else `1970-01-01T00:00:00Z` (`sync_case_doc`), and keep that fallback on rewrite.
      - `falsified @…` (`nodes.invalidated_at`): defaults to `keystave_core::local_today()` when omitted ([PIT-35](../lessons/pitfalls.md)).
      - `revalidated @…` (`nodes.revalidated_at`): written by `Vault::revalidate` / `revalidate_stale_node`, keeping `status = 'active'` and halting upstream `stale` cascades across sync and rebuild.
+   - **Fault-tolerant Markdown isolation**: `parse_case_markdown` skips fenced code blocks (`` ``` `` / `~~~`), HTML comments (`<!-- ... -->`), and GFM task items (`- [ ]`, `- [x]`, `- [X]`). Malformed bullets missing `#<id>` are preserved verbatim as `BodyBlock::RawParagraph` and never abort file parsing.
 2. **2-space indented sub-items**:
    - Positive edges: `- <- causes: #id1, #id2`, `- <- supports: #id1`, `- <- depends_on: #id1`, `- -> links: #prin-001`
    - Negative edges: `- ! falsifies: #target1`, `- ! supersedes: #old1`
@@ -53,28 +53,36 @@ Heading `## [principle] #<prin_id> <title>` followed by bullet keys `- tags: [..
 
 ---
 
-## 2. Domain Mode Schemas (`.keystave/modes/*.yml`)
+## 2. Semantic Classes & Domain Mode Schemas (`.keystave/modes/*.yml`, `schema: 1`)
 
-Keystave organizes domain scenarios into **4 Theme Tabs** (`#new-proj-theme-tabs`: `universal`, `strategy`, `humanistic`, `creative`) and **7 Focused Scenarios** (`#new-proj-mode-cards`). Chinese semantic tags, English tags, and arbitrary custom `[自定义词]` tags map deterministically to the 5-layer causal DAG:
+Every node separates three orthogonal axes:
+- **`class` (`NodeClass`, engine semantics)**: `evidence`, `claim`, `question`, `option`, `decision`, `outcome`, `goal`, `principle` (+ `unclassified` for undeclared custom tags). Recall, principle detection, grounds traversal (`grounds_of`), and agent rules operate strictly on `class`.
+- **`kind` (open scenario vocabulary)**: Any author or mode tag (`[现象]`, `[根因]`, `[decision]`, ...), resolved via `ModeSchema::resolve_kind` (`mode.rs`) and `resolveKindFromModeSchema` (`modeCatalog.ts`).
+- **`maturity` (`Maturity`)**: `draft | working | settled` (orthogonal to truth-maintenance `status` and view flag `is_folded`). Layout `rank ∈ 1..6` derives from `class` (overridable per mode/kind) and is read solely by layout & 2.5D/3D altitude.
 
-| Theme Tab | Mode ID | Scenario Title | Layer 1 (`sphere`, `0.0`) | Layer 2 (`octahedron`, `1.0`) | Layer 3 (`capsule`, `-0.5`, folded) | Layer 4 (`monolith`, `2.0`) | Layer 5 (`hex_prism`, `3.0`) | `@实体` Scope |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Tab 1: 通用全景** (`universal`) | `universal_core` | **全维通用 · 个人万象记录** *(Default)* | `记录`, `事件`, `fact` | `剖析`, `洞察`, `note`, `hypothesis` | `灵感`, `待办`, `idea` | `定夺`, `结果`, `decision`, `outcome` | `准则`, `铁律`, `principle` | `@人物/地点/领域 · 支持自定义标签` |
-| **Tab 2: 工程与博弈** (`strategy`) | `adr_architect` | **系统架构 · 决策与排障复盘** | `现象`, `指标`, `故障`, `metric`, `incident` | `根因`, `假说`, `推演`, `hypothesis` | `排查`, `权宜`, `workaround` | `决议`, `里程碑`, `修复`, `decision`, `milestone` | `规范`, `红线`, `guideline` | `@服务/模块/指标` |
-| **Tab 2: 工程与博弈** (`strategy`) | `venture_decision` | **筹划博弈 · 商业与财富操盘** | `局势`, `情报`, `fact` | `推演`, `赔率`, `note`, `hypothesis` | `变数`, `预案`, `idea` | `拍板`, `复盘`, `盈亏`, `decision` | `纪律`, `护城河`, `principle` | `@项目/标的/对手方` |
-| **Tab 3: 求真与复盘** (`humanistic`) | `research_inquiry` | **抽丝剥茧 · 深度背调与求真** | `线索`, `实证`, `fact` | `推论`, `归因`, `note`, `hypothesis` | `疑点`, `反例`, `idea` | `定论`, `证伪`, `decision`, `outcome` | `模型`, `定律`, `principle` | `@主体/信源/维度` |
-| **Tab 3: 求真与复盘** (`humanistic`) | `decision_os` | **知行破局 · 习惯与心智重塑** | `痛点`, `经历`, `fact` | `盲区`, `觉察`, `note`, `hypothesis` | `实验`, `闪念`, `idea` | `验证`, `抉择`, `结果`, `decision` | `内化`, `心法`, `principle` | `@习惯/技能/触发点` |
-| **Tab 4: 专题与叙事** (`creative`) | `knowledge_inquiry` | **格物致知 · 读书与思想碰撞** | `摘录`, `fact` | `思辨`, `note`, `hypothesis` | `存疑`, `idea` | `新解`, `结果`, `decision`, `outcome` | `通识`, `principle` | `@著作/命题/作者` |
-| **Tab 4: 专题与叙事** (`creative`) | `narrative_engine` | **造物叙事 · 故事与世界观构建** | `设定`, `canon`, `world_lore` | `伏笔`, `clue`, `foreshadow`, `thread` | `脑洞`, `draft` | `名场面`, `回收`, `scene`, `payoff` | `法则`, `theme`, `principle` | `@角色/阵营/地点` |
+Built-in modes live in [`crates/keystave-core/assets/modes/*.yml`](../../crates/keystave-core/assets/modes) (`_core.yml` + 7 scenarios in `BUILTIN_MODE_IDS`, grouped into 4 `#new-proj-theme-tabs`: `universal`, `strategy`, `humanistic`, `creative`); `builtinModes.generated.ts` is generated via `KEYSTAVE_WRITE_GENERATED=1 cargo test -p keystave-core mode`.
 
-### 2.1 Tag Mixing, Custom Tag Inference & Mode Resolution
+| Theme Tab | Mode ID | Scenario Title | Representative Domain `kinds` (`evidence` / `claim` / `question` / `option` / `decision` / `outcome` / `goal` / `principle`) | `@实体` Scope |
+| :--- | :--- | :--- | :--- | :--- |
+| **通用全景** (`universal`) | `universal_core` | **全维通用 · 个人万象记录** | `记录` / `剖析`·`灵感` / `疑问` / `预案` / `定夺` / `结果` / `目标` / `准则` | `人物/地点/领域` |
+| **工程与博弈** (`strategy`) | `adr_architect` | **系统架构 · 决策与排障复盘** | `现象` / `根因` / `排查` / `权宜` / `决议` / `修复` / `SLO` / `红线` | `服务/模块/指标` |
+| **工程与博弈** (`strategy`) | `venture_decision` | **筹划博弈 · 商业与财富操盘** | `局势` / `推演` / `变数` / `预案` / `拍板` / `盈亏` / `回报目标` / `纪律` | `项目/标的/对手方` |
+| **求真与复盘** (`humanistic`) | `research_inquiry` | **抽丝剥茧 · 深度背调与求真** | `线索` / `推论` / `疑点` / `核查路径` / `定论` / `证伪结果` / `求真命题` / `模型` | `主体/信源/维度` |
+| **求真与复盘** (`humanistic`) | `decision_os` | **知行破局 · 习惯与心智重塑** | `痛点` / `觉察`·`闪念` / `纠结` / `实验` / `抉择` / `验证` / `愿景` / `心法` | `习惯/技能/触发点` |
+| **专题与叙事** (`creative`) | `knowledge_inquiry` | **格物致知 · 读书与思想碰撞** | `摘录` / `思辨` / `存疑` / `视角` / `新解` / `践行` / `研读主题` / `通识` | `著作/命题/作者` |
+| **专题与叙事** (`creative`) | `narrative_engine` | **造物叙事 · 故事与世界观构建** | `设定` / `伏笔` / `悬念` / `脑洞` / `人物抉择` / `名场面` / `动机` / `法则` | `角色/阵营/地点` |
 
-- **Cross-scenario mixing & custom tags**: Any built-in tag mixes freely across modes (`ModeSchema::resolve_node_type` falls back across all layers). Any `[自定义词]` followed by `#node-id` (e.g. `- [体检] #body-01`, `- [养生铁律] #rule-01`) infers its layer via `infer_custom_tag_layer` (`mode.rs`) and `classifyNodeTagSubkind` (`codemirrorKeystavePlugin.ts`), defaulting to Layer 1 (`fact` / `sphere`).
-- **Mode YAML contract**: Each `.keystave/modes/<mode_id>.yml` defines `id`, `name`, `description`, `layers.<1..5>` (`label`, `node_types`, `default_folded`, `mesh_shape` ∈ `sphere | octahedron | capsule | monolith | hex_prism`, `elevation_offset`), and `structuring_guide`. Canvas 3D silhouettes follow `mesh_shape` via `selectNodeMeshArchetype`, never raw `node_type` strings ([`frontend-and-canvas.md` §3.2](frontend-and-canvas.md#32-node-forms)).
-- **Resolution (`ModeSchema::load_from_vault`)**: Loads `.keystave/modes/<mode>.yml` when present, else `ModeSchema::builtin`. `Vault::init` writes all 7 built-ins (`BUILTIN_MODE_IDS`: `universal_core`, `decision_os`, `venture_decision`, `research_inquiry`, `knowledge_inquiry`, `narrative_engine`, `adr_architect`). Custom modes are additional `modes/<id>.yml` files (`[a-z0-9_-]`).
-  - Writes refuse unknown modes (`ModeSchema::require_known` on `Vault::upsert` / `set_active_project_mode`; `ModeSchema::require_builtin` on `open_or_init_project_directory`). There is no `root_cause` mode (use `research_inquiry` or `adr_architect`).
-  - Hand-written cases naming an unknown `mode` still load under `decision_os` and surface in `Vault::overview.unknown_modes` (`case_id`, `mode`).
-  - Switching projects never alters the vault-wide canvas theme (§3).
+### 2.1 Resolution, Flattened Snapshots & Forward Schema Guard
+
+- **Single project mode**: Active mode is stored solely in `<project_dir>/.keystave/project.json` (`mode`); legacy frontmatter `mode:` keys in `cases/*.md` are preserved losslessly on disk and ignored.
+- **5-step deterministic `resolve_kind` (zero substring guessing)**:
+  1. Trim + NFKC + ASCII lowercase (`normalize_kind_key`);
+  2. Active project mode's `kinds` keys and `aliases`;
+  3. `_core.yml` base vocabulary (`fact`, `note`, `idea`, `question`, `option`, `decision`, `outcome`, `goal`, `principle`);
+  4. Standard 8 `NodeClass` English names;
+  5. Otherwise `NodeClass::Unclassified` (surfaced in `Vault::overview.unclassified_kinds` with `{ kind, count, case_ids }`).
+- **Self-contained snapshots**: Built-in source YAMLs may declare `extends: _core` (up to 4 hops), but `Vault::init` and `set_active_project_mode` write flattened snapshots (`ModeSchema::builtin_snapshot_yaml`, `extends` omitted, `origin: builtin:<id>@<blake3>`) into `.keystave/modes/<id>.yml` so future `_core.yml` updates never silently reclassify existing projects. Switching modes runs `GraphDb::reclassify_nodes_with_mode` across SQLite without touching `.md` files.
+- **Forward version guard (`format_versions.rs`)**: `MODE_SCHEMA = 1`, `PROJECT_FORMAT = 1` (`project.json` stamps `"keystave": { "format": 1, "written_by": ... }` while preserving unknown keys via `#[serde(flatten)] extra`). Modes or projects with `schema > 1` / `format > 1` set `read_only_newer_schema` / refuse destructive overwrites. Switching projects never alters the vault-wide canvas theme (§3).
 
 ---
 

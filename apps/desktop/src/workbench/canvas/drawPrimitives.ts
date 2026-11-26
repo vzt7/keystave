@@ -1,5 +1,7 @@
 // Canvas 2D drawing primitives, color helpers and text wrapping.
+import { isNodeClass, resolveKindFromModeSchema } from "../../modeCatalog.ts";
 import { sharedSdfStudioRenderer } from "../../sdfStudioRenderer.ts";
+import type { NodeClass } from "../../types.ts";
 import { wb } from "../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
@@ -133,97 +135,94 @@ export function computeNodeAnimPhase(cleanId: string): number {
   return ((h >>> 0) % 628) * 0.01;
 }
 
-export function normalizeCognitiveLayerRank(
-  layerOrType: number | string | null | undefined,
-): 1 | 2 | 3 | 4 | 5 {
-  if (typeof layerOrType === "number" && Number.isFinite(layerOrType)) {
-    const clamped = Math.max(1, Math.min(5, Math.round(layerOrType)));
-    return clamped as 1 | 2 | 3 | 4 | 5;
-  }
-  const token = String(layerOrType ?? "")
-    .trim()
-    .toLowerCase();
-  if (
-    token === "5" ||
-    token === "principle" ||
-    token === "invariant" ||
-    token === "axiom" ||
-    token === "guardrail" ||
-    token === "rule"
-  ) {
-    return 5;
-  }
-  if (
-    token === "4" ||
-    token === "decision" ||
-    token === "commitment" ||
-    token === "fix" ||
-    token === "conclusion" ||
-    token === "adr"
-  ) {
-    return 4;
-  }
-  if (
-    token === "3" ||
-    token === "idea" ||
-    token === "hypothesis" ||
-    token === "option" ||
-    token === "proposal" ||
-    token === "experiment"
-  ) {
-    return 3;
-  }
-  if (
-    token === "2" ||
-    token === "note" ||
-    token === "reference" ||
-    token === "constraint" ||
-    token === "context" ||
-    token === "log"
-  ) {
-    return 2;
-  }
-  return 1;
-}
-
 /**
- * Node color of each cognitive layer (`docs/standards/frontend-and-canvas.md` §1), the same in every theme.
- * Layers 1–4 sit at OKLCH L ≈ 0.72 every 50° of hue between the stale amber (70°) and the falsified
- * rose (16°); Layer 5 is the ivory of the HUD's primary action, so a principle never reads as stale.
+ * Five fixed semantic hue families (`docs/standards/frontend-and-canvas.md` §1), invariant across themes:
+ * `observe`, `reason`, `inquire`, `act` sit at OKLCH L ≈ 0.72 every ~50° of hue clear of stale amber (70°)
+ * and falsified rose (16°); `guide` uses warm ivory so `principle` / `goal` never read as stale; `neutral`
+ * uses `ink.muted` (`#A09D96`), never `#52525B` ("other document").
  */
-export const COGNITIVE_LAYER_COLORS = {
-  /** Fact / observation: emerald, hue 158° */
-  1: "#45BF82",
-  /** Note / analysis: cyan, hue 212° */
-  2: "#2DBED7",
-  /** Idea / hypothesis: orchid, hue 312° */
-  3: "#C487E8",
-  /** Decision / commitment: cornflower, hue 262° */
-  4: "#6D9DF5",
-  /** Principle / invariant: ivory */
-  5: "#EDE8D9",
-} as const satisfies Record<1 | 2 | 3 | 4 | 5, string>;
+export const SEMANTIC_HUE_FAMILIES = {
+  observe: "#45BF82",
+  reason: "#2DBED7",
+  inquire: "#C487E8",
+  act: "#6D9DF5",
+  guide: "#EDE8D9",
+  neutral: "#A09D96",
+} as const;
 
-/** The fixed color of a cognitive layer (`1..5` or a node type), independent of the theme accent. */
-export function resolveCognitiveLayerAccentColor(layerOrType: number | string): string {
-  return COGNITIVE_LAYER_COLORS[normalizeCognitiveLayerRank(layerOrType)];
+export const NODE_CLASS_COLORS: Readonly<Record<NodeClass, string>> = {
+  evidence: SEMANTIC_HUE_FAMILIES.observe,
+  outcome: SEMANTIC_HUE_FAMILIES.observe,
+  claim: SEMANTIC_HUE_FAMILIES.reason,
+  question: SEMANTIC_HUE_FAMILIES.inquire,
+  option: SEMANTIC_HUE_FAMILIES.act,
+  decision: SEMANTIC_HUE_FAMILIES.act,
+  principle: SEMANTIC_HUE_FAMILIES.guide,
+  goal: SEMANTIC_HUE_FAMILIES.guide,
+  unclassified: SEMANTIC_HUE_FAMILIES.neutral,
+};
+
+/**
+ * 2D badge / legend dot geometry that separates classes sharing a hue family:
+ * - `solid`: filled circle (`evidence`, `claim`, `decision`, `principle`)
+ * - `bullseye`: outer ring + center core dot (`outcome`, `goal`)
+ * - `ring_dot`: hollow ring + subtle inner dot (`question`)
+ * - `hollow`: crisp 1.35px stroke ring (`option`, `unclassified`)
+ */
+export type NodeClassBadgeStyle = "solid" | "bullseye" | "ring_dot" | "hollow";
+
+export function resolveNodeClassBadgeStyle(cls: NodeClass | string | null | undefined): NodeClassBadgeStyle {
+  switch (cls) {
+    case "outcome":
+    case "goal":
+      return "bullseye";
+    case "question":
+      return "ring_dot";
+    case "option":
+    case "unclassified":
+      return "hollow";
+    default:
+      return "solid";
+  }
+}
+
+export function normalizeNodeClass(
+  classOrKind: NodeClass | string | null | undefined,
+): NodeClass {
+  if (isNodeClass(classOrKind)) {
+    return classOrKind;
+  }
+  const token = String(classOrKind ?? "").trim();
+  if (!token) return "evidence";
+  return resolveKindFromModeSchema(token, wb.SNAP?.active_mode_schema).class;
+}
+
+/** Fixed semantic color of a `NodeClass` (with optional theme `ink.muted` override for `unclassified`). */
+export function resolveNodeClassAccentColor(
+  classOrKind: NodeClass | string | null | undefined,
+  inkMutedHex: string = SEMANTIC_HUE_FAMILIES.neutral,
+): string {
+  const cls = normalizeNodeClass(classOrKind);
+  if (cls === "unclassified") return inkMutedHex;
+  return NODE_CLASS_COLORS[cls];
 }
 
 /**
- * Node accent: status and what-if branch colors win; when `layerOrType` is supplied by the scene builder,
- * an active mainline node takes its cognitive layer's fixed color (else `mainlineAccentHex`).
+ * Node accent: status and what-if branch colors win; when `classOrKind` is supplied by the scene builder,
+ * an active mainline node takes its semantic class color (else `mainlineAccentHex`).
  */
 export function statusAccentColor(
   status: string,
   branchId: string,
   mainlineAccentHex = getCanvasTheme(DEFAULT_CANVAS_THEME_ID).tokens["accent.primary"],
-  layerOrType?: number | string,
+  classOrKind?: NodeClass | string | null,
+  inkMutedHex?: string,
 ): string {
   if (status === "falsified") return "#F43F5E";
   if (status === "stale") return "#F59E0B";
   if (branchId && branchId !== "main") return getWhatIfBranchVisualToken(branchId).accentHex;
-  if (layerOrType !== undefined && layerOrType !== null && layerOrType !== "") {
-    return resolveCognitiveLayerAccentColor(layerOrType);
+  if (classOrKind !== undefined && classOrKind !== null && classOrKind !== "") {
+    return resolveNodeClassAccentColor(classOrKind, inkMutedHex);
   }
   return mainlineAccentHex;
 }

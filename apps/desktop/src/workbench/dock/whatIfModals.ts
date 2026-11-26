@@ -182,7 +182,7 @@ export function openWhatIfStepModal(options?: {
     upgradeSelectToCustomSelect(relationSelect);
   }
   if (typeSelect) {
-    typeSelect.value = editingNode?.node_type ?? "outcome";
+    typeSelect.value = editingNode?.kind ?? "outcome";
     upgradeSelectToCustomSelect(typeSelect);
   }
   refreshAllCustomSelects();

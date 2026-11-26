@@ -102,7 +102,7 @@ export function formatTimelineItemSummary(rawContent: string, fallbackSummary: s
 /** The scene fields the timeline reads. */
 export type TimelineSourceNode = Pick<
   NodeSpatialLayout,
-  "node_id" | "node_type" | "status" | "event_time" | "recorded_at" | "invalidated_at" | "content"
+  "node_id" | "kind" | "class" | "status" | "event_time" | "recorded_at" | "invalidated_at" | "content"
 >;
 
 /** `recorded_at` of a node with no date at all (storage-and-bitemporal.md §2.1): not a day anything happened. */
@@ -128,10 +128,10 @@ function emptyDayTally(): TimelineDayTally {
   };
 }
 
-/** Adds one node of `nodeType` to `tally`. Tallies are local accumulators: one pass, no copies, for 10k-node scenes. */
-function countNodeType(tally: TimelineDayTally, nodeType: string): void {
-  if (nodeType === "fact") tally.factCount += 1;
-  else if (nodeType === "decision" || nodeType === "outcome") tally.decisionCount += 1;
+/** Adds one node of `nodeClass` to `tally`. Tallies are local accumulators: one pass, no copies, for 10k-node scenes. */
+function countNodeClass(tally: TimelineDayTally, nodeClass: string): void {
+  if (nodeClass === "evidence") tally.factCount += 1;
+  else if (nodeClass === "decision" || nodeClass === "outcome") tally.decisionCount += 1;
   else tally.noteCount += 1;
 }
 
@@ -165,14 +165,14 @@ export function buildTimelinePoints(
     if (happened && happened !== UNDATED_RECORDED_DAY) {
       const tally = tallyOn(happened);
       noteNode(tally, nodeId, n.content);
-      countNodeType(tally, n.node_type);
+      countNodeClass(tally, n.class);
     }
     if (n.invalidated_at) {
       const tally = tallyOn(dayOf(n.invalidated_at));
       noteNode(tally, nodeId, n.content);
       tally.falsifiedCount += 1;
     }
-    countNodeType(live, n.node_type);
+    countNodeClass(live, n.class);
     if (n.status === "falsified") live.falsifiedCount += 1;
   }
 

@@ -466,8 +466,9 @@ impl TauriHostBridge {
                     .get("node_id")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
-                let node_type = payload
-                    .get("node_type")
+                let kind = payload
+                    .get("kind")
+                    .or_else(|| payload.get("node_type"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("note");
                 let content = payload
@@ -490,7 +491,7 @@ impl TauriHostBridge {
                     branch_id,
                     case_id,
                     node_id,
-                    node_type,
+                    kind,
                     content,
                     target_node_id,
                     relation,
@@ -735,6 +736,10 @@ impl TauriHostBridge {
                     .unwrap_or("decision_os");
                 let snap = wb.set_active_project_mode(mode)?;
                 Ok(serde_json::to_value(snap)?)
+            }
+            "project_mode_schema" => {
+                let schema = wb.active_mode_schema();
+                Ok(serde_json::to_value(schema)?)
             }
             "rebuild_active_vault_index" => {
                 let snap = wb.rebuild_active_vault_index()?;
@@ -1605,7 +1610,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .any(|n| n["node_type"] == "principle"
+            .any(|n| n["tier"] == "principle"
                 && n["content"]
                     .as_str()
                     .unwrap_or("")

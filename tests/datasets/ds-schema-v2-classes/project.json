@@ -1,0 +1,10 @@
+{
+  "keystave": {
+    "format": 1,
+    "written_by": "0.1.0"
+  },
+  "project_id": "ds-schema-v2-classes",
+  "name": "Schema v2 全语义类与语法容错基准",
+  "mode": "universal_core",
+  "description": "覆盖 8 个固定语义类、maturity 三档、@[带空格实体]、代码块与 GFM 任务列表跳过"
+}

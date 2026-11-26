@@ -18,7 +18,7 @@ import {
   type PluginHostEnvironment,
 } from "../pluginSystem.ts";
 import type { NodeSpatialLayout, SceneEdge, WorkbenchSnapshot } from "../types.ts";
-import { COGNITIVE_LAYER_COLORS } from "../workbench/canvas/drawPrimitives.ts";
+import { NODE_CLASS_COLORS } from "../workbench/canvas/drawPrimitives.ts";
 import { setHeadlessTestSnapshot } from "../workbench/canvas/headlessSnapshot.ts";
 import { syncCanvasSelectionState } from "../workbench/canvas/selection.ts";
 import { revealOnCanvas } from "../workbench/canvasView/reveal.ts";
@@ -34,9 +34,12 @@ import { wb } from "../workbench/core/state.ts";
 function makeNode(over: Partial<NodeSpatialLayout> & { node_id: string; case_id: string }): NodeSpatialLayout {
   return {
     branch_id: "main",
+    tier: "case",
     track: "main",
-    layer: 1,
-    node_type: "fact",
+    kind: "fact",
+    class: "evidence",
+    maturity: "working",
+    rank: 1,
     status: "active",
     mesh_shape: "box",
     event_time: "2026-06-05",
@@ -149,8 +152,9 @@ function buildSampleBoardSnapshot(): WorkbenchSnapshot {
         makeNode({
           node_id: "#d1",
           case_id: "case-1",
-          layer: 4,
-          node_type: "decision",
+          rank: 4,
+          kind: "decision",
+          class: "decision",
           status: "stale",
           event_time: "2026-06-10",
           recorded_at: "2026-06-10T10:00:00Z",
@@ -161,8 +165,9 @@ function buildSampleBoardSnapshot(): WorkbenchSnapshot {
         makeNode({
           node_id: "#f1",
           case_id: "case-1",
-          layer: 1,
-          node_type: "fact",
+          rank: 1,
+          kind: "fact",
+          class: "evidence",
           status: "active",
           event_time: "2026-06-01",
           recorded_at: "2026-06-01T10:00:00Z",
@@ -173,8 +178,9 @@ function buildSampleBoardSnapshot(): WorkbenchSnapshot {
         makeNode({
           node_id: "#n1",
           case_id: "case-1",
-          layer: 2,
-          node_type: "note",
+          rank: 2,
+          kind: "note",
+          class: "claim",
           status: "falsified",
           event_time: "2026-06-06",
           recorded_at: "2026-06-06T10:00:00Z",
@@ -187,8 +193,9 @@ function buildSampleBoardSnapshot(): WorkbenchSnapshot {
           node_id: "#w1",
           case_id: "case-1",
           branch_id: "what-if/alt",
-          layer: 3,
-          node_type: "hypothesis",
+          rank: 2,
+          kind: "hypothesis",
+          class: "claim",
           status: "active",
           event_time: "2026-06-11",
           recorded_at: "2026-06-11T10:00:00Z",
@@ -199,8 +206,9 @@ function buildSampleBoardSnapshot(): WorkbenchSnapshot {
         makeNode({
           node_id: "#f2",
           case_id: "case-2",
-          layer: 1,
-          node_type: "fact",
+          rank: 1,
+          kind: "fact",
+          class: "evidence",
           status: "active",
           event_time: "2026-06-03",
           recorded_at: "2026-06-03T10:00:00Z",
@@ -211,8 +219,10 @@ function buildSampleBoardSnapshot(): WorkbenchSnapshot {
         makeNode({
           node_id: "#p1",
           case_id: "prin-1",
-          layer: 5,
-          node_type: "principle",
+          tier: "principle",
+          rank: 6,
+          kind: "principle",
+          class: "principle",
           status: "active",
           event_time: "2026-06-04",
           recorded_at: "2026-06-04T10:00:00Z",
@@ -255,8 +265,10 @@ function buildStress10kSnapshot(): WorkbenchSnapshot {
       makeNode({
         node_id: `#n-${i}`,
         case_id: `doc-${colIdx}`,
-        layer: ((i % 5) + 1) as 1 | 2 | 3 | 4 | 5,
-        node_type: colIdx >= 117 ? "principle" : status === "falsified" ? "decision" : "fact",
+        tier: colIdx >= 117 ? "principle" : "case",
+        rank: (i % 6) + 1,
+        kind: colIdx >= 117 ? "principle" : status === "falsified" ? "decision" : "fact",
+        class: colIdx >= 117 ? "principle" : status === "falsified" ? "decision" : "evidence",
         status,
         line_number: 5 + rowIdx * 2,
         content: `Node ${i} event @Alice @Bob in doc-${colIdx}`,
@@ -417,7 +429,7 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     assert.equal(n1El.querySelectorAll("img").length, 0, "HTML inside node content must not parse");
     assert.ok(n1El.querySelector(".ks-board-card-body")?.textContent?.includes("<img src=x"));
     assert.equal(col1Cards[0].querySelector(".ks-board-dot")?.getAttribute("style")?.includes("#45BF82") || (col1Cards[0].querySelector(".ks-board-dot") as HTMLElement).style.background !== "", true);
-    assert.equal(COGNITIVE_LAYER_COLORS[1], "#45BF82");
+    assert.equal(NODE_CLASS_COLORS.evidence, "#45BF82");
 
     // 3. Risk Radar decorator badge/border & spotlight linkage
     assert.ok(
@@ -586,7 +598,7 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
           "motion.transitionSec": "0.3",
           "material.accentMix": "0.65",
         },
-        layers: COGNITIVE_LAYER_COLORS,
+        classes: NODE_CLASS_COLORS,
         status: { active: "#38BDF8", stale: "#F59E0B", falsified: "#F43F5E", folded: "#6C6A64" },
         relations: {
           causes: { widthScale: 1, dash: null, fixedHex: null },
@@ -839,7 +851,7 @@ test("ext.board-view file scope blocks unselectable cards and lets modifier shor
         "motion.transitionSec": "0.3",
         "material.accentMix": "0.65",
       },
-      layers: COGNITIVE_LAYER_COLORS,
+      classes: NODE_CLASS_COLORS,
       status: { active: "#38BDF8", stale: "#F59E0B", falsified: "#F43F5E", folded: "#6C6A64" },
       relations: {
         causes: { widthScale: 1, dash: null, fixedHex: null },
@@ -1034,7 +1046,7 @@ test("ext.board-view matches @entity boundaries strictly, pulses branch-specific
         "motion.transitionSec": "0.3",
         "material.accentMix": "0.65",
       },
-      layers: COGNITIVE_LAYER_COLORS,
+      classes: NODE_CLASS_COLORS,
       status: { active: "#38BDF8", stale: staleHex, falsified: "#F43F5E", folded: "#6C6A64" },
       relations: {
         causes: { widthScale: 1, dash: null, fixedHex: null },

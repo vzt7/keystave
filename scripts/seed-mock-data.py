@@ -37,7 +37,8 @@ BUILTIN_MODES = (
     "narrative_engine",
     "adr_architect",
 )
-KEYSTAVE_DIR_GITIGNORE = """# Derived SQLite graph + FTS5 cache (rebuildable via `keystave rebuild` or on launch)
+KEYSTAVE_DIR_GITIGNORE = """# keystave:gitignore:begin v1
+# Derived SQLite graph + FTS5 cache (rebuildable via `keystave rebuild` or on launch)
 graph.sqlite
 graph.sqlite-wal
 graph.sqlite-shm
@@ -46,6 +47,7 @@ graph.sqlite-shm
 config.toml
 tray-config.json
 agent-sessions/
+# keystave:gitignore:end
 """
 
 

@@ -2,10 +2,7 @@
 // Precomputes filtered counterfactual graphs, structural node weights, spatial layouts,
 // mapped territory nodes, pivot branch lookups, and per-node static metadata once when
 // the snapshot or view configuration changes instead of rebuilding them on every rAF tick.
-import {
-  resolveChineseNodeTypeLabel,
-  resolveEnglishNodeTypeLabel,
-} from "../../codemirrorKeystavePlugin.ts";
+import { isPrincipleTierNode, resolveNodeKindLabel } from "../../modeCatalog.ts";
 import {
   computeNodeBranchFocusProfile,
   type FilteredCounterfactualSceneResult,
@@ -283,7 +280,7 @@ function buildModeSceneStatic(
       const matched = territoryList.find(
         (tItem) =>
           tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+          (tItem.kind === "principle" && isPrincipleTierNode(n)),
       );
       if (matched) {
         territoryKey = matched.case_id;
@@ -319,8 +316,16 @@ function buildModeSceneStatic(
         isReachedAtScrubber,
         effectiveStatus,
         localIdx,
-        resolvedTypeZh: resolveChineseNodeTypeLabel(n.node_type, activeProjectMode),
-        resolvedTypeEn: resolveEnglishNodeTypeLabel(n.node_type).toUpperCase(),
+        resolvedTypeZh: resolveNodeKindLabel(
+          n.kind,
+          snap.active_mode_schema ?? activeProjectMode,
+          "zh",
+        ),
+        resolvedTypeEn: resolveNodeKindLabel(
+          n.kind,
+          snap.active_mode_schema ?? activeProjectMode,
+          "en",
+        ).toUpperCase(),
         dateLabel: n.event_time ? n.event_time.slice(5) : "",
         linkedSources,
         linkedSourceCount: linkedSources.length,
@@ -401,7 +406,7 @@ function buildModeSceneStatic(
       meta.effectiveStatus,
       n.branch_id,
       "#10b981",
-      n.layer || n.node_type,
+      n.class || n.kind,
     );
     item.animCache.lastAccentPrimary = "#10b981";
     item.animCache.cachedTargetAccentHex = initAccent;

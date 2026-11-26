@@ -407,7 +407,7 @@ export interface CanvasRelationTokenStyle {
 export interface CanvasViewTokens {
   readonly themeId: string;
   readonly theme: CanvasThemeTokens;
-  readonly layers: Readonly<Record<1 | 2 | 3 | 4 | 5, string>>;
+  readonly classes: Readonly<Record<import("../types.ts").NodeClass, string>>;
   readonly status: Readonly<{
     active: string;
     stale: string;
@@ -693,8 +693,10 @@ export interface VaultNodeFilter {
   status?: NodeSpatialLayout["status"];
   caseId?: string;
   branchId?: string;
-  layer?: number;
-  nodeType?: string;
+  class?: NodeSpatialLayout["class"];
+  kind?: string;
+  maturity?: NodeSpatialLayout["maturity"];
+  tier?: string;
   track?: string;
   hasSources?: boolean;
 }
@@ -965,9 +967,15 @@ export function computeSnapshotStructuralHash(snap: WorkbenchSnapshot | null | u
     feedSep();
     feedStr(n.status);
     feedSep();
-    feedStr(String(n.layer ?? 0));
+    feedStr(n.tier ?? "");
     feedSep();
-    feedStr(n.node_type);
+    feedStr(String(n.rank ?? 0));
+    feedSep();
+    feedStr(n.class);
+    feedSep();
+    feedStr(n.kind);
+    feedSep();
+    feedStr(n.maturity ?? "working");
     feedSep();
     feedStr(n.track);
     feedSep();

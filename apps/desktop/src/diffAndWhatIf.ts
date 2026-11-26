@@ -696,7 +696,7 @@ export interface WhatIfSwimlaneNodeInput {
   branch_id: string;
   event_time?: string | null;
   recorded_at?: string;
-  layer?: number;
+  rank?: number;
   causes?: string[];
   supports?: string[];
   depends_on?: string[];
@@ -876,7 +876,7 @@ export function computeWhatIfSwimlaneOffsets(params: {
         const etA = a.n.event_time ?? "9999-99-99";
         const etB = b.n.event_time ?? "9999-99-99";
         if (etA !== etB) return etA.localeCompare(etB);
-        if ((a.n.layer ?? 3) !== (b.n.layer ?? 3)) return (a.n.layer ?? 3) - (b.n.layer ?? 3);
+        if ((a.n.rank ?? 2) !== (b.n.rank ?? 2)) return (a.n.rank ?? 2) - (b.n.rank ?? 2);
         return a.idx - b.idx;
       });
 

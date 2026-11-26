@@ -251,7 +251,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
         .expect("recalled nodes")
         .iter()
         .find(|n| {
-            n["node_type"] == "hypothesis"
+            n["kind"] == "hypothesis"
                 && n["status"] == "active"
                 && n["content"].as_str().unwrap_or("").contains("导出任务")
         })
@@ -283,7 +283,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
             "nodes": [
                 {
                     "id": "m-103",
-                    "node_type": "metric",
+                    "kind": "metric",
                     "event_time": "2026-09-11",
                     "entities": ["周工", "SqliteStore"],
                     "content": "关闭全部导出任务后 WAL 仍膨胀至 38MB，定位到连接池归还时遗漏 sqlite3_reset 悬空游标",
@@ -291,7 +291,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
                 },
                 {
                     "id": "d-404",
-                    "node_type": "decision",
+                    "kind": "decision",
                     "event_time": "2026-09-11",
                     "entities": ["周工", "SqliteStore"],
                     "content": "连接池归还钩子强制执行 statement reset 与活跃游标断言，800 RPS 压测 p99 降至 2.9ms",
@@ -343,7 +343,7 @@ fn agentic_mcp_incident_investigation_invalidation_what_if_and_undo_loop() {
             "nodes": [
                 {
                     "id": "wi-401",
-                    "node_type": "decision",
+                    "kind": "decision",
                     "event_time": "2026-09-12",
                     "entities": ["SqliteStore"],
                     "content": "拆分读写连接池并限制只读池最大连接数为 4",
@@ -442,7 +442,7 @@ fn agentic_mcp_permission_gate_elicitation_and_scope_isolation_loop() {
         "nodes": [
             {
                 "id": "v-403",
-                "node_type": "拍板",
+                "kind": "拍板",
                 "event_time": "2026-06-05",
                 "entities": ["苏晴"],
                 "content": "将电表月度交叉核验写入所有长单合同附件条款",
@@ -586,7 +586,7 @@ fn seed_mock_data_script_verifies_manifest_and_seeds_primary_and_projects() {
     let ov_compat: Value = serde_json::from_slice(&status_compat.stdout).unwrap();
     assert_eq!(ov_compat["total_cases"], 3);
     assert_eq!(
-        ov_compat["unknown_modes"][0]["mode"], "quantum_ledger",
-        "custom clinical_trial mode loads cleanly while quantum_ledger is reported in unknown_modes"
+        ov_compat["active_mode"], "clinical_trial",
+        "custom clinical_trial mode loads cleanly as active project mode"
     );
 }

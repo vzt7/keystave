@@ -572,7 +572,7 @@ export function renderSidebarExplorerHtml(): string {
       : snap.scene.nodes.filter(
           (n) =>
             n.branch_id === "main" &&
-            (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
+            (n.case_id === f.id || (f.kind === "principle" && n.tier === "principle")),
         );
     const sourceExtraction = isSource
       ? evaluateSourceExtractionStatus(

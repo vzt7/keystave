@@ -3102,24 +3102,35 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       title: `P3 Case ${idx + 1}`,
       kind: "case",
     }));
-    const nodes = Array.from({ length: nodeCount }, (_, idx) => ({
-      node_id: `#p3-n${idx + 1}`,
-      branch_id: "main",
-      case_id: `p3-c${(idx % caseCount) + 1}`,
-      track: "main",
-      layer: (idx % 4) + 1,
-      node_type: idx % 3 === 0 ? "fact" : idx % 3 === 1 ? "hypothesis" : "decision",
-      status: "active",
-      mesh_shape: "prism",
-      event_time: `2026-01-${String((idx % 28) + 1).padStart(2, "0")}`,
-      recorded_at: "2026-01-01",
-      invalidated_at: null,
-      content: `Node ${idx + 1} content`,
-      line_number: idx * 3 + 1,
-      pos_2d: { x: 0, y: 0, z: 0 },
-      pos_2_5d: { x: 0, y: 0, z: 0 },
-      pos_3d: { x: 0, y: 0, z: 0 },
-    }));
+    const nodes = Array.from({ length: nodeCount }, (_, idx) => {
+      const kind = idx % 3 === 0 ? "fact" : idx % 3 === 1 ? "hypothesis" : "decision";
+      const cls =
+        idx % 3 === 0
+          ? ("evidence" as const)
+          : idx % 3 === 1
+            ? ("claim" as const)
+            : ("decision" as const);
+      return {
+        node_id: `#p3-n${idx + 1}`,
+        branch_id: "main",
+        case_id: `p3-c${(idx % caseCount) + 1}`,
+        tier: "case",
+        track: "main",
+        rank: (idx % 6) + 1,
+        kind,
+        class: cls,
+        status: "active",
+        mesh_shape: "prism",
+        event_time: `2026-01-${String((idx % 28) + 1).padStart(2, "0")}`,
+        recorded_at: "2026-01-01",
+        invalidated_at: null,
+        content: `Node ${idx + 1} content`,
+        line_number: idx * 3 + 1,
+        pos_2d: { x: 0, y: 0, z: 0 },
+        pos_2_5d: { x: 0, y: 0, z: 0 },
+        pos_3d: { x: 0, y: 0, z: 0 },
+      };
+    });
     const edges = Array.from({ length: edgeCount }, (_, idx) => {
       const s = (idx % nodeCount) + 1;
       const offset = ((idx * 5 + 3 + Math.floor(idx / nodeCount) * 7) % (nodeCount - 1)) + 1;

@@ -1,21 +1,33 @@
 // Snapshot, layout and HUD types shared across the workbench modules.
 import type {
   AgentEnvironmentProbe,
+  ModeKindSpec,
+  ModeLocalizedText,
+  ModeSchemaManifest,
+  NodeClass,
+  NodeMaturity,
   ProjectDirectoryInspection,
   SourceFileSummary,
   SourceInventorySummary,
   SystemTrayStatusSnapshot,
   TimelineKeyframePoint,
+  UnclassifiedKindUse,
   WhatIfBranchDetail,
 } from "../../types.ts";
 import type { CanvasThemeCatalogSnapshot } from "../canvas/theme/themeTypes.ts";
 
 export type {
   AgentEnvironmentProbe,
+  ModeKindSpec,
+  ModeLocalizedText,
+  ModeSchemaManifest,
+  NodeClass,
+  NodeMaturity,
   ProjectDirectoryInspection,
   SourceFileSummary,
   SourceInventorySummary,
   TimelineKeyframePoint,
+  UnclassifiedKindUse,
 };
 
 interface Vec3 {
@@ -28,9 +40,12 @@ export interface NodeSpatialLayout {
   node_id: string;
   branch_id: string;
   case_id: string;
+  tier?: string;
   track: string;
-  layer: number;
-  node_type: string;
+  kind: string;
+  class: NodeClass;
+  maturity?: NodeMaturity;
+  rank: number;
   status: string;
   mesh_shape: string;
   event_time: string | null;
@@ -110,6 +125,7 @@ export interface RuntimeSnapshot {
   has_active_project?: boolean;
   active_project_id: string;
   active_project_root?: string;
+  active_mode_schema?: ModeSchemaManifest;
   projects: ProjectSummary[];
   active_dimension: "2d" | "2.5d" | "3d";
   active_theme_id: string;
@@ -136,6 +152,7 @@ export interface RuntimeSnapshot {
     api_key_env_present: boolean;
   };
   overview: {
+    active_mode?: string;
     total_cases: number;
     active_nodes: number;
     falsified_nodes: number;
@@ -143,6 +160,7 @@ export interface RuntimeSnapshot {
     total_edges: number;
     total_principles: number;
     branches: string[];
+    unclassified_kinds?: UnclassifiedKindUse[];
     what_if_details?: WhatIfBranchDetail[];
     source_inventory?: SourceInventorySummary;
     recent_mutations: Array<{

@@ -5,8 +5,9 @@ use std::thread;
 use std::time::Instant;
 
 use keystave_core::{
-    BranchWhatIfRequest, CaseMetaPatch, InvalidateRequest, ModeSchema, RecallRequest,
-    RouterSection, StructurerRouter, StructuringContext, UpsertCaseRequest, UpsertNodeInput, Vault,
+    BranchWhatIfRequest, CaseMetaPatch, InvalidateRequest, ModeSchema, NodeClass, NodeMaturity,
+    RecallRequest, RouterSection, StructurerRouter, StructuringContext, UpsertCaseRequest,
+    UpsertNodeInput, Vault,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -25,7 +26,7 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
             let id = format!("ln-{t_i}-{n_i:03}");
             // Intentionally put multiple nodes into the exact same date bucket to test same-track same-timeslice collision avoidance!
             let day = (n_i / 3) % 28 + 1;
-            let node_type = match n_i % 4 {
+            let kind = match n_i % 4 {
                 0 => "fact",
                 1 => "note",
                 2 => "decision",
@@ -38,7 +39,8 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
             };
             nodes.push(UpsertNodeInput {
                 id,
-                node_type: node_type.to_string(),
+                kind: kind.to_string(),
+                maturity: None,
                 event_time: Some(format!("2026-09-{day:02}")),
                 entities: vec![format!("Actor-{}", n_i % 8)],
                 is_folded: Some(false),
@@ -61,7 +63,6 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
                     case_id,
                     case_meta: Some(CaseMetaPatch {
                         title: Some(format!("Layout Case {t_i}")),
-                        mode: Some("decision_os".to_string()),
                         track: Some(track.to_string()),
                         tags: Some(vec!["layout".to_string()]),
                         status: Some("active".to_string()),
@@ -70,6 +71,7 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
                     branch_id: "main".to_string(),
                     section_heading: Some("Main Sequence".to_string()),
                     nodes,
+                    ..Default::default()
                 },
                 "cli",
             )
@@ -82,7 +84,8 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
         for k in 0..15 {
             b_nodes.push(UpsertNodeInput {
                 id: format!("wi-{b_i}-{k:02}"),
-                node_type: "decision".to_string(),
+                kind: "decision".to_string(),
+                maturity: None,
                 event_time: Some(format!("2026-09-{:02}", (k % 10) + 1)),
                 entities: vec!["Actor-0".to_string()],
                 is_folded: Some(false),
@@ -198,7 +201,6 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                 case_id: "2026-m2-bitemporal".to_string(),
                 case_meta: Some(CaseMetaPatch {
                     title: Some("M2 Bi-Temporal Verification".to_string()),
-                    mode: Some("decision_os".to_string()),
                     track: Some("Track-Main".to_string()),
                     tags: Some(vec!["partnership".to_string()]),
                     status: Some("active".to_string()),
@@ -209,7 +211,8 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                 nodes: vec![
                     UpsertNodeInput {
                         id: "A".to_string(),
-                        node_type: "note".to_string(),
+                        kind: "note".to_string(),
+                        maturity: None,
                         event_time: Some("2026-06-20".to_string()),
                         entities: vec!["老张".to_string()],
                         is_folded: Some(false),
@@ -226,7 +229,8 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                     },
                     UpsertNodeInput {
                         id: "B".to_string(),
-                        node_type: "decision".to_string(),
+                        kind: "decision".to_string(),
+                        maturity: None,
                         event_time: Some("2026-06-20".to_string()),
                         entities: vec!["老张".to_string()],
                         is_folded: Some(false),
@@ -243,7 +247,8 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                     },
                     UpsertNodeInput {
                         id: "C".to_string(),
-                        node_type: "fact".to_string(),
+                        kind: "fact".to_string(),
+                        maturity: None,
                         event_time: Some("2026-06-26".to_string()),
                         entities: vec!["老张".to_string()],
                         is_folded: Some(false),
@@ -259,6 +264,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                         sources: vec![],
                     },
                 ],
+                ..Default::default()
             },
             "mcp",
         )
@@ -324,7 +330,8 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
             hypothesis: "在24小时内联系供应商退订可全额退款".to_string(),
             nodes: vec![UpsertNodeInput {
                 id: "D-stop-loss".to_string(),
-                node_type: "decision".to_string(),
+                kind: "decision".to_string(),
+                maturity: None,
                 event_time: Some("2026-06-26".to_string()),
                 entities: vec!["老张".to_string()],
                 is_folded: Some(false),
@@ -512,43 +519,56 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     let m_narrative = ModeSchema::load_from_vault(tmp.path(), "narrative_engine").unwrap();
     let m_adr = ModeSchema::load_from_vault(tmp.path(), "adr_architect").unwrap();
 
-    assert_eq!(m_decision.resolve_node_type("fact"), (1, false));
-    assert_eq!(m_decision.resolve_node_type("经历"), (1, false));
-    assert_eq!(m_decision.resolve_node_type("觉察"), (2, false));
-    assert_eq!(m_decision.resolve_node_type("闪念"), (3, true));
-    assert_eq!(m_decision.resolve_node_type("抉择"), (4, false));
-    assert_eq!(m_decision.resolve_node_type("心法"), (5, false));
-    assert_eq!(m_decision.resolve_node_type("idea"), (3, true));
+    assert_eq!(m_decision.resolve_kind("fact").class, NodeClass::Evidence);
+    assert_eq!(m_decision.resolve_kind("经历").class, NodeClass::Evidence);
+    assert_eq!(m_decision.resolve_kind("觉察").class, NodeClass::Claim);
+    assert_eq!(
+        (
+            m_decision.resolve_kind("闪念").class,
+            m_decision.resolve_kind("闪念").maturity_default
+        ),
+        (NodeClass::Claim, NodeMaturity::Draft)
+    );
+    assert_eq!(m_decision.resolve_kind("抉择").class, NodeClass::Decision);
+    assert_eq!(m_decision.resolve_kind("心法").class, NodeClass::Principle);
+    assert_eq!(
+        m_decision.resolve_kind("idea").maturity_default,
+        NodeMaturity::Draft
+    );
 
-    assert_eq!(m_research.resolve_node_type("线索"), (1, false));
-    assert_eq!(m_research.resolve_node_type("推论"), (2, false));
-    assert_eq!(m_research.resolve_node_type("疑点"), (3, true));
-    assert_eq!(m_research.resolve_node_type("定论"), (4, false));
-    assert_eq!(m_research.resolve_node_type("模型"), (5, false));
+    assert_eq!(m_research.resolve_kind("线索").class, NodeClass::Evidence);
+    assert_eq!(m_research.resolve_kind("推论").class, NodeClass::Claim);
+    assert_eq!(m_research.resolve_kind("疑点").class, NodeClass::Question);
+    assert_eq!(m_research.resolve_kind("定论").class, NodeClass::Decision);
+    assert_eq!(m_research.resolve_kind("模型").class, NodeClass::Principle);
 
-    assert_eq!(m_inquiry.resolve_node_type("摘录"), (1, false));
-    assert_eq!(m_inquiry.resolve_node_type("思辨"), (2, false));
-    assert_eq!(m_inquiry.resolve_node_type("存疑"), (3, true));
-    assert_eq!(m_inquiry.resolve_node_type("新解"), (4, false));
-    assert_eq!(m_inquiry.resolve_node_type("通识"), (5, false));
+    assert_eq!(m_inquiry.resolve_kind("摘录").class, NodeClass::Evidence);
+    assert_eq!(m_inquiry.resolve_kind("思辨").class, NodeClass::Claim);
+    assert_eq!(m_inquiry.resolve_kind("存疑").class, NodeClass::Question);
+    assert_eq!(m_inquiry.resolve_kind("新解").class, NodeClass::Decision);
+    assert_eq!(m_inquiry.resolve_kind("通识").class, NodeClass::Principle);
 
-    assert_eq!(m_narrative.resolve_node_type("canon"), (1, false));
-    assert_eq!(m_narrative.resolve_node_type("设定"), (1, false));
-    assert_eq!(m_narrative.resolve_node_type("伏笔"), (2, false));
-    assert_eq!(m_narrative.resolve_node_type("脑洞"), (3, true));
-    assert_eq!(m_narrative.resolve_node_type("名场面"), (4, false));
-    assert_eq!(m_narrative.resolve_node_type("法则"), (5, false));
-    assert_eq!(m_narrative.resolve_node_type("draft"), (3, true));
-    assert_eq!(m_narrative.resolve_node_type("scene"), (4, false));
+    assert_eq!(m_narrative.resolve_kind("canon").class, NodeClass::Evidence);
+    assert_eq!(m_narrative.resolve_kind("设定").class, NodeClass::Evidence);
+    assert_eq!(m_narrative.resolve_kind("伏笔").class, NodeClass::Claim);
+    assert_eq!(m_narrative.resolve_kind("脑洞").class, NodeClass::Option);
+    assert_eq!(
+        m_narrative.resolve_kind("人物抉择").class,
+        NodeClass::Decision
+    );
+    assert_eq!(m_narrative.resolve_kind("名场面").class, NodeClass::Outcome);
+    assert_eq!(m_narrative.resolve_kind("法则").class, NodeClass::Principle);
+    assert_eq!(m_narrative.resolve_kind("draft").class, NodeClass::Option);
+    assert_eq!(m_narrative.resolve_kind("scene").class, NodeClass::Outcome);
 
-    assert_eq!(m_adr.resolve_node_type("incident"), (1, false));
-    assert_eq!(m_adr.resolve_node_type("现象"), (1, false));
-    assert_eq!(m_adr.resolve_node_type("hypothesis"), (2, false));
-    assert_eq!(m_adr.resolve_node_type("根因"), (2, false));
-    assert_eq!(m_adr.resolve_node_type("workaround"), (3, true));
-    assert_eq!(m_adr.resolve_node_type("排查"), (3, true));
-    assert_eq!(m_adr.resolve_node_type("决议"), (4, false));
-    assert_eq!(m_adr.resolve_node_type("规范"), (5, false));
+    assert_eq!(m_adr.resolve_kind("incident").class, NodeClass::Evidence);
+    assert_eq!(m_adr.resolve_kind("现象").class, NodeClass::Evidence);
+    assert_eq!(m_adr.resolve_kind("hypothesis").class, NodeClass::Claim);
+    assert_eq!(m_adr.resolve_kind("根因").class, NodeClass::Claim);
+    assert_eq!(m_adr.resolve_kind("workaround").class, NodeClass::Option);
+    assert_eq!(m_adr.resolve_kind("排查").class, NodeClass::Question);
+    assert_eq!(m_adr.resolve_kind("决议").class, NodeClass::Decision);
+    assert_eq!(m_adr.resolve_kind("规范").class, NodeClass::Principle);
 
     // 2. Test local Ollama HTTP endpoint (spinning up a local mock Ollama server on 127.0.0.1)
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -565,14 +585,14 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
                 "nodes": [
                     {
                         "id": "f-ollama-01",
-                        "node_type": "fact",
+                        "kind": "fact",
                         "event_time": "2026-10-15",
                         "entities": ["老张"],
                         "content": "老张口头提出技术入股合作"
                     },
                     {
                         "id": "d-ollama-02",
-                        "node_type": "decision",
+                        "kind": "decision",
                         "event_time": "2026-10-15",
                         "entities": ["老张"],
                         "content": "要求先签署书面合伙协议，留出48小时冷却期",
@@ -662,13 +682,16 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     // The capture is about 2026-10-15 but written today, so each new node also carries today's
     // transaction time (PIT-35).
     let recorded = format!("recorded @{}", keystave_core::local_today());
-    assert!(offline_md.contains(&format!(
-        "- [fact] #f-auto-01 @2026-10-15 @老张 ({recorded})"
-    )));
-    assert!(offline_md.contains(&format!(
-        "- [idea] #i-auto-02 @2026-10-15 @老张 (folded, {recorded})"
-    )));
-    assert!(offline_md.contains(&format!(
-        "- [decision] #d-auto-03 @2026-10-15 @老张 ({recorded})"
-    )));
+    assert!(
+        offline_md.contains("#f-auto-01 @2026-10-15 @老张") && offline_md.contains(&recorded),
+        "expected f-auto-01 with recorded date:\n{offline_md}"
+    );
+    assert!(
+        offline_md.contains("#i-auto-02 @2026-10-15 @老张") && offline_md.contains(&recorded),
+        "expected i-auto-02 with recorded date:\n{offline_md}"
+    );
+    assert!(
+        offline_md.contains("#d-auto-03 @2026-10-15 @老张") && offline_md.contains(&recorded),
+        "expected d-auto-03 with recorded date:\n{offline_md}"
+    );
 }

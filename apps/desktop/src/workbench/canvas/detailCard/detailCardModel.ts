@@ -455,7 +455,7 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
     branchId,
     caseId: node.case_id,
     lineNumber: node.line_number,
-    typeLabel: resolveTypeLabel(node.node_type, input.projectMode),
+    typeLabel: resolveTypeLabel(node.kind, input.projectMode),
     statusLabel: status.label,
     statusTone: status.tone,
     dateLabel: formatCardDate(node.event_time) ?? formatCardDate(node.recorded_at),

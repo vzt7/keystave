@@ -3,17 +3,19 @@
 // change material and pedestal only; a node's status changes its form (a falsified node is cleaved, a
 // stale one wears a ring), never its archetype.
 
-/** The five layer archetypes, in layer order; the index is the shader's `arch` code. */
+import type { NodeClass } from "../types.ts";
+
+/** The five 3D sculpture archetypes (Slice 4 adds `outcome_plinth`, `option_frame`, `goal_beacon`); index is shader `arch`. */
 export const NODE_FORM_ARCHETYPES = [
-  /** Layer 1 · fact: a low, wide ashlar block, the foundation everything rests on. */
+  /** `evidence` / foundation: a low, wide ashlar block, the foundation everything rests on. */
   "fact_ashlar",
-  /** Layer 2 · note: a faceted prism with a crystal tip. */
+  /** `claim` / analysis: a faceted prism with a crystal tip. */
   "note_prism",
-  /** Layer 3 · idea: a capsule floating over a small socket. */
+  /** `question` / `option` (placeholder in Slice 1): a capsule floating over a small socket. */
   "idea_capsule",
-  /** Layer 4 · decision: an upright stave, a tall slab with a vertical inlay. */
+  /** `decision`: an upright stave, a tall slab with a vertical inlay. */
   "decision_stave",
-  /** Layer 5 · principle: a keystone wedge on a short column. */
+  /** `principle` / `goal` (placeholder in Slice 1): a keystone wedge on a short column. */
   "principle_keystone",
 ] as const;
 
@@ -21,7 +23,7 @@ export type NodeMeshArchetypeId = (typeof NODE_FORM_ARCHETYPES)[number];
 
 /**
  * Top of each form above the node's base, in sculpture units (before the node's weight scale). Forms
- * grow taller with the layer and stay under the edge and caption roof at `wz + 32 * scale`.
+ * grow taller with semantic rank and stay under the edge and caption roof at `wz + 32 * scale`.
  */
 export const NODE_FORM_TOP_Z: Readonly<Record<NodeMeshArchetypeId, number>> = {
   fact_ashlar: 12,
@@ -35,26 +37,51 @@ export const NODE_FORM_TOP_Z: Readonly<Record<NodeMeshArchetypeId, number>> = {
 export const FALSIFIED_CLEAVE_HEIGHT = 0.6;
 
 /**
- * Archetype of a node from its mode's per-layer `mesh_shape`, so every node type a mode maps to a layer
- * (`决定`, `准则`, ...) gets that layer's form; a shape a custom mode invents falls back to the layer.
+ * Archetype of a node from its `mesh_shape` or `NodeClass` (or layout `rank`), falling back deterministically
+ * when a custom mode sets an unknown `mesh_shape`.
  */
-export function selectNodeMeshArchetype(meshShape: string, layer: number): NodeMeshArchetypeId {
+export function selectNodeMeshArchetype(
+  meshShape: string,
+  classOrRank?: NodeClass | number,
+): NodeMeshArchetypeId {
   switch (meshShape) {
     case "sphere":
+    case "plinth":
       return "fact_ashlar";
     case "octahedron":
       return "note_prism";
     case "capsule":
+    case "frame":
       return "idea_capsule";
     case "monolith":
       return "decision_stave";
     case "hex_prism":
+    case "beacon":
       return "principle_keystone";
   }
-  if (layer >= 5) return "principle_keystone";
-  if (layer === 4) return "decision_stave";
-  if (layer === 3) return "idea_capsule";
-  if (layer === 2) return "note_prism";
+  if (typeof classOrRank === "string") {
+    switch (classOrRank) {
+      case "evidence":
+      case "outcome":
+      case "unclassified":
+        return "fact_ashlar";
+      case "claim":
+        return "note_prism";
+      case "question":
+      case "option":
+        return "idea_capsule";
+      case "decision":
+        return "decision_stave";
+      case "principle":
+      case "goal":
+        return "principle_keystone";
+    }
+  }
+  const rank = typeof classOrRank === "number" ? classOrRank : 1;
+  if (rank >= 6) return "principle_keystone";
+  if (rank >= 4) return "decision_stave";
+  if (rank === 3) return "idea_capsule";
+  if (rank === 2) return "note_prism";
   return "fact_ashlar";
 }
 

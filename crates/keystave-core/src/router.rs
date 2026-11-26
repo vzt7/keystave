@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use crate::ast::{CaseMetaPatch, UpsertNodeInput};
 use crate::error::Result;
 use crate::graph::RecallResponse;
-use crate::mode::ModeSchema;
+use crate::mode::{ModeSchema, NodeClass, NodeMaturity};
 use crate::vault::{RouterSection, UpsertCaseRequest};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,8 +32,6 @@ impl StructurerRouter {
         &self.config
     }
 
-    /// Resolves the API key directly from `config.api_key` in `.keystave/config.toml`,
-    /// falling back to `config.api_key_env` only if `api_key` is empty.
     pub fn resolve_api_key(&self) -> Option<String> {
         if !self.config.api_key.trim().is_empty() {
             return Some(self.config.api_key.trim().to_string());
@@ -46,8 +44,6 @@ impl StructurerRouter {
             .filter(|v| !v.trim().is_empty())
     }
 
-    /// Builds the system prompt combining the active `ModeSchema`'s `structuring_guide`
-    /// and any high-priority `principles` recalled from the Vault.
     pub fn build_system_prompt(
         &self,
         mode_schema: &ModeSchema,
@@ -55,7 +51,9 @@ impl StructurerRouter {
     ) -> String {
         let mut prompt = format!(
             "You are Keystave's Bi-Temporal Case Structurer operating in Mode `{}` ({}).\n\n{}\n",
-            mode_schema.id, mode_schema.name, mode_schema.structuring_guide
+            mode_schema.id,
+            mode_schema.name.for_lang("zh"),
+            mode_schema.structuring_guide.for_lang("zh")
         );
 
         if let Some(ctx) = recall {
@@ -70,14 +68,11 @@ impl StructurerRouter {
 
         prompt.push_str(
             "\nRespond ONLY with a valid JSON object matching `UpsertCaseRequest` schema: \
-            `{\"case_id\": \"...\", \"nodes\": [{\"id\": \"...\", \"node_type\": \"...\", \"event_time\": \"YYYY-MM-DD\", \"entities\": [\"...\"], \"content\": \"...\", \"causes\": [\"...\"], \"links\": [\"...\"]}]}`.",
+            `{\"case_id\": \"...\", \"nodes\": [{\"id\": \"...\", \"kind\": \"...\", \"event_time\": \"YYYY-MM-DD\", \"entities\": [\"...\"], \"content\": \"...\", \"causes\": [\"...\"], \"links\": [\"...\"]}]}`.",
         );
         prompt
     }
 
-    /// Converts unstructured natural language (`Cmd+K` dump or CLI input) into a structured
-    /// `UpsertCaseRequest`. Attempts the configured local Ollama / BYOK HTTP endpoint first,
-    /// and falls back to the deterministic local offline parser if unreachable.
     pub fn structure_natural_language(
         &self,
         ctx: &StructuringContext,
@@ -94,7 +89,6 @@ impl StructurerRouter {
         Ok(self.structure_offline_deterministic(ctx, mode_schema, recall, default_date))
     }
 
-    /// Sends an OpenAI/Ollama-compatible `/v1/chat/completions` HTTP request over local or configured TCP socket.
     fn try_http_completion(
         &self,
         system_prompt: &str,
@@ -193,9 +187,6 @@ impl StructurerRouter {
         Ok(parsed_req)
     }
 
-    /// 100% offline deterministic Chinese/English semantic parser.
-    /// Splits natural language clauses, extracts `@YYYY-MM-DD` dates and `@Entity` actors,
-    /// classifies each clause into Layer 1~4 according to `ModeSchema`, and wires causal chains.
     pub fn structure_offline_deterministic(
         &self,
         ctx: &StructuringContext,
@@ -207,25 +198,11 @@ impl StructurerRouter {
         let entity_re =
             Regex::new(r"@([^\s,，。；;！!？?()（）0-9][^\s,，。；;！!？?()（）]*)").unwrap();
 
-        let pick_layer_tag = |layer: u8, fallback: &str| -> String {
-            mode_schema
-                .layers
-                .get(&layer)
-                .and_then(|l| {
-                    l.node_types
-                        .iter()
-                        .find(|t| t.is_ascii())
-                        .or_else(|| l.node_types.first())
-                })
-                .cloned()
-                .unwrap_or_else(|| fallback.to_string())
-        };
-        let l1_type = pick_layer_tag(1, "fact");
-        let l2_type = pick_layer_tag(2, "note");
-        let l3_type = pick_layer_tag(3, "idea");
-        let l4_type = pick_layer_tag(4, "decision");
+        let evidence_kind = mode_schema.preferred_kind_for_class(NodeClass::Evidence, true);
+        let claim_kind = mode_schema.preferred_kind_for_class(NodeClass::Claim, true);
+        let option_kind = mode_schema.preferred_kind_for_class(NodeClass::Option, true);
+        let decision_kind = mode_schema.preferred_kind_for_class(NodeClass::Decision, true);
 
-        // Extract global entities mentioned anywhere in the raw text so clauses inherit context
         let global_entities: Vec<String> = entity_re
             .captures_iter(&ctx.raw_text)
             .map(|c| c[1].to_string())
@@ -255,21 +232,27 @@ impl StructurerRouter {
                 entities.push(global_entities[0].clone());
             }
 
-            let node_type = if clause.contains("决定")
+            let (kind, is_draft) = if clause.contains("决定")
                 || clause.contains("拍板")
                 || clause.contains("立即")
                 || clause.contains("启动")
                 || clause.contains("拒绝")
                 || clause.to_ascii_lowercase().contains("decide")
             {
-                l4_type.clone()
+                (decision_kind.clone(), false)
             } else if clause.contains("猜想")
                 || clause.contains("也许")
                 || clause.contains("觉得")
                 || clause.contains("应该会")
                 || clause.contains("脑洞")
             {
-                l3_type.clone()
+                ("idea".to_string(), true)
+            } else if clause.contains("方案")
+                || clause.contains("备选")
+                || clause.contains("预案")
+                || clause.contains("或者")
+            {
+                (option_kind.clone(), true)
             } else if clause.contains("说明")
                 || clause.contains("属于")
                 || clause.contains("因为")
@@ -277,12 +260,12 @@ impl StructurerRouter {
                 || clause.contains("判断")
                 || clause.contains("分析")
             {
-                l2_type.clone()
+                (claim_kind.clone(), false)
             } else {
-                l1_type.clone()
+                (evidence_kind.clone(), false)
             };
 
-            let prefix: String = node_type
+            let prefix: String = kind
                 .chars()
                 .find(|c| c.is_ascii_alphanumeric())
                 .map(|c| c.to_ascii_lowercase().to_string())
@@ -296,7 +279,7 @@ impl StructurerRouter {
             };
 
             let mut links = Vec::new();
-            if node_type == l4_type {
+            if kind == decision_kind {
                 if let Some(r) = recall {
                     for p in &r.matched_principles {
                         links.push(format!("#{}", p.id));
@@ -304,16 +287,15 @@ impl StructurerRouter {
                 }
             }
 
-            // Strip inline `@entity` or `@date` prefixes from content if redundant, or keep clean text
             let clean_content = clause.replace('@', "").trim().to_string();
 
-            let (_, default_folded) = mode_schema.resolve_node_type(&node_type);
             nodes.push(UpsertNodeInput {
                 id: node_id.clone(),
-                node_type,
+                kind,
                 event_time: Some(event_time),
                 entities,
-                is_folded: Some(default_folded),
+                is_folded: Some(is_draft),
+                maturity: is_draft.then_some(NodeMaturity::Draft),
                 recorded_at: None,
                 invalidated_at: None,
                 content: clean_content,
@@ -333,7 +315,6 @@ impl StructurerRouter {
             case_id: ctx.case_id.clone(),
             case_meta: Some(CaseMetaPatch {
                 title: Some(ctx.case_id.clone()),
-                mode: Some(mode_schema.id.clone()),
                 track: None,
                 tags: None,
                 status: Some("active".to_string()),
@@ -342,6 +323,9 @@ impl StructurerRouter {
             branch_id: "main".to_string(),
             section_heading: ctx.section_heading.clone(),
             nodes,
+            principles_file: None,
+            principles: Vec::new(),
+            promote_node_ids: Vec::new(),
         }
     }
 }

@@ -11113,3 +11113,37 @@ test("Slice 2 structured inspector actions, modal markup, and what-if baseline_c
   assert.ok(whatIfDockSrc.includes("d.baseline_changed"));
   assert.ok(whatIfDockSrc.includes("read_only_newer_format"));
 });
+
+test("Slice 3 mode library Settings UI, create-project user library bar, and /mode slash command", async () => {
+  assert.ok(INDEX_HTML.includes('id="settings-mode-library-group"'));
+  assert.ok(INDEX_HTML.includes('id="mode-library-list"'));
+  assert.ok(INDEX_HTML.includes('id="mode-yaml-editor-panel"'));
+  assert.ok(INDEX_HTML.includes('id="mode-unclassified-strip"'));
+  assert.ok(INDEX_HTML.includes('id="new-proj-user-modes-bar"'));
+  assert.ok(INDEX_HTML.includes('id="new-proj-agent-custom-mode-toggle"'));
+  assert.ok(
+    INDEX_HTML.indexOf('id="settings-mode-library-group"') >
+      INDEX_HTML.indexOf('id="settings-canvas-theme-group"') &&
+      INDEX_HTML.indexOf('id="settings-mode-library-group"') <
+        INDEX_HTML.indexOf('id="settings-app-update-group"'),
+    "Settings Mode Library must live inside workspace pane cleanly after themes",
+  );
+
+  const { AGENT_SLASH_COMMANDS } = await import("./workbench/agent/agentTypes.ts");
+  const modeCmd = AGENT_SLASH_COMMANDS.find((c) => c.id === "mode");
+  assert.ok(modeCmd, "/mode command must be registered");
+  assert.equal(modeCmd.skill, "mode_design");
+  assert.ok(modeCmd.aliases.includes("场景"));
+  assert.ok(modeCmd.aliases.includes("mode"));
+
+  const { buildModeDesignSkillPrompt } = await import("./workbench/agent/agentOnboardingModel.ts");
+  const zhPrompt = buildModeDesignSkillPrompt({
+    projectName: "Demo",
+    activeModeId: "decision_os",
+    unclassifiedKinds: [{ kind: "痛点2", count: 3 }],
+    lang: "zh",
+  });
+  assert.ok(zhPrompt.includes("```keystave-mode"));
+  assert.ok(zhPrompt.includes("[痛点2]"));
+  assert.ok(zhPrompt.includes("最多 3 个简短问题"));
+});

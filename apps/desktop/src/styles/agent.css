@@ -2242,3 +2242,26 @@
       transition: none;
     }
   }
+  .ap-mode-draft-card {
+    margin: 8px 0;
+  }
+  .ap-mode-draft-yaml {
+    max-height: 200px;
+    overflow-y: auto;
+  }
+  .ap-mode-draft-preview {
+    padding: 6px 10px;
+    border: 1px solid #1d1d26;
+    border-radius: 6px;
+    font-size: var(--fs-2xs);
+    color: #a1a1aa;
+    margin-bottom: 6px;
+  }
+  .ap-mode-draft-preview[data-state="ok"] {
+    color: #6ee7b7;
+    border-color: #214034;
+  }
+  .ap-mode-draft-preview[data-state="error"] {
+    color: #fb7185;
+    border-color: #4a2329;
+  }

@@ -27,6 +27,7 @@ import {
   buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
   buildExternalMcpOnboardPrompt,
+  buildModeDesignSkillPrompt,
   buildModeKickoffInterviewPrompt,
   type ProjectRulesConfirmPopoverState,
   resolveProjectOnboardingState,
@@ -790,7 +791,7 @@ export function openCanvasLensFromAgent() {
   revealOnCanvas({ kind: "fit" });
 }
 
-export async function runAgentQuickSkill(skillId: string) {
+export async function runAgentQuickSkill(skillId: string, userRequest?: string) {
   if (!wb.SNAP) return;
   syncAgentProjectScope();
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
@@ -802,6 +803,24 @@ export async function runAgentQuickSkill(skillId: string) {
 
   if (skillId === "extract_source") {
     await runSourceExtractionViaAgent();
+    return;
+  }
+
+  if (skillId === "mode_design") {
+    const activeProj = wb.SNAP.projects.find((p) => p.project_id === wb.SNAP?.active_project_id);
+    const prompt = buildModeDesignSkillPrompt({
+      projectName: activeProj?.name || wb.SNAP.active_project_id,
+      activeModeId: wb.SNAP.active_mode_schema?.id || "decision_os",
+      unclassifiedKinds: wb.SNAP.overview.unclassified_kinds,
+      userRequest,
+      lang: wb.currentLang,
+    });
+    const turn = await runStreamingAgentTurn(prompt, {
+      lang: wb.currentLang,
+      intentOverride: "ask",
+    });
+    if (!turn) return;
+    finishStreamingAgentTurn(turn, []);
     return;
   }
 

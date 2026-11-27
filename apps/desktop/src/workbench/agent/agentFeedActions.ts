@@ -3,8 +3,8 @@ import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateCanvasView, listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import { cleanNodeIdOf, escapeHtml, getAgentComposerInput, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
-import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { t, tf } from "../core/i18n.ts";
+import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
@@ -159,6 +159,42 @@ export async function onAgentFeedClick(ev: MouseEvent) {
       chip.dataset.chipVal ?? "",
       chip.dataset.chipExtra ?? "",
     );
+    return;
+  }
+
+  const modeDraftAction = target.closest<HTMLElement>("[data-mode-draft-action]");
+  if (modeDraftAction) {
+    const cardEl = modeDraftAction.closest<HTMLElement>('[data-mode-draft-card="true"]');
+    const rawYaml = cardEl?.querySelector<HTMLElement>("[data-mode-yaml]")?.textContent?.trim() ?? "";
+    const op = modeDraftAction.dataset.modeDraftAction ?? "";
+    if (!rawYaml) return;
+    if (op === "save-library") {
+      const { result, error } = await callIpcResult("save_mode_to_library", { yaml: rawYaml });
+      if (error) {
+        showToast(error, "MODE");
+        return;
+      }
+      const modeId = (result as { entry?: { id?: string } } | null)?.entry?.id || "custom";
+      showToast(tf("agent.modeDraftSaved", { id: modeId }), "MODE");
+      return;
+    }
+    if (op === "apply-project") {
+      const valRes = await callIpcResult("validate_mode_draft", { yaml: rawYaml });
+      const val = valRes.result as { valid?: boolean; id?: string; errors?: string[] } | null;
+      if (!val?.valid || !val.id) {
+        showToast(val?.errors?.[0] || valRes.error || "Invalid mode YAML", "MODE");
+        return;
+      }
+      const { error } = await callIpcResult("apply_mode_to_project", {
+        mode_id: val.id,
+        yaml: rawYaml,
+      });
+      if (error) {
+        showToast(error, "MODE");
+        return;
+      }
+      showToast(tf("agent.modeDraftApplied", { id: val.id }), "MODE");
+    }
     return;
   }
 

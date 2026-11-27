@@ -44,6 +44,7 @@ import { initKeystavePluginSystem } from "./workbench/pluginHostBootstrap.ts";
 import { wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
 import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireLanguageSelect, wireSettingsModal } from "./workbench/settings/settingsControls.ts";
+import { wireModeLibrarySettings } from "./workbench/settings/modeLibrarySettings.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
 import { wireCanvasThemeSettings } from "./workbench/settings/themeSettings.ts";
 import {
@@ -688,6 +689,7 @@ function wireHudControls(): void {
   wireSettingsModal();
   wireAppUpdater();
   wireCanvasThemeSettings();
+  wireModeLibrarySettings();
   wireLanguageSelect();
   wireToolbarControls();
   wireCreateProjectModal();

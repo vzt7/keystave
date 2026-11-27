@@ -482,7 +482,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
       await executeSemanticWeaveToMarkdown(remainder);
       return;
     }
-    await runAgentQuickSkill(cmd.skill);
+    await runAgentQuickSkill(cmd.skill, remainder);
     return;
   }
 

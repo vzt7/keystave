@@ -1314,7 +1314,11 @@ fn execute_single_vault_tool(
             Ok(serde_json::to_value(res)?)
         }
         "keystave_overview" => {
-            let mut res = vault.overview()?;
+            let include_findings = args
+                .get("include_findings")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mut res = vault.overview_with_findings(include_findings)?;
             if let Some((scope, active_pid, available_projects)) = project_context {
                 res.mcp_project_scope = Some(scope);
                 res.active_project_id = Some(active_pid);
@@ -1649,12 +1653,13 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_overview",
             "title": "Vault overview",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            "description": "Call when you do not yet know what the vault holds. Returns the overview: available projects (when scope is 'all'), active_project_id, mcp_project_scope, active_mode, unclassified_kinds, cases, tracks, top @entities, active/falsified/stale node counts, source_inventory (total/extracted/unextracted sources/ notes), and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
+            "description": "Call when you do not yet know what the vault holds. Returns the overview: available projects (when scope is 'all'), active_project_id, mcp_project_scope, active_mode, unclassified_kinds, cases, tracks, top @entities, active/falsified/stale node counts, source_inventory (total/extracted/unextracted sources/ notes), recent mutations, and optional schema_findings. Pass project_id (and optional switch_project) to inspect or switch the active project, or include_findings: true to run schema lint.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "project_id": { "type": "string", "description": "Optional target project ID to inspect or switch to when MCP project scope is 'all'" },
-                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to inspect without switching)" }
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to inspect without switching)" },
+                    "include_findings": { "type": "boolean", "default": false, "description": "When true, runs non-blocking schema lint rules for the active mode and returns schema_findings" }
                 }
             }
         },

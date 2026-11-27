@@ -53,6 +53,47 @@ export interface UnclassifiedKindUse {
   case_ids: string[];
 }
 
+export interface SchemaFinding {
+  code: string;
+  severity: "info" | "warn" | string;
+  node_id?: string | null;
+  case_id?: string | null;
+  message: string;
+}
+
+export interface ModeLibraryEntry {
+  id: string;
+  source: "builtin" | "user" | "project" | string;
+  schema: number;
+  name: ModeLocalizedText;
+  description: ModeLocalizedText;
+  extends?: string | null;
+  kind_count: number;
+  raw_yaml?: string | null;
+  diagnostics?: string[];
+}
+
+export interface ModeDraftValidation {
+  valid: boolean;
+  id: string;
+  schema: number;
+  resolved?: ModeSchemaManifest | null;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface ModeChangePreview {
+  target_mode_id: string;
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  total_nodes: number;
+  newly_classified: number;
+  class_changed: number;
+  becoming_unclassified: number;
+  remaining_unclassified: number;
+}
+
 /**
  * The host's per-step scene counts (`keystave_renderer::FrameTelemetry`). The host renders
  * nothing: `frame_time_micros` is its CPU scene step, not a frame of the canvas.

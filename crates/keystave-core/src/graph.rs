@@ -284,6 +284,18 @@ pub struct UnclassifiedKindUse {
     pub case_ids: Vec<String>,
 }
 
+/// Non-blocking structural / semantic lint finding for `Vault::overview` (`include_findings: true`) and `keystave lint`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaFinding {
+    pub code: String,
+    pub severity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case_id: Option<String>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OverviewResponse {
     pub total_cases: usize,
@@ -311,6 +323,8 @@ pub struct OverviewResponse {
     pub unclassified_kinds: Vec<UnclassifiedKindUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_inventory: Option<SourceInventorySummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_findings: Option<Vec<SchemaFinding>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +344,24 @@ pub struct SourceInventorySummary {
     pub unextracted_sources: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_unextracted: Vec<SourceFileSummary>,
+}
+
+fn resolve_lint_severity<'a>(
+    mode_schema: &'a ModeSchema,
+    code: &str,
+    default_sev: &'a str,
+) -> Option<&'a str> {
+    match mode_schema
+        .lint
+        .get(code)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("off" | "ignore" | "none" | "false") => None,
+        Some("warn" | "warning") => Some("warn"),
+        Some("info" | "note") => Some("info"),
+        _ => Some(default_sev),
+    }
 }
 
 fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
@@ -2563,7 +2595,328 @@ impl GraphDb {
             available_projects: Vec::new(),
             unclassified_kinds,
             source_inventory: None,
+            schema_findings: None,
         })
+    }
+
+    /// Evaluates streamlined high-confidence schema & structural lint rules for `branch_id`,
+    /// honoring severity overrides (`off` | `info` | `warn`) in `mode_schema.lint`.
+    pub fn lint_findings(
+        &self,
+        branch_id: &str,
+        mode_schema: &ModeSchema,
+    ) -> Result<Vec<SchemaFinding>> {
+        let b_id = if branch_id.trim().is_empty() {
+            MAIN_BRANCH
+        } else {
+            branch_id.trim()
+        };
+
+        struct NodeRow {
+            id: String,
+            case_id: String,
+            tier: String,
+            kind: String,
+            class: String,
+            maturity: String,
+            status: String,
+            has_sources: bool,
+        }
+        let nodes: Vec<NodeRow> = {
+            let mut stmt = self.conn.prepare(
+                r#"
+                SELECT id, case_id, tier, kind, class, maturity, status, COALESCE(sources_json, '[]')
+                FROM nodes
+                WHERE branch_id = ?1
+                ORDER BY case_id, id
+                "#,
+            )?;
+            let rows = stmt.query_map(params![b_id], |r| {
+                let sources_json: String = r.get(7)?;
+                let has_sources = serde_json::from_str::<Vec<String>>(&sources_json)
+                    .map(|v| !v.is_empty())
+                    .unwrap_or(false);
+                Ok(NodeRow {
+                    id: r.get(0)?,
+                    case_id: r.get(1)?,
+                    tier: r.get(2)?,
+                    kind: r.get(3)?,
+                    class: r.get(4)?,
+                    maturity: r.get(5)?,
+                    status: r.get(6)?,
+                    has_sources,
+                })
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+
+        let mut derived_principles: BTreeSet<String> = BTreeSet::new();
+        {
+            let mut p_stmt = self
+                .conn
+                .prepare("SELECT id, COALESCE(derived_from_json, '[]') FROM principles")?;
+            let p_rows =
+                p_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in p_rows {
+                let (pid, df_json) = row?;
+                if serde_json::from_str::<Vec<String>>(&df_json)
+                    .map(|v| !v.is_empty())
+                    .unwrap_or(false)
+                {
+                    derived_principles.insert(pid);
+                }
+            }
+        }
+
+        let mut class_by_id: BTreeMap<String, String> = BTreeMap::new();
+        for n in &nodes {
+            class_by_id.insert(n.id.clone(), n.class.clone());
+        }
+
+        struct EdgeRow {
+            source_id: String,
+            target_id: String,
+            case_id: String,
+            relation: String,
+        }
+        let edges: Vec<EdgeRow> = {
+            let mut stmt = self.conn.prepare(
+                r#"
+                SELECT source_id, target_id, case_id, relation
+                FROM edges
+                WHERE branch_id = ?1
+                ORDER BY case_id, source_id, target_id, relation
+                "#,
+            )?;
+            let rows = stmt.query_map(params![b_id], |r| {
+                Ok(EdgeRow {
+                    source_id: r.get(0)?,
+                    target_id: r.get(1)?,
+                    case_id: r.get(2)?,
+                    relation: r.get(3)?,
+                })
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+
+        let mut incoming_grounds: BTreeMap<String, usize> = BTreeMap::new();
+        let mut incident_edges: BTreeMap<String, usize> = BTreeMap::new();
+        let mut has_goal_path_neighbor: BTreeSet<String> = BTreeSet::new();
+
+        for e in &edges {
+            *incident_edges.entry(e.source_id.clone()).or_insert(0) += 1;
+            *incident_edges.entry(e.target_id.clone()).or_insert(0) += 1;
+            if e.relation == "CAUSES" || e.relation == "SUPPORTS" {
+                *incoming_grounds.entry(e.target_id.clone()).or_insert(0) += 1;
+            } else if e.relation == "DEPENDS_ON" {
+                *incoming_grounds.entry(e.source_id.clone()).or_insert(0) += 1;
+            }
+            if matches!(
+                class_by_id.get(&e.source_id).map(String::as_str),
+                Some("decision" | "option" | "claim")
+            ) {
+                has_goal_path_neighbor.insert(e.target_id.clone());
+            }
+            if matches!(
+                class_by_id.get(&e.target_id).map(String::as_str),
+                Some("decision" | "option" | "claim")
+            ) {
+                has_goal_path_neighbor.insert(e.source_id.clone());
+            }
+        }
+
+        let mut findings = Vec::new();
+        let push_if_enabled = |out: &mut Vec<SchemaFinding>,
+                               code: &str,
+                               default_sev: &str,
+                               node_id: Option<String>,
+                               case_id: Option<String>,
+                               message: String| {
+            if let Some(sev) = resolve_lint_severity(mode_schema, code, default_sev) {
+                out.push(SchemaFinding {
+                    code: code.to_string(),
+                    severity: sev.to_string(),
+                    node_id,
+                    case_id,
+                    message,
+                });
+            }
+        };
+
+        for n in &nodes {
+            let grounds = incoming_grounds.get(&n.id).copied().unwrap_or(0);
+            let incident = incident_edges.get(&n.id).copied().unwrap_or(0);
+
+            if n.tier == "case"
+                && n.class == "decision"
+                && n.status == "active"
+                && grounds == 0
+                && !n.has_sources
+            {
+                push_if_enabled(
+                    &mut findings,
+                    "decision_without_grounds",
+                    "warn",
+                    Some(n.id.clone()),
+                    Some(n.case_id.clone()),
+                    format!(
+                        "Active decision #{} ([{}]) has no incoming causes/supports/depends_on grounds or @source citation",
+                        n.id, n.kind
+                    ),
+                );
+            }
+            if n.maturity == "settled" && (n.status == "stale" || n.status == "falsified") {
+                push_if_enabled(
+                    &mut findings,
+                    "settled_but_stale",
+                    "warn",
+                    Some(n.id.clone()),
+                    Some(n.case_id.clone()),
+                    format!(
+                        "Settled node #{} ([{}]) currently has status '{}'; review or re-validate",
+                        n.id, n.kind, n.status
+                    ),
+                );
+            }
+            if n.tier == "case"
+                && n.class == "claim"
+                && n.status == "active"
+                && n.maturity != "draft"
+                && grounds == 0
+                && !n.has_sources
+            {
+                push_if_enabled(
+                    &mut findings,
+                    "claim_without_evidence",
+                    "info",
+                    Some(n.id.clone()),
+                    Some(n.case_id.clone()),
+                    format!(
+                        "Non-draft claim #{} ([{}]) has no upstream grounding edges or @source citation",
+                        n.id, n.kind
+                    ),
+                );
+            }
+            if n.tier == "case" && n.class == "outcome" && n.status != "falsified" && incident == 0
+            {
+                push_if_enabled(
+                    &mut findings,
+                    "outcome_orphan",
+                    "info",
+                    Some(n.id.clone()),
+                    Some(n.case_id.clone()),
+                    format!(
+                        "Outcome #{} ([{}]) is disconnected from any upstream decision or evidence",
+                        n.id, n.kind
+                    ),
+                );
+            }
+            if n.tier == "case"
+                && n.class == "goal"
+                && n.status == "active"
+                && !has_goal_path_neighbor.contains(&n.id)
+            {
+                push_if_enabled(
+                    &mut findings,
+                    "goal_without_path",
+                    "info",
+                    Some(n.id.clone()),
+                    Some(n.case_id.clone()),
+                    format!(
+                        "Active goal #{} ([{}]) has no connected option, decision, or claim path",
+                        n.id, n.kind
+                    ),
+                );
+            }
+            if n.class == "principle"
+                && n.status == "active"
+                && incident == 0
+                && !n.has_sources
+                && !derived_principles.contains(&n.id)
+            {
+                push_if_enabled(
+                    &mut findings,
+                    "principle_without_derivation",
+                    "info",
+                    Some(n.id.clone()),
+                    Some(n.case_id.clone()),
+                    format!(
+                        "Principle #{} ([{}]) has no linked case derivation or @source",
+                        n.id, n.kind
+                    ),
+                );
+            }
+            if n.tier == "case" && n.class == "unclassified" {
+                push_if_enabled(
+                    &mut findings,
+                    "unclassified_kind",
+                    "info",
+                    Some(n.id.clone()),
+                    Some(n.case_id.clone()),
+                    format!(
+                        "Node #{} uses unknown kind [{}]; classify it in the active mode",
+                        n.id, n.kind
+                    ),
+                );
+            }
+        }
+
+        for e in &edges {
+            if e.source_id == e.target_id {
+                push_if_enabled(
+                    &mut findings,
+                    "self_loop_edge",
+                    "warn",
+                    Some(e.source_id.clone()),
+                    (!e.case_id.is_empty()).then(|| e.case_id.clone()),
+                    format!(
+                        "Self-loop edge #{} -[{}]-> #{}",
+                        e.source_id, e.relation, e.target_id
+                    ),
+                );
+            }
+            let src_class = class_by_id.get(&e.source_id).map(String::as_str);
+            let dst_class = class_by_id.get(&e.target_id).map(String::as_str);
+            if (e.relation == "CAUSES" || e.relation == "SUPPORTS")
+                && src_class == Some("claim")
+                && dst_class == Some("evidence")
+            {
+                push_if_enabled(
+                    &mut findings,
+                    "reversed_evidence_grounding",
+                    "warn",
+                    Some(e.source_id.clone()),
+                    (!e.case_id.is_empty()).then(|| e.case_id.clone()),
+                    format!(
+                        "Reversed grounding edge: claim #{} -[{}]-> evidence #{} (evidence should support claim)",
+                        e.source_id, e.relation, e.target_id
+                    ),
+                );
+            }
+            if e.relation == "FALSIFIES" && dst_class == Some("question") {
+                push_if_enabled(
+                    &mut findings,
+                    "falsifies_question",
+                    "warn",
+                    Some(e.target_id.clone()),
+                    (!e.case_id.is_empty()).then(|| e.case_id.clone()),
+                    format!(
+                        "Edge #{} falsifies question #{}; questions should be answered or superseded rather than falsified",
+                        e.source_id, e.target_id
+                    ),
+                );
+            }
+        }
+
+        findings.sort_by(|a, b| {
+            let sev_rank = |s: &str| if s == "warn" { 0u8 } else { 1u8 };
+            sev_rank(&a.severity)
+                .cmp(&sev_rank(&b.severity))
+                .then_with(|| a.code.cmp(&b.code))
+                .then_with(|| a.case_id.cmp(&b.case_id))
+                .then_with(|| a.node_id.cmp(&b.node_id))
+        });
+        Ok(findings)
     }
 
     pub fn source_citation_counts(&self) -> Result<BTreeMap<String, usize>> {

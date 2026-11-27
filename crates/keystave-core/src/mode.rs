@@ -442,6 +442,38 @@ pub struct ModeSchema {
     pub extra: BTreeMap<String, serde_yaml::Value>,
 }
 
+/// Summary of one mode entry from built-in presets, `~/.keystave/modes/*.yml`, or `.keystave/modes/*.yml`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModeLibraryEntry {
+    pub id: String,
+    /// `"builtin"` | `"user"` | `"project"`
+    pub source: String,
+    pub schema: u32,
+    pub name: LocalizedText,
+    pub description: LocalizedText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
+    pub kind_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_yaml: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<String>,
+}
+
+/// Non-destructive validation result for a mode YAML draft (UI settings or assistant `keystave-mode` card).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModeDraftValidation {
+    pub valid: bool,
+    pub id: String,
+    pub schema: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<ModeSchema>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
 fn unknown_mode_error(mode_id: &str) -> KeystaveError {
     KeystaveError::InvalidInput(format!(
         "unknown domain mode \"{mode_id}\"; use one of {} or add .keystave/modes/{mode_id}.yml",
@@ -474,7 +506,8 @@ fn builtin_raw_yaml(mode_id: &str) -> Option<&'static str> {
 impl ModeSchema {
     /// Parses the cross-scenario `_core.yml` base vocabulary.
     pub fn core() -> Self {
-        Self::load_chain("_core", None, &mut Vec::new()).expect("_core.yml must be valid")
+        Self::load_chain_with_home("_core", None, None, &mut Vec::new())
+            .expect("_core.yml must be valid")
     }
 
     /// Resolves a built-in mode by ID (`BUILTIN_MODE_IDS`).
@@ -482,7 +515,7 @@ impl ModeSchema {
         if !BUILTIN_MODE_IDS.contains(&mode_id) {
             return Err(unknown_mode_error(mode_id));
         }
-        Self::load_chain(mode_id, None, &mut Vec::new())
+        Self::load_chain_with_home(mode_id, None, None, &mut Vec::new())
     }
 
     /// All 7 built-in modes in canonical `BUILTIN_MODE_IDS` order.
@@ -516,6 +549,15 @@ impl ModeSchema {
 
     /// Validates and resolves an arbitrary YAML draft string against optional `vault_root` parents.
     pub fn parse_and_resolve_yaml(raw: &str, vault_root: Option<&Path>) -> Result<Self> {
+        let home = crate::mcp::resolve_keystave_home_dir();
+        Self::parse_and_resolve_yaml_with_home(raw, vault_root, home.as_deref())
+    }
+
+    pub fn parse_and_resolve_yaml_with_home(
+        raw: &str,
+        vault_root: Option<&Path>,
+        home_dir: Option<&Path>,
+    ) -> Result<Self> {
         let parsed: RawModeFile = serde_yaml::from_str(raw)?;
         if !is_valid_mode_id(&parsed.id) && parsed.id != "_core" {
             return Err(KeystaveError::InvalidInput(format!(
@@ -524,12 +566,17 @@ impl ModeSchema {
             )));
         }
         let mut visited = vec![parsed.id.clone()];
-        Self::resolve_raw_file(parsed, vault_root, &mut visited)
+        Self::resolve_raw_file_with_home(parsed, vault_root, home_dir, &mut visited)
     }
 
     /// Whether `mode_id` is known in `vault_root` (built-in, project `.keystave/modes/<id>.yml`, or
     /// user mode library `~/.keystave/modes/<id>.yml`).
     pub fn is_known(vault_root: &Path, mode_id: &str) -> bool {
+        let home = crate::mcp::resolve_keystave_home_dir();
+        Self::is_known_with_home(vault_root, home.as_deref(), mode_id)
+    }
+
+    pub fn is_known_with_home(vault_root: &Path, home_dir: Option<&Path>, mode_id: &str) -> bool {
         if !is_valid_mode_id(mode_id) {
             return false;
         }
@@ -544,7 +591,7 @@ impl ModeSchema {
         {
             return true;
         }
-        if let Some(home) = crate::mcp::resolve_keystave_home_dir() {
+        if let Some(home) = home_dir {
             if home.join("modes").join(format!("{mode_id}.yml")).is_file() {
                 return true;
             }
@@ -553,18 +600,32 @@ impl ModeSchema {
     }
 
     pub fn require_known(vault_root: &Path, mode_id: &str) -> Result<()> {
-        if Self::is_known(vault_root, mode_id) {
+        let home = crate::mcp::resolve_keystave_home_dir();
+        Self::require_known_with_home(vault_root, home.as_deref(), mode_id)
+    }
+
+    pub fn require_known_with_home(
+        vault_root: &Path,
+        home_dir: Option<&Path>,
+        mode_id: &str,
+    ) -> Result<()> {
+        if Self::is_known_with_home(vault_root, home_dir, mode_id) {
             return Ok(());
         }
         Err(unknown_mode_error(mode_id))
     }
 
     pub fn require_builtin(mode_id: &str) -> Result<()> {
+        let home = crate::mcp::resolve_keystave_home_dir();
+        Self::require_builtin_or_home(mode_id, home.as_deref())
+    }
+
+    pub fn require_builtin_or_home(mode_id: &str, home_dir: Option<&Path>) -> Result<()> {
         if BUILTIN_MODE_IDS.contains(&mode_id) {
             return Ok(());
         }
         if is_valid_mode_id(mode_id) {
-            if let Some(home) = crate::mcp::resolve_keystave_home_dir() {
+            if let Some(home) = home_dir {
                 if home.join("modes").join(format!("{mode_id}.yml")).is_file() {
                     return Ok(());
                 }
@@ -573,10 +634,19 @@ impl ModeSchema {
         Err(unknown_mode_error(mode_id))
     }
 
-    /// Loads `<vault_root>/.keystave/modes/<mode_id>.yml` when present, else falls back to built-in.
-    /// Broken custom YAML files emit a diagnostic and fall back cleanly to the matching built-in or
-    /// `universal_core` without failing vault load.
+    /// Loads `<vault_root>/.keystave/modes/<mode_id>.yml` when present, else falls back to
+    /// `<home_dir>/modes/<mode_id>.yml`, else built-in. Broken custom YAML files emit a diagnostic
+    /// and fall back cleanly without failing vault load.
     pub fn load_from_vault(vault_root: &Path, mode_id: &str) -> Result<Self> {
+        let home = crate::mcp::resolve_keystave_home_dir();
+        Self::load_from_vault_with_home(vault_root, mode_id, home.as_deref())
+    }
+
+    pub fn load_from_vault_with_home(
+        vault_root: &Path,
+        mode_id: &str,
+        home_dir: Option<&Path>,
+    ) -> Result<Self> {
         let mode_path = vault_root
             .join(".keystave")
             .join("modes")
@@ -584,8 +654,9 @@ impl ModeSchema {
         if mode_path.is_file() {
             match fs::read_to_string(&mode_path)
                 .map_err(KeystaveError::from)
-                .and_then(|raw| Self::parse_and_resolve_yaml(&raw, Some(vault_root)))
-            {
+                .and_then(|raw| {
+                    Self::parse_and_resolve_yaml_with_home(&raw, Some(vault_root), home_dir)
+                }) {
                 Ok(schema) => return Ok(schema),
                 Err(err) => {
                     let mut fallback =
@@ -597,6 +668,25 @@ impl ModeSchema {
                 }
             }
         }
+        if let Some(home) = home_dir {
+            let lib_path = home.join("modes").join(format!("{mode_id}.yml"));
+            if lib_path.is_file() {
+                match fs::read_to_string(&lib_path)
+                    .map_err(KeystaveError::from)
+                    .and_then(|raw| {
+                        Self::parse_and_resolve_yaml_with_home(&raw, Some(vault_root), Some(home))
+                    }) {
+                    Ok(schema) => return Ok(schema),
+                    Err(err) => {
+                        let mut fallback = Self::builtin("universal_core")?;
+                        fallback.diagnostics.push(format!(
+                            "user mode library \"{mode_id}.yml\" failed to load ({err}); using fallback"
+                        ));
+                        return Ok(fallback);
+                    }
+                }
+            }
+        }
         Self::builtin(mode_id).or_else(|_| {
             let mut fallback = Self::builtin("universal_core")?;
             fallback.diagnostics.push(format!(
@@ -604,6 +694,336 @@ impl ModeSchema {
             ));
             Ok(fallback)
         })
+    }
+
+    /// Validates an arbitrary mode YAML draft without touching disk.
+    pub fn validate_draft(raw_yaml: &str, vault_root: Option<&Path>) -> ModeDraftValidation {
+        let home = crate::mcp::resolve_keystave_home_dir();
+        Self::validate_draft_in_home(raw_yaml, vault_root, home.as_deref())
+    }
+
+    pub fn validate_draft_in_home(
+        raw_yaml: &str,
+        vault_root: Option<&Path>,
+        home_dir: Option<&Path>,
+    ) -> ModeDraftValidation {
+        let parsed: RawModeFile = match serde_yaml::from_str(raw_yaml) {
+            Ok(p) => p,
+            Err(err) => {
+                return ModeDraftValidation {
+                    valid: false,
+                    id: String::new(),
+                    schema: MODE_SCHEMA,
+                    resolved: None,
+                    errors: vec![format!("YAML parse error: {err}")],
+                    warnings: vec![],
+                };
+            }
+        };
+        let draft_id = parsed.id.trim().to_string();
+        let draft_schema = parsed.schema;
+        let mut errors = Vec::new();
+        let mut warnings = Vec::new();
+
+        if !is_valid_mode_id(&draft_id) {
+            errors.push(format!(
+                "invalid mode id \"{draft_id}\"; expected non-empty [a-z0-9_-] and not _core"
+            ));
+        }
+        if draft_schema > MODE_SCHEMA {
+            errors.push(format!(
+                "mode \"{draft_id}\" declares schema {draft_schema}, but this Keystave build supports <= {MODE_SCHEMA}"
+            ));
+        }
+        if BUILTIN_MODE_IDS.contains(&draft_id.as_str()) {
+            warnings.push(format!(
+                "\"{draft_id}\" is a built-in mode id; choose a custom id when saving to ~/.keystave/modes/"
+            ));
+        }
+
+        if !errors.is_empty() {
+            return ModeDraftValidation {
+                valid: false,
+                id: draft_id,
+                schema: draft_schema,
+                resolved: None,
+                errors,
+                warnings,
+            };
+        }
+
+        let mut visited = vec![draft_id.clone()];
+        match Self::resolve_raw_file_with_home(parsed, vault_root, home_dir, &mut visited) {
+            Ok(resolved) => {
+                if resolved.kinds.is_empty() {
+                    warnings.push("mode defines no custom kinds yet".to_string());
+                }
+                let missing_classes: Vec<&str> = resolved
+                    .classes
+                    .iter()
+                    .filter(|cls| !resolved.kinds.values().any(|k| k.class == **cls))
+                    .map(|cls| cls.as_str())
+                    .collect();
+                if !missing_classes.is_empty() {
+                    warnings.push(format!(
+                        "classes without explicit kinds: {}",
+                        missing_classes.join(", ")
+                    ));
+                }
+                warnings.extend(resolved.diagnostics.iter().cloned());
+                ModeDraftValidation {
+                    valid: true,
+                    id: resolved.id.clone(),
+                    schema: resolved.schema,
+                    resolved: Some(resolved),
+                    errors,
+                    warnings,
+                }
+            }
+            Err(err) => {
+                errors.push(err.to_string());
+                ModeDraftValidation {
+                    valid: false,
+                    id: draft_id,
+                    schema: draft_schema,
+                    resolved: None,
+                    errors,
+                    warnings,
+                }
+            }
+        }
+    }
+
+    /// Lists built-in modes, user library modes (`<home_dir>/modes/*.yml`), and project-only modes.
+    pub fn list_library_in_home(
+        home_dir: Option<&Path>,
+        vault_root: Option<&Path>,
+    ) -> Vec<ModeLibraryEntry> {
+        let mut entries = Vec::new();
+        let mut seen_ids = BTreeSet::new();
+
+        for id in BUILTIN_MODE_IDS {
+            if let Ok(resolved) = Self::builtin(id) {
+                entries.push(ModeLibraryEntry {
+                    id: id.to_string(),
+                    source: "builtin".to_string(),
+                    schema: resolved.schema,
+                    name: resolved.name,
+                    description: resolved.description,
+                    extends: resolved.extends,
+                    kind_count: resolved.kinds.len(),
+                    raw_yaml: builtin_raw_yaml(id).map(str::to_string),
+                    diagnostics: resolved.diagnostics,
+                });
+                seen_ids.insert(id.to_string());
+            }
+        }
+
+        if let Some(home) = home_dir {
+            let dir = home.join("modes");
+            if let Ok(read_dir) = fs::read_dir(&dir) {
+                let mut paths: Vec<_> = read_dir
+                    .filter_map(|e| e.ok().map(|d| d.path()))
+                    .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yml"))
+                    .collect();
+                paths.sort();
+                for path in paths {
+                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    if stem.starts_with('.') || stem == "_core" || BUILTIN_MODE_IDS.contains(&stem)
+                    {
+                        continue;
+                    }
+                    let Ok(raw) = fs::read_to_string(&path) else {
+                        continue;
+                    };
+                    match Self::parse_and_resolve_yaml_with_home(&raw, vault_root, Some(home)) {
+                        Ok(resolved) => {
+                            seen_ids.insert(resolved.id.clone());
+                            entries.push(ModeLibraryEntry {
+                                id: resolved.id,
+                                source: "user".to_string(),
+                                schema: resolved.schema,
+                                name: resolved.name,
+                                description: resolved.description,
+                                extends: resolved.extends,
+                                kind_count: resolved.kinds.len(),
+                                raw_yaml: Some(raw),
+                                diagnostics: resolved.diagnostics,
+                            });
+                        }
+                        Err(err) => {
+                            seen_ids.insert(stem.to_string());
+                            entries.push(ModeLibraryEntry {
+                                id: stem.to_string(),
+                                source: "user".to_string(),
+                                schema: MODE_SCHEMA,
+                                name: LocalizedText::both(stem),
+                                description: LocalizedText::default(),
+                                extends: None,
+                                kind_count: 0,
+                                raw_yaml: Some(raw),
+                                diagnostics: vec![err.to_string()],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(root) = vault_root {
+            let dir = root.join(".keystave").join("modes");
+            if let Ok(read_dir) = fs::read_dir(&dir) {
+                let mut paths: Vec<_> = read_dir
+                    .filter_map(|e| e.ok().map(|d| d.path()))
+                    .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yml"))
+                    .collect();
+                paths.sort();
+                for path in paths {
+                    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                        continue;
+                    };
+                    if stem.starts_with('.') || stem == "_core" || seen_ids.contains(stem) {
+                        continue;
+                    }
+                    let Ok(raw) = fs::read_to_string(&path) else {
+                        continue;
+                    };
+                    if let Ok(resolved) =
+                        Self::parse_and_resolve_yaml_with_home(&raw, Some(root), home_dir)
+                    {
+                        seen_ids.insert(resolved.id.clone());
+                        entries.push(ModeLibraryEntry {
+                            id: resolved.id,
+                            source: "project".to_string(),
+                            schema: resolved.schema,
+                            name: resolved.name,
+                            description: resolved.description,
+                            extends: resolved.extends,
+                            kind_count: resolved.kinds.len(),
+                            raw_yaml: Some(raw),
+                            diagnostics: resolved.diagnostics,
+                        });
+                    }
+                }
+            }
+        }
+
+        entries
+    }
+
+    pub fn list_user_library_modes_in_home(home_dir: &Path) -> Result<Vec<ModeLibraryEntry>> {
+        Ok(Self::list_library_in_home(Some(home_dir), None)
+            .into_iter()
+            .filter(|e| e.source == "user")
+            .collect())
+    }
+
+    pub fn list_user_library_modes() -> Result<Vec<ModeLibraryEntry>> {
+        let Some(home) = crate::mcp::resolve_keystave_home_dir() else {
+            return Ok(Vec::new());
+        };
+        Self::list_user_library_modes_in_home(&home)
+    }
+
+    /// Saves a validated custom mode YAML into `<home_dir>/modes/<id>.yml`, refusing `_core`
+    /// and any ID in `BUILTIN_MODE_IDS`.
+    pub fn save_user_library_mode_in_home(
+        home_dir: &Path,
+        raw_yaml: &str,
+    ) -> Result<ModeLibraryEntry> {
+        let validation = Self::validate_draft_in_home(raw_yaml, None, Some(home_dir));
+        if !validation.valid {
+            return Err(KeystaveError::InvalidInput(validation.errors.join("; ")));
+        }
+        let resolved = validation.resolved.ok_or_else(|| {
+            KeystaveError::InvalidInput("mode draft failed to resolve".to_string())
+        })?;
+        if resolved.id == "_core" || BUILTIN_MODE_IDS.contains(&resolved.id.as_str()) {
+            return Err(KeystaveError::InvalidInput(format!(
+                "cannot overwrite built-in mode \"{}\"; use a custom mode id",
+                resolved.id
+            )));
+        }
+        let modes_dir = home_dir.join("modes");
+        fs::create_dir_all(&modes_dir)?;
+        let target = modes_dir.join(format!("{}.yml", resolved.id));
+        let normalized = raw_yaml.trim_end().to_string() + "\n";
+        write_atomic_mode_file(&target, &normalized)?;
+        Ok(ModeLibraryEntry {
+            id: resolved.id,
+            source: "user".to_string(),
+            schema: resolved.schema,
+            name: resolved.name,
+            description: resolved.description,
+            extends: resolved.extends,
+            kind_count: resolved.kinds.len(),
+            raw_yaml: Some(normalized),
+            diagnostics: resolved.diagnostics,
+        })
+    }
+
+    pub fn save_user_library_mode(raw_yaml: &str) -> Result<ModeLibraryEntry> {
+        let home = crate::mcp::resolve_keystave_home_dir().ok_or_else(|| {
+            KeystaveError::InvalidInput("unable to resolve ~/.keystave home directory".to_string())
+        })?;
+        Self::save_user_library_mode_in_home(&home, raw_yaml)
+    }
+
+    /// Deletes `<home_dir>/modes/<mode_id>.yml`, refusing built-in IDs and modes extended by others.
+    pub fn delete_user_library_mode_in_home(home_dir: &Path, mode_id: &str) -> Result<()> {
+        let clean_id = mode_id.trim();
+        if clean_id == "_core" || BUILTIN_MODE_IDS.contains(&clean_id) {
+            return Err(KeystaveError::InvalidInput(format!(
+                "cannot delete built-in mode \"{clean_id}\""
+            )));
+        }
+        if !is_valid_mode_id(clean_id) {
+            return Err(KeystaveError::InvalidInput(format!(
+                "invalid mode id \"{clean_id}\""
+            )));
+        }
+        let modes_dir = home_dir.join("modes");
+        let target = modes_dir.join(format!("{clean_id}.yml"));
+        if !target.is_file() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "user mode \"{clean_id}\" not found in ~/.keystave/modes/"
+            )));
+        }
+        if let Ok(read_dir) = fs::read_dir(&modes_dir) {
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) != Some("yml") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if stem == clean_id {
+                    continue;
+                }
+                if let Ok(raw) = fs::read_to_string(&path) {
+                    if let Ok(parsed) = serde_yaml::from_str::<RawModeFile>(&raw) {
+                        if parsed.extends.as_deref() == Some(clean_id) {
+                            return Err(KeystaveError::InvalidInput(format!(
+                                "cannot delete mode \"{clean_id}\" while \"{}\" extends it",
+                                parsed.id
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        fs::remove_file(&target)?;
+        Ok(())
+    }
+
+    pub fn delete_user_library_mode(mode_id: &str) -> Result<()> {
+        let home = crate::mcp::resolve_keystave_home_dir().ok_or_else(|| {
+            KeystaveError::InvalidInput("unable to resolve ~/.keystave home directory".to_string())
+        })?;
+        Self::delete_user_library_mode_in_home(&home, mode_id)
     }
 
     /// Resolves a `kind` tag deterministically:
@@ -740,9 +1160,10 @@ impl ModeSchema {
         }
     }
 
-    fn load_chain(
+    fn load_chain_with_home(
         mode_id: &str,
         vault_root: Option<&Path>,
+        home_dir: Option<&Path>,
         visited: &mut Vec<String>,
     ) -> Result<Self> {
         if visited.len() > MAX_EXTENDS_DEPTH + 1 {
@@ -767,18 +1188,28 @@ impl ModeSchema {
             if vault_file.is_file() {
                 let raw = fs::read_to_string(&vault_file)?;
                 let parsed: RawModeFile = serde_yaml::from_str(&raw)?;
-                return Self::resolve_raw_file(parsed, vault_root, visited);
+                return Self::resolve_raw_file_with_home(parsed, vault_root, home_dir, visited);
+            }
+        }
+
+        if let Some(home) = home_dir {
+            let lib_file = home.join("modes").join(format!("{mode_id}.yml"));
+            if lib_file.is_file() {
+                let raw = fs::read_to_string(&lib_file)?;
+                let parsed: RawModeFile = serde_yaml::from_str(&raw)?;
+                return Self::resolve_raw_file_with_home(parsed, vault_root, Some(home), visited);
             }
         }
 
         let raw = builtin_raw_yaml(mode_id).ok_or_else(|| unknown_mode_error(mode_id))?;
         let parsed: RawModeFile = serde_yaml::from_str(raw)?;
-        Self::resolve_raw_file(parsed, vault_root, visited)
+        Self::resolve_raw_file_with_home(parsed, vault_root, home_dir, visited)
     }
 
-    fn resolve_raw_file(
+    fn resolve_raw_file_with_home(
         raw: RawModeFile,
         vault_root: Option<&Path>,
+        home_dir: Option<&Path>,
         visited: &mut Vec<String>,
     ) -> Result<Self> {
         let mut diagnostics = Vec::new();
@@ -857,9 +1288,13 @@ impl ModeSchema {
         let parent_opt = if raw.id == "_core" {
             None
         } else if let Some(ref ext) = raw.extends {
-            Some(Self::load_chain(ext, vault_root, visited)?)
+            Some(Self::load_chain_with_home(
+                ext, vault_root, home_dir, visited,
+            )?)
         } else if raw.origin.is_none() {
-            Some(Self::load_chain("_core", vault_root, visited)?)
+            Some(Self::load_chain_with_home(
+                "_core", vault_root, home_dir, visited,
+            )?)
         } else {
             None
         };
@@ -985,6 +1420,20 @@ impl ModeSchema {
             extra: raw.extra,
         })
     }
+}
+
+fn write_atomic_mode_file(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("yml.tmp.{}.{stamp}", std::process::id()));
+    fs::write(&tmp, content)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 fn elevation_for_rank_and_class(rank: u8, cls: NodeClass) -> f64 {
@@ -1151,5 +1600,67 @@ kinds:
             "{} is stale; regenerate it with `KEYSTAVE_WRITE_GENERATED=1 cargo test -p keystave-core mode`",
             path.display()
         );
+    }
+
+    #[test]
+    fn user_mode_library_crud_refuses_builtins_and_extends_dependents() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let home = tmp.path();
+
+        let builtin_draft = r#"
+schema: 1
+id: decision_os
+name: { zh: 覆盖, en: Override }
+"#;
+        assert!(
+            ModeSchema::save_user_library_mode_in_home(home, builtin_draft).is_err(),
+            "built-in IDs must not be overwritten in user mode library"
+        );
+        let core_draft = r#"
+schema: 1
+id: _core
+name: Core
+"#;
+        assert!(ModeSchema::save_user_library_mode_in_home(home, core_draft).is_err());
+
+        let base_draft = r#"
+schema: 1
+id: clinical_triage
+extends: _core
+name: { zh: 临床分诊, en: Clinical Triage }
+description: { zh: 诊疗归因与复盘, en: Clinical triage and outcome review }
+entity_label: { zh: 患者/指标, en: Patient / Biomarker }
+kinds:
+  主诉: { class: evidence, aliases: [complaint], label: { zh: 主诉, en: Complaint } }
+  鉴别: { class: claim, aliases: [differential], label: { zh: 鉴别, en: Differential } }
+  医嘱: { class: decision, aliases: [order], label: { zh: 医嘱, en: Order } }
+  转归: { class: outcome, aliases: [prognosis], label: { zh: 转归, en: Outcome } }
+"#;
+        let saved = ModeSchema::save_user_library_mode_in_home(home, base_draft).unwrap();
+        assert_eq!(saved.id, "clinical_triage");
+        assert_eq!(saved.source, "user");
+        assert!(saved.kind_count >= 4);
+
+        let child_draft = r#"
+schema: 1
+id: clinical_icu
+extends: clinical_triage
+name: { zh: ICU 分诊, en: ICU Triage }
+kinds:
+  监护指标: { class: evidence, label: { zh: 监护指标, en: ICU Vital } }
+"#;
+        ModeSchema::save_user_library_mode_in_home(home, child_draft).unwrap();
+        let child =
+            ModeSchema::parse_and_resolve_yaml_with_home(child_draft, None, Some(home)).unwrap();
+        assert_eq!(child.resolve_kind("主诉").class, NodeClass::Evidence);
+        assert_eq!(child.resolve_kind("监护指标").class, NodeClass::Evidence);
+
+        // Refuses deleting parent while child extends it
+        assert!(ModeSchema::delete_user_library_mode_in_home(home, "clinical_triage").is_err());
+        ModeSchema::delete_user_library_mode_in_home(home, "clinical_icu").unwrap();
+        ModeSchema::delete_user_library_mode_in_home(home, "clinical_triage").unwrap();
+        assert!(ModeSchema::list_user_library_modes_in_home(home)
+            .unwrap()
+            .is_empty());
     }
 }

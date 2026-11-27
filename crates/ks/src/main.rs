@@ -50,6 +50,15 @@ enum Commands {
         #[arg(long)]
         vault: Option<PathBuf>,
     },
+    /// Run non-blocking schema & structural lint checks for the active mode
+    Lint {
+        /// Output findings as JSON
+        #[arg(long)]
+        json: bool,
+        /// Optional path to the Keystave Workspace Vault (defaults to active Keystave workspace)
+        #[arg(long)]
+        vault: Option<PathBuf>,
+    },
     /// Print the rules that tell external agents when to use Keystave, or keep them up to date in a rules file
     Rules {
         /// Project the rules point agents at (defaults to the pinned MCP scope, else the active project)
@@ -122,6 +131,40 @@ fn main() -> Result<()> {
             }
             let vault_path = require_vault_path(vault.as_deref())?;
             mcp::run_mcp_stdio(&vault_path)?;
+        }
+        Commands::Lint { json, vault } => {
+            let vault_path = require_vault_path(vault.as_deref())?;
+            let mut v = Vault::open(&vault_path)?;
+            v.sync_all()?;
+            let findings = v.lint_findings("main")?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "mode": v.active_mode_id(),
+                        "count": findings.len(),
+                        "findings": findings,
+                    }))?
+                );
+            } else if findings.is_empty() {
+                println!("No schema findings (mode: {}).", v.active_mode_id());
+            } else {
+                for f in &findings {
+                    let loc = match (f.case_id.as_deref(), f.node_id.as_deref()) {
+                        (Some(c), Some(n)) => format!(" ({c} #{n})"),
+                        (None, Some(n)) => format!(" (#{n})"),
+                        (Some(c), None) => format!(" ({c})"),
+                        (None, None) => String::new(),
+                    };
+                    println!(
+                        "[{}] {}{}: {}",
+                        f.severity.to_ascii_uppercase(),
+                        f.code,
+                        loc,
+                        f.message
+                    );
+                }
+            }
         }
         Commands::Rules {
             project,

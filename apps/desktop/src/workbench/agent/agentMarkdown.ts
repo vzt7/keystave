@@ -51,12 +51,39 @@ function sanitizeRawHtml(html: string): string {
   });
 }
 
+function renderModeDraftCardBlock(rawYaml: string): string {
+  const escaped = escapeText(rawYaml.trimEnd());
+  return [
+    `<div class="ap-card ap-mode-draft-card" data-mode-draft-card="true">`,
+    `  <div class="ap-card-head">`,
+    `    <span class="ap-card-title"><span>Mode Vocabulary Draft</span></span>`,
+    `    <span class="ap-card-meta">schema: 1</span>`,
+    `  </div>`,
+    `  <pre class="ap-diff ap-mode-draft-yaml" data-mode-yaml="true">${escaped}</pre>`,
+    `  <div class="ap-mode-draft-preview" data-mode-draft-preview="true"></div>`,
+    `  <div class="ap-card-actions ap-mode-draft-actions">`,
+    `    <button type="button" class="ap-card-btn ghost" data-mode-draft-action="save-library"><span>Save to Library</span></button>`,
+    `    <button type="button" class="ap-card-btn primary" data-mode-draft-action="apply-project"><span>Apply to Project</span></button>`,
+    `  </div>`,
+    `</div>`,
+  ].join("");
+}
+
 const agentMarked = new Marked({
   gfm: true,
   breaks: true,
   renderer: {
     html({ text }: Tokens.HTML | Tokens.Tag) {
       return sanitizeRawHtml(text);
+    },
+    code({ text, lang }: Tokens.Code) {
+      const normalizedLang = (lang ?? "").trim().toLowerCase();
+      if (normalizedLang === "keystave-mode") {
+        return renderModeDraftCardBlock(text);
+      }
+      const clsAttr = normalizedLang ? ` class="language-${escapeText(normalizedLang)}"` : "";
+      const body = text.endsWith("\n") ? text : `${text}\n`;
+      return `<pre><code${clsAttr}>${escapeText(body)}</code></pre>\n`;
     },
     link({ href, tokens }: Tokens.Link) {
       const text = this.parser.parseInline(tokens);

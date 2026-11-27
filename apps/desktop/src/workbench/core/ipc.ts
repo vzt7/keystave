@@ -130,10 +130,12 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
   if (!snap) return "";
   const hasProjFlag = snap.has_active_project === false ? "0" : "1";
   const sourceDirsSig = (snap.source_dirs ?? []).join(",");
+  const modeSig = `${snap.active_mode_schema?.id ?? ""}:${Object.keys(snap.active_mode_schema?.kinds ?? {}).length}:${(snap.overview?.unclassified_kinds ?? []).map((u) => `${u.kind}:${u.count}`).join(",")}`;
   const r = snap.revisions;
   if (r) {
     return [
       `${r.scene}:${r.files}:${r.mutations}:${r.config}:${r.tray}`,
+      modeSig,
       `${snap.agent_permission ?? ""}:${snap.mcp_permission ?? ""}`,
       hasProjFlag,
       snap.active_project_id ?? "",
@@ -181,6 +183,7 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     : "";
   return [
     agentPermission,
+    modeSig,
     hasProjFlag,
     snap.active_project_id ?? "",
     snap.active_project_root ?? "",

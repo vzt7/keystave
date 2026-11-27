@@ -53,6 +53,7 @@ import { openRelocateProjectModal } from "./project/createProjectModal.ts";
 import { closeOpenTargetMenu, refreshAvailableOpenTargets } from "./project/projectExport.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
+import { syncModeLibrarySettings } from "./settings/modeLibrarySettings.ts";
 import {
   buildSidebarChronicleGroups,
   extractSectionHeadingByNodeIdFromMarkdown,
@@ -219,6 +220,7 @@ export function syncWorkspaceUi() {
   }
   syncUnifiedToolbarDropdownUi();
   syncCanvasThemeSettings();
+  syncModeLibrarySettings();
   refreshAllCustomSelects();
 
   const fileListEl = document.getElementById("vault-file-list");

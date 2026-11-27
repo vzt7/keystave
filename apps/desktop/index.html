@@ -1054,6 +1054,44 @@
             </div>
           </div>
 
+          <div class="ks-settings-group" id="settings-mode-library-group">
+            <div class="ks-settings-group-head">
+              <span class="ks-settings-group-title" data-i18n="settings.groupModeLibrary">项目场景与词汇库</span>
+              <span class="ks-settings-group-desc" data-i18n="modeLib.desc">场景仅决定节点标签 [kind] 如何映射到 8 个引擎语义类。切换或调整后会重算索引，不改动原始文档文字。</span>
+            </div>
+            <div class="ks-theme-action-bar" id="mode-library-action-bar">
+              <div class="ks-theme-action-info">
+                <span class="ks-theme-action-label" data-i18n="modeLib.currentLabel">当前项目场景</span>
+                <span class="ks-theme-action-name" id="mode-current-name">decision_os</span>
+                <span class="ks-theme-mode-badge" id="mode-current-badge" data-mode-source="builtin" data-i18n="modeLib.sourceBuiltin">内置场景</span>
+              </div>
+              <div class="ks-theme-action-btns">
+                <button type="button" class="ks-btn" id="mode-save-current-btn"><span data-i18n="modeLib.saveCurrentBtn">存为我的模板</span></button>
+                <button type="button" class="ks-btn" id="mode-new-draft-btn"><span data-i18n="modeLib.newDraftBtn">新建场景模板</span></button>
+                <button type="button" class="ks-btn" id="mode-toggle-yaml-btn"><span data-i18n="modeLib.toggleYamlBtn">编辑 / 导入 YAML</span></button>
+              </div>
+            </div>
+            <div class="ks-mode-lib-grid" id="mode-library-list" role="listbox" aria-label="Mode Library"></div>
+            <div class="ks-mode-unc-strip" id="mode-unclassified-strip" hidden>
+              <div class="ks-mode-unc-head">
+                <span class="ks-settings-title" id="mode-unclassified-title">未归类节点标签</span>
+                <span class="ks-settings-desc" data-i18n="modeLib.unclassifiedDesc">以下标签不在当前项目场景词汇表中，选择目标语义类（或归并到已有词条的别名）后立即生效。</span>
+              </div>
+              <div class="ks-mode-unc-list" id="mode-unclassified-list"></div>
+            </div>
+            <div class="ks-mode-yaml-editor" id="mode-yaml-editor-panel" hidden>
+              <textarea id="mode-yaml-textarea" rows="8" spellcheck="false" data-i18n-placeholder="modeLib.yamlPlaceholder" placeholder="schema: 1"></textarea>
+              <div class="ks-mode-yaml-foot">
+                <span class="ks-mode-yaml-status" id="mode-yaml-preview-status" role="status" aria-live="polite"></span>
+                <div class="ks-mode-yaml-actions">
+                  <button type="button" class="ks-btn" id="mode-yaml-delete-btn" hidden><span data-i18n="modeLib.deleteBtn">删除此模板</span></button>
+                  <button type="button" class="ks-btn" id="mode-yaml-save-library-btn"><span data-i18n="modeLib.saveLibBtn">保存到场景库</span></button>
+                  <button type="button" class="ks-modal-submit-btn" id="mode-yaml-apply-project-btn"><span data-i18n="modeLib.applyProjBtn">套用到当前项目</span></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="ks-settings-group" id="settings-app-update-group">
             <div class="ks-settings-group-title" data-i18n="settings.groupAppUpdate">版本与软件更新</div>
             <div class="ks-settings-row ks-update-row">
@@ -1692,6 +1730,11 @@
           <option value="knowledge_inquiry" data-i18n="mode.knowledgeInquiry">格物致知 · 读书与思想碰撞</option>
           <option value="narrative_engine" data-i18n="mode.narrativeEngine">造物叙事 · 故事与世界观构建</option>
         </select>
+        <div class="ks-proj-user-modes-bar" id="new-proj-user-modes-bar" hidden></div>
+        <label class="ks-proj-custom-mode-check">
+          <input type="checkbox" id="new-proj-agent-custom-mode-toggle" />
+          <span data-i18n="modal.agentCustomModeToggle">创建后由 AI 助理引导定制专属场景词汇</span>
+        </label>
       </div>
       </div>
       <div class="ks-modal-footer">

@@ -46,7 +46,7 @@ pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
     InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationFileSnapshot, MutationRecord,
     OverviewResponse, ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode,
-    RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SourceFileSummary,
+    RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SchemaFinding, SourceFileSummary,
     SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail, MAIN_BRANCH,
 };
 pub use layout::{
@@ -72,13 +72,14 @@ pub use mcp::{
 };
 pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVELS};
 pub use mode::{
-    is_valid_mode_id, normalize_kind_key, ClassVisualOverride, KindSpec, LocalizedText, ModeSchema,
-    NodeClass, NodeMaturity, ResolvedKind, BUILTIN_MODE_IDS,
+    is_valid_mode_id, normalize_kind_key, ClassVisualOverride, KindSpec, LocalizedText,
+    ModeDraftValidation, ModeLibraryEntry, ModeSchema, NodeClass, NodeMaturity, ResolvedKind,
+    BUILTIN_MODE_IDS,
 };
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{
-    scan_source_tree, AgentSection, McpSection, RebuildStats, RouterSection, SourceTreeScan,
-    UndoResponse, UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput, Vault,
-    VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
+    scan_source_tree, AgentSection, McpSection, ModeChangePreview, RebuildStats, RouterSection,
+    SourceTreeScan, UndoResponse, UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput,
+    Vault, VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
 };
 pub use watcher::{is_vault_document, is_vault_document_in_root, VaultWatcher};

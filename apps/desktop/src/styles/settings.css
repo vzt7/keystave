@@ -1496,4 +1496,196 @@
     scrollbar-width: thin;
   }
 
+  /* ── Mode Library & Quick-Classify (`workbench/settings/modeLibrarySettings.ts`) ── */
+  .ks-mode-lib-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .ks-mode-lib-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 10px;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    background: #060608;
+    color: #d4d4df;
+    font-family: var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease;
+  }
+  .ks-mode-lib-card:hover {
+    border-color: #323240;
+    color: #f4f4f8;
+  }
+  .ks-mode-lib-card.is-selected,
+  .ks-mode-lib-card.is-active {
+    border-color: #5282c8;
+    color: #f4f4f8;
+  }
+  .ks-mode-lib-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .ks-mode-lib-card-name {
+    font-size: 12px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-mode-lib-source-pill {
+    font-size: 10px;
+    padding: 1px 6px;
+    border: 1px solid #262632;
+    border-radius: 99px;
+    color: #9696a3;
+    flex-shrink: 0;
+  }
+  .ks-mode-lib-source-pill[data-mode-source="user"] {
+    border-color: #2f5b48;
+    color: #6ee7b7;
+  }
+  .ks-mode-lib-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    color: #70707c;
+  }
+  .ks-mode-unc-strip {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px solid #24242f;
+    border-radius: 8px;
+    background: #08080b;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ks-mode-unc-strip[hidden],
+  .ks-mode-yaml-editor[hidden],
+  .ks-proj-user-modes-bar[hidden] {
+    display: none;
+  }
+  .ks-mode-unc-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ks-mode-unc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ks-mode-unc-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid #17171f;
+  }
+  .ks-mode-unc-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .ks-mode-unc-tag {
+    color: #f4f4f8;
+    font-family: var(--font-mono);
+  }
+  .ks-mode-unc-count,
+  .ks-mode-unc-cases {
+    color: #70707c;
+    font-size: 11px;
+  }
+  .ks-mode-unc-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ks-mode-yaml-editor {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  #mode-yaml-textarea {
+    width: 100%;
+    min-height: 156px;
+    padding: 10px 12px;
+    border: 1px solid #24242f;
+    border-radius: 8px;
+    background: #050507;
+    color: #e4e4ec;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .ks-mode-yaml-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ks-mode-yaml-status {
+    font-size: 11.5px;
+    color: #9696a3;
+  }
+  .ks-mode-yaml-status[data-state="ok"] {
+    color: #6ee7b7;
+  }
+  .ks-mode-yaml-status[data-state="error"] {
+    color: #fb7185;
+  }
+  .ks-mode-yaml-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ks-proj-user-modes-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .ks-proj-user-modes-label {
+    font-size: 11px;
+    color: #888894;
+  }
+  .ks-proj-user-mode-pill {
+    padding: 4px 10px;
+    border: 1px solid #252532;
+    border-radius: 7px;
+    background: #09090d;
+    color: #d4d4df;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .ks-proj-user-mode-pill.active {
+    border-color: #5282c8;
+    color: #f4f4f8;
+  }
+  .ks-proj-custom-mode-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: #a1a1aa;
+    cursor: pointer;
+  }
+
 

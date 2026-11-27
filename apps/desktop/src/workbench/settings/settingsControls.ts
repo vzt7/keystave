@@ -4,6 +4,7 @@ import { applyLanguage } from "../language.ts";
 import { getAppUpdatePhase, syncAppUpdateSettingsDom } from "./appUpdater.ts";
 import { shouldShowRibbonUpdateDot } from "./appUpdateModel.ts";
 import { syncByokSettingsAndRuntimeUi } from "./byokSettings.ts";
+import { refreshModeLibrarySettingsUi } from "./modeLibrarySettings.ts";
 import { renderSettingsPluginsManager } from "./pluginManager.ts";
 import { setActiveSettingsTab } from "./settingsModal.ts";
 
@@ -18,6 +19,7 @@ export function wireSettingsModal(): void {
       hideSidebarHoverTooltip();
       syncByokSettingsAndRuntimeUi(true);
       syncAppUpdateSettingsDom();
+      void refreshModeLibrarySettingsUi(true);
       if (shouldShowRibbonUpdateDot(getAppUpdatePhase())) {
         setActiveSettingsTab("workspace");
       } else if (wb.activeSettingsTab === "plugins") {

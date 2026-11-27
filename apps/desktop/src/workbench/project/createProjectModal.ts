@@ -1,7 +1,7 @@
 // Modal-first colocated folder picker, 3-state directory adaptation (`#create-project-modal`), and `#relocate-project-modal`.
-import { setAgentSubView } from "../agent/agentSkills.ts";
+import { runAgentQuickSkill, setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
-import { showToast } from "../core/dom.ts";
+import { escapeHtml, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import {
   callIpc,
@@ -10,7 +10,7 @@ import {
   pickProjectDirectory,
 } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import type { ProjectDirectoryInspection } from "../core/types.ts";
+import type { ModeLibraryEntry, ProjectDirectoryInspection } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
 import {
@@ -85,12 +85,59 @@ export function resetCreateProjectModalState(): void {
   if (submitBtn) {
     submitBtn.disabled = isNativeTauriWindow();
   }
+  const customModeToggle = document.getElementById(
+    "new-proj-agent-custom-mode-toggle",
+  ) as HTMLInputElement | null;
+  if (customModeToggle) {
+    customModeToggle.checked = false;
+  }
+}
+
+function renderCreateProjectUserModes(entries: ModeLibraryEntry[]): void {
+  if (typeof document === "undefined") return;
+  const bar = document.getElementById("new-proj-user-modes-bar");
+  const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+  if (modeSelect) {
+    modeSelect.querySelectorAll("option[data-user-mode-opt]").forEach((opt) => opt.remove());
+  }
+  const userModes = entries.filter((e) => e.source === "user");
+  if (!bar) return;
+  if (userModes.length === 0) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  const lang = wb.currentLang === "en" ? "en" : "zh";
+  const labelHtml = `<span class="ks-proj-user-modes-label">${escapeHtml(t("modal.userModesLabel"))}:</span>`;
+  const pillsHtml = userModes
+    .map((e) => {
+      const label = (lang === "en" ? e.name?.en || e.name?.zh : e.name?.zh || e.name?.en) || e.id;
+      if (modeSelect) {
+        const opt = document.createElement("option");
+        opt.value = e.id;
+        opt.textContent = label;
+        opt.setAttribute("data-user-mode-opt", "true");
+        modeSelect.appendChild(opt);
+      }
+      return `<button type="button" class="ks-proj-user-mode-pill" data-user-mode-card="${escapeHtml(e.id)}">${escapeHtml(label)}</button>`;
+    })
+    .join("");
+  bar.innerHTML = labelHtml + pillsHtml;
+  bar.hidden = false;
 }
 
 export function openCreateProjectModal(): void {
   resetCreateProjectModalState();
   const createProjModal = document.getElementById("create-project-modal");
   createProjModal?.classList.add("open");
+  void callIpcResult("list_mode_library", {}).then(({ result, error }) => {
+    if (!error && result && typeof result === "object") {
+      const modes = (result as { modes?: unknown }).modes;
+      if (Array.isArray(modes)) {
+        renderCreateProjectUserModes(modes as ModeLibraryEntry[]);
+      }
+    }
+  });
 
   const repickBtn = document.getElementById("new-proj-repick-btn") as HTMLButtonElement | null;
   const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
@@ -250,10 +297,29 @@ export function wireCreateProjectModal(): void {
     .querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")
     .forEach((cardEl) => {
       cardEl.addEventListener("click", () => {
+        document
+          .querySelectorAll<HTMLElement>("#new-proj-user-modes-bar [data-user-mode-card]")
+          .forEach((pill) => pill.classList.remove("active"));
         const modeId = cardEl.dataset.projModeCard || "universal_core";
         applyCreateProjectModeSelection(modeId, true);
       });
     });
+
+  document.getElementById("new-proj-user-modes-bar")?.addEventListener("click", (ev) => {
+    const pill = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-user-mode-card]");
+    const userModeId = pill?.dataset.userModeCard ?? "";
+    if (!userModeId || !newProjModeSelect) return;
+    document
+      .querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")
+      .forEach((cardEl) => {
+        cardEl.classList.remove("active");
+        cardEl.setAttribute("aria-checked", "false");
+      });
+    document
+      .querySelectorAll<HTMLElement>("#new-proj-user-modes-bar [data-user-mode-card]")
+      .forEach((btn) => btn.classList.toggle("active", btn === pill));
+    newProjModeSelect.value = userModeId;
+  });
 
   newProjModeSelect?.addEventListener("change", () => {
     applyCreateProjectModeSelection(newProjModeSelect.value || "universal_core", true);
@@ -339,6 +405,10 @@ export function wireCreateProjectModal(): void {
       const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
       const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
       const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
+      const customModeToggle = document.getElementById(
+        "new-proj-agent-custom-mode-toggle",
+      ) as HTMLInputElement | null;
+      const wantCustomMode = Boolean(customModeToggle?.checked);
 
       const name = nameInput?.value.trim() || "Keystave Project";
       const mode = modeSelect?.value || "universal_core";
@@ -365,6 +435,9 @@ export function wireCreateProjectModal(): void {
       setStageMode("preview");
       setAgentSubView("chat");
       showToast(name, "NEW PROJECT");
+      if (wantCustomMode) {
+        void runAgentQuickSkill("mode_design");
+      }
     };
   }
 

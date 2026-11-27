@@ -81,8 +81,26 @@ Built-in modes live in [`crates/keystave-core/assets/modes/*.yml`](../../crates/
   3. `_core.yml` base vocabulary (`fact`, `note`, `idea`, `question`, `option`, `decision`, `outcome`, `goal`, `principle`);
   4. Standard 8 `NodeClass` English names;
   5. Otherwise `NodeClass::Unclassified` (surfaced in `Vault::overview.unclassified_kinds` with `{ kind, count, case_ids }`).
-- **Self-contained snapshots**: Built-in source YAMLs may declare `extends: _core` (up to 4 hops), but `Vault::init` and `set_active_project_mode` write flattened snapshots (`ModeSchema::builtin_snapshot_yaml`, `extends` omitted, `origin: builtin:<id>@<blake3>`) into `.keystave/modes/<id>.yml` so future `_core.yml` updates never silently reclassify existing projects. Switching modes runs `GraphDb::reclassify_nodes_with_mode` across SQLite without touching `.md` files.
-- **Forward version guard (`format_versions.rs`)**: `MODE_SCHEMA = 1`, `PROJECT_FORMAT = 1` (`project.json` stamps `"keystave": { "format": 1, "written_by": ... }` while preserving unknown keys via `#[serde(flatten)] extra`). Modes or projects with `schema > 1` / `format > 1` set `read_only_newer_schema` / refuse destructive overwrites. Switching projects never alters the vault-wide canvas theme (§3).
+- **User Mode Library (`~/.keystave/modes/*.yml`)**: Built-in YAMLs may declare `extends: _core` (up to 4 hops), and personal templates live in `~/.keystave/modes/<id>.yml` (`save_user_library_mode_in_home`, `delete_user_library_mode_in_home`; built-in IDs and `_core` cannot be overwritten, and parent modes extended by others cannot be deleted).
+- **Self-contained project snapshots**: When a project initializes (`Vault::init`), switches (`set_active_project_mode`), or applies a draft (`apply_mode_schema`), Keystave writes a flattened self-contained snapshot (`extends` omitted, `origin` stamped) into `<project_dir>/.keystave/modes/<id>.yml`, snapshots `.keystave/project.json` + mode YAML in `mutation_log` for undo, and reclassifies SQLite (`GraphDb::reclassify_nodes_with_mode`) without touching `.md` files. Switching projects never alters the vault-wide canvas theme (§3).
+- **Forward version guard (`format_versions.rs`)**: `MODE_SCHEMA = 1`, `PROJECT_FORMAT = 1` (`project.json` stamps `"keystave": { "format": 1, "written_by": ... }` while preserving unknown keys via `#[serde(flatten)] extra`). Modes or projects with `schema > 1` / `format > 1` set `read_only_newer_schema` / refuse destructive overwrites.
+
+### 2.2 Streamlined Schema Lint (`GraphDb::lint_findings`)
+
+Non-blocking structural & semantic checks run in [`graph.rs`](../../crates/keystave-core/src/graph.rs) (`Vault::lint_findings`, `keystave lint`, and `keystave_overview` with `include_findings: true`). Per-rule severity overrides live in the mode's `lint:` map (`off` | `info` | `warn`).
+
+| Code | Default | Condition |
+| :--- | :--- | :--- |
+| `decision_without_grounds` | `warn` | Active case `decision` with 0 incoming positive grounds (`CAUSES` / `SUPPORTS` / `DEPENDS_ON`) and no `@source` |
+| `settled_but_stale` | `warn` | Node with `maturity == settled` and `status` in (`stale`, `falsified`) |
+| `claim_without_evidence` | `info` | Active non-`draft` case `claim` with 0 incoming positive grounds and no `@source` |
+| `outcome_orphan` | `info` | Non-falsified case `outcome` with 0 incident edges |
+| `goal_without_path` | `info` | Active case `goal` with no incident edge to any `decision`, `option`, or `claim` |
+| `principle_without_derivation` | `info` | Active `principle` with 0 incident edges, no `@source`, and empty `derived_from` |
+| `unclassified_kind` | `info` | Case node whose `class` resolved to `unclassified` (quick-fixable via `classify_unclassified_kind`) |
+| `reversed_evidence_grounding` | `warn` | `CAUSES` or `SUPPORTS` edge from `claim` to `evidence` (`decision`/`option` → `evidence` is allowed) |
+| `falsifies_question` | `warn` | `FALSIFIES` edge targeting a `question` node |
+| `self_loop_edge` | `warn` | Edge where `source_id == target_id` |
 
 ---
 

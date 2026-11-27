@@ -10,7 +10,9 @@ import {
   nowTimeHHMMSS,
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import type { ModeChangePreview, ModeDraftValidation } from "../core/types.ts";
 import { syncAgentSubviewSlider } from "../drawer/rightDrawer.ts";
 import {
   bumpAgentFeed,
@@ -434,6 +436,14 @@ function renderAgentEmptyState(): string {
   }
 
   const suggestions: Array<{ icon: string; label: string; run: string }> = [];
+  const unclassifiedTotal = (ov.unclassified_kinds ?? []).reduce((acc, u) => acc + u.count, 0);
+  if (unclassifiedTotal >= 3) {
+    suggestions.push({
+      icon: Icons.layers,
+      label: tf("agent.suggestClassifyKinds", { n: unclassifiedTotal }),
+      run: "skill:mode_design",
+    });
+  }
   if (onboard.unextractedSources > 0) {
     suggestions.push({
       icon: Icons.sparkles,
@@ -450,6 +460,13 @@ function renderAgentEmptyState(): string {
       icon: Icons.gitBranch,
       label: tf("agent.suggestWhatIf", { id: `#${cleanNodeIdOf(pivot.node_id)}` }),
       run: "skill:propose_what_if",
+    });
+  }
+  if (unclassifiedTotal < 3) {
+    suggestions.push({
+      icon: Icons.layers,
+      label: t("agent.suggestCustomMode"),
+      run: "skill:mode_design",
     });
   }
   if (ov.falsified_nodes > 0) {
@@ -473,7 +490,7 @@ function renderAgentEmptyState(): string {
     </div>
     <div class="ap-suggest-list">
       ${suggestions
-        .slice(0, 4)
+        .slice(0, 5)
         .map(
           (s) =>
             `<button type="button" class="ap-suggest" data-suggest="${escapeHtml(s.run)}">${s.icon}<span>${escapeHtml(s.label)}</span></button>`,
@@ -506,9 +523,10 @@ export function renderAgentChatFeed(force = false) {
   if (!feedEl || !wb.SNAP) return;
   syncAgentProjectScope();
   renderAgentConversationBar();
+  const uncSig = (wb.SNAP.overview.unclassified_kinds ?? []).map((u) => `${u.kind}:${u.count}`).join(",");
   const emptySig =
     wb.agentChatHistory.length === 0
-      ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}:${wb.SNAP.vault_files.length}:${wb.SNAP.overview.source_inventory?.unextracted_sources ?? -1}:${[...wb.selectedOnboardingSources].sort().join(",")}`
+      ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}:${wb.SNAP.vault_files.length}:${wb.SNAP.overview.source_inventory?.unextracted_sources ?? -1}:${[...wb.selectedOnboardingSources].sort().join(",")}:${uncSig}`
       : "";
   const sig = `${wb.currentLang}|${wb.agentFeedVersion}|${wb.agentChatHistory.length}|${emptySig}`;
   if (!force && sig === wb.agentFeedSignature) return;
@@ -537,6 +555,86 @@ export function renderAgentChatFeed(force = false) {
   });
   feedEl.scrollTop = where === "bottom" ? feedEl.scrollHeight : before.scrollTop;
   lastRenderedFeed = next;
+  hydrateAgentModeDraftCards(feedEl);
+}
+
+const modeDraftValidationCache = new Map<
+  string,
+  { validation: ModeDraftValidation | null; preview: ModeChangePreview | null }
+>();
+
+function renderModeDraftCardPreviewText(
+  cardEl: HTMLElement,
+  entry: { validation: ModeDraftValidation | null; preview: ModeChangePreview | null },
+): void {
+  const titleSpan = cardEl.querySelector<HTMLElement>(".ap-card-title > span");
+  if (titleSpan) titleSpan.textContent = t("agent.modeDraftTitle");
+  const saveSpan = cardEl.querySelector<HTMLElement>('[data-mode-draft-action="save-library"] > span');
+  if (saveSpan) saveSpan.textContent = t("agent.modeDraftSaveLib");
+  const applySpan = cardEl.querySelector<HTMLElement>('[data-mode-draft-action="apply-project"] > span');
+  if (applySpan) applySpan.textContent = t("agent.modeDraftApplyProj");
+
+  const previewEl = cardEl.querySelector<HTMLElement>("[data-mode-draft-preview]");
+  if (!previewEl) return;
+  const { validation, preview } = entry;
+  if (!validation) return;
+  if (!validation.valid) {
+    previewEl.setAttribute("data-state", "error");
+    previewEl.textContent = validation.errors.join(" · ");
+    return;
+  }
+  const resolved = validation.resolved;
+  const clsCount = resolved
+    ? new Set(Object.values(resolved.kinds ?? {}).map((k) => k.class)).size
+    : 0;
+  const kindsCount = resolved ? Object.keys(resolved.kinds ?? {}).length : 0;
+  const parts = [tf("agent.modeDraftValidOk", { classes: clsCount, kinds: kindsCount })];
+  if (preview && preview.valid && preview.total_nodes > 0) {
+    parts.push(
+      tf("agent.modeDraftImpact", {
+        newly: preview.newly_classified,
+        changed: preview.class_changed,
+      }),
+    );
+  }
+  previewEl.setAttribute("data-state", "ok");
+  previewEl.textContent = parts.join(" · ");
+}
+
+function hydrateAgentModeDraftCards(feedEl: HTMLElement): void {
+  const cards = feedEl.querySelectorAll<HTMLElement>('[data-mode-draft-card="true"]');
+  if (cards.length === 0) return;
+  cards.forEach((cardEl) => {
+    const parentMsg = cardEl.closest("pi-assistant-message");
+    if (parentMsg?.getAttribute("data-streaming") === "true") {
+      return;
+    }
+    const rawYaml = cardEl.querySelector<HTMLElement>("[data-mode-yaml]")?.textContent?.trim() ?? "";
+    if (!rawYaml) return;
+    const cacheKey = `${wb.SNAP?.active_project_id ?? ""}:${wb.SNAP?.active_mode_schema?.id ?? ""}::${rawYaml}`;
+    const cached = modeDraftValidationCache.get(cacheKey);
+    if (cached) {
+      renderModeDraftCardPreviewText(cardEl, cached);
+      return;
+    }
+    void (async () => {
+      const valRes = await callIpcResult("validate_mode_draft", { yaml: rawYaml });
+      const validation = (valRes.result as ModeDraftValidation | null) ?? null;
+      let preview: ModeChangePreview | null = null;
+      if (validation?.valid && wb.SNAP?.has_active_project !== false) {
+        const prevRes = await callIpcResult("preview_mode_change", {
+          mode_id: validation.id || "",
+          yaml: rawYaml,
+        });
+        preview = (prevRes.result as ModeChangePreview | null) ?? null;
+      }
+      const entry = { validation, preview };
+      modeDraftValidationCache.set(cacheKey, entry);
+      if (cardEl.isConnected) {
+        renderModeDraftCardPreviewText(cardEl, entry);
+      }
+    })();
+  });
 }
 
 function renderAgentMessageHtml(msg: AgentChatMessage): string {
@@ -666,6 +764,7 @@ function flushStreamPatches() {
     el.replaceWith(next);
   }
   if (pinnedToBottom) feedEl.scrollTop = feedEl.scrollHeight;
+  hydrateAgentModeDraftCards(feedEl);
 }
 
 /** Swaps a message (a finished stream) in place; false when it is gone (the project changed). */

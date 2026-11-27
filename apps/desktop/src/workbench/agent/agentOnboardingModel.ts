@@ -344,3 +344,43 @@ export function stepProjectRulesConfirmPopoverState(
     payload: action.payload,
   };
 }
+
+/** Prompt for assistant-led domain mode co-creation (`/mode`, `/场景`), yielding a ```keystave-mode block. */
+export function buildModeDesignSkillPrompt(input: {
+  projectName: string;
+  activeModeId: string;
+  unclassifiedKinds?: readonly { kind: string; count: number }[];
+  userRequest?: string;
+  lang: LangCode;
+}): string {
+  const uncList = (input.unclassifiedKinds ?? [])
+    .slice(0, 12)
+    .map((u) => `[${u.kind}] (×${u.count})`)
+    .join(", ");
+  const extra = input.userRequest?.trim() ?? "";
+
+  if (input.lang === "zh") {
+    return [
+      `我想为项目「${input.projectName}」（当前场景 \`${input.activeModeId}\`）定制一套专属的场景词汇表（Domain Mode）。`,
+      uncList ? `当前项目中尚未归类的节点标签有：${uncList}。` : "",
+      extra ? `用户补充说明：${extra}` : "",
+      `要求：`,
+      `1. 你没有直接修改场景配置的权限/工具，请勿试图调用任何写入工具。`,
+      `2. 如果我还缺少领域背景、常用记录词汇或关心哪些 \`@实体\`，先向我提最多 3 个简短问题；如果已有足够线索（或上面列出了未归类标签），也可以直接给出草案。`,
+      `3. 当产出方案时，请务必输出一个完整的 \`\`\`keystave-mode 代码块（内含 \`schema: 1\`、英文 \`id\`、\`extends: _core\`、\`name\`、\`description\`、\`entity_label\`，并将全部场景词显式映射到 8 个固定引擎类之一：\`evidence\` / \`claim\` / \`question\` / \`option\` / \`decision\` / \`outcome\` / \`goal\` / \`principle\`）。系统会自动将其渲染为可一键预览影响、保存到场景库或套用到项目的草案卡。`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+  return [
+    `Help me design a custom Domain Mode vocabulary for project "${input.projectName}" (currently \`${input.activeModeId}\`).`,
+    uncList ? `Current unclassified [kind] tags in the project: ${uncList}.` : "",
+    extra ? `Additional domain context: ${extra}` : "",
+    `Rules:`,
+    `1. Do not call any write tools to alter modes or settings.`,
+    `2. If the domain context is still sparse, ask at most 3 brief questions first (domain focus, typical node terms, and key @entities); otherwise output a complete draft directly.`,
+    `3. Whenever outputting a mode schema, wrap the full YAML in a fenced \`\`\`keystave-mode block (\`schema: 1\`, snake_case \`id\`, \`extends: _core\`, \`name\`, \`description\`, \`entity_label\`, and \`kinds\` mapping every term explicitly to one of the 8 classes: \`evidence\`, \`claim\`, \`question\`, \`option\`, \`decision\`, \`outcome\`, \`goal\`, \`principle\`). The UI will render an interactive preview & apply card from it.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

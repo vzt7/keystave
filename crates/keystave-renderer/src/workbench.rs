@@ -18,7 +18,8 @@ use keystave_core::{
     sanitize_project_slug as sanitize_slug, save_theme_in_ks_dir, scan_source_tree,
     themes_dir_signature, themes_ks_dir_signature, write_mcp_tray_config_in_home,
     BranchWhatIfRequest, CanvasThemeCatalog, CanvasThemeDraft, CanvasThemeName, InvalidateRequest,
-    JsonRpcError, JsonRpcResponse, McpCallOptions, McpPermission, ModeSchema, OverviewResponse,
+    JsonRpcError, JsonRpcResponse, McpCallOptions, McpPermission, ModeChangePreview,
+    ModeDraftValidation, ModeLibraryEntry, ModeSchema, NodeClass, OverviewResponse,
     RevalidateRequest, RouterSection, SceneLayout, StructurerRouter, UndoResponse,
     UpsertCaseRequest, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
     DEFAULT_CANVAS_THEME_ID, MCP_PROTOCOL_VERSION,
@@ -1436,7 +1437,7 @@ impl WorkbenchController {
 
         if is_initialized_vault_dir(&candidate_check) {
             if let Some(m) = mode.map(str::trim).filter(|s| !s.is_empty()) {
-                ModeSchema::require_known(&candidate_check, m)?;
+                ModeSchema::require_known_with_home(&candidate_check, Some(&self.home_dir), m)?;
             }
             let mut next_vault = Vault::open(&candidate_check)?;
             let target_root = next_vault.root().to_path_buf();
@@ -1472,7 +1473,7 @@ impl WorkbenchController {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("decision_os");
-        ModeSchema::require_builtin(valid_mode)?;
+        ModeSchema::require_builtin_or_home(valid_mode, Some(&self.home_dir))?;
 
         fs::create_dir_all(raw_path)?;
         let target_root = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
@@ -1487,6 +1488,11 @@ impl WorkbenchController {
         let has_existing_sources = !existing_scan.files.is_empty();
 
         let _ = Vault::init_bare(&target_root)?;
+        let _ = Vault::snapshot_mode_if_missing_with_home(
+            &target_root,
+            valid_mode,
+            Some(&self.home_dir),
+        );
         // Persist chosen `default_mode` in `<target_root>/.keystave/config.toml` as well as `project.json`.
         let _ = Vault::write_default_mode_to_root(&target_root, valid_mode);
 
@@ -2871,7 +2877,7 @@ impl WorkbenchController {
             .as_ref()
             .and_then(|v| {
                 let mode_id = v.active_mode_id();
-                ModeSchema::load_from_vault(v.root(), &mode_id).ok()
+                ModeSchema::load_from_vault_with_home(v.root(), &mode_id, Some(&self.home_dir)).ok()
             })
             .unwrap_or_else(|| {
                 ModeSchema::builtin("decision_os").expect("builtin decision_os mode")
@@ -2885,8 +2891,8 @@ impl WorkbenchController {
         let valid_mode = mode.trim();
         let show_overlay = self.show_what_if_overlay;
         let root = self.require_vault()?.root().to_path_buf();
-        ModeSchema::require_known(&root, valid_mode)?;
-        let _ = Vault::snapshot_mode_if_missing(&root, valid_mode);
+        ModeSchema::require_known_with_home(&root, Some(&self.home_dir), valid_mode)?;
+        let _ = Vault::snapshot_mode_if_missing_with_home(&root, valid_mode, Some(&self.home_dir));
         let meta = read_project_summary(&root, &self.active_project_id, &self.active_project_id);
         let _ = write_project_meta_json(
             &root,
@@ -2904,6 +2910,110 @@ impl WorkbenchController {
         self.revisions.scene += 1;
         self.revisions.config += 1;
         self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC: `list_mode_library({})` -> `{ modes, active_mode_id }` (read-only).
+    pub fn list_mode_library(&self) -> (Vec<ModeLibraryEntry>, String) {
+        let vault_root = self.vault.as_ref().map(|v| v.root());
+        let active_id = self
+            .vault
+            .as_ref()
+            .map(|v| v.active_mode_id())
+            .unwrap_or_else(|| "decision_os".to_string());
+        let modes = ModeSchema::list_library_in_home(Some(&self.home_dir), vault_root);
+        (modes, active_id)
+    }
+
+    /// IPC: `validate_mode_draft({ yaml })` -> `ModeDraftValidation` (read-only).
+    pub fn validate_mode_draft(&self, raw_yaml: &str) -> ModeDraftValidation {
+        let vault_root = self.vault.as_ref().map(|v| v.root());
+        ModeSchema::validate_draft_in_home(raw_yaml, vault_root, Some(&self.home_dir))
+    }
+
+    /// IPC: `save_mode_to_library({ yaml })` -> `(saved_entry, updated_modes)`.
+    pub fn save_mode_to_library(
+        &mut self,
+        raw_yaml: &str,
+    ) -> Result<(ModeLibraryEntry, Vec<ModeLibraryEntry>)> {
+        let entry = ModeSchema::save_user_library_mode_in_home(&self.home_dir, raw_yaml)?;
+        self.revisions.config += 1;
+        let (modes, _) = self.list_mode_library();
+        Ok((entry, modes))
+    }
+
+    /// IPC: `delete_mode_from_library({ mode_id })` -> `updated_modes`.
+    pub fn delete_mode_from_library(&mut self, mode_id: &str) -> Result<Vec<ModeLibraryEntry>> {
+        ModeSchema::delete_user_library_mode_in_home(&self.home_dir, mode_id)?;
+        self.revisions.config += 1;
+        let (modes, _) = self.list_mode_library();
+        Ok(modes)
+    }
+
+    /// IPC: `preview_mode_change({ mode_id, yaml? })` -> `ModeChangePreview` (read-only).
+    pub fn preview_mode_change(
+        &self,
+        mode_id: &str,
+        custom_yaml: Option<&str>,
+    ) -> Result<ModeChangePreview> {
+        let vault = self.require_vault()?;
+        Ok(vault.preview_mode_change(mode_id, custom_yaml, Some(&self.home_dir))?)
+    }
+
+    /// IPC: `apply_mode_to_project({ mode_id, yaml? })` -> `WorkbenchHudSnapshot`.
+    pub fn apply_mode_to_project(
+        &mut self,
+        mode_id: &str,
+        custom_yaml: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let show_overlay = self.show_what_if_overlay;
+        let home_dir = self.home_dir.clone();
+        let root = {
+            let vault = self.require_vault_mut()?;
+            vault.apply_mode_schema(mode_id, custom_yaml, Some(&home_dir), "hud")?;
+            vault.root().to_path_buf()
+        };
+        let _ = register_project_in_home(&self.home_dir, &root);
+        let vault = self.require_vault_mut()?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.config += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC: `classify_unclassified_kind({ kind, target_class, alias_to_kind?, label_zh?, label_en? })` -> `WorkbenchHudSnapshot`.
+    pub fn classify_unclassified_kind(
+        &mut self,
+        kind: &str,
+        target_class: &str,
+        alias_to_kind: Option<&str>,
+        label_zh: Option<&str>,
+        label_en: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let cls = NodeClass::parse_authored(target_class).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Invalid target_class \"{target_class}\"; expected one of evidence, claim, question, option, decision, outcome, goal, principle"
+            )
+        })?;
+        let show_overlay = self.show_what_if_overlay;
+        let home_dir = self.home_dir.clone();
+        let vault = self.require_vault_mut()?;
+        vault.classify_unclassified_kind(
+            kind,
+            cls,
+            alias_to_kind,
+            label_zh,
+            label_en,
+            Some(&home_dir),
+            "hud",
+        )?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.config += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -3318,6 +3428,7 @@ fn empty_overview_response() -> OverviewResponse {
         available_projects: Vec::new(),
         unclassified_kinds: Vec::new(),
         source_inventory: None,
+        schema_findings: None,
     }
 }
 

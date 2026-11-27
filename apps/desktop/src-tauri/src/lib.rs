@@ -359,6 +359,102 @@ impl TauriHostBridge {
                 let snap = wb.promote_node_to_principle(case_id, node_id, principles_file)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "list_mode_library" => {
+                let (modes, active_mode_id) = wb.list_mode_library();
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": wb.revisions(),
+                    "result": {
+                        "modes": modes,
+                        "active_mode_id": active_mode_id,
+                    },
+                }))
+            }
+            "validate_mode_draft" => {
+                let yaml = payload
+                    .get("yaml")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'yaml' string")?;
+                let res = wb.validate_mode_draft(yaml);
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": wb.revisions(),
+                    "result": res,
+                }))
+            }
+            "save_mode_to_library" => {
+                let yaml = payload
+                    .get("yaml")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'yaml' string")?;
+                let (entry, modes) = wb.save_mode_to_library(yaml)?;
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": wb.revisions(),
+                    "result": {
+                        "entry": entry,
+                        "modes": modes,
+                    },
+                }))
+            }
+            "delete_mode_from_library" => {
+                let mode_id = payload
+                    .get("mode_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'mode_id' string")?;
+                let modes = wb.delete_mode_from_library(mode_id)?;
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": wb.revisions(),
+                    "result": {
+                        "deleted_mode_id": mode_id,
+                        "modes": modes,
+                    },
+                }))
+            }
+            "preview_mode_change" => {
+                let mode_id = payload
+                    .get("mode_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let yaml = payload.get("yaml").and_then(|v| v.as_str());
+                let res = wb.preview_mode_change(mode_id, yaml)?;
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": wb.revisions(),
+                    "result": res,
+                }))
+            }
+            "apply_mode_to_project" => {
+                let mode_id = payload
+                    .get("mode_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'mode_id' string")?;
+                let yaml = payload.get("yaml").and_then(|v| v.as_str());
+                let snap = wb.apply_mode_to_project(mode_id, yaml)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "classify_unclassified_kind" => {
+                let kind = payload
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'kind' string")?;
+                let target_class = payload
+                    .get("target_class")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'target_class' string")?;
+                let alias_to_kind = payload.get("alias_to_kind").and_then(|v| v.as_str());
+                let label_zh = payload.get("label_zh").and_then(|v| v.as_str());
+                let label_en = payload.get("label_en").and_then(|v| v.as_str());
+                let snap = wb.classify_unclassified_kind(
+                    kind,
+                    target_class,
+                    alias_to_kind,
+                    label_zh,
+                    label_en,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "create_markdown_file" => {
                 let case_id = payload
                     .get("case_id")
@@ -2336,5 +2432,136 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("revalidated @2026-11-09"));
+    }
+
+    #[test]
+    fn test_mode_library_and_reclassify_7_ipcs() {
+        let ws = tempfile::TempDir::new().unwrap();
+        let ks_home = ws.path().join("ks-home");
+        let proj = ws.path().join("proj");
+        let bridge =
+            TauriHostBridge::open_workspace(ks_home, None, 1280, 720).expect("bridge boots");
+        bridge
+            .dispatch_ipc_command(
+                "open_or_init_project_directory",
+                json!({
+                    "path": proj.to_string_lossy(),
+                    "name": "Mode Test",
+                    "mode": "decision_os"
+                }),
+            )
+            .expect("init project");
+
+        // 1. list_mode_library returns 7 built-ins initially
+        let lib0 = bridge
+            .dispatch_ipc_command("list_mode_library", json!({}))
+            .expect("list_mode_library");
+        assert!(lib0["result"]["modes"].as_array().unwrap().len() >= 7);
+
+        // 2. validate_mode_draft detects valid custom YAML
+        let valid_yaml = r#"
+schema: 1
+id: product_discovery
+extends: _core
+name: { zh: 产品探索, en: Product Discovery }
+description: { zh: 用户洞察与需求实验, en: User discovery and product bets }
+kinds:
+  用户吐槽: { class: evidence, aliases: [complaint], label: { zh: 用户吐槽, en: Complaint } }
+  实验点: { class: option, label: { zh: 实验点, en: Bet } }
+"#;
+        let val = bridge
+            .dispatch_ipc_command("validate_mode_draft", json!({ "yaml": valid_yaml }))
+            .expect("validate_mode_draft");
+        assert_eq!(val["result"]["valid"], true);
+        assert_eq!(val["result"]["id"], "product_discovery");
+
+        // 3. save_mode_to_library persists `<home>/modes/product_discovery.yml`
+        let saved = bridge
+            .dispatch_ipc_command("save_mode_to_library", json!({ "yaml": valid_yaml }))
+            .expect("save_mode_to_library");
+        assert_eq!(saved["result"]["entry"]["id"], "product_discovery");
+        assert_eq!(saved["result"]["entry"]["source"], "user");
+
+        // 4. Add an unknown [用户吐槽] node (absent from decision_os), then preview + apply
+        bridge
+            .dispatch_ipc_command(
+                "upsert_structured_node",
+                json!({
+                    "case_id": "01-kickoff",
+                    "node": {
+                        "id": "pain-1",
+                        "kind": "用户吐槽",
+                        "content": "Customers abandon onboarding on step 2"
+                    }
+                }),
+            )
+            .expect("upsert unclassified node");
+        let prev = bridge
+            .dispatch_ipc_command(
+                "preview_mode_change",
+                json!({ "mode_id": "product_discovery" }),
+            )
+            .expect("preview_mode_change");
+        assert_eq!(prev["result"]["valid"], true);
+        assert_eq!(prev["result"]["newly_classified"], 1);
+
+        let applied = bridge
+            .dispatch_ipc_command(
+                "apply_mode_to_project",
+                json!({ "mode_id": "product_discovery" }),
+            )
+            .expect("apply_mode_to_project");
+        assert_eq!(applied["active_mode_schema"]["id"], "product_discovery");
+        assert!(!applied["overview"]["unclassified_kinds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|u| u["kind"] == "用户吐槽"));
+        assert!(applied["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["node_id"] == "pain-1" && n["class"] == "evidence"));
+
+        // 5. Undo reverts back to `decision_os`, making `用户吐槽` unclassified again
+        bridge
+            .dispatch_ipc_command("undo_last_mutation", json!({}))
+            .expect("undo apply_mode_to_project");
+        let after_undo = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot after undo");
+        assert_eq!(after_undo["active_mode_schema"]["id"], "decision_os");
+
+        // 6. classify_unclassified_kind classifies `[用户吐槽]` into active `decision_os` mode
+        let classified = bridge
+            .dispatch_ipc_command(
+                "classify_unclassified_kind",
+                json!({
+                    "kind": "用户吐槽",
+                    "target_class": "evidence",
+                    "label_zh": "用户吐槽",
+                    "label_en": "Complaint"
+                }),
+            )
+            .expect("classify_unclassified_kind");
+        assert!(classified["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["node_id"] == "pain-1" && n["class"] == "evidence"));
+
+        // 7. delete_mode_from_library removes user mode cleanly
+        let deleted = bridge
+            .dispatch_ipc_command(
+                "delete_mode_from_library",
+                json!({ "mode_id": "product_discovery" }),
+            )
+            .expect("delete_mode_from_library");
+        assert_eq!(deleted["result"]["deleted_mode_id"], "product_discovery");
+        assert!(!deleted["result"]["modes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == "product_discovery"));
     }
 }

@@ -4,6 +4,7 @@ import type { SettingsModalTabId } from "../core/types.ts";
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
 import { refreshByokModels } from "./byokProbe.ts";
 import { syncByokSettingsAndRuntimeUi } from "./byokSettings.ts";
+import { refreshModeLibrarySettingsUi } from "./modeLibrarySettings.ts";
 import { renderSettingsPluginsManager } from "./pluginManager.ts";
 
 export function setActiveSettingsTab(tab: SettingsModalTabId) {
@@ -17,6 +18,9 @@ export function setActiveSettingsTab(tab: SettingsModalTabId) {
   document.querySelectorAll<HTMLElement>(".ks-settings-pane[data-settings-pane]").forEach((pane) => {
     pane.hidden = pane.dataset.settingsPane !== tab;
   });
+  if (tab === "workspace") {
+    void refreshModeLibrarySettingsUi(true);
+  }
   if (tab === "plugins") {
     renderSettingsPluginsManager();
   }

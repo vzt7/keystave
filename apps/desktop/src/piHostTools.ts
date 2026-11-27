@@ -331,7 +331,11 @@ const EditDocumentParamsSchema = Type.Object({
   replace_all: Type.Optional(Type.Boolean({ description: "Replace every occurrence instead of exactly one" })),
 });
 
-const OverviewParamsSchema = Type.Object({});
+const OverviewParamsSchema = Type.Object({
+  include_findings: Type.Optional(
+    Type.Boolean({ description: "When true, include non-blocking schema_findings from active mode lint rules" }),
+  ),
+});
 
 const ListSourcesParamsSchema = Type.Object({
   dir: Type.Optional(Type.String({ description: "Optional subdirectory under sources/ to filter by" })),
@@ -389,12 +393,13 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
     description:
       "Lists the project's cases, tracks, top @entities, node counts by status, source_inventory (total/extracted/unextracted sources/ notes) and recent changes.",
     parameters: OverviewParamsSchema,
-    execute: async () => {
-      const result: any = await deps.callTool("keystave_overview", {});
+    execute: async (_id, params) => {
+      const args = params?.include_findings ? { include_findings: true } : {};
+      const result: any = await deps.callTool("keystave_overview", args);
       const unextracted = Number(result?.source_inventory?.unextracted_sources ?? 0);
       return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
         kind: "overview",
-        traceDetail: "project",
+        traceDetail: params?.include_findings ? "project + lint" : "project",
         traceResult: `${Array.isArray(result?.cases) ? result.cases.length : 0} cases${unextracted > 0 ? ` · ${unextracted} sources` : ""}`,
       });
     },

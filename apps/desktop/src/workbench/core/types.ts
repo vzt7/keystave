@@ -1,12 +1,16 @@
 // Snapshot, layout and HUD types shared across the workbench modules.
 import type {
   AgentEnvironmentProbe,
+  ModeChangePreview,
+  ModeDraftValidation,
   ModeKindSpec,
+  ModeLibraryEntry,
   ModeLocalizedText,
   ModeSchemaManifest,
   NodeClass,
   NodeMaturity,
   ProjectDirectoryInspection,
+  SchemaFinding,
   SourceFileSummary,
   SourceInventorySummary,
   SystemTrayStatusSnapshot,
@@ -18,12 +22,16 @@ import type { CanvasThemeCatalogSnapshot } from "../canvas/theme/themeTypes.ts";
 
 export type {
   AgentEnvironmentProbe,
+  ModeChangePreview,
+  ModeDraftValidation,
   ModeKindSpec,
+  ModeLibraryEntry,
   ModeLocalizedText,
   ModeSchemaManifest,
   NodeClass,
   NodeMaturity,
   ProjectDirectoryInspection,
+  SchemaFinding,
   SourceFileSummary,
   SourceInventorySummary,
   TimelineKeyframePoint,
@@ -162,6 +170,7 @@ export interface RuntimeSnapshot {
     total_principles: number;
     branches: string[];
     unclassified_kinds?: UnclassifiedKindUse[];
+    schema_findings?: SchemaFinding[];
     what_if_details?: WhatIfBranchDetail[];
     source_inventory?: SourceInventorySummary;
     recent_mutations: Array<{

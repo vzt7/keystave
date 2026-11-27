@@ -86,3 +86,26 @@ test("renders an unfinished streaming reply without throwing", () => {
   assert.match(html, /<pre><code>const partial = /);
   assert.equal(renderAgentMarkdown(""), "");
 });
+
+test("renders keystave-mode fenced YAML blocks into interactive Mode Draft cards and escapes XSS", () => {
+  const html = renderAgentMarkdown(
+    [
+      "下面是定制的场景草案：",
+      "",
+      "```keystave-mode",
+      "schema: 1",
+      "id: clinical_ops",
+      "name: { zh: <script>alert(1)</script> 临床, en: Clinical }",
+      "kinds:",
+      "  病征: { class: evidence }",
+      "```",
+    ].join("\n"),
+  );
+  assert.ok(html.includes('data-mode-draft-card="true"'), html);
+  assert.ok(html.includes('data-mode-yaml="true"'), html);
+  assert.ok(html.includes('data-mode-draft-preview="true"'), html);
+  assert.ok(html.includes('data-mode-draft-action="save-library"'), html);
+  assert.ok(html.includes('data-mode-draft-action="apply-project"'), html);
+  assert.ok(!/<script/i.test(html), "must escape script tags inside keystave-mode YAML");
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), html);
+});

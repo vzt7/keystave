@@ -117,7 +117,7 @@ export interface AgentPopoverItem {
 }
 
 export interface AgentSlashCommand {
-  id: "onboard" | "summary" | "stale" | "entity" | "whatif" | "distill" | "weave" | "extract";
+  id: "onboard" | "summary" | "stale" | "entity" | "whatif" | "distill" | "weave" | "extract" | "mode";
   aliases: string[];
   skill: string;
   icon: string;
@@ -125,6 +125,7 @@ export interface AgentSlashCommand {
 
 export const AGENT_SLASH_COMMANDS: AgentSlashCommand[] = [
   { id: "onboard", aliases: ["梳理", "onboard", "digest"], skill: "onboard_project", icon: Icons.sparkles },
+  { id: "mode", aliases: ["场景", "mode", "词汇"], skill: "mode_design", icon: Icons.layers },
   { id: "summary", aliases: ["总结", "summary", "audit"], skill: "audit_project", icon: Icons.activity },
   { id: "stale", aliases: ["诊断", "stale", "diagnose"], skill: "inspect_stale", icon: Icons.search },
   { id: "entity", aliases: ["实体", "entity", "trace"], skill: "trace_entities", icon: Icons.users },

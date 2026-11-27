@@ -56,7 +56,7 @@ The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (时�
 2. **Single branch (`what-if/<slug>`, `showAll = false`)**: overlays simulated `falsified` / `stale` cascade counts (`simulatedFalsifiedCount`, `simulatedStaleCount`) onto baseline `main` copies (`filterAndOverlayCounterfactualScene`) and shows `#doc-whatif-sandbox-bar` in the document drawer (`renderWhatIfSandboxDrawerBar`).
 3. **Compare all (`main`, `showAll = true`)**: renders `main` plus all branch swimlanes side by side without baseline status overlay.
 
-- **Dock & confirmations (`whatIfDock.ts`, `whatIfModals.ts`)**: `#whatif-branches-track` renders `.whatif-branch-card` items (`+ 继续推演` → `#whatif-step-modal` → `upsert_what_if_node`; `合入主线` / `放弃方案` → `#whatif-confirm-popover` via `stepWhatIfConfirmPopoverState` → `promote_what_if_branch` / `discard_what_if_branch`). `#create-whatif-modal` (`openCreateWhatIfModal`, `resolveWhatIfFormPivot`) creates branches via `create_what_if_branch`.
+- **Dock & confirmations (`whatIfDock.ts`, `whatIfModals.ts`)**: `#whatif-branches-track` renders `.whatif-branch-card` items backed by incremental `.keystave/what-if/<slug>.md` files (`parent: main`; `+ 继续推演` → `#whatif-step-modal` → `upsert_what_if_node`; `合入主线` / `放弃方案` → `#whatif-confirm-popover` via `stepWhatIfConfirmPopoverState` → `promote_what_if_branch` / `discard_what_if_branch` with multi-file `mutation_log` undo). When the mainline `pivot_node_id` disappears from `main`, `baseline_changed` (`data-baseline-changed`) is flagged and promote controls disable while view and discard stay available. `#create-whatif-modal` (`openCreateWhatIfModal`, `resolveWhatIfFormPivot`) creates branches via `create_what_if_branch`.
 
 ### 4.2 Visual Tokens, Swimlanes & Spotlight
 

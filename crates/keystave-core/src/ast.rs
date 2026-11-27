@@ -371,6 +371,48 @@ impl AstNode {
         out
     }
 
+    pub fn to_upsert_node_input(&self) -> UpsertNodeInput {
+        let mut causes = Vec::new();
+        let mut supports = Vec::new();
+        let mut depends_on = Vec::new();
+        let mut links = Vec::new();
+        let mut falsifies = Vec::new();
+        let mut supersedes = Vec::new();
+        for eg in &self.edge_groups {
+            let formatted: Vec<String> = eg
+                .target_ids
+                .iter()
+                .map(|id| format!("#{}", normalize_node_id(id)))
+                .collect();
+            match eg.relation {
+                EdgeRelation::Causes => causes.extend(formatted),
+                EdgeRelation::Supports => supports.extend(formatted),
+                EdgeRelation::DependsOn => depends_on.extend(formatted),
+                EdgeRelation::Links => links.extend(formatted),
+                EdgeRelation::Falsifies => falsifies.extend(formatted),
+                EdgeRelation::Supersedes => supersedes.extend(formatted),
+            }
+        }
+        UpsertNodeInput {
+            id: normalize_node_id(&self.id),
+            kind: normalize_kind(&self.kind),
+            maturity: self.maturity,
+            event_time: self.event_time.clone(),
+            entities: self.entities.clone(),
+            is_folded: Some(self.is_folded),
+            recorded_at: self.recorded_at.clone(),
+            invalidated_at: self.invalidated_at.clone(),
+            content: self.content.clone(),
+            causes,
+            supports,
+            depends_on,
+            links,
+            falsifies,
+            supersedes,
+            sources: self.sources.clone(),
+        }
+    }
+
     pub fn to_markdown_lines(&self) -> Vec<String> {
         let mut parts = Vec::new();
         parts.push(format!(
@@ -523,6 +565,54 @@ pub struct ParsedPrinciplesDoc {
     pub principles: Vec<PrincipleItem>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhatIfFrontmatter {
+    pub branch: String,
+    #[serde(default = "default_track")]
+    pub parent: String,
+    pub case_id: String,
+    #[serde(default)]
+    pub pivot: String,
+    pub title: String,
+    #[serde(default)]
+    pub hypothesis: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_yaml::Value>,
+}
+
+impl WhatIfFrontmatter {
+    pub fn to_deterministic_yaml_block(&self) -> String {
+        let mut lines = vec![
+            "---".to_string(),
+            format!("branch: \"{}\"", escape_yaml_str(&self.branch)),
+            format!("parent: \"{}\"", escape_yaml_str(&self.parent)),
+            format!("case_id: \"{}\"", escape_yaml_str(&self.case_id)),
+            format!("pivot: \"{}\"", escape_yaml_str(&self.pivot)),
+            format!("title: \"{}\"", escape_yaml_str(&self.title)),
+            format!("hypothesis: \"{}\"", escape_yaml_str(&self.hypothesis)),
+            format!("created_at: \"{}\"", escape_yaml_str(&self.created_at)),
+        ];
+        for (k, v) in &self.extra {
+            if let Ok(rendered) = serde_yaml::to_string(&BTreeMap::from([(k, v)])) {
+                let clean = rendered.trim();
+                if !clean.is_empty() && clean != "{}" {
+                    lines.push(clean.to_string());
+                }
+            }
+        }
+        lines.push("---".to_string());
+        lines.join("\n")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParsedWhatIfDoc {
+    pub frontmatter: WhatIfFrontmatter,
+    pub nodes: Vec<AstNode>,
+}
+
 /// Tracks fenced code blocks (` ``` ` / `~~~`) and HTML comments (`<!-- ... -->`) so example
 /// snippets inside Markdown prose are never parsed as causal nodes.
 #[derive(Debug, Default)]
@@ -608,13 +698,7 @@ fn split_frontmatter(raw: &str) -> Result<(&str, usize, &str)> {
     })
 }
 
-/// Parses a `cases/*.md` file into `ParsedCaseDoc`.
-/// Tolerant by design: fenced code blocks, HTML comments, GFM task lists (`- [ ]` / `- [x]`),
-/// and malformed node lines are treated as prose rather than failing the document.
-pub fn parse_case_markdown(raw: &str) -> Result<ParsedCaseDoc> {
-    let (yaml_str, body_start_line, body) = split_frontmatter(raw)?;
-    let frontmatter: CaseFrontmatter = serde_yaml::from_str(yaml_str)?;
-
+fn parse_markdown_body_nodes(body: &str, body_start_line: usize) -> Vec<AstNode> {
     let mut nodes: Vec<AstNode> = Vec::new();
     let mut current_section: Option<String> = None;
     let mut scanner = FenceScanner::default();
@@ -669,7 +753,54 @@ pub fn parse_case_markdown(raw: &str) -> Result<ParsedCaseDoc> {
         }
     }
 
+    nodes
+}
+
+/// Parses a `cases/*.md` file into `ParsedCaseDoc`.
+/// Tolerant by design: fenced code blocks, HTML comments, GFM task lists (`- [ ]` / `- [x]`),
+/// and malformed node lines are treated as prose rather than failing the document.
+pub fn parse_case_markdown(raw: &str) -> Result<ParsedCaseDoc> {
+    let (yaml_str, body_start_line, body) = split_frontmatter(raw)?;
+    let frontmatter: CaseFrontmatter = serde_yaml::from_str(yaml_str)?;
+    let nodes = parse_markdown_body_nodes(body, body_start_line);
     Ok(ParsedCaseDoc { frontmatter, nodes })
+}
+
+/// Parses an incremental `.keystave/what-if/<slug>.md` counterfactual scenario file.
+pub fn parse_what_if_markdown(raw: &str) -> Result<ParsedWhatIfDoc> {
+    let (yaml_str, body_start_line, body) = split_frontmatter(raw)?;
+    let mut frontmatter: WhatIfFrontmatter = serde_yaml::from_str(yaml_str)?;
+    frontmatter.pivot = normalize_node_id(&frontmatter.pivot);
+    if !frontmatter.branch.starts_with("what-if/") {
+        frontmatter.branch = format!("what-if/{}", frontmatter.branch.trim_start_matches('/'));
+    }
+    if frontmatter.parent.trim().is_empty() {
+        frontmatter.parent = "main".to_string();
+    }
+    let nodes = parse_markdown_body_nodes(body, body_start_line);
+    Ok(ParsedWhatIfDoc { frontmatter, nodes })
+}
+
+/// Serializes an incremental `.keystave/what-if/<slug>.md` scenario file deterministically.
+pub fn render_what_if_markdown(frontmatter: &WhatIfFrontmatter, nodes: &[AstNode]) -> String {
+    let mut lines = vec![frontmatter.to_deterministic_yaml_block(), String::new()];
+    let heading_title = if frontmatter.title.trim().is_empty() {
+        &frontmatter.branch
+    } else {
+        frontmatter.title.trim()
+    };
+    lines.push(format!("# {heading_title}"));
+    if !frontmatter.hypothesis.trim().is_empty() {
+        lines.push(String::new());
+        lines.push(format!("> {}", frontmatter.hypothesis.trim()));
+    }
+    if !nodes.is_empty() {
+        lines.push(String::new());
+        for node in nodes {
+            lines.extend(node.to_markdown_lines());
+        }
+    }
+    format!("{}\n", lines.join("\n"))
 }
 
 fn parse_node_declaration_line(

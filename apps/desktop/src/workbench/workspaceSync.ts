@@ -46,6 +46,7 @@ import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "./editor/createDocModel.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
+import { syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { openRelocateProjectModal } from "./project/createProjectModal.ts";
@@ -517,6 +518,7 @@ export function syncWorkspaceUi() {
     });
     wb.isApplyingRemoteDoc = false;
   }
+  syncEditorReadOnlyState();
 
   const entityCountPill = document.getElementById("sidebar-entity-count-pill");
   if (entityCountPill) {

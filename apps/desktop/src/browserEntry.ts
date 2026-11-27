@@ -36,6 +36,7 @@ import { loadRightDrawerStateFromStorage } from "./workbench/drawer/rightDrawer.
 import { initCodeMirrorEditor } from "./workbench/editor/codeMirrorSetup.ts";
 import { wireCreateDocModal } from "./workbench/editor/createDocModal.ts";
 import { initPureDocumentDrawerInteractions } from "./workbench/editor/documentDrawer.ts";
+import { openNodeInspectorModal, wireNodeInspectorModal } from "./workbench/editor/nodeInspectorModal.ts";
 import { wireGlobalShortcuts, wireOutsideClickDismissal } from "./workbench/globalInput.ts";
 import { applyLanguage } from "./workbench/language.ts";
 import { wireProjectOverviewToggle } from "./workbench/overview/overviewControls.ts";
@@ -209,6 +210,7 @@ export {
 export { clampExpandedCardBoxInWorld } from "./workbench/canvas/expandedCard.ts";
 export {
   buildNodeDetailCardModel,
+  resolveStructuredInspectorActions,
   collectNodeCardEntities,
   collectNodeCardRelations,
   formatCardDate,
@@ -628,6 +630,7 @@ installWorkbenchHooks({
   syncCanvasViewState: notifyCanvasViewHostChange,
   runAgentNavigation: navigateForAgent,
   extractSourceViaAgent: runSourceExtractionViaAgent,
+  openNodeInspector: openNodeInspectorModal,
 });
 
 // Boot runs once the static `index.html` DOM exists. Keep the order: it is the order in which
@@ -697,6 +700,7 @@ function wireHudControls(): void {
   wireWhatIfDockControls();
   wireCreateWhatIfModal();
   wireWhatIfStepModal();
+  wireNodeInspectorModal();
   wireModalBackdrops();
   wireCreateDocModal();
   wireOpenCmdKButton();

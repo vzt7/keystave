@@ -7,12 +7,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ast::{
-    normalize_kind, normalize_node_id, parse_case_markdown, parse_principles_markdown,
-    remove_or_redirect_node_in_case_markdown, weave_invalidation_into_case_markdown,
+    is_valid_node_id, normalize_kind, normalize_node_id, parse_case_markdown,
+    parse_principles_markdown, parse_what_if_markdown, remove_or_redirect_node_in_case_markdown,
+    render_what_if_markdown, weave_invalidation_into_case_markdown,
     weave_revalidation_into_case_markdown, weave_upsert_into_case_markdown,
-    weave_upsert_into_principles_markdown, AstNode, CaseMetaPatch, PrincipleItem, UpsertNodeInput,
+    weave_upsert_into_principles_markdown, AstNode, CaseMetaPatch, ParsedWhatIfDoc, PrincipleItem,
+    UpsertNodeInput, WhatIfFrontmatter,
 };
-use crate::clock::resolve_recorded_at;
+use crate::clock::{local_today, resolve_recorded_at};
 use crate::error::{KeystaveError, Result};
 use crate::format_versions::{PROJECT_CONFIG_SCHEMA, PROJECT_FORMAT};
 use crate::graph::{
@@ -20,7 +22,7 @@ use crate::graph::{
     MutationFileSnapshot, OverviewResponse, RecallRequest, RecallResponse, RevalidateRequest,
     RevalidateResponse, SourceFileSummary, SourceInventorySummary, MAIN_BRANCH,
 };
-use crate::mode::{ModeSchema, NodeClass, NodeMaturity, BUILTIN_MODE_IDS};
+use crate::mode::{ModeSchema, NodeClass, BUILTIN_MODE_IDS};
 use crate::templates;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,6 +288,10 @@ pub struct UpsertCaseRequest {
     pub principles: Vec<UpsertPrincipleInput>,
     #[serde(default)]
     pub promote_node_ids: Vec<String>,
+    /// Set by structured UI node edits when the caller intentionally replaces all edges of a node
+    /// (including clearing its last edge). Defaults to `false` for MCP/agent tool calls.
+    #[serde(default)]
+    pub allow_replace_edges: bool,
 }
 
 fn default_branch() -> String {
@@ -476,6 +482,22 @@ impl Vault {
             return Ok(candidate);
         }
 
+        if let Some(rest) = norm.strip_prefix("what-if/") {
+            if rest.is_empty()
+                || rest.contains('/')
+                || rest.starts_with('.')
+                || rest == ".."
+                || !rest.ends_with(".md")
+            {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "invalid what-if path '{rel_path}'"
+                )));
+            }
+            let candidate = root.join(".keystave").join("what-if").join(rest);
+            Self::verify_within_root(root, &candidate, false)?;
+            return Ok(candidate);
+        }
+
         if let Some(rest) = norm.strip_prefix("sources/") {
             if rest.is_empty() {
                 return Err(KeystaveError::InvalidInput(format!(
@@ -571,6 +593,13 @@ impl Vault {
                 && rest.ends_with(".md"))
             .then(|| format!("principles/{rest}"));
         }
+        if let Some(rest) = rel_str.strip_prefix(".keystave/what-if/") {
+            return (!rest.is_empty()
+                && !rest.contains('/')
+                && !rest.starts_with('.')
+                && rest.ends_with(".md"))
+            .then(|| format!("what-if/{rest}"));
+        }
         if rel
             .components()
             .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
@@ -608,16 +637,15 @@ impl Vault {
         let themes_dir = ks_dir.join("themes");
         let principles_dir = ks_dir.join("principles");
         let cases_dir = ks_dir.join("cases");
+        let what_if_dir = ks_dir.join("what-if");
 
         fs::create_dir_all(&modes_dir)?;
         fs::create_dir_all(&themes_dir)?;
         fs::create_dir_all(&principles_dir)?;
         fs::create_dir_all(&cases_dir)?;
+        fs::create_dir_all(&what_if_dir)?;
 
-        write_if_missing(
-            &ks_dir.join(".gitignore"),
-            templates::KEYSTAVE_DIR_GITIGNORE,
-        )?;
+        ensure_managed_keystave_gitignore(&ks_dir.join(".gitignore"))?;
         write_private_if_missing(&ks_dir.join("config.toml"), templates::DEFAULT_CONFIG_TOML)?;
 
         let folder_name = root
@@ -712,6 +740,10 @@ impl Vault {
             db,
             mode_cache: std::collections::BTreeMap::new(),
         };
+        if !vault.is_read_only_newer_format() {
+            let _ =
+                ensure_managed_keystave_gitignore(&vault.root.join(".keystave").join(".gitignore"));
+        }
         if needs_sync {
             vault.sync_all()?;
         }
@@ -737,9 +769,10 @@ impl Vault {
         self.config.vault.default_mode.clone()
     }
 
-    /// Whether `.keystave/project.json` declares a `keystave.format` higher than `PROJECT_FORMAT`.
+    /// Whether any project persistence artifact (`graph.sqlite`, `project.json`, `config.toml`, or
+    /// the active `.keystave/modes/<id>.yml`) declares a format/schema version higher than this build.
     pub fn is_read_only_newer_format(&self) -> bool {
-        if self.db.is_read_only_newer_version() {
+        if self.db.is_read_only_newer_version() || self.config.schema > PROJECT_CONFIG_SCHEMA {
             return true;
         }
         let meta_path = self.root.join(".keystave").join("project.json");
@@ -755,6 +788,12 @@ impl Vault {
                     }
                 }
             }
+        }
+        let mode_id = self.active_mode_id();
+        if ModeSchema::load_from_vault(&self.root, &mode_id)
+            .is_ok_and(|schema| schema.read_only_newer_schema)
+        {
+            return true;
         }
         false
     }
@@ -1069,16 +1108,78 @@ impl Vault {
                 .collect();
             entries.sort();
             for path in entries {
-                if self.sync_file(&path)? {
+                if self.sync_file_inner(&path, false)? {
                     cases_synced += 1;
                 }
             }
         }
 
+        let _ = self.sync_what_if_branches()?;
+
         Ok((cases_synced, principles_synced))
     }
 
+    /// Replays all `.keystave/what-if/*.md` files over the current `main` baseline in SQLite and
+    /// drops any SQLite `what-if/*` branch whose file was deleted on disk.
+    pub fn sync_what_if_branches(&mut self) -> Result<usize> {
+        let what_if_dir = self.root.join(".keystave").join("what-if");
+        let mut disk_files: Vec<PathBuf> = if what_if_dir.is_dir() {
+            let mut list: Vec<PathBuf> = fs::read_dir(&what_if_dir)?
+                .filter_map(|e| e.ok().map(|d| d.path()))
+                .filter(|p| {
+                    p.extension().and_then(|s| s.to_str()) == Some("md")
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| !n.starts_with('.'))
+                })
+                .collect();
+            list.sort();
+            list
+        } else {
+            Vec::new()
+        };
+
+        let mut on_disk_branches: BTreeSet<String> = BTreeSet::new();
+        let mut parsed_docs: Vec<ParsedWhatIfDoc> = Vec::with_capacity(disk_files.len());
+        for path in disk_files.drain(..) {
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(mut doc) = parse_what_if_markdown(&raw) else {
+                continue;
+            };
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                if doc.frontmatter.branch.trim().is_empty() || doc.frontmatter.branch == "what-if/"
+                {
+                    doc.frontmatter.branch = format!("what-if/{stem}");
+                }
+            }
+            on_disk_branches.insert(doc.frontmatter.branch.clone());
+            parsed_docs.push(doc);
+        }
+
+        for existing_branch in self.db.what_if_branch_ids()? {
+            if !on_disk_branches.contains(&existing_branch) {
+                let _ = self.db.forget_what_if_branch(&existing_branch)?;
+            }
+        }
+
+        if parsed_docs.is_empty() {
+            return Ok(0);
+        }
+        let mode_schema = self.active_mode_schema()?;
+        let count = parsed_docs.len();
+        for doc in &parsed_docs {
+            self.db.sync_what_if_doc(doc, &mode_schema)?;
+        }
+        Ok(count)
+    }
+
     pub fn sync_file(&mut self, file_path: &Path) -> Result<bool> {
+        self.sync_file_inner(file_path, true)
+    }
+
+    fn sync_file_inner(&mut self, file_path: &Path, replay_what_if: bool) -> Result<bool> {
         let abs_path = if file_path.is_absolute() {
             file_path.to_path_buf()
         } else if self.root.join(file_path).exists() {
@@ -1108,11 +1209,21 @@ impl Vault {
         } else if rel_path.starts_with("principles/") {
             let doc = parse_principles_markdown(&raw)?;
             self.db.sync_principles_doc(&rel_path, &content_hash, &doc)
+        } else if rel_path.starts_with("what-if/") {
+            let doc = parse_what_if_markdown(&raw)?;
+            let mode_schema = self.active_mode_schema()?;
+            self.db.sync_what_if_doc(&doc, &mode_schema)?;
+            Ok(true)
         } else {
             let doc = parse_case_markdown(&raw)?;
             let mode_schema = self.active_mode_schema()?;
-            self.db
-                .sync_case_doc(&rel_path, &content_hash, &doc, &mode_schema)
+            let changed = self
+                .db
+                .sync_case_doc(&rel_path, &content_hash, &doc, &mode_schema)?;
+            if changed && replay_what_if {
+                let _ = self.sync_what_if_branches();
+            }
+            Ok(changed)
         }
     }
 
@@ -1199,8 +1310,10 @@ impl Vault {
             } else {
                 None
             };
-            if let Some(raw) = previous_markdown.as_deref() {
-                refuse_dropping_edges(raw, &req.nodes)?;
+            if !req.allow_replace_edges {
+                if let Some(raw) = previous_markdown.as_deref() {
+                    refuse_dropping_edges(raw, &req.nodes)?;
+                }
             }
             let previous_doc = previous_markdown
                 .as_deref()
@@ -1298,6 +1411,7 @@ impl Vault {
             let parsed_doc = parse_case_markdown(&updated_markdown)?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
+            let _ = self.sync_what_if_branches();
 
             if !promoted_items.is_empty() {
                 let target_pset = req
@@ -1477,6 +1591,7 @@ impl Vault {
             let mode_schema = self.active_mode_schema()?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
+            let _ = self.sync_what_if_branches();
         }
 
         Ok(res)
@@ -1532,9 +1647,76 @@ impl Vault {
             let mode_schema = self.active_mode_schema()?;
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
+            let _ = self.sync_what_if_branches();
         }
 
         Ok(res)
+    }
+
+    /// Removes a mainline node (and cleans up intra-case edge references to it) from `cases/<case_id>.md`
+    /// with an undoable `mutation_log` snapshot.
+    pub fn delete_case_node(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        source_channel: &str,
+    ) -> Result<UndoResponse> {
+        self.check_writable()?;
+        let clean_case = case_id.trim();
+        let clean_id = normalize_node_id(node_id);
+        if clean_case.is_empty() || clean_id.is_empty() {
+            return Err(KeystaveError::InvalidInput(
+                "delete_case_node requires non-empty case_id and node_id".to_string(),
+            ));
+        }
+        let rel_path = format!("cases/{clean_case}.md");
+        let case_file = Self::resolve_rel_path_in_root(&self.root, &rel_path)?;
+        if !case_file.exists() {
+            return Err(KeystaveError::CaseNotFound(clean_case.to_string()));
+        }
+        let previous_markdown = fs::read_to_string(&case_file)?;
+        let parsed_before = parse_case_markdown(&previous_markdown)?;
+        if !parsed_before
+            .nodes
+            .iter()
+            .any(|n| normalize_node_id(&n.id) == clean_id)
+        {
+            return Err(KeystaveError::NodeNotFound(clean_id));
+        }
+        let updated_markdown =
+            remove_or_redirect_node_in_case_markdown(&previous_markdown, &clean_id, None)?;
+        atomic_write_string(&case_file, &updated_markdown)?;
+        let after_hash = blake3::hash(updated_markdown.as_bytes())
+            .to_hex()
+            .to_string();
+        let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+        let summary = format!("Deleted #{clean_id} from {clean_case}");
+        let snapshots = vec![MutationFileSnapshot {
+            rel_path: rel_path.clone(),
+            previous_markdown: Some(previous_markdown.clone()),
+        }];
+        self.db.record_mutation_with_snapshots(
+            &mutation_id,
+            clean_case,
+            &rel_path,
+            source_channel,
+            &summary,
+            &previous_markdown,
+            &snapshots,
+            &after_hash,
+            "",
+        )?;
+        let parsed_after = parse_case_markdown(&updated_markdown)?;
+        let mode_schema = self.active_mode_schema()?;
+        self.db
+            .sync_case_doc(&rel_path, &after_hash, &parsed_after, &mode_schema)?;
+        let _ = self.sync_what_if_branches();
+
+        Ok(UndoResponse {
+            mutation_id,
+            case_id: clean_case.to_string(),
+            file_path: rel_path,
+        })
     }
 
     pub fn undo(&mut self) -> Result<UndoResponse> {
@@ -1556,10 +1738,10 @@ impl Vault {
             return Err(KeystaveError::NothingToUndo);
         };
 
-        let is_what_if_discard =
-            source_channel == "what-if:discard" || source_channel == "what-if-discard";
+        let is_legacy_what_if_discard = file_snapshots.is_empty()
+            && (source_channel == "what-if:discard" || source_channel == "what-if-discard");
 
-        if !is_what_if_discard {
+        if !is_legacy_what_if_discard {
             if !file_snapshots.is_empty() {
                 for snap in &file_snapshots {
                     let target_path = Self::resolve_rel_path_in_root(&self.root, &snap.rel_path)
@@ -1592,7 +1774,7 @@ impl Vault {
             }
         }
 
-        if !what_if_snapshot_json.trim().is_empty() {
+        if !what_if_snapshot_json.trim().is_empty() && file_snapshots.is_empty() {
             if let Ok(snap_req) =
                 serde_json::from_str::<BranchWhatIfRequest>(&what_if_snapshot_json)
             {
@@ -1621,10 +1803,83 @@ impl Vault {
         self.db.grounds_of(branch_id, target_node_id)
     }
 
+    fn normalize_what_if_branch_and_path(
+        &self,
+        raw_branch: &str,
+    ) -> Result<(String, String, PathBuf)> {
+        let trimmed = raw_branch.trim().trim_end_matches(".md");
+        let slug = trimmed
+            .strip_prefix("what-if/")
+            .unwrap_or(trimmed)
+            .trim_matches('/');
+        if slug.is_empty()
+            || slug == MAIN_BRANCH
+            || slug.contains('/')
+            || slug.starts_with('.')
+            || !is_valid_node_id(slug)
+        {
+            return Err(KeystaveError::InvalidInput(format!(
+                "invalid what-if branch id '{raw_branch}'"
+            )));
+        }
+        let branch_id = format!("what-if/{slug}");
+        let rel_path = format!("what-if/{slug}.md");
+        let abs_path = Self::resolve_rel_path_in_root(&self.root, &rel_path)?;
+        Ok((branch_id, rel_path, abs_path))
+    }
+
     pub fn branch_what_if(&mut self, req: &BranchWhatIfRequest) -> Result<BranchWhatIfResponse> {
         self.check_writable()?;
+        let parent_branch = if req.parent_branch_id.trim().is_empty() {
+            MAIN_BRANCH
+        } else {
+            req.parent_branch_id.trim()
+        };
+        if parent_branch != MAIN_BRANCH {
+            return Err(KeystaveError::InvalidInput(format!(
+                "nested what-if branches are not supported (parent must be 'main', got '{parent_branch}')"
+            )));
+        }
+        let (branch_id, _rel_path, abs_path) =
+            self.normalize_what_if_branch_and_path(&req.branch_id)?;
+        let pivot_id = normalize_node_id(&req.pivot_node_id);
         let mode_schema = self.active_mode_schema()?;
-        self.db.branch_what_if(req, &mode_schema)
+
+        let mut inserted_ids = Vec::with_capacity(req.nodes.len());
+        let mut ast_nodes = Vec::with_capacity(req.nodes.len());
+        for mut input in req.nodes.iter().cloned() {
+            input.recorded_at = resolve_recorded_at(input.recorded_at.take(), None);
+            let resolved = mode_schema.resolve_kind(&input.kind);
+            let ast_node = input.into_ast_node(resolved.maturity_default, None);
+            inserted_ids.push(ast_node.id.clone());
+            ast_nodes.push(ast_node);
+        }
+
+        let frontmatter = WhatIfFrontmatter {
+            branch: branch_id.clone(),
+            parent: MAIN_BRANCH.to_string(),
+            case_id: req.case_id.trim().to_string(),
+            pivot: pivot_id.clone(),
+            title: if req.title.trim().is_empty() {
+                branch_id.trim_start_matches("what-if/").to_string()
+            } else {
+                req.title.trim().to_string()
+            },
+            hypothesis: req.hypothesis.trim().to_string(),
+            created_at: local_today(),
+            extra: std::collections::BTreeMap::new(),
+        };
+        let rendered = render_what_if_markdown(&frontmatter, &ast_nodes);
+        atomic_write_string(&abs_path, &rendered)?;
+        let parsed = parse_what_if_markdown(&rendered)?;
+        self.db.sync_what_if_doc(&parsed, &mode_schema)?;
+
+        Ok(BranchWhatIfResponse {
+            branch_id,
+            parent_branch_id: MAIN_BRANCH.to_string(),
+            pivot_node_id: pivot_id,
+            inserted_node_ids: inserted_ids,
+        })
     }
 
     fn upsert_into_what_if(
@@ -1662,245 +1917,162 @@ impl Vault {
         &mut self,
         branch_id: &str,
         case_id_filter: Option<&str>,
-        input: UpsertNodeInput,
+        mut input: UpsertNodeInput,
     ) -> Result<String> {
         self.check_writable()?;
-        let normalized_branch = if branch_id.starts_with("what-if/") {
-            branch_id.to_string()
+        let (normalized_branch, _rel_path, abs_path) =
+            self.normalize_what_if_branch_and_path(branch_id)?;
+        let existing_doc = if abs_path.is_file() {
+            parse_what_if_markdown(&fs::read_to_string(&abs_path)?).ok()
         } else {
-            format!("what-if/{}", branch_id.trim_start_matches('/'))
+            None
         };
-        let (resolved_case_id, _) =
-            self.extract_what_if_counterfactual_nodes(&normalized_branch, case_id_filter)?;
+
+        let resolved_case_id = existing_doc
+            .as_ref()
+            .map(|d| d.frontmatter.case_id.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                case_id_filter
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                self.db
+                    .connection()
+                    .query_row(
+                        "SELECT COALESCE(case_id, '') FROM branches WHERE branch_id = ?1",
+                        rusqlite::params![&normalized_branch],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or_default();
         if resolved_case_id.is_empty() {
             return Err(KeystaveError::InvalidInput(format!(
                 "{normalized_branch} has no case to attach the step to; name a case_id"
             )));
         }
+
+        let (mut doc, mut nodes) = if let Some(parsed) = existing_doc {
+            (parsed.frontmatter, parsed.nodes)
+        } else {
+            (
+                WhatIfFrontmatter {
+                    branch: normalized_branch.clone(),
+                    parent: MAIN_BRANCH.to_string(),
+                    case_id: resolved_case_id.clone(),
+                    pivot: String::new(),
+                    title: normalized_branch.trim_start_matches("what-if/").to_string(),
+                    hypothesis: String::new(),
+                    created_at: local_today(),
+                    extra: std::collections::BTreeMap::new(),
+                },
+                Vec::new(),
+            )
+        };
+        if doc.case_id.trim().is_empty() {
+            doc.case_id = resolved_case_id;
+        }
+
+        let mut clean_id = normalize_node_id(&input.id);
+        if clean_id.is_empty() {
+            let mut seq = nodes.len() + 1;
+            loop {
+                let candidate = format!("w-step-{seq:02}");
+                if !nodes.iter().any(|n| normalize_node_id(&n.id) == candidate) {
+                    clean_id = candidate;
+                    break;
+                }
+                seq += 1;
+            }
+        }
+        let already_in_branch_doc = nodes.iter().any(|n| normalize_node_id(&n.id) == clean_id);
+        if !already_in_branch_doc {
+            let collides_with_main: bool = self.db.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
+                rusqlite::params![clean_id],
+                |r| r.get(0),
+            )?;
+            if collides_with_main {
+                clean_id = format!("w-{clean_id}");
+            }
+        }
+        input.id = clean_id.clone();
+
+        let prev_recorded = nodes
+            .iter()
+            .find(|n| normalize_node_id(&n.id) == clean_id)
+            .map(|n| n.recorded_at.clone());
+        input.recorded_at = resolve_recorded_at(input.recorded_at.take(), prev_recorded);
+
         let mode_schema = self.active_mode_schema()?;
-        self.db
-            .upsert_what_if_node(&normalized_branch, &resolved_case_id, input, &mode_schema)
+        let resolved = mode_schema.resolve_kind(&input.kind);
+        let ast_node = input.into_ast_node(resolved.maturity_default, None);
+
+        if let Some(pos) = nodes
+            .iter()
+            .position(|n| normalize_node_id(&n.id) == clean_id)
+        {
+            nodes[pos] = ast_node;
+        } else {
+            nodes.push(ast_node);
+        }
+
+        let rendered = render_what_if_markdown(&doc, &nodes);
+        atomic_write_string(&abs_path, &rendered)?;
+        let parsed = parse_what_if_markdown(&rendered)?;
+        self.db.sync_what_if_doc(&parsed, &mode_schema)?;
+        Ok(clean_id)
     }
 
     pub fn delete_what_if_node(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
         self.check_writable()?;
-        self.db.delete_what_if_node(branch_id, node_id)
-    }
-
-    fn extract_what_if_counterfactual_nodes(
-        &self,
-        branch_id: &str,
-        case_id_filter: Option<&str>,
-    ) -> Result<(String, Vec<UpsertNodeInput>)> {
-        let resolved_case_id = if let Some(cid) = case_id_filter.filter(|s| !s.trim().is_empty()) {
-            cid.to_string()
-        } else {
-            self.db
-                .connection()
-                .query_row(
-                    r#"
-                    SELECT n.case_id
-                    FROM nodes n
-                    WHERE n.branch_id = ?1
-                      AND NOT EXISTS (
-                          SELECT 1 FROM nodes m
-                          WHERE m.branch_id = 'main' AND m.id = n.id
-                      )
-                    LIMIT 1
-                    "#,
-                    rusqlite::params![branch_id],
-                    |r| r.get::<_, String>(0),
-                )
-                .or_else(|_| {
-                    self.db.connection().query_row(
-                        "SELECT case_id FROM nodes WHERE branch_id = ?1 LIMIT 1",
-                        rusqlite::params![branch_id],
-                        |r| r.get::<_, String>(0),
-                    )
-                })
-                .or_else(|_| {
-                    self.db.connection().query_row(
-                        "SELECT case_id FROM cases ORDER BY case_id LIMIT 1",
-                        [],
-                        |r| r.get::<_, String>(0),
-                    )
-                })
-                .unwrap_or_default()
-        };
-
-        let mut stmt = self.db.connection().prepare(
-            r#"
-            SELECT n.id, n.kind, n.maturity, n.event_time, n.is_folded, n.recorded_at, n.invalidated_at, n.content, COALESCE(n.sources_json, '[]')
-            FROM nodes n
-            WHERE n.branch_id = ?1
-              AND n.case_id = ?2
-              AND NOT EXISTS (
-                  SELECT 1 FROM nodes m
-                  WHERE m.branch_id = 'main' AND m.id = n.id
-              )
-            ORDER BY COALESCE(n.event_time, ''), n.line_number, n.id
-            "#,
+        let (normalized_branch, _rel_path, abs_path) =
+            self.normalize_what_if_branch_and_path(branch_id)?;
+        let clean_id = normalize_node_id(node_id);
+        if clean_id.is_empty() {
+            return Ok(false);
+        }
+        let exists_on_main: bool = self.db.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
+            rusqlite::params![clean_id],
+            |r| r.get(0),
         )?;
 
-        let rows = stmt
-            .query_map(rusqlite::params![branch_id, &resolved_case_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, i64>(4)? != 0,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, Option<String>>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, String>(8)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        drop(stmt);
-
-        let mut extracted_nodes = Vec::new();
-        for (
-            id,
-            kind,
-            maturity_str,
-            event_time,
-            is_folded,
-            recorded_at,
-            invalidated_at,
-            content,
-            sources_json,
-        ) in rows
-        {
-            let mut ent_stmt = self.db.connection().prepare(
-                "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
-            )?;
-            let entities: Vec<String> = ent_stmt
-                .query_map(rusqlite::params![branch_id, id], |r| r.get(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            drop(ent_stmt);
-            let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
-
-            let mut causes = Vec::new();
-            let mut supports = Vec::new();
-            let mut depends_on = Vec::new();
-            let mut links = Vec::new();
-            let mut falsifies = Vec::new();
-            let mut supersedes = Vec::new();
-
-            let mut in_stmt = self.db.connection().prepare(
-                "SELECT source_id, relation FROM edges WHERE branch_id = ?1 AND target_id = ?2",
-            )?;
-            let in_edges = in_stmt
-                .query_map(rusqlite::params![branch_id, id], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            drop(in_stmt);
-            for (src, rel) in in_edges {
-                match rel.as_str() {
-                    "CAUSES" => causes.push(format!("#{src}")),
-                    "SUPPORTS" => supports.push(format!("#{src}")),
-                    _ => {}
+        if abs_path.is_file() {
+            let raw = fs::read_to_string(&abs_path)?;
+            let mut parsed = parse_what_if_markdown(&raw)?;
+            let before_len = parsed.nodes.len();
+            parsed
+                .nodes
+                .retain(|n| normalize_node_id(&n.id) != clean_id);
+            if parsed.nodes.len() == before_len {
+                if exists_on_main {
+                    return Err(KeystaveError::InvalidInput(format!(
+                        "Cannot delete baseline mainline node #{clean_id} from sandbox branch"
+                    )));
                 }
+                return Ok(false);
             }
-
-            let mut out_stmt = self.db.connection().prepare(
-                "SELECT target_id, relation FROM edges WHERE branch_id = ?1 AND source_id = ?2",
-            )?;
-            let out_edges = out_stmt
-                .query_map(rusqlite::params![branch_id, id], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            drop(out_stmt);
-            for (dst, rel) in out_edges {
-                match rel.as_str() {
-                    "DEPENDS_ON" => depends_on.push(format!("#{dst}")),
-                    "LINKS" => links.push(format!("#{dst}")),
-                    "FALSIFIES" => falsifies.push(format!("#{dst}")),
-                    "SUPERSEDES" => supersedes.push(format!("#{dst}")),
-                    _ => {}
+            for peer in &mut parsed.nodes {
+                for eg in &mut peer.edge_groups {
+                    eg.target_ids
+                        .retain(|tid| normalize_node_id(tid) != clean_id);
                 }
+                peer.edge_groups.retain(|eg| !eg.target_ids.is_empty());
             }
-
-            extracted_nodes.push(UpsertNodeInput {
-                id,
-                kind,
-                event_time,
-                entities,
-                is_folded: Some(is_folded),
-                maturity: NodeMaturity::parse_opt(&maturity_str),
-                recorded_at: if recorded_at == "1970-01-01T00:00:00Z" {
-                    None
-                } else {
-                    Some(recorded_at)
-                },
-                invalidated_at,
-                content,
-                causes,
-                supports,
-                depends_on,
-                links,
-                falsifies,
-                supersedes,
-                sources,
-            });
+            let rendered = render_what_if_markdown(&parsed.frontmatter, &parsed.nodes);
+            atomic_write_string(&abs_path, &rendered)?;
+            let reparsed = parse_what_if_markdown(&rendered)?;
+            let mode_schema = self.active_mode_schema()?;
+            self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
+            return Ok(true);
         }
 
-        Ok((resolved_case_id, extracted_nodes))
-    }
-
-    fn snapshot_what_if_branch(
-        &self,
-        branch_id: &str,
-        fallback_case_id: Option<&str>,
-    ) -> Result<Option<BranchWhatIfRequest>> {
-        if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
-            return Ok(None);
-        }
-        let branch_meta = self.db.connection().query_row(
-            "SELECT parent_branch_id, COALESCE(pivot_node_id, ''), title, COALESCE(hypothesis, '') FROM branches WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            },
-        );
-        let (case_id, nodes) =
-            self.extract_what_if_counterfactual_nodes(branch_id, fallback_case_id)?;
-
-        match branch_meta {
-            Ok((parent_branch_id, pivot_node_id, title, hypothesis)) => {
-                Ok(Some(BranchWhatIfRequest {
-                    branch_id: branch_id.to_string(),
-                    parent_branch_id,
-                    pivot_node_id,
-                    case_id,
-                    title,
-                    hypothesis,
-                    nodes,
-                }))
-            }
-            Err(_) if !nodes.is_empty() => Ok(Some(BranchWhatIfRequest {
-                branch_id: branch_id.to_string(),
-                parent_branch_id: MAIN_BRANCH.to_string(),
-                pivot_node_id: nodes[0]
-                    .causes
-                    .first()
-                    .map(|c| c.trim_start_matches('#').to_string())
-                    .unwrap_or_default(),
-                case_id,
-                title: branch_id.trim_start_matches("what-if/").to_string(),
-                hypothesis: nodes[0].content.clone(),
-                nodes,
-            })),
-            Err(_) => Ok(None),
-        }
+        self.db.delete_what_if_node(&normalized_branch, &clean_id)
     }
 
     pub fn promote_what_if_branch(
@@ -1910,57 +2082,122 @@ impl Vault {
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         self.check_writable()?;
-        let snapshot = self.snapshot_what_if_branch(branch_id, Some(case_id))?;
-        let (_, nodes_to_promote) =
-            self.extract_what_if_counterfactual_nodes(branch_id, Some(case_id))?;
+        let (normalized_branch, wi_rel_path, wi_abs_path) =
+            self.normalize_what_if_branch_and_path(branch_id)?;
+        let prev_wi_markdown = wi_abs_path
+            .is_file()
+            .then(|| fs::read_to_string(&wi_abs_path))
+            .transpose()?;
+        let parsed_wi = prev_wi_markdown
+            .as_deref()
+            .and_then(|raw| parse_what_if_markdown(raw).ok());
+
+        // Enforce `baseline_changed` guard: if the branch's pivot disappeared from `main`, refuse promote!
+        let pivot_to_check = parsed_wi
+            .as_ref()
+            .map(|d| normalize_node_id(&d.frontmatter.pivot))
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.db
+                    .connection()
+                    .query_row(
+                        "SELECT COALESCE(pivot_node_id, '') FROM branches WHERE branch_id = ?1",
+                        rusqlite::params![&normalized_branch],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok()
+                    .map(|s| normalize_node_id(&s))
+                    .filter(|s| !s.is_empty())
+            });
+        if let Some(ref piv) = pivot_to_check {
+            let pivot_on_main: bool = self.db.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
+                rusqlite::params![piv],
+                |r| r.get(0),
+            )?;
+            if !pivot_on_main {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "Cannot promote {normalized_branch}: pivot node #{piv} no longer exists on main (baseline_changed)"
+                )));
+            }
+        }
+
+        let target_case_id = if !case_id.trim().is_empty() {
+            case_id.trim().to_string()
+        } else if let Some(ref p) = parsed_wi {
+            p.frontmatter.case_id.clone()
+        } else {
+            let db_case_id: String = self
+                .db
+                .connection()
+                .query_row(
+                    "SELECT COALESCE(case_id, '') FROM branches WHERE branch_id = ?1",
+                    rusqlite::params![&normalized_branch],
+                    |r| r.get(0),
+                )
+                .unwrap_or_default();
+            if db_case_id.trim().is_empty() {
+                return Err(KeystaveError::InvalidInput(format!(
+                    "{normalized_branch} has no case_id to promote into"
+                )));
+            }
+            db_case_id
+        };
+        let branch_title = parsed_wi
+            .as_ref()
+            .map(|d| d.frontmatter.title.clone())
+            .unwrap_or_else(|| normalized_branch.trim_start_matches("what-if/").to_string());
+
+        let nodes_to_promote: Vec<UpsertNodeInput> = if let Some(ref p) = parsed_wi {
+            p.nodes.iter().map(AstNode::to_upsert_node_input).collect()
+        } else {
+            Vec::new()
+        };
+
+        let case_rel_path = format!("cases/{target_case_id}.md");
+        let case_abs_path = Self::resolve_rel_path_in_root(&self.root, &case_rel_path)?;
+        let prev_case_markdown = case_abs_path
+            .is_file()
+            .then(|| fs::read_to_string(&case_abs_path))
+            .transpose()?;
 
         let upsert_res = self.upsert(
             &UpsertCaseRequest {
-                case_id: case_id.to_string(),
+                case_id: target_case_id.clone(),
                 case_meta: None,
                 branch_id: MAIN_BRANCH.to_string(),
-                section_heading: Some(format!("Promoted from {branch_id}")),
+                section_heading: Some(format!("Promoted from {normalized_branch}")),
                 nodes: nodes_to_promote,
                 principles_file: None,
                 principles: Vec::new(),
                 promote_node_ids: Vec::new(),
+                allow_replace_edges: true,
             },
             source_channel,
         )?;
 
-        if let Some(snap) = snapshot {
-            if let Ok(snap_json) = serde_json::to_string(&snap) {
-                let summary = format!(
-                    "promote {} ({}) -> {}.md",
-                    snap.branch_id, snap.title, case_id
-                );
-                let _ = self.db.connection().execute(
-                    "UPDATE mutation_log SET what_if_snapshot_json = ?1, summary = ?2 WHERE mutation_id = ?3",
-                    rusqlite::params![snap_json, summary, upsert_res.mutation_id],
-                );
-            }
+        if wi_abs_path.exists() {
+            fs::remove_file(&wi_abs_path)?;
         }
+        let _ = self.db.forget_what_if_branch(&normalized_branch)?;
 
-        self.db.connection().execute(
-            "DELETE FROM nodes WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM edges WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM node_entities WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM nodes_fts WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM branches WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
+        let mut combined_snapshots = vec![MutationFileSnapshot {
+            rel_path: case_rel_path,
+            previous_markdown: prev_case_markdown,
+        }];
+        if let Some(wi_md) = prev_wi_markdown {
+            combined_snapshots.push(MutationFileSnapshot {
+                rel_path: wi_rel_path,
+                previous_markdown: Some(wi_md),
+            });
+        }
+        let files_json = serde_json::to_string(&combined_snapshots)?;
+        let summary =
+            format!("promote {normalized_branch} ({branch_title}) -> {target_case_id}.md");
+        let _ = self.db.connection().execute(
+            "UPDATE mutation_log SET files_snapshot_json = ?1, summary = ?2 WHERE mutation_id = ?3",
+            rusqlite::params![files_json, summary, upsert_res.mutation_id],
+        );
 
         Ok(upsert_res)
     }
@@ -1970,57 +2207,49 @@ impl Vault {
         if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
             return Ok(());
         }
-        if let Some(snap) = self.snapshot_what_if_branch(branch_id, None)? {
-            let mut preview_lines = vec![
-                format!("## {} ({})", snap.branch_id, snap.title),
-                format!(
-                    "> pivot: #{} | hypothesis: {}",
-                    snap.pivot_node_id, snap.hypothesis
-                ),
-                String::new(),
-            ];
-            for input in &snap.nodes {
-                let ast_node = input.clone().into_ast_node(NodeMaturity::Working, None);
-                preview_lines.extend(ast_node.to_markdown_lines());
-            }
-            let preview_md = format!("{}\n", preview_lines.join("\n"));
-            let snap_json = serde_json::to_string(&snap)?;
+        let (normalized_branch, wi_rel_path, wi_abs_path) =
+            self.normalize_what_if_branch_and_path(branch_id)?;
+        let prev_wi_markdown = wi_abs_path
+            .is_file()
+            .then(|| fs::read_to_string(&wi_abs_path))
+            .transpose()?;
+
+        if let Some(wi_md) = prev_wi_markdown {
+            let parsed = parse_what_if_markdown(&wi_md).ok();
+            let case_id = parsed
+                .as_ref()
+                .map(|d| d.frontmatter.case_id.clone())
+                .unwrap_or_else(|| "what-if".to_string());
+            let title = parsed
+                .as_ref()
+                .map(|d| d.frontmatter.title.clone())
+                .unwrap_or_else(|| normalized_branch.clone());
             let mutation_id = format!("mut-{}", &Uuid::new_v4().simple().to_string()[..12]);
-            let rel_path = format!("cases/{}.md", snap.case_id);
-            let summary = format!("discard {} ({})", snap.branch_id, snap.title);
-            let after_hash = blake3::hash(snap.branch_id.as_bytes()).to_hex().to_string();
-            self.db.record_mutation_with_what_if(
+            let summary = format!("discard {normalized_branch} ({title})");
+            let after_hash = blake3::hash(normalized_branch.as_bytes())
+                .to_hex()
+                .to_string();
+            let snapshots = vec![MutationFileSnapshot {
+                rel_path: wi_rel_path.clone(),
+                previous_markdown: Some(wi_md.clone()),
+            }];
+            self.db.record_mutation_with_snapshots(
                 &mutation_id,
-                &snap.case_id,
-                &rel_path,
+                &case_id,
+                &wi_rel_path,
                 "what-if:discard",
                 &summary,
-                &preview_md,
+                &wi_md,
+                &snapshots,
                 &after_hash,
-                &snap_json,
+                "",
             )?;
         }
 
-        self.db.connection().execute(
-            "DELETE FROM nodes WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM edges WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM node_entities WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM nodes_fts WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
-        self.db.connection().execute(
-            "DELETE FROM branches WHERE branch_id = ?1",
-            rusqlite::params![branch_id],
-        )?;
+        if wi_abs_path.exists() {
+            fs::remove_file(&wi_abs_path)?;
+        }
+        let _ = self.db.forget_what_if_branch(&normalized_branch)?;
         Ok(())
     }
 
@@ -2434,6 +2663,44 @@ fn rewrite_single_source_line(
     None
 }
 
+const GITIGNORE_BEGIN_MARKER: &str = "# >>> keystave managed";
+const GITIGNORE_END_MARKER: &str = "# <<< keystave managed";
+
+fn ensure_managed_keystave_gitignore(path: &Path) -> Result<()> {
+    let managed = templates::KEYSTAVE_DIR_GITIGNORE.trim_end();
+    if !path.exists() {
+        return atomic_write_string(path, &format!("{managed}\n"));
+    }
+    let existing = fs::read_to_string(path)?;
+    let next = if let (Some(start), Some(end_rel)) = (
+        existing.find(GITIGNORE_BEGIN_MARKER),
+        existing.find(GITIGNORE_END_MARKER),
+    ) {
+        if start < end_rel {
+            let after_end = end_rel + GITIGNORE_END_MARKER.len();
+            let prefix = &existing[..start];
+            let suffix = existing[after_end..]
+                .strip_prefix('\n')
+                .unwrap_or(&existing[after_end..]);
+            if suffix.is_empty() {
+                format!("{prefix}{managed}\n")
+            } else {
+                format!("{prefix}{managed}\n{suffix}")
+            }
+        } else {
+            format!("{}\n\n{managed}\n", existing.trim_end())
+        }
+    } else if existing.trim().is_empty() {
+        format!("{managed}\n")
+    } else {
+        format!("{}\n\n{managed}\n", existing.trim_end())
+    };
+    if next != existing {
+        atomic_write_string(path, &next)?;
+    }
+    Ok(())
+}
+
 fn write_if_missing(path: &Path, content: &str) -> Result<()> {
     if !path.exists() {
         atomic_write_string(path, content)?;
@@ -2645,6 +2912,7 @@ mod config_write_tests {
                     principles_file: None,
                     principles: vec![],
                     promote_node_ids: vec![],
+                    allow_replace_edges: false,
                 },
                 "test",
             )
@@ -2662,6 +2930,7 @@ mod config_write_tests {
                     principles_file: None,
                     principles: vec![],
                     promote_node_ids: vec!["#g-cand".to_string()],
+                    allow_replace_edges: false,
                 },
                 "test",
             )
@@ -2682,5 +2951,169 @@ mod config_write_tests {
             .nodes
             .iter()
             .any(|n| n.id == "g-cand" && n.is_principle_candidate));
+    }
+
+    #[test]
+    fn what_if_incremental_files_survive_rebuild_and_enforce_baseline_changed_and_version_guards() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let gitignore_path = tmp.path().join(".keystave/.gitignore");
+        fs::create_dir_all(gitignore_path.parent().unwrap()).expect("mkdir .keystave");
+        fs::write(&gitignore_path, "custom-user-rule.tmp\n").expect("write custom gitignore");
+
+        let mut vault = Vault::init_bare(tmp.path()).expect("init bare");
+        let gi_after_init = fs::read_to_string(&gitignore_path).expect("read gitignore");
+        assert!(gi_after_init.contains("custom-user-rule.tmp"));
+        assert!(gi_after_init.contains("# >>> keystave managed"));
+        assert!(gi_after_init.contains("# <<< keystave managed"));
+
+        vault
+            .upsert(
+                &UpsertCaseRequest {
+                    case_id: "wi-case".to_string(),
+                    case_meta: None,
+                    branch_id: MAIN_BRANCH.to_string(),
+                    section_heading: Some("Flow".to_string()),
+                    nodes: vec![
+                        UpsertNodeInput {
+                            id: "f-01".to_string(),
+                            kind: "fact".to_string(),
+                            event_time: Some("2026-06-01".to_string()),
+                            content: "Primary baseline fact".to_string(),
+                            ..Default::default()
+                        },
+                        UpsertNodeInput {
+                            id: "d-02".to_string(),
+                            kind: "decision".to_string(),
+                            event_time: Some("2026-06-02".to_string()),
+                            content: "Initial plan".to_string(),
+                            causes: vec!["#f-01".to_string()],
+                            ..Default::default()
+                        },
+                    ],
+                    principles_file: None,
+                    principles: vec![],
+                    promote_node_ids: vec![],
+                    allow_replace_edges: false,
+                },
+                "test",
+            )
+            .expect("seed mainline");
+
+        // Nested what-if branches are refused
+        assert!(vault
+            .branch_what_if(&BranchWhatIfRequest {
+                branch_id: "what-if/nested".to_string(),
+                parent_branch_id: "what-if/alt".to_string(),
+                pivot_node_id: "#f-01".to_string(),
+                case_id: "wi-case".to_string(),
+                title: "Nested".to_string(),
+                hypothesis: "Unsupported".to_string(),
+                nodes: vec![],
+            })
+            .is_err());
+
+        vault
+            .branch_what_if(&BranchWhatIfRequest {
+                branch_id: "what-if/alt".to_string(),
+                parent_branch_id: MAIN_BRANCH.to_string(),
+                pivot_node_id: "#f-01".to_string(),
+                case_id: "wi-case".to_string(),
+                title: "Alt Branch".to_string(),
+                hypothesis: "Test incremental replay".to_string(),
+                nodes: vec![UpsertNodeInput {
+                    id: "d-alt".to_string(),
+                    kind: "decision".to_string(),
+                    event_time: Some("2026-06-03".to_string()),
+                    content: "Take alternative option".to_string(),
+                    supports: vec!["#f-01".to_string()],
+                    falsifies: vec!["#d-02".to_string()],
+                    ..Default::default()
+                }],
+            })
+            .expect("create what-if branch");
+
+        let wi_file = tmp.path().join(".keystave/what-if/alt.md");
+        assert!(wi_file.is_file(), "what-if file must exist on disk");
+
+        // Cold rebuild replays `.keystave/what-if/alt.md` cleanly
+        let _ = vault.rebuild().expect("rebuild");
+        let ov_rebuilt = vault.overview().expect("overview");
+        let detail = ov_rebuilt
+            .what_if_details
+            .iter()
+            .find(|d| d.branch_id == "what-if/alt")
+            .expect("rebuilt branch detail");
+        assert!(!detail.baseline_changed);
+        assert_eq!(detail.node_count, 1);
+
+        // Removing the pivot from main sets `baseline_changed = true` and blocks promote
+        vault
+            .delete_case_node("wi-case", "#f-01", "test")
+            .expect("delete pivot");
+        let ov_changed = vault.overview().expect("overview after pivot delete");
+        assert!(
+            ov_changed
+                .what_if_details
+                .iter()
+                .find(|d| d.branch_id == "what-if/alt")
+                .expect("detail")
+                .baseline_changed
+        );
+        assert!(vault
+            .promote_what_if_branch("what-if/alt", "wi-case", "test")
+            .expect_err("promote must fail when pivot disappeared")
+            .to_string()
+            .contains("baseline_changed"));
+
+        // Undo restores `#f-01`, clears `baseline_changed`, and allows promote + multi-file undo
+        vault.undo().expect("undo pivot delete");
+        let ov_restored = vault.overview().expect("overview restored");
+        assert!(
+            !ov_restored
+                .what_if_details
+                .iter()
+                .find(|d| d.branch_id == "what-if/alt")
+                .expect("detail")
+                .baseline_changed
+        );
+
+        vault
+            .promote_what_if_branch("what-if/alt", "wi-case", "test")
+            .expect("promote succeeds");
+        assert!(!wi_file.exists(), "promote removes what-if file");
+        let case_md = fs::read_to_string(tmp.path().join(".keystave/cases/wi-case.md")).unwrap();
+        assert!(case_md.contains("#d-alt"));
+
+        vault.undo().expect("undo promote");
+        assert!(wi_file.is_file(), "undo promote restores what-if file");
+        let case_md_after_undo =
+            fs::read_to_string(tmp.path().join(".keystave/cases/wi-case.md")).unwrap();
+        assert!(!case_md_after_undo.contains("#d-alt"));
+
+        // Forward-version read-only guard on `.keystave/project.json` (`keystave.format = 99`)
+        let pj_path = tmp.path().join(".keystave/project.json");
+        let mut pj_val: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&pj_path).unwrap()).unwrap();
+        pj_val["keystave"] = serde_json::json!({ "format": 99, "written_by": "future-keystave" });
+        let pj_future_raw = serde_json::to_string_pretty(&pj_val).unwrap();
+        fs::write(&pj_path, &pj_future_raw).unwrap();
+
+        let mut ro_vault = Vault::open(tmp.path()).expect("open future-format vault");
+        assert!(ro_vault.is_read_only_newer_format());
+        assert!(ro_vault
+            .delete_case_node("wi-case", "#f-01", "test")
+            .is_err());
+        assert!(ro_vault
+            .branch_what_if(&BranchWhatIfRequest {
+                branch_id: "what-if/blocked".to_string(),
+                parent_branch_id: MAIN_BRANCH.to_string(),
+                pivot_node_id: "#f-01".to_string(),
+                case_id: "wi-case".to_string(),
+                title: "Blocked".to_string(),
+                hypothesis: "Blocked".to_string(),
+                nodes: vec![],
+            })
+            .is_err());
+        assert_eq!(fs::read_to_string(&pj_path).unwrap(), pj_future_raw);
     }
 }

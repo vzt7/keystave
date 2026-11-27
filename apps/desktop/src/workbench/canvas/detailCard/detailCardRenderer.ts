@@ -14,7 +14,11 @@ import type {
 } from "../canvasTypes.ts";
 import { drawRoundedRect } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
-import { buildNodeDetailCardModel, type NodeDetailCardModel } from "./detailCardModel.ts";
+import {
+  buildNodeDetailCardModel,
+  resolveStructuredInspectorActions,
+  type NodeDetailCardModel,
+} from "./detailCardModel.ts";
 import {
   type DetailCardCounter,
   type DetailCardLayout,
@@ -110,13 +114,20 @@ export function resolveNodeDetailCard(
       const text = dec.badgeText ?? dec.badge?.text;
       return text ? [{ text, accentHex: dec.colorHex ?? dec.badge?.accentHex ?? DETAIL_CARD_COLORS.muted }] : [];
     }),
-    pluginActions: (wb.pluginHost?.evaluateCardActionChips(node) ?? []).map((chip) => ({
-      key: chip.key,
-      label: chip.ctaText?.trim() ? chip.ctaText : chip.label,
-      accentHex: chip.accentHex,
-      tooltip: chip.ctaText?.trim() && chip.ctaText !== chip.label ? chip.label : undefined,
-      onActivate: () => chip.onClick(node),
-    })),
+    pluginActions: [
+      ...resolveStructuredInspectorActions({
+        node,
+        isHistoricalScrub: Boolean(snap.scrubber_timestamp),
+        readOnlyNewerFormat: Boolean(snap.read_only_newer_format),
+      }),
+      ...(wb.pluginHost?.evaluateCardActionChips(node) ?? []).map((chip) => ({
+        key: chip.key,
+        label: chip.ctaText?.trim() ? chip.ctaText : chip.label,
+        accentHex: chip.accentHex,
+        tooltip: chip.ctaText?.trim() && chip.ctaText !== chip.label ? chip.label : undefined,
+        onActivate: () => chip.onClick(node),
+      })),
+    ],
   });
 
   const cacheKey = `${model.cleanId}::${model.branchId}`;

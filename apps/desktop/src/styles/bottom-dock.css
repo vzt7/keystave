@@ -1168,6 +1168,12 @@
     color: #A1A1AA;
     flex-shrink: 0;
   }
+  .whatif-card-pivot-tag.is-baseline-changed,
+  .wi-sb-impact-pill.is-baseline-changed {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.12);
+    color: #fbbf24;
+  }
   .whatif-card-footer,
   .wi-card-actions {
     display: inline-flex;

@@ -180,7 +180,7 @@ export const UpsertParamsSchema = Type.Object({
   nodes: Type.Optional(
     Type.Array(UpsertNodeSchema, {
       description:
-        "Structured nodes to add, or to rewrite whole (an existing id keeps only the edges listed here). For a small change to existing text prefer keystave_edit_document.",
+        "Structured nodes to add, or to rewrite whole (an existing id keeps only the edges listed here).",
     }),
   ),
   case_id: Type.Optional(Type.String({ description: "Target case id (cases/<case_id>.md); defaults to the open case" })),
@@ -325,7 +325,7 @@ const ReadDocumentParamsSchema = Type.Object({
 });
 
 const EditDocumentParamsSchema = Type.Object({
-  path: Type.String({ description: "Project-relative path of an existing document" }),
+  path: Type.String({ description: "Project-relative path of an existing free-form source note (`sources/<rel>.md`)" }),
   old_text: Type.String({ description: "Exact text to replace, copied from keystave_read_document; must match once" }),
   new_text: Type.String({ description: "Replacement text" }),
   replace_all: Type.Optional(Type.Boolean({ description: "Replace every occurrence instead of exactly one" })),
@@ -364,10 +364,10 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
 
   const editTool: AgentTool<typeof EditDocumentParamsSchema, any> = {
     name: "keystave_edit_document",
-    label: "Edit a project document",
+    label: "Edit a free-form source note",
     description:
-      "Replaces exact text in an existing project document: node wording, dates, @entities, edge lines, prose or frontmatter. " +
-      "Read the document first and quote old_text exactly. Undoable. Main branch only; on a what-if branch documents are read-only.",
+      "Replaces exact text inside a free-form note under `sources/*` (`cases/*` and `principles/*` are structured read-only documents edited only via keystave_upsert or keystave_invalidate). " +
+      "Read the document first and quote old_text exactly. Undoable.",
     parameters: EditDocumentParamsSchema,
     execute: async (_id, params) => {
       const result: any = await deps.callTool("keystave_edit_document", { ...params });

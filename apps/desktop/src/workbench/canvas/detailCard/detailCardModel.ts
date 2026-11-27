@@ -3,6 +3,7 @@
 import { resolveNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
 import { showToast } from "../../core/dom.ts";
+import { hooks } from "../../core/hooks.ts";
 import { t } from "../../core/i18n.ts";
 import { callIpc } from "../../core/ipc.ts";
 import { openActionConfirmModal } from "../../core/modals.ts";
@@ -435,6 +436,62 @@ export function resolveStaleReviewActions(params: {
       },
     },
   ];
+}
+
+export function resolveStructuredInspectorActions(params: {
+  node: NodeSpatialLayout;
+  isHistoricalScrub?: boolean;
+  readOnlyNewerFormat?: boolean;
+}): CardPluginAction[] {
+  const { node, isHistoricalScrub, readOnlyNewerFormat } = params;
+  if (isHistoricalScrub || readOnlyNewerFormat) return [];
+  if (node.tier === "principle") return [];
+  const cleanId = cleanNodeId(node.node_id);
+  const branchId = normalizeBranch(node.branch_id);
+  const actions: CardPluginAction[] = [
+    {
+      key: "edit-node",
+      label: t("inspector.editNodeBtn"),
+      accentHex: "#38bdf8",
+      tooltip: t("inspector.editNodeTooltip"),
+      onActivate: () => {
+        hooks.openNodeInspector({
+          mode: "edit",
+          nodeId: cleanId,
+          caseId: node.case_id,
+          branchId,
+        });
+      },
+    },
+  ];
+  if (branchId === "main" && node.class === "principle") {
+    const snippet = stripInlineSourceTokens(node.content ?? "").slice(0, 72);
+    actions.push({
+      key: "promote-principle",
+      label: t("inspector.promotePrincipleBtn"),
+      accentHex: "#f59e0b",
+      tooltip: t("inspector.promotePrincipleTooltip"),
+      onActivate: () => {
+        openActionConfirmModal({
+          actionKey: `promote-principle::${node.case_id}::${cleanId}`,
+          tone: "valid",
+          title: t("confirm.promotePrincipleTitle"),
+          description: t("confirm.promotePrincipleDesc"),
+          targetBadge: `#${cleanId} -> principles/core-principles.md`,
+          targetDetail: snippet,
+          confirmLabel: t("inspector.promotePrincipleBtn"),
+          onConfirm: async () => {
+            await callIpc("promote_node_to_principle", {
+              case_id: node.case_id,
+              node_id: cleanId,
+            });
+            showToast(t("inspector.promotedToast").replace("{id}", `#${cleanId}`), "PRINCIPLE");
+          },
+        });
+      },
+    });
+  }
+  return actions;
 }
 
 export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeDetailCardModel {

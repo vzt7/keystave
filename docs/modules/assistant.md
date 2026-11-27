@@ -40,7 +40,7 @@ Registered in [`piAgentRuntime.ts`](../../apps/desktop/src/piAgentRuntime.ts) (`
 | :--- | :--- | :--- |
 | `keystave_recall` | `read` | FTS5 + 2-hop graph recall for active branch & scrubber (`RESULT_CHARS` ≤ 12,000). |
 | `keystave_overview` / `keystave_list_sources` / `keystave_read_document` | `read` | Host project overview (including `source_inventory`); `sources/` listing with extraction status; document Markdown (`DOCUMENT_CHARS` ≤ 30,000). |
-| `keystave_edit_document` | `write` | Exact-text undoable replacement (refused on `what-if/*`). |
+| `keystave_edit_document` | `write` | Exact-text undoable replacement strictly on free-form `sources/*` notes (refuses `cases/*`, `principles/*`, and `what-if/*`). |
 | `keystave_upsert` | `write` | Host `nodes` upsert or `submit_cmd_k_dump` (`addedNodeIds`); routes to `upsert_what_if_node` on `what-if/*`. |
 | `keystave_invalidate` | `read` (`write` if `apply: true`) | Snapshot stale/falsified audit, or host non-destructive falsification when `apply: true`. |
 | `keystave_branch_what_if` / `keystave_distill_principle` | `read` (`write` if auto/immediate) | Renders interactive proposal/draft card, or executes `create_what_if_branch` / `distill_principle` (`distilledPrincipleId`). |

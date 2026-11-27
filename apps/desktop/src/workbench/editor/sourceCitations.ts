@@ -422,18 +422,26 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
     return;
   }
 
-  // Viewing a structured `cases/*.md` or `principles/*.md` document:
-  // Show clickable `@source` provenance chips for the selected/focused node(s) (or all nodes in this case)
-  const activeCaseStem = wb.SNAP.active_file_path
+  // Viewing a structured `cases/*.md`, `principles/*.md`, or `what-if/*.md` document:
+  // Always display the structured read-only bar (+ node inspector actions & `@source` provenance chips).
+  const activePath = wb.SNAP.active_file_path || "";
+  const isCaseDoc = activePath.startsWith("cases/");
+  const isWhatIfDoc = activePath.startsWith("what-if/");
+  const activeCaseStem = activePath
     .replace(/^cases\//, "")
     .replace(/^principles\//, "")
+    .replace(/^what-if\//, "")
     .replace(/\.md$/, "");
+  const activeBranchId = wb.SNAP.active_branch_id || "main";
   const activeSelIds =
     wb.selectedNodeIds.size > 0
       ? Array.from(wb.selectedNodeIds)
       : wb.focusedNodeId
         ? [cleanNodeIdOf(wb.focusedNodeId)]
         : [];
+  const focusedNode = activeSelIds
+    .map((id) => findSnapNode(id))
+    .find((n) => n && n.tier !== "principle");
   const citationEntries: Array<{ nodeId: string; raw: string }> = [];
 
   for (const selId of activeSelIds) {
@@ -455,12 +463,6 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
   }
 
   barEl.removeAttribute("data-extraction-state");
-  if (citationEntries.length === 0) {
-    barEl.style.display = "none";
-    barEl.innerHTML = "";
-    return;
-  }
-
   const chipsHtml = citationEntries
     .slice(0, 4)
     .map((entry) => {
@@ -474,12 +476,60 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
     })
     .join("");
 
+  const readOnlyNewerFormat = Boolean(wb.SNAP.read_only_newer_format);
+  const canInspectStructured = (isCaseDoc || isWhatIfDoc) && !readOnlyNewerFormat;
+  const targetCaseForCreate = isCaseDoc
+    ? activeCaseStem
+    : wb.SNAP.overview.what_if_details?.find((d) => d.branch_id === `what-if/${activeCaseStem}`)?.case_id ?? "";
+  const roBadgeText = readOnlyNewerFormat
+    ? t("doc.newerFormatBadge")
+    : t("doc.structuredReadOnlyBadge");
+  const addNodeBtnHtml = canInspectStructured
+    ? `<button type="button" class="smb-link-chip" id="doc-add-node-btn">${Icons.plus}<span>${escapeHtml(t("inspector.addNodeBtn"))}</span></button>`
+    : "";
+  const editNodeBtnHtml =
+    canInspectStructured && focusedNode
+      ? `<button type="button" class="smb-link-chip" id="doc-edit-node-btn">${Icons.sliders}<span>${escapeHtml(t("inspector.editNodeBtn"))} #${escapeHtml(cleanNodeIdOf(focusedNode.node_id))}</span></button>`
+      : "";
+
   barEl.className = "source-manuscript-bar mode-provenance";
+  barEl.setAttribute("data-structured-readonly", "true");
+  barEl.setAttribute("data-newer-format", readOnlyNewerFormat ? "true" : "false");
   barEl.style.display = "flex";
   barEl.innerHTML = `
-    <span class="smb-prov-title">${Icons.sourceNote}<span>${escapeHtml(t("doc.sourceCitations"))}</span></span>
-    <div class="smb-chip-list">${chipsHtml}</div>
+    <div class="smb-left">
+      <span class="smb-badge${readOnlyNewerFormat ? " is-newer-format" : ""}" data-structured-readonly="true">
+        <span class="smb-ext-dot" aria-hidden="true"></span>
+        ${Icons.sourceNote}
+        <span>${escapeHtml(roBadgeText)}</span>
+      </span>
+      ${chipsHtml ? `<div class="smb-chip-list">${chipsHtml}</div>` : ""}
+    </div>
+    <div class="smb-right">
+      ${addNodeBtnHtml}
+      ${editNodeBtnHtml}
+    </div>
   `;
+
+  barEl.querySelector<HTMLElement>("#doc-add-node-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    hooks.openNodeInspector({
+      mode: "create",
+      caseId: targetCaseForCreate || undefined,
+      branchId: isWhatIfDoc ? `what-if/${activeCaseStem}` : activeBranchId,
+    });
+  });
+
+  barEl.querySelector<HTMLElement>("#doc-edit-node-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (!focusedNode) return;
+    hooks.openNodeInspector({
+      mode: "edit",
+      nodeId: cleanNodeIdOf(focusedNode.node_id),
+      caseId: focusedNode.case_id,
+      branchId: focusedNode.branch_id || activeBranchId,
+    });
+  });
 
   barEl.querySelectorAll<HTMLElement>(".smb-source-chip").forEach((chip) => {
     chip.onclick = (ev) => {

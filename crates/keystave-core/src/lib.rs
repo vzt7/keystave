@@ -21,12 +21,13 @@ pub mod watcher;
 
 pub use ast::{
     extract_date_from_section_heading, is_valid_node_id, normalize_kind, normalize_node_id,
-    parse_case_markdown, parse_principles_markdown, remove_or_redirect_node_in_case_markdown,
+    parse_case_markdown, parse_principles_markdown, parse_what_if_markdown,
+    remove_or_redirect_node_in_case_markdown, render_what_if_markdown,
     weave_invalidation_into_case_markdown, weave_revalidation_into_case_markdown,
     weave_upsert_into_case_markdown, weave_upsert_into_principles_markdown, AstNode,
     CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
-    ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, PrinciplesFrontmatter, ResolvedGraphEdge,
-    UpsertNodeInput,
+    ParsedCaseDoc, ParsedPrinciplesDoc, ParsedWhatIfDoc, PrincipleItem, PrinciplesFrontmatter,
+    ResolvedGraphEdge, UpsertNodeInput, WhatIfFrontmatter,
 };
 pub use canvas_theme::{
     delete_theme_in_ks_dir, delete_vault_theme, rename_theme_in_ks_dir, rename_vault_theme,

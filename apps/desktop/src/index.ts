@@ -49,6 +49,7 @@ export {
   syncDrawerViewSegSlider,
   clampExpandedCardBoxInWorld,
   buildNodeDetailCardModel,
+  resolveStructuredInspectorActions,
   collectNodeCardEntities,
   collectNodeCardRelations,
   formatCardDate,

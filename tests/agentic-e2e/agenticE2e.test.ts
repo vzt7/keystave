@@ -1296,6 +1296,9 @@ test(
       datasetId: "ds-adr-incident",
     });
     const host = await HeadlessWorkbenchHost.start(vaultDir, tempRoot);
+    const sourceRelPath = "sources/2026-09-11-oncall-transcript.md";
+    const sourceAbsPath = resolvePhysicalVaultPath(vaultDir, sourceRelPath);
+    const originalSourceBytes = fs.readFileSync(sourceAbsPath);
     const caseAbsPath = resolvePhysicalVaultPath(vaultDir, "cases/adr-201-wal-checkpoint-storm.md");
     const originalBytes = fs.readFileSync(caseAbsPath);
 
@@ -1309,9 +1312,9 @@ test(
                 id: "call_edit_declined",
                 name: "keystave_edit_document",
                 args: {
-                  path: "cases/adr-201-wal-checkpoint-storm.md",
-                  old_text: "WAL Checkpoint Storm",
-                  new_text: "Mutated Title",
+                  path: sourceRelPath,
+                  old_text: "9月11日晚间压测复核记录",
+                  new_text: "9月11日晚间压测复核记录（已审校）",
                 },
               },
             ],
@@ -1320,7 +1323,7 @@ test(
         const toolMsg = req.body.messages.find((m: any) => m.role === "tool");
         assert.match(String(toolMsg?.content ?? ""), /declined this operation/i);
         return openAiSseChunks({
-          text: "Understood — I kept `cases/adr-201-wal-checkpoint-storm.md` unchanged. How would you like to proceed?",
+          text: "Understood — I kept `sources/2026-09-11-oncall-transcript.md` unchanged. How would you like to proceed?",
         });
       }
 
@@ -1370,6 +1373,7 @@ test(
       });
       assert.equal(askedCount, 1);
       assert.match(turnDeclined.assistantMarkdown, /unchanged/);
+      assert.deepEqual(fs.readFileSync(sourceAbsPath), originalSourceBytes);
       assert.deepEqual(fs.readFileSync(caseAbsPath), originalBytes);
 
       // 2. `read_only` blocks immediately without prompting `confirmToolCall`

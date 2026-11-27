@@ -2,6 +2,13 @@
 import type { RuntimeSnapshot } from "./types.ts";
 
 /** Late-bound calls from low layers up into the HUD orchestration layer (see `installWorkbenchHooks`). */
+export interface OpenNodeInspectorOptions {
+  mode: "create" | "edit";
+  nodeId?: string;
+  caseId?: string;
+  branchId?: string;
+}
+
 export interface WorkbenchHooks {
   /** `callIpc` hands every changed snapshot here right after it became the current snapshot. */
   onSnapshotApplied(data: RuntimeSnapshot, command: string): void;
@@ -21,6 +28,8 @@ export interface WorkbenchHooks {
     rawExcerpt?: string;
     lineRange?: string;
   }): Promise<void>;
+  /** Opens `#node-inspector-modal` for structured node creation, editing, edge editing, or principle promotion. */
+  openNodeInspector(opts: OpenNodeInspectorOptions): void;
 }
 
 export const hooks: WorkbenchHooks = {
@@ -31,6 +40,7 @@ export const hooks: WorkbenchHooks = {
   syncCanvasViewState: () => {},
   runAgentNavigation: async () => {},
   extractSourceViaAgent: async () => {},
+  openNodeInspector: () => {},
 };
 
 /**

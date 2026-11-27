@@ -5,7 +5,10 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::ast::{normalize_node_id, AstNode, ParsedCaseDoc, ParsedPrinciplesDoc, UpsertNodeInput};
+use crate::ast::{
+    normalize_node_id, AstNode, ParsedCaseDoc, ParsedPrinciplesDoc, ParsedWhatIfDoc,
+    UpsertNodeInput,
+};
 use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
 use crate::format_versions::GRAPH_DB_VERSION;
@@ -270,6 +273,8 @@ pub struct WhatIfBranchDetail {
     pub title: String,
     pub hypothesis: String,
     pub node_count: usize,
+    #[serde(default)]
+    pub baseline_changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -527,14 +532,15 @@ impl GraphDb {
             CREATE TABLE IF NOT EXISTS branches (
                 branch_id TEXT PRIMARY KEY,
                 parent_branch_id TEXT NOT NULL DEFAULT 'main',
+                case_id TEXT NOT NULL DEFAULT '',
                 pivot_node_id TEXT,
                 title TEXT NOT NULL,
                 hypothesis TEXT DEFAULT '',
                 created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'
             );
 
-            INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
-            VALUES ('main', 'main', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z');
+            INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
+            VALUES ('main', 'main', '', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z');
 
             CREATE TABLE IF NOT EXISTS mutation_log (
                 mutation_id TEXT PRIMARY KEY,
@@ -551,6 +557,10 @@ impl GraphDb {
             );
             "#
         ))?;
+        let _ = self.conn.execute(
+            "ALTER TABLE branches ADD COLUMN case_id TEXT NOT NULL DEFAULT ''",
+            [],
+        );
         Ok(())
     }
 
@@ -814,6 +824,11 @@ impl GraphDb {
     }
 
     pub fn forget_document(&mut self, rel_file_path: &str) -> Result<bool> {
+        if let Some(rest) = rel_file_path.strip_prefix("what-if/") {
+            let slug = rest.trim_end_matches(".md");
+            let branch_id = format!("what-if/{slug}");
+            return self.forget_what_if_branch(&branch_id);
+        }
         let existing_case_id: Option<String> = self
             .conn
             .query_row(
@@ -1913,6 +1928,159 @@ impl GraphDb {
         })
     }
 
+    pub fn what_if_branch_ids(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT branch_id FROM branches WHERE branch_id != 'main' ORDER BY branch_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn forget_what_if_branch(&mut self, branch_id: &str) -> Result<bool> {
+        if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
+            return Ok(false);
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM nodes WHERE branch_id = ?1", params![branch_id])?;
+        tx.execute("DELETE FROM edges WHERE branch_id = ?1", params![branch_id])?;
+        tx.execute(
+            "DELETE FROM node_entities WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        let deleted = tx.execute(
+            "DELETE FROM branches WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        tx.commit()?;
+        Ok(deleted > 0)
+    }
+
+    /// Materializes an incremental `.keystave/what-if/<slug>.md` document over the current `main`
+    /// baseline in SQLite and recomputes downstream `falsified` / `stale` cascades.
+    pub fn sync_what_if_doc(
+        &mut self,
+        doc: &ParsedWhatIfDoc,
+        mode_schema: &ModeSchema,
+    ) -> Result<()> {
+        let branch_id = if doc.frontmatter.branch.starts_with("what-if/") {
+            doc.frontmatter.branch.clone()
+        } else {
+            format!("what-if/{}", doc.frontmatter.branch.trim_start_matches('/'))
+        };
+        let pivot_id = normalize_node_id(&doc.frontmatter.pivot);
+        let created_at = if doc.frontmatter.created_at.trim().is_empty() {
+            DETERMINISTIC_EPOCH
+        } else {
+            doc.frontmatter.created_at.trim()
+        };
+
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM nodes WHERE branch_id = ?1", params![branch_id])?;
+        tx.execute("DELETE FROM edges WHERE branch_id = ?1", params![branch_id])?;
+        tx.execute(
+            "DELETE FROM node_entities WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
+            VALUES (?1, 'main', ?2, ?3, ?4, ?5, ?6)
+            "#,
+            params![
+                branch_id,
+                doc.frontmatter.case_id,
+                pivot_id,
+                doc.frontmatter.title,
+                doc.frontmatter.hypothesis,
+                created_at,
+            ],
+        )?;
+
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO nodes (
+                id, branch_id, case_id, tier, kind, class, maturity, rank,
+                event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
+                content, section_heading, line_number, sources_json,
+                layout_x, layout_y, layout_z
+            )
+            SELECT
+                id, ?1, case_id, tier, kind, class, maturity, rank,
+                event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
+                content, section_heading, line_number, COALESCE(sources_json, '[]'),
+                layout_x, layout_y, 15.0
+            FROM nodes
+            WHERE branch_id = 'main' AND case_id = ?2 AND tier = 'case'
+            "#,
+            params![branch_id, doc.frontmatter.case_id],
+        )?;
+
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO edges (source_id, target_id, branch_id, case_id, polarity, relation, created_at)
+            SELECT source_id, target_id, ?1, case_id, polarity, relation, created_at
+            FROM edges
+            WHERE branch_id = 'main' AND case_id = ?2
+            "#,
+            params![branch_id, doc.frontmatter.case_id],
+        )?;
+
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO node_entities (node_id, branch_id, entity_name, case_id, event_time)
+            SELECT node_id, ?1, entity_name, case_id, event_time
+            FROM node_entities
+            WHERE branch_id = 'main' AND case_id = ?2
+            "#,
+            params![branch_id, doc.frontmatter.case_id],
+        )?;
+
+        for (idx, ast_node) in doc.nodes.iter().enumerate() {
+            let clean_id = normalize_node_id(&ast_node.id);
+            tx.execute(
+                "DELETE FROM edges WHERE branch_id = ?1 AND target_id = ?2 AND relation IN ('CAUSES', 'SUPPORTS')",
+                params![branch_id, clean_id],
+            )?;
+            tx.execute(
+                "DELETE FROM edges WHERE branch_id = ?1 AND source_id = ?2 AND relation IN ('DEPENDS_ON', 'LINKS', 'FALSIFIES', 'SUPERSEDES')",
+                params![branch_id, clean_id],
+            )?;
+            tx.execute(
+                "DELETE FROM node_entities WHERE branch_id = ?1 AND node_id = ?2",
+                params![branch_id, clean_id],
+            )?;
+            tx.execute(
+                "DELETE FROM nodes_fts WHERE branch_id = ?1 AND node_id = ?2",
+                params![branch_id, clean_id],
+            )?;
+            Self::insert_ast_node_in_tx(
+                &tx,
+                &doc.frontmatter.case_id,
+                &branch_id,
+                "",
+                100 + idx,
+                ast_node,
+                mode_schema,
+            )?;
+        }
+
+        tx.commit()?;
+        self.reset_what_if_branch_statuses_to_baseline(&branch_id)?;
+        self.recompute_falsification_cascades(&branch_id)?;
+        Ok(())
+    }
+
     pub fn branch_what_if(
         &mut self,
         req: &BranchWhatIfRequest,
@@ -2289,12 +2457,23 @@ impl GraphDb {
             SELECT b.branch_id,
                    b.parent_branch_id,
                    COALESCE(b.pivot_node_id, ''),
-                   COALESCE((SELECT n.case_id FROM nodes n WHERE n.branch_id = b.branch_id LIMIT 1), ''),
+                   COALESCE(NULLIF(b.case_id, ''), (SELECT n.case_id FROM nodes n WHERE n.branch_id = b.branch_id LIMIT 1), ''),
                    b.title,
                    COALESCE(b.hypothesis, ''),
                    (SELECT COUNT(*) FROM nodes n WHERE n.branch_id = b.branch_id AND NOT EXISTS (
-                       SELECT 1 FROM nodes m WHERE m.branch_id = 'main' AND m.id = n.id
-                   ))
+                       SELECT 1 FROM nodes m
+                       WHERE m.branch_id = 'main'
+                         AND m.id = n.id
+                         AND m.content = n.content
+                         AND m.kind = n.kind
+                   )),
+                   CASE
+                       WHEN COALESCE(b.pivot_node_id, '') != ''
+                        AND NOT EXISTS (
+                            SELECT 1 FROM nodes m WHERE m.branch_id = 'main' AND m.id = b.pivot_node_id
+                        )
+                       THEN 1 ELSE 0
+                   END
             FROM branches b
             WHERE b.branch_id != 'main'
             ORDER BY b.branch_id
@@ -2310,6 +2489,7 @@ impl GraphDb {
                     title: row.get(4)?,
                     hypothesis: row.get(5)?,
                     node_count: row.get(6)?,
+                    baseline_changed: row.get::<_, i64>(7)? != 0,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;

@@ -20,8 +20,8 @@ use keystave_core::{
     BranchWhatIfRequest, CanvasThemeCatalog, CanvasThemeDraft, CanvasThemeName, InvalidateRequest,
     JsonRpcError, JsonRpcResponse, McpCallOptions, McpPermission, ModeSchema, OverviewResponse,
     RevalidateRequest, RouterSection, SceneLayout, StructurerRouter, UndoResponse,
-    UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
-    MCP_PROTOCOL_VERSION,
+    UpsertCaseRequest, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    DEFAULT_CANVAS_THEME_ID, MCP_PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -297,6 +297,9 @@ pub struct WorkbenchHudSnapshot {
     pub canvas_theme_catalog: CanvasThemeCatalog,
     /// Resolved active domain mode schema (`schema: 1`) for the open project (or `decision_os` when empty).
     pub active_mode_schema: ModeSchema,
+    /// `true` when the project was written by a newer Keystave format/schema and is opened read-only.
+    #[serde(default)]
+    pub read_only_newer_format: bool,
     /// The assistant's `[agent] permission` level (one of `AGENT_PERMISSION_LEVELS`).
     pub agent_permission: String,
     /// What external agents may change over MCP (`[mcp] permission`, `MCP_PERMISSION_LEVELS`).
@@ -450,6 +453,17 @@ impl WorkbenchController {
                 "No active project directory open. Choose or initialize a project folder first."
             )
         })
+    }
+
+    fn ensure_project_writable(&self) -> Result<()> {
+        if self
+            .vault
+            .as_ref()
+            .is_some_and(Vault::is_read_only_newer_format)
+        {
+            bail!("Project was written by a newer version of Keystave and is opened read-only; upgrade Keystave to modify it.");
+        }
+        Ok(())
     }
 
     /// Reloads the canvas theme catalog when a file in `.keystave/themes/` changed, and re-applies
@@ -802,7 +816,7 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 8: Opens a vault file (`sources/...`, `cases/*.md` or `principles/*.md`) in the active CodeMirror 6 tab.
+    /// IPC 8: Opens a vault file (`sources/...`, `cases/*.md`, `principles/*.md`, or `what-if/*.md`) in the active CodeMirror 6 tab.
     pub fn open_markdown_file(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
         let root = self.require_vault()?.root();
         let _ = Vault::resolve_rel_path_in_root(root, rel_path)?;
@@ -811,12 +825,29 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 9: Saves direct CodeMirror 6 edits to disk, syncs SQLite in `<5ms`, and refreshes the 3D scene.
+    /// IPC 9: Saves direct CodeMirror 6 edits to free-form `sources/...` notes.
+    /// Structured documents (`cases/*`, `principles/*`, `what-if/*`) are read-only in the editor.
     pub fn save_markdown_file(
         &mut self,
         rel_path: &str,
         content: &str,
     ) -> Result<WorkbenchHudSnapshot> {
+        let clean_rel = normalize_rel_path_slashes(rel_path);
+        if !clean_rel.starts_with("sources/") {
+            bail!(
+                "Structured document `{clean_rel}` is read-only in the editor; use the structured node inspector or assistant tools instead."
+            );
+        }
+        self.write_and_sync_markdown_file(&clean_rel, content, "editor-cm6")
+    }
+
+    fn write_and_sync_markdown_file(
+        &mut self,
+        rel_path: &str,
+        content: &str,
+        channel: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
         let clean_rel = normalize_rel_path_slashes(rel_path);
         let show_overlay = self.show_what_if_overlay;
         let vault = self.require_vault_mut()?;
@@ -841,7 +872,7 @@ impl WorkbenchController {
                 &mut_id,
                 case_id,
                 &clean_rel,
-                "editor-cm6",
+                channel,
                 &summary,
                 &prev,
                 &format!("len-{}", content.len()),
@@ -859,6 +890,117 @@ impl WorkbenchController {
             self.current_scene = scene;
             self.revisions.scene += 1;
         }
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 9B: Creates or updates a structured node via `Vault::upsert` (`allow_replace_edges: true`)
+    /// or `Vault::upsert_what_if_node` from the HUD Structured Node Inspector.
+    pub fn upsert_structured_node(
+        &mut self,
+        case_id: &str,
+        branch_id: Option<String>,
+        node: UpsertNodeInput,
+        section_heading: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        let target_case = if case_id.trim().is_empty() {
+            self.implicit_target_case()
+        } else {
+            case_id.trim().to_string()
+        };
+        let show_overlay = self.show_what_if_overlay;
+        if resolved_branch != "main" {
+            let vault = self.require_vault_mut()?;
+            let _ = vault.upsert_what_if_node(&resolved_branch, Some(&target_case), node)?;
+            self.current_scene = vault.compute_layout(true, true)?;
+            self.active_branch_id = resolved_branch;
+            self.show_what_if_overlay = true;
+        } else {
+            let vault = self.require_vault_mut()?;
+            let res = vault.upsert(
+                &UpsertCaseRequest {
+                    case_id: target_case,
+                    case_meta: None,
+                    branch_id: "main".to_string(),
+                    section_heading,
+                    nodes: vec![node],
+                    principles_file: None,
+                    principles: Vec::new(),
+                    promote_node_ids: Vec::new(),
+                    allow_replace_edges: true,
+                },
+                "hud-inspector",
+            )?;
+            let next_scene = vault.compute_layout(show_overlay, true)?;
+            self.active_file_path = res.file_path;
+            self.current_scene = next_scene;
+        }
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 9C: Deletes a structured node from `cases/<case_id>.md` (or from a `what-if/*` branch)
+    /// with an undoable `mutation_log` snapshot.
+    pub fn delete_structured_node(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        branch_id: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        let show_overlay = self.show_what_if_overlay;
+        if resolved_branch != "main" {
+            let vault = self.require_vault_mut()?;
+            let _ = vault.delete_what_if_node(&resolved_branch, node_id)?;
+            self.current_scene = vault.compute_layout(show_overlay, true)?;
+        } else {
+            let vault = self.require_vault_mut()?;
+            let _ = vault.delete_case_node(case_id, node_id, "hud-inspector")?;
+            self.current_scene = vault.compute_layout(show_overlay, true)?;
+        }
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 9D: Promotes a case-resident node into `principles/<principles_file>.md` (`core-principles`
+    /// by default) and redirects intra-case edges in one atomic undoable multi-file mutation.
+    pub fn promote_node_to_principle(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        principles_file: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        let _ = vault.upsert(
+            &UpsertCaseRequest {
+                case_id: case_id.trim().to_string(),
+                case_meta: None,
+                branch_id: "main".to_string(),
+                section_heading: None,
+                nodes: Vec::new(),
+                principles_file,
+                principles: Vec::new(),
+                promote_node_ids: vec![node_id.trim().to_string()],
+                allow_replace_edges: false,
+            },
+            "hud-inspector",
+        )?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
         self.revisions.files += 1;
         self.revisions.mutations += 1;
         self.snapshot_state()
@@ -1038,6 +1180,12 @@ impl WorkbenchController {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let clean_rel = normalize_rel_path_slashes(rel_path);
+        if !clean_rel.starts_with("sources/") {
+            bail!(
+                "keystave_edit_document can only edit free-form notes under sources/* (`{clean_rel}` is a structured document; use keystave_upsert or keystave_invalidate instead)"
+            );
+        }
+        self.ensure_project_writable()?;
         if old_text.is_empty() {
             bail!("old_text is empty; quote the exact text to replace");
         }
@@ -1142,7 +1290,7 @@ impl WorkbenchController {
         let template = format!(
             "---\ncase_id: {slug}\ntitle: \"{title}\"\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @{today} {first_text}\n"
         );
-        self.save_markdown_file(&rel_path, &template)
+        self.write_and_sync_markdown_file(&rel_path, &template, "create-case")
     }
 
     /// Inspects a directory chosen in the native OS folder picker so the HUD can auto-adapt:
@@ -1932,11 +2080,12 @@ impl WorkbenchController {
             )
         });
 
-        self.save_markdown_file(&rel_path, &body)
+        self.write_and_sync_markdown_file(&rel_path, &body, "create-source")
     }
 
     /// Creates a new subdirectory inside `<project_dir>` for the nested `sources` Explorer tree.
     pub fn create_source_directory(&mut self, rel_dir: &str) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
         let root = self.require_vault()?.root().to_path_buf();
         let (clean_sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, rel_dir)?;
         if clean_sub.is_empty() {
@@ -2322,7 +2471,7 @@ impl WorkbenchController {
             }
             if comps[0] == ".keystave" {
                 if comps.len() == 3
-                    && (comps[1] == "cases" || comps[1] == "principles")
+                    && matches!(comps[1].as_str(), "cases" | "principles" | "what-if")
                     && comps[2].ends_with(".md")
                     && !comps[2].starts_with('.')
                 {
@@ -3088,6 +3237,10 @@ impl WorkbenchController {
         let byok = self.resolve_byok_snapshot();
         let system_tray = self.resolve_system_tray_snapshot();
         let active_mode_schema = self.active_mode_schema();
+        let read_only_newer_format = self
+            .vault
+            .as_ref()
+            .is_some_and(Vault::is_read_only_newer_format);
 
         Ok(WorkbenchHudSnapshot {
             has_active_project,
@@ -3112,6 +3265,7 @@ impl WorkbenchController {
             system_tray,
             canvas_theme_catalog: self.canvas_themes.clone(),
             active_mode_schema,
+            read_only_newer_format,
             agent_permission: self.agent_permission.clone(),
             mcp_permission: self.mcp_permission.clone(),
             revisions: self.revisions,

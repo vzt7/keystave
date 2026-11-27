@@ -25,7 +25,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 12. Every edge has a direction and a polarity: positive `causes`, `supports`, `depends_on`, `links`; negative `falsifies`, `supersedes`. No unpolarized `[[backlinks]]` ([schemas-and-modes.md §1](docs/standards/schemas-and-modes.md)).
 13. Invalidation never deletes: `falsified` with `invalidated_at`, a `FALSIFIES` edge, and `stale` on positive dependents downstream ([storage-and-bitemporal.md §4](docs/arch/storage-and-bitemporal.md)).
 14. A write that names no date is dated `keystave_core::local_today()`; transaction time comes from `keystave_core::resolve_recorded_at`; a write with no target never falls back to the starter sample's ids ([PIT-35, PIT-36, PIT-37](docs/lessons/pitfalls.md), [schemas-and-modes.md §1.1](docs/standards/schemas-and-modes.md)).
-15. `what-if/*` branches exist only in SQLite and never overwrite mainline `.md` files ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
+15. `what-if/*` branches persist incrementally in `<project_dir>/.keystave/what-if/<slug>.md` (`parent: main`) and replay into SQLite without overwriting mainline `.md` files ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
 
 ### UI
 16. No `window.prompt`, `window.confirm` or `window.alert`: use `.ks-modal-backdrop > .ks-modal-card` dialogs.

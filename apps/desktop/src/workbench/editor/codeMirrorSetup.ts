@@ -1,7 +1,7 @@
 // CodeMirror 6 editor construction: extensions, keymaps and change handling.
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, dropCursor, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import {
   createKeystaveLivePreviewExtension,
@@ -18,6 +18,36 @@ import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./editorCore.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
+
+const readOnlyCompartment = new Compartment();
+
+export function isCurrentEditorDocReadOnly(): boolean {
+  if (!wb.SNAP) return false;
+  if (wb.SNAP.read_only_newer_format) return true;
+  const activePath = (wb.SNAP.active_file_path || "").trim();
+  if (!activePath) return false;
+  return !activePath.startsWith("sources/");
+}
+
+export function syncEditorReadOnlyState(): void {
+  const readOnly = isCurrentEditorDocReadOnly();
+  if (wb.editorView) {
+    wb.editorView.dispatch({
+      effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)),
+    });
+  }
+  if (typeof document !== "undefined") {
+    const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
+    docViewEl?.setAttribute("data-doc-readonly", readOnly ? "true" : "false");
+    if (readOnly) {
+      const acMenu = document.querySelector<HTMLElement>(".cm-ks-autocomplete-menu");
+      if (acMenu) {
+        acMenu.hidden = true;
+        acMenu.classList.remove("open");
+      }
+    }
+  }
+}
 
 export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
   let acMenuEl: HTMLElement | null = null;
@@ -106,6 +136,7 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
   const startState = EditorState.create({
     doc: initialBodyDoc,
     extensions: [
+      readOnlyCompartment.of(EditorState.readOnly.of(isCurrentEditorDocReadOnly())),
       lineNumbers({
         formatNumber: (lineNo) => String(lineNo + wb.currentFrontmatterLineCount),
       }),
@@ -172,6 +203,9 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
         {
           key: "Mod-s",
           run: (view) => {
+            if (view.state.readOnly) {
+              return true;
+            }
             if (wb.SNAP) {
               const fullMd = reassembleMarkdownFrontmatterAndBody(
                 wb.currentRawFrontmatterBlock,
@@ -189,7 +223,7 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
           (update.docChanged || update.selectionSet) &&
           !wb.isApplyingRemoteDoc &&
           wb.SNAP &&
-          !wb.SNAP.active_file_path.startsWith("sources/")
+          !update.state.readOnly
         ) {
           const sel = update.state.selection.main;
           if (!update.view.hasFocus || sel.from !== sel.to) {
@@ -218,11 +252,11 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
             acActiveIndex = Math.min(acActiveIndex, Math.max(0, nextItems.length - 1));
             renderAutocompleteMenu(update.view);
           }
-        } else if (wb.isApplyingRemoteDoc || wb.SNAP?.active_file_path.startsWith("sources/")) {
+        } else if (wb.isApplyingRemoteDoc || update.state.readOnly) {
           closeAutocompleteMenu();
         }
 
-        if (update.docChanged && !wb.isApplyingRemoteDoc && wb.SNAP) {
+        if (update.docChanged && !wb.isApplyingRemoteDoc && wb.SNAP && !update.state.readOnly) {
           const fileToSave = wb.SNAP.active_file_path;
           const fullMd = reassembleMarkdownFrontmatterAndBody(
             wb.currentRawFrontmatterBlock,

@@ -340,8 +340,8 @@ export function renderWhatIfBottomDock(forceRebuild = false) {
   const trackEl = document.getElementById("whatif-branches-track");
   if (!trackEl) return;
 
-  const sig = `${wb.SNAP.active_project_id}|${activeBranch}|${wb.showAllWhatIfBranches}|${wb.currentLang}|${mainNodesCount}|${details
-    .map((d) => `${d.branch_id}:${d.pivot_node_id}:${d.node_count}:${d.title}:${d.hypothesis}`)
+  const sig = `${wb.SNAP.active_project_id}|${activeBranch}|${wb.showAllWhatIfBranches}|${wb.currentLang}|${mainNodesCount}|${Boolean(wb.SNAP.read_only_newer_format)}|${details
+    .map((d) => `${d.branch_id}:${d.pivot_node_id}:${d.node_count}:${d.title}:${d.hypothesis}:${Boolean(d.baseline_changed)}`)
     .join("||")}`;
 
   if (!forceRebuild && sig === lastWhatIfDockSignature) {
@@ -387,24 +387,44 @@ export function renderWhatIfBottomDock(forceRebuild = false) {
           : `From ${pivotDisplay} · ${d.node_count}`;
       const pivotTooltip = `${pivotMeta} (${cleanPivot})`;
       const bodyText = d.hypothesis || d.title || friendlyTitle;
+      const baselineChanged = Boolean(d.baseline_changed);
+      const readOnlyBlocked = Boolean(wb.SNAP?.read_only_newer_format);
+      const promoteDisabledAttr =
+        baselineChanged || readOnlyBlocked
+          ? `disabled title="${escapeHtml(
+              readOnlyBlocked
+                ? wb.currentLang === "zh"
+                  ? "项目格式版本过高，已启用只读保护"
+                  : "Project opened in read-only newer-format protection"
+                : wb.currentLang === "zh"
+                  ? "主线分叉起点节点已移除，无法直接合入主线"
+                  : "Mainline pivot node disappeared; promote is disabled",
+            )}"`
+          : "";
+      const baselineBadgeHtml = baselineChanged
+        ? `<span class="whatif-card-pivot-tag is-baseline-changed" data-baseline-changed="true">${escapeHtml(
+            wb.currentLang === "zh" ? "基线已变" : "Baseline Changed",
+          )}</span>`
+        : "";
       const cardStyle = `--wi-branch-accent:${token.accentHex};--wi-branch-text:${token.textHex};--wi-branch-bg:${token.badgeBg};--wi-branch-border:${token.badgeBorder};`;
-      return `<div class="whatif-branch-card ${isActive ? "active" : ""}" style="${cardStyle}" data-whatif-branch="${escapeHtml(d.branch_id)}" data-whatif-pivot="${escapeHtml(cleanPivot)}">
+      return `<div class="whatif-branch-card ${isActive ? "active" : ""}" style="${cardStyle}" data-whatif-branch="${escapeHtml(d.branch_id)}" data-whatif-pivot="${escapeHtml(cleanPivot)}" data-baseline-changed="${baselineChanged ? "true" : "false"}">
         <div class="whatif-card-top">
           <div class="whatif-card-title-row">
             <span class="whatif-card-dot" style="background:${token.accentHex}"></span>
             <span class="whatif-card-name" style="color:${token.textHex}" title="${escapeHtml(d.branch_id)}">${escapeHtml(friendlyTitle)}</span>
           </div>
           <span class="whatif-card-pivot-tag" title="${escapeHtml(pivotTooltip)}">${Icons.gitBranch}<span>${escapeHtml(pivotMeta)}</span></span>
+          ${baselineBadgeHtml}
         </div>
         <div class="whatif-card-hypo" title="${escapeHtml(bodyText)}">${escapeHtml(bodyText)}</div>
         <div class="whatif-card-footer">
-          <button type="button" class="whatif-action-btn step" data-whatif-add-step="${escapeHtml(d.branch_id)}">
+          <button type="button" class="whatif-action-btn step" data-whatif-add-step="${escapeHtml(d.branch_id)}"${readOnlyBlocked ? " disabled" : ""}>
             ${Icons.plus}<span>${escapeHtml(t("whatif.addStepBtn"))}</span>
           </button>
-          <button type="button" class="whatif-action-btn promote" data-whatif-promote="${escapeHtml(d.branch_id)}">
+          <button type="button" class="whatif-action-btn promote" data-whatif-promote="${escapeHtml(d.branch_id)}"${promoteDisabledAttr ? ` ${promoteDisabledAttr}` : ""}>
             ${Icons.check}<span>${escapeHtml(t("whatif.promoteBtn"))}</span>
           </button>
-          <button type="button" class="whatif-action-btn discard" data-whatif-discard="${escapeHtml(d.branch_id)}">
+          <button type="button" class="whatif-action-btn discard" data-whatif-discard="${escapeHtml(d.branch_id)}"${readOnlyBlocked ? " disabled" : ""}>
             ${Icons.close}<span>${escapeHtml(t("whatif.discardBtn"))}</span>
           </button>
         </div>
@@ -590,19 +610,28 @@ function renderWhatIfSandboxDrawerBar() {
     })
     .join("");
 
+  const sbBaselineChanged = Boolean(detail?.baseline_changed);
+  const sbReadOnly = Boolean(wb.SNAP?.read_only_newer_format);
+  const sbBaselineBadgeHtml = sbBaselineChanged
+    ? `<span class="wi-sb-impact-pill is-baseline-changed" data-baseline-changed="true">${escapeHtml(
+        wb.currentLang === "zh" ? "基线已变" : "Baseline Changed",
+      )}</span>`
+    : "";
+
   barEl.innerHTML = `
     <div class="wi-sb-head">
       <div class="wi-sb-title-row">
         <i class="wi-sb-dot" data-slot="badge-dot"></i>
         <span class="wi-sb-branch-name" title="${escapeHtml(activeBranch)}">${escapeHtml(friendlyName)}</span>
         <span class="wi-sb-safe-pill">${escapeHtml(t("whatif.sandboxBarBadge"))}</span>
+        ${sbBaselineBadgeHtml}
         ${impactBadgesHtml}
       </div>
       <div class="wi-sb-actions">
-        <button type="button" class="whatif-action-btn step" data-wi-sb-action="add-step">
+        <button type="button" class="whatif-action-btn step" data-wi-sb-action="add-step"${sbReadOnly ? " disabled" : ""}>
           ${Icons.plus}<span>${escapeHtml(t("whatif.addStepBtn"))}</span>
         </button>
-        <button type="button" class="whatif-action-btn promote" data-wi-sb-action="promote">
+        <button type="button" class="whatif-action-btn promote" data-wi-sb-action="promote"${sbBaselineChanged || sbReadOnly ? " disabled" : ""}>
           ${Icons.check}<span>${escapeHtml(t("whatif.promoteBtn"))}</span>
         </button>
         <button type="button" class="whatif-action-btn" data-wi-sb-action="return-main">

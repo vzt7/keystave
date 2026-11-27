@@ -11061,3 +11061,55 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
     else (globalThis as any).document = prevDoc;
   }
 });
+
+test("Slice 2 structured inspector actions, modal markup, and what-if baseline_changed guards", async () => {
+  const { resolveStructuredInspectorActions } = await import("./index.ts");
+  assert.ok(INDEX_HTML.includes('id="node-inspector-modal"'));
+  assert.ok(INDEX_HTML.includes('id="node-inspector-edges-list"'));
+  assert.ok(INDEX_HTML.includes('id="node-inspector-delete-btn"'));
+  assert.ok(INDEX_HTML.includes('id="node-inspector-promote-btn"'));
+
+  const baseNode = {
+    node_id: "g-01",
+    branch_id: "main",
+    case_id: "demo",
+    tier: "case",
+    track: "Core",
+    kind: "principle",
+    class: "principle" as const,
+    maturity: "working" as const,
+    rank: 6,
+    status: "active",
+    mesh_shape: "hex_prism",
+    event_time: "2026-06-01",
+    recorded_at: "2026-06-01",
+    invalidated_at: null,
+    content: "Candidate principle node",
+    line_number: 10,
+    sources: [],
+    pos_2d: { x: 0, y: 0, z: 0 },
+    pos_2_5d: { x: 0, y: 0, z: 0 },
+    pos_3d: { x: 0, y: 0, z: 0 },
+  };
+  assert.deepEqual(
+    resolveStructuredInspectorActions({ node: baseNode }).map((a) => a.key),
+    ["edit-node", "promote-principle"],
+  );
+  assert.deepEqual(
+    resolveStructuredInspectorActions({ node: { ...baseNode, tier: "principle" } }),
+    [],
+  );
+  assert.deepEqual(
+    resolveStructuredInspectorActions({ node: baseNode, isHistoricalScrub: true }),
+    [],
+  );
+  assert.deepEqual(
+    resolveStructuredInspectorActions({ node: baseNode, readOnlyNewerFormat: true }),
+    [],
+  );
+
+  const whatIfDockSrc = readFileSync(new URL("./workbench/dock/whatIfDock.ts", import.meta.url), "utf8");
+  assert.ok(whatIfDockSrc.includes("detail?.baseline_changed"));
+  assert.ok(whatIfDockSrc.includes("d.baseline_changed"));
+  assert.ok(whatIfDockSrc.includes("read_only_newer_format"));
+});

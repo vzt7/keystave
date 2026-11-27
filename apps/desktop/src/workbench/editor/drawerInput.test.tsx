@@ -12,7 +12,7 @@ import { wireTimelineControls } from "../dock/timelineControls.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
 import { applyLanguage } from "../language.ts";
 import { closeByokModelCombobox, initByokModelCombobox } from "../settings/byokModelCombobox.ts";
-import { initCodeMirrorEditor } from "./codeMirrorSetup.ts";
+import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
 import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
 
 // CodeMirror maps `Mod` to Cmd on macOS and to Ctrl elsewhere; the window handler accepts both.
@@ -92,11 +92,12 @@ beforeEach(() => {
   };
   wb.SNAP = {
     active_project_id: "p",
-    active_file_path: "cases/a.md",
+    active_file_path: "sources/a.md",
     projects: [],
     scene: { nodes: [] },
     entity_names: [],
   } as unknown as RuntimeSnapshot;
+  syncEditorReadOnlyState();
   document.getElementById("agent-conversation-menu")?.classList.remove("open");
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
 });
@@ -150,6 +151,16 @@ test("Esc that the editor ignores still closes a temporary drawer", () => {
 
   expect(ev.defaultPrevented).toBe(false);
   expect(wb.canvasDrawerState).toBe("closed");
+});
+
+test("structured cases/* documents lock CodeMirror to read-only while editable sources/* notes allow input", () => {
+  expect(view.state.readOnly).toBe(false);
+  wb.SNAP = {
+    ...(wb.SNAP as RuntimeSnapshot),
+    active_file_path: "cases/a.md",
+  };
+  syncEditorReadOnlyState();
+  expect(view.state.readOnly).toBe(true);
 });
 
 test.each(["k", "j"])("Mod-%s in the editor opens the assistant once instead of opening and closing it", (key) => {

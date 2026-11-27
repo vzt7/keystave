@@ -304,6 +304,61 @@ impl TauriHostBridge {
                 let snap = wb.save_markdown_file(rel_path, content)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "upsert_structured_node" => {
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let branch_id = payload
+                    .get("branch_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let section_heading = payload
+                    .get("section_heading")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let node: keystave_core::UpsertNodeInput = serde_json::from_value(
+                    payload
+                        .get("node")
+                        .cloned()
+                        .context("Missing 'node' object")?,
+                )
+                .context("'node' is not a valid UpsertNodeInput")?;
+                let snap = wb.upsert_structured_node(case_id, branch_id, node, section_heading)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "delete_structured_node" => {
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'case_id' string")?;
+                let node_id = payload
+                    .get("node_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'node_id' string")?;
+                let branch_id = payload
+                    .get("branch_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.delete_structured_node(case_id, node_id, branch_id)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "promote_node_to_principle" => {
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'case_id' string")?;
+                let node_id = payload
+                    .get("node_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'node_id' string")?;
+                let principles_file = payload
+                    .get("principles_file")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.promote_node_to_principle(case_id, node_id, principles_file)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "create_markdown_file" => {
                 let case_id = payload
                     .get("case_id")
@@ -1148,19 +1203,43 @@ mod tests {
             "non-whitelisted rules target must be rejected"
         );
 
+        // `keystave_edit_document` is restricted to `sources/*`; structured `cases/*` and
+        // `principles/*` documents must fail safely in favor of `keystave_upsert` / `keystave_invalidate`.
+        let err_case = agent_tool(
+            &bridge,
+            "keystave_edit_document",
+            json!({ "path": path, "old_text": "立即终止合作谈判止损", "new_text": "x" }),
+        )
+        .expect_err("structured case file must be read-only for keystave_edit_document");
+        assert!(err_case.to_string().contains("sources/*"), "{err_case}");
+        let err_prin = agent_tool(
+            &bridge,
+            "keystave_edit_document",
+            json!({ "path": "principles/core-principles.md", "old_text": "principles", "new_text": "x" }),
+        )
+        .expect_err("structured principles file must be read-only for keystave_edit_document");
+        assert!(err_prin.to_string().contains("sources/*"), "{err_prin}");
+
+        // `keystave_edit_document` succeeds on free-form `sources/*` notes and supports atomic undo
+        std::fs::write(
+            tmp.path().join("imported-notes.md"),
+            "# Imported Notes\nRaw project context\nRepeated marker · Repeated marker\n",
+        )
+        .expect("rewrite source");
+        let source_path = "sources/imported-notes.md";
         let edit = agent_tool(
             &bridge,
             "keystave_edit_document",
-            json!({ "path": path, "old_text": "立即终止合作谈判止损", "new_text": "暂停合作谈判，保留复谈窗口" }),
+            json!({ "path": source_path, "old_text": "Raw project context", "new_text": "Reviewed project context (annotated)" }),
         )
-        .expect("edit");
+        .expect("edit source note");
         let mutation_id = edit["result"]["mutation_id"]
             .as_str()
             .expect("mutation id")
             .to_string();
-        let disk_case = tmp.path().join(".keystave").join(path);
-        let on_disk = std::fs::read_to_string(&disk_case).unwrap();
-        assert!(on_disk.contains("暂停合作谈判，保留复谈窗口"));
+        let disk_source = tmp.path().join("imported-notes.md");
+        let on_disk = std::fs::read_to_string(&disk_source).unwrap();
+        assert!(on_disk.contains("Reviewed project context (annotated)"));
         assert!(edit["snapshot"]["overview"]["recent_mutations"]
             .as_array()
             .unwrap()
@@ -1169,29 +1248,25 @@ mod tests {
 
         bridge
             .dispatch_ipc_command("undo_last_mutation", json!({ "mutation_id": mutation_id }))
-            .expect("undo");
-        let restored = std::fs::read_to_string(&disk_case).unwrap();
+            .expect("undo source edit");
+        let restored = std::fs::read_to_string(&disk_source).unwrap();
         assert!(
-            restored.contains("立即终止合作谈判止损"),
-            "the edit is undoable"
+            restored.contains("Raw project context"),
+            "the source edit is undoable"
         );
 
         for (args, expected) in [
             (
-                json!({ "path": path, "old_text": "不存在的文字", "new_text": "x" }),
+                json!({ "path": source_path, "old_text": "不存在的文字", "new_text": "x" }),
                 "not found",
             ),
             (
-                json!({ "path": path, "old_text": "@W女士", "new_text": "x" }),
+                json!({ "path": source_path, "old_text": "Repeated marker", "new_text": "x" }),
                 "matches",
             ),
             (
-                json!({ "path": "../secret.md", "old_text": "a", "new_text": "b" }),
-                "invalid document path",
-            ),
-            (
-                json!({ "path": path, "old_text": "---", "new_text": "" }),
-                "matches",
+                json!({ "path": "sources/../secret.md", "old_text": "a", "new_text": "b" }),
+                "invalid source path segment",
             ),
         ] {
             let err = agent_tool(&bridge, "keystave_edit_document", args).expect_err("refused");
@@ -1207,6 +1282,7 @@ mod tests {
             }),
         )
         .expect("upsert");
+        let disk_case = tmp.path().join(".keystave").join(path);
         assert_eq!(upsert["result"]["case_id"], "2025-w-partnership");
         assert!(std::fs::read_to_string(&disk_case)
             .unwrap()
@@ -1550,15 +1626,35 @@ mod tests {
             .unwrap()
             .contains("principles_set"));
 
+        assert!(
+            bridge
+                .dispatch_ipc_command(
+                    "save_markdown_file",
+                    json!({
+                        "rel_path": "cases/2026-obsidian-split.md",
+                        "content": "---\ncase_id: 2026-obsidian-split\ntitle: \"Obsidian Split Case\"\n---\n"
+                    }),
+                )
+                .is_err(),
+            "structured cases/*.md must reject raw save_markdown_file in favor of upsert_structured_node"
+        );
+
         let r10 = bridge
             .dispatch_ipc_command(
-                "save_markdown_file",
+                "upsert_structured_node",
                 json!({
-                    "rel_path": "cases/2026-obsidian-split.md",
-                    "content": "---\ncase_id: 2026-obsidian-split\ntitle: \"Obsidian Split Case\"\nmode: decision_os\ntrack: Core-Business\ntags: [draft]\nstatus: active\n---\n\n# Obsidian Split Case\n- [fact] #f-777 @2026-10-15 @老张 直接在 CodeMirror 6 中编辑保存的新事实节点\n"
+                    "case_id": "2026-obsidian-split",
+                    "branch_id": "main",
+                    "node": {
+                        "id": "f-777",
+                        "kind": "fact",
+                        "event_time": "2026-10-15",
+                        "entities": ["老张"],
+                        "content": "通过结构化节点检查器直接写入的新事实节点"
+                    }
                 }),
             )
-            .expect("ipc 10 save_markdown_file");
+            .expect("ipc 10 upsert_structured_node");
         assert!(r10["scene"]["nodes"]
             .as_array()
             .unwrap()
@@ -1567,6 +1663,48 @@ mod tests {
                 |n| n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == "f-777"
                     && n["line_number"].as_u64().unwrap() >= 1
             ));
+
+        let _ = bridge
+            .dispatch_ipc_command(
+                "upsert_structured_node",
+                json!({
+                    "case_id": "2026-obsidian-split",
+                    "branch_id": "main",
+                    "node": {
+                        "id": "p-cand-01",
+                        "kind": "principle",
+                        "content": "高风险付款先经过第三方共管确认",
+                        "causes": ["#f-777"]
+                    }
+                }),
+            )
+            .expect("upsert candidate principle");
+        let after_promote = bridge
+            .dispatch_ipc_command(
+                "promote_node_to_principle",
+                json!({ "case_id": "2026-obsidian-split", "node_id": "#p-cand-01" }),
+            )
+            .expect("promote_node_to_principle");
+        assert!(after_promote["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |n| n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == "prin-p-cand-01"
+                    && n["tier"] == "principle"
+            ));
+
+        let after_del_struct = bridge
+            .dispatch_ipc_command(
+                "delete_structured_node",
+                json!({ "case_id": "2026-obsidian-split", "node_id": "#f-777", "branch_id": "main" }),
+            )
+            .expect("delete_structured_node");
+        assert!(!after_del_struct["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == "f-777"));
 
         let proj_sci_fi = ws.path().join("proj-sci-fi");
         let r11 = bridge
@@ -1908,22 +2046,57 @@ mod tests {
         let bridge = sample_bridge(tmp.path());
 
         // Create a dedicated case with a clean 3-node positive causal chain: `#f-501 -> #d-502 -> #o-503`
-        let case_md = "---\ncase_id: 2026-sandbox-deduction\ntitle: \"平行推演沙盒试算验证\"\nmode: decision_os\ntrack: Core-Business\ntags: [what-if]\nstatus: active\n---\n\n# 核心链路\n- [fact] #f-501 @2026-08-01 @老张 供应商提交首版排期承诺\n- [decision] #d-502 @2026-08-03 批准一次性预付 60% 研发款\n  - <- causes: #f-501\n- [outcome] #o-503 @2026-08-15 现金流承压且缺乏里程碑约束\n  - <- causes: #d-502\n";
         let _ = bridge
             .dispatch_ipc_command(
                 "create_markdown_file",
                 json!({ "case_id": "2026-sandbox-deduction", "title": "平行推演沙盒试算验证" }),
             )
             .expect("create_markdown_file");
+        for node in [
+            json!({
+                "id": "f-501",
+                "kind": "fact",
+                "event_time": "2026-08-01",
+                "entities": ["老张"],
+                "content": "供应商提交首版排期承诺"
+            }),
+            json!({
+                "id": "d-502",
+                "kind": "decision",
+                "event_time": "2026-08-03",
+                "content": "批准一次性预付 60% 研发款",
+                "causes": ["#f-501"]
+            }),
+        ] {
+            let _ = bridge
+                .dispatch_ipc_command(
+                    "upsert_structured_node",
+                    json!({
+                        "case_id": "2026-sandbox-deduction",
+                        "branch_id": "main",
+                        "section_heading": "核心链路",
+                        "node": node
+                    }),
+                )
+                .expect("seed node");
+        }
         let saved = bridge
             .dispatch_ipc_command(
-                "save_markdown_file",
+                "upsert_structured_node",
                 json!({
-                    "rel_path": "cases/2026-sandbox-deduction.md",
-                    "content": case_md
+                    "case_id": "2026-sandbox-deduction",
+                    "branch_id": "main",
+                    "section_heading": "核心链路",
+                    "node": {
+                        "id": "o-503",
+                        "kind": "outcome",
+                        "event_time": "2026-08-15",
+                        "content": "现金流承压且缺乏里程碑约束",
+                        "causes": ["#d-502"]
+                    }
                 }),
             )
-            .expect("save_markdown_file");
+            .expect("seed #o-503");
         let md_before = saved["active_file_content"]
             .as_str()
             .expect("active_file_content")
@@ -1946,6 +2119,10 @@ mod tests {
             created["active_branch_id"],
             "what-if/escrow-circuit-breaker"
         );
+        let wi_file = tmp
+            .path()
+            .join(".keystave/what-if/escrow-circuit-breaker.md");
+        assert!(wi_file.is_file(), "what-if branch must persist to disk");
 
         // 2. Append a counterfactual `falsifies` step against `#d-502` + a downstream `outcome` step
         let after_falsify = bridge
@@ -2092,11 +2269,13 @@ mod tests {
         let promoted_md = promoted["active_file_content"].as_str().unwrap();
         assert!(promoted_md.contains("否决无担保 60% 一次性预付方案"));
         assert!(promoted_md.contains("! falsifies: #d-502"));
+        assert!(!wi_file.exists(), "promote removes what-if branch file");
 
         let undone = bridge
             .dispatch_ipc_command("undo_last_mutation", json!({}))
             .expect("undo_last_mutation");
         assert!(undone["undo"]["mutation_id"].is_string());
+        assert!(wi_file.is_file(), "undo restores what-if branch file");
         let after_undo_snap = bridge
             .dispatch_ipc_command("snapshot_state", json!({}))
             .expect("snapshot_state after undo");

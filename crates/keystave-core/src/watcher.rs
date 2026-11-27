@@ -24,8 +24,8 @@ pub fn is_vault_document_in_root(root: &Path, path: &Path) -> bool {
 }
 
 /// Root-free check for whether `path` looks like a vault document: a visible `.md` file directly
-/// inside `.keystave/cases/` or `.keystave/principles/`, or a visible `.md` / `.markdown` / `.txt`
-/// source file with no dot-prefixed path segment.
+/// inside `.keystave/cases/`, `.keystave/principles/`, or `.keystave/what-if/`, or a visible
+/// `.md` / `.markdown` / `.txt` source file with no dot-prefixed path segment.
 pub fn is_vault_document(path: &Path) -> bool {
     let visible = path
         .file_name()
@@ -42,7 +42,7 @@ pub fn is_vault_document(path: &Path) -> bool {
                 .and_then(|gp| gp.file_name())
                 .and_then(|n| n.to_str());
             if grandparent_name == Some(".keystave")
-                && matches!(parent_name, Some("cases" | "principles"))
+                && matches!(parent_name, Some("cases" | "principles" | "what-if"))
             {
                 return true;
             }
@@ -142,6 +142,7 @@ fn rescan_vault_documents(root: &Path) -> Vec<PathBuf> {
     let ks_dir = root.join(".keystave");
     collect_doc_dir(root, &ks_dir.join("cases"), &mut out);
     collect_doc_dir(root, &ks_dir.join("principles"), &mut out);
+    collect_doc_dir(root, &ks_dir.join("what-if"), &mut out);
     if let Ok(scan) = scan_source_tree(root) {
         for rel in scan.files {
             if let Some(sub) = rel.strip_prefix("sources/") {

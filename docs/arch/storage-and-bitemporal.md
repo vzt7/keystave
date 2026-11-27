@@ -18,12 +18,13 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 <project_dir>/                       # Explicit user project folder (any local directory, Obsidian vault, or Git repo)
 ├── <any nested folder>/*.{md,markdown,txt}   # Tier 1 (`sources/`): free-form notes & transcripts in place (zero copy)
 └── .keystave/                       # Project-local Keystave metadata & causal layer
-    ├── .gitignore                   # `KEYSTAVE_DIR_GITIGNORE`: ignores `graph.sqlite` (+ WAL/SHM), `*.lock`, `config.toml`, `agent-sessions/`; cases, principles, modes, themes and `project.json` stay committable
-    ├── project.json                 # `ProjectSummary` (`project_id`, `name`, `mode`, `description`)
+    ├── .gitignore                   # Managed `# >>> keystave managed` block (`KEYSTAVE_DIR_GITIGNORE`, preserves user lines): ignores `graph.sqlite` (+ WAL/SHM), `*.lock`, `config.toml`, `agent-sessions/`; cases, principles, what-if, modes, themes and `project.json` stay committable
+    ├── project.json                 # `ProjectSummary` (`project_id`, `name`, `mode`, `description`, `keystave: { format, written_by }`)
     ├── config.toml                  # Non-secret per-project BYOK routing overrides (`provider`, `model`, `models`, `base_url`)
     ├── graph.sqlite                 # Derived SQLite WAL + FTS5 cache + `what-if/*` sandboxes + `mutation_log` (rebuildable)
     ├── cases/*.md                   # Tier 2 (`cases/`): structured bi-temporal causal nodes rendered on the canvas
     ├── principles/*.md              # Tier 3 (`principles/`): cross-case principles, lore, or guidelines
+    ├── what-if/*.md                 # Counterfactual `what-if/<slug>` incremental delta files (`parent: main`), replayed into SQLite
     ├── agent-sessions/              # Built-in assistant conversations (`<percent-encoded branch>/<conversation>.jsonl`)
     ├── modes/*.yml                  # Built-in & custom domain modes (`docs/standards/schemas-and-modes.md` §2)
     └── themes/*.yml                 # Optional project-local canvas themes (`docs/standards/schemas-and-modes.md` §3)
@@ -34,7 +35,8 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
   - `WorkbenchController::move_source_entry` moves/renames a source file or folder and calls `Vault::rewrite_source_citations_on_move` to rewrite matching `@source: sources/<old>...` citations across `.keystave/cases/*.md` (preserving `#Lstart-Lend` and `"label"`, snapshotting `previous_markdown` into `mutation_log`, and re-syncing SQLite).
   - `WorkbenchController::trash_vault_entry` moves a file or source folder to the OS Trash (`trash::delete`, falling back to `.keystave/.trash/` in headless tests) and calls `GraphDb::forget_document` for removed cases/principles.
 - **Assistant conversations** (`apps/desktop/src-tauri/src/agent_sessions.rs`) are local app state, not vault knowledge: they never feed `graph.sqlite`, `keystave rebuild` ignores them, and deleting the folder only forgets conversations. Each branch holds JSONL files (`[A-Za-z0-9_-]{1,64}` ids: `default`, `c-<base36 time>-<random>`) starting with an optional `{"conversation":{"title":"…"}}` meta line (no `role`), written atomically up to 8 MB (`agent_session_save`, `agent_session_load`, `agent_session_list`, `agent_session_delete`).
-- **Logical `rel_path` & internal `project_id`**: Newly initialized projects receive an internal `project_id` (`generate_unique_project_id`: `<ascii-slug>-<6hex>`, or `proj-<6hex>` for non-ASCII names); UI surfaces always show human names (`activeProjectDisplayLabel`, [PIT-05](../lessons/pitfalls.md)). `Vault::resolve_rel_path_in_root` maps `sources/<subpath>` ↔ `<project_dir>/<subpath>`, `cases/<slug>.md` ↔ `<project_dir>/.keystave/cases/<slug>.md`, and `principles/<slug>.md` ↔ `<project_dir>/.keystave/principles/<slug>.md` while rejecting `..` traversal and `.keystave` access under `sources/`.
+- **Forward format guard (`format_versions.rs`)**: `PROJECT_FORMAT` (`1`), `PROJECT_CONFIG_SCHEMA` (`1`), `MODE_SCHEMA`, and `GRAPH_DB_VERSION` stamp persisted files cleanly. If any open project carries `project.json` `keystave.format > 1`, `config.toml` `schema > 1`, active mode `schema > 1`, or SQLite `user_version > 1`, `Vault::is_read_only_newer_format` switches the project to read-only protection (`read_only_newer_format: true`) without overwriting newer files.
+- **Logical `rel_path` & internal `project_id`**: Newly initialized projects receive an internal `project_id` (`generate_unique_project_id`: `<ascii-slug>-<6hex>`, or `proj-<6hex>` for non-ASCII names); UI surfaces always show human names (`activeProjectDisplayLabel`, [PIT-05](../lessons/pitfalls.md)). `Vault::resolve_rel_path_in_root` maps `sources/<subpath>` ↔ `<project_dir>/<subpath>`, `cases/<slug>.md` ↔ `<project_dir>/.keystave/cases/<slug>.md`, `principles/<slug>.md` ↔ `<project_dir>/.keystave/principles/<slug>.md`, and `what-if/<slug>.md` ↔ `<project_dir>/.keystave/what-if/<slug>.md` while rejecting `..` traversal and `.keystave` access under `sources/`.
 
 ## 2. SQLite Schema Contract (`.keystave/graph.sqlite`)
 
@@ -49,16 +51,16 @@ Authoritative DDL: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-c
 | `nodes_fts` | Virtual `fts5` | `tokenize = 'trigram'` over `case_id`, `kind`, `class`, `entities`, `tags`, `content` (`node_id`, `branch_id` unindexed) |
 | `principles` | `id` | `principles_set`, `file_path`, `content_hash`, `kind`, `class` (`'principle'`), `title`, `tags_json`, `derived_from_json`, `content`, `line_number` |
 | `principle_docs` | `file_path` | `principles_set`, `content_hash`: tracks empty principle files so `sync_all` stays a no-op ([PIT-38](../lessons/pitfalls.md)) |
-| `branches` | `branch_id` | `parent_branch_id`, `pivot_node_id`, `title`, `hypothesis` (`main` or `what-if/<slug>`) |
+| `branches` | `branch_id` | `parent_branch_id`, `case_id`, `pivot_node_id`, `title`, `hypothesis` (`main` or `what-if/<slug>`) |
 | `mutation_log` | `mutation_id` | `case_id`, `file_path`, `source_channel`, `summary`, `previous_markdown`, `files_snapshot_json` (atomic multi-file byte snapshots), `after_hash`, `what_if_snapshot_json`, `undone` |
 
 ## 3. Sync, Watcher & Byte-Exact Undo Protocol
 
-1. **Atomic write (`Vault::upsert` / `Vault::invalidate` / `Vault::revalidate`)**: Snapshot original `.md` into `mutation_log.previous_markdown`, weave AST into `.md` losslessly (frontmatter order, inline tokens, prose), and update SQLite + 3D layout coordinates in a single `<5ms` transaction. Rewriting an existing node without its edges is refused (`refuse_dropping_edges`, [PIT-34](../lessons/pitfalls.md)).
-2. **External edits (`VaultWatcher`)**: `TauriHostBridge::watch_vault` watches the active project directory (re-aimed on project switch), batching document events (`VaultWatcher::DEBOUNCE` = 200 ms, `VaultWatcher::MAX_DEBOUNCE` = 800 ms; rescans folders on OS queue overflow) for `.keystave/cases/*.md`, `.keystave/principles/*.md`, and `<project_dir>/**/*.{md,markdown,txt}` (`is_vault_document_in_root`).
-   - `WorkbenchController::sync_external_changes` calls `Vault::sync_all` when `cases/` or `principles/` change, comparing BLAKE3 hashes (`cases.content_hash`, `principle_docs.content_hash`), re-indexing changed files, and forgetting deleted files (`GraphDb::forget_document`, `main` branch only). Self-writes arrive as hash-equal no-ops.
+1. **Atomic write (`Vault::upsert` / `Vault::invalidate` / `Vault::revalidate`)**: Snapshot original `.md` into `mutation_log.previous_markdown`, weave AST into `.md` losslessly (frontmatter order, inline tokens, prose), and update SQLite + 3D layout coordinates in a single `<5ms` transaction. Rewriting an existing node without its edges is refused (`refuse_dropping_edges`, [PIT-34](../lessons/pitfalls.md), unless `allow_replace_edges` is set by the UI Node Inspector).
+2. **External edits (`VaultWatcher`)**: `TauriHostBridge::watch_vault` watches the active project directory (re-aimed on project switch), batching document events (`VaultWatcher::DEBOUNCE` = 200 ms, `VaultWatcher::MAX_DEBOUNCE` = 800 ms; rescans folders on OS queue overflow) for `.keystave/cases/*.md`, `.keystave/principles/*.md`, `.keystave/what-if/*.md`, and `<project_dir>/**/*.{md,markdown,txt}` (`is_vault_document_in_root`).
+   - `WorkbenchController::sync_external_changes` calls `Vault::sync_all` when `cases/`, `principles/`, or `what-if/` change, comparing BLAKE3 hashes (`cases.content_hash`, `principle_docs.content_hash`), re-indexing changed files (and replaying `what-if/*.md` over `main`), and forgetting deleted files (`GraphDb::forget_document`). Self-writes arrive as hash-equal no-ops.
    - `sync_all` also runs on project switch, before every MCP tool call, on `keystave mcp` / `keystave status` startup, and when opening a vault without `graph.sqlite`.
-3. **Undo (`Vault::undo`)**: Restores the latest `undone = 0` `previous_markdown` (or a named `mutation_id`) byte-for-byte and re-syncs SQLite; if `what_if_snapshot_json` is present, restores the promoted or discarded `what-if/*` branch in SQLite as well.
+3. **Undo (`Vault::undo`)**: Restores the latest `undone = 0` `files_snapshot_json` multi-file snapshots (or `previous_markdown` / a named `mutation_id`) byte-for-byte and re-syncs SQLite; deleting newly created `.md` / `what-if/*.md` files whose prior state was `null` and restoring promoted/discarded `.keystave/what-if/<slug>.md` files cleanly.
 
 ## 4. Bi-Temporal Queries & Non-Destructive `stale` Cascade
 

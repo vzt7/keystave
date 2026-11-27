@@ -326,6 +326,7 @@ impl StructurerRouter {
             principles_file: None,
             principles: Vec::new(),
             promote_node_ids: Vec::new(),
+            allow_replace_edges: false,
         }
     }
 }

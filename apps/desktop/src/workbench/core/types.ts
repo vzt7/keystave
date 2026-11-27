@@ -123,6 +123,7 @@ export interface WorkbenchRevisions {
 export interface RuntimeSnapshot {
   revisions?: WorkbenchRevisions;
   has_active_project?: boolean;
+  read_only_newer_format?: boolean;
   active_project_id: string;
   active_project_root?: string;
   active_mode_schema?: ModeSchemaManifest;

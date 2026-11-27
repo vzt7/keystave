@@ -102,6 +102,7 @@ export interface WhatIfBranchDetail {
   title: string;
   hypothesis: string;
   node_count: number;
+  baseline_changed?: boolean;
 }
 
 export interface ByokRouterConfig {
@@ -216,6 +217,7 @@ export interface ProjectDirectoryInspection {
 
 export interface WorkbenchHudSnapshot {
   has_active_project?: boolean;
+  read_only_newer_format?: boolean;
   active_project_root?: string;
   vault_name: string;
   active_mode: string;

@@ -65,13 +65,13 @@ function relationLabel(rel: InspectorEdgeRelation): string {
     case "supports":
       return wb.currentLang === "zh" ? "<- supports (受对方支撑)" : "<- supports";
     case "depends_on":
-      return wb.currentLang === "zh" ? "-> depends_on (依赖对方)" : "-> depends_on";
+      return wb.currentLang === "zh" ? "<- depends_on (依赖对方)" : "<- depends_on";
     case "links":
       return wb.currentLang === "zh" ? "-> links (关联对方)" : "-> links";
     case "falsifies":
       return wb.currentLang === "zh" ? "! falsifies (证伪对方)" : "! falsifies";
     case "supersedes":
-      return wb.currentLang === "zh" ? "~ supersedes (取代对方)" : "~ supersedes";
+      return wb.currentLang === "zh" ? "! supersedes (取代对方)" : "! supersedes";
   }
 }
 

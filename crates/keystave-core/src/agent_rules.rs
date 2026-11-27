@@ -14,7 +14,7 @@ const CURSOR_FRONTMATTER: &str = "---\ndescription: When to recall, record and f
 
 const ABOUT: &str = "Keystave is a bi-temporal causal notebook kept as Markdown: cases of dated nodes joined by polarized edges (causes, supports, depends_on, links, falsifies, supersedes), plus principles reused across cases.";
 
-const SAFETY: &str = "Writes are recorded and undoable, falsifying never deletes a node, and what-if branches are SQLite-only sandboxes.";
+const SAFETY: &str = "Writes are recorded and undoable, falsifying never deletes a node, and what-if branches persist in .keystave/what-if/*.md sandboxes without changing mainline cases.";
 
 /// Where rules text goes: plain Markdown (AGENTS.md, CLAUDE.md) or a Cursor rule (`.mdc`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub fn agent_contract(project_id: Option<&str>) -> String {
         format!("- Onboarding a newly imported project: if keystave_overview reports unextracted notes in sources/ (especially when cases is empty), call keystave_list_sources{target} and read the key notes with keystave_read_document, propose a topic-grouped extraction plan to the user, and wait for their confirmation before batch-writing cases with keystave_upsert."),
         "- After deciding: when the user settles a decision or a root cause is confirmed, record it with keystave_upsert: the conclusion as a node, edges to the nodes it rests on (depends_on, supports, causes), the evidence in its content, and notes from the vault's sources/ folder in sources as sources/<file>.md#L<start>-L<end>. Then tell the user what you wrote.".to_string(),
         "- When disproven: if a test, log or measurement contradicts a recorded node, name the node and the evidence and ask the user. Call keystave_invalidate only after they agree (record the evidence node with keystave_upsert first): it marks every node that depends on it stale.".to_string(),
-        "- Comparing options: when the user weighs two or more options, keystave_branch_what_if explores one in a what-if sandbox without changing the Markdown.".to_string(),
+        "- Comparing options: when the user weighs two or more options, keystave_branch_what_if explores one in a .keystave/what-if/*.md sandbox without changing mainline Markdown.".to_string(),
         "- Skip Keystave when the task has nothing to do with what it records.".to_string(),
     ]
     .join("\n")

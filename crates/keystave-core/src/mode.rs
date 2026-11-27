@@ -1028,8 +1028,8 @@ impl ModeSchema {
 
     /// Resolves a `kind` tag deterministically:
     /// 1. Active mode's merged `kinds` keys and `aliases`
-    /// 2. The 8 canonical `NodeClass` names
-    /// 3. `_core.yml` base kinds and aliases
+    /// 2. `_core.yml` base kinds and aliases
+    /// 3. The 8 canonical `NodeClass` names
     /// 4. Otherwise `NodeClass::Unclassified` (never substring-guessed).
     pub fn resolve_kind(&self, raw_kind: &str) -> ResolvedKind {
         let norm = normalize_kind_key(raw_kind);
@@ -1041,13 +1041,13 @@ impl ModeSchema {
             return self.build_resolved_kind(&norm, canon_key, spec);
         }
 
-        if let Some(cls) = NodeClass::parse_authored(&norm) {
-            return self.build_class_resolution(&norm, cls);
-        }
-
         let core = Self::core();
         if let Some((canon_key, spec)) = core.find_in_kinds(&norm) {
             return self.build_resolved_kind(&norm, canon_key, spec);
+        }
+
+        if let Some(cls) = NodeClass::parse_authored(&norm) {
+            return self.build_class_resolution(&norm, cls);
         }
 
         self.unclassified_resolution(&norm)
@@ -1526,6 +1526,27 @@ mod tests {
         for cls in NodeClass::AUTHORED_CLASSES {
             assert_eq!(adr.resolve_kind(cls.as_str()).class, cls);
         }
+
+        // Custom mode without `extends` still resolves `_core` before bare `NodeClass` names,
+        // preserving `_core` defaults such as `question` / `option` -> `maturity_default: Draft`.
+        let standalone = ModeSchema::parse_and_resolve_yaml(
+            "schema: 1\nid: custom_isolated\norigin: \"custom:custom_isolated@test\"\nkinds:\n  signal: { class: evidence }\n",
+            None,
+        )
+        .unwrap();
+        assert_eq!(standalone.resolve_kind("signal").class, NodeClass::Evidence);
+        assert_eq!(
+            standalone.resolve_kind("question").class,
+            NodeClass::Question
+        );
+        assert_eq!(
+            standalone.resolve_kind("question").maturity_default,
+            NodeMaturity::Draft
+        );
+        assert_eq!(
+            standalone.resolve_kind("option").maturity_default,
+            NodeMaturity::Draft
+        );
     }
 
     #[test]

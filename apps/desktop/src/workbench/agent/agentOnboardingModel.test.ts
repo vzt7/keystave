@@ -4,6 +4,7 @@ import {
   buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
   buildExternalMcpOnboardPrompt,
+  buildModeDesignSkillPrompt,
   buildModeKickoffInterviewPrompt,
   pickBestLocalRuntime,
   resolveProjectOnboardingState,
@@ -302,4 +303,20 @@ test("stepProjectRulesConfirmPopoverState gates 1-click project rules and local 
 
   state = stepProjectRulesConfirmPopoverState(state, { type: "confirm" });
   assert.equal(state.isOpen, false);
+});
+
+test("buildModeDesignSkillPrompt forbids built-in IDs and shows concrete kinds YAML object example", () => {
+  for (const lang of ["zh", "en"] as const) {
+    const p = buildModeDesignSkillPrompt({
+      projectName: "Clinical Trial",
+      activeModeId: "research_inquiry",
+      lang,
+    });
+    assert.ok(p.includes("```keystave-mode"), lang);
+    assert.ok(p.includes("universal_core"), lang);
+    assert.ok(p.includes("adr_architect"), lang);
+    assert.ok(p.includes("kinds:"), lang);
+    assert.ok(p.includes("{ class: evidence"), lang);
+    assert.ok(p.includes("{ class: decision"), lang);
+  }
 });

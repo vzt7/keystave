@@ -416,6 +416,9 @@ function renderAgentEmptyState(): string {
           <button type="button" class="ks-btn" data-onboard="direct_chat">${escapeHtml(t("agent.onboardDirectChatBtn"))}</button>
         </div>
       </div>
+      <div class="ap-suggest-list">
+        <button type="button" class="ap-suggest" data-suggest="skill:mode_design">${Icons.layers}<span>${escapeHtml(t("agent.suggestCustomMode"))}</span></button>
+      </div>
       <div class="ap-empty-tip">${escapeHtml(t("agent.emptyTip"))}</div>
     </div>`;
   }
@@ -430,6 +433,9 @@ function renderAgentEmptyState(): string {
           <button type="button" class="ks-modal-submit-btn" data-onboard="kickoff">${escapeHtml(t("agent.onboardKickoffBtn"))}</button>
           <button type="button" class="ks-btn" data-onboard="direct_chat">${escapeHtml(t("agent.onboardDirectChatBtn"))}</button>
         </div>
+      </div>
+      <div class="ap-suggest-list">
+        <button type="button" class="ap-suggest" data-suggest="skill:mode_design">${Icons.layers}<span>${escapeHtml(t("agent.suggestCustomMode"))}</span></button>
       </div>
       <div class="ap-empty-tip">${escapeHtml(t("agent.emptyTip"))}</div>
     </div>`;

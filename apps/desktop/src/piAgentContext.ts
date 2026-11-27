@@ -93,7 +93,7 @@ export function describeCanvasContext(ctx: CanvasContextInput): string {
     `Project: ${quoteVaultText(ctx.project_name)} (${ctx.project_id}, mode ${ctx.project_mode})`,
     branch === "main"
       ? "Branch: main"
-      : `Branch: ${branch} (counterfactual sandbox: its steps live only in SQLite; mainline documents are read-only here)`,
+      : `Branch: ${branch} (counterfactual sandbox: steps persist in .keystave/what-if/*.md and replay into SQLite; mainline documents are read-only here)`,
     `Time slice: ${ctx.scrubber_timestamp ?? "live"}`,
     `Active doc: ${ctx.active_file_path}`,
     viewLine,

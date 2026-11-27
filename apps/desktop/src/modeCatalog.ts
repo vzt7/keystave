@@ -109,19 +109,23 @@ export interface ResolvedModeKind {
 function defaultMeshShapeForClass(cls: NodeClass): string {
   switch (cls) {
     case "evidence":
-    case "outcome":
-    case "unclassified":
-      return "sphere";
+      return "fact_ashlar";
     case "claim":
-      return "octahedron";
+      return "note_prism";
     case "question":
+      return "idea_capsule";
     case "option":
-      return "capsule";
+      return "option_frame";
     case "decision":
-      return "monolith";
-    case "principle":
+      return "decision_stave";
+    case "outcome":
+      return "outcome_plinth";
     case "goal":
-      return "hex_prism";
+      return "goal_beacon";
+    case "principle":
+      return "principle_keystone";
+    case "unclassified":
+      return "unclassified_wire";
   }
 }
 
@@ -191,7 +195,7 @@ export function resolveKindFromModeSchema(
       class: "unclassified",
       maturity: "working",
       rank: DEFAULT_CLASS_RANKS.unclassified,
-      meshShape: "sphere",
+      meshShape: defaultMeshShapeForClass("unclassified"),
       label: null,
     };
   }
@@ -230,7 +234,7 @@ export function resolveKindFromModeSchema(
     class: "unclassified",
     maturity: "working",
     rank: DEFAULT_CLASS_RANKS.unclassified,
-    meshShape: "sphere",
+    meshShape: defaultMeshShapeForClass("unclassified"),
     label: null,
   };
 }

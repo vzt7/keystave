@@ -13,6 +13,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 ├── projects.json                    # Registered projects (`ProjectRegistryEntry`: project_id, path, name, mode, description)
 ├── tray-config.json                 # `mcp_project_scope`, `active_project_id`, tray display settings (Unix 0600)
 ├── config.toml                      # Global & per-project BYOK keys (`[project_api_keys]`), `[mcp] http_token` & permission, `[agent] permission`, `[vault] default_theme` (Unix 0600)
+├── modes/*.yml                      # Global user mode library (`docs/standards/schemas-and-modes.md` §2.1)
 └── themes/*.yml                     # Global custom canvas themes (`docs/standards/schemas-and-modes.md` §3)
 
 <project_dir>/                       # Explicit user project folder (any local directory, Obsidian vault, or Git repo)

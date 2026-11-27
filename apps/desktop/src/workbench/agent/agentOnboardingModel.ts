@@ -367,7 +367,19 @@ export function buildModeDesignSkillPrompt(input: {
       `要求：`,
       `1. 你没有直接修改场景配置的权限/工具，请勿试图调用任何写入工具。`,
       `2. 如果我还缺少领域背景、常用记录词汇或关心哪些 \`@实体\`，先向我提最多 3 个简短问题；如果已有足够线索（或上面列出了未归类标签），也可以直接给出草案。`,
-      `3. 当产出方案时，请务必输出一个完整的 \`\`\`keystave-mode 代码块（内含 \`schema: 1\`、英文 \`id\`、\`extends: _core\`、\`name\`、\`description\`、\`entity_label\`，并将全部场景词显式映射到 8 个固定引擎类之一：\`evidence\` / \`claim\` / \`question\` / \`option\` / \`decision\` / \`outcome\` / \`goal\` / \`principle\`）。系统会自动将其渲染为可一键预览影响、保存到场景库或套用到项目的草案卡。`,
+      `3. 当产出方案时，请务必输出一个完整的 \`\`\`keystave-mode 代码块，严格遵守以下约束与多行结构：`,
+      `   - \`id\` 必须为英文小写 \`[a-z0-9_-]\` 自定义 ID，**严禁**使用 \`_core\` 或 7 个内置 ID（\`universal_core\`、\`decision_os\`、\`venture_decision\`、\`research_inquiry\`、\`knowledge_inquiry\`、\`narrative_engine\`、\`adr_architect\`）；`,
+      `   - \`kinds:\` 下每条词项必须是完整对象，并显式映射到 8 个固定语义类之一（\`evidence\` / \`claim\` / \`question\` / \`option\` / \`decision\` / \`outcome\` / \`goal\` / \`principle\`），参考结构：`,
+      `     schema: 1`,
+      `     id: my_domain_mode`,
+      `     extends: _core`,
+      `     name: { zh: 定制场景名, en: Custom Mode }`,
+      `     description: { zh: 场景说明, en: Domain description }`,
+      `     entity_label: { zh: 核心实体, en: Key Entity }`,
+      `     kinds:`,
+      `       示例观察: { class: evidence, aliases: [sample_obs], label: { zh: 示例观察, en: Observation } }`,
+      `       示例拍板: { class: decision, aliases: [sample_dec], label: { zh: 示例拍板, en: Decision } }`,
+      `   系统会自动将其渲染为可一键预览影响、保存到场景库或套用到项目的草案卡。`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -379,7 +391,19 @@ export function buildModeDesignSkillPrompt(input: {
     `Rules:`,
     `1. Do not call any write tools to alter modes or settings.`,
     `2. If the domain context is still sparse, ask at most 3 brief questions first (domain focus, typical node terms, and key @entities); otherwise output a complete draft directly.`,
-    `3. Whenever outputting a mode schema, wrap the full YAML in a fenced \`\`\`keystave-mode block (\`schema: 1\`, snake_case \`id\`, \`extends: _core\`, \`name\`, \`description\`, \`entity_label\`, and \`kinds\` mapping every term explicitly to one of the 8 classes: \`evidence\`, \`claim\`, \`question\`, \`option\`, \`decision\`, \`outcome\`, \`goal\`, \`principle\`). The UI will render an interactive preview & apply card from it.`,
+    `3. Whenever outputting a mode schema, emit ONE complete fenced \`\`\`keystave-mode YAML block following this exact structure:`,
+    `   - Choose a custom lowercase \`[a-z0-9_-]\` \`id\`, and NEVER reuse \`_core\` or the 7 built-in IDs (\`universal_core\`, \`decision_os\`, \`venture_decision\`, \`research_inquiry\`, \`knowledge_inquiry\`, \`narrative_engine\`, \`adr_architect\`).`,
+    `   - Every entry under \`kinds:\` MUST be an object mapped to one of the 8 classes (\`evidence\`, \`claim\`, \`question\`, \`option\`, \`decision\`, \`outcome\`, \`goal\`, \`principle\`):`,
+    `     schema: 1`,
+    `     id: my_domain_mode`,
+    `     extends: _core`,
+    `     name: { zh: 定制场景名, en: Custom Mode }`,
+    `     description: { zh: 场景说明, en: Domain description }`,
+    `     entity_label: { zh: 核心实体, en: Key Entity }`,
+    `     kinds:`,
+    `       sample_fact: { class: evidence, aliases: [obs], label: { zh: 示例观察, en: Observation } }`,
+    `       sample_choice: { class: decision, aliases: [dec], label: { zh: 示例决策, en: Decision } }`,
+    `   The UI will render an interactive preview, save, and apply card from it.`,
   ]
     .filter(Boolean)
     .join("\n");

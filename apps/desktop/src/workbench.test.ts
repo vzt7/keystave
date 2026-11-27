@@ -11146,4 +11146,43 @@ test("Slice 3 mode library Settings UI, create-project user library bar, and /mo
   assert.ok(zhPrompt.includes("```keystave-mode"));
   assert.ok(zhPrompt.includes("[痛点2]"));
   assert.ok(zhPrompt.includes("最多 3 个简短问题"));
+  assert.ok(zhPrompt.includes("decision_os"));
+  assert.ok(zhPrompt.includes("kinds:"));
+
+  const piRuntimeSrc = readFileSync(new URL("./piAgentRuntime.ts", import.meta.url), "utf8");
+  assert.ok(piRuntimeSrc.includes("```keystave-mode"));
+  const agentRenderSrc = readFileSync(new URL("./workbench/agent/agentRender.ts", import.meta.url), "utf8");
+  assert.equal(
+    agentRenderSrc.match(/data-suggest="skill:mode_design"/g)?.length,
+    2,
+    "imported_sources and empty_kickoff onboarding states both render the custom mode starter chip",
+  );
+
+  const { STANDARD_NODE_CLASSES, resolveKindFromModeSchema } = await import("./modeCatalog.ts");
+  const expectedShapes = new Map([
+    ["evidence", "fact_ashlar"],
+    ["claim", "note_prism"],
+    ["question", "idea_capsule"],
+    ["option", "option_frame"],
+    ["decision", "decision_stave"],
+    ["outcome", "outcome_plinth"],
+    ["goal", "goal_beacon"],
+    ["principle", "principle_keystone"],
+  ]);
+  const bareSchema = {
+    schema: 1,
+    id: "bare",
+    name: { zh: "Bare", en: "Bare" },
+    description: { zh: "Bare", en: "Bare" },
+    entity_label: { zh: "Entity", en: "Entity" },
+    classes: [...STANDARD_NODE_CLASSES],
+    kinds: {},
+  };
+  for (const cls of STANDARD_NODE_CLASSES) {
+    assert.equal(resolveKindFromModeSchema(cls, bareSchema).meshShape, expectedShapes.get(cls));
+  }
+  assert.equal(
+    resolveKindFromModeSchema("custom_unknown_xyz", bareSchema).meshShape,
+    "unclassified_wire",
+  );
 });

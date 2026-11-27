@@ -1540,7 +1540,7 @@ pub fn mcp_tool_definitions() -> Value {
         {
             "name": "keystave_upsert",
             "title": "Write nodes or principles into the vault",
-            "description": "Call when the user settles a decision, confirms a root cause, or distills a reusable principle. Writes bi-temporal nodes (@time, @entity, polarized causal edges, @source citations) into cases/<case_id>.md and/or reusable principles into principles/<principles_file>.md, syncing SQLite in <5ms. An existing id is rewritten whole, so list its edges (a rewrite that would drop them is refused). With a what-if/* branch_id the nodes become sandbox steps in SQLite and no Markdown changes. Recorded in the mutation log (undoable).",
+            "description": "Call when the user settles a decision, confirms a root cause, or distills a reusable principle. Writes bi-temporal nodes (@time, @entity, polarized causal edges, @source citations) into cases/<case_id>.md and/or reusable principles into principles/<principles_file>.md, syncing SQLite in <5ms. An existing id is rewritten whole, so list its edges (a rewrite that would drop them is refused). With a what-if/* branch_id the steps persist in .keystave/what-if/<slug>.md and replay into SQLite without changing mainline cases/*.md. Recorded in the mutation log (undoable).",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
@@ -1632,7 +1632,7 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_branch_what_if",
             "title": "Create a what-if branch",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
-            "description": "Call when the user weighs two or more options, to explore one without changing the Markdown. Creates an isolated what-if/<slug> counterfactual branch in SQLite from a pivot node.",
+            "description": "Call when the user weighs two or more options, to explore one without changing mainline cases/*.md. Creates an isolated what-if/<slug> counterfactual branch persisted in .keystave/what-if/<slug>.md and replayed into SQLite from a pivot node.",
             "inputSchema": {
                 "type": "object",
                 "required": ["branch_id", "pivot_node_id", "case_id", "title"],

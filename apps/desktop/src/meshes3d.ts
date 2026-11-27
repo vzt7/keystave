@@ -48,7 +48,7 @@ function loft(
   slot: MeshMaterialSlot,
   sides: number,
   rings: Array<[z: number, r: number]>,
-  options: { baseAngleRad?: number; floatWeight?: number; capTop?: boolean } = {},
+  options: { baseAngleRad?: number; floatWeight?: number; capTop?: boolean; ox?: number; oy?: number } = {},
 ): PrebuiltLoftedPart3D {
   return {
     slot,
@@ -57,7 +57,12 @@ function loft(
     floatWeight: options.floatWeight ?? 0,
     rotWeight: 0,
     capTop: options.capTop ?? true,
-    rings: rings.map(([z, r]) => ({ z, r })),
+    rings: rings.map(([z, r]) => ({
+      z,
+      r,
+      ...(options.ox !== undefined ? { ox: options.ox } : {}),
+      ...(options.oy !== undefined ? { oy: options.oy } : {}),
+    })),
   };
 }
 
@@ -87,8 +92,8 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
     label: "Prism with crystal tip",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 6, [[2, 6.24], [14, 6.24]], { baseAngleRad: Math.PI / 6 }),
-      loft("crown", 4, [[9, 0], [15, 4.2], [21, 0]], { capTop: false }),
+      loft("body", 6, [[2, 6.24], [13.0, 6.24]], { baseAngleRad: Math.PI / 6 }),
+      loft("crown", 4, [[9, 0], [14.2, 4.2], [19, 0]], { capTop: false }),
     ],
   },
   idea_capsule: {
@@ -96,14 +101,25 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
     label: "Floating capsule",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("frame", 10, [[2, 1.8], [4.8, 1.8]]),
-      loft("frame", 16, [[5.8, 5.4], [6.6, 5.4]], { capTop: false }),
+      loft("frame", 10, [[2, 1.8], [4.4, 1.8]]),
+      loft("frame", 16, [[5.4, 5.4], [6.2, 5.4]], { capTop: false }),
       loft(
         "crown",
         14,
-        [[7, 0], [8.3, 3.1], [9.8, 4.2], [11.4, 4.4], [18.6, 4.4], [20.2, 4.2], [21.7, 3.1], [23, 0]],
+        [[6.8, 0], [8.0, 3.0], [9.4, 4.1], [10.8, 4.2], [16.8, 4.2], [18.2, 4.1], [19.6, 3.0], [21, 0]],
         { floatWeight: 0.3, capTop: false },
       ),
+    ],
+  },
+  option_frame: {
+    id: "option_frame",
+    label: "Hollow portal frame",
+    parts: [
+      FALLBACK_PEDESTAL,
+      loft("frame", 4, [[2, 9.6], [4.6, 9.6]], { baseAngleRad: QUARTER_TURN }),
+      loft("body", 4, [[4.6, 2.8], [21.6, 2.8]], { baseAngleRad: QUARTER_TURN, ox: -5.4 }),
+      loft("body", 4, [[4.6, 2.8], [21.6, 2.8]], { baseAngleRad: QUARTER_TURN, ox: 5.4 }),
+      loft("crown", 4, [[21.6, 10.2], [23, 10.2]], { baseAngleRad: QUARTER_TURN }),
     ],
   },
   decision_stave: {
@@ -111,8 +127,18 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
     label: "Stave pillar",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 4, [[2, 7.6], [25.6, 7.6]], { baseAngleRad: QUARTER_TURN }),
-      loft("crown", 4, [[25.6, 7.6], [27, 7.6]], { baseAngleRad: QUARTER_TURN }),
+      loft("body", 4, [[2, 7.6], [23.6, 7.6]], { baseAngleRad: QUARTER_TURN }),
+      loft("crown", 4, [[23.6, 7.6], [25, 7.6]], { baseAngleRad: QUARTER_TURN }),
+    ],
+  },
+  outcome_plinth: {
+    id: "outcome_plinth",
+    label: "Stepped outcome plinth",
+    parts: [
+      FALLBACK_PEDESTAL,
+      loft("body", 8, [[2, 10.2], [12.0, 10.2]]),
+      loft("frame", 8, [[12.0, 7.2], [19.6, 7.2]]),
+      loft("crown", 10, [[23.2, 5.6], [25.2, 6.8], [27, 5.0]], { floatWeight: 0.25 }),
     ],
   },
   principle_keystone: {
@@ -123,6 +149,16 @@ export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMe
       loft("frame", 4, [[2, 4.8], [14, 4.8]], { baseAngleRad: QUARTER_TURN, capTop: false }),
       loft("body", 4, [[14, 5.74], [28, 12.08]], { baseAngleRad: QUARTER_TURN, capTop: false }),
       loft("crown", 4, [[28, 11.8], [29, 11.8]], { baseAngleRad: QUARTER_TURN }),
+    ],
+  },
+  goal_beacon: {
+    id: "goal_beacon",
+    label: "Goal beacon spire",
+    parts: [
+      FALLBACK_PEDESTAL,
+      loft("body", 6, [[2, 6.2], [21.8, 3.2]], { baseAngleRad: Math.PI / 6 }),
+      loft("frame", 8, [[21.8, 5.4], [23.4, 5.4]]),
+      loft("crown", 4, [[24.2, 0], [27.3, 4.2], [30.5, 0]], { floatWeight: 0.25, capTop: false }),
     ],
   },
 };

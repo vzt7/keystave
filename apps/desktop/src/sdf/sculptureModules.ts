@@ -6,51 +6,78 @@ import { NODE_FORM_ARCHETYPES, NODE_FORM_TOP_Z } from "./nodeForms.ts";
 import type { SdfSculptureModule } from "./styleTypes.ts";
 
 /**
- * The shared layer forms, inlined once into the node pass before the module chunks. `z = 0` is the
- * node's base; a module's pedestal stays below `z = 2`, where every form starts. `arch` is the layer
- * archetype (0 fact … 4 principle, `NODE_FORM_ARCHETYPES`).
+ * The shared semantic forms, inlined once into the node pass before the module chunks. `z = 0` is the
+ * node's base; a module's pedestal stays below `z = 2`, where every form starts. `arch` indexes
+ * `NODE_FORM_ARCHETYPES` (`0 fact_ashlar` .. `7 goal_beacon`).
  */
-export const NODE_LAYER_FORM_GLSL = `// Shared layer forms (frontend-and-canvas.md 2): the same silhouette per layer in every theme
+export const NODE_LAYER_FORM_GLSL = `// Shared class forms (frontend-and-canvas.md 3.2): the same silhouette per class in every theme
+const int KS_ARCH_COUNT = ${NODE_FORM_ARCHETYPES.length};
 const float KS_FORM_TOP[${NODE_FORM_ARCHETYPES.length}] = float[${NODE_FORM_ARCHETYPES.length}](${NODE_FORM_ARCHETYPES.map(
   (archetype) => NODE_FORM_TOP_Z[archetype].toFixed(1),
 ).join(", ")});
 
 vec2 ksLayerForm(vec3 p, int arch, float bob) {
   if (arch == 0) {
-    // Layer 1, fact: a low, wide ashlar block girded by a status band
+    // 0 · evidence (fact_ashlar, top 12): a low, wide ashlar block girded by a status band
     vec3 q = p - vec3(0.0, 0.0, 7.0);
     float block = sdRoundBox(q, vec3(8.0, 8.0, 5.0), 1.1);
     float band = sdRoundBox(q, vec3(8.45, 8.45, 0.9), 0.5);
     return opMatMin(vec2(block, 1.0), vec2(band, 2.0));
   }
   if (arch == 1) {
-    // Layer 2, note: a hexagonal shaft with a crystal tip
-    float shaft = sdHexPrism(p - vec3(0.0, 0.0, 8.0), vec2(5.4, 6.0));
-    vec3 c = (p - vec3(0.0, 0.0, 15.0)) * vec3(1.0, 1.0, 0.7);
-    float tip = sdOctahedron(c, 4.2) * 0.7;
+    // 1 · claim (note_prism, top 19): a hexagonal shaft with a crystal tip
+    float shaft = sdHexPrism(p - vec3(0.0, 0.0, 7.2), vec2(5.4, 5.2));
+    vec3 c = (p - vec3(0.0, 0.0, 13.8)) * vec3(1.0, 1.0, 0.72);
+    float tip = sdOctahedron(c, 3.8) * 0.7;
     return opMatMin(vec2(shaft, 1.0), vec2(tip, 2.0));
   }
   if (arch == 2) {
-    // Layer 3, idea: a glowing capsule floating over a socket and a hovering ring
-    float socket = sdCappedCylinder(p - vec3(0.0, 0.0, 3.4), 1.8, 1.4);
-    float ring = sdTorus(p - vec3(0.0, 0.0, 6.2), vec2(5.0, 0.5));
-    vec3 c = p - vec3(0.0, 0.0, 15.0 + bob * 0.6);
-    float capsule = sdCapsuleSeg(c, vec3(0.0, 0.0, -3.6), vec3(0.0, 0.0, 3.6), 4.4);
+    // 2 · question (idea_capsule, top 21): a glowing capsule hovering over socket and ring
+    float socket = sdCappedCylinder(p - vec3(0.0, 0.0, 3.2), 1.8, 1.2);
+    float ring = sdTorus(p - vec3(0.0, 0.0, 5.8), vec2(5.0, 0.45));
+    vec3 c = p - vec3(0.0, 0.0, 14.0 + bob * 0.5);
+    float capsule = sdCapsuleSeg(c, vec3(0.0, 0.0, -3.0), vec3(0.0, 0.0, 3.0), 4.0);
     return opMatMin(opMatMin(vec2(socket, 1.0), vec2(ring, 4.0)), vec2(capsule, 2.0));
   }
   if (arch == 3) {
-    // Layer 4, decision: an upright stave, a tall slab with a vertical inlay through both faces
-    vec3 q = p - vec3(0.0, 0.0, 14.5);
-    float slab = sdRoundBox(q, vec3(7.0, 3.0, 12.5), 0.9);
-    float inlay = sdRoundBox(q - vec3(0.0, 0.0, 2.0), vec3(1.0, 3.35, 7.5), 0.3);
+    // 3 · option (option_frame, top 23): a hollow upright portal frame crowned by a lens lintel
+    vec3 q = p - vec3(0.0, 0.0, 12.2);
+    float outerBox = sdRoundBox(q, vec3(7.2, 2.8, 10.2), 0.7);
+    float cutOpening = sdRoundBox(q - vec3(0.0, 0.0, -0.4), vec3(4.2, 4.2, 6.8), 0.35);
+    float frame = max(outerBox, -cutOpening);
+    float lintel = sdRoundBox(p - vec3(0.0, 0.0, 22.3), vec3(7.4, 3.1, 0.7), 0.35);
+    return opMatMin(vec2(frame, 1.0), vec2(lintel, 2.0));
+  }
+  if (arch == 4) {
+    // 4 · decision (decision_stave, top 25): an upright stave, a tall slab with a vertical inlay
+    vec3 q = p - vec3(0.0, 0.0, 13.5);
+    float slab = sdRoundBox(q, vec3(7.0, 3.0, 11.5), 0.9);
+    float inlay = sdRoundBox(q - vec3(0.0, 0.0, 1.6), vec3(1.0, 3.35, 7.0), 0.3);
     return opMatMin(vec2(slab, 1.0), vec2(inlay, 2.0));
   }
-  // Layer 5, principle: a keystone wedge widening upward on a short column, crowned by a status band
-  float column = sdRoundBox(p - vec3(0.0, 0.0, 8.0), vec3(3.4, 3.4, 6.0), 0.6);
-  vec3 q = p - vec3(0.0, 0.0, 21.0);
-  float wedge = max(sdRoundBox(q, vec3(8.6, 4.2, 7.0), 0.5), (abs(q.x) - 0.32 * q.z - 6.3) * 0.952);
-  float crown = sdRoundBox(p - vec3(0.0, 0.0, 28.4), vec3(8.3, 3.9, 0.6), 0.3);
-  return opMatMin(opMatMin(vec2(column, 4.0), vec2(wedge, 1.0)), vec2(crown, 2.0));
+  if (arch == 5) {
+    // 5 · outcome (outcome_plinth, top 27): stepped octagonal plinth with hovering crown ring
+    float lowerPlinth = sdRoundBox(p - vec3(0.0, 0.0, 6.8), vec3(8.0, 8.0, 4.8), 0.8);
+    float upperPlinth = sdRoundBox(p - vec3(0.0, 0.0, 15.2), vec3(5.8, 5.8, 3.8), 0.6);
+    float crownRing = sdTorus(p - vec3(0.0, 0.0, 24.4 + bob * 0.35), vec2(5.6, 1.35));
+    float body = min(lowerPlinth, upperPlinth);
+    return opMatMin(vec2(body, 1.0), vec2(crownRing, 2.0));
+  }
+  if (arch == 6) {
+    // 6 · principle (principle_keystone, top 29): keystone wedge on a column under a crown band
+    float column = sdRoundBox(p - vec3(0.0, 0.0, 8.0), vec3(3.4, 3.4, 6.0), 0.6);
+    vec3 q = p - vec3(0.0, 0.0, 21.0);
+    float wedge = max(sdRoundBox(q, vec3(8.6, 4.2, 7.0), 0.5), (abs(q.x) - 0.32 * q.z - 6.3) * 0.952);
+    float crown = sdRoundBox(p - vec3(0.0, 0.0, 28.4), vec3(8.3, 3.9, 0.6), 0.3);
+    return opMatMin(opMatMin(vec2(column, 4.0), vec2(wedge, 1.0)), vec2(crown, 2.0));
+  }
+  // 7 · goal (goal_beacon, top 30.5): slender tapered spire carrying an elevated beacon ring & core
+  float baseShaft = sdCappedCylinder(p - vec3(0.0, 0.0, 11.5), 4.2, 9.5);
+  float collar = sdCappedCylinder(p - vec3(0.0, 0.0, 22.0), 5.2, 0.9);
+  float beaconRing = sdTorus(p - vec3(0.0, 0.0, 26.2), vec2(4.4, 0.65));
+  vec3 c = (p - vec3(0.0, 0.0, 27.1 + bob * 0.3)) * vec3(1.0, 1.0, 0.85);
+  float beaconCore = sdOctahedron(c, 3.2) * 0.72;
+  return opMatMin(opMatMin(vec2(baseShaft, 1.0), vec2(collar, 4.0)), opMatMin(vec2(beaconRing, 4.0), vec2(beaconCore, 2.0)));
 }
 `;
 

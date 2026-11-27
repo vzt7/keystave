@@ -5,32 +5,41 @@
 
 import type { NodeClass } from "../types.ts";
 
-/** The five 3D sculpture archetypes (Slice 4 adds `outcome_plinth`, `option_frame`, `goal_beacon`); index is shader `arch`. */
+/** The eight shared 3D sculpture archetypes (1-to-1 with the 8 semantic `NodeClass` categories); index is shader `arch`. */
 export const NODE_FORM_ARCHETYPES = [
-  /** `evidence` / foundation: a low, wide ashlar block, the foundation everything rests on. */
+  /** `evidence` (and `unclassified` fallback): low wide ashlar block, the foundation everything rests on. */
   "fact_ashlar",
-  /** `claim` / analysis: a faceted prism with a crystal tip. */
+  /** `claim`: faceted hexagonal prism with a crystal tip. */
   "note_prism",
-  /** `question` / `option` (placeholder in Slice 1): a capsule floating over a small socket. */
+  /** `question`: capsule hovering over a socket and ring. */
   "idea_capsule",
-  /** `decision`: an upright stave, a tall slab with a vertical inlay. */
+  /** `option`: hollow upright portal frame holding open alternatives. */
+  "option_frame",
+  /** `decision`: tall upright stave with a vertical inlay. */
   "decision_stave",
-  /** `principle` / `goal` (placeholder in Slice 1): a keystone wedge on a short column. */
+  /** `outcome`: stepped plinth crowned by a hovering status torus ring. */
+  "outcome_plinth",
+  /** `principle`: keystone wedge on a short architectural column. */
   "principle_keystone",
+  /** `goal`: tapered spire topped by an elevated beacon ring & core. */
+  "goal_beacon",
 ] as const;
 
 export type NodeMeshArchetypeId = (typeof NODE_FORM_ARCHETYPES)[number];
 
 /**
  * Top of each form above the node's base, in sculpture units (before the node's weight scale). Forms
- * grow taller with semantic rank and stay under the edge and caption roof at `wz + 32 * scale`.
+ * grow taller with semantic archetype order and stay under the edge and caption roof at `wz + 32 * scale`.
  */
 export const NODE_FORM_TOP_Z: Readonly<Record<NodeMeshArchetypeId, number>> = {
   fact_ashlar: 12,
-  note_prism: 21,
-  idea_capsule: 23,
-  decision_stave: 27,
+  note_prism: 19,
+  idea_capsule: 21,
+  option_frame: 23,
+  decision_stave: 25,
+  outcome_plinth: 27,
   principle_keystone: 29,
+  goal_beacon: 30.5,
 };
 
 /** Share of a form's height where a falsified node's cleave plane crosses its axis. */
@@ -45,42 +54,58 @@ export function selectNodeMeshArchetype(
   classOrRank?: NodeClass | number,
 ): NodeMeshArchetypeId {
   switch (meshShape) {
+    case "fact_ashlar":
     case "sphere":
-    case "plinth":
+    case "unclassified_wire":
       return "fact_ashlar";
+    case "note_prism":
     case "octahedron":
       return "note_prism";
+    case "idea_capsule":
     case "capsule":
-    case "frame":
       return "idea_capsule";
+    case "option_frame":
+    case "frame":
+      return "option_frame";
+    case "decision_stave":
     case "monolith":
       return "decision_stave";
+    case "outcome_plinth":
+    case "plinth":
+      return "outcome_plinth";
+    case "principle_keystone":
     case "hex_prism":
-    case "beacon":
       return "principle_keystone";
+    case "goal_beacon":
+    case "beacon":
+      return "goal_beacon";
   }
   if (typeof classOrRank === "string") {
     switch (classOrRank) {
       case "evidence":
-      case "outcome":
       case "unclassified":
         return "fact_ashlar";
       case "claim":
         return "note_prism";
       case "question":
-      case "option":
         return "idea_capsule";
+      case "option":
+        return "option_frame";
       case "decision":
         return "decision_stave";
+      case "outcome":
+        return "outcome_plinth";
       case "principle":
-      case "goal":
         return "principle_keystone";
+      case "goal":
+        return "goal_beacon";
     }
   }
   const rank = typeof classOrRank === "number" ? classOrRank : 1;
   if (rank >= 6) return "principle_keystone";
-  if (rank >= 4) return "decision_stave";
-  if (rank === 3) return "idea_capsule";
+  if (rank === 5) return "outcome_plinth";
+  if (rank === 4) return "decision_stave";
+  if (rank === 3) return "option_frame";
   if (rank === 2) return "note_prism";
   return "fact_ashlar";
 }
@@ -100,7 +125,7 @@ export function resolveSculptureStatusForm(effectiveStatus: string): SculptureSt
   return "none";
 }
 
-/** The sculpture instance code: `arch + 5 * statusForm` (the node shader splits it again). */
+/** The sculpture instance code: `arch + NODE_FORM_ARCHETYPES.length * statusForm` (the node shader splits it by `KS_ARCH_COUNT = 8`). */
 export function encodeSculptureCode(archetype: NodeMeshArchetypeId, form: SculptureStatusForm): number {
   return NODE_FORM_ARCHETYPES.indexOf(archetype) + NODE_FORM_ARCHETYPES.length * STATUS_FORM_CODES[form];
 }

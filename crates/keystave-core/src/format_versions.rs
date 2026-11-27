@@ -1,4 +1,4 @@
-//! Authoritative persistence format and schema versions (`docs/plans/schema-v2-node-classes.md` §6.5).
+//! Authoritative persistence format and schema versions (`docs/arch/storage-and-bitemporal.md`, `docs/standards/schemas-and-modes.md`).
 //! Every artifact format starts at `1` and increments independently of the application semver.
 
 /// Project-level Markdown AST & directory layout format stored in `.keystave/project.json`.

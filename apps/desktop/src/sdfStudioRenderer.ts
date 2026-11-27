@@ -1097,13 +1097,13 @@ vec2 ksStatusForm(vec3 p, int code, int arch, int statusForm, float time, float 
   return res;
 }
 
-// Evaluates the active module's exact sculpture SDF for an instance code (\`arch + 5 * statusForm\`);
+// Evaluates the active module's exact sculpture SDF for an instance code (\`arch + KS_ARCH_COUNT * statusForm\`);
 // modules cross-dissolve in two passes, never by warping distances
 vec2 mapSculpture(vec3 p, int arch, float time, float phase) {
-  return ksStatusForm(p, u_sculptureCode, arch % 5, arch / 5, time, phase);
+  return ksStatusForm(p, u_sculptureCode, arch % KS_ARCH_COUNT, arch / KS_ARCH_COUNT, time, phase);
 }
 
-// Small-size impostor: the layer's silhouette as a flat glyph (unit = the impostor radius, y up)
+// Small-size impostor: the class silhouette as a flat glyph (unit = the impostor radius, y up)
 float sdGlyphBox(vec2 p, vec2 b) {
   vec2 d = abs(p) - b;
   return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
@@ -1113,8 +1113,21 @@ float ksLayerGlyph(vec2 g, int arch) {
   if (arch == 0) return sdGlyphBox(g - vec2(0.0, -0.2), vec2(0.92, 0.5)) - 0.08;
   if (arch == 1) return (abs(g.x) * 0.9 + abs(g.y - 0.05) * 0.6 - 0.62);
   if (arch == 2) return length(g - vec2(0.0, 0.12)) - 0.64;
-  if (arch == 3) return sdGlyphBox(g, vec2(0.46, 0.92)) - 0.06;
-  return max(sdGlyphBox(g, vec2(0.9, 0.86)), (abs(g.x) - 0.62 - 0.3 * g.y) * 0.958);
+  if (arch == 3) {
+    float outerG = sdGlyphBox(g, vec2(0.72, 0.88)) - 0.06;
+    float innerG = sdGlyphBox(g - vec2(0.0, -0.04), vec2(0.42, 0.56));
+    return max(outerG, -innerG);
+  }
+  if (arch == 4) return sdGlyphBox(g, vec2(0.46, 0.92)) - 0.06;
+  if (arch == 5) {
+    float plinthG = sdGlyphBox(g - vec2(0.0, -0.26), vec2(0.84, 0.44)) - 0.06;
+    float crownG = abs(length(g - vec2(0.0, 0.52)) - 0.36) - 0.12;
+    return min(plinthG, crownG);
+  }
+  if (arch == 6) return max(sdGlyphBox(g, vec2(0.9, 0.86)), (abs(g.x) - 0.62 - 0.3 * g.y) * 0.958);
+  float spireG = sdGlyphBox(g - vec2(0.0, -0.18), vec2(0.32, 0.72)) - 0.05;
+  float beaconG = length(g - vec2(0.0, 0.56)) - 0.38;
+  return min(spireG, beaconG);
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {
@@ -1192,7 +1205,7 @@ void main() {
   float em = clamp(emphasisMix, 0.0, 1.0);
   vec3 rawShell = mix(u_sculptureColors[0], u_sculptureColors[1], em);
   vec3 bodyAlbedo = mix(rawShell, statusCol * (0.72 + 0.18 * emphasisMix), u_accentMix * 0.14);
-  int statusForm = arch / 5;
+  int statusForm = arch / KS_ARCH_COUNT;
   if (statusForm == 2) {
     // A falsified node's body loses its color; only the cleave and the lens keep the status hue
     float bodyLuma = dot(bodyAlbedo, vec3(0.299, 0.587, 0.114));
@@ -1223,7 +1236,7 @@ void main() {
     vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
     vec2 g = vec2(deltaPx.x, -deltaPx.y) / max(v_screenRadius, 1.0);
     float aa = 0.9 / max(v_screenRadius, 1.0);
-    float glyphMask = 1.0 - smoothstep(-aa, aa, ksLayerGlyph(g, arch % 5));
+    float glyphMask = 1.0 - smoothstep(-aa, aa, ksLayerGlyph(g, arch % KS_ARCH_COUNT));
     if (statusForm == 2) {
       glyphMask *= smoothstep(0.04, 0.04 + aa, abs(g.x * 0.6 - g.y * 0.8));
     }

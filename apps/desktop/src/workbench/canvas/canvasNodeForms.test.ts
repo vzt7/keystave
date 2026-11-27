@@ -22,30 +22,60 @@ import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 /** The edge and caption anchor sits at `wz + 32 * scale` (`scene3d.ts` roof). */
 const ROOF_Z = 32;
 
-describe("layer archetypes", () => {
-  it("follow the mode's mesh_shape, one archetype per layer", () => {
+describe("semantic class archetypes", () => {
+  it("map every mode mesh_shape and legacy shape cleanly to the 8 archetypes", () => {
+    assert.equal(selectNodeMeshArchetype("fact_ashlar", "evidence"), "fact_ashlar");
+    assert.equal(selectNodeMeshArchetype("note_prism", "claim"), "note_prism");
+    assert.equal(selectNodeMeshArchetype("idea_capsule", "question"), "idea_capsule");
+    assert.equal(selectNodeMeshArchetype("option_frame", "option"), "option_frame");
+    assert.equal(selectNodeMeshArchetype("decision_stave", "decision"), "decision_stave");
+    assert.equal(selectNodeMeshArchetype("outcome_plinth", "outcome"), "outcome_plinth");
+    assert.equal(selectNodeMeshArchetype("principle_keystone", "principle"), "principle_keystone");
+    assert.equal(selectNodeMeshArchetype("goal_beacon", "goal"), "goal_beacon");
+    // Legacy shape compatibility
     assert.equal(selectNodeMeshArchetype("sphere", 1), "fact_ashlar");
     assert.equal(selectNodeMeshArchetype("octahedron", 2), "note_prism");
-    assert.equal(selectNodeMeshArchetype("capsule", 3), "idea_capsule");
+    assert.equal(selectNodeMeshArchetype("capsule", 2), "idea_capsule");
+    assert.equal(selectNodeMeshArchetype("frame", 3), "option_frame");
     assert.equal(selectNodeMeshArchetype("monolith", 4), "decision_stave");
-    assert.equal(selectNodeMeshArchetype("hex_prism", 5), "principle_keystone");
+    assert.equal(selectNodeMeshArchetype("plinth", 5), "outcome_plinth");
+    assert.equal(selectNodeMeshArchetype("hex_prism", 6), "principle_keystone");
+    assert.equal(selectNodeMeshArchetype("beacon", 6), "goal_beacon");
   });
 
   it("fall back to semantic class or rank for a shape a custom mode invents", () => {
     assert.deepEqual(
-      (["evidence", "claim", "question", "decision", "principle"] as const).map((cls) =>
-        selectNodeMeshArchetype("torus", cls),
+      (["evidence", "claim", "question", "option", "decision", "outcome", "principle", "goal"] as const).map(
+        (cls) => selectNodeMeshArchetype("torus", cls),
       ),
-      ["fact_ashlar", "note_prism", "idea_capsule", "decision_stave", "principle_keystone"],
+      [
+        "fact_ashlar",
+        "note_prism",
+        "idea_capsule",
+        "option_frame",
+        "decision_stave",
+        "outcome_plinth",
+        "principle_keystone",
+        "goal_beacon",
+      ],
     );
     assert.deepEqual(
-      [1, 2, 3, 4, 6, 9].map((rank) => selectNodeMeshArchetype("torus", rank)),
-      ["fact_ashlar", "note_prism", "idea_capsule", "decision_stave", "principle_keystone", "principle_keystone"],
+      [1, 2, 3, 4, 5, 6, 9].map((rank) => selectNodeMeshArchetype("torus", rank)),
+      [
+        "fact_ashlar",
+        "note_prism",
+        "option_frame",
+        "decision_stave",
+        "outcome_plinth",
+        "principle_keystone",
+        "principle_keystone",
+      ],
     );
     assert.equal(selectNodeMeshArchetype("", 0), "fact_ashlar");
+    assert.equal(selectNodeMeshArchetype("", "unclassified"), "fact_ashlar");
   });
 
-  it("grow taller from fact to principle and stay under the edge roof", () => {
+  it("grow taller across the 8 archetypes and stay under the edge roof", () => {
     const tops = NODE_FORM_ARCHETYPES.map((archetype) => NODE_FORM_TOP_Z[archetype]);
     for (let i = 1; i < tops.length; i++) {
       assert.ok(tops[i]! > tops[i - 1]!, `${NODE_FORM_ARCHETYPES[i]} is taller than ${NODE_FORM_ARCHETYPES[i - 1]}`);
@@ -53,21 +83,24 @@ describe("layer archetypes", () => {
     assert.ok(tops[tops.length - 1]! < ROOF_Z);
   });
 
-  it("encode the archetype and the status form in one instance code", () => {
+  it("encode all 8 archetypes and the status form in one instance code", () => {
     assert.deepEqual(NODE_FORM_ARCHETYPES, [
       "fact_ashlar",
       "note_prism",
       "idea_capsule",
+      "option_frame",
       "decision_stave",
+      "outcome_plinth",
       "principle_keystone",
+      "goal_beacon",
     ]);
     assert.equal(resolveSculptureStatusForm("active"), "none");
     assert.equal(resolveSculptureStatusForm("stale"), "stale");
     assert.equal(resolveSculptureStatusForm("falsified"), "falsified");
     assert.equal(encodeSculptureCode("fact_ashlar", "none"), 0);
-    assert.equal(encodeSculptureCode("decision_stave", "none"), 3);
-    assert.equal(encodeSculptureCode("idea_capsule", "stale"), 7);
-    assert.equal(encodeSculptureCode("principle_keystone", "falsified"), 14);
+    assert.equal(encodeSculptureCode("decision_stave", "none"), 4);
+    assert.equal(encodeSculptureCode("idea_capsule", "stale"), 10);
+    assert.equal(encodeSculptureCode("goal_beacon", "falsified"), 23);
   });
 });
 

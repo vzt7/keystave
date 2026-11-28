@@ -9,12 +9,11 @@ While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never rec
 
 ## 1. Invariants Reliant on Code Review (No Automated Guard Yet)
 
-1. **Acyclic TypeScript module graph (`workbench/core/hooks.ts`).** Lower layers (pure models → `wb` state → core → canvas → panels → `browserEntry.ts`) must never import upward, including `import type`. No lint rule or test currently checks cycle freedom; verify import direction when adding cross-panel calls.
-2. **Opaque, flush-left CodeMirror gutter (`PIT-11`).** `.cm-gutters` must keep `background: var(--bg-drawer)` with `.cm-scroller` left padding `0` and `.drawer-view-doc` `inset: 0` in `canvas` mode so scrolled lines never bleed behind line numbers. Check visually after editing `drawer-editor.css`.
-3. **Zero CSS gradients in `#aeon-scrubber-dock`.** `workbench.test.ts` checks `data-timeline-gradients="none"` on markup, not computed rules in `bottom-dock.css` or inline JS styles. Inspect any new dock styling manually.
-4. **Assistant excluded-tool boundary.** Settings (including canvas themes), API keys, project switching/mounting, and domain modes must never be exposed as LLM tools (`classifyToolCall` covers registered tools, not whether a new tool violates scope).
-5. **Release CSP parity (`PIT-24`).** `brand_assets_and_frontend_entry` scans `index.html` for inline `onclick=`, but does not statically scan `.ts`/`.tsx` bundles for `eval` or `new Function`, and `pnpm dev` runs without the release CSP header. Always verify new asset origins or worker scripts against `tauri.conf.json`.
-6. **Configured-model prompt pass-through (`PIT-33`).** `piHostTools.test.ts` tests `hasLlmProvider()`, while the caller branch in `answerAgentQuestion` (`agentSkills.ts`) that bypasses keyword shortcuts when a provider is configured relies on code review and full-stack Agentic E2E.
+1. **Opaque, flush-left CodeMirror gutter (`PIT-11`).** `.cm-gutters` must keep `background: var(--bg-drawer)` with `.cm-scroller` left padding `0` and `.drawer-view-doc` `inset: 0` in `canvas` mode so scrolled lines never bleed behind line numbers. Check visually after editing `drawer-editor.css`.
+2. **Zero CSS gradients in `#aeon-scrubber-dock`.** `workbench.test.ts` checks `data-timeline-gradients="none"` on markup, not computed rules in `bottom-dock.css` or inline JS styles. Inspect any new dock styling manually.
+3. **Assistant excluded-tool boundary.** Settings (including canvas themes), API keys, project switching/mounting, and domain modes must never be exposed as LLM tools (`classifyToolCall` covers registered tools, not whether a new tool violates scope).
+4. **Release CSP parity (`PIT-24`).** `brand_assets_and_frontend_entry` scans `index.html` for inline `onclick=`, but does not statically scan `.ts`/`.tsx` bundles for `eval` or `new Function`, and `pnpm dev` runs without the release CSP header. Always verify new asset origins or worker scripts against `tauri.conf.json`.
+5. **Configured-model prompt pass-through (`PIT-33`).** `piHostTools.test.ts` tests `hasLlmProvider()`, while the caller branch in `answerAgentQuestion` (`agentSkills.ts`) that bypasses keyword shortcuts when a provider is configured relies on code review and full-stack Agentic E2E.
 
 ---
 
@@ -22,7 +21,6 @@ While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never rec
 
 - **Dual-paradigm HUD state**: Only `<HudRoot>`, `<Toaster>`, and Base UI `button.tsx` / `dialog.tsx` / `toast.tsx` live in React today; sidebars, drawers, docks, modals, and the assistant feed remain imperative DOM reconciled via HTML string comparison (`lastRendered*Html` in `workspaceSync.ts`). Every new legacy walker or outside-click check must respect `isReactOwned()` (`REACT_OWNED_SELECTOR`).
 - **Planned modal coordination**:
-  - `(planned)` Blocking global shortcuts (`Cmd+K`, `Cmd+J`, `Cmd+\`, `Cmd+0`, plugin shortcuts) in `globalInput.ts` while `isModalOpen()` is true.
   - `(planned)` Moving `openPluginCustomModal` (`pluginDomMounter.ts`) onto Base UI `Dialog` via `closeHostPopups` without changing `ctx.ui.openModal`.
 - **Literal hex colors in component stylesheets**: Most legacy CSS sheets repeat hex literals from the Dialog (cool) and Warm token families rather than referencing CSS custom properties in [`tokens.css`](../../apps/desktop/src/styles/tokens.css); prefer existing variables in `tokens.css` over introducing new literals ([`DESIGN.md`](../../DESIGN.md)).
 

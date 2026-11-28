@@ -215,3 +215,90 @@ test("legacy CSS has no unlayered rule that would override utilities inside isla
   );
   assert.ok(resetLayered, "tokens.css keeps the universal reset inside @layer base");
 });
+
+test("TypeScript module graph stays acyclic across src/ (AGENTS.md §1.4)", () => {
+  const sourceFiles = [...listFiles(SRC_DIR, ".ts"), ...listFiles(SRC_DIR, ".tsx")].sort();
+  const resolveRelativeImport = (fromFile: string, spec: string): string | null => {
+    if (!spec.startsWith(".")) return null;
+    const base = path.resolve(path.dirname(fromFile), spec);
+    for (const cand of [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      path.join(base, "index.ts"),
+      path.join(base, "index.tsx"),
+    ]) {
+      if ((cand.endsWith(".ts") || cand.endsWith(".tsx")) && existsSync(cand)) {
+        return cand;
+      }
+    }
+    return null;
+  };
+
+  const specifierRe =
+    /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
+  const graph = new Map<string, string[]>();
+  const selfImports: string[] = [];
+
+  for (const file of sourceFiles) {
+    const stripped = readFileSync(file, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*/g, "");
+    const deps = new Set<string>();
+    for (const match of stripped.matchAll(specifierRe)) {
+      const target = resolveRelativeImport(file, match[1] ?? "");
+      if (!target) continue;
+      if (target === file) {
+        selfImports.push(relToApp(file));
+      } else {
+        deps.add(target);
+      }
+    }
+    graph.set(file, [...deps].sort());
+  }
+
+  assert.deepEqual(selfImports, [], "no module imports itself");
+
+  let nextIndex = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+
+  const strongconnect = (node: string): void => {
+    const idx = nextIndex++;
+    indices.set(node, idx);
+    lowlink.set(node, idx);
+    stack.push(node);
+    onStack.add(node);
+
+    for (const dep of graph.get(node) ?? []) {
+      if (!indices.has(dep)) {
+        strongconnect(dep);
+        lowlink.set(node, Math.min(lowlink.get(node)!, lowlink.get(dep)!));
+      } else if (onStack.has(dep)) {
+        lowlink.set(node, Math.min(lowlink.get(node)!, indices.get(dep)!));
+      }
+    }
+
+    if (lowlink.get(node) === indices.get(node)) {
+      const component: string[] = [];
+      while (true) {
+        const w = stack.pop()!;
+        onStack.delete(w);
+        component.push(w);
+        if (w === node) break;
+      }
+      if (component.length > 1) {
+        cycles.push(component.map(relToApp).sort());
+      }
+    }
+  };
+
+  for (const node of graph.keys()) {
+    if (!indices.has(node)) strongconnect(node);
+  }
+
+  assert.deepEqual(cycles, [], "module import graph must remain acyclic (including import type)");
+});

@@ -137,6 +137,18 @@ export function requestUndoMutationWithConfirm(opts: {
   });
 }
 
+/** Whether any legacy `.ks-modal-backdrop.open`, pending confirmation dialog, or React Base UI dialog is open. */
+export function isModalOpen(): boolean {
+  if (wb.actionConfirmModalState.isOpen) return true;
+  if (typeof document === "undefined") return false;
+  if (document.querySelector(".ks-modal-backdrop.open")) return true;
+  return (
+    document.querySelector(
+      '#ks-react-portal [data-slot="dialog-content"]:not([data-closed]), #ks-react-root [data-slot="dialog-content"]:not([data-closed])',
+    ) !== null
+  );
+}
+
 /** Closes every open modal (plugin modals are torn down); returns whether any was open. */
 export function closeAllKsModals(): boolean {
   closeActiveCustomSelect();

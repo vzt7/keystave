@@ -14,7 +14,7 @@
 2. **Pure snapshot-derived attributes.** Runtime attributes (`data-byok-ready` from `byokModel.ts`, lightweight mode from `trayModel.ts`) come from pure functions shared by runtime and tests.
 3. **`.ts` never imports `.tsx`** (`#components/*` included), keeping every `.ts` module runnable under `node --test` (guarded by `reactHouseRules.test.ts`).
 4. **State boundary (`wb` vs `hudStore`).** Cross-module mutable state lives on `wb` (`workbench/core/state.ts`); `hudStore` (`workbench/core/hudStore.ts`, `zustand/vanilla`) holds immutable `snapshot` and `lang` references for React components (`useHudStore(selector)`). Per-frame canvas state (`panX`, `zoom`, hover/mix maps, `latest_frame`) stays exclusively on `wb` so animation frames never trigger React renders.
-5. **Acyclic module graph.** Lower layers (pure models → state → core → canvas → panels → orchestration) never import upward; upward calls route through `workbench/core/hooks.ts` (`onSnapshotApplied`, `renderAgentPanel`, `mountHudRoot`, `runAgentNavigation`, `extractSourceViaAgent`, `syncCanvasViewState`).
+5. **Acyclic module graph.** Lower layers (pure models → state → core → canvas → panels → orchestration) never import upward; upward calls route through `workbench/core/hooks.ts` (`onSnapshotApplied`, `renderAgentPanel`, `renderAgentContextBar`, `mountHudRoot`, `runAgentNavigation`, `extractSourceViaAgent`, `syncCanvasViewState`), guarded across `.ts` and `.tsx` by `reactHouseRules.test.ts`.
 6. **UI, localization & date baseline.**
    - Custom `.ks-modal-backdrop > .ks-modal-card` or Base UI `Dialog` only—never `window.alert` / `confirm` / `prompt`; no inline `on*=` or `eval` ([PIT-24](../lessons/pitfalls.md)); no emoji; uniform 4-sided `1px` borders with `4.5–5px` status dots and zero left-border highlights ([`DESIGN.md`](../../DESIGN.md)).
    - Every visible string is localized (`data-i18n*` on legacy DOM, `t()` / `tf()` in runtime & React components), guarded across `i18nZh.ts` and `i18nEn.ts`.
@@ -37,7 +37,7 @@
 ### 2.2 Coexistence & House Rules
 
 1. **Strict DOM ownership.** Legacy walkers (`applyLanguage`, `customSelect.ts`, `core/modals.ts`) skip `REACT_OWNED_SELECTOR` (`[data-react-island]`, `#ks-react-root`, `#ks-react-portal`) via `isReactOwned()` (`islandGuards.test.tsx`). Legacy mutations that React reads call `patchSnapshot`.
-2. **Escape & outside-click layering.** Base UI popups `preventDefault()` + `stopPropagation()` on `Escape`, and `wireGlobalShortcuts` exits early on `ev.defaultPrevented`, so one `Esc` closes one layer (`dialog.test.tsx`, `drawerInput.test.tsx`). Outside-mousedown listeners treat `#ks-react-portal` and `[data-react-island]` as inside (`toast.test.tsx`).
+2. **Escape & outside-click layering.** Base UI popups `preventDefault()` + `stopPropagation()` on `Escape`, and `wireGlobalShortcuts` exits early on `ev.defaultPrevented` and blocks non-Escape global/plugin shortcuts while `isModalOpen()` is true (`dialog.test.tsx`, `drawerInput.test.tsx`, `islandGuards.test.tsx`). Outside-mousedown listeners treat `#ks-react-portal` and `[data-react-island]` as inside (`toast.test.tsx`).
 3. **Guarded component rules (`reactHouseRules.test.ts`).** `dangerouslySetInnerHTML` is allowlisted solely on `<Icon>` (`src/components/icon.tsx`, rendering trusted `icons.ts` strokes; `lucide-react` is forbidden in `src/components/` and `package.json`). Generated `src/components/ui/*.tsx` components default portal `container` to `hudPortalContainer()` and forbid `border-l` / `border-s`, gradients, emoji, and native prompts.
 
 ---

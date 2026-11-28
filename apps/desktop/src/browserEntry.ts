@@ -4,7 +4,7 @@
 import { registerPiWebUiCustomElements } from "./piWebUiComponents.ts";
 import { navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
 import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.ts";
-import { renderAgentPanel } from "./workbench/agent/agentRender.ts";
+import { renderAgentContextBar, renderAgentPanel } from "./workbench/agent/agentRender.ts";
 import { runSourceExtractionViaAgent } from "./workbench/agent/agentSkills.ts";
 import { loadCustomNodePositionsFromStorage } from "./workbench/canvas/customPositions.ts";
 import { initCanvasPerfHudAndScenarios } from "./workbench/canvas/perf/perfScenarios.ts";
@@ -628,6 +628,7 @@ installWorkbenchHooks({
   onSnapshotApplied: applySnapshotToWorkspace,
   syncWorkspaceUi,
   renderAgentPanel,
+  renderAgentContextBar,
   syncCanvasViewState: notifyCanvasViewHostChange,
   runAgentNavigation: navigateForAgent,
   extractSourceViaAgent: runSourceExtractionViaAgent,

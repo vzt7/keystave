@@ -16,6 +16,8 @@ export interface WorkbenchHooks {
   syncWorkspaceUi(): void;
   /** `setRightPanelView("agent")` re-renders the agent panel through this. */
   renderAgentPanel(): void;
+  /** Re-renders `#agent-context-bar` when canvas view state changes without creating a module cycle. */
+  renderAgentContextBar(): void;
   /** `mountPanels()` renders the React HUD root through this; `main.tsx` installs it. */
   mountHudRoot(): void;
   /** Pushes latest workbench state (selection, hover, spotlight, scope, timeline, theme) to the active `canvas.view` host. */
@@ -36,6 +38,7 @@ export const hooks: WorkbenchHooks = {
   onSnapshotApplied: () => {},
   syncWorkspaceUi: () => {},
   renderAgentPanel: () => {},
+  renderAgentContextBar: () => {},
   mountHudRoot: () => {},
   syncCanvasViewState: () => {},
   runAgentNavigation: async () => {},

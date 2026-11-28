@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { hudStore } from "./core/hudStore.ts";
 import { I18N } from "./core/i18n.ts";
-import { closeAllKsModals, wireModalBackdrops } from "./core/modals.ts";
+import { closeAllKsModals, isModalOpen, wireModalBackdrops } from "./core/modals.ts";
+import { wb } from "./core/state.ts";
+import { wireGlobalShortcuts } from "./globalInput.ts";
 import { applyLanguage } from "./language.ts";
 import { initCustomSelectsAndMenuHoverTransitions } from "./toolbar/customSelect.ts";
 
@@ -175,5 +177,117 @@ test("syncWorkspaceUi renders local change date-time on each mutation history ca
   } finally {
     wb.currentLang = prevLang;
     wb.SNAP = prevSnap;
+  }
+});
+
+test("isModalOpen detects legacy, pending-confirm, and React Base UI dialogs", () => {
+  const prevConfirmOpen = wb.actionConfirmModalState.isOpen;
+  try {
+    wb.actionConfirmModalState = { ...wb.actionConfirmModalState, isOpen: false };
+    expect(isModalOpen()).toBe(false);
+
+    wb.actionConfirmModalState = { ...wb.actionConfirmModalState, isOpen: true };
+    expect(isModalOpen()).toBe(true);
+    wb.actionConfirmModalState = { ...wb.actionConfirmModalState, isOpen: false };
+
+    const legacyBackdrop = document.createElement("div");
+    legacyBackdrop.className = "ks-modal-backdrop open";
+    document.body.append(legacyBackdrop);
+    expect(isModalOpen()).toBe(true);
+    legacyBackdrop.classList.remove("open");
+    expect(isModalOpen()).toBe(false);
+
+    const portal = document.createElement("div");
+    portal.id = "ks-react-portal";
+    const closedPopup = document.createElement("div");
+    closedPopup.dataset.slot = "dialog-content";
+    closedPopup.setAttribute("data-closed", "");
+    portal.append(closedPopup);
+    document.body.append(portal);
+    expect(isModalOpen()).toBe(false);
+
+    const openPopup = document.createElement("div");
+    openPopup.dataset.slot = "dialog-content";
+    portal.append(openPopup);
+    expect(isModalOpen()).toBe(true);
+  } finally {
+    wb.actionConfirmModalState = { ...wb.actionConfirmModalState, isOpen: prevConfirmOpen };
+  }
+});
+
+test("wireGlobalShortcuts blocks non-Esc shortcuts while a legacy or React dialog is open", () => {
+  const prevPluginHost = wb.pluginHost;
+  const prevStageMode = wb.activeStageMode;
+  const prevConfirmOpen = wb.actionConfirmModalState.isOpen;
+  let pluginShortcutCalls = 0;
+
+  wb.pluginHost = {
+    matchAndExecuteShortcut: () => {
+      pluginShortcutCalls += 1;
+      return true;
+    },
+  } as unknown as typeof wb.pluginHost;
+  wb.activeStageMode = "canvas";
+  wb.actionConfirmModalState = { ...wb.actionConfirmModalState, isOpen: false };
+
+  wireGlobalShortcuts();
+
+  try {
+    const legacyModal = document.createElement("div");
+    legacyModal.className = "ks-modal-backdrop open";
+    document.body.append(legacyModal);
+
+    for (const key of ["k", "j", "\\", "0"]) {
+      const ev = new KeyboardEvent("keydown", {
+        key,
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    expect(pluginShortcutCalls).toBe(0);
+    expect(wb.activeStageMode).toBe("canvas");
+
+    const escEv = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(escEv);
+    expect(legacyModal.classList.contains("open")).toBe(false);
+
+    const portal = document.createElement("div");
+    portal.id = "ks-react-portal";
+    const reactDialog = document.createElement("div");
+    reactDialog.dataset.slot = "dialog-content";
+    portal.append(reactDialog);
+    document.body.append(portal);
+
+    const blockedReactKey = new KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(blockedReactKey);
+    expect(blockedReactKey.defaultPrevented).toBe(false);
+    expect(pluginShortcutCalls).toBe(0);
+
+    reactDialog.remove();
+    const allowedKey = new KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(allowedKey);
+    expect(allowedKey.defaultPrevented).toBe(true);
+    expect(pluginShortcutCalls).toBe(1);
+  } finally {
+    wb.pluginHost = prevPluginHost;
+    wb.activeStageMode = prevStageMode;
+    wb.actionConfirmModalState = { ...wb.actionConfirmModalState, isOpen: prevConfirmOpen };
   }
 });

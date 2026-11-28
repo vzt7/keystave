@@ -6,7 +6,10 @@ import { formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedTerritoryBounds } from "../../layout/projectLayout.ts";
 import { computeTerritoryChronologicalTimeBands } from "../../layout/territoryNodeOffsets.ts";
-import type { WorldTerritoryHitBox } from "../canvasTypes.ts";
+import type {
+  WorldSwimlaneHeaderHitBox,
+  WorldTerritoryHitBox,
+} from "../canvasTypes.ts";
 import {
   computeSwimlaneCaptionLayout3D,
   computeTerritoryCaptionLayout3D,
@@ -23,8 +26,20 @@ import { resolveTerritoryCaptionLodTier, stepLodDetailAlphas } from "../lod.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
 import { type FrameTheme, isModuleTransitioning } from "../theme/frameTheme.ts";
 import { computeVisibleCanvasRect3D, isBoxVisible } from "../viewCulling.ts";
-import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
+
+export interface SandboxGpuSlabState3D {
+  readonly gpuSlabsRendered: boolean;
+  readonly nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[];
+  readonly sdfScene: {
+    readonly pixelWidth: number;
+    readonly pixelHeight: number;
+    readonly dpr: number;
+    readonly panX: number;
+    readonly panY: number;
+    readonly zoom: number;
+  };
+}
 
 /** Projects and depth-sorts territory islands and records their hit boxes. */
 export function layoutSandboxTerritories3D(
@@ -239,7 +254,7 @@ export function drawSandboxTerritoryCaptions3D(
   activelyDraggedTerritoryId: string | null,
   scene: SandboxScene3D,
   territoryLayout: SandboxTerritoryLayout3D,
-  gpuPass: SandboxGpuPass3D,
+  gpuPass: SandboxGpuSlabState3D,
 ) {
   const {
     branchFocusCtx3d,

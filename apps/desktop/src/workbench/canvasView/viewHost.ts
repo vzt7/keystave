@@ -20,7 +20,6 @@ import {
 import { createVaultBridge } from "../../plugins/vaultGraphIndex.ts";
 import type { NodeSpatialLayout, WhatIfBranchDetail, WorkbenchSnapshot } from "../../types.ts";
 import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
-import { renderAgentContextBar } from "../agent/agentRender.ts";
 import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { findVaultFileForCaseId } from "../canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
@@ -30,7 +29,7 @@ import { clearRenderedCanvasHitBoxes } from "../canvas/frameLoop.ts";
 import { setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, hideCanvasHoverTooltip, showToast } from "../core/dom.ts";
-import { installWorkbenchHooks } from "../core/hooks.ts";
+import { hooks, installWorkbenchHooks } from "../core/hooks.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
@@ -543,7 +542,7 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
       });
       if (typeof document !== "undefined") {
         renderSourceAndProvenanceBar();
-        renderAgentContextBar();
+        hooks.renderAgentContextBar();
       }
     },
     hover: (nodeId) => {

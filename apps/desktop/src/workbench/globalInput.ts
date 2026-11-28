@@ -15,7 +15,7 @@ import {
 } from "./canvas/selection.ts";
 import { eventTargetsElement, hideSidebarHoverTooltip } from "./core/dom.ts";
 import { isReactOwned } from "./core/islands.ts";
-import { closeAllKsModals } from "./core/modals.ts";
+import { closeAllKsModals, isModalOpen } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
 import { clearBottomDockHoverCloseTimer } from "./dock/bottomDockControls.ts";
@@ -121,6 +121,7 @@ export function wireGlobalShortcuts(): void {
     // `preventDefault()` when its keymap runs (Esc closing autocomplete, `Shift-Mod-k`), so one
     // press acts once (frontend-and-canvas.md §4 rule 4).
     if (ev.defaultPrevented) return;
+    if (ev.key !== "Escape" && isModalOpen()) return;
     if (wb.pluginHost && (ev.metaKey || ev.ctrlKey || ev.altKey) && wb.pluginHost.matchAndExecuteShortcut(ev)) {
       ev.preventDefault();
       return;
@@ -175,7 +176,6 @@ export function wireGlobalShortcuts(): void {
       wb.bottomDockOpenState.isOpen &&
       wb.activeBottomDockTab === "timeline" &&
       (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || (ev.key === "0" && !ev.shiftKey && wb.timelineZoom > 1.015)) &&
-      !document.querySelector(".ks-modal-backdrop.open") &&
       !(ev.target as HTMLElement | null)?.closest?.(
         'input, textarea, select, .cm-editor, [contenteditable="true"]',
       )

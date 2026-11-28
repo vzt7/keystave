@@ -211,6 +211,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         "agent.slashCommand",
         "agent.tool",
         "command",
+        "lint.rule",
+        "vault.exporter",
       ],
       settingsSchema: [
         {
@@ -1219,6 +1221,110 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           } else {
             applyRiskFilterSpotlight("falsified");
           }
+        },
+      });
+
+      // 11. Workflow `lint.rule` & `vault.exporter` slots reusing `evalRisks`
+      ctx.registerLintRule({
+        id: "ext.risk-radar.lint",
+        title: { zh: "因果风险规则检查", en: "Causal Risk Lint Rules" },
+        description: {
+          zh: "检测已被推翻、受牵连 (Stale) 或缺乏来源依据的因果节点",
+          en: "Flags falsified, stale, high-blast-radius, and ungrounded causal nodes",
+        },
+        evaluate: (snap, lang) => {
+          const assessments = evalRisks(snap, lang);
+          const findings: Array<{
+            code: string;
+            severity: "info" | "warn" | "error";
+            nodeId: string;
+            caseId: string;
+            message: string;
+          }> = [];
+          for (const a of assessments.values()) {
+            if (a.node.status === "falsified") {
+              findings.push({
+                code: "RISK_FALSIFIED",
+                severity: "error",
+                nodeId: a.cleanId,
+                caseId: a.node.case_id,
+                message:
+                  a.reasons.join("; ") ||
+                  (lang === "zh" ? "节点已被推翻" : "Node is marked falsified"),
+              });
+            } else if (a.node.status === "stale") {
+              findings.push({
+                code: "RISK_STALE",
+                severity: "warn",
+                nodeId: a.cleanId,
+                caseId: a.node.case_id,
+                message:
+                  a.reasons.join("; ") ||
+                  (lang === "zh" ? "节点受上游变更牵连" : "Node is downstream-stale"),
+              });
+            } else if (a.level !== "healthy") {
+              findings.push({
+                code: a.hasSourceCitation ? "RISK_BLAST_RADIUS" : "RISK_UNGROUNDED",
+                severity: a.level === "critical" ? "error" : "warn",
+                nodeId: a.cleanId,
+                caseId: a.node.case_id,
+                message:
+                  a.reasons.join("; ") ||
+                  (lang === "zh" ? "因果节点存在风险" : "Node carries causal risk"),
+              });
+            }
+          }
+          return findings;
+        },
+      });
+
+      ctx.registerVaultExporter({
+        id: "ext.risk-radar.audit-markdown",
+        label: { zh: "因果风险审计报告 (.md)", en: "Causal Risk Audit (.md)" },
+        description: {
+          zh: "导出当前分支的高危、受牵连与待核实节点 Markdown 审计报告",
+          en: "Export a Markdown audit of critical, stale, and ungrounded nodes",
+        },
+        format: "markdown",
+        exportVault: (snap, lang) => {
+          const assessments = Array.from(evalRisks(snap, lang).values()).sort(
+            (a, b) => b.riskScore - a.riskScore,
+          );
+          const projectId = snap.active_project_id || "keystave";
+          const branchId = snap.active_branch_id || "main";
+          const flagged = assessments.filter((a) => a.level !== "healthy");
+          const criticalCount = flagged.filter((a) => a.level === "critical").length;
+          const warningCount = flagged.filter((a) => a.level === "warning").length;
+          const header =
+            lang === "zh"
+              ? [
+                  `# 因果风险审计报告 — ${projectId}`,
+                  `- 分支: \`${branchId}\``,
+                  `- 评估节点: ${assessments.length}（高危 ${criticalCount} / 警示 ${warningCount}）`,
+                  "",
+                ]
+              : [
+                  `# Causal Risk Audit — ${projectId}`,
+                  `- Branch: \`${branchId}\``,
+                  `- Assessed nodes: ${assessments.length} (critical ${criticalCount} / warning ${warningCount})`,
+                  "",
+                ];
+          const body =
+            flagged.length === 0
+              ? [
+                  lang === "zh"
+                    ? "当前分支未发现高危或受牵连节点。"
+                    : "No critical or warning risk nodes found on this branch.",
+                ]
+              : flagged.map(
+                  (a) =>
+                    `- **#${a.cleanId}** (\`${a.level.toUpperCase()} · ${a.riskScore}\`, case \`${a.node.case_id}\`): ${a.reasons.join("; ") || "-"} (${a.downstreamIds.length} downstream)`,
+                );
+          return {
+            filename: `${projectId}-risk-audit.md`,
+            mimeType: "text/markdown;charset=utf-8",
+            content: `${[...header, ...body].join("\n")}\n`,
+          };
         },
       });
     },

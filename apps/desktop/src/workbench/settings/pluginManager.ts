@@ -27,6 +27,13 @@ export function renderSettingsPluginsManager() {
       const slots = (def.slots ?? [])
         .map((s) => `<span class="ks-plugin-slot-pill plugin-slot-pill">${escapeHtml(s)}</span>`)
         .join("");
+      const activationEventsHtml = (def.activationEvents ?? [])
+        .filter((ev) => ev !== "*" && ev !== "onStartup")
+        .map(
+          (ev) =>
+            `<span class="ks-plugin-slot-pill plugin-activation-pill" data-plugin-activation="${escapeHtml(ev)}">${zh ? "按需" : "on-demand"}: ${escapeHtml(ev)}</span>`,
+        )
+        .join("");
       const depsHtml = (def.dependencies ?? [])
         .map(
           (depId) =>
@@ -52,9 +59,10 @@ export function renderSettingsPluginsManager() {
         : "";
 
       const hasError = Boolean(record.error);
-      // `standby` means waiting for dependencies; `activating` is an async activate in flight.
+      // `dormant` waits for an `activationEvents` trigger; `standby` waits for dependencies.
+      const isDormant = record.state === "dormant";
       const isStandby = record.state === "standby";
-      const isPending = isStandby || record.state === "activating";
+      const isPending = isDormant || isStandby || record.state === "activating";
       const dotClass = hasError
         ? "error"
         : record.active
@@ -71,9 +79,11 @@ export function renderSettingsPluginsManager() {
             : "";
       const errorBannerHtml = hasError
         ? `<div class="ks-plugin-card-error" data-plugin-error="${escapeHtml(def.id)}">${escapeHtml(record.error ?? "")}</div>`
-        : isStandby
-          ? `<div class="ks-plugin-card-standby" data-plugin-standby="${escapeHtml(def.id)}">${zh ? "已启用 · 等待依赖插件激活后自动挂载" : "Enabled · Activates once its dependencies are active"}</div>`
-          : "";
+        : isDormant
+          ? `<div class="ks-plugin-card-standby" data-plugin-dormant="${escapeHtml(def.id)}">${zh ? "已启用 · 按需延迟加载（将在首次触发对应命令/工具时激活）" : "Enabled · On-demand lazy activation (activates on first matching trigger)"}</div>`
+          : isStandby
+            ? `<div class="ks-plugin-card-standby" data-plugin-standby="${escapeHtml(def.id)}">${zh ? "已启用 · 等待依赖插件激活后自动挂载" : "Enabled · Activates once its dependencies are active"}</div>`
+            : "";
 
       const settingsSchema = def.settingsSchema ?? [];
       const settingsHtml =
@@ -144,7 +154,7 @@ export function renderSettingsPluginsManager() {
         <div class="ks-plugin-card-desc plugin-desc">${escapeHtml(desc)}</div>
         ${errorBannerHtml}
         ${settingsHtml}
-        ${slots || depsHtml ? `<div class="ks-plugin-card-slots plugin-slots-row">${depsHtml}${slots}</div>` : ""}
+        ${slots || depsHtml || activationEventsHtml ? `<div class="ks-plugin-card-slots plugin-slots-row">${depsHtml}${activationEventsHtml}${slots}</div>` : ""}
       </div>`;
     })
     .join("");

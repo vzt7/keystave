@@ -3691,3 +3691,636 @@ test("Phase C.2: sanitizePluginHtmlFragment strips SVG handlers, srcdoc, style t
   assert.ok(!clean.includes("data:text/html"));
   assert.ok(clean.includes('href="https://example.com"'));
 });
+
+test("Phase C.3: lint.rule memoization, circuit breaker, and ext.risk-radar.lint", async () => {
+  let snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  env.getSnapshot = () => snap;
+  const host = new KeystavePluginHost(env);
+
+  let customEvalCalls = 0;
+  let throwOnCustom = false;
+
+  host.registerBuiltinPlugins([
+    createRiskRadarExtensionPlugin(),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.custom-lint",
+        name: "Custom Lint",
+        version: "1.0.0",
+        description: "Lint memoization and fault isolation test",
+        slots: ["lint.rule"],
+      },
+      activate(ctx) {
+        ctx.registerLintRule({
+          id: "ext.custom-lint.rule",
+          title: "Custom Check",
+          evaluate(curSnap) {
+            customEvalCalls += 1;
+            if (throwOnCustom) {
+              throw new Error("lint rule boom");
+            }
+            return [
+              {
+                code: "CUSTOM_INFO",
+                severity: "info",
+                caseId: curSnap.vault_files?.[0]?.id,
+                message: `Nodes: ${curSnap.scene?.nodes?.length ?? 0}`,
+              },
+            ];
+          },
+        });
+      },
+    }),
+  ]);
+
+  // First evaluation runs ext.risk-radar.lint + ext.custom-lint.rule
+  const findings1 = host.evaluateLintRules();
+  assert.ok(findings1.some((f) => f.pluginId === "ext.risk-radar" && f.code === "RISK_FALSIFIED" && f.nodeId === "node-beta"));
+  assert.ok(findings1.some((f) => f.pluginId === "ext.custom-lint" && f.ruleId === "ext.custom-lint.rule" && f.code === "CUSTOM_INFO"));
+  assert.strictEqual(customEvalCalls, 1);
+
+  // Repeat call on unchanged snapshot must hit cache
+  const findings2 = host.evaluateLintRules();
+  assert.strictEqual(findings2, findings1);
+  assert.strictEqual(customEvalCalls, 1);
+
+  // Scene mutation invalidates lintCache
+  const baseScene = snap.scene!;
+  snap = {
+    ...snap,
+    scene: {
+      ...baseScene,
+      nodes: [
+        ...baseScene.nodes,
+        {
+          ...baseScene.nodes[0],
+          node_id: "#node-gamma",
+          content: "Freshly added causal hypothesis",
+        },
+      ],
+    },
+  };
+  host.evaluateLintRules();
+  assert.strictEqual(customEvalCalls, 2);
+
+  // 3 consecutive throws trip ext.custom-lint to circuit-broken without poisoning cache for ext.risk-radar
+  throwOnCustom = true;
+  for (let i = 0; i < KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
+    const loopScene = snap.scene!;
+    snap = {
+      ...snap,
+      scene: {
+        ...loopScene,
+        nodes: loopScene.nodes.map((n, idx) =>
+          idx === 0 ? { ...n, content: `fault-${i}` } : n,
+        ),
+      },
+    };
+    const partial = host.evaluateLintRules();
+    assert.ok(partial.some((f) => f.pluginId === "ext.risk-radar"));
+  }
+  assert.strictEqual(host.getPlugin("ext.custom-lint")?.state, "circuit-broken");
+  assert.strictEqual(host.getPlugin("ext.risk-radar")?.state, "active");
+
+  // Clean subsequent evaluation still returns ext.risk-radar findings
+  const afterBreak = host.evaluateLintRules();
+  assert.ok(afterBreak.some((f) => f.pluginId === "ext.risk-radar" && f.code === "RISK_FALSIFIED"));
+});
+
+test("Phase C.3: source.importer & vault.exporter execution, validation, and ext.risk-radar.audit-markdown", async () => {
+  const snap = createMockSnapshot();
+  const createdDrafts: Array<{ sourceId: string; title: string; content: string }> = [];
+  let createSourceHandler: ((draft: { sourceId: string; title: string; content: string }) => Promise<boolean>) | undefined;
+
+  const env = createMockEnvironment(snap);
+  env.createSourceFile = (draft) => {
+    if (!createSourceHandler) {
+      throw new Error("createSourceFile handler disabled for test");
+    }
+    return createSourceHandler(draft);
+  };
+
+  const host = new KeystavePluginHost(env);
+  let produceBadDraft = false;
+
+  host.registerBuiltinPlugins([
+    createRiskRadarExtensionPlugin(),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.md-importer",
+        name: "Markdown Importer",
+        version: "1.0.0",
+        description: "Test importer & fault isolation",
+        slots: ["source.importer"],
+      },
+      activate(ctx) {
+        ctx.registerSourceImporter({
+          id: "ext.md-importer.notes",
+          label: "Import Markdown Notes",
+          extensions: [".md"],
+          accepts: (input) => (input.sourceName ?? "").endsWith(".md"),
+          importSources: (input) => {
+            if (produceBadDraft) {
+              return [{ sourceId: "  ", title: "", content: "" }];
+            }
+            return [
+              {
+                sourceId: "imported-note-1",
+                title: "Imported Note",
+                content: `# Imported\n\n${input.content}`,
+                parentDir: input.targetDir,
+              },
+            ];
+          },
+        });
+      },
+    }),
+  ]);
+
+  // Unknown importer
+  const missingRes = await host.runSourceImporter("no-such-importer", { content: "x" });
+  assert.strictEqual(missingRes.executed, false);
+
+  // Rejected input via `accepts` never trips breaker even when called repeatedly
+  for (let i = 0; i < 4; i++) {
+    const rej = await host.runSourceImporter("ext.md-importer.notes", {
+      sourceName: "ignore.txt",
+      content: "hello",
+    });
+    assert.strictEqual(rej.executed, false);
+    assert.ok(rej.error?.includes("rejected"));
+  }
+  assert.strictEqual(host.getPlugin("ext.md-importer")?.state, "active");
+
+  // Dry-run (`writeToVault: false`) succeeds without invoking host createSourceFile
+  const dryRes = await host.runSourceImporter(
+    "ext.md-importer.notes",
+    { sourceName: "brief.md", content: "Key evidence" },
+    { writeToVault: false },
+  );
+  assert.strictEqual(dryRes.executed, true);
+  assert.strictEqual(dryRes.writtenCount, 0);
+  assert.strictEqual(dryRes.drafts.length, 1);
+  assert.strictEqual(dryRes.drafts[0].sourceId, "imported-note-1");
+
+  // Write mode without host createSourceFile handler reports error cleanly
+  const hostNoCreate = new KeystavePluginHost(createMockEnvironment(snap));
+  await hostNoCreate.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.no-bridge-imp",
+        name: "No Bridge",
+        version: "1.0.0",
+        description: "Missing createSourceFile test",
+        slots: ["source.importer"],
+      },
+      activate(ctx) {
+        ctx.registerSourceImporter({
+          id: "ext.no-bridge-imp.notes",
+          label: "Import",
+          importSources: () => [{ sourceId: "s1", title: "S1", content: "body" }],
+        });
+      },
+    }),
+  );
+  const noBridgeRes = await hostNoCreate.runSourceImporter("ext.no-bridge-imp.notes", { content: "x" });
+  assert.strictEqual(noBridgeRes.executed, true);
+  assert.strictEqual(noBridgeRes.writtenCount, 0);
+  assert.ok(noBridgeRes.error?.includes("createSourceFile"));
+
+  // Enabled host createSourceFile persists imported drafts
+  createSourceHandler = async (draft) => {
+    createdDrafts.push(draft);
+    return true;
+  };
+  const writeRes = await host.runSourceImporter("ext.md-importer.notes", {
+    sourceName: "brief.md",
+    content: "Persisted body",
+  });
+  assert.strictEqual(writeRes.executed, true);
+  assert.strictEqual(writeRes.error, undefined);
+  assert.strictEqual(writeRes.writtenCount, 1);
+  assert.strictEqual(createdDrafts[0]?.sourceId, "imported-note-1");
+
+  // Vault exporter includes ext.risk-radar.audit-markdown
+  const exporters = host.listVaultExporters();
+  assert.ok(exporters.some((e) => e.id === "ext.risk-radar.audit-markdown"));
+  const exportRes = await host.runVaultExporter("ext.risk-radar.audit-markdown");
+  assert.strictEqual(exportRes.executed, true);
+  assert.strictEqual(exportRes.pluginId, "ext.risk-radar");
+  assert.strictEqual(exportRes.artifact?.filename, "proj-mock-risk-audit.md");
+  assert.strictEqual(exportRes.artifact?.mimeType, "text/markdown;charset=utf-8");
+  assert.ok(exportRes.artifact?.content.includes("#node-beta"));
+
+  // Invalid draft output trips circuit breaker after 3 failures
+  produceBadDraft = true;
+  for (let i = 0; i < KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
+    const errRes = await host.runSourceImporter(
+      "ext.md-importer.notes",
+      { sourceName: "bad.md", content: "x" },
+      { writeToVault: false },
+    );
+    assert.ok(errRes.error);
+  }
+  assert.strictEqual(host.getPlugin("ext.md-importer")?.state, "circuit-broken");
+});
+
+test("Phase C.3: declarative activationEvents park plugins in dormant and activate lazily per trigger", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  let diskEnabledMap: Record<string, boolean> = {};
+  env.persistenceBackend = {
+    load: async () => ({
+      global: { version: 1, enabledMap: { ...diskEnabledMap }, settings: {}, kv: {} },
+      project: { version: 1, settings: {}, kv: {} },
+      projectId: null,
+    }),
+    saveGlobal: async () => {},
+    saveProject: async () => {},
+  };
+
+  const activations: string[] = [];
+  let sidebarOpenCount = 0;
+  let dockActivateCount = 0;
+  let drawerOpenCount = 0;
+  let createdNotes = 0;
+  env.createSourceFile = async () => {
+    createdNotes += 1;
+    return true;
+  };
+
+  const host = new KeystavePluginHost(env);
+  host.registerBuiltinPlugins([
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.eager-star",
+        name: "Eager Star",
+        version: "1.0.0",
+        description: "Wildcard activation",
+        activationEvents: ["*"],
+        slots: ["command"],
+      },
+      activate() {
+        activations.push("ext.eager-star");
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.eager-startup",
+        name: "Eager Startup",
+        version: "1.0.0",
+        description: "Startup activation",
+        activationEvents: ["onStartup"],
+        slots: ["command"],
+      },
+      activate() {
+        activations.push("ext.eager-startup");
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-cmd",
+        name: "Lazy Command",
+        version: "1.0.0",
+        description: "Sync command activation",
+        activationEvents: ["onCommand:ext.lazy-cmd.ping"],
+        slots: ["command"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-cmd");
+        ctx.registerCommand({ id: "ext.lazy-cmd.ping", title: "Ping", run: () => {} });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-async-cmd",
+        name: "Lazy Async Command",
+        version: "1.0.0",
+        description: "Async command activation",
+        activationEvents: ["onCommand:ext.lazy-async-cmd.go"],
+        slots: ["command"],
+      },
+      async activate(ctx) {
+        await Promise.resolve();
+        activations.push("ext.lazy-async-cmd");
+        ctx.registerCommand({ id: "ext.lazy-async-cmd.go", title: "Go", run: () => {} });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-slash",
+        name: "Lazy Slash",
+        version: "1.0.0",
+        description: "Slash activation",
+        activationEvents: ["onSlashCommand:/lazyslash"],
+        slots: ["agent.slashCommand"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-slash");
+        ctx.registerSlashCommand({
+          command: "/lazyslash",
+          description: "Lazy slash",
+          execute: (args) => `slash:${args}`,
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-tool",
+        name: "Lazy Tool",
+        version: "1.0.0",
+        description: "Tool activation",
+        activationEvents: ["onTool:lazy_tool"],
+        slots: ["agent.tool"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-tool");
+        ctx.registerAgentTool({
+          name: "lazy_tool",
+          description: "Lazy tool",
+          risk: "read",
+          execute: (params) => ({ ok: true, params }),
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-lint",
+        name: "Lazy Lint",
+        version: "1.0.0",
+        description: "Lint activation",
+        activationEvents: ["onLint"],
+        slots: ["lint.rule"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-lint");
+        ctx.registerLintRule({
+          id: "ext.lazy-lint.rule",
+          title: "Lazy Lint Rule",
+          evaluate: () => [{ code: "LAZY_OK", severity: "info", message: "checked" }],
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-imp",
+        name: "Lazy Importer",
+        version: "1.0.0",
+        description: "Import activation",
+        activationEvents: ["onImport:lazy-imp.notes"],
+        slots: ["source.importer"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-imp");
+        ctx.registerSourceImporter({
+          id: "lazy-imp.notes",
+          label: "Lazy Notes",
+          importSources: (input) => [{ sourceId: "lazy-1", title: "Lazy", content: input.content }],
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-exp",
+        name: "Lazy Exporter",
+        version: "1.0.0",
+        description: "Export activation",
+        activationEvents: ["onExport:lazy-exp.json"],
+        slots: ["vault.exporter"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-exp");
+        ctx.registerVaultExporter({
+          id: "lazy-exp.json",
+          label: "Lazy JSON",
+          format: "json",
+          exportVault: () => ({ filename: "lazy.json", mimeType: "application/json", content: "{}" }),
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-tabs",
+        name: "Lazy Tabs",
+        version: "1.0.0",
+        description: "Tab & view activation",
+        activationEvents: [
+          "onSidebarTab:lazy-side",
+          "onBottomDockTab:lazy-dock",
+          "onRightDrawerTab:lazy-drawer",
+        ],
+        slots: ["sidebar.tab", "bottomDock.tab", "rightDrawer.tab"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-tabs");
+        ctx.registerSidebarTab({
+          id: "lazy-side",
+          title: "Side",
+          icon: "layers",
+          render: () => {},
+          onOpen: () => {
+            sidebarOpenCount += 1;
+          },
+        });
+        ctx.registerBottomDockTab({
+          id: "lazy-dock",
+          title: "Dock",
+          icon: "clock",
+          onActivate: () => {
+            dockActivateCount += 1;
+          },
+        });
+        ctx.registerRightDrawerTab({
+          id: "lazy-drawer",
+          title: "Drawer",
+          icon: "fileText",
+          onOpen: () => {
+            drawerOpenCount += 1;
+          },
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-view-only",
+        name: "Lazy View Only",
+        version: "1.0.0",
+        description: "Dedicated canvas view activation",
+        activationEvents: ["onCanvasView:lazy-view-only"],
+        slots: ["canvas.view"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-view-only");
+        ctx.registerCanvasView({
+          id: "lazy-view-only",
+          label: "Lazy View Only",
+          icon: "layers",
+          mount: () => ({ reveal: () => {}, dispose: () => {} }),
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-dep",
+        name: "Lazy Dep",
+        version: "1.0.0",
+        description: "Dormant base dependency",
+        activationEvents: ["onCommand:ext.lazy-dep.noop"],
+        slots: ["command"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-dep");
+        ctx.registerService("lazy.service", { ready: true });
+        ctx.registerCommand({ id: "ext.lazy-dep.noop", title: "Noop", run: () => {} });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-child",
+        name: "Lazy Child",
+        version: "1.0.0",
+        description: "Dormant dependent",
+        dependencies: ["ext.lazy-dep"],
+        activationEvents: ["onCommand:ext.lazy-child.go"],
+        slots: ["command"],
+      },
+      activate(ctx) {
+        activations.push("ext.lazy-child");
+        const svc = ctx.getService<{ ready: boolean }>("lazy.service");
+        ctx.registerCommand({
+          id: "ext.lazy-child.go",
+          title: "Child Go",
+          run: () => {
+            assert.strictEqual(svc?.ready, true);
+          },
+        });
+      },
+    }),
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-reconcile",
+        name: "Lazy Reconcile",
+        version: "1.0.0",
+        description: "Never-triggered persistence reconciliation test",
+        activationEvents: ["onCommand:ext.lazy-reconcile.never"],
+        slots: ["command"],
+      },
+      activate() {
+        activations.push("ext.lazy-reconcile");
+      },
+    }),
+  ]);
+
+  // Only `*` and `onStartup` plugins activate at boot; all scoped ones sit in `dormant`
+  assert.deepStrictEqual(activations, ["ext.eager-star", "ext.eager-startup"]);
+  for (const id of [
+    "ext.lazy-cmd",
+    "ext.lazy-async-cmd",
+    "ext.lazy-slash",
+    "ext.lazy-tool",
+    "ext.lazy-lint",
+    "ext.lazy-imp",
+    "ext.lazy-exp",
+    "ext.lazy-tabs",
+    "ext.lazy-view-only",
+    "ext.lazy-dep",
+    "ext.lazy-child",
+    "ext.lazy-reconcile",
+  ]) {
+    assert.strictEqual(host.getPlugin(id)?.state, "dormant", `${id} should boot in dormant`);
+    assert.strictEqual(host.getPlugin(id)?.active, false);
+  }
+
+  // Triggering sync command, async command, slash command, tool, lint, importer, exporter, tabs, views
+  assert.strictEqual(host.executeCommand("ext.lazy-cmd.ping"), true);
+  assert.strictEqual(host.getPlugin("ext.lazy-cmd")?.state, "active");
+
+  assert.strictEqual(await host.executeCommandAsync("ext.lazy-async-cmd.go"), true);
+  assert.strictEqual(host.getPlugin("ext.lazy-async-cmd")?.state, "active");
+
+  const slashOut = await host.executeSlashCommand("/lazyslash", "hi");
+  assert.strictEqual(slashOut.executed, true);
+  assert.strictEqual(slashOut.output, "slash:hi");
+
+  const toolOut = await host.executeAgentTool("lazy_tool", { k: 42 });
+  assert.strictEqual(toolOut.executed, true);
+  assert.deepStrictEqual(toolOut.output, { ok: true, params: { k: 42 } });
+
+  const lintOut = host.evaluateLintRules();
+  assert.ok(lintOut.some((f) => f.pluginId === "ext.lazy-lint" && f.code === "LAZY_OK"));
+
+  const impOut = await host.runSourceImporter("lazy-imp.notes", { content: "body" });
+  assert.strictEqual(impOut.executed, true);
+  assert.strictEqual(impOut.writtenCount, 1);
+  assert.strictEqual(createdNotes, 1);
+
+  const expOut = await host.runVaultExporter("lazy-exp.json");
+  assert.strictEqual(expOut.executed, true);
+  assert.strictEqual(expOut.artifact?.filename, "lazy.json");
+
+  host.notifyTabLifecycle("sidebar.tab", "lazy-side", "open");
+  host.notifyTabLifecycle("bottomDock.tab", "lazy-dock", "activate");
+  host.notifyTabLifecycle("rightDrawer.tab", "lazy-drawer", "open");
+  assert.strictEqual(sidebarOpenCount, 1);
+  assert.strictEqual(dockActivateCount, 1);
+  assert.strictEqual(drawerOpenCount, 1);
+
+  const viewTriggered = await host.triggerActivationEvent("onCanvasView:lazy-view-only");
+  assert.deepStrictEqual(viewTriggered, ["ext.lazy-view-only"]);
+  assert.ok(host.slots.map("canvas.view").has("lazy-view-only"));
+
+  // Dormant dependent wakes its dormant dependency
+  assert.strictEqual(host.executeCommand("ext.lazy-child.go"), true);
+  assert.strictEqual(host.getPlugin("ext.lazy-dep")?.active, true);
+  assert.strictEqual(host.getPlugin("ext.lazy-child")?.active, true);
+
+  // Disabling & re-enabling a never-triggered dormant plugin stays dormant; hydrate respects dormant
+  await host.setPluginEnabled("ext.lazy-reconcile", false);
+  assert.strictEqual(host.getPlugin("ext.lazy-reconcile")?.state, "disabled");
+  await host.setPluginEnabled("ext.lazy-reconcile", true);
+  assert.strictEqual(host.getPlugin("ext.lazy-reconcile")?.state, "dormant");
+
+  // Hydrating persisted enabled=true on a dormant plugin (defaultEnabled: false at boot) transitions disabled -> dormant
+  diskEnabledMap = { "ext.lazy-reconcile": true };
+  const hostHydrate = new KeystavePluginHost(env);
+  hostHydrate.registerBuiltinPlugins([
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.lazy-reconcile",
+        name: "Lazy Reconcile",
+        version: "1.0.0",
+        description: "Hydrate into dormant test",
+        defaultEnabled: false,
+        activationEvents: ["onCommand:ext.lazy-reconcile.never"],
+        slots: ["command"],
+      },
+      activate() {
+        activations.push("ext.lazy-reconcile-hydrate");
+      },
+    }),
+  ]);
+  assert.strictEqual(hostHydrate.getPlugin("ext.lazy-reconcile")?.state, "disabled");
+  await hostHydrate.hydratePersistenceFromHost(null);
+  assert.strictEqual(hostHydrate.getPlugin("ext.lazy-reconcile")?.state, "dormant");
+  assert.strictEqual(hostHydrate.getPlugin("ext.lazy-reconcile")?.active, false);
+
+  // Registering a new plugin whose trigger ALREADY fired activates immediately
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.post-fire",
+        name: "Post Fire",
+        version: "1.0.0",
+        description: "Matches previously fired event",
+        activationEvents: ["onCommand:ext.lazy-cmd.ping"],
+        slots: ["command"],
+      },
+      activate() {
+        activations.push("ext.post-fire");
+      },
+    }),
+  );
+  assert.strictEqual(host.getPlugin("ext.post-fire")?.state, "active");
+  assert.ok(activations.includes("ext.post-fire"));
+});

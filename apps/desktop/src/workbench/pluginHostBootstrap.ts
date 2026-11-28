@@ -375,6 +375,19 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       setRightPanelView(tabId as RightPanelView);
       expandRightDrawer({ view: tabId as RightPanelView, mode: expandMode });
     },
+    createSourceFile: async (draft) => {
+      if (!wb.SNAP || wb.SNAP.has_active_project === false || wb.SNAP.read_only_newer_format) {
+        return false;
+      }
+      await callIpc("create_source_file", {
+        source_id: draft.sourceId,
+        title: draft.title,
+        content: draft.content,
+        linked_case_id: draft.linkedCaseId,
+        parent_dir: draft.parentDir,
+      });
+      return true;
+    },
     onCanvasViewUnregistered: (viewId) => handleCanvasViewUnregistered(viewId),
     onSlotsChanged: () => {
       if (wb.pluginHost) {

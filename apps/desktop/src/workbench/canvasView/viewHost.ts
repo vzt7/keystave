@@ -666,6 +666,10 @@ export function activateCanvasView(
     return true;
   }
 
+  if (wb.pluginHost && !wb.pluginHost.slots.map("canvas.view").has(cleanId)) {
+    void wb.pluginHost.triggerActivationEvent(`onCanvasView:${cleanId}`);
+  }
+
   const entry = wb.pluginHost?.slots.map("canvas.view").get(cleanId);
   if (!entry || !wb.pluginHost) {
     return false;
@@ -810,6 +814,9 @@ export function restoreCanvasViewForProject(projectId: string): void {
   if (!saved || saved === "builtin") {
     activateBuiltinCanvasView({ persist: false });
     return;
+  }
+  if (wb.pluginHost && !wb.pluginHost.slots.map("canvas.view").has(saved)) {
+    void wb.pluginHost.triggerActivationEvent(`onCanvasView:${saved}`);
   }
   if (wb.pluginHost?.slots.map("canvas.view").has(saved)) {
     activateCanvasView(saved, { persist: false, announce: false });

@@ -32,6 +32,9 @@ const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => strin
   "agent.tool": (ext) => ext.name,
   "agent.slashCommand": (ext) => ext.command,
   command: (ext) => ext.id,
+  "lint.rule": (ext) => ext.id,
+  "source.importer": (ext) => ext.id,
+  "vault.exporter": (ext) => ext.id,
 };
 
 export function isValidPluginSlotKind(slot: unknown): slot is PluginSlotKind {

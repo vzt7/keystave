@@ -17,10 +17,14 @@ import {
   DisposableStore,
   type EditorBridge,
   type EditorTokenRuleExtension,
+  type ExportedVaultArtifact,
   type HoldBottomDockOpenOptions,
+  type ImportedSourceDraft,
   type InstalledPluginRecord,
   type KeystavePluginDefinition,
   type KeystavePluginManifest,
+  type LintRuleFinding,
+  type PluginActivationEvent,
   type PluginContext,
   type PluginHostEnvironment,
   type PluginLifecycleState,
@@ -29,6 +33,7 @@ import {
   type PluginSlotTypeMap,
   type PluginStorageScopeOptions,
   type SetBottomDockOpenOptions,
+  type SourceImporterInput,
   type UiPrimitiveFactory,
   computeSnapshotCacheSignature,
   resolveLocalizedText,
@@ -100,6 +105,51 @@ type OverviewKpiResult = {
   onClick?: () => void;
 };
 
+export type ResolvedLintFinding = LintRuleFinding & {
+  id: string;
+  ruleId: string;
+  pluginId: string;
+};
+
+export type SourceImporterDescriptor = {
+  pluginId: string;
+  id: string;
+  label: string;
+  description?: string;
+  extensions?: string[];
+};
+
+export type VaultExporterDescriptor = {
+  pluginId: string;
+  id: string;
+  label: string;
+  description?: string;
+  format: string;
+};
+
+function isEagerManifest(manifest: KeystavePluginManifest): boolean {
+  const events = manifest.activationEvents;
+  if (!events || events.length === 0) return true;
+  return events.includes("*") || events.includes("onStartup");
+}
+
+function normalizeActivationEvent(event: string): string {
+  if (!event.startsWith("onSlashCommand:")) return event;
+  const rest = event.slice("onSlashCommand:".length).trim().replace(/^\//, "").toLowerCase();
+  return `onSlashCommand:${rest}`;
+}
+
+function matchesActivationEvent(
+  manifest: KeystavePluginManifest,
+  event: PluginActivationEvent,
+): boolean {
+  if (isEagerManifest(manifest)) return true;
+  const normalized = normalizeActivationEvent(event);
+  return (manifest.activationEvents ?? []).some(
+    (candidate) => normalizeActivationEvent(candidate) === normalized,
+  );
+}
+
 export class KeystavePluginHost {
   static readonly MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK = 3;
   static readonly DEFAULT_ACTIVATION_TIMEOUT_MS = 5000;
@@ -119,6 +169,8 @@ export class KeystavePluginHost {
   private readonly activations = new Map<string, Promise<void>>();
   /** Consecutive faults per plugin and hook kind (`slotName`). */
   private readonly hookErrorCounts = new Map<string, Map<string, number>>();
+  /** Normalized activation events fired during this host session. */
+  private readonly firedActivationEvents = new Set<string>();
 
   private spotlightOwnerPluginId: string | null = null;
   private nextBottomDockHoldToken = 1;
@@ -133,11 +185,13 @@ export class KeystavePluginHost {
   };
   private registryVersion = 0;
 
-  // Per-snapshot memoization for the 120fps canvas loop
+  // Per-snapshot memoization for the 120fps canvas loop & workflow lint rules
   private decoratorCacheSig = "";
   private readonly decoratorCache = new Map<string, CanvasNodeDecoratorResult[]>();
   private cardChipCacheSig = "";
   private readonly cardChipCache = new Map<string, CanvasCardActionChipResult[]>();
+  private lintCacheSig = "";
+  private lintCache: ResolvedLintFinding[] = [];
 
   constructor(env: PluginHostEnvironment) {
     this.env = env;
@@ -220,10 +274,15 @@ export class KeystavePluginHost {
 
   // ── Registration & lifecycle (public) ──
 
-  /** Installs and activates bundled plugins at boot; synchronous `activate` hooks finish before this returns. */
+  /** Installs and activates eager bundled plugins at boot; deferred `activationEvents` start in `dormant`. */
   registerBuiltinPlugins(defs: KeystavePluginDefinition[]): void {
     for (const def of defs) this.install(def);
-    for (const def of defs) void this.start(def.manifest.id);
+    for (const def of defs) {
+      const rec = this.plugins.get(def.manifest.id);
+      if (rec && rec.enabled && this.hasMatchedActivationEvent(def.manifest)) {
+        void this.start(def.manifest.id);
+      }
+    }
     this.savePersistedState();
     this.notifyRegistryChanged();
   }
@@ -233,7 +292,9 @@ export class KeystavePluginHost {
     options?: { forceEnable?: boolean },
   ): Promise<InstalledPluginRecord> {
     const rec = this.install(definition, options?.forceEnable);
-    await this.start(definition.manifest.id);
+    if (rec.enabled && this.hasMatchedActivationEvent(definition.manifest)) {
+      await this.start(definition.manifest.id);
+    }
     this.savePersistedState();
     this.notifyRegistryChanged();
     return rec;
@@ -246,13 +307,81 @@ export class KeystavePluginHost {
     rec.enabled = enabled;
     if (enabled) {
       rec.error = null;
-      await this.start(pluginId);
+      if (this.hasMatchedActivationEvent(rec.definition.manifest)) {
+        await this.start(pluginId);
+      } else {
+        rec.state = "dormant";
+      }
     } else {
       this.stop(pluginId, "disabled");
     }
     this.savePersistedState(true);
     this.notifyRegistryChanged();
     return !rec.error;
+  }
+
+  private hasMatchedActivationEvent(manifest: KeystavePluginManifest): boolean {
+    if (isEagerManifest(manifest)) return true;
+    for (const event of this.firedActivationEvents) {
+      if (matchesActivationEvent(manifest, event as PluginActivationEvent)) return true;
+    }
+    return false;
+  }
+
+  private triggerActivationEventSync(event: PluginActivationEvent): {
+    syncActivatedIds: string[];
+    pending: Array<{ id: string; promise: Promise<void> }>;
+  } {
+    const normalized = normalizeActivationEvent(event) as PluginActivationEvent;
+    this.firedActivationEvents.add(normalized);
+    const activeBefore = new Set<string>();
+    for (const [id, rec] of this.plugins) {
+      if (rec.active) activeBefore.add(id);
+    }
+    const pending: Array<{ id: string; promise: Promise<void> }> = [];
+    for (const [id, rec] of this.plugins) {
+      if (!rec.enabled || rec.active) continue;
+      if (rec.state !== "dormant" && rec.state !== "standby") continue;
+      if (!matchesActivationEvent(rec.definition.manifest, normalized)) continue;
+      if (rec.state === "dormant") {
+        rec.state = "standby";
+      }
+      const promise = this.start(id);
+      if (isActivating(rec)) {
+        pending.push({ id, promise });
+      }
+    }
+    const syncActivatedIds: string[] = [];
+    for (const [id, rec] of this.plugins) {
+      if (rec.active && !activeBefore.has(id)) {
+        syncActivatedIds.push(id);
+      }
+    }
+    if (syncActivatedIds.length > 0) {
+      this.notifyRegistryChanged();
+    }
+    return { syncActivatedIds, pending };
+  }
+
+  /**
+   * Activates any enabled `dormant` (or `standby`) plugins matching `event`.
+   * Synchronous `activate` hooks complete before yielding; async ones resolve before returning.
+   */
+  async triggerActivationEvent(event: PluginActivationEvent): Promise<string[]> {
+    const { syncActivatedIds, pending } = this.triggerActivationEventSync(event);
+    if (pending.length === 0) {
+      return syncActivatedIds;
+    }
+    const activated = [...syncActivatedIds];
+    await Promise.all(
+      pending.map(async ({ id, promise }) => {
+        await promise;
+        if (this.plugins.get(id)?.active && !activated.includes(id)) {
+          activated.push(id);
+        }
+      }),
+    );
+    return activated;
   }
 
   private manifestMap(): Map<string, KeystavePluginManifest> {
@@ -283,7 +412,11 @@ export class KeystavePluginHost {
         rec.enabled = targetEnabled;
         if (targetEnabled) {
           rec.error = null;
-          await this.start(id);
+          if (this.hasMatchedActivationEvent(rec.definition.manifest)) {
+            await this.start(id);
+          } else {
+            rec.state = "dormant";
+          }
         } else {
           this.stop(id, "disabled");
         }
@@ -325,9 +458,16 @@ export class KeystavePluginHost {
   async reloadPlugin(pluginId: string): Promise<boolean> {
     const rec = this.plugins.get(pluginId);
     if (!rec) return false;
-    this.stop(pluginId, rec.enabled ? "standby" : "disabled");
+    const shouldActivate =
+      rec.enabled &&
+      (this.hasMatchedActivationEvent(rec.definition.manifest) ||
+        rec.state === "error" ||
+        rec.state === "circuit-broken");
+    this.stop(pluginId, !rec.enabled ? "disabled" : shouldActivate ? "standby" : "dormant");
     rec.error = null;
-    await this.start(pluginId);
+    if (shouldActivate) {
+      await this.start(pluginId);
+    }
     this.notifyRegistryChanged();
     return !rec.error;
   }
@@ -346,11 +486,16 @@ export class KeystavePluginHost {
         this.persistence.loadPersistedState().enabledMap[id] ??
         def.manifest.defaultEnabled ??
         true);
+    const state: PluginLifecycleState = !enabled
+      ? "disabled"
+      : this.hasMatchedActivationEvent(def.manifest)
+        ? "standby"
+        : "dormant";
     const rec: InstalledPluginRecord = {
       definition: def,
       enabled,
       active: false,
-      state: enabled ? "standby" : "disabled",
+      state,
       trustTier,
       error: null,
     };
@@ -389,7 +534,7 @@ export class KeystavePluginHost {
       }
       // Start dependencies that have not been tried yet; failed or disabled ones keep this
       // plugin in `standby`. Only yield when an activation is genuinely asynchronous.
-      if (dep.state === "standby") {
+      if (dep.state === "standby" || dep.state === "dormant") {
         const pending = this.start(depId, chain);
         if (isActivating(dep)) await pending;
       } else if (dep.state === "activating") {
@@ -572,6 +717,8 @@ export class KeystavePluginHost {
     this.registryVersion++;
     this.decoratorCache.clear();
     this.cardChipCache.clear();
+    this.lintCacheSig = "";
+    this.lintCache = [];
     this.syncDynamicDomSlots();
     this.refreshActiveDynamicPanels(true);
     this.env.onSlotsChanged?.();
@@ -641,6 +788,8 @@ export class KeystavePluginHost {
     this.registryVersion++;
     this.decoratorCache.clear();
     this.cardChipCache.clear();
+    this.lintCacheSig = "";
+    this.lintCache = [];
     this.refreshActiveDynamicPanels(true);
     this.env.onSlotsChanged?.();
   }
@@ -908,6 +1057,9 @@ export class KeystavePluginHost {
           command: ext.command.startsWith("/") ? ext.command : `/${ext.command}`,
         }),
       registerCommand: (ext) => register("command", ext),
+      registerLintRule: (ext) => register("lint.rule", ext),
+      registerSourceImporter: (ext) => register("source.importer", ext),
+      registerVaultExporter: (ext) => register("vault.exporter", ext),
     };
   }
 
@@ -1121,23 +1273,243 @@ export class KeystavePluginHost {
     }
   }
 
-  executeAgentTool(
+  evaluateLintRules(): ResolvedLintFinding[] {
+    this.triggerActivationEventSync("onLint");
+    const entries = this.slots.entries("lint.rule");
+    if (entries.length === 0) {
+      this.lintCacheSig = "";
+      this.lintCache = [];
+      return [];
+    }
+    const snap = this.env.getSnapshot();
+    const lang = this.env.getLang();
+    const sig = this.snapshotSignature(snap, lang);
+    if (this.lintCacheSig === sig) {
+      return this.lintCache;
+    }
+    const beforeRegistryVersion = this.registryVersion;
+    const findings: ResolvedLintFinding[] = [];
+    for (const { pluginId, ext } of entries) {
+      try {
+        const rawList = ext.evaluate(snap, lang);
+        if (!Array.isArray(rawList)) {
+          throw new Error(`[lint.rule] '${ext.id}' in '${pluginId}' must return an array`);
+        }
+        rawList.forEach((item, idx) => {
+          findings.push({
+            ...item,
+            pluginId,
+            ruleId: item.ruleId ?? ext.id,
+            id: item.id ?? `${pluginId}:${ext.id}:${item.code}:${item.nodeId ?? item.caseId ?? idx}`,
+          });
+        });
+        this.hookSucceeded(pluginId, "lint.rule");
+      } catch (err) {
+        this.recordHookError(pluginId, "lint.rule", err);
+      }
+    }
+    if (this.registryVersion === beforeRegistryVersion) {
+      this.lintCacheSig = sig;
+      this.lintCache = findings;
+    }
+    return findings;
+  }
+
+  listSourceImporters(): SourceImporterDescriptor[] {
+    const lang = this.env.getLang();
+    return this.slots.entries("source.importer").map(({ pluginId, ext }) => ({
+      pluginId,
+      id: ext.id,
+      label: resolveLocalizedText(ext.label, lang),
+      description: ext.description ? resolveLocalizedText(ext.description, lang) : undefined,
+      extensions: ext.extensions ? [...ext.extensions] : undefined,
+    }));
+  }
+
+  async runSourceImporter(
+    importerId: string,
+    input: SourceImporterInput,
+    options?: { writeToVault?: boolean; timeoutMs?: number },
+  ): Promise<{
+    executed: boolean;
+    pluginId?: string;
+    drafts: ImportedSourceDraft[];
+    writtenCount: number;
+    error?: string;
+  }> {
+    await this.triggerActivationEvent(`onImport:${importerId}`);
+    const entry = this.slots.map("source.importer").get(importerId);
+    if (!entry) {
+      return { executed: false, drafts: [], writtenCount: 0 };
+    }
+    if (entry.ext.accepts && !entry.ext.accepts(input)) {
+      return {
+        executed: false,
+        pluginId: entry.pluginId,
+        drafts: [],
+        writtenCount: 0,
+        error: `Source importer '${importerId}' rejected input '${input.sourceName ?? "untitled"}'`,
+      };
+    }
+    const timeoutMs = options?.timeoutMs ?? KeystavePluginHost.DEFAULT_HOOK_TIMEOUT_MS;
+    const hookRes = await this.runTimedHook(
+      entry,
+      "source.importer",
+      `Source importer '${importerId}'`,
+      timeoutMs,
+      async () => {
+        const raw = await entry.ext.importSources(
+          input,
+          this.env.getSnapshot(),
+          this.env.getLang(),
+        );
+        if (!Array.isArray(raw)) {
+          throw new Error(`Source importer '${importerId}' must return an array of drafts`);
+        }
+        return raw.map((draft): ImportedSourceDraft => {
+          if (
+            !draft ||
+            typeof draft.sourceId !== "string" ||
+            !draft.sourceId.trim() ||
+            typeof draft.content !== "string"
+          ) {
+            throw new Error(
+              `Source importer '${importerId}' produced invalid draft without sourceId/content`,
+            );
+          }
+          return {
+            ...draft,
+            sourceId: draft.sourceId.trim(),
+            title:
+              typeof draft.title === "string" && draft.title.trim()
+                ? draft.title
+                : draft.sourceId.trim(),
+          };
+        });
+      },
+    );
+    if (hookRes.error) {
+      return {
+        executed: true,
+        pluginId: entry.pluginId,
+        drafts: [],
+        writtenCount: 0,
+        error: hookRes.error,
+      };
+    }
+    const drafts = hookRes.output as ImportedSourceDraft[];
+    if (options?.writeToVault === false || drafts.length === 0) {
+      return { executed: true, pluginId: entry.pluginId, drafts, writtenCount: 0 };
+    }
+    if (!this.env.createSourceFile) {
+      return {
+        executed: true,
+        pluginId: entry.pluginId,
+        drafts,
+        writtenCount: 0,
+        error: "Host createSourceFile bridge is unavailable",
+      };
+    }
+    let writtenCount = 0;
+    try {
+      for (const draft of drafts) {
+        const ok = await this.env.createSourceFile(draft);
+        if (ok) writtenCount++;
+      }
+      return { executed: true, pluginId: entry.pluginId, drafts, writtenCount };
+    } catch (err) {
+      return {
+        executed: true,
+        pluginId: entry.pluginId,
+        drafts,
+        writtenCount,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  listVaultExporters(): VaultExporterDescriptor[] {
+    const lang = this.env.getLang();
+    return this.slots.entries("vault.exporter").map(({ pluginId, ext }) => ({
+      pluginId,
+      id: ext.id,
+      label: resolveLocalizedText(ext.label, lang),
+      description: ext.description ? resolveLocalizedText(ext.description, lang) : undefined,
+      format: ext.format,
+    }));
+  }
+
+  async runVaultExporter(
+    exporterId: string,
+    options?: Record<string, unknown>,
+    timeoutMs = KeystavePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
+  ): Promise<{
+    executed: boolean;
+    pluginId?: string;
+    artifact: ExportedVaultArtifact | null;
+    error?: string;
+  }> {
+    await this.triggerActivationEvent(`onExport:${exporterId}`);
+    const entry = this.slots.map("vault.exporter").get(exporterId);
+    if (!entry) {
+      return { executed: false, artifact: null };
+    }
+    const hookRes = await this.runTimedHook(
+      entry,
+      "vault.exporter",
+      `Vault exporter '${exporterId}'`,
+      timeoutMs,
+      async () => {
+        const res = await entry.ext.exportVault(
+          this.env.getSnapshot(),
+          this.env.getLang(),
+          options,
+        );
+        if (
+          !res ||
+          typeof res.filename !== "string" ||
+          !res.filename.trim() ||
+          typeof res.mimeType !== "string" ||
+          typeof res.content !== "string"
+        ) {
+          throw new Error(
+            `Vault exporter '${exporterId}' must return { filename, mimeType, content }`,
+          );
+        }
+        return res;
+      },
+    );
+    if (hookRes.error) {
+      return { executed: true, pluginId: entry.pluginId, artifact: null, error: hookRes.error };
+    }
+    return {
+      executed: true,
+      pluginId: entry.pluginId,
+      artifact: hookRes.output as ExportedVaultArtifact,
+    };
+  }
+
+  async executeAgentTool(
     toolName: string,
     params: Record<string, unknown> = {},
     timeoutMs = KeystavePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
   ): Promise<{ executed: boolean; pluginId?: string; output: unknown; error?: string }> {
+    await this.triggerActivationEvent(`onTool:${toolName}`);
     const entry = this.slots.map("agent.tool").get(toolName);
     return this.runTimedHook(entry, "agent.tool", `Agent tool '${toolName}'`, timeoutMs, () =>
       entry!.ext.execute(params, this.env.getSnapshot()),
     );
   }
 
-  executeSlashCommand(
+  async executeSlashCommand(
     command: string,
     args = "",
     timeoutMs = KeystavePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
   ): Promise<{ executed: boolean; pluginId?: string; output: unknown; error?: string }> {
     const target = command.trim().replace(/^\//, "").toLowerCase();
+    if (target) {
+      await this.triggerActivationEvent(`onSlashCommand:${target}`);
+    }
     const entry = target
       ? this.slots
           .entries("agent.slashCommand")
@@ -1173,6 +1545,13 @@ export class KeystavePluginHost {
   }
 
   executeCommand(commandId: string): boolean {
+    this.triggerActivationEventSync(`onCommand:${commandId}`);
+    const entry = this.slots.map("command").get(commandId);
+    return entry ? this.runCommand(entry) : false;
+  }
+
+  async executeCommandAsync(commandId: string): Promise<boolean> {
+    await this.triggerActivationEvent(`onCommand:${commandId}`);
     const entry = this.slots.map("command").get(commandId);
     return entry ? this.runCommand(entry) : false;
   }
@@ -1207,6 +1586,15 @@ export class KeystavePluginHost {
     tabId: string,
     event: "open" | "activate" | "close",
   ): void {
+    if (event === "open" || event === "activate") {
+      const triggerEvent: PluginActivationEvent =
+        slot === "sidebar.tab"
+          ? `onSidebarTab:${tabId}`
+          : slot === "bottomDock.tab"
+            ? `onBottomDockTab:${tabId}`
+            : `onRightDrawerTab:${tabId}`;
+      this.triggerActivationEventSync(triggerEvent);
+    }
     const entry = this.slots.map(slot).get(tabId) as
       | SlotEntry<{ onOpen?: () => void; onActivate?: () => void; onClose?: () => void }>
       | undefined;
@@ -1228,6 +1616,8 @@ export class KeystavePluginHost {
     if (force) {
       this.decoratorCache.clear();
       this.cardChipCache.clear();
+      this.lintCacheSig = "";
+      this.lintCache = [];
     }
     this.domMounter.refreshActiveDynamicPanels(force);
   }

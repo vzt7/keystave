@@ -160,9 +160,60 @@ function ensureOpenTargetPortalEl(): HTMLElement {
     portal.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const targetBtn = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
-        "[data-open-target-id], [data-action]",
+        "[data-open-target-id], [data-action], [data-plugin-exporter-id]",
       );
       if (!targetBtn) return;
+
+      const exporterId = targetBtn.dataset.pluginExporterId;
+      if (exporterId) {
+        closeOpenTargetMenu();
+        if (!wb.pluginHost || wb.SNAP?.has_active_project === false) {
+          showToast(t("top.noActiveProject"), "INFO");
+          return;
+        }
+        void wb.pluginHost.runVaultExporter(exporterId).then(async (res) => {
+          if (res.error || !res.artifact) {
+            showToast(
+              res.error || (wb.currentLang === "zh" ? "插件导出失败" : "Plugin export failed"),
+              "ERROR",
+            );
+            return;
+          }
+          const copied = await copyTextToClipboard(res.artifact.content);
+          if (
+            typeof document !== "undefined" &&
+            typeof Blob !== "undefined" &&
+            typeof URL !== "undefined" &&
+            typeof URL.createObjectURL === "function"
+          ) {
+            try {
+              const blob = new Blob([res.artifact.content], { type: res.artifact.mimeType });
+              const href = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = href;
+              a.download = res.artifact.filename;
+              a.style.display = "none";
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(href), 1000);
+            } catch {
+              // Webview download fallback: clipboard copy above already succeeded when supported.
+            }
+          }
+          showToast(
+            wb.currentLang === "zh"
+              ? copied
+                ? `已导出并复制 ${res.artifact.filename}`
+                : `已生成导出 ${res.artifact.filename}`
+              : copied
+                ? `Exported & copied ${res.artifact.filename}`
+                : `Exported ${res.artifact.filename}`,
+            "EXPORT",
+          );
+        });
+        return;
+      }
 
       const action = targetBtn.dataset.action;
       if (action === "copy-path") {
@@ -220,11 +271,28 @@ function renderOpenTargetPortalContents(portal: HTMLElement): void {
     })
     .join("");
 
+  const exporters = wb.pluginHost?.listVaultExporters() ?? [];
+  const exporterSection =
+    exporters.length > 0
+      ? `<div class="ks-open-target-sep"></div><div class="ks-open-target-group-label">${escapeHtml(
+          wb.currentLang === "zh" ? "插件导出" : "Plugin Exporters",
+        )}</div>${exporters
+          .map(
+            (exp) =>
+              `<button type="button" class="ks-cs-option ks-open-target-option" data-plugin-exporter-id="${escapeHtml(
+                exp.id,
+              )}" role="menuitem"><span class="ks-open-target-option-left"><span class="ks-open-target-option-icon" aria-hidden="true">${Icons.fileText}</span><span class="ks-cs-option-label">${escapeHtml(
+                exp.label,
+              )}</span></span></button>`,
+          )
+          .join("")}`
+      : "";
+
   const copyFooter = `<div class="ks-open-target-sep"></div><button type="button" class="ks-cs-option ks-open-target-option" data-action="copy-path" role="menuitem"><span class="ks-open-target-option-left"><span class="ks-open-target-option-icon" aria-hidden="true">${Icons.copy}</span><span class="ks-cs-option-label">${escapeHtml(
     t("top.copyProjectPath"),
   )}</span></span></button>`;
 
-  portal.innerHTML = `${groupHtml}${copyFooter}`;
+  portal.innerHTML = `${groupHtml}${exporterSection}${copyFooter}`;
 }
 
 export function syncOpenTargetPrimaryButton(): void {

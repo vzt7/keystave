@@ -41,7 +41,10 @@ export type PluginSlotKind =
   | "editor.headerAction"
   | "agent.tool"
   | "agent.slashCommand"
-  | "command";
+  | "command"
+  | "lint.rule"
+  | "source.importer"
+  | "vault.exporter";
 
 /**
  * Plugins are bundled, in-process modules: `builtin` ones cannot be disabled, `official` ones can.
@@ -50,11 +53,13 @@ export type PluginSlotKind =
 export type PluginTrustTier = "builtin" | "official";
 
 /**
- * `standby`: enabled but waiting for a dependency to become active (re-activates automatically).
+ * `dormant`: enabled with declarative `activationEvents`, awaiting a matching on-demand trigger.
+ * `standby`: enabled (and triggered/eager) but waiting for a dependency to become active.
  * `error`: activation failed. `circuit-broken`: torn down after repeated hook faults.
  */
 export type PluginLifecycleState =
   | "disabled"
+  | "dormant"
   | "standby"
   | "activating"
   | "active"
@@ -92,6 +97,20 @@ export interface PluginSettingFieldSpec {
   options?: Array<{ value: string; label: string | { zh: string; en: string } }>;
 }
 
+export type PluginActivationEvent =
+  | "*"
+  | "onStartup"
+  | `onCommand:${string}`
+  | `onSlashCommand:${string}`
+  | `onTool:${string}`
+  | `onCanvasView:${string}`
+  | `onSidebarTab:${string}`
+  | `onBottomDockTab:${string}`
+  | `onRightDrawerTab:${string}`
+  | "onLint"
+  | `onImport:${string}`
+  | `onExport:${string}`;
+
 export interface KeystavePluginManifest {
   /** Globally unique plugin ID (e.g. `ext.risk-radar`) */
   id: string;
@@ -104,6 +123,8 @@ export interface KeystavePluginManifest {
   trustTier?: PluginTrustTier;
   /** Every slot the plugin registers; registering an undeclared slot fails activation */
   slots: PluginSlotKind[];
+  /** Optional declarative activation triggers (`*`/`onStartup` or omitted = eager at boot). */
+  activationEvents?: PluginActivationEvent[];
   /** Optional list of required plugin IDs that must be active before this plugin activates */
   dependencies?: string[];
   /** Optional declarative settings schema rendered in `#settings-pane-plugins` and accessed via `ctx.settings` */
@@ -566,6 +587,71 @@ export interface CommandExtension {
   run: () => void;
 }
 
+export interface LintRuleFinding {
+  id?: string;
+  ruleId?: string;
+  pluginId?: string;
+  code: string;
+  severity: "info" | "warn" | "error";
+  nodeId?: string;
+  caseId?: string;
+  message: string;
+}
+
+export interface LintRuleExtension {
+  id: string;
+  title: string | { zh: string; en: string };
+  description?: string | { zh: string; en: string };
+  evaluate: (snapshot: WorkbenchSnapshot, lang: "zh" | "en") => LintRuleFinding[];
+}
+
+export interface SourceImporterInput {
+  sourceName?: string;
+  mimeType?: string;
+  content: string;
+  targetDir?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ImportedSourceDraft {
+  sourceId: string;
+  title: string;
+  content: string;
+  parentDir?: string;
+  linkedCaseId?: string;
+}
+
+export interface SourceImporterExtension {
+  id: string;
+  label: string | { zh: string; en: string };
+  description?: string | { zh: string; en: string };
+  extensions?: string[];
+  accepts?: (input: SourceImporterInput) => boolean;
+  importSources: (
+    input: SourceImporterInput,
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+  ) => Promise<ImportedSourceDraft[]> | ImportedSourceDraft[];
+}
+
+export interface ExportedVaultArtifact {
+  filename: string;
+  mimeType: string;
+  content: string;
+}
+
+export interface VaultExporterExtension {
+  id: string;
+  label: string | { zh: string; en: string };
+  description?: string | { zh: string; en: string };
+  format: "markdown" | "json" | "csv" | (string & {});
+  exportVault: (
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+    options?: Record<string, unknown>,
+  ) => Promise<ExportedVaultArtifact> | ExportedVaultArtifact;
+}
+
 export interface PluginSlotTypeMap {
   "sidebar.tab": SidebarTabExtension;
   "sidebar.headerAction": SidebarHeaderActionSpec;
@@ -583,6 +669,9 @@ export interface PluginSlotTypeMap {
   "agent.tool": AgentToolExtension;
   "agent.slashCommand": AgentSlashCommandExtension;
   command: CommandExtension;
+  "lint.rule": LintRuleExtension;
+  "source.importer": SourceImporterExtension;
+  "vault.exporter": VaultExporterExtension;
 }
 
 // ── 1.6 Bidirectional Bridges (`CanvasBridge`, `EditorBridge`, `AgentBridge`, `VaultBridge`, `UiPrimitiveFactory`) ──
@@ -780,6 +869,9 @@ export interface PluginContext {
   registerAgentTool(ext: AgentToolExtension): Disposable;
   registerSlashCommand(ext: AgentSlashCommandExtension): Disposable;
   registerCommand(ext: CommandExtension): Disposable;
+  registerLintRule(ext: LintRuleExtension): Disposable;
+  registerSourceImporter(ext: SourceImporterExtension): Disposable;
+  registerVaultExporter(ext: VaultExporterExtension): Disposable;
 }
 
 export interface KeystavePluginDefinition {
@@ -868,6 +960,8 @@ export interface PluginHostEnvironment {
   closePluginModals?: (pluginId: string) => void;
   /** Optional host-backed persistence adapter (`plugins.json` + `.keystave/plugin-state.json`). */
   persistenceBackend?: PluginPersistenceBackend;
+  /** Optional host bridge used by `runSourceImporter` when writing drafts to `sources/`. */
+  createSourceFile?: (draft: ImportedSourceDraft) => Promise<boolean>;
   onSlotsChanged?: () => void;
   /** Called whenever a registered `canvas.view` extension is disposed (plugin stop, reload, or circuit-break). */
   onCanvasViewUnregistered?: (viewId: string) => void;

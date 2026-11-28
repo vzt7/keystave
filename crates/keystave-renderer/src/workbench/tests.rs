@@ -1,0 +1,360 @@
+use super::types::retained_api_key;
+use super::*;
+use keystave_core::RouterSection;
+
+fn router(provider: &str, base_url: &str, api_key: &str) -> RouterSection {
+    RouterSection {
+        enabled: true,
+        provider: provider.into(),
+        base_url: base_url.into(),
+        api_key: api_key.into(),
+        ..RouterSection::default()
+    }
+}
+
+#[test]
+fn router_view_masks_the_key() {
+    let view = ByokRouterView::from(&router(
+        "openai",
+        "https://api.openai.com/v1",
+        "sk-live-AbCd\"<>9z",
+    ));
+    assert!(view.api_key_set);
+    // Last four characters, minus anything that is not a plain key character.
+    assert_eq!(view.api_key_hint, "••••9z");
+    let json = serde_json::to_string(&view).expect("json");
+    assert!(!json.contains("sk-live"));
+    assert!(!json.contains("\"api_key\""));
+
+    assert!(view.api_key_available);
+
+    let empty = ByokRouterView::from(&router("ollama", "http://127.0.0.1:11434/v1", ""));
+    assert!(!empty.api_key_set);
+    assert!(!empty.api_key_available);
+
+    // An `api_key_env` variable that is set makes a key available without storing it.
+    let env_only = RouterSection {
+        api_key_env: "PATH".into(),
+        ..router("anthropic", "https://api.anthropic.com", "")
+    };
+    let env_view = ByokRouterView::from(&env_only);
+    assert!(!env_view.api_key_set && env_view.api_key_available);
+    assert_eq!(empty.api_key_hint, "");
+}
+
+#[test]
+fn stored_key_only_survives_an_unchanged_endpoint() {
+    let existing = router("openai", "https://api.openai.com/v1", "sk-keep");
+    assert_eq!(
+        retained_api_key(&existing, "openai", "https://api.openai.com/v1", None),
+        "sk-keep"
+    );
+    assert_eq!(
+        retained_api_key(&existing, "openai", "https://proxy.example/v1", None),
+        ""
+    );
+    assert_eq!(
+        retained_api_key(&existing, "anthropic", "https://api.openai.com/v1", None),
+        ""
+    );
+    // The settings UI normalizes gateway ids (ollama, magpie, ...) to `openai-compatible`.
+    let gateway = router("magpie", "http://127.0.0.1:3425/v1", "sk-gateway");
+    assert_eq!(
+        retained_api_key(
+            &gateway,
+            "openai-compatible",
+            "http://127.0.0.1:3425/v1",
+            None
+        ),
+        "sk-gateway"
+    );
+    assert_eq!(
+        retained_api_key(
+            &existing,
+            "openai",
+            "https://api.openai.com/v1",
+            Some(" sk-new ")
+        ),
+        "sk-new"
+    );
+    assert_eq!(
+        retained_api_key(&existing, "openai", "https://api.openai.com/v1", Some("")),
+        ""
+    );
+}
+
+#[test]
+fn draft_config_only_reuses_the_stored_key_for_its_endpoint() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let vault = Vault::init(tmp.path()).expect("vault");
+    let mut wb = WorkbenchController::new(vault, 320, 240).expect("controller");
+    wb.configure_byok_provider(
+        "global",
+        false,
+        true,
+        "openai",
+        "gpt-4.1",
+        vec!["gpt-4.1".into()],
+        "https://api.openai.com/v1",
+        Some("sk-stored"),
+    )
+    .expect("configure");
+
+    let same = wb.draft_router_config("global", "openai", "https://api.openai.com/v1", None);
+    assert_eq!(same.api_key, "sk-stored");
+    let blank = wb.draft_router_config("global", "openai", "https://api.openai.com/v1", Some(" "));
+    assert_eq!(blank.api_key, "sk-stored");
+    let moved = wb.draft_router_config("global", "openai", "https://evil.example/v1", None);
+    assert_eq!(moved.api_key, "");
+    let typed = wb.draft_router_config(
+        "global",
+        "anthropic",
+        "https://api.anthropic.com",
+        Some("sk-typed"),
+    );
+    assert_eq!(typed.api_key, "sk-typed");
+    assert_eq!(typed.provider, "anthropic");
+}
+
+#[test]
+fn snapshot_never_serializes_the_secret() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let vault = Vault::init(tmp.path()).expect("vault");
+    let mut wb = WorkbenchController::new(vault, 320, 240).expect("controller");
+    wb.configure_byok_provider(
+        "global",
+        false,
+        true,
+        "openai",
+        "gpt-test",
+        vec![],
+        "https://api.openai.com/v1",
+        Some("sk-top-secret-1234"),
+    )
+    .expect("configure");
+    let snap = serde_json::to_string(&wb.snapshot_state().expect("snapshot")).expect("json");
+    assert!(!snap.contains("sk-top-secret"));
+    assert_eq!(wb.effective_router_config().api_key, "sk-top-secret-1234");
+
+    // Saving again without a key keeps it for the same endpoint.
+    wb.configure_byok_provider(
+        "global",
+        false,
+        true,
+        "openai",
+        "gpt-other",
+        vec![],
+        "https://api.openai.com/v1",
+        None,
+    )
+    .expect("reconfigure");
+    assert_eq!(wb.effective_router_config().api_key, "sk-top-secret-1234");
+    assert!(wb.resolve_byok_snapshot().effective_config.api_key_set);
+}
+
+#[test]
+fn empty_workspace_and_three_state_mount_and_explorer_ops() {
+    let ws = tempfile::tempdir().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let mut wb = WorkbenchController::new_with_home(ks_home.clone(), None, 640, 360)
+        .expect("empty workbench");
+    let empty_snap = wb.snapshot_state().expect("empty snapshot");
+    assert!(!empty_snap.has_active_project);
+    assert_eq!(empty_snap.active_project_id, "");
+    assert!(empty_snap.projects.is_empty());
+
+    // State 2: Directory with existing nested notes -> no starter `01-kickoff.md` generated!
+    let existing_notes_dir = ws.path().join("research-notes");
+    fs::create_dir_all(existing_notes_dir.join("literature/2026")).expect("mkdir");
+    fs::create_dir_all(existing_notes_dir.join("empty-drafts")).expect("mkdir empty");
+    fs::write(
+        existing_notes_dir.join("literature/2026/paper-a.md"),
+        "# Paper A\n\nKey findings on distributed WAL.",
+    )
+    .expect("write note");
+
+    let insp = wb
+        .inspect_project_directory(&existing_notes_dir)
+        .expect("inspect");
+    assert!(!insp.has_keystave_dir);
+    assert_eq!(insp.existing_source_count, 1);
+
+    let mounted = wb
+        .open_or_init_project_directory(
+            &existing_notes_dir,
+            Some("Research Notes"),
+            Some("knowledge_inquiry"),
+            Some("Existing Obsidian notes"),
+        )
+        .expect("mount existing notes");
+    assert!(mounted.has_active_project);
+    let research_pid = mounted.active_project_id.clone();
+    assert!(
+        research_pid.starts_with("research-notes-")
+            && research_pid.len() == "research-notes-".len() + 6,
+        "expected research-notes-<6hex>, got {research_pid}"
+    );
+    assert!(
+        !existing_notes_dir
+            .join(".keystave/cases/01-kickoff.md")
+            .exists(),
+        "existing notes folder must NOT generate a starter case"
+    );
+    assert!(mounted.source_dirs.contains(&"empty-drafts".to_string()));
+    assert!(mounted.source_dirs.contains(&"literature/2026".to_string()));
+    assert_eq!(
+        mounted.active_file_path,
+        "sources/literature/2026/paper-a.md"
+    );
+
+    // Extract a node citing the nested source, then move the folder and verify citation rewrite!
+    let extracted = wb
+        .extract_from_source_to_case(
+            Some("sources/literature/2026/paper-a.md".to_string()),
+            Some("wal-review".to_string()),
+            Some("Distributed WAL batching cuts fsync tail latency".to_string()),
+            Some("L1-L3".to_string()),
+        )
+        .expect("extract");
+    assert_eq!(extracted.active_file_path, "cases/wal-review.md");
+
+    wb.create_source_directory("archive")
+        .expect("mkdir archive");
+    let moved = wb
+        .move_source_entry("sources/literature", "sources/archive/literature")
+        .expect("move dir");
+    assert!(moved
+        .vault_files
+        .iter()
+        .any(|f| f.rel_path == "sources/archive/literature/2026/paper-a.md"));
+    let case_md = fs::read_to_string(existing_notes_dir.join(".keystave/cases/wal-review.md"))
+        .expect("read case");
+    assert!(
+        case_md.contains("@source: sources/archive/literature/2026/paper-a.md#L1-L3"),
+        "folder move must rewrite @source citations:\n{case_md}"
+    );
+
+    // State 3: Empty directory -> generates mode-matched `01-kickoff.md`!
+    let blank_dir = ws.path().join("fresh-project");
+    fs::create_dir_all(&blank_dir).expect("mkdir blank");
+    let fresh_snap = wb
+        .open_or_init_project_directory(
+            &blank_dir,
+            Some("Fresh Project"),
+            Some("adr_architect"),
+            None,
+        )
+        .expect("init empty dir");
+    let fresh_pid = fresh_snap.active_project_id.clone();
+    assert!(
+        fresh_pid.starts_with("fresh-project-") && fresh_pid.len() == "fresh-project-".len() + 6,
+        "expected fresh-project-<6hex>, got {fresh_pid}"
+    );
+    assert!(blank_dir.join(".keystave/cases/01-kickoff.md").is_file());
+
+    // Remove from registry keeps disk files intact!
+    let after_remove = wb
+        .remove_project_from_registry(&fresh_pid)
+        .expect("remove from registry");
+    assert_eq!(after_remove.active_project_id, research_pid);
+    assert!(blank_dir.join(".keystave/cases/01-kickoff.md").is_file());
+}
+
+#[test]
+fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
+    let ws = tempfile::tempdir().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let proj_dir = ws.path().join("cloud-synced-notes");
+    fs::create_dir_all(&proj_dir).expect("mkdir proj");
+
+    let mut wb = WorkbenchController::new_with_home(ks_home.clone(), None, 640, 360)
+        .expect("empty workbench");
+    wb.open_or_init_project_directory(&proj_dir, Some("Cloud Notes"), Some("universal_core"), None)
+        .expect("init project");
+
+    // Pre-create a world-readable `0644` config.toml in `ks_home` to prove atomic `0600` tightening.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let cfg_path = ks_home.join("config.toml");
+        fs::write(&cfg_path, "").expect("seed loose config");
+        fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o644)).expect("set loose perms");
+    }
+
+    wb.configure_byok_provider(
+        "global",
+        false,
+        true,
+        "openai",
+        "gpt-4.1",
+        vec!["gpt-4.1".into()],
+        "https://api.openai.com/v1",
+        Some("sk-global-secret-9999"),
+    )
+    .expect("configure global");
+
+    let proj_cfg_after_global =
+        fs::read_to_string(proj_dir.join(".keystave/config.toml")).expect("read proj config");
+    assert!(
+        !proj_cfg_after_global.contains("sk-global-secret-9999"),
+        "global BYOK key must never be copied into <project_dir>/.keystave/config.toml"
+    );
+    assert_eq!(
+        wb.effective_router_config().api_key,
+        "sk-global-secret-9999"
+    );
+
+    wb.configure_byok_provider(
+        "project",
+        true,
+        true,
+        "anthropic",
+        "claude-sonnet-4-20250514",
+        vec!["claude-sonnet-4-20250514".into()],
+        "https://api.anthropic.com",
+        Some("sk-proj-secret-7777"),
+    )
+    .expect("configure project override");
+
+    let proj_cfg_after_override =
+        fs::read_to_string(proj_dir.join(".keystave/config.toml")).expect("read proj config");
+    assert!(
+        !proj_cfg_after_override.contains("sk-proj-secret-7777"),
+        "per-project BYOK key must never be written into <project_dir>/.keystave/config.toml"
+    );
+    assert!(proj_cfg_after_override.contains("claude-sonnet-4-20250514"));
+    assert_eq!(wb.effective_router_config().api_key, "sk-proj-secret-7777");
+    assert_eq!(
+        wb.draft_router_config("project", "anthropic", "https://api.anthropic.com", None)
+            .api_key,
+        "sk-proj-secret-7777"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let home_mode = fs::metadata(&ks_home)
+            .expect("home meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(home_mode, 0o700, "ks_home must be owner-only 0700");
+        for name in ["config.toml", "projects.json"] {
+            let fmode = fs::metadata(ks_home.join(name))
+                .expect("file meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(fmode, 0o600, "{name} must be owner-only 0600");
+        }
+        let proj_cfg_mode = fs::metadata(proj_dir.join(".keystave/config.toml"))
+            .expect("proj cfg meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            proj_cfg_mode, 0o600,
+            "project config.toml must also be 0600"
+        );
+    }
+}

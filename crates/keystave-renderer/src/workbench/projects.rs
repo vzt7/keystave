@@ -1,0 +1,343 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::{bail, Result};
+use keystave_core::{
+    is_initialized_vault_dir, read_project_summary, read_registered_projects_in_home,
+    register_project_in_home, relocate_project_in_home, remove_project_from_home,
+    resolve_project_root_in_home, resolve_vault_project_id_from_root,
+    sanitize_project_slug as sanitize_slug, scan_source_tree, write_mcp_tray_config_in_home,
+    ModeSchema, Vault,
+};
+
+use super::helpers::{
+    default_active_file, empty_scene_layout, is_forbidden_ks_config_dir,
+    render_starter_kickoff_case_md, same_path, write_project_meta_json,
+};
+use super::types::{ProjectDirectoryInspection, WorkbenchHudSnapshot};
+use super::WorkbenchController;
+
+impl WorkbenchController {
+    /// Inspects a directory chosen in the native OS folder picker so the HUD can auto-adapt:
+    /// 1. Already registered -> switch directly.
+    /// 2. Existing `.keystave/` -> mount directly without overwriting.
+    /// 3. Existing notes (no `.keystave/`) -> configure name/mode, init without starter case.
+    /// 4. Empty directory -> configure name/mode, init with mode-matched starter case.
+    pub fn inspect_project_directory(&self, raw_path: &Path) -> Result<ProjectDirectoryInspection> {
+        let trimmed = raw_path.as_os_str().to_string_lossy();
+        if trimmed.trim().is_empty() {
+            bail!("Project directory path cannot be empty");
+        }
+        let resolved = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
+        if is_forbidden_ks_config_dir(&self.home_dir, &resolved) {
+            bail!(
+                "Cannot open `.keystave` internal configuration folder `{}` as a project directory",
+                resolved.display()
+            );
+        }
+        let exists = resolved.exists();
+        let is_dir = resolved.is_dir();
+        let resolved_str = resolved.to_string_lossy().into_owned();
+        let entries = read_registered_projects_in_home(&self.home_dir);
+        let already_registered_project_id = entries
+            .iter()
+            .find(|e| same_path(Path::new(&e.path), &resolved))
+            .map(|e| e.project_id.clone());
+        let has_keystave_dir = is_dir && is_initialized_vault_dir(&resolved);
+        let existing_source_count = if is_dir {
+            scan_source_tree(&resolved)
+                .map(|scan| scan.files.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let folder_name = resolved
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("project");
+        let fallback_slug = sanitize_slug(folder_name, "proj");
+        let existing_meta =
+            has_keystave_dir.then(|| read_project_summary(&resolved, &fallback_slug, folder_name));
+        let suggested_name = existing_meta
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| folder_name.to_string());
+
+        let existing_agent_rule_files = if is_dir {
+            ["AGENTS.md", "CLAUDE.md", ".cursor/rules/keystave.mdc"]
+                .into_iter()
+                .filter(|rel| resolved.join(rel).is_file())
+                .map(str::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Ok(ProjectDirectoryInspection {
+            path: resolved_str,
+            exists,
+            is_dir,
+            already_registered_project_id,
+            has_keystave_dir,
+            existing_source_count,
+            suggested_name,
+            existing_meta,
+            existing_agent_rule_files,
+        })
+    }
+
+    /// Mounts an existing `.keystave/` directory or initializes `<raw_path>/.keystave/` in-place
+    /// with 3-state auto-adaptation (existing `.keystave/`, existing notes folder without starter
+    /// case, or empty folder with a mode-matched `01-kickoff.md` starter case), registers it in
+    /// `projects.json`, and activates it.
+    pub fn open_or_init_project_directory(
+        &mut self,
+        raw_path: &Path,
+        name: Option<&str>,
+        mode: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        if raw_path.as_os_str().is_empty() {
+            bail!("Project directory path cannot be empty");
+        }
+        if raw_path.exists() && !raw_path.is_dir() {
+            bail!("Selected path is not a directory: {}", raw_path.display());
+        }
+        let candidate_check = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
+        if is_forbidden_ks_config_dir(&self.home_dir, &candidate_check) {
+            bail!(
+                "Cannot initialize `.keystave` internal configuration folder `{}` as a project directory",
+                candidate_check.display()
+            );
+        }
+
+        if is_initialized_vault_dir(&candidate_check) {
+            if let Some(m) = mode.map(str::trim).filter(|s| !s.is_empty()) {
+                ModeSchema::require_known_with_home(&candidate_check, Some(&self.home_dir), m)?;
+            }
+            let mut next_vault = Vault::open(&candidate_check)?;
+            let target_root = next_vault.root().to_path_buf();
+            let meta_path = target_root.join(".keystave").join("project.json");
+            if !meta_path.is_file() {
+                let folder_name = target_root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("project");
+                let pid = read_registered_projects_in_home(&self.home_dir)
+                    .into_iter()
+                    .find(|e| same_path(Path::new(&e.path), &target_root))
+                    .map(|e| e.project_id)
+                    .unwrap_or_else(|| keystave_core::generate_unique_project_id(folder_name));
+                let display_name = name
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(folder_name);
+                let resolved_mode = mode
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| next_vault.config().vault.default_mode.as_str());
+                let desc = description.map(str::trim).unwrap_or("");
+                write_project_meta_json(&target_root, &pid, display_name, resolved_mode, desc)?;
+            }
+            let _ = next_vault.sync_all();
+            let summary = register_project_in_home(&self.home_dir, &target_root)?;
+            return self.activate_opened_vault(summary.project_id, next_vault);
+        }
+
+        // Uninitialized folder: validate mode BEFORE creating any directory or `.keystave/` files.
+        let valid_mode = mode
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("decision_os");
+        ModeSchema::require_builtin_or_home(valid_mode, Some(&self.home_dir))?;
+
+        fs::create_dir_all(raw_path)?;
+        let target_root = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
+        if is_forbidden_ks_config_dir(&self.home_dir, &target_root) {
+            bail!(
+                "Cannot initialize `.keystave` internal configuration folder `{}` as a project directory",
+                target_root.display()
+            );
+        }
+
+        let existing_scan = scan_source_tree(&target_root)?;
+        let has_existing_sources = !existing_scan.files.is_empty();
+
+        let _ = Vault::init_bare(&target_root)?;
+        let _ = Vault::snapshot_mode_if_missing_with_home(
+            &target_root,
+            valid_mode,
+            Some(&self.home_dir),
+        );
+        // Persist chosen `default_mode` in `<target_root>/.keystave/config.toml` as well as `project.json`.
+        let _ = Vault::write_default_mode_to_root(&target_root, valid_mode);
+
+        let folder_name = target_root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("project");
+        let project_id = read_registered_projects_in_home(&self.home_dir)
+            .into_iter()
+            .find(|e| same_path(Path::new(&e.path), &target_root))
+            .map(|e| e.project_id)
+            .unwrap_or_else(|| keystave_core::generate_unique_project_id(folder_name));
+        let display_name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(folder_name);
+        let desc = description.map(str::trim).unwrap_or("");
+        write_project_meta_json(&target_root, &project_id, display_name, valid_mode, desc)?;
+
+        let mut next_vault = Vault::open(&target_root)?;
+        if !has_existing_sources {
+            let starter_case = target_root
+                .join(".keystave")
+                .join("cases")
+                .join("01-kickoff.md");
+            if !starter_case.exists() {
+                let md = render_starter_kickoff_case_md(display_name, valid_mode, desc);
+                fs::write(&starter_case, md.as_bytes())?;
+                let _ = next_vault.sync_file(&starter_case);
+            }
+        }
+        let _ = next_vault.sync_all();
+
+        let summary = register_project_in_home(&self.home_dir, &target_root)?;
+        self.activate_opened_vault(summary.project_id, next_vault)
+    }
+
+    pub(super) fn activate_opened_vault(
+        &mut self,
+        project_id: String,
+        mut next_vault: Vault,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let next_scene = next_vault.compute_layout(self.show_what_if_overlay, true)?;
+        let default_file = default_active_file(&next_vault);
+
+        self.active_project_id = project_id;
+        self.vault = Some(next_vault);
+        self.current_scene = next_scene;
+        self.active_branch_id = "main".to_string();
+        self.active_file_path = default_file;
+        self.view.set_scrubber_timestamp(None);
+        self.view.set_highlighted_entity(None);
+        self.last_safety_sync = Instant::now();
+        let _ = write_mcp_tray_config_in_home(
+            &self.home_dir,
+            &self.mcp_project_scope,
+            Some(&self.active_project_id),
+            &self.tray_icon_status_mode,
+            self.tray_menu_show_status,
+        );
+        self.reload_canvas_themes();
+        self.bump_all_revisions();
+        self.snapshot_state()
+    }
+
+    /// IPC 11: Switches the active Project in `projects.json` and reloads its Vault and SceneLayout.
+    /// Never creates a ghost directory when a project's folder was moved or deleted (`path_missing`).
+    pub fn switch_project(&mut self, project_id: &str) -> Result<WorkbenchHudSnapshot> {
+        let trimmed = project_id.trim();
+        if trimmed.is_empty() {
+            bail!("project_id cannot be empty");
+        }
+        let entries = read_registered_projects_in_home(&self.home_dir);
+        let resolved_target =
+            resolve_project_root_in_home(&self.home_dir, trimmed, self.active_project_root())
+                .or_else(|| {
+                    (trimmed == "default")
+                        .then(|| entries.first().map(|e| PathBuf::from(&e.path)))
+                        .flatten()
+                });
+        let Some(target_root) = resolved_target else {
+            bail!("Unknown project `{trimmed}`");
+        };
+        if !is_initialized_vault_dir(&target_root) {
+            bail!(
+                "Project directory `{}` is missing or moved. Relocate the directory or remove it from the project list.",
+                target_root.display()
+            );
+        }
+
+        let mut next_vault = Vault::open(&target_root)?;
+        let _ = next_vault.sync_all();
+        let summary_id = entries
+            .iter()
+            .find(|e| same_path(Path::new(&e.path), next_vault.root()))
+            .map(|e| e.project_id.clone())
+            .unwrap_or_else(|| resolve_vault_project_id_from_root(next_vault.root()));
+        self.activate_opened_vault(summary_id, next_vault)
+    }
+
+    /// Updates a moved project's directory path in `projects.json` and activates it when selected.
+    pub fn relocate_project_directory(
+        &mut self,
+        project_id: &str,
+        new_path: &Path,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let summary = relocate_project_in_home(&self.home_dir, project_id.trim(), new_path)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        if self.active_project_id == summary.project_id || self.vault.is_none() {
+            return self.switch_project(&summary.project_id);
+        }
+        self.revisions.config += 1;
+        self.revisions.files += 1;
+        self.revisions.tray += 1;
+        self.snapshot_state()
+    }
+
+    /// Removes `project_id` from `projects.json` without deleting any files on disk. When the
+    /// active project is removed, switches to the next available project or enters the empty
+    /// workspace onboarding state.
+    pub fn remove_project_from_registry(
+        &mut self,
+        project_id: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let trimmed = project_id.trim();
+        remove_project_from_home(&self.home_dir, trimmed).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if self.mcp_project_scope == trimmed {
+            self.mcp_project_scope = "all".to_string();
+        }
+        if self.active_project_id == trimmed {
+            let remaining = read_registered_projects_in_home(&self.home_dir);
+            if let Some(next_valid) = remaining
+                .iter()
+                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+            {
+                let next_id = next_valid.project_id.clone();
+                return self.switch_project(&next_id);
+            }
+            self.vault = None;
+            self.active_project_id.clear();
+            self.active_file_path.clear();
+            self.active_branch_id = "main".to_string();
+            self.current_scene = empty_scene_layout();
+            self.view.set_scrubber_timestamp(None);
+            self.view.set_highlighted_entity(None);
+            let _ = write_mcp_tray_config_in_home(
+                &self.home_dir,
+                &self.mcp_project_scope,
+                Some(""),
+                &self.tray_icon_status_mode,
+                self.tray_menu_show_status,
+            );
+            self.reload_canvas_themes();
+            self.bump_all_revisions();
+            return self.snapshot_state();
+        }
+
+        let _ = write_mcp_tray_config_in_home(
+            &self.home_dir,
+            &self.mcp_project_scope,
+            Some(&self.active_project_id),
+            &self.tray_icon_status_mode,
+            self.tray_menu_show_status,
+        );
+        self.revisions.config += 1;
+        self.revisions.files += 1;
+        self.revisions.tray += 1;
+        self.snapshot_state()
+    }
+}

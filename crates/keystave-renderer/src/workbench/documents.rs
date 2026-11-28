@@ -1,0 +1,1045 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use anyhow::{bail, Context, Result};
+use keystave_core::{
+    local_today, read_project_summary, InvalidateRequest, RevalidateRequest, UpsertCaseRequest,
+    UpsertNodeInput, Vault,
+};
+
+use super::helpers::{
+    build_safe_source_rel_path, copy_external_entry_filtered, default_active_file,
+    extract_title_from_md, list_markdown_files_and_dirs_in_vault, move_path_to_trash,
+    normalize_rel_path_slashes, same_path,
+};
+use super::types::{
+    CmdKDumpResult, LiveGrowthTelemetry, UndoRefreshResult, WorkbenchHudSnapshot, INBOX_CASE_ID,
+};
+use super::WorkbenchController;
+
+impl WorkbenchController {
+    /// The case id of the document open in the editor, when it is a case.
+    pub(super) fn open_case_id(&self) -> Option<String> {
+        self.active_file_path
+            .strip_prefix("cases/")
+            .and_then(|rel| Path::new(rel).file_stem())
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The vault's first case, if it has any.
+    pub(super) fn first_case_id(&self) -> Option<String> {
+        self.vault
+            .as_ref()?
+            .overview()
+            .ok()
+            .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
+    }
+
+    /// The case a write targets when its caller names none: the open case, else the vault's
+    /// first case, else [`INBOX_CASE_ID`] (which the write creates).
+    pub(super) fn implicit_target_case(&self) -> String {
+        self.open_case_id()
+            .or_else(|| self.first_case_id())
+            .unwrap_or_else(|| INBOX_CASE_ID.to_string())
+    }
+
+    /// IPC 6: `submit_cmd_k_dump({ case_id?: string, raw_text: string })`
+    pub fn submit_cmd_k_dump(
+        &mut self,
+        case_id: Option<String>,
+        raw_text: &str,
+    ) -> Result<CmdKDumpResult> {
+        let start = Instant::now();
+        let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
+        let show_overlay = self.show_what_if_overlay;
+
+        let vault = self.require_vault_mut()?;
+        let upsert = vault.submit_natural_language_dump(
+            &target_case,
+            Some("Cmd+K Captures".to_string()),
+            raw_text,
+            &local_today(),
+            "gui-cmd-k",
+        )?;
+        let next_scene = vault.compute_layout(show_overlay, true)?;
+
+        self.active_file_path = upsert.file_path.clone();
+        self.current_scene = next_scene;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        if let Some(last_id) = upsert.upserted_node_ids.last() {
+            if let Some(node) = self
+                .current_scene
+                .nodes
+                .iter()
+                .find(|n| &n.node_id == last_id)
+            {
+                let pos = self.view.camera.interpolate_node(node);
+                self.view.camera.fly_to_position(pos);
+            }
+        }
+
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
+        Ok(CmdKDumpResult {
+            upsert,
+            total_elapsed_micros: start.elapsed().as_micros(),
+            frame,
+        })
+    }
+
+    /// IPC 7: `undo_last_mutation({ mutation_id?: string })`
+    pub fn undo_last_mutation(&mut self, mutation_id: Option<String>) -> Result<UndoRefreshResult> {
+        let start = Instant::now();
+        let vault = self.require_vault_mut()?;
+        let undo = vault.undo_mutation(mutation_id.as_deref())?;
+        let next_scene = vault.compute_layout(true, true)?;
+        self.show_what_if_overlay = true;
+        self.current_scene = next_scene;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
+        Ok(UndoRefreshResult {
+            undo,
+            total_elapsed_micros: start.elapsed().as_micros(),
+            frame,
+        })
+    }
+
+    /// Confirms that a `stale` node remains valid (`(revalidated @date)`), weaves the revalidation
+    /// into `cases/<case_id>.md` with an Undo snapshot, and refreshes the 3D scene and HUD state.
+    pub fn revalidate_stale_node(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        branch_id: Option<String>,
+        revalidated_at: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        vault.revalidate(
+            &RevalidateRequest {
+                case_id: case_id.trim().to_string(),
+                branch_id: resolved_branch,
+                target_node_id: node_id.trim().to_string(),
+                revalidated_at,
+            },
+            "hud-inspect",
+        )?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// Non-destructively invalidates a node (`(falsified @date)`) from the HUD inspect card,
+    /// cascading `(stale)` to downstream dependents, recording an Undo snapshot, and refreshing the scene.
+    pub fn invalidate_node_from_hud(
+        &mut self,
+        case_id: &str,
+        target_node_id: &str,
+        falsified_by_node_id: Option<String>,
+        invalidated_at: Option<String>,
+        branch_id: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        vault.invalidate(
+            &InvalidateRequest {
+                case_id: case_id.trim().to_string(),
+                branch_id: resolved_branch,
+                target_node_id: target_node_id.trim().to_string(),
+                falsified_by_node_id,
+                invalidated_at,
+            },
+            "hud-inspect",
+        )?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 8: Opens a vault file (`sources/...`, `cases/*.md`, `principles/*.md`, or `what-if/*.md`) in the active CodeMirror 6 tab.
+    pub fn open_markdown_file(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root();
+        let _ = Vault::resolve_rel_path_in_root(root, rel_path)?;
+        self.active_file_path = normalize_rel_path_slashes(rel_path);
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 9: Saves direct CodeMirror 6 edits to free-form `sources/...` notes.
+    /// Structured documents (`cases/*`, `principles/*`, `what-if/*`) are read-only in the editor.
+    pub fn save_markdown_file(
+        &mut self,
+        rel_path: &str,
+        content: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let clean_rel = normalize_rel_path_slashes(rel_path);
+        if !clean_rel.starts_with("sources/") {
+            bail!(
+                "Structured document `{clean_rel}` is read-only in the editor; use the structured node inspector or assistant tools instead."
+            );
+        }
+        self.write_and_sync_markdown_file(&clean_rel, content, "editor-cm6")
+    }
+
+    pub(super) fn write_and_sync_markdown_file(
+        &mut self,
+        rel_path: &str,
+        content: &str,
+        channel: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let clean_rel = normalize_rel_path_slashes(rel_path);
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        let abs_path = Vault::resolve_rel_path_in_root(vault.root(), &clean_rel)?;
+        let previous_md = if abs_path.exists() {
+            fs::read_to_string(&abs_path).ok()
+        } else {
+            None
+        };
+        if let Some(parent) = abs_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&abs_path, content.as_bytes())?;
+        if let Some(prev) = previous_md.filter(|p| p != content) {
+            let case_id = Path::new(&clean_rel)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc");
+            let mut_id = format!("mut-edit-{}-{}", case_id, content.len());
+            let summary = format!("Edited {clean_rel}");
+            let _ = vault.db().record_mutation(
+                &mut_id,
+                case_id,
+                &clean_rel,
+                channel,
+                &summary,
+                &prev,
+                &format!("len-{}", content.len()),
+            );
+        }
+        vault.sync_file(&abs_path)?;
+        let is_indexed = !clean_rel.starts_with("sources/");
+        let next_scene = if is_indexed {
+            Some(vault.compute_layout(show_overlay, true)?)
+        } else {
+            None
+        };
+        self.active_file_path = clean_rel;
+        if let Some(scene) = next_scene {
+            self.current_scene = scene;
+            self.revisions.scene += 1;
+        }
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 9B: Creates or updates a structured node via `Vault::upsert` (`allow_replace_edges: true`)
+    /// or `Vault::upsert_what_if_node` from the HUD Structured Node Inspector.
+    pub fn upsert_structured_node(
+        &mut self,
+        case_id: &str,
+        branch_id: Option<String>,
+        node: UpsertNodeInput,
+        section_heading: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        let target_case = if case_id.trim().is_empty() {
+            self.implicit_target_case()
+        } else {
+            case_id.trim().to_string()
+        };
+        let show_overlay = self.show_what_if_overlay;
+        if resolved_branch != "main" {
+            let vault = self.require_vault_mut()?;
+            let _ = vault.upsert_what_if_node(&resolved_branch, Some(&target_case), node)?;
+            self.current_scene = vault.compute_layout(true, true)?;
+            self.active_branch_id = resolved_branch;
+            self.show_what_if_overlay = true;
+        } else {
+            let vault = self.require_vault_mut()?;
+            let res = vault.upsert(
+                &UpsertCaseRequest {
+                    case_id: target_case,
+                    case_meta: None,
+                    branch_id: "main".to_string(),
+                    section_heading,
+                    nodes: vec![node],
+                    principles_file: None,
+                    principles: Vec::new(),
+                    promote_node_ids: Vec::new(),
+                    allow_replace_edges: true,
+                },
+                "hud-inspector",
+            )?;
+            let next_scene = vault.compute_layout(show_overlay, true)?;
+            self.active_file_path = res.file_path;
+            self.current_scene = next_scene;
+        }
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 9C: Deletes a structured node from `cases/<case_id>.md` (or from a `what-if/*` branch)
+    /// with an undoable `mutation_log` snapshot.
+    pub fn delete_structured_node(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        branch_id: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        let show_overlay = self.show_what_if_overlay;
+        if resolved_branch != "main" {
+            let vault = self.require_vault_mut()?;
+            let _ = vault.delete_what_if_node(&resolved_branch, node_id)?;
+            self.current_scene = vault.compute_layout(show_overlay, true)?;
+        } else {
+            let vault = self.require_vault_mut()?;
+            let _ = vault.delete_case_node(case_id, node_id, "hud-inspector")?;
+            self.current_scene = vault.compute_layout(show_overlay, true)?;
+        }
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 9D: Promotes a case-resident node into `principles/<principles_file>.md` (`core-principles`
+    /// by default) and redirects intra-case edges in one atomic undoable multi-file mutation.
+    pub fn promote_node_to_principle(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        principles_file: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        let _ = vault.upsert(
+            &UpsertCaseRequest {
+                case_id: case_id.trim().to_string(),
+                case_meta: None,
+                branch_id: "main".to_string(),
+                section_heading: None,
+                nodes: Vec::new(),
+                principles_file,
+                principles: Vec::new(),
+                promote_node_ids: vec![node_id.trim().to_string()],
+                allow_replace_edges: false,
+            },
+            "hud-inspector",
+        )?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 10: Creates a new Case `.md` file in `.keystave/cases/<case_id>.md` (`cases/<case_id>.md`).
+    pub fn create_markdown_file(
+        &mut self,
+        case_id: &str,
+        title: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let clean_slug: String = case_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let slug = clean_slug.trim_matches('-');
+        let slug = if slug.is_empty() { "new-case" } else { slug };
+        let rel_path = format!("cases/{slug}.md");
+        let active_summary = read_project_summary(
+            self.require_vault()?.root(),
+            &self.active_project_id,
+            &self.active_project_id,
+        );
+        let active_mode = match active_summary.mode.as_str() {
+            "universal_core" | "venture_decision" | "research_inquiry" | "knowledge_inquiry"
+            | "narrative_engine" | "adr_architect" => active_summary.mode.as_str(),
+            _ => "decision_os",
+        };
+        let (track, first_tag, first_text) = match active_mode {
+            "universal_core" => ("Universal-Life", "记录", "初始客观事件与见闻记录"),
+            "adr_architect" => (
+                "System-Architecture",
+                "现象",
+                "初始系统现象、压测指标与故障现场记录",
+            ),
+            "venture_decision" => ("Venture-Strategy", "局势", "初始市场局势与核心筹码记录"),
+            "research_inquiry" => ("Deep-Probe", "线索", "初始一手调查线索与实证记录"),
+            "knowledge_inquiry" => ("Inquiry-Stream", "摘录", "初始原典摘录或见闻记录"),
+            "narrative_engine" => ("Main-Storyline", "设定", "初始时代背景与正史设定记录"),
+            _ => ("Core-Track", "痛点", "初始关键痛点与经历记录"),
+        };
+        let today = local_today();
+        let template = format!(
+            "---\ncase_id: {slug}\ntitle: \"{title}\"\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @{today} {first_text}\n"
+        );
+        self.write_and_sync_markdown_file(&rel_path, &template, "create-case")
+    }
+
+    /// IPC 13: Distills a reusable Principle entry (`[principle] #prin-xxx`) into `principles/core-principles.md`,
+    /// records a reversible mutation log snapshot, syncs SQLite, and refreshes the 2D/3D scene.
+    pub fn distill_principle(
+        &mut self,
+        principle_id: Option<String>,
+        title: &str,
+        content: &str,
+        tags: Vec<String>,
+        derived_from: Vec<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let rel_path = "principles/core-principles.md";
+        let first_case = self.first_case_id();
+        let existing_prin_count = self
+            .current_scene
+            .nodes
+            .iter()
+            .filter(|n| n.tier == "principle")
+            .count();
+        let show_overlay = self.show_what_if_overlay;
+
+        let vault = self.require_vault_mut()?;
+        let abs_path = Vault::resolve_rel_path_in_root(vault.root(), rel_path)?;
+        let previous_md = fs::read_to_string(&abs_path).unwrap_or_else(|_| {
+            "---\nprinciples_set: \"core-principles\"\n---\n\n# 核心经验与决策原则库\n".to_string()
+        });
+
+        let raw_id = principle_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("prin-{:03}", existing_prin_count + 1));
+        let clean_id = raw_id.trim_start_matches('#').to_string();
+
+        let tags_list = if tags.is_empty() {
+            vec!["distilled".to_string(), "governance".to_string()]
+        } else {
+            tags
+        };
+        let derived_list = if derived_from.is_empty() {
+            first_case.into_iter().collect()
+        } else {
+            derived_from
+        };
+
+        let tags_formatted = tags_list
+            .iter()
+            .map(|t| format!("\"{t}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let derived_formatted = derived_list
+            .iter()
+            .map(|d| format!("\"{d}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let appended_block = format!(
+            "\n## [principle] #{clean_id} {title}\n- tags: [{tags_formatted}]\n- derived_from: [{derived_formatted}]\n- content: {content}\n"
+        );
+        let updated_md = format!("{}{}", previous_md.trim_end(), appended_block);
+
+        if let Some(parent) = abs_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&abs_path, updated_md.as_bytes())?;
+
+        let after_hash = format!("prin-distill-{clean_id}");
+        let mutation_id = format!("mut-prin-{clean_id}");
+        let summary = format!("Distilled principle #{clean_id} ({title})");
+        let _ = vault.db().record_mutation(
+            &mutation_id,
+            "principles",
+            rel_path,
+            "agent-assistant",
+            &summary,
+            &previous_md,
+            &after_hash,
+        );
+
+        let _ = vault.sync_file(&abs_path);
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 16: Creates or updates a free-form Source / Raw Notes manuscript (`sources/<slug>.md`)
+    /// at the project root (or nested folder when `source_id` contains `/` or via [`Self::create_source_file_in_dir`]).
+    pub fn create_source_file(
+        &mut self,
+        source_id: &str,
+        title: &str,
+        content: Option<String>,
+        linked_case_id: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.create_source_file_in_dir(source_id, title, content, linked_case_id, None)
+    }
+
+    /// Creates a free-form Source note inside an optional nested `parent_dir` (e.g. `"docs/arch"` or `"sources/docs/arch"`).
+    /// Preserves Unicode filenames cleanly while rejecting path traversal or dot-prefixed segments.
+    pub fn create_source_file_in_dir(
+        &mut self,
+        source_id: &str,
+        title: &str,
+        content: Option<String>,
+        linked_case_id: Option<String>,
+        parent_dir: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
+        let rel_path = build_safe_source_rel_path(&root, source_id, parent_dir)?;
+        // Link the note to a case only when one exists; a vault without cases links none.
+        let linked_case = linked_case_id
+            .filter(|c| !c.trim().is_empty())
+            .or_else(|| self.open_case_id())
+            .or_else(|| self.first_case_id());
+
+        let effective_title = if title.trim().is_empty() {
+            Path::new(&rel_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("隨寫")
+        } else {
+            title.trim()
+        };
+
+        let body = content.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| {
+            let link_line = linked_case
+                .map(|case| format!("> 关联卷宗：`cases/{case}.md`\n"))
+                .unwrap_or_default();
+            let today = local_today();
+            format!(
+                "# {effective_title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可通过来源顶栏的「提炼为节点」萃取为结构化卷宗节点，并自动挂载 `@source` 溯源锚点。\n"
+            )
+        });
+
+        self.write_and_sync_markdown_file(&rel_path, &body, "create-source")
+    }
+
+    /// Creates a new subdirectory inside `<project_dir>` for the nested `sources` Explorer tree.
+    pub fn create_source_directory(&mut self, rel_dir: &str) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let root = self.require_vault()?.root().to_path_buf();
+        let (clean_sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, rel_dir)?;
+        if clean_sub.is_empty() {
+            bail!("Folder name cannot be empty");
+        }
+        if abs_dir.is_file() {
+            bail!("A file already exists at `sources/{clean_sub}`");
+        }
+        if abs_dir.is_dir() {
+            bail!("Folder `sources/{clean_sub}` already exists");
+        }
+        fs::create_dir_all(&abs_dir)?;
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// Moves or renames a source file or source directory inside `<project_dir>`, atomically
+    /// rewriting matching `@source: sources/<old>...` citations across `.keystave/cases/*.md`
+    /// (with `mutation_log` Undo snapshots) and keeping `active_file_path` in sync.
+    pub fn move_source_entry(
+        &mut self,
+        from_rel: &str,
+        to_rel: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let (snap, _) = self.move_source_entry_with_count(from_rel, to_rel)?;
+        Ok(snap)
+    }
+
+    /// Moves or renames a source file or folder like [`Self::move_source_entry`], returning both
+    /// the refreshed snapshot and the number of rewritten `@source:` citations across cases.
+    pub fn move_source_entry_with_count(
+        &mut self,
+        from_rel: &str,
+        to_rel: &str,
+    ) -> Result<(WorkbenchHudSnapshot, usize)> {
+        let root = self.require_vault()?.root().to_path_buf();
+        let clean_from_input = normalize_rel_path_slashes(from_rel);
+        let clean_to_input = normalize_rel_path_slashes(to_rel);
+
+        let as_file = clean_from_input
+            .starts_with("sources/")
+            .then(|| Vault::resolve_rel_path_in_root(&root, &clean_from_input).ok())
+            .flatten()
+            .filter(|p| p.is_file());
+
+        let rewritten_cases = if let Some(abs_from) = as_file {
+            if !clean_to_input.starts_with("sources/") {
+                bail!("Target source file path must start with `sources/`: {to_rel}");
+            }
+            let abs_to = Vault::resolve_rel_path_in_root(&root, &clean_to_input)?;
+            if clean_from_input == clean_to_input {
+                return Ok((self.snapshot_state()?, 0));
+            }
+            if abs_to.exists() {
+                bail!("Destination `{clean_to_input}` already exists");
+            }
+            if let Some(parent) = abs_to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(&abs_from, &abs_to)?;
+            let count = self.require_vault_mut()?.rewrite_source_citations_on_move(
+                &clean_from_input,
+                &clean_to_input,
+                false,
+                "explorer-move",
+            )?;
+            if self.active_file_path == clean_from_input {
+                self.active_file_path = clean_to_input;
+            }
+            count
+        } else {
+            let (from_sub, abs_from) = Vault::resolve_source_dir_in_root(&root, &clean_from_input)?;
+            if from_sub.is_empty() {
+                bail!("Cannot move or rename the project root directory");
+            }
+            if !abs_from.is_dir() {
+                bail!("Source entry `{from_rel}` does not exist");
+            }
+            let (to_sub, abs_to) = Vault::resolve_source_dir_in_root(&root, &clean_to_input)?;
+            if to_sub.is_empty() {
+                bail!("Target folder path cannot be the project root directory");
+            }
+            if from_sub == to_sub {
+                return Ok((self.snapshot_state()?, 0));
+            }
+            if to_sub.starts_with(&format!("{from_sub}/")) {
+                bail!(
+                    "Cannot move folder `sources/{from_sub}` into its own subfolder `sources/{to_sub}`"
+                );
+            }
+            if abs_to.exists() {
+                bail!("Destination `sources/{to_sub}` already exists");
+            }
+            if let Some(parent) = abs_to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(&abs_from, &abs_to)?;
+            let old_source_rel = format!("sources/{from_sub}");
+            let new_source_rel = format!("sources/{to_sub}");
+            let count = self.require_vault_mut()?.rewrite_source_citations_on_move(
+                &old_source_rel,
+                &new_source_rel,
+                true,
+                "explorer-move",
+            )?;
+            let old_prefix = format!("{old_source_rel}/");
+            if self.active_file_path.starts_with(&old_prefix) {
+                let tail = &self.active_file_path[old_source_rel.len()..];
+                self.active_file_path = format!("{new_source_rel}{tail}");
+            }
+            count
+        };
+
+        if rewritten_cases > 0 {
+            let show_overlay = self.show_what_if_overlay;
+            self.current_scene = self
+                .require_vault_mut()?
+                .compute_layout(show_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.mutations += 1;
+        }
+        self.revisions.files += 1;
+        Ok((self.snapshot_state()?, rewritten_cases))
+    }
+
+    /// Moves a source file/folder, case `.md`, or principles `.md` to the OS Trash (or
+    /// `$KEYSTAVE_TRASH_DIR` when overridden in automated tests) instead of `unlink`ing permanently.
+    pub fn trash_vault_entry(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
+        let clean_rel = normalize_rel_path_slashes(rel_path);
+        if clean_rel.is_empty() || clean_rel == "sources" {
+            bail!("Cannot move the project root directory to Trash");
+        }
+
+        let (abs_target, canonical_rel, is_indexed_doc) =
+            if let Ok(resolved_file) = Vault::resolve_rel_path_in_root(&root, &clean_rel) {
+                if resolved_file.is_file() {
+                    let is_indexed =
+                        clean_rel.starts_with("cases/") || clean_rel.starts_with("principles/");
+                    (resolved_file, clean_rel.clone(), is_indexed)
+                } else if clean_rel.starts_with("sources/") {
+                    let (sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, &clean_rel)?;
+                    if sub.is_empty() || !abs_dir.is_dir() {
+                        bail!("Entry `{clean_rel}` does not exist");
+                    }
+                    (abs_dir, format!("sources/{sub}"), false)
+                } else {
+                    bail!("Document `{clean_rel}` does not exist");
+                }
+            } else {
+                let (sub, abs_dir) = Vault::resolve_source_dir_in_root(&root, &clean_rel)?;
+                if sub.is_empty() {
+                    bail!("Cannot move the project root directory to Trash");
+                }
+                if !abs_dir.is_dir() {
+                    bail!("Entry `{clean_rel}` does not exist");
+                }
+                (abs_dir, format!("sources/{sub}"), false)
+            };
+
+        move_path_to_trash(&abs_target)?;
+
+        if is_indexed_doc {
+            let show_overlay = self.show_what_if_overlay;
+            let vault = self.require_vault_mut()?;
+            vault.sync_all()?;
+            self.current_scene = vault.compute_layout(show_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.mutations += 1;
+        }
+
+        let dir_prefix = format!("{canonical_rel}/");
+        if self.active_file_path == canonical_rel || self.active_file_path.starts_with(&dir_prefix)
+        {
+            self.active_file_path = default_active_file(self.require_vault()?);
+        }
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// Copies external OS files or folders dropped from Finder / Explorer into `target_dir` under
+    /// `<project_dir>`, skipping hidden metadata (`.git`, `.DS_Store`, `.keystave`) and refusing
+    /// silent overwrites.
+    pub fn import_external_paths_to_source_dir(
+        &mut self,
+        external_paths: &[PathBuf],
+        target_dir: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        if external_paths.is_empty() {
+            bail!("No external files or folders provided");
+        }
+        let root = self.require_vault()?.root().to_path_buf();
+        let (_clean_sub, dest_dir) = Vault::resolve_source_dir_in_root(&root, target_dir)?;
+        fs::create_dir_all(&dest_dir)?;
+
+        let canon_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let mut first_imported_source: Option<String> = None;
+
+        for src in external_paths {
+            if !src.exists() {
+                bail!("Source path does not exist: {}", src.display());
+            }
+            let Some(file_name) = src.file_name() else {
+                continue;
+            };
+            let name_str = file_name.to_string_lossy();
+            if name_str.starts_with('.') {
+                continue;
+            }
+            let canon_src = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+            if canon_root.starts_with(&canon_src) {
+                bail!(
+                    "Cannot import `{}` into a directory inside itself",
+                    src.display()
+                );
+            }
+            let dst = dest_dir.join(file_name);
+            if same_path(&canon_src, &dst) {
+                continue;
+            }
+            if dst.exists() {
+                bail!("`{name_str}` already exists in the target folder");
+            }
+            copy_external_entry_filtered(&canon_src, &dst, &root, &mut first_imported_source)?;
+        }
+
+        if let Some(first_rel) = first_imported_source {
+            self.active_file_path = first_rel;
+        }
+        self.revisions.files += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 17: Distills raw prose or excerpts from a `sources/...` manuscript into structured
+    /// `[fact]` / `[note]` / `[decision]` nodes in `cases/<case_id>.md` with an automatic `- @source:` link.
+    pub fn extract_from_source_to_case(
+        &mut self,
+        source_path: Option<String>,
+        case_id: Option<String>,
+        raw_excerpt: Option<String>,
+        line_range: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let root = self.require_vault()?.root().to_path_buf();
+        // The named source, else the open one, else the vault's first; a vault without source
+        // notes has nothing to cite, so the write is refused rather than citing a sample note.
+        let resolved_source_path = match source_path.filter(|s| !s.trim().is_empty()) {
+            Some(path) => normalize_rel_path_slashes(&path),
+            None if self.active_file_path.starts_with("sources/") => self.active_file_path.clone(),
+            None => list_markdown_files_and_dirs_in_vault(self.require_vault()?)
+                .0
+                .into_iter()
+                .find(|f| f.kind == "source")
+                .map(|f| f.rel_path)
+                .context("no source note to extract from: name one with `source_path`")?,
+        };
+
+        let clean_source_path = if resolved_source_path.starts_with("sources/") {
+            resolved_source_path
+        } else if Vault::is_supported_source_extension(Path::new(&resolved_source_path)) {
+            format!("sources/{resolved_source_path}")
+        } else {
+            format!(
+                "sources/{}.md",
+                resolved_source_path
+                    .trim_start_matches("sources/")
+                    .trim_end_matches(".md")
+            )
+        };
+
+        let abs_source = Vault::resolve_rel_path_in_root(&root, &clean_source_path)?;
+        let source_raw = fs::read_to_string(&abs_source).unwrap_or_default();
+        let source_title =
+            extract_title_from_md(&source_raw).unwrap_or_else(|| clean_source_path.clone());
+
+        let inferred_case_from_source = source_raw.lines().find_map(|line| {
+            let pos = line.find("cases/")?;
+            let after = &line[pos + 6..];
+            let end = after.find(".md")?;
+            let cid = after[..end].trim();
+            if cid.is_empty() {
+                None
+            } else {
+                Some(cid.to_string())
+            }
+        });
+
+        let target_case = case_id
+            .filter(|s| !s.trim().is_empty())
+            .or(inferred_case_from_source)
+            .unwrap_or_else(|| self.implicit_target_case());
+
+        let excerpt_text = raw_excerpt
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                let mut bullets: Vec<String> = source_raw
+                    .lines()
+                    .map(|l| l.trim())
+                    .filter(|l| {
+                        !l.is_empty()
+                            && !l.starts_with('#')
+                            && !l.starts_with('>')
+                            && !l.starts_with("---")
+                    })
+                    .map(|l| {
+                        l.trim_start_matches("- ")
+                            .trim_start_matches("* ")
+                            .to_string()
+                    })
+                    .take(2)
+                    .collect();
+                if bullets.is_empty() {
+                    bullets.push(format!(
+                        "从来源手稿《{source_title}》提炼的核心事实与决策结论"
+                    ));
+                }
+                bullets.join("；")
+            });
+
+        let range_suffix = line_range
+            .filter(|r| !r.trim().is_empty())
+            .map(|r| {
+                let clean = r.trim().trim_start_matches('#');
+                format!("#{clean}")
+            })
+            .unwrap_or_else(|| "#L1-L15".to_string());
+
+        let citation = format!("{clean_source_path}{range_suffix} \"{source_title}\"");
+        let show_overlay = self.show_what_if_overlay;
+
+        let vault = self.require_vault_mut()?;
+        let upsert = vault.extract_source_into_case(
+            &target_case,
+            Some("从来源手稿提炼 (Distilled from Sources)".to_string()),
+            &excerpt_text,
+            &citation,
+            &local_today(),
+            "source-distiller",
+        )?;
+        let next_scene = vault.compute_layout(show_overlay, true)?;
+
+        self.active_file_path = upsert.file_path;
+        self.current_scene = next_scene;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        if let Some(last_id) = upsert.upserted_node_ids.last() {
+            if let Some(node) = self
+                .current_scene
+                .nodes
+                .iter()
+                .find(|n| &n.node_id == last_id)
+            {
+                let pos = self.view.camera.interpolate_node(node);
+                self.view.camera.fly_to_position(pos);
+            }
+        }
+        self.snapshot_state()
+    }
+
+    /// Brings edits made outside Keystave (another editor, `git pull`, a file manager) into the
+    /// workbench. `paths` come from `keystave_core::VaultWatcher`; when one is an indexed case or
+    /// principles document of the active project, re-indexes (`Vault::sync_all`), recomputes the
+    /// scene, and moves off an open document that was deleted. External changes to source notes or
+    /// source subdirectories bump `revisions.files` so the HUD refreshes the nested file tree.
+    pub fn sync_external_changes(&mut self, paths: &[PathBuf]) -> Result<bool> {
+        let Some(ref mut vault) = self.vault else {
+            return Ok(false);
+        };
+        let root = vault.root().to_path_buf();
+        let canon_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let mut touches_active_sources = false;
+        let mut touches_active_index = false;
+
+        for path in paths {
+            let resolved = path
+                .parent()
+                .and_then(|dir| fs::canonicalize(dir).ok())
+                .zip(path.file_name())
+                .map(|(dir, name)| dir.join(name))
+                .unwrap_or_else(|| path.clone());
+            let rel = resolved
+                .strip_prefix(&canon_root)
+                .or_else(|_| resolved.strip_prefix(&root))
+                .ok();
+            let Some(rel) = rel else {
+                continue;
+            };
+            let comps: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            if comps.is_empty() {
+                continue;
+            }
+            if comps[0] == ".keystave" {
+                if comps.len() == 3
+                    && matches!(comps[1].as_str(), "cases" | "principles" | "what-if")
+                    && comps[2].ends_with(".md")
+                    && !comps[2].starts_with('.')
+                {
+                    touches_active_index = true;
+                }
+                continue;
+            }
+            if comps.iter().any(|c| c.starts_with('.')) {
+                continue;
+            }
+            touches_active_sources = true;
+        }
+
+        if touches_active_sources {
+            self.revisions.files += 1;
+            let open_gone = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
+                .map(|p| !p.exists())
+                .unwrap_or(true);
+            if open_gone && self.active_file_path.starts_with("sources/") {
+                self.active_file_path = default_active_file(vault);
+            }
+        }
+        if !touches_active_index {
+            return Ok(false);
+        }
+
+        let (cases, principles) = vault.sync_all()?;
+        if cases + principles == 0 {
+            return Ok(false);
+        }
+        let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+        let open_gone = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
+            .map(|p| !p.exists())
+            .unwrap_or(true);
+        if open_gone {
+            self.active_file_path = default_active_file(vault);
+        }
+        self.current_scene = next_scene;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        Ok(true)
+    }
+
+    /// Dual-End Live Growth Linkage (`<100ms`):
+    /// When an external MCP process (`cc` / Cursor) modifies a `.md` file on disk,
+    /// incrementally syncs the file into SQLite, recomputes the 3D layout, flies the camera
+    /// to the newly grown node, and renders the updated 3D scene.
+    pub fn sync_external_file_and_grow(&mut self, rel_path: &Path) -> Result<LiveGrowthTelemetry> {
+        let start = Instant::now();
+        let before_ids: HashSet<String> = self
+            .current_scene
+            .nodes
+            .iter()
+            .map(|n| n.node_id.clone())
+            .collect();
+        let show_overlay = self.show_what_if_overlay;
+
+        let vault = self.require_vault_mut()?;
+        vault.sync_file(rel_path)?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+
+        let mut newly_grown_node_ids = Vec::new();
+        for node in &self.current_scene.nodes {
+            if !before_ids.contains(&node.node_id) {
+                newly_grown_node_ids.push(node.node_id.clone());
+                let pos = self.view.camera.interpolate_node(node);
+                self.view.camera.fly_to_position(pos);
+            }
+        }
+
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
+        Ok(LiveGrowthTelemetry {
+            synced_file: rel_path.to_string_lossy().to_string(),
+            newly_grown_node_ids,
+            total_elapsed_micros: start.elapsed().as_micros(),
+            frame,
+        })
+    }
+
+    /// IPC 19F: Rebuilds the active project's SQLite index from `.md` files (`ks rebuild` equivalent) from the System Tray.
+    pub fn rebuild_active_vault_index(&mut self) -> Result<WorkbenchHudSnapshot> {
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        let _ = vault.rebuild();
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+}

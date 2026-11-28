@@ -6,6 +6,8 @@ use keystave_core::{Vault, VaultWatcher, ViewportDimension};
 use keystave_renderer::WorkbenchController;
 use serde_json::{json, Value};
 
+mod ipc_payloads;
+
 /// Tauri v2 Host Bridge owning the `keystave-renderer` workbench controller and bridging the HUD's
 /// IPC commands (`apps/desktop/src`) to `keystave-core`.
 pub struct TauriHostBridge {
@@ -152,10 +154,9 @@ impl TauriHostBridge {
 
         match command {
             "set_viewport_dimension" => {
-                let dim_str = payload
-                    .get("dimension")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'dimension' string")?;
+                let p: ipc_payloads::DimensionPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let dim_str = ipc_payloads::require_str(&p.dimension, "dimension")?;
                 let dim = match dim_str {
                     "2d" => ViewportDimension::D2,
                     "2.5d" => ViewportDimension::D2_5,
@@ -169,11 +170,10 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(frame)?)
             }
             "set_camera_orbit" => {
-                let yaw = payload.get("yaw").and_then(|v| v.as_f64()).unwrap_or(-0.14) as f32;
-                let pitch = payload
-                    .get("pitch")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.72) as f32;
+                let p: ipc_payloads::CameraOrbitPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let yaw = p.yaw.unwrap_or(-0.14);
+                let pitch = p.pitch.unwrap_or(0.72);
                 let frame = wb.set_camera_orbit(yaw, pitch)?;
                 if can_omit {
                     return Ok(wb.slim_view_snapshot());
@@ -181,32 +181,27 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(frame)?)
             }
             "set_scrubber_timestamp" => {
-                let ts = payload
-                    .get("timestamp")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let frame = wb.set_scrubber_timestamp(ts)?;
+                let p: ipc_payloads::ScrubberTimestampPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let frame = wb.set_scrubber_timestamp(p.timestamp)?;
                 if can_omit {
                     return Ok(wb.slim_view_snapshot());
                 }
                 Ok(serde_json::to_value(frame)?)
             }
             "highlight_entity_thread" => {
-                let entity = payload
-                    .get("entity_name")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let frame = wb.highlight_entity_thread(entity)?;
+                let p: ipc_payloads::HighlightEntityPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let frame = wb.highlight_entity_thread(p.entity_name)?;
                 if can_omit {
                     return Ok(wb.slim_view_snapshot());
                 }
                 Ok(serde_json::to_value(frame)?)
             }
             "set_visual_theme" => {
-                let theme_id = payload
-                    .get("theme_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'theme_id' string")?;
+                let p: ipc_payloads::ThemeIdPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
                 let res = wb.set_visual_theme(theme_id)?;
                 if can_omit {
                     return Ok(wb.slim_view_snapshot());
@@ -214,149 +209,86 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(res)?)
             }
             "save_canvas_theme" => {
-                let draft: keystave_core::CanvasThemeDraft = serde_json::from_value(
-                    payload
-                        .get("theme")
-                        .cloned()
-                        .context("Missing 'theme' object")?,
-                )
-                .context("'theme' is not a canvas theme draft")?;
+                let p: ipc_payloads::SaveCanvasThemePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let draft = p.theme.context("Missing 'theme' object")?;
                 let res = wb.save_canvas_theme(&draft)?;
                 Ok(serde_json::to_value(res)?)
             }
             "delete_canvas_theme" => {
-                let theme_id = payload
-                    .get("theme_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'theme_id' string")?;
+                let p: ipc_payloads::ThemeIdPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
                 let res = wb.delete_canvas_theme(theme_id)?;
                 Ok(serde_json::to_value(res)?)
             }
             "rename_canvas_theme" => {
-                let theme_id = payload
-                    .get("theme_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'theme_id' string")?;
-                let new_id = payload
-                    .get("new_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'new_id' string")?;
-                let name: Option<keystave_core::CanvasThemeName> = payload
-                    .get("name")
-                    .filter(|v| !v.is_null())
-                    .cloned()
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .context("'name' is not { zh, en }")?;
-                let res = wb.rename_canvas_theme(theme_id, new_id, name)?;
+                let p: ipc_payloads::RenameCanvasThemePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
+                let new_id = ipc_payloads::require_str(&p.new_id, "new_id")?;
+                let res = wb.rename_canvas_theme(theme_id, new_id, p.name)?;
                 Ok(serde_json::to_value(res)?)
             }
             "set_active_branch" => {
-                let branch_id = payload
-                    .get("branch_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("main")
-                    .to_string();
-                let show_overlay = payload
-                    .get("show_what_if_overlay")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
+                let p: ipc_payloads::SetActiveBranchPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let branch_id = p.branch_id.unwrap_or_else(|| "main".to_string());
+                let show_overlay = p.show_what_if_overlay.unwrap_or(true);
                 let frame = wb.set_active_branch(branch_id, show_overlay)?;
                 Ok(serde_json::to_value(frame)?)
             }
             "submit_cmd_k_dump" => {
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let raw_text = payload
-                    .get("raw_text")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'raw_text' string")?;
-                let res = wb.submit_cmd_k_dump(case_id, raw_text)?;
+                let p: ipc_payloads::SubmitCmdKDumpPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let raw_text = ipc_payloads::require_str(&p.raw_text, "raw_text")?;
+                let res = wb.submit_cmd_k_dump(p.case_id, raw_text)?;
                 Ok(serde_json::to_value(res)?)
             }
             "undo_last_mutation" => {
-                let mutation_id = payload
-                    .get("mutation_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let res = wb.undo_last_mutation(mutation_id)?;
+                let p: ipc_payloads::UndoLastMutationPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let res = wb.undo_last_mutation(p.mutation_id)?;
                 Ok(serde_json::to_value(res)?)
             }
             "open_markdown_file" => {
-                let rel_path = payload
-                    .get("rel_path")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'rel_path' string")?;
+                let p: ipc_payloads::RelPathPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let rel_path = ipc_payloads::require_str(&p.rel_path, "rel_path")?;
                 let snap = wb.open_markdown_file(rel_path)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "save_markdown_file" => {
-                let rel_path = payload
-                    .get("rel_path")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'rel_path' string")?;
-                let content = payload
-                    .get("content")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'content' string")?;
+                let p: ipc_payloads::SaveMarkdownFilePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let rel_path = ipc_payloads::require_str(&p.rel_path, "rel_path")?;
+                let content = ipc_payloads::require_str(&p.content, "content")?;
                 let snap = wb.save_markdown_file(rel_path, content)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "upsert_structured_node" => {
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let branch_id = payload
-                    .get("branch_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let section_heading = payload
-                    .get("section_heading")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let node: keystave_core::UpsertNodeInput = serde_json::from_value(
-                    payload
-                        .get("node")
-                        .cloned()
-                        .context("Missing 'node' object")?,
-                )
-                .context("'node' is not a valid UpsertNodeInput")?;
-                let snap = wb.upsert_structured_node(case_id, branch_id, node, section_heading)?;
+                let p: ipc_payloads::UpsertStructuredNodePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let case_id = p.case_id.as_deref().unwrap_or("");
+                let node = p.node.context("Missing 'node' object")?;
+                let snap =
+                    wb.upsert_structured_node(case_id, p.branch_id, node, p.section_heading)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "delete_structured_node" => {
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'case_id' string")?;
-                let node_id = payload
-                    .get("node_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'node_id' string")?;
-                let branch_id = payload
-                    .get("branch_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let snap = wb.delete_structured_node(case_id, node_id, branch_id)?;
+                let p: ipc_payloads::DeleteStructuredNodePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
+                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
+                let snap = wb.delete_structured_node(case_id, node_id, p.branch_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "promote_node_to_principle" => {
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'case_id' string")?;
-                let node_id = payload
-                    .get("node_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'node_id' string")?;
-                let principles_file = payload
-                    .get("principles_file")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let snap = wb.promote_node_to_principle(case_id, node_id, principles_file)?;
+                let p: ipc_payloads::PromoteNodeToPrinciplePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
+                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
+                let snap = wb.promote_node_to_principle(case_id, node_id, p.principles_file)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "list_mode_library" => {
@@ -371,10 +303,9 @@ impl TauriHostBridge {
                 }))
             }
             "validate_mode_draft" => {
-                let yaml = payload
-                    .get("yaml")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'yaml' string")?;
+                let p: ipc_payloads::ModeYamlPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let yaml = ipc_payloads::require_str(&p.yaml, "yaml")?;
                 let res = wb.validate_mode_draft(yaml);
                 Ok(json!({
                     "snapshot_omitted": true,
@@ -383,10 +314,9 @@ impl TauriHostBridge {
                 }))
             }
             "save_mode_to_library" => {
-                let yaml = payload
-                    .get("yaml")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'yaml' string")?;
+                let p: ipc_payloads::ModeYamlPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let yaml = ipc_payloads::require_str(&p.yaml, "yaml")?;
                 let (entry, modes) = wb.save_mode_to_library(yaml)?;
                 Ok(json!({
                     "snapshot_omitted": true,
@@ -398,10 +328,8 @@ impl TauriHostBridge {
                 }))
             }
             "delete_mode_from_library" => {
-                let mode_id = payload
-                    .get("mode_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'mode_id' string")?;
+                let p: ipc_payloads::ModeIdPayload = ipc_payloads::parse_payload(command, payload)?;
+                let mode_id = ipc_payloads::require_str(&p.mode_id, "mode_id")?;
                 let modes = wb.delete_mode_from_library(mode_id)?;
                 Ok(json!({
                     "snapshot_omitted": true,
@@ -413,12 +341,10 @@ impl TauriHostBridge {
                 }))
             }
             "preview_mode_change" => {
-                let mode_id = payload
-                    .get("mode_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let yaml = payload.get("yaml").and_then(|v| v.as_str());
-                let res = wb.preview_mode_change(mode_id, yaml)?;
+                let p: ipc_payloads::ModeChangePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let mode_id = p.mode_id.as_deref().unwrap_or("");
+                let res = wb.preview_mode_change(mode_id, p.yaml.as_deref())?;
                 Ok(json!({
                     "snapshot_omitted": true,
                     "revisions": wb.revisions(),
@@ -426,60 +352,44 @@ impl TauriHostBridge {
                 }))
             }
             "apply_mode_to_project" => {
-                let mode_id = payload
-                    .get("mode_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'mode_id' string")?;
-                let yaml = payload.get("yaml").and_then(|v| v.as_str());
-                let snap = wb.apply_mode_to_project(mode_id, yaml)?;
+                let p: ipc_payloads::ModeChangePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let mode_id = ipc_payloads::require_str(&p.mode_id, "mode_id")?;
+                let snap = wb.apply_mode_to_project(mode_id, p.yaml.as_deref())?;
                 Ok(serde_json::to_value(snap)?)
             }
             "classify_unclassified_kind" => {
-                let kind = payload
-                    .get("kind")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'kind' string")?;
-                let target_class = payload
-                    .get("target_class")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'target_class' string")?;
-                let alias_to_kind = payload.get("alias_to_kind").and_then(|v| v.as_str());
-                let label_zh = payload.get("label_zh").and_then(|v| v.as_str());
-                let label_en = payload.get("label_en").and_then(|v| v.as_str());
+                let p: ipc_payloads::ClassifyUnclassifiedKindPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let kind = ipc_payloads::require_str(&p.kind, "kind")?;
+                let target_class = ipc_payloads::require_str(&p.target_class, "target_class")?;
                 let snap = wb.classify_unclassified_kind(
                     kind,
                     target_class,
-                    alias_to_kind,
-                    label_zh,
-                    label_en,
+                    p.alias_to_kind.as_deref(),
+                    p.label_zh.as_deref(),
+                    p.label_en.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "create_markdown_file" => {
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'case_id' string")?;
-                let title = payload
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(case_id);
+                let p: ipc_payloads::CreateMarkdownFilePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
+                let title = p.title.as_deref().unwrap_or(case_id);
                 let snap = wb.create_markdown_file(case_id, title)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "switch_project" => {
-                let project_id = payload
-                    .get("project_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'project_id' string")?;
+                let p: ipc_payloads::ProjectIdPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let project_id = ipc_payloads::require_str(&p.project_id, "project_id")?;
                 let snap = wb.switch_project(project_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "inspect_project_directory" => {
-                let path_str = payload
-                    .get("path")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'path' string")?;
+                let p: ipc_payloads::PathPayload = ipc_payloads::parse_payload(command, payload)?;
+                let path_str = ipc_payloads::require_str(&p.path, "path")?;
                 let inspection = wb.inspect_project_directory(Path::new(path_str))?;
                 let snap = wb.snapshot_state()?;
                 Ok(json!({
@@ -488,105 +398,54 @@ impl TauriHostBridge {
                 }))
             }
             "open_or_init_project_directory" => {
-                let path_str = payload
-                    .get("path")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'path' string")?;
-                let name = payload.get("name").and_then(|v| v.as_str());
-                let mode = payload.get("mode").and_then(|v| v.as_str());
-                let description = payload.get("description").and_then(|v| v.as_str());
+                let p: ipc_payloads::OpenOrInitProjectDirectoryPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let path_str = ipc_payloads::require_str(&p.path, "path")?;
                 let snap = wb.open_or_init_project_directory(
                     Path::new(path_str),
-                    name,
-                    mode,
-                    description,
+                    p.name.as_deref(),
+                    p.mode.as_deref(),
+                    p.description.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "relocate_project_directory" => {
-                let project_id = payload
-                    .get("project_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'project_id' string")?;
-                let new_path = payload
-                    .get("new_path")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'new_path' string")?;
+                let p: ipc_payloads::RelocateProjectDirectoryPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let project_id = ipc_payloads::require_str(&p.project_id, "project_id")?;
+                let new_path = ipc_payloads::require_str(&p.new_path, "new_path")?;
                 let snap = wb.relocate_project_directory(project_id, Path::new(new_path))?;
                 Ok(serde_json::to_value(snap)?)
             }
             "remove_project_from_registry" => {
-                let project_id = payload
-                    .get("project_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'project_id' string")?;
+                let p: ipc_payloads::ProjectIdPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let project_id = ipc_payloads::require_str(&p.project_id, "project_id")?;
                 let snap = wb.remove_project_from_registry(project_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "distill_principle" => {
-                let principle_id = payload
-                    .get("principle_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let title = payload
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("经验原则沉淀");
-                let content = payload
-                    .get("content")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'content' string")?;
-                let tags = payload
-                    .get("tags")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                let derived_from = payload
-                    .get("derived_from")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
+                let p: ipc_payloads::DistillPrinciplePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let title = p.title.as_deref().unwrap_or("经验原则沉淀");
+                let content = ipc_payloads::require_str(&p.content, "content")?;
+                let tags = p.tags.unwrap_or_default();
+                let derived_from = p.derived_from.unwrap_or_default();
                 let snap =
-                    wb.distill_principle(principle_id, title, content, tags, derived_from)?;
+                    wb.distill_principle(p.principle_id, title, content, tags, derived_from)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "create_what_if_branch" => {
-                let branch_slug = payload
-                    .get("branch_slug")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("agent-plan");
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let pivot_node_id = payload
-                    .get("pivot_node_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let title = payload
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("平行推演分支");
-                let hypothesis = payload
-                    .get("hypothesis")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("反事实假设推演");
-                let decision_content = payload
-                    .get("decision_content")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("平行分支行动结论");
+                let p: ipc_payloads::CreateWhatIfBranchPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let branch_slug = p.branch_slug.as_deref().unwrap_or("agent-plan");
+                let title = p.title.as_deref().unwrap_or("平行推演分支");
+                let hypothesis = p.hypothesis.as_deref().unwrap_or("反事实假设推演");
+                let decision_content = p.decision_content.as_deref().unwrap_or("平行分支行动结论");
                 let snap = wb.create_what_if_branch(
                     branch_slug,
-                    case_id,
-                    pivot_node_id,
+                    p.case_id,
+                    p.pivot_node_id,
                     title,
                     hypothesis,
                     decision_content,
@@ -594,256 +453,160 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "promote_what_if_branch" => {
-                let branch_id = required_branch_id(&payload)?;
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let snap = wb.promote_what_if_branch(branch_id, case_id)?;
+                let p: ipc_payloads::PromoteWhatIfBranchPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let branch_id = ipc_payloads::require_branch_id(
+                    p.branch_id.as_deref(),
+                    p.branch_slug.as_deref(),
+                )?;
+                let snap = wb.promote_what_if_branch(branch_id, p.case_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "discard_what_if_branch" => {
-                let branch_id = required_branch_id(&payload)?;
+                let p: ipc_payloads::BranchRefPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let branch_id = ipc_payloads::require_branch_id(
+                    p.branch_id.as_deref(),
+                    p.branch_slug.as_deref(),
+                )?;
                 let snap = wb.discard_what_if_branch(branch_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "upsert_what_if_node" => {
-                let branch_id = required_branch_id(&payload)?;
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let node_id = payload
-                    .get("node_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let kind = payload
-                    .get("kind")
-                    .or_else(|| payload.get("node_type"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("note");
-                let content = payload
-                    .get("content")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("补充推演步骤");
-                let target_node_id = payload
-                    .get("target_node_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let relation = payload
-                    .get("relation")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("causes");
-                let event_time = payload
-                    .get("event_time")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
+                let p: ipc_payloads::UpsertWhatIfNodePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let branch_id = ipc_payloads::require_branch_id(
+                    p.branch_id.as_deref(),
+                    p.branch_slug.as_deref(),
+                )?;
+                let kind = p.kind.as_deref().unwrap_or("note");
+                let content = p.content.as_deref().unwrap_or("补充推演步骤");
+                let target_node_id = p.target_node_id.as_deref().unwrap_or("");
+                let relation = p.relation.as_deref().unwrap_or("causes");
                 let snap = wb.upsert_what_if_node(
                     branch_id,
-                    case_id,
-                    node_id,
+                    p.case_id,
+                    p.node_id,
                     kind,
                     content,
                     target_node_id,
                     relation,
-                    event_time,
+                    p.event_time,
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "delete_what_if_node" => {
-                let branch_id = required_branch_id(&payload)?;
-                let node_id = payload
-                    .get("node_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'node_id' string")?;
+                let p: ipc_payloads::DeleteWhatIfNodePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let branch_id = ipc_payloads::require_branch_id(
+                    p.branch_id.as_deref(),
+                    p.branch_slug.as_deref(),
+                )?;
+                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
                 let snap = wb.delete_what_if_node(branch_id, node_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "revalidate_stale_node" => {
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'case_id' string")?;
-                let node_id = payload
-                    .get("node_id")
-                    .or_else(|| payload.get("target_node_id"))
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'node_id' string")?;
-                let branch_id = payload
-                    .get("branch_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let revalidated_at = payload
-                    .get("revalidated_at")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let snap = wb.revalidate_stale_node(case_id, node_id, branch_id, revalidated_at)?;
+                let p: ipc_payloads::RevalidateStaleNodePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
+                let node_id = ipc_payloads::require_str(&p.node_id, "node_id")?;
+                let snap =
+                    wb.revalidate_stale_node(case_id, node_id, p.branch_id, p.revalidated_at)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "invalidate_node" => {
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'case_id' string")?;
-                let target_node_id = payload
-                    .get("target_node_id")
-                    .or_else(|| payload.get("node_id"))
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'target_node_id' string")?;
-                let falsified_by_node_id = payload
-                    .get("falsified_by_node_id")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.to_string());
-                let invalidated_at = payload
-                    .get("invalidated_at")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.to_string());
-                let branch_id = payload
-                    .get("branch_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
+                let p: ipc_payloads::InvalidateNodePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let case_id = ipc_payloads::require_str(&p.case_id, "case_id")?;
+                let target_node_id =
+                    ipc_payloads::require_str(&p.target_node_id, "target_node_id")?;
+                let falsified_by_node_id = p.falsified_by_node_id.filter(|s| !s.trim().is_empty());
+                let invalidated_at = p.invalidated_at.filter(|s| !s.trim().is_empty());
                 let snap = wb.invalidate_node_from_hud(
                     case_id,
                     target_node_id,
                     falsified_by_node_id,
                     invalidated_at,
-                    branch_id,
+                    p.branch_id,
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "create_source_file" => {
-                let source_id = payload
-                    .get("source_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("source-note");
-                let title = payload
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("随写与来源手稿");
-                let content = payload
-                    .get("content")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let linked_case_id = payload
-                    .get("linked_case_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let parent_dir = payload
-                    .get("parent_dir")
-                    .and_then(|v| v.as_str())
+                let p: ipc_payloads::CreateSourceFilePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let source_id = p.source_id.as_deref().unwrap_or("source-note");
+                let title = p.title.as_deref().unwrap_or("随写与来源手稿");
+                let parent_dir = p
+                    .parent_dir
+                    .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
                 let snap = wb.create_source_file_in_dir(
                     source_id,
                     title,
-                    content,
-                    linked_case_id,
+                    p.content,
+                    p.linked_case_id,
                     parent_dir,
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "create_source_directory" => {
-                let rel_dir = payload
-                    .get("rel_dir")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'rel_dir' string")?;
+                let p: ipc_payloads::CreateSourceDirectoryPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let rel_dir = ipc_payloads::require_str(&p.rel_dir, "rel_dir")?;
                 let snap = wb.create_source_directory(rel_dir)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "move_source_entry" => {
-                let from_rel = payload
-                    .get("from_rel")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'from_rel' string")?;
-                let to_rel = payload
-                    .get("to_rel")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'to_rel' string")?;
-                let snap = wb.move_source_entry(from_rel, to_rel)?;
-                Ok(serde_json::to_value(snap)?)
+                let p: ipc_payloads::MoveSourceEntryPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let (from_rel, to_rel) = p.resolve_paths()?;
+                let (snap, updated_citations) =
+                    wb.move_source_entry_with_count(&from_rel, &to_rel)?;
+                Ok(json!({
+                    "snapshot": snap,
+                    "result": {
+                        "updated_citations": updated_citations,
+                    },
+                }))
             }
             "trash_vault_entry" => {
-                let rel_path = payload
-                    .get("rel_path")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'rel_path' string")?;
+                let p: ipc_payloads::RelPathPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let rel_path = ipc_payloads::require_str(&p.rel_path, "rel_path")?;
                 let snap = wb.trash_vault_entry(rel_path)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "import_external_paths_to_source_dir" => {
-                let external_paths = payload
-                    .get("external_paths")
-                    .and_then(|v| v.as_array())
-                    .context("Missing 'external_paths' array")?
-                    .iter()
-                    .filter_map(|v| v.as_str().map(PathBuf::from))
-                    .collect::<Vec<_>>();
-                let target_dir = payload
-                    .get("target_dir")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let p: ipc_payloads::ImportExternalPathsPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let external_paths = p.external_paths.context("Missing 'external_paths' array")?;
+                let target_dir = p.target_dir.as_deref().unwrap_or("");
                 let snap = wb.import_external_paths_to_source_dir(&external_paths, target_dir)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "extract_from_source_to_case" => {
-                let source_path = payload
-                    .get("source_path")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let raw_excerpt = payload
-                    .get("raw_excerpt")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let line_range = payload
-                    .get("line_range")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let snap =
-                    wb.extract_from_source_to_case(source_path, case_id, raw_excerpt, line_range)?;
+                let p: ipc_payloads::ExtractFromSourcePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let snap = wb.extract_from_source_to_case(
+                    p.source_path,
+                    p.case_id,
+                    p.raw_excerpt,
+                    p.line_range,
+                )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "configure_byok_provider" => {
-                let scope = payload
-                    .get("scope")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("global");
-                let override_global = payload
-                    .get("override_global")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let enabled = payload
-                    .get("enabled")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
-                let provider = payload
-                    .get("provider")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("ollama");
-                let model = payload
-                    .get("model")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("qwen2.5:14b");
-                let models = payload
-                    .get("models")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_else(|| vec![model.to_string()]);
-                let base_url = payload
-                    .get("base_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("http://127.0.0.1:11434/v1");
-                // Absent / `null` keeps the stored key (if the endpoint is unchanged).
-                let api_key = payload.get("api_key").and_then(|v| v.as_str());
+                let p: ipc_payloads::ConfigureByokProviderPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let scope = p.scope.as_deref().unwrap_or("global");
+                let override_global = p.override_global.unwrap_or(false);
+                let enabled = p.enabled.unwrap_or(true);
+                let provider = p.provider.as_deref().unwrap_or("ollama");
+                let model = p.model.as_deref().unwrap_or("qwen2.5:14b");
+                let models = p.models.unwrap_or_else(|| vec![model.to_string()]);
+                let base_url = p.base_url.as_deref().unwrap_or("http://127.0.0.1:11434/v1");
                 let snap = wb.configure_byok_provider(
                     scope,
                     override_global,
@@ -852,15 +615,14 @@ impl TauriHostBridge {
                     model,
                     models,
                     base_url,
-                    api_key,
+                    p.api_key.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "set_app_runtime_mode" => {
-                let mode = payload
-                    .get("mode")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("workbench");
+                let p: ipc_payloads::AppRuntimeModePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let mode = p.mode.as_deref().unwrap_or("workbench");
                 let snap = wb.set_app_runtime_mode(mode)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -873,18 +635,16 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "set_close_to_tray_enabled" => {
-                let enabled = payload
-                    .get("enabled")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true);
+                let p: ipc_payloads::CloseToTrayPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let enabled = p.enabled.unwrap_or(true);
                 let snap = wb.set_close_to_tray_enabled(enabled)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "set_active_project_mode" => {
-                let mode = payload
-                    .get("mode")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("decision_os");
+                let p: ipc_payloads::ProjectModePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let mode = p.mode.as_deref().unwrap_or("decision_os");
                 let snap = wb.set_active_project_mode(mode)?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -897,49 +657,41 @@ impl TauriHostBridge {
                 Ok(serde_json::to_value(snap)?)
             }
             "set_mcp_project_scope" => {
-                let scope = payload
-                    .get("scope")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("all");
+                let p: ipc_payloads::McpProjectScopePayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let scope = p.scope.as_deref().unwrap_or("all");
                 let snap = wb.set_mcp_project_scope(scope)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "configure_system_tray_display" => {
-                let icon_status_mode = payload.get("icon_status_mode").and_then(|v| v.as_str());
-                let menu_show_status = payload.get("menu_show_status").and_then(|v| v.as_bool());
-                let mcp_project_scope = payload.get("mcp_project_scope").and_then(|v| v.as_str());
+                let p: ipc_payloads::ConfigureSystemTrayDisplayPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
                 let snap = wb.configure_system_tray_display(
-                    icon_status_mode,
-                    menu_show_status,
-                    mcp_project_scope,
+                    p.icon_status_mode.as_deref(),
+                    p.menu_show_status,
+                    p.mcp_project_scope.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
             "set_mcp_permission" => {
-                let level = payload
-                    .get("level")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'level' string")?;
+                let p: ipc_payloads::PermissionLevelPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let level = ipc_payloads::require_str(&p.level, "level")?;
                 let snap = wb.set_mcp_permission(level)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "set_agent_permission" => {
-                let level = payload
-                    .get("level")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'level' string")?;
+                let p: ipc_payloads::PermissionLevelPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let level = ipc_payloads::require_str(&p.level, "level")?;
                 let snap = wb.set_agent_permission(level)?;
                 Ok(serde_json::to_value(snap)?)
             }
             "agent_tool_call" => {
-                let tool = payload
-                    .get("tool")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'tool' string")?;
-                let arguments = payload
-                    .get("arguments")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
+                let p: ipc_payloads::AgentToolCallPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let tool = ipc_payloads::require_str(&p.tool, "tool")?;
+                let arguments = p.arguments.unwrap_or_else(|| json!({}));
                 let res = wb.agent_tool_call_with_known_revisions(
                     tool,
                     arguments,
@@ -952,23 +704,18 @@ impl TauriHostBridge {
                 Ok(res)
             }
             "write_project_agent_rules" => {
-                let target = payload
-                    .get("target")
-                    .and_then(|v| v.as_str())
-                    .context("Missing 'target' string")?;
+                let p: ipc_payloads::WriteProjectAgentRulesPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let target = ipc_payloads::require_str(&p.target, "target")?;
                 let res = wb.write_project_agent_rules(target)?;
                 Ok(res)
             }
             "dispatch_builtin_mcp_rpc" => {
-                let agent_name = payload
-                    .get("agent_name")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let rpc_payload = payload
-                    .get("rpc")
-                    .cloned()
-                    .unwrap_or_else(|| payload.clone());
-                let res = wb.dispatch_builtin_mcp_rpc(rpc_payload, agent_name)?;
+                let raw_payload = payload.clone();
+                let p: ipc_payloads::DispatchBuiltinMcpRpcPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let rpc_payload = p.rpc.unwrap_or(raw_payload);
+                let res = wb.dispatch_builtin_mcp_rpc(rpc_payload, p.agent_name)?;
                 Ok(serde_json::to_value(res)?)
             }
             "snapshot_state" => {
@@ -1077,17 +824,6 @@ fn resolve_startup_vault_for_home(
     }
 
     Ok(None)
-}
-
-/// The `what-if/*` branch an IPC command acts on: `branch_id`, or `branch_slug` as older callers
-/// send it. A call that names none is refused, never pointed at a sample branch (PIT-37).
-fn required_branch_id(payload: &Value) -> Result<&str> {
-    payload
-        .get("branch_id")
-        .or_else(|| payload.get("branch_slug"))
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .context("Missing 'branch_id' string: name the what-if branch")
 }
 
 #[cfg(test)]
@@ -2563,5 +2299,180 @@ kinds:
             .unwrap()
             .iter()
             .any(|m| m["id"] == "product_discovery"));
+    }
+
+    #[test]
+    fn ipc_set_active_branch_accepts_compare_with_main_alias() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "alt-route",
+                    "pivot_node_id": "#f-101",
+                    "title": "Alt Route"
+                }),
+            )
+            .expect("create_what_if_branch");
+
+        bridge
+            .dispatch_ipc_command(
+                "set_active_branch",
+                json!({
+                    "branch_id": "what-if/alt-route",
+                    "compare_with_main": false
+                }),
+            )
+            .expect("set_active_branch compare_with_main=false");
+        let snap_hidden = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot_state hidden");
+        assert_eq!(snap_hidden["active_branch_id"], "what-if/alt-route");
+        assert_eq!(snap_hidden["show_what_if_overlay"], false);
+
+        bridge
+            .dispatch_ipc_command(
+                "set_active_branch",
+                json!({
+                    "branch_id": "what-if/alt-route",
+                    "compare_with_main": true
+                }),
+            )
+            .expect("set_active_branch compare_with_main=true");
+        let snap_shown = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot_state shown");
+        assert_eq!(snap_shown["show_what_if_overlay"], true);
+
+        let err = bridge
+            .dispatch_ipc_command(
+                "set_active_branch",
+                json!({
+                    "branch_id": "main",
+                    "compare_with_main": "invalid"
+                }),
+            )
+            .expect_err("mistyped compare_with_main must fail");
+        assert!(err.to_string().contains("Invalid IPC payload"));
+    }
+
+    #[test]
+    fn ipc_distill_principle_accepts_linked_nodes_alias() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        bridge
+            .dispatch_ipc_command(
+                "distill_principle",
+                json!({
+                    "title": "合同前置审计",
+                    "content": "大额放款前必须完成第三方资金共管审计。",
+                    "linked_nodes": ["f-101"]
+                }),
+            )
+            .expect("distill_principle with linked_nodes");
+
+        let principles_md =
+            std::fs::read_to_string(tmp.path().join(".keystave/principles/core-principles.md"))
+                .expect("read core-principles.md");
+        assert!(
+            principles_md.contains("- derived_from: [\"f-101\"]"),
+            "expected derived_from from linked_nodes in:\n{principles_md}"
+        );
+
+        let err = bridge
+            .dispatch_ipc_command(
+                "distill_principle",
+                json!({
+                    "content": "bad types",
+                    "linked_nodes": "f-101"
+                }),
+            )
+            .expect_err("mistyped linked_nodes must fail");
+        assert!(err.to_string().contains("Invalid IPC payload"));
+    }
+
+    #[test]
+    fn ipc_move_source_entry_rewrites_citations_and_returns_count_for_both_payload_shapes() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        bridge
+            .dispatch_ipc_command(
+                "create_source_file",
+                json!({
+                    "source_id": "brief",
+                    "title": "Brief",
+                    "content": "# Brief\nInitial source note.\n"
+                }),
+            )
+            .expect("create_source_file");
+
+        bridge
+            .dispatch_ipc_command(
+                "upsert_structured_node",
+                json!({
+                    "case_id": "w-partnership",
+                    "node": {
+                        "id": "cite-brief",
+                        "kind": "evidence",
+                        "content": "Citation check node",
+                        "sources": ["sources/brief.md"]
+                    }
+                }),
+            )
+            .expect("upsert_structured_node");
+
+        bridge
+            .dispatch_ipc_command(
+                "open_markdown_file",
+                json!({ "rel_path": "sources/brief.md" }),
+            )
+            .expect("open_markdown_file");
+
+        let canonical = bridge
+            .dispatch_ipc_command(
+                "move_source_entry",
+                json!({
+                    "from_rel": "sources/brief.md",
+                    "to_rel": "sources/archive/brief.md"
+                }),
+            )
+            .expect("canonical move_source_entry");
+        assert_eq!(
+            canonical["snapshot"]["active_file_path"],
+            "sources/archive/brief.md"
+        );
+        assert_eq!(canonical["result"]["updated_citations"], 1);
+        assert!(tmp.path().join("archive/brief.md").is_file());
+        assert!(!tmp.path().join("brief.md").exists());
+        let case_after_canonical =
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/w-partnership.md"))
+                .expect("read case after canonical move");
+        assert!(case_after_canonical.contains("sources/archive/brief.md"));
+
+        let legacy = bridge
+            .dispatch_ipc_command(
+                "move_source_entry",
+                json!({
+                    "from_rel_path": "sources/archive/brief.md",
+                    "to_dir": "",
+                    "new_name": "final-brief.md"
+                }),
+            )
+            .expect("legacy move_source_entry");
+        assert_eq!(
+            legacy["snapshot"]["active_file_path"],
+            "sources/final-brief.md"
+        );
+        assert_eq!(legacy["result"]["updated_citations"], 1);
+        assert!(tmp.path().join("final-brief.md").is_file());
+        assert!(!tmp.path().join("archive/brief.md").exists());
+        let case_after_legacy =
+            std::fs::read_to_string(tmp.path().join(".keystave/cases/w-partnership.md"))
+                .expect("read case after legacy move");
+        assert!(case_after_legacy.contains("sources/final-brief.md"));
     }
 }

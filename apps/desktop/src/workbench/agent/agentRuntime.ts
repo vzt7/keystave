@@ -10,7 +10,13 @@ import { listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import { findSnapNode, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { hooks } from "../core/hooks.ts";
-import { callIpc, callIpcResult, getTauriChannelCtor, getTauriInvoke } from "../core/ipc.ts";
+import {
+  callDynamicIpcResult,
+  callIpc,
+  callIpcResult,
+  getTauriChannelCtor,
+  getTauriInvoke,
+} from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
@@ -134,7 +140,7 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   navigate: getTauriInvoke() ? (action, value) => hooks.runAgentNavigation(action, value) : undefined,
   runCommand: getTauriInvoke()
     ? async (command, payload) => {
-        const { error } = await callIpcResult(command, payload);
+        const { error } = await callDynamicIpcResult(command, payload);
         if (error) throw new Error(error);
       }
     : undefined,

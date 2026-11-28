@@ -498,6 +498,29 @@ export function toSourceRelDir(subDir?: string | null): string {
   return norm ? `sources/${norm}` : "sources";
 }
 
+/**
+ * Builds the canonical `{ from_rel, to_rel }` payload for `move_source_entry`
+ * from an existing logical source path, destination subdir (under `sources/`), and optional rename.
+ */
+export function buildMoveSourceEntryPayload(
+  fromRelPath: string,
+  toDir: string,
+  newName?: string,
+): { from_rel: string; to_rel: string } {
+  const cleanFrom = String(fromRelPath || "")
+    .replace(/\\/g, "/")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+  const fromRel = cleanFrom.startsWith("sources/") ? cleanFrom : `sources/${cleanFrom}`;
+  const trimmedNewName = newName?.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+  const leaf = trimmedNewName || extractVaultFileBasename(fromRel);
+  const subDir = normalizeSourceSubdir(toDir);
+  return {
+    from_rel: fromRel,
+    to_rel: subDir ? `sources/${subDir}/${leaf}` : `sources/${leaf}`,
+  };
+}
+
 export function parentSourceSubdir(relPathOrDir: string): string {
   const norm = normalizeSourceSubdir(relPathOrDir);
   if (!norm) return "";

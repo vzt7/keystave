@@ -26,6 +26,7 @@ import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
 import { openCreateDocumentDialog } from "../editor/createDocModal.ts";
 import {
+  buildMoveSourceEntryPayload,
   buildNestedSourceTree,
   buildTierFolderContextMenuItems,
   canMoveSourceEntryToDir,
@@ -292,11 +293,10 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
       hooks.syncWorkspaceUi();
       return;
     }
-    const { error, result } = await callIpcResult("move_source_entry", {
-      from_rel_path: edit.targetRelPath,
-      to_dir: edit.parentDir,
-      new_name: normalizedName,
-    });
+    const { error, result } = await callIpcResult(
+      "move_source_entry",
+      buildMoveSourceEntryPayload(edit.targetRelPath, edit.parentDir, normalizedName),
+    );
     if (error) {
       showToast(error, "ERROR");
       hooks.syncWorkspaceUi();
@@ -1308,10 +1308,10 @@ export function initSidebarExplorerInteractions(): void {
         return;
       }
       if (dropSubDir !== null) {
-        void callIpcResult("move_source_entry", {
-          from_rel_path: cand.relPath,
-          to_dir: dropSubDir,
-        }).then(({ error, result }) => {
+        void callIpcResult(
+          "move_source_entry",
+          buildMoveSourceEntryPayload(cand.relPath, dropSubDir),
+        ).then(({ error, result }) => {
           if (error) {
             showToast(error, "ERROR");
             return;

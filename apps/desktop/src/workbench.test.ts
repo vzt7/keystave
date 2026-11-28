@@ -3,7 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { defineKeystavePlugin, KeystavePluginHost, type PluginHostEnvironment } from "./pluginSystem.ts";
 import { resetCanvasViewHostForTest } from "./workbench/canvasView/viewHost.ts";
+import { WORKBENCH_IPC_COMMANDS } from "./workbench/core/ipc.ts";
 import { wb } from "./workbench/core/state.ts";
+import { buildMoveSourceEntryPayload } from "./workbench/sidebar/fileTreeModel.ts";
 import { syncUnifiedToolbarDropdownUi } from "./workbench/toolbar/toolbarUi.ts";
 
 import {
@@ -11185,4 +11187,48 @@ test("Slice 3 mode library Settings UI, create-project user library bar, and /mo
     resolveKindFromModeSchema("custom_unknown_xyz", bareSchema).meshShape,
     "unclassified_wire",
   );
+});
+
+test("WORKBENCH_IPC_COMMANDS stays in exact 1:1 parity with Rust dispatch_ipc_inner and buildMoveSourceEntryPayload formats canonical paths", () => {
+  const libRsPath = new URL("../src-tauri/src/lib.rs", import.meta.url);
+  const libRs = readFileSync(libRsPath, "utf8");
+  const innerStart = libRs.indexOf("fn dispatch_ipc_inner(");
+  assert.ok(innerStart >= 0, "dispatch_ipc_inner must exist in src-tauri/src/lib.rs");
+  const matchStart = libRs.indexOf("match command {", innerStart);
+  assert.ok(matchStart > innerStart, "match command block must exist in dispatch_ipc_inner");
+  const matchEnd = libRs.indexOf('other => bail!("Unknown IPC command:', matchStart);
+  assert.ok(matchEnd > matchStart, "fallback match arm must close dispatch_ipc_inner");
+  const matchBody = libRs.slice(matchStart, matchEnd);
+
+  const rustCommands: string[] = [];
+  for (const line of matchBody.split("\n")) {
+    const m = /^ {12}"([a-z_0-9]+)"\s*=>/.exec(line);
+    if (m) rustCommands.push(m[1]);
+  }
+
+  assert.equal(rustCommands.length, 60, "expected all 60 Rust IPC commands");
+  assert.equal(new Set(rustCommands).size, rustCommands.length, "Rust IPC commands must be unique");
+  assert.equal(
+    new Set(WORKBENCH_IPC_COMMANDS).size,
+    WORKBENCH_IPC_COMMANDS.length,
+    "WORKBENCH_IPC_COMMANDS must be unique",
+  );
+  assert.deepEqual([...WORKBENCH_IPC_COMMANDS].sort(), [...rustCommands].sort());
+
+  assert.deepEqual(
+    buildMoveSourceEntryPayload("sources/research/notes.md", "research", "renamed.md"),
+    { from_rel: "sources/research/notes.md", to_rel: "sources/research/renamed.md" },
+  );
+  assert.deepEqual(
+    buildMoveSourceEntryPayload("sources/research/notes.md", "", "top.md"),
+    { from_rel: "sources/research/notes.md", to_rel: "sources/top.md" },
+  );
+  assert.deepEqual(buildMoveSourceEntryPayload("sources/literature/", "archive"), {
+    from_rel: "sources/literature",
+    to_rel: "sources/archive/literature",
+  });
+  assert.deepEqual(buildMoveSourceEntryPayload("sources/archive/notes.md", ""), {
+    from_rel: "sources/archive/notes.md",
+    to_rel: "sources/notes.md",
+  });
 });

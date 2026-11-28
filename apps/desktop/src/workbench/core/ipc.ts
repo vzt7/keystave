@@ -1,6 +1,12 @@
 // Tauri IPC bridge: `callIpc` dispatches a command and applies the returned snapshot.
 import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
+import {
+  WORKBENCH_IPC_COMMANDS,
+  type IpcCallResult,
+  type WorkbenchIpcCommand,
+  type WorkbenchIpcPayloadMap,
+} from "./ipcContracts.ts";
 import { wb } from "./state.ts";
 import type {
   AgentEnvironmentProbe,
@@ -10,6 +16,13 @@ import type {
   RuntimeSnapshot,
   WorkbenchRevisions,
 } from "./types.ts";
+
+export {
+  WORKBENCH_IPC_COMMANDS,
+  type IpcCallResult,
+  type WorkbenchIpcCommand,
+  type WorkbenchIpcPayloadMap,
+};
 
 type TauriInvokeHook = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -255,11 +268,23 @@ export async function pollSnapshotIfChanged(): Promise<{
   return { changed: true, snapshot: snap };
 }
 
+type OptionalPayloadCommands = {
+  [K in WorkbenchIpcCommand]: Record<string, never> extends WorkbenchIpcPayloadMap[K] ? K : never;
+}[WorkbenchIpcCommand];
+
+export async function callIpc<K extends OptionalPayloadCommands>(
+  command: K,
+  payload?: WorkbenchIpcPayloadMap[K],
+): Promise<RuntimeSnapshot>;
+export async function callIpc<K extends WorkbenchIpcCommand>(
+  command: K,
+  payload: WorkbenchIpcPayloadMap[K],
+): Promise<RuntimeSnapshot>;
 export async function callIpc(
-  command: string,
+  command: WorkbenchIpcCommand,
   payload: Record<string, unknown> = {},
 ): Promise<RuntimeSnapshot> {
-  return (await callIpcResult(command, payload)).snapshot;
+  return (await callDynamicIpcResult(command, payload)).snapshot;
 }
 
 /** The host's message for a command that failed (`dispatch_ipc` answers `{ snapshot, error }`), else `null`. */
@@ -277,10 +302,29 @@ function ipcValueOf(raw: unknown): unknown {
  * `callIpc`, plus the host's error message when the command itself failed (the snapshot still
  * applies) and the command's own `result`, if it returns one.
  */
+export async function callIpcResult<K extends OptionalPayloadCommands>(
+  command: K,
+  payload?: WorkbenchIpcPayloadMap[K],
+): Promise<IpcCallResult>;
+export async function callIpcResult<K extends WorkbenchIpcCommand>(
+  command: K,
+  payload: WorkbenchIpcPayloadMap[K],
+): Promise<IpcCallResult>;
 export async function callIpcResult(
+  command: WorkbenchIpcCommand,
+  payload: Record<string, unknown> = {},
+): Promise<IpcCallResult> {
+  return callDynamicIpcResult(command, payload);
+}
+
+/**
+ * Dynamic variant of `callIpcResult` for bridges (`agentRuntime.ts`) that forward validated
+ * command strings chosen at runtime.
+ */
+export async function callDynamicIpcResult(
   command: string,
   payload: Record<string, unknown> = {},
-): Promise<{ snapshot: RuntimeSnapshot; error: string | null; result: unknown }> {
+): Promise<IpcCallResult> {
   if (typeof window === "undefined") {
     if (wb.SNAP?.revisions) {
       wb.lastSyncedRevisions = { ...wb.SNAP.revisions };

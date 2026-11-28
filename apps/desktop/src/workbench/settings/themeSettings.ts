@@ -7,7 +7,7 @@ import { getCanvasStyleRevision, listCanvasStyleModuleIds } from "../canvas/them
 import { getCanvasTheme, listCanvasThemes } from "../canvas/theme/themeRegistry.ts";
 import type { CanvasThemeManifest, CanvasThemeParam } from "../canvas/theme/themeTypes.ts";
 import { t, tf } from "../core/i18n.ts";
-import { callIpcResult } from "../core/ipc.ts";
+import { callIpcResult, type WorkbenchIpcPayloadMap } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
@@ -480,10 +480,12 @@ export function syncCanvasThemeSettings(): void {
   }
 }
 
-async function runThemeCommand(
+async function runThemeCommand<
+  K extends "save_canvas_theme" | "rename_canvas_theme" | "delete_canvas_theme",
+>(
   button: HTMLButtonElement | null,
-  command: string,
-  payload: Record<string, unknown>,
+  command: K,
+  payload: WorkbenchIpcPayloadMap[K],
   successMessage: string,
 ) {
   setStatus(t("themeCustom.saving"), "info");

@@ -1,6 +1,6 @@
 # Host IPC & MCP Protocol Contracts
 
-- **Owns**: `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/mcp_http.rs`, `apps/desktop/src/workbench/core/ipc.ts` (plus command tables implemented in `apps/desktop/src-tauri/src/{desktop_shell,lib}.rs`)
+- **Owns**: `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads}.rs`, `apps/desktop/src/workbench/core/{ipc,ipcContracts}.ts` (plus command tables implemented in `apps/desktop/src-tauri/src/{desktop_shell,lib}.rs`)
 - **Tests**: [`mcp_e2e.rs`](../../crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs), [`rules_cli.rs`](../../crates/ks/tests/rules_cli.rs), [`mcp_protocol.rs`](../../crates/keystave-core/tests/mcp_protocol.rs), [`agent_rules_snapshot.rs`](../../crates/keystave-renderer/tests/agent_rules_snapshot.rs), `mcp_http.rs` & `lib.rs` tests, [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
 - **Related**: host security boundary & tray lifecycle: [`system-and-host.md`](../arch/system-and-host.md); vault storage & bi-temporal rules: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); built-in assistant tool risk gate: [`assistant.md`](../modules/assistant.md)
 
@@ -38,7 +38,7 @@ When `knownRevisions` matches post-command `WorkbenchRevisions`, `dispatch_ipc` 
 
 ## 2. Workbench Commands (`dispatch_ipc`)
 
-All `rel_path` values use logical prefixes relative to the active project (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`, `what-if/<slug>.md`). What-if mutation commands require an explicit `branch_id` / `branch_slug` ([PIT-37](../lessons/pitfalls.md)).
+All `rel_path` values use logical prefixes relative to the active project (`sources/...`, `cases/<slug>.md`, `principles/<slug>.md`, `what-if/<slug>.md`). What-if mutation commands require an explicit `branch_id` / `branch_slug` ([PIT-37](../lessons/pitfalls.md)). Payloads deserialize into typed structs in `ipc_payloads.rs` and are statically checked in TypeScript via `WORKBENCH_IPC_COMMANDS` / `WorkbenchIpcPayloadMap` (`ipcContracts.ts`).
 
 | Command | Payload | Behavior |
 | :--- | :--- | :--- |
@@ -57,7 +57,7 @@ All `rel_path` values use logical prefixes relative to the active project (`sour
 | `create_markdown_file` | `{ case_id: string, title: string }` | Creates `cases/<case_id>.md` with one mode-matched starter node dated today. |
 | `create_source_file` | `{ source_id: string, title: string, content?: string, linked_case_id?: string, parent_dir?: string }` | Creates `sources/[<parent_dir>/]<source_id>.{md,markdown,txt}` and opens it. |
 | `create_source_directory` | `{ rel_dir: string }` | Creates nested directory `sources/<rel_dir>` and refreshes `source_dirs`. |
-| `move_source_entry` | `{ from_rel: string, to_rel: string }` | Moves/renames source file or directory and rewrites matching `@source:` citations across `cases/*.md` with undo snapshots. |
+| `move_source_entry` | `{ from_rel: string, to_rel: string }` | Moves/renames source file or directory (also accepts `{ from_rel_path, to_dir, new_name? }`), rewrites matching `@source:` citations across `cases/*.md` with undo snapshots, and returns `{ snapshot, result: { updated_citations } }`. |
 | `trash_vault_entry` | `{ rel_path: string }` | Moves entry to OS Trash and forgets removed cases/principles from SQLite. |
 | `import_external_paths_to_source_dir` | `{ external_paths: string[], target_dir?: string }` | Copies dropped external files/folders into `<project_dir>/[<target_dir>]` with `-copy` collision suffixes. |
 | `extract_from_source_to_case` | `{ source_path: string, case_id: string, raw_excerpt?: string, line_range?: string }` | Extracts causal nodes from a source note into `cases/<case_id>.md` with `- @source:` citation (undated clauses dated today). |
@@ -68,9 +68,9 @@ All `rel_path` values use logical prefixes relative to the active project (`sour
 | `delete_canvas_theme` | `{ theme_id: string }` | Deletes custom theme file (refuses if extended by others); falls back to built-in or `studio`. |
 | `rename_canvas_theme` | `{ theme_id: string, new_id: string, name?: { zh, en } \| null }` | Renames custom theme file to `<new_id>.yml` (refuses overrides, taken/built-in ids, and extended themes); active theme follows. |
 | `set_visual_theme` | `{ theme_id: string }` | Switches active theme in `canvas_theme_catalog` and persists `[vault] default_theme` in `~/.keystave/config.toml`. |
-| `set_active_branch` | `{ branch_id: string, compare_with_main: boolean }` | Switches `main` or `what-if/*` branch. |
+| `set_active_branch` | `{ branch_id?: string, compare_with_main?: boolean, show_what_if_overlay?: boolean }` | Switches `main` or `what-if/*` branch and updates overlay visibility (default `true`). |
 | `submit_cmd_k_dump` | `{ case_id?: string, raw_text: string }` | Structures `raw_text` via `StructurerRouter` (`router.rs`) or deterministic offline clause parser (undated clauses dated today) into `.md`. |
-| `distill_principle` | `{ title: string, content: string, linked_nodes?: string[] }` | Appends principle to `principles/core-principles.md` with `-> links:` edges. |
+| `distill_principle` | `{ title?: string, content: string, tags?: string[], derived_from?: string[], linked_nodes?: string[], principle_id?: string }` | Appends principle to `principles/core-principles.md` with `- derived_from:` links. |
 | `create_what_if_branch` | `{ branch_slug: string, pivot_node_id?: string, title?: string, hypothesis?: string, decision_content?: string }` | Creates `what-if/<slug>` (`parent: main`) in `.keystave/what-if/<slug>.md` + SQLite seeded with hypothesis + decision steps dated today (no sample fallback). |
 | `upsert_what_if_node` | `{ branch_id: string, case_id?: string, node_id?: string, kind?: string, content: string, target_node_id?: string, relation?: string, event_time?: string, entities?: string[] }` | Inserts/edits counterfactual step in `.keystave/what-if/<slug>.md` + SQLite and recomputes `falsified`/`stale` cascades. |
 | `delete_what_if_node` | `{ branch_id: string, node_id: string }` | Deletes counterfactual step from `what-if/<slug>` (refuses deleting baseline `main` nodes). |

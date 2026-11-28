@@ -754,7 +754,7 @@ export class KeystavePluginHost {
       canvas,
       editor,
       agent,
-      vault: createVaultBridge(() => env.getSnapshot(), () => env.getLang()),
+      vault: createVaultBridge(() => env.getSnapshot()),
       ui,
       storage: host.persistence.createScopedStorage(pluginId, store),
       settings,

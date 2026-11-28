@@ -10,7 +10,7 @@ The assistant (`#agent-panel-view`, opened by default via the top bar's `对话`
 
 ## 1. Core Invariants
 
-1. **Tools only, every call gated.** Every model tool call—plugin `agent.tool` entries included—passes `beforeToolCall` → `gateToolCall` → `classifyToolCall` + `gateFor` ([`piAgentPermissions.ts`](../../apps/desktop/src/piAgentPermissions.ts); unknown tool names default to `write`). Settings, themes, API keys, projects, and domain modes are **never** tools.
+1. **Tools only, every call gated.** Every model tool call—plugin `agent.tool` entries included—passes `beforeToolCall` → `gateToolCall` → `classifyToolCall` + `gateFor` ([`piAgentPermissions.ts`](../../apps/desktop/src/piAgentPermissions.ts); each tool may declare an explicit `risk` in `AgentToolRisk`, while unknown or undeclared tools default to `write`). Settings, themes, API keys, projects, and domain modes are **never** tools.
 2. **Recorded, branch-safe writes ([PIT-32, PIT-34](../lessons/pitfalls.md)).** Vault writes execute via host `agent_tool_call` (channel `agent`), record `mutation_log` entries returning `details.kind = "write_diff"` + `mutationId`, and keep mainline `.md` read-only on `what-if/*` branches (routing upserts to `upsert_what_if_node` and refusing `keystave_edit_document`).
 3. **Host-confined keys.** BYOK secrets live exclusively in `0600` `~/.keystave/config.toml` (`[router]` globally, `[project_api_keys]` per project; `<project_dir>/.keystave/config.toml` holds only non-secret routing overrides). Snapshots expose only `api_key_set`, `api_key_hint` (`••••` + last 4 chars), and `api_key_available`; streams run host-side via `byok_proxy_stream`.
 4. **Dual-track Agent launchpad & two-phase post-import onboarding.**
@@ -48,7 +48,7 @@ Registered in [`piAgentRuntime.ts`](../../apps/desktop/src/piAgentRuntime.ts) (`
 | `keystave_navigate` | `view` | `open_document`, `focus_node`, `set_time_slice`, `highlight_entity`, `switch_branch`, `set_view` (`2d`, `3d`, or registered `canvas.view` id via `listAvailableCanvasViewsForAgent`). |
 | `keystave_create_document` / `keystave_extract_source` | `write` | Creates case/source note; extracts source passage into case citing it. |
 | `keystave_manage_what_if` / `keystave_undo` | `danger` | `delete_step` / `promote` / `discard` on `what-if/*`; reverts `mutation_log` entry by id. |
-| plugin `agent.tool` | `write` | Dynamic plugin tools (`setDynamicPluginTools`); cannot shadow built-in names. |
+| plugin `agent.tool` | `risk` (`write` default) | Dynamic plugin tools (`setDynamicPluginTools`); optional `parameters` JSON Schema & explicit `risk`, plain-text/JSON output with thrown error propagation, cannot shadow any built-in tool (including `keystave_list_sources`) or downgrade built-in risk. |
 
 **Permission matrix (`[agent] permission` via `set_agent_permission`, normalized to `confirm_risky`)**:
 - `read_only`: allows `read`/`view`, blocks `write`/`danger`.

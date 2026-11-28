@@ -516,7 +516,6 @@ function disposeMountedPluginView(): void {
 function buildViewApiForPlugin(pluginId: string, store: DisposableStore): CanvasViewApi {
   const vault = createVaultBridge(
     () => (wb.SNAP ?? {}) as unknown as WorkbenchSnapshot,
-    () => (wb.currentLang === "en" ? "en" : "zh"),
   );
 
   return {

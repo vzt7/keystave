@@ -23,6 +23,12 @@ const READ_TOOLS = new Set([
   "keystave_list_sources",
   "keystave_read_document",
 ]);
+const WRITE_TOOLS = new Set([
+  "keystave_upsert",
+  "keystave_edit_document",
+  "keystave_create_document",
+  "keystave_extract_source",
+]);
 const DANGER_TOOLS = new Set(["keystave_manage_what_if", "keystave_undo"]);
 
 const GATES: Record<AgentPermissionLevel, Record<ToolRisk, ToolGate>> = {
@@ -36,14 +42,27 @@ export function normalizePermission(raw: string | null | undefined): AgentPermis
   return PERMISSION_LEVELS.find((level) => level === raw) ?? DEFAULT_PERMISSION;
 }
 
-export function classifyToolCall(name: string, args: Record<string, unknown>): ToolRisk {
+export function classifyToolCall(
+  name: string,
+  args: Record<string, unknown>,
+  declaredRisk?: ToolRisk,
+): ToolRisk {
   if (READ_TOOLS.has(name)) return "read";
   if (name === "keystave_navigate") return "view";
+  if (WRITE_TOOLS.has(name)) return "write";
   if (DANGER_TOOLS.has(name)) return "danger";
   if (name === "keystave_invalidate") return args.apply === true ? "write" : "read";
   if (name === "keystave_branch_what_if") return args.auto_execute === true ? "write" : "read";
   if (name === "keystave_distill_principle") return args.commit_immediately === true ? "write" : "read";
-  // Upsert, edit, create, extract, and any plugin tool (its effects are unknown here).
+  if (
+    declaredRisk === "read" ||
+    declaredRisk === "view" ||
+    declaredRisk === "write" ||
+    declaredRisk === "danger"
+  ) {
+    return declaredRisk;
+  }
+  // Any undeclared plugin tool or future uncategorized write defaults to write.
   return "write";
 }
 

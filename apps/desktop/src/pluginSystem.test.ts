@@ -4,6 +4,7 @@ import {
   type PluginHostEnvironment,
   type PluginSlotKind,
   KeystavePluginHost,
+  clearRiskAssessmentMemoCache,
   computeSnapshotCacheSignature,
   computeSnapshotStructuralHash,
   createRiskRadarExtensionPlugin,
@@ -28,6 +29,10 @@ import {
   scanKeystaveLineTokens,
   setDynamicEditorTokenRules,
 } from "./codemirrorKeystavePlugin.ts";
+import {
+  isActiveDocumentPluginWritable,
+  syncPluginAgentToolsToPiRuntime,
+} from "./workbench/pluginHostBootstrap.ts";
 import { wb } from "./workbench/core/state.ts";
 import {
   CANVAS_VIEW_STORAGE_KEY,
@@ -41,8 +46,12 @@ import {
 import { revealOnCanvas } from "./workbench/canvasView/reveal.ts";
 import { toastManager } from "./lib/toast.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "./types.ts";
-import type { NodeRiskAssessment } from "./plugins/pluginContracts.ts";
-import { resolveRiskRadarNodeDecoration } from "./plugins/riskRadarPlugin.ts";
+import {
+  RISK_RADAR_SERVICE_ID,
+  type NodeRiskAssessment,
+  type RiskRadarService,
+  resolveRiskRadarNodeDecoration,
+} from "./plugins/riskRadarPlugin.ts";
 import { hexToOklab } from "./workbench/canvas/theme/themeColor.ts";
 
 function createMockSnapshot(): WorkbenchSnapshot {
@@ -1624,6 +1633,7 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
     });
     const env = createMockEnvironment(snap);
     const host = new KeystavePluginHost(env);
+    await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
 
     let vaultQuerySummary = "";
     let observedSettingChange = "";
@@ -1660,9 +1670,10 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
               const downstream = ctx.vault.getDownstreamIds("node-alpha");
               const upstreamOfGamma = ctx.vault.getUpstreamIds("node-gamma");
               const staleNodes = ctx.vault.getNodes({ status: "stale" });
-              const risk = ctx.vault.getRiskAssessment("node-beta");
+              const hasLegacyVaultMethod = "getRiskAssessment" in (ctx.vault as unknown as Record<string, unknown>);
+              const risk = ctx.getService<RiskRadarService>(RISK_RADAR_SERVICE_ID)?.getRiskAssessment("node-beta");
               const depth = ctx.settings.get<number>("maxDepth");
-              vaultQuerySummary = `${alpha?.node_id}|down:${downstream.join(",")}|up:${upstreamOfGamma.join(",")}|stale:${staleNodes.length}|risk:${risk?.level}|depth:${depth}`;
+              vaultQuerySummary = `${alpha?.node_id}|down:${downstream.join(",")}|up:${upstreamOfGamma.join(",")}|stale:${staleNodes.length}|legacy:${hasLegacyVaultMethod}|risk:${risk?.level}|depth:${depth}`;
             },
           });
         },
@@ -1672,8 +1683,8 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
     host.executeCommand("ext.vault-and-settings.inspect");
     assert.strictEqual(
       vaultQuerySummary,
-      "#node-alpha|down:node-beta,node-gamma|up:node-beta|stale:1|risk:critical|depth:3",
-      "VaultBridge must accurately resolve node, upstream/downstream topology, status filter, risk assessment, and default schema setting",
+      "#node-alpha|down:node-beta,node-gamma|up:node-beta|stale:1|legacy:false|risk:critical|depth:3",
+      "VaultBridge must resolve node/upstream/downstream without hardcoded risk coupling; risk comes from RISK_RADAR_SERVICE_ID",
     );
 
     // Update setting with value above max (99 -> clamped to 10)
@@ -3120,5 +3131,372 @@ test("canvas.view slot enforces protected/slug IDs, lifecycle dispose, circuit b
     wb.systemTrayUiState = { ...wb.systemTrayUiState, runtimeMode: prevRuntimeMode };
     if (origWindow === undefined) delete (globalThis as any).window;
     else (globalThis as any).window = origWindow;
+  }
+});
+
+test("Phase A: VaultGraphIndex isolates branches, respects depends_on/negative edges, and computes downstream lazily", () => {
+  const snap = createMockSnapshot();
+  snap.scene!.nodes = [
+    { ...snap.scene!.nodes[0], node_id: "#node-a", branch_id: "main" },
+    { ...snap.scene!.nodes[0], node_id: "#node-b", branch_id: "main" },
+    { ...snap.scene!.nodes[0], node_id: "#node-dep", branch_id: "main" },
+    { ...snap.scene!.nodes[0], node_id: "#node-f", branch_id: "main" },
+    { ...snap.scene!.nodes[0], node_id: "#node-alt", branch_id: "what-if/alt" },
+    { ...snap.scene!.nodes[0], node_id: "#node-other", branch_id: "what-if/other" },
+  ];
+  snap.scene!.edges = [
+    { source_id: "node-a", target_id: "node-b", branch_id: "main", polarity: "causes", relation: "causes" },
+    { source_id: "node-dep", target_id: "node-b", branch_id: "main", polarity: "positive", relation: "depends_on" },
+    { source_id: "node-f", target_id: "node-a", branch_id: "main", polarity: "negative", relation: "falsifies" },
+    { source_id: "node-a", target_id: "node-alt", branch_id: "what-if/alt", polarity: "causes", relation: "causes" },
+    { source_id: "node-a", target_id: "node-other", branch_id: "what-if/other", polarity: "causes", relation: "causes" },
+  ];
+  snap.active_branch_id = "main";
+
+  const idxMain = getOrBuildVaultGraphIndex(snap);
+  assert.strictEqual(
+    idxMain.downstreamIdsByNode.size,
+    0,
+    "getOrBuildVaultGraphIndex must not precompute all-pairs downstream BFS eagerly",
+  );
+  assert.strictEqual(idxMain.edges.length, 3, "main branch index excludes what-if/* edges");
+  assert.strictEqual(
+    idxMain.degreeDetailByNode.get("node-a")?.total,
+    2,
+    "node-a degree counts both main positive and main falsifies edges",
+  );
+  assert.deepStrictEqual(
+    idxMain.upstreamIdsByNode.get("node-a"),
+    [],
+    "Negative falsifies edge must not be treated as positive causal upstream",
+  );
+  assert.deepStrictEqual(
+    idxMain.upstreamIdsByNode.get("node-dep"),
+    ["node-b"],
+    "Positive depends_on edge treats target node-b as causal upstream of node-dep",
+  );
+  assert.deepStrictEqual(idxMain.getDownstreamIds("node-f"), [], "falsifies does not propagate positive downstream");
+  assert.deepStrictEqual(
+    idxMain.getDownstreamIds("node-a"),
+    ["node-b", "node-dep"],
+    "Positive downstream walks node-a -> node-b -> node-dep (reverse of depends_on)",
+  );
+  assert.deepStrictEqual(idxMain.getDownstreamIds("node-b"), ["node-dep"]);
+  assert.strictEqual(idxMain.downstreamIdsByNode.size, 3, "Downstream cache populates only for queried nodes");
+
+  snap.active_branch_id = "what-if/alt";
+  const idxAlt = getOrBuildVaultGraphIndex(snap);
+  assert.notStrictEqual(idxAlt, idxMain);
+  assert.strictEqual(idxAlt.edges.length, 4, "what-if/alt includes main + its own edges, excluding what-if/other");
+  assert.deepStrictEqual(idxAlt.getDownstreamIds("node-a"), ["node-b", "node-alt", "node-dep"]);
+});
+
+test("Phase A: computeSnapshotCacheSignature uses O(1) revision fast-path when snap.revisions is present", () => {
+  const snap = createMockSnapshot();
+  snap.revisions = { scene: 7, files: 3, mutations: 2, config: 1, tray: 1 };
+  const rawNodes = snap.scene!.nodes;
+  let nodesReads = 0;
+  Object.defineProperty(snap.scene!, "nodes", {
+    configurable: true,
+    get() {
+      nodesReads += 1;
+      return rawNodes;
+    },
+  });
+
+  const sig1 = computeSnapshotCacheSignature(snap, "zh");
+  const sig2 = computeSnapshotCacheSignature(snap, "en");
+  assert.strictEqual(nodesReads, 0, "Revisioned snapshot signature must not traverse scene.nodes");
+  assert.notStrictEqual(sig1, sig2, "Signature must still incorporate language");
+
+  snap.revisions.scene = 8;
+  const sig3 = computeSnapshotCacheSignature(snap, "zh");
+  assert.notStrictEqual(sig1, sig3, "Bump in revisions.scene must invalidate signature");
+
+  delete snap.revisions;
+  const fallbackSig = computeSnapshotCacheSignature(snap, "zh");
+  assert.ok(nodesReads > 0, "Revisionless snapshots fall back to structural hashing");
+  assert.notStrictEqual(fallbackSig, sig3);
+});
+
+test("Phase A: ext.risk-radar invalidates memo cache via settings.onChange and manages rightDrawer container ref cleanly", async () => {
+  clearRiskAssessmentMemoCache();
+  const snap = createMockSnapshot();
+  snap.scene!.nodes[1]!.status = "active";
+  snap.scene!.nodes[1]!.sources = ["sources/s.md#L1-L2"];
+  let selectCb: ((ev: { selectedNodeIds: string[]; focusedNode: NodeSpatialLayout | null }) => void) | null = null;
+  void selectCb;
+  const env = createMockEnvironment(snap);
+  const host = new KeystavePluginHost(env);
+  const mem = new Map<string, string>();
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+  (globalThis as Record<string, unknown>).localStorage = {
+    get length() {
+      return mem.size;
+    },
+    key: (i: number) => Array.from(mem.keys())[i] ?? null,
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+  };
+
+  try {
+    await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
+    const svc = host.slots.getService<RiskRadarService>(RISK_RADAR_SERVICE_ID)!;
+    assert.ok(svc, "ext.risk-radar must register RISK_RADAR_SERVICE_ID");
+    // node-alpha defaults to critical score? score=15 + hub downstream>=2? Wait: alpha has 1 downstream (beta), score=15 -> healthy
+    // Add downstream hub to make node-beta borderline score (criticalThreshold=60 -> critical=45+... wait: set criticalThreshold=40)
+    host.setPluginSetting("ext.risk-radar", "criticalThreshold", 40);
+    // node-beta has missing @source when cleared -> let's clear source so score = 15 + 24 = 39 < 40 -> warning; raise to critical when criticalThreshold=39? Min is 40!
+    // Give node-beta 2 downstream nodes + falsified? Instead score=15+24+16=55! At default crit=60 -> warning; at crit=40 -> critical!
+    snap.scene!.nodes[1]!.sources = [];
+    snap.scene!.nodes.push(
+      { ...snap.scene!.nodes[0], node_id: "#node-c1", branch_id: "main" },
+      { ...snap.scene!.nodes[0], node_id: "#node-c2", branch_id: "main" },
+    );
+    snap.scene!.edges.push(
+      { source_id: "node-beta", target_id: "node-c1", branch_id: "main", polarity: "causes", relation: "causes" },
+      { source_id: "node-beta", target_id: "node-c2", branch_id: "main", polarity: "causes", relation: "causes" },
+    );
+    assert.strictEqual(svc.getRiskAssessment("node-beta")?.level, "critical");
+
+    host.setPluginSetting("ext.risk-radar", "criticalThreshold", 80);
+    assert.strictEqual(
+      svc.getRiskAssessment("node-beta")?.level,
+      "warning",
+      "settings.onChange inside ext.risk-radar must invalidate risk memo cache synchronously",
+    );
+
+    const rightExt = host.slots.map("rightDrawer.tab").get("risk-radar")!.ext;
+    let htmlWrites = 0;
+    let expandedRankNode = "";
+    const mockRankNodes = [
+      {
+        dataset: { rankNode: "node-alpha" },
+        classList: {
+          toggle(cls: string, force?: boolean) {
+            if (cls === "expanded" && force) expandedRankNode = "node-alpha";
+          },
+        },
+        setAttribute() {},
+        addEventListener() {},
+      },
+      {
+        dataset: { rankNode: "node-beta" },
+        classList: {
+          toggle(cls: string, force?: boolean) {
+            if (cls === "expanded" && force) expandedRankNode = "node-beta";
+          },
+        },
+        setAttribute() {},
+        addEventListener() {},
+      },
+    ];
+    const container = {
+      dataset: {} as Record<string, string>,
+      set innerHTML(_v: string) {
+        htmlWrites++;
+      },
+      get innerHTML() {
+        return "";
+      },
+      querySelector(sel: string) {
+        if (sel === ".ks-plugin-drawer-wrap" && htmlWrites > 0) {
+          return { scrollTop: 0 };
+        }
+        return null;
+      },
+      querySelectorAll(sel: string) {
+        return sel === "[data-rank-node]" ? mockRankNodes : [];
+      },
+    } as unknown as HTMLElement;
+    const teardown = rightExt.renderView!(container, snap, "zh") as () => void;
+    assert.strictEqual(htmlWrites, 1);
+    host.emitNodeSelect(["node-alpha"], snap.scene!.nodes[0]!);
+    assert.strictEqual(
+      expandedRankNode,
+      "node-alpha",
+      "onNodeSelect updates mounted container via mountedRightDrawerContainer ref",
+    );
+    teardown?.();
+    expandedRankNode = "";
+    host.emitNodeSelect(["node-beta"], snap.scene!.nodes[1]!);
+    assert.strictEqual(
+      expandedRankNode,
+      "",
+      "Teardown clears mountedRightDrawerContainer reference",
+    );
+  } finally {
+    if (prevStorage === undefined) delete (globalThis as Record<string, unknown>).localStorage;
+    else (globalThis as Record<string, unknown>).localStorage = prevStorage;
+    clearRiskAssessmentMemoCache();
+  }
+});
+
+test("Phase A: bootstrap guards EditorBridge to writable sources/* and forwards plain output + risk for agent.tool", async () => {
+  const prevPluginHost = wb.pluginHost;
+  const prevSnap = wb.SNAP;
+  const prevEditorView = wb.editorView;
+  const snap = createMockSnapshot();
+  snap.active_file_path = "cases/case-alpha.md";
+  snap.active_file_content = "---\ntitle: A\n---\n- [fact] #f1 keep\n";
+
+  try {
+    wb.pluginHost = null;
+    wb.editorView = null;
+    wb.SNAP = snap as any;
+
+    assert.strictEqual(isActiveDocumentPluginWritable(), false, "cases/* is read-only to plugin EditorBridge");
+    snap.active_file_path = "principles/p-1.md";
+    assert.strictEqual(isActiveDocumentPluginWritable(), false, "principles/* is read-only to plugin EditorBridge");
+    snap.active_file_path = "sources/note.md";
+    (snap as any).read_only_newer_format = true;
+    assert.strictEqual(isActiveDocumentPluginWritable(), false, "read_only_newer_format refuses writes");
+    (snap as any).read_only_newer_format = false;
+    assert.strictEqual(isActiveDocumentPluginWritable(), true, "sources/* in supported format is writable");
+
+    const host = initKeystavePluginSystem();
+    let deniedWrite = true;
+    await host.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.bootstrap-contract-test",
+          name: "Bootstrap Contract Test",
+          version: "1.0.0",
+          description: "Tests EditorBridge guard and plain agent tool output",
+          slots: ["command", "agent.tool"],
+        },
+        activate(ctx) {
+          ctx.registerCommand({
+            id: "ext.bootstrap-contract-test.try-write-case",
+            title: "Try Write Case",
+            run: () => {
+              snap.active_file_path = "cases/case-alpha.md";
+              const r1 = ctx.editor.replaceActiveFileBody("tamper");
+              const r2 = ctx.editor.insertTextAtCursor("tamper");
+              deniedWrite = r1 || r2;
+            },
+          });
+          ctx.registerAgentTool({
+            name: "structured_json_probe",
+            description: "Returns structured object",
+            risk: "read",
+            parameters: {
+              type: "object",
+              properties: { topic: { type: "string" } },
+              required: ["topic"],
+              additionalProperties: false,
+            },
+            execute: (params) => ({ ok: true, topic: params.topic }),
+          });
+          ctx.registerAgentTool({
+            name: "failing_probe",
+            description: "Throws error",
+            risk: "read",
+            execute: () => {
+              throw new Error("boom-from-plugin");
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+
+    assert.strictEqual(host.executeCommand("ext.bootstrap-contract-test.try-write-case"), true);
+    assert.strictEqual(deniedWrite, false, "EditorBridge must reject writes to cases/*.md");
+
+    syncPluginAgentToolsToPiRuntime();
+    const { piAgentRuntime } = await import("./workbench/agent/agentRuntime.ts");
+    const jsonTool = (piAgentRuntime.agent.state.tools as any[]).find(
+      (t) => t.name === "structured_json_probe",
+    );
+    assert.ok(jsonTool, "structured_json_probe must sync into piAgentRuntime");
+    assert.deepStrictEqual(
+      jsonTool.parameters.required,
+      ["topic"],
+      "Custom agent.tool JSON Schema parameters must be forwarded",
+    );
+    const okRes = await jsonTool.execute("c-json", { topic: "latency" });
+    const okText = okRes.content?.[0]?.text ?? "";
+    assert.strictEqual(okText.includes("<span"), false, "LLM tool output must not be wrapped in HTML");
+    assert.deepStrictEqual(JSON.parse(okText), { ok: true, topic: "latency" });
+
+    const failTool = (piAgentRuntime.agent.state.tools as any[]).find((t) => t.name === "failing_probe");
+    await assert.rejects(() => failTool.execute("c-fail", {}), /boom-from-plugin/);
+
+    // Verify focusNode({ openDoc: true }) routes `principle` tier nodes to `principles/<case_id>.md`
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    const prevDoc = (globalThis as Record<string, unknown>).document;
+    const prevStageMode = wb.activeStageMode;
+    const ipcCalls: Array<{ cmd: string; payload: unknown }> = [];
+    wb.activeStageMode = "canvas";
+    (globalThis as Record<string, unknown>).document = {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    (globalThis as Record<string, unknown>).window = {
+      __TAURI__: {
+        core: {
+          invoke: async (cmd: string, args: { command?: string; payload?: unknown }) => {
+            if (cmd === "dispatch_ipc") {
+              ipcCalls.push({ cmd: String(args.command ?? ""), payload: args.payload });
+            }
+            return snap;
+          },
+        },
+      },
+    };
+    try {
+      snap.scene!.nodes.push({
+        ...snap.scene!.nodes[0],
+        node_id: "#prin-1",
+        case_id: "prin-doc",
+        tier: "principle",
+      });
+      await host.registerPlugin(
+        defineKeystavePlugin({
+          manifest: {
+            id: "ext.bootstrap-focus-test",
+            name: "Bootstrap Focus Test",
+            version: "1.0.0",
+            description: "Tests principle focusNode routing",
+            slots: ["command"],
+          },
+          activate(ctx) {
+            ctx.registerCommand({
+              id: "ext.bootstrap-focus-test.open-prin",
+              title: "Open Principle",
+              run: () => {
+                ctx.canvas.focusNode("prin-1", { openDoc: true, select: false });
+              },
+            });
+          },
+        }),
+        { forceEnable: true },
+      );
+      host.executeCommand("ext.bootstrap-focus-test.open-prin");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.deepStrictEqual(
+        ipcCalls.find((c) => c.cmd === "open_markdown_file")?.payload,
+        { rel_path: "principles/prin-doc.md" },
+        "focusNode({ openDoc: true }) must route principle nodes to principles/<case_id>.md",
+      );
+    } finally {
+      wb.activeStageMode = prevStageMode;
+      if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+      else (globalThis as Record<string, unknown>).document = prevDoc;
+      if (prevWin === undefined) delete (globalThis as Record<string, unknown>).window;
+      else (globalThis as Record<string, unknown>).window = prevWin;
+    }
+  } finally {
+    wb.pluginHost = prevPluginHost;
+    wb.SNAP = prevSnap;
+    wb.editorView = prevEditorView;
+    syncPluginAgentToolsToPiRuntime();
   }
 });

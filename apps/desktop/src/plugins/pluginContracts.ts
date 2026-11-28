@@ -544,9 +544,15 @@ export interface AgentSlashCommandExtension {
   execute: (args: string, snapshot: WorkbenchSnapshot) => Promise<string> | string;
 }
 
+export type AgentToolRisk = "read" | "view" | "write" | "danger";
+
 export interface AgentToolExtension {
   name: string;
   description: string | { zh: string; en: string };
+  /** Optional JSON Schema (TypeBox-compatible) passed directly to model tool declarations. */
+  parameters?: Record<string, unknown>;
+  /** Explicit permission risk class for `classifyToolCall` / `gateFor`; defaults to `"write"`. */
+  risk?: AgentToolRisk;
   execute: (
     params: Record<string, unknown>,
     snapshot: WorkbenchSnapshot,
@@ -579,26 +585,7 @@ export interface PluginSlotTypeMap {
   command: CommandExtension;
 }
 
-// ── 1.6 Risk Assessment & Graph Analytics Types ──
-
-export interface NodeRiskAssessment {
-  node: NodeSpatialLayout;
-  cleanId: string;
-  riskScore: number; // 0..100
-  level: "critical" | "warning" | "healthy";
-  reasons: string[];
-  downstreamIds: string[];
-  upstreamIds: string[];
-  hasSourceCitation: boolean;
-}
-
-export interface RiskEvaluationThresholds {
-  warningThreshold?: number;
-  criticalThreshold?: number;
-  hubMinDownstream?: number;
-}
-
-// ── 1.7 Bidirectional Bridges (`CanvasBridge`, `EditorBridge`, `AgentBridge`, `VaultBridge`, `UiPrimitiveFactory`) ──
+// ── 1.6 Bidirectional Bridges (`CanvasBridge`, `EditorBridge`, `AgentBridge`, `VaultBridge`, `UiPrimitiveFactory`) ──
 
 export interface CanvasBridge {
   getSelectedNodeIds(): string[];
@@ -718,8 +705,6 @@ export interface VaultBridge {
   searchNodes(query: string): NodeSpatialLayout[];
   /** O(1) indexed Vault file listing (optionally filtered by tier `case` | `source` | `principle`) */
   listFiles(kind?: VaultFileEntry["kind"]): VaultFileEntry[];
-  /** Evaluates causal risk assessment for a specific node */
-  getRiskAssessment(nodeId: string): NodeRiskAssessment | null;
 }
 
 export interface PluginContext {
@@ -1024,6 +1009,24 @@ export function computeSnapshotCacheSignature(
   lang: "zh" | "en" = "zh",
 ): string {
   if (!snap) return `empty|${lang}`;
+  const r = snap.revisions;
+  if (r && typeof r.scene === "number" && typeof r.files === "number") {
+    return [
+      "rev",
+      r.scene,
+      r.files,
+      r.mutations ?? 0,
+      r.config ?? 0,
+      r.tray ?? 0,
+      snap.active_project_id ?? "",
+      snap.active_branch_id ?? "main",
+      snap.show_what_if_overlay ? "1" : "0",
+      snap.scrubber_timestamp ?? "LIVE",
+      snap.highlighted_entity ?? "",
+      snap.active_file_path ?? "",
+      lang,
+    ].join("|");
+  }
   const nodes = snap.scene?.nodes ?? [];
   const edges = snap.scene?.edges ?? [];
   const mutCount = snap.overview?.recent_mutations?.length ?? 0;

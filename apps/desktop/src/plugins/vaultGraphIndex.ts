@@ -5,40 +5,60 @@ import type {
   WorkbenchSnapshot,
 } from "../types.ts";
 import {
-  type NodeRiskAssessment,
-  type RiskEvaluationThresholds,
   type VaultBridge,
   type VaultNodeFilter,
   computeSnapshotCacheSignature,
 } from "./pluginContracts.ts";
 
 // ============================================================================
-// 1. Snapshot-Memoized Indexed Graph Topology (`VaultGraphIndex`)
+// Snapshot-Memoized Branch-Scoped Graph Topology (`VaultGraphIndex`)
 // ============================================================================
 
 export interface IndexedVaultGraph {
   signature: string;
+  activeBranchId: string;
   nodes: NodeSpatialLayout[];
   edges: SceneEdge[];
   nodeById: Map<string, NodeSpatialLayout>;
   edgesByNode: Map<string, SceneEdge[]>;
   upstreamIdsByNode: Map<string, string[]>;
+  /** Memoization table populated lazily as `getDownstreamIds` queries arrive. */
   downstreamIdsByNode: Map<string, string[]>;
+  getDownstreamIds(nodeId: string): string[];
   degreeMap: Map<string, number>;
   degreeDetailByNode: Map<string, { in: number; out: number; total: number }>;
   filesByKind: Map<string, VaultFileEntry[]>;
 }
 
 let cachedGraphIndex: IndexedVaultGraph | null = null;
-let memoizedRiskSignature = "";
-let memoizedRiskLang: "zh" | "en" | null = null;
-let memoizedRiskMap: Map<string, NodeRiskAssessment> | null = null;
 
-export function clearRiskAssessmentMemoCache(): void {
+export function clearVaultGraphIndexCache(): void {
   cachedGraphIndex = null;
-  memoizedRiskSignature = "";
-  memoizedRiskLang = null;
-  memoizedRiskMap = null;
+}
+
+function edgeBelongsToActiveBranch(branchId: string | undefined, activeBranch: string): boolean {
+  const b = branchId || "main";
+  if (activeBranch === "main") {
+    return b === "main";
+  }
+  return b === "main" || b === activeBranch;
+}
+
+function isNegativeCausalEdge(edge: SceneEdge): boolean {
+  const pol = (edge.polarity || "").toLowerCase();
+  const rel = (edge.relation || "").toLowerCase();
+  return pol === "negative" || rel === "falsifies" || rel === "supersedes";
+}
+
+function pushUnique(map: Map<string, string[]>, key: string, val: string): void {
+  let list = map.get(key);
+  if (!list) {
+    list = [];
+    map.set(key, list);
+  }
+  if (!list.includes(val)) {
+    list.push(val);
+  }
 }
 
 export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVaultGraph {
@@ -48,30 +68,42 @@ export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVault
   }
 
   const nodes = snap.scene?.nodes ?? [];
-  const edges = snap.scene?.edges ?? [];
+  const rawEdges = snap.scene?.edges ?? [];
   const activeBranch = snap.active_branch_id || "main";
+
+  const branchPriority = (branchId: string | undefined): number => {
+    const b = branchId || "main";
+    if (b === activeBranch) return 2;
+    if (b === "main") return 1;
+    return 0;
+  };
 
   const nodeById = new Map<string, NodeSpatialLayout>();
   const edgesByNode = new Map<string, SceneEdge[]>();
   const upstreamIdsByNode = new Map<string, string[]>();
-  const outMap = new Map<string, string[]>();
+  const causalOutMap = new Map<string, string[]>();
   const degreeMap = new Map<string, number>();
   const degreeDetailByNode = new Map<string, { in: number; out: number; total: number }>();
 
   for (const n of nodes) {
     const clean = n.node_id.replace(/^#/, "");
-    if (!nodeById.has(clean) || (n.branch_id ?? "main") === activeBranch) {
+    const existing = nodeById.get(clean);
+    if (!existing || branchPriority(n.branch_id) > branchPriority(existing.branch_id)) {
       nodeById.set(clean, n);
     }
     if (!edgesByNode.has(clean)) edgesByNode.set(clean, []);
     if (!upstreamIdsByNode.has(clean)) upstreamIdsByNode.set(clean, []);
-    if (!outMap.has(clean)) outMap.set(clean, []);
+    if (!causalOutMap.has(clean)) causalOutMap.set(clean, []);
     if (!degreeDetailByNode.has(clean)) {
       degreeDetailByNode.set(clean, { in: 0, out: 0, total: 0 });
     }
   }
 
-  for (const e of edges) {
+  const edges: SceneEdge[] = [];
+  for (const e of rawEdges) {
+    if (!edgeBelongsToActiveBranch(e.branch_id, activeBranch)) continue;
+    edges.push(e);
+
     const u = e.source_id.replace(/^#/, "");
     const v = e.target_id.replace(/^#/, "");
 
@@ -91,20 +123,6 @@ export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVault
       vEdges.push(e);
     }
 
-    let upList = upstreamIdsByNode.get(v);
-    if (!upList) {
-      upList = [];
-      upstreamIdsByNode.set(v, upList);
-    }
-    if (!upList.includes(u)) upList.push(u);
-
-    let outList = outMap.get(u);
-    if (!outList) {
-      outList = [];
-      outMap.set(u, outList);
-    }
-    outList.push(v);
-
     degreeMap.set(u, (degreeMap.get(u) ?? 0) + 1);
     degreeMap.set(v, (degreeMap.get(v) ?? 0) + 1);
 
@@ -117,30 +135,50 @@ export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVault
     vDet.in += 1;
     vDet.total += 1;
     degreeDetailByNode.set(v, vDet);
+
+    // Negative relations (`falsifies`, `supersedes`) do not propagate downstream stale cascades
+    // (`storage-and-bitemporal.md` §4). Positive `depends_on` means `source` depends on `target`,
+    // so `target` is causally upstream of `source`.
+    if (!isNegativeCausalEdge(e)) {
+      const rel = (e.relation || "").toLowerCase();
+      const causalUpstream = rel === "depends_on" ? v : u;
+      const causalDownstream = rel === "depends_on" ? u : v;
+      pushUnique(upstreamIdsByNode, causalDownstream, causalUpstream);
+      pushUnique(causalOutMap, causalUpstream, causalDownstream);
+    }
   }
 
   const downstreamIdsByNode = new Map<string, string[]>();
-  const computeDownstream = (startId: string): string[] => {
+  const getDownstreamIds = (nodeId: string): string[] => {
+    const startId = nodeId.replace(/^#/, "");
     const existing = downstreamIdsByNode.get(startId);
     if (existing) return existing;
+    const direct = causalOutMap.get(startId);
+    if (!direct || direct.length === 0) {
+      const empty: string[] = [];
+      downstreamIdsByNode.set(startId, empty);
+      return empty;
+    }
     const visited = new Set<string>();
-    const queue = [...(outMap.get(startId) ?? [])];
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
+    const queue = direct.slice();
+    let head = 0;
+    while (head < queue.length) {
+      const curr = queue[head++];
       if (curr === startId || visited.has(curr)) continue;
       visited.add(curr);
-      for (const next of outMap.get(curr) ?? []) {
-        if (!visited.has(next)) queue.push(next);
+      const nextList = causalOutMap.get(curr);
+      if (nextList) {
+        for (const next of nextList) {
+          if (next !== startId && !visited.has(next)) {
+            queue.push(next);
+          }
+        }
       }
     }
     const out = Array.from(visited);
     downstreamIdsByNode.set(startId, out);
     return out;
   };
-
-  for (const n of nodes) {
-    computeDownstream(n.node_id.replace(/^#/, ""));
-  }
 
   const filesByKind = new Map<string, VaultFileEntry[]>();
   for (const f of snap.vault_files ?? []) {
@@ -151,12 +189,14 @@ export function getOrBuildVaultGraphIndex(snap: WorkbenchSnapshot): IndexedVault
 
   cachedGraphIndex = {
     signature: sig,
+    activeBranchId: activeBranch,
     nodes,
     edges,
     nodeById,
     edgesByNode,
     upstreamIdsByNode,
     downstreamIdsByNode,
+    getDownstreamIds,
     degreeMap,
     degreeDetailByNode,
     filesByKind,
@@ -169,103 +209,10 @@ export function evaluateSceneNodeDegrees(snap: WorkbenchSnapshot): Map<string, n
 }
 
 // ============================================================================
-// 2. Snapshot-Memoized Epistemic & Causal Risk Assessment Engine
+// `VaultBridge` Factory (Indexed Lookups + Rich Filtering)
 // ============================================================================
 
-export function evaluateSceneRiskAssessments(
-  snap: WorkbenchSnapshot,
-  lang: "zh" | "en",
-  thresholds?: RiskEvaluationThresholds,
-): Map<string, NodeRiskAssessment> {
-  const warnThresh = thresholds?.warningThreshold ?? 38;
-  const critThresh = thresholds?.criticalThreshold ?? 60;
-  const hubMin = thresholds?.hubMinDownstream ?? 2;
-  const sig = `${computeSnapshotCacheSignature(snap, lang)}|w:${warnThresh}|c:${critThresh}|h:${hubMin}`;
-  if (memoizedRiskMap && memoizedRiskSignature === sig && memoizedRiskLang === lang) {
-    return memoizedRiskMap;
-  }
-
-  const graphIndex = getOrBuildVaultGraphIndex(snap);
-  const result = new Map<string, NodeRiskAssessment>();
-
-  for (const n of graphIndex.nodes) {
-    const cleanId = n.node_id.replace(/^#/, "");
-    const downstreamIds = graphIndex.downstreamIdsByNode.get(cleanId) ?? [];
-    const upstreamIds = graphIndex.upstreamIdsByNode.get(cleanId) ?? [];
-    const hasSourceCitation =
-      (Array.isArray(n.sources) && n.sources.length > 0) ||
-      Boolean(n.content && n.content.includes("@source:"));
-
-    let score = 15;
-    const reasons: string[] = [];
-
-    if (n.status === "falsified") {
-      score += 55;
-      reasons.push(
-        lang === "zh"
-          ? "已证伪节点 (Falsified)，需核查下游依赖"
-          : "Falsified node; verify downstream dependencies",
-      );
-    } else if (n.status === "stale") {
-      score += 50;
-      reasons.push(
-        lang === "zh"
-          ? "受上游证伪波及 (Stale 待复核)"
-          : "Impacted by upstream falsification (Stale)",
-      );
-    }
-
-    if (
-      (n.class === "decision" || n.class === "principle" || n.class === "claim") &&
-      !hasSourceCitation
-    ) {
-      score += 24;
-      reasons.push(
-        lang === "zh"
-          ? `关键${n.class === "decision" ? "决策" : "结论"}缺少 @source 原始证据引用`
-          : `Key ${n.kind || n.class} lacks @source citation`,
-      );
-    }
-
-    if (downstreamIds.length >= hubMin) {
-      score += Math.min(28, downstreamIds.length * 8);
-      reasons.push(
-        lang === "zh"
-          ? `高扇出因果枢纽 (牵连下游 ${downstreamIds.length} 个节点)`
-          : `High fan-out hub (${downstreamIds.length} downstream nodes)`,
-      );
-    }
-
-    const clampedScore = Math.max(0, Math.min(100, score));
-    const level: NodeRiskAssessment["level"] =
-      clampedScore >= critThresh ? "critical" : clampedScore >= warnThresh ? "warning" : "healthy";
-
-    result.set(cleanId, {
-      node: n,
-      cleanId,
-      riskScore: clampedScore,
-      level,
-      reasons,
-      downstreamIds,
-      upstreamIds,
-      hasSourceCitation,
-    });
-  }
-
-  memoizedRiskSignature = sig;
-  memoizedRiskLang = lang;
-  memoizedRiskMap = result;
-  return result;
-}
-
-// ============================================================================
-// 3. `VaultBridge` Factory (O(1) Indexed Lookups + Rich Filtering)
-// ============================================================================
-
-export function createVaultBridge(
-  getSnapshot: () => WorkbenchSnapshot,
-  getLang: () => "zh" | "en",
-): VaultBridge {
+export function createVaultBridge(getSnapshot: () => WorkbenchSnapshot): VaultBridge {
   return {
     getNode: (nodeId: string) => {
       const clean = nodeId.replace(/^#/, "");
@@ -310,7 +257,7 @@ export function createVaultBridge(
     getDownstreamIds: (nodeId: string) => {
       const clean = nodeId.replace(/^#/, "");
       const idx = getOrBuildVaultGraphIndex(getSnapshot());
-      return [...(idx.downstreamIdsByNode.get(clean) ?? [])];
+      return [...idx.getDownstreamIds(clean)];
     },
     getNodeDegree: (nodeId: string) => {
       const clean = nodeId.replace(/^#/, "");
@@ -361,10 +308,6 @@ export function createVaultBridge(
       if (!kind) return [...(snap.vault_files ?? [])];
       const idx = getOrBuildVaultGraphIndex(snap);
       return [...(idx.filesByKind.get(kind) ?? [])];
-    },
-    getRiskAssessment: (nodeId: string) => {
-      const clean = nodeId.replace(/^#/, "");
-      return evaluateSceneRiskAssessments(getSnapshot(), getLang()).get(clean) ?? null;
     },
   };
 }

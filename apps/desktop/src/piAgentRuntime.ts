@@ -342,6 +342,8 @@ export const DistillParamsSchema = Type.Object({
 export interface DynamicPluginToolSpec {
   name: string;
   description: string;
+  parameters?: Record<string, unknown>;
+  risk?: ToolRisk;
   execute: (params: Record<string, unknown>) => Promise<string> | string;
 }
 
@@ -474,6 +476,7 @@ export class KeystavePiAgentRuntime {
   private lang: "zh" | "en" = "zh";
   private forceIntentOverride: "auto" | "ask" | "weave" = "auto";
   private dynamicPluginTools: DynamicPluginToolSpec[] = [];
+  private pluginToolRisks = new Map<string, ToolRisk>();
   /** Waits before each retry of a request that failed transiently (overloaded, dropped). */
   private retryDelaysMs: readonly number[] = PROVIDER_RETRY_DELAYS_MS;
 
@@ -539,7 +542,11 @@ export class KeystavePiAgentRuntime {
     confirm: PiConfirmHandler | undefined = this.activeConfirm,
   ): Promise<{ block: true; reason: string } | undefined> {
     const args = (ctx.args && typeof ctx.args === "object" ? ctx.args : {}) as Record<string, unknown>;
-    const risk = classifyToolCall(ctx.toolCall.name, args);
+    const risk = classifyToolCall(
+      ctx.toolCall.name,
+      args,
+      this.pluginToolRisks.get(ctx.toolCall.name),
+    );
     const gate = gateFor(this.permission, risk);
     if (gate === "allow") return undefined;
     if (gate === "block") {
@@ -582,8 +589,8 @@ export class KeystavePiAgentRuntime {
    * tool registry so both external LLM tool-calling and embedded Pi planning can invoke plugin tools.
    */
   public setDynamicPluginTools(specs: DynamicPluginToolSpec[]) {
-    this.dynamicPluginTools = specs.slice();
-    const builtinNames = new Set([
+    const builtinTools = this.buildKeystaveTools();
+    const builtinNames = new Set<string>([
       "keystave_recall",
       "keystave_upsert",
       "keystave_invalidate",
@@ -591,33 +598,46 @@ export class KeystavePiAgentRuntime {
       "keystave_distill_principle",
       "keystave_read_document",
       "keystave_edit_document",
+      "keystave_list_sources",
       "keystave_overview",
       "keystave_navigate",
       "keystave_create_document",
       "keystave_extract_source",
       "keystave_manage_what_if",
       "keystave_undo",
+      ...builtinTools.map((t) => t.name),
     ]);
-    const mappedPluginTools: AgentTool<typeof DynamicPluginToolParamsSchema, any>[] = specs
-      .filter((s) => s.name && !builtinNames.has(s.name))
-      .map((spec) => ({
+    const acceptedSpecs = specs.filter((s) => s.name && !builtinNames.has(s.name));
+    this.dynamicPluginTools = acceptedSpecs.slice();
+    this.pluginToolRisks.clear();
+    const mappedPluginTools: AgentTool<any, any>[] = acceptedSpecs.map((spec) => {
+      if (spec.risk) {
+        this.pluginToolRisks.set(spec.name, spec.risk);
+      }
+      return {
         name: spec.name,
         label: `Plugin Tool: ${spec.name}`,
         description: spec.description || `Keystave plugin tool ${spec.name}`,
-        parameters: DynamicPluginToolParamsSchema,
+        parameters: (spec.parameters ?? DynamicPluginToolParamsSchema) as any,
         execute: async (
           _toolCallId: string,
-          params: Static<typeof DynamicPluginToolParamsSchema>,
+          rawParams: unknown,
         ): Promise<AgentToolResult<any>> => {
-          const out = await spec.execute(params as Record<string, unknown>);
+          const safeParams =
+            rawParams && typeof rawParams === "object"
+              ? (rawParams as Record<string, unknown>)
+              : {};
+          const nodeId = typeof safeParams.node_id === "string" ? safeParams.node_id : "";
+          const query = typeof safeParams.query === "string" ? safeParams.query : "";
+          const out = await spec.execute(safeParams);
           const outText = String(out ?? "");
           const details = {
             kind: "plugin_tool",
             toolName: spec.name,
-            traceDetail: params.node_id
-              ? `node=#${cleanId(params.node_id)}`
-              : params.query
-                ? `query=${params.query.slice(0, 24)}`
+            traceDetail: nodeId
+              ? `node=#${cleanId(nodeId)}`
+              : query
+                ? `query=${query.slice(0, 24)}`
                 : `plugin=${spec.name}`,
             traceResult: `plugin tool executed`,
             outputHtml: outText,
@@ -627,8 +647,9 @@ export class KeystavePiAgentRuntime {
             details,
           };
         },
-      }));
-    this.agent.state.tools = [...this.buildKeystaveTools(), ...mappedPluginTools];
+      };
+    });
+    this.agent.state.tools = [...builtinTools, ...mappedPluginTools];
   }
 
   public getRegisteredToolNames(): string[] {

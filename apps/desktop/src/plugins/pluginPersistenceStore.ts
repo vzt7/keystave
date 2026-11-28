@@ -7,7 +7,6 @@ import {
   type PersistedPluginRegistryState,
   type PluginScopedStorage,
 } from "./pluginContracts.ts";
-import { clearRiskAssessmentMemoCache } from "./vaultGraphIndex.ts";
 
 // ============================================================================
 // Dedicated Plugin Persistence, Scoped Storage & Declarative Settings Store
@@ -150,9 +149,6 @@ export class PluginPersistenceStore {
       // Ignore quota errors
     }
 
-    clearRiskAssessmentMemoCache();
-    onMutated?.();
-
     const listeners = this.settingListeners.get(pluginId);
     if (listeners) {
       for (const cb of listeners) {
@@ -163,6 +159,8 @@ export class PluginPersistenceStore {
         }
       }
     }
+
+    onMutated?.();
     return normalizedValue as T;
   }
 
@@ -211,9 +209,6 @@ export class PluginPersistenceStore {
       // Ignore storage errors
     }
 
-    clearRiskAssessmentMemoCache();
-    onMutated?.();
-
     const listeners = this.settingListeners.get(pluginId);
     if (listeners) {
       for (const field of targetFields) {
@@ -227,6 +222,7 @@ export class PluginPersistenceStore {
       }
     }
 
+    onMutated?.();
     return this.getPluginSettings(pluginId, manifest);
   }
 

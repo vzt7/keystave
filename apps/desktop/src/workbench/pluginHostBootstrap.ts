@@ -4,7 +4,6 @@ import { reassembleMarkdownFrontmatterAndBody, splitMarkdownFrontmatterAndBody }
 import {
   createBoardViewExtensionPlugin,
   createRiskRadarExtensionPlugin,
-  formatPluginAgentMarkdownToHtml,
   KeystavePluginHost,
   type PluginHostEnvironment,
   resolveLocalizedText,
@@ -51,15 +50,38 @@ export function getKeystavePluginHost(): KeystavePluginHost | null {
   return wb.pluginHost;
 }
 
+function serializePluginToolOutput(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (output === null || output === undefined) return "";
+  try {
+    return JSON.stringify(output, null, 2);
+  } catch {
+    return String(output);
+  }
+}
+
+export function isActiveDocumentPluginWritable(): boolean {
+  const path = wb.SNAP?.active_file_path;
+  return Boolean(path && !wb.SNAP?.read_only_newer_format && path.startsWith("sources/"));
+}
+
 export function syncPluginAgentToolsToPiRuntime() {
   if (!wb.pluginHost) return;
   const lang = wb.currentLang === "en" ? "en" : "zh";
   const specs = Array.from(wb.pluginHost.slots.map("agent.tool").values()).map(({ ext }) => ({
     name: ext.name,
     description: resolveLocalizedText(ext.description, lang),
+    parameters: ext.parameters,
+    risk: ext.risk,
     execute: async (params: Record<string, unknown>) => {
       const res = await wb.pluginHost!.executeAgentTool(ext.name, params);
-      return formatPluginAgentMarkdownToHtml(res.output);
+      if (res.error) {
+        throw new Error(res.error);
+      }
+      if (!res.executed) {
+        throw new Error(`Plugin tool '${ext.name}' is unavailable.`);
+      }
+      return serializePluginToolOutput(res.output);
     },
   }));
   piAgentRuntime.setDynamicPluginTools(specs);
@@ -118,7 +140,14 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       if (options?.openDoc) {
         const node = wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
         if (node?.case_id) {
-          void callIpc("open_markdown_file", { rel_path: `cases/${node.case_id}.md` });
+          const expectedKind = node.tier === "principle" ? "principle" : "case";
+          const targetFile =
+            wb.SNAP?.vault_files?.find((f) => f.id === node.case_id && f.kind === expectedKind) ??
+            findVaultFileForCaseId(node.case_id);
+          const relPath =
+            targetFile?.rel_path ??
+            (node.tier === "principle" ? `principles/${node.case_id}.md` : `cases/${node.case_id}.md`);
+          void callIpc("open_markdown_file", { rel_path: relPath });
           expandRightDrawer({ view: "doc" });
         }
       }
@@ -214,7 +243,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.7 });
     },
     replaceActiveFileBody: (newBodyOrFullMarkdown) => {
-      if (!wb.SNAP || !wb.SNAP.active_file_path) return false;
+      if (!isActiveDocumentPluginWritable() || !wb.SNAP || !wb.SNAP.active_file_path) return false;
       const parsedNew = splitMarkdownFrontmatterAndBody(newBodyOrFullMarkdown);
       let rawFm = wb.currentRawFrontmatterBlock;
       if (parsedNew.rawFrontmatterBlock) {
@@ -239,7 +268,9 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       return true;
     },
     insertTextAtCursor: (text) => {
-      if (!wb.SNAP || !wb.SNAP.active_file_path || !text) return false;
+      if (!text || !isActiveDocumentPluginWritable() || !wb.SNAP || !wb.SNAP.active_file_path) {
+        return false;
+      }
       if (wb.editorView) {
         const { from, to } = wb.editorView.state.selection.main;
         wb.editorView.dispatch({

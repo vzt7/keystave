@@ -341,7 +341,18 @@ export interface MutationRecord {
   created_at: string;
 }
 
+export interface WorkbenchSnapshotRevisions {
+  scene: number;
+  files: number;
+  mutations?: number;
+  config?: number;
+  tray?: number;
+  overview?: number;
+  hud?: number;
+}
+
 export interface WorkbenchSnapshot {
+  revisions?: WorkbenchSnapshotRevisions;
   has_active_project?: boolean;
   active_project_id?: string;
   active_project_root?: string;

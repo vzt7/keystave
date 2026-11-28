@@ -1,28 +1,140 @@
 import { Icons } from "../icons.ts";
-import type { WorkbenchSnapshot } from "../types.ts";
+import type { NodeSpatialLayout, WorkbenchSnapshot } from "../types.ts";
 import {
   type CanvasNodeDecoratorResult,
   type Disposable,
   type KeystavePluginDefinition,
-  type NodeRiskAssessment,
-  type RiskEvaluationThresholds,
   type SidebarListItemSpec,
+  computeSnapshotCacheSignature,
   defineKeystavePlugin,
   escapePluginHtml,
 } from "./pluginContracts.ts";
 import {
-  clearRiskAssessmentMemoCache,
   evaluateSceneNodeDegrees,
-  evaluateSceneRiskAssessments,
+  getOrBuildVaultGraphIndex,
 } from "./vaultGraphIndex.ts";
 
-export {
-  clearRiskAssessmentMemoCache,
-  evaluateSceneNodeDegrees,
-  evaluateSceneRiskAssessments,
-  type NodeRiskAssessment,
-  type RiskEvaluationThresholds,
-};
+export { evaluateSceneNodeDegrees };
+
+export interface NodeRiskAssessment {
+  node: NodeSpatialLayout;
+  cleanId: string;
+  riskScore: number; // 0..100
+  level: "critical" | "warning" | "healthy";
+  reasons: string[];
+  downstreamIds: string[];
+  upstreamIds: string[];
+  hasSourceCitation: boolean;
+}
+
+export interface RiskEvaluationThresholds {
+  warningThreshold?: number;
+  criticalThreshold?: number;
+  hubMinDownstream?: number;
+}
+
+export const RISK_RADAR_SERVICE_ID = "ext.risk-radar.service";
+
+export interface RiskRadarService {
+  getRiskAssessment(nodeId: string): NodeRiskAssessment | null;
+  evaluateAll(): Map<string, NodeRiskAssessment>;
+}
+
+let memoizedRiskSignature = "";
+let memoizedRiskLang: "zh" | "en" | null = null;
+let memoizedRiskMap: Map<string, NodeRiskAssessment> | null = null;
+
+export function clearRiskAssessmentMemoCache(): void {
+  memoizedRiskSignature = "";
+  memoizedRiskLang = null;
+  memoizedRiskMap = null;
+}
+
+export function evaluateSceneRiskAssessments(
+  snap: WorkbenchSnapshot,
+  lang: "zh" | "en",
+  thresholds?: RiskEvaluationThresholds,
+): Map<string, NodeRiskAssessment> {
+  const warnThresh = thresholds?.warningThreshold ?? 38;
+  const critThresh = thresholds?.criticalThreshold ?? 60;
+  const hubMin = thresholds?.hubMinDownstream ?? 2;
+  const sig = `${computeSnapshotCacheSignature(snap, lang)}|w:${warnThresh}|c:${critThresh}|h:${hubMin}`;
+  if (memoizedRiskMap && memoizedRiskSignature === sig && memoizedRiskLang === lang) {
+    return memoizedRiskMap;
+  }
+
+  const graphIndex = getOrBuildVaultGraphIndex(snap);
+  const result = new Map<string, NodeRiskAssessment>();
+
+  for (const n of graphIndex.nodeById.values()) {
+    const cleanId = n.node_id.replace(/^#/, "");
+    const downstreamIds = graphIndex.getDownstreamIds(cleanId);
+    const upstreamIds = graphIndex.upstreamIdsByNode.get(cleanId) ?? [];
+    const hasSourceCitation =
+      (Array.isArray(n.sources) && n.sources.length > 0) ||
+      Boolean(n.content && n.content.includes("@source:"));
+
+    let score = 15;
+    const reasons: string[] = [];
+
+    if (n.status === "falsified") {
+      score += 55;
+      reasons.push(
+        lang === "zh"
+          ? "已证伪节点 (Falsified)，需核查下游依赖"
+          : "Falsified node; verify downstream dependencies",
+      );
+    } else if (n.status === "stale") {
+      score += 50;
+      reasons.push(
+        lang === "zh"
+          ? "受上游证伪波及 (Stale 待复核)"
+          : "Impacted by upstream falsification (Stale)",
+      );
+    }
+
+    if (
+      (n.class === "decision" || n.class === "principle" || n.class === "claim") &&
+      !hasSourceCitation
+    ) {
+      score += 24;
+      reasons.push(
+        lang === "zh"
+          ? `关键${n.class === "decision" ? "决策" : "结论"}缺少 @source 原始证据引用`
+          : `Key ${n.kind || n.class} lacks @source citation`,
+      );
+    }
+
+    if (downstreamIds.length >= hubMin) {
+      score += Math.min(28, downstreamIds.length * 8);
+      reasons.push(
+        lang === "zh"
+          ? `高扇出因果枢纽 (牵连下游 ${downstreamIds.length} 个节点)`
+          : `High fan-out hub (${downstreamIds.length} downstream nodes)`,
+      );
+    }
+
+    const clampedScore = Math.max(0, Math.min(100, score));
+    const level: NodeRiskAssessment["level"] =
+      clampedScore >= critThresh ? "critical" : clampedScore >= warnThresh ? "warning" : "healthy";
+
+    result.set(cleanId, {
+      node: n,
+      cleanId,
+      riskScore: clampedScore,
+      level,
+      reasons,
+      downstreamIds,
+      upstreamIds,
+      hasSourceCitation,
+    });
+  }
+
+  memoizedRiskSignature = sig;
+  memoizedRiskLang = lang;
+  memoizedRiskMap = result;
+  return result;
+}
 
 /** The fixed node status colors (`docs/standards/schemas-and-modes.md` §1 rule 4). */
 const RISK_STATUS_HEX = { stale: "#F59E0B", falsified: "#F43F5E" } as const;
@@ -74,6 +186,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
   let radarSpotlightActive = false;
   let expandedAuditNodeId: string | null = null;
   let auditKpiFilter: "all" | "critical" | "warning" = "all";
+  let mountedRightDrawerContainer: HTMLElement | null = null;
 
   return defineKeystavePlugin({
     manifest: {
@@ -136,6 +249,16 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
       const evalRisks = (snap: WorkbenchSnapshot, lang: "zh" | "en") =>
         evaluateSceneRiskAssessments(snap, lang, getCurrentThresholds());
+
+      ctx.settings.onChange(() => {
+        clearRiskAssessmentMemoCache();
+      });
+
+      ctx.registerService<RiskRadarService>(RISK_RADAR_SERVICE_ID, {
+        getRiskAssessment: (nodeId: string) =>
+          evalRisks(ctx.getSnapshot(), ctx.getLang()).get(nodeId.replace(/^#/, "")) ?? null,
+        evaluateAll: () => evalRisks(ctx.getSnapshot(), ctx.getLang()),
+      });
 
       let dockFilterHold: Disposable | null = null;
       const releaseDockFilterHold = () => {
@@ -874,7 +997,13 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             });
         },
         renderView: (container, snap, lang) => {
+          mountedRightDrawerContainer = container;
           renderRiskDrawerBody(container, snap, lang);
+          return () => {
+            if (mountedRightDrawerContainer === container) {
+              mountedRightDrawerContainer = null;
+            }
+          };
         },
       });
 
@@ -884,11 +1013,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         if (focusedId) {
           expandedAuditNodeId = focusedId.replace(/^#/, "");
         }
-        const viewEl = document.querySelector<HTMLElement>(
-          '.drawer-view[data-drawer-view="risk-radar"]',
-        );
-        if (viewEl) {
-          renderRiskDrawerBody(viewEl, ctx.getSnapshot(), ctx.getLang());
+        if (mountedRightDrawerContainer && mountedRightDrawerContainer.isConnected !== false) {
+          renderRiskDrawerBody(mountedRightDrawerContainer, ctx.getSnapshot(), ctx.getLang());
         }
       });
 
@@ -1066,6 +1192,17 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           zh: "扫描并返回当前活跃项目或指定节点的因果脆弱度、受牵连 (Stale) 节点与下游冲击域。",
           en: "Audits causal fragility, stale cascades, and downstream blast radius for the active project or a specific node.",
         },
+        risk: "view",
+        parameters: {
+          type: "object",
+          properties: {
+            node_id: {
+              type: "string",
+              description: "Optional target #node-id to inspect; omit to scan the active branch.",
+            },
+          },
+          additionalProperties: false,
+        },
         execute: (params, snap) => {
           const nodeId = typeof params.node_id === "string" ? params.node_id : "";
           return runRiskAuditReport(nodeId, snap);
@@ -1092,6 +1229,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       activeRiskFilter = "all";
       expandedAuditNodeId = null;
       auditKpiFilter = "all";
+      mountedRightDrawerContainer = null;
+      clearRiskAssessmentMemoCache();
     },
   });
 }

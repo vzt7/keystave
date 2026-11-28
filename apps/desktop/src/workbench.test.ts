@@ -3,7 +3,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { defineKeystavePlugin, KeystavePluginHost, type PluginHostEnvironment } from "./pluginSystem.ts";
 import { resetCanvasViewHostForTest } from "./workbench/canvasView/viewHost.ts";
-import { WORKBENCH_IPC_COMMANDS } from "./workbench/core/ipc.ts";
+import { hooks } from "./workbench/core/hooks.ts";
+import {
+  HOST_REVISIONS_CHANGED_EVENT,
+  listenHostRevisionsChanged,
+  syncSnapshotOnHostRevisions,
+  WORKBENCH_IPC_COMMANDS,
+} from "./workbench/core/ipc.ts";
 import { wb } from "./workbench/core/state.ts";
 import { buildMoveSourceEntryPayload } from "./workbench/sidebar/fileTreeModel.ts";
 import { syncUnifiedToolbarDropdownUi } from "./workbench/toolbar/toolbarUi.ts";
@@ -11231,4 +11237,104 @@ test("WORKBENCH_IPC_COMMANDS stays in exact 1:1 parity with Rust dispatch_ipc_in
     from_rel: "sources/archive/notes.md",
     to_rel: "sources/notes.md",
   });
+});
+
+test("listenHostRevisionsChanged and syncSnapshotOnHostRevisions skip redundant polls and fetch on revision bumps", async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevSnap = wb.SNAP;
+  const prevSynced = wb.lastSyncedRevisions;
+  const prevOnSnapshotApplied = hooks.onSnapshotApplied;
+
+  const initialRev = { scene: 10, files: 4, mutations: 2, config: 1, tray: 1 };
+  const bumpedRev = { scene: 11, files: 4, mutations: 2, config: 1, tray: 1 };
+  const fakeSnapshot = {
+    active_project_id: "p",
+    projects: [],
+    active_dimension: "2d",
+    active_theme_id: "studio",
+    active_branch_id: "main",
+    show_what_if_overlay: true,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/a.md",
+    active_file_content: "",
+    vault_files: [],
+    entity_names: [],
+    overview: {
+      total_cases: 0,
+      active_nodes: 0,
+      falsified_nodes: 0,
+      stale_nodes: 0,
+      principles: 0,
+      source_files: 0,
+      unclassified_kinds: [],
+      entities: [],
+      recent_mutations: [],
+      what_if_branches: [],
+      what_if_details: [],
+    },
+    revisions: bumpedRev,
+    scene: { nodes: [], edges: [] },
+  } as unknown as typeof wb.SNAP;
+
+  const invoked: string[] = [];
+  const listeners = new Map<string, (ev: { payload: unknown }) => void>();
+
+  (globalThis as { window?: unknown }).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    __TAURI__: {
+      core: {
+        invoke: async (_tauriCmd: string, args: { command: string }) => {
+          invoked.push(args.command);
+          return fakeSnapshot;
+        },
+      },
+      event: {
+        listen: async (eventName: string, cb: (ev: { payload: unknown }) => void) => {
+          listeners.set(eventName, cb);
+          return () => {
+            listeners.delete(eventName);
+          };
+        },
+      },
+    },
+  };
+
+  wb.SNAP = { ...(fakeSnapshot as object), revisions: initialRev } as typeof wb.SNAP;
+  wb.lastSyncedRevisions = { ...initialRev };
+  hooks.onSnapshotApplied = () => {};
+
+  try {
+    const unchanged = await syncSnapshotOnHostRevisions(initialRev);
+    assert.equal(unchanged.changed, false);
+    assert.deepEqual(invoked, []);
+
+    const receivedEvents: unknown[] = [];
+    const unlisten = await listenHostRevisionsChanged((rev) => {
+      receivedEvents.push(rev);
+    });
+    assert.equal(typeof unlisten, "function");
+    assert.ok(listeners.has(HOST_REVISIONS_CHANGED_EVENT));
+
+    listeners.get(HOST_REVISIONS_CHANGED_EVENT)?.({ payload: bumpedRev });
+    assert.deepEqual(receivedEvents, [bumpedRev]);
+
+    const updated = await syncSnapshotOnHostRevisions(bumpedRev);
+    assert.equal(updated.changed, true);
+    assert.deepEqual(invoked, ["snapshot_state"]);
+    assert.deepEqual(wb.lastSyncedRevisions, bumpedRev);
+
+    unlisten?.();
+    assert.equal(listeners.has(HOST_REVISIONS_CHANGED_EVENT), false);
+  } finally {
+    hooks.onSnapshotApplied = prevOnSnapshotApplied;
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+    wb.SNAP = prevSnap;
+    wb.lastSyncedRevisions = prevSynced;
+  }
 });

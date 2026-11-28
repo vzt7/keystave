@@ -42,6 +42,7 @@ import {
   type WhatIfStep,
 } from "./piHostTools.ts";
 import {
+  BUILTIN_AGENT_TOOL_NAMES,
   classifyToolCall,
   DEFAULT_PERMISSION,
   describePermission,
@@ -591,20 +592,7 @@ export class KeystavePiAgentRuntime {
   public setDynamicPluginTools(specs: DynamicPluginToolSpec[]) {
     const builtinTools = this.buildKeystaveTools();
     const builtinNames = new Set<string>([
-      "keystave_recall",
-      "keystave_upsert",
-      "keystave_invalidate",
-      "keystave_branch_what_if",
-      "keystave_distill_principle",
-      "keystave_read_document",
-      "keystave_edit_document",
-      "keystave_list_sources",
-      "keystave_overview",
-      "keystave_navigate",
-      "keystave_create_document",
-      "keystave_extract_source",
-      "keystave_manage_what_if",
-      "keystave_undo",
+      ...BUILTIN_AGENT_TOOL_NAMES,
       ...builtinTools.map((t) => t.name),
     ]);
     const acceptedSpecs = specs.filter((s) => s.name && !builtinNames.has(s.name));

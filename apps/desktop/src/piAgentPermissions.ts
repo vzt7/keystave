@@ -31,6 +31,20 @@ const WRITE_TOOLS = new Set([
 ]);
 const DANGER_TOOLS = new Set(["keystave_manage_what_if", "keystave_undo"]);
 
+/**
+ * Authoritative list of every built-in assistant tool name (used to prevent plugins from
+ * shadowing built-in tools and checked against Rust MCP / `agent_tool_call` in unit tests).
+ */
+export const BUILTIN_AGENT_TOOL_NAMES: readonly string[] = [
+  ...READ_TOOLS,
+  ...WRITE_TOOLS,
+  ...DANGER_TOOLS,
+  "keystave_navigate",
+  "keystave_invalidate",
+  "keystave_branch_what_if",
+  "keystave_distill_principle",
+];
+
 const GATES: Record<AgentPermissionLevel, Record<ToolRisk, ToolGate>> = {
   read_only: { read: "allow", view: "allow", write: "block", danger: "block" },
   confirm_writes: { read: "allow", view: "allow", write: "confirm", danger: "confirm" },

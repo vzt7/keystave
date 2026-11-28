@@ -8,15 +8,42 @@ use serde_json::{json, Value};
 
 mod ipc_payloads;
 
+pub const HOST_REVISIONS_CHANGED_EVENT: &str = "ks://revisions-changed";
+
+type RevisionsListener = Arc<dyn Fn(keystave_renderer::WorkbenchRevisions) + Send + Sync>;
+
 /// Tauri v2 Host Bridge owning the `keystave-renderer` workbench controller and bridging the HUD's
 /// IPC commands (`apps/desktop/src`) to `keystave-core`.
 pub struct TauriHostBridge {
     controller: Mutex<WorkbenchController>,
     self_weak: Mutex<Option<Weak<TauriHostBridge>>>,
     active_watcher: Mutex<Option<(PathBuf, VaultWatcher)>>,
+    revisions_listener: Mutex<Option<RevisionsListener>>,
 }
 
 impl TauriHostBridge {
+    pub fn set_revisions_listener<F>(&self, listener: F)
+    where
+        F: Fn(keystave_renderer::WorkbenchRevisions) + Send + Sync + 'static,
+    {
+        let mut slot = self
+            .revisions_listener
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = Some(Arc::new(listener));
+    }
+
+    pub fn emit_revisions_changed(&self, revisions: keystave_renderer::WorkbenchRevisions) {
+        let listener = self
+            .revisions_listener
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(cb) = listener {
+            cb(revisions);
+        }
+    }
+
     /// Watches the active project folder for Markdown edited outside Keystave and syncs each
     /// debounced batch into the controller (`WorkbenchController::sync_external_changes`);
     /// automatically re-arms whenever the active project folder changes or becomes `None`.
@@ -57,8 +84,16 @@ impl TauriHostBridge {
                 let Some(bridge) = bridge_weak.upgrade() else {
                     return;
                 };
-                if let Err(err) = bridge.with_controller(|wb| wb.sync_external_changes(&batch)) {
-                    eprintln!("[keystave] syncing external edits failed: {err:#}");
+                match bridge.with_controller(|wb| {
+                    let before = wb.revisions();
+                    wb.sync_external_changes(&batch)?;
+                    Ok((before, wb.revisions()))
+                }) {
+                    Ok((before, after)) if after != before => {
+                        bridge.emit_revisions_changed(after);
+                    }
+                    Ok(_) => {}
+                    Err(err) => eprintln!("[keystave] syncing external edits failed: {err:#}"),
                 }
             })?;
             *guard = Some((root, watcher));
@@ -83,6 +118,7 @@ impl TauriHostBridge {
             controller: Mutex::new(controller),
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
+            revisions_listener: Mutex::new(None),
         })
     }
 
@@ -98,6 +134,7 @@ impl TauriHostBridge {
             controller: Mutex::new(controller),
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
+            revisions_listener: Mutex::new(None),
         })
     }
 
@@ -2474,5 +2511,46 @@ kinds:
             std::fs::read_to_string(tmp.path().join(".keystave/cases/w-partnership.md"))
                 .expect("read case after legacy move");
         assert!(case_after_legacy.contains("sources/final-brief.md"));
+    }
+
+    #[test]
+    fn external_edit_notifies_revisions_listener() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = Arc::new(TauriHostBridge::open_or_init(tmp.path(), 640, 360).expect("bridge"));
+        let received = Arc::new(Mutex::new(
+            Vec::<keystave_renderer::WorkbenchRevisions>::new(),
+        ));
+        let sink = Arc::clone(&received);
+        bridge.set_revisions_listener(move |rev| {
+            sink.lock().unwrap().push(rev);
+        });
+        bridge.watch_vault().expect("watch");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+
+        let before = bridge
+            .with_controller(|wb| Ok(wb.revisions()))
+            .expect("initial revisions");
+        let root = bridge
+            .with_controller(|wb| Ok(wb.active_project_root().expect("active root").to_path_buf()))
+            .expect("root");
+        std::fs::write(
+            root.join(".keystave/cases/from-listener-test.md"),
+            "---\ncase_id: \"from-listener-test\"\ntitle: \"Listener test\"\nmode: \"decision_os\"\n---\n\n- [fact] #lst-01 @2026-01-05 External save notification\n",
+        )
+        .expect("write");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut notified = false;
+        while !notified && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let events = received.lock().unwrap();
+            notified = events
+                .iter()
+                .any(|rev| rev.scene > before.scene || rev.files > before.files);
+        }
+        assert!(
+            notified,
+            "VaultWatcher external edit must invoke revisions_listener with bumped revisions"
+        );
     }
 }

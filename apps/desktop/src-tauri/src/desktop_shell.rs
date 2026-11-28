@@ -203,6 +203,12 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
                 apply_macos_dock_icon();
             }
             let handle = app.handle().clone();
+            let rev_handle = handle.clone();
+            app.state::<ShellState>()
+                .bridge
+                .set_revisions_listener(move |revisions| {
+                    emit_host_revisions(&rev_handle, revisions);
+                });
             let activity_handle = handle.clone();
             let mcp_server =
                 mcp_server.with_rpc_hook(Arc::new(move || notify_mcp_activity(&activity_handle)));
@@ -935,8 +941,27 @@ pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>, desktop_mounted: bool) {
 }
 
 /// Called by the MCP HTTP server after each RPC so the tray badge tracks agent activity.
+fn emit_host_revisions<R: Runtime>(
+    app: &AppHandle<R>,
+    revisions: keystave_renderer::WorkbenchRevisions,
+) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.emit(
+            keystave_desktop_tauri::HOST_REVISIONS_CHANGED_EVENT,
+            revisions,
+        );
+    }
+}
+
 pub fn notify_mcp_activity<R: Runtime>(app: &AppHandle<R>) {
     request_tray_refresh(app.clone());
+    if let Ok(revisions) = app
+        .state::<ShellState>()
+        .bridge
+        .with_controller(|wb| Ok(wb.revisions()))
+    {
+        emit_host_revisions(app, revisions);
+    }
 }
 
 fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {

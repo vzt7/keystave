@@ -114,6 +114,8 @@ export async function probeAgentEnvironment(): Promise<AgentEnvironmentProbe | n
   }
 }
 
+export const HOST_REVISIONS_CHANGED_EVENT = "ks://revisions-changed";
+
 export async function listenExternalFileDrop(
   handler: (payload: ExternalFileDropPayload) => void,
 ): Promise<(() => void) | null> {
@@ -133,6 +135,30 @@ export async function listenExternalFileDrop(
   return listen<ExternalFileDropPayload>("ks://external-file-drop", (ev) => {
     if (ev?.payload) {
       handler(ev.payload);
+    }
+  });
+}
+
+export async function listenHostRevisionsChanged(
+  handler: (revisions: WorkbenchRevisions) => void,
+): Promise<(() => void) | null> {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    __TAURI__?: {
+      event?: {
+        listen?: <T>(
+          eventName: string,
+          cb: (event: { payload: T }) => void,
+        ) => Promise<() => void>;
+      };
+    };
+  };
+  const listen = w.__TAURI__?.event?.listen;
+  if (!listen) return null;
+  return listen<WorkbenchRevisions>(HOST_REVISIONS_CHANGED_EVENT, (ev) => {
+    const rev = ev?.payload;
+    if (rev && typeof rev === "object" && typeof rev.scene === "number") {
+      handler(rev);
     }
   });
 }
@@ -246,6 +272,37 @@ export async function fetchSnapshotRevisions(): Promise<WorkbenchRevisions | nul
     return null;
   }
   return null;
+}
+
+let inFlightRevisionSync: Promise<{
+  changed: boolean;
+  snapshot: RuntimeSnapshot | null;
+}> | null = null;
+
+/**
+ * Reacts to a host `ks://revisions-changed` push event: returns at once when `lastSyncedRevisions`
+ * already matches, and otherwise coalesces concurrent syncs into one `snapshot_state` fetch.
+ */
+export async function syncSnapshotOnHostRevisions(
+  nextRevisions: WorkbenchRevisions,
+): Promise<{ changed: boolean; snapshot: RuntimeSnapshot | null }> {
+  if (
+    wb.SNAP &&
+    wb.lastSyncedRevisions &&
+    areRevisionsEqual(wb.lastSyncedRevisions, nextRevisions)
+  ) {
+    return { changed: false, snapshot: wb.SNAP };
+  }
+  if (inFlightRevisionSync) {
+    return inFlightRevisionSync;
+  }
+  inFlightRevisionSync = (async () => {
+    const snap = await callIpc("snapshot_state", {});
+    return { changed: true, snapshot: snap };
+  })().finally(() => {
+    inFlightRevisionSync = null;
+  });
+  return inFlightRevisionSync;
 }
 
 /**

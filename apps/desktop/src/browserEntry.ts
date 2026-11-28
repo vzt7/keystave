@@ -18,7 +18,12 @@ import {
   notifyCanvasViewHostChange,
 } from "./workbench/canvasView/viewHost.ts";
 import { hooks, installWorkbenchHooks } from "./workbench/core/hooks.ts";
-import { callIpc, pollSnapshotIfChanged } from "./workbench/core/ipc.ts";
+import {
+  callIpc,
+  listenHostRevisionsChanged,
+  pollSnapshotIfChanged,
+  syncSnapshotOnHostRevisions,
+} from "./workbench/core/ipc.ts";
 import { wireModalBackdrops } from "./workbench/core/modals.ts";
 import { isVolumetric3DSceneActive, wb } from "./workbench/core/state.ts";
 import { setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
@@ -717,15 +722,35 @@ function wireHudControls(): void {
   initCanvasPerfHudAndScenarios();
 }
 
+export const DEFAULT_POLL_INTERVAL_MS = 2_000;
+export const HOST_EVENT_FALLBACK_POLL_MS = 15_000;
+
+let hostRevisionFallbackPollTimer: ReturnType<typeof setInterval> | null = null;
+
 function startWorkbench(): void {
   applyLanguage("zh");
   startDioramaAndBoardLoop();
   void callIpc("snapshot_state", {});
-  setInterval(() => {
-    if (!wb.saveDebounceTimer && !wb.timelinePlaying) {
-      void pollSnapshotIfChanged();
+  const scheduleFallbackPoll = (intervalMs: number) => {
+    if (hostRevisionFallbackPollTimer !== null) {
+      clearInterval(hostRevisionFallbackPollTimer);
     }
-  }, 2000);
+    hostRevisionFallbackPollTimer = setInterval(() => {
+      if (!wb.saveDebounceTimer && !wb.timelinePlaying) {
+        void pollSnapshotIfChanged();
+      }
+    }, intervalMs);
+  };
+  scheduleFallbackPoll(DEFAULT_POLL_INTERVAL_MS);
+  void listenHostRevisionsChanged((revisions) => {
+    if (!wb.saveDebounceTimer && !wb.timelinePlaying) {
+      void syncSnapshotOnHostRevisions(revisions);
+    }
+  }).then((unlisten) => {
+    if (unlisten) {
+      scheduleFallbackPoll(HOST_EVENT_FALLBACK_POLL_MS);
+    }
+  });
 }
 
 if (typeof window !== "undefined") {

@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { classifyToolCall, gateFor, normalizePermission, PERMISSION_LEVELS } from "./piAgentPermissions.ts";
+import {
+  BUILTIN_AGENT_TOOL_NAMES,
+  classifyToolCall,
+  gateFor,
+  normalizePermission,
+  PERMISSION_LEVELS,
+} from "./piAgentPermissions.ts";
 import { KeystavePiAgentRuntime, type KeystavePiHostAdapter, type PiToolConfirmation } from "./piAgentRuntime.ts";
+import { buildHostDocumentTools } from "./piHostTools.ts";
 import { buildUserActionTools } from "./piUserActions.ts";
 
 test("tool calls are classified by what they would do, arguments included", () => {
@@ -246,4 +254,94 @@ test("plugin tools honor declared risk and schemas without shadowing keystave_li
 
   const blockedUndeclared = await callGated(runtime, "undeclared_plugin_write", {});
   assert.match(blockedUndeclared.blocked!, /read_only/, "undeclared plugin tools still default to write");
+});
+
+test("BUILTIN_AGENT_TOOL_NAMES, host tools, and risk classification match Rust MCP and agent_tool_call", () => {
+  const mcpRs = readFileSync(new URL("../../../crates/keystave-core/src/mcp.rs", import.meta.url), "utf8");
+  const mcpDefsStart = mcpRs.indexOf("fn mcp_tool_definitions()");
+  assert.ok(mcpDefsStart >= 0, "mcp_tool_definitions must exist in mcp.rs");
+  const mcpDefsEnd = mcpRs.indexOf("\n#[cfg(test)]", mcpDefsStart);
+  const mcpDefsBody = mcpRs.slice(mcpDefsStart, mcpDefsEnd > mcpDefsStart ? mcpDefsEnd : undefined);
+
+  const mcpTools = [...mcpDefsBody.matchAll(/"name":\s*"(keystave_[a-z_]+)"[\s\S]*?"readOnlyHint":\s*(true|false)/g)].map(
+    (m) => ({
+      name: m[1],
+      readOnlyHint: m[2] === "true",
+    }),
+  );
+  assert.ok(mcpTools.length >= 7, "expected all Rust MCP tools in mcp_tool_definitions()");
+
+  const agentMcpRs = readFileSync(
+    new URL("../../../crates/keystave-renderer/src/workbench/agent_mcp.rs", import.meta.url),
+    "utf8",
+  );
+  const dispatchStart = agentMcpRs.indexOf("pub fn agent_tool_call(");
+  assert.ok(dispatchStart >= 0, "agent_tool_call must exist in agent_mcp.rs");
+  const dispatchEnd = agentMcpRs.indexOf('other => bail!("unknown assistant tool:', dispatchStart);
+  assert.ok(dispatchEnd > dispatchStart, "agent_tool_call fallback arm must exist");
+  const dispatchBody = agentMcpRs.slice(dispatchStart, dispatchEnd);
+  const agentMcpTools = Array.from(
+    new Set([...dispatchBody.matchAll(/"(keystave_[a-z_]+)"/g)].map((m) => m[1])),
+  ).sort();
+  assert.ok(agentMcpTools.length >= 7, "expected host assistant tools in agent_mcp.rs");
+
+  const userActionNames = new Set(
+    buildUserActionTools({
+      navigate: async () => {},
+      runCommand: async () => {},
+      activeBranch: () => "main",
+    }).map((t) => t.name),
+  );
+  const { runtime: hostRuntime } = gatedRuntime({ callTool: async () => ({}) });
+  const runtimeCommandTools = new Set(["keystave_branch_what_if", "keystave_distill_principle"]);
+  const hostRuntimeTools = hostRuntime
+    .getRegisteredToolNames()
+    .filter((name) => !userActionNames.has(name) && !runtimeCommandTools.has(name))
+    .sort();
+  assert.deepEqual(hostRuntimeTools, agentMcpTools);
+
+  const allDeclaredBuiltins = Array.from(
+    new Set([
+      ...agentMcpTools,
+      ...mcpTools.map((t) => t.name),
+      ...runtimeCommandTools,
+      ...userActionNames,
+    ]),
+  ).sort();
+  assert.deepEqual([...BUILTIN_AGENT_TOOL_NAMES].sort(), allDeclaredBuiltins);
+
+  const docToolNames = buildHostDocumentTools({
+    callTool: async () => ({}),
+    getVaultContext: () => ({
+      active_branch_id: "main",
+      active_file_path: "cases/w.md",
+      scrubber_timestamp: null,
+      nodes: [],
+      edges: [],
+    }),
+  }).map((t) => t.name);
+  for (const name of docToolNames) {
+    assert.ok(hostRuntimeTools.includes(name), `${name} must be registered in hostRuntime`);
+  }
+
+  const builtinSet = new Set(BUILTIN_AGENT_TOOL_NAMES);
+  assert.equal(builtinSet.size, BUILTIN_AGENT_TOOL_NAMES.length, "BUILTIN_AGENT_TOOL_NAMES has no duplicates");
+  for (const { name, readOnlyHint } of mcpTools) {
+    assert.ok(builtinSet.has(name), `MCP tool ${name} must be in BUILTIN_AGENT_TOOL_NAMES`);
+    if (readOnlyHint) {
+      assert.equal(classifyToolCall(name, {}), "read", `${name} has readOnlyHint: true`);
+    } else {
+      const writeArgs =
+        name === "keystave_invalidate"
+          ? { apply: true }
+          : name === "keystave_branch_what_if"
+            ? { auto_execute: true }
+            : {};
+      const risk = classifyToolCall(name, writeArgs);
+      assert.ok(risk === "write" || risk === "danger", `${name} write mode must classify as write/danger (got ${risk})`);
+    }
+  }
+  for (const name of agentMcpTools) {
+    assert.ok(builtinSet.has(name), `host assistant tool ${name} must be in BUILTIN_AGENT_TOOL_NAMES`);
+  }
 });

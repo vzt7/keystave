@@ -15,7 +15,7 @@ This document covers the workbench frame around the canvas—boot & snapshot rec
 2. `restorePersistedHudState()` — custom positions, viewport, sidebar state.
 3. `mountPanels()` — `<HudRoot>` (`flushSync`) first, then CodeMirror, drawer, sidebar, custom selects, tray, plugin host, and restored drawer state.
 4. `wireHudControls()` — panel `wire*` handlers, ending with `wireGlobalShortcuts()`.
-5. `startWorkbench()` — `applyLanguage("zh")`, canvas render loop, initial `snapshot_state`, and 2 s `pollSnapshotIfChanged` (paused during pending saves or timeline playback).
+5. `startWorkbench()` — `applyLanguage("zh")`, canvas render loop, initial `snapshot_state`, `ks://revisions-changed` push subscription (`listenHostRevisionsChanged` / `syncSnapshotOnHostRevisions`), and a 15 s `pollSnapshotIfChanged` fallback (2 s without native events, paused during pending saves or timeline playback).
 
 When `callIpc` receives a new snapshot, it updates `wb.SNAP` and `hudStore`, then triggers `applySnapshotToWorkspace` (`workspaceSync.ts`): restores/fits viewport on project switch, installs `canvas_theme_catalog`, reconciles legacy panels via HTML-diffing (`lastRendered*Html` so unchanged polls preserve scroll and focus, [PIT-21](../lessons/pitfalls.md)), reloads the open editor buffer under `wb.isApplyingRemoteDoc` when disk content changed, and emits plugin graph events.
 

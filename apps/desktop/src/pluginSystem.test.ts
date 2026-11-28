@@ -15,6 +15,7 @@ import {
   evaluateSceneRiskAssessments,
   formatPluginAgentMarkdownToHtml,
   getOrBuildVaultGraphIndex,
+  sanitizePluginHtmlFragment,
 } from "./pluginSystem.ts";
 import { KeystavePiAgentRuntime } from "./piAgentRuntime.ts";
 import {
@@ -3676,4 +3677,17 @@ test("Phase C.1: Layered host persistence (global + project override, project sw
       (globalThis as Record<string, unknown>).localStorage = prevStorage;
     }
   }
+});
+
+test("Phase C.2: sanitizePluginHtmlFragment strips SVG handlers, srcdoc, style tags, and data URIs", () => {
+  const dirty =
+    '<p>Safe</p><svg onload="alert(1)"><circle/></svg><style>body{display:none}</style><iframe srcdoc="<script>1</script>"></iframe><a href="data:text/html,<script>1</script>">x</a><a href="https://example.com">ok</a>';
+  const clean = sanitizePluginHtmlFragment(dirty);
+  assert.ok(clean.includes("<p>Safe</p>"));
+  assert.ok(!clean.includes("onload="));
+  assert.ok(!clean.includes("<style"));
+  assert.ok(!clean.includes("<iframe"));
+  assert.ok(!clean.includes("srcdoc="));
+  assert.ok(!clean.includes("data:text/html"));
+  assert.ok(clean.includes('href="https://example.com"'));
 });

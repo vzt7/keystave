@@ -1142,6 +1142,14 @@ export class PluginDomMounter {
       onConfirm?: (modalEl: HTMLElement) => void | boolean | Promise<void | boolean>;
     },
   ): void {
+    if (this.env.openModal) {
+      const handled = this.env.openModal({
+        pluginId,
+        ...options,
+        onError: (err) => this.onPluginError?.(pluginId, "ui.modal", err),
+      });
+      if (handled) return;
+    }
     if (typeof document === "undefined") return;
     const modalId = options.id ?? `ks-plugin-modal-${pluginId}`;
     const existingModal = document.getElementById(modalId) as
@@ -1242,6 +1250,7 @@ export class PluginDomMounter {
   }
 
   closePluginModals(pluginId: string): void {
+    this.env.closePluginModals?.(pluginId);
     const closers = this.activeModalClosers.get(pluginId);
     if (!closers) return;
     for (const close of Array.from(closers)) {

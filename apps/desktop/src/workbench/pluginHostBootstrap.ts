@@ -28,6 +28,10 @@ import {
   loadPluginHostState,
   savePluginHostState,
 } from "./core/ipc.ts";
+import {
+  closePluginModalsByPlugin,
+  openPluginModal,
+} from "./core/pluginModalStore.ts";
 import { wb } from "./core/state.ts";
 import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type RuntimeSnapshot, type SidebarTabId } from "./core/types.ts";
 import {
@@ -315,6 +319,17 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         inp.focus();
         onAgentComposerInput();
       }
+    },
+    openModal: (options) => {
+      if (typeof document === "undefined") return false;
+      const rootEl = document.getElementById("ks-react-root");
+      if (rootEl?.dataset.hudMounted !== "true") return false;
+      hooks.closeHostPopups();
+      openPluginModal(options);
+      return true;
+    },
+    closePluginModals: (pluginId) => {
+      closePluginModalsByPlugin(pluginId);
     },
     showToast: (message, badge) => {
       showToast(message, badge ?? "PLUGIN");

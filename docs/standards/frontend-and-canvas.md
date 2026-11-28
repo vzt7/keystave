@@ -24,7 +24,7 @@
 
 ## 2. React Islands & Tailwind v4 Coexistence
 
-`<HudRoot>` (`mountHudRoot()` in [`hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx)) mounts synchronously via `flushSync` into hidden `#ks-react-root` before legacy panel wiring (`data-hud-mounted="true"`), portaling migrated panels into `[data-react-island]` hosts and all Base UI popups + `<Toaster>` into `#ks-react-portal` (`hudPortalContainer()` in `src/lib/portal.ts`, `--z-react-portal: 700`, `isolation: isolate`). `<PluginSlot>` renders an empty `data-plugin-host` element handed to `PluginDomMounter` via ref so plugins remain DOM-based.
+`<HudRoot>` (`mountHudRoot()` in [`hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx)) mounts synchronously via `flushSync` into hidden `#ks-react-root` before legacy panel wiring (`data-hud-mounted="true"`), portaling migrated panels, `<PluginModalHost>` (`pluginModalStore.ts`), and all Base UI popups + `<Toaster>` into `#ks-react-portal` (`hudPortalContainer()` in `src/lib/portal.ts`, `--z-react-portal: 700`, `isolation: isolate`). `<PluginSlot>` renders an empty `data-plugin-host` element handed to `PluginDomMounter` via ref so plugins remain DOM-based.
 
 ### 2.1 Tailwind v4 Next to Legacy CSS
 

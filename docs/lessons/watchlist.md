@@ -19,9 +19,7 @@ While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never rec
 
 ## 2. Incremental React Islands & CSS Debt
 
-- **Dual-paradigm HUD state**: Only `<HudRoot>`, `<Toaster>`, and Base UI `button.tsx` / `dialog.tsx` / `toast.tsx` live in React today; sidebars, drawers, docks, modals, and the assistant feed remain imperative DOM reconciled via HTML string comparison (`lastRendered*Html` in `workspaceSync.ts`). Every new legacy walker or outside-click check must respect `isReactOwned()` (`REACT_OWNED_SELECTOR`).
-- **Planned modal coordination**:
-  - `(planned)` Moving `openPluginCustomModal` (`pluginDomMounter.ts`) onto Base UI `Dialog` via `closeHostPopups` without changing `ctx.ui.openModal`.
+- **Dual-paradigm HUD state**: Only `<HudRoot>`, `<PluginModalHost>`, `<Toaster>`, and Base UI `button.tsx` / `dialog.tsx` / `toast.tsx` live in React today; sidebars, drawers, docks, and the assistant feed remain imperative DOM reconciled via HTML string comparison (`lastRendered*Html` in `workspaceSync.ts`). Every new legacy walker or outside-click check must respect `isReactOwned()` (`REACT_OWNED_SELECTOR`).
 - **Literal hex colors in component stylesheets**: Most legacy CSS sheets repeat hex literals from the Dialog (cool) and Warm token families rather than referencing CSS custom properties in [`tokens.css`](../../apps/desktop/src/styles/tokens.css); prefer existing variables in `tokens.css` over introducing new literals ([`DESIGN.md`](../../DESIGN.md)).
 
 ---

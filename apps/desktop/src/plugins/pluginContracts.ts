@@ -634,17 +634,19 @@ export interface AgentBridge {
   openCopilotWithPrompt(prompt: string): void;
 }
 
+export interface PluginOpenModalOptions {
+  id?: string;
+  title: string;
+  subtitle?: string;
+  bodyHtml: string;
+  confirmText?: string;
+  cancelText?: string;
+  onConfirm?: (modalEl: HTMLElement) => void | boolean | Promise<void | boolean>;
+}
+
 export interface UiPrimitiveFactory {
   showToast(message: string, badge?: string): void;
-  openModal(options: {
-    id?: string;
-    title: string;
-    subtitle?: string;
-    bodyHtml: string;
-    confirmText?: string;
-    cancelText?: string;
-    onConfirm?: (modalEl: HTMLElement) => void | boolean | Promise<void | boolean>;
-  }): void;
+  openModal(options: PluginOpenModalOptions): void;
   activateSidebarTab(tabId: string): void;
   activateBottomDockTab(tabId: string, expandLayer2?: boolean): void;
   getBottomDockState(): BottomDockUiState;
@@ -856,6 +858,14 @@ export interface PluginHostEnvironment {
     options?: { closeIfUnheld?: boolean; lockOutsideClick?: boolean },
   ) => void;
   activateRightDrawerTab: (tabId: string, expandMode?: "temporary" | "pinned") => void;
+  /** Optional React/Base UI modal bridge (`PluginModalHost.tsx`); returns true when handled. */
+  openModal?: (
+    options: PluginOpenModalOptions & {
+      pluginId: string;
+      onError?: (err: unknown) => void;
+    },
+  ) => boolean;
+  closePluginModals?: (pluginId: string) => void;
   /** Optional host-backed persistence adapter (`plugins.json` + `.keystave/plugin-state.json`). */
   persistenceBackend?: PluginPersistenceBackend;
   onSlotsChanged?: () => void;
@@ -879,19 +889,72 @@ export function escapePluginHtml(raw: unknown): string {
 
 /**
  * Sanitizes an HTML fragment provided by a plugin (e.g. `openModal.bodyHtml`) by stripping
- * `<script>`, `<iframe>`, `<object>`, `<embed>` blocks, inline event handler attributes (`on*=`),
- * and `javascript:` / `vbscript:` URI schemes.
+ * dangerous active/external tags (`script`, `iframe`, `object`, `embed`, `style`, `link`, `base`,
+ * `meta`, `foreignObject`), `on*` event attributes, `srcdoc`, and dangerous URI schemes.
+ * When a browser DOM `<template>` parser is available, walks the parsed DOM tree as well.
  */
 export function sanitizePluginHtmlFragment(rawHtml: unknown): string {
   const html = String(rawHtml ?? "");
-  return html
-    .replace(/<\s*(script|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
-    .replace(/<\s*(script|iframe|object|embed)\b[^>]*\/?\s*>/gi, "")
+  const FORBIDDEN_TAG_RE =
+    /<\s*(script|iframe|object|embed|style|link|base|meta|foreignObject)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
+  const FORBIDDEN_UNPAIRED_TAG_RE =
+    /<\s*\/?\s*(script|iframe|object|embed|style|link|base|meta|foreignObject)\b[^>]*\/?\s*>/gi;
+  let cleaned = html
+    .replace(FORBIDDEN_TAG_RE, "")
+    .replace(FORBIDDEN_UNPAIRED_TAG_RE, "")
     .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s+srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(
-      /(href|src|action)\s*=\s*(?:"\s*(?:javascript|vbscript):[^"]*"|'\s*(?:javascript|vbscript):[^']*')/gi,
+      /(href|src|action|xlink:href|formaction)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*(?:text\/html|image\/svg\+xml))[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*(?:text\/html|image\/svg\+xml))[^']*'|(?:javascript|vbscript|data\s*:\s*(?:text\/html|image\/svg\+xml))[^\s>]*)/gi,
       '$1="#"',
     );
+
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    const tpl = document.createElement("template") as unknown as {
+      innerHTML: string;
+      content?: { querySelectorAll?: (selector: string) => Iterable<Element> };
+    };
+    if (tpl?.content && typeof tpl.content.querySelectorAll === "function") {
+      tpl.innerHTML = cleaned;
+      for (const bad of Array.from(
+        tpl.content.querySelectorAll("script,iframe,object,embed,style,link,base,meta,foreignObject"),
+      )) {
+        bad.remove();
+      }
+      for (const el of Array.from(tpl.content.querySelectorAll("*"))) {
+        for (const attr of Array.from(el.attributes ?? [])) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith("on") || name === "srcdoc") {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if (
+            name === "href" ||
+            name === "src" ||
+            name === "action" ||
+            name === "xlink:href" ||
+            name === "formaction"
+          ) {
+            const compact = attr.value.replace(/[\s\u0000-\u001F]+/g, "").toLowerCase();
+            if (
+              compact.startsWith("javascript:") ||
+              compact.startsWith("vbscript:") ||
+              compact.startsWith("data:text/html") ||
+              compact.startsWith("data:image/svg+xml")
+            ) {
+              if (name === "href" || name === "action") {
+                el.setAttribute(attr.name, "#");
+              } else {
+                el.removeAttribute(attr.name);
+              }
+            }
+          }
+        }
+      }
+      cleaned = tpl.innerHTML;
+    }
+  }
+  return cleaned;
 }
 
 /**

@@ -8,6 +8,7 @@ import {
 } from "./hudModels.ts";
 import { t } from "./i18n.ts";
 import { isReactOwned } from "./islands.ts";
+import { closeAllPluginModals, pluginModalStore } from "./pluginModalStore.ts";
 import { wb } from "./state.ts";
 
 export interface ActionConfirmDialogSpec {
@@ -140,6 +141,7 @@ export function requestUndoMutationWithConfirm(opts: {
 /** Whether any legacy `.ks-modal-backdrop.open`, pending confirmation dialog, or React Base UI dialog is open. */
 export function isModalOpen(): boolean {
   if (wb.actionConfirmModalState.isOpen) return true;
+  if (pluginModalStore.getState().modals.length > 0) return true;
   if (typeof document === "undefined") return false;
   if (document.querySelector(".ks-modal-backdrop.open")) return true;
   return (
@@ -152,7 +154,7 @@ export function isModalOpen(): boolean {
 /** Closes every open modal (plugin modals are torn down); returns whether any was open. */
 export function closeAllKsModals(): boolean {
   closeActiveCustomSelect();
-  let closedAny = false;
+  let closedAny = closeAllPluginModals();
   if (wb.actionConfirmModalState.isOpen || wb.actionConfirmPendingCallback) {
     closeActionConfirmModal("dismiss");
     closedAny = true;

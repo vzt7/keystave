@@ -2,10 +2,20 @@
 // the static DOM is ready and re-exports the HUD's public API for index.ts and the tests. The
 // implementation lives in ./workbench/.
 import { registerPiWebUiCustomElements } from "./piWebUiComponents.ts";
+import { closeAgentConversationMenu } from "./workbench/agent/agentConversations.ts";
 import { navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
 import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.ts";
 import { renderAgentContextBar, renderAgentPanel } from "./workbench/agent/agentRender.ts";
-import { runSourceExtractionViaAgent } from "./workbench/agent/agentSkills.ts";
+import {
+  closeProjectRulesConfirmPopover,
+  runSourceExtractionViaAgent,
+} from "./workbench/agent/agentSkills.ts";
+import { closeTimelineMoreMenu } from "./workbench/dock/timeline.ts";
+import { closeWhatIfConfirmPopover } from "./workbench/dock/whatIfDock.ts";
+import { closeSourceExtractConfirmPopover } from "./workbench/editor/sourceCitations.ts";
+import { closeOpenTargetMenu } from "./workbench/project/projectExport.ts";
+import { closeTreeContextMenu } from "./workbench/sidebar/sidebarExplorer.ts";
+import { closeActiveCustomSelect } from "./workbench/toolbar/customSelect.ts";
 import { loadCustomNodePositionsFromStorage } from "./workbench/canvas/customPositions.ts";
 import { initCanvasPerfHudAndScenarios } from "./workbench/canvas/perf/perfScenarios.ts";
 import { startDioramaAndBoardLoop } from "./workbench/canvas/renderLoop.ts";
@@ -638,6 +648,16 @@ installWorkbenchHooks({
   runAgentNavigation: navigateForAgent,
   extractSourceViaAgent: runSourceExtractionViaAgent,
   openNodeInspector: openNodeInspectorModal,
+  closeHostPopups: () => {
+    closeActiveCustomSelect();
+    closeTreeContextMenu();
+    closeOpenTargetMenu();
+    closeAgentConversationMenu();
+    closeTimelineMoreMenu();
+    closeWhatIfConfirmPopover("dismiss");
+    closeSourceExtractConfirmPopover("close");
+    closeProjectRulesConfirmPopover("close");
+  },
 });
 
 // Boot runs once the static `index.html` DOM exists. Keep the order: it is the order in which

@@ -32,6 +32,8 @@ export interface WorkbenchHooks {
   }): Promise<void>;
   /** Opens `#node-inspector-modal` for structured node creation, editing, edge editing, or principle promotion. */
   openNodeInspector(opts: OpenNodeInspectorOptions): void;
+  /** Closes open legacy menus and popovers before opening a Base UI plugin dialog. */
+  closeHostPopups(): void;
 }
 
 export const hooks: WorkbenchHooks = {
@@ -44,6 +46,7 @@ export const hooks: WorkbenchHooks = {
   runAgentNavigation: async () => {},
   extractSourceViaAgent: async () => {},
   openNodeInspector: () => {},
+  closeHostPopups: () => {},
 };
 
 /**

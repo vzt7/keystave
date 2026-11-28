@@ -5,11 +5,17 @@ import { type ReactNode, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Toaster } from "#components/ui/toast";
+import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
 
 export function HudRoot() {
-  return <Toaster />;
+  return (
+    <>
+      <Toaster />
+      <PluginModalHost />
+    </>
+  );
 }
 
 /** Creates a root in `container` and commits `node` before returning (`flushSync`). */

@@ -29,6 +29,7 @@ use crate::byok_proxy::{
 };
 use crate::mcp_http::{self, McpHttpServer};
 use crate::model_catalog::{self, CatalogResult};
+use crate::plugin_storage;
 use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
@@ -127,6 +128,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             agent_session_load,
             agent_session_save,
             agent_session_delete,
+            plugin_state_load,
+            plugin_state_save,
             byok_list_models,
             byok_test_connection,
             byok_catalog_models,
@@ -667,6 +670,94 @@ async fn agent_session_delete(
     .map_err(|e| format!("{e:#}"))
 }
 
+/// Loads global plugin state (`~/.keystave/plugins.json`) and optional project-level plugin
+/// overrides (`.keystave/plugin-state.json`) for the active project.
+#[tauri::command]
+async fn plugin_state_load(
+    state: State<'_, ShellState>,
+    project_id: Option<String>,
+) -> Result<plugin_storage::PluginStateBundle, String> {
+    let (home_dir, active_id, active_root) = state
+        .bridge
+        .with_controller(|wb| {
+            Ok((
+                wb.home_dir.clone(),
+                wb.active_project_id.clone(),
+                wb.active_project_root().map(std::path::Path::to_path_buf),
+            ))
+        })
+        .map_err(|e| format!("{e:#}"))?;
+    let requested_project = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let (resolved_project_id, resolved_root) = match (requested_project, active_root) {
+        (Some(req_id), Some(root)) if req_id == active_id => (Some(req_id), Some(root)),
+        (Some(_), _) => (None, None),
+        (None, Some(root)) if !active_id.trim().is_empty() => (Some(active_id), Some(root)),
+        _ => (None, None),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let global = plugin_storage::load_global(&home_dir)?;
+        let project = match resolved_root.as_deref() {
+            Some(root) => plugin_storage::load_project(root)?,
+            None => plugin_storage::ProjectPluginStateFile::default(),
+        };
+        Ok::<_, anyhow::Error>(plugin_storage::PluginStateBundle {
+            global,
+            project,
+            project_id: resolved_project_id,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// Atomically persists global or active-project plugin state to disk.
+#[tauri::command]
+async fn plugin_state_save(
+    state: State<'_, ShellState>,
+    scope: String,
+    project_id: Option<String>,
+    data: Value,
+) -> Result<(), String> {
+    match scope.as_str() {
+        "global" => {
+            let home_dir = state
+                .bridge
+                .with_controller(|wb| Ok(wb.home_dir.clone()))
+                .map_err(|e| format!("{e:#}"))?;
+            let parsed: plugin_storage::GlobalPluginStateFile = serde_json::from_value(data)
+                .map_err(|e| format!("invalid global plugin state: {e}"))?;
+            tauri::async_runtime::spawn_blocking(move || {
+                plugin_storage::save_global(&home_dir, &parsed)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"))
+        }
+        "project" => {
+            let pid = project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "project_id is required for project plugin state".to_string())?;
+            let root = active_project_root(&state, pid)?;
+            let parsed: plugin_storage::ProjectPluginStateFile = serde_json::from_value(data)
+                .map_err(|e| format!("invalid project plugin state: {e}"))?;
+            tauri::async_runtime::spawn_blocking(move || {
+                plugin_storage::save_project(&root, &parsed)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"))
+        }
+        other => Err(format!("invalid plugin storage scope '{other}'")),
+    }
+}
+
 /// Stops the stream started with `request_id` at its next event (the agent run was aborted).
 #[tauri::command]
 fn byok_proxy_cancel(state: State<'_, ShellState>, request_id: String) -> bool {
@@ -1106,6 +1197,8 @@ mod tests {
                 agent_session_load,
                 agent_session_save,
                 agent_session_delete,
+                plugin_state_load,
+                plugin_state_save,
                 byok_list_models,
                 byok_test_connection,
                 byok_catalog_models,
@@ -1543,6 +1636,87 @@ mod tests {
         assert_eq!(
             resolve_reveal_target_path(root, Some("sources/research")).unwrap(),
             (root.join("research"), true)
+        );
+    }
+
+    #[test]
+    fn plugin_state_commands_round_trip_and_guard_active_project() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = mock_shell_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .expect("main window");
+
+        let active_pid: String = app
+            .state::<ShellState>()
+            .bridge
+            .with_controller(|wb| Ok(wb.active_project_id.clone()))
+            .expect("active pid");
+
+        let save_global = get_ipc_response(
+            &main,
+            invoke(
+                "plugin_state_save",
+                json!({
+                    "scope": "global",
+                    "data": {
+                        "version": 1,
+                        "enabled_map": { "ext.risk-radar": false },
+                        "settings": { "ext.risk-radar": { "criticalThreshold": 70 } },
+                        "kv": { "ext.risk-radar": { "viewMode": "compact" } }
+                    }
+                }),
+            ),
+        );
+        assert!(save_global.is_ok(), "{save_global:?}");
+
+        let save_proj = get_ipc_response(
+            &main,
+            invoke(
+                "plugin_state_save",
+                json!({
+                    "scope": "project",
+                    "projectId": active_pid,
+                    "data": {
+                        "version": 1,
+                        "settings": { "ext.risk-radar": { "criticalThreshold": 50 } },
+                        "kv": { "ext.risk-radar": { "focusCase": "01-kickoff" } }
+                    }
+                }),
+            ),
+        );
+        assert!(save_proj.is_ok(), "{save_proj:?}");
+
+        let loaded = get_ipc_response(
+            &main,
+            invoke("plugin_state_load", json!({ "projectId": active_pid })),
+        )
+        .expect("plugin_state_load")
+        .deserialize::<plugin_storage::PluginStateBundle>()
+        .expect("bundle");
+        assert_eq!(
+            loaded.global.enabled_map.get("ext.risk-radar"),
+            Some(&false)
+        );
+        assert_eq!(
+            loaded.project.settings["ext.risk-radar"]["criticalThreshold"],
+            json!(50)
+        );
+
+        let wrong_proj = get_ipc_response(
+            &main,
+            invoke(
+                "plugin_state_save",
+                json!({
+                    "scope": "project",
+                    "projectId": "other-project",
+                    "data": { "version": 1, "settings": {}, "kv": {} }
+                }),
+            ),
+        );
+        assert!(
+            wrong_proj.is_err(),
+            "saving project plugin state for a non-active project must fail"
         );
     }
 }

@@ -4,18 +4,436 @@ import {
   type InstalledPluginRecord,
   type KeystavePluginManifest,
   PLUGIN_REGISTRY_STORAGE_KEY,
+  type PersistedGlobalPluginStore,
   type PersistedPluginRegistryState,
+  type PersistedProjectPluginStore,
+  type PluginPersistenceBackend,
   type PluginScopedStorage,
+  type PluginStorageScopeOptions,
 } from "./pluginContracts.ts";
 
 // ============================================================================
-// Dedicated Plugin Persistence, Scoped Storage & Declarative Settings Store
+// Dedicated Plugin Persistence, Layered Global/Project Storage & Settings Store
 // ============================================================================
 
+const LEGACY_KV_PREFIX = "keystave_plugin_kv::";
+const VALID_PLUGIN_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
+
+function createEmptyGlobalStore(): PersistedGlobalPluginStore {
+  return { version: 1, enabledMap: {}, settings: {}, kv: {} };
+}
+
+function createEmptyProjectStore(): PersistedProjectPluginStore {
+  return { version: 1, settings: {}, kv: {} };
+}
+
+function cloneNestedRecord(
+  src: Record<string, Record<string, unknown>> | undefined,
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  if (!src) return out;
+  for (const [pluginId, entries] of Object.entries(src)) {
+    if (!entries || typeof entries !== "object") continue;
+    const keys = Object.keys(entries);
+    if (keys.length === 0) continue;
+    out[pluginId] = { ...entries };
+  }
+  return out;
+}
+
+function cloneGlobalStore(src: PersistedGlobalPluginStore): PersistedGlobalPluginStore {
+  return {
+    version: 1,
+    enabledMap: { ...(src.enabledMap ?? {}) },
+    settings: cloneNestedRecord(src.settings),
+    kv: cloneNestedRecord(src.kv),
+  };
+}
+
+function cloneProjectStore(src: PersistedProjectPluginStore): PersistedProjectPluginStore {
+  return {
+    version: 1,
+    settings: cloneNestedRecord(src.settings),
+    kv: cloneNestedRecord(src.kv),
+  };
+}
+
+function isValidPluginId(pluginId: string): boolean {
+  return (
+    VALID_PLUGIN_ID_RE.test(pluginId) &&
+    !pluginId.includes("..") &&
+    !pluginId.startsWith(".") &&
+    !pluginId.endsWith(".")
+  );
+}
+
+function isGlobalStoreEmpty(store: PersistedGlobalPluginStore): boolean {
+  return (
+    Object.keys(store.enabledMap ?? {}).length === 0 &&
+    Object.keys(store.settings ?? {}).length === 0 &&
+    Object.keys(store.kv ?? {}).length === 0
+  );
+}
+
+function setNestedValue(
+  root: Record<string, Record<string, unknown>>,
+  pluginId: string,
+  key: string,
+  value: unknown,
+): void {
+  let pluginMap = root[pluginId];
+  if (!pluginMap) {
+    pluginMap = {};
+    root[pluginId] = pluginMap;
+  }
+  pluginMap[key] = value;
+}
+
+function deleteNestedValue(
+  root: Record<string, Record<string, unknown>>,
+  pluginId: string,
+  key: string,
+): boolean {
+  const pluginMap = root[pluginId];
+  if (!pluginMap || !Object.prototype.hasOwnProperty.call(pluginMap, key)) {
+    return false;
+  }
+  delete pluginMap[key];
+  if (Object.keys(pluginMap).length === 0) {
+    delete root[pluginId];
+  }
+  return true;
+}
+
+function normalizeSettingValue(
+  manifest: KeystavePluginManifest | undefined,
+  key: string,
+  value: unknown,
+): unknown {
+  const schemaField = manifest?.settingsSchema?.find((f) => f.key === key);
+  if (!schemaField) return value;
+  if (schemaField.type === "number") {
+    let num = Number(value);
+    if (!Number.isFinite(num)) num = Number(schemaField.default) || 0;
+    if (typeof schemaField.min === "number") num = Math.max(schemaField.min, num);
+    if (typeof schemaField.max === "number") num = Math.min(schemaField.max, num);
+    return num;
+  }
+  if (schemaField.type === "boolean") {
+    return Boolean(value);
+  }
+  if (schemaField.type === "string") {
+    return String(value ?? "");
+  }
+  if (
+    schemaField.type === "select" &&
+    schemaField.options &&
+    !schemaField.options.some((o) => o.value === String(value))
+  ) {
+    return schemaField.default;
+  }
+  return value;
+}
+
 export class PluginPersistenceStore {
-  private settingListeners = new Map<string, Set<(key: string, value: unknown) => void>>();
+  private readonly backend?: PluginPersistenceBackend;
+  private readonly settingListeners = new Map<string, Set<(key: string, value: unknown) => void>>();
+
+  private hydratedFromHost = false;
+  private activeProjectId: string | null = null;
+  private globalState: PersistedGlobalPluginStore = createEmptyGlobalStore();
+  private projectStates = new Map<string, PersistedProjectPluginStore>();
+
+  private loadSeq = 0;
+  private globalSaveQueued = false;
+  private globalSaveChainActive = false;
+  private globalSavePromise: Promise<void> = Promise.resolve();
+  private readonly projectSaveQueued = new Set<string>();
+  private readonly projectSaveChainActive = new Set<string>();
+  private readonly projectSavePromises = new Map<string, Promise<void>>();
+  private readonly dirtyEnabledBeforeHydration = new Set<string>();
+
+  constructor(backend?: PluginPersistenceBackend) {
+    this.backend = backend;
+  }
+
+  getActiveProjectId(): string | null {
+    return this.activeProjectId;
+  }
+
+  hasHostBackend(): boolean {
+    return Boolean(this.backend);
+  }
+
+  private getOrCreateProjectStore(projectId: string): PersistedProjectPluginStore {
+    let store = this.projectStates.get(projectId);
+    if (!store) {
+      store = createEmptyProjectStore();
+      this.projectStates.set(projectId, store);
+    }
+    return store;
+  }
+
+  private getActiveProjectStore(): PersistedProjectPluginStore | null {
+    if (!this.activeProjectId) return null;
+    return this.projectStates.get(this.activeProjectId) ?? null;
+  }
+
+  private scheduleSaveGlobal(): void {
+    if (!this.backend || !this.hydratedFromHost) return;
+    this.globalSaveQueued = true;
+    if (this.globalSaveChainActive) return;
+    this.globalSaveChainActive = true;
+    const run = async () => {
+      try {
+        while (this.globalSaveQueued) {
+          this.globalSaveQueued = false;
+          const snapshot = cloneGlobalStore(this.globalState);
+          try {
+            await this.backend!.saveGlobal(snapshot);
+          } catch (err) {
+            console.warn("[KeystavePluginHost] Failed saving global plugin state:", err);
+          }
+        }
+      } finally {
+        this.globalSaveChainActive = false;
+      }
+    };
+    this.globalSavePromise = run();
+  }
+
+  private scheduleSaveProject(projectId: string): void {
+    if (!this.backend || !this.hydratedFromHost || !projectId) return;
+    this.projectSaveQueued.add(projectId);
+    if (this.projectSaveChainActive.has(projectId)) return;
+    this.projectSaveChainActive.add(projectId);
+    const run = async () => {
+      try {
+        while (this.projectSaveQueued.has(projectId)) {
+          this.projectSaveQueued.delete(projectId);
+          const current = this.projectStates.get(projectId) ?? createEmptyProjectStore();
+          const snapshot = cloneProjectStore(current);
+          try {
+            await this.backend!.saveProject(projectId, snapshot);
+          } catch (err) {
+            console.warn(
+              `[KeystavePluginHost] Failed saving project plugin state (${projectId}):`,
+              err,
+            );
+          }
+        }
+      } finally {
+        this.projectSaveChainActive.delete(projectId);
+      }
+    };
+    this.projectSavePromises.set(projectId, run());
+  }
+
+  async flushPendingSaves(): Promise<void> {
+    await this.globalSavePromise;
+    await Promise.all(Array.from(this.projectSavePromises.values()));
+  }
+
+  private notifyListeners(pluginId: string, key: string, value: unknown): void {
+    const listeners = this.settingListeners.get(pluginId);
+    if (!listeners) return;
+    for (const cb of listeners) {
+      try {
+        cb(key, value);
+      } catch (err) {
+        console.warn(`[KeystavePluginHost] settings.onChange error in '${pluginId}':`, err);
+      }
+    }
+  }
+
+  private collectEffectiveSettingsSnapshot(
+    manifests: ReadonlyMap<string, KeystavePluginManifest | undefined>,
+  ): Map<string, Map<string, unknown>> {
+    const out = new Map<string, Map<string, unknown>>();
+    for (const [pluginId, manifest] of manifests.entries()) {
+      const m = new Map<string, unknown>();
+      for (const field of manifest?.settingsSchema ?? []) {
+        m.set(field.key, this.getPluginSetting(pluginId, manifest, field.key, field.default));
+      }
+      out.set(pluginId, m);
+    }
+    return out;
+  }
+
+  private emitChangedSettingsDiff(
+    before: Map<string, Map<string, unknown>>,
+    manifests: ReadonlyMap<string, KeystavePluginManifest | undefined>,
+  ): Array<{ pluginId: string; key: string; value: unknown }> {
+    const changes: Array<{ pluginId: string; key: string; value: unknown }> = [];
+    for (const [pluginId, manifest] of manifests.entries()) {
+      const prevMap = before.get(pluginId);
+      for (const field of manifest?.settingsSchema ?? []) {
+        const nextVal = this.getPluginSetting(pluginId, manifest, field.key, field.default);
+        const prevVal = prevMap?.get(field.key);
+        if (!Object.is(prevVal, nextVal)) {
+          changes.push({ pluginId, key: field.key, value: nextVal });
+          this.notifyListeners(pluginId, field.key, nextVal);
+        }
+      }
+    }
+    return changes;
+  }
+
+  private migrateLegacyLocalStorageIntoGlobal(target: PersistedGlobalPluginStore): boolean {
+    if (typeof localStorage === "undefined") return false;
+    let migratedAny = false;
+    const keysToRemove: string[] = [];
+
+    try {
+      const rawRegistry = localStorage.getItem(PLUGIN_REGISTRY_STORAGE_KEY);
+      if (rawRegistry) {
+        keysToRemove.push(PLUGIN_REGISTRY_STORAGE_KEY);
+        const parsed = JSON.parse(rawRegistry) as Partial<PersistedPluginRegistryState>;
+        for (const [pid, val] of Object.entries(parsed.enabledMap ?? {})) {
+          if (typeof val === "boolean" && isValidPluginId(pid)) {
+            target.enabledMap[pid] = val;
+            migratedAny = true;
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed legacy registry payload
+    }
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const fullKey = localStorage.key(i);
+        if (!fullKey || !fullKey.startsWith(LEGACY_KV_PREFIX)) continue;
+        keysToRemove.push(fullKey);
+        const tail = fullKey.slice(LEGACY_KV_PREFIX.length);
+        const sepIdx = tail.indexOf("::");
+        if (sepIdx <= 0) continue;
+        const pid = tail.slice(0, sepIdx);
+        const entryKey = tail.slice(sepIdx + 2);
+        if (!isValidPluginId(pid) || !entryKey) continue;
+        const rawVal = localStorage.getItem(fullKey);
+        if (rawVal === null) continue;
+        try {
+          const parsedVal = JSON.parse(rawVal) as unknown;
+          if (entryKey.startsWith("setting::")) {
+            const settingKey = entryKey.slice("setting::".length);
+            if (settingKey) {
+              setNestedValue(target.settings, pid, settingKey, parsedVal);
+              migratedAny = true;
+            }
+          } else {
+            setNestedValue(target.kv, pid, entryKey, parsedVal);
+            migratedAny = true;
+          }
+        } catch {
+          // Ignore malformed individual entry
+        }
+      }
+    } catch {
+      // Ignore storage iteration errors
+    }
+
+    for (const k of keysToRemove) {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    return migratedAny;
+  }
+
+  async hydrateFromHost(
+    projectId: string | null,
+    manifests: ReadonlyMap<string, KeystavePluginManifest | undefined>,
+  ): Promise<{
+    enabledMap: Record<string, boolean>;
+    changedSettings: Array<{ pluginId: string; key: string; value: unknown }>;
+  }> {
+    if (!this.backend) {
+      this.activeProjectId = projectId;
+      this.hydratedFromHost = true;
+      return {
+        enabledMap: { ...this.loadPersistedState().enabledMap },
+        changedSettings: [],
+      };
+    }
+
+    const seq = ++this.loadSeq;
+    const beforeSettings = this.collectEffectiveSettingsSnapshot(manifests);
+    const bundle = await this.backend.load(projectId);
+    if (seq !== this.loadSeq) {
+      return { enabledMap: { ...this.globalState.enabledMap }, changedSettings: [] };
+    }
+
+    const nextGlobal = cloneGlobalStore(bundle.global);
+    // Preserve explicit toggles the user made synchronously before hydration finished.
+    for (const pid of this.dirtyEnabledBeforeHydration) {
+      if (Object.prototype.hasOwnProperty.call(this.globalState.enabledMap, pid)) {
+        nextGlobal.enabledMap[pid] = this.globalState.enabledMap[pid];
+      }
+    }
+
+    const migrated =
+      isGlobalStoreEmpty(nextGlobal) && this.migrateLegacyLocalStorageIntoGlobal(nextGlobal);
+
+    // Reapply any in-memory global writes made before hydration finished.
+    for (const [pid, entries] of Object.entries(this.globalState.settings)) {
+      for (const [k, v] of Object.entries(entries)) {
+        setNestedValue(nextGlobal.settings, pid, k, v);
+      }
+    }
+    for (const [pid, entries] of Object.entries(this.globalState.kv)) {
+      for (const [k, v] of Object.entries(entries)) {
+        setNestedValue(nextGlobal.kv, pid, k, v);
+      }
+    }
+
+    this.globalState = nextGlobal;
+    this.activeProjectId = bundle.projectId ?? projectId;
+    if (this.activeProjectId) {
+      this.projectStates.set(this.activeProjectId, cloneProjectStore(bundle.project));
+    }
+    this.hydratedFromHost = true;
+
+    if (migrated || this.dirtyEnabledBeforeHydration.size > 0) {
+      this.dirtyEnabledBeforeHydration.clear();
+      this.scheduleSaveGlobal();
+    }
+
+    const changedSettings = this.emitChangedSettingsDiff(beforeSettings, manifests);
+    return {
+      enabledMap: { ...this.globalState.enabledMap },
+      changedSettings,
+    };
+  }
+
+  async switchProject(
+    projectId: string | null,
+    manifests: ReadonlyMap<string, KeystavePluginManifest | undefined>,
+  ): Promise<Array<{ pluginId: string; key: string; value: unknown }>> {
+    const cleanId = projectId && projectId.trim().length > 0 ? projectId.trim() : null;
+    const beforeSettings = this.collectEffectiveSettingsSnapshot(manifests);
+    if (!this.backend) {
+      this.activeProjectId = cleanId;
+      return this.emitChangedSettingsDiff(beforeSettings, manifests);
+    }
+
+    const seq = ++this.loadSeq;
+    const bundle = await this.backend.load(cleanId);
+    if (seq !== this.loadSeq) return [];
+    const resolvedId = bundle.projectId ?? cleanId;
+    this.activeProjectId = resolvedId;
+    if (resolvedId) {
+      this.projectStates.set(resolvedId, cloneProjectStore(bundle.project));
+    }
+    return this.emitChangedSettingsDiff(beforeSettings, manifests);
+  }
 
   loadPersistedState(): PersistedPluginRegistryState {
+    if (this.backend) {
+      return { enabledMap: { ...this.globalState.enabledMap } };
+    }
     try {
       if (typeof localStorage !== "undefined") {
         const raw = localStorage.getItem(PLUGIN_REGISTRY_STORAGE_KEY);
@@ -34,7 +452,24 @@ export class PluginPersistenceStore {
    * Persists each plugin's enabled flag. Rewriting the whole payload also drops fields from the
    * retired third-party loader (`thirdPartyEnabled`, `installedThirdPartyUrls` with cached code).
    */
-  savePersistedState(plugins: ReadonlyMap<string, InstalledPluginRecord>): void {
+  savePersistedState(
+    plugins: ReadonlyMap<string, InstalledPluginRecord>,
+    fromUserToggle = false,
+  ): void {
+    if (this.backend) {
+      const nextMap: Record<string, boolean> = { ...this.globalState.enabledMap };
+      for (const [id, rec] of plugins.entries()) {
+        nextMap[id] = rec.enabled;
+        if (!this.hydratedFromHost && fromUserToggle) {
+          this.dirtyEnabledBeforeHydration.add(id);
+        }
+      }
+      this.globalState.enabledMap = nextMap;
+      if (this.hydratedFromHost) {
+        this.scheduleSaveGlobal();
+      }
+      return;
+    }
     try {
       if (typeof localStorage === "undefined") return;
       const enabledMap: Record<string, boolean> = { ...this.loadPersistedState().enabledMap };
@@ -49,7 +484,7 @@ export class PluginPersistenceStore {
   }
 
   createScopedStorage(pluginId: string, store?: DisposableStore): PluginScopedStorage {
-    const storagePrefix = `keystave_plugin_kv::${pluginId}::`;
+    const storagePrefix = `${LEGACY_KV_PREFIX}${pluginId}::`;
     const assertActive = (op: string) => {
       if (store?.disposed) {
         throw new Error(
@@ -58,7 +493,22 @@ export class PluginPersistenceStore {
       }
     };
     return {
-      get<T>(key: string, fallback: T): T {
+      get: <T>(key: string, fallback: T, options?: PluginStorageScopeOptions): T => {
+        if (options?.scope === "project") {
+          const proj = this.getActiveProjectStore();
+          const projMap = proj?.kv[pluginId];
+          if (projMap && Object.prototype.hasOwnProperty.call(projMap, key)) {
+            return projMap[key] as T;
+          }
+          return fallback;
+        }
+        if (this.backend) {
+          const gMap = this.globalState.kv[pluginId];
+          if (gMap && Object.prototype.hasOwnProperty.call(gMap, key)) {
+            return gMap[key] as T;
+          }
+          return fallback;
+        }
         try {
           if (typeof localStorage === "undefined") return fallback;
           const raw = localStorage.getItem(storagePrefix + key);
@@ -67,8 +517,20 @@ export class PluginPersistenceStore {
           return fallback;
         }
       },
-      set<T>(key: string, value: T): void {
+      set: <T>(key: string, value: T, options?: PluginStorageScopeOptions): void => {
         assertActive("set");
+        if (options?.scope === "project") {
+          if (!this.activeProjectId) return;
+          const proj = this.getOrCreateProjectStore(this.activeProjectId);
+          setNestedValue(proj.kv, pluginId, key, value);
+          this.scheduleSaveProject(this.activeProjectId);
+          return;
+        }
+        if (this.backend) {
+          setNestedValue(this.globalState.kv, pluginId, key, value);
+          this.scheduleSaveGlobal();
+          return;
+        }
         try {
           if (typeof localStorage !== "undefined") {
             localStorage.setItem(storagePrefix + key, JSON.stringify(value));
@@ -77,8 +539,22 @@ export class PluginPersistenceStore {
           // Ignore quota errors
         }
       },
-      remove(key: string): void {
+      remove: (key: string, options?: PluginStorageScopeOptions): void => {
         assertActive("remove");
+        if (options?.scope === "project") {
+          if (!this.activeProjectId) return;
+          const proj = this.getActiveProjectStore();
+          if (proj && deleteNestedValue(proj.kv, pluginId, key)) {
+            this.scheduleSaveProject(this.activeProjectId);
+          }
+          return;
+        }
+        if (this.backend) {
+          if (deleteNestedValue(this.globalState.kv, pluginId, key)) {
+            this.scheduleSaveGlobal();
+          }
+          return;
+        }
         try {
           if (typeof localStorage !== "undefined") {
             localStorage.removeItem(storagePrefix + key);
@@ -90,23 +566,55 @@ export class PluginPersistenceStore {
     };
   }
 
+  hasProjectSettingOverride(pluginId: string, key: string): boolean {
+    const projMap = this.getActiveProjectStore()?.settings[pluginId];
+    return Boolean(projMap && Object.prototype.hasOwnProperty.call(projMap, key));
+  }
+
+  private readGlobalSettingRaw(pluginId: string, key: string): { found: boolean; value: unknown } {
+    if (this.backend) {
+      const gMap = this.globalState.settings[pluginId];
+      if (gMap && Object.prototype.hasOwnProperty.call(gMap, key)) {
+        return { found: true, value: gMap[key] };
+      }
+      return { found: false, value: undefined };
+    }
+    try {
+      if (typeof localStorage !== "undefined") {
+        const raw = localStorage.getItem(`${LEGACY_KV_PREFIX}${pluginId}::setting::${key}`);
+        if (raw !== null) {
+          return { found: true, value: JSON.parse(raw) as unknown };
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return { found: false, value: undefined };
+  }
+
   getPluginSetting<T = unknown>(
     pluginId: string,
     manifest: KeystavePluginManifest | undefined,
     key: string,
     fallback?: T,
+    options?: PluginStorageScopeOptions,
   ): T {
     const schemaField = manifest?.settingsSchema?.find((f) => f.key === key);
     const defaultVal = (fallback !== undefined ? fallback : schemaField?.default) as T;
-    try {
-      if (typeof localStorage !== "undefined") {
-        const raw = localStorage.getItem(`keystave_plugin_kv::${pluginId}::setting::${key}`);
-        if (raw !== null) {
-          return JSON.parse(raw) as T;
-        }
+
+    if (options?.scope !== "global") {
+      const projMap = this.getActiveProjectStore()?.settings[pluginId];
+      if (projMap && Object.prototype.hasOwnProperty.call(projMap, key)) {
+        return projMap[key] as T;
       }
-    } catch {
-      // Ignore storage read errors
+      if (options?.scope === "project") {
+        return defaultVal;
+      }
+    }
+
+    const globalEntry = this.readGlobalSettingRaw(pluginId, key);
+    if (globalEntry.found) {
+      return globalEntry.value as T;
     }
     return defaultVal;
   }
@@ -117,47 +625,36 @@ export class PluginPersistenceStore {
     key: string,
     value: T,
     onMutated?: () => void,
+    options?: PluginStorageScopeOptions,
   ): T {
-    const schemaField = manifest?.settingsSchema?.find((f) => f.key === key);
-    let normalizedValue: unknown = value;
-    if (schemaField?.type === "number") {
-      let num = Number(value);
-      if (!Number.isFinite(num)) num = Number(schemaField.default) || 0;
-      if (typeof schemaField.min === "number") num = Math.max(schemaField.min, num);
-      if (typeof schemaField.max === "number") num = Math.min(schemaField.max, num);
-      normalizedValue = num;
-    } else if (schemaField?.type === "boolean") {
-      normalizedValue = Boolean(value);
-    } else if (schemaField?.type === "string") {
-      normalizedValue = String(value ?? "");
-    } else if (
-      schemaField?.type === "select" &&
-      schemaField.options &&
-      !schemaField.options.some((o) => o.value === String(value))
-    ) {
-      normalizedValue = schemaField.default;
-    }
+    const normalizedValue = normalizeSettingValue(manifest, key, value);
+    const prevEffective = this.getPluginSetting(pluginId, manifest, key);
 
-    try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(
-          `keystave_plugin_kv::${pluginId}::setting::${key}`,
-          JSON.stringify(normalizedValue),
-        );
+    if (options?.scope === "project") {
+      if (this.activeProjectId) {
+        const proj = this.getOrCreateProjectStore(this.activeProjectId);
+        setNestedValue(proj.settings, pluginId, key, normalizedValue);
+        this.scheduleSaveProject(this.activeProjectId);
       }
-    } catch {
-      // Ignore quota errors
-    }
-
-    const listeners = this.settingListeners.get(pluginId);
-    if (listeners) {
-      for (const cb of listeners) {
-        try {
-          cb(key, normalizedValue);
-        } catch (err) {
-          console.warn(`[KeystavePluginHost] settings.onChange error in '${pluginId}':`, err);
+    } else if (this.backend) {
+      setNestedValue(this.globalState.settings, pluginId, key, normalizedValue);
+      this.scheduleSaveGlobal();
+    } else {
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(
+            `${LEGACY_KV_PREFIX}${pluginId}::setting::${key}`,
+            JSON.stringify(normalizedValue),
+          );
         }
+      } catch {
+        // Ignore quota errors
       }
+    }
+
+    const nextEffective = this.getPluginSetting(pluginId, manifest, key);
+    if (options?.scope !== "project" || !this.hasProjectSettingOverride(pluginId, key) || !Object.is(prevEffective, nextEffective)) {
+      this.notifyListeners(pluginId, key, nextEffective);
     }
 
     onMutated?.();
@@ -180,46 +677,72 @@ export class PluginPersistenceStore {
     manifest: KeystavePluginManifest | undefined,
     key?: string,
     onMutated?: () => void,
+    options?: PluginStorageScopeOptions,
   ): Record<string, unknown> {
     const schema = manifest?.settingsSchema ?? [];
     const targetFields = key ? schema.filter((f) => f.key === key) : schema;
+    const clearProject = options?.scope !== "global";
+    const clearGlobal = options?.scope !== "project";
 
-    try {
-      if (typeof localStorage !== "undefined") {
-        const settingPrefix = `keystave_plugin_kv::${pluginId}::setting::`;
+    if (clearProject && this.activeProjectId) {
+      const proj = this.getActiveProjectStore();
+      if (proj) {
+        let projChanged = false;
         if (key) {
-          localStorage.removeItem(settingPrefix + key);
-        } else {
-          for (const field of targetFields) {
-            localStorage.removeItem(settingPrefix + field.key);
-          }
-          const extraKeys: string[] = [];
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
-            if (k && k.startsWith(settingPrefix)) {
-              extraKeys.push(k);
-            }
-          }
-          for (const k of extraKeys) {
-            localStorage.removeItem(k);
-          }
+          projChanged = deleteNestedValue(proj.settings, pluginId, key);
+        } else if (proj.settings[pluginId]) {
+          delete proj.settings[pluginId];
+          projChanged = true;
+        }
+        if (projChanged) {
+          this.scheduleSaveProject(this.activeProjectId);
         }
       }
-    } catch {
-      // Ignore storage errors
     }
 
-    const listeners = this.settingListeners.get(pluginId);
-    if (listeners) {
-      for (const field of targetFields) {
-        for (const cb of listeners) {
-          try {
-            cb(field.key, field.default);
-          } catch (err) {
-            console.warn(`[KeystavePluginHost] settings.onChange error in '${pluginId}':`, err);
+    if (clearGlobal) {
+      if (this.backend) {
+        let globalChanged = false;
+        if (key) {
+          globalChanged = deleteNestedValue(this.globalState.settings, pluginId, key);
+        } else if (this.globalState.settings[pluginId]) {
+          delete this.globalState.settings[pluginId];
+          globalChanged = true;
+        }
+        if (globalChanged) {
+          this.scheduleSaveGlobal();
+        }
+      } else {
+        try {
+          if (typeof localStorage !== "undefined") {
+            const settingPrefix = `${LEGACY_KV_PREFIX}${pluginId}::setting::`;
+            if (key) {
+              localStorage.removeItem(settingPrefix + key);
+            } else {
+              for (const field of targetFields) {
+                localStorage.removeItem(settingPrefix + field.key);
+              }
+              const extraKeys: string[] = [];
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith(settingPrefix)) {
+                  extraKeys.push(k);
+                }
+              }
+              for (const k of extraKeys) {
+                localStorage.removeItem(k);
+              }
+            }
           }
+        } catch {
+          // Ignore storage errors
         }
       }
+    }
+
+    for (const field of targetFields) {
+      const effectiveVal = this.getPluginSetting(pluginId, manifest, field.key, field.default);
+      this.notifyListeners(pluginId, field.key, effectiveVal);
     }
 
     onMutated?.();

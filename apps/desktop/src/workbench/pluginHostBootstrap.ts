@@ -6,6 +6,7 @@ import {
   createRiskRadarExtensionPlugin,
   KeystavePluginHost,
   type PluginHostEnvironment,
+  type PluginPersistenceBackend,
   resolveLocalizedText,
 } from "../pluginSystem.ts";
 import { onAgentComposerInput } from "./agent/agentComposer.ts";
@@ -21,7 +22,12 @@ import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
 import { hudStore } from "./core/hudStore.ts";
-import { callIpc } from "./core/ipc.ts";
+import {
+  callIpc,
+  isNativeTauriWindow,
+  loadPluginHostState,
+  savePluginHostState,
+} from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
 import { isBuiltinLayoutAlgo, type LayoutAlgorithmId, type RuntimeSnapshot, type SidebarTabId } from "./core/types.ts";
 import {
@@ -94,11 +100,22 @@ function setActiveFileContent(content: string): void {
   hudStore.getState().patchSnapshot({ active_file_content: content });
 }
 
+function createTauriPluginPersistenceBackend(): PluginPersistenceBackend | undefined {
+  if (!isNativeTauriWindow()) return undefined;
+  return {
+    load: (projectId) => loadPluginHostState(projectId),
+    saveGlobal: (state) => savePluginHostState("global", state),
+    saveProject: (projectId, state) => savePluginHostState("project", state, projectId),
+  };
+}
+
 export function initKeystavePluginSystem(): KeystavePluginHost {
   if (wb.pluginHost) return wb.pluginHost;
 
+  const persistenceBackend = createTauriPluginPersistenceBackend();
   const env: PluginHostEnvironment = {
     getSnapshot: () => wb.SNAP ?? ({} as RuntimeSnapshot),
+    persistenceBackend,
     getLiveActiveFileContent: () => {
       if (wb.editorView) {
         return reassembleMarkdownFrontmatterAndBody(
@@ -389,6 +406,11 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     createBoardViewExtensionPlugin(),
   ]);
   syncCanvasViewsWithHost();
+  if (persistenceBackend) {
+    const initialProjectId =
+      wb.SNAP && wb.SNAP.has_active_project !== false ? (wb.SNAP.active_project_id || null) : null;
+    void host.hydratePersistenceFromHost(initialProjectId);
+  }
 
   // Hook dynamic editor tokens and Pi Agent tools
   syncPluginAgentToolsToPiRuntime();

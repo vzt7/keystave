@@ -87,6 +87,7 @@ let lastRenderedEntityListHtml = "";
 let lastRenderedMutationListHtml = "";
 let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
+let lastPluginPersistenceProjectId: string | null | undefined = undefined;
 
 export function computeHorizontalWheelTranslation(
   deltaX: number,
@@ -757,6 +758,12 @@ function reportCanvasThemeLoadErrors() {
 }
 
 export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
+  const nextPersistenceProjectId =
+    data.has_active_project === false ? null : (data.active_project_id || null);
+  if (nextPersistenceProjectId !== lastPluginPersistenceProjectId) {
+    lastPluginPersistenceProjectId = nextPersistenceProjectId;
+    void wb.pluginHost?.switchPersistenceProject(nextPersistenceProjectId);
+  }
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
     clearJumpReturnStack();
     restoreCanvasViewportForProject(data.active_project_id);

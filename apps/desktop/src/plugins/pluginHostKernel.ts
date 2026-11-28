@@ -27,6 +27,7 @@ import {
   type PluginSettingsBridge,
   type PluginSlotKind,
   type PluginSlotTypeMap,
+  type PluginStorageScopeOptions,
   type SetBottomDockOpenOptions,
   type UiPrimitiveFactory,
   computeSnapshotCacheSignature,
@@ -108,8 +109,9 @@ export class KeystavePluginHost {
   readonly events: PluginEventBus;
 
   private readonly env: PluginHostEnvironment;
-  private readonly persistence = new PluginPersistenceStore();
+  private readonly persistence: PluginPersistenceStore;
   private readonly domMounter: PluginDomMounter;
+  private hydratePromise: Promise<void> | null = null;
   private readonly plugins = new Map<string, InstalledPluginRecord>();
   /** Subscriptions of each plugin's current activation attempt. */
   private readonly stores = new Map<string, DisposableStore>();
@@ -139,6 +141,7 @@ export class KeystavePluginHost {
 
   constructor(env: PluginHostEnvironment) {
     this.env = env;
+    this.persistence = new PluginPersistenceStore(env.persistenceBackend);
     const onHookError = (pluginId: string, slotName: string, err: unknown) =>
       this.recordHookError(pluginId, slotName, err);
     this.events = new PluginEventBus(onHookError, (pluginId, slotName) =>
@@ -247,9 +250,75 @@ export class KeystavePluginHost {
     } else {
       this.stop(pluginId, "disabled");
     }
-    this.savePersistedState();
+    this.savePersistedState(true);
     this.notifyRegistryChanged();
     return !rec.error;
+  }
+
+  private manifestMap(): Map<string, KeystavePluginManifest> {
+    const map = new Map<string, KeystavePluginManifest>();
+    for (const [id, rec] of this.plugins.entries()) {
+      map.set(id, rec.definition.manifest);
+    }
+    return map;
+  }
+
+  /**
+   * Hydrates global (`~/.keystave/plugins.json`) and optional active-project
+   * (`.keystave/plugin-state.json`) plugin state from the host persistence backend, migrating any
+   * legacy `localStorage` entries once and reconciling plugin activation & settings listeners.
+   */
+  hydratePersistenceFromHost(projectId: string | null = null): Promise<void> {
+    const run = async () => {
+      const { enabledMap, changedSettings } = await this.persistence.hydrateFromHost(
+        projectId,
+        this.manifestMap(),
+      );
+      let lifecycleChanged = false;
+      for (const [id, rec] of this.plugins.entries()) {
+        if (rec.trustTier === "builtin") continue;
+        if (!Object.prototype.hasOwnProperty.call(enabledMap, id)) continue;
+        const targetEnabled = Boolean(enabledMap[id]);
+        if (rec.enabled === targetEnabled) continue;
+        rec.enabled = targetEnabled;
+        if (targetEnabled) {
+          rec.error = null;
+          await this.start(id);
+        } else {
+          this.stop(id, "disabled");
+        }
+        lifecycleChanged = true;
+      }
+      if (lifecycleChanged) {
+        this.notifyRegistryChanged();
+      } else if (changedSettings.length > 0) {
+        this.onSettingsMutated();
+      }
+    };
+    this.hydratePromise = run();
+    return this.hydratePromise;
+  }
+
+  /**
+   * Reloads the `.keystave/plugin-state.json` override layer when switching projects and fires
+   * `settings.onChange` listeners for any setting whose effective value changed.
+   */
+  async switchPersistenceProject(projectId: string | null): Promise<void> {
+    if (this.hydratePromise) {
+      await this.hydratePromise;
+    }
+    const cleanNext = projectId && projectId.trim().length > 0 ? projectId.trim() : null;
+    if (cleanNext === this.persistence.getActiveProjectId()) {
+      return;
+    }
+    const changes = await this.persistence.switchProject(cleanNext, this.manifestMap());
+    if (changes.length > 0) {
+      this.onSettingsMutated();
+    }
+  }
+
+  flushPersistence(): Promise<void> {
+    return this.persistence.flushPendingSaves();
   }
 
   /** Restarts a plugin, e.g. to retry after `error` or `circuit-broken`. */
@@ -495,8 +564,8 @@ export class KeystavePluginHost {
     this.hookErrorCounts.get(pluginId)?.delete(slotName);
   }
 
-  private savePersistedState(): void {
-    this.persistence.savePersistedState(this.plugins);
+  private savePersistedState(fromUserToggle = false): void {
+    this.persistence.savePersistedState(this.plugins, fromUserToggle);
   }
 
   private notifyRegistryChanged(): void {
@@ -511,15 +580,36 @@ export class KeystavePluginHost {
 
   // ── Declarative settings ──
 
-  getPluginSetting<T = unknown>(pluginId: string, key: string, fallback?: T): T {
+  getPluginSetting<T = unknown>(
+    pluginId: string,
+    key: string,
+    fallback?: T,
+    options?: PluginStorageScopeOptions,
+  ): T {
     const rec = this.plugins.get(pluginId);
-    return this.persistence.getPluginSetting(pluginId, rec?.definition.manifest, key, fallback);
+    return this.persistence.getPluginSetting(
+      pluginId,
+      rec?.definition.manifest,
+      key,
+      fallback,
+      options,
+    );
   }
 
-  setPluginSetting<T = unknown>(pluginId: string, key: string, value: T): T {
+  setPluginSetting<T = unknown>(
+    pluginId: string,
+    key: string,
+    value: T,
+    options?: PluginStorageScopeOptions,
+  ): T {
     const rec = this.plugins.get(pluginId);
-    return this.persistence.setPluginSetting(pluginId, rec?.definition.manifest, key, value, () =>
-      this.onSettingsMutated(),
+    return this.persistence.setPluginSetting(
+      pluginId,
+      rec?.definition.manifest,
+      key,
+      value,
+      () => this.onSettingsMutated(),
+      options,
     );
   }
 
@@ -528,11 +618,23 @@ export class KeystavePluginHost {
     return this.persistence.getPluginSettings(pluginId, rec?.definition.manifest);
   }
 
-  resetPluginSettings(pluginId: string, key?: string): Record<string, unknown> {
+  resetPluginSettings(
+    pluginId: string,
+    key?: string,
+    options?: PluginStorageScopeOptions,
+  ): Record<string, unknown> {
     const rec = this.plugins.get(pluginId);
-    return this.persistence.resetPluginSettings(pluginId, rec?.definition.manifest, key, () =>
-      this.onSettingsMutated(),
+    return this.persistence.resetPluginSettings(
+      pluginId,
+      rec?.definition.manifest,
+      key,
+      () => this.onSettingsMutated(),
+      options,
     );
+  }
+
+  hasProjectPluginSettingOverride(pluginId: string, key: string): boolean {
+    return this.persistence.hasProjectSettingOverride(pluginId, key);
   }
 
   private onSettingsMutated(): void {
@@ -733,17 +835,18 @@ export class KeystavePluginHost {
     };
 
     const settings: PluginSettingsBridge = {
-      get: <T = unknown>(key: string, fallback?: T): T =>
-        host.getPluginSetting<T>(pluginId, key, fallback),
-      set: <T = unknown>(key: string, value: T): void => {
+      get: <T = unknown>(key: string, fallback?: T, options?: PluginStorageScopeOptions): T =>
+        host.getPluginSetting<T>(pluginId, key, fallback, options),
+      set: <T = unknown>(key: string, value: T, options?: PluginStorageScopeOptions): void => {
         assertActiveContext("settings.set");
-        host.setPluginSetting<T>(pluginId, key, value);
+        host.setPluginSetting<T>(pluginId, key, value, options);
       },
-      reset: (key?: string): void => {
+      reset: (key?: string, options?: PluginStorageScopeOptions): void => {
         assertActiveContext("settings.reset");
-        host.resetPluginSettings(pluginId, key);
+        host.resetPluginSettings(pluginId, key, options);
       },
       getAll: () => host.getPluginSettings(pluginId),
+      hasProjectOverride: (key: string) => host.hasProjectPluginSettingOverride(pluginId, key),
       onChange: (cb) => host.persistence.onSettingChange(pluginId, store, cb),
     };
 

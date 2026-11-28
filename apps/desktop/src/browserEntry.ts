@@ -659,10 +659,12 @@ function restorePersistedHudState(): void {
   setActiveSidebarTab(wb.activeSidebarTab, false);
   window.addEventListener("beforeunload", () => {
     saveCanvasViewportStateToStorage();
+    void wb.pluginHost?.flushPersistence();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       saveCanvasViewportStateToStorage();
+      void wb.pluginHost?.flushPersistence();
     }
   });
 }

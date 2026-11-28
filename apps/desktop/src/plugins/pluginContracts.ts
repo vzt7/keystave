@@ -662,17 +662,47 @@ export interface UiPrimitiveFactory {
   };
 }
 
+export type PluginStorageScope = "global" | "project";
+
+export interface PluginStorageScopeOptions {
+  scope?: PluginStorageScope;
+}
+
+export interface PersistedGlobalPluginStore {
+  version: number;
+  enabledMap: Record<string, boolean>;
+  settings: Record<string, Record<string, unknown>>;
+  kv: Record<string, Record<string, unknown>>;
+}
+
+export interface PersistedProjectPluginStore {
+  version: number;
+  settings: Record<string, Record<string, unknown>>;
+  kv: Record<string, Record<string, unknown>>;
+}
+
+export interface PluginPersistenceBackend {
+  load(projectId?: string | null): Promise<{
+    global: PersistedGlobalPluginStore;
+    project: PersistedProjectPluginStore;
+    projectId: string | null;
+  }>;
+  saveGlobal(state: PersistedGlobalPluginStore): Promise<void>;
+  saveProject(projectId: string, state: PersistedProjectPluginStore): Promise<void>;
+}
+
 export interface PluginScopedStorage {
-  get<T>(key: string, fallback: T): T;
-  set<T>(key: string, value: T): void;
-  remove(key: string): void;
+  get<T>(key: string, fallback: T, options?: PluginStorageScopeOptions): T;
+  set<T>(key: string, value: T, options?: PluginStorageScopeOptions): void;
+  remove(key: string, options?: PluginStorageScopeOptions): void;
 }
 
 export interface PluginSettingsBridge {
-  get<T = unknown>(key: string, fallback?: T): T;
-  set<T = unknown>(key: string, value: T): void;
-  reset(key?: string): void;
+  get<T = unknown>(key: string, fallback?: T, options?: PluginStorageScopeOptions): T;
+  set<T = unknown>(key: string, value: T, options?: PluginStorageScopeOptions): void;
+  reset(key?: string, options?: PluginStorageScopeOptions): void;
   getAll(): Record<string, unknown>;
+  hasProjectOverride?(key: string): boolean;
   onChange(cb: (key: string, value: unknown) => void): Disposable;
 }
 
@@ -826,6 +856,8 @@ export interface PluginHostEnvironment {
     options?: { closeIfUnheld?: boolean; lockOutsideClick?: boolean },
   ) => void;
   activateRightDrawerTab: (tabId: string, expandMode?: "temporary" | "pinned") => void;
+  /** Optional host-backed persistence adapter (`plugins.json` + `.keystave/plugin-state.json`). */
+  persistenceBackend?: PluginPersistenceBackend;
   onSlotsChanged?: () => void;
   /** Called whenever a registered `canvas.view` extension is disposed (plugin stop, reload, or circuit-break). */
   onCanvasViewUnregistered?: (viewId: string) => void;

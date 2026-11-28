@@ -8,6 +8,7 @@ config.toml
 tray-config.json
 projects.json
 agent-sessions/
+plugin-state.json
 .backup/
 .trash/
 .DS_Store

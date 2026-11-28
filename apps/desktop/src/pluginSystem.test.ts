@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  type PluginContext,
   type PluginHostEnvironment,
   type PluginSlotKind,
   KeystavePluginHost,
@@ -3498,5 +3499,181 @@ test("Phase A: bootstrap guards EditorBridge to writable sources/* and forwards 
     wb.SNAP = prevSnap;
     wb.editorView = prevEditorView;
     syncPluginAgentToolsToPiRuntime();
+  }
+});
+
+test("Phase C.1: Layered host persistence (global + project override, project switch, and one-time localStorage migration)", async () => {
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+  const mem = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    get length() {
+      return mem.size;
+    },
+    key: (i: number) => Array.from(mem.keys())[i] ?? null,
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => mem.set(k, String(v)),
+    removeItem: (k: string) => mem.delete(k),
+  };
+
+  try {
+    mem.set(
+      "keystave_plugin_registry_v1",
+      JSON.stringify({
+        thirdPartyEnabled: true,
+        enabledMap: { "ext.layered-test": true },
+        installedThirdPartyUrls: [{ id: "bad", url: "https://x" }],
+      }),
+    );
+    mem.set("keystave_plugin_kv::ext.layered-test::setting::threshold", JSON.stringify(80));
+    mem.set("keystave_plugin_kv::ext.layered-test::globalNote", JSON.stringify("hello"));
+
+    let diskGlobal: {
+      version: number;
+      enabledMap: Record<string, boolean>;
+      settings: Record<string, Record<string, unknown>>;
+      kv: Record<string, Record<string, unknown>>;
+    } = { version: 1, enabledMap: {}, settings: {}, kv: {} };
+    const diskProjects = new Map<
+      string,
+      {
+        version: number;
+        settings: Record<string, Record<string, unknown>>;
+        kv: Record<string, Record<string, unknown>>;
+      }
+    >();
+    diskProjects.set("proj-a", {
+      version: 1,
+      settings: { "ext.layered-test": { threshold: 55 } },
+      kv: { "ext.layered-test": { projKey: "A" } },
+    });
+    diskProjects.set("proj-b", {
+      version: 1,
+      settings: {},
+      kv: {},
+    });
+
+    let globalSaves = 0;
+    const snap = createMockSnapshot();
+    const env = createMockEnvironment(snap);
+    env.persistenceBackend = {
+      load: async (pid) => {
+        const cleanPid = pid || null;
+        return {
+          global: {
+            version: 1,
+            enabledMap: { ...diskGlobal.enabledMap },
+            settings: { ...diskGlobal.settings },
+            kv: { ...diskGlobal.kv },
+          },
+          project: cleanPid
+            ? (diskProjects.get(cleanPid) ?? { version: 1, settings: {}, kv: {} })
+            : { version: 1, settings: {}, kv: {} },
+          projectId: cleanPid,
+        };
+      },
+      saveGlobal: async (state) => {
+        globalSaves += 1;
+        diskGlobal = JSON.parse(JSON.stringify(state));
+      },
+      saveProject: async (pid, state) => {
+        diskProjects.set(pid, JSON.parse(JSON.stringify(state)));
+      },
+    };
+
+    let settingChanges: Array<{ key: string; value: unknown }> = [];
+    let pluginSettingsBridge: PluginContext["settings"] | null = null;
+    let pluginStorageBridge: PluginContext["storage"] | null = null;
+
+    const host = new KeystavePluginHost(env);
+    host.registerBuiltinPlugins([
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.layered-test",
+          name: "Layered Test",
+          version: "1.0.0",
+          description: "Layered persistence test",
+          slots: ["command"],
+          settingsSchema: [
+            {
+              key: "threshold",
+              label: "Threshold",
+              type: "number",
+              default: 60,
+              min: 10,
+              max: 100,
+            },
+          ],
+        },
+        activate(ctx) {
+          pluginSettingsBridge = ctx.settings;
+          pluginStorageBridge = ctx.storage;
+          ctx.settings.onChange((key, value) => {
+            settingChanges.push({ key, value });
+          });
+          ctx.registerCommand({ id: "ext.layered-test.cmd", title: "Cmd", run: () => {} });
+        },
+      }),
+    ]);
+
+    // Boot registerBuiltinPlugins must NOT clobber empty disk state before hydrate runs.
+    assert.strictEqual(globalSaves, 0);
+
+    await host.hydratePersistenceFromHost("proj-a");
+    await host.flushPersistence();
+
+    // Legacy localStorage keys were migrated once into diskGlobal and cleared from localStorage.
+    assert.strictEqual(globalSaves, 1);
+    assert.strictEqual(mem.size, 0, "migrated legacy localStorage entries must be removed");
+    assert.strictEqual(diskGlobal.settings["ext.layered-test"]?.threshold, 80);
+    assert.strictEqual(diskGlobal.kv["ext.layered-test"]?.globalNote, "hello");
+
+    // Project A override (55) shadows global (80), while explicit scope reads still distinguish them.
+    assert.strictEqual(pluginSettingsBridge!.get("threshold"), 55);
+    assert.strictEqual(pluginSettingsBridge!.get("threshold", undefined, { scope: "global" }), 80);
+    assert.strictEqual(pluginSettingsBridge!.hasProjectOverride?.("threshold"), true);
+    assert.strictEqual(pluginStorageBridge!.get("globalNote", ""), "hello");
+    assert.strictEqual(pluginStorageBridge!.get("projKey", "", { scope: "project" }), "A");
+    assert.ok(settingChanges.some((c) => c.key === "threshold" && c.value === 55));
+
+    // Write new project KV & global setting -> persists cleanly via flushPersistence.
+    pluginStorageBridge!.set("projNote", "alpha", { scope: "project" });
+    pluginSettingsBridge!.set("threshold", 90, { scope: "global" });
+    await host.flushPersistence();
+    assert.strictEqual(diskGlobal.settings["ext.layered-test"]?.threshold, 90);
+    assert.strictEqual(diskProjects.get("proj-a")?.kv["ext.layered-test"]?.projNote, "alpha");
+
+    // Switching to project B falls back to global (90) and notifies onChange listeners.
+    settingChanges = [];
+    await host.switchPersistenceProject("proj-b");
+    assert.strictEqual(pluginSettingsBridge!.get("threshold"), 90);
+    assert.strictEqual(pluginSettingsBridge!.hasProjectOverride?.("threshold"), false);
+    assert.strictEqual(pluginStorageBridge!.get("projKey", "", { scope: "project" }), "");
+    assert.deepStrictEqual(settingChanges, [{ key: "threshold", value: 90 }]);
+
+    // Switching back to project A restores its override (55), and persisted enabled=false stops plugin.
+    diskGlobal.enabledMap["ext.layered-test"] = false;
+    const host2 = new KeystavePluginHost(env);
+    host2.registerBuiltinPlugins([
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.layered-test",
+          name: "Layered Test",
+          version: "1.0.0",
+          description: "Layered persistence test",
+          slots: ["command"],
+        },
+        activate() {},
+      }),
+    ]);
+    assert.strictEqual(host2.getPlugin("ext.layered-test")?.active, true);
+    await host2.hydratePersistenceFromHost("proj-a");
+    assert.strictEqual(host2.getPlugin("ext.layered-test")?.enabled, false);
+    assert.strictEqual(host2.getPlugin("ext.layered-test")?.active, false);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as Record<string, unknown>).localStorage;
+    } else {
+      (globalThis as Record<string, unknown>).localStorage = prevStorage;
+    }
   }
 });

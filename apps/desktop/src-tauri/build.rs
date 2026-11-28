@@ -15,6 +15,8 @@ fn main() {
             "agent_session_load",
             "agent_session_save",
             "agent_session_delete",
+            "plugin_state_load",
+            "plugin_state_save",
             "byok_list_models",
             "byok_test_connection",
             "byok_catalog_models",

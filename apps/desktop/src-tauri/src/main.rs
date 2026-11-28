@@ -25,6 +25,7 @@ mod macos_dock_icon;
 mod mcp_http;
 mod model_catalog;
 mod open_targets;
+mod plugin_storage;
 mod tray_menu;
 
 #[derive(Debug, Clone, PartialEq)]

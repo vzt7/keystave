@@ -1,4 +1,8 @@
 // Tauri IPC bridge: `callIpc` dispatches a command and applies the returned snapshot.
+import type {
+  PersistedGlobalPluginStore,
+  PersistedProjectPluginStore,
+} from "../../plugins/pluginContracts.ts";
 import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
 import {
@@ -101,6 +105,92 @@ export async function openProjectWithTarget(
   if (!tauriInvoke) return null;
   const result = await tauriInvoke("open_project_with_target", { targetId });
   return result as OpenProjectTargetOutcome;
+}
+
+interface RawPluginStateBundle {
+  global?: {
+    version?: number;
+    enabled_map?: Record<string, boolean>;
+    settings?: Record<string, Record<string, unknown>>;
+    kv?: Record<string, Record<string, unknown>>;
+  };
+  project?: {
+    version?: number;
+    settings?: Record<string, Record<string, unknown>>;
+    kv?: Record<string, Record<string, unknown>>;
+  };
+  project_id?: string | null;
+}
+
+export async function loadPluginHostState(projectId?: string | null): Promise<{
+  global: PersistedGlobalPluginStore;
+  project: PersistedProjectPluginStore;
+  projectId: string | null;
+}> {
+  const empty = {
+    global: { version: 1, enabledMap: {}, settings: {}, kv: {} } satisfies PersistedGlobalPluginStore,
+    project: { version: 1, settings: {}, kv: {} } satisfies PersistedProjectPluginStore,
+    projectId: null as string | null,
+  };
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return empty;
+  try {
+    const raw = (await tauriInvoke("plugin_state_load", {
+      projectId: projectId ?? null,
+    })) as RawPluginStateBundle | null | undefined;
+    if (!raw || typeof raw !== "object" || !raw.global || typeof raw.global !== "object") {
+      return empty;
+    }
+    return {
+      global: {
+        version: typeof raw.global.version === "number" ? raw.global.version : 1,
+        enabledMap: { ...(raw.global.enabled_map ?? {}) },
+        settings: { ...(raw.global.settings ?? {}) },
+        kv: { ...(raw.global.kv ?? {}) },
+      },
+      project: {
+        version: typeof raw.project?.version === "number" ? raw.project.version : 1,
+        settings: { ...(raw.project?.settings ?? {}) },
+        kv: { ...(raw.project?.kv ?? {}) },
+      },
+      projectId: typeof raw.project_id === "string" && raw.project_id ? raw.project_id : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export async function savePluginHostState(
+  scope: "global" | "project",
+  data: PersistedGlobalPluginStore | PersistedProjectPluginStore,
+  projectId?: string | null,
+): Promise<void> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return;
+  if (scope === "global") {
+    const g = data as PersistedGlobalPluginStore;
+    await tauriInvoke("plugin_state_save", {
+      scope: "global",
+      projectId: null,
+      data: {
+        version: g.version ?? 1,
+        enabled_map: g.enabledMap ?? {},
+        settings: g.settings ?? {},
+        kv: g.kv ?? {},
+      },
+    });
+    return;
+  }
+  const p = data as PersistedProjectPluginStore;
+  await tauriInvoke("plugin_state_save", {
+    scope: "project",
+    projectId: projectId ?? null,
+    data: {
+      version: p.version ?? 1,
+      settings: p.settings ?? {},
+      kv: p.kv ?? {},
+    },
+  });
 }
 
 export async function probeAgentEnvironment(): Promise<AgentEnvironmentProbe | null> {

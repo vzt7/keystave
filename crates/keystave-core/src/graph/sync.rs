@@ -1,0 +1,481 @@
+use rusqlite::{params, OptionalExtension};
+
+use crate::ast::{AstNode, ParsedCaseDoc, ParsedPrinciplesDoc};
+use crate::error::Result;
+use crate::mode::{ModeSchema, NodeClass};
+
+use super::{GraphDb, DETERMINISTIC_EPOCH, MAIN_BRANCH};
+
+pub(super) fn normalize_source_citation_rel_path(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches('-')
+        .trim()
+        .trim_start_matches("@source:")
+        .trim_start_matches("@引用:")
+        .trim_start_matches("@来源:")
+        .trim();
+    let token = trimmed.split_whitespace().next()?;
+    let path_part = token.split('#').next()?.replace('\\', "/");
+    if path_part.starts_with("sources/") && path_part.len() > "sources/".len() {
+        Some(path_part)
+    } else {
+        None
+    }
+}
+
+impl GraphDb {
+    pub fn sync_case_doc(
+        &mut self,
+        rel_file_path: &str,
+        content_hash: &str,
+        doc: &ParsedCaseDoc,
+        mode_schema: &ModeSchema,
+    ) -> Result<bool> {
+        let case_id = &doc.frontmatter.case_id;
+        let existing_hash: Option<String> = self
+            .conn
+            .prepare_cached("SELECT content_hash FROM cases WHERE case_id = ?1")?
+            .query_row(params![case_id], |row| row.get(0))
+            .optional()?;
+
+        if existing_hash.as_deref() == Some(content_hash) {
+            return Ok(false);
+        }
+
+        let mut stale_reset_candidates: Vec<String> = Vec::new();
+        if existing_hash.is_some() {
+            let mut prev_stmt = self.conn.prepare_cached(
+                "SELECT id FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND status = 'falsified'",
+            )?;
+            let prev_falsified: Vec<String> = prev_stmt
+                .query_map(params![case_id, MAIN_BRANCH], |row| row.get(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for old_fid in prev_falsified {
+                let still_falsified = doc
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == old_fid && n.status == crate::ast::NodeStatus::Falsified);
+                if !still_falsified {
+                    stale_reset_candidates
+                        .extend(self.find_downstream_dependent_nodes(MAIN_BRANCH, &old_fid)?);
+                }
+            }
+        }
+
+        let tags_json = serde_json::to_string(&doc.frontmatter.tags)?;
+        let tags_joined = doc.frontmatter.tags.join(" ");
+
+        let tx = self.conn.transaction()?;
+
+        tx.prepare_cached(
+            r#"
+            INSERT INTO cases (case_id, title, file_path, content_hash, track, tags_json, status, summary, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ON CONFLICT(case_id) DO UPDATE SET
+                title = excluded.title,
+                file_path = excluded.file_path,
+                content_hash = excluded.content_hash,
+                track = excluded.track,
+                tags_json = excluded.tags_json,
+                status = excluded.status,
+                summary = excluded.summary,
+                updated_at = excluded.updated_at
+            "#,
+        )?
+        .execute(params![
+            case_id,
+            doc.frontmatter.title,
+            rel_file_path,
+            content_hash,
+            doc.frontmatter.track,
+            tags_json,
+            doc.frontmatter.status,
+            doc.frontmatter.summary,
+            DETERMINISTIC_EPOCH,
+        ])?;
+
+        tx.prepare_cached(
+            "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'case'",
+        )?
+        .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached("DELETE FROM edges WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached("DELETE FROM node_entities WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached("DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
+
+        for (idx, node) in doc.nodes.iter().enumerate() {
+            Self::insert_ast_node_in_tx(
+                &tx,
+                case_id,
+                MAIN_BRANCH,
+                &tags_joined,
+                idx,
+                node,
+                mode_schema,
+            )?;
+        }
+
+        for dep_id in &stale_reset_candidates {
+            tx.execute(
+                "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND case_id != ?3 AND status = 'stale'",
+                params![dep_id, MAIN_BRANCH, case_id],
+            )?;
+        }
+
+        tx.commit()?;
+        self.recompute_falsification_cascades(MAIN_BRANCH)?;
+        Ok(true)
+    }
+
+    /// Re-classifies all indexed nodes when the project's active `ModeSchema` changes.
+    pub fn reclassify_nodes_with_mode(&mut self, mode_schema: &ModeSchema) -> Result<()> {
+        let rows: Vec<(String, String, String, String)> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, branch_id, tier, kind FROM nodes")?;
+            let mapped =
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            mapped.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let tx = self.conn.transaction()?;
+        {
+            let mut upd = tx.prepare_cached(
+                "UPDATE nodes SET class = ?1, rank = ?2 WHERE id = ?3 AND branch_id = ?4",
+            )?;
+            let mut upd_fts = tx.prepare_cached(
+                "UPDATE nodes_fts SET class = ?1 WHERE node_id = ?2 AND branch_id = ?3",
+            )?;
+            for (id, branch_id, tier, kind) in rows {
+                let (cls, rank) = if tier == "principle" {
+                    (NodeClass::Principle, NodeClass::Principle.default_rank())
+                } else {
+                    let res = mode_schema.resolve_kind(&kind);
+                    (res.class, res.rank)
+                };
+                upd.execute(params![cls.as_str(), rank, id, branch_id])?;
+                let _ = upd_fts.execute(params![cls.as_str(), id, branch_id]);
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn insert_ast_node_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        case_id: &str,
+        branch_id: &str,
+        case_tags_joined: &str,
+        idx: usize,
+        node: &AstNode,
+        mode_schema: &ModeSchema,
+    ) -> Result<()> {
+        let resolved = mode_schema.resolve_kind(&node.kind);
+        let effective_maturity = node.maturity.unwrap_or(resolved.maturity_default);
+        let effective_event_time = node.effective_event_time();
+        let recorded_at = node
+            .recorded_at
+            .clone()
+            .or_else(|| effective_event_time.clone())
+            .unwrap_or_else(|| DETERMINISTIC_EPOCH.to_string());
+
+        let layout_x = idx as f64 * 10.0;
+        let layout_y = resolved.rank as f64 * 5.0;
+        let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
+        let sources_json = serde_json::to_string(&node.sources)?;
+
+        tx.prepare_cached(
+            r#"
+            INSERT OR REPLACE INTO nodes (
+                id, branch_id, case_id, tier, kind, class, maturity, rank,
+                event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
+                content, section_heading, line_number, sources_json,
+                layout_x, layout_y, layout_z
+            ) VALUES (?1, ?2, ?3, 'case', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+            "#,
+        )?
+        .execute(params![
+            node.id,
+            branch_id,
+            case_id,
+            resolved.kind,
+            resolved.class.as_str(),
+            effective_maturity.as_str(),
+            resolved.rank,
+            effective_event_time,
+            recorded_at,
+            node.invalidated_at,
+            node.revalidated_at,
+            node.status.as_str(),
+            if node.is_folded { 1 } else { 0 },
+            node.content,
+            node.section_heading,
+            node.line_number as i64,
+            sources_json,
+            layout_x,
+            layout_y,
+            layout_z,
+        ])?;
+
+        for entity in &node.entities {
+            tx.prepare_cached(
+                r#"
+                INSERT OR REPLACE INTO node_entities (node_id, branch_id, entity_name, case_id, event_time)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                "#,
+            )?
+            .execute(params![
+                node.id,
+                branch_id,
+                entity,
+                case_id,
+                effective_event_time
+            ])?;
+        }
+
+        for edge in node.resolved_edges() {
+            tx.prepare_cached(
+                r#"
+                INSERT OR REPLACE INTO edges (source_id, target_id, branch_id, case_id, polarity, relation, created_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "#,
+            )?
+            .execute(params![
+                edge.source_id,
+                edge.target_id,
+                branch_id,
+                case_id,
+                edge.polarity.as_str(),
+                edge.relation.as_sql_str(),
+                DETERMINISTIC_EPOCH,
+            ])?;
+        }
+
+        let entities_joined = node.entities.join(" ");
+        tx.prepare_cached(
+            r#"
+            INSERT INTO nodes_fts (node_id, branch_id, case_id, kind, class, entities, tags, content)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "#,
+        )?
+        .execute(params![
+            node.id,
+            branch_id,
+            case_id,
+            resolved.kind,
+            resolved.class.as_str(),
+            entities_joined,
+            case_tags_joined,
+            node.content,
+        ])?;
+
+        Ok(())
+    }
+
+    pub fn indexed_document_paths(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT file_path FROM cases UNION SELECT file_path FROM principle_docs ORDER BY 1",
+        )?;
+        let paths = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(paths)
+    }
+
+    pub fn forget_document(&mut self, rel_file_path: &str) -> Result<bool> {
+        if let Some(rest) = rel_file_path.strip_prefix("what-if/") {
+            let slug = rest.trim_end_matches(".md");
+            let branch_id = format!("what-if/{slug}");
+            return self.forget_what_if_branch(&branch_id);
+        }
+        let existing_case_id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT case_id FROM cases WHERE file_path = ?1",
+                params![rel_file_path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let mut stale_reset_candidates: Vec<String> = Vec::new();
+        if let Some(cid) = &existing_case_id {
+            let mut prev_stmt = self.conn.prepare_cached(
+                "SELECT id FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND status = 'falsified'",
+            )?;
+            let prev_falsified: Vec<String> = prev_stmt
+                .query_map(params![cid, MAIN_BRANCH], |row| row.get(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for old_fid in prev_falsified {
+                stale_reset_candidates
+                    .extend(self.find_downstream_dependent_nodes(MAIN_BRANCH, &old_fid)?);
+            }
+        }
+
+        let tx = self.conn.transaction()?;
+        let case_id: Option<String> = tx
+            .query_row(
+                "SELECT case_id FROM cases WHERE file_path = ?1",
+                params![rel_file_path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let principles_set: Option<String> = tx
+            .query_row(
+                "SELECT principles_set FROM principle_docs WHERE file_path = ?1",
+                params![rel_file_path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(case_id) = &case_id {
+            tx.execute("DELETE FROM cases WHERE case_id = ?1", params![case_id])?;
+            tx.execute(
+                "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'case'",
+                params![case_id, MAIN_BRANCH],
+            )?;
+            for table in ["edges", "node_entities", "nodes_fts"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE case_id = ?1 AND branch_id = ?2"),
+                    params![case_id, MAIN_BRANCH],
+                )?;
+            }
+            for dep_id in &stale_reset_candidates {
+                tx.execute(
+                    "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND status = 'stale'",
+                    params![dep_id, MAIN_BRANCH],
+                )?;
+            }
+        }
+        if let Some(set) = &principles_set {
+            for table in ["principles", "principle_docs"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE file_path = ?1"),
+                    params![rel_file_path],
+                )?;
+            }
+            tx.execute(
+                "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'principle'",
+                params![set, MAIN_BRANCH],
+            )?;
+            tx.execute(
+                "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
+                params![set, MAIN_BRANCH],
+            )?;
+        }
+        tx.commit()?;
+        if !stale_reset_candidates.is_empty() {
+            self.recompute_falsification_cascades(MAIN_BRANCH)?;
+        }
+        Ok(case_id.is_some() || principles_set.is_some())
+    }
+
+    pub fn sync_principles_doc(
+        &mut self,
+        rel_file_path: &str,
+        content_hash: &str,
+        doc: &ParsedPrinciplesDoc,
+    ) -> Result<bool> {
+        let existing_hash: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT content_hash FROM principle_docs WHERE file_path = ?1",
+                params![rel_file_path],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if existing_hash.as_deref() == Some(content_hash) {
+            return Ok(false);
+        }
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM principles WHERE file_path = ?1",
+            params![rel_file_path],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'principle'",
+            params![doc.frontmatter.principles_set, MAIN_BRANCH],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
+            params![doc.frontmatter.principles_set, MAIN_BRANCH],
+        )?;
+
+        for (idx, p) in doc.principles.iter().enumerate() {
+            let tags_json = serde_json::to_string(&p.tags)?;
+            let df_json = serde_json::to_string(&p.derived_from)?;
+            let tags_joined = p.tags.join(" ");
+
+            tx.execute(
+                r#"
+                INSERT OR REPLACE INTO principles (
+                    id, principles_set, file_path, content_hash,
+                    kind, class, title, tags_json, derived_from_json, content, line_number
+                ) VALUES (?1, ?2, ?3, ?4, ?5, 'principle', ?6, ?7, ?8, ?9, ?10)
+                "#,
+                params![
+                    p.id,
+                    doc.frontmatter.principles_set,
+                    rel_file_path,
+                    content_hash,
+                    p.kind,
+                    p.title,
+                    tags_json,
+                    df_json,
+                    p.content,
+                    p.line_number as i64,
+                ],
+            )?;
+
+            let full_text = if p.title.is_empty() {
+                p.content.clone()
+            } else {
+                format!("{}: {}", p.title, p.content)
+            };
+            tx.execute(
+                r#"
+                INSERT OR REPLACE INTO nodes (
+                    id, branch_id, case_id, tier, kind, class, maturity, rank,
+                    event_time, recorded_at, invalidated_at, status, is_folded,
+                    content, section_heading, line_number,
+                    layout_x, layout_y, layout_z
+                ) VALUES (?1, ?2, ?3, 'principle', ?4, 'principle', 'settled', 6, NULL, ?5, NULL, 'active', 0, ?6, ?7, ?8, ?9, 30.0, 0.0)
+                "#,
+                params![
+                    p.id,
+                    MAIN_BRANCH,
+                    doc.frontmatter.principles_set,
+                    p.kind,
+                    DETERMINISTIC_EPOCH,
+                    full_text,
+                    p.title,
+                    p.line_number as i64,
+                    idx as f64 * 15.0,
+                ],
+            )?;
+
+            tx.execute(
+                r#"
+                INSERT INTO nodes_fts (node_id, branch_id, case_id, kind, class, entities, tags, content)
+                VALUES (?1, ?2, ?3, ?4, 'principle', '', ?5, ?6)
+                "#,
+                params![
+                    p.id,
+                    MAIN_BRANCH,
+                    doc.frontmatter.principles_set,
+                    p.kind,
+                    tags_joined,
+                    full_text,
+                ],
+            )?;
+        }
+
+        tx.execute(
+            "INSERT OR REPLACE INTO principle_docs (file_path, principles_set, content_hash) VALUES (?1, ?2, ?3)",
+            params![rel_file_path, doc.frontmatter.principles_set, content_hash],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+}

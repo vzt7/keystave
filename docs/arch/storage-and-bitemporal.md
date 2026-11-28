@@ -1,6 +1,6 @@
 # Three-Tier Storage & Bi-Temporal Graph Architecture
 
-- **Owns**: `crates/keystave-core/` (`vault.rs` & domain submodules `vault/`, `graph.rs`, `layout.rs`, `router.rs`, `watcher.rs`), [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py), [`tests/datasets/`](../../tests/datasets)
+- **Owns**: `crates/keystave-core/` (`vault.rs` & domain submodules `vault/`, `graph.rs` & domain submodules `graph/`, `layout.rs`, `router.rs`, `watcher.rs`), [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py), [`tests/datasets/`](../../tests/datasets)
 - **Tests**: [`m1_acceptance.rs`](../../crates/keystave-core/tests/m1_acceptance.rs), [`m2_acceptance.rs`](../../crates/keystave-core/tests/m2_acceptance.rs), [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs), [`external_edits.rs`](../../crates/keystave-core/tests/external_edits.rs), [`starter_content.rs`](../../crates/keystave-core/tests/starter_content.rs), [`upsert_guards.rs`](../../crates/keystave-core/tests/upsert_guards.rs), [`write_dates.rs`](../../crates/keystave-core/tests/write_dates.rs)
 - **Related**: Markdown AST, mode & theme schemas: [`schemas-and-modes.md`](../standards/schemas-and-modes.md); IPC & MCP write contracts: [`ipc-and-mcp-contracts.md`](../standards/ipc-and-mcp-contracts.md); timeline & `what-if/*` UI: [`timeline-and-what-if.md`](../modules/timeline-and-what-if.md)
 
@@ -41,7 +41,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 
 ## 2. SQLite Schema Contract (`.keystave/graph.sqlite`)
 
-Authoritative DDL: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs) (`PRAGMA user_version = 1`; legacy `user_version < 1` caches drop and rebuild automatically, existing `user_version = 1` caches upgrade additive columns in place or auto-rebuild from Markdown if incompatible, and `user_version > 1` opens read-only). Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
+Authoritative DDL: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs) (domain submodules under `crates/keystave-core/src/graph/`; `PRAGMA user_version = 1`; legacy `user_version < 1` caches drop and rebuild automatically, existing `user_version = 1` caches upgrade additive columns in place or auto-rebuild from Markdown if incompatible, and `user_version > 1` opens read-only). `GraphDb::open_read_only` opens existing WAL caches with `PRAGMA query_only = ON` for concurrent read-only queries. Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
 
 | Table | Primary Key | Key Columns & Constraints |
 | :--- | :--- | :--- |

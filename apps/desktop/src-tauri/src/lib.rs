@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use anyhow::{bail, Context, Result};
-use keystave_core::{Vault, VaultWatcher, ViewportDimension};
+use keystave_core::{GraphDb, ModeSchema, RecallRequest, Vault, VaultWatcher, ViewportDimension};
 use keystave_renderer::WorkbenchController;
 use serde_json::{json, Value};
 
@@ -12,10 +12,41 @@ pub const HOST_REVISIONS_CHANGED_EVENT: &str = "ks://revisions-changed";
 
 type RevisionsListener = Arc<dyn Fn(keystave_renderer::WorkbenchRevisions) + Send + Sync>;
 
+#[derive(Debug, Clone)]
+struct BridgeReadContext {
+    home_dir: PathBuf,
+    active_project_root: Option<PathBuf>,
+    active_mode_id: String,
+    revisions: keystave_renderer::WorkbenchRevisions,
+    read_only_newer_format: bool,
+}
+
+impl BridgeReadContext {
+    fn from_controller(wb: &WorkbenchController) -> Self {
+        let active_mode_id = wb
+            .vault
+            .as_ref()
+            .map(|v| v.active_mode_id())
+            .unwrap_or_else(|| "decision_os".to_string());
+        let read_only_newer_format = wb
+            .vault
+            .as_ref()
+            .is_some_and(Vault::is_read_only_newer_format);
+        Self {
+            home_dir: wb.home_dir.clone(),
+            active_project_root: wb.active_project_root().map(Path::to_path_buf),
+            active_mode_id,
+            revisions: wb.revisions(),
+            read_only_newer_format,
+        }
+    }
+}
+
 /// Tauri v2 Host Bridge owning the `keystave-renderer` workbench controller and bridging the HUD's
 /// IPC commands (`apps/desktop/src`) to `keystave-core`.
 pub struct TauriHostBridge {
     controller: Mutex<WorkbenchController>,
+    read_context: RwLock<BridgeReadContext>,
     self_weak: Mutex<Option<Weak<TauriHostBridge>>>,
     active_watcher: Mutex<Option<(PathBuf, VaultWatcher)>>,
     revisions_listener: Mutex<Option<RevisionsListener>>,
@@ -114,8 +145,10 @@ impl TauriHostBridge {
         let initial_vault = resolve_startup_vault_for_home(&home_dir, explicit_vault)?;
         let controller =
             WorkbenchController::new_with_home(home_dir, initial_vault, width, height)?;
+        let read_context = RwLock::new(BridgeReadContext::from_controller(&controller));
         Ok(Self {
             controller: Mutex::new(controller),
+            read_context,
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
@@ -130,12 +163,23 @@ impl TauriHostBridge {
             Vault::init(root)?
         };
         let controller = WorkbenchController::new(vault, width, height)?;
+        let read_context = RwLock::new(BridgeReadContext::from_controller(&controller));
         Ok(Self {
             controller: Mutex::new(controller),
+            read_context,
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
         })
+    }
+
+    fn sync_read_context_from(&self, wb: &WorkbenchController) {
+        let next = BridgeReadContext::from_controller(wb);
+        let mut slot = self
+            .read_context
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = next;
     }
 
     /// Dispatches any of the Tauri v2 IPC commands defined in `docs/standards/ipc-and-mcp-contracts.md` §3.
@@ -177,15 +221,36 @@ impl TauriHostBridge {
         payload: Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
     ) -> Result<Value> {
-        let mut wb = self
-            .controller
-            .lock()
-            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
         let known_revisions = known_revisions.or_else(|| {
             payload
                 .get("_known_revisions")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
         });
+        if let Some(fast_result) =
+            self.try_dispatch_lock_free_read(command, &payload, known_revisions)
+        {
+            return fast_result;
+        }
+        let mut wb = self
+            .controller
+            .lock()
+            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+        let mut outcome = Self::dispatch_ipc_locked(&mut wb, command, payload, known_revisions);
+        self.sync_read_context_from(&wb);
+        let after_revisions = wb.revisions();
+        drop(wb);
+        if let (Ok(ref mut val), Some(known)) = (&mut outcome, known_revisions) {
+            compact_snapshot_for_known_revisions(val, known, after_revisions);
+        }
+        outcome
+    }
+
+    fn dispatch_ipc_locked(
+        wb: &mut WorkbenchController,
+        command: &str,
+        payload: Value,
+        known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+    ) -> Result<Value> {
         let before_revisions = wb.revisions();
         let can_omit = known_revisions.is_some_and(|known| known == before_revisions);
 
@@ -202,9 +267,10 @@ impl TauriHostBridge {
                 };
                 let frame = wb.set_viewport_dimension(dim)?;
                 if can_omit {
-                    return Ok(wb.slim_view_snapshot());
+                    Ok(wb.slim_view_snapshot())
+                } else {
+                    Ok(serde_json::to_value(frame)?)
                 }
-                Ok(serde_json::to_value(frame)?)
             }
             "set_camera_orbit" => {
                 let p: ipc_payloads::CameraOrbitPayload =
@@ -213,27 +279,30 @@ impl TauriHostBridge {
                 let pitch = p.pitch.unwrap_or(0.72);
                 let frame = wb.set_camera_orbit(yaw, pitch)?;
                 if can_omit {
-                    return Ok(wb.slim_view_snapshot());
+                    Ok(wb.slim_view_snapshot())
+                } else {
+                    Ok(serde_json::to_value(frame)?)
                 }
-                Ok(serde_json::to_value(frame)?)
             }
             "set_scrubber_timestamp" => {
                 let p: ipc_payloads::ScrubberTimestampPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let frame = wb.set_scrubber_timestamp(p.timestamp)?;
                 if can_omit {
-                    return Ok(wb.slim_view_snapshot());
+                    Ok(wb.slim_view_snapshot())
+                } else {
+                    Ok(serde_json::to_value(frame)?)
                 }
-                Ok(serde_json::to_value(frame)?)
             }
             "highlight_entity_thread" => {
                 let p: ipc_payloads::HighlightEntityPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let frame = wb.highlight_entity_thread(p.entity_name)?;
                 if can_omit {
-                    return Ok(wb.slim_view_snapshot());
+                    Ok(wb.slim_view_snapshot())
+                } else {
+                    Ok(serde_json::to_value(frame)?)
                 }
-                Ok(serde_json::to_value(frame)?)
             }
             "set_visual_theme" => {
                 let p: ipc_payloads::ThemeIdPayload =
@@ -241,9 +310,10 @@ impl TauriHostBridge {
                 let theme_id = ipc_payloads::require_str(&p.theme_id, "theme_id")?;
                 let res = wb.set_visual_theme(theme_id)?;
                 if can_omit {
-                    return Ok(wb.slim_view_snapshot());
+                    Ok(wb.slim_view_snapshot())
+                } else {
+                    Ok(serde_json::to_value(res)?)
                 }
-                Ok(serde_json::to_value(res)?)
             }
             "save_canvas_theme" => {
                 let p: ipc_payloads::SaveCanvasThemePayload =
@@ -755,16 +825,118 @@ impl TauriHostBridge {
                 let res = wb.dispatch_builtin_mcp_rpc(rpc_payload, p.agent_name)?;
                 Ok(serde_json::to_value(res)?)
             }
-            "snapshot_state" => {
-                let snap = wb.snapshot_state()?;
-                Ok(serde_json::to_value(snap)?)
-            }
+            "snapshot_state" => wb.snapshot_state_delta(known_revisions),
             "snapshot_revisions" => {
                 let rev = wb.snapshot_revisions()?;
                 Ok(serde_json::to_value(rev)?)
             }
             other => bail!("Unknown IPC command: {other}"),
         }
+    }
+
+    fn try_dispatch_lock_free_read(
+        &self,
+        command: &str,
+        payload: &Value,
+        known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+    ) -> Option<Result<Value>> {
+        if command == "validate_mode_draft" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let parsed = (|| -> Result<Value> {
+                let p: ipc_payloads::ModeYamlPayload =
+                    ipc_payloads::parse_payload(command, payload.clone())?;
+                let yaml = ipc_payloads::require_str(&p.yaml, "yaml")?;
+                let res = ModeSchema::validate_draft_in_home(
+                    yaml,
+                    ctx.active_project_root.as_deref(),
+                    Some(&ctx.home_dir),
+                );
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": ctx.revisions,
+                    "result": res,
+                }))
+            })();
+            return Some(parsed);
+        }
+        if command == "list_mode_library" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let modes = ModeSchema::list_library_in_home(
+                Some(&ctx.home_dir),
+                ctx.active_project_root.as_deref(),
+            );
+            return Some(Ok(json!({
+                "snapshot_omitted": true,
+                "revisions": ctx.revisions,
+                "result": {
+                    "modes": modes,
+                    "active_mode_id": ctx.active_mode_id,
+                },
+            })));
+        }
+        if command == "agent_tool_call" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            if known_revisions != Some(ctx.revisions) || ctx.read_only_newer_format {
+                return None;
+            }
+            let root = ctx.active_project_root.as_deref()?;
+            let parsed: ipc_payloads::AgentToolCallPayload =
+                match ipc_payloads::parse_payload(command, payload.clone()) {
+                    Ok(p) => p,
+                    Err(err) => return Some(Err(err)),
+                };
+            let tool = match ipc_payloads::require_str(&parsed.tool, "tool") {
+                Ok(t) => t,
+                Err(err) => return Some(Err(err)),
+            };
+            let arguments = parsed.arguments.unwrap_or_else(|| json!({}));
+            if tool == "keystave_read_document" {
+                let res = WorkbenchController::read_document_in_root(root, &arguments).map(|doc| {
+                    json!({
+                        "snapshot_omitted": true,
+                        "revisions": ctx.revisions,
+                        "result": doc,
+                    })
+                });
+                return Some(res);
+            }
+            if tool == "keystave_recall" {
+                let is_single_project = arguments.get("project_id").is_none()
+                    && arguments.get("project_ids").is_none()
+                    && arguments.get("cross_project") != Some(&Value::Bool(true));
+                if !is_single_project {
+                    return None;
+                }
+                let db = match GraphDb::open_read_only(&root.join(".keystave").join("graph.sqlite"))
+                {
+                    Ok(db) => db,
+                    Err(_) => return None,
+                };
+                let res = (|| -> Result<Value> {
+                    let req: RecallRequest = serde_json::from_value(arguments)?;
+                    let recall = db.recall(&req)?;
+                    Ok(json!({
+                        "snapshot_omitted": true,
+                        "revisions": ctx.revisions,
+                        "result": serde_json::to_value(recall)?,
+                    }))
+                })();
+                return Some(res);
+            }
+        }
+        None
     }
 
     pub fn snapshot_revisions(&self) -> Result<Value> {
@@ -779,7 +951,9 @@ impl TauriHostBridge {
             .controller
             .lock()
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
-        f(&mut wb)
+        let out = f(&mut wb);
+        self.sync_read_context_from(&wb);
+        out
     }
 
     /// Whether closing the window should release it to the tray (cheap: no snapshot).
@@ -789,31 +963,64 @@ impl TauriHostBridge {
     }
 
     pub fn set_http_port(&self, port: u16) -> Result<()> {
-        let mut wb = self
-            .controller
-            .lock()
-            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
-        wb.set_http_port(port);
-        Ok(())
+        self.with_controller(|wb| {
+            wb.set_http_port(port);
+            Ok(())
+        })
     }
 
     pub fn status_summary(&self) -> Result<Value> {
-        let mut wb = self
-            .controller
-            .lock()
-            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
-        let snap = wb.snapshot_state()?;
-        Ok(json!({
-            "has_active_project": snap.has_active_project,
-            "active_project_id": snap.active_project_id,
-            "active_dimension": snap.active_dimension,
-            "active_theme_id": snap.active_theme_id,
-            "node_count": snap.latest_frame.node_count,
-            "edge_count": snap.latest_frame.edge_count,
-            "runtime_mode": snap.system_tray.runtime_mode,
-            "gpu_rendering_suspended": snap.system_tray.gpu_rendering_suspended,
-            "builtin_mcp_active": snap.system_tray.builtin_mcp_active,
-        }))
+        self.with_controller(|wb| {
+            let snap = wb.snapshot_state()?;
+            Ok(json!({
+                "has_active_project": snap.has_active_project,
+                "active_project_id": snap.active_project_id,
+                "active_dimension": snap.active_dimension,
+                "active_theme_id": snap.active_theme_id,
+                "node_count": snap.latest_frame.node_count,
+                "edge_count": snap.latest_frame.edge_count,
+                "runtime_mode": snap.system_tray.runtime_mode,
+                "gpu_rendering_suspended": snap.system_tray.gpu_rendering_suspended,
+                "builtin_mcp_active": snap.system_tray.builtin_mcp_active,
+            }))
+        })
+    }
+}
+
+fn compact_snapshot_object(
+    obj: &mut serde_json::Map<String, Value>,
+    known: keystave_renderer::WorkbenchRevisions,
+    current: keystave_renderer::WorkbenchRevisions,
+) {
+    if obj.get("snapshot_omitted") == Some(&Value::Bool(true)) {
+        return;
+    }
+    if obj.get("has_active_project") != Some(&Value::Bool(true)) {
+        return;
+    }
+    if !obj.contains_key("revisions") {
+        return;
+    }
+    if known.scene == current.scene && obj.remove("scene").is_some() {
+        obj.insert("scene_omitted".to_string(), Value::Bool(true));
+    }
+    if known.files == current.files && obj.contains_key("vault_files") {
+        obj.remove("vault_files");
+        obj.remove("source_dirs");
+        obj.remove("active_file_content");
+        obj.insert("files_omitted".to_string(), Value::Bool(true));
+    }
+}
+
+fn compact_snapshot_for_known_revisions(
+    val: &mut Value,
+    known: keystave_renderer::WorkbenchRevisions,
+    current: keystave_renderer::WorkbenchRevisions,
+) {
+    if let Some(snap_obj) = val.get_mut("snapshot").and_then(Value::as_object_mut) {
+        compact_snapshot_object(snap_obj, known, current);
+    } else if let Some(top_obj) = val.as_object_mut() {
+        compact_snapshot_object(top_obj, known, current);
     }
 }
 
@@ -2551,6 +2758,166 @@ kinds:
         assert!(
             notified,
             "VaultWatcher external edit must invoke revisions_listener with bumped revisions"
+        );
+    }
+
+    #[test]
+    fn lock_free_reads_bypass_controller_mutex() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = Arc::new(sample_bridge(tmp.path()));
+        let rev = bridge
+            .with_controller(|wb| Ok(wb.revisions()))
+            .expect("initial revisions");
+
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let bridge_hold = Arc::clone(&bridge);
+        let holder = std::thread::spawn(move || {
+            bridge_hold
+                .with_controller(|_wb| {
+                    locked_tx.send(()).expect("signal lock held");
+                    release_rx
+                        .recv_timeout(std::time::Duration::from_secs(5))
+                        .expect("release lock");
+                    Ok(())
+                })
+                .expect("with_controller holder");
+        });
+
+        locked_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("controller mutex held by background thread");
+
+        let modes = bridge
+            .dispatch_ipc_command("list_mode_library", json!({}))
+            .expect("lock-free list_mode_library");
+        assert_eq!(modes["snapshot_omitted"], json!(true));
+        assert_eq!(modes["result"]["active_mode_id"], json!("decision_os"));
+        assert!(!modes["result"]["modes"].as_array().unwrap().is_empty());
+
+        let valid = bridge
+            .dispatch_ipc_command(
+                "validate_mode_draft",
+                json!({
+                    "yaml": "schema: 1\nid: temp_mode\nextends: decision_os\nname: { zh: \"临时\", en: \"Temp\" }\nkinds:\n  signal: { class: evidence, label: { zh: \"信号\", en: \"Signal\" } }\n"
+                }),
+            )
+            .expect("lock-free validate_mode_draft");
+        assert_eq!(valid["snapshot_omitted"], json!(true));
+        assert_eq!(valid["result"]["valid"], json!(true));
+
+        let read_doc = bridge
+            .dispatch_ipc_command_with_revisions(
+                "agent_tool_call",
+                json!({
+                    "tool": "keystave_read_document",
+                    "arguments": { "path": "cases/2025-w-partnership.md" }
+                }),
+                Some(rev),
+            )
+            .expect("lock-free keystave_read_document");
+        assert_eq!(read_doc["snapshot_omitted"], json!(true));
+        assert_eq!(
+            read_doc["result"]["path"],
+            json!("cases/2025-w-partnership.md")
+        );
+        assert!(read_doc["result"]["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("w-partnership")));
+
+        let recall = bridge
+            .dispatch_ipc_command_with_revisions(
+                "agent_tool_call",
+                json!({
+                    "tool": "keystave_recall",
+                    "arguments": { "query": "W" }
+                }),
+                Some(rev),
+            )
+            .expect("lock-free keystave_recall");
+        assert_eq!(recall["snapshot_omitted"], json!(true));
+        assert!(recall["result"]["nodes"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()));
+
+        release_tx.send(()).expect("release lock");
+        holder.join().expect("join holder thread");
+    }
+
+    #[test]
+    fn delta_snapshots_omit_unchanged_scene_and_files() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        let full = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("full snapshot");
+        assert!(full.get("scene").is_some());
+        assert!(full.get("vault_files").is_some());
+        let rev0: keystave_renderer::WorkbenchRevisions =
+            serde_json::from_value(full["revisions"].clone()).expect("rev0");
+
+        let cfg_delta = bridge
+            .dispatch_ipc_command_with_revisions(
+                "configure_byok_provider",
+                json!({
+                    "scope": "global",
+                    "enabled": true,
+                    "provider": "ollama",
+                    "model": "qwen2.5:14b",
+                    "base_url": "http://127.0.0.1:11434/v1"
+                }),
+                Some(rev0),
+            )
+            .expect("configure_byok_provider delta");
+        assert_eq!(cfg_delta["scene_omitted"], json!(true));
+        assert_eq!(cfg_delta["files_omitted"], json!(true));
+        assert!(cfg_delta.get("scene").is_none());
+        assert!(cfg_delta.get("vault_files").is_none());
+        assert!(cfg_delta.get("active_file_content").is_none());
+        let rev1: keystave_renderer::WorkbenchRevisions =
+            serde_json::from_value(cfg_delta["revisions"].clone()).expect("rev1");
+        assert!(rev1.config > rev0.config);
+        assert_eq!(rev1.scene, rev0.scene);
+        assert_eq!(rev1.files, rev0.files);
+
+        let snap_delta = bridge
+            .dispatch_ipc_command_with_revisions("snapshot_state", json!({}), Some(rev0))
+            .expect("snapshot_state delta");
+        assert_eq!(snap_delta["scene_omitted"], json!(true));
+        assert_eq!(snap_delta["files_omitted"], json!(true));
+        assert!(snap_delta.get("scene").is_none());
+        assert!(snap_delta.get("vault_files").is_none());
+
+        let created = bridge
+            .dispatch_ipc_command(
+                "create_source_file",
+                json!({
+                    "source_id": "delta-source",
+                    "title": "Delta Source",
+                    "content": "# Delta Source\nInitial.\n"
+                }),
+            )
+            .expect("create_source_file");
+        let rev2: keystave_renderer::WorkbenchRevisions =
+            serde_json::from_value(created["revisions"].clone()).expect("rev2");
+
+        let saved_delta = bridge
+            .dispatch_ipc_command_with_revisions(
+                "save_markdown_file",
+                json!({
+                    "rel_path": "sources/delta-source.md",
+                    "content": "# Delta Source\nUpdated content.\n"
+                }),
+                Some(rev2),
+            )
+            .expect("save_markdown_file delta");
+        assert_eq!(saved_delta["scene_omitted"], json!(true));
+        assert!(saved_delta.get("scene").is_none());
+        assert!(saved_delta.get("files_omitted").is_none());
+        assert_eq!(
+            saved_delta["active_file_content"],
+            json!("# Delta Source\nUpdated content.\n")
         );
     }
 }

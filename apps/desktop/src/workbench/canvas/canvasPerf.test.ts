@@ -2818,6 +2818,122 @@ describe("Slimmer host snapshots (T2.8)", () => {
       setHeadlessTestSnapshot(null);
     }
   });
+
+  it("sends knownRevisions on snapshot_state and hydrates scene_omitted / files_omitted deltas", async () => {
+    const rev1 = { scene: 4, files: 2, mutations: 1, config: 1, tray: 1 };
+    const rev2 = { scene: 4, files: 2, mutations: 1, config: 2, tray: 1 };
+    const rev3 = { scene: 4, files: 3, mutations: 2, config: 2, tray: 1 };
+    const sceneRef = { nodes: [{ id: "#f-101", content: "Existing node" }], edges: [] };
+    const vaultFilesRef = [
+      { rel_path: "cases/c1.md", id: "c1", title: "Case 1", kind: "case" },
+    ];
+    const sourceDirsRef = ["notes"];
+    setHeadlessTestSnapshot({
+      revisions: rev1,
+      active_project_id: "proj-1",
+      active_dimension: "2d",
+      active_theme_id: "obsidian-studio",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c1.md",
+      active_file_content: "# Initial Content",
+      vault_files: vaultFilesRef,
+      source_dirs: sourceDirsRef,
+      agent_permission: "confirm_risky",
+      scene: sceneRef,
+    } as never);
+    wb.lastSyncedRevisions = { ...rev1 };
+
+    const g = globalThis as Record<string, unknown>;
+    const prevWindow = g.window;
+    const invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          invokeCalls.push({ cmd, args });
+          if (args?.command === "snapshot_state") {
+            return {
+              has_active_project: true,
+              active_project_id: "proj-1",
+              active_dimension: "2d",
+              active_theme_id: "obsidian-studio",
+              active_branch_id: "main",
+              show_what_if_overlay: true,
+              scrubber_timestamp: null,
+              highlighted_entity: null,
+              active_file_path: "cases/c1.md",
+              agent_permission: "autonomous",
+              revisions: rev2,
+              scene_omitted: true,
+              files_omitted: true,
+            };
+          }
+          if (args?.command === "save_markdown_file") {
+            return {
+              has_active_project: true,
+              active_project_id: "proj-1",
+              active_dimension: "2d",
+              active_theme_id: "obsidian-studio",
+              active_branch_id: "main",
+              show_what_if_overlay: true,
+              scrubber_timestamp: null,
+              highlighted_entity: null,
+              active_file_path: "sources/note.md",
+              active_file_content: "# Saved source\nBody",
+              vault_files: [
+                ...vaultFilesRef,
+                { rel_path: "sources/note.md", id: "note", title: "Note", kind: "source" },
+              ],
+              source_dirs: sourceDirsRef,
+              agent_permission: "autonomous",
+              revisions: rev3,
+              scene_omitted: true,
+            };
+          }
+          return wb.SNAP;
+        },
+      },
+    };
+
+    try {
+      const cfgSnap = (await callIpcResult("snapshot_state", {})).snapshot;
+      assert.equal(invokeCalls.length, 1);
+      assert.deepEqual(invokeCalls[0].args?.knownRevisions, rev1);
+      assert.equal(cfgSnap.agent_permission, "autonomous");
+      assert.equal(cfgSnap.scene, sceneRef, "scene_omitted must reuse existing scene reference");
+      assert.equal(
+        cfgSnap.vault_files,
+        vaultFilesRef,
+        "files_omitted must reuse existing vault_files reference",
+      );
+      assert.equal(cfgSnap.source_dirs, sourceDirsRef);
+      assert.equal(cfgSnap.active_file_content, "# Initial Content");
+      assert.equal((cfgSnap as unknown as Record<string, unknown>).scene_omitted, undefined);
+      assert.equal((cfgSnap as unknown as Record<string, unknown>).files_omitted, undefined);
+
+      const fileSnap = (
+        await callIpcResult("save_markdown_file", {
+          rel_path: "sources/note.md",
+          content: "# Saved source\nBody",
+        })
+      ).snapshot;
+      assert.equal(invokeCalls.length, 2);
+      assert.deepEqual(invokeCalls[1].args?.knownRevisions, rev2);
+      assert.equal(fileSnap.scene, sceneRef, "sources edit preserves scene reference");
+      assert.equal(fileSnap.active_file_content, "# Saved source\nBody");
+      assert.equal(fileSnap.vault_files.length, 2);
+      assert.deepEqual(wb.lastSyncedRevisions, rev3);
+    } finally {
+      if (prevWindow === undefined) {
+        delete g.window;
+      } else {
+        g.window = prevWindow;
+      }
+      setHeadlessTestSnapshot(null);
+    }
+  });
 });
 
 describe("T2.9 P2 default renderer & O(1) what-if branch token lookup", () => {

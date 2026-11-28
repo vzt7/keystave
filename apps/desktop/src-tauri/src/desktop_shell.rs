@@ -280,11 +280,25 @@ async fn dispatch_ipc<R: Runtime>(
             };
         let snapshot = match answer.as_ref() {
             Some(val) if val.get("snapshot_omitted") == Some(&Value::Bool(true)) => Ok(val.clone()),
-            Some(val) if val.get("scene").is_some() && val.get("revisions").is_some() => {
+            Some(val)
+                if (val.get("scene").is_some()
+                    || val.get("scene_omitted") == Some(&Value::Bool(true)))
+                    && val.get("revisions").is_some() =>
+            {
                 Ok(val.clone())
             }
             Some(val) if val.get("snapshot").is_some() => Ok(val["snapshot"].clone()),
-            _ => bridge.dispatch_ipc_command("snapshot_state", json!({})),
+            _ => {
+                if error.is_none() {
+                    bridge.dispatch_ipc_command_with_revisions(
+                        "snapshot_state",
+                        json!({}),
+                        known_revisions,
+                    )
+                } else {
+                    bridge.dispatch_ipc_command("snapshot_state", json!({}))
+                }
+            }
         };
         (snapshot, answer, error)
     })

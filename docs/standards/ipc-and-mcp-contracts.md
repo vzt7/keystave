@@ -32,7 +32,9 @@ Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/deskt
 | `app_update_install` | `{ onEvent: Channel }` | Verifies Minisign signature and installs cached `Update`, streaming `UpdateInstallEvent` (`progress`, `downloaded`, `installed`) and setting `allow_exit`. |
 | `app_restart` | `{}` | Sets `allow_exit` and calls `app.request_restart()`. |
 
-When `knownRevisions` matches post-command `WorkbenchRevisions`, `dispatch_ipc` replies `{ snapshot: null, snapshot_omitted: true, revisions }` to avoid serializing multi-MB snapshots on view-only or read-only calls (`ipc_reply` in `desktop_shell.rs`; `callIpc` / `callIpcResult` in `workbench/core/ipc.ts`).
+- When `knownRevisions` matches post-command `WorkbenchRevisions`, `dispatch_ipc` replies `{ snapshot: null, snapshot_omitted: true, revisions }` to avoid serializing multi-MB snapshots on view-only or read-only calls (`ipc_reply` in `desktop_shell.rs`; `callIpc` / `callIpcResult` in `workbench/core/ipc.ts`).
+- When `knownRevisions` matches only unchanged heavy domains (`scene` or `files`), `WorkbenchController::snapshot_state_delta` and `compact_snapshot_for_known_revisions` omit those payloads (`scene_omitted: true`, `files_omitted: true`) and `hydrateDeltaSnapshot` restores the retained references on the frontend.
+- `TauriHostBridge::try_dispatch_lock_free_read` serves `validate_mode_draft`, `list_mode_library`, and (when `knownRevisions` matches the `RwLock`-cached `BridgeReadContext`) `keystave_read_document` plus single-project WAL `keystave_recall` (`GraphDb::open_read_only`) without blocking on the `WorkbenchController` mutex.
 
 ---
 

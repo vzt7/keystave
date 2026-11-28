@@ -282,7 +282,45 @@ impl WorkbenchController {
 
     pub fn snapshot_state(&mut self) -> Result<WorkbenchHudSnapshot> {
         self.sync_external_project_and_safety()?;
+        self.build_hud_snapshot(false, false)
+    }
 
+    /// Returns a JSON snapshot that omits unchanged `scene` (`scene_omitted: true`) and/or
+    /// unchanged `vault_files` / `source_dirs` / `active_file_content` (`files_omitted: true`)
+    /// when `known_revisions` already matches those domains.
+    pub fn snapshot_state_delta(
+        &mut self,
+        known_revisions: Option<WorkbenchRevisions>,
+    ) -> Result<Value> {
+        self.sync_external_project_and_safety()?;
+        let omit_scene = self.vault.is_some()
+            && known_revisions.is_some_and(|k| k.scene == self.revisions.scene);
+        let omit_files = self.vault.is_some()
+            && known_revisions.is_some_and(|k| k.files == self.revisions.files);
+        let snap = self.build_hud_snapshot(omit_scene, omit_files)?;
+        let mut val = serde_json::to_value(&snap)?;
+        if (omit_scene || omit_files) && val.is_object() {
+            if let Some(obj) = val.as_object_mut() {
+                if omit_scene {
+                    obj.remove("scene");
+                    obj.insert("scene_omitted".to_string(), Value::Bool(true));
+                }
+                if omit_files {
+                    obj.remove("vault_files");
+                    obj.remove("source_dirs");
+                    obj.remove("active_file_content");
+                    obj.insert("files_omitted".to_string(), Value::Bool(true));
+                }
+            }
+        }
+        Ok(val)
+    }
+
+    fn build_hud_snapshot(
+        &mut self,
+        omit_scene: bool,
+        omit_files: bool,
+    ) -> Result<WorkbenchHudSnapshot> {
         let (
             has_active_project,
             active_project_root,
@@ -296,18 +334,23 @@ impl WorkbenchController {
                 .unwrap_or_else(|_| root.clone())
                 .to_string_lossy()
                 .into_owned();
-            let (files, dirs) = list_markdown_files_and_dirs_in_vault(vault);
-            if !files.iter().any(|f| f.rel_path == self.active_file_path) {
-                if let Some(first) = files.first() {
-                    self.active_file_path = first.rel_path.clone();
-                } else if self.active_file_path.is_empty() {
-                    self.active_file_path = format!("cases/{INBOX_CASE_ID}.md");
+            let (files, dirs, content) = if omit_files {
+                (Vec::new(), Vec::new(), String::new())
+            } else {
+                let (files, dirs) = list_markdown_files_and_dirs_in_vault(vault);
+                if !files.iter().any(|f| f.rel_path == self.active_file_path) {
+                    if let Some(first) = files.first() {
+                        self.active_file_path = first.rel_path.clone();
+                    } else if self.active_file_path.is_empty() {
+                        self.active_file_path = format!("cases/{INBOX_CASE_ID}.md");
+                    }
                 }
-            }
-            let content = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
-                .ok()
-                .and_then(|abs| fs::read_to_string(&abs).ok())
-                .unwrap_or_default();
+                let content = Vault::resolve_rel_path_in_root(&root, &self.active_file_path)
+                    .ok()
+                    .and_then(|abs| fs::read_to_string(&abs).ok())
+                    .unwrap_or_default();
+                (files, dirs, content)
+            };
             let ov = vault.overview()?;
             (true, root_str, files, dirs, content, ov)
         } else {
@@ -361,7 +404,11 @@ impl WorkbenchController {
             overview,
             entity_names,
             latest_frame,
-            scene: self.current_scene.clone(),
+            scene: if omit_scene {
+                empty_scene_layout()
+            } else {
+                self.current_scene.clone()
+            },
             byok,
             system_tray,
             canvas_theme_catalog: self.canvas_themes.clone(),

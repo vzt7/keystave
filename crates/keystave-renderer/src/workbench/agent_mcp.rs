@@ -115,13 +115,15 @@ impl WorkbenchController {
         Ok(serde_json::to_value(outcome)?)
     }
 
-    fn agent_read_document(&self, args: &Value) -> Result<Value> {
+    /// Reads a project-relative document (`cases/...`, `sources/...`, `principles/...`,
+    /// `what-if/...`) under `vault_root`, truncating safely at `AGENT_READ_LIMIT_BYTES`.
+    pub fn read_document_in_root(vault_root: &Path, args: &Value) -> Result<Value> {
         let rel_path = args
             .get("path")
             .and_then(Value::as_str)
             .context("Missing 'path' string")?;
         let clean_rel = normalize_rel_path_slashes(rel_path);
-        let abs_path = Vault::resolve_rel_path_in_root(self.require_vault()?.root(), &clean_rel)?;
+        let abs_path = Vault::resolve_rel_path_in_root(vault_root, &clean_rel)?;
         let text =
             fs::read_to_string(&abs_path).with_context(|| format!("{clean_rel} does not exist"))?;
         let truncated = text.len() > AGENT_READ_LIMIT_BYTES;
@@ -135,6 +137,10 @@ impl WorkbenchController {
             "truncated": truncated,
             "bytes": text.len(),
         }))
+    }
+
+    fn agent_read_document(&self, args: &Value) -> Result<Value> {
+        Self::read_document_in_root(self.require_vault()?.root(), args)
     }
 
     /// Replaces `old_text` (exactly once, or everywhere with `replace_all`) in an existing project

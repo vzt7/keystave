@@ -394,9 +394,39 @@ export async function callDynamicIpcResult(
     command === "set_camera_orbit";
 
   const knownRevisions =
-    command !== "snapshot_state" && wb.SNAP && wb.lastSyncedRevisions
+    wb.SNAP && wb.lastSyncedRevisions
       ? { ...wb.lastSyncedRevisions }
       : undefined;
+
+  const hydrateDeltaSnapshot = (rawSnap: RuntimeSnapshot): RuntimeSnapshot => {
+    if (!rawSnap || typeof rawSnap !== "object") {
+      return rawSnap;
+    }
+    const snapRecord = rawSnap as unknown as Record<string, unknown>;
+    const sceneOmitted = snapRecord.scene_omitted === true;
+    const filesOmitted = snapRecord.files_omitted === true;
+    if (!sceneOmitted && !filesOmitted) {
+      return rawSnap;
+    }
+    const hydrated: Record<string, unknown> = { ...snapRecord };
+    if (sceneOmitted) {
+      delete hydrated.scene_omitted;
+      if (wb.SNAP?.scene) {
+        hydrated.scene = wb.SNAP.scene;
+      }
+    }
+    if (filesOmitted) {
+      delete hydrated.files_omitted;
+      if (wb.SNAP) {
+        hydrated.vault_files = wb.SNAP.vault_files;
+        if (wb.SNAP.source_dirs !== undefined) {
+          hydrated.source_dirs = wb.SNAP.source_dirs;
+        }
+        hydrated.active_file_content = wb.SNAP.active_file_content;
+      }
+    }
+    return hydrated as unknown as RuntimeSnapshot;
+  };
 
   const isSlimSnapshotResponse = (raw: unknown): raw is Record<string, unknown> =>
     Boolean(
@@ -519,7 +549,28 @@ export async function callDynamicIpcResult(
         result: ipcValueOf(rawData),
       };
     }
-    const data = unwrapSnapshot(rawData);
+    const rawSnap = unwrapSnapshot(rawData);
+    const rawSnapRecord =
+      rawSnap && typeof rawSnap === "object"
+        ? (rawSnap as unknown as Record<string, unknown>)
+        : null;
+    if (
+      !wb.SNAP &&
+      rawSnapRecord &&
+      (rawSnapRecord.scene_omitted === true || rawSnapRecord.files_omitted === true)
+    ) {
+      const resyncRaw = await tauriInvoke("dispatch_ipc", {
+        command: "snapshot_state",
+        payload: {},
+      });
+      const resyncSnap = unwrapSnapshot(resyncRaw);
+      return {
+        snapshot: applyReceivedSnapshot(resyncSnap),
+        error: ipcErrorOf(rawData),
+        result: ipcValueOf(rawData),
+      };
+    }
+    const data = hydrateDeltaSnapshot(rawSnap);
     return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData), result: ipcValueOf(rawData) };
   }
 

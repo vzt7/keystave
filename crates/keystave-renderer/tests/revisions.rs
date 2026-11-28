@@ -196,3 +196,72 @@ fn mutating_paths_bump_their_domain_revisions() {
     assert!(next.scene > r.scene);
     assert!(next.files > r.files);
 }
+
+#[test]
+fn snapshot_state_delta_omits_unchanged_scene_and_files() {
+    let ws = TempDir::new().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let proj_dir = ws.path().join("proj");
+    let vault = Vault::init(&proj_dir).expect("init vault");
+    let mut wb = WorkbenchController::new_with_home(ks_home, Some(vault), 1280, 800).expect("new");
+
+    // Baseline (None) returns full scene & files without omission markers.
+    let full = wb.snapshot_state_delta(None).expect("full delta");
+    assert!(full.get("scene").is_some());
+    assert!(full.get("vault_files").is_some());
+    assert!(full.get("scene_omitted").is_none());
+    assert!(full.get("files_omitted").is_none());
+    let rev0 = wb.revisions();
+
+    // Config-only bump omits both scene and files while reflecting updated config.
+    wb.set_agent_permission("autonomous")
+        .expect("set_agent_permission");
+    let after_cfg = wb
+        .snapshot_state_delta(Some(rev0))
+        .expect("config-only delta");
+    assert_eq!(after_cfg["scene_omitted"], json!(true));
+    assert_eq!(after_cfg["files_omitted"], json!(true));
+    assert!(after_cfg.get("scene").is_none());
+    assert!(after_cfg.get("vault_files").is_none());
+    assert!(after_cfg.get("source_dirs").is_none());
+    assert!(after_cfg.get("active_file_content").is_none());
+    assert_eq!(after_cfg["agent_permission"], json!("autonomous"));
+    let rev1 = wb.revisions();
+    assert!(rev1.config > rev0.config);
+
+    // Sources edit omits scene while returning fresh active_file_content & vault_files.
+    wb.create_source_file_in_dir(
+        "scratch-note",
+        "Scratch Note",
+        Some("# Scratch\nInitial source line.\n".to_string()),
+        None,
+        None,
+    )
+    .expect("create_source_file_in_dir");
+    wb.save_markdown_file(
+        "sources/scratch-note.md",
+        "# Scratch\nUpdated source line.\n",
+    )
+    .expect("save_markdown_file");
+    let after_source = wb.snapshot_state_delta(Some(rev1)).expect("source delta");
+    assert_eq!(after_source["scene_omitted"], json!(true));
+    assert!(after_source.get("scene").is_none());
+    assert!(after_source.get("files_omitted").is_none());
+    assert_eq!(
+        after_source["active_file_content"],
+        json!("# Scratch\nUpdated source line.\n")
+    );
+    assert!(after_source["vault_files"].is_array());
+    let rev2 = wb.revisions();
+    assert!(rev2.files > rev1.files);
+    assert_eq!(rev2.scene, rev1.scene);
+
+    // Case mutation bumps both scene and files -> full payload with no omission flags.
+    wb.submit_cmd_k_dump(Some("inbox".to_string()), "Delta check fact #d-01")
+        .expect("submit_cmd_k_dump");
+    let after_case = wb.snapshot_state_delta(Some(rev2)).expect("case delta");
+    assert!(after_case.get("scene_omitted").is_none());
+    assert!(after_case.get("files_omitted").is_none());
+    assert!(after_case.get("scene").is_some());
+    assert!(after_case.get("vault_files").is_some());
+}

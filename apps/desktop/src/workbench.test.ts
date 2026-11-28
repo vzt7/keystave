@@ -10,7 +10,13 @@ import {
   syncSnapshotOnHostRevisions,
   WORKBENCH_IPC_COMMANDS,
 } from "./workbench/core/ipc.ts";
-import { wb } from "./workbench/core/state.ts";
+import {
+  WORKBENCH_STATE_DOMAIN_KEYS,
+  WorkbenchState,
+  resetCanvasFrameHoverState,
+  resetEditorDocumentState,
+  wb,
+} from "./workbench/core/state.ts";
 import { buildMoveSourceEntryPayload } from "./workbench/sidebar/fileTreeModel.ts";
 import { syncUnifiedToolbarDropdownUi } from "./workbench/toolbar/toolbarUi.ts";
 
@@ -11337,4 +11343,57 @@ test("listenHostRevisionsChanged and syncSnapshotOnHostRevisions skip redundant 
     wb.SNAP = prevSnap;
     wb.lastSyncedRevisions = prevSynced;
   }
+});
+
+test("WorkbenchState partitions every field into exactly one domain view with live two-way binding", () => {
+  const fresh = new WorkbenchState();
+  const ownKeys = Object.keys(fresh).sort();
+  const domainNames = Object.keys(WORKBENCH_STATE_DOMAIN_KEYS) as Array<
+    keyof typeof WORKBENCH_STATE_DOMAIN_KEYS
+  >;
+  const seen = new Map<string, string>();
+  const duplicates: string[] = [];
+
+  for (const domain of domainNames) {
+    for (const key of WORKBENCH_STATE_DOMAIN_KEYS[domain]) {
+      const prev = seen.get(key);
+      if (prev) {
+        duplicates.push(`${key} (${prev} & ${domain})`);
+      }
+      seen.set(key, domain);
+    }
+  }
+
+  assert.deepEqual(duplicates, [], "no WorkbenchState field may belong to multiple domains");
+  const missing = ownKeys.filter((k) => !seen.has(k));
+  const stale = [...seen.keys()].filter((k) => !ownKeys.includes(k));
+  assert.deepEqual(missing, [], "every WorkbenchState field must belong to a domain");
+  assert.deepEqual(stale, [], "WORKBENCH_STATE_DOMAIN_KEYS must not contain stale keys");
+  assert.equal(seen.size, ownKeys.length);
+
+  // Domain views are cached, enumerable over their domain's keys, and share live state two-ways.
+  assert.equal(fresh.host, fresh.host);
+  assert.deepEqual(Object.keys(fresh.host), [...WORKBENCH_STATE_DOMAIN_KEYS.host]);
+  assert.deepEqual(Object.keys(fresh.editor), [...WORKBENCH_STATE_DOMAIN_KEYS.editor]);
+  assert.deepEqual(Object.keys(fresh.canvasFrame), [...WORKBENCH_STATE_DOMAIN_KEYS.canvasFrame]);
+  assert.deepEqual(Object.keys(fresh.hudUi), [...WORKBENCH_STATE_DOMAIN_KEYS.hudUi]);
+  assert.deepEqual(Object.keys(fresh.agent), [...WORKBENCH_STATE_DOMAIN_KEYS.agent]);
+  assert.deepEqual(Object.keys(fresh).sort(), ownKeys);
+
+  fresh.canvasFrame.hoveredNodeId = "#n-1";
+  assert.equal(fresh.hoveredNodeId, "#n-1");
+  resetCanvasFrameHoverState(fresh.canvasFrame);
+  assert.equal(fresh.hoveredNodeId, null);
+
+  fresh.editor.lastLoadedFullContent = "hello";
+  assert.equal(fresh.lastLoadedFullContent, "hello");
+  resetEditorDocumentState(fresh.editor);
+  assert.equal(fresh.lastLoadedFullContent, "");
+
+  fresh.hudUi.sidebarWidth = 360;
+  assert.equal(fresh.sidebarWidth, 360);
+  fresh.host.createProjFieldsManuallyEdited = true;
+  assert.equal(fresh.createProjFieldsManuallyEdited, true);
+  fresh.agent.agentUnreadActivity = 3;
+  assert.equal(fresh.agentUnreadActivity, 3);
 });

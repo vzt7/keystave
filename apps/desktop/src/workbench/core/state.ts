@@ -4,6 +4,13 @@ import type { EditorView } from "@codemirror/view";
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { createInitialWhatIfConfirmPopoverState, type WhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
 import type { KeystavePluginHost } from "../../pluginSystem.ts";
+import {
+  WORKBENCH_STATE_DOMAIN_KEYS,
+  createDomainView,
+  resetCanvasFrameHoverState,
+  resetEditorDocumentState,
+  type WorkbenchDomainName,
+} from "./stateDomains.ts";
 import type {
   AgentChatMessage,
   AgentContextItem,
@@ -363,7 +370,63 @@ export class WorkbenchState {
   openTargets: OpenTargetDescriptor[] = [];
   openTargetsProjectRoot: string | null = null;
   openTargetsMenuOpen = false;
+
+  #domainViewCache: Partial<Record<WorkbenchDomainName, unknown>> = {};
+
+  private cachedDomain<
+    N extends WorkbenchDomainName,
+    const K extends readonly (keyof this)[],
+  >(name: N, keys: K): Pick<this, K[number]> {
+    const existing = this.#domainViewCache[name];
+    if (existing) {
+      return existing as Pick<this, K[number]>;
+    }
+    const view = createDomainView(this, keys);
+    this.#domainViewCache[name] = view;
+    return view;
+  }
+
+  /** Live domain view covering host snapshot, plugin host, project registry targets, and tray UI. */
+  get host(): Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.host)[number]> {
+    return this.cachedDomain("host", WORKBENCH_STATE_DOMAIN_KEYS.host);
+  }
+
+  /** Live domain view covering the CodeMirror document session, diff state, and jump breadcrumbs. */
+  get editor(): Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.editor)[number]> {
+    return this.cachedDomain("editor", WORKBENCH_STATE_DOMAIN_KEYS.editor);
+  }
+
+  /** Live domain view covering per-frame camera, hover/selection mixes, hitboxes, and render caches. */
+  get canvasFrame(): Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.canvasFrame)[number]> {
+    return this.cachedDomain("canvasFrame", WORKBENCH_STATE_DOMAIN_KEYS.canvasFrame);
+  }
+
+  /** Live domain view covering shell layout, drawer/sidebar/dock chrome, modals, and settings forms. */
+  get hudUi(): Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.hudUi)[number]> {
+    return this.cachedDomain("hudUi", WORKBENCH_STATE_DOMAIN_KEYS.hudUi);
+  }
+
+  /** Live domain view covering assistant chat history, pinned context, and activity signatures. */
+  get agent(): Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.agent)[number]> {
+    return this.cachedDomain("agent", WORKBENCH_STATE_DOMAIN_KEYS.agent);
+  }
 }
+
+export type WorkbenchHostState = Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.host)[number]>;
+export type WorkbenchEditorState = Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.editor)[number]>;
+export type WorkbenchCanvasFrameState = Pick<
+  WorkbenchState,
+  (typeof WORKBENCH_STATE_DOMAIN_KEYS.canvasFrame)[number]
+>;
+export type WorkbenchHudUiState = Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.hudUi)[number]>;
+export type WorkbenchAgentState = Pick<WorkbenchState, (typeof WORKBENCH_STATE_DOMAIN_KEYS.agent)[number]>;
+
+export {
+  WORKBENCH_STATE_DOMAIN_KEYS,
+  resetCanvasFrameHoverState,
+  resetEditorDocumentState,
+  type WorkbenchDomainName,
+};
 
 /** The workbench's one shared mutable state instance. */
 export const wb = new WorkbenchState();

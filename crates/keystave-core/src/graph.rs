@@ -388,6 +388,193 @@ pub struct GraphDb {
     pub(crate) read_only_newer_version: bool,
 }
 
+fn sqlite_sidecar_path(sqlite_path: &Path, suffix: &str) -> std::path::PathBuf {
+    let mut os = sqlite_path.as_os_str().to_os_string();
+    os.push(suffix);
+    std::path::PathBuf::from(os)
+}
+
+fn remove_sqlite_with_sidecars(sqlite_path: &Path) {
+    let _ = fs::remove_file(sqlite_path);
+    let _ = fs::remove_file(sqlite_sidecar_path(sqlite_path, "-wal"));
+    let _ = fs::remove_file(sqlite_sidecar_path(sqlite_path, "-shm"));
+}
+
+const EXPECTED_SQLITE_TABLES: &[(&str, &[&str])] = &[
+    (
+        "cases",
+        &[
+            "case_id",
+            "title",
+            "file_path",
+            "content_hash",
+            "track",
+            "tags_json",
+            "status",
+            "summary",
+            "updated_at",
+        ],
+    ),
+    (
+        "nodes",
+        &[
+            "id",
+            "branch_id",
+            "case_id",
+            "tier",
+            "kind",
+            "class",
+            "maturity",
+            "rank",
+            "event_time",
+            "recorded_at",
+            "invalidated_at",
+            "revalidated_at",
+            "status",
+            "is_folded",
+            "content",
+            "section_heading",
+            "line_number",
+            "sources_json",
+            "layout_x",
+            "layout_y",
+            "layout_z",
+        ],
+    ),
+    (
+        "edges",
+        &[
+            "source_id",
+            "target_id",
+            "branch_id",
+            "case_id",
+            "polarity",
+            "relation",
+            "created_at",
+        ],
+    ),
+    (
+        "node_entities",
+        &[
+            "node_id",
+            "branch_id",
+            "entity_name",
+            "case_id",
+            "event_time",
+        ],
+    ),
+    (
+        "principle_docs",
+        &["file_path", "principles_set", "content_hash"],
+    ),
+    (
+        "principles",
+        &[
+            "id",
+            "principles_set",
+            "file_path",
+            "content_hash",
+            "kind",
+            "class",
+            "title",
+            "tags_json",
+            "derived_from_json",
+            "content",
+            "line_number",
+        ],
+    ),
+    (
+        "nodes_fts",
+        &[
+            "node_id",
+            "branch_id",
+            "case_id",
+            "kind",
+            "class",
+            "entities",
+            "tags",
+            "content",
+        ],
+    ),
+    (
+        "branches",
+        &[
+            "branch_id",
+            "parent_branch_id",
+            "case_id",
+            "pivot_node_id",
+            "title",
+            "hypothesis",
+            "created_at",
+        ],
+    ),
+    (
+        "mutation_log",
+        &[
+            "mutation_id",
+            "case_id",
+            "file_path",
+            "source_channel",
+            "summary",
+            "previous_markdown",
+            "files_snapshot_json",
+            "after_hash",
+            "what_if_snapshot_json",
+            "undone",
+            "created_at",
+        ],
+    ),
+];
+
+fn table_columns(conn: &Connection, table: &str) -> Result<BTreeSet<String>> {
+    let mut cols = BTreeSet::new();
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+    for name in rows {
+        cols.insert(name?);
+    }
+    Ok(cols)
+}
+
+fn ensure_additive_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    column_def: &str,
+) -> Result<()> {
+    let cols = table_columns(conn, table)?;
+    if !cols.is_empty() && !cols.contains(column) {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {column_def}"),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn apply_additive_column_upgrades(conn: &Connection) -> Result<()> {
+    ensure_additive_column(conn, "branches", "case_id", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_additive_column(
+        conn,
+        "mutation_log",
+        "files_snapshot_json",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
+    Ok(())
+}
+
+fn sqlite_schema_matches_current(conn: &Connection) -> bool {
+    for &(table, expected_cols) in EXPECTED_SQLITE_TABLES {
+        let Ok(cols) = table_columns(conn, table) else {
+            return false;
+        };
+        if expected_cols.iter().any(|col| !cols.contains(*col)) {
+            return false;
+        }
+    }
+    true
+}
+
 impl GraphDb {
     pub fn open(sqlite_path: &Path) -> Result<Self> {
         if let Some(parent) = sqlite_path.parent() {
@@ -408,12 +595,13 @@ impl GraphDb {
                 conn = Connection::open_in_memory()?;
                 needs_initial_sync = true;
                 read_only_newer_version = true;
-            } else if user_version < GRAPH_DB_VERSION {
-                // Legacy unversioned DB: drop file + WAL/SHM and rebuild cleanly from Markdown.
+            } else if user_version < GRAPH_DB_VERSION
+                || apply_additive_column_upgrades(&conn).is_err()
+                || !sqlite_schema_matches_current(&conn)
+            {
+                // Legacy unversioned or schema-incompatible cache: drop DB + WAL/SHM and rebuild cleanly from Markdown.
                 drop(conn);
-                let _ = fs::remove_file(sqlite_path);
-                let _ = fs::remove_file(sqlite_path.with_extension("sqlite-wal"));
-                let _ = fs::remove_file(sqlite_path.with_extension("sqlite-shm"));
+                remove_sqlite_with_sidecars(sqlite_path);
                 conn = Connection::open(sqlite_path)?;
                 needs_initial_sync = true;
             }
@@ -571,9 +759,6 @@ impl GraphDb {
                 created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'
             );
 
-            INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
-            VALUES ('main', 'main', '', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z');
-
             CREATE TABLE IF NOT EXISTS mutation_log (
                 mutation_id TEXT PRIMARY KEY,
                 case_id TEXT NOT NULL,
@@ -589,10 +774,12 @@ impl GraphDb {
             );
             "#
         ))?;
-        let _ = self.conn.execute(
-            "ALTER TABLE branches ADD COLUMN case_id TEXT NOT NULL DEFAULT ''",
+        apply_additive_column_upgrades(&self.conn)?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
+             VALUES ('main', 'main', '', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z')",
             [],
-        );
+        )?;
         Ok(())
     }
 
@@ -2133,12 +2320,13 @@ impl GraphDb {
         let tx = self.conn.transaction()?;
         tx.execute(
             r#"
-            INSERT OR REPLACE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            INSERT OR REPLACE INTO branches (branch_id, parent_branch_id, case_id, pivot_node_id, title, hypothesis, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
             "#,
             params![
                 branch_id,
                 parent_branch,
+                req.case_id,
                 pivot_id,
                 req.title,
                 req.hypothesis,

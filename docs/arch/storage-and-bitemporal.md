@@ -41,7 +41,7 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 
 ## 2. SQLite Schema Contract (`.keystave/graph.sqlite`)
 
-Authoritative DDL: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs) (`PRAGMA user_version = 1`; legacy `user_version < 1` caches are dropped and rebuilt automatically, while `user_version > 1` opens read-only). Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
+Authoritative DDL: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs) (`PRAGMA user_version = 1`; legacy `user_version < 1` caches drop and rebuild automatically, existing `user_version = 1` caches upgrade additive columns in place or auto-rebuild from Markdown if incompatible, and `user_version > 1` opens read-only). Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
 
 | Table | Primary Key | Key Columns & Constraints |
 | :--- | :--- | :--- |

@@ -3692,4 +3692,174 @@ track: ops
             .iter()
             .any(|u| u.kind == "病征"));
     }
+
+    #[test]
+    fn user_version_1_sqlite_missing_branches_case_id_and_snapshot_json_upgrades_in_place() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let sqlite_path = tmp.path().join(".keystave/graph.sqlite");
+        drop(vault);
+
+        // Simulate an earlier `user_version = 1` SQLite cache where `branches` lacked `case_id`
+        // and `mutation_log` lacked `files_snapshot_json`, while keeping an existing log entry.
+        {
+            let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+            conn.execute_batch(
+                r#"
+                PRAGMA user_version = 1;
+                DROP TABLE branches;
+                CREATE TABLE branches (
+                    branch_id TEXT PRIMARY KEY,
+                    parent_branch_id TEXT NOT NULL DEFAULT 'main',
+                    pivot_node_id TEXT,
+                    title TEXT NOT NULL,
+                    hypothesis TEXT DEFAULT '',
+                    created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'
+                );
+                INSERT INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
+                VALUES ('main', 'main', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z');
+
+                DROP TABLE mutation_log;
+                CREATE TABLE mutation_log (
+                    mutation_id TEXT PRIMARY KEY,
+                    case_id TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    source_channel TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    previous_markdown TEXT NOT NULL,
+                    after_hash TEXT NOT NULL,
+                    what_if_snapshot_json TEXT NOT NULL DEFAULT '',
+                    undone INTEGER NOT NULL DEFAULT 0,
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO mutation_log (mutation_id, case_id, file_path, source_channel, summary, previous_markdown, after_hash)
+                VALUES ('mut-legacy-preserve', 'getting-started', 'cases/getting-started.md', 'mcp', 'Legacy entry', '', 'deadbeef');
+                "#,
+            )
+            .unwrap();
+        }
+
+        let reopened = Vault::open(tmp.path()).expect("Vault::open must upgrade columns in place");
+        let ov = reopened.overview().unwrap();
+        assert!(ov.branches.contains(&MAIN_BRANCH.to_string()));
+        let preserved_summary: String = reopened
+            .db()
+            .connection()
+            .query_row(
+                "SELECT summary FROM mutation_log WHERE mutation_id = 'mut-legacy-preserve'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("in-place column upgrade must preserve existing mutation_log entries");
+        assert_eq!(preserved_summary, "Legacy entry");
+        reopened
+            .db()
+            .record_mutation_with_snapshots(
+                "mut-after-upgrade",
+                "getting-started",
+                "cases/getting-started.md",
+                "test",
+                "After upgrade",
+                "",
+                &[MutationFileSnapshot {
+                    rel_path: "cases/getting-started.md".to_string(),
+                    previous_markdown: Some("# ok\n".to_string()),
+                }],
+                "cafebabe",
+                "",
+            )
+            .expect("recording snapshot mutation succeeds after upgrade");
+    }
+
+    #[test]
+    fn user_version_1_sqlite_with_incompatible_pre_v2_nodes_rebuilds_from_markdown() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let sqlite_path = tmp.path().join(".keystave/graph.sqlite");
+        drop(vault);
+
+        // Simulate a pre-Schema-v2 `user_version = 1` DB (`nodes` had `layer`, no `class`/`maturity`/`rank`).
+        {
+            let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+            conn.execute_batch(
+                r#"
+                PRAGMA user_version = 1;
+                DROP TABLE nodes;
+                CREATE TABLE nodes (
+                    id TEXT NOT NULL,
+                    branch_id TEXT NOT NULL DEFAULT 'main',
+                    case_id TEXT NOT NULL,
+                    layer INTEGER NOT NULL DEFAULT 1,
+                    node_type TEXT NOT NULL DEFAULT 'fact',
+                    content TEXT NOT NULL,
+                    PRIMARY KEY (id, branch_id)
+                );
+                DROP TABLE nodes_fts;
+                CREATE VIRTUAL TABLE nodes_fts USING fts5(node_id UNINDEXED, branch_id UNINDEXED, case_id, content);
+                "#,
+            )
+            .unwrap();
+        }
+
+        let rebuilt = Vault::open(tmp.path()).expect("incompatible user_version=1 cache rebuilds");
+        assert!(!rebuilt.is_read_only_newer_format());
+        let ov = rebuilt.overview().unwrap();
+        assert!(ov.total_cases >= 1);
+        assert!(ov.active_nodes >= 1);
+    }
+
+    #[test]
+    fn sqlite_user_version_higher_than_current_opens_read_only_without_modifying_disk() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let sqlite_path = tmp.path().join(".keystave/graph.sqlite");
+        drop(vault);
+
+        {
+            let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+            conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+        }
+
+        let mut ro_vault = Vault::open(tmp.path()).expect("future SQLite opens read-only");
+        assert!(ro_vault.is_read_only_newer_format());
+        assert!(ro_vault
+            .upsert(
+                &UpsertCaseRequest {
+                    case_id: "getting-started".to_string(),
+                    case_meta: None,
+                    branch_id: MAIN_BRANCH.to_string(),
+                    section_heading: None,
+                    nodes: vec![UpsertNodeInput {
+                        id: "blocked-01".to_string(),
+                        kind: "fact".to_string(),
+                        maturity: None,
+                        event_time: None,
+                        entities: vec![],
+                        is_folded: Some(false),
+                        recorded_at: None,
+                        invalidated_at: None,
+                        content: "Should not write".to_string(),
+                        causes: vec![],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![],
+                    }],
+                    principles_file: None,
+                    principles: vec![],
+                    promote_node_ids: vec![],
+                    allow_replace_edges: false,
+                },
+                "test",
+            )
+            .is_err());
+
+        let disk_ver: i32 = rusqlite::Connection::open(&sqlite_path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(disk_ver, 99);
+    }
 }

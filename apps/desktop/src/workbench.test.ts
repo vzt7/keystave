@@ -11400,23 +11400,32 @@ test("WorkbenchState partitions every field into exactly one domain view with li
   assert.equal(fresh.agentUnreadActivity, 3);
 });
 
-test("first-run guided Agent setup overlay contracts hold across index.html, CSS, and pure model", async () => {
+test("first-run guided Agent setup fullscreen page contracts hold across index.html, CSS, and pure model", async () => {
   assert.ok(INDEX_HTML.includes('id="ks-first-run-onboarding"'));
+  assert.ok(INDEX_HTML.includes('data-onboarding-layout="fullscreen-editorial"'));
   assert.ok(INDEX_HTML.includes('id="onboarding-skip-btn"'));
   assert.ok(INDEX_HTML.includes('id="onboarding-step1-skip-btn"'));
   assert.ok(INDEX_HTML.includes('id="onboarding-step2-skip-btn"'));
+  assert.ok(INDEX_HTML.includes('id="onboarding-visual-stage"'));
+  assert.ok(INDEX_HTML.includes('id="onboarding-apikey-toggle-btn"'));
   assert.ok(INDEX_HTML.includes('id="empty-workspace-agent-setup-btn"'));
   assert.ok(INDEX_HTML.includes('id="settings-open-onboarding-btn"'));
   assert.ok(INDEX_HTML.includes('data-onboarding-copy-mcp="true"'));
+  assert.equal(INDEX_HTML.includes("ks-onb-sheet"), false, "fullscreen onboarding uses a frameless split stage, not a modal sheet card");
   assert.equal(
     INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length,
     2,
     "onboarding overlay must not alter existing data-copy-mcp='rules' triggers",
   );
+  const onboardingCss = readFileSync(new URL("./styles/onboarding.css", import.meta.url), "utf8");
+  assert.ok(onboardingCss.includes(".ks-onb-aside"));
+  assert.ok(onboardingCss.includes(".ks-onb-workspace"));
+  assert.ok(onboardingCss.includes(".ks-onb-progress-fill"));
+  assert.ok(onboardingCss.includes(".ks-onb-step-slider"));
   assert.doesNotMatch(
-    WORKBENCH_CSS.slice(WORKBENCH_CSS.indexOf(".ks-onboarding-overlay")),
-    /gradient\(|border-left:\s*[2-9]px/,
-    "onboarding styles follow zero-gradient and zero-left-border-highlight rules",
+    onboardingCss,
+    /gradient\(|border-left\s*:/i,
+    "onboarding styles follow zero-gradient and zero-left-border rules",
   );
 
   const { shouldAutoOpenFirstRunOnboarding } = await import("./browserEntry.ts");

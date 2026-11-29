@@ -18,6 +18,7 @@
 @import "./overview-and-hud.css";
 @import "./bottom-dock.css";
 @import "./modals-and-plugins.css";
+@import "./onboarding.css";
 
 @source "../**/*.tsx";
 @source not "../**/*.test.tsx";

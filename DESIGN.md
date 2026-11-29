@@ -464,6 +464,8 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 **Document board** (`#ks-canvas-view-host`, `.ks-board-viewport`, `.ks-board-card`): styled in [`board-view.css`](apps/desktop/src/styles/board-view.css) with canvas ground `--ks-board-ground`, card surfaces `--ks-board-card` and `--ks-board-card-raised` (6px radius), uniform 4-sided 1px `--border-hairline` strokes, and 4.5px–5px circular dots (no `border-left` highlights or stadium pills). Falsified cards drop to 0.56 opacity with strikethrough body text.
 
+**First-run fullscreen onboarding** (`#ks-first-run-onboarding` in [`onboarding.css`](apps/desktop/src/styles/onboarding.css)): full-viewport architectural split stage (`41%` `.ks-onb-aside` with reactive topology schematic divided by a 1px right hairline + frameless `.ks-onb-workspace` with pinned footer), 1px top progress bar, sliding stepper pill, and directional step choreography.
+
 ## Motion
 
 ### Easing and durations
@@ -488,7 +490,7 @@ A shadow that fades in or out keeps the same list in both states (count, order, 
 
 ### Reduced motion
 
-Under `prefers-reduced-motion: reduce`, the assistant panel turns off the new-context-chip animation, the streaming pulse (`--ap-stream-pulse`) and the composer's height transition. Other HUD transitions do not check the preference.
+Under `prefers-reduced-motion: reduce`, the assistant panel turns off the new-context-chip animation, the streaming pulse (`--ap-stream-pulse`) and the composer's height transition, and [`onboarding.css`](apps/desktop/src/styles/onboarding.css) collapses `--onb-motion-*`, `--onb-signal-anim`, and `--onb-pulse-anim`. Other HUD transitions do not check the preference.
 
 ## Do's and Don'ts
 

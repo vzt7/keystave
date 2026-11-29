@@ -1,4 +1,4 @@
-// First-run guided Agent setup overlay controller (`#ks-first-run-onboarding`).
+// First-run guided Agent setup fullscreen page controller (`#ks-first-run-onboarding`).
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -47,19 +47,28 @@ export interface OpenFirstRunOnboardingOptions {
   source?: "auto" | "manual";
 }
 
+export interface CloseFirstRunOnboardingOptions {
+  immediate?: boolean;
+}
+
 interface OnboardingStatusState {
   state: ByokProbeStatus["state"];
   text: string;
 }
 
+const STEP_ORDER: readonly OnboardingStep[] = ["mode", "configure", "ready"];
+const TRACK_ORDER: readonly OnboardingAgentTrack[] = ["builtin", "mcp", "both"];
 const VALID_AGENT_PERMS = new Set(["read_only", "confirm_writes", "confirm_risky", "autonomous"]);
 const VALID_MCP_PERMS = new Set(["read_only", "confirm_writes", "allow_writes"]);
+const CLOSE_DISSOLVE_MS = 200;
 
 let deps: FirstRunOnboardingDeps = {};
 let isOpen = false;
 let hasEvaluatedAutoOpen = false;
 let step: OnboardingStep = "mode";
+let stepDirection: "forward" | "backward" = "forward";
 let track: OnboardingAgentTrack = "builtin";
+let recommendedTrack: OnboardingAgentTrack = "builtin";
 let trackManuallyChosen = false;
 let subtab: OnboardingConfigureSubtab = "builtin";
 let provider: PiProviderKind = "openai-compatible";
@@ -73,6 +82,9 @@ let byokStatus: OnboardingStatusState = { state: "idle", text: "" };
 let mcpStatus: OnboardingStatusState = { state: "idle", text: "" };
 let copiedMcpClient: OnboardingMcpClientId | null = null;
 let copyFlashTimer: ReturnType<typeof setTimeout> | null = null;
+let closeTimer: ReturnType<typeof setTimeout> | null = null;
+let probing = false;
+let apiKeyVisible = false;
 let busy = false;
 
 function overlayEl(): HTMLElement | null {
@@ -191,6 +203,21 @@ function permissionDescriptionText(kind: "agent" | "mcp", level: string): string
   }
 }
 
+function transitionToStep(nextStep: OnboardingStep): void {
+  const prevIdx = STEP_ORDER.indexOf(step);
+  const nextIdx = STEP_ORDER.indexOf(nextStep);
+  stepDirection = nextIdx >= 0 && prevIdx >= 0 && nextIdx < prevIdx ? "backward" : "forward";
+  step = nextStep;
+
+  const root = overlayEl();
+  if (root) {
+    const activePanel = root.querySelector<HTMLElement>(`[data-onboarding-panel="${nextStep}"]`);
+    const scroller = activePanel?.querySelector<HTMLElement>(".ks-onb-panel-scroll");
+    if (scroller) scroller.scrollTop = 0;
+  }
+  renderFirstRunOnboardingUi();
+}
+
 function syncFormFromSnapshot(snap: RuntimeSnapshot | null | undefined): void {
   if (!snap) return;
   agentPermission = normalizeAgentPermission(snap.agent_permission);
@@ -263,6 +290,99 @@ function applyProviderProtocol(nextProv: PiProviderKind): void {
   renderFirstRunOnboardingUi();
 }
 
+function resolveAsideEditorialCopy(
+  currentStep: OnboardingStep,
+  effectiveSubtab: OnboardingConfigureSubtab,
+): { kickerKey: string; headlineKey: string; copyKey: string } {
+  if (currentStep === "mode") {
+    return {
+      kickerKey: "onboarding.asideKickerMode",
+      headlineKey: "onboarding.asideHeadlineMode",
+      copyKey: "onboarding.asideCopyMode",
+    };
+  }
+  if (currentStep === "ready") {
+    return {
+      kickerKey: "onboarding.asideKickerReady",
+      headlineKey: "onboarding.asideHeadlineReady",
+      copyKey: "onboarding.asideCopyReady",
+    };
+  }
+  if (track === "both") {
+    return {
+      kickerKey: "onboarding.asideKickerConfigureBoth",
+      headlineKey: "onboarding.asideHeadlineBoth",
+      copyKey: "onboarding.asideCopyBoth",
+    };
+  }
+  if (effectiveSubtab === "mcp") {
+    return {
+      kickerKey: "onboarding.asideKickerConfigureMcp",
+      headlineKey: "onboarding.asideHeadlineMcp",
+      copyKey: "onboarding.asideCopyMcp",
+    };
+  }
+  return {
+    kickerKey: "onboarding.asideKickerConfigureBuiltin",
+    headlineKey: "onboarding.asideHeadlineBuiltin",
+    copyKey: "onboarding.asideCopyBuiltin",
+  };
+}
+
+function renderAsideAndTopology(
+  root: HTMLElement,
+  effectiveSubtab: OnboardingConfigureSubtab,
+  byokReady: boolean,
+  mcpReady: boolean,
+): void {
+  const stepIdx = Math.max(0, STEP_ORDER.indexOf(step)) + 1;
+  const counterEl = document.getElementById("onboarding-step-counter");
+  if (counterEl) {
+    counterEl.textContent = `0${stepIdx} / 0${STEP_ORDER.length}`;
+  }
+
+  const editorial = resolveAsideEditorialCopy(step, effectiveSubtab);
+  const kickerEl = document.getElementById("onboarding-aside-kicker");
+  const headlineEl = document.getElementById("onboarding-aside-headline");
+  const copyEl = document.getElementById("onboarding-aside-copy");
+  if (kickerEl) kickerEl.textContent = t(editorial.kickerKey);
+  if (headlineEl) headlineEl.textContent = t(editorial.headlineKey);
+  if (copyEl) copyEl.textContent = t(editorial.copyKey);
+
+  const stageEl = document.getElementById("onboarding-visual-stage");
+  if (stageEl) {
+    stageEl.setAttribute("data-byok-ready", byokReady ? "true" : "false");
+    stageEl.setAttribute("data-mcp-ready", mcpReady ? "true" : "false");
+  }
+
+  const builtinMetaEl = document.getElementById("onboarding-topo-builtin-meta");
+  if (builtinMetaEl) {
+    const eff = wb.SNAP?.byok?.effective_config;
+    const draftModel = modelInput()?.value.trim() ?? "";
+    const activeModel = (byokReady && eff?.model ? eff.model : draftModel) || "qwen2.5:14b";
+    builtinMetaEl.textContent =
+      track === "mcp" && !byokReady ? t("onboarding.summaryBuiltinUnset") : activeModel;
+  }
+
+  const mcpMetaEl = document.getElementById("onboarding-topo-mcp-meta");
+  if (mcpMetaEl) {
+    mcpMetaEl.textContent = clientDisplayLabel(mcpClient);
+  }
+
+  const permMetaEl = document.getElementById("onboarding-topo-perm-meta");
+  if (permMetaEl) {
+    const permText =
+      effectiveSubtab === "mcp" || track === "mcp"
+        ? permissionDisplayLabel("mcp", mcpPermission)
+        : permissionDisplayLabel("agent", agentPermission);
+    permMetaEl.textContent = tf("onboarding.topoPermSummary", { perm: permText });
+  }
+
+  root.querySelectorAll<HTMLElement>("[data-onboarding-recommended-badge]").forEach((badge) => {
+    badge.hidden = badge.dataset.onboardingRecommendedBadge !== recommendedTrack;
+  });
+}
+
 function renderEnvStripAndTrackHints(probe: AgentEnvironmentProbe | null | undefined): void {
   const envStrip = document.getElementById("onboarding-env-strip");
   const chips: string[] = [];
@@ -285,8 +405,13 @@ function renderEnvStripAndTrackHints(probe: AgentEnvironmentProbe | null | undef
   }
 
   if (envStrip) {
-    if (chips.length > 0) {
+    if (probing && chips.length === 0) {
       envStrip.hidden = false;
+      envStrip.setAttribute("data-probing", "true");
+      envStrip.innerHTML = `<i class="ks-onb-env-dot" aria-hidden="true"></i><span>${escapeHtml(t("onboarding.envScanning"))}</span>`;
+    } else if (chips.length > 0) {
+      envStrip.hidden = false;
+      envStrip.removeAttribute("data-probing");
       envStrip.innerHTML = [
         `<span>${escapeHtml(t("onboarding.envDetectedPrefix"))}</span>`,
         ...chips.map(
@@ -296,6 +421,7 @@ function renderEnvStripAndTrackHints(probe: AgentEnvironmentProbe | null | undef
       ].join("");
     } else {
       envStrip.hidden = true;
+      envStrip.removeAttribute("data-probing");
       envStrip.innerHTML = "";
     }
   }
@@ -337,11 +463,13 @@ function renderEnvStripAndTrackHints(probe: AgentEnvironmentProbe | null | undef
         : "";
   }
 
+  const localCollapse = document.getElementById("onboarding-local-collapse");
   const localBar = document.getElementById("onboarding-local-detect-bar");
   const localText = document.getElementById("onboarding-local-detect-text");
   if (localBar && localText) {
     if (local) {
       localBar.hidden = false;
+      localCollapse?.setAttribute("data-expanded", "true");
       localText.textContent = tf("onboarding.localDetected", {
         runtime: local.runtimeLabel,
         count: local.models.length,
@@ -349,9 +477,18 @@ function renderEnvStripAndTrackHints(probe: AgentEnvironmentProbe | null | undef
       });
     } else {
       localBar.hidden = true;
+      localCollapse?.setAttribute("data-expanded", "false");
       localText.textContent = "";
     }
   }
+
+  const installedIds = new Set(installedClis.map((c) => c.id));
+  document
+    .querySelectorAll<HTMLElement>("#onboarding-mcp-tabs [data-onboarding-mcp-client]")
+    .forEach((tab) => {
+      const id = tab.dataset.onboardingMcpClient ?? "";
+      tab.setAttribute("data-cli-installed", installedIds.has(id) ? "true" : "false");
+    });
 }
 
 function renderSummaryList(): void {
@@ -433,12 +570,13 @@ function renderSummaryList(): void {
   }
 }
 
-/** Syncs all dynamic attributes, labels, probes, presets, and summaries inside `#ks-first-run-onboarding`. */
+/** Syncs all dynamic attributes, labels, topology, probes, presets, and summaries inside `#ks-first-run-onboarding`. */
 export function renderFirstRunOnboardingUi(): void {
   const root = overlayEl();
   if (!root) return;
 
   root.setAttribute("data-onboarding-step", step);
+  root.setAttribute("data-onboarding-dir", stepDirection);
   root.setAttribute("data-onboarding-active-track", track);
 
   const langBtn = document.getElementById("onboarding-lang-toggle-btn");
@@ -446,11 +584,10 @@ export function renderFirstRunOnboardingUi(): void {
     langBtn.textContent = wb.currentLang === "zh" ? "EN" : "中文";
   }
 
-  const stepOrder: readonly OnboardingStep[] = ["mode", "configure", "ready"];
-  const activeStepIdx = stepOrder.indexOf(step);
+  const activeStepIdx = STEP_ORDER.indexOf(step);
   root.querySelectorAll<HTMLElement>("[data-onboarding-step-nav]").forEach((btn) => {
     const navStep = btn.dataset.onboardingStepNav as OnboardingStep | undefined;
-    const idx = navStep ? stepOrder.indexOf(navStep) : -1;
+    const idx = navStep ? STEP_ORDER.indexOf(navStep) : -1;
     const isActive = navStep === step;
     const isDone = idx >= 0 && idx < activeStepIdx;
     btn.classList.toggle("active", isActive);
@@ -483,14 +620,19 @@ export function renderFirstRunOnboardingUi(): void {
     btn.setAttribute("aria-selected", isActive ? "true" : "false");
   });
 
+  const byokReady = Boolean(wb.SNAP?.byok && isByokReady(wb.SNAP.byok));
+  const mcpReady = mcpStatus.state === "ok" || copiedMcpClient !== null;
+
   const builtinDot = document.getElementById("onboarding-subtab-builtin-dot");
   if (builtinDot) {
-    builtinDot.classList.toggle("is-ready", Boolean(wb.SNAP?.byok && isByokReady(wb.SNAP.byok)));
+    builtinDot.classList.toggle("is-ready", byokReady);
   }
   const mcpDot = document.getElementById("onboarding-subtab-mcp-dot");
   if (mcpDot) {
-    mcpDot.classList.toggle("is-ready", mcpStatus.state === "ok" || copiedMcpClient !== null);
+    mcpDot.classList.toggle("is-ready", mcpReady);
   }
+
+  renderAsideAndTopology(root, effectiveSubtab, byokReady, mcpReady);
 
   const builtinPanel = document.getElementById("onboarding-builtin-panel");
   const mcpPanel = document.getElementById("onboarding-mcp-panel");
@@ -527,6 +669,21 @@ export function renderFirstRunOnboardingUi(): void {
     btn.classList.toggle("active", isActive);
     btn.setAttribute("aria-selected", isActive ? "true" : "false");
   });
+
+  const keyInp = apiKeyInput();
+  if (keyInp) {
+    keyInp.type = apiKeyVisible ? "text" : "password";
+  }
+  const keyToggleBtn = document.getElementById("onboarding-apikey-toggle-btn");
+  if (keyToggleBtn) {
+    keyToggleBtn.setAttribute("aria-pressed", apiKeyVisible ? "true" : "false");
+  }
+  const eyeShow = document.getElementById("onboarding-apikey-eye-show");
+  const eyeHide = document.getElementById("onboarding-apikey-eye-hide");
+  if (eyeShow && eyeHide) {
+    eyeShow.hidden = apiKeyVisible;
+    eyeHide.hidden = !apiKeyVisible;
+  }
 
   const keyHintEl = document.getElementById("onboarding-apikey-hint");
   if (keyHintEl) {
@@ -622,34 +779,41 @@ export function renderFirstRunOnboardingUi(): void {
 }
 
 async function refreshProbeForOnboarding(): Promise<void> {
-  const probe = await probeAgentEnvironment();
-  if (!probe) return;
-  wb.agentEnvProbe = probe;
-  wb.agentEnvProbeProjectRoot =
-    wb.SNAP?.has_active_project === false ? null : (wb.SNAP?.active_project_root ?? "");
-
-  if (!trackManuallyChosen && step === "mode") {
-    track = resolveRecommendedOnboardingTrack(probe);
-    subtab = track === "mcp" ? "mcp" : "builtin";
-  }
-  if (!mcpClientManuallyChosen) {
-    mcpClient = resolveDefaultOnboardingMcpClient(probe);
-  }
-  const local = pickBestLocalRuntime(probe);
-  if (
-    local &&
-    step === "mode" &&
-    fetchedModels.length === 0 &&
-    isLoopbackBaseUrl(baseUrlInput()?.value ?? "")
-  ) {
-    fetchedModels = [...local.models];
-    if (baseUrlInput()) baseUrlInput()!.value = local.baseUrl;
-    if (modelInput() && !wb.SNAP?.byok?.byok_configured) {
-      modelInput()!.value = local.model;
-    }
-    selectedPreset = local.runtimeId === "lmstudio" ? "lmstudio" : "ollama";
-  }
+  probing = true;
   renderFirstRunOnboardingUi();
+  try {
+    const probe = await probeAgentEnvironment();
+    if (!probe) return;
+    wb.agentEnvProbe = probe;
+    wb.agentEnvProbeProjectRoot =
+      wb.SNAP?.has_active_project === false ? null : (wb.SNAP?.active_project_root ?? "");
+
+    recommendedTrack = resolveRecommendedOnboardingTrack(probe);
+    if (!trackManuallyChosen && step === "mode") {
+      track = recommendedTrack;
+      subtab = track === "mcp" ? "mcp" : "builtin";
+    }
+    if (!mcpClientManuallyChosen) {
+      mcpClient = resolveDefaultOnboardingMcpClient(probe);
+    }
+    const local = pickBestLocalRuntime(probe);
+    if (
+      local &&
+      step === "mode" &&
+      fetchedModels.length === 0 &&
+      isLoopbackBaseUrl(baseUrlInput()?.value ?? "")
+    ) {
+      fetchedModels = [...local.models];
+      if (baseUrlInput()) baseUrlInput()!.value = local.baseUrl;
+      if (modelInput() && !wb.SNAP?.byok?.byok_configured) {
+        modelInput()!.value = local.model;
+      }
+      selectedPreset = local.runtimeId === "lmstudio" ? "lmstudio" : "ollama";
+    }
+  } finally {
+    probing = false;
+    renderFirstRunOnboardingUi();
+  }
 }
 
 async function fetchModelsForOnboarding(): Promise<void> {
@@ -802,6 +966,7 @@ async function saveBuiltinAndAdvance(): Promise<void> {
     if (apiKeyInput()) {
       apiKeyInput()!.value = "";
     }
+    apiKeyVisible = false;
 
     if (wb.SNAP?.agent_permission !== agentPermission) {
       const permRes = await callIpcResult("set_agent_permission", { level: agentPermission });
@@ -820,7 +985,8 @@ async function saveBuiltinAndAdvance(): Promise<void> {
     if (track === "both") {
       subtab = "mcp";
     } else {
-      step = "ready";
+      transitionToStep("ready");
+      return;
     }
   } finally {
     busy = false;
@@ -841,7 +1007,7 @@ async function saveMcpAndAdvance(): Promise<void> {
         return;
       }
     }
-    step = "ready";
+    transitionToStep("ready");
   } finally {
     busy = false;
     renderFirstRunOnboardingUi();
@@ -867,39 +1033,76 @@ async function runMcpSelfCheck(): Promise<void> {
   renderFirstRunOnboardingUi();
 }
 
-/** Opens the first-run guided Agent setup overlay (`#ks-first-run-onboarding`). */
+/** Opens the first-run guided Agent setup fullscreen page (`#ks-first-run-onboarding`). */
 export function openFirstRunOnboarding(opts?: OpenFirstRunOnboardingOptions): void {
   const root = overlayEl();
   if (!root) return;
+  if (closeTimer) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
   if (opts?.resetToFirstStep !== false) {
     step = "mode";
+    stepDirection = "forward";
   }
   if (opts?.source === "manual") {
     trackManuallyChosen = false;
     mcpClientManuallyChosen = false;
   }
+  apiKeyVisible = false;
   syncFormFromSnapshot(wb.SNAP);
   isOpen = true;
+  root.removeAttribute("data-closing");
   root.hidden = false;
   root.setAttribute("data-open", "true");
   renderFirstRunOnboardingUi();
   void refreshProbeForOnboarding();
 }
 
-/** Closes the onboarding overlay and optionally writes `"completed"` or `"skipped"` persistence. */
-export function closeFirstRunOnboarding(persistStatus?: "completed" | "skipped"): void {
+/** Closes the fullscreen onboarding page and optionally writes `"completed"` or `"skipped"` persistence. */
+export function closeFirstRunOnboarding(
+  persistStatus?: "completed" | "skipped",
+  opts?: CloseFirstRunOnboardingOptions,
+): void {
+  if (closeTimer) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
   const root = overlayEl();
   if (persistStatus) {
     writeFirstRunOnboardingState(persistStatus, track);
   }
   isOpen = false;
-  if (root) {
-    root.hidden = true;
-    root.setAttribute("data-open", "false");
+  apiKeyVisible = false;
+  if (apiKeyInput()) {
+    apiKeyInput()!.type = "password";
   }
+  if (!root) return;
+  root.setAttribute("data-open", "false");
+
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  if (opts?.immediate || reducedMotion) {
+    root.removeAttribute("data-closing");
+    root.hidden = true;
+    return;
+  }
+
+  root.setAttribute("data-closing", "true");
+  closeTimer = setTimeout(() => {
+    closeTimer = null;
+    const el = overlayEl();
+    if (!isOpen && el) {
+      el.hidden = true;
+      el.removeAttribute("data-closing");
+    }
+  }, CLOSE_DISSOLVE_MS);
 }
 
-/** Dismisses the overlay as `"skipped"` when open; returns `false` if already closed. */
+/** Dismisses the page as `"skipped"` when open; returns `false` if already closed. */
 export function dismissFirstRunOnboarding(): boolean {
   if (!isOpen) return false;
   closeFirstRunOnboarding("skipped");
@@ -917,7 +1120,7 @@ export function maybeAutoOpenFirstRunOnboarding(snap: RuntimeSnapshot | null | u
   }
 }
 
-/** Wires DOM event handlers inside `#ks-first-run-onboarding`. */
+/** Wires DOM event handlers and keyboard ergonomics inside `#ks-first-run-onboarding`. */
 export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): void {
   deps = nextDeps;
   const root = overlayEl();
@@ -943,9 +1146,8 @@ export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): v
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const target = btn.dataset.onboardingStepNav as OnboardingStep | undefined;
-      if (!target) return;
-      step = target;
-      renderFirstRunOnboardingUi();
+      if (!target || target === step) return;
+      transitionToStep(target);
     });
   });
 
@@ -959,13 +1161,21 @@ export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): v
       subtab = nextTrack === "mcp" ? "mcp" : "builtin";
       renderFirstRunOnboardingUi();
     });
+    card.addEventListener("dblclick", (ev) => {
+      ev.stopPropagation();
+      const nextTrack = card.dataset.onboardingTrack as OnboardingAgentTrack | undefined;
+      if (!nextTrack) return;
+      track = nextTrack;
+      trackManuallyChosen = true;
+      subtab = nextTrack === "mcp" ? "mcp" : "builtin";
+      transitionToStep("configure");
+    });
   });
 
   document.getElementById("onboarding-step1-next-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    step = "configure";
     subtab = track === "mcp" ? "mcp" : "builtin";
-    renderFirstRunOnboardingUi();
+    transitionToStep("configure");
   });
 
   root.querySelectorAll<HTMLElement>("[data-onboarding-subtab]").forEach((btn) => {
@@ -991,6 +1201,13 @@ export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): v
       ev.stopPropagation();
       applyProviderProtocol(normalizePiProvider(btn.dataset.onboardingProvider));
     });
+  });
+
+  document.getElementById("onboarding-apikey-toggle-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    apiKeyVisible = !apiKeyVisible;
+    renderFirstRunOnboardingUi();
+    apiKeyInput()?.focus();
   });
 
   document.getElementById("onboarding-apply-local-btn")?.addEventListener("click", (ev) => {
@@ -1044,7 +1261,7 @@ export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): v
   });
   document.getElementById("onboarding-open-full-byok-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    closeFirstRunOnboarding("skipped");
+    closeFirstRunOnboarding("skipped", { immediate: true });
     deps.onOpenFullByokSettings?.();
   });
 
@@ -1106,10 +1323,10 @@ export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): v
     ev.stopPropagation();
     if (track === "both" && subtab === "mcp") {
       subtab = "builtin";
+      renderFirstRunOnboardingUi();
     } else {
-      step = "mode";
+      transitionToStep("mode");
     }
-    renderFirstRunOnboardingUi();
   });
 
   document.getElementById("onboarding-step2-primary-btn")?.addEventListener("click", (ev) => {
@@ -1125,8 +1342,7 @@ export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): v
 
   document.getElementById("onboarding-step3-back-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    step = "configure";
-    renderFirstRunOnboardingUi();
+    transitionToStep("configure");
   });
 
   document.getElementById("onboarding-finish-btn")?.addEventListener("click", (ev) => {
@@ -1140,8 +1356,52 @@ export function wireFirstRunOnboarding(nextDeps: FirstRunOnboardingDeps = {}): v
 
   document.getElementById("onboarding-finish-open-project-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    closeFirstRunOnboarding("completed");
+    closeFirstRunOnboarding("completed", { immediate: true });
     deps.onOpenCreateProject?.();
+  });
+
+  root.addEventListener("keydown", (ev) => {
+    if (!isOpen || ev.defaultPrevented) return;
+    const targetEl = ev.target as HTMLElement | null;
+    const inField = Boolean(targetEl?.closest?.("input, textarea, select"));
+
+    if (step === "mode" && !inField) {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
+        ev.preventDefault();
+        const nextIdx = (TRACK_ORDER.indexOf(track) + 1) % TRACK_ORDER.length;
+        track = TRACK_ORDER[nextIdx]!;
+        trackManuallyChosen = true;
+        subtab = track === "mcp" ? "mcp" : "builtin";
+        renderFirstRunOnboardingUi();
+        return;
+      }
+      if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        const nextIdx = (TRACK_ORDER.indexOf(track) - 1 + TRACK_ORDER.length) % TRACK_ORDER.length;
+        track = TRACK_ORDER[nextIdx]!;
+        trackManuallyChosen = true;
+        subtab = track === "mcp" ? "mcp" : "builtin";
+        renderFirstRunOnboardingUi();
+        return;
+      }
+      if (ev.key === "Enter" && !targetEl?.closest?.("button")) {
+        ev.preventDefault();
+        subtab = track === "mcp" ? "mcp" : "builtin";
+        transitionToStep("configure");
+        return;
+      }
+    }
+
+    if (step === "configure" && (ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+      ev.preventDefault();
+      const effectiveSubtab: OnboardingConfigureSubtab =
+        track === "mcp" ? "mcp" : track === "builtin" ? "builtin" : subtab;
+      if (effectiveSubtab === "builtin") {
+        void saveBuiltinAndAdvance();
+      } else {
+        void saveMcpAndAdvance();
+      }
+    }
   });
 }
 
@@ -1151,11 +1411,17 @@ export function resetFirstRunOnboardingRuntimeForTest(): void {
     clearTimeout(copyFlashTimer);
     copyFlashTimer = null;
   }
+  if (closeTimer) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
   deps = {};
   isOpen = false;
   hasEvaluatedAutoOpen = false;
   step = "mode";
+  stepDirection = "forward";
   track = "builtin";
+  recommendedTrack = "builtin";
   trackManuallyChosen = false;
   subtab = "builtin";
   provider = "openai-compatible";
@@ -1168,5 +1434,7 @@ export function resetFirstRunOnboardingRuntimeForTest(): void {
   byokStatus = { state: "idle", text: "" };
   mcpStatus = { state: "idle", text: "" };
   copiedMcpClient = null;
+  probing = false;
+  apiKeyVisible = false;
   busy = false;
 }

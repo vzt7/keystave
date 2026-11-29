@@ -394,31 +394,45 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   maybeAutoOpenFirstRunOnboarding(snap);
 
   const overlay = byId("ks-first-run-onboarding");
+  expect(overlay.getAttribute("data-onboarding-layout")).toBe("fullscreen-editorial");
+  expect(overlay.getAttribute("role")).toBe("region");
   expect(overlay.hidden).toBe(false);
   expect(overlay.getAttribute("data-open")).toBe("true");
+  expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
+  expect(byId("onboarding-step-counter").textContent).toBe("01 / 03");
 
   await vi.waitFor(() => {
     expect(byId("onboarding-env-strip").hidden).toBe(false);
+    expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
   });
 
-  // Skip via topbar skip button -> persists "skipped" and closes.
+  // Skip via topbar skip button -> triggers exit dissolve immediately, then hides after 200ms.
   byId("onboarding-skip-btn").click();
-  expect(overlay.hidden).toBe(true);
   expect(overlay.getAttribute("data-open")).toBe("false");
+  expect(overlay.getAttribute("data-closing")).toBe("true");
   expect(readFirstRunOnboardingState()?.status).toBe("skipped");
+
+  await vi.waitFor(() => {
+    expect(overlay.hidden).toBe(true);
+  });
 
   // Re-evaluating snapshot does not auto-reopen.
   maybeAutoOpenFirstRunOnboarding(snap);
   expect(overlay.hidden).toBe(true);
 
-  // Manual open works even after skipping.
+  // Manual open works even after skipping; reopening mid-close cancels pending hide timer.
   openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
   expect(overlay.hidden).toBe(false);
   expect(dismissFirstRunOnboarding()).toBe(true);
-  expect(overlay.hidden).toBe(true);
+  expect(overlay.getAttribute("data-open")).toBe("false");
+  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  expect(overlay.hidden).toBe(false);
+  expect(overlay.hasAttribute("data-closing")).toBe(false);
+  await new Promise((r) => setTimeout(r, 230));
+  expect(overlay.hidden).toBe(false);
 });
 
-test("step 1 -> step 2 built-in validation, BYOK + permission save, and step 3 finish", async () => {
+test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK save, and step 3 finish", async () => {
   const onOpenCreateProject = vi.fn();
   wireFirstRunOnboarding({
     onSwitchLanguage: (lang) => {
@@ -435,22 +449,45 @@ test("step 1 -> step 2 built-in validation, BYOK + permission save, and step 3 f
 
   const overlay = byId("ks-first-run-onboarding");
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+  expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
+  expect(byId("onboarding-step-counter").textContent).toBe("02 / 03");
 
-  // Select DeepSeek preset without API key -> validation blocks advance and shows error.
+  // Navigating back flips direction to "backward", then forward flips back to "forward".
+  byId("onboarding-step2-back-btn").click();
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("mode");
+  expect(overlay.getAttribute("data-onboarding-dir")).toBe("backward");
+  byId("onboarding-step1-next-btn").click();
+  expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
+
+  // Select DeepSeek preset -> updates live topology readout & blocks save without API key.
   document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')?.click();
   expect(byId<HTMLInputElement>("onboarding-byok-baseurl").value).toBe("https://api.deepseek.com/v1");
+  expect(byId("onboarding-topo-builtin-meta").textContent).toBe("deepseek-chat");
   byId("onboarding-step2-primary-btn").click();
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(byId("onboarding-byok-status").getAttribute("data-state")).toBe("error");
 
+  // Toggle API key visibility eye button cleanly swaps password <-> text.
+  const apiKeyEl = byId<HTMLInputElement>("onboarding-byok-apikey");
+  const eyeBtn = byId("onboarding-apikey-toggle-btn");
+  expect(apiKeyEl.type).toBe("password");
+  eyeBtn.click();
+  expect(apiKeyEl.type).toBe("text");
+  expect(eyeBtn.getAttribute("aria-pressed")).toBe("true");
+  eyeBtn.click();
+  expect(apiKeyEl.type).toBe("password");
+
   // Enter API key + choose confirm_writes permission -> save sends IPC, clears input, advances to ready.
-  byId<HTMLInputElement>("onboarding-byok-apikey").value = "sk-deepseek-secret-1234";
+  apiKeyEl.value = "sk-deepseek-secret-1234";
   document.querySelector<HTMLElement>('[data-onboarding-agent-perm="confirm_writes"]')?.click();
+  expect(byId("onboarding-topo-perm-meta").textContent).toContain("写入前确认");
   byId("onboarding-step2-primary-btn").click();
 
   await vi.waitFor(() => {
     expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
   });
+  expect(byId("onboarding-step-counter").textContent).toBe("03 / 03");
+  expect(byId("onboarding-visual-stage").getAttribute("data-byok-ready")).toBe("true");
 
   const byokCall = ipcCalls.find((c) => c.command === "configure_byok_provider");
   expect(byokCall?.payload).toMatchObject({
@@ -468,12 +505,13 @@ test("step 1 -> step 2 built-in validation, BYOK + permission save, and step 3 f
   // Password field is cleared after saving, and localStorage contains no secrets.
   expect(byId<HTMLInputElement>("onboarding-byok-apikey").value).toBe("");
 
-  // Toggle language live -> switches to EN.
+  // Toggle language live -> switches to EN including aside editorial copy.
   byId("onboarding-lang-toggle-btn").click();
   expect(wb.currentLang).toBe("en");
   expect(byId("onboarding-lang-toggle-btn").textContent).toBe("中文");
+  expect(byId("onboarding-aside-headline").textContent).toBe("Your local reasoning engine is armed");
 
-  // Finish & open project button persists completed (without secrets) and opens project modal callback.
+  // Finish & open project button persists completed (without secrets) and closes immediately to open modal.
   byId("onboarding-finish-open-project-btn").click();
   expect(overlay.hidden).toBe(true);
   expect(readFirstRunOnboardingState()?.status).toBe("completed");
@@ -481,7 +519,7 @@ test("step 1 -> step 2 built-in validation, BYOK + permission save, and step 3 f
   expect(onOpenCreateProject).toHaveBeenCalledTimes(1);
 });
 
-test("both track walks built-in -> MCP subtab, client snippet copy, self-check, and MCP permission", async () => {
+test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy, self-check, and MCP permission", async () => {
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -490,6 +528,14 @@ test("both track walks built-in -> MCP subtab, client snippet copy, self-check, 
 
   wireFirstRunOnboarding();
   openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+
+  await vi.waitFor(() => {
+    expect(
+      document
+        .querySelector<HTMLElement>('[data-onboarding-mcp-client="claude_code"]')
+        ?.getAttribute("data-cli-installed"),
+    ).toBe("true");
+  });
 
   document.querySelector<HTMLElement>('[data-onboarding-track="both"]')?.click();
   byId("onboarding-step1-next-btn").click();
@@ -504,8 +550,9 @@ test("both track walks built-in -> MCP subtab, client snippet copy, self-check, 
   });
   expect(byId("onboarding-mcp-panel").hidden).toBe(false);
 
-  // Switch client tab to Cursor, copy snippet, run self-check, pick confirm_writes, and continue.
+  // Switch client tab to Cursor, update topology readout, copy snippet, run self-check, pick confirm_writes.
   document.querySelector<HTMLElement>('[data-onboarding-mcp-client="cursor"]')?.click();
+  expect(byId("onboarding-topo-mcp-meta").textContent).toBe("Cursor");
   expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
   byId("onboarding-copy-mcp-btn").click();
   await vi.waitFor(() => {
@@ -516,6 +563,7 @@ test("both track walks built-in -> MCP subtab, client snippet copy, self-check, 
   await vi.waitFor(() => {
     expect(byId("onboarding-mcp-status").getAttribute("data-state")).toBe("ok");
   });
+  expect(byId("onboarding-visual-stage").getAttribute("data-mcp-ready")).toBe("true");
 
   document.querySelector<HTMLElement>('[data-onboarding-mcp-perm="confirm_writes"]')?.click();
   byId("onboarding-step2-primary-btn").click();

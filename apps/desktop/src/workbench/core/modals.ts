@@ -143,6 +143,9 @@ export function isModalOpen(): boolean {
   if (wb.actionConfirmModalState.isOpen) return true;
   if (pluginModalStore.getState().modals.length > 0) return true;
   if (typeof document === "undefined") return false;
+  if (document.getElementById("ks-first-run-onboarding")?.getAttribute("data-open") === "true") {
+    return true;
+  }
   if (document.querySelector(".ks-modal-backdrop.open")) return true;
   return (
     document.querySelector(

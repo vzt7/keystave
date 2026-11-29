@@ -1,4 +1,5 @@
 import { hideSidebarHoverTooltip, showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { wb } from "../core/state.ts";
 import { applyLanguage } from "../language.ts";
 import { getAppUpdatePhase, syncAppUpdateSettingsDom } from "./appUpdater.ts";
@@ -40,6 +41,10 @@ export function wireSettingsModal(): void {
       }
     });
   }
+  document.getElementById("settings-open-onboarding-btn")?.addEventListener("click", () => {
+    settingsModal?.classList.remove("open");
+    hooks.openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
 }
 
 export function wireLanguageSelect(): void {

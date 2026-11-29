@@ -34,6 +34,12 @@ export interface WorkbenchHooks {
   openNodeInspector(opts: OpenNodeInspectorOptions): void;
   /** Closes open legacy menus and popovers before opening a Base UI plugin dialog. */
   closeHostPopups(): void;
+  /** Opens the first-run guided Agent onboarding overlay. */
+  openFirstRunOnboarding(opts?: { resetToFirstStep?: boolean; source?: "auto" | "manual" }): void;
+  /** Dismisses the first-run guided Agent onboarding overlay as skipped if open. */
+  dismissFirstRunOnboarding(): boolean;
+  /** Refreshes dynamic text/state inside the first-run onboarding overlay (e.g. on language switch). */
+  renderFirstRunOnboardingUi(): void;
 }
 
 export const hooks: WorkbenchHooks = {
@@ -47,6 +53,9 @@ export const hooks: WorkbenchHooks = {
   extractSourceViaAgent: async () => {},
   openNodeInspector: () => {},
   closeHostPopups: () => {},
+  openFirstRunOnboarding: () => {},
+  dismissFirstRunOnboarding: () => false,
+  renderFirstRunOnboardingUi: () => {},
 };
 
 /**

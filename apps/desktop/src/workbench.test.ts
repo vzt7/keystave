@@ -11399,3 +11399,61 @@ test("WorkbenchState partitions every field into exactly one domain view with li
   fresh.agent.agentUnreadActivity = 3;
   assert.equal(fresh.agentUnreadActivity, 3);
 });
+
+test("first-run guided Agent setup overlay contracts hold across index.html, CSS, and pure model", async () => {
+  assert.ok(INDEX_HTML.includes('id="ks-first-run-onboarding"'));
+  assert.ok(INDEX_HTML.includes('id="onboarding-skip-btn"'));
+  assert.ok(INDEX_HTML.includes('id="onboarding-step1-skip-btn"'));
+  assert.ok(INDEX_HTML.includes('id="onboarding-step2-skip-btn"'));
+  assert.ok(INDEX_HTML.includes('id="empty-workspace-agent-setup-btn"'));
+  assert.ok(INDEX_HTML.includes('id="settings-open-onboarding-btn"'));
+  assert.ok(INDEX_HTML.includes('data-onboarding-copy-mcp="true"'));
+  assert.equal(
+    INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length,
+    2,
+    "onboarding overlay must not alter existing data-copy-mcp='rules' triggers",
+  );
+  assert.doesNotMatch(
+    WORKBENCH_CSS.slice(WORKBENCH_CSS.indexOf(".ks-onboarding-overlay")),
+    /gradient\(|border-left:\s*[2-9]px/,
+    "onboarding styles follow zero-gradient and zero-left-border-highlight rules",
+  );
+
+  const { shouldAutoOpenFirstRunOnboarding } = await import("./browserEntry.ts");
+  assert.equal(
+    shouldAutoOpenFirstRunOnboarding({
+      snap: {
+        has_active_project: false,
+        projects: [],
+        byok: { effective_config: { enabled: false }, byok_configured: false },
+        system_tray: {
+          tray_icon_visible: false,
+          runtime_mode: "workbench",
+          window_visible: true,
+          gpu_rendering_suspended: false,
+          builtin_mcp_active: true,
+          builtin_mcp_stdio_cmd: "keystave mcp",
+          builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
+          mcp_call_count: 0,
+          last_mcp_tool: null,
+          last_mcp_agent: null,
+        },
+      },
+      persisted: null,
+      alreadyEvaluated: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAutoOpenFirstRunOnboarding({
+      snap: {
+        has_active_project: false,
+        projects: [],
+        byok: { effective_config: { enabled: false }, byok_configured: false },
+      },
+      persisted: { status: "skipped", updatedAt: 1234 },
+      alreadyEvaluated: false,
+    }),
+    false,
+  );
+});

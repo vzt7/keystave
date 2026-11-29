@@ -1,0 +1,529 @@
+// First-run guided Agent setup model & DOM flow tests (`#ks-first-run-onboarding`).
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { wb } from "../core/state.ts";
+import type { AgentEnvironmentProbe, RuntimeSnapshot } from "../core/types.ts";
+import { applyLanguage } from "../language.ts";
+import {
+  dismissFirstRunOnboarding,
+  maybeAutoOpenFirstRunOnboarding,
+  openFirstRunOnboarding,
+  renderFirstRunOnboardingUi,
+  resetFirstRunOnboardingRuntimeForTest,
+  wireFirstRunOnboarding,
+} from "./firstRunOnboarding.ts";
+import {
+  FIRST_RUN_ONBOARDING_STORAGE_KEY,
+  readFirstRunOnboardingState,
+  resolveDefaultOnboardingMcpClient,
+  resolveRecommendedOnboardingTrack,
+  shouldAutoOpenFirstRunOnboarding,
+  validateOnboardingBuiltinForm,
+  writeFirstRunOnboardingState,
+} from "./firstRunOnboardingModel.ts";
+
+const INDEX_HTML = readFileSync(path.resolve(__dirname, "../../../index.html"), "utf8");
+const BODY_HTML = INDEX_HTML.slice(
+  INDEX_HTML.indexOf("<body>") + "<body>".length,
+  INDEX_HTML.lastIndexOf("<script"),
+);
+
+interface DispatchCall {
+  command: string;
+  payload: Record<string, unknown>;
+}
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    key: (i: number) => [...map.keys()][i] ?? null,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+}
+
+function makeFreshSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot {
+  return {
+    has_active_project: false,
+    active_project_id: "",
+    active_project_root: "",
+    projects: [],
+    active_dimension: "3d",
+    active_theme_id: "cosmos",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "",
+    active_file_content: "",
+    vault_files: [],
+    entity_names: [],
+    agent_permission: "confirm_risky",
+    mcp_permission: "allow_writes",
+    byok: {
+      byok_configured: false,
+      global_config: {
+        enabled: false,
+        provider: "ollama",
+        model: "qwen2.5:14b",
+        models: ["qwen2.5:14b"],
+        base_url: "http://127.0.0.1:11434/v1",
+        api_key_set: false,
+        api_key_env: "",
+      },
+      project_override_enabled: false,
+      project_config: {
+        enabled: false,
+        provider: "ollama",
+        model: "qwen2.5:14b",
+        models: ["qwen2.5:14b"],
+        base_url: "http://127.0.0.1:11434/v1",
+        api_key_set: false,
+        api_key_env: "",
+      },
+      effective_config: {
+        enabled: false,
+        provider: "ollama",
+        model: "qwen2.5:14b",
+        models: ["qwen2.5:14b"],
+        base_url: "http://127.0.0.1:11434/v1",
+        api_key_set: false,
+        api_key_env: "",
+      },
+      api_key_env_present: false,
+    },
+    system_tray: {
+      tray_icon_visible: false,
+      runtime_mode: "workbench",
+      window_visible: true,
+      gpu_rendering_suspended: false,
+      builtin_mcp_active: true,
+      builtin_mcp_stdio_cmd: "keystave mcp",
+      builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
+      mcp_call_count: 0,
+      last_mcp_tool: null,
+      last_mcp_agent: null,
+    },
+    overview: {
+      total_cases: 0,
+      active_nodes: 0,
+      falsified_nodes: 0,
+      stale_nodes: 0,
+      total_edges: 0,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [],
+    },
+    latest_frame: {
+      frame_time_micros: 100,
+      node_count: 0,
+      edge_count: 0,
+      active_visible_nodes_at_scrubber: 0,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+    scene: { nodes: [], edges: [] },
+    ...overrides,
+  };
+}
+
+function byId<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} missing`);
+  return el as T;
+}
+
+const ipcCalls: DispatchCall[] = [];
+let mockProbe: AgentEnvironmentProbe = {
+  local_runtimes: [],
+  env_keys: [],
+  keystave_cli_installed: true,
+  external_clients: [],
+  project_rule_files: [],
+};
+
+beforeEach(() => {
+  ipcCalls.length = 0;
+  mockProbe = {
+    local_runtimes: [
+      {
+        id: "ollama",
+        label: "Ollama",
+        base_url: "http://127.0.0.1:11434/v1",
+        reachable: true,
+        models: ["qwen2.5:14b", "deepseek-r1:14b"],
+      },
+    ],
+    env_keys: [],
+    keystave_cli_installed: true,
+    external_clients: [
+      { id: "claude_code", label: "Claude Code", installed: true },
+      { id: "cursor", label: "Cursor", installed: false },
+    ],
+    project_rule_files: [],
+  };
+  document.body.innerHTML = BODY_HTML;
+  window.localStorage.clear();
+  resetFirstRunOnboardingRuntimeForTest();
+  wb.SNAP = makeFreshSnapshot();
+  wb.currentLang = "zh";
+  wb.agentEnvProbe = null;
+  wb.agentEnvProbeProjectRoot = null;
+
+  (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "probe_agent_environment") {
+          return mockProbe;
+        }
+        if (cmd === "byok_list_models") {
+          return ["deepseek-chat", "deepseek-reasoner"];
+        }
+        if (cmd === "byok_test_connection") {
+          return { ok: true, status: 200, latency_ms: 42, message: "ok" };
+        }
+        if (cmd === "dispatch_ipc") {
+          const command = String(args.command ?? "");
+          const payload = (args.payload ?? {}) as Record<string, unknown>;
+          ipcCalls.push({ command, payload });
+          if (command === "configure_byok_provider") {
+            const nextSnap = makeFreshSnapshot({
+              byok: {
+                byok_configured: Boolean(payload.enabled ?? true),
+                global_config: {
+                  enabled: Boolean(payload.enabled ?? true),
+                  provider: String(payload.provider ?? "openai-compatible"),
+                  model: String(payload.model ?? "qwen2.5:14b"),
+                  models: (payload.models as string[] | undefined) ?? [String(payload.model ?? "qwen2.5:14b")],
+                  base_url: String(payload.base_url ?? "http://127.0.0.1:11434/v1"),
+                  api_key_set: Boolean(payload.api_key),
+                  api_key_hint: payload.api_key ? "••••1234" : undefined,
+                  api_key_env: "",
+                },
+                project_override_enabled: false,
+                project_config: {
+                  enabled: false,
+                  provider: "ollama",
+                  model: "qwen2.5:14b",
+                  models: ["qwen2.5:14b"],
+                  base_url: "http://127.0.0.1:11434/v1",
+                  api_key_set: false,
+                  api_key_env: "",
+                },
+                effective_config: {
+                  enabled: Boolean(payload.enabled ?? true),
+                  provider: String(payload.provider ?? "openai-compatible"),
+                  model: String(payload.model ?? "qwen2.5:14b"),
+                  models: (payload.models as string[] | undefined) ?? [String(payload.model ?? "qwen2.5:14b")],
+                  base_url: String(payload.base_url ?? "http://127.0.0.1:11434/v1"),
+                  api_key_set: Boolean(payload.api_key),
+                  api_key_hint: payload.api_key ? "••••1234" : undefined,
+                  api_key_env: "",
+                },
+                api_key_env_present: false,
+              },
+            });
+            wb.SNAP = nextSnap;
+            return { snapshot: nextSnap, result: null, error: null };
+          }
+          if (command === "set_agent_permission") {
+            const nextSnap = makeFreshSnapshot({
+              ...wb.SNAP,
+              agent_permission: String(payload.level ?? "confirm_risky"),
+            });
+            wb.SNAP = nextSnap;
+            return { snapshot: nextSnap, result: null, error: null };
+          }
+          if (command === "set_mcp_permission") {
+            const nextSnap = makeFreshSnapshot({
+              ...wb.SNAP,
+              mcp_permission: String(payload.level ?? "allow_writes"),
+            });
+            wb.SNAP = nextSnap;
+            return { snapshot: nextSnap, result: null, error: null };
+          }
+          if (command === "dispatch_builtin_mcp_rpc") {
+            return {
+              snapshot_omitted: true,
+              result: { result: { tools: [{ name: "keystave_recall" }, { name: "keystave_upsert" }] } },
+              error: null,
+            };
+          }
+          return { snapshot_omitted: true, result: null, error: null };
+        }
+        return null;
+      },
+    },
+  };
+});
+
+afterEach(() => {
+  delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+  resetFirstRunOnboardingRuntimeForTest();
+});
+
+test("pure first-run onboarding gating, storage, recommendations, and validation", () => {
+  const storage = createMemoryStorage();
+  expect(readFirstRunOnboardingState(storage)).toBeNull();
+  writeFirstRunOnboardingState("skipped", "mcp", storage);
+  expect(readFirstRunOnboardingState(storage)).toMatchObject({ status: "skipped", track: "mcp" });
+
+  // Corrupted storage falls back safely to null.
+  storage.setItem(FIRST_RUN_ONBOARDING_STORAGE_KEY, "{not-json");
+  expect(readFirstRunOnboardingState(storage)).toBeNull();
+
+  const fresh = makeFreshSnapshot();
+  expect(shouldAutoOpenFirstRunOnboarding({ snap: fresh, persisted: null, alreadyEvaluated: false })).toBe(true);
+  expect(shouldAutoOpenFirstRunOnboarding({ snap: fresh, persisted: null, alreadyEvaluated: true })).toBe(false);
+  expect(
+    shouldAutoOpenFirstRunOnboarding({
+      snap: fresh,
+      persisted: { status: "skipped", updatedAt: 1 },
+      alreadyEvaluated: false,
+    }),
+  ).toBe(false);
+  expect(
+    shouldAutoOpenFirstRunOnboarding({
+      snap: makeFreshSnapshot({ has_active_project: true }),
+      persisted: null,
+      alreadyEvaluated: false,
+    }),
+  ).toBe(false);
+  expect(
+    shouldAutoOpenFirstRunOnboarding({
+      snap: makeFreshSnapshot({
+        projects: [
+          {
+            project_id: "p1",
+            name: "Existing",
+            mode: "universal_core",
+            description: "",
+            case_count: 1,
+            node_count: 1,
+            edge_count: 0,
+          },
+        ],
+      }),
+      persisted: null,
+      alreadyEvaluated: false,
+    }),
+  ).toBe(false);
+  expect(
+    shouldAutoOpenFirstRunOnboarding({
+      snap: makeFreshSnapshot({
+        byok: {
+          byok_configured: true,
+          global_config: { enabled: true, provider: "openai", model: "gpt-4.1", base_url: "https://api.openai.com/v1", api_key_env: "" },
+          project_override_enabled: false,
+          project_config: { enabled: false, provider: "ollama", model: "qwen2.5:14b", base_url: "http://127.0.0.1:11434/v1", api_key_env: "" },
+          effective_config: { enabled: true, provider: "openai", model: "gpt-4.1", base_url: "https://api.openai.com/v1", api_key_env: "" },
+          api_key_env_present: false,
+        },
+      }),
+      persisted: null,
+      alreadyEvaluated: false,
+    }),
+  ).toBe(false);
+  expect(
+    shouldAutoOpenFirstRunOnboarding({
+      snap: makeFreshSnapshot({
+        system_tray: {
+          ...makeFreshSnapshot().system_tray!,
+          mcp_call_count: 2,
+        },
+      }),
+      persisted: null,
+      alreadyEvaluated: false,
+    }),
+  ).toBe(false);
+
+  expect(
+    resolveRecommendedOnboardingTrack({
+      local_runtimes: [{ id: "ollama", label: "Ollama", base_url: "http://127.0.0.1:11434/v1", reachable: true, models: ["qwen2.5:14b"] }],
+      env_keys: [],
+      keystave_cli_installed: true,
+      external_clients: [{ id: "claude_code", label: "Claude Code", installed: true }],
+      project_rule_files: [],
+    }),
+  ).toBe("both");
+  expect(
+    resolveDefaultOnboardingMcpClient({
+      local_runtimes: [],
+      env_keys: [],
+      keystave_cli_installed: true,
+      external_clients: [
+        { id: "claude_code", label: "Claude Code", installed: false },
+        { id: "cursor", label: "Cursor", installed: true },
+      ],
+      project_rule_files: [],
+    }),
+  ).toBe("cursor");
+
+  expect(
+    validateOnboardingBuiltinForm({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4.1",
+      apiKey: "",
+      lang: "zh",
+    }).ok,
+  ).toBe(false);
+  expect(
+    validateOnboardingBuiltinForm({
+      provider: "openai-compatible",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen2.5:14b",
+      apiKey: "",
+      lang: "zh",
+    }).ok,
+  ).toBe(true);
+});
+
+test("auto-opens on fresh install and can be skipped and reopened manually", async () => {
+  wireFirstRunOnboarding();
+  const snap = makeFreshSnapshot();
+  maybeAutoOpenFirstRunOnboarding(snap);
+
+  const overlay = byId("ks-first-run-onboarding");
+  expect(overlay.hidden).toBe(false);
+  expect(overlay.getAttribute("data-open")).toBe("true");
+
+  await vi.waitFor(() => {
+    expect(byId("onboarding-env-strip").hidden).toBe(false);
+  });
+
+  // Skip via topbar skip button -> persists "skipped" and closes.
+  byId("onboarding-skip-btn").click();
+  expect(overlay.hidden).toBe(true);
+  expect(overlay.getAttribute("data-open")).toBe("false");
+  expect(readFirstRunOnboardingState()?.status).toBe("skipped");
+
+  // Re-evaluating snapshot does not auto-reopen.
+  maybeAutoOpenFirstRunOnboarding(snap);
+  expect(overlay.hidden).toBe(true);
+
+  // Manual open works even after skipping.
+  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  expect(overlay.hidden).toBe(false);
+  expect(dismissFirstRunOnboarding()).toBe(true);
+  expect(overlay.hidden).toBe(true);
+});
+
+test("step 1 -> step 2 built-in validation, BYOK + permission save, and step 3 finish", async () => {
+  const onOpenCreateProject = vi.fn();
+  wireFirstRunOnboarding({
+    onSwitchLanguage: (lang) => {
+      applyLanguage(lang);
+      renderFirstRunOnboardingUi();
+    },
+    onOpenCreateProject,
+  });
+
+  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  // Choose Built-in track explicitly -> Continue
+  document.querySelector<HTMLElement>('[data-onboarding-track="builtin"]')?.click();
+  byId("onboarding-step1-next-btn").click();
+
+  const overlay = byId("ks-first-run-onboarding");
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+
+  // Select DeepSeek preset without API key -> validation blocks advance and shows error.
+  document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')?.click();
+  expect(byId<HTMLInputElement>("onboarding-byok-baseurl").value).toBe("https://api.deepseek.com/v1");
+  byId("onboarding-step2-primary-btn").click();
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+  expect(byId("onboarding-byok-status").getAttribute("data-state")).toBe("error");
+
+  // Enter API key + choose confirm_writes permission -> save sends IPC, clears input, advances to ready.
+  byId<HTMLInputElement>("onboarding-byok-apikey").value = "sk-deepseek-secret-1234";
+  document.querySelector<HTMLElement>('[data-onboarding-agent-perm="confirm_writes"]')?.click();
+  byId("onboarding-step2-primary-btn").click();
+
+  await vi.waitFor(() => {
+    expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
+  });
+
+  const byokCall = ipcCalls.find((c) => c.command === "configure_byok_provider");
+  expect(byokCall?.payload).toMatchObject({
+    scope: "global",
+    enabled: true,
+    override_global: false,
+    provider: "openai-compatible",
+    model: "deepseek-chat",
+    base_url: "https://api.deepseek.com/v1",
+    api_key: "sk-deepseek-secret-1234",
+  });
+  const permCall = ipcCalls.find((c) => c.command === "set_agent_permission");
+  expect(permCall?.payload).toEqual({ level: "confirm_writes" });
+
+  // Password field is cleared after saving, and localStorage contains no secrets.
+  expect(byId<HTMLInputElement>("onboarding-byok-apikey").value).toBe("");
+
+  // Toggle language live -> switches to EN.
+  byId("onboarding-lang-toggle-btn").click();
+  expect(wb.currentLang).toBe("en");
+  expect(byId("onboarding-lang-toggle-btn").textContent).toBe("中文");
+
+  // Finish & open project button persists completed (without secrets) and opens project modal callback.
+  byId("onboarding-finish-open-project-btn").click();
+  expect(overlay.hidden).toBe(true);
+  expect(readFirstRunOnboardingState()?.status).toBe("completed");
+  expect(window.localStorage.getItem(FIRST_RUN_ONBOARDING_STORAGE_KEY)).not.toContain("sk-deepseek");
+  expect(onOpenCreateProject).toHaveBeenCalledTimes(1);
+});
+
+test("both track walks built-in -> MCP subtab, client snippet copy, self-check, and MCP permission", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+
+  wireFirstRunOnboarding();
+  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+
+  document.querySelector<HTMLElement>('[data-onboarding-track="both"]')?.click();
+  byId("onboarding-step1-next-btn").click();
+  expect(byId("onboarding-config-subtabs").hidden).toBe(false);
+
+  // Built-in local Ollama saves without API key and switches subtab to MCP.
+  document.querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')?.click();
+  byId("onboarding-step2-primary-btn").click();
+
+  await vi.waitFor(() => {
+    expect(byId("onboarding-config-subtabs").getAttribute("data-active-onb-subtab")).toBe("mcp");
+  });
+  expect(byId("onboarding-mcp-panel").hidden).toBe(false);
+
+  // Switch client tab to Cursor, copy snippet, run self-check, pick confirm_writes, and continue.
+  document.querySelector<HTMLElement>('[data-onboarding-mcp-client="cursor"]')?.click();
+  expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
+  byId("onboarding-copy-mcp-btn").click();
+  await vi.waitFor(() => {
+    expect(writeText).toHaveBeenCalledTimes(1);
+  });
+
+  byId("onboarding-mcp-selfcheck-btn").click();
+  await vi.waitFor(() => {
+    expect(byId("onboarding-mcp-status").getAttribute("data-state")).toBe("ok");
+  });
+
+  document.querySelector<HTMLElement>('[data-onboarding-mcp-perm="confirm_writes"]')?.click();
+  byId("onboarding-step2-primary-btn").click();
+
+  await vi.waitFor(() => {
+    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
+  });
+  expect(ipcCalls.find((c) => c.command === "set_mcp_permission")?.payload).toEqual({
+    level: "confirm_writes",
+  });
+});

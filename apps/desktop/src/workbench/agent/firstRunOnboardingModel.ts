@@ -1,0 +1,278 @@
+// Pure first-run onboarding state, persistence, environment recommendation, and form validation.
+import type { PiProviderKind } from "../../piAgentRuntime.ts";
+import type { AgentEnvironmentProbe, LangCode, RuntimeSnapshot } from "../core/types.ts";
+
+export const FIRST_RUN_ONBOARDING_STORAGE_KEY = "keystave_first_run_onboarding_v1";
+
+export type FirstRunOnboardingPersistStatus = "completed" | "skipped";
+
+export type OnboardingStep = "mode" | "configure" | "ready";
+export type OnboardingAgentTrack = "builtin" | "mcp" | "both";
+export type OnboardingConfigureSubtab = "builtin" | "mcp";
+export type OnboardingMcpClientId =
+  | "prompt"
+  | "claude_code"
+  | "cursor"
+  | "codex"
+  | "opencode"
+  | "dsh"
+  | "pi";
+export type OnboardingPresetId =
+  | "ollama"
+  | "lmstudio"
+  | "deepseek"
+  | "openrouter"
+  | "openai"
+  | "anthropic";
+
+export interface FirstRunOnboardingPersistedRecord {
+  status: FirstRunOnboardingPersistStatus;
+  updatedAt: number;
+  track?: OnboardingAgentTrack;
+}
+
+export interface OnboardingPresetSpec {
+  id: OnboardingPresetId;
+  labelZh: string;
+  labelEn: string;
+  provider: PiProviderKind;
+  baseUrl: string;
+  model: string;
+  requiresApiKey: boolean;
+}
+
+export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
+  {
+    id: "ollama",
+    labelZh: "Ollama 本地",
+    labelEn: "Ollama Local",
+    provider: "openai-compatible",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:14b",
+    requiresApiKey: false,
+  },
+  {
+    id: "lmstudio",
+    labelZh: "LM Studio 本地",
+    labelEn: "LM Studio Local",
+    provider: "openai-compatible",
+    baseUrl: "http://127.0.0.1:1234/v1",
+    model: "local-model",
+    requiresApiKey: false,
+  },
+  {
+    id: "deepseek",
+    labelZh: "DeepSeek",
+    labelEn: "DeepSeek",
+    provider: "openai-compatible",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    requiresApiKey: true,
+  },
+  {
+    id: "openrouter",
+    labelZh: "OpenRouter",
+    labelEn: "OpenRouter",
+    provider: "openai-compatible",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "anthropic/claude-sonnet-4",
+    requiresApiKey: true,
+  },
+  {
+    id: "openai",
+    labelZh: "OpenAI",
+    labelEn: "OpenAI",
+    provider: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4.1",
+    requiresApiKey: true,
+  },
+  {
+    id: "anthropic",
+    labelZh: "Anthropic",
+    labelEn: "Anthropic",
+    provider: "anthropic",
+    baseUrl: "https://api.anthropic.com",
+    model: "claude-sonnet-4-20250514",
+    requiresApiKey: true,
+  },
+];
+
+export const ONBOARDING_MCP_CLIENTS: readonly {
+  id: OnboardingMcpClientId;
+  labelZh: string;
+  labelEn: string;
+}[] = [
+  { id: "prompt", labelZh: "通用 Prompt", labelEn: "Prompt" },
+  { id: "claude_code", labelZh: "Claude Code", labelEn: "Claude Code" },
+  { id: "cursor", labelZh: "Cursor", labelEn: "Cursor" },
+  { id: "codex", labelZh: "Codex CLI", labelEn: "Codex CLI" },
+  { id: "opencode", labelZh: "OpenCode", labelEn: "OpenCode" },
+  { id: "dsh", labelZh: "DSH", labelEn: "DSH" },
+  { id: "pi", labelZh: "Pi", labelEn: "Pi" },
+];
+
+const VALID_TRACKS: ReadonlySet<string> = new Set(["builtin", "mcp", "both"]);
+const VALID_MCP_CLIENTS: ReadonlySet<string> = new Set(ONBOARDING_MCP_CLIENTS.map((c) => c.id));
+
+/** Reads persisted first-run onboarding status (`completed` or `skipped`); returns `null` when absent or invalid. */
+export function readFirstRunOnboardingState(
+  storage: Pick<Storage, "getItem"> | null | undefined =
+    typeof window !== "undefined" ? window.localStorage : undefined,
+): FirstRunOnboardingPersistedRecord | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(FIRST_RUN_ONBOARDING_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return null;
+    const record = parsed as Record<string, unknown>;
+    if (record.status !== "completed" && record.status !== "skipped") return null;
+    const updatedAt = typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) ? record.updatedAt : 0;
+    const track = typeof record.track === "string" && VALID_TRACKS.has(record.track)
+      ? (record.track as OnboardingAgentTrack)
+      : undefined;
+    return track ? { status: record.status, updatedAt, track } : { status: record.status, updatedAt };
+  } catch {
+    return null;
+  }
+}
+
+/** Persists first-run onboarding completion/skip marker (never stores secrets or vault data). */
+export function writeFirstRunOnboardingState(
+  status: FirstRunOnboardingPersistStatus,
+  track?: OnboardingAgentTrack,
+  storage: Pick<Storage, "setItem"> | null | undefined =
+    typeof window !== "undefined" ? window.localStorage : undefined,
+): void {
+  if (!storage) return;
+  const payload: FirstRunOnboardingPersistedRecord = {
+    status,
+    updatedAt: Date.now(),
+    ...(track ? { track } : {}),
+  };
+  try {
+    storage.setItem(FIRST_RUN_ONBOARDING_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Storage quota or privacy mode: ignore cleanly.
+  }
+}
+
+export interface AutoOpenOnboardingInput {
+  snap:
+    | (Pick<RuntimeSnapshot, "has_active_project" | "projects" | "system_tray"> & {
+        byok?: { byok_configured?: boolean; effective_config?: { enabled?: boolean } };
+      })
+    | null
+    | undefined;
+  persisted: FirstRunOnboardingPersistedRecord | null;
+  alreadyEvaluated: boolean;
+}
+
+/**
+ * Returns `true` only on a genuine fresh install: no persisted skip/completion, no active or
+ * registered project, BYOK not already configured, no prior MCP calls, and not in headless mode.
+ */
+export function shouldAutoOpenFirstRunOnboarding(input: AutoOpenOnboardingInput): boolean {
+  if (input.alreadyEvaluated || !input.snap || input.persisted !== null) {
+    return false;
+  }
+  if (input.snap.system_tray?.runtime_mode === "headless_mcp") {
+    return false;
+  }
+  const byokConfigured = Boolean(
+    input.snap.byok?.byok_configured ?? input.snap.byok?.effective_config?.enabled,
+  );
+  if (byokConfigured) {
+    return false;
+  }
+  if ((input.snap.system_tray?.mcp_call_count ?? 0) > 0) {
+    return false;
+  }
+  if (input.snap.has_active_project === true || (input.snap.projects?.length ?? 0) > 0) {
+    return false;
+  }
+  return true;
+}
+
+/** Picks the recommended setup track based on host-probed local models, env keys, and installed CLIs. */
+export function resolveRecommendedOnboardingTrack(
+  probe: AgentEnvironmentProbe | null | undefined,
+): OnboardingAgentTrack {
+  if (!probe) return "builtin";
+  const hasLocalRuntime = (probe.local_runtimes ?? []).some(
+    (rt) => rt.reachable && Array.isArray(rt.models) && rt.models.length > 0,
+  );
+  const hasEnvKey = (probe.env_keys ?? []).some((k) => Boolean(k.present));
+  const hasBuiltinHint = hasLocalRuntime || hasEnvKey;
+  const hasMcpHint = (probe.external_clients ?? []).some((c) => Boolean(c.installed));
+
+  if (hasBuiltinHint && hasMcpHint) return "both";
+  if (hasMcpHint) return "mcp";
+  return "builtin";
+}
+
+/** Selects the first installed external MCP client detected on `PATH`, defaulting to `"prompt"`. */
+export function resolveDefaultOnboardingMcpClient(
+  probe: AgentEnvironmentProbe | null | undefined,
+): OnboardingMcpClientId {
+  if (!probe) return "prompt";
+  for (const client of probe.external_clients ?? []) {
+    if (client.installed && VALID_MCP_CLIENTS.has(client.id)) {
+      return client.id as OnboardingMcpClientId;
+    }
+  }
+  return "prompt";
+}
+
+/** Matches loopback HTTP/HTTPS endpoints (`127.0.0.1`, `localhost`, `[::1]`) that may run keyless. */
+export function isLoopbackBaseUrl(baseUrl: string): boolean {
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(baseUrl.trim());
+}
+
+export interface ValidateOnboardingBuiltinInput {
+  provider: PiProviderKind;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  hasStoredApiKey?: boolean;
+  hasEnvApiKey?: boolean;
+  lang: LangCode;
+}
+
+/** Validates built-in Agent endpoint fields before calling `configure_byok_provider`. */
+export function validateOnboardingBuiltinForm(
+  input: ValidateOnboardingBuiltinInput,
+): { ok: true } | { ok: false; message: string } {
+  const url = input.baseUrl.trim();
+  const model = input.model.trim();
+  const zh = input.lang === "zh";
+
+  if (!/^https?:\/\/\S+/i.test(url)) {
+    return {
+      ok: false,
+      message: zh
+        ? "请填写以 http:// 或 https:// 开头的接口地址"
+        : "Enter a Base URL starting with http:// or https://",
+    };
+  }
+  if (!model) {
+    return {
+      ok: false,
+      message: zh ? "请填写默认模型 ID" : "Enter a default model ID",
+    };
+  }
+  const hasKey =
+    Boolean(input.apiKey.trim()) ||
+    Boolean(input.hasStoredApiKey) ||
+    Boolean(input.hasEnvApiKey);
+  if (!isLoopbackBaseUrl(url) && !hasKey) {
+    return {
+      ok: false,
+      message: zh
+        ? "远程服务商需要填写 API Key（或切换为本机 Ollama / LM Studio、也可以先跳过）"
+        : "Remote providers require an API key (or pick local Ollama / LM Studio, or skip for now)",
+    };
+  }
+  return { ok: true };
+}

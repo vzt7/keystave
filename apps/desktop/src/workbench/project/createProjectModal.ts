@@ -2,6 +2,7 @@
 import { runAgentQuickSkill, setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import {
   callIpc,
@@ -333,6 +334,12 @@ export function wireCreateProjectModal(): void {
   if (emptyWorkspaceOpenBtn) {
     emptyWorkspaceOpenBtn.onclick = () => {
       openCreateProjectModal();
+    };
+  }
+  const emptyWorkspaceAgentSetupBtn = document.getElementById("empty-workspace-agent-setup-btn");
+  if (emptyWorkspaceAgentSetupBtn) {
+    emptyWorkspaceAgentSetupBtn.onclick = () => {
+      hooks.openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
     };
   }
   if (repickBtn) {

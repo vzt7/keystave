@@ -14,6 +14,7 @@ import {
   syncCanvasSelectionState,
 } from "./canvas/selection.ts";
 import { eventTargetsElement, hideSidebarHoverTooltip } from "./core/dom.ts";
+import { hooks } from "./core/hooks.ts";
 import { isReactOwned } from "./core/islands.ts";
 import { closeAllKsModals, isModalOpen } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
@@ -238,6 +239,9 @@ export function wireGlobalShortcuts(): void {
         return;
       }
       if (closeAllKsModals()) {
+        return;
+      }
+      if (hooks.dismissFirstRunOnboarding()) {
         return;
       }
       if (

@@ -7,6 +7,13 @@ import { navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
 import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.ts";
 import { renderAgentContextBar, renderAgentPanel } from "./workbench/agent/agentRender.ts";
 import {
+  dismissFirstRunOnboarding,
+  maybeAutoOpenFirstRunOnboarding,
+  openFirstRunOnboarding,
+  renderFirstRunOnboardingUi,
+  wireFirstRunOnboarding,
+} from "./workbench/agent/firstRunOnboarding.ts";
+import {
   closeProjectRulesConfirmPopover,
   runSourceExtractionViaAgent,
 } from "./workbench/agent/agentSkills.ts";
@@ -56,9 +63,10 @@ import { wireGlobalShortcuts, wireOutsideClickDismissal } from "./workbench/glob
 import { applyLanguage } from "./workbench/language.ts";
 import { wireProjectOverviewToggle } from "./workbench/overview/overviewControls.ts";
 import { initKeystavePluginSystem } from "./workbench/pluginHostBootstrap.ts";
-import { wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
+import { openCreateProjectModal, wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
 import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireLanguageSelect, wireSettingsModal } from "./workbench/settings/settingsControls.ts";
+import { openSettingsModalAtTab } from "./workbench/settings/settingsModal.ts";
 import { wireModeLibrarySettings } from "./workbench/settings/modeLibrarySettings.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
 import { wireCanvasThemeSettings } from "./workbench/settings/themeSettings.ts";
@@ -95,6 +103,28 @@ export {
   type ProjectOnboardingKind,
   type ProjectOnboardingState,
 } from "./workbench/agent/agentOnboardingModel.ts";
+export {
+  FIRST_RUN_ONBOARDING_STORAGE_KEY,
+  isLoopbackBaseUrl,
+  ONBOARDING_MCP_CLIENTS,
+  ONBOARDING_PROVIDER_PRESETS,
+  readFirstRunOnboardingState,
+  resolveDefaultOnboardingMcpClient,
+  resolveRecommendedOnboardingTrack,
+  shouldAutoOpenFirstRunOnboarding,
+  validateOnboardingBuiltinForm,
+  writeFirstRunOnboardingState,
+  type AutoOpenOnboardingInput,
+  type FirstRunOnboardingPersistedRecord,
+  type FirstRunOnboardingPersistStatus,
+  type OnboardingAgentTrack,
+  type OnboardingConfigureSubtab,
+  type OnboardingMcpClientId,
+  type OnboardingPresetId,
+  type OnboardingPresetSpec,
+  type OnboardingStep,
+  type ValidateOnboardingBuiltinInput,
+} from "./workbench/agent/firstRunOnboardingModel.ts";
 export {
   buildSourceExtractionAgentPrompt,
   runAgentQuickSkill,
@@ -640,7 +670,11 @@ export {
 } from "./workbench/canvasView/viewHost.ts";
 
 installWorkbenchHooks({
-  onSnapshotApplied: applySnapshotToWorkspace,
+  onSnapshotApplied: (data, command) => {
+    applySnapshotToWorkspace(data, command);
+    maybeAutoOpenFirstRunOnboarding(data);
+    renderFirstRunOnboardingUi();
+  },
   syncWorkspaceUi,
   renderAgentPanel,
   renderAgentContextBar,
@@ -648,6 +682,9 @@ installWorkbenchHooks({
   runAgentNavigation: navigateForAgent,
   extractSourceViaAgent: runSourceExtractionViaAgent,
   openNodeInspector: openNodeInspectorModal,
+  openFirstRunOnboarding,
+  dismissFirstRunOnboarding,
+  renderFirstRunOnboardingUi,
   closeHostPopups: () => {
     closeActiveCustomSelect();
     closeTreeContextMenu();
@@ -735,6 +772,11 @@ function wireHudControls(): void {
   wireCreateDocModal();
   wireOpenCmdKButton();
   initAgentPanelInteractions();
+  wireFirstRunOnboarding({
+    onSwitchLanguage: applyLanguage,
+    onOpenCreateProject: openCreateProjectModal,
+    onOpenFullByokSettings: () => openSettingsModalAtTab("byok"),
+  });
   wireBottomDock();
   wireSidebarScrolling();
   wireOutsideClickDismissal();

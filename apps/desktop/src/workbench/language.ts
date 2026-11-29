@@ -101,5 +101,6 @@ export function applyLanguage(lang: LangCode) {
   syncDrawerViewSegSlider(false);
   syncAgentSubviewSlider();
   syncBottomDockTabSlider(false);
+  hooks.renderFirstRunOnboardingUi();
   hooks.syncCanvasViewState();
 }

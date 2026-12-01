@@ -3,6 +3,7 @@
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
 import { dialogStore } from "./dialogStore.ts";
 import { formatMutationHumanSummary } from "./dom.ts";
+import { hooks } from "./hooks.ts";
 import {
   stepActionConfirmModalState,
   type ActionConfirmTone,
@@ -24,48 +25,13 @@ export interface ActionConfirmDialogSpec {
   onConfirm: () => void | Promise<void>;
 }
 
-function syncActionConfirmModalDom(): void {
-  if (typeof document === "undefined") return;
-  const modal = document.getElementById("ks-action-confirm-modal");
-  if (!modal) return;
-  const st = wb.actionConfirmModalState;
-  modal.dataset.confirmTone = st.tone;
-  modal.dataset.confirmActionKey = st.actionKey ?? "";
-
-  const titleEl = document.getElementById("action-confirm-modal-title");
-  if (titleEl) titleEl.textContent = st.title;
-  const subtitleEl = document.getElementById("action-confirm-modal-subtitle");
-  if (subtitleEl) subtitleEl.textContent = st.description;
-
-  const targetWell = document.getElementById("action-confirm-modal-target");
-  const badgeEl = document.getElementById("action-confirm-modal-badge");
-  const detailEl = document.getElementById("action-confirm-modal-detail");
-  const hasBadge = st.targetBadge.trim().length > 0;
-  const hasDetail = st.targetDetail.trim().length > 0;
-  if (targetWell) {
-    targetWell.toggleAttribute("hidden", !hasBadge && !hasDetail);
-  }
-  if (badgeEl) {
-    badgeEl.textContent = st.targetBadge;
-    badgeEl.toggleAttribute("hidden", !hasBadge);
-  }
-  if (detailEl) {
-    detailEl.textContent = st.targetDetail;
-    detailEl.toggleAttribute("hidden", !hasDetail);
-  }
-
-  const cancelLabelEl = document.getElementById("cancel-action-confirm-modal-label");
-  if (cancelLabelEl) cancelLabelEl.textContent = st.cancelLabel || t("modal.cancelBtn");
-  const submitLabelEl = document.getElementById("submit-action-confirm-modal-label");
-  if (submitLabelEl) submitLabelEl.textContent = st.confirmLabel || t("confirm.confirmBtn");
-
-  modal.classList.toggle("open", st.isOpen);
-}
-
-/** Opens `#ks-action-confirm-modal` with the given confirmation specification. */
+/** Opens `#ks-action-confirm-modal` (Base UI `<ActionConfirmDialog />`) with the given specification. */
 export function openActionConfirmModal(spec: ActionConfirmDialogSpec): void {
   closeActiveCustomSelect();
-  wb.actionConfirmModalState = stepActionConfirmModalState(wb.actionConfirmModalState, {
+  if (typeof document !== "undefined") {
+    hooks.closeHostPopups();
+  }
+  const next = stepActionConfirmModalState(wb.actionConfirmModalState, {
     type: "open",
     actionKey: spec.actionKey,
     tone: spec.tone ?? "warning",
@@ -76,8 +42,9 @@ export function openActionConfirmModal(spec: ActionConfirmDialogSpec): void {
     confirmLabel: spec.confirmLabel || t("confirm.confirmBtn"),
     cancelLabel: spec.cancelLabel || t("modal.cancelBtn"),
   });
+  wb.actionConfirmModalState = next;
   wb.actionConfirmPendingCallback = spec.onConfirm;
-  syncActionConfirmModalDom();
+  dialogStore.getState().setActionConfirm(next, spec.onConfirm);
 }
 
 /** Closes `#ks-action-confirm-modal` without executing the pending action. */
@@ -86,24 +53,26 @@ export function closeActionConfirmModal(reason: "cancel" | "dismiss" = "dismiss"
     type: reason,
   });
   wb.actionConfirmPendingCallback = null;
-  if (typeof document !== "undefined") {
-    document.getElementById("ks-action-confirm-modal")?.classList.remove("open");
-  }
+  dialogStore.getState().clearActionConfirm();
 }
 
 /** Confirms and executes the currently pending secondary confirmation callback, then closes the modal. */
 export async function confirmActionConfirmModal(): Promise<boolean> {
-  if (!wb.actionConfirmModalState.isOpen && !wb.actionConfirmPendingCallback) {
+  const storeState = dialogStore.getState();
+  if (
+    !wb.actionConfirmModalState.isOpen &&
+    !wb.actionConfirmPendingCallback &&
+    !storeState.actionConfirm.isOpen &&
+    !storeState.actionConfirmCallback
+  ) {
     return false;
   }
-  const callback = wb.actionConfirmPendingCallback;
+  const callback = storeState.actionConfirmCallback ?? wb.actionConfirmPendingCallback;
   wb.actionConfirmModalState = stepActionConfirmModalState(wb.actionConfirmModalState, {
     type: "confirm",
   });
   wb.actionConfirmPendingCallback = null;
-  if (typeof document !== "undefined") {
-    document.getElementById("ks-action-confirm-modal")?.classList.remove("open");
-  }
+  dialogStore.getState().clearActionConfirm();
   if (callback) {
     await callback();
   }
@@ -184,18 +153,14 @@ export function closeAllKsModals(): boolean {
   return closedAny;
 }
 
-// Unified Modal Backdrop Click & Cancel Button Wiring for all `.ks-modal-backdrop` dialogs
+// Unified Modal Backdrop Click & Cancel Button Wiring for remaining legacy `.ks-modal-backdrop` dialogs
 export function wireModalBackdrops(): void {
   document.querySelectorAll<HTMLElement>(".ks-modal-backdrop").forEach((backdrop) => {
     if (isReactOwned(backdrop)) return;
     backdrop.addEventListener("click", (ev) => {
       if (ev.target === backdrop) {
         closeActiveCustomSelect();
-        if (backdrop.id === "ks-action-confirm-modal") {
-          closeActionConfirmModal("dismiss");
-        } else {
-          backdrop.classList.remove("open");
-        }
+        backdrop.classList.remove("open");
       }
     });
   });
@@ -204,15 +169,5 @@ export function wireModalBackdrops(): void {
   document.getElementById("cancel-project-modal-btn")?.addEventListener("click", () => {
     closeActiveCustomSelect();
     createProjModal?.classList.remove("open");
-  });
-
-  document.getElementById("close-action-confirm-modal-btn")?.addEventListener("click", () => {
-    closeActionConfirmModal("cancel");
-  });
-  document.getElementById("cancel-action-confirm-modal-btn")?.addEventListener("click", () => {
-    closeActionConfirmModal("cancel");
-  });
-  document.getElementById("submit-action-confirm-modal-btn")?.addEventListener("click", () => {
-    void confirmActionConfirmModal();
   });
 }

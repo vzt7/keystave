@@ -686,6 +686,7 @@ installWorkbenchHooks({
   dismissFirstRunOnboarding,
   renderFirstRunOnboardingUi,
   closeHostPopups: () => {
+    if (typeof document === "undefined") return;
     closeActiveCustomSelect();
     closeTreeContextMenu();
     closeOpenTargetMenu();

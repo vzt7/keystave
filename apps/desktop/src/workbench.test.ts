@@ -7524,7 +7524,11 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   });
   assert.equal(openedConfirm.isOpen, true);
   assert.equal(stepActionConfirmModalState(openedConfirm, { type: "dismiss" }).isOpen, false);
-  assert.ok(INDEX_HTML.includes('id="ks-action-confirm-modal"'), "index.html contains #ks-action-confirm-modal");
+  assert.equal(
+    INDEX_HTML.includes('id="ks-action-confirm-modal"'),
+    false,
+    "ActionConfirmDialog migrated to React Base UI (PIT-02 single markup source)",
+  );
 
   const staleScrubbedModel = buildNodeDetailCardModel({
     node: staleNode,

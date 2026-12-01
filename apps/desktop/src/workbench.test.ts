@@ -11098,9 +11098,17 @@ test("Slice 2 structured inspector actions, modal markup, and what-if baseline_c
 
 test("Slice 3 mode library Settings UI, create-project user library bar, and /mode slash command", async () => {
   assert.ok(INDEX_HTML.includes('id="settings-mode-library-group"'));
-  assert.ok(INDEX_HTML.includes('id="mode-library-list"'));
-  assert.ok(INDEX_HTML.includes('id="mode-yaml-editor-panel"'));
-  assert.ok(INDEX_HTML.includes('id="mode-unclassified-strip"'));
+  const modeLibIslandMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsModeLibraryIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const id of ["mode-library-list", "mode-yaml-editor-panel", "mode-unclassified-strip"]) {
+    assert.ok(
+      !INDEX_HTML.includes(`id="${id}"`),
+      `Single markup source (PIT-02): #${id} lives only in SettingsModeLibraryIsland.tsx`,
+    );
+    assert.ok(modeLibIslandMarkup.includes(`id="${id}"`));
+  }
   const projectDialogsMarkup = readFileSync(
     new URL("./workbench/ui/ProjectDialogs.tsx", import.meta.url),
     "utf8",

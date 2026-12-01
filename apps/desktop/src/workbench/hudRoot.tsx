@@ -14,6 +14,7 @@ import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.
 import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
 import { SettingsAppUpdateIsland } from "./ui/SettingsAppUpdateIsland.tsx";
 import { SettingsMcpIsland } from "./ui/SettingsMcpIsland.tsx";
+import { SettingsModeLibraryIsland } from "./ui/SettingsModeLibraryIsland.tsx";
 import { SettingsPluginsIsland } from "./ui/SettingsPluginsIsland.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 
@@ -26,6 +27,7 @@ export function HudRoot() {
       <PluginModalHost />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
+      <SettingsModeLibraryIsland />
       <SettingsAppUpdateIsland />
       <SettingsMcpIsland />
       <SettingsPluginsIsland />

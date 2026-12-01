@@ -10,6 +10,7 @@ import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { NodeInspectorDialog } from "./ui/NodeInspectorDialog.tsx";
 import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
+import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
@@ -19,6 +20,7 @@ export function HudRoot() {
     <>
       <Toaster />
       <PluginModalHost />
+      <ProjectOverviewIsland />
       <CreateDocDialog />
       <CreateWhatIfDialog />
       <WhatIfStepDialog />

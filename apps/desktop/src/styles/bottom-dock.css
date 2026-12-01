@@ -746,7 +746,8 @@
     transition: opacity 0.15s ease, transform 0.15s var(--ease-spring);
     z-index: 60;
   }
-  .timeline-hover-popover.visible {
+  .timeline-hover-popover.visible,
+  .timeline-hover-popover[data-open="true"] {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
   }
@@ -875,7 +876,8 @@
   .timeline-more-menu[hidden] {
     display: none !important;
   }
-  .timeline-more-menu.visible {
+  .timeline-more-menu.visible,
+  .timeline-more-menu[data-open="true"] {
     opacity: 1;
     pointer-events: auto;
     transform: translateX(-50%) translateY(0);
@@ -1258,7 +1260,8 @@
     flex-direction: column;
     gap: 7px;
   }
-  .whatif-confirm-popover.visible {
+  .whatif-confirm-popover.visible,
+  .whatif-confirm-popover[data-open="true"] {
     opacity: 1;
     pointer-events: auto;
     transform: translateX(-50%) translateY(0);

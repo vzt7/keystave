@@ -3284,24 +3284,35 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.equal(html.includes("undo-top-btn"), false);
 
   // 2. Bottom Dock has `what-if` tab (`#bottom-dock-tab-whatif`), horizontal tab slider (`.aeon-dock-tab-slider`),
-  //    summary strip (`[data-bottom-dock-summary-for="what-if"]`), and Layer 2 branch comparison panel (`#bottom-dock-panel-whatif`)
+  //    summary strip (`[data-bottom-dock-summary-for="what-if"]`), and Layer 2 branch comparison panel (`#bottom-dock-panel-whatif`).
+  //    What-If inner controls and branch track live solely in `WhatIfDockIsland.tsx` (PIT-02).
   assert.ok(html.includes('class="aeon-dock-tab-slider"'));
   assert.ok(html.includes('id="bottom-dock-tab-whatif"'));
   assert.ok(html.includes('data-bottom-dock-tab="what-if"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="what-if"'));
   assert.ok(html.includes("展示当前全部进展与结论"));
-  assert.ok(html.includes("当前处于主线视图，可随时对比或新建平行方案"));
-  // The mainline mode pill is rendered at runtime from `whatif.modeMain`.
+  // The mainline mode pill and summary copy are rendered at runtime from I18N (`whatif.modeMain` / `whatif.mainSummary`).
   const { I18N } = await import("./browserEntry.ts");
   assert.equal(I18N.zh["whatif.modeMain"], "主线内容 · 实时保存");
+  assert.equal(I18N.zh["whatif.mainSummary"], "当前处于主线视图，可随时对比或新建平行方案");
   assert.equal(html.includes("现实主线"), false);
   assert.ok(html.includes('id="bottom-dock-panel-whatif"'));
   assert.ok(html.includes('data-bottom-dock-panel="what-if"'));
-  assert.ok(html.includes('id="whatif-main-branch-btn"'));
-  assert.ok(html.includes('id="whatif-show-all-toggle-btn"'));
-  assert.ok(html.includes('data-whatif-action="toggle-show-all"'));
-  assert.ok(html.includes('id="whatif-branches-track"'));
-  assert.ok(html.includes('id="whatif-new-branch-btn"'));
+  assert.ok(html.includes('data-react-island="whatif-dock"'));
+  const whatIfDockIslandMarkup = readFileSync(
+    new URL("./workbench/ui/WhatIfDockIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const id of [
+    'id="whatif-main-branch-btn"',
+    'id="whatif-show-all-toggle-btn"',
+    'data-whatif-action="toggle-show-all"',
+    'id="whatif-branches-track"',
+    'id="whatif-new-branch-btn"',
+  ]) {
+    assert.equal(html.includes(id), false, `PIT-02: ${id} lives only in WhatIfDockIsland.tsx`);
+    assert.ok(whatIfDockIslandMarkup.includes(id), `WhatIfDockIsland.tsx missing ${id}`);
+  }
   assert.equal(
     html.includes('id="create-whatif-modal"'),
     false,
@@ -3846,8 +3857,13 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
   assert.ok(diffPreview.beforeMarkdown.includes("what-if/undo-check"));
   assert.equal(diffPreview.afterMarkdown, "");
 
-  // 4. `#whatif-confirm-popover` exists in the served HUD
-  assert.ok(INDEX_HTML.includes('id="whatif-confirm-popover"'));
+  // 4. `#whatif-confirm-popover` lives solely in `WhatIfDockIsland.tsx` (PIT-02)
+  const whatIfIslandPop = readFileSync(
+    new URL("./workbench/ui/WhatIfDockIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('id="whatif-confirm-popover"'), false);
+  assert.ok(whatIfIslandPop.includes('id="whatif-confirm-popover"'));
 });
 
 test("Canvas backdrop paints the theme ground inside the Tauri window", async () => {
@@ -11221,7 +11237,10 @@ test("Slice 2 structured inspector actions, modal markup, and what-if baseline_c
     [],
   );
 
-  const whatIfDockSrc = readFileSync(new URL("./workbench/dock/whatIfDock.ts", import.meta.url), "utf8");
+  const whatIfDockSrc = readFileSync(
+    new URL("./workbench/ui/WhatIfDockIsland.tsx", import.meta.url),
+    "utf8",
+  );
   assert.ok(whatIfDockSrc.includes("detail?.baseline_changed"));
   assert.ok(whatIfDockSrc.includes("d.baseline_changed"));
   assert.ok(whatIfDockSrc.includes("read_only_newer_format"));

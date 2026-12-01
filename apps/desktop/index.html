@@ -381,7 +381,6 @@
           <div class="aeon-dock-sheet">
             <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
             <div class="timeline-more-menu" id="timeline-more-menu" role="menu" aria-hidden="true" hidden></div>
-            <div class="whatif-confirm-popover" id="whatif-confirm-popover" role="dialog" aria-modal="false" data-confirm-action="" hidden></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
                 <span class="aeon-dock-tab-slider" aria-hidden="true"></span>
@@ -405,14 +404,7 @@
                   <span class="tl-active-summary-badge" id="timeline-active-summary">展示当前全部进展与结论</span>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
                 </div>
-                <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="what-if" hidden>
-                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="点击返回主线">
-                    <i class="wi-led"></i>
-                    <span id="whatif-active-branch-text">主线</span>
-                  </span>
-                  <span class="tl-active-summary-badge" id="whatif-active-summary">当前处于主线视图，可随时对比或新建平行方案</span>
-                  <div class="timeline-metrics-strip" id="whatif-metrics-strip"></div>
-                </div>
+                <div class="aeon-dock-summary-slot" id="bottom-dock-summary-whatif" data-bottom-dock-summary-for="what-if" data-react-island="whatif-summary" hidden></div>
               </div>
               <button type="button" class="aeon-dock-collapse-btn" id="bottom-dock-toggle-btn" aria-label="收起底栏" data-i18n-title="dock.collapseTip" title="收起底栏 (Esc)">
                 <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
@@ -454,25 +446,7 @@
                   </div>
                 </div>
 
-                <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if">
-                  <div class="timeline-transport-group whatif-transport-group">
-                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="返回主线">
-                      <i class="wi-branch-dot main"></i>
-                      <span data-i18n="whatif.mainline">主线</span>
-                    </button>
-                    <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="在画布同屏对比全部推演方案">
-                      <i class="wi-branch-dot whatif"></i>
-                      <span data-i18n="whatif.showAllBranches">同屏对比全部方案</span>
-                    </button>
-                    <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="从指定节点新建假设推演方案">
-                      <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>
-                      <span data-i18n="whatif.newBranch">+ 新建推演</span>
-                    </button>
-                  </div>
-                  <div class="whatif-branches-well" id="whatif-branches-well">
-                    <div class="whatif-branches-track" id="whatif-branches-track"></div>
-                  </div>
-                </div>
+                <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if" data-react-island="whatif-dock"></div>
               </div>
             </div>
           </div>
@@ -525,7 +499,7 @@
               </div>
               <div class="doc-diff-body" id="doc-mutation-diff-body"></div>
             </div>
-            <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" hidden></div>
+            <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" data-react-island="whatif-sandbox-bar" hidden></div>
             <div class="ks-doc-header" id="ks-doc-header">
               <div class="doc-path-line"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span id="active-tab-filename">cases/getting-started.md</span></div>
               <div class="doc-title-row">

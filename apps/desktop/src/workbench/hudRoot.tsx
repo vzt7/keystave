@@ -17,6 +17,7 @@ import { SidebarDocsIsland } from "./ui/SidebarDocsIsland.tsx";
 import { SidebarEntitiesIsland } from "./ui/SidebarEntitiesIsland.tsx";
 import { SidebarMutationsIsland } from "./ui/SidebarMutationsIsland.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
+import { WhatIfDockIsland } from "./ui/WhatIfDockIsland.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
 
@@ -28,6 +29,7 @@ export function HudRoot() {
       <SidebarDocsIsland />
       <SidebarEntitiesIsland />
       <SidebarMutationsIsland />
+      <WhatIfDockIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

@@ -1,0 +1,215 @@
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { createInitialWhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
+import { hudStore } from "../core/hudStore.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { resetDockStoreForTest } from "../dock/dockStore.ts";
+import { WhatIfDockIsland } from "./WhatIfDockIsland.tsx";
+
+interface RecordedIpc {
+  command: string;
+  payload: Record<string, unknown>;
+}
+
+const prevSnap = wb.SNAP;
+const prevShowAll = wb.showAllWhatIfBranches;
+const prevPopoverState = wb.whatIfConfirmPopoverState;
+
+let calls: RecordedIpc[] = [];
+
+function makeSnapshot(opts: {
+  activeBranchId?: string;
+  baselineChanged?: boolean;
+  readOnlyNewerFormat?: boolean;
+} = {}): RuntimeSnapshot {
+  const activeBranchId = opts.activeBranchId ?? "main";
+  return {
+    active_project_id: "proj-wi",
+    active_branch_id: activeBranchId,
+    active_file_path: "cases/case-1.md",
+    read_only_newer_format: Boolean(opts.readOnlyNewerFormat),
+    vault_files: [{ id: "case-1", rel_path: "cases/case-1.md", title: "Case 1", kind: "case" }],
+    scene: {
+      nodes: [
+        {
+          node_id: "#d-1",
+          case_id: "case-1",
+          branch_id: "main",
+          kind: "decision",
+          class: "decision",
+          status: "active",
+          content: "Baseline decision",
+          x: 0,
+          y: 0,
+          z: 0,
+        },
+        {
+          node_id: "#w-1",
+          case_id: "case-1",
+          branch_id: "what-if/escrow",
+          kind: "decision",
+          class: "decision",
+          status: "active",
+          content: "Escrow step one",
+          x: 100,
+          y: 120,
+          z: 0,
+        },
+        {
+          node_id: "#w-2",
+          case_id: "case-1",
+          branch_id: "what-if/escrow",
+          kind: "claim",
+          class: "claim",
+          status: "active",
+          content: "Escrow step two",
+          x: 200,
+          y: 120,
+          z: 0,
+        },
+      ],
+      edges: [
+        {
+          source_id: "#w-1",
+          target_id: "#d-1",
+          relation: "falsifies",
+          branch_id: "what-if/escrow",
+        },
+      ],
+    },
+    overview: {
+      branches: ["main", "what-if/escrow"],
+      what_if_details: [
+        {
+          branch_id: "what-if/escrow",
+          case_id: "case-1",
+          pivot_node_id: "#d-1",
+          title: "分阶段托管",
+          hypothesis: "先托管再放款",
+          node_count: 2,
+          baseline_changed: Boolean(opts.baselineChanged),
+        },
+      ],
+      recent_mutations: [],
+    },
+  } as unknown as RuntimeSnapshot;
+}
+
+function applySnap(snap: RuntimeSnapshot): void {
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+}
+
+beforeEach(() => {
+  calls = [];
+  wb.currentLang = "zh";
+  hudStore.getState().setLang("zh");
+  wb.showAllWhatIfBranches = false;
+  wb.whatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+  resetDockStoreForTest();
+
+  document.body.innerHTML = `
+    <div id="aeon-scrubber-dock" data-active-dock-tab="what-if">
+      <div class="aeon-dock-sheet">
+        <div id="bottom-dock-header">
+          <div id="bottom-dock-tabs">
+            <button id="bottom-dock-tab-whatif"><span id="whatif-tab-count-pill">0</span></button>
+          </div>
+          <div id="bottom-dock-summary">
+            <div class="aeon-dock-summary-slot" id="bottom-dock-summary-whatif" data-bottom-dock-summary-for="what-if" data-react-island="whatif-summary"></div>
+          </div>
+        </div>
+        <div id="bottom-dock-content-drawer">
+          <div class="aeon-dock-panel active" id="bottom-dock-panel-whatif" data-bottom-dock-panel="what-if" data-react-island="whatif-dock"></div>
+        </div>
+      </div>
+    </div>
+    <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" data-react-island="whatif-sandbox-bar" hidden></div>
+    <div id="ks-react-portal"></div>
+  `;
+
+  (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "dispatch_ipc") {
+          calls.push({
+            command: String(args.command ?? ""),
+            payload: (args.payload ?? {}) as Record<string, unknown>,
+          });
+          return { snapshot_omitted: true, result: null, error: null };
+        }
+        return wb.SNAP;
+      },
+    },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+  wb.SNAP = prevSnap;
+  wb.showAllWhatIfBranches = prevShowAll;
+  wb.whatIfConfirmPopoverState = prevPopoverState;
+  resetDockStoreForTest();
+});
+
+test("WhatIfDockIsland renders branch cards, opens confirm popover, and promotes a branch", async () => {
+  applySnap(makeSnapshot({ activeBranchId: "main" }));
+  render(<WhatIfDockIsland />);
+
+  expect(document.getElementById("whatif-tab-count-pill")?.textContent).toBe("1");
+  expect(document.getElementById("whatif-active-branch-text")?.textContent).toContain("主线");
+  expect(document.getElementById("doc-whatif-sandbox-bar")?.hidden).toBe(true);
+
+  const card = document.querySelector<HTMLElement>('.whatif-branch-card[data-whatif-branch="what-if/escrow"]');
+  expect(card).not.toBeNull();
+
+  // Clicking promote opens #whatif-confirm-popover inside .aeon-dock-sheet
+  const promoteBtn = card!.querySelector<HTMLButtonElement>('[data-whatif-promote="what-if/escrow"]')!;
+  fireEvent.click(promoteBtn);
+
+  const popover = document.querySelector<HTMLElement>(".aeon-dock-sheet #whatif-confirm-popover");
+  expect(popover).not.toBeNull();
+  expect(popover?.getAttribute("data-open")).toBe("true");
+  expect(popover?.getAttribute("data-confirm-action")).toBe("promote");
+
+  // Confirming dispatches promote_what_if_branch and closes popover
+  fireEvent.click(document.getElementById("whatif-confirm-submit-btn")!);
+  await waitFor(() =>
+    expect(
+      calls.some((c) => c.command === "promote_what_if_branch" && c.payload.branch_id === "what-if/escrow"),
+    ).toBe(true),
+  );
+  expect(document.getElementById("whatif-confirm-popover")).toBeNull();
+});
+
+test("WhatIfDockIsland enforces baseline_changed guard and renders #doc-whatif-sandbox-bar when branch is active", async () => {
+  applySnap(makeSnapshot({ activeBranchId: "what-if/escrow", baselineChanged: true }));
+  render(<WhatIfDockIsland />);
+
+  const card = document.querySelector<HTMLElement>('.whatif-branch-card[data-whatif-branch="what-if/escrow"]')!;
+  expect(card.classList.contains("active")).toBe(true);
+  expect(card.getAttribute("data-baseline-changed")).toBe("true");
+  expect(card.querySelector<HTMLButtonElement>('[data-whatif-promote="what-if/escrow"]')?.disabled).toBe(true);
+
+  // Sandbox drawer bar reveals with both steps and disabled promote button
+  const sandboxBar = document.getElementById("doc-whatif-sandbox-bar")!;
+  expect(sandboxBar.hidden).toBe(false);
+  expect(sandboxBar.querySelectorAll(".wi-sb-step-item").length).toBe(2);
+  expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-sb-action="promote"]')?.disabled).toBe(true);
+
+  // Clicking Return to Mainline dispatches set_active_branch main
+  fireEvent.click(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-sb-action="return-main"]')!);
+  await waitFor(() =>
+    expect(
+      calls.some((c) => c.command === "set_active_branch" && c.payload.branch_id === "main"),
+    ).toBe(true),
+  );
+
+  // Switching snapshot back to main hides sandbox bar
+  act(() => {
+    applySnap(makeSnapshot({ activeBranchId: "main" }));
+  });
+  expect(sandboxBar.hidden).toBe(true);
+});

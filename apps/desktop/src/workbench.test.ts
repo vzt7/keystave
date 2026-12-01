@@ -10119,9 +10119,16 @@ test("Signed desktop in-app updater config, HUD DOM, and state machine transitio
     "https://github.com/vzt7/keystave/releases/latest/download/latest.json",
   );
 
+  assert.ok(INDEX_HTML.includes('id="ribbon-update-dot"'), "index.html contains #ribbon-update-dot");
+  assert.ok(
+    INDEX_HTML.includes('id="settings-app-update-group"'),
+    "index.html contains #settings-app-update-group island host",
+  );
+  const appUpdateIslandMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsAppUpdateIsland.tsx", import.meta.url),
+    "utf8",
+  );
   for (const domId of [
-    "ribbon-update-dot",
-    "settings-app-update-group",
     "settings-app-version-pill",
     "settings-update-status-pill",
     "settings-check-update-btn",
@@ -10129,7 +10136,14 @@ test("Signed desktop in-app updater config, HUD DOM, and state machine transitio
     "settings-restart-update-btn",
     "settings-update-detail-card",
   ]) {
-    assert.ok(INDEX_HTML.includes(`id="${domId}"`), `index.html contains #${domId}`);
+    assert.ok(
+      !INDEX_HTML.includes(`id="${domId}"`),
+      `Single markup source (PIT-02): #${domId} lives only in SettingsAppUpdateIsland.tsx`,
+    );
+    assert.ok(
+      appUpdateIslandMarkup.includes(`id="${domId}"`),
+      `SettingsAppUpdateIsland.tsx contains #${domId}`,
+    );
   }
 
   let state = createInitialAppUpdateState("0.1.0");

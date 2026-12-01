@@ -1105,46 +1105,7 @@
             </div>
           </div>
 
-          <div class="ks-settings-group" id="settings-app-update-group">
-            <div class="ks-settings-group-title" data-i18n="settings.groupAppUpdate">版本与软件更新</div>
-            <div class="ks-settings-row ks-update-row">
-              <div class="ks-settings-label-col">
-                <div class="ks-update-title-line">
-                  <span class="ks-settings-title" data-i18n="updater.currentLabel">当前桌面版本</span>
-                  <code class="ks-update-version-pill" id="settings-app-version-pill">v0.1.0</code>
-                  <span class="ks-update-status-pill" id="settings-update-status-pill" data-update-state="idle">
-                    <span class="ks-update-status-dot" aria-hidden="true"></span>
-                    <span id="settings-update-status-text" data-i18n="updater.statusIdle">当前已安装版本</span>
-                  </span>
-                </div>
-                <span class="ks-settings-desc" data-i18n="updater.desc">通过内置公钥验签获取最新安装包，支持在应用内直接下载并升级</span>
-              </div>
-              <div class="ks-update-actions">
-                <button type="button" class="ks-btn" id="settings-check-update-btn">
-                  <span id="settings-check-update-label" data-i18n="updater.checkBtn">检查更新</span>
-                </button>
-                <button type="button" class="ks-modal-primary-btn" id="settings-install-update-btn" hidden>
-                  <span id="settings-install-update-label" data-i18n="updater.installBtn">下载并安装</span>
-                </button>
-                <button type="button" class="ks-modal-primary-btn" id="settings-restart-update-btn" hidden>
-                  <span id="settings-restart-update-label" data-i18n="updater.restartBtn">立即重启以生效</span>
-                </button>
-              </div>
-            </div>
-            <div class="ks-update-detail-card" id="settings-update-detail-card" hidden>
-              <div class="ks-update-detail-head">
-                <span class="ks-update-detail-title" id="settings-update-detail-title">Keystave</span>
-                <span class="ks-update-progress-label" id="settings-update-progress-label"></span>
-              </div>
-              <div class="ks-update-progress-wrap" id="settings-update-progress-wrap" hidden>
-                <div class="ks-update-progress-track">
-                  <div class="ks-update-progress-fill" id="settings-update-progress-fill" style="width:0%"></div>
-                </div>
-              </div>
-              <div class="ks-update-error-msg" id="settings-update-error-msg" hidden></div>
-              <pre class="ks-update-notes" id="settings-update-notes" hidden></pre>
-            </div>
-          </div>
+          <div class="ks-settings-group" id="settings-app-update-group" data-react-island="settings-app-update"></div>
         </div>
 
         <!-- Pane 2: External Agent Integrations (MCP - Recommended) -->

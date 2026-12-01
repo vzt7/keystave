@@ -379,8 +379,6 @@
         <!-- Item 2: Two-Layer Authoritative Zero-Gradient Chronograph Bottom Dock -->
         <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-timeline-item-truncation="none" data-timeline-item-max-lines="2" data-temporal-transition="smooth-node-morph">
           <div class="aeon-dock-sheet">
-            <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
-            <div class="timeline-more-menu" id="timeline-more-menu" role="menu" aria-hidden="true" hidden></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
                 <span class="aeon-dock-tab-slider" aria-hidden="true"></span>
@@ -402,7 +400,7 @@
                     <span id="time-scrubber-text">最新状态</span>
                   </span>
                   <span class="tl-active-summary-badge" id="timeline-active-summary">展示当前全部进展与结论</span>
-                  <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
+                  <div class="timeline-metrics-strip" id="timeline-metrics-strip" data-react-island="timeline-metrics"></div>
                 </div>
                 <div class="aeon-dock-summary-slot" id="bottom-dock-summary-whatif" data-bottom-dock-summary-for="what-if" data-react-island="whatif-summary" hidden></div>
               </div>

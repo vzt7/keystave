@@ -1,5 +1,6 @@
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { eventTargetsElement } from "../core/dom.ts";
+import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, syncBottomDockDomAttributes } from "./bottomDock.ts";
 import { clearBottomDockHoverCloseTimer } from "./bottomDockControls.ts";
@@ -330,7 +331,7 @@ export function wireTimelineControls(): void {
       toggleTimelineMoreMenu();
     });
   }
-  if (moreMenu) {
+  if (moreMenu && !isReactOwned(moreMenu)) {
     moreMenu.addEventListener("click", (ev) => {
       const item = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
         "[data-timeline-more-item]",
@@ -344,7 +345,7 @@ export function wireTimelineControls(): void {
       }
     });
   }
-  if (moreBtn && moreMenu && !moreMenuOutsideListenerBound) {
+  if (moreBtn && !moreMenuOutsideListenerBound) {
     moreMenuOutsideListenerBound = true;
     document.addEventListener("mousedown", (ev) => {
       if (!isTimelineMoreMenuOpen()) return;

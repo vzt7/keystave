@@ -9261,7 +9261,12 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
   assert.ok(!INDEX_HTML.includes('id="timeline-keyframe-btn"'));
   assert.ok(INDEX_HTML.includes('id="bottom-dock-toggle-btn"'));
   assert.ok(INDEX_HTML.includes('id="timeline-more-btn"'));
-  assert.ok(INDEX_HTML.includes('id="timeline-more-menu"'));
+  assert.equal(INDEX_HTML.includes('id="timeline-more-menu"'), false);
+  const timelineOverlaysMarkup = readFileSync(
+    new URL("./workbench/ui/TimelineOverlaysIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(timelineOverlaysMarkup.includes('id="timeline-more-menu"'));
   assert.ok(INDEX_HTML.includes('id="timeline-zoom-reset-btn"'));
   assert.ok(INDEX_HTML.includes('id="kinetic-viewport-window"'));
 
@@ -9290,8 +9295,8 @@ test("Dense timeline A+C: 3-tier LOD, cursor-anchored wheel zoom & pan, non-over
   assert.match(moreBtnMatch[1]!, /aria-controls="timeline-more-menu"/);
   assert.doesNotMatch(moreBtnMatch[2]!, /<span\b/i, "more button must be icon-only");
   assert.match(moreBtnMatch[2]!, /tl-more-active-dot/);
-  assert.match(timelineSrc, /data-timeline-more-item="keyframes"/);
-  assert.match(timelineSrc, /data-timeline-more-item="follow-camera"/);
+  assert.match(timelineOverlaysMarkup, /data-timeline-more-item="keyframes"/);
+  assert.match(timelineOverlaysMarkup, /data-timeline-more-item="follow-camera"/);
   assert.match(timelineControlsSrc, /moreBtn\.addEventListener\("click",\s*\(\)\s*=>\s*\{\s*toggleTimelineMoreMenu\(\);/);
 
   // 1. 3-tier LOD resolves cleanly from live column width (`full` >= 108px, `compact` 42..108px, `spectrum` < 42px)

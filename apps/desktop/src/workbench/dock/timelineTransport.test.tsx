@@ -1,8 +1,11 @@
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { defineKeystavePlugin, KeystavePluginHost } from "../../pluginSystem.ts";
+import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { wireGlobalShortcuts, wireOutsideClickDismissal } from "../globalInput.ts";
+import { TimelineOverlaysIsland } from "../ui/TimelineOverlaysIsland.tsx";
 import {
   applyBottomDockOpenState,
   isBottomDockHeldOpen,
@@ -10,7 +13,14 @@ import {
   setBottomDockPluginHeld,
 } from "./bottomDock.ts";
 import { clearBottomDockHoverCloseTimer, wireBottomDock } from "./bottomDockControls.ts";
-import { applyScrubberIndex, stopTimelinePlayback } from "./timeline.ts";
+import { resetDockStoreForTest } from "./dockStore.ts";
+import {
+  applyScrubberIndex,
+  hideTimelineHoverPopover,
+  renderAeonTimelineRuler,
+  stopTimelinePlayback,
+  updateTimelineHoverAtClientX,
+} from "./timeline.ts";
 import { wireTimelineControls } from "./timelineControls.ts";
 
 let globalShortcutsBound = false;
@@ -20,7 +30,9 @@ beforeEach(() => {
     invoke: async () => ({}),
   };
   stopTimelinePlayback();
+  resetDockStoreForTest();
   wb.currentLang = "zh";
+  hudStore.getState().setLang("zh");
   wb.activeStageMode = "canvas";
   wb.activeViewMode = "2d";
   wb.canvasScope = "project";
@@ -97,6 +109,7 @@ beforeEach(() => {
       restored_falsified_nodes_at_scrubber: 0,
     },
   } as unknown as RuntimeSnapshot;
+  hudStore.getState().setSnapshot(wb.SNAP);
 
   wb.timelinePoints = [
     {
@@ -139,12 +152,15 @@ beforeEach(() => {
     </main>
     <div id="aeon-scrubber-dock" data-dock-open="true" data-dock-pinned="true" data-active-dock-tab="timeline">
       <div class="aeon-dock-sheet">
-        <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
-        <div class="timeline-more-menu" id="timeline-more-menu" role="menu" aria-hidden="true" hidden></div>
         <div id="bottom-dock-header">
           <div id="bottom-dock-tabs" role="tablist">
             <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" data-bottom-dock-tab="timeline" aria-selected="true">时间轴</button>
             <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" data-bottom-dock-tab="what-if" aria-selected="false">平行推演</button>
+          </div>
+          <div id="bottom-dock-summary">
+            <div data-bottom-dock-summary-for="timeline">
+              <div class="timeline-metrics-strip" id="timeline-metrics-strip" data-react-island="timeline-metrics"></div>
+            </div>
           </div>
           <button type="button" class="aeon-dock-collapse-btn" id="bottom-dock-toggle-btn" aria-expanded="true" aria-label="收起底部面板" title="收起底部面板">
             <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
@@ -185,6 +201,7 @@ beforeEach(() => {
       y: 0,
       toJSON: () => ({}),
     }) as DOMRect;
+  render(<TimelineOverlaysIsland />);
   wireBottomDock();
   wireTimelineControls();
   if (!globalShortcutsBound) {
@@ -195,19 +212,23 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   stopTimelinePlayback();
   clearBottomDockHoverCloseTimer();
+  resetDockStoreForTest();
   wb.bottomDockPluginHeld = false;
   vi.useRealTimers();
 });
 
 function dispatchRealMouseClick(el: HTMLElement): void {
-  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
-  el.dispatchEvent(down);
-  const up = new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 });
-  el.dispatchEvent(up);
-  const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-  el.dispatchEvent(click);
+  act(() => {
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    el.dispatchEvent(down);
+    const up = new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 });
+    el.dispatchEvent(up);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    el.dispatchEvent(click);
+  });
 }
 
 test("play button toggles icon-only play/pause SVGs without text spans", () => {
@@ -238,9 +259,11 @@ test("more button opens enhancements droplist, toggles pivot & camera-follow swi
   expect(moreBtn.classList.contains("has-active-enhancement")).toBe(false);
 
   // Clicking more button opens the droplist with both enhancement items
-  moreBtn.click();
+  act(() => {
+    moreBtn.click();
+  });
   expect(moreMenu.hidden).toBe(false);
-  expect(moreMenu.classList.contains("visible")).toBe(true);
+  expect(moreMenu.getAttribute("data-open")).toBe("true");
   expect(moreBtn.getAttribute("aria-expanded")).toBe("true");
   expect(moreMenu.textContent).toContain("关键拐点过滤");
   expect(moreMenu.textContent).toContain("1 处");
@@ -248,7 +271,9 @@ test("more button opens enhancements droplist, toggles pivot & camera-follow swi
 
   // Toggle Pivot Keyframes ON inside the droplist (menu stays open, active indicator lights up)
   const kfItem = moreMenu.querySelector<HTMLButtonElement>('[data-timeline-more-item="keyframes"]')!;
-  kfItem.click();
+  act(() => {
+    kfItem.click();
+  });
   expect(wb.timelineKeyframesOnly).toBe(true);
   expect(moreMenu.hidden).toBe(false);
   expect(moreBtn.classList.contains("has-active-enhancement")).toBe(true);
@@ -259,20 +284,30 @@ test("more button opens enhancements droplist, toggles pivot & camera-follow swi
   ).toBe("true");
 
   // Escape closes the open droplist first while keeping the bottom dock open
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
   expect(moreMenu.hidden).toBe(true);
   expect(wb.bottomDockOpenState.isOpen).toBe(true);
 
   // Reopen and dismiss via outside mousedown
-  moreBtn.click();
+  act(() => {
+    moreBtn.click();
+  });
   expect(moreMenu.hidden).toBe(false);
-  document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  act(() => {
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  });
   expect(moreMenu.hidden).toBe(true);
 
   // Reopen and dismiss when bottom dock closes
-  moreBtn.click();
+  act(() => {
+    moreBtn.click();
+  });
   expect(moreMenu.hidden).toBe(false);
-  applyBottomDockOpenState("dismiss");
+  act(() => {
+    applyBottomDockOpenState("dismiss");
+  });
   expect(moreMenu.hidden).toBe(true);
 });
 
@@ -289,11 +324,15 @@ test("camera-follow switch tracks active timeline slice changes across territori
   expect(wb.targetPanX).toBe(0);
 
   // Turn ON follow-camera from the More droplist: immediately frames active slice 0 (case-alpha)
-  moreBtn.click();
+  act(() => {
+    moreBtn.click();
+  });
   const followItem = moreMenu.querySelector<HTMLButtonElement>(
     '[data-timeline-more-item="follow-camera"]',
   )!;
-  followItem.click();
+  act(() => {
+    followItem.click();
+  });
   expect(wb.timelineFollowCamera).toBe(true);
   const alphaPanX = wb.targetPanX;
   expect(alphaPanX).not.toBe(0);
@@ -566,4 +605,35 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against hov
   expect(host.hasBottomDockHold()).toBe(false);
   expect(wb.bottomDockOpenState.isOpen).toBe(false);
   wb.pluginHost = null;
+});
+
+test("TimelineOverlaysIsland renders #timeline-metrics-strip and #timeline-hover-popover reactively", () => {
+  const trackWrap = document.getElementById("kinetic-track-wrap")!;
+  const dockEl = document.getElementById("aeon-scrubber-dock")!;
+  trackWrap.getBoundingClientRect = () =>
+    ({ left: 100, top: 0, right: 700, bottom: 52, width: 600, height: 52, x: 100, y: 0, toJSON: () => ({}) }) as DOMRect;
+  dockEl.getBoundingClientRect = () =>
+    ({ left: 0, top: 0, right: 800, bottom: 102, width: 800, height: 102, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+  act(() => {
+    renderAeonTimelineRuler(null);
+  });
+  const metricsEl = document.getElementById("timeline-metrics-strip")!;
+  expect(metricsEl.textContent).toContain("2");
+
+  const hoverPop = document.getElementById("timeline-hover-popover")!;
+  expect(hoverPop.hidden).toBe(true);
+
+  act(() => {
+    updateTimelineHoverAtClientX(150);
+  });
+  expect(hoverPop.hidden).toBe(false);
+  expect(hoverPop.getAttribute("data-open")).toBe("true");
+  expect(hoverPop.textContent).toContain("2026-06-10");
+  expect(hoverPop.textContent).toContain("Alpha event");
+
+  act(() => {
+    hideTimelineHoverPopover();
+  });
+  expect(hoverPop.hidden).toBe(true);
 });

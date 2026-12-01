@@ -16,6 +16,7 @@ import { SettingsDialog } from "./ui/SettingsDialog.tsx";
 import { SidebarDocsIsland } from "./ui/SidebarDocsIsland.tsx";
 import { SidebarEntitiesIsland } from "./ui/SidebarEntitiesIsland.tsx";
 import { SidebarMutationsIsland } from "./ui/SidebarMutationsIsland.tsx";
+import { TimelineOverlaysIsland } from "./ui/TimelineOverlaysIsland.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 import { WhatIfDockIsland } from "./ui/WhatIfDockIsland.tsx";
 
@@ -29,6 +30,7 @@ export function HudRoot() {
       <SidebarDocsIsland />
       <SidebarEntitiesIsland />
       <SidebarMutationsIsland />
+      <TimelineOverlaysIsland />
       <WhatIfDockIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />

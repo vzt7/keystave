@@ -5,10 +5,16 @@ import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
-import { t, tf } from "../core/i18n.ts";
+import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout, TimelineKeyframePoint } from "../core/types.ts";
+import {
+  bumpTimelineDockRev,
+  closeTimelineHoverPopoverState,
+  setTimelineHoverPopoverState,
+  setTimelineMoreMenuState,
+} from "./dockStore.ts";
 import {
   clampTimelineViewport,
   computeFineScrubIndex,
@@ -79,7 +85,6 @@ let cachedPointsLang = "";
 // Render & scrubber deduplication state.
 let lastTimelineRulerSignature = "";
 let lastSparseLabelsSignature = "";
-let lastHoverPopoverSignature = "";
 let lastAppliedScrubberIdx = -1;
 let lastAppliedScrubberDate: string | null | undefined = undefined;
 let lastAppliedPointsRef: readonly TimelineKeyframePoint[] | null = null;
@@ -801,10 +806,7 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
     moreBtn.title = moreTip;
   }
   if (wb.timelineMoreMenuOpen) {
-    const moreMenuEl = document.getElementById("timeline-more-menu");
-    if (moreMenuEl) {
-      renderTimelineMoreMenuContent(moreMenuEl);
-    }
+    bumpTimelineDockRev();
   }
   updatePlayButtonUi();
 
@@ -957,26 +959,8 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     slider.value = String(activeIdx);
   }
 
-  const metricsEl = document.getElementById("timeline-metrics-strip");
-  if (metricsEl && wb.SNAP) {
-    const vis = wb.SNAP.latest_frame.active_visible_nodes_at_scrubber;
-    const res = wb.SNAP.latest_frame.restored_falsified_nodes_at_scrubber;
-    const fal = wb.SNAP.overview.falsified_nodes;
-    const unitSuffix = t("timeline.unitItems") ? ` ${escapeHtml(t("timeline.unitItems"))}` : "";
-    const restoredPillHtml =
-      res > 0
-        ? `<span class="tl-metric-pill restored-active">${escapeHtml(t("timeline.restored"))} <strong>${res}</strong>${unitSuffix}</span>`
-        : "";
-    const falsifiedPillHtml =
-      fal > 0
-        ? `<span class="tl-metric-pill">${escapeHtml(t("timeline.falsified"))} <strong>${fal}</strong>${unitSuffix}</span>`
-        : "";
-    metricsEl.innerHTML = `
-      <span class="tl-metric-pill">${escapeHtml(t("timeline.vis"))} <strong>${vis}</strong>${unitSuffix}</span>
-      ${restoredPillHtml}
-      ${falsifiedPillHtml}
-    `;
-  }
+  // `#timeline-metrics-strip` renders reactively inside `<TimelineOverlaysIsland />`.
+  bumpTimelineDockRev();
 
   const trackWidthPx = getTrackWidthPx(wrapEl);
   const clampedVp = clampTimelineViewport(
@@ -1118,10 +1102,9 @@ export function refreshTimelineRulerLayout(): void {
 export function updateTimelineHoverAtClientX(clientX: number): void {
   if (typeof document === "undefined") return;
   const wrapEl = document.getElementById("kinetic-track-wrap");
-  const popoverEl = document.getElementById("timeline-hover-popover");
   const dockEl = document.getElementById("aeon-scrubber-dock");
   const totalCount = wb.timelinePoints.length;
-  if (!wrapEl || !popoverEl || totalCount === 0) return;
+  if (!wrapEl || totalCount === 0) return;
 
   const trackRect = wrapEl.getBoundingClientRect();
   if (trackRect.width <= 0) return;
@@ -1146,62 +1129,8 @@ export function updateTimelineHoverAtClientX(clientX: number): void {
   const colWidthPx = computeTimelineColumnWidthPx(totalCount, trackRect.width, wb.timelineZoom);
   const lodTier = resolveTimelineLodTier(colWidthPx);
   const showDenseContext = colWidthPx < 30 && totalCount > 8;
-  const popSig = `${wb.currentLang}|${hoverIdx}|${pt.date ?? "LIVE"}|${pt.summary}|${pt.nodeIds.length}|${showDenseContext ? "dense" : lodTier}`;
 
-  if (popSig !== lastHoverPopoverSignature) {
-    lastHoverPopoverSignature = popSig;
-    const isAllLive = pt.nodeIds.length === 1 && pt.nodeIds[0] === "ALL";
-    const visibleChips = pt.nodeIds
-      .slice(0, 6)
-      .map((id) => {
-        const label = id === "ALL" ? t("timeline.allCurrentNodes") : id;
-        return `<span class="tl-pop-node-chip">${escapeHtml(label)}</span>`;
-      })
-      .join("");
-    const overflowChip =
-      !isAllLive && pt.nodeIds.length > 6
-        ? `<span class="tl-pop-node-chip tl-pop-node-more">+${pt.nodeIds.length - 6}</span>`
-        : "";
-    const countMeta =
-      wb.currentLang === "zh"
-        ? `事实 ${pt.factCount} · 推演 ${pt.noteCount} · 决策 ${pt.decisionCount}${pt.falsifiedCount > 0 ? ` · 已失效 ${pt.falsifiedCount}` : ""}`
-        : `${pt.factCount} Facts · ${pt.noteCount} Notes · ${pt.decisionCount} Decisions${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount} Invalidated` : ""}`;
-
-    let denseFooterHtml = "";
-    if (showDenseContext) {
-      const fromIdx = Math.max(0, hoverIdx - 2);
-      const toIdx = Math.min(totalCount - 1, hoverIdx + 2);
-      const neighborChips: string[] = [];
-      for (let k = fromIdx; k <= toIdx; k++) {
-        const np = wb.timelinePoints[k]!;
-        const isCurrent = k === hoverIdx;
-        const isPivot = np.date !== null && (np.falsifiedCount > 0 || np.decisionCount > 0);
-        neighborChips.push(
-          `<span class="tl-pop-neighbor-pill ${isCurrent ? "current" : ""} ${isPivot ? "pivot" : ""}">${escapeHtml(np.label)}</span>`,
-        );
-      }
-      denseFooterHtml = `
-        <div class="tl-pop-dense-neighbors">
-          <span class="tl-pop-dense-tag">${escapeHtml(t("timeline.nearbySlices"))}</span>
-          <div class="tl-pop-neighbor-list">${neighborChips.join("")}</div>
-        </div>
-        <div class="tl-pop-dense-hint">${escapeHtml(t("timeline.denseHint"))}</div>
-      `;
-    } else if (lodTier === "spectrum") {
-      denseFooterHtml = `<div class="tl-pop-dense-hint">${escapeHtml(t("timeline.denseHint"))}</div>`;
-    }
-
-    popoverEl.innerHTML = `
-      <div class="tl-pop-header">
-        <strong>${escapeHtml(pt.date ?? t("timeline.liveHead"))}</strong>
-        <span>${escapeHtml(countMeta)}</span>
-      </div>
-      <div class="tl-pop-summary">${escapeHtml(pt.summary)}</div>
-      <div class="tl-pop-nodes">${visibleChips}${overflowChip}</div>
-      ${denseFooterHtml}
-    `;
-  }
-
+  let leftPx: number | null = null;
   if (dockEl) {
     const dockRect = dockEl.getBoundingClientRect();
     const geom = computeTimelineViewportCellGeometryPct(
@@ -1212,10 +1141,17 @@ export function updateTimelineHoverAtClientX(clientX: number): void {
     );
     const cellCenterClientX = trackRect.left + (geom.centerPct / 100) * trackRect.width;
     const relCenterX = cellCenterClientX - dockRect.left;
-    const clampedX = Math.max(156, Math.min(Math.max(156, dockRect.width - 156), relCenterX));
-    popoverEl.style.left = `${clampedX}px`;
+    leftPx = Math.round(
+      Math.max(156, Math.min(Math.max(156, dockRect.width - 156), relCenterX)),
+    );
   }
-  popoverEl.classList.add("visible");
+  setTimelineHoverPopoverState({
+    open: true,
+    hoverIdx,
+    leftPx,
+    lodTier,
+    showDenseContext,
+  });
 }
 
 export function hideTimelineHoverPopover(): void {
@@ -1224,61 +1160,7 @@ export function hideTimelineHoverPopover(): void {
     wb.timelineHoveredIdx = -1;
     updateKineticTrackVisuals(getCurrentScrubberIndex(), wb.timelinePoints.length);
   }
-  document.getElementById("timeline-hover-popover")?.classList.remove("visible");
-}
-
-function renderTimelineMoreMenuContent(menuEl: HTMLElement): void {
-  const pivotCount = countTimelineMilestones(wb.timelinePoints);
-  const kfOn = wb.timelineKeyframesOnly;
-  const followOn = wb.timelineFollowCamera;
-  const structSig = `${wb.currentLang}|${pivotCount}`;
-  const existingKfItem = menuEl.querySelector<HTMLElement>('[data-timeline-more-item="keyframes"]');
-  const existingFollowItem = menuEl.querySelector<HTMLElement>(
-    '[data-timeline-more-item="follow-camera"]',
-  );
-
-  // Update toggle states in place when locale and milestone count are unchanged so a click inside
-  // `#timeline-more-menu` never detaches `ev.target` (PIT-47) and switch animations run smoothly.
-  if (menuEl.dataset.renderedStructSig === structSig && existingKfItem && existingFollowItem) {
-    existingKfItem.classList.toggle("is-on", kfOn);
-    existingKfItem.setAttribute("aria-checked", kfOn ? "true" : "false");
-    existingKfItem.querySelector(".tl-more-switch")?.classList.toggle("is-on", kfOn);
-
-    existingFollowItem.classList.toggle("is-on", followOn);
-    existingFollowItem.setAttribute("aria-checked", followOn ? "true" : "false");
-    existingFollowItem.querySelector(".tl-more-switch")?.classList.toggle("is-on", followOn);
-    return;
-  }
-
-  menuEl.dataset.renderedStructSig = structSig;
-  menuEl.innerHTML = `
-    <div class="tl-more-menu-header">${escapeHtml(t("timeline.moreHeader"))}</div>
-    <button type="button" class="tl-more-item ${kfOn ? "is-on" : ""}" role="menuitemcheckbox" aria-checked="${kfOn ? "true" : "false"}" data-timeline-more-item="keyframes">
-      <span class="tl-more-item-icon" aria-hidden="true">
-        <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15.5H8"/><circle cx="10.5" cy="15.5" r="2.5"/><path d="M12.27 13.73L20 6"/><path d="M15.5 6H20v4.5"/></svg>
-      </span>
-      <span class="tl-more-item-body">
-        <span class="tl-more-item-title-row">
-          <span class="tl-more-item-title">${escapeHtml(t("timeline.keyframeTitle"))}</span>
-          <span class="tl-more-item-badge">${escapeHtml(tf("timeline.keyframeCount", { count: pivotCount }))}</span>
-        </span>
-        <span class="tl-more-item-desc">${escapeHtml(t("timeline.keyframeDesc"))}</span>
-      </span>
-      <span class="tl-more-switch ${kfOn ? "is-on" : ""}" aria-hidden="true"><i class="tl-more-switch-thumb"></i></span>
-    </button>
-    <button type="button" class="tl-more-item ${followOn ? "is-on" : ""}" role="menuitemcheckbox" aria-checked="${followOn ? "true" : "false"}" data-timeline-more-item="follow-camera">
-      <span class="tl-more-item-icon" aria-hidden="true">
-        <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/></svg>
-      </span>
-      <span class="tl-more-item-body">
-        <span class="tl-more-item-title-row">
-          <span class="tl-more-item-title">${escapeHtml(t("timeline.followCameraTitle"))}</span>
-        </span>
-        <span class="tl-more-item-desc">${escapeHtml(t("timeline.followCameraDesc"))}</span>
-      </span>
-      <span class="tl-more-switch ${followOn ? "is-on" : ""}" aria-hidden="true"><i class="tl-more-switch-thumb"></i></span>
-    </button>
-  `;
+  closeTimelineHoverPopoverState();
 }
 
 export function isTimelineMoreMenuOpen(): boolean {
@@ -1288,43 +1170,37 @@ export function isTimelineMoreMenuOpen(): boolean {
 export function openTimelineMoreMenu(): void {
   if (typeof document === "undefined") return;
   const moreBtn = document.getElementById("timeline-more-btn");
-  const menuEl = document.getElementById("timeline-more-menu");
   const dockEl = document.getElementById("aeon-scrubber-dock");
-  if (!moreBtn || !menuEl) return;
+  if (!moreBtn) return;
 
   wb.timelineMoreMenuOpen = true;
   hideTimelineHoverPopover();
-  renderTimelineMoreMenuContent(menuEl);
-  menuEl.hidden = false;
 
+  let leftPx: number | null = null;
   if (dockEl) {
     const dockRect = dockEl.getBoundingClientRect();
     const btnRect = moreBtn.getBoundingClientRect();
+    const menuEl = document.getElementById("timeline-more-menu");
     if (dockRect.width > 0 && btnRect.width > 0) {
       const relCenterX = btnRect.left + btnRect.width / 2 - dockRect.left;
-      const halfW = Math.max(142, (menuEl.offsetWidth || 296) / 2);
-      const clampedX = Math.max(
-        halfW + 8,
-        Math.min(Math.max(halfW + 8, dockRect.width - halfW - 8), relCenterX),
+      const halfW = Math.max(142, (menuEl?.offsetWidth || 296) / 2);
+      leftPx = Math.round(
+        Math.max(
+          halfW + 8,
+          Math.min(Math.max(halfW + 8, dockRect.width - halfW - 8), relCenterX),
+        ),
       );
-      menuEl.style.left = `${clampedX}px`;
     }
   }
-  menuEl.setAttribute("aria-hidden", "false");
-  menuEl.classList.add("visible");
+  setTimelineMoreMenuState({ open: true, leftPx });
   updateKineticTrackVisuals(getCurrentScrubberIndex(), wb.timelinePoints.length);
 }
 
 export function closeTimelineMoreMenu(): void {
   if (!wb.timelineMoreMenuOpen && typeof document === "undefined") return;
   wb.timelineMoreMenuOpen = false;
+  setTimelineMoreMenuState({ open: false, leftPx: null });
   if (typeof document === "undefined") return;
-  const menuEl = document.getElementById("timeline-more-menu");
-  if (menuEl) {
-    menuEl.classList.remove("visible");
-    menuEl.setAttribute("aria-hidden", "true");
-    menuEl.hidden = true;
-  }
   const moreBtn = document.getElementById("timeline-more-btn");
   if (moreBtn) {
     moreBtn.classList.remove("menu-open");

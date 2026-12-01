@@ -121,7 +121,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-47] Clicking inside a popover or droplist closes its parent dock
 - **Cause**: A bubbling `mousedown` inside `#timeline-more-menu` rewrote `menuEl.innerHTML`, detaching `ev.target` before `document`'s outside-`mousedown` listener checked `contains(target)` (`false`).
-- **Rule**: Update open menu items in place (`renderTimelineMoreMenuContent`), re-layout the timeline ruler only on closed → open (`applyBottomDockOpenState`), and check `eventTargetsElement(ev, container)` (`ev.composedPath()` before `contains`) in document outside-click handlers ([timeline-and-what-if.md](../modules/timeline-and-what-if.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Rule**: Reconcile open menu items in place (`TimelineOverlaysIsland.tsx`), re-layout the timeline ruler only on closed → open (`applyBottomDockOpenState`), and check `eventTargetsElement(ev, container)` (`ev.composedPath()` before `contains`) in document outside-click handlers ([timeline-and-what-if.md](../modules/timeline-and-what-if.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `timelineTransport.test.tsx` PIT-47 test.
 
 ## Drawer and editor

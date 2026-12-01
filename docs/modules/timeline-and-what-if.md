@@ -1,7 +1,7 @@
 # Timeline & What-If Sandbox
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts), [`timelineTransport.test.tsx`](../../apps/desktop/src/workbench/dock/timelineTransport.test.tsx)
+- **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts), [`timelineTransport.test.tsx`](../../apps/desktop/src/workbench/dock/timelineTransport.test.tsx), [`WhatIfDockIsland.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDockIsland.test.tsx)
 - **Related**: bi-temporal `as_of_time` & SQLite sandbox schema: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); IPC commands: [`ipc-and-mcp-contracts.md` §2](../standards/ipc-and-mcp-contracts.md#2-workbench-commands-dispatch_ipc); branch palette validation: [`schemas-and-modes.md` §3.3](../standards/schemas-and-modes.md#33-validation-rules--auto-branch-palettes); canvas pipeline & reveal routing: [`canvas-engine.md`](canvas-engine.md); drawer sandbox bar & mutation diff: [`workbench-and-editor.md`](workbench-and-editor.md); plugin `bottomDock.tab` & holds: [`plugin-kernel.md`](plugin-kernel.md)
 
 The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (时间轴, historical `as_of_time` replay) and **What-If** (平行推演, isolated counterfactual branches backed by .keystave/what-if/*.md)—plus counterfactual swimlane and temporal-morph encoding on the canvas.
@@ -25,7 +25,7 @@ The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (时�
   - `hover_enter` opens Layer 2 (suppressed by `wb.suppressBottomDockHoverUntilLeave` right after an explicit header collapse); `hover_leave_timeout` (130 ms) closes unless pinned or held (`isBottomDockHeldOpen()`).
   - `click_inside` (or switching inactive tabs, clicking canvas `⑂` badges/swimlanes, creating branches) pins the dock open.
   - `isBottomDockHeldOpen()` stays true during `wb.timelinePlaying`, historical `scrubber_timestamp !== null`, an open `#timeline-more-menu`, or active plugin `ctx.ui.holdBottomDockOpen` tokens.
-  - `click_outside` (`eventTargetsElement`, [PIT-47](../lessons/pitfalls.md)) closes the dock unless `isBottomDockOutsideClickLocked()` (`wb.timelinePlaying` or `lockOutsideClick: true` hold); `dismiss` (`#bottom-dock-toggle-btn`, active-tab repeat click, `Esc`) always closes and clears pin. `renderTimelineMoreMenuContent` patches items in place so clicks never detach `ev.target`.
+  - `click_outside` (`eventTargetsElement`, [PIT-47](../lessons/pitfalls.md)) closes the dock unless `isBottomDockOutsideClickLocked()` (`wb.timelinePlaying` or `lockOutsideClick: true` hold); `dismiss` (`#bottom-dock-toggle-btn`, active-tab repeat click, `Esc`) always closes and clears pin. `<TimelineOverlaysIsland>` (`dockStore.ts`) reconciles `#timeline-more-menu`, `#timeline-hover-popover`, and `#timeline-metrics-strip` in place so clicks never detach `ev.target`.
 
 ---
 
@@ -53,10 +53,10 @@ The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (时�
 
 `getResolvedWhatIfDetails` and `getOrderedWhatIfBranchIds` (`whatIfModel.ts`) establish deterministic branch order across 3 exclusive modes (`stepWhatIfViewState`):
 1. **Mainline (`main`, `showAll = false`)**: shows `main` only; pivot nodes carry `⑂ N`.
-2. **Single branch (`what-if/<slug>`, `showAll = false`)**: overlays simulated `falsified` / `stale` cascade counts (`simulatedFalsifiedCount`, `simulatedStaleCount`) onto baseline `main` copies (`filterAndOverlayCounterfactualScene`) and shows `#doc-whatif-sandbox-bar` in the document drawer (`renderWhatIfSandboxDrawerBar`).
+2. **Single branch (`what-if/<slug>`, `showAll = false`)**: overlays simulated `falsified` / `stale` cascade counts (`simulatedFalsifiedCount`, `simulatedStaleCount`) onto baseline `main` copies (`filterAndOverlayCounterfactualScene`) and shows `#doc-whatif-sandbox-bar` in the document drawer (rendered by `<WhatIfDockIsland>`).
 3. **Compare all (`main`, `showAll = true`)**: renders `main` plus all branch swimlanes side by side without baseline status overlay.
 
-- **Dock & confirmations (`whatIfDock.ts`, `whatIfModals.ts`)**: `#whatif-branches-track` renders `.whatif-branch-card` items backed by incremental `.keystave/what-if/<slug>.md` files (`parent: main`; `+ 继续推演` → `#whatif-step-modal` → `upsert_what_if_node`; `合入主线` / `放弃方案` → `#whatif-confirm-popover` via `stepWhatIfConfirmPopoverState` → `promote_what_if_branch` / `discard_what_if_branch` with multi-file `mutation_log` undo). When the mainline `pivot_node_id` disappears from `main`, `baseline_changed` (`data-baseline-changed`) is flagged and promote controls disable while view and discard stay available. `#create-whatif-modal` (`openCreateWhatIfModal`, `resolveWhatIfFormPivot`) creates branches via `create_what_if_branch`.
+- **Dock & confirmations (`<WhatIfDockIsland>`, `whatIfDock.ts`, `dockStore.ts`, `whatIfModals.ts`)**: `#whatif-branches-track` renders `.whatif-branch-card` items backed by incremental `.keystave/what-if/<slug>.md` files (`parent: main`; `+ 继续推演` → `#whatif-step-modal` → `upsert_what_if_node`; `合入主线` / `放弃方案` → `#whatif-confirm-popover` via `stepWhatIfConfirmPopoverState` → `promote_what_if_branch` / `discard_what_if_branch` with multi-file `mutation_log` undo). When the mainline `pivot_node_id` disappears from `main`, `baseline_changed` (`data-baseline-changed`) is flagged and promote controls disable while view and discard stay available. `#create-whatif-modal` (`openCreateWhatIfModal`, `resolveWhatIfFormPivot`) creates branches via `create_what_if_branch`.
 
 ### 4.2 Visual Tokens, Swimlanes & Spotlight
 

@@ -5,7 +5,6 @@ import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
-import type { SettingsModalTabId } from "../core/types.ts";
 import {
   expandRightDrawer,
   syncAgentSubviewSlider,
@@ -18,7 +17,7 @@ import {
   syncByokEnableToggleUi,
   syncByokSettingsAndRuntimeUi,
 } from "../settings/byokSettings.ts";
-import { openSettingsModalAtTab, setActiveSettingsTab } from "../settings/settingsModal.ts";
+import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import {
   autosizeAgentComposer,
@@ -453,16 +452,6 @@ export function initAgentPanelInteractions() {
   });
 
   // Top-level 3-Tab Settings Modal Switcher (`workspace` | `byok` | `mcp`)
-  document.querySelectorAll<HTMLElement>("[data-settings-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tab = (btn.dataset.settingsTab as SettingsModalTabId) || "workspace";
-      setActiveSettingsTab(tab);
-      if (tab === "byok") {
-        syncByokSettingsAndRuntimeUi(true);
-      }
-    });
-  });
-
   // Model Pill in Composer -> Toggles Multi-Model Switcher Popover (when BYOK active) or opens BYOK Settings
   document.getElementById("agent-model-pill")?.addEventListener("click", (ev) => {
     ev.stopPropagation();

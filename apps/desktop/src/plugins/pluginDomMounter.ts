@@ -1047,7 +1047,7 @@ export class PluginDomMounter {
     const settingsLayoutSelect = document.getElementById(
       "settings-layout-select",
     ) as HTMLSelectElement | null;
-    if (settingsLayoutSelect) {
+    if (settingsLayoutSelect && settingsLayoutSelect.tagName !== "BUTTON") {
       const existingOpts = settingsLayoutSelect.querySelectorAll<HTMLOptionElement>(
         'option[data-plugin-slot="true"]',
       );

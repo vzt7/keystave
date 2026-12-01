@@ -15,6 +15,7 @@ import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } fr
 import { restoreCanvasViewportForProject, revealOnCanvas } from "./canvasView/reveal.ts";
 import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
 import { hooks } from "./core/hooks.ts";
+import { dialogStore } from "./core/dialogStore.ts";
 import {
   clearJumpReturnStack,
   pushJumpReturnPoint,
@@ -213,12 +214,7 @@ export function syncWorkspaceUi() {
     }
   }
 
-  const settingsLayoutSelect = document.getElementById(
-    "settings-layout-select",
-  ) as HTMLSelectElement | null;
-  if (settingsLayoutSelect) {
-    settingsLayoutSelect.value = wb.activeLayoutAlgo;
-  }
+  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: wb.activeLayoutAlgo });
   syncUnifiedToolbarDropdownUi();
   syncCanvasThemeSettings();
   syncModeLibrarySettings();

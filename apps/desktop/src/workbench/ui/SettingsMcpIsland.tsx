@@ -13,6 +13,7 @@ import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import { closeSettingsModal } from "../settings/settingsModal.ts";
 import { syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
 import { resolveMcpCopyText, stepSystemTrayRuntimeState } from "../tray/trayModel.ts";
 import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySettingsStore.ts";
@@ -93,16 +94,23 @@ const TRAY_BADGE_OPTIONS: ReadonlyArray<{ value: TrayIconStatusMode; labelKey: s
   { value: "project", labelKey: "settings.trayBadgeProject" },
 ];
 
-export function SettingsMcpIsland({ container }: { container?: HTMLElement | null }) {
+export function SettingsMcpIsland({
+  inline = false,
+  container,
+}: {
+  inline?: boolean;
+  container?: HTMLElement | null;
+}) {
   const storeSnap = useHudStore((s) => s.snapshot);
   useHudStore((s) => s.lang);
   useStore(traySettingsStore, (s) => s.revision);
   const snap = storeSnap ?? wb.SNAP;
 
-  const targetEl =
-    container ??
-    (typeof document !== "undefined" ? document.getElementById("settings-mcp-pane") : null);
-  if (!targetEl) return null;
+  const targetEl = inline
+    ? null
+    : (container ??
+      (typeof document !== "undefined" ? document.getElementById("settings-mcp-pane") : null));
+  if (!inline && !targetEl) return null;
 
   const mcpScope =
     snap?.system_tray?.mcp_project_scope ?? wb.systemTrayUiState.mcpProjectScope ?? "all";
@@ -138,8 +146,7 @@ export function SettingsMcpIsland({ container }: { container?: HTMLElement | nul
     followValue === "on" ? t("settings.followOn") : t("settings.followOff");
 
   const handleEnterLightweight = () => {
-    const settingsModal = document.getElementById("ks-settings-modal");
-    settingsModal?.classList.remove("open");
+    closeSettingsModal();
     wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
       type: "enter_lightweight_mcp",
     });
@@ -222,7 +229,7 @@ export function SettingsMcpIsland({ container }: { container?: HTMLElement | nul
     }
   };
 
-  return createPortal(
+  const content = (
     <>
       <div className="ks-byok-effective-strip ks-mcp-runtime-strip" id="settings-mcp-runtime-strip">
         <div className="ks-mcp-runtime-info">
@@ -416,7 +423,8 @@ export function SettingsMcpIsland({ container }: { container?: HTMLElement | nul
           </Select>
         </div>
       </div>
-    </>,
-    targetEl,
+    </>
   );
+
+  return inline ? content : createPortal(content, targetEl!);
 }

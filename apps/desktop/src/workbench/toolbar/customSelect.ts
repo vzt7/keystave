@@ -224,15 +224,11 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     snapMenuHoverPillToItem(menuEl, activeItem);
   });
 
-  // 2. Progressively enhance visible <select> elements with Editorial Obsidian custom select + portal
+  // 2. Progressively enhance remaining legacy visible <select> elements with Editorial Obsidian custom select + portal
   const selectIds = [
     "project-select",
     "tray-project-select",
     "whatif-pivot-select",
-    "lang-select",
-    "settings-layout-select",
-    "settings-edge-intensity-select",
-    "settings-territory-padding-select",
   ];
 
   for (const id of selectIds) {

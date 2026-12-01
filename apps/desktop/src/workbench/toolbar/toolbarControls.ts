@@ -11,9 +11,7 @@ import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type {
   CanvasDocScopeMode,
-  EdgeIntensityMode,
   LayoutAlgorithmId,
-  TerritoryPaddingMode,
   ViewPresetId,
 } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
@@ -66,16 +64,6 @@ export function wireToolbarControls(): void {
       };
     });
 
-  // Settings Modal Layout Select
-  const settingsLayoutSelect = document.getElementById(
-    "settings-layout-select",
-  ) as HTMLSelectElement | null;
-  if (settingsLayoutSelect) {
-    settingsLayoutSelect.onchange = () => {
-      setSpatialLayoutAlgorithm(settingsLayoutSelect.value as LayoutAlgorithmId, true);
-    };
-  }
-
   // Item 1 (New): Unified 2D/3D/Viewport Switch Button (Hover opens Droplist, Click directly switches)
   const viewModeCycleBtn = document.getElementById("view-mode-cycle-btn");
   if (viewModeCycleBtn) {
@@ -127,35 +115,6 @@ export function wireToolbarControls(): void {
     };
   }
 
-
-  // Edge & Particle Anti-Fatigue Mode + 3D Territory Padding in Settings Modal
-  const edgeIntensitySelect = document.getElementById(
-    "settings-edge-intensity-select",
-  ) as HTMLSelectElement | null;
-  if (edgeIntensitySelect) {
-    edgeIntensitySelect.onchange = () => {
-      wb.activeEdgeIntensity = edgeIntensitySelect.value as EdgeIntensityMode;
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.55);
-      showToast(
-        edgeIntensitySelect.options[edgeIntensitySelect.selectedIndex]?.text ?? wb.activeEdgeIntensity,
-        "EDGES",
-      );
-    };
-  }
-
-  const paddingSelect = document.getElementById(
-    "settings-territory-padding-select",
-  ) as HTMLSelectElement | null;
-  if (paddingSelect) {
-    paddingSelect.onchange = () => {
-      wb.activeTerritoryPadding = paddingSelect.value as TerritoryPaddingMode;
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
-      showToast(
-        paddingSelect.options[paddingSelect.selectedIndex]?.text ?? wb.activeTerritoryPadding,
-        "PADDING",
-      );
-    };
-  }
 
   // Unified 2-Tab Stage Mode Toggle (Canvas | Chat)
   const stageBtnCanvas = document.getElementById("stage-toggle-canvas");

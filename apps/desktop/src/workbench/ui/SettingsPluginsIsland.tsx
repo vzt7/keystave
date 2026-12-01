@@ -11,16 +11,23 @@ import {
 } from "../settings/pluginManager.ts";
 import { useHudStore } from "./useHudStore.ts";
 
-export function SettingsPluginsIsland({ container }: { container?: HTMLElement | null }) {
+export function SettingsPluginsIsland({
+  inline = false,
+  container,
+}: {
+  inline?: boolean;
+  container?: HTMLElement | null;
+}) {
   const hudLang = useHudStore((s) => s.lang);
   useStore(pluginsSettingsStore, (s) => s.revision);
   const lang = wb.currentLang === "en" ? "en" : hudLang === "en" ? "en" : "zh";
   const zh = lang === "zh";
 
-  const targetEl =
-    container ??
-    (typeof document !== "undefined" ? document.getElementById("settings-plugins-section") : null);
-  if (!targetEl) return null;
+  const targetEl = inline
+    ? null
+    : (container ??
+      (typeof document !== "undefined" ? document.getElementById("settings-plugins-section") : null));
+  if (!inline && !targetEl) return null;
 
   const plugins = wb.pluginHost ? wb.pluginHost.getInstalledPlugins() : [];
 
@@ -97,7 +104,7 @@ export function SettingsPluginsIsland({ container }: { container?: HTMLElement |
     });
   };
 
-  return createPortal(
+  const content = (
     <>
       <div className="ks-settings-group-head" id="plugins-master-strip">
         <span className="ks-settings-group-title">{t("settings.pluginsTitle")}</span>
@@ -390,7 +397,8 @@ export function SettingsPluginsIsland({ container }: { container?: HTMLElement |
           );
         })}
       </div>
-    </>,
-    targetEl,
+    </>
   );
+
+  return inline ? content : createPortal(content, targetEl!);
 }

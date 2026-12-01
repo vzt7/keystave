@@ -1,6 +1,6 @@
 // The single React root of the HUD (docs/standards/frontend-and-canvas.md D4). <HudRoot> portals
-// global Base UI overlays (<Toaster />) into #ks-react-portal and each migrated panel into its
-// container in index.html.
+// global Base UI overlays (<Toaster />, business dialogs, <SettingsDialog />) into #ks-react-portal
+// and each migrated panel into its container in index.html.
 import { type ReactNode, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -12,12 +12,7 @@ import { NodeInspectorDialog } from "./ui/NodeInspectorDialog.tsx";
 import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
 import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
-import { SettingsAppUpdateIsland } from "./ui/SettingsAppUpdateIsland.tsx";
-import { SettingsByokIsland } from "./ui/SettingsByokIsland.tsx";
-import { SettingsCanvasThemeIsland } from "./ui/SettingsCanvasThemeIsland.tsx";
-import { SettingsMcpIsland } from "./ui/SettingsMcpIsland.tsx";
-import { SettingsModeLibraryIsland } from "./ui/SettingsModeLibraryIsland.tsx";
-import { SettingsPluginsIsland } from "./ui/SettingsPluginsIsland.tsx";
+import { SettingsDialog } from "./ui/SettingsDialog.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
@@ -29,12 +24,7 @@ export function HudRoot() {
       <PluginModalHost />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
-      <SettingsCanvasThemeIsland />
-      <SettingsModeLibraryIsland />
-      <SettingsAppUpdateIsland />
-      <SettingsMcpIsland />
-      <SettingsByokIsland />
-      <SettingsPluginsIsland />
+      <SettingsDialog />
       <CreateDocDialog />
       <CreateWhatIfDialog />
       <WhatIfStepDialog />

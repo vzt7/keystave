@@ -6,7 +6,7 @@ import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
-import { setActiveSettingsTab } from "../settings/settingsModal.ts";
+import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import {
   buildMcpSelfCheckRpc,
@@ -365,9 +365,7 @@ export function initSystemTrayAndLightweightInteractions() {
         type: "close_tray_menu",
       });
       syncSystemTrayAndLightweightUi();
-      setActiveSettingsTab("mcp");
-      const settingsModal = document.getElementById("ks-settings-modal");
-      settingsModal?.classList.add("open");
+      openSettingsModalAtTab("mcp");
     };
   }
 
@@ -377,15 +375,13 @@ export function initSystemTrayAndLightweightInteractions() {
   if (typeof window !== "undefined") {
     const winRecord = window as unknown as Record<string, unknown>;
     winRecord.__ksOpenMcpSettingsFromTray = () => {
-      setActiveSettingsTab("mcp");
-      document.getElementById("ks-settings-modal")?.classList.add("open");
+      openSettingsModalAtTab("mcp");
     };
     winRecord.__ksSyncStateFromTray = () => {
       void callIpc("snapshot_state", {});
     };
     if (window.location.search.includes("openSettings=mcp")) {
-      setActiveSettingsTab("mcp");
-      document.getElementById("ks-settings-modal")?.classList.add("open");
+      openSettingsModalAtTab("mcp");
     }
   }
 

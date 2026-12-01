@@ -18,6 +18,7 @@ import {
 import { nextCanvasThemeId } from "../canvas/theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "../canvas/viewDimension.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -320,12 +321,7 @@ export function setSpatialLayoutAlgorithm(
   if (announce && isVolumetric3DLayoutAlgo(algo) && wb.activeViewMode === "2d") {
     applyViewPreset("3d_space_iso", false);
   }
-  if (typeof document !== "undefined") {
-    const settingsLayoutSelect = document.getElementById(
-      "settings-layout-select",
-    ) as HTMLSelectElement | null;
-    if (settingsLayoutSelect) settingsLayoutSelect.value = algo;
-  }
+  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: algo });
 
   // Clicking the already-selected layout option resets custom dragged node/territory positions
   if (isReclickActive) {

@@ -125,7 +125,13 @@ function themeSwatchStyle(theme: CanvasThemeManifest): CSSProperties {
   };
 }
 
-export function SettingsCanvasThemeIsland({ container }: { container?: HTMLElement | null }) {
+export function SettingsCanvasThemeIsland({
+  inline = false,
+  container,
+}: {
+  inline?: boolean;
+  container?: HTMLElement | null;
+}) {
   const storeSnap = useHudStore((st) => st.snapshot);
   const hudLang = useHudStore((st) => st.lang);
   const s = useStore(canvasThemeSettingsStore);
@@ -136,12 +142,13 @@ export function SettingsCanvasThemeIsland({ container }: { container?: HTMLEleme
   const nameInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
 
-  const targetEl =
-    container ??
-    (typeof document !== "undefined"
-      ? document.getElementById("settings-canvas-theme-group")
-      : null);
-  if (!targetEl) return null;
+  const targetEl = inline
+    ? null
+    : (container ??
+      (typeof document !== "undefined"
+        ? document.getElementById("settings-canvas-theme-group")
+        : null));
+  if (!inline && !targetEl) return null;
 
   const themes = listCanvasThemes();
   const active = getCanvasTheme(snap?.active_theme_id);
@@ -217,7 +224,7 @@ export function SettingsCanvasThemeIsland({ container }: { container?: HTMLEleme
     }
   };
 
-  return createPortal(
+  const content = (
     <>
       <div className="ks-settings-group-title">{t("settings.groupCanvasTheme")}</div>
       <div className="ks-theme-gallery" id="canvas-theme-gallery" role="group" aria-label="Canvas themes">
@@ -689,9 +696,10 @@ export function SettingsCanvasThemeIsland({ container }: { container?: HTMLEleme
           </button>
         </div>
       </div>
-    </>,
-    targetEl,
+    </>
   );
+
+  return inline ? content : createPortal(content, targetEl!);
 }
 
 // Keep unused type export guard clean

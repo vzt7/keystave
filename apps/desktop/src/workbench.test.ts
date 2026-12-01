@@ -299,8 +299,6 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('id="agent-panel-view"'));
   assert.ok(html.includes('id="agent-context-bar"'));
   assert.ok(html.includes('id="agent-composer-input"'));
-  assert.ok(html.includes('data-byok-config="global-default-plus-project-override"'));
-  assert.ok(html.includes('data-byok-storage="direct-config-toml-multi-model"'));
   assert.ok(html.includes('data-byok-ready="false"'));
   assert.ok(html.includes('id="agent-byok-hijack-view"'));
   assert.ok(html.includes('data-byok-hijack-view="dual-agent-launchpad"'));
@@ -325,11 +323,16 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-tool-panel="opencode"'));
   assert.ok(!html.includes('Windsurf'));
   assert.ok(html.includes('id="agent-model-switcher-popover"'));
-  // PIT-02: Settings BYOK pane markup lives solely in SettingsByokIsland.tsx.
+  // PIT-02: Settings modal shell + all 4 panes live solely in SettingsDialog.tsx and its sub-islands.
+  const settingsDialogMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
+    "utf8",
+  );
   const byokIslandMarkup = readFileSync(
     new URL("./workbench/ui/SettingsByokIsland.tsx", import.meta.url),
     "utf8",
   );
+  assert.ok(!html.includes('id="ks-settings-modal"'), "PIT-02: #ks-settings-modal lives only in SettingsDialog.tsx");
   assert.ok(!html.includes('id="byok-models-chip-list"'));
   assert.ok(!html.includes('id="byok-model-combobox"'));
   assert.ok(!html.includes('id="byok-catalog-model-select"'));
@@ -338,34 +341,34 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(byokIslandMarkup.includes('id="byok-model-combobox"'));
   assert.ok(!byokIslandMarkup.includes('id="byok-catalog-model-select"'));
   assert.ok(byokIslandMarkup.includes('id="settings-byok-apikey-input"'));
-  assert.ok(html.includes('data-ui-library="shadcn-editorial-obsidian"'));
-  assert.ok(html.includes('data-zero-left-border-highlight="true"'));
-  assert.ok(html.includes('data-settings-size="large"'));
+  assert.ok(settingsDialogMarkup.includes('id="ks-settings-modal"'));
+  assert.ok(settingsDialogMarkup.includes('data-ui-library="shadcn-editorial-obsidian"'));
+  assert.ok(settingsDialogMarkup.includes('data-zero-left-border-highlight="true"'));
+  assert.ok(settingsDialogMarkup.includes('data-settings-size="large"'));
+  assert.ok(settingsDialogMarkup.includes('data-byok-config="global-default-plus-project-override"'));
+  assert.ok(settingsDialogMarkup.includes('data-byok-storage="direct-config-toml-multi-model"'));
   assert.ok(byokIslandMarkup.includes('data-provider-preset="openai-compatible"'));
   assert.ok(byokIslandMarkup.includes('data-provider-preset="openai"'));
   assert.ok(byokIslandMarkup.includes('data-provider-preset="anthropic"'));
-  assert.ok(html.includes('<span data-i18n="settings.tabWorkspace">通用</span>'));
-  assert.ok(html.includes('<span data-i18n="settings.tabMcp">MCP 接入</span>'));
-  assert.ok(html.includes('<span data-i18n="settings.tabByok">内置模型 (BYOK)</span>'));
+  assert.ok(settingsDialogMarkup.includes('settings.tabWorkspace'));
+  assert.ok(settingsDialogMarkup.includes('settings.tabMcp'));
+  assert.ok(settingsDialogMarkup.includes('settings.tabByok'));
+  assert.ok(settingsDialogMarkup.includes('settings.tabPlugins'));
   assert.ok(
-    html.indexOf('data-settings-tab="workspace"') < html.indexOf('data-settings-tab="mcp"') &&
-      html.indexOf('data-settings-tab="mcp"') < html.indexOf('data-settings-tab="byok"'),
+    settingsDialogMarkup.indexOf('id: "workspace"') < settingsDialogMarkup.indexOf('id: "mcp"') &&
+      settingsDialogMarkup.indexOf('id: "mcp"') < settingsDialogMarkup.indexOf('id: "byok"'),
     "Settings tabs must be ordered: 通用 -> MCP 接入 -> 内置模型 (BYOK)",
   );
   assert.ok(
-    html.indexOf('data-settings-pane="workspace"') < html.indexOf('data-settings-pane="mcp"') &&
-      html.indexOf('data-settings-pane="mcp"') < html.indexOf('data-settings-pane="byok"'),
+    settingsDialogMarkup.indexOf('data-settings-pane="workspace"') <
+      settingsDialogMarkup.indexOf('data-settings-pane="mcp"') &&
+      settingsDialogMarkup.indexOf('data-settings-pane="mcp"') <
+        settingsDialogMarkup.indexOf('data-settings-pane="byok"'),
     "Settings panes must be ordered: workspace -> mcp -> byok (last)",
   );
-  assert.ok(html.includes('data-active-settings-tab="workspace"'));
-  assert.ok(html.includes('data-settings-pane="workspace">'));
-  assert.ok(html.includes('data-settings-pane="mcp" hidden>'));
-  assert.ok(
-    html.includes(
-      'id="settings-byok-section" data-react-island="settings-byok" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model" hidden>',
-    ),
-  );
-  assert.ok(html.includes('data-byok-scope-view="global"'));
+  assert.ok(settingsDialogMarkup.includes("data-active-settings-tab={activeTab}"));
+  assert.ok(settingsDialogMarkup.includes("data-byok-scope-view={byokScopeTab}"));
+  assert.ok(settingsDialogMarkup.includes('id="settings-byok-section"'));
   assert.ok(byokIslandMarkup.includes('data-byok-scope-tab="global"'));
   assert.ok(byokIslandMarkup.includes('data-byok-scope-tab="project"'));
   assert.ok(byokIslandMarkup.includes('data-byok-proj-policy="inherit"'));
@@ -4308,8 +4311,13 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
   } = await import("./workbench/settings/themeDraftModel.ts");
   const { listModuleParamSpecs } = await import("./workbench/canvas/theme/moduleParams.ts");
 
-  // 1. PIT-02: #settings-canvas-theme-group is an empty island host in index.html; gallery cards and customize fields live only in SettingsCanvasThemeIsland.tsx
-  assert.ok(INDEX_HTML.includes('id="settings-canvas-theme-group"'));
+  // 1. PIT-02: #settings-canvas-theme-group lives inside SettingsDialog.tsx and its cards/editor live only in SettingsCanvasThemeIsland.tsx
+  const settingsDialogSource = readFileSync(
+    new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('id="settings-canvas-theme-group"'), false);
+  assert.ok(settingsDialogSource.includes('id="settings-canvas-theme-group"'));
   assert.equal(
     INDEX_HTML.includes('id="canvas-theme-customize"'),
     false,
@@ -4859,13 +4867,18 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   for (const requiredId of [
     'id="ks-lightweight-mcp-hud"',
     'id="lightweight-wake-workbench-btn"',
-    'id="settings-mcp-pane"',
     'id="top-reveal-project-btn"',
     'id="ks-empty-workspace-overlay"',
     'id="ks-tree-context-menu"',
   ]) {
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
+  const settingsDialogForMcp = readFileSync(
+    new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!indexHtml.includes('id="settings-mcp-pane"'), "PIT-02: #settings-mcp-pane lives only in SettingsDialog.tsx");
+  assert.ok(settingsDialogForMcp.includes('id="settings-mcp-pane"'));
   for (const islandId of [
     'id="settings-mcp-runtime-strip"',
     'id="settings-enter-lightweight-btn"',
@@ -10158,9 +10171,14 @@ test("Signed desktop in-app updater config, HUD DOM, and state machine transitio
   );
 
   assert.ok(INDEX_HTML.includes('id="ribbon-update-dot"'), "index.html contains #ribbon-update-dot");
+  const settingsDialogForUpdate = readFileSync(
+    new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('id="settings-app-update-group"'), false);
   assert.ok(
-    INDEX_HTML.includes('id="settings-app-update-group"'),
-    "index.html contains #settings-app-update-group island host",
+    settingsDialogForUpdate.includes('id="settings-app-update-group"'),
+    "SettingsDialog.tsx contains #settings-app-update-group",
   );
   const appUpdateIslandMarkup = readFileSync(
     new URL("./workbench/ui/SettingsAppUpdateIsland.tsx", import.meta.url),
@@ -11117,7 +11135,12 @@ test("Slice 2 structured inspector actions, modal markup, and what-if baseline_c
 });
 
 test("Slice 3 mode library Settings UI, create-project user library bar, and /mode slash command", async () => {
-  assert.ok(INDEX_HTML.includes('id="settings-mode-library-group"'));
+  const settingsDialogMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('id="settings-mode-library-group"'), false);
+  assert.ok(settingsDialogMarkup.includes('id="settings-mode-library-group"'));
   const modeLibIslandMarkup = readFileSync(
     new URL("./workbench/ui/SettingsModeLibraryIsland.tsx", import.meta.url),
     "utf8",
@@ -11136,10 +11159,10 @@ test("Slice 3 mode library Settings UI, create-project user library bar, and /mo
   assert.ok(projectDialogsMarkup.includes('id="new-proj-user-modes-bar"'));
   assert.ok(projectDialogsMarkup.includes('id="new-proj-agent-custom-mode-toggle"'));
   assert.ok(
-    INDEX_HTML.indexOf('id="settings-mode-library-group"') >
-      INDEX_HTML.indexOf('id="settings-canvas-theme-group"') &&
-      INDEX_HTML.indexOf('id="settings-mode-library-group"') <
-        INDEX_HTML.indexOf('id="settings-app-update-group"'),
+    settingsDialogMarkup.indexOf('id="settings-mode-library-group"') >
+      settingsDialogMarkup.indexOf('id="settings-canvas-theme-group"') &&
+      settingsDialogMarkup.indexOf('id="settings-mode-library-group"') <
+        settingsDialogMarkup.indexOf('id="settings-app-update-group"'),
     "Settings Mode Library must live inside workspace pane cleanly after themes",
   );
 
@@ -11415,7 +11438,12 @@ test("first-run guided Agent setup fullscreen page contracts hold across island 
   assert.ok(onboardingIslandMarkup.includes('id="onboarding-visual-stage"'));
   assert.ok(onboardingIslandMarkup.includes('id="onboarding-apikey-toggle-btn"'));
   assert.ok(INDEX_HTML.includes('id="empty-workspace-agent-setup-btn"'));
-  assert.ok(INDEX_HTML.includes('id="settings-open-onboarding-btn"'));
+  const settingsDialogForOnboarding = readFileSync(
+    new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('id="settings-open-onboarding-btn"'), false);
+  assert.ok(settingsDialogForOnboarding.includes('id="settings-open-onboarding-btn"'));
   assert.ok(onboardingIslandMarkup.includes('data-onboarding-copy-mcp="true"'));
   assert.equal(
     onboardingIslandMarkup.includes("ks-onb-sheet"),

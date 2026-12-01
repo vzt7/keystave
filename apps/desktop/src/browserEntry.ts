@@ -61,7 +61,7 @@ import { wireProjectOverviewToggle } from "./workbench/overview/overviewControls
 import { initKeystavePluginSystem } from "./workbench/pluginHostBootstrap.ts";
 import { openCreateProjectModal, wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
 import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
-import { wireLanguageSelect, wireSettingsModal } from "./workbench/settings/settingsControls.ts";
+import { wireSettingsModal } from "./workbench/settings/settingsControls.ts";
 import { openSettingsModalAtTab } from "./workbench/settings/settingsModal.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
 import {
@@ -748,7 +748,6 @@ function mountPanels(): void {
 function wireHudControls(): void {
   wireSettingsModal();
   wireAppUpdater();
-  wireLanguageSelect();
   wireToolbarControls();
   wireCreateProjectModal();
   wireProjectTopbarActions();

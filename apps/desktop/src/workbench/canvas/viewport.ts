@@ -1,5 +1,6 @@
 // Per-project canvas viewport persistence (localStorage) and restore.
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import { isBuiltinLayoutAlgo, isVolumetric3DLayoutAlgo, isVolumetric3DViewPreset } from "../core/types.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
@@ -149,16 +150,11 @@ export function applyPersistedCanvasViewportState(
     allowVolumetricPitch: allowVolPitch,
   });
 
+  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: wb.activeLayoutAlgo });
   if (typeof document !== "undefined") {
     const zoomLabel = document.getElementById("canvas-zoom-label");
     if (zoomLabel) {
       zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
-    }
-    const settingsLayoutSelect = document.getElementById(
-      "settings-layout-select",
-    ) as HTMLSelectElement | null;
-    if (settingsLayoutSelect) {
-      settingsLayoutSelect.value = wb.activeLayoutAlgo;
     }
     syncUnifiedToolbarDropdownUi();
   }

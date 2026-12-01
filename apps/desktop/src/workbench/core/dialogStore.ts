@@ -8,7 +8,13 @@ import {
   createInitialActionConfirmModalState,
 } from "./hudModels.ts";
 import type { OpenNodeInspectorOptions } from "./hooks.ts";
-import type { ProjectDirectoryInspection } from "./types.ts";
+import type {
+  EdgeIntensityMode,
+  LayoutAlgorithmId,
+  ProjectDirectoryInspection,
+  SettingsModalTabId,
+  TerritoryPaddingMode,
+} from "./types.ts";
 
 export interface CreateDocDialogState {
   open: boolean;
@@ -52,6 +58,15 @@ export interface NodeInspectorDialogState {
   seq: number;
 }
 
+export interface SettingsDialogState {
+  open: boolean;
+  activeTab: SettingsModalTabId;
+  layoutAlgo: LayoutAlgorithmId;
+  edgeIntensity: EdgeIntensityMode;
+  territoryPadding: TerritoryPaddingMode;
+  seq: number;
+}
+
 export interface OpenNodeInspectorDialogInput {
   mode: OpenNodeInspectorOptions["mode"];
   nodeId?: string;
@@ -75,6 +90,7 @@ export interface DialogStoreState {
   createProject: CreateProjectDialogState;
   relocateProject: RelocateProjectDialogState;
   nodeInspector: NodeInspectorDialogState;
+  settings: SettingsDialogState;
 
   setActionConfirm(
     state: ActionConfirmModalState,
@@ -100,6 +116,13 @@ export interface DialogStoreState {
 
   openNodeInspector(input: OpenNodeInspectorDialogInput): void;
   closeNodeInspector(): void;
+
+  openSettings(tab?: SettingsModalTabId): void;
+  setSettingsTab(tab: SettingsModalTabId): void;
+  closeSettings(): void;
+  syncSettingsCanvasPrefs(
+    patch: Partial<Pick<SettingsDialogState, "layoutAlgo" | "edgeIntensity" | "territoryPadding">>,
+  ): void;
 
   hasOpenDialog(): boolean;
   closeAll(): boolean;
@@ -137,6 +160,14 @@ const INITIAL_NODE_INSPECTOR: NodeInspectorDialogState = {
   branchId: "main",
   seq: 0,
 };
+const INITIAL_SETTINGS: SettingsDialogState = {
+  open: false,
+  activeTab: "workspace",
+  layoutAlgo: "dag_layered",
+  edgeIntensity: "focus_reactive",
+  territoryPadding: "standard",
+  seq: 0,
+};
 
 export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   actionConfirm: createInitialActionConfirmModalState(),
@@ -147,6 +178,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   createProject: INITIAL_CREATE_PROJECT,
   relocateProject: INITIAL_RELOCATE_PROJECT,
   nodeInspector: INITIAL_NODE_INSPECTOR,
+  settings: INITIAL_SETTINGS,
 
   setActionConfirm: (state, callback) =>
     set({
@@ -262,6 +294,51 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
         : prev,
     ),
 
+  openSettings: (tab) =>
+    set((prev) => ({
+      settings: {
+        ...prev.settings,
+        open: true,
+        activeTab: tab ?? prev.settings.activeTab,
+        seq: prev.settings.seq + 1,
+      },
+    })),
+
+  setSettingsTab: (activeTab) =>
+    set((prev) => ({
+      settings: {
+        ...prev.settings,
+        activeTab,
+      },
+    })),
+
+  closeSettings: () =>
+    set((prev) =>
+      prev.settings.open ? { settings: { ...prev.settings, open: false } } : prev,
+    ),
+
+  syncSettingsCanvasPrefs: (patch) =>
+    set((prev) => {
+      const nextLayout = patch.layoutAlgo ?? prev.settings.layoutAlgo;
+      const nextEdge = patch.edgeIntensity ?? prev.settings.edgeIntensity;
+      const nextPad = patch.territoryPadding ?? prev.settings.territoryPadding;
+      if (
+        nextLayout === prev.settings.layoutAlgo &&
+        nextEdge === prev.settings.edgeIntensity &&
+        nextPad === prev.settings.territoryPadding
+      ) {
+        return prev;
+      }
+      return {
+        settings: {
+          ...prev.settings,
+          layoutAlgo: nextLayout,
+          edgeIntensity: nextEdge,
+          territoryPadding: nextPad,
+        },
+      };
+    }),
+
   hasOpenDialog: () => {
     const s = get();
     return (
@@ -271,7 +348,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.whatIfStep.open ||
       s.createProject.open ||
       s.relocateProject.open ||
-      s.nodeInspector.open
+      s.nodeInspector.open ||
+      s.settings.open
     );
   },
 
@@ -285,7 +363,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.whatIfStep.open ||
       s.createProject.open ||
       s.relocateProject.open ||
-      s.nodeInspector.open;
+      s.nodeInspector.open ||
+      s.settings.open;
     if (!hadAny) return false;
     set({
       actionConfirm: createInitialActionConfirmModalState(),
@@ -296,6 +375,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       createProject: { ...s.createProject, open: false, inspection: null },
       relocateProject: { ...s.relocateProject, open: false, projectId: null },
       nodeInspector: { ...s.nodeInspector, open: false },
+      settings: { ...s.settings, open: false },
     });
     return true;
   },

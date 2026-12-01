@@ -71,11 +71,6 @@ export function applyLanguage(lang: LangCode) {
 
   syncOpenTargetPrimaryButton();
 
-  const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
-  if (langSelect) {
-    langSelect.value = lang;
-  }
-
   syncUnifiedToolbarDropdownUi();
   syncRightDrawerToggleBtn();
   syncByokSettingsAndRuntimeUi(false);

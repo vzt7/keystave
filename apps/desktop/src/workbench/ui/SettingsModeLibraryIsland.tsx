@@ -36,7 +36,13 @@ function localizedModeDesc(entry: ModeLibraryEntry, lang: "zh" | "en"): string {
   );
 }
 
-export function SettingsModeLibraryIsland({ container }: { container?: HTMLElement | null }) {
+export function SettingsModeLibraryIsland({
+  inline = false,
+  container,
+}: {
+  inline?: boolean;
+  container?: HTMLElement | null;
+}) {
   const storeSnap = useHudStore((s) => s.snapshot);
   const hudLang = useHudStore((s) => s.lang);
   const s = useStore(modeLibraryStore);
@@ -48,12 +54,13 @@ export function SettingsModeLibraryIsland({ container }: { container?: HTMLEleme
     Record<string, { targetClass: NodeClass; aliasToKind: string }>
   >({});
 
-  const targetEl =
-    container ??
-    (typeof document !== "undefined"
-      ? document.getElementById("settings-mode-library-group")
-      : null);
-  if (!targetEl) return null;
+  const targetEl = inline
+    ? null
+    : (container ??
+      (typeof document !== "undefined"
+        ? document.getElementById("settings-mode-library-group")
+        : null));
+  if (!inline && !targetEl) return null;
 
   const activeMode = snap?.active_mode_schema;
   const activeId = activeMode?.id || "decision_os";
@@ -107,7 +114,7 @@ export function SettingsModeLibraryIsland({ container }: { container?: HTMLEleme
     }
   }
 
-  return createPortal(
+  const content = (
     <>
       <div className="ks-settings-group-head">
         <span className="ks-settings-group-title">{t("settings.groupModeLibrary")}</span>
@@ -336,7 +343,8 @@ export function SettingsModeLibraryIsland({ container }: { container?: HTMLEleme
           </div>
         </div>
       </div>
-    </>,
-    targetEl,
+    </>
   );
+
+  return inline ? content : createPortal(content, targetEl!);
 }

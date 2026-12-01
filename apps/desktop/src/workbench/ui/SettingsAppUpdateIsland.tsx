@@ -14,14 +14,21 @@ import {
 } from "../settings/appUpdater.ts";
 import { useHudStore } from "./useHudStore.ts";
 
-export function SettingsAppUpdateIsland({ container }: { container?: HTMLElement | null }) {
+export function SettingsAppUpdateIsland({
+  inline = false,
+  container,
+}: {
+  inline?: boolean;
+  container?: HTMLElement | null;
+}) {
   useHudStore((s) => s.lang);
   const updateState = useStore(appUpdateStore, (s) => s.state);
 
-  const targetEl =
-    container ??
-    (typeof document !== "undefined" ? document.getElementById("settings-app-update-group") : null);
-  if (!targetEl) return null;
+  const targetEl = inline
+    ? null
+    : (container ??
+      (typeof document !== "undefined" ? document.getElementById("settings-app-update-group") : null));
+  if (!inline && !targetEl) return null;
 
   const targetTag = formatVersionTag(updateState.targetVersion);
   let statusText = t("updater.statusIdle");
@@ -74,7 +81,7 @@ export function SettingsAppUpdateIsland({ container }: { container?: HTMLElement
   const hasErr = updateState.phase === "error" && Boolean(updateState.errorMessage);
   const hasNotes = Boolean(updateState.notes) && updateState.phase !== "error";
 
-  return createPortal(
+  const content = (
     <>
       <div className="ks-settings-group-title">{t("settings.groupAppUpdate")}</div>
       <div className="ks-settings-row ks-update-row">
@@ -172,7 +179,8 @@ export function SettingsAppUpdateIsland({ container }: { container?: HTMLElement
           {hasNotes ? (updateState.notes ?? "") : ""}
         </pre>
       </div>
-    </>,
-    targetEl,
+    </>
   );
+
+  return inline ? content : createPortal(content, targetEl!);
 }

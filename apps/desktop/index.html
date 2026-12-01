@@ -476,14 +476,7 @@
           <div class="drawer-view drawer-view-doc" data-diff-open="false">
             <div class="doc-mutation-diff-panel" id="doc-mutation-diff-panel" data-mutation-diff-view="true" data-react-island="doc-mutation-diff" hidden></div>
             <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" data-react-island="whatif-sandbox-bar" hidden></div>
-            <div class="ks-doc-header" id="ks-doc-header">
-              <div class="doc-path-line"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span id="active-tab-filename">cases/getting-started.md</span></div>
-              <div class="doc-title-row">
-                <h1 class="obs-doc-title" id="obs-doc-title">Keystave</h1>
-              </div>
-              <div class="obs-properties-grid" id="obs-properties-grid"></div>
-              <div class="source-manuscript-bar" id="source-manuscript-bar" style="display:none"></div>
-            </div>
+            <div class="ks-doc-header" id="ks-doc-header" data-react-island="doc-header"></div>
             <div id="cm6-editor-host"></div>
           </div>
 
@@ -777,7 +770,6 @@
 
   <!-- Agent conversation menu: body-level (the drawer clips), placed under #agent-conversations-btn. -->
   <div class="ap-conv-menu" id="agent-conversation-menu" role="menu" aria-label="Conversations"></div>
-  <div class="source-extract-confirm-popover" id="source-extract-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
   <div class="source-extract-confirm-popover project-rules-confirm-popover" id="project-rules-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
 
   <!-- React HUD root (renders only portals into migrated panel containers) and the Base UI popup layer -->

@@ -23,7 +23,6 @@ import {
 } from "./canvas/theme/themeRegistry.ts";
 import {
   escapeHtml,
-  formatDocHumanTitle,
   showToast,
 } from "./core/dom.ts";
 import { t, tf } from "./core/i18n.ts";
@@ -31,8 +30,8 @@ import { wb } from "./core/state.ts";
 import type { RuntimeSnapshot } from "./core/types.ts";
 import { renderAeonTimelineRuler } from "./dock/timeline.ts";
 import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
+import { bumpDocHeaderRev } from "./drawer/drawerStore.ts";
 import { closeMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
-import { activeProjectDisplayLabel, vaultPathLabel } from "./editor/createDocModel.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
@@ -209,19 +208,7 @@ export function syncWorkspaceUi() {
     }
   }
   bumpSidebarDocsRev();
-
-  const tabTitleEl = document.getElementById("active-tab-filename");
-  if (tabTitleEl) {
-    const docHumanTitle = formatDocHumanTitle(wb.SNAP.active_file_path);
-    const fullScopedPath = vaultPathLabel(
-      activeProjectDisplayLabel(wb.SNAP),
-      wb.SNAP.active_file_path,
-    );
-    tabTitleEl.textContent = docHumanTitle
-      ? `${docHumanTitle} · ${wb.SNAP.active_file_path}`
-      : fullScopedPath;
-    tabTitleEl.title = fullScopedPath;
-  }
+  bumpDocHeaderRev();
 
   if (wb.SNAP.active_file_path && typeof wb.SNAP.active_file_content === "string") {
     wb.fileContentByRelPathCache.set(wb.SNAP.active_file_path, wb.SNAP.active_file_content);

@@ -243,10 +243,15 @@ test("source extraction secondary confirmation popover state machine and DOM con
     path.resolve(import.meta.dirname, "../index.html"),
     "utf8",
   );
-  assert.match(
-    indexHtml,
-    /id="source-extract-confirm-popover"[^>]*role="dialog"[^>]*aria-modal="false"[^>]*data-confirm-open="false"[^>]*hidden/,
+  assert.equal(indexHtml.includes('id="source-extract-confirm-popover"'), false);
+  const docHeaderIsland = fs.readFileSync(
+    path.resolve(import.meta.dirname, "./workbench/ui/DocHeaderPropertiesIsland.tsx"),
+    "utf8",
   );
+  assert.ok(docHeaderIsland.includes('id="source-extract-confirm-popover"'));
+  assert.ok(docHeaderIsland.includes('role="dialog"'));
+  assert.ok(docHeaderIsland.includes('aria-modal="false"'));
+  assert.ok(docHeaderIsland.includes('data-confirm-open="true"'));
 
   let state: SourceExtractConfirmPopoverState = {
     isOpen: false,

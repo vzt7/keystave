@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
+import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
 import { FirstRunOnboardingIsland } from "./ui/FirstRunOnboardingIsland.tsx";
 import { NodeInspectorDialog } from "./ui/NodeInspectorDialog.tsx";
@@ -34,6 +35,7 @@ export function HudRoot() {
       <TimelineOverlaysIsland />
       <WhatIfDockIsland />
       <DocMutationDiffIsland />
+      <DocHeaderPropertiesIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

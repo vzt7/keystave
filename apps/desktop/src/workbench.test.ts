@@ -3374,11 +3374,21 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
     resolvedMode: "compare-all",
   });
 
-  // 3. Right Document Drawer includes `#doc-mutation-diff-panel` with `#diff-revert-mutation-btn` and `#diff-close-btn`
+  // 3. Right Document Drawer mounts `#doc-mutation-diff-panel` host; inner controls live solely in `DocMutationDiffIsland.tsx` (PIT-02)
   assert.ok(html.includes('id="doc-mutation-diff-panel"'));
-  assert.ok(html.includes('id="diff-revert-mutation-btn"'));
-  assert.ok(html.includes('id="diff-close-btn"'));
-  assert.ok(html.includes('id="doc-mutation-diff-body"'));
+  assert.ok(html.includes('data-react-island="doc-mutation-diff"'));
+  const docDiffIslandMarkup = readFileSync(
+    new URL("./workbench/ui/DocMutationDiffIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const id of [
+    'id="diff-revert-mutation-btn"',
+    'id="diff-close-btn"',
+    'id="doc-mutation-diff-body"',
+  ]) {
+    assert.equal(html.includes(id), false, `PIT-02: ${id} lives only in DocMutationDiffIsland.tsx`);
+    assert.ok(docDiffIslandMarkup.includes(id), `DocMutationDiffIsland.tsx missing ${id}`);
+  }
 
   // 4. `computeMarkdownLineDiff` & `resolveMutationBeforeAfterMarkdown` compute exact line diffs
   const beforeMd = [

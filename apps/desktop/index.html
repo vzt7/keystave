@@ -474,29 +474,7 @@
         <div class="drawer-full-body">
           <!-- View A: Pure Document Container -->
           <div class="drawer-view drawer-view-doc" data-diff-open="false">
-            <div class="doc-mutation-diff-panel" id="doc-mutation-diff-panel" data-mutation-diff-view="true" hidden>
-              <div class="doc-diff-header">
-                <div class="doc-diff-title-col">
-                  <div class="doc-diff-badge-row">
-                    <span class="doc-diff-mode-pill"><i class="doc-diff-dot"></i><span data-i18n="diff.badge">变更对比 (Diff)</span></span>
-                    <span class="doc-diff-channel-pill" id="diff-mut-channel">mcp-cc</span>
-                    <span class="doc-diff-stats-pill" id="diff-mut-stats"></span>
-                  </div>
-                  <div class="doc-diff-summary" id="diff-mut-title"></div>
-                  <div class="doc-diff-meta" id="diff-mut-meta"></div>
-                </div>
-                <div class="doc-diff-actions">
-                  <button type="button" class="ks-btn doc-diff-revert-btn" id="diff-revert-mutation-btn" data-ipc="undo_last_mutation">
-                    <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_back_2_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
-                    <span data-i18n="diff.revertBtn">还原到此变更前</span>
-                  </button>
-                  <button type="button" class="ks-btn doc-diff-close-btn" id="diff-close-btn">
-                    <span data-i18n="diff.exitBtn">返回编辑</span>
-                  </button>
-                </div>
-              </div>
-              <div class="doc-diff-body" id="doc-mutation-diff-body"></div>
-            </div>
+            <div class="doc-mutation-diff-panel" id="doc-mutation-diff-panel" data-mutation-diff-view="true" data-react-island="doc-mutation-diff" hidden></div>
             <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" data-react-island="whatif-sandbox-bar" hidden></div>
             <div class="ks-doc-header" id="ks-doc-header">
               <div class="doc-path-line"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span id="active-tab-filename">cases/getting-started.md</span></div>

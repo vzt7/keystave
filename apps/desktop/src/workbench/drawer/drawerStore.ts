@@ -1,0 +1,79 @@
+// Leaf store for Right Document Drawer React islands (`DocMutationDiffIsland`, `DocHeaderPropertiesIsland`).
+// Pure `.ts` so legacy drawer/editor modules and `node --test` can import it without touching `.tsx`.
+import { createStore } from "zustand/vanilla";
+import type { MarkdownDiffLine } from "../../diffAndWhatIf.ts";
+
+export interface DocMutationDiffView {
+  mutationId: string;
+  channel: string;
+  rawSummary: string;
+  filePath: string;
+  createdAt: string;
+  addedCount: number;
+  removedCount: number;
+  lines: MarkdownDiffLine[];
+}
+
+export interface DocPropertiesView {
+  title: string;
+  entries: Array<[string, string | string[]]>;
+}
+
+export interface SourceExtractPopoverView {
+  isOpen: boolean;
+  sourcePath: string | null;
+  rawExcerpt: string | null;
+  lineRange: string | null;
+  leftPx: number;
+  topPx: number;
+}
+
+export interface DrawerStoreState {
+  mutationDiff: DocMutationDiffView | null;
+  docHeaderRev: number;
+  docProperties: DocPropertiesView;
+  sourceExtractPopover: SourceExtractPopoverView;
+}
+
+const initialExtractPopover: SourceExtractPopoverView = {
+  isOpen: false,
+  sourcePath: null,
+  rawExcerpt: null,
+  lineRange: null,
+  leftPx: 12,
+  topPx: 44,
+};
+
+const initialState: DrawerStoreState = {
+  mutationDiff: null,
+  docHeaderRev: 0,
+  docProperties: { title: "Keystave", entries: [] },
+  sourceExtractPopover: { ...initialExtractPopover },
+};
+
+export const drawerStore = createStore<DrawerStoreState>(() => ({ ...initialState }));
+
+export function setDocMutationDiffView(view: DocMutationDiffView | null): void {
+  drawerStore.setState({ mutationDiff: view });
+}
+
+export function setDocPropertiesView(view: DocPropertiesView): void {
+  drawerStore.setState((s) => ({ docProperties: view, docHeaderRev: s.docHeaderRev + 1 }));
+}
+
+export function bumpDocHeaderRev(): void {
+  drawerStore.setState((s) => ({ docHeaderRev: s.docHeaderRev + 1 }));
+}
+
+export function setSourceExtractPopoverView(view: SourceExtractPopoverView): void {
+  drawerStore.setState({ sourceExtractPopover: view });
+}
+
+export function resetDrawerStoreForTest(): void {
+  drawerStore.setState({
+    mutationDiff: null,
+    docHeaderRev: 0,
+    docProperties: { title: "Keystave", entries: [] },
+    sourceExtractPopover: { ...initialExtractPopover },
+  });
+}

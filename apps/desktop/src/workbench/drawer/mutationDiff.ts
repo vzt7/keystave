@@ -1,29 +1,43 @@
-// Mutation diff view in the right drawer.
+// Mutation diff controller for `<DocMutationDiffIsland />` in the right drawer.
 import { computeMarkdownLineDiff, resolveMutationBeforeAfterMarkdown } from "../../diffAndWhatIf.ts";
-import { formatMutationDateTime } from "../../lib/localDate.ts";
-import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
-import {
-  escapeHtml,
-  formatDocHumanTitle,
-  formatMutationHumanSummary,
-} from "../core/dom.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { showToast } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
+import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
-import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
+import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { setActiveDiffMutationId } from "../sidebar/sidebarStore.ts";
+import { setDocMutationDiffView } from "./drawerStore.ts";
 import { expandRightDrawer } from "./rightDrawer.ts";
 
-export function closeMutationDiffInDrawer() {
+export function closeMutationDiffInDrawer(): void {
   wb.activeDiffMutationId = null;
   setActiveDiffMutationId(null);
-  const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
-  if (docViewEl) {
-    docViewEl.setAttribute("data-diff-open", "false");
+  setDocMutationDiffView(null);
+  if (typeof document !== "undefined") {
+    const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
+    if (docViewEl) {
+      docViewEl.setAttribute("data-diff-open", "false");
+    }
   }
 }
 
-export async function openMutationDiffInDrawer(mutationId: string) {
+export function revertActiveMutationDiff(): void {
+  const mutId = wb.activeDiffMutationId;
+  requestUndoMutationWithConfirm({
+    mutationId: mutId,
+    onConfirm: async () => {
+      closeMutationDiffInDrawer();
+      await callIpc("undo_last_mutation", mutId ? { mutation_id: mutId } : {});
+      renderWhatIfBottomDock(true);
+      showToast(t("diff.revertedToast"), "UNDO");
+    },
+  });
+}
+
+export async function openMutationDiffInDrawer(mutationId: string): Promise<void> {
   if (!wb.SNAP) return;
   let recentMuts = wb.SNAP.overview.recent_mutations ?? [];
   let mut = recentMuts.find((m) => m.mutation_id === mutationId);
@@ -49,57 +63,22 @@ export async function openMutationDiffInDrawer(mutationId: string) {
   );
   const diff = computeMarkdownLineDiff(beforeMarkdown, afterMarkdown);
 
-  const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
-  if (docViewEl) {
-    docViewEl.setAttribute("data-diff-open", "true");
-  }
+  setDocMutationDiffView({
+    mutationId,
+    channel: mut.source_channel || "ui",
+    rawSummary: mut.summary,
+    filePath: mut.file_path || wb.SNAP.active_file_path || "",
+    createdAt: mut.created_at,
+    addedCount: diff.addedCount,
+    removedCount: diff.removedCount,
+    lines: diff.lines,
+  });
 
-  const titleEl = document.getElementById("diff-mut-title");
-  if (titleEl) {
-    titleEl.textContent = formatMutationHumanSummary(mut.summary, wb.currentLang);
-    titleEl.title = mut.summary;
-  }
-  const metaEl = document.getElementById("diff-mut-meta");
-  if (metaEl) {
-    const docTitle = formatDocHumanTitle(mut.file_path);
-    const pathLabel = vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), mut.file_path);
-    const fileLabel = docTitle && docTitle !== mut.file_path ? `${docTitle} (${pathLabel})` : pathLabel;
-    const formattedTime = formatMutationDateTime(mut.created_at);
-    metaEl.textContent = formattedTime
-      ? `${fileLabel} · ${mut.source_channel} · ${formattedTime}`
-      : `${fileLabel} · ${mut.source_channel}`;
-  }
-  const statsEl = document.getElementById("diff-mut-stats");
-  if (statsEl) {
-    statsEl.textContent = `+${diff.addedCount} / -${diff.removedCount}`;
-  }
-
-  const bodyEl = document.getElementById("doc-mutation-diff-body");
-  if (bodyEl) {
-    bodyEl.innerHTML = diff.lines
-      .map((ln) => {
-        const cls =
-          ln.kind === "add"
-            ? "diff-line-add"
-            : ln.kind === "del"
-              ? "diff-line-del"
-              : "diff-line-ctx";
-        const sign = ln.kind === "add" ? "+" : ln.kind === "del" ? "-" : " ";
-        return `<div class="diff-line ${cls}">
-          <span class="diff-line-num">${ln.oldLine ?? ""}</span>
-          <span class="diff-line-num">${ln.newLine ?? ""}</span>
-          <span class="diff-line-sign">${sign}</span>
-          <span class="diff-line-text">${escapeHtml(ln.text || " ")}</span>
-        </div>`;
-      })
-      .join("");
-
-    requestAnimationFrame(() => {
-      const firstChanged = bodyEl.querySelector<HTMLElement>(".diff-line-add, .diff-line-del");
-      if (firstChanged) {
-        firstChanged.scrollIntoView({ block: "center" });
-      }
-    });
+  if (typeof document !== "undefined") {
+    const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
+    if (docViewEl) {
+      docViewEl.setAttribute("data-diff-open", "true");
+    }
   }
 
   expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });

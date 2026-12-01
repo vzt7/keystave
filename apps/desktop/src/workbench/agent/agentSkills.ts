@@ -18,6 +18,7 @@ import {
 } from "../editor/citationModel.ts";
 import { setSaveStatus } from "../editor/editorCore.ts";
 import { isByokReady } from "../settings/byokModel.ts";
+import { bumpTraySettingsRevision } from "../tray/traySettingsStore.ts";
 import { bumpAgentFeed, ensureCanvasStageForAgentAction, isAgentPanelVisible } from "./agentContext.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
 import { extractionSourceLabel } from "./agentConversationModel.ts";
@@ -1062,8 +1063,7 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
 }
 
 export function syncFollowSettingSelect() {
-  const sel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
-  if (sel) sel.value = wb.autoFollowExternalAgent ? "on" : "off";
+  bumpTraySettingsRevision();
 }
 
 export function detectExternalAgentMutationAndFollow() {

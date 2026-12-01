@@ -242,7 +242,6 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     "theme-custom-mesh-family",
     "theme-custom-backdrop2d",
     "theme-custom-card-style",
-    "settings-follow-select",
   ];
 
   for (const id of selectIds) {

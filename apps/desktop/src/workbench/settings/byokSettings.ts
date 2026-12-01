@@ -267,10 +267,6 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (permissionSelect && document.activeElement !== permissionSelect) {
     permissionSelect.value = piAgentRuntime.getPermissionLevel();
   }
-  const mcpPermissionSelect = document.getElementById("settings-mcp-permission-select") as HTMLSelectElement | null;
-  if (mcpPermissionSelect && document.activeElement !== mcpPermissionSelect) {
-    mcpPermissionSelect.value = wb.SNAP.mcp_permission ?? "allow_writes";
-  }
 
   piAgentRuntime.setEndpointConfig({
     enabled: isByokConfigured,

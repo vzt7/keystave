@@ -1,0 +1,175 @@
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { HUD_PORTAL_ID } from "#lib/portal";
+import { hudStore } from "../core/hudStore.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
+import { SettingsMcpIsland } from "./SettingsMcpIsland.tsx";
+
+interface DispatchCall {
+  command: string;
+  payload: Record<string, unknown>;
+}
+
+const calls: DispatchCall[] = [];
+let portal: HTMLElement;
+let paneEl: HTMLElement;
+let rootEl: HTMLElement;
+let unmountRoot: (() => void) | null = null;
+
+function makeSnapshot(): RuntimeSnapshot {
+  return {
+    active_project_id: "proj-mcp",
+    active_branch_id: "main",
+    active_theme_id: "studio",
+    active_dimension: "2d",
+    active_file_path: "cases/c1.md",
+    active_file_content: "",
+    mcp_permission: "allow_writes",
+    projects: [
+      { project_id: "proj-mcp", name: "Core Lab", mode: "decision_os", description: "", case_count: 2, node_count: 5, edge_count: 3 },
+    ],
+    vault_files: [],
+    entity_names: [],
+    system_tray: {
+      tray_icon_visible: true,
+      runtime_mode: "workbench",
+      window_visible: true,
+      gpu_rendering_suspended: false,
+      builtin_mcp_active: true,
+      builtin_mcp_stdio_cmd: "keystave mcp",
+      builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
+      mcp_project_scope: "all",
+      tray_icon_status_mode: "none",
+      tray_menu_show_status: false,
+      mcp_call_count: 0,
+      last_mcp_tool: null,
+      last_mcp_agent: null,
+      mcp_agent_rules: "<!-- keystave:rules:begin -->\n## Rules\n<!-- keystave:rules:end -->",
+    },
+    overview: {
+      total_cases: 2,
+      active_nodes: 5,
+      stale_nodes: 0,
+      falsified_nodes: 0,
+      total_edges: 3,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [],
+    },
+    scene: { nodes: [], edges: [] },
+  } as unknown as RuntimeSnapshot;
+}
+
+beforeAll(() => {
+  (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (_cmd: string, args: DispatchCall) => {
+        calls.push({ command: args.command, payload: args.payload });
+        return { snapshot_omitted: true, result: null, error: null };
+      },
+    },
+  };
+});
+
+afterAll(() => {
+  delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+});
+
+beforeEach(() => {
+  calls.length = 0;
+  wb.currentLang = "zh";
+  wb.autoFollowExternalAgent = true;
+  hudStore.getState().setLang("zh");
+
+  portal = document.createElement("div");
+  portal.id = HUD_PORTAL_ID;
+  document.body.append(portal);
+
+  paneEl = document.createElement("div");
+  paneEl.id = "settings-mcp-pane";
+  paneEl.dataset.reactIsland = "settings-mcp";
+  document.body.append(paneEl);
+
+  rootEl = document.createElement("div");
+  rootEl.id = HUD_ROOT_ID;
+  rootEl.hidden = true;
+  document.body.append(rootEl);
+
+  const snap = makeSnapshot();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  const root = renderRootSync(rootEl, <SettingsMcpIsland />);
+  unmountRoot = () => root.unmount();
+});
+
+afterEach(() => {
+  unmountRoot?.();
+  unmountRoot = null;
+  cleanup();
+  document.body.replaceChildren();
+});
+
+test("SettingsMcpIsland renders 8 MCP copy rows, live rules snippet, and enters lightweight mode", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+
+  const copyBtns = paneEl.querySelectorAll("[data-copy-mcp]");
+  expect(copyBtns.length).toBe(8);
+
+  // Rules block renders snapshot mcp_agent_rules and copies it cleanly
+  const rulesBtn = paneEl.querySelector<HTMLButtonElement>('[data-copy-mcp="rules"]')!;
+  expect(rulesBtn.closest(".ks-mcp-row")?.querySelector("code")?.textContent).toContain("## Rules");
+  fireEvent.click(rulesBtn);
+  await waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith(
+      "<!-- keystave:rules:begin -->\n## Rules\n<!-- keystave:rules:end -->",
+    );
+  });
+
+  // Enter lightweight mode dispatches IPC
+  fireEvent.click(document.getElementById("settings-enter-lightweight-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "enter_lightweight_mcp_mode")).toBe(true);
+  });
+});
+
+test("SettingsMcpIsland Base UI Selects update MCP permission and auto-follow setting", async () => {
+  // Open MCP permission Select and pick confirm_writes
+  fireEvent.click(document.getElementById("settings-mcp-permission-select")!);
+  const option = await waitFor(() => {
+    const items = Array.from(portal.querySelectorAll<HTMLElement>('[role="option"]'));
+    const match = items.find((el) => el.textContent?.includes("每次写入前确认"));
+    expect(match).toBeDefined();
+    return match!;
+  });
+  fireEvent.pointerDown(option);
+  fireEvent.mouseUp(option);
+  fireEvent.click(option);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "set_mcp_permission")).toBe(true);
+  });
+  expect(calls.find((c) => c.command === "set_mcp_permission")?.payload).toEqual({
+    level: "confirm_writes",
+  });
+
+  // Open auto-follow Select and switch to off
+  fireEvent.click(document.getElementById("settings-follow-select")!);
+  const offOption = await waitFor(() => {
+    const items = Array.from(portal.querySelectorAll<HTMLElement>('[role="option"]'));
+    const match = items.find((el) => el.textContent?.trim() === "关闭");
+    expect(match).toBeDefined();
+    return match!;
+  });
+  fireEvent.pointerDown(offOption);
+  fireEvent.mouseUp(offOption);
+  fireEvent.click(offOption);
+  await waitFor(() => {
+    expect(wb.autoFollowExternalAgent).toBe(false);
+  });
+});

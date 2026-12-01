@@ -1,5 +1,5 @@
 // System tray and lightweight-mode UI sync and interactions.
-import type { SystemTrayStatusSnapshot, TrayIconStatusMode } from "../../types.ts";
+import type { SystemTrayStatusSnapshot } from "../../types.ts";
 import { syncCanvasViewRuntimeMode } from "../canvasView/viewHost.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -15,6 +15,7 @@ import {
   stepSystemTrayRuntimeState,
   summarizeMcpSelfCheck,
 } from "./trayModel.ts";
+import { bumpTraySettingsRevision } from "./traySettingsStore.ts";
 
 export function syncMcpConnectionSnippetsDom(
   snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
@@ -27,15 +28,6 @@ export function syncMcpConnectionSnippetsDom(
     );
     if (hijackCode) {
       hijackCode.textContent = snippet;
-    }
-    const settingsBtn = document.querySelector<HTMLElement>(
-      `#settings-mcp-connect-group [data-copy-mcp="${kind}"]`,
-    );
-    const settingsCode = settingsBtn
-      ?.closest(".ks-mcp-row")
-      ?.querySelector<HTMLElement>(".ks-mcp-code");
-    if (settingsCode) {
-      settingsCode.textContent = snippet;
     }
   }
 }
@@ -172,27 +164,10 @@ export function syncSystemTrayAndLightweightUi() {
   if (trayProjSelect && scopeOptionsHtml) {
     trayProjSelect.innerHTML = scopeOptionsHtml;
   }
-  const settingsMcpScopeSelect = document.getElementById(
-    "settings-mcp-scope-select",
-  ) as HTMLSelectElement | null;
-  if (settingsMcpScopeSelect && scopeOptionsHtml) {
-    settingsMcpScopeSelect.innerHTML = scopeOptionsHtml;
-  }
-  const settingsTrayBadgeModeSelect = document.getElementById(
-    "settings-tray-badge-mode-select",
-  ) as HTMLSelectElement | null;
-  if (settingsTrayBadgeModeSelect) {
-    settingsTrayBadgeModeSelect.value = iconStatusMode;
-  }
-  const settingsTrayMenuStatusSelect = document.getElementById(
-    "settings-tray-menu-status-select",
-  ) as HTMLSelectElement | null;
-  if (settingsTrayMenuStatusSelect) {
-    settingsTrayMenuStatusSelect.value = menuShowStatus ? "on" : "off";
-  }
   if (wb.SNAP.projects) {
     refreshAllCustomSelects();
   }
+  bumpTraySettingsRevision();
 
   const metricActive = document.getElementById("tray-metric-active");
   if (metricActive) metricActive.textContent = String(wb.SNAP.overview?.active_nodes ?? 0);
@@ -224,15 +199,6 @@ export function initSystemTrayAndLightweightInteractions() {
   const trayBtn = document.getElementById("ks-system-tray-btn");
   const modeToggleBtn = document.getElementById("tray-toggle-runtime-mode-btn");
   const trayProjSelect = document.getElementById("tray-project-select") as HTMLSelectElement | null;
-  const settingsMcpScopeSelect = document.getElementById(
-    "settings-mcp-scope-select",
-  ) as HTMLSelectElement | null;
-  const settingsTrayBadgeModeSelect = document.getElementById(
-    "settings-tray-badge-mode-select",
-  ) as HTMLSelectElement | null;
-  const settingsTrayMenuStatusSelect = document.getElementById(
-    "settings-tray-menu-status-select",
-  ) as HTMLSelectElement | null;
   const trayTestMcpBtn = document.getElementById("tray-test-mcp-btn");
   const trayCopyMcpBtn = document.getElementById("tray-copy-mcp-btn");
   const trayUndoMcpBtn = document.getElementById("tray-undo-mcp-btn");
@@ -242,7 +208,6 @@ export function initSystemTrayAndLightweightInteractions() {
   const lwTestMcpBtn = document.getElementById("lightweight-test-mcp-btn");
   const lwCopyMcpBtn = document.getElementById("lightweight-copy-mcp-btn");
   const lwUndoBtn = document.getElementById("lightweight-undo-btn");
-  const settingsEnterLwBtn = document.getElementById("settings-enter-lightweight-btn");
 
   if (trayBtn) {
     trayBtn.onclick = (ev) => {
@@ -290,20 +255,6 @@ export function initSystemTrayAndLightweightInteractions() {
       });
     };
   }
-  if (settingsEnterLwBtn) {
-    settingsEnterLwBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      const settingsModal = document.getElementById("ks-settings-modal");
-      settingsModal?.classList.remove("open");
-      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-        type: "enter_lightweight_mcp",
-      });
-      void callIpc("enter_lightweight_mcp_mode", {}).then(() => {
-        syncSystemTrayAndLightweightUi();
-        showToast(t("tray.enteredLightweightToast"), "HEADLESS MCP");
-      });
-    };
-  }
 
   const handleSetMcpProjectScope = async (scope: string) => {
     const cleanScope = (scope || "all").trim() || "all";
@@ -324,37 +275,6 @@ export function initSystemTrayAndLightweightInteractions() {
   if (trayProjSelect) {
     trayProjSelect.onchange = () => {
       void handleSetMcpProjectScope(trayProjSelect.value);
-    };
-  }
-  if (settingsMcpScopeSelect) {
-    settingsMcpScopeSelect.onchange = () => {
-      void handleSetMcpProjectScope(settingsMcpScopeSelect.value);
-    };
-  }
-  if (settingsTrayBadgeModeSelect) {
-    settingsTrayBadgeModeSelect.onchange = async () => {
-      const mode = (settingsTrayBadgeModeSelect.value || "none") as TrayIconStatusMode;
-      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-        type: "configure_tray_display",
-        iconStatusMode: mode,
-      });
-      await callIpc("configure_system_tray_display", {
-        icon_status_mode: mode,
-      });
-      syncSystemTrayAndLightweightUi();
-    };
-  }
-  if (settingsTrayMenuStatusSelect) {
-    settingsTrayMenuStatusSelect.onchange = async () => {
-      const showStatus = settingsTrayMenuStatusSelect.value === "on";
-      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-        type: "configure_tray_display",
-        menuShowStatus: showStatus,
-      });
-      await callIpc("configure_system_tray_display", {
-        menu_show_status: showStatus,
-      });
-      syncSystemTrayAndLightweightUi();
     };
   }
 

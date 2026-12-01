@@ -3,6 +3,7 @@ import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, SettingsModalTabId } from "../core/types.ts";
 import {
@@ -780,8 +781,9 @@ export function initAgentPanelInteractions() {
     );
   });
 
-  // Settings & Hijack View → Agent Integrations (MCP & Prompt) 1-Click Copy
+  // Hijack View → Agent Integrations (MCP & Prompt) 1-Click Copy (Settings MCP tab is React-owned)
   document.querySelectorAll<HTMLElement>("[data-copy-mcp]").forEach((btn) => {
+    if (isReactOwned(btn)) return;
     btn.onclick = async () => {
       const kind = btn.dataset.copyMcp ?? "prompt";
       const snippet = resolveMcpCopyText(kind, wb.SNAP);
@@ -806,25 +808,6 @@ export function initAgentPanelInteractions() {
       }
       piAgentRuntime.setPermissionLevel(level);
       showToast(permissionSel.selectedOptions[0]?.textContent ?? level, "AGENT");
-    };
-  }
-  const mcpPermissionSel = document.getElementById("settings-mcp-permission-select") as HTMLSelectElement | null;
-  if (mcpPermissionSel) {
-    mcpPermissionSel.onchange = async () => {
-      const { error } = await callIpcResult("set_mcp_permission", { level: mcpPermissionSel.value });
-      if (error) {
-        mcpPermissionSel.value = wb.SNAP?.mcp_permission ?? "allow_writes";
-        showToast(error, "MCP");
-        return;
-      }
-      showToast(mcpPermissionSel.selectedOptions[0]?.textContent ?? mcpPermissionSel.value, "MCP");
-    };
-  }
-  const followSel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
-  if (followSel) {
-    followSel.onchange = () => {
-      wb.autoFollowExternalAgent = followSel.value === "on";
-      renderAgentActivity(true);
     };
   }
 }

@@ -4821,7 +4821,11 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     },
   });
   assert.equal(isLightweightMcpMode(wbTrayState), false);
-  assert.ok(INDEX_HTML.includes('id="settings-mcp-runtime-strip"'));
+  const settingsMcpIslandMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsMcpIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(settingsMcpIslandMarkup.includes('id="settings-mcp-runtime-strip"'));
 
   // 3. Verify index.html + native OS tray-icon integration
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
@@ -4835,17 +4839,26 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   for (const requiredId of [
     'id="ks-lightweight-mcp-hud"',
     'id="lightweight-wake-workbench-btn"',
+    'id="settings-mcp-pane"',
+    'id="top-reveal-project-btn"',
+    'id="ks-empty-workspace-overlay"',
+    'id="ks-tree-context-menu"',
+  ]) {
+    assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
+  }
+  for (const islandId of [
     'id="settings-mcp-runtime-strip"',
     'id="settings-enter-lightweight-btn"',
     'id="settings-tray-config-group"',
     'id="settings-mcp-scope-select"',
     'id="settings-tray-badge-mode-select"',
     'id="settings-tray-menu-status-select"',
-    'id="top-reveal-project-btn"',
-    'id="ks-empty-workspace-overlay"',
-    'id="ks-tree-context-menu"',
   ]) {
-    assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
+    assert.ok(
+      !indexHtml.includes(islandId),
+      `Single markup source (PIT-02): ${islandId} lives only in SettingsMcpIsland.tsx`,
+    );
+    assert.ok(settingsMcpIslandMarkup.includes(islandId), `SettingsMcpIsland.tsx missing ${islandId}`);
   }
   assert.equal(
     indexHtml.includes('id="create-project-modal"'),
@@ -7849,12 +7862,17 @@ test("External-agent project rules come from the host snapshot and sit next to t
   assert.equal(resolveMcpCopyText("claude_code", null), buildMcpClientSnippet("claude_code"));
   assert.equal(resolveMcpCopyText("prompt", null), buildMcpClientSnippet("prompt"));
 
-  // Settings › MCP and the hijack view both offer the rules, each with one copy target.
+  // Settings › MCP (React Island) and the hijack view both offer the rules, each with one copy target.
+  const settingsMcpMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsMcpIsland.tsx", import.meta.url),
+    "utf8",
+  );
   assert.ok(INDEX_HTML.includes('data-tool-tab="rules"'));
   assert.ok(INDEX_HTML.includes('<div class="ap-hijack-panel" data-tool-panel="rules" role="tabpanel">'));
-  assert.equal(INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length, 2);
+  assert.equal(INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length, 1);
+  assert.ok(settingsMcpMarkup.includes('kind: "rules"'));
   assert.ok(INDEX_HTML.includes('class="ap-hijack-mcp-cmd ap-hijack-rules-code"'));
-  assert.ok(INDEX_HTML.includes('class="ks-mcp-code ks-mcp-code-block"'));
+  assert.ok(settingsMcpMarkup.includes("ks-mcp-code ks-mcp-code-block"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-rules-code {"));
   assert.ok(WORKBENCH_CSS.includes(".ks-mcp-code-block {"));
 });
@@ -11378,8 +11396,8 @@ test("first-run guided Agent setup fullscreen page contracts hold across island 
   );
   assert.equal(
     INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length,
-    2,
-    "onboarding overlay must not alter existing data-copy-mcp='rules' triggers",
+    1,
+    "onboarding overlay must not alter the hijack view's data-copy-mcp='rules' trigger",
   );
   const onboardingCss = readFileSync(new URL("./styles/onboarding.css", import.meta.url), "utf8");
   assert.ok(onboardingCss.includes(".ks-onb-aside"));

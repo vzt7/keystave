@@ -1,0 +1,396 @@
+import { createPortal } from "react-dom";
+import { useStore } from "zustand";
+import { resolveLocalizedText } from "../../pluginSystem.ts";
+import { showToast } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { openActionConfirmModal } from "../core/modals.ts";
+import { wb } from "../core/state.ts";
+import {
+  pluginsSettingsStore,
+  renderSettingsPluginsManager,
+} from "../settings/pluginManager.ts";
+import { useHudStore } from "./useHudStore.ts";
+
+export function SettingsPluginsIsland({ container }: { container?: HTMLElement | null }) {
+  const hudLang = useHudStore((s) => s.lang);
+  useStore(pluginsSettingsStore, (s) => s.revision);
+  const lang = wb.currentLang === "en" ? "en" : hudLang === "en" ? "en" : "zh";
+  const zh = lang === "zh";
+
+  const targetEl =
+    container ??
+    (typeof document !== "undefined" ? document.getElementById("settings-plugins-section") : null);
+  if (!targetEl) return null;
+
+  const plugins = wb.pluginHost ? wb.pluginHost.getInstalledPlugins() : [];
+
+  const handleToggle = async (pid: string) => {
+    if (!wb.pluginHost) return;
+    const rec = wb.pluginHost.getPlugin(pid);
+    if (!rec || rec.trustTier === "builtin") return;
+    const targetEnabled = !rec.enabled;
+    const ok = await wb.pluginHost.setPluginEnabled(pid, targetEnabled);
+    renderSettingsPluginsManager();
+    if (!ok) {
+      const latestRec = wb.pluginHost.getPlugin(pid);
+      showToast(
+        latestRec?.error ||
+          (zh ? `无法切换插件 ${pid} 状态` : `Could not toggle plugin ${pid}`),
+        "ERROR",
+      );
+      return;
+    }
+    showToast(
+      targetEnabled
+        ? zh
+          ? `已启用插件 ${pid}`
+          : `Plugin ${pid} enabled`
+        : zh
+          ? `已停用插件 ${pid}`
+          : `Plugin ${pid} disabled`,
+      "PLUGIN",
+    );
+  };
+
+  const handleReload = async (pid: string) => {
+    if (!wb.pluginHost) return;
+    const ok = await wb.pluginHost.reloadPlugin(pid);
+    renderSettingsPluginsManager();
+    if (ok) {
+      showToast(zh ? `插件已重新激活: ${pid}` : `Plugin reactivated: ${pid}`, "PLUGIN");
+    } else {
+      showToast(
+        wb.pluginHost.getPlugin(pid)?.error ||
+          (zh ? "重新激活失败" : "Failed to reactivate plugin"),
+        "ERROR",
+      );
+    }
+  };
+
+  const handleSettingChange = (
+    pid: string,
+    key: string,
+    value: boolean | number | string,
+  ) => {
+    if (!wb.pluginHost) return;
+    wb.pluginHost.setPluginSetting(pid, key, value);
+    renderSettingsPluginsManager();
+  };
+
+  const handleRequestReset = (pid: string, pluginTitle: string) => {
+    openActionConfirmModal({
+      actionKey: `reset-plugin-settings::${pid}`,
+      tone: "warning",
+      title: t("confirm.resetPluginTitle"),
+      description: t("confirm.resetPluginDesc"),
+      targetBadge: `${pluginTitle} (${pid})`,
+      confirmLabel: t("confirm.resetPluginConfirmBtn"),
+      onConfirm: () => {
+        if (!wb.pluginHost) return;
+        wb.pluginHost.resetPluginSettings(pid);
+        renderSettingsPluginsManager();
+        showToast(
+          zh ? `已恢复插件 ${pid} 默认设置` : `Reset ${pid} settings to defaults`,
+          "PLUGIN",
+        );
+      },
+    });
+  };
+
+  return createPortal(
+    <>
+      <div className="ks-settings-group-head" id="plugins-master-strip">
+        <span className="ks-settings-group-title">{t("settings.pluginsTitle")}</span>
+        <span className="ks-settings-group-desc">{t("settings.pluginsDesc")}</span>
+      </div>
+
+      <div className="ks-plugins-registry-list" id="settings-plugins-list">
+        {plugins.map((record) => {
+          const def = record.definition.manifest;
+          const isEnabled = record.enabled;
+          const isBuiltin = record.trustTier === "builtin";
+          const name = resolveLocalizedText(def.name, lang);
+          const desc = resolveLocalizedText(def.description, lang);
+          const authorText = def.author ? ` · ${def.author}` : "";
+          const verText = def.version ? `v${def.version}` : "";
+          const canRetry = record.state === "circuit-broken" || record.state === "error";
+          const hasError = Boolean(record.error);
+          const isDormant = record.state === "dormant";
+          const isStandby = record.state === "standby";
+          const isPending = isDormant || isStandby || record.state === "activating";
+          const dotClass = hasError
+            ? "error"
+            : record.active
+              ? "active"
+              : isPending
+                ? "standby"
+                : "disabled";
+          const dotLevel = hasError
+            ? "critical"
+            : record.active
+              ? "healthy"
+              : isPending
+                ? "warning"
+                : undefined;
+
+          const slots = def.slots ?? [];
+          const activationEvents = (def.activationEvents ?? []).filter(
+            (ev) => ev !== "*" && ev !== "onStartup",
+          );
+          const deps = def.dependencies ?? [];
+          const settingsSchema = def.settingsSchema ?? [];
+          const hasTags = slots.length > 0 || deps.length > 0 || activationEvents.length > 0;
+
+          return (
+            <div
+              key={def.id}
+              className={`ks-plugin-card plugin-item-card ${record.active ? "is-active" : "is-disabled"}`}
+              data-plugin-id={def.id}
+              data-enabled={isEnabled ? "true" : "false"}
+              data-active={record.active ? "true" : "false"}
+              data-lifecycle-state={record.state ?? ""}
+            >
+              <div className="ks-plugin-card-head plugin-item-top">
+                <div className="ks-plugin-card-title-row plugin-item-title-row">
+                  <span
+                    className={`ks-plugin-status-dot plugin-status-dot ${dotClass}`}
+                    data-slot="badge-dot"
+                    data-level={dotLevel}
+                  />
+                  <span className="ks-plugin-card-name plugin-name">{name}</span>
+                  <span className="ks-plugin-card-id plugin-meta">
+                    {verText}
+                    {authorText}
+                  </span>
+                  {isBuiltin ? (
+                    <span className="ks-plugin-tier-badge plugin-type-badge builtin">
+                      {zh ? "内置核心" : "BUILTIN"}
+                    </span>
+                  ) : (
+                    <span className="ks-plugin-tier-badge plugin-type-badge official">
+                      {zh ? "官方扩展" : "OFFICIAL"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="ks-plugin-card-actions plugin-item-actions">
+                  {isBuiltin ? (
+                    <button
+                      type="button"
+                      className="ks-btn plugin-ctrl-btn active is-builtin-locked"
+                      disabled
+                      title={
+                        zh
+                          ? "内置核心模块常驻启用"
+                          : "Built-in core module (always enabled)"
+                      }
+                    >
+                      {zh ? "核心常驻" : "Core Locked"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`ks-btn plugin-ctrl-btn${isEnabled ? " active" : ""}`}
+                      data-plugin-toggle={def.id}
+                      title={
+                        isEnabled
+                          ? zh
+                            ? "停用此插件"
+                            : "Disable plugin"
+                          : zh
+                            ? "启用此插件"
+                            : "Enable plugin"
+                      }
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        void handleToggle(def.id);
+                      }}
+                    >
+                      {isEnabled
+                        ? zh
+                          ? "已启用"
+                          : "Enabled"
+                        : zh
+                          ? "已停用"
+                          : "Disabled"}
+                    </button>
+                  )}
+
+                  {canRetry ? (
+                    <button
+                      type="button"
+                      className="ks-btn plugin-ctrl-btn"
+                      data-plugin-reload={def.id}
+                      title={zh ? "重新激活插件" : "Retry activation"}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        void handleReload(def.id);
+                      }}
+                    >
+                      {zh ? "重载恢复" : "Retry"}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="ks-plugin-card-desc plugin-desc">{desc}</div>
+
+              {hasError ? (
+                <div className="ks-plugin-card-error" data-plugin-error={def.id}>
+                  {record.error ?? ""}
+                </div>
+              ) : isDormant ? (
+                <div className="ks-plugin-card-standby" data-plugin-dormant={def.id}>
+                  {zh
+                    ? "已启用 · 按需延迟加载（将在首次触发对应命令/工具时激活）"
+                    : "Enabled · On-demand lazy activation (activates on first matching trigger)"}
+                </div>
+              ) : isStandby ? (
+                <div className="ks-plugin-card-standby" data-plugin-standby={def.id}>
+                  {zh
+                    ? "已启用 · 等待依赖插件激活后自动挂载"
+                    : "Enabled · Activates once its dependencies are active"}
+                </div>
+              ) : null}
+
+              {record.active && settingsSchema.length > 0 && wb.pluginHost ? (
+                <div className="ks-plugin-card-settings" data-plugin-settings-for={def.id}>
+                  {settingsSchema.map((field) => {
+                    const fLabel = resolveLocalizedText(field.label, lang);
+                    const curVal = wb.pluginHost!.getPluginSetting(
+                      def.id,
+                      field.key,
+                      field.default,
+                    );
+                    if (field.type === "boolean") {
+                      return (
+                        <label key={field.key} className="ks-plugin-setting-item">
+                          <span>{fLabel}</span>
+                          <input
+                            type="checkbox"
+                            data-plugin-setting-plugin={def.id}
+                            data-plugin-setting-key={field.key}
+                            data-plugin-setting-type="boolean"
+                            checked={Boolean(curVal)}
+                            onChange={(ev) =>
+                              handleSettingChange(def.id, field.key, ev.target.checked)
+                            }
+                          />
+                        </label>
+                      );
+                    }
+                    if (field.type === "select" && field.options) {
+                      return (
+                        <label key={field.key} className="ks-plugin-setting-item">
+                          <span>{fLabel}</span>
+                          <select
+                            className="ks-input"
+                            data-plugin-setting-plugin={def.id}
+                            data-plugin-setting-key={field.key}
+                            data-plugin-setting-type="select"
+                            value={String(curVal)}
+                            onChange={(ev) =>
+                              handleSettingChange(def.id, field.key, ev.target.value)
+                            }
+                          >
+                            {field.options.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {resolveLocalizedText(opt.label, lang)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    }
+                    if (field.type === "string") {
+                      const ph = resolveLocalizedText(field.placeholder, lang);
+                      return (
+                        <label key={field.key} className="ks-plugin-setting-item">
+                          <span>{fLabel}</span>
+                          <input
+                            type="text"
+                            className="ks-input ks-plugin-setting-text"
+                            data-plugin-setting-plugin={def.id}
+                            data-plugin-setting-key={field.key}
+                            data-plugin-setting-type="string"
+                            value={String(curVal ?? field.default)}
+                            placeholder={ph || undefined}
+                            onChange={(ev) =>
+                              handleSettingChange(def.id, field.key, ev.target.value)
+                            }
+                          />
+                        </label>
+                      );
+                    }
+                    return (
+                      <label key={field.key} className="ks-plugin-setting-item">
+                        <span>{fLabel}</span>
+                        <input
+                          type="number"
+                          className="ks-input ks-plugin-setting-number"
+                          data-plugin-setting-plugin={def.id}
+                          data-plugin-setting-key={field.key}
+                          data-plugin-setting-type="number"
+                          value={String(curVal ?? field.default)}
+                          min={typeof field.min === "number" ? field.min : undefined}
+                          max={typeof field.max === "number" ? field.max : undefined}
+                          step={typeof field.step === "number" ? field.step : undefined}
+                          onChange={(ev) =>
+                            handleSettingChange(def.id, field.key, Number(ev.target.value))
+                          }
+                        />
+                      </label>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="ks-btn plugin-ctrl-btn"
+                    data-plugin-settings-reset={def.id}
+                    title={
+                      zh ? "恢复此插件默认参数" : "Reset plugin settings to defaults"
+                    }
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      handleRequestReset(def.id, name);
+                    }}
+                  >
+                    {zh ? "恢复默认" : "Reset"}
+                  </button>
+                </div>
+              ) : null}
+
+              {hasTags ? (
+                <div className="ks-plugin-card-slots plugin-slots-row">
+                  {deps.map((depId) => (
+                    <span
+                      key={`dep:${depId}`}
+                      className="ks-plugin-slot-pill plugin-dep-pill"
+                      data-plugin-dep={depId}
+                    >
+                      {zh ? "依赖" : "dep"}: {depId}
+                    </span>
+                  ))}
+                  {activationEvents.map((ev) => (
+                    <span
+                      key={`act:${ev}`}
+                      className="ks-plugin-slot-pill plugin-activation-pill"
+                      data-plugin-activation={ev}
+                    >
+                      {zh ? "按需" : "on-demand"}: {ev}
+                    </span>
+                  ))}
+                  {slots.map((s) => (
+                    <span key={`slot:${s}`} className="ks-plugin-slot-pill plugin-slot-pill">
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </>,
+    targetEl,
+  );
+}

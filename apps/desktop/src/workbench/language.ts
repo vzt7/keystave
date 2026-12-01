@@ -17,7 +17,6 @@ import {
 import { renderSourceAndProvenanceBar } from "./editor/sourceCitations.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncPluginAgentToolsToPiRuntime } from "./pluginHostBootstrap.ts";
-import { applyCreateProjectModeSelection } from "./project/projectModes.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncAppUpdateSettingsDom } from "./settings/appUpdater.ts";
 import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
@@ -75,11 +74,6 @@ export function applyLanguage(lang: LangCode) {
   const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
   if (langSelect) {
     langSelect.value = lang;
-  }
-
-  const projModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
-  if (projModeSelect) {
-    applyCreateProjectModeSelection(projModeSelect.value || "universal_core", true);
   }
 
   syncUnifiedToolbarDropdownUi();

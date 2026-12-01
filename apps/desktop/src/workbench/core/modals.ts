@@ -153,7 +153,7 @@ export function closeAllKsModals(): boolean {
   return closedAny;
 }
 
-// Unified Modal Backdrop Click & Cancel Button Wiring for remaining legacy `.ks-modal-backdrop` dialogs
+// Unified Modal Backdrop Click Wiring for remaining legacy `.ks-modal-backdrop` dialogs
 export function wireModalBackdrops(): void {
   document.querySelectorAll<HTMLElement>(".ks-modal-backdrop").forEach((backdrop) => {
     if (isReactOwned(backdrop)) return;
@@ -163,11 +163,5 @@ export function wireModalBackdrops(): void {
         backdrop.classList.remove("open");
       }
     });
-  });
-
-  const createProjModal = document.getElementById("create-project-modal");
-  document.getElementById("cancel-project-modal-btn")?.addEventListener("click", () => {
-    closeActiveCustomSelect();
-    createProjModal?.classList.remove("open");
   });
 }

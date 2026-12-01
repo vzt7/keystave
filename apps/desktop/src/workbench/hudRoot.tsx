@@ -8,6 +8,7 @@ import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { PluginModalHost } from "./ui/PluginModalHost.tsx";
+import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
@@ -21,6 +22,8 @@ export function HudRoot() {
       <CreateDocDialog />
       <CreateWhatIfDialog />
       <WhatIfStepDialog />
+      <CreateProjectDialog />
+      <RelocateProjectDialog />
     </>
   );
 }

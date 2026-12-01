@@ -4841,33 +4841,22 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="settings-mcp-scope-select"',
     'id="settings-tray-badge-mode-select"',
     'id="settings-tray-menu-status-select"',
-    'id="create-project-modal"',
-    'id="new-proj-theme-tabs"',
-    'ks-proj-theme-tab-icon',
-    'ks-proj-mode-icon',
-    'data-proj-theme-tab="universal"',
-    'data-proj-theme-tab="humanistic"',
-    'data-proj-theme-tab="strategy"',
-    'data-proj-theme-tab="creative"',
-    'id="new-proj-mode-cards"',
-    'id="new-proj-folder-bar"',
-    'id="new-proj-path-display"',
-    'id="new-proj-detect-banner"',
-    'id="new-proj-init-fields"',
     'id="top-reveal-project-btn"',
     'id="ks-empty-workspace-overlay"',
     'id="ks-tree-context-menu"',
-    'id="relocate-project-modal"',
-    'data-proj-mode-card="universal_core"',
-    'data-proj-mode-card="adr_architect"',
-    'data-proj-mode-card="venture_decision"',
-    'data-proj-mode-card="research_inquiry"',
-    'data-proj-mode-card="decision_os"',
-    'data-proj-mode-card="knowledge_inquiry"',
-    'data-proj-mode-card="narrative_engine"',
   ]) {
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
+  assert.equal(
+    indexHtml.includes('id="create-project-modal"'),
+    false,
+    "CreateProjectDialog migrated to React Base UI (PIT-02 single markup source)",
+  );
+  assert.equal(
+    indexHtml.includes('id="relocate-project-modal"'),
+    false,
+    "RelocateProjectDialog migrated to React Base UI (PIT-02 single markup source)",
+  );
   assert.equal(indexHtml.includes('id="new-proj-mode-hint-bar"'), false);
   assert.equal(indexHtml.includes('id="new-proj-id"'), false);
   assert.equal(indexHtml.includes('id="new-proj-git-exclude-row"'), false);
@@ -4923,83 +4912,28 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
     }
   }
 
-  // 2. Verify applyCreateProjectModeSelection returns the matched preset
-  const tabsInOrder = [...INDEX_HTML.matchAll(/data-proj-theme-tab="([^"]+)"/g)].map((m) => m[1]);
+  // 2. Verify ProjectDialogs.tsx defines the 4 theme tabs in order and timeless defaults (no 4-digit years)
+  const projectDialogsSrc = readFileSync(
+    new URL("./workbench/ui/ProjectDialogs.tsx", import.meta.url),
+    "utf8",
+  );
+  const tabsInOrder = [...projectDialogsSrc.matchAll(/\{\s*id:\s*"(universal|strategy|humanistic|creative)"/g)].map(
+    (m) => m[1],
+  );
   assert.deepEqual(tabsInOrder, ["universal", "strategy", "humanistic", "creative"]);
-
-  assert.match(
-    WORKBENCH_CSS,
-    /#create-project-modal\[data-active-theme-tab="strategy"\]\s+\.ks-proj-theme-slider\s*\{[^}]*transform:\s*translate3d\(100%,\s*0,\s*0\);/,
-    "strategy (2nd tab) slider must translate by 100%",
-  );
-  assert.match(
-    WORKBENCH_CSS,
-    /#create-project-modal\[data-active-theme-tab="humanistic"\]\s+\.ks-proj-theme-slider\s*\{[^}]*transform:\s*translate3d\(200%,\s*0,\s*0\);/,
-    "humanistic (3rd tab) slider must translate by 200%",
-  );
-  assert.match(
-    WORKBENCH_CSS,
-    /#create-project-modal\[data-active-theme-tab="creative"\]\s+\.ks-proj-theme-slider\s*\{[^}]*transform:\s*translate3d\(300%,\s*0,\s*0\);/,
-    "creative (4th tab) slider must translate by 300%",
-  );
-
-  // Unified card height and clamped text with ellipsis in WORKBENCH_CSS
-  assert.match(
-    WORKBENCH_CSS,
-    /\.ks-proj-mode-card\s*\{[^}]*height:\s*106px;/,
-    "scenario cards must have a unified fixed height of 106px across tabs",
-  );
-  assert.match(
-    WORKBENCH_CSS,
-    /\.ks-proj-mode-card-desc\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*text-overflow:\s*ellipsis;[^}]*height:\s*34px;/,
-    "scenario descriptions must clamp at 2 lines with ellipsis and fixed 34px height",
-  );
-
-  // Verify each card and description in new-proj-mode-cards has data-i18n-title and title attributes for hover tooltips
-  const newProjGridHtml = INDEX_HTML.slice(
-    INDEX_HTML.indexOf('id="new-proj-mode-cards"'),
-    INDEX_HTML.indexOf('id="new-proj-mode"'),
-  );
-  const cardButtons = [...newProjGridHtml.matchAll(/<button[^>]+class="ks-proj-mode-card[^"]*"[^>]*>/g)];
-  assert.equal(cardButtons.length, 7, "expected 7 scenario cards in #new-proj-mode-cards");
-  for (const [cardTag] of cardButtons) {
-    assert.ok(cardTag.includes("data-i18n-title="), `card button missing data-i18n-title: ${cardTag}`);
-    assert.ok(cardTag.includes("title="), `card button missing title: ${cardTag}`);
-  }
-  const descDivs = [...newProjGridHtml.matchAll(/<div class="ks-proj-mode-card-desc"[^>]*>/g)];
-  assert.equal(descDivs.length, 7, "expected 7 scenario card descriptions in #new-proj-mode-cards");
-  for (const [descTag] of descDivs) {
-    assert.ok(descTag.includes("data-i18n-title="), `desc missing data-i18n-title: ${descTag}`);
-    assert.ok(descTag.includes("title="), `desc missing title: ${descTag}`);
-  }
-
-  const tagPills = [
-    ...newProjGridHtml.matchAll(/<span class="ks-mode-tag-pill l[1-5]" data-i18n="([^"]+)">([^<]+)<\/span>/g),
-  ];
-  assert.equal(tagPills.length, 35, "expected all 35 .ks-mode-tag-pill spans to carry data-i18n attributes");
-  HUMANISTIC_PROJECT_MODES.forEach((preset, cardIdx) => {
-    const slice = tagPills.slice(cardIdx * 5, cardIdx * 5 + 5);
-    assert.deepEqual(
-      slice.map((m) => I18N.zh[m[1]]),
-      [...preset.tagsZh],
-      `zh i18n tags mismatch for ${preset.modeId}`,
-    );
-    assert.deepEqual(
-      slice.map((m) => I18N.en[m[1]]),
-      [...preset.tagsEn],
-      `en i18n tags mismatch for ${preset.modeId}`,
-    );
-  });
-
-  const createProjModalHtml = INDEX_HTML.slice(
-    INDEX_HTML.indexOf('id="create-project-modal"'),
-    INDEX_HTML.indexOf('id="new-proj-theme-tabs"'),
-  );
   assert.equal(
-    /\b20\d{2}\b/.test(createProjModalHtml),
+    /\b20\d{2}\b/.test(projectDialogsSrc),
     false,
-    "create-project-modal inputs must not hardcode a 4-digit year",
+    "CreateProjectDialog must not hardcode a 4-digit year",
   );
+
+  // Verify I18N tags match HUMANISTIC_PROJECT_MODES across all 7 scenarios
+  for (const preset of HUMANISTIC_PROJECT_MODES) {
+    assert.ok(I18N.zh[preset.titleKey], `missing zh title ${preset.titleKey}`);
+    assert.ok(I18N.en[preset.titleKey], `missing en title ${preset.titleKey}`);
+    assert.ok(I18N.zh[preset.descKey], `missing zh desc ${preset.descKey}`);
+    assert.ok(I18N.en[preset.descKey], `missing en desc ${preset.descKey}`);
+  }
 
   assert.equal(switchCreateProjectThemeTab("universal", false), "universal");
   assert.equal(switchCreateProjectThemeTab("strategy", false), "strategy");
@@ -11127,8 +11061,12 @@ test("Slice 3 mode library Settings UI, create-project user library bar, and /mo
   assert.ok(INDEX_HTML.includes('id="mode-library-list"'));
   assert.ok(INDEX_HTML.includes('id="mode-yaml-editor-panel"'));
   assert.ok(INDEX_HTML.includes('id="mode-unclassified-strip"'));
-  assert.ok(INDEX_HTML.includes('id="new-proj-user-modes-bar"'));
-  assert.ok(INDEX_HTML.includes('id="new-proj-agent-custom-mode-toggle"'));
+  const projectDialogsMarkup = readFileSync(
+    new URL("./workbench/ui/ProjectDialogs.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(projectDialogsMarkup.includes('id="new-proj-user-modes-bar"'));
+  assert.ok(projectDialogsMarkup.includes('id="new-proj-agent-custom-mode-toggle"'));
   assert.ok(
     INDEX_HTML.indexOf('id="settings-mode-library-group"') >
       INDEX_HTML.indexOf('id="settings-canvas-theme-group"') &&

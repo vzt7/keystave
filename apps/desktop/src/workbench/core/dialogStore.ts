@@ -7,6 +7,7 @@ import {
   type ActionConfirmModalState,
   createInitialActionConfirmModalState,
 } from "./hudModels.ts";
+import type { ProjectDirectoryInspection } from "./types.ts";
 
 export interface CreateDocDialogState {
   open: boolean;
@@ -29,6 +30,18 @@ export interface WhatIfStepDialogState {
   seq: number;
 }
 
+export interface CreateProjectDialogState {
+  open: boolean;
+  inspection: ProjectDirectoryInspection | null;
+  seq: number;
+}
+
+export interface RelocateProjectDialogState {
+  open: boolean;
+  projectId: string | null;
+  seq: number;
+}
+
 export interface OpenWhatIfStepDialogInput {
   branchId: string;
   editNodeId?: string;
@@ -42,6 +55,8 @@ export interface DialogStoreState {
   createDoc: CreateDocDialogState;
   createWhatIf: CreateWhatIfDialogState;
   whatIfStep: WhatIfStepDialogState;
+  createProject: CreateProjectDialogState;
+  relocateProject: RelocateProjectDialogState;
 
   setActionConfirm(
     state: ActionConfirmModalState,
@@ -57,6 +72,13 @@ export interface DialogStoreState {
 
   openWhatIfStep(input: OpenWhatIfStepDialogInput): void;
   closeWhatIfStep(): void;
+
+  openCreateProject(): void;
+  setCreateProjectInspection(inspection: ProjectDirectoryInspection | null): void;
+  closeCreateProject(): void;
+
+  openRelocateProject(projectId: string): void;
+  closeRelocateProject(): void;
 
   hasOpenDialog(): boolean;
   closeAll(): boolean;
@@ -76,6 +98,16 @@ const INITIAL_WHATIF_STEP: WhatIfStepDialogState = {
   defaultRelation: undefined,
   seq: 0,
 };
+const INITIAL_CREATE_PROJECT: CreateProjectDialogState = {
+  open: false,
+  inspection: null,
+  seq: 0,
+};
+const INITIAL_RELOCATE_PROJECT: RelocateProjectDialogState = {
+  open: false,
+  projectId: null,
+  seq: 0,
+};
 
 export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   actionConfirm: createInitialActionConfirmModalState(),
@@ -83,6 +115,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   createDoc: INITIAL_CREATE_DOC,
   createWhatIf: INITIAL_CREATE_WHATIF,
   whatIfStep: INITIAL_WHATIF_STEP,
+  createProject: INITIAL_CREATE_PROJECT,
+  relocateProject: INITIAL_RELOCATE_PROJECT,
 
   setActionConfirm: (state, callback) =>
     set({
@@ -139,9 +173,56 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       prev.whatIfStep.open ? { whatIfStep: { ...prev.whatIfStep, open: false } } : prev,
     ),
 
+  openCreateProject: () =>
+    set((prev) => ({
+      createProject: {
+        open: true,
+        inspection: null,
+        seq: prev.createProject.seq + 1,
+      },
+    })),
+
+  setCreateProjectInspection: (inspection) =>
+    set((prev) => ({
+      createProject: {
+        ...prev.createProject,
+        inspection,
+      },
+    })),
+
+  closeCreateProject: () =>
+    set((prev) =>
+      prev.createProject.open || prev.createProject.inspection !== null
+        ? { createProject: { ...prev.createProject, open: false, inspection: null } }
+        : prev,
+    ),
+
+  openRelocateProject: (projectId) =>
+    set((prev) => ({
+      relocateProject: {
+        open: true,
+        projectId,
+        seq: prev.relocateProject.seq + 1,
+      },
+    })),
+
+  closeRelocateProject: () =>
+    set((prev) =>
+      prev.relocateProject.open || prev.relocateProject.projectId !== null
+        ? { relocateProject: { ...prev.relocateProject, open: false, projectId: null } }
+        : prev,
+    ),
+
   hasOpenDialog: () => {
     const s = get();
-    return s.actionConfirm.isOpen || s.createDoc.open || s.createWhatIf.open || s.whatIfStep.open;
+    return (
+      s.actionConfirm.isOpen ||
+      s.createDoc.open ||
+      s.createWhatIf.open ||
+      s.whatIfStep.open ||
+      s.createProject.open ||
+      s.relocateProject.open
+    );
   },
 
   closeAll: () => {
@@ -151,7 +232,9 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.actionConfirmCallback !== null ||
       s.createDoc.open ||
       s.createWhatIf.open ||
-      s.whatIfStep.open;
+      s.whatIfStep.open ||
+      s.createProject.open ||
+      s.relocateProject.open;
     if (!hadAny) return false;
     set({
       actionConfirm: createInitialActionConfirmModalState(),
@@ -159,6 +242,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       createDoc: { ...s.createDoc, open: false },
       createWhatIf: { ...s.createWhatIf, open: false },
       whatIfStep: { ...s.whatIfStep, open: false },
+      createProject: { ...s.createProject, open: false, inspection: null },
+      relocateProject: { ...s.relocateProject, open: false, projectId: null },
     });
     return true;
   },

@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
+import { AgentLaunchpadIsland } from "./ui/AgentLaunchpadIsland.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
@@ -36,6 +37,7 @@ export function HudRoot() {
       <WhatIfDockIsland />
       <DocMutationDiffIsland />
       <DocHeaderPropertiesIsland />
+      <AgentLaunchpadIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

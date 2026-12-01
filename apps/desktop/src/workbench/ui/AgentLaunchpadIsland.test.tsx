@@ -1,0 +1,175 @@
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { closeProjectRulesConfirmPopover } from "../agent/agentSkills.ts";
+import { bumpAgentLaunchpadRev, resetAgentStoreForTest } from "../agent/agentStore.ts";
+import { hudStore } from "../core/hudStore.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { AgentLaunchpadIsland } from "./AgentLaunchpadIsland.tsx";
+
+interface RecordedIpc {
+  command: string;
+  payload: Record<string, unknown>;
+}
+
+const prevSnap = wb.SNAP;
+const prevProbe = wb.agentEnvProbe;
+let calls: RecordedIpc[] = [];
+
+function makeSnap(): RuntimeSnapshot {
+  return {
+    has_active_project: true,
+    active_project_id: "proj-lp",
+    active_file_path: "sources/notes.md",
+    projects: [{ project_id: "proj-lp", name: "Launchpad Demo", root_path: "/tmp/lp", case_count: 0 }],
+    vault_files: [{ id: "notes", rel_path: "sources/notes.md", title: "Notes", kind: "source" }],
+    scene: { nodes: [], edges: [] },
+    overview: { recent_mutations: [] },
+    byok: {
+      byok_configured: false,
+      project_override_enabled: false,
+      global_config: {
+        enabled: false,
+        provider: "openai",
+        model: "gpt-4.1",
+        models: ["gpt-4.1"],
+        base_url: "https://api.openai.com/v1",
+        api_key_set: false,
+      },
+      project_config: {
+        enabled: false,
+        provider: "openai",
+        model: "gpt-4.1",
+        models: ["gpt-4.1"],
+        base_url: "https://api.openai.com/v1",
+        api_key_set: false,
+      },
+      effective_config: {
+        enabled: false,
+        provider: "openai",
+        model: "gpt-4.1",
+        models: ["gpt-4.1"],
+        base_url: "https://api.openai.com/v1",
+        api_key_set: false,
+      },
+    },
+    system_tray: {
+      mcp_call_count: 3,
+      last_mcp_agent: "mcp:claude-code",
+      mcp_agent_rules: "<!-- keystave:rules:begin -->\n## Rules\n<!-- keystave:rules:end -->",
+    },
+  } as unknown as RuntimeSnapshot;
+}
+
+beforeEach(() => {
+  calls = [];
+  wb.currentLang = "zh";
+  hudStore.getState().setLang("zh");
+  resetAgentStoreForTest();
+  closeProjectRulesConfirmPopover("close");
+  wb.agentEnvProbe = {
+    keystave_cli_installed: true,
+    external_clients: [],
+    local_runtimes: [
+      {
+        id: "ollama",
+        label: "Ollama",
+        base_url: "http://127.0.0.1:11434/v1",
+        reachable: true,
+        models: ["qwen2.5:14b"],
+      },
+    ],
+    env_keys: [],
+    project_rule_files: [
+      { target: "agents_md", rel_path: "AGENTS.md", exists: false, has_keystave_rules: false },
+      { target: "claude_md", rel_path: "CLAUDE.md", exists: true, has_keystave_rules: true },
+      {
+        target: "cursor_rule",
+        rel_path: ".cursor/rules/keystave.mdc",
+        exists: false,
+        has_keystave_rules: false,
+      },
+    ],
+  };
+
+  document.body.innerHTML = `
+    <div class="ap-byok-hijack" id="agent-byok-hijack-view" data-byok-hijack-view="dual-agent-launchpad" data-react-island="agent-launchpad"></div>
+    <div id="ks-react-portal"></div>
+  `;
+
+  (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "dispatch_ipc") {
+          calls.push({
+            command: String(args.command ?? ""),
+            payload: (args.payload ?? {}) as Record<string, unknown>,
+          });
+          return { snapshot_omitted: true, result: null, error: null };
+        }
+        return wb.SNAP;
+      },
+    },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+  wb.SNAP = prevSnap;
+  wb.agentEnvProbe = prevProbe;
+  closeProjectRulesConfirmPopover("close");
+  resetAgentStoreForTest();
+});
+
+test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates rule writes behind #project-rules-confirm-popover", async () => {
+  wb.SNAP = makeSnap();
+  hudStore.getState().setSnapshot(wb.SNAP);
+
+  render(<AgentLaunchpadIsland />);
+
+  expect(document.getElementById("agent-launchpad-mcp-status")?.classList.contains("is-connected")).toBe(true);
+  expect(document.getElementById("agent-launchpad-local-detect")?.hidden).toBe(false);
+  expect(
+    document.querySelector('[data-write-project-rules="claude_md"]')?.getAttribute("data-installed"),
+  ).toBe("true");
+
+  // Switch MCP tool tab to DSH and verify panel activates
+  const dshTab = document.querySelector<HTMLButtonElement>('[data-tool-tab="dsh"]')!;
+  fireEvent.click(dshTab);
+  expect(dshTab.getAttribute("aria-selected")).toBe("true");
+  expect(
+    document.querySelector('[data-tool-panel="dsh"]')?.classList.contains("active"),
+  ).toBe(true);
+
+  // Clicking AGENTS.md rule button opens #project-rules-confirm-popover in #ks-react-portal
+  const agentsRuleBtn = document.querySelector<HTMLButtonElement>(
+    '[data-write-project-rules="agents_md"]',
+  )!;
+  fireEvent.click(agentsRuleBtn);
+  const pop = document.querySelector("#ks-react-portal #project-rules-confirm-popover");
+  expect(pop).not.toBeNull();
+  expect(pop?.getAttribute("data-confirm-open")).toBe("true");
+
+  // Confirming dispatches write_project_agent_rules and closes popover
+  fireEvent.click(pop!.querySelector('[data-rules-popover-action="confirm"]')!);
+  await waitFor(() =>
+    expect(
+      calls.some((c) => c.command === "write_project_agent_rules" && c.payload.target === "agents_md"),
+    ).toBe(true),
+  );
+  expect(document.getElementById("project-rules-confirm-popover")).toBeNull();
+
+  // Switching quick provider updates preset URL and enables built-in BYOK
+  fireEvent.click(document.querySelector<HTMLButtonElement>('[data-quick-provider="openai"]')!);
+  expect((document.getElementById("agent-quick-baseurl-input") as HTMLInputElement).value).toBe(
+    "https://api.openai.com/v1",
+  );
+  fireEvent.click(document.getElementById("agent-quick-enable-btn")!);
+  await waitFor(() =>
+    expect(
+      calls.some((c) => c.command === "configure_byok_provider" && c.payload.provider === "openai"),
+    ).toBe(true),
+  );
+  act(() => bumpAgentLaunchpadRev());
+});

@@ -48,6 +48,7 @@ import {
   syncAgentUnreadBadge,
 } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
+import { setProjectRulesConfirmView } from "./agentStore.ts";
 import { distilledPrincipleId } from "./agentWriteModel.ts";
 import type {
   AgentActionChip,
@@ -448,6 +449,7 @@ let projectRulesConfirmPopoverState: ProjectRulesConfirmPopoverState = {
   payload: null,
 };
 let activeRulesConfirmTriggerEl: HTMLElement | null = null;
+let pendingRulesConfirmCallback: (() => Promise<void> | void) | null = null;
 
 export function isProjectRulesConfirmPopoverOpen(): boolean {
   return projectRulesConfirmPopoverState.isOpen;
@@ -460,13 +462,16 @@ export function closeProjectRulesConfirmPopover(
     projectRulesConfirmPopoverState,
     { type: reason },
   );
+  pendingRulesConfirmCallback = null;
+  setProjectRulesConfirmView({
+    isOpen: false,
+    actionKey: null,
+    payload: null,
+    leftPx: 12,
+    topPx: 44,
+    openAbove: false,
+  });
   if (typeof document === "undefined") return;
-  const popEl = document.getElementById("project-rules-confirm-popover");
-  if (popEl) {
-    popEl.classList.remove("open", "visible", "is-above");
-    popEl.setAttribute("data-confirm-open", "false");
-    popEl.hidden = true;
-  }
   if (activeRulesConfirmTriggerEl) {
     activeRulesConfirmTriggerEl.removeAttribute("data-confirm-active");
     activeRulesConfirmTriggerEl.setAttribute("aria-expanded", "false");
@@ -474,14 +479,20 @@ export function closeProjectRulesConfirmPopover(
   }
 }
 
+export function confirmProjectRulesConfirmPopover(): void {
+  const fn = pendingRulesConfirmCallback;
+  closeProjectRulesConfirmPopover("confirm");
+  if (fn) {
+    void fn();
+  }
+}
+
 function openQuickConfirmPopoverDom(
   triggerEl: HTMLElement,
+  actionKey: string,
   payload: AgentQuickConfirmPayload,
   onConfirm: () => Promise<void> | void,
 ): void {
-  const popEl = document.getElementById("project-rules-confirm-popover");
-  if (!popEl) return;
-
   if (activeRulesConfirmTriggerEl && activeRulesConfirmTriggerEl !== triggerEl) {
     activeRulesConfirmTriggerEl.removeAttribute("data-confirm-active");
     activeRulesConfirmTriggerEl.setAttribute("aria-expanded", "false");
@@ -489,90 +500,29 @@ function openQuickConfirmPopoverDom(
   activeRulesConfirmTriggerEl = triggerEl;
   triggerEl.setAttribute("data-confirm-active", "true");
   triggerEl.setAttribute("aria-expanded", "true");
-
-  let titleText = "";
-  let badgeText = "";
-  let targetCode = "";
-  let descText = "";
-  let submitText = "";
-
-  if (payload.kind === "write_project_rules") {
-    const projName =
-      wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id)?.name || "";
-    titleText = payload.hasRules
-      ? t("agent.rulesConfirmUpdateTitle")
-      : t("agent.rulesConfirmTitle");
-    badgeText = payload.hasRules
-      ? t("agent.rulesConfirmRefreshBadge")
-      : payload.exists
-        ? t("agent.rulesConfirmAppendBadge")
-        : t("agent.rulesConfirmCreateBadge");
-    targetCode = projName ? `${projName}/${payload.relPath}` : payload.relPath;
-    descText = payload.hasRules
-      ? t("agent.rulesConfirmRefreshDesc")
-      : payload.exists
-        ? t("agent.rulesConfirmAppendDesc")
-        : t("agent.rulesConfirmCreateDesc");
-    submitText = t("agent.rulesConfirmSubmit");
-  } else {
-    titleText = t("agent.localConfirmTitle");
-    badgeText = t("agent.localConfirmBadge");
-    targetCode = `${payload.runtimeLabel} · ${payload.model}`;
-    descText = t("agent.localConfirmDesc");
-    submitText = t("agent.localConfirmSubmit");
-  }
-
-  popEl.innerHTML = `
-    <div class="source-extract-confirm-top">
-      <div class="source-extract-confirm-head">
-        <span class="source-extract-confirm-title">${escapeHtml(titleText)}</span>
-      </div>
-      <span class="source-extract-confirm-badge">${escapeHtml(badgeText)}</span>
-    </div>
-    <div class="source-extract-confirm-meta">
-      <code>${escapeHtml(targetCode)}</code>
-    </div>
-    <div class="source-extract-confirm-desc">${escapeHtml(descText)}</div>
-    <div class="source-extract-confirm-actions">
-      <button type="button" class="source-extract-confirm-btn" data-rules-popover-action="cancel">${escapeHtml(t("modal.cancelBtn"))}</button>
-      <button type="button" class="source-extract-confirm-btn is-primary" data-rules-popover-action="confirm">${escapeHtml(submitText)}</button>
-    </div>
-  `;
-
-  popEl.hidden = false;
-  popEl.setAttribute("data-confirm-open", "true");
+  pendingRulesConfirmCallback = onConfirm;
 
   const rect = triggerEl.getBoundingClientRect();
   const popW = 316;
-  const approxH = popEl.offsetHeight || 152;
+  const approxH = 152;
   const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
   const winH = typeof window !== "undefined" ? window.innerHeight : 800;
-  const left = Math.max(12, Math.min(winW - popW - 12, rect.left));
+  const leftPx = Math.round(Math.max(12, Math.min(winW - popW - 12, rect.left)));
   const openAbove = rect.bottom + approxH + 14 > winH && rect.top - approxH - 8 >= 44;
-  const top = openAbove
-    ? Math.max(44, rect.top - approxH - 6)
-    : Math.max(44, Math.min(winH - approxH - 12, rect.bottom + 6));
+  const topPx = Math.round(
+    openAbove
+      ? Math.max(44, rect.top - approxH - 6)
+      : Math.max(44, Math.min(winH - approxH - 12, rect.bottom + 6)),
+  );
 
-  popEl.style.left = `${Math.round(left)}px`;
-  popEl.style.top = `${Math.round(top)}px`;
-  popEl.style.right = "auto";
-  popEl.classList.toggle("is-above", openAbove);
-  popEl.classList.add("open", "visible");
-
-  popEl
-    .querySelector('[data-rules-popover-action="cancel"]')
-    ?.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      closeProjectRulesConfirmPopover("cancel");
-    });
-
-  popEl
-    .querySelector('[data-rules-popover-action="confirm"]')
-    ?.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      closeProjectRulesConfirmPopover("confirm");
-      void onConfirm();
-    });
+  setProjectRulesConfirmView({
+    isOpen: true,
+    actionKey,
+    payload,
+    leftPx,
+    topPx,
+    openAbove,
+  });
 }
 
 export function requestWriteProjectRulesWithPopover(
@@ -592,11 +542,12 @@ export function requestWriteProjectRulesWithPopover(
     exists: Boolean(probeHit?.exists),
     hasRules: Boolean(probeHit?.has_keystave_rules),
   };
+  const actionKey = `rules:${resolved.target}`;
   projectRulesConfirmPopoverState = stepProjectRulesConfirmPopoverState(
     projectRulesConfirmPopoverState,
     {
       type: "toggle",
-      actionKey: `rules:${resolved.target}`,
+      actionKey,
       payload,
     },
   );
@@ -604,7 +555,7 @@ export function requestWriteProjectRulesWithPopover(
     closeProjectRulesConfirmPopover("close");
     return;
   }
-  openQuickConfirmPopoverDom(triggerEl, payload, () =>
+  openQuickConfirmPopoverDom(triggerEl, actionKey, payload, () =>
     writeProjectAgentRulesFromUi(resolved.target),
   );
 }
@@ -620,11 +571,12 @@ export function requestEnableLocalModelWithPopover(
     baseUrl: params.baseUrl,
     model: params.model,
   };
+  const actionKey = `local:${params.baseUrl}::${params.model}`;
   projectRulesConfirmPopoverState = stepProjectRulesConfirmPopoverState(
     projectRulesConfirmPopoverState,
     {
       type: "toggle",
-      actionKey: `local:${params.baseUrl}::${params.model}`,
+      actionKey,
       payload,
     },
   );
@@ -632,7 +584,7 @@ export function requestEnableLocalModelWithPopover(
     closeProjectRulesConfirmPopover("close");
     return;
   }
-  openQuickConfirmPopoverDom(triggerEl, payload, onConfirm);
+  openQuickConfirmPopoverDom(triggerEl, actionKey, payload, onConfirm);
 }
 
 export async function copyExternalMcpOnboardPrompt(): Promise<void> {

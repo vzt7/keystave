@@ -272,10 +272,17 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     "Drawer tabs must be ordered: 助理 | 文档",
   );
   assert.ok(html.includes('class="ap-subview-slider"'));
-  assert.ok(html.includes('class="ap-quick-provider-slider"'));
-  assert.ok(html.includes('id="project-rules-confirm-popover"'));
+  const agentLaunchpadMarkup = readFileSync(
+    new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(html.includes('id="project-rules-confirm-popover"'), false);
+  assert.ok(agentLaunchpadMarkup.includes('className="ap-quick-provider-slider"'));
+  assert.ok(agentLaunchpadMarkup.includes('id="project-rules-confirm-popover"'));
   assert.equal(html.includes('class="ap-rule-dot"'), false, "no green rule dots");
+  assert.equal(agentLaunchpadMarkup.includes("ap-rule-dot"), false, "no green rule dots");
   assert.equal(html.includes('class="ap-launchpad-dot'), false, "no launchpad header dots");
+  assert.equal(agentLaunchpadMarkup.includes("ap-launchpad-dot"), false, "no launchpad header dots");
   assert.ok(html.includes('data-drawer-rest="tucked-ghosted"'));
   assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
   assert.ok(html.includes('class="drawer-seg-slider"'));
@@ -328,26 +335,30 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-byok-ready="false"'));
   assert.ok(html.includes('id="agent-byok-hijack-view"'));
   assert.ok(html.includes('data-byok-hijack-view="dual-agent-launchpad"'));
-  assert.ok(html.includes('id="agent-launchpad-builtin-card"'));
-  assert.ok(html.includes('id="agent-launchpad-mcp-card"'));
-  assert.ok(html.includes('id="agent-quick-enable-btn"'));
-  assert.ok(html.includes('data-write-project-rules="agents_md"'));
-  assert.ok(html.includes('data-write-project-rules="claude_md"'));
-  assert.ok(html.includes('data-write-project-rules="cursor_rule"'));
-  assert.ok(html.includes('id="agent-copy-onboard-prompt-btn"'));
+  assert.ok(html.includes('data-react-island="agent-launchpad"'));
+  for (const token of [
+    'id="agent-launchpad-builtin-card"',
+    'id="agent-launchpad-mcp-card"',
+    'id="agent-quick-enable-btn"',
+    'id="agent-copy-onboard-prompt-btn"',
+    'id="agent-hijack-open-byok-btn"',
+    'target: "agents_md"',
+    'target: "claude_md"',
+    'target: "cursor_rule"',
+    'kind: "prompt"',
+    'kind: "claude_code"',
+    'kind: "cursor"',
+    'kind: "dsh"',
+    'kind: "opencode"',
+    'kind: "codex"',
+    'kind: "pi"',
+  ]) {
+    assert.ok(agentLaunchpadMarkup.includes(token), `AgentLaunchpadIsland.tsx missing ${token}`);
+  }
+  assert.ok(!html.includes('id="agent-launchpad-builtin-card"'));
   assert.ok(!html.includes('id="agent-hijack-open-mcp-btn"'));
-  assert.ok(html.includes('id="agent-hijack-open-byok-btn"'));
-  assert.ok(html.includes('data-tool-tab="prompt"'));
-  assert.ok(html.includes('data-tool-tab="claude_code"'));
-  assert.ok(html.includes('data-tool-tab="cursor"'));
-  assert.ok(html.includes('data-tool-tab="dsh"'));
-  assert.ok(html.includes('data-tool-tab="opencode"'));
-  assert.ok(html.includes('data-tool-tab="codex"'));
-  assert.ok(html.includes('data-tool-tab="pi"'));
-  assert.ok(html.includes('data-tool-panel="prompt"'));
-  assert.ok(html.includes('data-tool-panel="dsh"'));
-  assert.ok(html.includes('data-tool-panel="opencode"'));
-  assert.ok(!html.includes('Windsurf'));
+  assert.ok(!agentLaunchpadMarkup.includes('id="agent-hijack-open-mcp-btn"'));
+  assert.ok(!html.includes("Windsurf") && !agentLaunchpadMarkup.includes("Windsurf"));
   assert.ok(html.includes('id="agent-model-switcher-popover"'));
   // PIT-02: Settings modal shell + all 4 panes live solely in SettingsDialog.tsx and its sub-islands.
   const settingsDialogMarkup = readFileSync(
@@ -992,9 +1003,14 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   assert.equal(isByokReady({ effective_config: { enabled: false } }), false);
   assert.ok(INDEX_HTML.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
   assert.ok(INDEX_HTML.includes('id="agent-byok-hijack-view"'));
-  assert.ok(INDEX_HTML.includes('data-tool-tab="prompt"'));
-  assert.ok(INDEX_HTML.includes('data-tool-panel="prompt"'));
-  assert.ok(!INDEX_HTML.includes('Windsurf'));
+  const launchpadMarkupForHijack = readFileSync(
+    new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(launchpadMarkupForHijack.includes('kind: "prompt"'));
+  assert.ok(launchpadMarkupForHijack.includes("data-tool-tab={tab.kind}"));
+  assert.ok(launchpadMarkupForHijack.includes("data-tool-panel={tab.kind}"));
+  assert.ok(!INDEX_HTML.includes("Windsurf") && !launchpadMarkupForHijack.includes("Windsurf"));
 
   // 2. Configured BYOK readiness & masked key placeholder (raw api_key stays host-side)
   assert.equal(isByokReady({ byok_configured: true, effective_config: { enabled: true } }), true);
@@ -7874,35 +7890,35 @@ test("2D <-> 3D morph plan pins its anchor and starts every node under its 2D ca
 });
 
 test("Right drawer assistant tab tool typography, tabs layout, and lateral spacing", () => {
-  // 1. Tool tabs presence: 7 tools (prompt, claude_code, cursor, dsh, opencode, codex, pi)
-  assert.ok(INDEX_HTML.includes('data-tool-tab="prompt"'));
-  assert.ok(INDEX_HTML.includes('data-tool-tab="claude_code"'));
-  assert.ok(INDEX_HTML.includes('data-tool-tab="cursor"'));
-  assert.ok(INDEX_HTML.includes('data-tool-tab="dsh"'));
-  assert.ok(INDEX_HTML.includes('data-tool-tab="opencode"'));
-  assert.ok(INDEX_HTML.includes('data-tool-tab="codex"'));
-  assert.ok(INDEX_HTML.includes('data-tool-tab="pi"'));
+  // 1. Tool tabs live solely in `AgentLaunchpadIsland.tsx` (PIT-02): 7 tools + rules
+  const launchpadMarkup = readFileSync(
+    new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('data-tool-tab="prompt"'), false);
+  for (const kind of ["prompt", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"]) {
+    assert.ok(launchpadMarkup.includes(`kind: "${kind}"`), `missing tool tab ${kind}`);
+  }
 
   // 2. Default active tab is plain "Prompt" (no "(默认)" suffix or leading dot indicator), panel is active, and sliding tab pill exists
-  assert.ok(INDEX_HTML.includes('<button type="button" class="ap-hijack-tab-btn active" data-tool-tab="prompt" role="tab" aria-selected="true">'));
-  assert.ok(INDEX_HTML.includes('<span data-i18n="agent.toolPrompt">Prompt</span>'));
-  assert.ok(!INDEX_HTML.includes('Prompt (默认)'));
-  assert.ok(!INDEX_HTML.includes('class="ap-tab-dot"'));
-  assert.ok(INDEX_HTML.includes('class="ap-hijack-tab-slider"'));
-  assert.ok(INDEX_HTML.includes('<div class="ap-hijack-panel active" data-tool-panel="prompt" role="tabpanel">'));
+  assert.ok(launchpadMarkup.includes('useState<ToolTabSpec["kind"]>("prompt")'));
+  assert.ok(launchpadMarkup.includes('tabLabelKey: "agent.toolPrompt"'));
+  assert.ok(!INDEX_HTML.includes("Prompt (默认)") && !launchpadMarkup.includes("Prompt (默认)"));
+  assert.ok(!INDEX_HTML.includes('class="ap-tab-dot"') && !launchpadMarkup.includes("ap-tab-dot"));
+  assert.ok(launchpadMarkup.includes('className="ap-hijack-tab-slider"'));
+  assert.ok(launchpadMarkup.includes("data-tool-panel={tab.kind}"));
 
   // 3. New tools DSH (uppercase) and OpenCode panels exist with their copy targets on the right of the command box
-  assert.ok(INDEX_HTML.includes('<span>DSH</span>'));
-  assert.ok(INDEX_HTML.includes('<span>DSH (DeepSeek Harness)</span>'));
-  assert.ok(INDEX_HTML.includes('data-tool-panel="dsh"'));
-  assert.ok(INDEX_HTML.includes('data-copy-mcp="dsh"'));
-  assert.ok(INDEX_HTML.includes('data-tool-panel="opencode"'));
-  assert.ok(INDEX_HTML.includes('data-copy-mcp="opencode"'));
-  assert.ok(INDEX_HTML.includes('class="ap-hijack-cmd-row"'));
+  assert.ok(launchpadMarkup.includes('tabLabelStatic: "DSH"'));
+  assert.ok(launchpadMarkup.includes('panelTitleStatic: "DSH (DeepSeek Harness)"'));
+  assert.ok(launchpadMarkup.includes('kind: "dsh"'));
+  assert.ok(launchpadMarkup.includes('kind: "opencode"'));
+  assert.ok(launchpadMarkup.includes("data-copy-mcp={tab.kind}"));
+  assert.ok(launchpadMarkup.includes("ap-hijack-cmd-row"));
 
   // 4. Windsurf and explicit MCP recommendation copy are strictly removed
-  assert.ok(!INDEX_HTML.includes("Windsurf"));
-  assert.ok(!INDEX_HTML.includes("推荐使用外部 AI 工具"));
+  assert.ok(!INDEX_HTML.includes("Windsurf") && !launchpadMarkup.includes("Windsurf"));
+  assert.ok(!INDEX_HTML.includes("推荐使用外部 AI 工具") && !launchpadMarkup.includes("推荐使用外部 AI 工具"));
 
   // 5. Default prompt is a concise single-line English conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
   assert.ok(KEYSTAVE_VAULT_PROMPT.startsWith("Connect to Keystave MCP"));
@@ -7957,8 +7973,8 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-panel"));
 
   // 7. Divider removed and prompt area border removed; only one settings button retained
-  assert.ok(!INDEX_HTML.includes('id="agent-hijack-open-mcp-btn"'));
-  assert.ok(INDEX_HTML.includes('id="agent-hijack-open-byok-btn"'));
+  assert.ok(!INDEX_HTML.includes('id="agent-hijack-open-mcp-btn"') && !launchpadMarkup.includes('id="agent-hijack-open-mcp-btn"'));
+  assert.ok(launchpadMarkup.includes('id="agent-hijack-open-byok-btn"'));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-fallback-bar {\n    display: flex;\n    align-items: center;\n    justify-content: space-between;\n    gap: 12px;\n    padding-top: 4px;\n    border-top: none;"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-code-wrap {\n    position: relative;\n    border-radius: 8px;\n    background: #060608;\n    border: none;"));
 });
@@ -7975,16 +7991,20 @@ test("External-agent project rules come from the host snapshot and sit next to t
   assert.equal(resolveMcpCopyText("claude_code", null), buildMcpClientSnippet("claude_code"));
   assert.equal(resolveMcpCopyText("prompt", null), buildMcpClientSnippet("prompt"));
 
-  // Settings › MCP (React Island) and the hijack view both offer the rules, each with one copy target.
+  // Settings › MCP (React Island) and the Launchpad (React Island) both offer the rules, each with one copy target.
   const settingsMcpMarkup = readFileSync(
     new URL("./workbench/ui/SettingsMcpIsland.tsx", import.meta.url),
     "utf8",
   );
-  assert.ok(INDEX_HTML.includes('data-tool-tab="rules"'));
-  assert.ok(INDEX_HTML.includes('<div class="ap-hijack-panel" data-tool-panel="rules" role="tabpanel">'));
-  assert.equal(INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length, 1);
+  const launchpadRulesMarkup = readFileSync(
+    new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('data-tool-tab="rules"'), false);
+  assert.ok(launchpadRulesMarkup.includes('kind: "rules"'));
+  assert.ok(launchpadRulesMarkup.includes("data-copy-mcp={tab.kind}"));
   assert.ok(settingsMcpMarkup.includes('kind: "rules"'));
-  assert.ok(INDEX_HTML.includes('class="ap-hijack-mcp-cmd ap-hijack-rules-code"'));
+  assert.ok(launchpadRulesMarkup.includes("ap-hijack-rules-code"));
   assert.ok(settingsMcpMarkup.includes("ks-mcp-code ks-mcp-code-block"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-rules-code {"));
   assert.ok(WORKBENCH_CSS.includes(".ks-mcp-code-block {"));
@@ -11577,10 +11597,14 @@ test("first-run guided Agent setup fullscreen page contracts hold across island 
     false,
     "fullscreen onboarding uses a frameless split stage, not a modal sheet card",
   );
-  assert.equal(
-    INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length,
-    1,
-    "onboarding overlay must not alter the hijack view's data-copy-mcp='rules' trigger",
+  const launchpadForOnboarding = readFileSync(
+    new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(
+    launchpadForOnboarding.includes('kind: "rules"') &&
+      launchpadForOnboarding.includes("data-copy-mcp={tab.kind}"),
+    "onboarding overlay must not alter the Launchpad's rules copy trigger",
   );
   const onboardingCss = readFileSync(new URL("./styles/onboarding.css", import.meta.url), "utf8");
   assert.ok(onboardingCss.includes(".ks-onb-aside"));

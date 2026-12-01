@@ -5,7 +5,9 @@ import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { requestUndoMutationWithConfirm } from "../core/modals.ts";
+import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
+import { bumpAgentLaunchpadRev } from "../agent/agentStore.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import {
@@ -20,6 +22,9 @@ import { bumpTraySettingsRevision } from "./traySettingsStore.ts";
 export function syncMcpConnectionSnippetsDom(
   snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
 ) {
+  bumpAgentLaunchpadRev();
+  const hijackView = document.getElementById("agent-byok-hijack-view");
+  if (hijackView && isReactOwned(hijackView)) return;
   const kinds = ["prompt", "rules", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
   for (const kind of kinds) {
     const snippet = resolveMcpCopyText(kind, snap);

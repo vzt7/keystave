@@ -25,10 +25,10 @@ import { CONTEXT_CHIP_LIMIT, layoutContextChips } from "./agentContextChipsModel
 import { feedScrollAfterRender } from "./agentConversationModel.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import {
-  pickBestLocalRuntime,
   resolveProjectOnboardingState,
 } from "./agentOnboardingModel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
+import { bumpAgentLaunchpadRev } from "./agentStore.ts";
 import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 import {
   AGENT_SLASH_COMMANDS,
@@ -848,74 +848,9 @@ export function renderAgentActivity(force = false) {
     .join("");
 }
 
-/** Syncs dynamic host-probed hints, MCP live status, and project-rule badges in the Dual-Track Launchpad. */
+/** Syncs dynamic host-probed hints, MCP live status, and project-rule badges in `<AgentLaunchpadIsland />`. */
 export function renderAgentLaunchpadDynamicUi() {
-  if (typeof document === "undefined") return;
-  const snap = wb.SNAP;
-  const probe = wb.agentEnvProbe;
-
-  const projectChip = document.getElementById("agent-launchpad-project-chip");
-  if (projectChip && snap && snap.has_active_project !== false) {
-    const onboard = resolveProjectOnboardingState(snap);
-    if (onboard.unextractedSources > 0) {
-      projectChip.hidden = false;
-      projectChip.textContent = tf("agent.onboardImportedBadge", { n: onboard.unextractedSources });
-    } else if (onboard.projectName) {
-      projectChip.hidden = false;
-      projectChip.textContent = onboard.projectName;
-    } else {
-      projectChip.hidden = true;
-    }
-  }
-
-  const mcpStatusEl = document.getElementById("agent-launchpad-mcp-status");
-  if (mcpStatusEl && snap) {
-    const calls = snap.system_tray?.mcp_call_count ?? 0;
-    const agent = snap.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
-    if (calls > 0 && agent) {
-      mcpStatusEl.classList.add("is-connected");
-      mcpStatusEl.textContent = tf("agent.launchpadMcpConnected", { agent, n: calls });
-    } else {
-      mcpStatusEl.classList.remove("is-connected");
-      mcpStatusEl.textContent = t("agent.launchpadMcpTag");
-    }
-  }
-
-  const localBanner = document.getElementById("agent-launchpad-local-detect");
-  if (localBanner) {
-    const local = pickBestLocalRuntime(probe);
-    if (local) {
-      localBanner.hidden = false;
-      localBanner.innerHTML = `<span>${escapeHtml(tf("agent.quickLocalDetected", { runtime: local.runtimeLabel, model: local.model }))}</span>
-        <button type="button" class="ks-btn cmdk-trigger" data-quick-local-enable="true" data-local-runtime="${escapeHtml(local.runtimeLabel)}" data-local-base-url="${escapeHtml(local.baseUrl)}" data-local-model="${escapeHtml(local.model)}" aria-haspopup="dialog" aria-expanded="false">${escapeHtml(t("agent.quickLocalEnableBtn"))}</button>`;
-    } else {
-      localBanner.hidden = true;
-      localBanner.innerHTML = "";
-    }
-  }
-
-  const ruleStatusMap = new Map(
-    (probe?.project_rule_files ?? []).map((r) => [r.target, r]),
-  );
-  const baseRuleLabel: Record<string, string> = {
-    agents_md: "AGENTS.md",
-    claude_md: "CLAUDE.md",
-    cursor_rule: "Cursor Rule",
-  };
-  document.querySelectorAll<HTMLElement>("[data-write-project-rules]").forEach((btn) => {
-    const target = btn.dataset.writeProjectRules ?? "";
-    const status = ruleStatusMap.get(target);
-    const installed = Boolean(status?.has_keystave_rules);
-    btn.setAttribute("data-installed", installed ? "true" : "false");
-    const labelSpan = btn.querySelector("span");
-    const label = baseRuleLabel[target] ?? target;
-    if (labelSpan) {
-      labelSpan.textContent = installed ? `${label} ✓` : label;
-    }
-    btn.title = status
-      ? `${status.rel_path}${installed ? ` (${t("agent.writeRulesInstalled")})` : ""}`
-      : target;
-  });
+  bumpAgentLaunchpadRev();
 }
 
 export function renderAgentPanel() {

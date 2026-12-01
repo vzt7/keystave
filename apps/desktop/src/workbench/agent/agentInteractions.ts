@@ -1,8 +1,7 @@
 // Agent panel DOM wiring.
-import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { callIpc } from "../core/ipc.ts";
 import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -12,7 +11,6 @@ import {
 } from "../drawer/rightDrawer.ts";
 import {
   closeComposerModelSwitcherPopover,
-  normalizePiProvider,
   renderComposerModelSwitcherPopover,
   syncByokEnableToggleUi,
   syncByokSettingsAndRuntimeUi,
@@ -43,13 +41,10 @@ import {
   onAgentFeedInput,
   toggleAgentFollowCanvas,
 } from "./agentFeedActions.ts";
-import { renderAgentActivity, renderAgentIntentHint, renderAgentLaunchpadDynamicUi, renderAgentPanel } from "./agentRender.ts";
+import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
-  copyExternalMcpOnboardPrompt,
   refreshAgentEnvironmentProbe,
-  requestEnableLocalModelWithPopover,
-  requestWriteProjectRulesWithPopover,
   setAgentSubView,
 } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
@@ -129,220 +124,9 @@ export function initAgentPanelInteractions() {
     }
   }
 
-  // Dual-Track Launchpad: Track A (Inline Built-in Agent quick-setup) + Track B (External MCP + 1-click rules)
-  document.getElementById("agent-hijack-open-byok-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    openSettingsModalAtTab("byok");
-    wb.editingByokEnabled = true;
-    syncByokEnableToggleUi();
-  });
-
-  const quickBaseUrlInput = document.getElementById("agent-quick-baseurl-input") as HTMLInputElement | null;
-  const quickApiKeyInput = document.getElementById("agent-quick-apikey-input") as HTMLInputElement | null;
-  const quickModelInput = document.getElementById("agent-quick-model-input") as HTMLInputElement | null;
-  const quickStatusEl = document.getElementById("agent-quick-status");
-  let quickProvider: PiProviderKind = "openai-compatible";
-
-  const quickProviderRowEl = document.getElementById("agent-quick-provider-row");
-  const applyQuickProviderPreset = (prov: PiProviderKind) => {
-    quickProvider = prov;
-    quickProviderRowEl?.setAttribute("data-active-quick-provider", prov);
-    document.querySelectorAll<HTMLElement>("[data-quick-provider]").forEach((btn) => {
-      const isActive = btn.dataset.quickProvider === prov;
-      btn.classList.toggle("active", isActive);
-      btn.setAttribute("aria-selected", isActive ? "true" : "false");
-    });
-    if (prov === "openai") {
-      if (quickBaseUrlInput) quickBaseUrlInput.value = "https://api.openai.com/v1";
-      if (quickModelInput) quickModelInput.value = "gpt-4.1";
-    } else if (prov === "anthropic") {
-      if (quickBaseUrlInput) quickBaseUrlInput.value = "https://api.anthropic.com";
-      if (quickModelInput) quickModelInput.value = "claude-sonnet-4-20250514";
-    } else {
-      if (quickBaseUrlInput) quickBaseUrlInput.value = "http://127.0.0.1:11434/v1";
-      if (quickModelInput) quickModelInput.value = "qwen2.5:14b";
-    }
-    if (quickStatusEl) {
-      const envHit = wb.agentEnvProbe?.env_keys.find((k) => k.provider === prov && k.present);
-      quickStatusEl.removeAttribute("data-state");
-      quickStatusEl.textContent = envHit
-        ? t("agent.quickEnvHint").replace("{env}", envHit.env_var)
-        : "";
-    }
-  };
-
-  document.querySelectorAll<HTMLElement>("[data-quick-provider]").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      applyQuickProviderPreset(normalizePiProvider(btn.dataset.quickProvider));
-    });
-  });
-
-  const activateBuiltInAgentQuick = async (params: {
-    provider: PiProviderKind;
-    baseUrl: string;
-    model: string;
-    apiKey?: string;
-  }) => {
-    const cleanModel = params.model.trim() || "qwen2.5:14b";
-    const cleanUrl = params.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-    if (quickStatusEl) {
-      quickStatusEl.removeAttribute("data-state");
-      quickStatusEl.textContent = t("agent.quickEnabling");
-    }
-    const { error } = await callIpcResult("configure_byok_provider", {
-      scope: "global",
-      enabled: true,
-      override_global: false,
-      provider: params.provider,
-      model: cleanModel,
-      models: [cleanModel],
-      base_url: cleanUrl,
-      api_key: params.apiKey?.trim() || undefined,
-    });
-    if (error) {
-      if (quickStatusEl) {
-        quickStatusEl.setAttribute("data-state", "error");
-        quickStatusEl.textContent = error;
-      }
-      showToast(error, "AGENT");
-      return;
-    }
-    if (quickApiKeyInput) quickApiKeyInput.value = "";
-    if (quickStatusEl) {
-      quickStatusEl.setAttribute("data-state", "ok");
-      quickStatusEl.textContent = "";
-    }
-    syncByokSettingsAndRuntimeUi(true);
-    renderAgentPanel();
-    showToast(t("agent.quickEnabledToast"), "AGENT");
-  };
-
-  document.getElementById("agent-quick-enable-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    void activateBuiltInAgentQuick({
-      provider: quickProvider,
-      baseUrl: quickBaseUrlInput?.value ?? "http://127.0.0.1:11434/v1",
-      model: quickModelInput?.value ?? "qwen2.5:14b",
-      apiKey: quickApiKeyInput?.value,
-    });
-  });
-
-  document.getElementById("agent-launchpad-local-detect")?.addEventListener("click", (ev) => {
-    const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-quick-local-enable]");
-    if (!btn) return;
-    ev.stopPropagation();
-    const baseUrl = btn.dataset.localBaseUrl || "http://127.0.0.1:11434/v1";
-    const model = btn.dataset.localModel || "qwen2.5:14b";
-    const runtimeLabel = btn.dataset.localRuntime || "Ollama";
-    requestEnableLocalModelWithPopover(btn, { runtimeLabel, baseUrl, model }, () =>
-      activateBuiltInAgentQuick({
-        provider: "openai-compatible",
-        baseUrl,
-        model,
-      }),
-    );
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-write-project-rules]").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const target = btn.dataset.writeProjectRules ?? "";
-      if (target) requestWriteProjectRulesWithPopover(btn, target);
-    });
-  });
-
-  document.getElementById("agent-copy-onboard-prompt-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    void copyExternalMcpOnboardPrompt();
-  });
-
-  document.getElementById("agent-open-activity-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    setAgentSubView("activity");
-  });
-
-  renderAgentLaunchpadDynamicUi();
+  // Dual-Track Launchpad (`#agent-byok-hijack-view`) is React-owned (`AgentLaunchpadIsland.tsx`);
+  // only kick off the host environment probe here.
   void refreshAgentEnvironmentProbe();
-
-  // Hijack Onboarding View → Tool Tabs Switcher & Sliding Pill
-  const toolTabsEl =
-    document.getElementById("agent-hijack-tool-tabs") ??
-    document.querySelector<HTMLElement>(".ap-hijack-tabs");
-  const toolTabBtns = document.querySelectorAll<HTMLElement>(".ap-hijack-tab-btn[data-tool-tab]");
-  const toolPanels = document.querySelectorAll<HTMLElement>(".ap-hijack-panel[data-tool-panel]");
-
-  const syncHijackToolTabSlider = (scrollActiveIntoView = false) => {
-    if (!toolTabsEl) return;
-    const activeBtn = toolTabsEl.querySelector<HTMLElement>(".ap-hijack-tab-btn.active");
-    if (!activeBtn || activeBtn.offsetWidth <= 0) return;
-    toolTabsEl.style.setProperty("--hijack-tab-w", `${activeBtn.offsetWidth}px`);
-    toolTabsEl.style.setProperty("--hijack-tab-x", `${activeBtn.offsetLeft}px`);
-    toolTabsEl.setAttribute("data-slider-ready", "true");
-    if (scrollActiveIntoView && toolTabsEl.scrollWidth > toolTabsEl.clientWidth) {
-      const btnLeft = activeBtn.offsetLeft;
-      const btnRight = btnLeft + activeBtn.offsetWidth;
-      const viewLeft = toolTabsEl.scrollLeft;
-      const viewRight = viewLeft + toolTabsEl.clientWidth;
-      const pad = 8;
-      if (btnLeft - pad < viewLeft) {
-        toolTabsEl.scrollLeft = Math.max(0, btnLeft - pad);
-      } else if (btnRight + pad > viewRight) {
-        toolTabsEl.scrollLeft = Math.min(
-          toolTabsEl.scrollWidth - toolTabsEl.clientWidth,
-          btnRight - toolTabsEl.clientWidth + pad,
-        );
-      }
-    }
-  };
-
-  toolTabBtns.forEach((tabBtn) => {
-    tabBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const selected = tabBtn.dataset.toolTab;
-      if (!selected) return;
-      toolTabBtns.forEach((btn) => {
-        const isActive = btn.dataset.toolTab === selected;
-        btn.classList.toggle("active", isActive);
-        btn.setAttribute("aria-selected", isActive ? "true" : "false");
-      });
-      toolPanels.forEach((panel) => {
-        panel.classList.toggle("active", panel.dataset.toolPanel === selected);
-      });
-      syncHijackToolTabSlider(true);
-    });
-  });
-
-  if (toolTabsEl) {
-    toolTabsEl.addEventListener(
-      "wheel",
-      (ev) => {
-        const res = computeHorizontalWheelTranslation(
-          ev.deltaX,
-          ev.deltaY,
-          toolTabsEl.scrollLeft,
-          toolTabsEl.scrollWidth,
-          toolTabsEl.clientWidth,
-        );
-        if (res.shouldTranslate) {
-          ev.preventDefault();
-          toolTabsEl.scrollLeft = res.nextScrollLeft;
-        }
-      },
-      { passive: false },
-    );
-    if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(() => syncHijackToolTabSlider(false));
-      ro.observe(toolTabsEl);
-    }
-    if (typeof MutationObserver !== "undefined") {
-      const mo = new MutationObserver(() => syncHijackToolTabSlider(false));
-      mo.observe(toolTabsEl, { childList: true, subtree: true, characterData: true });
-    }
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => syncHijackToolTabSlider(false));
-    }
-  }
 
   // Conversations (`#agent-conversation-bar`): a new one from the bar or the menu; the menu
   // lists, switches and deletes.

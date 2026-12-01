@@ -1,6 +1,7 @@
 // Shared `.ks-modal-backdrop` dialog behavior: close-all (Esc), backdrop / cancel clicks,
 // and the reusable secondary confirmation dialog (`#ks-action-confirm-modal`).
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
+import { dialogStore } from "./dialogStore.ts";
 import { formatMutationHumanSummary } from "./dom.ts";
 import {
   stepActionConfirmModalState,
@@ -141,6 +142,7 @@ export function requestUndoMutationWithConfirm(opts: {
 /** Whether any legacy `.ks-modal-backdrop.open`, pending confirmation dialog, or React Base UI dialog is open. */
 export function isModalOpen(): boolean {
   if (wb.actionConfirmModalState.isOpen) return true;
+  if (dialogStore.getState().hasOpenDialog()) return true;
   if (pluginModalStore.getState().modals.length > 0) return true;
   if (typeof document === "undefined") return false;
   if (document.getElementById("ks-first-run-onboarding")?.getAttribute("data-open") === "true") {
@@ -158,6 +160,9 @@ export function isModalOpen(): boolean {
 export function closeAllKsModals(): boolean {
   closeActiveCustomSelect();
   let closedAny = closeAllPluginModals();
+  if (dialogStore.getState().closeAll()) {
+    closedAny = true;
+  }
   if (wb.actionConfirmModalState.isOpen || wb.actionConfirmPendingCallback) {
     closeActionConfirmModal("dismiss");
     closedAny = true;

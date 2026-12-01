@@ -1,0 +1,99 @@
+import { cleanup, render, screen } from "@testing-library/react"
+import { afterEach, beforeEach, expect, test } from "vitest"
+import { HUD_PORTAL_ID } from "#lib/portal"
+import { Badge } from "./badge.tsx"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./dropdown-menu.tsx"
+import { Input } from "./input.tsx"
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from "./popover.tsx"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./select.tsx"
+import { Switch } from "./switch.tsx"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs.tsx"
+import { Textarea } from "./textarea.tsx"
+
+let portal: HTMLElement
+
+beforeEach(() => {
+  portal = document.createElement("div")
+  portal.id = HUD_PORTAL_ID
+  document.body.append(portal)
+})
+
+afterEach(() => {
+  cleanup()
+  portal.remove()
+})
+
+test("inline form and display primitives render with expected slots", () => {
+  const { container } = render(
+    <div>
+      <Input placeholder="Title" defaultValue="Draft" />
+      <Textarea placeholder="Notes" rows={2} />
+      <Badge variant="warning">Stale</Badge>
+      <Switch defaultChecked aria-label="Enable option" />
+      <Tabs defaultValue="a">
+        <TabsList>
+          <TabsTrigger value="a">Tab A</TabsTrigger>
+          <TabsTrigger value="b">Tab B</TabsTrigger>
+        </TabsList>
+        <TabsContent value="a">Panel A</TabsContent>
+        <TabsContent value="b">Panel B</TabsContent>
+      </Tabs>
+    </div>
+  )
+
+  expect(container.querySelector('[data-slot="input"]')).not.toBeNull()
+  expect(container.querySelector('[data-slot="textarea"]')).not.toBeNull()
+  expect(container.querySelector('[data-slot="badge"]')?.textContent).toBe("Stale")
+  expect(container.querySelector('[data-slot="switch"]')).not.toBeNull()
+  expect(screen.getByText("Panel A")).not.toBeNull()
+})
+
+test("overlay primitives portal into #ks-react-portal by default", () => {
+  render(
+    <>
+      <Popover defaultOpen>
+        <PopoverTrigger>Open popover</PopoverTrigger>
+        <PopoverContent>
+          <PopoverTitle>Confirm</PopoverTitle>
+          <PopoverDescription>Inside portal</PopoverDescription>
+        </PopoverContent>
+      </Popover>
+      <DropdownMenu defaultOpen>
+        <DropdownMenuTrigger>Open menu</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Menu item</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Select defaultOpen defaultValue="causes">
+        <SelectTrigger aria-label="Relation">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="causes">Causes</SelectItem>
+          <SelectItem value="falsifies">Falsifies</SelectItem>
+        </SelectContent>
+      </Select>
+    </>
+  )
+
+  expect(portal.querySelector('[data-slot="popover-content"]')).not.toBeNull()
+  expect(portal.querySelector('[data-slot="dropdown-menu-content"]')).not.toBeNull()
+  expect(portal.querySelector('[data-slot="select-content"]')).not.toBeNull()
+})

@@ -932,15 +932,13 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   assert.equal(parsed.endLine, 10);
   assert.equal(parsed.label, "6月17日晚间语音通话随记 · L6-10");
 
-  // 3. Workbench HUD exposes single "+ 新建文档" button and streamlined `#create-doc-modal` (no manual case creation UI)
+  // 3. Workbench HUD exposes single "+ 新建文档" button and keeps `#create-doc-modal` solely in React (`CreateDocDialog.tsx`, PIT-02)
   const html = INDEX_HTML;
   assert.ok(html.includes('id="new-source-btn"'));
   assert.equal(html.includes('id="new-case-btn"'), false);
-  assert.ok(html.includes('id="create-doc-modal"'));
+  assert.equal(html.includes('id="create-doc-modal"'), false);
   assert.equal(html.includes("data-doc-kind-tab="), false);
   assert.equal(html.includes('id="new-doc-linked-case"'), false);
-  assert.ok(html.includes('class="ks-input-affix-wrap"'));
-  assert.ok(html.includes('id="new-doc-path-prefix"'));
 });
 
 test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct config.toml api_key, multi-model list, and models.dev / Magpie catalog unlock it", async () => {
@@ -3252,7 +3250,11 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.ok(html.includes('data-whatif-action="toggle-show-all"'));
   assert.ok(html.includes('id="whatif-branches-track"'));
   assert.ok(html.includes('id="whatif-new-branch-btn"'));
-  assert.ok(html.includes('id="create-whatif-modal"'));
+  assert.equal(
+    html.includes('id="create-whatif-modal"'),
+    false,
+    "CreateWhatIfDialog migrated to React Base UI (PIT-02 single markup source)",
+  );
 
   // 2.5 Branch node visibility rules (`shouldShowNodeInBranchView`):
   //     - On `main` with `showAllWhatIfBranches = false`: only `main` nodes are shown (`what-if/*` nodes hidden)
@@ -6690,31 +6692,16 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
   );
   assert.equal(fallbackByPivot.byPivotNodeId.get("d-201")?.[0]?.node_count, 2);
 
-  // 3. index.html markup & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` and `#whatif-step-modal`
+  // 3. index.html markup & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` (`#whatif-step-modal` migrated to React Base UI, PIT-02)
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
   for (const requiredToken of [
     'id="doc-whatif-sandbox-bar"',
     'data-whatif-sandbox-bar="true"',
-    'id="whatif-step-modal"',
-    'data-whatif-step-dialog="true"',
-    'id="whatif-step-form"',
-    'id="whatif-step-modal-title"',
-    'id="whatif-step-modal-subtitle"',
-    'id="close-whatif-step-btn"',
-    'id="whatif-step-branch-pill"',
-    'id="whatif-step-branch-input"',
-    'id="whatif-step-node-id-input"',
-    'id="whatif-step-target-select"',
-    'id="whatif-step-relation-select"',
-    'id="whatif-step-type-select"',
-    'id="whatif-step-content-input"',
-    'id="cancel-whatif-step-btn"',
-    'id="submit-whatif-step-btn"',
-    'id="submit-whatif-step-label"',
   ]) {
     assert.ok(mainRs.includes(requiredToken), `index.html must include ${requiredToken}`);
   }
+  assert.equal(mainRs.includes('id="whatif-step-modal"'), false);
   const sandboxCssStart = WORKBENCH_CSS.indexOf(".doc-whatif-sandbox-bar {");
   const sandboxCssEnd = WORKBENCH_CSS.indexOf(".whatif-step-branch-context {");
   assert.ok(sandboxCssStart > 0 && sandboxCssEnd > sandboxCssStart);
@@ -8505,7 +8492,7 @@ test("HUD dates follow the local calendar, not UTC (PIT-35)", async (t) => {
     fallbackSlug: "2027-01-02-doc",
   });
   for (const [file, pattern] of [
-    ["workbench/editor/createDocModal.ts", /localDateString\(\)/],
+    ["workbench/ui/CreateDocDialog.tsx", /localDateString\(\)/],
     ["workbench/agent/agentFeedActions.ts", /today: localDateString\(\)/],
   ] as const) {
     assert.match(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), pattern, file);
@@ -8566,11 +8553,12 @@ test("writes with no target stay empty instead of using a sample id or the first
   // The forms send what they show: no first-node fallback, no sample decision text.
   const controls = readFileSync(new URL("./workbench/dock/whatIfControls.ts", import.meta.url), "utf8");
   const modals = readFileSync(new URL("./workbench/dock/whatIfModals.ts", import.meta.url), "utf8");
-  for (const code of [controls, modals]) {
+  const dialogs = readFileSync(new URL("./workbench/ui/WhatIfDialogs.tsx", import.meta.url), "utf8");
+  for (const code of [controls, modals, dialogs]) {
     assert.doesNotMatch(code, /分阶段签署里程碑协议|Sign staged milestone contract|mainNodes\[0\]/);
   }
-  assert.match(controls, /t\("whatif\.pivotRequired"\)/);
-  assert.match(modals, /t\("whatif\.pivotPlaceholder"\)/);
+  assert.match(dialogs, /t\("whatif\.pivotRequired"\)/);
+  assert.match(dialogs, /t\("whatif\.pivotPlaceholder"\)/);
 });
 
 test("agent conversation bar and menu: one switcher, one new button, a body-level menu", async () => {

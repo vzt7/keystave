@@ -46,11 +46,7 @@ import { isVolumetric3DSceneActive, wb } from "./workbench/core/state.ts";
 import { setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
 import { wireBottomDock } from "./workbench/dock/bottomDockControls.ts";
 import { wireTimelineControls } from "./workbench/dock/timelineControls.ts";
-import {
-  wireCreateWhatIfModal,
-  wireWhatIfDockControls,
-  wireWhatIfStepModal,
-} from "./workbench/dock/whatIfControls.ts";
+import { wireWhatIfDockControls } from "./workbench/dock/whatIfControls.ts";
 import { wireMutationDiffControls } from "./workbench/drawer/drawerControls.ts";
 import { wireWindowChrome } from "./workbench/core/windowChrome.ts";
 import { syncCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
@@ -766,8 +762,6 @@ function wireHudControls(): void {
   wireCanvasToolbarFit();
   wireMutationDiffControls();
   wireWhatIfDockControls();
-  wireCreateWhatIfModal();
-  wireWhatIfStepModal();
   wireNodeInspectorModal();
   wireModalBackdrops();
   wireCreateDocModal();

@@ -6,7 +6,9 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
+import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { PluginModalHost } from "./ui/PluginModalHost.tsx";
+import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
 
@@ -16,6 +18,9 @@ export function HudRoot() {
       <Toaster />
       <PluginModalHost />
       <ActionConfirmDialog />
+      <CreateDocDialog />
+      <CreateWhatIfDialog />
+      <WhatIfStepDialog />
     </>
   );
 }

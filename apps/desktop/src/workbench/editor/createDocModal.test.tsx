@@ -1,8 +1,14 @@
-// Streamlined create-document dialog (`#create-doc-modal`) tests
+// Streamlined create-document dialog (`<CreateDocDialog />`, `#create-doc-modal`) tests
 // (docs/modules/workbench-and-editor.md §9, `create_source_file` in docs/standards/ipc-and-mcp-contracts.md §3).
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import type { RuntimeSnapshot } from "../core/types.ts";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { HUD_PORTAL_ID } from "#lib/portal";
+import { hudStore } from "../core/hudStore.ts";
+import { closeAllKsModals, isModalOpen } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
+import { CreateDocDialog } from "../ui/CreateDocDialog.tsx";
 import { openCreateDocumentDialog, wireCreateDocModal } from "./createDocModal.ts";
 
 interface DispatchCall {
@@ -11,6 +17,9 @@ interface DispatchCall {
 }
 
 const calls: DispatchCall[] = [];
+let portal: HTMLElement;
+let rootEl: HTMLElement;
+let unmountRoot: (() => void) | null = null;
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -19,22 +28,6 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 beforeAll(() => {
-  document.body.innerHTML = `
-    <section id="ks-editor-pane" data-drawer-state="closed"></section>
-    <button type="button" id="new-source-btn"></button>
-    <div class="ks-modal-backdrop" id="create-doc-modal">
-      <form class="ks-modal-card" id="create-doc-form">
-        <span id="create-doc-kind-hint"></span>
-        <input type="text" id="new-doc-title" />
-        <span id="new-doc-path-preview"></span>
-        <span id="new-doc-path-prefix"></span>
-        <input type="text" id="new-doc-slug" />
-        <textarea id="new-doc-body"></textarea>
-        <button type="button" id="close-doc-modal-btn"></button>
-        <button type="button" id="cancel-doc-modal-btn"></button>
-        <button type="submit" id="submit-doc-modal-btn"><span id="submit-doc-modal-label"></span></button>
-      </form>
-    </div>`;
   (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
     core: {
       invoke: async (_cmd: string, args: DispatchCall) => {
@@ -43,7 +36,6 @@ beforeAll(() => {
       },
     },
   };
-  wireCreateDocModal();
 });
 
 afterAll(() => {
@@ -52,29 +44,59 @@ afterAll(() => {
 
 beforeEach(() => {
   calls.length = 0;
-  wb.SNAP = {
+  document.body.innerHTML = `
+    <section id="ks-editor-pane" data-drawer-state="closed"></section>
+    <button type="button" id="new-source-btn"></button>
+  `;
+  portal = document.createElement("div");
+  portal.id = HUD_PORTAL_ID;
+  document.body.append(portal);
+
+  rootEl = document.createElement("div");
+  rootEl.id = HUD_ROOT_ID;
+  rootEl.hidden = true;
+  document.body.append(rootEl);
+
+  const snap = {
     active_project_id: "proj-8f3a2c",
     active_file_path: "cases/q4-plan.md",
     vault_files: [{ id: "q4-plan", kind: "case", rel_path: "cases/q4-plan.md", title: "Q4 plan" }],
     projects: [{ project_id: "proj-8f3a2c", name: "ResearchVault" }],
-    scene: { nodes: [] },
+    scene: { nodes: [], edges: [] },
     entity_names: [],
   } as unknown as RuntimeSnapshot;
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  wireCreateDocModal();
+  const root = renderRootSync(rootEl, <CreateDocDialog />);
+  unmountRoot = () => root.unmount();
+});
+
+afterEach(() => {
+  closeAllKsModals();
+  unmountRoot?.();
+  unmountRoot = null;
+  cleanup();
+  document.body.replaceChildren();
 });
 
 async function submitDocument(body: string, parentDir = ""): Promise<DispatchCall> {
-  if (parentDir) {
-    openCreateDocumentDialog(parentDir);
-  } else {
-    byId("new-source-btn").click();
-  }
-  byId<HTMLInputElement>("new-doc-title").value = "Board notes";
-  byId<HTMLInputElement>("new-doc-slug").value = "board-notes";
-  byId<HTMLInputElement>("new-doc-slug").dispatchEvent(new Event("input"));
-  byId<HTMLTextAreaElement>("new-doc-body").value = body;
-  byId<HTMLFormElement>("create-doc-form").dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() => {
-    if (!calls.some((c) => c.command === "create_source_file")) throw new Error("not sent yet");
+  act(() => {
+    if (parentDir) {
+      openCreateDocumentDialog(parentDir);
+    } else {
+      byId("new-source-btn").click();
+    }
+  });
+  expect(isModalOpen()).toBe(true);
+  fireEvent.change(byId<HTMLInputElement>("new-doc-title"), { target: { value: "Board notes" } });
+  fireEvent.change(byId<HTMLInputElement>("new-doc-slug"), { target: { value: "board-notes" } });
+  fireEvent.change(byId<HTMLTextAreaElement>("new-doc-body"), { target: { value: body } });
+  fireEvent.submit(byId<HTMLFormElement>("create-doc-form"));
+
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "create_source_file")).toBe(true);
   });
   const call = calls.find((c) => c.command === "create_source_file");
   if (!call) throw new Error("create_source_file not sent");
@@ -88,11 +110,15 @@ test("a typed initial body reaches the host as clean Markdown without pre-bindin
   expect(payload).not.toHaveProperty("linked_case_id");
   expect(payload).toMatchObject({ source_id: "board-notes", title: "Board notes" });
   expect(payload.content).toBe("# Board notes\n\nEscrow before any joint venture.\n");
+  expect(isModalOpen()).toBe(false);
 });
 
 test("without initial content the host writes its own template, and subfolder context scopes parent_dir", async () => {
-  openCreateDocumentDialog("interviews/q3");
+  act(() => {
+    openCreateDocumentDialog("interviews/q3");
+  });
   expect(byId("new-doc-path-prefix").textContent).toBe("ResearchVault/sources/interviews/q3/");
+  expect(byId("new-doc-path-preview").textContent).toContain("ResearchVault/sources/interviews/q3/");
 
   const { payload } = await submitDocument("   ", "interviews/q3");
 

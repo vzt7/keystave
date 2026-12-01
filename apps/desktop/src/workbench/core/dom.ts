@@ -10,11 +10,15 @@ import { wb } from "./state.ts";
 import type { NodeSpatialLayout, OpenTargetId } from "./types.ts";
 import { type DesktopOsPlatform, resolveDesktopOsPlatform } from "./windowChrome.ts";
 
-export function resolveFileManagerIconSvg(platform?: DesktopOsPlatform): string {
+export function resolveFileManagerIconName(platform?: DesktopOsPlatform): keyof typeof Icons {
   const os = platform ?? resolveDesktopOsPlatform();
-  if (os === "macos") return Icons.finder;
-  if (os === "windows") return Icons.explorer;
-  return Icons.folderOpen;
+  if (os === "macos") return "finder";
+  if (os === "windows") return "explorer";
+  return "folderOpen";
+}
+
+export function resolveFileManagerIconSvg(platform?: DesktopOsPlatform): string {
+  return Icons[resolveFileManagerIconName(platform)];
 }
 
 export function resolveOpenTargetIconSvg(targetId: OpenTargetId): string {

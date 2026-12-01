@@ -573,17 +573,15 @@ export {
 } from "./workbench/sidebar/fileTreeModel.ts";
 export {
   autoExpandActiveSourceAncestors,
-  bindRenderedSidebarExplorerRows,
+  buildSidebarExplorerRows,
   cancelInlineTreeEdit,
   closeTreeContextMenu,
   collapseAllExplorerFolders,
   isTreeContextMenuOpen,
   pinDocToAgentContext,
-  reconcileVaultFileListDom,
-  renderSidebarExplorerHtml,
   startInlineTreeCreate,
   startInlineTreeRename,
-  syncActiveTreeItemInDom,
+  type SidebarExplorerRow,
 } from "./workbench/sidebar/sidebarExplorer.ts";
 export {
   setActiveSidebarTab,

@@ -970,9 +970,14 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   assert.equal(parsed.endLine, 10);
   assert.equal(parsed.label, "6月17日晚间语音通话随记 · L6-10");
 
-  // 3. Workbench HUD exposes single "+ 新建文档" button and keeps `#create-doc-modal` solely in React (`CreateDocDialog.tsx`, PIT-02)
+  // 3. Workbench HUD keeps `#new-source-btn` solely in `SidebarDocsIsland.tsx` and `#create-doc-modal` solely in `CreateDocDialog.tsx` (PIT-02)
   const html = INDEX_HTML;
-  assert.ok(html.includes('id="new-source-btn"'));
+  const sidebarDocsMarkup = readFileSync(
+    new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(html.includes('id="new-source-btn"'), false);
+  assert.ok(sidebarDocsMarkup.includes('id="new-source-btn"'));
   assert.equal(html.includes('id="new-case-btn"'), false);
   assert.equal(html.includes('id="create-doc-modal"'), false);
   assert.equal(html.includes("data-doc-kind-tab="), false);
@@ -3710,10 +3715,14 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
   assert.ok(WORKBENCH_CSS.includes("caret-color: #FAF9F5 !important;"));
   assert.ok(WORKBENCH_CSS.includes("cursor: text !important;"));
 
-  // Sidebar document groups order: cases -> principles -> sources
-  const casesIdx = browserTs.indexOf('t("sidebar.groupCases")');
-  const principlesIdx = browserTs.indexOf('t("sidebar.groupPrinciples")');
-  const sourcesIdx = browserTs.indexOf('t("sidebar.groupSources")');
+  // Sidebar document groups order: cases -> principles -> sources (owned by SidebarDocsIsland.tsx)
+  const sidebarDocsTsx = readFileSync(
+    new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  const casesIdx = sidebarDocsTsx.indexOf('t("sidebar.groupCases")');
+  const principlesIdx = sidebarDocsTsx.indexOf('t("sidebar.groupPrinciples")');
+  const sourcesIdx = sidebarDocsTsx.indexOf('t("sidebar.groupSources")');
   assert.ok(
     casesIdx > 0 && principlesIdx > casesIdx && sourcesIdx > principlesIdx,
     "Expected sidebar document groups to be ordered: cases -> principles -> sources",
@@ -4895,10 +4904,19 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="lightweight-wake-workbench-btn"',
     'id="top-reveal-project-btn"',
     'id="ks-empty-workspace-overlay"',
-    'id="ks-tree-context-menu"',
+    'id="sidebar-panel-docs"',
   ]) {
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
+  const sidebarDocsForMenu = readFileSync(
+    new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(
+    !indexHtml.includes('id="ks-tree-context-menu"'),
+    "PIT-02: #ks-tree-context-menu lives only in SidebarDocsIsland.tsx",
+  );
+  assert.ok(sidebarDocsForMenu.includes('id="ks-tree-context-menu"'));
   const settingsDialogForMcp = readFileSync(
     new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
     "utf8",
@@ -5273,10 +5291,15 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
 test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, case sky-blue key color, and entity-selected node focus z-layer elevation", () => {
   const hud = INDEX_HTML;
 
-  // 1. 1st sidebar tab (`docs`) top bar uses a single `.sidebar-section-header` horizontal scroll container (no nested scroll container)
+  // 1. 1st sidebar tab (`docs`) top bar uses a single `.sidebar-section-header` horizontal scroll container (no nested scroll container, owned by SidebarDocsIsland.tsx)
+  const sidebarDocsHeaderMarkup = readFileSync(
+    new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
+    "utf8",
+  );
   assert.ok(
-    hud.includes('class="sidebar-section-header" data-overflow-x="scroll-hidden"') &&
-      hud.includes('<span class="ks-sidebar-action-group">'),
+    sidebarDocsHeaderMarkup.includes('className="sidebar-section-header"') &&
+      sidebarDocsHeaderMarkup.includes('data-overflow-x="scroll-hidden"') &&
+      sidebarDocsHeaderMarkup.includes('<span className="ks-sidebar-action-group">'),
     "Sidebar section header must be the single horizontal scroll container without nested overflow",
   );
 
@@ -5327,16 +5350,21 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
   };
   assert.notEqual(computeSnapshotUiDigest(baseSnap), computeSnapshotUiDigest(mutatedSnap));
 
-  // 2. Empty-workspace onboarding overlay (`#ks-empty-workspace-overlay`) and body-portaled Explorer context menu (`#ks-tree-context-menu`)
+  // 2. Empty-workspace onboarding overlay (`#ks-empty-workspace-overlay`) and React-portaled Explorer context menu (`#ks-tree-context-menu`)
   assert.ok(
     hud.includes('id="ks-empty-workspace-overlay"') &&
       hud.includes('id="empty-workspace-open-btn"'),
     "HUD must mount #ks-empty-workspace-overlay with #empty-workspace-open-btn for zero-project onboarding",
   );
+  const sidebarDocsCtxMarkup = readFileSync(
+    new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
+    "utf8",
+  );
   assert.ok(
-    hud.includes('id="ks-tree-context-menu"') &&
-      hud.includes('role="menu"'),
-    "HUD must mount body-level #ks-tree-context-menu for nested Explorer right-click actions",
+    !hud.includes('id="ks-tree-context-menu"') &&
+      sidebarDocsCtxMarkup.includes('id="ks-tree-context-menu"') &&
+      sidebarDocsCtxMarkup.includes('role="menu"'),
+    "SidebarDocsIsland must own #ks-tree-context-menu for nested Explorer right-click actions (PIT-02)",
   );
 
   // 3. Entity selection + clicked node focus z-layer elevation (`computeNodeCanvasLayerRank`)
@@ -7994,7 +8022,12 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
 
   assert.ok(!INDEX_HTML.includes('data-i18n="sidebar.docs"'));
   assert.ok(!INDEX_HTML.includes('class="ks-sidebar-action-dot'));
-  assert.ok(INDEX_HTML.includes('id="sidebar-chronicle-toggle-btn"'));
+  assert.ok(!INDEX_HTML.includes('id="sidebar-chronicle-toggle-btn"'));
+  const sidebarDocsChronicleMarkup = readFileSync(
+    new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(sidebarDocsChronicleMarkup.includes('id="sidebar-chronicle-toggle-btn"'));
   assert.ok(WORKBENCH_CSS.includes(".tree-vault-root"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pills"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pill"));
@@ -10079,7 +10112,7 @@ test("classifyMutationOperation identifies every mutation kind and formatMutatio
 });
 
 test("sidebar explorer renders compact single-row file items and non-wrapping tooltip chips", async () => {
-  const { renderSidebarExplorerHtml } = await import("./browserEntry.ts");
+  const { buildSidebarExplorerRows } = await import("./browserEntry.ts");
   const { wb } = await import("./workbench/core/state.ts");
   const prevSnap = wb.SNAP;
   const prevFilter = wb.activeSidebarFolderFilter;
@@ -10112,18 +10145,25 @@ test("sidebar explorer renders compact single-row file items and non-wrapping to
       overview: { recent_mutations: [] },
     } as unknown as typeof wb.SNAP;
 
-    const html = renderSidebarExplorerHtml();
-    assert.ok(html.includes('<span class="tree-title">01-kickoff.md</span>'));
-    assert.ok(html.includes('<span class="tree-title">cto-sync.md</span>'));
-    assert.ok(
-      !html.includes("mgc_quill_pen_line"),
+    const rows = buildSidebarExplorerRows();
+    const fileRows = rows.filter((r) => r.kind === "file");
+    const caseRow = fileRows.find((r) => r.entry.rel_path === "cases/01-kickoff.md");
+    const sourceRow = fileRows.find((r) => r.entry.rel_path === "sources/interviews/cto-sync.md");
+    assert.equal(caseRow?.fileNameLabel, "01-kickoff.md");
+    assert.equal(sourceRow?.fileNameLabel, "cto-sync.md");
+    assert.equal(
+      sourceRow?.iconName,
+      "fileText",
       "source documents use the regular document icon instead of the quill pen icon",
     );
-    assert.ok(html.includes("mgc_document_2_line"));
-    assert.ok(!html.includes("tree-path"), "compact .tree-item omits secondary path line");
-    assert.ok(!html.includes("tree-meta"), "compact .tree-item renders single-row flex children");
-    assert.ok(html.includes('data-doc-title="Long Human Title That Lives In Hover Tooltip"'));
-    assert.ok(html.includes('data-tip-chips="'));
+    assert.equal(sourceRow?.docTitle, "Long Human Title That Lives In Hover Tooltip");
+    assert.ok(Array.isArray(sourceRow?.tipChips));
+    const sidebarDocsSource = readFileSync(
+      new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.ok(!sidebarDocsSource.includes("tree-path"), "compact .tree-item omits secondary path line");
+    assert.ok(!sidebarDocsSource.includes("tree-meta"), "compact .tree-item renders single-row flex children");
   } finally {
     wb.SNAP = prevSnap;
     wb.activeSidebarFolderFilter = prevFilter;
@@ -10314,7 +10354,7 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
     EXPLORER_INDENT_STEP_PX,
     EXPLORER_ROW_BASE_PAD_PX,
     remapExpandedSourceSubdirsOnMove,
-    renderSidebarExplorerHtml,
+    buildSidebarExplorerRows,
     syncSidebarTreeStateForProject,
   } = await import("./index.ts");
   const { wb } = await import("./workbench/core/state.ts");
@@ -10349,44 +10389,68 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
       overview: { recent_mutations: [] },
     } as unknown as typeof wb.SNAP;
 
-    const initialHtml = renderSidebarExplorerHtml();
-    assert.ok(initialHtml.includes('data-folder-tier="cases" data-folder-collapsed="true"'));
-    assert.ok(initialHtml.includes('data-folder-tier="principles" data-folder-collapsed="true"'));
-    assert.ok(initialHtml.includes('data-folder-tier="sources" data-folder-collapsed="false"'));
-    assert.ok(!initialHtml.includes("01-kickoff.md"), "cases/ items stay hidden while collapsed");
-    assert.ok(initialHtml.includes("readme.md"), "root-level source document is visible");
+    const initialRows = buildSidebarExplorerRows();
+    const casesTier = initialRows.find((r) => r.kind === "tier-header" && r.tier === "cases");
+    const principlesTier = initialRows.find((r) => r.kind === "tier-header" && r.tier === "principles");
+    const sourcesTier = initialRows.find((r) => r.kind === "tier-header" && r.tier === "sources");
+    assert.equal(casesTier?.kind === "tier-header" && casesTier.collapsed, true);
+    assert.equal(principlesTier?.kind === "tier-header" && principlesTier.collapsed, true);
+    assert.equal(sourcesTier?.kind === "tier-header" && sourcesTier.collapsed, false);
     assert.ok(
-      initialHtml.includes('data-source-subdir="research"') &&
-        initialHtml.includes('data-folder-collapsed="true"'),
+      !initialRows.some((r) => r.kind === "file" && r.fileNameLabel === "01-kickoff.md"),
+      "cases/ items stay hidden while collapsed",
+    );
+    assert.ok(
+      initialRows.some((r) => r.kind === "file" && r.fileNameLabel === "readme.md"),
+      "root-level source document is visible",
+    );
+    const researchInit = initialRows.find(
+      (r) => r.kind === "subfolder" && r.subDir === "research",
+    );
+    assert.ok(
+      researchInit && researchInit.kind === "subfolder" && !researchInit.expanded,
       "first-level subfolder row is visible but collapsed",
     );
-    assert.ok(!initialHtml.includes("deep.md"), "nested source document starts hidden until expanded");
+    assert.ok(
+      !initialRows.some((r) => r.kind === "file" && r.fileNameLabel === "deep.md"),
+      "nested source document starts hidden until expanded",
+    );
 
     // 2. Auto-reveal expands only the active file's ancestor chain, and per-project state isolates across switches
     assert.equal(autoExpandActiveSourceAncestors("sources/research/2026/deep.md"), true);
-    const expandedHtml = renderSidebarExplorerHtml();
-    assert.ok(expandedHtml.includes("deep.md"));
+    const expandedRows = buildSidebarExplorerRows();
+    assert.ok(expandedRows.some((r) => r.kind === "file" && r.fileNameLabel === "deep.md"));
     assert.equal(EXPLORER_INDENT_STEP_PX, EXPLORER_CHEVRON_WIDTH_PX + EXPLORER_FOLDER_CHEVRON_GAP_PX);
     assert.equal(computeExplorerRowIndentPx(0), EXPLORER_ROW_BASE_PAD_PX);
     assert.equal(computeExplorerRowIndentPx(1), 23);
     assert.equal(computeExplorerRowIndentPx(2), 39);
     assert.equal(computeExplorerRowIndentPx(3), 55);
-    assert.ok(
-      expandedHtml.includes('data-source-subdir="research"') &&
-        expandedHtml.includes('style="padding-left: 23px"'),
+    const researchRow = expandedRows.find(
+      (r) => r.kind === "subfolder" && r.subDir === "research",
+    );
+    assert.equal(
+      researchRow?.kind === "subfolder" ? researchRow.indentPx : null,
+      23,
       "depth-1 subfolder chevron aligns with tier folder icon (23px)",
     );
     assert.ok(
-      expandedHtml.includes('data-rel-path="sources/readme.md"'),
+      expandedRows.some((r) => r.kind === "file" && r.entry.rel_path === "sources/readme.md"),
       "depth-1 source file stays rendered alongside depth-1 subfolder",
     );
-    assert.ok(
-      expandedHtml.includes('data-source-subdir="research/2026"') &&
-        expandedHtml.includes('style="padding-left: 39px"'),
+    const yearRow = expandedRows.find(
+      (r) => r.kind === "subfolder" && r.subDir === "research/2026",
+    );
+    assert.equal(
+      yearRow?.kind === "subfolder" ? yearRow.indentPx : null,
+      39,
       "depth-2 subfolder chevron aligns with depth-1 folder icon (39px)",
     );
-    assert.ok(
-      expandedHtml.includes('style="padding-left: 55px" data-rel-path="sources/research/2026/deep.md"'),
+    const deepRow = expandedRows.find(
+      (r) => r.kind === "file" && r.entry.rel_path === "sources/research/2026/deep.md",
+    );
+    assert.equal(
+      deepRow?.kind === "file" ? deepRow.indentPx : null,
+      55,
       "depth-3 file icon aligns with depth-2 folder icon (55px)",
     );
 

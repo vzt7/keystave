@@ -3,22 +3,18 @@ import {
   getActiveEditorDomainMode,
   getActiveEditorModeSchema,
   refreshDynamicTokensEffect,
-  resolveNodeTypeLabel,
   setActiveEditorDomainMode,
   setActiveEditorModeSchema,
 } from "../codemirrorKeystavePlugin.ts";
-import { Icons } from "../icons.ts";
 import { renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
-import { restoreCanvasViewportForProject, revealOnCanvas } from "./canvasView/reveal.ts";
+import { restoreCanvasViewportForProject } from "./canvasView/reveal.ts";
 import { restoreCanvasViewForProject } from "./canvasView/viewHost.ts";
 import { hooks } from "./core/hooks.ts";
 import { dialogStore } from "./core/dialogStore.ts";
 import {
   clearJumpReturnStack,
-  pushJumpReturnPoint,
   renderJumpReturnBar,
-  selectNodeOnCanvas,
 } from "./canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import {
@@ -27,17 +23,13 @@ import {
 } from "./canvas/theme/themeRegistry.ts";
 import {
   escapeHtml,
-  fileBaseName,
   formatDocHumanTitle,
-  hideSidebarHoverTooltip,
-  showSidebarHoverTooltip,
   showToast,
 } from "./core/dom.ts";
 import { t, tf } from "./core/i18n.ts";
-import { callIpc, revealInFileManager } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
 import type { RuntimeSnapshot } from "./core/types.ts";
-import { formatTimelineItemSummary, renderAeonTimelineRuler } from "./dock/timeline.ts";
+import { renderAeonTimelineRuler } from "./dock/timeline.ts";
 import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "./editor/createDocModel.ts";
@@ -50,26 +42,13 @@ import { closeOpenTargetMenu, refreshAvailableOpenTargets } from "./project/proj
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
 import { syncModeLibrarySettings } from "./settings/modeLibrarySettings.ts";
-import {
-  buildSidebarChronicleGroups,
-  extractSectionHeadingByNodeIdFromMarkdown,
-  isSidebarFolderFilter,
-  resolveVaultFileFolderTier,
-  stepSidebarFolderFilter,
-  toggleSidebarChronicleViewMode,
-} from "./sidebar/fileTreeModel.ts";
+import { resolveVaultFileFolderTier } from "./sidebar/fileTreeModel.ts";
 import {
   saveSidebarStateToStorage,
   syncSidebarTreeStateForProject,
 } from "./sidebar/leftSidebar.ts";
-import {
-  autoExpandActiveSourceAncestors,
-  bindRenderedSidebarExplorerRows,
-  collapseAllExplorerFolders,
-  reconcileVaultFileListDom,
-  renderSidebarExplorerHtml,
-  syncActiveTreeItemInDom,
-} from "./sidebar/sidebarExplorer.ts";
+import { autoExpandActiveSourceAncestors } from "./sidebar/sidebarExplorer.ts";
+import { bumpSidebarDocsRev, setOptimisticActiveFilePath } from "./sidebar/sidebarStore.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import { syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
@@ -77,8 +56,6 @@ import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 let lastLoadedFilePath = "";
 
 let lastRenderedProjSelectHtml = "";
-let lastRenderedVaultFileHeadHtml = "";
-let lastRenderedVaultFileListHtml = "";
 let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 let lastPluginPersistenceProjectId: string | null | undefined = undefined;
@@ -149,7 +126,6 @@ export function syncWorkspaceUi() {
   }
 
   for (const btnId of [
-    "new-source-btn",
     "top-reveal-project-btn",
     "top-open-target-menu-btn",
   ]) {
@@ -213,251 +189,26 @@ export function syncWorkspaceUi() {
   syncModeLibrarySettings();
   refreshAllCustomSelects();
 
-  const fileListEl = document.getElementById("vault-file-list");
-  if (fileListEl) {
-    const activeProjLabel = activeProjectDisplayLabel(wb.SNAP);
-    const activeProjRoot =
-      activeProjEntry?.root_path || wb.SNAP.active_project_root || "";
-    const rootFolderLabel = hasActiveProj
-      ? `${fileBaseName(activeProjRoot) || activeProjLabel}/`
-      : t("top.noActiveProject");
-    const activeProjId = hasActiveProj ? wb.SNAP.active_project_id || "" : "";
-    const activeFilePath = wb.SNAP.active_file_path || "";
-    if (activeProjId !== lastTreeProjectId) {
-      lastTreeProjectId = activeProjId;
-      lastTreeAutoExpandedFilePath = activeFilePath;
-      syncSidebarTreeStateForProject(activeProjId);
-    } else if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
-      lastTreeAutoExpandedFilePath = activeFilePath;
-      const expandedAncestors = autoExpandActiveSourceAncestors(activeFilePath);
-      const activeEntry = wb.SNAP.vault_files.find((f) => f.rel_path === activeFilePath);
-      const activeTier = resolveVaultFileFolderTier(activeEntry?.kind ?? "", activeFilePath);
-      const uncollapsedTier = wb.collapsedSidebarFolders.delete(activeTier);
-      if (wb.activeSidebarFolderFilter !== "all" && wb.activeSidebarFolderFilter !== activeTier) {
-        wb.activeSidebarFolderFilter = "all";
-      }
-      if (expandedAncestors || uncollapsedTier) {
-        saveSidebarStateToStorage();
-      }
+  const activeProjId = hasActiveProj ? wb.SNAP.active_project_id || "" : "";
+  const activeFilePath = wb.SNAP.active_file_path || "";
+  if (activeProjId !== lastTreeProjectId) {
+    lastTreeProjectId = activeProjId;
+    lastTreeAutoExpandedFilePath = activeFilePath;
+    syncSidebarTreeStateForProject(activeProjId);
+  } else if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
+    lastTreeAutoExpandedFilePath = activeFilePath;
+    const expandedAncestors = autoExpandActiveSourceAncestors(activeFilePath);
+    const activeEntry = wb.SNAP.vault_files.find((f) => f.rel_path === activeFilePath);
+    const activeTier = resolveVaultFileFolderTier(activeEntry?.kind ?? "", activeFilePath);
+    const uncollapsedTier = wb.collapsedSidebarFolders.delete(activeTier);
+    if (wb.activeSidebarFolderFilter !== "all" && wb.activeSidebarFolderFilter !== activeTier) {
+      wb.activeSidebarFolderFilter = "all";
     }
-
-    const folderHintByTier = {
-      cases: t("sidebar.groupCases"),
-      principles: t("sidebar.groupPrinciples"),
-      sources: t("sidebar.groupSources"),
-    } as const;
-    const activeFilter = wb.activeSidebarFolderFilter;
-    const activeDocsViewMode = wb.activeSidebarDocsViewMode;
-
-    const chronicleToggleBtn = document.getElementById(
-      "sidebar-chronicle-toggle-btn",
-    ) as HTMLButtonElement | null;
-    if (chronicleToggleBtn) {
-      const isChronicleActive = activeDocsViewMode === "chronicle";
-      chronicleToggleBtn.classList.toggle("active", isChronicleActive);
-      chronicleToggleBtn.setAttribute("aria-pressed", isChronicleActive ? "true" : "false");
-      chronicleToggleBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        hideSidebarHoverTooltip();
-        wb.activeSidebarDocsViewMode = toggleSidebarChronicleViewMode(
-          wb.activeSidebarDocsViewMode,
-        );
-        syncWorkspaceUi();
-      };
-    }
-
-    const fileListHeadEl = document.getElementById("vault-file-list-head");
-    const collapseAllBtnHtml =
-      activeDocsViewMode === "files" && hasActiveProj
-        ? `<button type="button" class="tree-inline-action-btn tree-collapse-all-btn" id="tree-collapse-all-btn" title="${escapeHtml(t("tree.collapseAll"))}" aria-label="${escapeHtml(t("tree.collapseAll"))}">${Icons.collapseAll}</button>`
-        : "";
-    const headHtmlParts: string[] = [
-      `<div class="tree-vault-root" data-project-root="${escapeHtml(activeProjRoot || activeProjLabel)}" title="${escapeHtml(activeProjRoot || activeProjLabel)}">
-        <span class="tree-vault-root-left">
-          <span class="tree-vault-root-icon">${Icons.folder}</span>
-          <span class="tree-vault-root-path">${escapeHtml(rootFolderLabel)}</span>
-        </span>
-        <span class="tree-vault-root-right">
-          ${collapseAllBtnHtml}
-          <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${wb.SNAP.vault_files.length}</span>
-        </span>
-      </div>`,
-    ];
-
-    const groupsHtml: string[] = [];
-
-    if (activeDocsViewMode === "files") {
-      headHtmlParts.push(
-        `<div class="tree-scope-pills" role="tablist" aria-label="${escapeHtml(t("sidebar.localDir"))}">
-          <button type="button" class="tree-scope-pill ${activeFilter === "all" ? "active" : ""}" data-folder-filter="all" aria-pressed="${activeFilter === "all" ? "true" : "false"}">${escapeHtml(t("sidebar.filterAll"))}</button>
-          <button type="button" class="tree-scope-pill case-tier ${activeFilter === "cases" ? "active" : ""}" data-folder-filter="cases" title="${escapeHtml(folderHintByTier.cases)}" aria-pressed="${activeFilter === "cases" ? "true" : "false"}"><span class="tree-scope-dot"></span>cases/</button>
-          <button type="button" class="tree-scope-pill principle-tier ${activeFilter === "principles" ? "active" : ""}" data-folder-filter="principles" title="${escapeHtml(folderHintByTier.principles)}" aria-pressed="${activeFilter === "principles" ? "true" : "false"}"><span class="tree-scope-dot"></span>principles/</button>
-          <button type="button" class="tree-scope-pill source-tier ${activeFilter === "sources" ? "active" : ""}" data-folder-filter="sources" title="${escapeHtml(folderHintByTier.sources)}" aria-pressed="${activeFilter === "sources" ? "true" : "false"}"><span class="tree-scope-dot"></span>sources/</button>
-        </div>`,
-      );
-      groupsHtml.push(renderSidebarExplorerHtml());
-    } else {
-      const sectionHeadingByNodeId = extractSectionHeadingByNodeIdFromMarkdown(
-        wb.SNAP.active_file_content,
-      );
-      for (const [, cachedMd] of wb.fileContentByRelPathCache) {
-        for (const [nid, heading] of extractSectionHeadingByNodeIdFromMarkdown(cachedMd)) {
-          if (!sectionHeadingByNodeId.has(nid)) {
-            sectionHeadingByNodeId.set(nid, heading);
-          }
-        }
-      }
-      const chronicleGroups = buildSidebarChronicleGroups(
-        wb.SNAP.scene.nodes,
-        wb.SNAP.vault_files,
-        wb.SNAP.active_branch_id || "main",
-        sectionHeadingByNodeId,
-      );
-      const activeProjMode = activeProjEntry?.mode ?? "decision_os";
-      if (chronicleGroups.length === 0) {
-        groupsHtml.push(
-          `<li class="tree-empty-hint">${escapeHtml(t("sidebar.chronicleEmpty"))}</li>`,
-        );
-      } else {
-        for (const group of chronicleGroups) {
-          const dateLabel = group.isUndated ? t("timeline.undated") : group.dateKey;
-          groupsHtml.push(
-            `<li class="chronicle-date-group-header ${group.isUndated ? "is-undated" : ""}" data-chronicle-date="${escapeHtml(group.dateKey)}">
-              <span class="chronicle-date-label"><span class="chronicle-date-dot"></span>${escapeHtml(dateLabel)}</span>
-              <span class="chronicle-date-count">${group.items.length}</span>
-            </li>`,
-          );
-          for (const item of group.items) {
-            const isFocused = wb.focusedNodeId === item.cleanId;
-            const rawLabel = resolveNodeTypeLabel(
-              item.nodeKind,
-              activeProjMode,
-              wb.currentLang,
-            );
-            const typeLabel = wb.currentLang === "zh" ? rawLabel : rawLabel.toUpperCase();
-            const summaryText = formatTimelineItemSummary(item.content, item.nodeId);
-            groupsHtml.push(
-              `<li class="chronicle-node-item status-${escapeHtml(item.status)} ${isFocused ? "active" : ""}" data-chronicle-node-id="${escapeHtml(item.nodeId)}" data-clean-id="${escapeHtml(item.cleanId)}" data-case-id="${escapeHtml(item.caseId)}" data-rel-path="${escapeHtml(item.docRelPath)}" data-line-number="${item.lineNumber}" data-doc-title="${escapeHtml(item.docTitle)}" data-event-time="${escapeHtml(dateLabel)}" data-node-type-label="${escapeHtml(typeLabel)}" data-node-summary="${escapeHtml(summaryText)}">
-                <div class="chronicle-node-top">
-                  <span class="chronicle-node-badge status-${escapeHtml(item.status)}">
-                    <span class="chronicle-status-dot"></span>
-                    <span class="chronicle-type-label">${escapeHtml(typeLabel)}</span>
-                    <span class="chronicle-node-id">${escapeHtml(item.nodeId)}</span>
-                  </span>
-                  <span class="chronicle-doc-pill" title="${escapeHtml(item.docTitle)} (${escapeHtml(item.docRelPath)})">${escapeHtml(item.docBasename)}</span>
-                </div>
-                <div class="chronicle-node-body">${escapeHtml(summaryText)}</div>
-              </li>`,
-            );
-          }
-        }
-      }
-    }
-
-    const nextVaultHeadHtml = headHtmlParts.join("");
-    if (fileListHeadEl) {
-      if (nextVaultHeadHtml !== lastRenderedVaultFileHeadHtml) {
-        lastRenderedVaultFileHeadHtml = nextVaultHeadHtml;
-        fileListHeadEl.innerHTML = nextVaultHeadHtml;
-        const vaultRootEl = fileListHeadEl.querySelector<HTMLElement>(".tree-vault-root");
-        if (vaultRootEl) {
-          vaultRootEl.ondblclick = (ev) => {
-            if ((ev.target as HTMLElement | null)?.closest("button")) return;
-            if (hasActiveProj) {
-              void revealInFileManager();
-            }
-          };
-        }
-        const collapseAllBtn = fileListHeadEl.querySelector<HTMLButtonElement>(
-          "#tree-collapse-all-btn",
-        );
-        if (collapseAllBtn) {
-          collapseAllBtn.onclick = (ev) => {
-            ev.stopPropagation();
-            collapseAllExplorerFolders();
-          };
-        }
-        fileListHeadEl.querySelectorAll<HTMLButtonElement>(".tree-scope-pill[data-folder-filter]").forEach((pillEl) => {
-          pillEl.onclick = (ev) => {
-            ev.stopPropagation();
-            const rawFilter = pillEl.dataset.folderFilter;
-            if (!isSidebarFolderFilter(rawFilter)) return;
-            hideSidebarHoverTooltip();
-            wb.activeSidebarFolderFilter = stepSidebarFolderFilter(
-              wb.activeSidebarFolderFilter,
-              rawFilter,
-            );
-            saveSidebarStateToStorage();
-            syncWorkspaceUi();
-          };
-        });
-      }
-    } else {
-      groupsHtml.unshift(nextVaultHeadHtml);
-    }
-
-    const nextVaultFilesHtml = groupsHtml.join("");
-    if (nextVaultFilesHtml !== lastRenderedVaultFileListHtml) {
-      lastRenderedVaultFileListHtml = nextVaultFilesHtml;
-      reconcileVaultFileListDom(fileListEl, nextVaultFilesHtml);
-
-      fileListEl.querySelectorAll<HTMLButtonElement>(".tree-scope-pill[data-folder-filter]").forEach((pillEl) => {
-        pillEl.onclick = (ev) => {
-          ev.stopPropagation();
-          const rawFilter = pillEl.dataset.folderFilter;
-          if (!isSidebarFolderFilter(rawFilter)) return;
-          hideSidebarHoverTooltip();
-          wb.activeSidebarFolderFilter = stepSidebarFolderFilter(
-            wb.activeSidebarFolderFilter,
-            rawFilter,
-          );
-          saveSidebarStateToStorage();
-          syncWorkspaceUi();
-        };
-      });
-
-      fileListEl.querySelectorAll<HTMLElement>(".chronicle-node-item").forEach((el) => {
-        el.onclick = () => {
-          hideSidebarHoverTooltip();
-          const caseId = el.dataset.caseId ?? "";
-          const lineNumber = Number(el.dataset.lineNumber ?? "1") || 1;
-          const nodeId = el.dataset.chronicleNodeId ?? "";
-          const cleanId = el.dataset.cleanId ?? "";
-          pushJumpReturnPoint();
-          if (caseId && nodeId) {
-            void selectNodeOnCanvas(caseId, lineNumber, nodeId, false);
-          }
-          if (cleanId) {
-            revealOnCanvas({ kind: "node", nodeId: cleanId });
-          }
-          syncWorkspaceUi();
-        };
-        el.onmouseenter = () => {
-          const typeLabel = el.dataset.nodeTypeLabel ?? "";
-          const nodeId = el.dataset.chronicleNodeId ?? "";
-          const eventTime = el.dataset.eventTime ?? "";
-          const summary = el.dataset.nodeSummary ?? "";
-          const docTitle = el.dataset.docTitle ?? "";
-          const relPath = el.dataset.relPath ?? "";
-          showSidebarHoverTooltip(el, {
-            badge: `${typeLabel} · ${nodeId}`,
-            rightMeta: eventTime,
-            title: summary,
-            subMeta: `${docTitle} (${relPath})`,
-          });
-        };
-        el.onmouseleave = () => {
-          hideSidebarHoverTooltip();
-        };
-      });
-
-      if (activeDocsViewMode === "files") {
-        bindRenderedSidebarExplorerRows(fileListEl);
-      }
-    } else if (activeDocsViewMode === "files") {
-      syncActiveTreeItemInDom(fileListEl, wb.SNAP.active_file_path);
+    if (expandedAncestors || uncollapsedTier) {
+      saveSidebarStateToStorage();
     }
   }
+  bumpSidebarDocsRev();
 
   const tabTitleEl = document.getElementById("active-tab-filename");
   if (tabTitleEl) {
@@ -582,6 +333,7 @@ function reportCanvasThemeLoadErrors() {
 }
 
 export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
+  setOptimisticActiveFilePath(undefined);
   const nextPersistenceProjectId =
     data.has_active_project === false ? null : (data.active_project_id || null);
   if (nextPersistenceProjectId !== lastPluginPersistenceProjectId) {

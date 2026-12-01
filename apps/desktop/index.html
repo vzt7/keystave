@@ -85,19 +85,7 @@
       <div class="sidebar-resize-handle" id="sidebar-resize-handle" title="Drag to resize sidebar (180px–420px, double-click to reset)"></div>
 
       <!-- Tab Panel 1: Full-Height Project Case Documents -->
-      <section class="sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
-        <div class="sidebar-section-header" data-overflow-x="scroll-hidden">
-          <span class="ks-sidebar-action-group">
-            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建文档 (sources/*.md)"><span data-i18n="sidebar.newSource">+ 新建文档</span></button>
-            <button type="button" class="ks-sidebar-action-btn tree-view-mode-btn" id="sidebar-chronicle-toggle-btn" data-docs-view-mode="chronicle" aria-pressed="false" title="开启 / 关闭时间流视图（按时间倒序浏览全项目节点）">
-              <svg class="ks-svg-icon" width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-              <span data-i18n="sidebar.viewChronicle">时间流</span>
-            </button>
-          </span>
-        </div>
-        <div class="vault-file-list-head" id="vault-file-list-head"></div>
-        <ul id="vault-file-list"></ul>
-      </section>
+      <section class="sidebar-tab-panel sidebar-primary-docs" id="sidebar-panel-docs" data-tab-panel="docs" data-react-island="sidebar-docs"></section>
 
       <!-- Tab Panel 2: Full-Height Entity Threads -->
       <section class="sidebar-tab-panel sidebar-primary-entities" id="sidebar-panel-entities" data-tab-panel="entities" data-react-island="sidebar-entities" hidden></section>
@@ -837,7 +825,6 @@
   <div class="ks-right-drawer-tooltip" id="ks-right-drawer-tooltip" role="tooltip"></div>
   <div class="ks-canvas-tooltip" id="ks-canvas-tooltip" role="tooltip"></div>
 
-  <div class="ks-tree-context-menu" id="ks-tree-context-menu" role="menu" data-open="false" hidden></div>
   <!-- Agent conversation menu: body-level (the drawer clips), placed under #agent-conversations-btn. -->
   <div class="ap-conv-menu" id="agent-conversation-menu" role="menu" aria-label="Conversations"></div>
   <div class="source-extract-confirm-popover" id="source-extract-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>

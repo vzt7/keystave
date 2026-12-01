@@ -1,13 +1,13 @@
-// Nested `sources/` Explorer tree, context menu, inline creation/rename, OS Trash, and 3-way DnD.
+// Nested `sources/` Explorer view model, context menu actions, inline creation/rename, OS Trash, and 3-way DnD.
 import { Icons } from "../../icons.ts";
+import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import {
   escapeHtml,
   fileBaseName,
   getAgentComposerInput,
   hideSidebarHoverTooltip,
-  resolveFileManagerIconSvg,
-  showSidebarHoverTooltip,
+  resolveFileManagerIconName,
   showToast,
 } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
@@ -20,7 +20,7 @@ import {
 } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
-import type { VaultFileEntry } from "../core/types.ts";
+import type { LangCode, RuntimeSnapshot, VaultFileEntry } from "../core/types.ts";
 import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
@@ -34,36 +34,88 @@ import {
   computeExplorerRowIndentPx,
   evaluateSourceExtractionStatus,
   extractVaultFileBasename,
+  isSidebarFolderFilter,
   normalizeSourceSubdir,
   parentSourceSubdir,
   remapExpandedSourceSubdirsOnMove,
   type SidebarFolderTier,
   type SourceTreeNode,
+  stepSidebarFolderFilter,
+  toggleSidebarChronicleViewMode,
   toggleSidebarFolderCollapsed,
   validateInlineTreeEntryName,
 } from "./fileTreeModel.ts";
 import { saveSidebarStateToStorage, setActiveSidebarTab, setSidebarPinnedState } from "./leftSidebar.ts";
+import {
+  bumpSidebarDocsRev,
+  closeTreeContextMenuState,
+  openTreeContextMenuState,
+  setOptimisticActiveFilePath,
+  type SidebarIconName,
+  sidebarStore,
+  type TreeContextMenuEntry,
+} from "./sidebarStore.ts";
 
-interface ContextMenuActionItem {
-  kind?: "item";
-  icon: string;
-  label: string;
-  danger?: boolean;
-  disabled?: boolean;
-  onSelect?: () => void | Promise<void>;
-}
+export type SidebarExplorerRow =
+  | {
+      kind: "empty-hint";
+      key: string;
+      text: string;
+    }
+  | {
+      kind: "tier-header";
+      key: string;
+      tier: SidebarFolderTier;
+      dirLabel: string;
+      tierClass: string;
+      count: number;
+      collapsed: boolean;
+      withSourceQuickActions: boolean;
+    }
+  | {
+      kind: "subfolder";
+      key: string;
+      subDir: string;
+      relDir: string;
+      name: string;
+      fileCount: number;
+      expanded: boolean;
+      depth: number;
+      indentPx: number;
+    }
+  | {
+      kind: "file";
+      key: string;
+      entry: VaultFileEntry;
+      depth: number;
+      indentPx: number | null;
+      isActive: boolean;
+      isSource: boolean;
+      scopedPath: string;
+      basename: string;
+      fileNameLabel: string;
+      docTitle: string;
+      iconName: SidebarIconName;
+      countBadge: string;
+      countTierClass: string;
+      tipChips: string[];
+      tipSubMeta: string;
+      statsText: string;
+      extractionState: string | null;
+    }
+  | {
+      kind: "inline-edit";
+      key: string;
+      mode: "new_note" | "new_folder" | "rename";
+      depth: number;
+      indentPx: number;
+      initialValue: string;
+    };
 
-interface ContextMenuDivider {
-  kind: "divider";
-}
-
-type ContextMenuEntry = ContextMenuActionItem | ContextMenuDivider;
-
-let treeContextMenuOpen = false;
 let explorerInteractionsBound = false;
 
 export function isTreeContextMenuOpen(): boolean {
-  return treeContextMenuOpen;
+  return sidebarStore.getState().contextMenu.open;
 }
 
 export function treeContextMenuContains(target: Node | null): boolean {
@@ -73,78 +125,17 @@ export function treeContextMenuContains(target: Node | null): boolean {
 }
 
 export function closeTreeContextMenu(): void {
-  treeContextMenuOpen = false;
-  const menuEl = document.getElementById("ks-tree-context-menu");
-  if (menuEl) {
-    menuEl.classList.remove("open");
-    menuEl.setAttribute("data-open", "false");
-    menuEl.hidden = true;
-    menuEl.innerHTML = "";
-  }
+  closeTreeContextMenuState();
 }
 
-function openTreeContextMenuAt(clientX: number, clientY: number, entries: ContextMenuEntry[]): void {
-  const menuEl = document.getElementById("ks-tree-context-menu");
-  if (!menuEl || entries.length === 0) return;
+function openTreeContextMenuAt(
+  clientX: number,
+  clientY: number,
+  entries: TreeContextMenuEntry[],
+): void {
+  if (entries.length === 0) return;
   hideSidebarHoverTooltip();
-
-  const htmlParts: string[] = [];
-  const callbacks: Array<() => void | Promise<void>> = [];
-  for (const entry of entries) {
-    if (entry.kind === "divider") {
-      htmlParts.push(`<div class="ks-tree-ctx-divider" role="separator"></div>`);
-      continue;
-    }
-    const isDisabled = Boolean(entry.disabled || !entry.onSelect);
-    if (isDisabled) {
-      htmlParts.push(
-        `<button type="button" class="ks-tree-ctx-item ${entry.danger ? "is-danger" : ""} is-disabled" role="menuitem" aria-disabled="true" disabled>
-          <span class="ks-tree-ctx-icon">${entry.icon}</span>
-          <span class="ks-tree-ctx-label">${escapeHtml(entry.label)}</span>
-        </button>`,
-      );
-      continue;
-    }
-    const idx = callbacks.length;
-    callbacks.push(entry.onSelect!);
-    htmlParts.push(
-      `<button type="button" class="ks-tree-ctx-item ${entry.danger ? "is-danger" : ""}" role="menuitem" data-ctx-idx="${idx}">
-        <span class="ks-tree-ctx-icon">${entry.icon}</span>
-        <span class="ks-tree-ctx-label">${escapeHtml(entry.label)}</span>
-      </button>`,
-    );
-  }
-
-  menuEl.innerHTML = htmlParts.join("");
-  menuEl.hidden = false;
-  menuEl.setAttribute("data-open", "true");
-  menuEl.classList.add("open");
-  treeContextMenuOpen = true;
-
-  menuEl.querySelectorAll<HTMLButtonElement>(".ks-tree-ctx-item[data-ctx-idx]").forEach((btn) => {
-    btn.onclick = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const idx = Number(btn.dataset.ctxIdx ?? "-1");
-      const fn = callbacks[idx];
-      closeTreeContextMenu();
-      if (fn) {
-        void fn();
-      }
-    };
-  });
-
-  // Clamp within viewport bounds
-  menuEl.style.left = `${Math.round(clientX)}px`;
-  menuEl.style.top = `${Math.round(clientY)}px`;
-  requestAnimationFrame(() => {
-    if (!treeContextMenuOpen) return;
-    const rect = menuEl.getBoundingClientRect();
-    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
-    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
-    menuEl.style.left = `${Math.round(Math.max(8, Math.min(clientX, maxLeft)))}px`;
-    menuEl.style.top = `${Math.round(Math.max(8, Math.min(clientY, maxTop)))}px`;
-  });
+  openTreeContextMenuState(clientX, clientY, entries);
 }
 
 export function pinDocToAgentContext(relPath: string): void {
@@ -198,7 +189,7 @@ export function startInlineTreeCreate(
     initialValue: "",
   };
   saveSidebarStateToStorage();
-  hooks.syncWorkspaceUi();
+  bumpSidebarDocsRev();
 }
 
 export function startInlineTreeRename(targetRelPath: string, isFolder: boolean): void {
@@ -213,16 +204,16 @@ export function startInlineTreeRename(targetRelPath: string, isFolder: boolean):
     targetRelPath: cleanRel,
     initialValue: isFolder ? baseName : baseName,
   };
-  hooks.syncWorkspaceUi();
+  bumpSidebarDocsRev();
 }
 
 export function cancelInlineTreeEdit(): void {
   if (!wb.treeInlineEdit) return;
   wb.treeInlineEdit = null;
-  hooks.syncWorkspaceUi();
+  bumpSidebarDocsRev();
 }
 
-async function commitInlineTreeEdit(rawValue: string): Promise<void> {
+export async function commitInlineTreeEdit(rawValue: string): Promise<void> {
   const edit = wb.treeInlineEdit;
   if (!edit) return;
   const isFolder =
@@ -249,6 +240,7 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
   }
 
   wb.treeInlineEdit = null;
+  bumpSidebarDocsRev();
   const normalizedName = validated.normalizedName;
 
   if (edit.mode === "new_note") {
@@ -260,7 +252,7 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
     });
     if (error) {
       showToast(error, "ERROR");
-      hooks.syncWorkspaceUi();
+      bumpSidebarDocsRev();
       return;
     }
     expandRightDrawer({ view: "doc" });
@@ -278,19 +270,19 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
     const { error } = await callIpcResult("create_source_directory", { rel_dir: relDir });
     if (error) {
       showToast(error, "ERROR");
-      hooks.syncWorkspaceUi();
+      bumpSidebarDocsRev();
       return;
     }
     wb.expandedSourceSubdirs.add(normalizeSourceSubdir(relDir));
     saveSidebarStateToStorage();
-    hooks.syncWorkspaceUi();
+    bumpSidebarDocsRev();
     showToast(`sources/${relDir}/`, "FOLDER");
     return;
   }
 
   if (edit.mode === "rename" && edit.targetRelPath) {
     if (normalizedName === currentFileName) {
-      hooks.syncWorkspaceUi();
+      bumpSidebarDocsRev();
       return;
     }
     const { error, result } = await callIpcResult(
@@ -299,7 +291,7 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
     );
     if (error) {
       showToast(error, "ERROR");
-      hooks.syncWorkspaceUi();
+      bumpSidebarDocsRev();
       return;
     }
     if (isFolder) {
@@ -312,7 +304,7 @@ async function commitInlineTreeEdit(rawValue: string): Promise<void> {
         nextSubDir,
       );
       saveSidebarStateToStorage();
-      hooks.syncWorkspaceUi();
+      bumpSidebarDocsRev();
     }
     const updatedCitations =
       result && typeof result === "object" && "updated_citations" in result
@@ -350,21 +342,6 @@ function confirmTrashVaultEntry(relPath: string, isFolder: boolean, childCount: 
   });
 }
 
-function renderInlineInputRowHtml(
-  mode: "new_note" | "new_folder" | "rename",
-  depth: number,
-  initialValue: string,
-): string {
-  const indentPx = computeExplorerRowIndentPx(Math.max(1, depth));
-  const iconSvg = mode === "new_folder" ? Icons.folderPlus : Icons.fileText;
-  const placeholder =
-    mode === "new_folder" ? t("tree.inlineFolderPlaceholder") : t("tree.inlineNotePlaceholder");
-  return `<li class="tree-inline-edit-row" style="padding-left: ${indentPx}px" data-inline-mode="${escapeHtml(mode)}">
-    <span class="tree-icon">${iconSvg}</span>
-    <input type="text" class="tree-inline-input" value="${escapeHtml(initialValue)}" placeholder="${escapeHtml(placeholder)}" spellcheck="false" autocomplete="off" />
-  </li>`;
-}
-
 export function autoExpandActiveSourceAncestors(activeFilePath: string): boolean {
   const ancestors = collectAncestorSourceDirs(activeFilePath);
   let changed = false;
@@ -387,186 +364,288 @@ export function collapseAllExplorerFolders(): void {
   saveSidebarStateToStorage();
   if (typeof document !== "undefined") {
     hideSidebarHoverTooltip();
-    hooks.syncWorkspaceUi();
   }
+  bumpSidebarDocsRev();
 }
 
-export function syncActiveTreeItemInDom(
-  fileListEl: HTMLElement,
-  activeRelPath: string | null | undefined,
+export function toggleDocsChronicleViewMode(): void {
+  hideSidebarHoverTooltip();
+  closeTreeContextMenu();
+  wb.activeSidebarDocsViewMode = toggleSidebarChronicleViewMode(wb.activeSidebarDocsViewMode);
+  bumpSidebarDocsRev();
+}
+
+export function selectDocsFolderFilter(rawFilter: string | undefined): void {
+  if (!isSidebarFolderFilter(rawFilter)) return;
+  hideSidebarHoverTooltip();
+  closeTreeContextMenu();
+  wb.activeSidebarFolderFilter = stepSidebarFolderFilter(wb.activeSidebarFolderFilter, rawFilter);
+  saveSidebarStateToStorage();
+  bumpSidebarDocsRev();
+}
+
+export function toggleExplorerTierFolder(tier: SidebarFolderTier): void {
+  hideSidebarHoverTooltip();
+  wb.collapsedSidebarFolders = toggleSidebarFolderCollapsed(wb.collapsedSidebarFolders, tier);
+  saveSidebarStateToStorage();
+  bumpSidebarDocsRev();
+}
+
+export function openExplorerTierContextMenu(
+  tier: SidebarFolderTier,
+  clientX: number,
+  clientY: number,
 ): void {
-  const targetRel = activeRelPath || "";
-  fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((itemEl) => {
-    itemEl.classList.toggle("active", Boolean(targetRel) && itemEl.dataset.relPath === targetRel);
-  });
-}
-
-function resolveExplorerListRowKey(el: Element): string {
-  const htmlEl = el as HTMLElement;
-  const ds = htmlEl.dataset;
-  if (ds?.folderTier) return `tier:${ds.folderTier}`;
-  if (ds?.sourceSubdir) return `subdir:${ds.sourceSubdir}`;
-  if (ds?.relPath && htmlEl.classList.contains("tree-item")) return `file:${ds.relPath}`;
-  if (ds?.chronicleNodeId) {
-    return `cnode:${ds.chronicleNodeId}:${ds.relPath ?? ""}:${ds.lineNumber ?? ""}`;
-  }
-  if (ds?.chronicleDate) return `cdate:${ds.chronicleDate}`;
-  if (ds?.inlineMode) return `inline:${ds.inlineMode}`;
-  if (htmlEl.classList.contains("tree-empty-hint")) {
-    return `hint:${htmlEl.textContent ?? ""}`;
-  }
-  return `tag:${el.tagName}`;
-}
-
-function uniqueExplorerRowKey(base: string, seen: Map<string, number>): string {
-  const n = seen.get(base) ?? 0;
-  seen.set(base, n + 1);
-  return n === 0 ? base : `${base}#${n}`;
-}
-
-function syncElementAttributes(existing: HTMLElement, target: HTMLElement): void {
-  for (const name of existing.getAttributeNames()) {
-    if (!target.hasAttribute(name)) {
-      existing.removeAttribute(name);
+  const specs = buildTierFolderContextMenuItems(tier);
+  const entries: TreeContextMenuEntry[] = [];
+  for (const spec of specs) {
+    if (spec.id === "reveal_in_finder") {
+      entries.push({ kind: "divider" });
+      entries.push({
+        iconName: resolveFileManagerIconName(),
+        label: t(spec.i18nKey),
+        disabled: spec.disabled,
+        onSelect: spec.disabled ? undefined : () => revealInFileManager(tier),
+      });
+    } else if (spec.id === "new_note") {
+      entries.push({
+        iconName: "plus",
+        label: t(spec.i18nKey),
+        disabled: spec.disabled,
+        onSelect: spec.disabled ? undefined : () => openCreateDocumentDialog(""),
+      });
+    } else if (spec.id === "new_folder") {
+      entries.push({
+        iconName: "folderPlus",
+        label: t(spec.i18nKey),
+        disabled: spec.disabled,
+        onSelect: spec.disabled ? undefined : () => startInlineTreeCreate("new_folder", ""),
+      });
     }
   }
-  for (const name of target.getAttributeNames()) {
-    const nextVal = target.getAttribute(name) ?? "";
-    if (existing.getAttribute(name) !== nextVal) {
-      existing.setAttribute(name, nextVal);
-    }
+  openTreeContextMenuAt(clientX, clientY, entries);
+}
+
+export function toggleExplorerSourceSubdir(subDir: string): void {
+  if (!subDir) return;
+  hideSidebarHoverTooltip();
+  if (wb.expandedSourceSubdirs.has(subDir)) {
+    wb.expandedSourceSubdirs.delete(subDir);
+  } else {
+    wb.expandedSourceSubdirs.add(subDir);
+  }
+  saveSidebarStateToStorage();
+  bumpSidebarDocsRev();
+}
+
+export function openExplorerSubdirContextMenu(
+  subDir: string,
+  relDir: string,
+  fileCount: number,
+  clientX: number,
+  clientY: number,
+): void {
+  openTreeContextMenuAt(clientX, clientY, [
+    {
+      iconName: "plus",
+      label: t("tree.ctxNewNote"),
+      onSelect: () => openCreateDocumentDialog(subDir),
+    },
+    {
+      iconName: "folderPlus",
+      label: t("tree.ctxNewSubfolder"),
+      onSelect: () => startInlineTreeCreate("new_folder", subDir),
+    },
+    { kind: "divider" },
+    {
+      iconName: "edit",
+      label: t("tree.ctxRename"),
+      onSelect: () => startInlineTreeRename(relDir, true),
+    },
+    {
+      iconName: resolveFileManagerIconName(),
+      label: t("tree.ctxRevealInFinder"),
+      onSelect: () => revealInFileManager(relDir),
+    },
+    { kind: "divider" },
+    {
+      iconName: "trash",
+      label: t("tree.ctxMoveToTrash"),
+      danger: true,
+      onSelect: () => confirmTrashVaultEntry(relDir, true, fileCount),
+    },
+  ]);
+}
+
+export function openExplorerDocument(relPath: string, caseId: string, kind: string): void {
+  hideSidebarHoverTooltip();
+  closeMutationDiffInDrawer();
+  if (relPath) {
+    setOptimisticActiveFilePath(relPath);
+    wb.sourceReturnBreadcrumb = null;
+    void callIpc("open_markdown_file", { rel_path: relPath });
+    expandRightDrawer(kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {});
+  }
+  if (caseId && kind !== "source") {
+    revealOnCanvas({ kind: "territory", caseId });
   }
 }
 
-function syncExistingExplorerRow(existing: HTMLElement, target: HTMLElement): void {
-  if (existing.classList.contains("tree-inline-edit-row")) {
-    return;
-  }
-  if (
-    existing.classList.contains("tree-folder-row") ||
-    existing.classList.contains("tree-subfolder-row")
-  ) {
-    // Keep the row and `.tree-folder-chevron` element intact so `:hover` never flashes and
-    // chevron rotation animates smoothly across expand/collapse.
-    const existingIcon = existing.querySelector<HTMLElement>(
-      ".tree-folder-icon, .tree-subfolder-icon",
+export function openExplorerDocumentContextMenu(
+  relPath: string,
+  kind: string,
+  clientX: number,
+  clientY: number,
+): void {
+  if (!relPath) return;
+  const entries: TreeContextMenuEntry[] = [
+    {
+      iconName: "fileText",
+      label: t("tree.ctxOpen"),
+      onSelect: async () => {
+        closeMutationDiffInDrawer();
+        wb.sourceReturnBreadcrumb = null;
+        await callIpc("open_markdown_file", { rel_path: relPath });
+        expandRightDrawer(
+          kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {},
+        );
+      },
+    },
+  ];
+
+  if (kind === "source") {
+    const parentSub = parentSourceSubdir(relPath);
+    entries.push(
+      {
+        iconName: "sparkles",
+        label: t("tree.ctxExtractToCase"),
+        onSelect: async () => {
+          await callIpc("open_markdown_file", { rel_path: relPath });
+          await hooks.extractSourceViaAgent({ sourcePath: relPath });
+        },
+      },
+      {
+        iconName: "chat",
+        label: t("tree.ctxPinToAgent"),
+        onSelect: () => pinDocToAgentContext(relPath),
+      },
+      { kind: "divider" },
+      {
+        iconName: "plus",
+        label: t("tree.ctxNewSiblingNote"),
+        onSelect: () => openCreateDocumentDialog(parentSub),
+      },
+      {
+        iconName: "edit",
+        label: t("tree.ctxRename"),
+        onSelect: () => startInlineTreeRename(relPath, false),
+      },
     );
-    const targetIcon = target.querySelector<HTMLElement>(
-      ".tree-folder-icon, .tree-subfolder-icon",
-    );
-    if (existingIcon && targetIcon) {
-      if (existingIcon.innerHTML !== targetIcon.innerHTML) {
-        existingIcon.innerHTML = targetIcon.innerHTML;
-      }
-      const existingName = existing.querySelector<HTMLElement>(
-        ".tree-folder-name, .tree-subfolder-name",
-      );
-      const targetName = target.querySelector<HTMLElement>(
-        ".tree-folder-name, .tree-subfolder-name",
-      );
-      if (existingName && targetName) {
-        if (existingName.textContent !== targetName.textContent) {
-          existingName.textContent = targetName.textContent;
-        }
-        const nextTitle = targetName.getAttribute("title");
-        if (nextTitle !== null) {
-          if (existingName.getAttribute("title") !== nextTitle) {
-            existingName.setAttribute("title", nextTitle);
-          }
-        } else if (existingName.hasAttribute("title")) {
-          existingName.removeAttribute("title");
-        }
-      }
-      const existingCount = existing.querySelector<HTMLElement>(
-        ".tree-group-count, .tree-subfolder-count",
-      );
-      const targetCount = target.querySelector<HTMLElement>(
-        ".tree-group-count, .tree-subfolder-count",
-      );
-      if (existingCount && targetCount && existingCount.textContent !== targetCount.textContent) {
-        existingCount.textContent = targetCount.textContent;
-      }
-      return;
-    }
+  } else {
+    entries.push({
+      iconName: "chat",
+      label: t("tree.ctxPinToAgent"),
+      onSelect: () => pinDocToAgentContext(relPath),
+    });
   }
-  if (existing.innerHTML !== target.innerHTML) {
-    existing.innerHTML = target.innerHTML;
+
+  entries.push(
+    {
+      iconName: resolveFileManagerIconName(),
+      label: t("tree.ctxRevealInFinder"),
+      onSelect: () => revealInFileManager(relPath),
+    },
+    { kind: "divider" },
+    {
+      iconName: "trash",
+      label: t("tree.ctxMoveToTrash"),
+      danger: true,
+      onSelect: () => confirmTrashVaultEntry(relPath, false, 0),
+    },
+  );
+
+  openTreeContextMenuAt(clientX, clientY, entries);
+}
+
+export function openExplorerBlankContextMenu(clientX: number, clientY: number): void {
+  if (wb.SNAP?.has_active_project === false) return;
+  if (wb.activeSidebarDocsViewMode !== "files") return;
+  openTreeContextMenuAt(clientX, clientY, [
+    {
+      iconName: "plus",
+      label: t("tree.ctxNewNote"),
+      onSelect: () => openCreateDocumentDialog(""),
+    },
+    {
+      iconName: "folderPlus",
+      label: t("tree.ctxNewFolder"),
+      onSelect: () => startInlineTreeCreate("new_folder", ""),
+    },
+    { kind: "divider" },
+    {
+      iconName: resolveFileManagerIconName(),
+      label: t("tree.ctxRevealInFinder"),
+      onSelect: () => revealInFileManager(),
+    },
+  ]);
+}
+
+export function openExplorerChronicleNode(
+  caseId: string,
+  lineNumber: number,
+  nodeId: string,
+  cleanId: string,
+): void {
+  hideSidebarHoverTooltip();
+  pushJumpReturnPoint();
+  if (caseId && nodeId) {
+    void selectNodeOnCanvas(caseId, lineNumber, nodeId, false);
   }
+  if (cleanId) {
+    revealOnCanvas({ kind: "node", nodeId: cleanId });
+  }
+  bumpSidebarDocsRev();
 }
 
 /**
- * Reconciles `#vault-file-list` rows in-place by stable item/folder key instead of resetting
- * `innerHTML`, preventing background/hover flashes when switching active files or toggling folders.
+ * Pure view-model builder for `#vault-file-list` in files mode. Shared by `<SidebarDocsIsland />`
+ * and pure `node --test` assertions in `workbench.test.ts`.
  */
-export function reconcileVaultFileListDom(fileListEl: HTMLElement, nextHtml: string): void {
-  const prevScrollTop = fileListEl.scrollTop;
-  const staging = document.createElement("ul");
-  staging.innerHTML = nextHtml;
-  const targetNodes = Array.from(staging.children) as HTMLElement[];
-
-  const existingByKey = new Map<string, HTMLElement>();
-  const existingSeen = new Map<string, number>();
-  for (const child of Array.from(fileListEl.children) as HTMLElement[]) {
-    const key = uniqueExplorerRowKey(resolveExplorerListRowKey(child), existingSeen);
-    existingByKey.set(key, child);
-  }
-
-  const targetSeen = new Map<string, number>();
-  const orderedNodes: HTMLElement[] = [];
-  for (const target of targetNodes) {
-    const key = uniqueExplorerRowKey(resolveExplorerListRowKey(target), targetSeen);
-    const reused = existingByKey.get(key);
-    if (reused && reused.tagName === target.tagName) {
-      existingByKey.delete(key);
-      syncElementAttributes(reused, target);
-      syncExistingExplorerRow(reused, target);
-      orderedNodes.push(reused);
-    } else {
-      orderedNodes.push(target);
-    }
-  }
-
-  for (const stale of existingByKey.values()) {
-    stale.remove();
-  }
-
-  for (let i = 0; i < orderedNodes.length; i++) {
-    const desired = orderedNodes[i];
-    const currentAtIndex = fileListEl.children[i] as HTMLElement | undefined;
-    if (currentAtIndex !== desired) {
-      fileListEl.insertBefore(desired, currentAtIndex ?? null);
-    }
-  }
-
-  if (fileListEl.scrollTop !== prevScrollTop) {
-    fileListEl.scrollTop = prevScrollTop;
-  }
-}
-
-export function renderSidebarExplorerHtml(): string {
-  const snap = wb.SNAP;
-  if (!snap) return "";
+export function buildSidebarExplorerRows(
+  snapOverride?: RuntimeSnapshot | null,
+  langOverride?: LangCode,
+  activeFilePathOverride?: string | null,
+): SidebarExplorerRow[] {
+  const snap = snapOverride !== undefined ? snapOverride : wb.SNAP;
+  if (!snap) return [];
   if (snap.has_active_project === false) {
-    return `<li class="tree-empty-hint">${escapeHtml(t("sidebar.noActiveProjectHint"))}</li>`;
+    return [{ kind: "empty-hint", key: "hint:no-project", text: t("sidebar.noActiveProjectHint") }];
   }
 
+  const lang = langOverride ?? wb.currentLang;
+  const activeFilePath =
+    activeFilePathOverride !== undefined ? activeFilePathOverride : snap.active_file_path;
   const activeProjLabel = activeProjectDisplayLabel(snap);
   const activeFilter = wb.activeSidebarFolderFilter;
   const inlineEdit = wb.treeInlineEdit;
 
-  const renderFlatEntryRow = (f: VaultFileEntry, depth = 1): string => {
-    if (
-      inlineEdit?.mode === "rename" &&
-      inlineEdit.targetRelPath === f.rel_path
-    ) {
-      return renderInlineInputRowHtml("rename", Math.max(1, depth), inlineEdit.initialValue);
+  const buildFlatEntryRow = (f: VaultFileEntry, depth = 1): SidebarExplorerRow => {
+    if (inlineEdit?.mode === "rename" && inlineEdit.targetRelPath === f.rel_path) {
+      return {
+        kind: "inline-edit",
+        key: `inline:rename:${f.rel_path}`,
+        mode: "rename",
+        depth: Math.max(1, depth),
+        indentPx: computeExplorerRowIndentPx(Math.max(1, depth)),
+        initialValue: inlineEdit.initialValue,
+      };
     }
-    const isActive = f.rel_path === snap.active_file_path;
+    const isActive = Boolean(activeFilePath) && f.rel_path === activeFilePath;
     const isSource = f.kind === "source" || f.rel_path.startsWith("sources/");
     const scopedPath = vaultPathLabel(activeProjLabel, f.rel_path);
     const basename = extractVaultFileBasename(f.rel_path);
     const fileNameLabel = basename || f.title || f.rel_path;
-    const iconSvg = f.kind === "principle" ? Icons.scale : Icons.fileText;
+    const iconName: SidebarIconName = f.kind === "principle" ? "scale" : "fileText";
     const docNodes = isSource
       ? []
       : snap.scene.nodes.filter(
@@ -586,80 +665,93 @@ export function renderSidebarExplorerHtml(): string {
     const staleCount = docNodes.filter((n) => n.status === "stale").length;
     const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
     const countBadge = sourceExtraction
-      ? wb.currentLang === "zh"
+      ? lang === "zh"
         ? sourceExtraction.badgeText.zh
         : sourceExtraction.badgeText.en
       : `${docNodes.length}`;
     const tipChips = sourceExtraction
       ? [countBadge]
-      : wb.currentLang === "zh"
+      : lang === "zh"
         ? [`${activeCount} 有效`, `${staleCount} 待复核`, `${falsifiedCount} 已失效`]
         : [`${activeCount} Active`, `${staleCount} Stale`, `${falsifiedCount} Falsified`];
     const tipSubMeta = sourceExtraction
-      ? wb.currentLang === "zh"
+      ? lang === "zh"
         ? sourceExtraction.tooltipText.zh
         : sourceExtraction.tooltipText.en
       : "";
     const statsText = sourceExtraction ? tipSubMeta : tipChips.join(" · ");
-
     const countTierClass = sourceExtraction
       ? sourceExtraction.badgeClass
       : f.kind === "principle"
         ? "is-principle-count"
         : "is-case-count";
-    const extractionStateAttr = sourceExtraction
-      ? ` data-extraction-state="${escapeHtml(sourceExtraction.state)}"`
-      : "";
-    const indentStyle =
-      depth > 0 ? ` style="padding-left: ${computeExplorerRowIndentPx(depth)}px"` : "";
 
-    return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}"${indentStyle} data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title || fileNameLabel)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}" data-tip-chips="${escapeHtml(tipChips.join("|"))}" data-tip-sub="${escapeHtml(tipSubMeta)}"${extractionStateAttr}>
-      <span class="tree-icon">${iconSvg}</span>
-      <span class="tree-title">${escapeHtml(fileNameLabel)}</span>
-      <span class="tree-node-count ${countTierClass}">${escapeHtml(countBadge)}</span>
-    </li>`;
+    return {
+      kind: "file",
+      key: `file:${f.rel_path}`,
+      entry: f,
+      depth,
+      indentPx: depth > 0 ? computeExplorerRowIndentPx(depth) : null,
+      isActive,
+      isSource,
+      scopedPath,
+      basename,
+      fileNameLabel,
+      docTitle: f.title || fileNameLabel,
+      iconName,
+      countBadge,
+      countTierClass,
+      tipChips,
+      tipSubMeta,
+      statsText,
+      extractionState: sourceExtraction ? sourceExtraction.state : null,
+    };
   };
 
-  const renderSourceTreeNodes = (nodes: readonly SourceTreeNode[], out: string[]) => {
+  const pushSourceTreeNodes = (nodes: readonly SourceTreeNode[], out: SidebarExplorerRow[]) => {
     for (const node of nodes) {
       if (node.kind === "folder") {
-        if (
-          inlineEdit?.mode === "rename" &&
-          inlineEdit.targetRelPath === node.relDir
-        ) {
-          out.push(renderInlineInputRowHtml("rename", node.depth, inlineEdit.initialValue));
+        if (inlineEdit?.mode === "rename" && inlineEdit.targetRelPath === node.relDir) {
+          out.push({
+            kind: "inline-edit",
+            key: `inline:rename:${node.relDir}`,
+            mode: "rename",
+            depth: Math.max(1, node.depth),
+            indentPx: computeExplorerRowIndentPx(Math.max(1, node.depth)),
+            initialValue: inlineEdit.initialValue,
+          });
           continue;
         }
-        const indentPx = computeExplorerRowIndentPx(node.depth);
-        const folderIcon = node.expanded ? Icons.folderOpen : Icons.folder;
-        out.push(
-          `<li class="tree-subfolder-row" style="padding-left: ${indentPx}px" data-source-subdir="${escapeHtml(node.subDir)}" data-rel-dir="${escapeHtml(node.relDir)}" data-folder-name="${escapeHtml(node.name)}" data-file-count="${node.fileCount}" data-folder-collapsed="${node.expanded ? "false" : "true"}">
-            <span class="tree-subfolder-left">
-              <span class="tree-folder-chevron">${Icons.chevronDown}</span>
-              <span class="tree-subfolder-icon">${folderIcon}</span>
-              <span class="tree-subfolder-name" title="${escapeHtml(node.relDir)}">${escapeHtml(node.name)}</span>
-            </span>
-            <span class="tree-subfolder-right">
-              <span class="tree-subfolder-actions">
-                <button type="button" class="tree-inline-action-btn" data-tree-quick="new-note" data-target-subdir="${escapeHtml(node.subDir)}" title="${escapeHtml(t("tree.ctxNewNote"))}">${Icons.plus}</button>
-                <button type="button" class="tree-inline-action-btn" data-tree-quick="new-folder" data-target-subdir="${escapeHtml(node.subDir)}" title="${escapeHtml(t("tree.ctxNewSubfolder"))}">${Icons.folderPlus}</button>
-              </span>
-              <span class="tree-subfolder-count">${node.fileCount}</span>
-            </span>
-          </li>`,
-        );
+        out.push({
+          kind: "subfolder",
+          key: `subdir:${node.subDir}`,
+          subDir: node.subDir,
+          relDir: node.relDir,
+          name: node.name,
+          fileCount: node.fileCount,
+          expanded: node.expanded,
+          depth: node.depth,
+          indentPx: computeExplorerRowIndentPx(node.depth),
+        });
         if (node.expanded) {
           if (
             inlineEdit &&
             (inlineEdit.mode === "new_note" || inlineEdit.mode === "new_folder") &&
             inlineEdit.parentDir === node.subDir
           ) {
-            out.push(renderInlineInputRowHtml(inlineEdit.mode, node.depth + 1, inlineEdit.initialValue));
+            out.push({
+              kind: "inline-edit",
+              key: `inline:${inlineEdit.mode}:${node.subDir}`,
+              mode: inlineEdit.mode,
+              depth: Math.max(1, node.depth + 1),
+              indentPx: computeExplorerRowIndentPx(Math.max(1, node.depth + 1)),
+              initialValue: inlineEdit.initialValue,
+            });
           }
-          renderSourceTreeNodes(node.children, out);
+          pushSourceTreeNodes(node.children, out);
         }
       } else {
-        out.push(renderFlatEntryRow(node.entry, node.depth));
+        out.push(buildFlatEntryRow(node.entry, node.depth));
       }
     }
   };
@@ -671,63 +763,61 @@ export function renderSidebarExplorerHtml(): string {
   );
   const sourceDirs = snap.source_dirs ?? [];
 
-  const rows: string[] = [];
+  const rows: SidebarExplorerRow[] = [];
 
-  const renderTierHeader = (
+  const pushTierHeader = (
     tier: SidebarFolderTier,
     dirLabel: string,
     tierClass: string,
     count: number,
     withSourceQuickActions = false,
   ) => {
-    const collapsed = wb.collapsedSidebarFolders.has(tier);
-    const actionsHtml = withSourceQuickActions
-      ? `<span class="tree-subfolder-actions">
-          <button type="button" class="tree-inline-action-btn" data-tree-quick="new-note" data-target-subdir="" title="${escapeHtml(t("tree.ctxNewNote"))}">${Icons.plus}</button>
-          <button type="button" class="tree-inline-action-btn" data-tree-quick="new-folder" data-target-subdir="" title="${escapeHtml(t("tree.ctxNewFolder"))}">${Icons.folderPlus}</button>
-        </span>`
-      : "";
-    const folderIcon = collapsed ? Icons.folder : Icons.folderOpen;
-    return `<li class="tree-group-header tree-folder-row ${tierClass}" data-folder-tier="${tier}" data-folder-collapsed="${collapsed ? "true" : "false"}">
-      <span class="tree-folder-left">
-        <span class="tree-folder-chevron">${Icons.chevronDown}</span>
-        <span class="tree-folder-icon">${folderIcon}</span>
-        <span class="tree-folder-name">${escapeHtml(dirLabel)}</span>
-      </span>
-      <span class="tree-subfolder-right">
-        ${actionsHtml}
-        <span class="tree-group-count">${count}</span>
-      </span>
-    </li>`;
+    rows.push({
+      kind: "tier-header",
+      key: `tier:${tier}`,
+      tier,
+      dirLabel,
+      tierClass,
+      count,
+      collapsed: wb.collapsedSidebarFolders.has(tier),
+      withSourceQuickActions,
+    });
   };
 
   if ((activeFilter === "all" || activeFilter === "cases") && caseFiles.length > 0) {
-    rows.push(renderTierHeader("cases", "cases/", "case-tier", caseFiles.length));
+    pushTierHeader("cases", "cases/", "case-tier", caseFiles.length);
     if (!wb.collapsedSidebarFolders.has("cases")) {
       for (const cf of caseFiles) {
-        rows.push(renderFlatEntryRow(cf, 1));
+        rows.push(buildFlatEntryRow(cf, 1));
       }
     }
   }
 
   if ((activeFilter === "all" || activeFilter === "principles") && principleFiles.length > 0) {
-    rows.push(renderTierHeader("principles", "principles/", "principle-tier", principleFiles.length));
+    pushTierHeader("principles", "principles/", "principle-tier", principleFiles.length);
     if (!wb.collapsedSidebarFolders.has("principles")) {
       for (const pf of principleFiles) {
-        rows.push(renderFlatEntryRow(pf, 1));
+        rows.push(buildFlatEntryRow(pf, 1));
       }
     }
   }
 
   if (activeFilter === "all" || activeFilter === "sources") {
-    rows.push(renderTierHeader("sources", "sources/", "source-tier", sourceFiles.length, true));
+    pushTierHeader("sources", "sources/", "source-tier", sourceFiles.length, true);
     if (!wb.collapsedSidebarFolders.has("sources")) {
       if (
         inlineEdit &&
         (inlineEdit.mode === "new_note" || inlineEdit.mode === "new_folder") &&
         inlineEdit.parentDir === ""
       ) {
-        rows.push(renderInlineInputRowHtml(inlineEdit.mode, 1, inlineEdit.initialValue));
+        rows.push({
+          kind: "inline-edit",
+          key: `inline:${inlineEdit.mode}:root`,
+          mode: inlineEdit.mode,
+          depth: 1,
+          indentPx: computeExplorerRowIndentPx(1),
+          initialValue: inlineEdit.initialValue,
+        });
       }
       const nestedTree = buildNestedSourceTree(
         sourceFiles,
@@ -735,333 +825,21 @@ export function renderSidebarExplorerHtml(): string {
         wb.expandedSourceSubdirs,
       );
       if (nestedTree.length === 0 && !inlineEdit) {
-        rows.push(`<li class="tree-empty-hint">${escapeHtml(t("tree.sourcesEmptyHint"))}</li>`);
+        rows.push({
+          kind: "empty-hint",
+          key: "hint:sources-empty",
+          text: t("tree.sourcesEmptyHint"),
+        });
       } else {
-        renderSourceTreeNodes(nestedTree, rows);
+        pushSourceTreeNodes(nestedTree, rows);
       }
     }
   }
 
   if (rows.length === 0) {
-    return `<li class="tree-empty-hint">${escapeHtml(t("sidebar.filterEmpty"))}</li>`;
+    return [{ kind: "empty-hint", key: "hint:filter-empty", text: t("sidebar.filterEmpty") }];
   }
-  return rows.join("");
-}
-
-export function bindRenderedSidebarExplorerRows(fileListEl: HTMLElement): void {
-  // 1. Tier headers (`cases/`, `principles/`, `sources/`)
-  fileListEl
-    .querySelectorAll<HTMLElement>(".tree-folder-row[data-folder-tier]")
-    .forEach((headerEl) => {
-      headerEl.onclick = (ev) => {
-        if ((ev.target as HTMLElement | null)?.closest("[data-tree-quick]")) return;
-        const tier = headerEl.dataset.folderTier as SidebarFolderTier | undefined;
-        if (!tier) return;
-        hideSidebarHoverTooltip();
-        wb.collapsedSidebarFolders = toggleSidebarFolderCollapsed(
-          wb.collapsedSidebarFolders,
-          tier,
-        );
-        saveSidebarStateToStorage();
-        hooks.syncWorkspaceUi();
-      };
-
-      headerEl.oncontextmenu = (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const tier = headerEl.dataset.folderTier as SidebarFolderTier | undefined;
-        if (!tier) return;
-        const specs = buildTierFolderContextMenuItems(tier);
-        const entries: ContextMenuEntry[] = [];
-        for (const spec of specs) {
-          if (spec.id === "reveal_in_finder") {
-            entries.push({ kind: "divider" });
-            entries.push({
-              icon: resolveFileManagerIconSvg(),
-              label: t(spec.i18nKey),
-              disabled: spec.disabled,
-              onSelect: spec.disabled ? undefined : () => revealInFileManager(tier),
-            });
-          } else if (spec.id === "new_note") {
-            entries.push({
-              icon: Icons.plus,
-              label: t(spec.i18nKey),
-              disabled: spec.disabled,
-              onSelect: spec.disabled ? undefined : () => openCreateDocumentDialog(""),
-            });
-          } else if (spec.id === "new_folder") {
-            entries.push({
-              icon: Icons.folderPlus,
-              label: t(spec.i18nKey),
-              disabled: spec.disabled,
-              onSelect: spec.disabled ? undefined : () => startInlineTreeCreate("new_folder", ""),
-            });
-          }
-        }
-        openTreeContextMenuAt(ev.clientX, ev.clientY, entries);
-      };
-    });
-
-  // 2. Quick `+` / `+Folder` action buttons on `sources/` header and subfolder rows
-  fileListEl
-    .querySelectorAll<HTMLButtonElement>(".tree-inline-action-btn[data-tree-quick]")
-    .forEach((btn) => {
-      btn.onclick = (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const action = btn.dataset.treeQuick;
-        const subDir = btn.dataset.targetSubdir ?? "";
-        if (action === "new-note") {
-          openCreateDocumentDialog(subDir);
-        } else if (action === "new-folder") {
-          startInlineTreeCreate("new_folder", subDir);
-        }
-      };
-    });
-
-  // 3. Nested `sources/` subfolder rows
-  fileListEl
-    .querySelectorAll<HTMLElement>(".tree-subfolder-row[data-source-subdir]")
-    .forEach((folderEl) => {
-      folderEl.onclick = (ev) => {
-        if ((ev.target as HTMLElement | null)?.closest("[data-tree-quick]")) return;
-        const subDir = folderEl.dataset.sourceSubdir ?? "";
-        if (!subDir) return;
-        hideSidebarHoverTooltip();
-        if (wb.expandedSourceSubdirs.has(subDir)) {
-          wb.expandedSourceSubdirs.delete(subDir);
-        } else {
-          wb.expandedSourceSubdirs.add(subDir);
-        }
-        saveSidebarStateToStorage();
-        hooks.syncWorkspaceUi();
-      };
-
-      folderEl.oncontextmenu = (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const subDir = folderEl.dataset.sourceSubdir ?? "";
-        const relDir = folderEl.dataset.relDir ?? `sources/${subDir}`;
-        const fileCount = Number(folderEl.dataset.fileCount ?? "0") || 0;
-        openTreeContextMenuAt(ev.clientX, ev.clientY, [
-          {
-            icon: Icons.plus,
-            label: t("tree.ctxNewNote"),
-            onSelect: () => openCreateDocumentDialog(subDir),
-          },
-          {
-            icon: Icons.folderPlus,
-            label: t("tree.ctxNewSubfolder"),
-            onSelect: () => startInlineTreeCreate("new_folder", subDir),
-          },
-          { kind: "divider" },
-          {
-            icon: Icons.edit,
-            label: t("tree.ctxRename"),
-            onSelect: () => startInlineTreeRename(relDir, true),
-          },
-          {
-            icon: resolveFileManagerIconSvg(),
-            label: t("tree.ctxRevealInFinder"),
-            onSelect: () => revealInFileManager(relDir),
-          },
-          { kind: "divider" },
-          {
-            icon: Icons.trash,
-            label: t("tree.ctxMoveToTrash"),
-            danger: true,
-            onSelect: () => confirmTrashVaultEntry(relDir, true, fileCount),
-          },
-        ]);
-      };
-    });
-
-  // 4. Document `.tree-item` rows (`case`, `principle`, `source`)
-  fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
-    el.onclick = () => {
-      hideSidebarHoverTooltip();
-      closeMutationDiffInDrawer();
-      const p = el.dataset.relPath;
-      const cid = el.dataset.caseId;
-      const kind = el.dataset.docKind;
-      if (p) {
-        syncActiveTreeItemInDom(fileListEl, p);
-        wb.sourceReturnBreadcrumb = null;
-        void callIpc("open_markdown_file", { rel_path: p });
-        expandRightDrawer(
-          kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {},
-        );
-      }
-      if (cid && kind !== "source") {
-        revealOnCanvas({ kind: "territory", caseId: cid });
-      }
-    };
-
-    el.oncontextmenu = (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const relPath = el.dataset.relPath ?? "";
-      const kind = el.dataset.docKind ?? "case";
-      if (!relPath) return;
-
-      const entries: ContextMenuEntry[] = [
-        {
-          icon: Icons.fileText,
-          label: t("tree.ctxOpen"),
-          onSelect: async () => {
-            closeMutationDiffInDrawer();
-            wb.sourceReturnBreadcrumb = null;
-            await callIpc("open_markdown_file", { rel_path: relPath });
-            expandRightDrawer(
-              kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {},
-            );
-          },
-        },
-      ];
-
-      if (kind === "source") {
-        const parentSub = parentSourceSubdir(relPath);
-        entries.push(
-          {
-            icon: Icons.sparkles,
-            label: t("tree.ctxExtractToCase"),
-            onSelect: async () => {
-              await callIpc("open_markdown_file", { rel_path: relPath });
-              await hooks.extractSourceViaAgent({ sourcePath: relPath });
-            },
-          },
-          {
-            icon: Icons.chat,
-            label: t("tree.ctxPinToAgent"),
-            onSelect: () => pinDocToAgentContext(relPath),
-          },
-          { kind: "divider" },
-          {
-            icon: Icons.plus,
-            label: t("tree.ctxNewSiblingNote"),
-            onSelect: () => openCreateDocumentDialog(parentSub),
-          },
-          {
-            icon: Icons.edit,
-            label: t("tree.ctxRename"),
-            onSelect: () => startInlineTreeRename(relPath, false),
-          },
-        );
-      } else {
-        entries.push({
-          icon: Icons.chat,
-          label: t("tree.ctxPinToAgent"),
-          onSelect: () => pinDocToAgentContext(relPath),
-        });
-      }
-
-      entries.push(
-        {
-          icon: resolveFileManagerIconSvg(),
-          label: t("tree.ctxRevealInFinder"),
-          onSelect: () => revealInFileManager(relPath),
-        },
-        { kind: "divider" },
-        {
-          icon: Icons.trash,
-          label: t("tree.ctxMoveToTrash"),
-          danger: true,
-          onSelect: () => confirmTrashVaultEntry(relPath, false, 0),
-        },
-      );
-
-      openTreeContextMenuAt(ev.clientX, ev.clientY, entries);
-    };
-
-    el.onmouseenter = () => {
-      const title = el.dataset.docTitle ?? "";
-      const scopedPath = el.dataset.scopedPath ?? el.dataset.relPath ?? "";
-      const rawKind = el.dataset.docKind;
-      const badgeTone =
-        rawKind === "principle"
-          ? "principle"
-          : rawKind === "source"
-            ? "source"
-            : "case";
-      const kind =
-        rawKind === "principle"
-          ? wb.currentLang === "zh"
-            ? "复盘原则"
-            : "PRINCIPLES"
-          : rawKind === "source"
-            ? wb.currentLang === "zh"
-              ? "项目文档"
-              : "DOCUMENT"
-            : wb.currentLang === "zh"
-              ? "脉络卷宗"
-              : "CASE";
-      const chips = (el.dataset.tipChips ?? "")
-        .split("|")
-        .map((c) => c.trim())
-        .filter(Boolean);
-      const subMeta =
-        el.dataset.tipSub !== undefined
-          ? el.dataset.tipSub
-          : (el.dataset.nodeStats ?? "");
-      showSidebarHoverTooltip(el, {
-        badge: kind,
-        badgeTone,
-        rightMeta: scopedPath,
-        title,
-        chips,
-        subMeta,
-      });
-    };
-    el.onmouseleave = () => {
-      hideSidebarHoverTooltip();
-    };
-  });
-
-  // 5. Inline `<input class="tree-inline-input">` focus & keyboard lifecycle
-  const inlineInput = fileListEl.querySelector<HTMLInputElement>(".tree-inline-input");
-  if (inlineInput && wb.treeInlineEdit) {
-    let settled = false;
-    if (inlineInput.dataset.inlineFocused !== "true") {
-      inlineInput.dataset.inlineFocused = "true";
-      requestAnimationFrame(() => {
-        inlineInput.focus();
-        const val = inlineInput.value;
-        const dotIdx = val.lastIndexOf(".");
-        if (dotIdx > 0 && wb.treeInlineEdit?.mode === "rename") {
-          inlineInput.setSelectionRange(0, dotIdx);
-        } else {
-          inlineInput.select();
-        }
-      });
-    }
-
-    inlineInput.onkeydown = (ev) => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        ev.stopPropagation();
-        settled = true;
-        cancelInlineTreeEdit();
-        return;
-      }
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        ev.stopPropagation();
-        settled = true;
-        void commitInlineTreeEdit(inlineInput.value);
-      }
-    };
-
-    inlineInput.onblur = () => {
-      if (settled) return;
-      settled = true;
-      const trimmed = inlineInput.value.trim();
-      if (!trimmed || trimmed === wb.treeInlineEdit?.initialValue) {
-        cancelInlineTreeEdit();
-      } else {
-        void commitInlineTreeEdit(trimmed);
-      }
-    };
-  }
+  return rows;
 }
 
 export function initSidebarExplorerInteractions(): void {
@@ -1070,37 +848,6 @@ export function initSidebarExplorerInteractions(): void {
 
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
-    // Right-clicking blank space inside `#vault-file-list` opens root `sources/` menu
-    fileListEl.addEventListener("contextmenu", (ev) => {
-      if (wb.SNAP?.has_active_project === false) return;
-      if (wb.activeSidebarDocsViewMode !== "files") return;
-      const target = ev.target as HTMLElement | null;
-      if (
-        target?.closest(".tree-item, .tree-subfolder-row, .tree-folder-row, .tree-inline-edit-row")
-      ) {
-        return;
-      }
-      ev.preventDefault();
-      openTreeContextMenuAt(ev.clientX, ev.clientY, [
-        {
-          icon: Icons.plus,
-          label: t("tree.ctxNewNote"),
-          onSelect: () => openCreateDocumentDialog(""),
-        },
-        {
-          icon: Icons.folderPlus,
-          label: t("tree.ctxNewFolder"),
-          onSelect: () => startInlineTreeCreate("new_folder", ""),
-        },
-        { kind: "divider" },
-        {
-          icon: resolveFileManagerIconSvg(),
-          label: t("tree.ctxRevealInFinder"),
-          onSelect: () => revealInFileManager(),
-        },
-      ]);
-    });
-
     // Pointer-based Drag-and-Drop (Tree-internal folder move + Cross-panel drag to AI Assistant)
     let dragCandidate: {
       pointerId: number;
@@ -1256,7 +1003,7 @@ export function initSidebarExplorerInteractions(): void {
               if (dirToExpand) {
                 wb.expandedSourceSubdirs.add(dirToExpand);
                 saveSidebarStateToStorage();
-                hooks.syncWorkspaceUi();
+                bumpSidebarDocsRev();
               }
             }, 450);
           }
@@ -1334,7 +1081,7 @@ export function initSidebarExplorerInteractions(): void {
             );
           }
           saveSidebarStateToStorage();
-          hooks.syncWorkspaceUi();
+          bumpSidebarDocsRev();
           const updatedCitations =
             result && typeof result === "object" && "updated_citations" in result
               ? Number((result as { updated_citations?: number }).updated_citations ?? 0)
@@ -1435,7 +1182,7 @@ export function initSidebarExplorerInteractions(): void {
           }
         }
         saveSidebarStateToStorage();
-        hooks.syncWorkspaceUi();
+        bumpSidebarDocsRev();
         const count = Array.isArray(result) ? result.length : payload.paths.length;
         showToast(tf("tree.importedFilesToast", { n: count }), "IMPORT");
       });

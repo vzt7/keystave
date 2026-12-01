@@ -325,16 +325,25 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-tool-panel="opencode"'));
   assert.ok(!html.includes('Windsurf'));
   assert.ok(html.includes('id="agent-model-switcher-popover"'));
-  assert.ok(html.includes('id="byok-models-chip-list"'));
-  assert.ok(html.includes('id="byok-model-combobox"'));
+  // PIT-02: Settings BYOK pane markup lives solely in SettingsByokIsland.tsx.
+  const byokIslandMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsByokIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!html.includes('id="byok-models-chip-list"'));
+  assert.ok(!html.includes('id="byok-model-combobox"'));
   assert.ok(!html.includes('id="byok-catalog-model-select"'));
-  assert.ok(html.includes('id="settings-byok-apikey-input"'));
+  assert.ok(!html.includes('id="settings-byok-apikey-input"'));
+  assert.ok(byokIslandMarkup.includes('id="byok-models-chip-list"'));
+  assert.ok(byokIslandMarkup.includes('id="byok-model-combobox"'));
+  assert.ok(!byokIslandMarkup.includes('id="byok-catalog-model-select"'));
+  assert.ok(byokIslandMarkup.includes('id="settings-byok-apikey-input"'));
   assert.ok(html.includes('data-ui-library="shadcn-editorial-obsidian"'));
   assert.ok(html.includes('data-zero-left-border-highlight="true"'));
   assert.ok(html.includes('data-settings-size="large"'));
-  assert.ok(html.includes('data-provider-preset="openai-compatible"'));
-  assert.ok(html.includes('data-provider-preset="openai"'));
-  assert.ok(html.includes('data-provider-preset="anthropic"'));
+  assert.ok(byokIslandMarkup.includes('data-provider-preset="openai-compatible"'));
+  assert.ok(byokIslandMarkup.includes('data-provider-preset="openai"'));
+  assert.ok(byokIslandMarkup.includes('data-provider-preset="anthropic"'));
   assert.ok(html.includes('<span data-i18n="settings.tabWorkspace">通用</span>'));
   assert.ok(html.includes('<span data-i18n="settings.tabMcp">MCP 接入</span>'));
   assert.ok(html.includes('<span data-i18n="settings.tabByok">内置模型 (BYOK)</span>'));
@@ -353,20 +362,20 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-settings-pane="mcp" hidden>'));
   assert.ok(
     html.includes(
-      'id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model" hidden>',
+      'id="settings-byok-section" data-react-island="settings-byok" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model" hidden>',
     ),
   );
   assert.ok(html.includes('data-byok-scope-view="global"'));
-  assert.ok(html.includes('data-byok-scope-tab="global"'));
-  assert.ok(html.includes('data-byok-scope-tab="project"'));
-  assert.ok(html.includes('data-byok-proj-policy="inherit"'));
-  assert.ok(html.includes('data-byok-proj-policy="custom"'));
-  assert.ok(html.includes('id="byok-project-inherited-card"'));
-  assert.ok(html.includes('id="byok-endpoint-editor-card"'));
-  assert.ok(html.includes('id="settings-byok-provider-select"'));
-  assert.ok(html.includes('class="ks-byok-scope-slider"'));
-  assert.ok(html.includes('class="ks-byok-provider-slider"'));
-  assert.ok(html.includes('data-active-provider-preset="openai-compatible"'));
+  assert.ok(byokIslandMarkup.includes('data-byok-scope-tab="global"'));
+  assert.ok(byokIslandMarkup.includes('data-byok-scope-tab="project"'));
+  assert.ok(byokIslandMarkup.includes('data-byok-proj-policy="inherit"'));
+  assert.ok(byokIslandMarkup.includes('data-byok-proj-policy="custom"'));
+  assert.ok(byokIslandMarkup.includes('id="byok-project-inherited-card"'));
+  assert.ok(byokIslandMarkup.includes('id="byok-endpoint-editor-card"'));
+  assert.ok(byokIslandMarkup.includes('id="settings-byok-provider-select"'));
+  assert.ok(byokIslandMarkup.includes('className="ks-byok-scope-slider"'));
+  assert.ok(byokIslandMarkup.includes('className="ks-byok-provider-slider"'));
+  assert.ok(byokIslandMarkup.includes("data-active-provider-preset={state.provider}"));
   assert.match(
     WORKBENCH_CSS,
     /\.ks-byok-provider-slider\s*\{[^}]*transition:\s*transform 0\.24s cubic-bezier\(0\.22, 1, 0\.36, 1\)/,
@@ -965,13 +974,22 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   );
   assert.equal(resolveByokApiKeyPlaceholder({ api_key_set: false }, "zh", "default"), "default");
 
-  // Fetch-models / test-connection controls: the provider's list feeds the quick-add select and
-  // the model input's type-ahead; a custom model id can still be typed in.
-  assert.ok(INDEX_HTML.includes('id="byok-fetch-models-btn"'));
-  assert.ok(INDEX_HTML.includes('id="byok-test-connection-btn"'));
-  assert.ok(INDEX_HTML.includes('<div class="ks-byok-model-combobox" id="byok-model-combobox">'));
-  assert.ok(INDEX_HTML.includes('id="byok-model-combobox-toggle"'));
-  assert.ok(INDEX_HTML.includes('id="byok-probe-status" data-state="idle" role="status"'));
+  // Fetch-models / test-connection controls live in SettingsByokIsland.tsx (PIT-02).
+  const byokIslandSource = readFileSync(
+    new URL("./workbench/ui/SettingsByokIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!INDEX_HTML.includes('id="byok-fetch-models-btn"'));
+  assert.ok(!INDEX_HTML.includes('id="byok-test-connection-btn"'));
+  assert.ok(!INDEX_HTML.includes('id="byok-model-combobox"'));
+  assert.ok(!INDEX_HTML.includes('id="byok-model-combobox-toggle"'));
+  assert.ok(!INDEX_HTML.includes('id="byok-probe-status"'));
+  assert.ok(byokIslandSource.includes('id="byok-fetch-models-btn"'));
+  assert.ok(byokIslandSource.includes('id="byok-test-connection-btn"'));
+  assert.ok(byokIslandSource.includes('id="byok-model-combobox"'));
+  assert.ok(byokIslandSource.includes('id="byok-model-combobox-toggle"'));
+  assert.ok(byokIslandSource.includes('id="byok-probe-status"'));
+  assert.ok(byokIslandSource.includes('role="status"'));
   assert.equal(
     byokDraftKey("global", "openai", " https://api.openai.com/v1/ "),
     byokDraftKey("global", "openai", "https://api.openai.com/v1"),

@@ -1,0 +1,926 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useStore } from "zustand";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "#components/ui/select";
+import { hudPortalContainer } from "#lib/portal";
+import { t } from "../core/i18n.ts";
+import { formatContextWindow } from "../settings/byokModel.ts";
+import {
+  BYOK_COMBOBOX_PORTAL_ID,
+  closeByokModelCombobox,
+  openByokModelCombobox,
+  resolveByokComboboxData,
+} from "../settings/byokModelCombobox.ts";
+import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts";
+import {
+  addByokModel,
+  commitByokApiKey,
+  commitByokBaseUrl,
+  copyGlobalByokToProjectForm,
+  formatFriendlyProviderName,
+  jumpToGlobalByokScope,
+  removeByokModel,
+  saveByokSettings,
+  selectByokActiveModel,
+  selectByokProjectPolicy,
+  selectByokProviderPreset,
+  selectByokScopeTab,
+  setAgentPermissionLevel,
+  setByokApiKey,
+  setByokBaseUrl,
+  setByokModelInput,
+  toggleByokEnabled,
+} from "../settings/byokSettings.ts";
+import { byokSettingsStore } from "../settings/byokSettingsStore.ts";
+import { useHudStore } from "./useHudStore.ts";
+
+const AGENT_PERMISSION_OPTIONS: ReadonlyArray<{ value: string; labelKey: string }> = [
+  { value: "read_only", labelKey: "settings.agentPermReadOnly" },
+  { value: "confirm_writes", labelKey: "settings.agentPermConfirmWrites" },
+  { value: "confirm_risky", labelKey: "settings.agentPermConfirmRisky" },
+  { value: "autonomous", labelKey: "settings.agentPermAutonomous" },
+];
+
+export interface SettingsByokIslandProps {
+  inline?: boolean;
+  container?: HTMLElement | null;
+}
+
+export function SettingsByokIsland({ inline = false, container }: SettingsByokIslandProps) {
+  const hudLang = useHudStore((s) => s.lang);
+  const state = useStore(byokSettingsStore);
+  const lang = hudLang ?? state.lang;
+  const zh = lang === "zh";
+
+  const comboboxAnchorRef = useRef<HTMLDivElement | null>(null);
+  const modelInputRef = useRef<HTMLInputElement | null>(null);
+  const portalRef = useRef<HTMLDivElement | null>(null);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [portalStyle, setPortalStyle] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  }>({ top: 0, left: 0, width: 260 });
+
+  const comboboxData = state.comboboxOpen
+    ? resolveByokComboboxData({
+        provider: state.provider,
+        baseUrl: state.baseUrl,
+        scopeTab: state.scopeTab,
+        projectPolicy: state.projectPolicy,
+        addedModels: state.models,
+        query: state.comboboxQuery,
+        lang,
+      })
+    : null;
+
+  const itemCount = comboboxData?.items.length ?? 0;
+  const effectiveHighlighted =
+    highlightedIndex >= itemCount ? itemCount - 1 : highlightedIndex;
+
+  // Position the fixed model combobox dropdown next to its input anchor.
+  useLayoutEffect(() => {
+    if (!state.comboboxOpen) return;
+    const updatePosition = () => {
+      const anchor = comboboxAnchorRef.current ?? modelInputRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const width = Math.max(Math.round(rect.width), 260);
+      const portalEl = portalRef.current;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const height = Math.min(320, portalEl?.scrollHeight || 240);
+      const top =
+        spaceBelow < height + 12 && rect.top > height + 12
+          ? Math.round(rect.top - height - 5)
+          : Math.round(rect.bottom + 5);
+      const left = Math.max(8, Math.min(window.innerWidth - width - 12, Math.round(rect.left)));
+      setPortalStyle({ top, left, width });
+    };
+    updatePosition();
+  }, [state.comboboxOpen, state.comboboxQuery, state.catalogRev, state.models.length, state.provider, state.baseUrl]);
+
+  // Close the combobox on window resize or outer pane scroll (not scrolls inside the list itself).
+  useEffect(() => {
+    if (!state.comboboxOpen) return;
+    const onResize = () => closeByokModelCombobox();
+    const onScroll = (ev: Event) => {
+      if (portalRef.current && portalRef.current.contains(ev.target as Node)) return;
+      closeByokModelCombobox();
+    };
+    window.addEventListener("resize", onResize);
+    document.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("scroll", onScroll, true);
+    };
+  }, [state.comboboxOpen]);
+
+  // Keep keyboard-highlighted option scrolled into view inside the portal.
+  useEffect(() => {
+    if (!state.comboboxOpen || effectiveHighlighted < 0) return;
+    const item = portalRef.current?.querySelector<HTMLElement>(
+      `#byok-model-option-${effectiveHighlighted}`,
+    );
+    item?.scrollIntoView?.({ block: "nearest" });
+  }, [state.comboboxOpen, effectiveHighlighted]);
+
+  const targetEl = inline
+    ? null
+    : (container ??
+      (typeof document !== "undefined" ? document.getElementById("settings-byok-section") : null));
+  if (!inline && !targetEl) return null;
+
+  const isGlobalTab = state.scopeTab === "global";
+  const isProj = state.projectOverrideEnabled;
+  const isByokConfigured = state.byokReady;
+  const showInheritCard = !isGlobalTab && state.projectPolicy === "inherit";
+  const showEditorCard = isGlobalTab || state.projectPolicy === "custom";
+  const eff = state.effectiveConfig;
+  const globalCfg = state.globalConfig;
+  const projCfg = state.projectConfig;
+
+  const friendlyEffProvider = formatFriendlyProviderName(eff.provider, lang);
+  const extraCount =
+    Array.isArray(eff.models) && eff.models.length > 1 ? ` (+${eff.models.length - 1})` : "";
+  const effRouteSummary = isByokConfigured
+    ? `${friendlyEffProvider} · ${eff.model}${extraCount}`
+    : zh
+      ? "内置 AI 对话助手（当前未开启）"
+      : "Built-in AI Chat (Currently Off)";
+  const effUrlSummary = isByokConfigured
+    ? eff.base_url
+    : zh
+      ? "配置 API Key 或本地 Ollama / LM Studio，直接在「对话」中梳理与追问项目"
+      : "Configure an API key or local Ollama / LM Studio to chat and organize projects directly in Chat";
+  const effBadgeText = !isByokConfigured
+    ? zh
+      ? "未开启"
+      : "Off"
+    : isProj
+      ? zh
+        ? "当前项目专属"
+        : "Project Custom"
+      : zh
+        ? "全局生效"
+        : "Active";
+
+  const hasStoredApiKey = Boolean(eff.api_key_set);
+  const hasKey = hasStoredApiKey || state.apiKeyEnvPresent;
+  const envStatusText = hasStoredApiKey
+    ? zh
+      ? "已填写密钥"
+      : "Key Configured"
+    : zh
+      ? "未填写密钥"
+      : "No Key Set";
+
+  const gModelsCount = Array.isArray(globalCfg.models) ? globalCfg.models.length : 1;
+  const globalTabSummary = `${formatFriendlyProviderName(globalCfg.provider, lang)} · ${globalCfg.model} (${gModelsCount})`;
+  const projTabSummary = isProj
+    ? `${formatFriendlyProviderName(projCfg.provider, lang)} · ${projCfg.model}`
+    : `${formatFriendlyProviderName(globalCfg.provider, lang)} · ${globalCfg.model}`;
+
+  const editorScopeTitle = isGlobalTab
+    ? zh
+      ? "服务商与模型参数（对所有项目默认生效）"
+      : "Provider & Model Settings (Default for all projects)"
+    : zh
+      ? `当前项目专属设置（仅对 ${state.activeProjectLabel} 生效）`
+      : `Custom Settings for Project (${state.activeProjectLabel})`;
+
+  const targetFileCode = isGlobalTab
+    ? ".keystave/config.toml"
+    : `${state.activeProjectLabel}/.keystave/config.toml`;
+
+  const saveLabelText = isGlobalTab
+    ? t("settings.byokSaveBtn")
+    : state.projectPolicy === "custom"
+      ? t("settings.byokSaveProjectBtn")
+      : t("settings.byokApplyInheritBtn");
+
+  const pendingRevert = isProj && state.projectPolicy === "inherit";
+  const inheritNoteText = pendingRevert
+    ? zh
+      ? "当前项目原本使用了独立设置。点击下方「恢复使用全局默认」即可立即恢复为全局默认模型。"
+      : `This project currently uses custom settings. Click "${t("settings.byokApplyInheritBtn")}" below to switch back to the global default.`
+    : zh
+      ? "当前项目直接沿用全局默认设置。如需为这个项目单独指定其他服务商或模型，请点击上方「为此项目单独设置」。"
+      : "This project uses your Global Default model settings. To set a different model just for this project, select 'Custom for This Project' above.";
+
+  const inheritModelsText =
+    Array.isArray(globalCfg.models) && globalCfg.models.length > 0
+      ? globalCfg.models.join(", ")
+      : globalCfg.model;
+
+  const inheritEnvText = globalCfg.api_key_set
+    ? zh
+      ? "已配置密钥"
+      : "API Key Set"
+    : zh
+      ? "未填写（本地免密服务可留空）"
+      : "Empty (Local / Keyless)";
+
+  const displayModels = state.models.length > 0 ? state.models : [state.activeModel || "qwen2.5:14b"];
+  const activeModel = displayModels.includes(state.activeModel)
+    ? state.activeModel
+    : displayModels[0];
+
+  const comboboxPortalTarget =
+    typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
+
+  const pickComboboxOption = (modelId: string) => {
+    const cleaned = modelId.trim();
+    if (!cleaned) return;
+    setHighlightedIndex(-1);
+    addByokModel(cleaned);
+  };
+
+  const content = (
+    <>
+      {/* 1. Master Switch & Status Strip */}
+      <div className="ks-byok-effective-strip">
+        <div className="ks-byok-eff-left">
+          <i
+            className={`ks-live-dot${!isByokConfigured ? " is-unconfigured is-disabled" : ""}${isByokConfigured && isProj ? " is-project" : ""}`}
+            id="byok-effective-dot"
+          />
+          <div className="ks-byok-eff-route">
+            <span id="byok-effective-route-summary">{effRouteSummary}</span>
+            <span className="ks-byok-eff-url" id="byok-effective-url-summary">
+              {effUrlSummary}
+            </span>
+          </div>
+        </div>
+        <div className="ks-byok-eff-right">
+          <span
+            className={`ks-byok-scope-badge${!isByokConfigured ? " is-unconfigured is-disabled" : ""}${isByokConfigured && isProj ? " is-project" : ""}`}
+            id="settings-byok-effective-badge"
+          >
+            {effBadgeText}
+          </span>
+          <span
+            className={`ks-sr-only${isByokConfigured && hasKey ? " is-ready" : ""}`}
+            id="settings-byok-env-status"
+          >
+            {envStatusText}
+          </span>
+          <button
+            type="button"
+            className={`ks-byok-enable-toggle-btn${state.enabled ? " active is-enabled" : ""}`}
+            id="byok-enabled-toggle-btn"
+            onClick={() => void toggleByokEnabled()}
+          >
+            <span
+              id="byok-enabled-toggle-label"
+              data-i18n={state.enabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff"}
+            >
+              {t(state.enabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff")}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Scope Switcher (Global Default vs Current Project) */}
+      <div className="ks-byok-scope-switcher" role="tablist" aria-label="BYOK Configuration Scope">
+        <span className="ks-byok-scope-slider" aria-hidden="true" />
+        <button
+          type="button"
+          className={`ks-byok-scope-tab${isGlobalTab ? " active" : ""}`}
+          data-byok-scope-tab="global"
+          onClick={() => selectByokScopeTab("global")}
+        >
+          <span className="ks-byok-scope-tab-title">
+            <svg
+              className="ks-svg-icon"
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3.6 9h16.8" />
+              <path d="M3.6 15h16.8" />
+              <path d="M12 3a14.5 14.5 0 0 0 0 18" />
+              <path d="M12 3a14.5 14.5 0 0 1 0 18" />
+            </svg>
+            <span>{t("settings.byokScopeGlobal")}</span>
+          </span>
+          <span className="ks-byok-scope-tab-tag is-global">
+            {t("settings.byokScopeGlobalTag")}
+          </span>
+          <span className="ks-byok-scope-tab-meta" id="byok-scope-global-summary">
+            {globalTabSummary}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`ks-byok-scope-tab${!isGlobalTab ? " active" : ""}`}
+          data-byok-scope-tab="project"
+          onClick={() => selectByokScopeTab("project")}
+        >
+          <span className="ks-byok-scope-tab-title">
+            <svg
+              className="ks-svg-icon"
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+            </svg>
+            <span>{t("settings.byokScopeProject")}</span>
+            <code id="byok-scope-project-id">{state.activeProjectLabel}</code>
+          </span>
+          <span
+            className={`ks-byok-scope-tab-tag${isProj ? " is-project" : ""}`}
+            id="byok-scope-project-tag"
+          >
+            {isProj ? (zh ? "独立设置" : "Custom") : zh ? "使用全局" : "Global"}
+          </span>
+          <span className="ks-byok-scope-tab-meta" id="byok-scope-project-summary">
+            {projTabSummary}
+          </span>
+        </button>
+      </div>
+
+      {/* 3. Project Routing Policy Row (Shown only when Scope == Project) */}
+      <div
+        className="ks-byok-project-policy-bar"
+        id="byok-project-policy-bar"
+        style={{ display: isGlobalTab ? "none" : "flex" }}
+      >
+        <div className="ks-settings-label-col">
+          <span className="ks-settings-title">{t("settings.byokPolicyRowLabel")}</span>
+          <span className="ks-settings-desc">{t("settings.byokPolicyRowDesc")}</span>
+        </div>
+        <div className="ks-byok-policy-switch">
+          <button
+            type="button"
+            className={`ks-byok-policy-btn${state.projectPolicy === "inherit" ? " active" : ""}`}
+            data-byok-proj-policy="inherit"
+            onClick={() => selectByokProjectPolicy("inherit")}
+          >
+            <i className="ks-byok-policy-dot" />
+            <span>{t("settings.byokPolicyInherit")}</span>
+          </button>
+          <button
+            type="button"
+            className={`ks-byok-policy-btn${state.projectPolicy === "custom" ? " active" : ""}`}
+            data-byok-proj-policy="custom"
+            onClick={() => selectByokProjectPolicy("custom")}
+          >
+            <i className="ks-byok-policy-dot" />
+            <span>{t("settings.byokPolicyCustom")}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 4A. Read-Only Inherited Snapshot View */}
+      <div
+        className="ks-byok-inherited-card"
+        id="byok-project-inherited-card"
+        style={{ display: showInheritCard ? "flex" : "none" }}
+      >
+        <div className="ks-byok-inherited-head">
+          <span className="ks-byok-inherited-title">
+            <svg
+              className="ks-svg-icon"
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+            </svg>
+            <span>{t("settings.byokInheritedCardTitle")}</span>
+          </span>
+          <button
+            type="button"
+            className="ks-btn"
+            id="byok-jump-global-btn"
+            onClick={() => jumpToGlobalByokScope()}
+          >
+            <span>{t("settings.byokJumpGlobalBtn")}</span>
+          </button>
+        </div>
+        <div className="ks-byok-inherited-grid">
+          <div className="ks-byok-kv-cell">
+            <span className="ks-byok-kv-label">{t("settings.byokProvider")}</span>
+            <span className="ks-byok-kv-val" id="byok-inherit-val-provider">
+              {formatFriendlyProviderName(globalCfg.provider, lang)}
+            </span>
+          </div>
+          <div className="ks-byok-kv-cell">
+            <span className="ks-byok-kv-label">{t("settings.byokModel")}</span>
+            <span className="ks-byok-kv-val" id="byok-inherit-val-model">
+              {inheritModelsText}
+            </span>
+          </div>
+          <div className="ks-byok-kv-cell">
+            <span className="ks-byok-kv-label">{t("settings.byokBaseUrl")}</span>
+            <span className="ks-byok-kv-val" id="byok-inherit-val-url">
+              {globalCfg.base_url}
+            </span>
+          </div>
+          <div className="ks-byok-kv-cell">
+            <span className="ks-byok-kv-label">{t("settings.byokApiKeyLabel")}</span>
+            <span className="ks-byok-kv-val" id="byok-inherit-val-env">
+              {inheritEnvText}
+            </span>
+          </div>
+        </div>
+        <div
+          className={`ks-byok-inherited-note${pendingRevert ? " is-pending-revert" : ""}`}
+          id="byok-inherited-status-note"
+        >
+          {inheritNoteText}
+        </div>
+      </div>
+
+      {/* 4B. Endpoint Form Section */}
+      <div
+        className="ks-byok-card"
+        id="byok-endpoint-editor-card"
+        style={{ display: showEditorCard ? "flex" : "none" }}
+      >
+        <div className="ks-byok-editor-head">
+          <span className="ks-byok-editor-title" id="byok-editor-scope-title">
+            {editorScopeTitle}
+          </span>
+          <button
+            type="button"
+            className="ks-btn"
+            id="byok-copy-from-global-btn"
+            style={{ display: !isGlobalTab && state.projectPolicy === "custom" ? "inline-flex" : "none" }}
+            onClick={() => copyGlobalByokToProjectForm()}
+          >
+            <span>{t("settings.byokCopyFromGlobal")}</span>
+          </button>
+        </div>
+
+        {/* Single Clean 3-Provider Selector (OpenAI-Compatible / OpenAI / Anthropic) */}
+        <div
+          className="ks-byok-provider-cards"
+          id="byok-provider-preset-cards"
+          data-slot="segmented-control"
+          role="tablist"
+          aria-label="Provider Presets"
+          data-active-provider-preset={state.provider}
+        >
+          <span className="ks-byok-provider-slider" aria-hidden="true" />
+          <button
+            type="button"
+            className={`ks-provider-preset-btn${state.provider === "openai-compatible" ? " active" : ""}`}
+            role="tab"
+            aria-selected={state.provider === "openai-compatible" ? "true" : "false"}
+            data-provider-preset="openai-compatible"
+            onClick={() => selectByokProviderPreset("openai-compatible")}
+          >
+            <span className="ks-provider-preset-name">{t("settings.providerCompatTitle")}</span>
+            <span className="ks-provider-preset-sub">{t("settings.providerCompatSub")}</span>
+          </button>
+          <button
+            type="button"
+            className={`ks-provider-preset-btn${state.provider === "openai" ? " active" : ""}`}
+            role="tab"
+            aria-selected={state.provider === "openai" ? "true" : "false"}
+            data-provider-preset="openai"
+            onClick={() => selectByokProviderPreset("openai")}
+          >
+            <span className="ks-provider-preset-name">{t("settings.providerOpenaiTitle")}</span>
+            <span className="ks-provider-preset-sub">{t("settings.providerOpenaiSub")}</span>
+          </button>
+          <button
+            type="button"
+            className={`ks-provider-preset-btn${state.provider === "anthropic" ? " active" : ""}`}
+            role="tab"
+            aria-selected={state.provider === "anthropic" ? "true" : "false"}
+            data-provider-preset="anthropic"
+            onClick={() => selectByokProviderPreset("anthropic")}
+          >
+            <span className="ks-provider-preset-name">{t("settings.providerAnthropicTitle")}</span>
+            <span className="ks-provider-preset-sub">{t("settings.providerAnthropicSub")}</span>
+          </button>
+        </div>
+
+        {/* Hidden select kept synced for programmatic & test compatibility */}
+        <select
+          id="settings-byok-provider-select"
+          className="ks-sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          value={state.provider}
+          onChange={(ev) => selectByokProviderPreset(ev.target.value)}
+        >
+          <option value="openai-compatible">{t("settings.providerCompatTitle")}</option>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+        </select>
+
+        <div className="ks-byok-grid">
+          <div className="ks-byok-field">
+            <span className="ks-byok-field-label">{t("settings.byokBaseUrl")}</span>
+            <input
+              type="text"
+              id="settings-byok-baseurl-input"
+              placeholder="http://127.0.0.1:11434/v1"
+              value={state.baseUrl}
+              onChange={(ev) => setByokBaseUrl(ev.target.value)}
+              onBlur={() => commitByokBaseUrl()}
+            />
+          </div>
+          <div className="ks-byok-field">
+            <span className="ks-byok-field-label">{t("settings.byokApiKeyLabel")}</span>
+            <input
+              type="password"
+              id="settings-byok-apikey-input"
+              placeholder={state.apiKeyPlaceholder}
+              autoComplete="off"
+              value={state.apiKey}
+              onChange={(ev) => setByokApiKey(ev.target.value)}
+              onBlur={() => {
+                if (state.apiKey.trim()) commitByokApiKey();
+              }}
+            />
+            <input type="hidden" id="settings-byok-keyenv-input" value="" />
+          </div>
+          <div className="ks-byok-field span-2">
+            <div className="ks-byok-field-head">
+              <span className="ks-byok-field-label">{t("settings.byokModel")}</span>
+              <button
+                type="button"
+                className="ks-btn ks-byok-probe-btn"
+                id="byok-fetch-models-btn"
+                disabled={state.fetchingModels}
+                aria-busy={state.fetchingModels ? "true" : "false"}
+                onClick={() => void refreshByokModels({ explicit: true })}
+              >
+                <svg
+                  className="ks-svg-icon"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+                <span>{t("settings.byokFetchModelsBtn")}</span>
+              </button>
+            </div>
+            <div className="ks-byok-models-chips" id="byok-models-chip-list">
+              {displayModels.map((modelId) => {
+                const isPrimary = modelId === activeModel;
+                return (
+                  <span
+                    key={modelId}
+                    className={`ks-ui-badge ks-ui-badge-${isPrimary ? "active" : "outline"} ks-ui-badge-${isPrimary ? "emerald" : "neutral"} ks-model-chip${isPrimary ? " active" : ""}`}
+                    data-slot="badge"
+                    data-variant={isPrimary ? "active" : "outline"}
+                    data-tone={isPrimary ? "emerald" : "neutral"}
+                    data-byok-model-chip={modelId}
+                    title={modelId}
+                    onClick={() => selectByokActiveModel(modelId)}
+                  >
+                    <i className="ks-ui-badge-dot" aria-hidden="true" />
+                    <span>{modelId}</span>
+                    {isPrimary ? (
+                      <span className="ks-chip-primary-tag">{zh ? "当前" : "ACTIVE"}</span>
+                    ) : null}
+                    {displayModels.length > 1 ? (
+                      <button
+                        type="button"
+                        className="ks-model-chip-remove ks-chip-remove"
+                        data-byok-model-remove={modelId}
+                        aria-label="remove"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          removeByokModel(modelId);
+                        }}
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </span>
+                );
+              })}
+            </div>
+            <div className="ks-byok-models-add-row">
+              <div
+                className="ks-byok-model-combobox"
+                id="byok-model-combobox"
+                ref={comboboxAnchorRef}
+              >
+                <input
+                  ref={modelInputRef}
+                  type="text"
+                  id="settings-byok-model-input"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-controls={BYOK_COMBOBOX_PORTAL_ID}
+                  aria-expanded={state.comboboxOpen ? "true" : "false"}
+                  aria-activedescendant={
+                    state.comboboxOpen && effectiveHighlighted >= 0
+                      ? `byok-model-option-${effectiveHighlighted}`
+                      : undefined
+                  }
+                  placeholder={
+                    zh
+                      ? "搜索或输入模型 ID，如 qwen2.5:14b / deepseek-chat"
+                      : "Search or type model ID, e.g. qwen2.5:14b / deepseek-chat"
+                  }
+                  value={state.modelInput}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onFocus={() => {
+                    setHighlightedIndex(-1);
+                    openByokModelCombobox("");
+                  }}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    if (!state.comboboxOpen) {
+                      setHighlightedIndex(-1);
+                      openByokModelCombobox("");
+                    }
+                  }}
+                  onChange={(ev) => {
+                    const nextVal = ev.target.value;
+                    setByokModelInput(nextVal);
+                    setHighlightedIndex(nextVal.trim() ? 0 : -1);
+                    openByokModelCombobox(nextVal);
+                  }}
+                  onBlur={() => closeByokModelCombobox()}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+                      ev.preventDefault();
+                      if (!state.comboboxOpen) {
+                        openByokModelCombobox("");
+                        return;
+                      }
+                      const last = itemCount - 1;
+                      if (last < 0) return;
+                      const step = ev.key === "ArrowDown" ? 1 : -1;
+                      setHighlightedIndex((prev) =>
+                        prev < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, prev + step)),
+                      );
+                    } else if (ev.key === "Enter") {
+                      ev.preventDefault();
+                      const highlighted =
+                        state.comboboxOpen && comboboxData && effectiveHighlighted >= 0
+                          ? comboboxData.items[effectiveHighlighted]
+                          : undefined;
+                      pickComboboxOption(highlighted?.id ?? state.modelInput);
+                    } else if (ev.key === "Escape" && state.comboboxOpen) {
+                      ev.stopPropagation();
+                      ev.preventDefault();
+                      closeByokModelCombobox();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ks-byok-model-combobox-toggle"
+                  id="byok-model-combobox-toggle"
+                  tabIndex={-1}
+                  aria-label={zh ? "展开模型列表" : "Toggle model list"}
+                  onMouseDown={(ev) => {
+                    ev.preventDefault();
+                    if (state.comboboxOpen) {
+                      closeByokModelCombobox();
+                    } else {
+                      modelInputRef.current?.focus();
+                      setHighlightedIndex(-1);
+                      openByokModelCombobox("");
+                    }
+                  }}
+                >
+                  <svg
+                    className="ks-cs-chevron"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>
+              </div>
+              <button
+                type="button"
+                className="ks-btn"
+                id="byok-add-model-btn"
+                onClick={() => addByokModel(state.modelInput)}
+              >
+                <span>{t("settings.byokAddModelBtn")}</span>
+              </button>
+            </div>
+            <div className="ks-byok-probe-row">
+              <span
+                className="ks-byok-probe-status"
+                id="byok-probe-status"
+                data-state={state.probeStatus.state}
+                role="status"
+                aria-live="polite"
+                title={state.probeStatus.text}
+              >
+                {state.probeStatus.text}
+              </span>
+              <button
+                type="button"
+                className="ks-btn ks-byok-probe-btn"
+                id="byok-test-connection-btn"
+                disabled={state.testingConnection}
+                aria-busy={state.testingConnection ? "true" : "false"}
+                onClick={() => void testByokConnection()}
+              >
+                <svg
+                  className="ks-svg-icon"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M9 3v5" />
+                  <path d="M15 3v5" />
+                  <path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z" />
+                  <path d="M12 18v3" />
+                </svg>
+                <span>{t("settings.byokTestBtn")}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 4b. Assistant permissions */}
+      <div className="ks-settings-group" id="settings-agent-permission-group">
+        <div className="ks-settings-row">
+          <div className="ks-settings-label-col">
+            <span className="ks-settings-title">{t("settings.agentPermissionLabel")}</span>
+            <span className="ks-settings-desc">{t("settings.agentPermissionDesc")}</span>
+          </div>
+          <Select
+            value={state.agentPermission}
+            onValueChange={(val) => {
+              if (!val) return;
+              const opt = AGENT_PERMISSION_OPTIONS.find((o) => o.value === val);
+              void setAgentPermissionLevel(val, opt ? t(opt.labelKey) : val);
+            }}
+          >
+            <SelectTrigger id="settings-agent-permission-select" className="min-w-[210px]">
+              <SelectValue>
+                {(() => {
+                  const found = AGENT_PERMISSION_OPTIONS.find(
+                    (o) => o.value === state.agentPermission,
+                  );
+                  return found ? t(found.labelKey) : state.agentPermission;
+                })()}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {AGENT_PERMISSION_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {t(opt.labelKey)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {/* 5. Action Footer */}
+      <div className="ks-byok-foot">
+        <span className="ks-byok-target-path">
+          <span>{t("settings.byokTargetFile")}</span>
+          <code id="byok-target-file-code" className="ks-sr-only">
+            {targetFileCode}
+          </code>
+        </span>
+        <button
+          type="button"
+          className="ks-modal-submit-btn"
+          id="settings-byok-save-btn"
+          onClick={() => void saveByokSettings()}
+        >
+          <span id="settings-byok-save-label">{saveLabelText}</span>
+        </button>
+      </div>
+
+      {/* Portal dropdown for BYOK model combobox */}
+      {state.comboboxOpen && comboboxData && comboboxPortalTarget
+        ? createPortal(
+            <div
+              ref={portalRef}
+              id={BYOK_COMBOBOX_PORTAL_ID}
+              className="ks-custom-select-portal ks-byok-model-portal open"
+              role="listbox"
+              style={{
+                top: `${portalStyle.top}px`,
+                left: `${portalStyle.left}px`,
+                minWidth: `${portalStyle.width}px`,
+                maxWidth: `${portalStyle.width}px`,
+              }}
+              onMouseDown={(ev) => ev.preventDefault()}
+            >
+              <div className="ks-byok-model-portal-head">{comboboxData.sourceLabel}</div>
+              {comboboxData.items.length > 0 ? (
+                comboboxData.items.map((option, index) => {
+                  const isCustomFirst = comboboxData.hasCustomCandidate && index === 0;
+                  const meta = [
+                    option.name !== option.id ? option.name : "",
+                    formatContextWindow(option.context),
+                    option.reasoning ? (zh ? "推理" : "Reasoning") : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <button
+                      key={`${isCustomFirst ? "custom:" : ""}${option.id}`}
+                      type="button"
+                      role="option"
+                      id={`byok-model-option-${index}`}
+                      aria-selected={index === effectiveHighlighted ? "true" : "false"}
+                      className={`ks-cs-option ks-byok-model-option${isCustomFirst ? " is-custom" : ""}${option.added ? " selected" : ""}`}
+                      data-model-id={option.id}
+                      title={option.id}
+                      onMouseEnter={() => setHighlightedIndex(index)}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        pickComboboxOption(option.id);
+                      }}
+                    >
+                      <span className="ks-cs-option-label">
+                        {isCustomFirst
+                          ? zh
+                            ? `添加自定义模型「${comboboxData.query}」`
+                            : `Add custom model "${comboboxData.query}"`
+                          : option.id}
+                      </span>
+                      {!isCustomFirst && meta ? (
+                        <span className="ks-byok-model-option-meta">{meta}</span>
+                      ) : null}
+                      {!isCustomFirst ? (
+                        <svg
+                          className="ks-cs-option-check"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      ) : null}
+                    </button>
+                  );
+                })
+              ) : (
+                <div className="ks-byok-model-portal-empty">
+                  {zh ? "没有匹配的模型，可直接输入模型 ID" : "No match; type any model id"}
+                </div>
+              )}
+            </div>,
+            comboboxPortalTarget,
+          )
+        : null}
+    </>
+  );
+
+  return inline ? content : createPortal(content, targetEl!);
+}

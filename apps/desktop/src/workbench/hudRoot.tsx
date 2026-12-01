@@ -13,6 +13,7 @@ import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
 import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
 import { SettingsAppUpdateIsland } from "./ui/SettingsAppUpdateIsland.tsx";
+import { SettingsByokIsland } from "./ui/SettingsByokIsland.tsx";
 import { SettingsCanvasThemeIsland } from "./ui/SettingsCanvasThemeIsland.tsx";
 import { SettingsMcpIsland } from "./ui/SettingsMcpIsland.tsx";
 import { SettingsModeLibraryIsland } from "./ui/SettingsModeLibraryIsland.tsx";
@@ -32,6 +33,7 @@ export function HudRoot() {
       <SettingsModeLibraryIsland />
       <SettingsAppUpdateIsland />
       <SettingsMcpIsland />
+      <SettingsByokIsland />
       <SettingsPluginsIsland />
       <CreateDocDialog />
       <CreateWhatIfDialog />

@@ -1,0 +1,88 @@
+// Leaf vanilla store for Settings › BYOK (pane state, ephemeral draft, probe status, combobox state).
+// Ephemeral `apiKey` lives only in memory while editing and is cleared on save, scope switch, or modal close.
+import { createStore } from "zustand/vanilla";
+import type { PiProviderKind } from "../../piAgentRuntime.ts";
+import type { ByokProjectPolicyId, ByokScopeViewId, LangCode, RouterSectionSnapshot } from "../core/types.ts";
+import type { ByokProbeStatus } from "./byokModel.ts";
+
+export function normalizePiProvider(raw: string | undefined): PiProviderKind {
+  if (raw === "anthropic") return "anthropic";
+  if (raw === "openai") return "openai";
+  return "openai-compatible";
+}
+
+export const DEFAULT_BYOK_ROUTER_SNAPSHOT: RouterSectionSnapshot = {
+  enabled: false,
+  provider: "openai-compatible",
+  model: "qwen2.5:14b",
+  models: ["qwen2.5:14b"],
+  base_url: "http://127.0.0.1:11434/v1",
+  api_key_env: "",
+  api_key_set: false,
+  api_key_hint: undefined,
+  api_key_available: false,
+};
+
+export interface ByokSettingsUiState {
+  lang: LangCode;
+  activeProjectLabel: string;
+  scopeTab: ByokScopeViewId;
+  projectPolicy: ByokProjectPolicyId;
+  byokReady: boolean;
+  projectOverrideEnabled: boolean;
+  apiKeyEnvPresent: boolean;
+  effectiveConfig: RouterSectionSnapshot;
+  globalConfig: RouterSectionSnapshot;
+  projectConfig: RouterSectionSnapshot;
+  enabled: boolean;
+  provider: PiProviderKind;
+  baseUrl: string;
+  apiKey: string;
+  apiKeyPlaceholder: string;
+  models: string[];
+  activeModel: string;
+  modelInput: string;
+  fetchingModels: boolean;
+  testingConnection: boolean;
+  probeStatus: ByokProbeStatus;
+  catalogRev: number;
+  comboboxOpen: boolean;
+  comboboxQuery: string;
+  agentPermission: string;
+}
+
+function initialByokSettingsState(): ByokSettingsUiState {
+  return {
+    lang: "zh",
+    activeProjectLabel: "current-project",
+    scopeTab: "global",
+    projectPolicy: "inherit",
+    byokReady: false,
+    projectOverrideEnabled: false,
+    apiKeyEnvPresent: false,
+    effectiveConfig: { ...DEFAULT_BYOK_ROUTER_SNAPSHOT, models: [...(DEFAULT_BYOK_ROUTER_SNAPSHOT.models ?? [])] },
+    globalConfig: { ...DEFAULT_BYOK_ROUTER_SNAPSHOT, models: [...(DEFAULT_BYOK_ROUTER_SNAPSHOT.models ?? [])] },
+    projectConfig: { ...DEFAULT_BYOK_ROUTER_SNAPSHOT, models: [...(DEFAULT_BYOK_ROUTER_SNAPSHOT.models ?? [])] },
+    enabled: false,
+    provider: "openai-compatible",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    apiKey: "",
+    apiKeyPlaceholder: "输入 sk-... 密钥，本地免密服务可留空",
+    models: ["qwen2.5:14b"],
+    activeModel: "qwen2.5:14b",
+    modelInput: "qwen2.5:14b",
+    fetchingModels: false,
+    testingConnection: false,
+    probeStatus: { state: "idle", text: "" },
+    catalogRev: 0,
+    comboboxOpen: false,
+    comboboxQuery: "",
+    agentPermission: "confirm_risky",
+  };
+}
+
+export const byokSettingsStore = createStore<ByokSettingsUiState>(() => initialByokSettingsState());
+
+export function resetByokSettingsStoreForTest(): void {
+  byokSettingsStore.setState(initialByokSettingsState());
+}

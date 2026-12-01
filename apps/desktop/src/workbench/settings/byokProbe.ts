@@ -1,5 +1,5 @@
 // Settings: list the BYOK provider's models, load its models.dev catalog, and test the
-// connection, all from the unsaved form.
+// connection, all from the unsaved form stored in `byokSettingsStore`.
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -16,8 +16,7 @@ import {
   type ByokConnectionTestResult,
   type ByokProbeStatus,
 } from "./byokModel.ts";
-import { refreshByokModelCombobox } from "./byokModelCombobox.ts";
-import { normalizePiProvider, renderByokModelsChips } from "./byokSettings.ts";
+import { byokSettingsStore, normalizePiProvider } from "./byokSettingsStore.ts";
 
 /** The form fields the host's `byok_list_models` / `byok_test_connection` commands read. */
 interface ByokDraft {
@@ -42,14 +41,11 @@ let probeSeq = 0;
 let catalogSeq = 0;
 
 function readByokDraft(): ByokDraft {
-  const provider = normalizePiProvider(
-    (document.getElementById("settings-byok-provider-select") as HTMLSelectElement | null)?.value,
-  );
-  const baseUrl =
-    (document.getElementById("settings-byok-baseurl-input") as HTMLInputElement | null)?.value.trim() ||
-    "http://127.0.0.1:11434/v1";
-  const apiKey = (document.getElementById("settings-byok-apikey-input") as HTMLInputElement | null)?.value.trim();
-  const isProjScope = wb.activeByokScopeTab === "project" && wb.activeProjectByokPolicy === "custom";
+  const s = byokSettingsStore.getState();
+  const provider = normalizePiProvider(s.provider);
+  const baseUrl = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
+  const apiKey = s.apiKey.trim();
+  const isProjScope = s.scopeTab === "project" && s.projectPolicy === "custom";
   return {
     scope: isProjScope ? "project" : "global",
     provider,
@@ -59,19 +55,12 @@ function readByokDraft(): ByokDraft {
   };
 }
 
-function setProbeStatus(status: ByokProbeStatus) {
-  const el = document.getElementById("byok-probe-status");
-  if (!el) return;
-  el.setAttribute("data-state", status.state);
-  el.textContent = status.text;
-  el.title = status.text;
+function setProbeStatus(probeStatus: ByokProbeStatus) {
+  byokSettingsStore.setState({ probeStatus });
 }
 
-function setButtonBusy(id: string, busy: boolean) {
-  const btn = document.getElementById(id) as HTMLButtonElement | null;
-  if (!btn) return;
-  btn.disabled = busy;
-  btn.setAttribute("aria-busy", busy ? "true" : "false");
+function bumpCatalogRev() {
+  byokSettingsStore.setState((prev) => ({ catalogRev: prev.catalogRev + 1 }));
 }
 
 function errorText(err: unknown): string {
@@ -122,7 +111,7 @@ async function refreshByokCatalog(draft: ByokDraft, auto: boolean): Promise<void
     // Offline or an older host: the picker keeps the bundled catalog.
     if (seq === catalogSeq) wb.byokCatalog = null;
   }
-  refreshByokModelCombobox();
+  bumpCatalogRev();
 }
 
 /** Fetches the endpoint's model list (and the models.dev catalog) for the model picker. */
@@ -139,22 +128,27 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
   }
   const seq = ++probeSeq;
   const started = performance.now();
-  setButtonBusy("byok-fetch-models-btn", true);
+  byokSettingsStore.setState({ fetchingModels: true });
   setProbeStatus({ state: "pending", text: t("settings.byokFetchingModels") });
   try {
     const models = (await invoke("byok_list_models", { draft })) as string[];
     if (manual) await wait(MIN_BUSY_MS - (performance.now() - started));
     if (seq !== probeSeq) return;
     wb.byokRemoteModels = { key, models };
+    let activeModel = byokSettingsStore.getState().activeModel;
     if (options.prunePresetModels) {
-      const next = reconcileByokModelsWithRemote(wb.editingByokModels, wb.editingActiveModel, models);
+      const curr = byokSettingsStore.getState();
+      const next = reconcileByokModelsWithRemote(curr.models, curr.activeModel, models);
       wb.editingByokModels = next.models;
       wb.editingActiveModel = next.activeModel;
-      const modelInput = document.getElementById("settings-byok-model-input") as HTMLInputElement | null;
-      if (modelInput) modelInput.value = next.activeModel;
-      renderByokModelsChips();
+      activeModel = next.activeModel;
+      byokSettingsStore.setState({
+        models: next.models,
+        activeModel: next.activeModel,
+        modelInput: next.activeModel,
+      });
     }
-    setProbeStatus(describeByokModelList(models, wb.editingActiveModel, wb.currentLang));
+    setProbeStatus(describeByokModelList(models, activeModel, wb.currentLang));
   } catch (err) {
     if (manual) await wait(MIN_BUSY_MS - (performance.now() - started));
     if (seq !== probeSeq) return;
@@ -162,16 +156,16 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
     const prefix = wb.currentLang === "zh" ? "获取模型列表失败" : "Could not list models";
     reportFailure(describeByokHostError(errorText(err), prefix, wb.currentLang), manual);
   } finally {
-    if (seq === probeSeq) setButtonBusy("byok-fetch-models-btn", false);
-    refreshByokModelCombobox();
+    if (seq === probeSeq) byokSettingsStore.setState({ fetchingModels: false });
+    bumpCatalogRev();
   }
 }
 
 /** Sends a one-line turn to the active model and reports the result in the status line. */
 export async function testByokConnection(): Promise<void> {
   const draft = readByokDraft();
-  const typed = (document.getElementById("settings-byok-model-input") as HTMLInputElement | null)?.value.trim();
-  const model = typed || wb.editingActiveModel;
+  const s = byokSettingsStore.getState();
+  const model = s.modelInput.trim() || s.activeModel;
   const invoke = getTauriInvoke();
   if (!invoke) {
     setProbeStatus(desktopOnlyStatus());
@@ -179,7 +173,7 @@ export async function testByokConnection(): Promise<void> {
   }
   const seq = ++probeSeq;
   const started = performance.now();
-  setButtonBusy("byok-test-connection-btn", true);
+  byokSettingsStore.setState({ testingConnection: true });
   setProbeStatus({
     state: "pending",
     text: wb.currentLang === "zh" ? `正在测试 ${model}…` : `Testing ${model}…`,
@@ -197,6 +191,6 @@ export async function testByokConnection(): Promise<void> {
     const prefix = wb.currentLang === "zh" ? "连接失败" : "Connection failed";
     reportFailure(describeByokHostError(errorText(err), prefix, wb.currentLang), true);
   } finally {
-    setButtonBusy("byok-test-connection-btn", false);
+    byokSettingsStore.setState({ testingConnection: false });
   }
 }

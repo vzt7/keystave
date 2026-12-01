@@ -4,7 +4,7 @@ import { wb } from "../core/state.ts";
 import { applyLanguage } from "../language.ts";
 import { getAppUpdatePhase, syncAppUpdateSettingsDom } from "./appUpdater.ts";
 import { shouldShowRibbonUpdateDot } from "./appUpdateModel.ts";
-import { syncByokSettingsAndRuntimeUi } from "./byokSettings.ts";
+import { clearByokEphemeralApiKey, syncByokSettingsAndRuntimeUi } from "./byokSettings.ts";
 import { refreshModeLibrarySettingsUi } from "./modeLibrarySettings.ts";
 import { renderSettingsPluginsManager } from "./pluginManager.ts";
 import { setActiveSettingsTab } from "./settingsModal.ts";
@@ -31,17 +31,20 @@ export function wireSettingsModal(): void {
   }
   if (closeSettingsModalBtn && settingsModal) {
     closeSettingsModalBtn.onclick = () => {
+      clearByokEphemeralApiKey();
       settingsModal.classList.remove("open");
     };
   }
   if (settingsModal) {
     settingsModal.addEventListener("click", (ev) => {
       if (ev.target === settingsModal) {
+        clearByokEphemeralApiKey();
         settingsModal.classList.remove("open");
       }
     });
   }
   document.getElementById("settings-open-onboarding-btn")?.addEventListener("click", () => {
+    clearByokEphemeralApiKey();
     settingsModal?.classList.remove("open");
     hooks.openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
   });

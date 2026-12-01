@@ -2,7 +2,9 @@
 // acts once (docs/standards/frontend-and-canvas.md §4 rule 4), and clicks in popovers the drawer opened keep a
 // `temporary` drawer open (docs/modules/workbench-and-editor.md §4).
 import type { EditorView } from "@codemirror/view";
-import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { act, fireEvent, render, type RenderResult } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { HUD_PORTAL_ID } from "#lib/portal";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { setActiveEditorDomainMode } from "../../codemirrorKeystavePlugin.ts";
 import { wireCanvasMouseDown, wireCanvasPointerRelease } from "../canvas/interaction/pointerDrag.ts";
@@ -11,7 +13,9 @@ import { wb } from "../core/state.ts";
 import { wireTimelineControls } from "../dock/timelineControls.ts";
 import { wireGlobalShortcuts } from "../globalInput.ts";
 import { applyLanguage } from "../language.ts";
-import { closeByokModelCombobox, initByokModelCombobox } from "../settings/byokModelCombobox.ts";
+import { closeByokModelCombobox } from "../settings/byokModelCombobox.ts";
+import { resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
+import { SettingsByokIsland } from "../ui/SettingsByokIsland.tsx";
 import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
 import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
 
@@ -19,6 +23,7 @@ import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
 const MOD_KEY: KeyboardEventInit = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
 
 let view: EditorView;
+let byokIslandRender: RenderResult | null = null;
 
 beforeAll(() => {
   // happy-dom fires `selectionchange` synchronously while CodeMirror writes the DOM selection of a
@@ -49,8 +54,9 @@ beforeAll(() => {
       <button type="button" data-extract-popover-action="cancel">Cancel</button>
     </div>
     <div class="ks-modal-backdrop" id="settings-modal">
-      <input type="text" id="settings-byok-model-input" value="" />
-    </div>`;
+      <div id="settings-byok-section" data-react-island="settings-byok"></div>
+    </div>
+    <div id="${HUD_PORTAL_ID}"></div>`;
   const host = document.getElementById("cm6-editor-host");
   const canvasEl = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
   if (!host || !canvasEl) throw new Error("editor or canvas host missing");
@@ -65,15 +71,21 @@ beforeAll(() => {
     document.body.classList.toggle("ks-canvas-dragging", anyDrag);
   };
   // Same order as `mountPanels()` then `wireHudControls()`: editor, drawer, canvas/timeline, global shortcuts last.
+  resetByokSettingsStoreForTest();
+  byokIslandRender = render(<SettingsByokIsland />);
   initCodeMirrorEditor(host, "");
   initPureDocumentDrawerInteractions();
   wireCanvasMouseDown(canvasEl, syncCanvasCursor, pointer);
   wireCanvasPointerRelease(canvasEl, syncCanvasCursor, pointer);
   wireTimelineControls();
   wireGlobalShortcuts();
-  initByokModelCombobox(() => {});
   if (!wb.editorView) throw new Error("editor not mounted");
   view = wb.editorView;
+});
+
+afterAll(() => {
+  byokIslandRender?.unmount();
+  byokIslandRender = null;
 });
 
 beforeEach(() => {
@@ -208,15 +220,19 @@ test.each(["#agent-conversation-menu .ap-conv-item", "#source-extract-confirm-po
 );
 
 test("a mousedown in the BYOK model list keeps a temporary drawer open", () => {
-  // The settings modal's model combobox opens its list as its own body-level portal.
-  document.getElementById("settings-byok-model-input")?.dispatchEvent(new FocusEvent("focus"));
+  // The settings modal's React model combobox opens its list inside `#ks-react-portal`.
+  const input = document.getElementById("settings-byok-model-input");
+  if (!input) throw new Error("BYOK model input missing");
+  fireEvent.focus(input);
   const portal = document.querySelector(".ks-byok-model-portal.open");
   if (!portal) throw new Error("BYOK model list did not open");
 
   mousedownOn(portal.querySelector("[data-model-id]") ?? portal);
 
   expect(wb.canvasDrawerState).toBe("expanded");
-  closeByokModelCombobox();
+  act(() => {
+    closeByokModelCombobox();
+  });
 });
 
 test("a mousedown on the canvas still closes a temporary drawer and spares a pinned one", () => {

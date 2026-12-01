@@ -5,27 +5,20 @@ import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
-import type { ByokProjectPolicyId, ByokScopeViewId, SettingsModalTabId } from "../core/types.ts";
+import type { SettingsModalTabId } from "../core/types.ts";
 import {
   expandRightDrawer,
   syncAgentSubviewSlider,
   syncDrawerViewSegSlider,
 } from "../drawer/rightDrawer.ts";
-import { initByokModelCombobox } from "../settings/byokModelCombobox.ts";
-import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts";
 import {
   closeComposerModelSwitcherPopover,
   normalizePiProvider,
-  populateByokEditorFieldsFromConfig,
-  renderByokModelsChips,
   renderComposerModelSwitcherPopover,
   syncByokEnableToggleUi,
-  syncByokScopeViewChrome,
   syncByokSettingsAndRuntimeUi,
-  syncProviderPresetCardsHighlight,
 } from "../settings/byokSettings.ts";
 import { openSettingsModalAtTab, setActiveSettingsTab } from "../settings/settingsModal.ts";
-import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import {
   autosizeAgentComposer,
@@ -531,257 +524,7 @@ export function initAgentPanelInteractions() {
     closeComposerModelSwitcherPopover();
   });
 
-  // 2-Scope BYOK Switcher (`global` vs `project`), Enable Toggle & Multi-Model Chip Manager
-  const byokProviderSelect = document.getElementById(
-    "settings-byok-provider-select",
-  ) as HTMLSelectElement | null;
-  const byokModelInput = document.getElementById(
-    "settings-byok-model-input",
-  ) as HTMLInputElement | null;
-  const byokBaseUrlInput = document.getElementById(
-    "settings-byok-baseurl-input",
-  ) as HTMLInputElement | null;
-  const byokApiKeyInput = document.getElementById(
-    "settings-byok-apikey-input",
-  ) as HTMLInputElement | null;
-  const byokSaveBtn = document.getElementById("settings-byok-save-btn");
-
-  document.getElementById("byok-enabled-toggle-btn")?.addEventListener("click", async () => {
-    wb.editingByokEnabled = !wb.editingByokEnabled;
-    syncByokEnableToggleUi();
-    const provider = normalizePiProvider(byokProviderSelect?.value);
-    const model = byokModelInput?.value.trim() || wb.editingActiveModel || "qwen2.5:14b";
-    if (!wb.editingByokModels.includes(model)) {
-      wb.editingByokModels.unshift(model);
-    }
-    const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
-    // Empty keeps the stored key (the host drops it if provider / base URL changed).
-    const api_key = byokApiKeyInput?.value.trim() || undefined;
-    const isProjScope = wb.activeByokScopeTab === "project" && wb.activeProjectByokPolicy === "custom";
-    await callIpc("configure_byok_provider", {
-      scope: isProjScope ? "project" : "global",
-      enabled: wb.editingByokEnabled,
-      override_global: isProjScope,
-      provider,
-      model,
-      models: wb.editingByokModels,
-      base_url,
-      api_key,
-    });
-    syncByokSettingsAndRuntimeUi(true);
-    showToast(
-      wb.editingByokEnabled
-        ? wb.currentLang === "zh"
-          ? "已启用内置 Agent，可以直接开始对话"
-          : "Built-in Agent enabled; Chat is ready"
-        : wb.currentLang === "zh"
-          ? "已关闭内置 Agent，返回 Agent 接入启动台"
-          : "Built-in Agent disabled; showing Agent setup launchpad",
-      "BYOK",
-    );
-  });
-
-  const addModelToChipList = (rawModelId: string) => {
-    const cleaned = rawModelId.trim();
-    if (!cleaned) return;
-    if (!wb.editingByokModels.includes(cleaned)) {
-      wb.editingByokModels.push(cleaned);
-    }
-    wb.editingActiveModel = cleaned;
-    if (byokModelInput) {
-      byokModelInput.value = cleaned;
-    }
-    renderByokModelsChips();
-  };
-
-  document.getElementById("byok-add-model-btn")?.addEventListener("click", () => {
-    addModelToChipList(byokModelInput?.value ?? "");
-  });
-
-  // One input picks from the provider's models (endpoint list, models.dev, bundled) or takes any id.
-  initByokModelCombobox(addModelToChipList);
-
-  document.getElementById("byok-models-chip-list")?.addEventListener("click", (ev) => {
-    const target = ev.target as HTMLElement;
-    const removeBtn = target.closest<HTMLElement>("[data-byok-model-remove]");
-    if (removeBtn) {
-      ev.stopPropagation();
-      const rmModel = removeBtn.dataset.byokModelRemove ?? "";
-      wb.editingByokModels = wb.editingByokModels.filter((m) => m !== rmModel);
-      if (wb.editingByokModels.length === 0) {
-        wb.editingByokModels = ["qwen2.5:14b"];
-      }
-      if (wb.editingActiveModel === rmModel) {
-        wb.editingActiveModel = wb.editingByokModels[0];
-        if (byokModelInput) byokModelInput.value = wb.editingActiveModel;
-      }
-      renderByokModelsChips();
-      return;
-    }
-    const chipEl = target.closest<HTMLElement>("[data-byok-model-chip]");
-    if (chipEl) {
-      const m = chipEl.dataset.byokModelChip ?? "";
-      if (m) {
-        wb.editingActiveModel = m;
-        if (byokModelInput) byokModelInput.value = m;
-        renderByokModelsChips();
-      }
-    }
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-byok-scope-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!wb.SNAP?.byok) return;
-      closeActiveCustomSelect();
-      const nextScope = (btn.dataset.byokScopeTab as ByokScopeViewId) || "global";
-      wb.activeByokScopeTab = nextScope;
-      if (nextScope === "project") {
-        wb.activeProjectByokPolicy = wb.SNAP.byok.project_override_enabled ? "custom" : "inherit";
-      }
-      const targetCfg =
-        nextScope === "global" ? wb.SNAP.byok.global_config : wb.SNAP.byok.project_config;
-      populateByokEditorFieldsFromConfig(targetCfg);
-      syncByokScopeViewChrome();
-      void refreshByokModels({ auto: true });
-    });
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-byok-proj-policy]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!wb.SNAP?.byok) return;
-      closeActiveCustomSelect();
-      const nextPolicy = (btn.dataset.byokProjPolicy as ByokProjectPolicyId) || "inherit";
-      wb.activeByokScopeTab = "project";
-      wb.activeProjectByokPolicy = nextPolicy;
-      if (nextPolicy === "custom") {
-        populateByokEditorFieldsFromConfig(wb.SNAP.byok.project_config);
-      }
-      syncByokScopeViewChrome();
-      if (nextPolicy === "custom") void refreshByokModels({ auto: true });
-    });
-  });
-
-  document.getElementById("byok-jump-global-btn")?.addEventListener("click", () => {
-    if (!wb.SNAP?.byok) return;
-    wb.activeByokScopeTab = "global";
-    populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
-    syncByokScopeViewChrome();
-    void refreshByokModels({ auto: true });
-  });
-
-  document.getElementById("byok-copy-from-global-btn")?.addEventListener("click", () => {
-    if (!wb.SNAP?.byok) return;
-    populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
-    void refreshByokModels({ auto: true });
-    showToast(
-      wb.currentLang === "zh"
-        ? "已将全局默认参数复制到当前项目表单"
-        : "Copied Global Default parameters into project form",
-      "BYOK",
-    );
-  });
-
-  const applyProviderDefaultsToInputs = (prov: PiProviderKind) => {
-    syncProviderPresetCardsHighlight(prov);
-    if (byokProviderSelect && byokProviderSelect.value !== prov) {
-      byokProviderSelect.value = prov;
-    }
-    if (prov === "openai") {
-      wb.editingByokModels = ["gpt-4.1", "gpt-4.1-mini", "o4-mini"];
-      wb.editingActiveModel = wb.editingByokModels[0];
-      if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.openai.com/v1";
-    } else if (prov === "anthropic") {
-      wb.editingByokModels = ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"];
-      wb.editingActiveModel = wb.editingByokModels[0];
-      if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.anthropic.com";
-    } else {
-      // openai-compatible (Custom Base URL: Ollama / DeepSeek / OpenRouter / Magpie / vLLM)
-      wb.editingByokModels = ["qwen2.5:14b", "deepseek-chat", "gpt-4.1-mini"];
-      wb.editingActiveModel = wb.editingByokModels[0];
-      if (byokBaseUrlInput) byokBaseUrlInput.value = "http://127.0.0.1:11434/v1";
-    }
-    if (byokModelInput) byokModelInput.value = wb.editingActiveModel;
-    renderByokModelsChips();
-  };
-
-  document
-    .querySelectorAll<HTMLElement>("#byok-provider-preset-cards [data-provider-preset]")
-    .forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const prov = normalizePiProvider(btn.dataset.providerPreset);
-        applyProviderDefaultsToInputs(prov);
-        void refreshByokModels({ prunePresetModels: true });
-      });
-    });
-
-  byokProviderSelect?.addEventListener("change", () => {
-    const prov = normalizePiProvider(byokProviderSelect.value);
-    applyProviderDefaultsToInputs(prov);
-    void refreshByokModels({ prunePresetModels: true });
-  });
-
-  // A new endpoint or key may serve other models: re-list once the field is committed.
-  byokBaseUrlInput?.addEventListener("change", () => void refreshByokModels());
-  byokApiKeyInput?.addEventListener("change", () => void refreshByokModels());
-  document
-    .getElementById("byok-fetch-models-btn")
-    ?.addEventListener("click", () => void refreshByokModels({ explicit: true }));
-  document
-    .getElementById("byok-test-connection-btn")
-    ?.addEventListener("click", () => void testByokConnection());
-
-  byokSaveBtn?.addEventListener("click", async () => {
-    const provider = normalizePiProvider(byokProviderSelect?.value);
-    const typedModel = byokModelInput?.value.trim() || wb.editingActiveModel || "qwen2.5:14b";
-    if (!wb.editingByokModels.includes(typedModel)) {
-      wb.editingByokModels.unshift(typedModel);
-    }
-    wb.editingActiveModel = typedModel;
-    const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
-    // Empty keeps the stored key (the host drops it if provider / base URL changed).
-    const api_key = byokApiKeyInput?.value.trim() || undefined;
-
-    if (wb.activeByokScopeTab === "global") {
-      wb.editingByokEnabled = true;
-      syncByokEnableToggleUi();
-      await callIpc("configure_byok_provider", {
-        scope: "global",
-        enabled: true,
-        override_global: false,
-        provider,
-        model: wb.editingActiveModel,
-        models: wb.editingByokModels,
-        base_url,
-        api_key,
-      });
-      syncByokSettingsAndRuntimeUi(true);
-      showToast(t("settings.byokSavedGlobal"), "BYOK · GLOBAL");
-      return;
-    }
-
-    const enableCustom = wb.activeProjectByokPolicy === "custom";
-    if (enableCustom) {
-      wb.editingByokEnabled = true;
-      syncByokEnableToggleUi();
-    }
-    await callIpc("configure_byok_provider", {
-      scope: "project",
-      enabled: enableCustom ? true : Boolean(wb.SNAP?.byok?.global_config.enabled),
-      override_global: enableCustom,
-      provider,
-      model: wb.editingActiveModel,
-      models: wb.editingByokModels,
-      base_url,
-      api_key,
-    });
-    syncByokSettingsAndRuntimeUi(true);
-    showToast(
-      t(enableCustom ? "settings.byokSavedProject" : "settings.byokSavedInherit"),
-      enableCustom ? "BYOK · PROJECT" : "BYOK · INHERIT",
-    );
-  });
-
-  // Hijack View → Agent Integrations (MCP & Prompt) 1-Click Copy (Settings MCP tab is React-owned)
+  // Hijack View → Agent Integrations (MCP & Prompt) 1-Click Copy (Settings MCP & BYOK tabs are React-owned)
   document.querySelectorAll<HTMLElement>("[data-copy-mcp]").forEach((btn) => {
     if (isReactOwned(btn)) return;
     btn.onclick = async () => {
@@ -796,18 +539,4 @@ export function initAgentPanelInteractions() {
       else showToast(kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"), kind === "prompt" ? "PROMPT" : "MCP");
     };
   });
-  const permissionSel = document.getElementById("settings-agent-permission-select") as HTMLSelectElement | null;
-  if (permissionSel) {
-    permissionSel.onchange = async () => {
-      const level = permissionSel.value;
-      const { error } = await callIpcResult("set_agent_permission", { level });
-      if (error) {
-        permissionSel.value = piAgentRuntime.getPermissionLevel();
-        showToast(error, "AGENT");
-        return;
-      }
-      piAgentRuntime.setPermissionLevel(level);
-      showToast(permissionSel.selectedOptions[0]?.textContent ?? level, "AGENT");
-    };
-  }
 }

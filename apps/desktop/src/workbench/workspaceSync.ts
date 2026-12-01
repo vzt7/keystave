@@ -9,7 +9,6 @@ import {
 } from "../codemirrorKeystavePlugin.ts";
 import { renderEntityGazeAvatarHtml } from "../entityAvatar.ts";
 import { Icons } from "../icons.ts";
-import { formatMutationDateTime } from "../lib/localDate.ts";
 import { renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "./canvasView/reveal.ts";
@@ -28,23 +27,20 @@ import {
   getCanvasThemeDiagnostics,
 } from "./canvas/theme/themeRegistry.ts";
 import {
-  classifyMutationOperation,
   escapeHtml,
   fileBaseName,
   formatDocHumanTitle,
-  formatMutationHumanSummary,
   hideSidebarHoverTooltip,
   showSidebarHoverTooltip,
   showToast,
 } from "./core/dom.ts";
 import { t, tf } from "./core/i18n.ts";
 import { callIpc, revealInFileManager } from "./core/ipc.ts";
-import { requestUndoMutationWithConfirm } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import type { RuntimeSnapshot } from "./core/types.ts";
 import { formatTimelineItemSummary, renderAeonTimelineRuler } from "./dock/timeline.ts";
 import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
-import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
+import { closeMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "./editor/createDocModel.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
@@ -85,7 +81,6 @@ let lastRenderedProjSelectHtml = "";
 let lastRenderedVaultFileHeadHtml = "";
 let lastRenderedVaultFileListHtml = "";
 let lastRenderedEntityListHtml = "";
-let lastRenderedMutationListHtml = "";
 let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 let lastPluginPersistenceProjectId: string | null | undefined = undefined;
@@ -637,85 +632,13 @@ export function syncWorkspaceUi() {
   renderWhatIfBottomDock();
   renderProjectOverviewDrawer();
 
-  // Dedicated Mutation History List in `[data-tab-panel="mutations"]`
-  const mutCountPill = document.getElementById("sidebar-mutation-count-pill");
-  const mutLatestLabel = document.getElementById("sidebar-mutation-latest-label");
-  const mutList = document.getElementById("sidebar-mutation-list");
-
+  // Close active diff view if its mutation is no longer in recent history (list renders in <SidebarMutationsIsland />)
   const recentMuts = wb.SNAP.overview.recent_mutations ?? [];
   if (
     wb.activeDiffMutationId &&
     !recentMuts.some((m) => m.mutation_id === wb.activeDiffMutationId)
   ) {
     closeMutationDiffInDrawer();
-  }
-  if (mutCountPill) {
-    mutCountPill.textContent = String(recentMuts.length);
-  }
-  if (mutLatestLabel) {
-    mutLatestLabel.textContent =
-      recentMuts.length > 0 ? recentMuts[0].source_channel : t("sidebar.ready");
-  }
-
-  if (mutList) {
-    const diffHintLabel = wb.currentLang === "zh" ? "点击对比 Diff" : "View Diff";
-    const nextMutListHtml = recentMuts
-      .map((m) => {
-        const opMeta = classifyMutationOperation(m, wb.currentLang);
-        const humanSummary = formatMutationHumanSummary(m.summary, wb.currentLang);
-        const docTitle = formatDocHumanTitle(m.file_path);
-        const fileDisplay =
-          docTitle && docTitle !== m.file_path ? `${docTitle} (${m.file_path})` : m.file_path;
-        const timeDisplay = formatMutationDateTime(m.created_at);
-        return `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}" data-mut-op="${escapeHtml(opMeta.kind)}">
-          <div class="mut-summary-row">
-            <span class="mut-op-icon" title="${escapeHtml(opMeta.label)}" aria-label="${escapeHtml(opMeta.label)}">${opMeta.icon}</span>
-            <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(humanSummary)}</div>
-          </div>
-          <div class="mut-file-line">
-            <span class="mut-file-name" title="${escapeHtml(m.file_path)}">${escapeHtml(fileDisplay)}</span>
-            <span class="mut-diff-hint">${Icons.code}<span>${escapeHtml(diffHintLabel)}</span></span>
-          </div>
-          <div class="mut-meta">
-            <div class="mut-meta-info">
-              ${timeDisplay ? `<time class="mut-time" datetime="${escapeHtml(m.created_at)}" title="${escapeHtml(timeDisplay)}">${escapeHtml(timeDisplay)}</time>` : ""}
-              <span class="mut-channel" title="${escapeHtml(m.source_channel)}">${escapeHtml(m.source_channel)}</span>
-            </div>
-            <button type="button" class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
-          </div>
-        </li>`;
-      })
-      .join("");
-    if (nextMutListHtml !== lastRenderedMutationListHtml) {
-      lastRenderedMutationListHtml = nextMutListHtml;
-      mutList.innerHTML = nextMutListHtml;
-      mutList.querySelectorAll<HTMLElement>(".mutation-card").forEach((card) => {
-        card.onclick = (ev) => {
-          if ((ev.target as HTMLElement | null)?.closest(".mut-undo-btn")) return;
-          const mutId = card.dataset.mutId;
-          if (mutId) {
-            void openMutationDiffInDrawer(mutId);
-          }
-        };
-      });
-      mutList.querySelectorAll<HTMLElement>(".mut-undo-btn").forEach((btn) => {
-        btn.onclick = (ev) => {
-          ev.stopPropagation();
-          const mutId = btn.dataset.mutId;
-          requestUndoMutationWithConfirm({
-            mutationId: mutId,
-            onConfirm: async () => {
-              if (mutId && mutId === wb.activeDiffMutationId) {
-                closeMutationDiffInDrawer();
-              }
-              await callIpc("undo_last_mutation", { mutation_id: mutId });
-              renderWhatIfBottomDock(true);
-              showToast(t("top.undo"), "UNDO");
-            },
-          });
-        };
-      });
-    }
   }
 
   detectExternalAgentMutationAndFollow();

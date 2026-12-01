@@ -274,21 +274,22 @@ export type MutationOperationKind =
 export interface MutationOperationMeta {
   kind: MutationOperationKind;
   icon: string;
+  iconName: keyof typeof Icons;
   label: string;
 }
 
 const MUTATION_OPERATION_DEFS: Record<
   MutationOperationKind,
-  { icon: string; zh: string; en: string }
+  { icon: string; iconName: keyof typeof Icons; zh: string; en: string }
 > = {
-  upsert: { icon: Icons.plus, zh: "写入节点", en: "Upsert Nodes" },
-  edit: { icon: Icons.edit, zh: "编辑文档", en: "Edit Document" },
-  invalidate: { icon: Icons.octagonAlert, zh: "证伪节点", en: "Invalidate Node" },
-  revalidate: { icon: Icons.check, zh: "复核确认", en: "Revalidate Node" },
-  distill: { icon: Icons.scale, zh: "沉淀原则", en: "Distill Principle" },
-  extract: { icon: Icons.sparkles, zh: "来源提炼", en: "Extract Source" },
-  promote: { icon: Icons.gitBranch, zh: "合入推演", en: "Promote Branch" },
-  discard: { icon: Icons.close, zh: "放弃推演", en: "Discard Branch" },
+  upsert: { icon: Icons.plus, iconName: "plus", zh: "写入节点", en: "Upsert Nodes" },
+  edit: { icon: Icons.edit, iconName: "edit", zh: "编辑文档", en: "Edit Document" },
+  invalidate: { icon: Icons.octagonAlert, iconName: "octagonAlert", zh: "证伪节点", en: "Invalidate Node" },
+  revalidate: { icon: Icons.check, iconName: "check", zh: "复核确认", en: "Revalidate Node" },
+  distill: { icon: Icons.scale, iconName: "scale", zh: "沉淀原则", en: "Distill Principle" },
+  extract: { icon: Icons.sparkles, iconName: "sparkles", zh: "来源提炼", en: "Extract Source" },
+  promote: { icon: Icons.gitBranch, iconName: "gitBranch", zh: "合入推演", en: "Promote Branch" },
+  discard: { icon: Icons.close, iconName: "close", zh: "放弃推演", en: "Discard Branch" },
 };
 
 function resolveMutationOperationKind(m: {
@@ -374,6 +375,7 @@ export function classifyMutationOperation(
   return {
     kind,
     icon: def.icon,
+    iconName: def.iconName,
     label: lang === "en" ? def.en : def.zh,
   };
 }

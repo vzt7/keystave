@@ -71,20 +71,25 @@ test("modal backdrop wiring and close-all skip island backdrops", () => {
   expect(islandBackdrop?.classList.contains("open")).toBe(true);
 });
 
-test("syncWorkspaceUi renders local change date-time on each mutation history card", async () => {
+test("SidebarMutationsIsland renders local change date-time and MingCute operation icons reactively", async () => {
+  const { act } = await import("@testing-library/react");
   const { formatMutationDateTime } = await import("../lib/localDate.ts");
+  const { hudStore } = await import("./core/hudStore.ts");
   const { wb } = await import("./core/state.ts");
-  const { syncWorkspaceUi } = await import("./workspaceSync.ts");
+  const { SidebarMutationsIsland } = await import("./ui/SidebarMutationsIsland.tsx");
 
-  const mutList = document.createElement("ul");
-  mutList.id = "sidebar-mutation-list";
-  document.body.append(mutList);
+  const panelHost = document.createElement("section");
+  panelHost.id = "sidebar-panel-mutations";
+  panelHost.dataset.tabPanel = "mutations";
+  panelHost.dataset.reactIsland = "sidebar-mutations";
+  document.body.append(panelHost);
 
   const prevSnap = wb.SNAP;
   const prevLang = wb.currentLang;
   try {
     wb.currentLang = "zh";
-    wb.SNAP = {
+    hudStore.getState().setLang("zh");
+    const snap = {
       active_project_id: "proj-test",
       projects: [],
       active_dimension: "2d",
@@ -144,8 +149,11 @@ test("syncWorkspaceUi renders local change date-time on each mutation history ca
       },
       scene: { nodes: [], edges: [] },
     };
+    wb.SNAP = snap as unknown as typeof wb.SNAP;
+    hudStore.getState().setSnapshot(snap as unknown as NonNullable<typeof wb.SNAP>);
 
-    syncWorkspaceUi();
+    render(<SidebarMutationsIsland />);
+    const mutList = document.getElementById("sidebar-mutation-list")!;
 
     const card = mutList.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-dt-1"]');
     expect(card).not.toBeNull();
@@ -167,8 +175,10 @@ test("syncWorkspaceUi renders local change date-time on each mutation history ca
     expect(extCard?.querySelector('.mut-op-icon svg[data-mgc="mgc_sparkles_2_line"]')).not.toBeNull();
     expect(extCard?.querySelector(".mut-op-icon")?.getAttribute("title")).toBe("来源提炼");
 
-    wb.currentLang = "en";
-    syncWorkspaceUi();
+    act(() => {
+      wb.currentLang = "en";
+      hudStore.getState().setLang("en");
+    });
     expect(
       mutList
         .querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-dt-1"] .mut-op-icon')
@@ -176,6 +186,7 @@ test("syncWorkspaceUi renders local change date-time on each mutation history ca
     ).toBe("Edit Document");
   } finally {
     wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
     wb.SNAP = prevSnap;
   }
 });

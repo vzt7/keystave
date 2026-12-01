@@ -11,17 +11,16 @@ import {
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
+import { setActiveDiffMutationId } from "../sidebar/sidebarStore.ts";
 import { expandRightDrawer } from "./rightDrawer.ts";
 
 export function closeMutationDiffInDrawer() {
   wb.activeDiffMutationId = null;
+  setActiveDiffMutationId(null);
   const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
   if (docViewEl) {
     docViewEl.setAttribute("data-diff-open", "false");
   }
-  document
-    .querySelectorAll<HTMLElement>("#sidebar-mutation-list .mutation-card")
-    .forEach((card) => card.classList.remove("active-diff"));
 }
 
 export async function openMutationDiffInDrawer(mutationId: string) {
@@ -37,6 +36,7 @@ export async function openMutationDiffInDrawer(mutationId: string) {
   }
 
   wb.activeDiffMutationId = mutationId;
+  setActiveDiffMutationId(mutationId);
   const currentFileMarkdown =
     (mut.file_path ? wb.fileContentByRelPathCache.get(mut.file_path) : undefined) ??
     wb.SNAP.active_file_content ??
@@ -101,12 +101,6 @@ export async function openMutationDiffInDrawer(mutationId: string) {
       }
     });
   }
-
-  document
-    .querySelectorAll<HTMLElement>("#sidebar-mutation-list .mutation-card")
-    .forEach((card) => {
-      card.classList.toggle("active-diff", card.dataset.mutId === mutationId);
-    });
 
   expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
 

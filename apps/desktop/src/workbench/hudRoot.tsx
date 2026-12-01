@@ -13,6 +13,7 @@ import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
 import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
 import { SettingsDialog } from "./ui/SettingsDialog.tsx";
+import { SidebarMutationsIsland } from "./ui/SidebarMutationsIsland.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
@@ -22,6 +23,7 @@ export function HudRoot() {
     <>
       <Toaster />
       <PluginModalHost />
+      <SidebarMutationsIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

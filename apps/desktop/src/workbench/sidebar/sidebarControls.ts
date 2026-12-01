@@ -1,11 +1,13 @@
 // Left sidebar DOM wiring: header and list scrolling.
 import { markSidebarScrolling } from "../core/dom.ts";
+import { isReactOwned } from "../core/islands.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import { closeTreeContextMenu } from "./sidebarExplorer.ts";
 
 export function wireSidebarScrolling(): void {
   // Horizontal overflow wheel support for sidebar section headers (vertical wheel -> horizontal scroll; native trackpad deltaX untouched)
   document.querySelectorAll<HTMLElement>(".sidebar-section-header").forEach((scrollBarEl) => {
+    if (isReactOwned(scrollBarEl)) return;
     scrollBarEl.addEventListener(
       "wheel",
       (ev: WheelEvent) => {
@@ -39,6 +41,7 @@ export function wireSidebarScrolling(): void {
       "#vault-file-list, #sidebar-entity-list, #sidebar-mutation-list, .ks-plugin-sidebar-body",
     )
     .forEach((listEl) => {
+      if (isReactOwned(listEl)) return;
       listEl.addEventListener(
         "scroll",
         () => {

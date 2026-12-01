@@ -216,8 +216,21 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('id="ks-sidebar-tooltip"'));
   assert.ok(html.includes('data-tab-panel="entities" hidden'));
   assert.ok(html.includes('id="sidebar-entity-list"'));
-  assert.ok(html.includes('data-tab-panel="mutations" hidden'));
-  assert.ok(html.includes('id="sidebar-mutation-list"'));
+  assert.ok(
+    html.includes(
+      'id="sidebar-panel-mutations" data-tab-panel="mutations" data-react-island="sidebar-mutations" hidden',
+    ),
+  );
+  assert.equal(
+    html.includes('id="sidebar-mutation-list"'),
+    false,
+    "Single markup source (PIT-02): #sidebar-mutation-list lives only in SidebarMutationsIsland.tsx",
+  );
+  const mutationsIslandMarkup = readFileSync(
+    new URL("./workbench/ui/SidebarMutationsIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(mutationsIslandMarkup.includes('id="sidebar-mutation-list"'));
 
   // 5. Unified hover-droplist + click-to-cycle buttons for View Mode, Layout & External Theme Switcher, removed bottom-left card preview, tilted ground-plane 2.5D territories, free node drag auto-save, and single-node hover lift vs selection-only chain highlight
   assert.ok(html.includes('id="view-mode-dropdown-wrap"'));
@@ -9938,11 +9951,14 @@ test("left ribbon tab titles carry bare translated labels without parenthetical 
     else process.env.TZ = previousTz;
   }
 
-  const workspaceSyncSrc = readFileSync(new URL("./workbench/workspaceSync.ts", import.meta.url), "utf8");
-  assert.match(workspaceSyncSrc, /formatMutationDateTime\(m\.created_at\)/);
-  assert.match(workspaceSyncSrc, /class="mut-time"/);
-  assert.match(workspaceSyncSrc, /classifyMutationOperation\(m,\s*wb\.currentLang\)/);
-  assert.match(workspaceSyncSrc, /class="mut-op-icon"/);
+  const mutationsIslandSrc = readFileSync(
+    new URL("./workbench/ui/SidebarMutationsIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(mutationsIslandSrc, /formatMutationDateTime\(m\.created_at\)/);
+  assert.match(mutationsIslandSrc, /className="mut-time"/);
+  assert.match(mutationsIslandSrc, /classifyMutationOperation\(m,\s*lang\)/);
+  assert.match(mutationsIslandSrc, /className="mut-op-icon"/);
 });
 
 test("classifyMutationOperation identifies every mutation kind and formatMutationHumanSummary localizes host summaries", async () => {

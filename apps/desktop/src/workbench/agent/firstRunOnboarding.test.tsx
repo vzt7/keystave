@@ -1,10 +1,12 @@
-// First-run guided Agent setup model & DOM flow tests (`#ks-first-run-onboarding`).
-import { readFileSync } from "node:fs";
-import path from "node:path";
+// First-run guided Agent setup model & React Island flow tests (`#ks-first-run-onboarding`).
+import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { AgentEnvironmentProbe, RuntimeSnapshot } from "../core/types.ts";
+import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
 import { applyLanguage } from "../language.ts";
+import { FirstRunOnboardingIsland } from "../ui/FirstRunOnboardingIsland.tsx";
 import {
   dismissFirstRunOnboarding,
   maybeAutoOpenFirstRunOnboarding,
@@ -23,11 +25,7 @@ import {
   writeFirstRunOnboardingState,
 } from "./firstRunOnboardingModel.ts";
 
-const INDEX_HTML = readFileSync(path.resolve(__dirname, "../../../index.html"), "utf8");
-const BODY_HTML = INDEX_HTML.slice(
-  INDEX_HTML.indexOf("<body>") + "<body>".length,
-  INDEX_HTML.lastIndexOf("<script"),
-);
+let unmountRoot: (() => void) | null = null;
 
 interface DispatchCall {
   command: string;
@@ -171,13 +169,24 @@ beforeEach(() => {
     ],
     project_rule_files: [],
   };
-  document.body.innerHTML = BODY_HTML;
+  document.body.replaceChildren();
+  const rootEl = document.createElement("div");
+  rootEl.id = HUD_ROOT_ID;
+  rootEl.hidden = true;
+  document.body.append(rootEl);
+
   window.localStorage.clear();
   resetFirstRunOnboardingRuntimeForTest();
-  wb.SNAP = makeFreshSnapshot();
+  const freshSnap = makeFreshSnapshot();
+  wb.SNAP = freshSnap;
   wb.currentLang = "zh";
   wb.agentEnvProbe = null;
   wb.agentEnvProbeProjectRoot = null;
+  hudStore.getState().setSnapshot(freshSnap);
+  hudStore.getState().setLang("zh");
+
+  const root = renderRootSync(rootEl, <FirstRunOnboardingIsland />);
+  unmountRoot = () => root.unmount();
 
   (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
     core: {
@@ -233,6 +242,7 @@ beforeEach(() => {
               },
             });
             wb.SNAP = nextSnap;
+            hudStore.getState().setSnapshot(nextSnap);
             return { snapshot: nextSnap, result: null, error: null };
           }
           if (command === "set_agent_permission") {
@@ -241,6 +251,7 @@ beforeEach(() => {
               agent_permission: String(payload.level ?? "confirm_risky"),
             });
             wb.SNAP = nextSnap;
+            hudStore.getState().setSnapshot(nextSnap);
             return { snapshot: nextSnap, result: null, error: null };
           }
           if (command === "set_mcp_permission") {
@@ -249,6 +260,7 @@ beforeEach(() => {
               mcp_permission: String(payload.level ?? "allow_writes"),
             });
             wb.SNAP = nextSnap;
+            hudStore.getState().setSnapshot(nextSnap);
             return { snapshot: nextSnap, result: null, error: null };
           }
           if (command === "dispatch_builtin_mcp_rpc") {
@@ -269,6 +281,10 @@ beforeEach(() => {
 afterEach(() => {
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   resetFirstRunOnboardingRuntimeForTest();
+  unmountRoot?.();
+  unmountRoot = null;
+  cleanup();
+  document.body.replaceChildren();
 });
 
 test("pure first-run onboarding gating, storage, recommendations, and validation", () => {
@@ -391,7 +407,9 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
 test("auto-opens on fresh install and can be skipped and reopened manually", async () => {
   wireFirstRunOnboarding();
   const snap = makeFreshSnapshot();
-  maybeAutoOpenFirstRunOnboarding(snap);
+  act(() => {
+    maybeAutoOpenFirstRunOnboarding(snap);
+  });
 
   const overlay = byId("ks-first-run-onboarding");
   expect(overlay.getAttribute("data-onboarding-layout")).toBe("fullscreen-editorial");
@@ -407,7 +425,7 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   });
 
   // Skip via topbar skip button -> triggers exit dissolve immediately, then hides after 200ms.
-  byId("onboarding-skip-btn").click();
+  fireEvent.click(byId("onboarding-skip-btn"));
   expect(overlay.getAttribute("data-open")).toBe("false");
   expect(overlay.getAttribute("data-closing")).toBe("true");
   expect(readFirstRunOnboardingState()?.status).toBe("skipped");
@@ -417,15 +435,25 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   });
 
   // Re-evaluating snapshot does not auto-reopen.
-  maybeAutoOpenFirstRunOnboarding(snap);
+  act(() => {
+    maybeAutoOpenFirstRunOnboarding(snap);
+  });
   expect(overlay.hidden).toBe(true);
 
   // Manual open works even after skipping; reopening mid-close cancels pending hide timer.
-  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
   expect(overlay.hidden).toBe(false);
-  expect(dismissFirstRunOnboarding()).toBe(true);
+  let dismissed = false;
+  act(() => {
+    dismissed = dismissFirstRunOnboarding();
+  });
+  expect(dismissed).toBe(true);
   expect(overlay.getAttribute("data-open")).toBe("false");
-  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
   expect(overlay.hidden).toBe(false);
   expect(overlay.hasAttribute("data-closing")).toBe(false);
   await new Promise((r) => setTimeout(r, 230));
@@ -442,10 +470,12 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
     onOpenCreateProject,
   });
 
-  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
   // Choose Built-in track explicitly -> Continue
-  document.querySelector<HTMLElement>('[data-onboarding-track="builtin"]')?.click();
-  byId("onboarding-step1-next-btn").click();
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="builtin"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
 
   const overlay = byId("ks-first-run-onboarding");
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
@@ -453,17 +483,17 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   expect(byId("onboarding-step-counter").textContent).toBe("02 / 03");
 
   // Navigating back flips direction to "backward", then forward flips back to "forward".
-  byId("onboarding-step2-back-btn").click();
+  fireEvent.click(byId("onboarding-step2-back-btn"));
   expect(overlay.getAttribute("data-onboarding-step")).toBe("mode");
   expect(overlay.getAttribute("data-onboarding-dir")).toBe("backward");
-  byId("onboarding-step1-next-btn").click();
+  fireEvent.click(byId("onboarding-step1-next-btn"));
   expect(overlay.getAttribute("data-onboarding-dir")).toBe("forward");
 
   // Select DeepSeek preset -> updates live topology readout & blocks save without API key.
-  document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')?.click();
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
   expect(byId<HTMLInputElement>("onboarding-byok-baseurl").value).toBe("https://api.deepseek.com/v1");
   expect(byId("onboarding-topo-builtin-meta").textContent).toBe("deepseek-chat");
-  byId("onboarding-step2-primary-btn").click();
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
   expect(byId("onboarding-byok-status").getAttribute("data-state")).toBe("error");
 
@@ -471,17 +501,17 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   const apiKeyEl = byId<HTMLInputElement>("onboarding-byok-apikey");
   const eyeBtn = byId("onboarding-apikey-toggle-btn");
   expect(apiKeyEl.type).toBe("password");
-  eyeBtn.click();
+  fireEvent.click(eyeBtn);
   expect(apiKeyEl.type).toBe("text");
   expect(eyeBtn.getAttribute("aria-pressed")).toBe("true");
-  eyeBtn.click();
+  fireEvent.click(eyeBtn);
   expect(apiKeyEl.type).toBe("password");
 
   // Enter API key + choose confirm_writes permission -> save sends IPC, clears input, advances to ready.
-  apiKeyEl.value = "sk-deepseek-secret-1234";
-  document.querySelector<HTMLElement>('[data-onboarding-agent-perm="confirm_writes"]')?.click();
+  fireEvent.change(apiKeyEl, { target: { value: "sk-deepseek-secret-1234" } });
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-agent-perm="confirm_writes"]')!);
   expect(byId("onboarding-topo-perm-meta").textContent).toContain("写入前确认");
-  byId("onboarding-step2-primary-btn").click();
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await vi.waitFor(() => {
     expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
@@ -506,13 +536,13 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   expect(byId<HTMLInputElement>("onboarding-byok-apikey").value).toBe("");
 
   // Toggle language live -> switches to EN including aside editorial copy.
-  byId("onboarding-lang-toggle-btn").click();
+  fireEvent.click(byId("onboarding-lang-toggle-btn"));
   expect(wb.currentLang).toBe("en");
   expect(byId("onboarding-lang-toggle-btn").textContent).toBe("中文");
   expect(byId("onboarding-aside-headline").textContent).toBe("Your local reasoning engine is armed");
 
   // Finish & open project button persists completed (without secrets) and closes immediately to open modal.
-  byId("onboarding-finish-open-project-btn").click();
+  fireEvent.click(byId("onboarding-finish-open-project-btn"));
   expect(overlay.hidden).toBe(true);
   expect(readFirstRunOnboardingState()?.status).toBe("completed");
   expect(window.localStorage.getItem(FIRST_RUN_ONBOARDING_STORAGE_KEY)).not.toContain("sk-deepseek");
@@ -527,7 +557,9 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   });
 
   wireFirstRunOnboarding();
-  openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
 
   await vi.waitFor(() => {
     expect(
@@ -537,13 +569,13 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
     ).toBe("true");
   });
 
-  document.querySelector<HTMLElement>('[data-onboarding-track="both"]')?.click();
-  byId("onboarding-step1-next-btn").click();
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="both"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
   expect(byId("onboarding-config-subtabs").hidden).toBe(false);
 
   // Built-in local Ollama saves without API key and switches subtab to MCP.
-  document.querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')?.click();
-  byId("onboarding-step2-primary-btn").click();
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')!);
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await vi.waitFor(() => {
     expect(byId("onboarding-config-subtabs").getAttribute("data-active-onb-subtab")).toBe("mcp");
@@ -551,22 +583,22 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   expect(byId("onboarding-mcp-panel").hidden).toBe(false);
 
   // Switch client tab to Cursor, update topology readout, copy snippet, run self-check, pick confirm_writes.
-  document.querySelector<HTMLElement>('[data-onboarding-mcp-client="cursor"]')?.click();
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="cursor"]')!);
   expect(byId("onboarding-topo-mcp-meta").textContent).toBe("Cursor");
   expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
-  byId("onboarding-copy-mcp-btn").click();
+  fireEvent.click(byId("onboarding-copy-mcp-btn"));
   await vi.waitFor(() => {
     expect(writeText).toHaveBeenCalledTimes(1);
   });
 
-  byId("onboarding-mcp-selfcheck-btn").click();
+  fireEvent.click(byId("onboarding-mcp-selfcheck-btn"));
   await vi.waitFor(() => {
     expect(byId("onboarding-mcp-status").getAttribute("data-state")).toBe("ok");
   });
   expect(byId("onboarding-visual-stage").getAttribute("data-mcp-ready")).toBe("true");
 
-  document.querySelector<HTMLElement>('[data-onboarding-mcp-perm="confirm_writes"]')?.click();
-  byId("onboarding-step2-primary-btn").click();
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-perm="confirm_writes"]')!);
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await vi.waitFor(() => {
     expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");

@@ -11338,18 +11338,30 @@ test("WorkbenchState partitions every field into exactly one domain view with li
   assert.equal(fresh.agentUnreadActivity, 3);
 });
 
-test("first-run guided Agent setup fullscreen page contracts hold across index.html, CSS, and pure model", async () => {
-  assert.ok(INDEX_HTML.includes('id="ks-first-run-onboarding"'));
-  assert.ok(INDEX_HTML.includes('data-onboarding-layout="fullscreen-editorial"'));
-  assert.ok(INDEX_HTML.includes('id="onboarding-skip-btn"'));
-  assert.ok(INDEX_HTML.includes('id="onboarding-step1-skip-btn"'));
-  assert.ok(INDEX_HTML.includes('id="onboarding-step2-skip-btn"'));
-  assert.ok(INDEX_HTML.includes('id="onboarding-visual-stage"'));
-  assert.ok(INDEX_HTML.includes('id="onboarding-apikey-toggle-btn"'));
+test("first-run guided Agent setup fullscreen page contracts hold across island markup, CSS, and pure model", async () => {
+  assert.ok(
+    !INDEX_HTML.includes('id="ks-first-run-onboarding"'),
+    "Single markup source (PIT-02): #ks-first-run-onboarding lives only in FirstRunOnboardingIsland.tsx",
+  );
+  const onboardingIslandMarkup = readFileSync(
+    new URL("./workbench/ui/FirstRunOnboardingIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(onboardingIslandMarkup.includes('id="ks-first-run-onboarding"'));
+  assert.ok(onboardingIslandMarkup.includes('data-onboarding-layout="fullscreen-editorial"'));
+  assert.ok(onboardingIslandMarkup.includes('id="onboarding-skip-btn"'));
+  assert.ok(onboardingIslandMarkup.includes('id="onboarding-step1-skip-btn"'));
+  assert.ok(onboardingIslandMarkup.includes('id="onboarding-step2-skip-btn"'));
+  assert.ok(onboardingIslandMarkup.includes('id="onboarding-visual-stage"'));
+  assert.ok(onboardingIslandMarkup.includes('id="onboarding-apikey-toggle-btn"'));
   assert.ok(INDEX_HTML.includes('id="empty-workspace-agent-setup-btn"'));
   assert.ok(INDEX_HTML.includes('id="settings-open-onboarding-btn"'));
-  assert.ok(INDEX_HTML.includes('data-onboarding-copy-mcp="true"'));
-  assert.equal(INDEX_HTML.includes("ks-onb-sheet"), false, "fullscreen onboarding uses a frameless split stage, not a modal sheet card");
+  assert.ok(onboardingIslandMarkup.includes('data-onboarding-copy-mcp="true"'));
+  assert.equal(
+    onboardingIslandMarkup.includes("ks-onb-sheet"),
+    false,
+    "fullscreen onboarding uses a frameless split stage, not a modal sheet card",
+  );
   assert.equal(
     INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length,
     2,

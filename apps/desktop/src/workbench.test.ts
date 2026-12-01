@@ -4290,15 +4290,18 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
   } = await import("./workbench/settings/themeDraftModel.ts");
   const { listModuleParamSpecs } = await import("./workbench/canvas/theme/moduleParams.ts");
 
-  // 1. PIT-02: the gallery cards for the built-ins and every panel field are static in index.html
-  const cardIds = [...INDEX_HTML.matchAll(/data-theme-card="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(
-    cardIds,
-    listCanvasThemes()
-      .filter((theme) => theme.source === "builtin")
-      .map((theme) => theme.id),
+  // 1. PIT-02: #settings-canvas-theme-group is an empty island host in index.html; gallery cards and customize fields live only in SettingsCanvasThemeIsland.tsx
+  assert.ok(INDEX_HTML.includes('id="settings-canvas-theme-group"'));
+  assert.equal(
+    INDEX_HTML.includes('id="canvas-theme-customize"'),
+    false,
+    "Single markup source (PIT-02): #canvas-theme-customize lives only in SettingsCanvasThemeIsland.tsx",
   );
-  assert.ok(INDEX_HTML.includes('id="canvas-theme-gallery-custom"'));
+  const themeIslandMarkup = readFileSync(
+    new URL("./workbench/ui/SettingsCanvasThemeIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(themeIslandMarkup.includes('id="canvas-theme-gallery-custom"'));
   for (const id of [
     "theme-gallery-new-btn",
     "canvas-theme-action-bar",
@@ -4323,7 +4326,6 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
     "theme-custom-save",
     "theme-custom-save-label",
     "theme-custom-status",
-    "theme-param-row-template",
     "theme-custom-manage",
     "theme-custom-rename-btn",
     "theme-custom-new-id",
@@ -4331,26 +4333,26 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
     "theme-custom-delete-btn",
     "theme-custom-delete-confirm",
   ]) {
-    assert.ok(INDEX_HTML.includes(`id="${id}"`), `${id} is in index.html`);
+    assert.ok(!INDEX_HTML.includes(`id="${id}"`), `Single markup source (PIT-02): #${id} removed from index.html`);
+    assert.ok(themeIslandMarkup.includes(`id="${id}"`), `${id} is in SettingsCanvasThemeIsland.tsx`);
   }
-  const moduleSlots = [...INDEX_HTML.matchAll(/data-theme-module="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(moduleSlots, [...CUSTOMIZABLE_THEME_MODULES]);
-  const tokenInputs = [...INDEX_HTML.matchAll(/data-theme-token="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(tokenInputs, ["accent.primary", "canvas.ground", "surface.card"]);
   const ids = [...INDEX_HTML.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(
     ids.filter((id, i) => ids.indexOf(id) !== i),
     [],
     "element ids in index.html are unique",
   );
-  const numberInputs = [...INDEX_HTML.matchAll(/data-theme-number-token="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(numberInputs, CUSTOMIZABLE_NUMBER_TOKENS.map(([token]) => token));
-  // One static param group per slot that takes params; the rows come from the template, not new markup
-  const paramGroups = [...INDEX_HTML.matchAll(/data-theme-params="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(
-    paramGroups,
-    CUSTOMIZABLE_THEME_MODULES.filter((slot) => listModuleParamSpecs(slot, getCanvasTheme("cosmos").modules[slot]).length > 0),
-  );
+  for (const slot of CUSTOMIZABLE_THEME_MODULES) {
+    assert.ok(themeIslandMarkup.includes(`slot: "${slot}"`), `module slot ${slot} present`);
+  }
+  for (const [token] of CUSTOMIZABLE_NUMBER_TOKENS) {
+    assert.ok(themeIslandMarkup.includes(`token: "${token}"`), `number token ${token} present`);
+  }
+  for (const slot of CUSTOMIZABLE_THEME_MODULES.filter(
+    (s) => listModuleParamSpecs(s, getCanvasTheme("cosmos").modules[s]).length > 0,
+  )) {
+    assert.ok(themeIslandMarkup.includes(`{ slot: "${slot}"`), `param group ${slot} present`);
+  }
 
   // 2. The draft extends the base theme with only what changed
   const cosmos = getCanvasTheme("cosmos");

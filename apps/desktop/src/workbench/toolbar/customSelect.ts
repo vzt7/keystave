@@ -233,15 +233,6 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     "settings-layout-select",
     "settings-edge-intensity-select",
     "settings-territory-padding-select",
-    "theme-custom-base",
-    "theme-custom-backdrop3d",
-    "theme-custom-territory3d",
-    "theme-custom-sculpture3d",
-    "theme-custom-edge",
-    "theme-custom-territory-props",
-    "theme-custom-mesh-family",
-    "theme-custom-backdrop2d",
-    "theme-custom-card-style",
   ];
 
   for (const id of selectIds) {

@@ -64,7 +64,6 @@ import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireLanguageSelect, wireSettingsModal } from "./workbench/settings/settingsControls.ts";
 import { openSettingsModalAtTab } from "./workbench/settings/settingsModal.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
-import { wireCanvasThemeSettings } from "./workbench/settings/themeSettings.ts";
 import {
   initLeftSidebarAndRibbonInteractions,
   loadSidebarStateFromStorage,
@@ -749,7 +748,6 @@ function mountPanels(): void {
 function wireHudControls(): void {
   wireSettingsModal();
   wireAppUpdater();
-  wireCanvasThemeSettings();
   wireLanguageSelect();
   wireToolbarControls();
   wireCreateProjectModal();

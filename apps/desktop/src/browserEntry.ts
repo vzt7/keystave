@@ -54,7 +54,7 @@ import { loadRightDrawerStateFromStorage } from "./workbench/drawer/rightDrawer.
 import { initCodeMirrorEditor } from "./workbench/editor/codeMirrorSetup.ts";
 import { wireCreateDocModal } from "./workbench/editor/createDocModal.ts";
 import { initPureDocumentDrawerInteractions } from "./workbench/editor/documentDrawer.ts";
-import { openNodeInspectorModal, wireNodeInspectorModal } from "./workbench/editor/nodeInspectorModal.ts";
+import { openNodeInspectorModal } from "./workbench/editor/nodeInspectorModal.ts";
 import { wireGlobalShortcuts, wireOutsideClickDismissal } from "./workbench/globalInput.ts";
 import { applyLanguage } from "./workbench/language.ts";
 import { wireProjectOverviewToggle } from "./workbench/overview/overviewControls.ts";
@@ -762,7 +762,6 @@ function wireHudControls(): void {
   wireCanvasToolbarFit();
   wireMutationDiffControls();
   wireWhatIfDockControls();
-  wireNodeInspectorModal();
   wireModalBackdrops();
   wireCreateDocModal();
   wireOpenCmdKButton();

@@ -11006,10 +11006,18 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
 
 test("Slice 2 structured inspector actions, modal markup, and what-if baseline_changed guards", async () => {
   const { resolveStructuredInspectorActions } = await import("./index.ts");
-  assert.ok(INDEX_HTML.includes('id="node-inspector-modal"'));
-  assert.ok(INDEX_HTML.includes('id="node-inspector-edges-list"'));
-  assert.ok(INDEX_HTML.includes('id="node-inspector-delete-btn"'));
-  assert.ok(INDEX_HTML.includes('id="node-inspector-promote-btn"'));
+  assert.ok(
+    !INDEX_HTML.includes('id="node-inspector-modal"'),
+    "Single markup source (PIT-02): #node-inspector-modal lives only in NodeInspectorDialog.tsx",
+  );
+  const nodeInspectorMarkup = readFileSync(
+    new URL("./workbench/ui/NodeInspectorDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(nodeInspectorMarkup.includes('id="node-inspector-modal"'));
+  assert.ok(nodeInspectorMarkup.includes('id="node-inspector-edges-list"'));
+  assert.ok(nodeInspectorMarkup.includes('id="node-inspector-delete-btn"'));
+  assert.ok(nodeInspectorMarkup.includes('id="node-inspector-promote-btn"'));
 
   const baseNode = {
     node_id: "g-01",

@@ -7,6 +7,7 @@ import {
   type ActionConfirmModalState,
   createInitialActionConfirmModalState,
 } from "./hudModels.ts";
+import type { OpenNodeInspectorOptions } from "./hooks.ts";
 import type { ProjectDirectoryInspection } from "./types.ts";
 
 export interface CreateDocDialogState {
@@ -42,6 +43,22 @@ export interface RelocateProjectDialogState {
   seq: number;
 }
 
+export interface NodeInspectorDialogState {
+  open: boolean;
+  mode: OpenNodeInspectorOptions["mode"];
+  nodeId: string;
+  caseId: string;
+  branchId: string;
+  seq: number;
+}
+
+export interface OpenNodeInspectorDialogInput {
+  mode: OpenNodeInspectorOptions["mode"];
+  nodeId?: string;
+  caseId: string;
+  branchId: string;
+}
+
 export interface OpenWhatIfStepDialogInput {
   branchId: string;
   editNodeId?: string;
@@ -57,6 +74,7 @@ export interface DialogStoreState {
   whatIfStep: WhatIfStepDialogState;
   createProject: CreateProjectDialogState;
   relocateProject: RelocateProjectDialogState;
+  nodeInspector: NodeInspectorDialogState;
 
   setActionConfirm(
     state: ActionConfirmModalState,
@@ -79,6 +97,9 @@ export interface DialogStoreState {
 
   openRelocateProject(projectId: string): void;
   closeRelocateProject(): void;
+
+  openNodeInspector(input: OpenNodeInspectorDialogInput): void;
+  closeNodeInspector(): void;
 
   hasOpenDialog(): boolean;
   closeAll(): boolean;
@@ -108,6 +129,14 @@ const INITIAL_RELOCATE_PROJECT: RelocateProjectDialogState = {
   projectId: null,
   seq: 0,
 };
+const INITIAL_NODE_INSPECTOR: NodeInspectorDialogState = {
+  open: false,
+  mode: "create",
+  nodeId: "",
+  caseId: "",
+  branchId: "main",
+  seq: 0,
+};
 
 export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   actionConfirm: createInitialActionConfirmModalState(),
@@ -117,6 +146,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   whatIfStep: INITIAL_WHATIF_STEP,
   createProject: INITIAL_CREATE_PROJECT,
   relocateProject: INITIAL_RELOCATE_PROJECT,
+  nodeInspector: INITIAL_NODE_INSPECTOR,
 
   setActionConfirm: (state, callback) =>
     set({
@@ -213,6 +243,25 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
         : prev,
     ),
 
+  openNodeInspector: (input) =>
+    set((prev) => ({
+      nodeInspector: {
+        open: true,
+        mode: input.mode,
+        nodeId: input.nodeId ?? "",
+        caseId: input.caseId,
+        branchId: input.branchId,
+        seq: prev.nodeInspector.seq + 1,
+      },
+    })),
+
+  closeNodeInspector: () =>
+    set((prev) =>
+      prev.nodeInspector.open
+        ? { nodeInspector: { ...prev.nodeInspector, open: false } }
+        : prev,
+    ),
+
   hasOpenDialog: () => {
     const s = get();
     return (
@@ -221,7 +270,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.createWhatIf.open ||
       s.whatIfStep.open ||
       s.createProject.open ||
-      s.relocateProject.open
+      s.relocateProject.open ||
+      s.nodeInspector.open
     );
   },
 
@@ -234,7 +284,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.createWhatIf.open ||
       s.whatIfStep.open ||
       s.createProject.open ||
-      s.relocateProject.open;
+      s.relocateProject.open ||
+      s.nodeInspector.open;
     if (!hadAny) return false;
     set({
       actionConfirm: createInitialActionConfirmModalState(),
@@ -244,6 +295,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       whatIfStep: { ...s.whatIfStep, open: false },
       createProject: { ...s.createProject, open: false, inspection: null },
       relocateProject: { ...s.relocateProject, open: false, projectId: null },
+      nodeInspector: { ...s.nodeInspector, open: false },
     });
     return true;
   },

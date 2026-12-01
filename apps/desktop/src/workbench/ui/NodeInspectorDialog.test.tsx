@@ -1,0 +1,339 @@
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { HUD_PORTAL_ID } from "#lib/portal";
+import { localDateString } from "../../lib/localDate.ts";
+import { getBuiltinModeSchema, listModeCompletionKinds } from "../../modeCatalog.ts";
+import { hudStore } from "../core/hudStore.ts";
+import { closeAllKsModals, isModalOpen } from "../core/modals.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { openNodeInspectorModal } from "../editor/nodeInspectorModal.ts";
+import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
+import { ActionConfirmDialog } from "./ActionConfirmDialog.tsx";
+import { NodeInspectorDialog } from "./NodeInspectorDialog.tsx";
+
+interface DispatchCall {
+  command: string;
+  payload: Record<string, unknown>;
+}
+
+const calls: DispatchCall[] = [];
+let portal: HTMLElement;
+let rootEl: HTMLElement;
+let unmountRoot: (() => void) | null = null;
+
+function makeSnapshot(opts?: { readOnlyNewerFormat?: boolean }): RuntimeSnapshot {
+  return {
+    active_project_id: "proj-ni",
+    active_branch_id: "main",
+    active_theme_id: "studio",
+    active_dimension: "2d",
+    active_file_path: "cases/case-alpha.md",
+    active_file_content: [
+      "# Case Alpha",
+      "- [fact] #fa-101 @2026-07-01 Base fact",
+      "- [decision] #de-201 @2026-07-02 folded Active decision",
+    ].join("\n"),
+    read_only_newer_format: Boolean(opts?.readOnlyNewerFormat),
+    projects: [{ project_id: "proj-ni", name: "Inspector Lab" }],
+    vault_files: [
+      { id: "case-alpha", kind: "case", rel_path: "cases/case-alpha.md", title: "Case Alpha" },
+    ],
+    entity_names: ["Vendor A", "Team B"],
+    overview: {
+      active_mode: "decision_os",
+      branches: ["main"],
+      what_if_details: [],
+      recent_mutations: [],
+    },
+    active_mode_schema: getBuiltinModeSchema("decision_os"),
+    scene: {
+      nodes: [
+        {
+          node_id: "#fa-101",
+          branch_id: "main",
+          case_id: "case-alpha",
+          tier: "case",
+          kind: "fact",
+          class: "evidence",
+          maturity: "settled",
+          status: "active",
+          event_time: "2026-07-01",
+          content: "Base fact",
+          line_number: 2,
+          sources: [],
+          pos_2d: { x: 0, y: 0, z: 0 },
+          pos_2_5d: { x: 0, y: 0, z: 0 },
+          pos_3d: { x: 0, y: 0, z: 0 },
+        },
+        {
+          node_id: "#de-201",
+          branch_id: "main",
+          case_id: "case-alpha",
+          tier: "case",
+          kind: "decision",
+          class: "decision",
+          maturity: "working",
+          status: "active",
+          event_time: "2026-07-02",
+          content: "Active decision",
+          line_number: 3,
+          sources: ['sources/notes.md#L1-L4 "Memo"'],
+          pos_2d: { x: 100, y: 0, z: 0 },
+          pos_2_5d: { x: 100, y: 0, z: 0 },
+          pos_3d: { x: 100, y: 0, z: 0 },
+        },
+        {
+          node_id: "#ou-301",
+          branch_id: "main",
+          case_id: "case-alpha",
+          tier: "case",
+          kind: "outcome",
+          class: "outcome",
+          maturity: "draft",
+          status: "active",
+          event_time: "2026-07-03",
+          content: "Projected outcome",
+          line_number: 4,
+          sources: [],
+          pos_2d: { x: 200, y: 0, z: 0 },
+          pos_2_5d: { x: 200, y: 0, z: 0 },
+          pos_3d: { x: 200, y: 0, z: 0 },
+        },
+      ],
+      edges: [
+        {
+          source_id: "#fa-101",
+          target_id: "#de-201",
+          relation: "causes",
+          branch_id: "main",
+        },
+        {
+          source_id: "#de-201",
+          target_id: "#ou-301",
+          relation: "falsifies",
+          branch_id: "main",
+        },
+      ],
+      entity_ribbons: [
+        {
+          entity_name: "Vendor A",
+          node_ids: ["#de-201"],
+        },
+      ],
+    },
+  } as unknown as RuntimeSnapshot;
+}
+
+beforeAll(() => {
+  (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (_cmd: string, args: DispatchCall) => {
+        calls.push({ command: args.command, payload: args.payload });
+        return { snapshot_omitted: true };
+      },
+    },
+  };
+});
+
+afterAll(() => {
+  delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+});
+
+beforeEach(() => {
+  calls.length = 0;
+  portal = document.createElement("div");
+  portal.id = HUD_PORTAL_ID;
+  document.body.append(portal);
+
+  rootEl = document.createElement("div");
+  rootEl.id = HUD_ROOT_ID;
+  rootEl.hidden = true;
+  document.body.append(rootEl);
+
+  const root = renderRootSync(
+    rootEl,
+    <>
+      <NodeInspectorDialog />
+      <ActionConfirmDialog />
+    </>,
+  );
+  unmountRoot = () => root.unmount();
+});
+
+afterEach(() => {
+  closeAllKsModals();
+  unmountRoot?.();
+  unmountRoot = null;
+  cleanup();
+  document.body.replaceChildren();
+});
+
+test("NodeInspectorDialog creates structured nodes with local date, edges, entities, sources, and folded state", async () => {
+  const snap = makeSnapshot();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  act(() => {
+    openNodeInspectorModal({ mode: "create", caseId: "case-alpha" });
+  });
+
+  const modal = portal.querySelector<HTMLElement>("#node-inspector-modal");
+  expect(modal).not.toBeNull();
+  expect(modal?.dataset.nodeInspectorDialog).toBe("true");
+  expect(isModalOpen()).toBe(true);
+
+  const idInput = document.getElementById("node-inspector-id") as HTMLInputElement;
+  expect(idInput.readOnly).toBe(false);
+  expect(idInput.value).toMatch(/^[a-z0-9]+-\d+$/);
+  expect(idInput.value).not.toBe("fa-101");
+
+  const dateInput = document.getElementById("node-inspector-date") as HTMLInputElement;
+  expect(dateInput.value).toBe(localDateString());
+
+  expect(document.getElementById("node-inspector-delete-btn")).toBeNull();
+  expect(document.getElementById("node-inspector-promote-btn")).toBeNull();
+
+  // Add first candidate edge (#fa-101 via causes)
+  fireEvent.click(document.getElementById("node-inspector-edge-add-btn") as HTMLButtonElement);
+  expect(
+    portal.querySelectorAll('#node-inspector-edges-list [data-edge-chip="true"]').length,
+  ).toBe(1);
+
+  fireEvent.change(document.getElementById("node-inspector-entities") as HTMLInputElement, {
+    target: { value: "@Vendor A, Team B" },
+  });
+  fireEvent.change(document.getElementById("node-inspector-content") as HTMLTextAreaElement, {
+    target: { value: "Verify supplier contingency reserve" },
+  });
+  fireEvent.change(document.getElementById("node-inspector-sources") as HTMLTextAreaElement, {
+    target: { value: '- @source: sources/audit.md#L2-L8 "Audit"' },
+  });
+  fireEvent.click(document.getElementById("node-inspector-folded") as HTMLButtonElement);
+  fireEvent.submit(document.getElementById("node-inspector-form") as HTMLFormElement);
+
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "upsert_structured_node")).toBe(true);
+  });
+  const call = calls.find((c) => c.command === "upsert_structured_node");
+  const expectedDefaultKind = listModeCompletionKinds(snap.active_mode_schema)[0]?.tag ?? "fact";
+  expect(call?.payload).toEqual({
+    case_id: "case-alpha",
+    branch_id: "main",
+    node: {
+      id: idInput.value,
+      kind: expectedDefaultKind,
+      maturity: "working",
+      event_time: localDateString(),
+      is_folded: true,
+      entities: ["Vendor", "A", "Team", "B"],
+      sources: ['sources/audit.md#L2-L8 "Audit"'],
+      content: "Verify supplier contingency reserve",
+      causes: ["#fa-101"],
+      supports: [],
+      depends_on: [],
+      links: [],
+      falsifies: [],
+      supersedes: [],
+    },
+  });
+  expect(isModalOpen()).toBe(false);
+});
+
+test("NodeInspectorDialog edit mode reconstructs edges and layers delete/promote confirmations cleanly", async () => {
+  const snap = makeSnapshot();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  act(() => {
+    openNodeInspectorModal({ mode: "edit", nodeId: "#de-201", caseId: "case-alpha" });
+  });
+
+  const idInput = document.getElementById("node-inspector-id") as HTMLInputElement;
+  expect(idInput.readOnly).toBe(true);
+  expect(idInput.value).toBe("de-201");
+  expect((document.getElementById("node-inspector-entities") as HTMLInputElement).value).toBe(
+    "Vendor A",
+  );
+  expect((document.getElementById("node-inspector-content") as HTMLTextAreaElement).value).toBe(
+    "Active decision",
+  );
+  expect((document.getElementById("node-inspector-folded") as HTMLInputElement).checked).toBe(
+    true,
+  );
+  expect(
+    portal.querySelector('[data-slot="switch"]')?.getAttribute("aria-checked"),
+  ).toBe("true");
+
+  // Reconstructed edges: incoming causes (#fa-101) + outgoing falsifies (#ou-301)
+  const chips = Array.from(
+    portal.querySelectorAll<HTMLElement>('#node-inspector-edges-list [data-edge-chip="true"]'),
+  );
+  expect(chips.length).toBe(2);
+  expect(chips.some((c) => c.dataset.edgeNegative === "true" && c.textContent?.includes("#ou-301"))).toBe(true);
+
+  // Removing a chip drops it immediately
+  fireEvent.click(
+    portal.querySelector('[data-remove-edge-idx="0"]') as HTMLButtonElement,
+  );
+  expect(
+    portal.querySelectorAll('#node-inspector-edges-list [data-edge-chip="true"]').length,
+  ).toBe(1);
+
+  // Trigger Delete -> opens ActionConfirmDialog on top; cancelling keeps inspector open
+  fireEvent.click(document.getElementById("node-inspector-delete-btn") as HTMLButtonElement);
+  expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).not.toBeNull();
+  fireEvent.click(document.getElementById("cancel-action-confirm-modal-btn") as HTMLButtonElement);
+  await waitFor(() => {
+    expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).toBeNull();
+  });
+  expect(portal.querySelector("#node-inspector-modal:not([data-closed])")).not.toBeNull();
+
+  // Trigger Promote -> confirming dispatches promote_node_to_principle and closes inspector
+  fireEvent.click(document.getElementById("node-inspector-promote-btn") as HTMLButtonElement);
+  expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).not.toBeNull();
+  fireEvent.click(document.getElementById("submit-action-confirm-modal-btn") as HTMLButtonElement);
+
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "promote_node_to_principle")).toBe(true);
+  });
+  expect(calls.find((c) => c.command === "promote_node_to_principle")?.payload).toEqual({
+    case_id: "case-alpha",
+    node_id: "de-201",
+  });
+  expect(isModalOpen()).toBe(false);
+
+  // Re-open edit and confirm Delete -> dispatches delete_structured_node
+  act(() => {
+    openNodeInspectorModal({ mode: "edit", nodeId: "#de-201", caseId: "case-alpha" });
+  });
+  await waitFor(() => {
+    expect(portal.querySelector("#node-inspector-modal:not([data-closed])")).not.toBeNull();
+  });
+  fireEvent.click(document.getElementById("node-inspector-delete-btn") as HTMLButtonElement);
+  await waitFor(() => {
+    expect(portal.querySelector("#ks-action-confirm-modal:not([data-closed])")).not.toBeNull();
+  });
+  fireEvent.click(document.getElementById("submit-action-confirm-modal-btn") as HTMLButtonElement);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "delete_structured_node")).toBe(true);
+  });
+  expect(calls.find((c) => c.command === "delete_structured_node")?.payload).toEqual({
+    case_id: "case-alpha",
+    node_id: "de-201",
+    branch_id: "main",
+  });
+  expect(isModalOpen()).toBe(false);
+});
+
+test("openNodeInspectorModal refuses to open when project is read_only_newer_format", () => {
+  const snap = makeSnapshot({ readOnlyNewerFormat: true });
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  act(() => {
+    openNodeInspectorModal({ mode: "create", caseId: "case-alpha" });
+  });
+  expect(portal.querySelector("#node-inspector-modal")).toBeNull();
+  expect(isModalOpen()).toBe(false);
+});

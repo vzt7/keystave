@@ -1,0 +1,726 @@
+import { cn } from "cn";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useStore } from "zustand";
+import { Icon } from "#components/icon";
+import { Button } from "#components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "#components/ui/dialog";
+import { Input } from "#components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "#components/ui/select";
+import { Switch } from "#components/ui/switch";
+import { Textarea } from "#components/ui/textarea";
+import { resolveNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
+import { localDateString } from "../../lib/localDate.ts";
+import { listModeCompletionKinds } from "../../modeCatalog.ts";
+import { collectNodeCardEntities } from "../canvas/detailCard/detailCardModel.ts";
+import { dialogStore } from "../core/dialogStore.ts";
+import { showToast } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { callIpc } from "../core/ipc.ts";
+import { openActionConfirmModal } from "../core/modals.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { useHudStore } from "./useHudStore.ts";
+
+type InspectorEdgeRelation =
+  | "causes"
+  | "supports"
+  | "depends_on"
+  | "links"
+  | "falsifies"
+  | "supersedes";
+
+interface DraftEdge {
+  relation: InspectorEdgeRelation;
+  targetId: string;
+}
+
+const EDGE_RELATIONS: readonly InspectorEdgeRelation[] = [
+  "causes",
+  "supports",
+  "depends_on",
+  "links",
+  "falsifies",
+  "supersedes",
+];
+
+const MATURITY_OPTIONS: Array<{ value: string; labelKey: string }> = [
+  { value: "draft", labelKey: "inspector.maturityDraft" },
+  { value: "working", labelKey: "inspector.maturityWorking" },
+  { value: "settled", labelKey: "inspector.maturitySettled" },
+];
+
+function cleanId(raw: string | null | undefined): string {
+  return (raw ?? "").trim().replace(/^#/, "");
+}
+
+function suggestNodeId(kind: string, snap: RuntimeSnapshot | null): string {
+  const prefix = (kind || "n").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 2) || "n";
+  const taken = new Set((snap?.scene.nodes ?? []).map((n) => cleanId(n.node_id)));
+  for (let i = 1; i < 9999; i++) {
+    const candidate = `${prefix}-${String(100 + i)}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${prefix}-${Date.now().toString(36).slice(-4)}`;
+}
+
+function isLineFoldedInActiveFile(
+  activeFileContent: string | undefined,
+  nodeId: string,
+  lineNumber: number | undefined,
+): boolean {
+  const content = activeFileContent ?? "";
+  if (!content || !lineNumber || lineNumber <= 0) return false;
+  const line = content.split("\n")[lineNumber - 1] ?? "";
+  return line.includes(`#${nodeId}`) && /\bfolded\b/i.test(line);
+}
+
+function relationLabel(rel: InspectorEdgeRelation, lang: "zh" | "en"): string {
+  switch (rel) {
+    case "causes":
+      return lang === "zh" ? "<- causes (由对方导致)" : "<- causes";
+    case "supports":
+      return lang === "zh" ? "<- supports (受对方支撑)" : "<- supports";
+    case "depends_on":
+      return lang === "zh" ? "<- depends_on (依赖对方)" : "<- depends_on";
+    case "links":
+      return lang === "zh" ? "-> links (关联对方)" : "-> links";
+    case "falsifies":
+      return lang === "zh" ? "! falsifies (证伪对方)" : "! falsifies";
+    case "supersedes":
+      return lang === "zh" ? "! supersedes (取代对方)" : "! supersedes";
+  }
+}
+
+function reconstructDraftEdges(
+  snap: RuntimeSnapshot | null,
+  origNodeId: string,
+  branchId: string,
+): DraftEdge[] {
+  if (!snap || !origNodeId) return [];
+  const edges: DraftEdge[] = [];
+  const seen = new Set<string>();
+  for (const e of snap.scene.edges ?? []) {
+    const eb = (e.branch_id || "main").trim() || "main";
+    if (eb !== branchId) continue;
+    const src = cleanId(e.source_id);
+    const dst = cleanId(e.target_id);
+    const rel = (e.relation || "links").trim().toLowerCase() as InspectorEdgeRelation;
+    if (dst === origNodeId && (rel === "causes" || rel === "supports")) {
+      const key = `${rel}::${src}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        edges.push({ relation: rel, targetId: src });
+      }
+    } else if (
+      src === origNodeId &&
+      (rel === "depends_on" || rel === "links" || rel === "falsifies" || rel === "supersedes")
+    ) {
+      const key = `${rel}::${dst}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        edges.push({ relation: rel, targetId: dst });
+      }
+    }
+  }
+  return edges;
+}
+
+export function NodeInspectorDialog() {
+  const dialog = useStore(dialogStore, (s) => s.nodeInspector);
+  const actionConfirmOpen = useStore(dialogStore, (s) => s.actionConfirm.isOpen);
+  const storeSnap = useHudStore((s) => s.snapshot);
+  const lang = useHudStore((s) => s.lang);
+  const snap = storeSnap ?? wb.SNAP;
+
+  const branchId = dialog.branchId || "main";
+  const caseId = dialog.caseId;
+  const targetCleanId = cleanId(dialog.nodeId);
+
+  const existingNode = useMemo(() => {
+    if (!dialog.open || !snap || dialog.mode !== "edit" || !targetCleanId) return undefined;
+    return snap.scene.nodes.find(
+      (n) =>
+        cleanId(n.node_id) === targetCleanId &&
+        ((n.branch_id || "main") === branchId || n.branch_id === "main"),
+    );
+  }, [dialog.open, dialog.mode, targetCleanId, branchId, snap]);
+
+  const origNodeId = existingNode ? cleanId(existingNode.node_id) : "";
+  const isEditing = Boolean(existingNode);
+  const canPromote = Boolean(
+    existingNode && branchId === "main" && existingNode.tier !== "principle",
+  );
+
+  const kindOptions = useMemo(() => {
+    const completionKinds = listModeCompletionKinds(snap?.active_mode_schema);
+    const modeId = snap?.active_mode_schema?.id ?? snap?.overview?.active_mode;
+    const opts = completionKinds.map((item) => {
+      const lbl = resolveNodeTypeLabel(item.tag, modeId, lang);
+      return {
+        value: item.tag,
+        label: `${lbl} [${item.tag}]`,
+      };
+    });
+    const existingKind = existingNode?.kind;
+    if (existingKind && !opts.some((o) => o.value === existingKind)) {
+      opts.unshift({
+        value: existingKind,
+        label: `[${existingKind}] (${t("legend.class.unclassified")})`,
+      });
+    }
+    if (opts.length === 0) {
+      opts.push({ value: "fact", label: "fact [fact]" });
+    }
+    return opts;
+  }, [snap, lang, existingNode]);
+
+  const candidateTargets = useMemo(() => {
+    if (!snap) return [] as Array<{ value: string; label: string }>;
+    const seen = new Set<string>();
+    const opts: Array<{ value: string; label: string }> = [];
+    for (const n of snap.scene.nodes ?? []) {
+      if (n.branch_id !== "main" && n.branch_id !== branchId) continue;
+      const nid = cleanId(n.node_id);
+      if (!nid || nid === origNodeId || seen.has(nid)) continue;
+      seen.add(nid);
+      const snippet = n.content.length > 36 ? `${n.content.slice(0, 36)}…` : n.content;
+      opts.push({ value: nid, label: `#${nid} · ${snippet}` });
+    }
+    return opts;
+  }, [snap, branchId, origNodeId]);
+
+  const [nodeIdInput, setNodeIdInput] = useState("");
+  const [kind, setKind] = useState("fact");
+  const [maturity, setMaturity] = useState("working");
+  const [eventDate, setEventDate] = useState("");
+  const [entitiesText, setEntitiesText] = useState("");
+  const [content, setContent] = useState("");
+  const [draftEdges, setDraftEdges] = useState<DraftEdge[]>([]);
+  const [edgeRel, setEdgeRel] = useState<InspectorEdgeRelation>("causes");
+  const [edgeTargetId, setEdgeTargetId] = useState("");
+  const [sourcesText, setSourcesText] = useState("");
+  const [isFolded, setIsFolded] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const contentRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!dialog.open) return;
+    const activeSnap = storeSnap ?? wb.SNAP;
+    const matchedNode =
+      dialog.mode === "edit" && targetCleanId
+        ? activeSnap?.scene.nodes.find(
+            (n) =>
+              cleanId(n.node_id) === targetCleanId &&
+              ((n.branch_id || "main") === branchId || n.branch_id === "main"),
+          )
+        : undefined;
+    const matchedOrigId = matchedNode ? cleanId(matchedNode.node_id) : "";
+    const completionKinds = listModeCompletionKinds(activeSnap?.active_mode_schema);
+    const initialKind = matchedNode?.kind || completionKinds[0]?.tag || "fact";
+
+    setNodeIdInput(matchedNode ? matchedOrigId : suggestNodeId(initialKind, activeSnap));
+    setKind(initialKind);
+    setMaturity(matchedNode?.maturity ?? "working");
+    setEventDate(
+      matchedNode ? (matchedNode.event_time ?? "").slice(0, 10) : localDateString(),
+    );
+    setEntitiesText(
+      matchedNode && activeSnap
+        ? collectNodeCardEntities(activeSnap.scene.entity_ribbons, matchedOrigId).join(", ")
+        : "",
+    );
+    setContent(matchedNode?.content ?? "");
+    setDraftEdges(
+      matchedNode ? reconstructDraftEdges(activeSnap, matchedOrigId, branchId) : [],
+    );
+    setEdgeRel("causes");
+
+    let firstCandidate = "";
+    for (const n of activeSnap?.scene.nodes ?? []) {
+      if (n.branch_id !== "main" && n.branch_id !== branchId) continue;
+      const nid = cleanId(n.node_id);
+      if (nid && nid !== matchedOrigId) {
+        firstCandidate = nid;
+        break;
+      }
+    }
+    setEdgeTargetId(firstCandidate);
+    setSourcesText(matchedNode ? (matchedNode.sources ?? []).join("\n") : "");
+    setIsFolded(
+      matchedNode
+        ? isLineFoldedInActiveFile(
+            activeSnap?.active_file_content,
+            matchedOrigId,
+            matchedNode.line_number,
+          )
+        : false,
+    );
+    setSubmitting(false);
+
+    const raf = requestAnimationFrame(() => {
+      contentRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [dialog.open, dialog.seq]);
+
+  const scopeLabel = branchId === "main" ? `cases/${caseId}.md` : `${branchId} · ${caseId}`;
+  const selectedKindLabel =
+    kindOptions.find((o) => o.value === kind)?.label ?? `[${kind}]`;
+  const selectedMaturityLabel = t(
+    MATURITY_OPTIONS.find((o) => o.value === maturity)?.labelKey ??
+      "inspector.maturityWorking",
+  );
+  const selectedEdgeRelLabel = relationLabel(edgeRel, lang);
+  const selectedEdgeTargetLabel =
+    candidateTargets.find((o) => o.value === edgeTargetId)?.label ??
+    (edgeTargetId ? `#${edgeTargetId}` : "");
+
+  const handleClose = () => {
+    if (submitting) return;
+    dialogStore.getState().closeNodeInspector();
+  };
+
+  const handleAddEdge = () => {
+    const cleanTarget = cleanId(edgeTargetId);
+    if (!cleanTarget) return;
+    setDraftEdges((prev) => {
+      if (prev.some((e) => e.relation === edgeRel && e.targetId === cleanTarget)) {
+        return prev;
+      }
+      return [...prev, { relation: edgeRel, targetId: cleanTarget }];
+    });
+  };
+
+  const handleRemoveEdge = (idx: number) => {
+    setDraftEdges((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleRequestDelete = () => {
+    if (!origNodeId || !caseId) return;
+    const nodeId = origNodeId;
+    const targetCaseId = caseId;
+    const targetBranchId = branchId;
+    openActionConfirmModal({
+      actionKey: `delete-structured-node::${targetBranchId}::${nodeId}`,
+      tone: "danger",
+      title: t("confirm.deleteStructuredNodeTitle"),
+      description: t("confirm.deleteStructuredNodeDesc"),
+      targetBadge: `#${nodeId} · ${
+        targetBranchId === "main" ? `cases/${targetCaseId}.md` : targetBranchId
+      }`,
+      confirmLabel: t("inspector.deleteBtn"),
+      onConfirm: async () => {
+        await callIpc("delete_structured_node", {
+          case_id: targetCaseId,
+          node_id: nodeId,
+          branch_id: targetBranchId,
+        });
+        dialogStore.getState().closeNodeInspector();
+        showToast(t("inspector.deletedToast").replace("{id}", `#${nodeId}`), "DELETED");
+      },
+    });
+  };
+
+  const handleRequestPromote = () => {
+    if (!origNodeId || !caseId || branchId !== "main") return;
+    const nodeId = origNodeId;
+    const targetCaseId = caseId;
+    openActionConfirmModal({
+      actionKey: `promote-principle::${targetCaseId}::${nodeId}`,
+      tone: "valid",
+      title: t("confirm.promotePrincipleTitle"),
+      description: t("confirm.promotePrincipleDesc"),
+      targetBadge: `#${nodeId} -> principles/core-principles.md`,
+      confirmLabel: t("inspector.promotePrincipleBtn"),
+      onConfirm: async () => {
+        await callIpc("promote_node_to_principle", {
+          case_id: targetCaseId,
+          node_id: nodeId,
+        });
+        dialogStore.getState().closeNodeInspector();
+        showToast(t("inspector.promotedToast").replace("{id}", `#${nodeId}`), "PRINCIPLE");
+      },
+    });
+  };
+
+  const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
+    ev.preventDefault();
+    if (submitting) return;
+    const activeSnap = storeSnap ?? wb.SNAP;
+    if (!activeSnap || activeSnap.read_only_newer_format) return;
+
+    const trimmedContent = content.trim();
+    if (!trimmedContent) return;
+
+    const resolvedKind = (kind || "fact").trim();
+    const resolvedNodeId = cleanId(nodeIdInput) || suggestNodeId(resolvedKind, activeSnap);
+    const resolvedMaturity = (maturity || "working").trim();
+    const resolvedEventTime = eventDate.trim() || null;
+
+    const entities = Array.from(
+      new Set(
+        entitiesText
+          .split(/[,，\s]+/)
+          .map((s) => s.trim().replace(/^@/, ""))
+          .filter(Boolean),
+      ),
+    );
+    const sources = Array.from(
+      new Set(
+        sourcesText
+          .split(/\r?\n/)
+          .map((s) => s.trim().replace(/^-\s*/, "").replace(/^@?source:\s*/i, ""))
+          .filter(Boolean),
+      ),
+    );
+
+    const bucket = (rel: InspectorEdgeRelation) =>
+      draftEdges.filter((e) => e.relation === rel).map((e) => `#${e.targetId}`);
+
+    setSubmitting(true);
+    try {
+      await callIpc("upsert_structured_node", {
+        case_id: caseId,
+        branch_id: branchId,
+        node: {
+          id: resolvedNodeId,
+          kind: resolvedKind,
+          maturity: resolvedMaturity,
+          event_time: resolvedEventTime,
+          is_folded: isFolded,
+          entities,
+          sources,
+          content: trimmedContent,
+          causes: bucket("causes"),
+          supports: bucket("supports"),
+          depends_on: bucket("depends_on"),
+          links: bucket("links"),
+          falsifies: bucket("falsifies"),
+          supersedes: bucket("supersedes"),
+        },
+      });
+      dialogStore.getState().closeNodeInspector();
+      showToast(t("inspector.savedToast").replace("{id}", `#${resolvedNodeId}`), "SAVED");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={dialog.open}
+      onOpenChange={(open) => {
+        if (!open && !actionConfirmOpen) {
+          handleClose();
+        }
+      }}
+    >
+      <DialogContent
+        id="node-inspector-modal"
+        data-node-inspector-dialog="true"
+        className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
+      >
+        <form
+          id="node-inspector-form"
+          className="flex flex-col gap-3.5"
+          onSubmit={(ev) => {
+            void handleSubmit(ev);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle id="node-inspector-modal-title">
+              {isEditing ? t("inspector.editTitle") : t("inspector.createTitle")}
+            </DialogTitle>
+            <DialogDescription id="node-inspector-modal-subtitle" className="font-mono text-xs">
+              {scopeLabel}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span>{t("inspector.idLabel")}</span>
+              <Input
+                id="node-inspector-id"
+                type="text"
+                placeholder="n-101"
+                value={nodeIdInput}
+                readOnly={isEditing}
+                onChange={(ev) => setNodeIdInput(ev.target.value)}
+                required
+                className={cn(isEditing && "opacity-70")}
+              />
+            </label>
+
+            <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span>{t("inspector.kindLabel")}</span>
+              <Select
+                value={kind}
+                onValueChange={(next) => setKind(typeof next === "string" ? next : "fact")}
+              >
+                <SelectTrigger id="node-inspector-kind" aria-label={t("inspector.kindLabel")}>
+                  <SelectValue>{() => selectedKindLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {kindOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span>{t("inspector.maturityLabel")}</span>
+              <Select
+                value={maturity}
+                onValueChange={(next) =>
+                  setMaturity(typeof next === "string" ? next : "working")
+                }
+              >
+                <SelectTrigger
+                  id="node-inspector-maturity"
+                  aria-label={t("inspector.maturityLabel")}
+                >
+                  <SelectValue>{() => selectedMaturityLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {MATURITY_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {t(opt.labelKey)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span>{t("inspector.dateLabel")}</span>
+              <Input
+                id="node-inspector-date"
+                type="date"
+                value={eventDate}
+                onChange={(ev) => setEventDate(ev.target.value)}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span>{t("inspector.entitiesLabel")}</span>
+              <Input
+                id="node-inspector-entities"
+                type="text"
+                placeholder={lang === "zh" ? "供应商A, 客户B" : "Alice, Vendor B"}
+                value={entitiesText}
+                onChange={(ev) => setEntitiesText(ev.target.value)}
+              />
+            </label>
+          </div>
+
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+            <span>{t("inspector.contentLabel")}</span>
+            <Textarea
+              ref={contentRef}
+              id="node-inspector-content"
+              rows={3}
+              value={content}
+              onChange={(ev) => setContent(ev.target.value)}
+              required
+            />
+          </label>
+
+          <div className="flex flex-col gap-2 text-xs font-medium text-muted-foreground">
+            <span>{t("inspector.edgesLabel")}</span>
+            <div
+              id="node-inspector-edges-list"
+              className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/40 p-2"
+            >
+              {draftEdges.length === 0 ? (
+                <span className="text-xs font-normal text-muted-foreground">
+                  {t("inspector.edgesEmpty")}
+                </span>
+              ) : (
+                draftEdges.map((edge, idx) => {
+                  const peer = (snap?.scene.nodes ?? []).find(
+                    (n) => cleanId(n.node_id) === edge.targetId,
+                  );
+                  const preview = peer ? ` · ${peer.content.slice(0, 18)}` : "";
+                  const isNegative =
+                    edge.relation === "falsifies" || edge.relation === "supersedes";
+                  return (
+                    <span
+                      key={`${edge.relation}::${edge.targetId}`}
+                      data-edge-chip="true"
+                      data-edge-negative={isNegative ? "true" : "false"}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-normal",
+                        isNegative
+                          ? "border-[#f43f5e]/40 bg-[#f43f5e]/10 text-[#fda4af]"
+                          : "border-border bg-card text-foreground",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-[4.5px] shrink-0 rounded-full",
+                          isNegative ? "bg-[#f43f5e]" : "bg-[#45bf82]",
+                        )}
+                      />
+                      <span className="font-mono text-[11px] font-medium">
+                        {edge.relation}
+                      </span>
+                      <span className="max-w-[180px] truncate font-mono text-[11px] text-muted-foreground">
+                        #{edge.targetId}
+                        {preview}
+                      </span>
+                      <button
+                        type="button"
+                        data-remove-edge-idx={idx}
+                        aria-label="remove"
+                        className="ml-0.5 inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        onClick={() => handleRemoveEdge(idx)}
+                      >
+                        <Icon name="close" className="size-3" />
+                      </button>
+                    </span>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+              <Select
+                value={edgeRel}
+                onValueChange={(next) =>
+                  setEdgeRel((typeof next === "string" ? next : "causes") as InspectorEdgeRelation)
+                }
+              >
+                <SelectTrigger id="node-inspector-edge-rel" aria-label={t("inspector.edgesLabel")}>
+                  <SelectValue>{() => selectedEdgeRelLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {EDGE_RELATIONS.map((rel) => (
+                    <SelectItem key={rel} value={rel}>
+                      {relationLabel(rel, lang)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={edgeTargetId}
+                onValueChange={(next) => setEdgeTargetId(typeof next === "string" ? next : "")}
+              >
+                <SelectTrigger
+                  id="node-inspector-edge-target"
+                  aria-label={t("inspector.addEdgeBtn")}
+                >
+                  <SelectValue>{() => selectedEdgeTargetLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {candidateTargets.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Button
+                id="node-inspector-edge-add-btn"
+                type="button"
+                variant="outline"
+                disabled={!edgeTargetId}
+                onClick={handleAddEdge}
+              >
+                {t("inspector.addEdgeBtn")}
+              </Button>
+            </div>
+          </div>
+
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+            <span>{t("inspector.sourcesLabel")}</span>
+            <Textarea
+              id="node-inspector-sources"
+              rows={2}
+              value={sourcesText}
+              onChange={(ev) => setSourcesText(ev.target.value)}
+              placeholder='sources/notes.md#L1-L10 "Title"'
+            />
+          </label>
+
+          <div className="flex items-center gap-2.5">
+            <Switch
+              id="node-inspector-folded"
+              checked={isFolded}
+              onCheckedChange={setIsFolded}
+              aria-label={t("inspector.foldedLabel")}
+            />
+            <label
+              htmlFor="node-inspector-folded"
+              className="cursor-pointer text-xs text-muted-foreground select-none"
+            >
+              {t("inspector.foldedLabel")}
+            </label>
+          </div>
+
+          <DialogFooter className="sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              {isEditing ? (
+                <Button
+                  id="node-inspector-delete-btn"
+                  type="button"
+                  variant="destructive"
+                  disabled={submitting}
+                  onClick={handleRequestDelete}
+                >
+                  {t("inspector.deleteBtn")}
+                </Button>
+              ) : null}
+              {canPromote ? (
+                <Button
+                  id="node-inspector-promote-btn"
+                  type="button"
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={handleRequestPromote}
+                >
+                  {t("inspector.promotePrincipleBtn")}
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                id="cancel-node-inspector-btn"
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                onClick={handleClose}
+              >
+                <span>{t("modal.cancelBtn")}</span>
+              </Button>
+              <Button id="submit-node-inspector-btn" type="submit" disabled={submitting}>
+                <span id="submit-node-inspector-label">
+                  {isEditing ? t("inspector.saveBtn") : t("inspector.createBtn")}
+                </span>
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

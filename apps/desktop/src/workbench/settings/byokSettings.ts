@@ -1,8 +1,8 @@
 // Settings: BYOK provider/model editor store actions, composer switcher, and runtime sync.
-import { Icons } from "../../icons.ts";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
-import { escapeHtml, getAgentComposerInput, showToast } from "../core/dom.ts";
+import { agentStore, bumpAgentModelSwitcherRev, setAgentModelSwitcherOpen } from "../agent/agentStore.ts";
+import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -83,33 +83,44 @@ export function clearByokEphemeralApiKey(): void {
   }
 }
 
-export function renderComposerModelSwitcherPopover() {
-  const popEl = document.getElementById("agent-model-switcher-popover");
-  if (!popEl || !wb.SNAP?.byok) return;
-  const eff = wb.SNAP.byok.effective_config;
-  const models =
-    Array.isArray(eff.models) && eff.models.length > 0 ? eff.models : [eff.model || "qwen2.5:14b"];
-  const headerText = wb.currentLang === "zh" ? "切换当前对话模型" : "SWITCH ACTIVE MODEL";
-  const settingsBtnText = wb.currentLang === "zh" ? "管理模型与连接设置…" : "Manage Models & Connections…";
-
-  popEl.innerHTML = `
-    <div class="ap-model-switcher-head">${escapeHtml(headerText)}</div>
-    ${models
-      .map(
-        (m) => `<button type="button" class="ap-model-switcher-item ${m === eff.model ? "active" : ""}" data-switch-model="${escapeHtml(m)}">
-          <span>${escapeHtml(m)}</span>
-          <span class="ap-ms-provider">${escapeHtml(formatFriendlyProviderName(eff.provider))}</span>
-        </button>`,
-      )
-      .join("")}
-    <button type="button" class="ap-model-switcher-footer-btn" data-open-byok-settings="true">
-      ${Icons.sliders}<span>${escapeHtml(settingsBtnText)}</span>
-    </button>
-  `;
+export function renderComposerModelSwitcherPopover(): void {
+  bumpAgentModelSwitcherRev();
 }
 
-export function closeComposerModelSwitcherPopover() {
-  document.getElementById("agent-model-switcher-popover")?.classList.remove("open");
+export function toggleComposerModelSwitcherPopover(): void {
+  const next = !agentStore.getState().modelSwitcherOpen;
+  setAgentModelSwitcherOpen(next);
+}
+
+export function closeComposerModelSwitcherPopover(): void {
+  if (agentStore.getState().modelSwitcherOpen) {
+    setAgentModelSwitcherOpen(false);
+  }
+}
+
+export async function switchComposerActiveModel(chosenModelRaw: string): Promise<void> {
+  const chosenModel = chosenModelRaw.trim();
+  closeComposerModelSwitcherPopover();
+  if (!chosenModel || !wb.SNAP?.byok) return;
+  const isProj = wb.SNAP.byok.project_override_enabled;
+  const eff = wb.SNAP.byok.effective_config;
+  await callIpc("configure_byok_provider", {
+    scope: isProj ? "project" : "global",
+    enabled: true,
+    override_global: isProj,
+    provider: eff.provider,
+    model: chosenModel,
+    models: eff.models ?? [chosenModel],
+    base_url: eff.base_url,
+    api_key_env: eff.api_key_env,
+  });
+  syncByokSettingsAndRuntimeUi(true);
+  showToast(
+    wb.currentLang === "zh"
+      ? `已切换当前模型为 ${chosenModel}`
+      : `Switched active model to ${chosenModel}`,
+    "BYOK · MODEL",
+  );
 }
 
 export function syncByokSettingsAndRuntimeUi(forceForm = false) {

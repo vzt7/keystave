@@ -28,7 +28,7 @@ import {
   resolveProjectOnboardingState,
 } from "./agentOnboardingModel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { bumpAgentLaunchpadRev } from "./agentStore.ts";
+import { bumpAgentActivityRev, bumpAgentLaunchpadRev } from "./agentStore.ts";
 import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 import {
   AGENT_SLASH_COMMANDS,
@@ -784,68 +784,10 @@ export function replaceAgentMessage(id: string, msg: Omit<AgentChatMessage, "id"
   return true;
 }
 
-// ── Activity (External MCP Writes) — never interrupts the chat ──
+// ── Activity (External MCP Writes) — rendered by `<AgentActivityAndMenuIsland />` ──
 
-export function renderAgentActivity(force = false) {
-  const listEl = document.getElementById("agent-activity-list");
-  const followBtn = document.getElementById("agent-activity-follow-btn");
-  if (followBtn) {
-    followBtn.classList.toggle("active", wb.autoFollowExternalAgent);
-    const label = followBtn.querySelector("span");
-    if (label) label.textContent = t(wb.autoFollowExternalAgent ? "agent.followOn" : "agent.followOff");
-  }
-  const onboardBar = document.getElementById("agent-activity-onboard-bar");
-  if (onboardBar && wb.SNAP) {
-    const onboard = resolveProjectOnboardingState(wb.SNAP);
-    const mcpCalls = wb.SNAP.system_tray?.mcp_call_count ?? 0;
-    const mcpAgent = wb.SNAP.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
-    const statusText =
-      mcpCalls > 0 && mcpAgent
-        ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
-        : t("agent.launchpadMcpTag");
-    const extraInfo =
-      onboard.unextractedSources > 0
-        ? ` · ${tf("agent.onboardImportedBadge", { n: onboard.unextractedSources })}`
-        : "";
-    onboardBar.innerHTML = `<span>${escapeHtml(statusText + extraInfo)}</span>
-      <span class="ap-activity-onboard-btns">
-        <button type="button" class="ap-mini-btn" data-act-copy-onboard="true">${Icons.sparkles}<span>${escapeHtml(t("agent.copyOnboardPrompt"))}</span></button>
-        <button type="button" class="ap-mini-btn" data-act-write-rules="agents_md" aria-haspopup="dialog" aria-expanded="false">${Icons.fileText}<span>AGENTS.md</span></button>
-      </span>`;
-  }
-
-  if (!listEl || !wb.SNAP) return;
-  const muts = wb.SNAP.overview.recent_mutations ?? [];
-  const sig = `${wb.currentLang}|${muts.map((m) => m.mutation_id).join(",")}`;
-  if (!force && sig === wb.agentActivitySignature) return;
-  wb.agentActivitySignature = sig;
-
-  if (muts.length === 0) {
-    listEl.innerHTML = `<li class="ap-activity-empty">${escapeHtml(t("agent.activityEmpty"))}</li>`;
-    return;
-  }
-  listEl.innerHTML = muts
-    .slice(0, 12)
-    .map((m) => {
-      const isExt = m.source_channel.startsWith("mcp:");
-      const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
-      const focusNode = nodeMatch ? nodeMatch[1] : "";
-      const source = isExt ? m.source_channel.replace(/^mcp:/, "") : t("agent.sourceLocal");
-      return `<li class="ap-activity-item ${isExt ? "is-external" : ""}">
-        <div class="ap-activity-top">
-          <span class="ap-activity-source">${isExt ? Icons.plug : Icons.edit}<span>${escapeHtml(source)}</span></span>
-          <span class="ap-activity-file">${escapeHtml(fileBaseName(m.file_path))}</span>
-          <span class="ap-activity-time">${escapeHtml(m.created_at.slice(11, 19) || "LIVE")}</span>
-        </div>
-        <div class="ap-activity-summary">${escapeHtml(m.summary)}</div>
-        <div class="ap-activity-actions">
-          ${focusNode ? `<button type="button" class="ap-mini-btn" data-act-focus="${escapeHtml(focusNode)}">${Icons.target}<span>${escapeHtml(t("agent.activityFocus"))}</span></button>` : ""}
-          <button type="button" class="ap-mini-btn" data-act-discuss="${escapeHtml(m.mutation_id)}">${Icons.chat}<span>${escapeHtml(t("agent.activityDiscuss"))}</span></button>
-          <button type="button" class="ap-mini-btn" data-act-undo="${escapeHtml(m.mutation_id)}">${Icons.undo}<span>${escapeHtml(t("agent.undo"))}</span></button>
-        </div>
-      </li>`;
-    })
-    .join("");
+export function renderAgentActivity(_force = false) {
+  bumpAgentActivityRev();
 }
 
 /** Syncs dynamic host-probed hints, MCP live status, and project-rule badges in `<AgentLaunchpadIsland />`. */

@@ -390,6 +390,45 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   }
 }
 
+export function toggleAgentAutoFollow(): void {
+  wb.autoFollowExternalAgent = !wb.autoFollowExternalAgent;
+  syncFollowSettingSelect();
+  renderAgentActivity(true);
+}
+
+export async function discussAgentActivityMutation(mutationId: string): Promise<void> {
+  if (!wb.SNAP) return;
+  const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === mutationId);
+  if (!m) return;
+  setAgentSubView("chat");
+  const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
+  if (nodeMatch) {
+    wb.agentPinnedContext.push({
+      key: `node:${nodeMatch[1]}`,
+      kind: "node",
+      value: nodeMatch[1],
+      label: `#${nodeMatch[1]}`,
+      removable: true,
+      pinned: true,
+    });
+    renderAgentContextBar(true);
+  }
+  await submitAgentPrompt(
+    wb.currentLang === "zh" ? `解释这次写入的影响：${m.summary}` : `Explain the impact of this write: ${m.summary}`,
+    "ask",
+  );
+}
+
+export function undoAgentActivityMutation(mutationId: string): void {
+  requestUndoMutationWithConfirm({
+    mutationId,
+    onConfirm: async () => {
+      await callIpc("undo_last_mutation", { mutation_id: mutationId });
+      showToast(t("agent.undone"), "UNDO");
+    },
+  });
+}
+
 export async function onAgentActivityClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
   if (target.closest("[data-act-copy-onboard]")) {
@@ -404,9 +443,7 @@ export async function onAgentActivityClick(ev: MouseEvent) {
     return;
   }
   if (target.closest("#agent-activity-follow-btn")) {
-    wb.autoFollowExternalAgent = !wb.autoFollowExternalAgent;
-    syncFollowSettingSelect();
-    renderAgentActivity(true);
+    toggleAgentAutoFollow();
     return;
   }
   const focusBtn = target.closest<HTMLElement>("[data-act-focus]");
@@ -415,37 +452,12 @@ export async function onAgentActivityClick(ev: MouseEvent) {
     return;
   }
   const discussBtn = target.closest<HTMLElement>("[data-act-discuss]");
-  if (discussBtn && wb.SNAP) {
-    const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === discussBtn.dataset.actDiscuss);
-    if (!m) return;
-    setAgentSubView("chat");
-    const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
-    if (nodeMatch) {
-      wb.agentPinnedContext.push({
-        key: `node:${nodeMatch[1]}`,
-        kind: "node",
-        value: nodeMatch[1],
-        label: `#${nodeMatch[1]}`,
-        removable: true,
-        pinned: true,
-      });
-      renderAgentContextBar(true);
-    }
-    await submitAgentPrompt(
-      wb.currentLang === "zh" ? `解释这次写入的影响：${m.summary}` : `Explain the impact of this write: ${m.summary}`,
-      "ask",
-    );
+  if (discussBtn?.dataset.actDiscuss) {
+    await discussAgentActivityMutation(discussBtn.dataset.actDiscuss);
     return;
   }
   const undoBtn = target.closest<HTMLElement>("[data-act-undo]");
-  if (undoBtn) {
-    const mutId = undoBtn.dataset.actUndo;
-    requestUndoMutationWithConfirm({
-      mutationId: mutId,
-      onConfirm: async () => {
-        await callIpc("undo_last_mutation", { mutation_id: mutId });
-        showToast(t("agent.undone"), "UNDO");
-      },
-    });
+  if (undoBtn?.dataset.actUndo) {
+    undoAgentActivityMutation(undoBtn.dataset.actUndo);
   }
 }

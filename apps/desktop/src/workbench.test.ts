@@ -8661,9 +8661,15 @@ test("agent conversation bar and menu: one switcher, one new button, a body-leve
   assert.match(bar, /id="agent-conv-new-btn"[^>]*data-i18n-title="agent.newConversation"/);
   assert.doesNotMatch(bar, /data-i18n="[^"]*"[^>]*id="agent-conversation-title"|id="agent-conversation-title"[^>]*data-i18n=/, "the title is rendered, not translated over");
 
-  // The drawer translates its views, so a fixed menu inside it would be misplaced: it lives at body level.
-  const menuAt = INDEX_HTML.indexOf('id="agent-conversation-menu"');
-  assert.ok(menuAt > INDEX_HTML.indexOf("</main>"), "the menu is outside the drawer");
+  // The drawer translates its views, so a fixed menu inside it would be misplaced:
+  // `#agent-conversation-menu` portals into `#ks-react-portal` after `</main>` via `AgentActivityAndMenuIsland.tsx` (PIT-02).
+  assert.equal(INDEX_HTML.includes('id="agent-conversation-menu"'), false);
+  assert.ok(INDEX_HTML.indexOf('id="ks-react-portal"') > INDEX_HTML.indexOf("</main>"), "the portal sits outside the drawer");
+  const agentMenuMarkup = readFileSync(
+    new URL("./workbench/ui/AgentActivityAndMenuIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(agentMenuMarkup.includes('id="agent-conversation-menu"'));
   assert.match(WORKBENCH_CSS, /\.ap-conv-menu \{[^}]*position: fixed;/);
   assert.match(WORKBENCH_CSS, /\.ap-conv-search:focus-within \{[^}]*border-color:/);
   assert.match(WORKBENCH_CSS, /\.ap-conv-dot \{[^}]*width: 5px;[^}]*height: 5px;/);

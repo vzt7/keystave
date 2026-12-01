@@ -11,9 +11,9 @@ import {
 } from "../drawer/rightDrawer.ts";
 import {
   closeComposerModelSwitcherPopover,
-  renderComposerModelSwitcherPopover,
   syncByokEnableToggleUi,
   syncByokSettingsAndRuntimeUi,
+  toggleComposerModelSwitcherPopover,
 } from "../settings/byokSettings.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
@@ -27,9 +27,6 @@ import {
 import { detectAgentIntent } from "./agentContext.ts";
 import {
   closeAgentConversationMenu,
-  onAgentConversationMenuClick,
-  onAgentConversationMenuKeydown,
-  onAgentConversationSearchInput,
   startAgentConversation,
   toggleAgentConversationMenu,
 } from "./agentConversations.ts";
@@ -143,13 +140,6 @@ export function initAgentPanelInteractions() {
     ev.stopPropagation();
     toggleAgentConversationMenu();
   });
-  const conversationMenu = document.getElementById("agent-conversation-menu");
-  conversationMenu?.addEventListener("click", (ev) => {
-    onAgentConversationMenuClick(ev);
-    setAgentSubView("chat");
-  });
-  conversationMenu?.addEventListener("keydown", (ev) => onAgentConversationMenuKeydown(ev));
-  conversationMenu?.addEventListener("input", () => onAgentConversationSearchInput());
   window.addEventListener("click", () => closeAgentConversationMenu());
   // The menu is placed once, under its trigger; a resize would leave it stranded.
   window.addEventListener("resize", () => closeAgentConversationMenu());
@@ -164,7 +154,10 @@ export function initAgentPanelInteractions() {
     feed.addEventListener("mouseover", (ev) => onAgentFeedHover(ev, true));
     feed.addEventListener("mouseout", (ev) => onAgentFeedHover(ev, false));
   }
-  document.getElementById("agent-activity-view")?.addEventListener("click", (ev) => void onAgentActivityClick(ev));
+  const activityEl = document.getElementById("agent-activity-view");
+  if (activityEl && !isReactOwned(activityEl)) {
+    activityEl.addEventListener("click", (ev) => void onAgentActivityClick(ev));
+  }
 
   const input = getAgentComposerInput();
   if (input) {
@@ -235,7 +228,6 @@ export function initAgentPanelInteractions() {
     void submitAgentPrompt(text, override);
   });
 
-  // Top-level 3-Tab Settings Modal Switcher (`workspace` | `byok` | `mcp`)
   // Model Pill in Composer -> Toggles Multi-Model Switcher Popover (when BYOK active) or opens BYOK Settings
   document.getElementById("agent-model-pill")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -245,52 +237,7 @@ export function initAgentPanelInteractions() {
       syncByokEnableToggleUi();
       return;
     }
-    const popEl = document.getElementById("agent-model-switcher-popover");
-    if (!popEl) {
-      openSettingsModalAtTab("byok");
-      return;
-    }
-    const willOpen = !popEl.classList.contains("open");
-    if (willOpen) {
-      renderComposerModelSwitcherPopover();
-      popEl.classList.add("open");
-    } else {
-      popEl.classList.remove("open");
-    }
-  });
-
-  document.getElementById("agent-model-switcher-popover")?.addEventListener("click", async (ev) => {
-    ev.stopPropagation();
-    const target = ev.target as HTMLElement;
-    const openBtn = target.closest<HTMLElement>("[data-open-byok-settings]");
-    if (openBtn) {
-      closeComposerModelSwitcherPopover();
-      openSettingsModalAtTab("byok");
-      return;
-    }
-    const modelBtn = target.closest<HTMLElement>("[data-switch-model]");
-    if (modelBtn && wb.SNAP?.byok) {
-      const chosenModel = modelBtn.dataset.switchModel?.trim();
-      closeComposerModelSwitcherPopover();
-      if (!chosenModel) return;
-      const isProj = wb.SNAP.byok.project_override_enabled;
-      const eff = wb.SNAP.byok.effective_config;
-      await callIpc("configure_byok_provider", {
-        scope: isProj ? "project" : "global",
-        enabled: true,
-        override_global: isProj,
-        provider: eff.provider,
-        model: chosenModel,
-        models: eff.models ?? [chosenModel],
-        base_url: eff.base_url,
-        api_key_env: eff.api_key_env,
-      });
-      syncByokSettingsAndRuntimeUi(true);
-      showToast(
-        wb.currentLang === "zh" ? `已切换当前模型为 ${chosenModel}` : `Switched active model to ${chosenModel}`,
-        "BYOK · MODEL",
-      );
-    }
+    toggleComposerModelSwitcherPopover();
   });
 
   window.addEventListener("click", () => {

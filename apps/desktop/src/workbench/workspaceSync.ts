@@ -7,7 +7,6 @@ import {
   setActiveEditorDomainMode,
   setActiveEditorModeSchema,
 } from "../codemirrorKeystavePlugin.ts";
-import { renderEntityGazeAvatarHtml } from "../entityAvatar.ts";
 import { Icons } from "../icons.ts";
 import { renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
@@ -80,7 +79,6 @@ let lastLoadedFilePath = "";
 let lastRenderedProjSelectHtml = "";
 let lastRenderedVaultFileHeadHtml = "";
 let lastRenderedVaultFileListHtml = "";
-let lastRenderedEntityListHtml = "";
 let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 let lastPluginPersistenceProjectId: string | null | undefined = undefined;
@@ -513,99 +511,6 @@ export function syncWorkspaceUi() {
     wb.isApplyingRemoteDoc = false;
   }
   syncEditorReadOnlyState();
-
-  const entityCountPill = document.getElementById("sidebar-entity-count-pill");
-  if (entityCountPill) {
-    entityCountPill.textContent = String(wb.SNAP.entity_names.length);
-  }
-
-  const clearEntityBtn = document.getElementById("clear-entity-filter-btn");
-  if (clearEntityBtn) {
-    clearEntityBtn.style.display = wb.SNAP.highlighted_entity ? "inline-flex" : "none";
-    clearEntityBtn.textContent = wb.currentLang === "zh" ? "全部实体" : "All";
-    clearEntityBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      void callIpc("highlight_entity_thread", { entity_name: null });
-      showToast("All Entities", "ENTITY");
-    };
-  }
-
-  const entityContainer = document.getElementById("sidebar-entity-list");
-  if (entityContainer) {
-    const nextEntitySig = `${wb.currentLang}|${wb.SNAP.entity_names
-      .map((name) => {
-        const refNodes = wb.SNAP!.scene.nodes.filter(
-          (n) => n.branch_id === "main" && n.content.includes(name),
-        );
-        const activeCnt = refNodes.filter((n) => n.status === "active").length;
-        const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
-        return `${name}:${refNodes.length}:${activeCnt}:${falsifiedCnt}`;
-      })
-      .join(",")}`;
-    if (nextEntitySig !== lastRenderedEntityListHtml) {
-      lastRenderedEntityListHtml = nextEntitySig;
-      entityContainer.innerHTML = wb.SNAP.entity_names
-        .map((name) => {
-          const active = wb.SNAP?.highlighted_entity === name;
-          const refNodes = wb.SNAP!.scene.nodes.filter(
-            (n) => n.branch_id === "main" && n.content.includes(name),
-          );
-          const refCount = Math.max(1, refNodes.length);
-          const activeCnt = refNodes.filter((n) => n.status === "active").length;
-          const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
-          const caseSet = new Set(refNodes.map((n) => n.case_id));
-          const subText =
-            wb.currentLang === "zh"
-              ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
-              : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
-          return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
-            <div class="entity-chip-top">
-              <span class="entity-chip-name">${renderEntityGazeAvatarHtml(name, 20)}<span>@${escapeHtml(name)}</span></span>
-              <span class="entity-chip-count">${refCount}</span>
-            </div>
-            <div class="entity-chip-sub">${escapeHtml(subText)}</div>
-          </button>`;
-        })
-        .join("");
-      entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((btn) => {
-        btn.onclick = () => {
-          hideSidebarHoverTooltip();
-          const name = btn.dataset.entity ?? "";
-          const next = wb.SNAP?.highlighted_entity === name ? null : name;
-          entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((chipEl) => {
-            chipEl.classList.toggle("active", Boolean(next) && chipEl.dataset.entity === next);
-          });
-          void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
-            if (next) {
-              revealOnCanvas({ kind: "entity", entity: next });
-            }
-          });
-          showToast(next ? `@${name}` : "All Entities", "ENTITY");
-        };
-        btn.onmouseenter = () => {
-          const name = btn.dataset.entity ?? "";
-          const cnt = btn.dataset.refCount ?? "1";
-          showSidebarHoverTooltip(btn, {
-            badge: wb.currentLang === "zh" ? "关联实体" : "ENTITY THREAD",
-            rightMeta: wb.currentLang === "zh" ? `${cnt} 节点` : `${cnt} Nodes`,
-            title: `@${name}`,
-            subMeta:
-              wb.currentLang === "zh"
-                ? `点击高亮 @${name} 关联的全部跨文档节点`
-                : `Click to filter all nodes involving @${name}`,
-          });
-        };
-        btn.onmouseleave = () => {
-          hideSidebarHoverTooltip();
-        };
-      });
-    } else {
-      const highlighted = wb.SNAP.highlighted_entity ?? "";
-      entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((chipEl) => {
-        chipEl.classList.toggle("active", Boolean(highlighted) && chipEl.dataset.entity === highlighted);
-      });
-    }
-  }
 
   const graphPaneEl = document.getElementById("ks-graph-pane");
   if (graphPaneEl) {

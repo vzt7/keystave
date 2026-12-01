@@ -13,6 +13,7 @@ import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
 import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
 import { SettingsDialog } from "./ui/SettingsDialog.tsx";
+import { SidebarEntitiesIsland } from "./ui/SidebarEntitiesIsland.tsx";
 import { SidebarMutationsIsland } from "./ui/SidebarMutationsIsland.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 
@@ -23,6 +24,7 @@ export function HudRoot() {
     <>
       <Toaster />
       <PluginModalHost />
+      <SidebarEntitiesIsland />
       <SidebarMutationsIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />

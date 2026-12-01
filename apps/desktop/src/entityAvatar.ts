@@ -3,6 +3,7 @@ import gazeDefinition from "@dicebear/styles/gaze.json" with { type: "json" };
 
 let cachedGazeStyle: Style<typeof gazeDefinition> | null = null;
 const avatarSvgCache = new Map<string, string>();
+const avatarDataUriCache = new Map<string, string>();
 const MAX_AVATAR_CACHE_ENTRIES = 256;
 
 function getGazeStyle(): Style<typeof gazeDefinition> {
@@ -56,6 +57,28 @@ export function renderEntityGazeAvatarSvg(entityName: string, size = 20): string
   }
   avatarSvgCache.set(cacheKey, decoratedSvg);
   return decoratedSvg;
+}
+
+/**
+ * Encodes the deterministic DiceBear Gaze SVG into an inline `data:image/svg+xml` URI
+ * for CSP-compliant React `<img />` rendering without `dangerouslySetInnerHTML`.
+ */
+export function renderEntityGazeAvatarDataUri(entityName: string, size = 20): string {
+  const cleanSeed = entityName.replace(/^@+/, "").trim() || "entity";
+  const cacheKey = `${cleanSeed}::${size}`;
+  const hit = avatarDataUriCache.get(cacheKey);
+  if (hit) return hit;
+
+  const svg = renderEntityGazeAvatarSvg(cleanSeed, size);
+  const dataUri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  if (avatarDataUriCache.size >= MAX_AVATAR_CACHE_ENTRIES) {
+    const oldestKey = avatarDataUriCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      avatarDataUriCache.delete(oldestKey);
+    }
+  }
+  avatarDataUriCache.set(cacheKey, dataUri);
+  return dataUri;
 }
 
 /**

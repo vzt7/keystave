@@ -214,8 +214,21 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
 
   // 4. Sidebar hover tooltip, full-bleed preview stage, bottom settings modal, 4 layout algorithms, soft camera-reactive edges, and compact mutation log
   assert.ok(html.includes('id="ks-sidebar-tooltip"'));
-  assert.ok(html.includes('data-tab-panel="entities" hidden'));
-  assert.ok(html.includes('id="sidebar-entity-list"'));
+  assert.ok(
+    html.includes(
+      'id="sidebar-panel-entities" data-tab-panel="entities" data-react-island="sidebar-entities" hidden',
+    ),
+  );
+  assert.equal(
+    html.includes('id="sidebar-entity-list"'),
+    false,
+    "Single markup source (PIT-02): #sidebar-entity-list lives only in SidebarEntitiesIsland.tsx",
+  );
+  const entitiesIslandMarkup = readFileSync(
+    new URL("./workbench/ui/SidebarEntitiesIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(entitiesIslandMarkup.includes('id="sidebar-entity-list"'));
   assert.ok(
     html.includes(
       'id="sidebar-panel-mutations" data-tab-panel="mutations" data-react-island="sidebar-mutations" hidden',

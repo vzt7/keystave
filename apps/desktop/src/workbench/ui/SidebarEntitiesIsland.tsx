@@ -1,0 +1,194 @@
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { useStore } from "zustand";
+import { renderEntityGazeAvatarDataUri } from "../../entityAvatar.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
+import {
+  hideSidebarHoverTooltip,
+  markSidebarScrolling,
+  showSidebarHoverTooltip,
+  showToast,
+} from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { callIpc } from "../core/ipc.ts";
+import { wb } from "../core/state.ts";
+import { closeTreeContextMenu } from "../sidebar/sidebarExplorer.ts";
+import {
+  setOptimisticHighlightedEntity,
+  sidebarStore,
+} from "../sidebar/sidebarStore.ts";
+import { useHudStore } from "./useHudStore.ts";
+
+export interface SidebarEntitiesIslandProps {
+  container?: HTMLElement | null;
+}
+
+export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps) {
+  const snap = useHudStore((s) => s.snapshot);
+  const hudLang = useHudStore((s) => s.lang);
+  const optimisticHighlighted = useStore(sidebarStore, (s) => s.optimisticHighlightedEntity);
+
+  const snapshotHighlighted = snap?.highlighted_entity ?? null;
+
+  // Clear optimistic override once snapshot reconciles the highlighted entity.
+  useEffect(() => {
+    if (sidebarStore.getState().optimisticHighlightedEntity !== undefined) {
+      setOptimisticHighlightedEntity(undefined);
+    }
+  }, [snapshotHighlighted]);
+
+  const targetEl =
+    container ??
+    (typeof document !== "undefined"
+      ? (document.getElementById("sidebar-panel-entities") ??
+        document.querySelector<HTMLElement>('.sidebar-tab-panel[data-tab-panel="entities"]'))
+      : null);
+  if (!targetEl) return null;
+
+  const lang = hudLang ?? wb.currentLang;
+  const zh = lang === "zh";
+  const entityNames = snap?.entity_names ?? [];
+  const mainNodes = (snap?.scene?.nodes ?? []).filter((n) => n.branch_id === "main");
+  const highlightedEntity =
+    optimisticHighlighted !== undefined ? optimisticHighlighted : snapshotHighlighted;
+
+  const handleToggleEntity = (name: string) => {
+    hideSidebarHoverTooltip();
+    const next = highlightedEntity === name ? null : name;
+    setOptimisticHighlightedEntity(next);
+    void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
+      if (next) {
+        revealOnCanvas({ kind: "entity", entity: next });
+      }
+    });
+    showToast(next ? `@${name}` : "All Entities", "ENTITY");
+  };
+
+  const handleClearEntityFilter = (ev: React.MouseEvent<HTMLButtonElement>) => {
+    ev.stopPropagation();
+    hideSidebarHoverTooltip();
+    setOptimisticHighlightedEntity(null);
+    void callIpc("highlight_entity_thread", { entity_name: null });
+    showToast("All Entities", "ENTITY");
+  };
+
+  return createPortal(
+    <>
+      <div
+        className="sidebar-section-header"
+        onScroll={() => {
+          markSidebarScrolling();
+        }}
+      >
+        <span className="sidebar-header-label">
+          <svg
+            className="ks-svg-icon mgc-icon"
+            data-mgc="mgc_group_line"
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="9" cy="7.5" r="3.2" />
+            <path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2" />
+            <circle cx="17" cy="8.5" r="2.5" />
+            <path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8" />
+          </svg>
+          <span>{t("sidebar.entities")}</span>
+          <span className="sidebar-count-pill" id="sidebar-entity-count-pill">
+            {entityNames.length}
+          </span>
+        </span>
+        <button
+          type="button"
+          className="ks-btn"
+          id="clear-entity-filter-btn"
+          style={{
+            display: highlightedEntity ? "inline-flex" : "none",
+            padding: "2px 6px",
+            fontSize: "var(--fs-2xs)",
+          }}
+          onClick={handleClearEntityFilter}
+        >
+          {zh ? "全部实体" : "All"}
+        </button>
+      </div>
+      <div
+        className="entity-chips-wrap"
+        id="sidebar-entity-list"
+        onScroll={() => {
+          markSidebarScrolling();
+          closeTreeContextMenu();
+        }}
+      >
+        {entityNames.map((name) => {
+          const isActive = highlightedEntity === name;
+          const refNodes = mainNodes.filter((n) => n.content.includes(name));
+          const refCount = Math.max(1, refNodes.length);
+          const activeCnt = refNodes.filter((n) => n.status === "active").length;
+          const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
+          const caseSet = new Set(refNodes.map((n) => n.case_id));
+          const subText = zh
+            ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
+            : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
+          const cleanSeed = name.replace(/^@+/, "").trim() || "entity";
+          const avatarUri = renderEntityGazeAvatarDataUri(name, 20);
+
+          return (
+            <button
+              key={name}
+              type="button"
+              className={`entity-chip${isActive ? " active" : ""}`}
+              title={`@${name} (${refCount} nodes)`}
+              data-entity={name}
+              data-ref-count={refCount}
+              onClick={() => handleToggleEntity(name)}
+              onMouseEnter={(ev) => {
+                showSidebarHoverTooltip(ev.currentTarget, {
+                  badge: zh ? "关联实体" : "ENTITY THREAD",
+                  rightMeta: zh ? `${refCount} 节点` : `${refCount} Nodes`,
+                  title: `@${name}`,
+                  subMeta: zh
+                    ? `点击高亮 @${name} 关联的全部跨文档节点`
+                    : `Click to filter all nodes involving @${name}`,
+                });
+              }}
+              onMouseLeave={() => {
+                hideSidebarHoverTooltip();
+              }}
+            >
+              <div className="entity-chip-top">
+                <span className="entity-chip-name">
+                  <span
+                    className="ks-entity-avatar"
+                    data-avatar-style="dicebear-gaze"
+                    data-entity-seed={cleanSeed}
+                  >
+                    <img
+                      className="ks-entity-avatar-svg"
+                      data-avatar-style="dicebear-gaze"
+                      data-entity-seed={cleanSeed}
+                      src={avatarUri}
+                      width={20}
+                      height={20}
+                      alt=""
+                      draggable={false}
+                    />
+                  </span>
+                  <span>@{name}</span>
+                </span>
+                <span className="entity-chip-count">{refCount}</span>
+              </div>
+              <div className="entity-chip-sub">{subText}</div>
+            </button>
+          );
+        })}
+      </div>
+    </>,
+    targetEl,
+  );
+}

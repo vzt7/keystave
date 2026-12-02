@@ -42,7 +42,11 @@ import {
   setAgentSubView,
   syncFollowSettingSelect,
 } from "./agentSkills.ts";
-import { AGENT_SLASH_COMMANDS, type AgentActionChip } from "./agentTypes.ts";
+import {
+  AGENT_SLASH_COMMANDS,
+  type AgentActionChip,
+  type AgentContextItem,
+} from "./agentTypes.ts";
 import { buildAgentNoteSource } from "./agentWriteModel.ts";
 import { localDateString } from "../../lib/localDate.ts";
 import { applyViewPreset } from "../toolbar/viewControls.ts";
@@ -54,19 +58,33 @@ export function toggleAgentFollowCanvas() {
   renderAgentContextBar(true);
 }
 
+export function removeAgentContextKey(key: string): void {
+  const pinnedIdx = wb.agentPinnedContext.findIndex((p) => p.key === key);
+  if (pinnedIdx >= 0) {
+    wb.agentPinnedContext.splice(pinnedIdx, 1);
+  } else {
+    wb.agentDismissedContext.add(key);
+  }
+  renderAgentContextBar(true);
+}
+
+export function activateAgentContextItem(item: AgentContextItem): void {
+  if (item.kind === "node") {
+    focusNodeFromAgent(item.value);
+  } else if (item.kind === "doc") {
+    void callIpc("open_markdown_file", { rel_path: item.value });
+    setRightPanelView("doc");
+  } else if (item.kind === "entity") {
+    void executeAgentActionChip("highlight_entity", item.value, "");
+  }
+}
+
 export function onAgentContextBarClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
   const removeBtn = target.closest<HTMLElement>("[data-ctx-remove]");
   if (removeBtn) {
     ev.stopPropagation();
-    const key = removeBtn.dataset.ctxRemove ?? "";
-    const pinnedIdx = wb.agentPinnedContext.findIndex((p) => p.key === key);
-    if (pinnedIdx >= 0) {
-      wb.agentPinnedContext.splice(pinnedIdx, 1);
-    } else {
-      wb.agentDismissedContext.add(key);
-    }
-    renderAgentContextBar(true);
+    removeAgentContextKey(removeBtn.dataset.ctxRemove ?? "");
     return;
   }
   if (target.closest("[data-ctx-more]")) {
@@ -76,14 +94,7 @@ export function onAgentContextBarClick(ev: MouseEvent) {
   const chip = target.closest<HTMLElement>("[data-ctx-key]");
   if (chip) {
     const item = computeAgentContextItems().find((c) => c.key === chip.dataset.ctxKey);
-    if (!item) return;
-    if (item.kind === "node") focusNodeFromAgent(item.value);
-    else if (item.kind === "doc") {
-      void callIpc("open_markdown_file", { rel_path: item.value });
-      setRightPanelView("doc");
-    } else if (item.kind === "entity") {
-      void executeAgentActionChip("highlight_entity", item.value, "");
-    }
+    if (item) activateAgentContextItem(item);
   }
 }
 

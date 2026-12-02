@@ -91,23 +91,27 @@ export function computeAgentContextItems(): AgentContextItem[] {
   return items.filter((it) => !wb.agentDismissedContext.has(it.key));
 }
 
-export function contextChipIcon(kind: AgentContextItem["kind"]): string {
+export function contextChipIconName(kind: AgentContextItem["kind"]): keyof typeof Icons {
   switch (kind) {
     case "project":
-      return Icons.layers;
+      return "layers";
     case "doc":
-      return Icons.fileText;
+      return "fileText";
     case "slice":
-      return Icons.clock;
+      return "clock";
     case "branch":
-      return Icons.gitBranch;
+      return "gitBranch";
     case "node":
-      return Icons.hash;
+      return "hash";
     case "entity":
-      return Icons.user;
+      return "user";
     default:
-      return Icons.tag;
+      return "tag";
   }
+}
+
+export function contextChipIcon(kind: AgentContextItem["kind"]): string {
+  return Icons[contextChipIconName(kind)];
 }
 
 export function detectAgentIntent(text: string): AgentIntent | "slash" {

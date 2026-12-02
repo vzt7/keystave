@@ -28,7 +28,12 @@ import {
   resolveProjectOnboardingState,
 } from "./agentOnboardingModel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { bumpAgentActivityRev, bumpAgentLaunchpadRev } from "./agentStore.ts";
+import {
+  bumpAgentActivityRev,
+  bumpAgentLaunchpadRev,
+  setAgentContextBarView,
+  setAgentIntentHintView,
+} from "./agentStore.ts";
 import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 import {
   AGENT_SLASH_COMMANDS,
@@ -181,19 +186,13 @@ export function renderAgentContextBar(force = false) {
   bar.classList.toggle("empty", items.length === 0);
   bar.classList.toggle("expanded", contextChipsExpanded);
   bar.setAttribute("aria-label", t("agent.contextLabel"));
-  if (items.length === 0) {
-    bar.innerHTML = "";
-    return;
-  }
 
-  const chips = layout.visible.map(({ item, isNew }) => renderContextChipHtml(item, isNew ? " is-new" : "")).join("");
-  const toggle =
-    layout.hiddenCount > 0
-      ? `<button type="button" class="ap-ctx-more" data-ctx-more aria-expanded="false" title="${escapeHtml(t("agent.ctxMore"))}">+${layout.hiddenCount}</button>`
-      : contextChipsExpanded
-        ? `<button type="button" class="ap-ctx-more" data-ctx-more aria-expanded="true" title="${escapeHtml(t("agent.ctxLess"))}">${Icons.close}</button>`
-        : "";
-  bar.innerHTML = `<div class="ap-ctx-chips">${chips}${toggle}</div>`;
+  setAgentContextBarView({
+    shown: layout.visible,
+    hiddenCount: layout.hiddenCount,
+    expanded: contextChipsExpanded,
+    empty: items.length === 0,
+  });
 }
 
 export function renderAgentIntentHint() {
@@ -205,22 +204,27 @@ export function renderAgentIntentHint() {
   if (detected === "slash") {
     const token = raw.trim().slice(1).split(/\s+/)[0] ?? "";
     const cmd = findSlashCommand(token);
+    const label = cmd ? t(`agent.cmd.${cmd.id}.desc`) : t("agent.hintSlash");
     hint.className = "ap-intent-hint intent-slash";
-    hint.innerHTML = `${Icons.slash}<span>${escapeHtml(cmd ? t(`agent.cmd.${cmd.id}.desc`) : t("agent.hintSlash"))}</span>`;
     hint.removeAttribute("data-toggleable");
+    hint.removeAttribute("title");
+    setAgentIntentHintView({ mode: "slash", label, toggleable: false, title: "" });
     return;
   }
   const effective = wb.agentIntentOverride ?? detected;
-  hint.setAttribute("data-toggleable", raw.trim() ? "true" : "false");
-  hint.title = raw.trim() ? t("agent.hintToggle") : "";
+  const toggleable = Boolean(raw.trim());
+  hint.setAttribute("data-toggleable", toggleable ? "true" : "false");
   if (effective === "weave") {
+    const title = toggleable ? t("agent.hintToggle") : "";
+    const label = `${t("agent.hintWeave")} ${fileBaseName(wb.SNAP.active_file_path)}`;
     hint.className = "ap-intent-hint intent-weave";
-    hint.innerHTML = `${Icons.edit}<span>${escapeHtml(t("agent.hintWeave"))} ${escapeHtml(fileBaseName(wb.SNAP.active_file_path))}</span>`;
+    hint.title = title;
+    setAgentIntentHintView({ mode: "weave", label, toggleable, title });
   } else {
     // Discussing is the default and needs no label; the empty hint hides itself (`:not(:empty)`).
     hint.className = "ap-intent-hint intent-ask";
-    hint.innerHTML = "";
     hint.removeAttribute("title");
+    setAgentIntentHintView({ mode: "ask", label: "", toggleable, title: "" });
   }
 }
 

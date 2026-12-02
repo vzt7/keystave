@@ -81,22 +81,27 @@
       transform: translateY(0);
     }
   }
-  .ap-ctx-chip > svg {
+  .ap-ctx-chip > svg,
+  .ap-ctx-chip > [data-slot="icon"] > svg {
     width: 11px;
     height: 11px;
     flex-shrink: 0;
     color: #70707c;
   }
-  .ap-ctx-chip.kind-node > svg {
+  .ap-ctx-chip.kind-node > svg,
+  .ap-ctx-chip.kind-node > [data-slot="icon"] > svg {
     color: #f59e0b;
   }
-  .ap-ctx-chip.kind-entity > svg {
+  .ap-ctx-chip.kind-entity > svg,
+  .ap-ctx-chip.kind-entity > [data-slot="icon"] > svg {
     color: #38bdf8;
   }
-  .ap-ctx-chip.kind-slice > svg {
+  .ap-ctx-chip.kind-slice > svg,
+  .ap-ctx-chip.kind-slice > [data-slot="icon"] > svg {
     color: #eab308;
   }
-  .ap-ctx-chip.kind-branch > svg {
+  .ap-ctx-chip.kind-branch > svg,
+  .ap-ctx-chip.kind-branch > [data-slot="icon"] > svg {
     color: #818cf8;
   }
   .ap-ctx-chip.st-falsified .ap-ctx-chip-text {
@@ -1195,22 +1200,25 @@
   .ap-intent-hint[data-toggleable="true"]:hover {
     color: #d4d4df;
   }
-  .ap-intent-hint > svg {
+  .ap-intent-hint > svg,
+  .ap-intent-hint > [data-slot="icon"] > svg {
     width: 12px;
     height: 12px;
     flex-shrink: 0;
   }
-  .ap-intent-hint > span {
+  .ap-intent-hint > span:not([data-slot="icon"]) {
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .ap-intent-hint.intent-weave {
     color: #d4d4df;
   }
-  .ap-intent-hint.intent-weave > svg {
+  .ap-intent-hint.intent-weave > svg,
+  .ap-intent-hint.intent-weave > [data-slot="icon"] > svg {
     color: #f59e0b;
   }
-  .ap-intent-hint.intent-slash > svg {
+  .ap-intent-hint.intent-slash > svg,
+  .ap-intent-hint.intent-slash > [data-slot="icon"] > svg {
     color: #818cf8;
   }
   .ap-composer-right {

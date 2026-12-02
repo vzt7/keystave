@@ -144,7 +144,10 @@ export function initAgentPanelInteractions() {
   // The menu is placed once, under its trigger; a resize would leave it stranded.
   window.addEventListener("resize", () => closeAgentConversationMenu());
 
-  document.getElementById("agent-context-bar")?.addEventListener("click", (ev) => onAgentContextBarClick(ev));
+  const contextBarEl = document.getElementById("agent-context-bar");
+  if (contextBarEl && !isReactOwned(contextBarEl)) {
+    contextBarEl.addEventListener("click", (ev) => onAgentContextBarClick(ev));
+  }
   document.getElementById("agent-follow-canvas-btn")?.addEventListener("click", () => toggleAgentFollowCanvas());
 
   const feed = document.getElementById("agent-chat-feed");
@@ -184,12 +187,15 @@ export function initAgentPanelInteractions() {
     if (target.closest("textarea, input, select, [contenteditable='true']")) return;
     if (document.activeElement === input) ev.preventDefault();
   });
-  document.getElementById("agent-composer-popover")?.addEventListener("mousedown", (ev) => {
-    const item = (ev.target as HTMLElement).closest<HTMLElement>("[data-pop-idx]");
-    if (!item) return;
-    ev.preventDefault();
-    wb.agentPopoverItems[Number(item.dataset.popIdx)]?.apply();
-  });
+  const composerPopEl = document.getElementById("agent-composer-popover");
+  if (composerPopEl && !isReactOwned(composerPopEl)) {
+    composerPopEl.addEventListener("mousedown", (ev) => {
+      const item = (ev.target as HTMLElement).closest<HTMLElement>("[data-pop-idx]");
+      if (!item) return;
+      ev.preventDefault();
+      wb.agentPopoverItems[Number(item.dataset.popIdx)]?.apply();
+    });
+  }
   document.getElementById("agent-intent-hint")?.addEventListener("click", () => {
     const hint = document.getElementById("agent-intent-hint");
     const inp = getAgentComposerInput();

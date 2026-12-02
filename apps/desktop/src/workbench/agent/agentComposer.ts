@@ -14,6 +14,7 @@ import {
   runAgentQuickSkill,
   setAgentSubView,
 } from "./agentSkills.ts";
+import { setAgentComposerPopoverView } from "./agentStore.ts";
 import {
   AGENT_SLASH_COMMANDS,
   type AgentContextItem,
@@ -116,6 +117,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
   ).map((c) => ({
     key: `slash:${c.id}`,
     icon: c.icon,
+    iconName: c.iconName,
     label: `/${slashToken(c)}`,
     desc: t(`agent.cmd.${c.id}.desc`),
     apply: () => {
@@ -151,6 +153,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         pluginItems.push({
           key: `slash:plugin:${cleanKey}`,
           icon: Icons.zap,
+          iconName: "zap",
           label: `/${cleanKey}`,
           desc,
           apply: () => {
@@ -181,6 +184,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         pluginItems.push({
           key: `slash:tool:${cleanTool}`,
           icon: Icons.zap,
+          iconName: "zap",
           label,
           desc,
           apply: () => {
@@ -209,6 +213,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         pluginItems.push({
           key: `slash:command:${cmdId}`,
           icon: Icons.sparkles,
+          iconName: "sparkles",
           label,
           desc: entry.ext.shortcut ? `${title} (${entry.ext.shortcut})` : title,
           apply: () => {
@@ -255,6 +260,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
       out.push({
         key: `m-ent:${ent}`,
         icon: renderEntityGazeAvatarHtml(ent, 16),
+        avatarEntity: ent,
         label: `@${ent}`,
         desc: t("agent.mentionEntity"),
         apply: () =>
@@ -271,6 +277,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
       out.push({
         key: `m-node:${id}`,
         icon: Icons.hash,
+        iconName: "hash",
         label: `#${id}`,
         desc: n.content,
         apply: () =>
@@ -283,6 +290,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
       out.push({
         key: `m-doc:${vf.rel_path}`,
         icon: vf.kind === "principle" ? Icons.scale : Icons.fileText,
+        iconName: vf.kind === "principle" ? "scale" : "fileText",
         label: fileBaseName(vf.rel_path),
         desc: vf.title,
         apply: () =>
@@ -315,26 +323,13 @@ export function closeAgentPopover() {
 
 function renderAgentPopover() {
   const pop = document.getElementById("agent-composer-popover");
-  if (!pop) return;
-  if (!agentPopoverMode) {
-    pop.classList.remove("open");
-    pop.innerHTML = "";
-    return;
+  if (pop) {
+    pop.classList.toggle("open", Boolean(agentPopoverMode));
   }
-  const header = agentPopoverMode === "slash" ? t("agent.popSlash") : t("agent.popMention");
-  const rows = wb.agentPopoverItems.length
-    ? wb.agentPopoverItems
-        .map(
-          (it, idx) => `<button type="button" class="ap-pop-item ${idx === agentPopoverIndex ? "active" : ""}" data-pop-idx="${idx}">
-            <span class="ap-pop-icon">${it.icon}</span>
-            <span class="ap-pop-label">${escapeHtml(it.label)}</span>
-            <span class="ap-pop-desc">${escapeHtml(it.desc)}</span>
-          </button>`,
-        )
-        .join("")
-    : `<div class="ap-pop-empty">${escapeHtml(t("agent.mentionEmpty"))}</div>`;
-  pop.innerHTML = `<div class="ap-pop-header">${escapeHtml(header)}</div>${rows}`;
-  pop.classList.add("open");
+  setAgentComposerPopoverView({
+    mode: agentPopoverMode,
+    activeIndex: agentPopoverIndex,
+  });
 }
 
 export function onAgentComposerKeydown(ev: KeyboardEvent) {

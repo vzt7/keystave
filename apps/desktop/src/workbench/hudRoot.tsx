@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
 import { AgentActivityAndMenuIsland } from "./ui/AgentActivityAndMenuIsland.tsx";
+import { AgentComposerChromeIsland } from "./ui/AgentComposerChromeIsland.tsx";
 import { AgentLaunchpadIsland } from "./ui/AgentLaunchpadIsland.tsx";
 import { CanvasHelpPopoverIsland } from "./ui/CanvasHelpPopoverIsland.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
@@ -43,6 +44,7 @@ export function HudRoot() {
       <DocHeaderPropertiesIsland />
       <AgentLaunchpadIsland />
       <AgentActivityAndMenuIsland />
+      <AgentComposerChromeIsland />
       <WorkspaceOverlaysIsland />
       <OpenTargetMenuIsland />
       <CanvasHelpPopoverIsland />

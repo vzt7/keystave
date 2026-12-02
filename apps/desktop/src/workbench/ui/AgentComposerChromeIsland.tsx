@@ -1,0 +1,187 @@
+// React Islands for the AI composer's declarative chrome:
+// 1. `#agent-context-bar` (`data-react-island="agent-context-bar"`)
+// 2. `#agent-intent-hint` (`data-react-island="agent-intent-hint"`)
+// 3. `#agent-composer-popover` (`data-react-island="agent-composer-popover"`)
+import { createPortal } from "react-dom";
+import { useStore } from "zustand";
+import { Icon } from "#components/icon";
+import { renderEntityGazeAvatarDataUri } from "../../entityAvatar.ts";
+import { contextChipIconName } from "../agent/agentContext.ts";
+import { activateAgentContextItem, removeAgentContextKey } from "../agent/agentFeedActions.ts";
+import { toggleAgentContextExpanded } from "../agent/agentRender.ts";
+import { agentStore } from "../agent/agentStore.ts";
+import { findSnapNode } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { wb } from "../core/state.ts";
+import { useHudStore } from "./useHudStore.ts";
+
+function AgentContextBarIsland() {
+  const ctx = useStore(agentStore, (s) => s.contextBar);
+  useHudStore((s) => s.lang);
+  useHudStore((s) => s.snapshot);
+
+  const container =
+    typeof document !== "undefined" ? document.getElementById("agent-context-bar") : null;
+  if (!container) return null;
+
+  if (ctx.empty || ctx.shown.length === 0) {
+    return createPortal(null, container);
+  }
+
+  return createPortal(
+    <div className="ap-ctx-chips">
+      {ctx.shown.map(({ item, isNew }) => {
+        const node = item.kind === "node" ? findSnapNode(item.value) : undefined;
+        const statusCls = node ? ` st-${node.status}` : "";
+        const origin = item.pinned ? "pinned" : "followed";
+        const newCls = isNew ? " is-new" : "";
+        return (
+          <span
+            key={item.key}
+            className={`ap-ctx-chip kind-${item.kind}${statusCls} ${origin}${newCls}`}
+            data-ctx-key={item.key}
+            title={item.kind === "node" && node ? node.content : item.value}
+            onClick={() => activateAgentContextItem(item)}
+          >
+            <Icon name={contextChipIconName(item.kind)} />
+            <span className="ap-ctx-chip-text">{item.label}</span>
+            {item.removable ? (
+              <button
+                type="button"
+                className="ap-ctx-remove"
+                data-ctx-remove={item.key}
+                aria-label="remove"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  removeAgentContextKey(item.key);
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            ) : null}
+          </span>
+        );
+      })}
+      {ctx.hiddenCount > 0 ? (
+        <button
+          type="button"
+          className="ap-ctx-more"
+          data-ctx-more=""
+          aria-expanded="false"
+          title={t("agent.ctxMore")}
+          onClick={() => toggleAgentContextExpanded()}
+        >
+          +{ctx.hiddenCount}
+        </button>
+      ) : ctx.expanded ? (
+        <button
+          type="button"
+          className="ap-ctx-more"
+          data-ctx-more=""
+          aria-expanded="true"
+          title={t("agent.ctxLess")}
+          onClick={() => toggleAgentContextExpanded()}
+        >
+          <Icon name="close" />
+        </button>
+      ) : null}
+    </div>,
+    container,
+  );
+}
+
+function AgentIntentHintIsland() {
+  const hint = useStore(agentStore, (s) => s.intentHint);
+  useHudStore((s) => s.lang);
+
+  const container =
+    typeof document !== "undefined" ? document.getElementById("agent-intent-hint") : null;
+  if (!container) return null;
+
+  if (hint.mode === "slash") {
+    return createPortal(
+      <>
+        <Icon name="slash" />
+        <span>{hint.label}</span>
+      </>,
+      container,
+    );
+  }
+  if (hint.mode === "weave") {
+    return createPortal(
+      <>
+        <Icon name="edit" />
+        <span>{hint.label}</span>
+      </>,
+      container,
+    );
+  }
+  // Keep `#agent-intent-hint` strictly `:empty` in default ask mode so CSS hides it cleanly.
+  return createPortal(null, container);
+}
+
+function AgentComposerPopoverIsland() {
+  const popover = useStore(agentStore, (s) => s.composerPopover);
+  useHudStore((s) => s.lang);
+
+  const container =
+    typeof document !== "undefined" ? document.getElementById("agent-composer-popover") : null;
+  if (!container) return null;
+
+  if (!popover.mode) {
+    return createPortal(null, container);
+  }
+
+  const header = popover.mode === "slash" ? t("agent.popSlash") : t("agent.popMention");
+  const items = wb.agentPopoverItems;
+
+  return createPortal(
+    <>
+      <div className="ap-pop-header">{header}</div>
+      {items.length > 0 ? (
+        items.map((it, idx) => (
+          <button
+            key={it.key}
+            type="button"
+            className={`ap-pop-item ${idx === popover.activeIndex ? "active" : ""}`}
+            data-pop-idx={idx}
+            onMouseDown={(ev) => {
+              ev.preventDefault();
+              it.apply();
+            }}
+          >
+            <span className="ap-pop-icon">
+              {it.avatarEntity ? (
+                <img
+                  className="ks-entity-avatar-svg"
+                  src={renderEntityGazeAvatarDataUri(it.avatarEntity, 16)}
+                  width={16}
+                  height={16}
+                  alt=""
+                  aria-hidden="true"
+                />
+              ) : (
+                <Icon name={it.iconName ?? "sparkles"} />
+              )}
+            </span>
+            <span className="ap-pop-label">{it.label}</span>
+            <span className="ap-pop-desc">{it.desc}</span>
+          </button>
+        ))
+      ) : (
+        <div className="ap-pop-empty">{t("agent.mentionEmpty")}</div>
+      )}
+    </>,
+    container,
+  );
+}
+
+export function AgentComposerChromeIsland() {
+  return (
+    <>
+      <AgentContextBarIsland />
+      <AgentIntentHintIsland />
+      <AgentComposerPopoverIsland />
+    </>
+  );
+}

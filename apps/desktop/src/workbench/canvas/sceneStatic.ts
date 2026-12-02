@@ -54,6 +54,53 @@ import {
   type NodeStructuralWeightProfile,
 } from "./edgeStyling.ts";
 
+const EMPTY_NODE_ENTITIES: readonly string[] = Object.freeze([]);
+const ENTITY_MENTION_BOUNDARY_RE = /[\s,.;:!?()[\]{}<>"'`/\\，。；：！？（）【】、]/;
+
+function contentMentionsEntity(content: string, entityName: string): boolean {
+  if (!content.includes("@") || !entityName) return false;
+  const targets = entityName.includes(" ")
+    ? [`@[${entityName}]`, `@${entityName}`]
+    : [`@${entityName}`, `@[${entityName}]`];
+  for (const needle of targets) {
+    let from = 0;
+    while (from < content.length) {
+      const idx = content.indexOf(needle, from);
+      if (idx < 0) break;
+      const prevCh = idx > 0 ? content[idx - 1] : undefined;
+      const nextCh = content[idx + needle.length];
+      if (
+        (prevCh === undefined || ENTITY_MENTION_BOUNDARY_RE.test(prevCh)) &&
+        (nextCh === undefined || ENTITY_MENTION_BOUNDARY_RE.test(nextCh))
+      ) {
+        return true;
+      }
+      from = idx + 1;
+    }
+  }
+  return false;
+}
+
+/**
+ * Moves the active spotlight entity (sidebar hover preview or locked filter) to index 0 so
+ * compact node cards and 3D captions always anchor the spotlighted entity first.
+ */
+export function orderNodeEntitiesForDisplay(
+  entities: readonly string[],
+  activeSpotlightEntity: string | null | undefined,
+): readonly string[] {
+  if (entities.length <= 1 || !activeSpotlightEntity) return entities;
+  const cleanSpot = activeSpotlightEntity.replace(/^@+/, "").trim();
+  if (!cleanSpot) return entities;
+  const idx = entities.indexOf(cleanSpot);
+  if (idx <= 0) return entities;
+  const reordered = [cleanSpot];
+  for (let i = 0; i < entities.length; i++) {
+    if (i !== idx) reordered.push(entities[i]!);
+  }
+  return reordered;
+}
+
 export interface NodeStaticMeta {
   cleanId: string;
   nodeKey: string;
@@ -68,6 +115,7 @@ export interface NodeStaticMeta {
   linkedSources: LinkedSourceChipSpec[];
   linkedSourceCount: number;
   inHighlightedEntity: boolean;
+  entities: readonly string[];
 }
 
 export interface MappedNodeAnimCache {
@@ -175,6 +223,7 @@ export interface SceneStatic {
   nodeWeightsMap: Map<string, NodeStructuralWeightProfile>;
   nodeByCleanId: Map<string, NodeSpatialLayout>;
   nodeStaticByKey: Map<string, NodeStaticMeta>;
+  entitiesByCleanId: Map<string, readonly string[]>;
   entityHighlightSet: Set<string>;
   whatIfDetailsByBranch: Map<string, WhatIfBranchDetail>;
   whatIfByPivotMap: Map<string, WhatIfBranchDetail[]>;
@@ -246,7 +295,14 @@ function buildModeSceneStatic(
   base: SceneStatic,
   mode: "2d" | "3d",
 ): ModeSceneStatic {
-  const { snap, filteredScene, activeProjectMode, entityHighlightSet, nodeStaticByKey } = base;
+  const {
+    snap,
+    filteredScene,
+    activeProjectMode,
+    entityHighlightSet,
+    entitiesByCleanId,
+    nodeStaticByKey,
+  } = base;
   const scrubDate = snap.scrubber_timestamp;
   const spatialLayout = computeProjectSpatialLayout({ mode });
   const territories = spatialLayout.territories;
@@ -308,6 +364,18 @@ function buildModeSceneStatic(
     let meta = nodeStaticByKey.get(nodeKey);
     if (!meta) {
       const linkedSources = resolveNodeLinkedSources(n);
+      let nodeEntities = entitiesByCleanId.get(cleanId) ?? EMPTY_NODE_ENTITIES;
+      if (nodeEntities.length === 0 && n.content.includes("@") && (snap.entity_names?.length ?? 0) > 0) {
+        const matched: string[] = [];
+        for (const ename of snap.entity_names) {
+          if (contentMentionsEntity(n.content, ename)) {
+            matched.push(ename);
+          }
+        }
+        if (matched.length > 0) {
+          nodeEntities = Object.freeze(matched);
+        }
+      }
       meta = {
         cleanId,
         nodeKey,
@@ -330,6 +398,7 @@ function buildModeSceneStatic(
         linkedSources,
         linkedSourceCount: linkedSources.length,
         inHighlightedEntity: entityHighlightSet.has(cleanId),
+        entities: nodeEntities,
       };
       nodeStaticByKey.set(nodeKey, meta);
     } else {
@@ -482,6 +551,24 @@ export function getOrBuildSceneStatic(
       filteredScene.renderableEdges,
     );
     const nodeByCleanId = new Map<string, NodeSpatialLayout>();
+    const entitiesByCleanId = new Map<string, string[]>();
+    const ribbons = snap.scene.entity_ribbons;
+    if (ribbons && !Array.isArray(ribbons)) {
+      for (const [key, ribbon] of Object.entries(ribbons)) {
+        const ename = (ribbon?.entity_name || key).replace(/^@+/, "").trim();
+        if (!ename || !Array.isArray(ribbon?.node_ids)) continue;
+        for (const rawId of ribbon.node_ids) {
+          const cid = rawId.replace(/^#/, "");
+          let list = entitiesByCleanId.get(cid);
+          if (!list) {
+            list = [ename];
+            entitiesByCleanId.set(cid, list);
+          } else if (!list.includes(ename)) {
+            list.push(ename);
+          }
+        }
+      }
+    }
     const entityHighlightSet = new Set<string>();
     const hlEntity = snap.highlighted_entity;
     for (const nd of snap.scene.nodes) {
@@ -585,6 +672,7 @@ export function getOrBuildSceneStatic(
       nodeWeightsMap,
       nodeByCleanId,
       nodeStaticByKey: new Map(),
+      entitiesByCleanId,
       entityHighlightSet,
       whatIfDetailsByBranch,
       whatIfByPivotMap,

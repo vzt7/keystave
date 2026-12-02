@@ -26,6 +26,7 @@ import type {
   EdgeSplineSolveMemo2D,
   EdgeSplineSolveMemo3D,
   NodeTemporalTransitionState,
+  WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
   WorldNodeHitBox,
@@ -205,6 +206,7 @@ export class WorkbenchState {
   hoveredWhatIfChipKey: string | null = null;
   hoveredPluginChipKey: string | null = null;
   hoveredCardRelationKey: string | null = null;
+  hoveredCardEntityChipKey: string | null = null;
   hoveredCardTooltipKey: string | null = null;
   nodeHoverLiftMap = new Map<string, number>();
   nodeSpotlightMixMap = new Map<string, number>();
@@ -258,6 +260,7 @@ export class WorkbenchState {
   renderedWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
   renderedPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
   renderedCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
+  renderedCardEntityHitBoxes: WorldCardEntityHitBox[] = [];
   renderedCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
   renderedSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];

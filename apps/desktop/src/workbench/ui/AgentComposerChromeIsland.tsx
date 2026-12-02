@@ -25,8 +25,12 @@ import { useHudStore } from "./useHudStore.ts";
 
 function AgentContextBarIsland() {
   const ctx = useStore(agentStore, (s) => s.contextBar);
+  const snap = useHudStore((s) => s.snapshot);
   useHudStore((s) => s.lang);
-  useHudStore((s) => s.snapshot);
+  const projectKey = resolveEntityAvatarProjectKey(
+    snap?.active_project_id ?? wb.SNAP?.active_project_id,
+  );
+  const projectAvatars = useStore(entityAvatarStore, (s) => s.byProject[projectKey]);
 
   const container =
     typeof document !== "undefined" ? document.getElementById("agent-context-bar") : null;
@@ -51,7 +55,31 @@ function AgentContextBarIsland() {
             title={item.kind === "node" && node ? node.content : item.value}
             onClick={() => activateAgentContextItem(item)}
           >
-            <Icon name={contextChipIconName(item.kind)} />
+            {item.kind === "entity" ? (() => {
+              const avatarOverride = projectAvatars?.[normalizeEntitySeed(item.value)] ?? null;
+              const avatarChoice = resolveEntityAvatarChoice(item.value, avatarOverride);
+              return (
+                <span
+                  className="ks-entity-avatar ks-entity-avatar-chip"
+                  data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                  data-entity-seed={avatarChoice.seed}
+                >
+                  <img
+                    className="ks-entity-avatar-svg"
+                    data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                    data-entity-seed={avatarChoice.seed}
+                    src={renderEntityAvatarDataUri(item.value, 14, avatarOverride)}
+                    width={14}
+                    height={14}
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                  />
+                </span>
+              );
+            })() : (
+              <Icon name={contextChipIconName(item.kind)} />
+            )}
             <span className="ap-ctx-chip-text">{item.label}</span>
             {item.removable ? (
               <button

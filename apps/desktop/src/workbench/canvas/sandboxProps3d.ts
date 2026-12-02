@@ -12,6 +12,7 @@ import type { NodeSpatialLayout } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import type {
+  WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
@@ -548,6 +549,8 @@ export function drawSkeuomorphicLowPolyNodeModel(
   targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
   targetTooltipHitBoxes: WorldCardTooltipHitBox[] = [],
   resolveDecorators: NodeDecoratorLookup = NO_NODE_DECORATORS,
+  targetEntityHitBoxes: WorldCardEntityHitBox[] = [],
+  activeEntitySpotlightName: string | null = null,
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -611,5 +614,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
     targetRelationHitBoxes,
     targetTooltipHitBoxes,
     resolveDecorators,
+    targetEntityHitBoxes,
+    activeEntitySpotlightName,
   );
 }

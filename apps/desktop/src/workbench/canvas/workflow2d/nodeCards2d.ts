@@ -6,6 +6,7 @@ import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type {
+  WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
   WorldNodeHitBox,
@@ -22,11 +23,14 @@ import {
   wrapCjkTextCached,
 } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
+import { drawEntityAvatar2D } from "../entityAvatarBitmapCache.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
+import { sharedCanvasAvatarPass } from "../gl/avatarPass.ts";
 import { enqueueRestNodeCardGl2D, sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { type LodDetailAlphas, resolve2DCardLodTier, stepLodDetailAlphas } from "../lod.ts";
+import { orderNodeEntitiesForDisplay } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import { lerpHexColor } from "../theme/themeColor.ts";
 import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
@@ -80,6 +84,7 @@ export function drawWorkflowNodeCards2D(
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
+  const nextCardEntityHitBoxes: WorldCardEntityHitBox[] = [];
   const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
   const resolveNodeDecorators = wb.pluginHost?.createNodeDecoratorResolver() ?? (() => []);
   const visibleWorkflowEntries: typeof primaryWorkflowEntries = [];
@@ -134,6 +139,7 @@ export function drawWorkflowNodeCards2D(
       zoom: wb.zoom,
     };
     sharedCanvasCardPass2D.flush(gl, flushParams);
+    sharedCanvasAvatarPass.flush(gl, flushParams);
     sharedCanvasGlyphPass.flush(gl, flushParams);
   };
   let flushedBackgroundRestCards = false;
@@ -284,6 +290,9 @@ export function drawWorkflowNodeCards2D(
           allowBadgeHits: item.isSelectable && cardLodAlphas.fullAlpha > 0.5,
           whatIfHits: nextWhatIfChipHitBoxes,
           lodAlphas: cardLodAlphas,
+          projectId: snap.active_project_id,
+          activeEntitySpotlightName: scene.activeEntitySpotlightName,
+          isHighlightedEntity: item.isHighlightedEntity,
         },
         dpr,
       );
@@ -351,6 +360,9 @@ export function drawWorkflowNodeCards2D(
         allowBadgeHits: item.isSelectable && smoothExpand <= 0.45 && cardLodAlphas.fullAlpha > 0.5,
         whatIfHits: nextWhatIfChipHitBoxes,
         lodAlphas: cardLodAlphas,
+        isEmphasized,
+        isHighlightedEntity: item.isHighlightedEntity,
+        activeEntitySpotlightName: scene.activeEntitySpotlightName,
       });
       ctx.restore();
     }
@@ -370,6 +382,7 @@ export function drawWorkflowNodeCards2D(
           whatIf: nextWhatIfChipHitBoxes,
           plugins: nextPluginChipHitBoxes,
           relations: nextCardRelationHitBoxes,
+          entities: nextCardEntityHitBoxes,
           tooltips: nextCardTooltipHitBoxes,
         },
       });
@@ -424,6 +437,7 @@ export function drawWorkflowNodeCards2D(
   wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
   wb.renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
   wb.renderedCardRelationHitBoxes = nextCardRelationHitBoxes;
+  wb.renderedCardEntityHitBoxes = nextCardEntityHitBoxes;
   wb.renderedCardTooltipHitBoxes = nextCardTooltipHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
   return { visibleNodeCount };
@@ -459,6 +473,9 @@ function drawRestCardContent2D(
     allowBadgeHits: boolean;
     whatIfHits: WorldWhatIfChipHitBox[];
     lodAlphas: LodDetailAlphas;
+    isEmphasized: boolean;
+    isHighlightedEntity: boolean;
+    activeEntitySpotlightName: string | null;
   },
 ) {
   const { cleanId, accent, isOtherDoc, pivotBranches, localScale, originX, originY, lodAlphas } =
@@ -580,9 +597,11 @@ function drawRestCardContent2D(
   }
 
   // Footer Status, @source Provenance Indicator, What-If Pill & Line Number
+  const statusText = formatNodeStatusHumanLabel(item.effectiveStatus, wb.currentLang);
   ctx.fillStyle = accent;
   ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(formatNodeStatusHumanLabel(item.effectiveStatus, wb.currentLang), x + 12, y + h - 6.5);
+  ctx.fillText(statusText, x + 12, y + h - 6.5);
+  const statusTextW = ctx.measureText(statusText).width;
 
   let footerRightTagX = x + w - 36;
   const srcCount = item.meta.linkedSourceCount;
@@ -653,5 +672,63 @@ function drawRestCardContent2D(
   ctx.fillStyle = opts.ink["ink.muted"];
   ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`L${item.node.line_number}`, x + w - 30, y + h - 6.5);
+
+  // Full-LOD Footer Entity Avatars (mirrors `cardPass.ts` WebGL2 layout)
+  const rawEntities = item.meta.entities;
+  if (rawEntities && rawEntities.length > 0 && !isOtherDoc) {
+    const leftLimit = x + 12 + statusTextW + 7;
+    const rightLimit = footerRightTagX - 5;
+    const availW = rightLimit - leftLimit;
+    const avatarSz = 13.5;
+    const avatarGap = 2.5;
+    const moreW = 18;
+    if (availW >= avatarSz) {
+      const ordered = orderNodeEntitiesForDisplay(rawEntities, opts.activeEntitySpotlightName);
+      let shownCount = 1;
+      if (ordered.length >= 2) {
+        const twoNeed = avatarSz * 2 + avatarGap + (ordered.length > 2 ? 3 + moreW : 0);
+        if (availW >= twoNeed) {
+          shownCount = 2;
+        } else if (ordered.length === 2 && availW >= avatarSz * 2 + avatarGap) {
+          shownCount = 2;
+        }
+      }
+      const overflowCount = ordered.length - shownCount;
+      const avatarRelAlpha = opts.isEmphasized || opts.isHighlightedEntity ? 1.0 : 0.88;
+      const avatarY = y + h - 17;
+      for (let i = 0; i < shownCount; i++) {
+        const entName = ordered[i]!;
+        const isSpotPrimary = Boolean(
+          i === 0 && opts.isHighlightedEntity && opts.activeEntitySpotlightName,
+        );
+        drawEntityAvatar2D(
+          ctx,
+          snap.active_project_id,
+          entName,
+          leftLimit + i * (avatarSz + avatarGap),
+          avatarY,
+          avatarSz,
+          {
+            radius: 3.5,
+            borderColor: isSpotPrimary ? "rgba(250, 249, 245, 0.68)" : "rgba(255, 255, 255, 0.14)",
+            borderWidth: isSpotPrimary ? 1.1 : 0.9,
+            alpha: avatarRelAlpha,
+          },
+        );
+      }
+      if (overflowCount > 0) {
+        const moreX =
+          leftLimit + shownCount * avatarSz + Math.max(0, shownCount - 1) * avatarGap + 3;
+        if (moreX + 14 <= rightLimit) {
+          ctx.save();
+          ctx.globalAlpha *= avatarRelAlpha;
+          ctx.fillStyle = opts.ink["ink.muted"];
+          ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+          ctx.fillText(`+${overflowCount}`, moreX, y + h - 7);
+          ctx.restore();
+        }
+      }
+    }
+  }
   ctx.restore();
 }

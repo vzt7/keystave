@@ -93,6 +93,17 @@ export interface WorldCardRelationHitBox {
   wh: number;
 }
 
+/** Clickable `@entity` chip on an inspect-tier node detail card; toggles `highlight_entity_thread` in place. */
+export interface WorldCardEntityHitBox {
+  key: string;
+  node_id: string;
+  entity_name: string;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+}
+
 /** Truncated (`…`) or omitted (`+N`) text region on a node detail card; hovering shows the full text. */
 export interface WorldCardTooltipHitBox {
   key: string;

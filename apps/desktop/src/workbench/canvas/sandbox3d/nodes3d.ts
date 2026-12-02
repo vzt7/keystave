@@ -3,6 +3,7 @@ import { sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
 import type {
+  WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
   WorldNodeHitBox,
@@ -13,6 +14,7 @@ import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/de
 import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
 import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
+import { sharedCanvasAvatarPass } from "../gl/avatarPass.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
@@ -74,6 +76,7 @@ export function drawSandboxNodes3D(
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
+  const nextCardEntityHitBoxes: WorldCardEntityHitBox[] = [];
   const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
   const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   const flushGlCaptionBatch = () => {
@@ -90,6 +93,7 @@ export function drawSandboxNodes3D(
       zoom: sdfScene.zoom,
     };
     sharedCanvasCardPass2D.flush(gl, flushParams);
+    sharedCanvasAvatarPass.flush(gl, flushParams);
     sharedCanvasGlyphPass.flush(gl, flushParams);
   };
   let flushedBackgroundRestCaptions = false;
@@ -181,6 +185,8 @@ export function drawSandboxNodes3D(
         nextCardRelationHitBoxes,
         nextCardTooltipHitBoxes,
         resolveNodeDecorators,
+        nextCardEntityHitBoxes,
+        scene.activeEntitySpotlightName,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -200,6 +206,8 @@ export function drawSandboxNodes3D(
         nextCardRelationHitBoxes,
         nextCardTooltipHitBoxes,
         resolveNodeDecorators,
+        nextCardEntityHitBoxes,
+        scene.activeEntitySpotlightName,
       );
     }
 
@@ -211,6 +219,7 @@ export function drawSandboxNodes3D(
   wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
   wb.renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
   wb.renderedCardRelationHitBoxes = nextCardRelationHitBoxes;
+  wb.renderedCardEntityHitBoxes = nextCardEntityHitBoxes;
   wb.renderedCardTooltipHitBoxes = nextCardTooltipHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
   return { visibleNodeCount: captionModels.length };

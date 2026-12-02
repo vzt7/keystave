@@ -1,6 +1,7 @@
 // Canvas view host (`docs/modules/canvas-engine.md`): mounts `canvas.view` plugins inside
 // `#ks-canvas-view-host`, suspends the built-in canvas, persists per-project view choices,
 // preserves workbench reveal linkages, and handles faults / `headless_mcp` fallback.
+import { renderEntityAvatarDataUri } from "../../entityAvatar.ts";
 import {
   type CanvasNodeDecoratorResult,
   type CanvasRelationKind,
@@ -38,6 +39,10 @@ import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
+import {
+  getEntityAvatarSelection,
+  getEntityAvatarStoreVersion,
+} from "../sidebar/entityAvatarStore.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import { setActiveCanvasViewHandle } from "./reveal.ts";
 import type { CanvasViewHandle as DispatcherCanvasViewHandle } from "./types.ts";
@@ -245,6 +250,7 @@ export function buildCanvasViewState(): CanvasViewState {
     hoveredNodeId: wb.hoveredNodeId ? cleanNodeIdOf(wb.hoveredNodeId) : null,
     spotlight: wb.pluginSpotlightSet ? Array.from(wb.pluginSpotlightSet) : null,
     lang: wb.currentLang === "en" ? "en" : "zh",
+    entityAvatarVersion: getEntityAvatarStoreVersion(),
   };
 }
 
@@ -277,6 +283,7 @@ function captureChangeTrackingState(skipGraphHash = false): {
     state.hoveredNodeId,
     state.spotlight,
     state.lang,
+    state.entityAvatarVersion ?? 0,
   ]);
   return { snapRef, state, stateSig, structuralHash, projectId, themeId };
 }
@@ -619,6 +626,12 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
     createNodeDecoratorResolver: () =>
       wb.pluginHost ? wb.pluginHost.createNodeDecoratorResolver() : () => [],
     getWhatIfBranches: () => getResolvedWhatIfDetails(),
+    getEntityAvatarDataUri: (entityName, size = 14) =>
+      renderEntityAvatarDataUri(
+        entityName,
+        size,
+        getEntityAvatarSelection(wb.SNAP?.active_project_id, entityName),
+      ),
   };
 
   void pluginId;

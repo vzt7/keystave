@@ -22,6 +22,11 @@ import {
 import { Switch } from "#components/ui/switch";
 import { Textarea } from "#components/ui/textarea";
 import { resolveNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
+import {
+  normalizeEntitySeed,
+  renderEntityAvatarDataUri,
+  resolveEntityAvatarChoice,
+} from "../../entityAvatar.ts";
 import { localDateString } from "../../lib/localDate.ts";
 import { listModeCompletionKinds } from "../../modeCatalog.ts";
 import { collectNodeCardEntities } from "../canvas/detailCard/detailCardModel.ts";
@@ -32,6 +37,10 @@ import { callIpc } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import {
+  entityAvatarStore,
+  resolveEntityAvatarProjectKey,
+} from "../sidebar/entityAvatarStore.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 type InspectorEdgeRelation =
@@ -64,6 +73,17 @@ const MATURITY_OPTIONS: Array<{ value: string; labelKey: string }> = [
 
 function cleanId(raw: string | null | undefined): string {
   return (raw ?? "").trim().replace(/^#/, "");
+}
+
+function parseInspectorEntitiesText(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[,，\s]+/)
+        .map((s) => s.trim().replace(/^@/, ""))
+        .filter(Boolean),
+    ),
+  );
 }
 
 function suggestNodeId(kind: string, snap: RuntimeSnapshot | null): string {
@@ -144,6 +164,8 @@ export function NodeInspectorDialog() {
   const storeSnap = useHudStore((s) => s.snapshot);
   const lang = useHudStore((s) => s.lang);
   const snap = storeSnap ?? wb.SNAP;
+  const avatarProjectKey = resolveEntityAvatarProjectKey(snap?.active_project_id);
+  const projectAvatars = useStore(entityAvatarStore, (s) => s.byProject[avatarProjectKey]);
 
   const branchId = dialog.branchId || "main";
   const caseId = dialog.caseId;
@@ -356,6 +378,35 @@ export function NodeInspectorDialog() {
     });
   };
 
+  const parsedEntities = useMemo(
+    () => parseInspectorEntitiesText(entitiesText),
+    [entitiesText],
+  );
+  const quickPickEntities = useMemo(() => {
+    const activeSet = new Set(parsedEntities.map((e) => e.toLowerCase()));
+    const result: string[] = [];
+    for (const rawName of snap?.entity_names ?? []) {
+      const clean = rawName.replace(/^@/, "").trim();
+      if (!clean || /\s/.test(clean) || activeSet.has(clean.toLowerCase())) continue;
+      activeSet.add(clean.toLowerCase());
+      result.push(clean);
+      if (result.length >= 8) break;
+    }
+    return result;
+  }, [snap?.entity_names, parsedEntities]);
+
+  const handleRemoveEntityToken = (entityName: string) => {
+    const remaining = parsedEntities.filter((item) => item !== entityName);
+    setEntitiesText(remaining.join(", "));
+  };
+
+  const handleAppendEntityToken = (entityName: string) => {
+    const clean = entityName.replace(/^@/, "").trim();
+    if (!clean) return;
+    if (parsedEntities.some((item) => item.toLowerCase() === clean.toLowerCase())) return;
+    setEntitiesText(entitiesText.trim() ? `${entitiesText.trim()}, ${clean}` : clean);
+  };
+
   const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     if (submitting) return;
@@ -370,14 +421,7 @@ export function NodeInspectorDialog() {
     const resolvedMaturity = (maturity || "working").trim();
     const resolvedEventTime = eventDate.trim() || null;
 
-    const entities = Array.from(
-      new Set(
-        entitiesText
-          .split(/[,，\s]+/)
-          .map((s) => s.trim().replace(/^@/, ""))
-          .filter(Boolean),
-      ),
-    );
+    const entities = parseInspectorEntitiesText(entitiesText);
     const sources = Array.from(
       new Set(
         sourcesText
@@ -530,6 +574,82 @@ export function NodeInspectorDialog() {
               />
             </label>
           </div>
+
+          {parsedEntities.length > 0 || quickPickEntities.length > 0 ? (
+            <div
+              id="node-inspector-entities-preview"
+              data-inspector-entities-preview="true"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {parsedEntities.map((ent) => {
+                const avatarOverride = projectAvatars?.[normalizeEntitySeed(ent)] ?? null;
+                const avatarChoice = resolveEntityAvatarChoice(ent, avatarOverride);
+                return (
+                  <span
+                    key={`selected::${ent}`}
+                    data-inspector-entity-chip={ent}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card py-0.5 pr-1 pl-1 text-xs font-normal text-foreground"
+                  >
+                    <span
+                      data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                      data-entity-seed={avatarChoice.seed}
+                      className="inline-flex size-[15px] shrink-0 items-center justify-center overflow-hidden rounded-[3.5px] border border-white/15 bg-[#0d0d0c]"
+                    >
+                      <img
+                        src={renderEntityAvatarDataUri(ent, 16, avatarOverride)}
+                        width={15}
+                        height={15}
+                        alt=""
+                        aria-hidden="true"
+                        draggable={false}
+                        className="block size-full object-cover"
+                      />
+                    </span>
+                    <span className="max-w-[140px] truncate font-mono text-[11px]">@{ent}</span>
+                    <button
+                      type="button"
+                      data-remove-inspector-entity={ent}
+                      aria-label={`remove ${ent}`}
+                      className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      onClick={() => handleRemoveEntityToken(ent)}
+                    >
+                      <Icon name="close" className="size-3" />
+                    </button>
+                  </span>
+                );
+              })}
+              {quickPickEntities.map((ent) => {
+                const avatarOverride = projectAvatars?.[normalizeEntitySeed(ent)] ?? null;
+                const avatarChoice = resolveEntityAvatarChoice(ent, avatarOverride);
+                return (
+                  <button
+                    key={`quick::${ent}`}
+                    type="button"
+                    data-inspector-entity-quick-pick={ent}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/30 py-0.5 pr-2 pl-1 text-xs font-normal text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground"
+                    onClick={() => handleAppendEntityToken(ent)}
+                  >
+                    <span
+                      data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                      data-entity-seed={avatarChoice.seed}
+                      className="inline-flex size-[14px] shrink-0 items-center justify-center overflow-hidden rounded-[3.5px] border border-white/10 bg-[#0d0d0c]"
+                    >
+                      <img
+                        src={renderEntityAvatarDataUri(ent, 14, avatarOverride)}
+                        width={14}
+                        height={14}
+                        alt=""
+                        aria-hidden="true"
+                        draggable={false}
+                        className="block size-full object-cover"
+                      />
+                    </span>
+                    <span className="max-w-[130px] truncate font-mono text-[11px]">+ @{ent}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             <span>{t("inspector.contentLabel")}</span>

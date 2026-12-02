@@ -16,6 +16,7 @@ export type AllProjectEntityAvatars = Record<string, ProjectEntityAvatarMap>;
 
 export interface EntityAvatarStoreState {
   byProject: AllProjectEntityAvatars;
+  version: number;
 }
 
 export function resolveEntityAvatarProjectKey(projectId?: string | null): string {
@@ -65,14 +66,19 @@ function parsePersistedEntityAvatars(raw: string | null): AllProjectEntityAvatar
 
 export const entityAvatarStore = createStore<EntityAvatarStoreState>(() => ({
   byProject: parsePersistedEntityAvatars(getDefaultStorage()?.getItem(ENTITY_AVATAR_STORAGE_KEY) ?? null),
+  version: 0,
 }));
+
+export function getEntityAvatarStoreVersion(): number {
+  return entityAvatarStore.getState().version;
+}
 
 export function loadEntityAvatarsFromStorage(
   storage?: Pick<Storage, "getItem"> | null,
 ): AllProjectEntityAvatars {
   const target = storage === undefined ? getDefaultStorage() : storage;
   const parsed = parsePersistedEntityAvatars(target?.getItem(ENTITY_AVATAR_STORAGE_KEY) ?? null);
-  entityAvatarStore.setState({ byProject: parsed });
+  entityAvatarStore.setState((prev) => ({ byProject: parsed, version: prev.version + 1 }));
   return parsed;
 }
 
@@ -130,11 +136,11 @@ export function setEntityAvatarSelection(
     delete nextAll[projKey];
   }
 
-  entityAvatarStore.setState({ byProject: nextAll });
+  entityAvatarStore.setState((prev) => ({ byProject: nextAll, version: prev.version + 1 }));
   persistEntityAvatars(nextAll, storage);
   return effective;
 }
 
 export function resetEntityAvatarStoreForTest(): void {
-  entityAvatarStore.setState({ byProject: {} });
+  entityAvatarStore.setState((prev) => ({ byProject: {}, version: prev.version + 1 }));
 }

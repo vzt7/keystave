@@ -92,9 +92,15 @@
   .ap-ctx-chip.kind-node > [data-slot="icon"] > svg {
     color: #f59e0b;
   }
+  .ap-ctx-chip.kind-entity {
+    padding-left: 4px;
+  }
   .ap-ctx-chip.kind-entity > svg,
   .ap-ctx-chip.kind-entity > [data-slot="icon"] > svg {
     color: #38bdf8;
+  }
+  .ap-ctx-chip.kind-entity .ks-entity-avatar {
+    border-color: rgba(255, 255, 255, 0.12);
   }
   .ap-ctx-chip.kind-slice > svg,
   .ap-ctx-chip.kind-slice > [data-slot="icon"] > svg {
@@ -644,6 +650,11 @@
   }
   .ap-ref.ref-entity {
     color: #d4d4df;
+    padding-left: 3.5px;
+    gap: 4px;
+  }
+  .ap-ref.ref-entity .ks-entity-avatar {
+    border-color: rgba(255, 255, 255, 0.12);
   }
 
   /* Result cards: the only bordered box in a response. */
@@ -879,6 +890,9 @@
   }
   .ap-followup > svg {
     flex-shrink: 0;
+  }
+  .ap-followup > .ks-entity-avatar {
+    border-color: rgba(255, 255, 255, 0.12);
   }
   .ap-followup:hover {
     background: #16161e;

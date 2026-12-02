@@ -2,9 +2,11 @@
 import {
   getActiveEditorDomainMode,
   getActiveEditorModeSchema,
+  getActiveEditorProjectId,
   refreshDynamicTokensEffect,
   setActiveEditorDomainMode,
   setActiveEditorModeSchema,
+  setActiveEditorProjectId,
 } from "../codemirrorKeystavePlugin.ts";
 import { renderAgentLaunchpadDynamicUi, renderAgentPanel, syncAgentProjectScope } from "./agent/agentRender.ts";
 import { detectExternalAgentMutationAndFollow, refreshAgentEnvironmentProbe } from "./agent/agentSkills.ts";
@@ -17,6 +19,7 @@ import {
   renderJumpReturnBar,
 } from "./canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
+import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
 import {
   applyCanvasThemeCatalog,
   getCanvasThemeDiagnostics,
@@ -57,6 +60,7 @@ let lastRenderedProjSelectHtml = "";
 let lastTreeProjectId: string | null = null;
 let lastTreeAutoExpandedFilePath = "";
 let lastPluginPersistenceProjectId: string | null | undefined = undefined;
+let lastPrewarmedAvatarSig = "";
 
 export function computeHorizontalWheelTranslation(
   deltaX: number,
@@ -114,6 +118,9 @@ export function syncWorkspaceUi() {
     (hasActiveProj ? wb.SNAP.projects?.[0] : undefined);
   const prevEditorMode = getActiveEditorDomainMode();
   const prevSchemaId = getActiveEditorModeSchema()?.id ?? "";
+  const prevEditorProjectId = getActiveEditorProjectId();
+  const nextEditorProjectId = hasActiveProj ? wb.SNAP.active_project_id || "" : "";
+  setActiveEditorProjectId(nextEditorProjectId);
   const nextEditorMode =
     wb.SNAP.active_mode_schema?.id ?? activeProjEntry?.mode ?? "decision_os";
   if (wb.SNAP.active_mode_schema) {
@@ -123,11 +130,19 @@ export function syncWorkspaceUi() {
   }
   if (
     prevEditorMode !== nextEditorMode ||
-    prevSchemaId !== (wb.SNAP.active_mode_schema?.id ?? "")
+    prevSchemaId !== (wb.SNAP.active_mode_schema?.id ?? "") ||
+    prevEditorProjectId !== nextEditorProjectId
   ) {
     wb.editorView?.dispatch({
       effects: refreshDynamicTokensEffect.of(Date.now()),
     });
+  }
+  if (hasActiveProj && wb.SNAP.entity_names && wb.SNAP.entity_names.length > 0) {
+    const prewarmSig = `${nextEditorProjectId}|${wb.SNAP.entity_names.length}|${wb.SNAP.entity_names[0] ?? ""}|${wb.SNAP.entity_names[wb.SNAP.entity_names.length - 1] ?? ""}`;
+    if (prewarmSig !== lastPrewarmedAvatarSig) {
+      lastPrewarmedAvatarSig = prewarmSig;
+      prewarmProjectEntityAvatars(nextEditorProjectId, wb.SNAP.entity_names);
+    }
   }
 
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;

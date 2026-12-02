@@ -8,6 +8,7 @@ import {
   resolveEntityAvatarChoice,
 } from "../../entityAvatar.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { prewarmSingleEntityAvatar } from "../canvas/entityAvatarBitmapCache.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import {
   hideSidebarHoverTooltip,
@@ -191,6 +192,7 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
               onMouseEnter={(ev) => {
                 if (wb.activeStageMode === "canvas") {
                   wb.hoveredEntityName = name;
+                  prewarmSingleEntityAvatar(snap?.active_project_id, name);
                 }
                 showSidebarHoverTooltip(ev.currentTarget, {
                   badge: zh ? "关联实体" : "ENTITY THREAD",

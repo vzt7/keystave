@@ -9,6 +9,10 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { openNodeInspectorModal } from "../editor/nodeInspectorModal.ts";
 import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
+import {
+  resetEntityAvatarStoreForTest,
+  setEntityAvatarSelection,
+} from "../sidebar/entityAvatarStore.ts";
 import { ActionConfirmDialog } from "./ActionConfirmDialog.tsx";
 import { NodeInspectorDialog } from "./NodeInspectorDialog.tsx";
 
@@ -336,4 +340,60 @@ test("openNodeInspectorModal refuses to open when project is read_only_newer_for
   });
   expect(portal.querySelector("#node-inspector-modal")).toBeNull();
   expect(isModalOpen()).toBe(false);
+});
+
+test("NodeInspectorDialog renders live entity avatar chips and quick-pick suggestions synced with entityAvatarStore", () => {
+  resetEntityAvatarStoreForTest();
+  const snap = makeSnapshot();
+  snap.entity_names = ["Alice", "Bob"];
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  try {
+    act(() => {
+      openNodeInspectorModal({ mode: "create", caseId: "case-alpha" });
+    });
+
+    // Existing project entities render as quick-pick avatar buttons
+    const aliceQuickBtn = portal.querySelector<HTMLButtonElement>(
+      '[data-inspector-entity-quick-pick="Alice"]',
+    );
+    expect(aliceQuickBtn).not.toBeNull();
+    expect(aliceQuickBtn?.querySelector("img")?.getAttribute("src")).toMatch(
+      /^data:image\/svg\+xml;charset=utf-8,/,
+    );
+
+    // Clicking quick-pick appends Alice to input and promotes it to an active preview chip
+    fireEvent.click(aliceQuickBtn!);
+    expect((document.getElementById("node-inspector-entities") as HTMLInputElement).value).toBe(
+      "Alice",
+    );
+    const aliceChip = portal.querySelector<HTMLElement>('[data-inspector-entity-chip="Alice"]');
+    expect(aliceChip).not.toBeNull();
+    expect(aliceChip?.querySelector("[data-avatar-style]")?.getAttribute("data-avatar-style")).toBe(
+      "dicebear-gaze",
+    );
+
+    // Changing Alice's built-in avatar updates the preview chip immediately
+    act(() => {
+      setEntityAvatarSelection("proj-ni", "Alice", {
+        styleId: "rings",
+        presetSeed: "ks-preset-04",
+      });
+    });
+    expect(
+      portal
+        .querySelector<HTMLElement>('[data-inspector-entity-chip="Alice"] [data-avatar-style]')
+        ?.getAttribute("data-avatar-style"),
+    ).toBe("dicebear-rings");
+
+    // Removing the chip clears it from the text input
+    fireEvent.click(
+      portal.querySelector<HTMLButtonElement>('[data-remove-inspector-entity="Alice"]')!,
+    );
+    expect((document.getElementById("node-inspector-entities") as HTMLInputElement).value).toBe("");
+    expect(portal.querySelector('[data-inspector-entity-chip="Alice"]')).toBeNull();
+  } finally {
+    resetEntityAvatarStoreForTest();
+  }
 });

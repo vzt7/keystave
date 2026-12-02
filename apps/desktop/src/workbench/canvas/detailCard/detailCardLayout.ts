@@ -56,6 +56,27 @@ export type DetailCardRowHit =
   | { kind: "source"; spec: LinkedSourceChipSpec }
   | { kind: "relation"; relation: NodeCardRelation };
 
+export interface DetailCardPeekEntityAvatar {
+  entityName: string;
+  x: number;
+  y: number;
+  size: number;
+}
+
+export interface DetailCardEntityChip {
+  key: string;
+  entityName: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  avatarX: number;
+  avatarY: number;
+  avatarSize: number;
+  label: DetailCardTextRun;
+  tooltip?: string;
+}
+
 export interface DetailCardRow {
   key: string;
   top: number;
@@ -65,6 +86,17 @@ export interface DetailCardRow {
   iconColor: string;
   runs: DetailCardTextRun[];
   hit: DetailCardRowHit | null;
+  /** Interactive `@entity` avatar chips rendered in the inspect context section. */
+  entityChips?: DetailCardEntityChip[];
+  /** Overflow count pill (`+N`) when entity chips exceed the 2-row budget. */
+  entityOverflow?: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    run: DetailCardTextRun;
+    tooltip: string;
+  };
   /** Full untruncated or omitted content for this row when truncated (`…`) or overflowed (`+N`). */
   tooltip?: string;
 }
@@ -113,7 +145,12 @@ export interface DetailCardLayout {
     inspectRight: DetailCardTextRun[];
   };
   body: { peekLines: DetailCardTextRun[]; inspectLines: DetailCardTextRun[] };
-  peekMeta: { dividerY: number; left: DetailCardTextRun | null; counters: DetailCardCounter[] } | null;
+  peekMeta: {
+    dividerY: number;
+    entityAvatars: DetailCardPeekEntityAvatar[];
+    left: DetailCardTextRun | null;
+    counters: DetailCardCounter[];
+  } | null;
   sections: DetailCardSection[];
   actionsDividerY: number;
   buttons: DetailCardButton[];
@@ -354,16 +391,37 @@ function layoutPeekMeta(
     });
     right = textX - 3 - 11 - 10;
   }
+  const entityAvatars: DetailCardPeekEntityAvatar[] = [];
   let left: DetailCardTextRun | null = null;
   if (model.entities.length > 0) {
     const fullEntities = model.entities.join(" · ");
-    const text = fitTextToWidth(fullEntities, right - PAD_X, DETAIL_CARD_FONTS.meta, measure);
-    if (text) {
-      const tip = text !== fullEntities ? fullEntities : undefined;
-      left = run(text, PAD_X, centerY, DETAIL_CARD_FONTS.meta, DETAIL_CARD_COLORS.muted, measure, undefined, tip);
+    const availW = right - PAD_X;
+    const avatarSz = 14;
+    const avatarStep = 11.5;
+    let textStartX = PAD_X;
+    if (availW >= avatarSz + 6) {
+      const showCount =
+        model.entities.length >= 2 && availW >= avatarSz + avatarStep + 26 ? 2 : 1;
+      for (let i = 0; i < showCount; i++) {
+        entityAvatars.push({
+          entityName: model.entities[i]!,
+          x: PAD_X + i * avatarStep,
+          y: centerY - avatarSz * 0.5,
+          size: avatarSz,
+        });
+      }
+      textStartX = PAD_X + (showCount - 1) * avatarStep + avatarSz + 5;
+    }
+    const textAvail = right - textStartX;
+    if (textAvail > 10) {
+      const text = fitTextToWidth(fullEntities, textAvail, DETAIL_CARD_FONTS.meta, measure);
+      if (text) {
+        const tip = text !== fullEntities ? fullEntities : undefined;
+        left = run(text, textStartX, centerY, DETAIL_CARD_FONTS.meta, DETAIL_CARD_COLORS.muted, measure, undefined, tip);
+      }
     }
   }
-  return { dividerY, left, counters };
+  return { dividerY, entityAvatars, left, counters };
 }
 
 // ── Inspect sections ──
@@ -522,6 +580,141 @@ function layoutCausalSection(
 }
 
 const MAX_SOURCE_ROWS = 3;
+const ENTITY_CHIP_H = 20;
+const ENTITY_CHIP_AVATAR_SZ = 14;
+const ENTITY_CHIP_PAD_L = 3;
+const ENTITY_CHIP_PAD_R = 6;
+const ENTITY_CHIP_AVATAR_GAP = 4;
+const ENTITY_CHIP_GAP_X = 5;
+const ENTITY_CHIP_GAP_Y = 4;
+const ENTITY_CHIP_MAX_ROWS = 2;
+const ENTITY_CHIP_MAX_ITEMS = 6;
+
+function layoutEntityChipsRow(
+  cleanId: string,
+  entities: readonly string[],
+  top: number,
+  measure: DetailCardMeasure,
+): DetailCardRow {
+  const maxRight = DETAIL_CARD_WIDTH - PAD_X;
+  const maxChipW = maxRight - PAD_X;
+  const chromeW = ENTITY_CHIP_PAD_L + ENTITY_CHIP_AVATAR_SZ + ENTITY_CHIP_AVATAR_GAP + ENTITY_CHIP_PAD_R;
+  const font = DETAIL_CARD_FONTS.meta;
+  const chips: DetailCardEntityChip[] = [];
+
+  let cursorX = PAD_X;
+  let cursorY = top + 1;
+  let rowIdx = 0;
+  let overflowStartIdx = entities.length;
+
+  for (let i = 0; i < entities.length; i++) {
+    if (chips.length >= ENTITY_CHIP_MAX_ITEMS) {
+      overflowStartIdx = i;
+      break;
+    }
+    const entityName = entities[i]!;
+    const rawLabel = `@${entityName}`;
+    const hasMoreAfter = i + 1 < entities.length;
+    const reserveOverflowW = hasMoreAfter ? 30 : 0;
+    const availTextW = Math.max(24, maxChipW - chromeW - (rowIdx === ENTITY_CHIP_MAX_ROWS - 1 ? reserveOverflowW : 0));
+    const fitted = fitTextToWidth(rawLabel, availTextW, font, measure) || rawLabel;
+    const labelW = measure(fitted, font);
+    const chipW = Math.min(maxChipW, chromeW + labelW);
+
+    if (cursorX > PAD_X && cursorX + chipW > maxRight) {
+      if (rowIdx + 1 >= ENTITY_CHIP_MAX_ROWS) {
+        overflowStartIdx = i;
+        break;
+      }
+      rowIdx += 1;
+      cursorX = PAD_X;
+      cursorY += ENTITY_CHIP_H + ENTITY_CHIP_GAP_Y;
+    }
+
+    // On the last allowed row, make sure a trailing `+N` overflow pill can still fit if entities remain
+    if (
+      rowIdx === ENTITY_CHIP_MAX_ROWS - 1 &&
+      hasMoreAfter &&
+      cursorX + chipW + ENTITY_CHIP_GAP_X + 26 > maxRight &&
+      chips.length > 0
+    ) {
+      overflowStartIdx = i;
+      break;
+    }
+
+    const tip = fitted !== rawLabel ? rawLabel : undefined;
+    const labelX = cursorX + ENTITY_CHIP_PAD_L + ENTITY_CHIP_AVATAR_SZ + ENTITY_CHIP_AVATAR_GAP;
+    const labelRun = run(
+      fitted,
+      labelX,
+      cursorY + ENTITY_CHIP_H * 0.5,
+      font,
+      DETAIL_CARD_COLORS.body,
+      measure,
+      undefined,
+      tip,
+    );
+    chips.push({
+      key: `entity-chip::${cleanId}::${entityName}`,
+      entityName,
+      x: cursorX,
+      y: cursorY,
+      w: chipW,
+      h: ENTITY_CHIP_H,
+      avatarX: cursorX + ENTITY_CHIP_PAD_L,
+      avatarY: cursorY + (ENTITY_CHIP_H - ENTITY_CHIP_AVATAR_SZ) * 0.5,
+      avatarSize: ENTITY_CHIP_AVATAR_SZ,
+      label: labelRun,
+      ...(tip ? { tooltip: tip } : {}),
+    });
+    cursorX += chipW + ENTITY_CHIP_GAP_X;
+  }
+
+  let entityOverflow: DetailCardRow["entityOverflow"];
+  if (overflowStartIdx < entities.length) {
+    const remaining = entities.slice(overflowStartIdx);
+    const overflowText = `+${remaining.length}`;
+    const overflowFont = DETAIL_CARD_FONTS.metaMono;
+    const overflowTextW = measure(overflowText, overflowFont);
+    const overflowW = overflowTextW + 10;
+    if (cursorX + overflowW > maxRight && rowIdx + 1 < ENTITY_CHIP_MAX_ROWS) {
+      rowIdx += 1;
+      cursorX = PAD_X;
+      cursorY += ENTITY_CHIP_H + ENTITY_CHIP_GAP_Y;
+    }
+    const clampedX = Math.min(cursorX, maxRight - overflowW);
+    const overflowTip = remaining.map((e) => `@${e}`).join(" · ");
+    entityOverflow = {
+      x: clampedX,
+      y: cursorY,
+      w: overflowW,
+      h: ENTITY_CHIP_H,
+      run: run(
+        overflowText,
+        clampedX + 5,
+        cursorY + ENTITY_CHIP_H * 0.5,
+        overflowFont,
+        DETAIL_CARD_COLORS.muted,
+        measure,
+        undefined,
+        overflowTip,
+      ),
+      tooltip: overflowTip,
+    };
+  }
+
+  const blockBottom = (entityOverflow ? entityOverflow.y + entityOverflow.h : cursorY + ENTITY_CHIP_H) + 1;
+  return {
+    key: `people::${cleanId}`,
+    top,
+    height: Math.max(ROW_H, blockBottom - top),
+    iconColor: DETAIL_CARD_COLORS.muted,
+    runs: [],
+    hit: null,
+    entityChips: chips,
+    ...(entityOverflow ? { entityOverflow } : {}),
+  };
+}
 
 function layoutContextSection(
   model: NodeDetailCardModel,
@@ -558,13 +751,16 @@ function layoutContextSection(
     top += ROW_H;
   }
   if (model.entities.length > 0) {
-    rows.push(textRow(`people::${model.cleanId}`, top, "people", model.entities.join(" · "), DETAIL_CARD_COLORS.body, measure));
+    rows.push(layoutEntityChipsRow(model.cleanId, model.entities, top, measure));
   }
   return { id: "context", dividerY, title: sectionTitle(t("card.sectionContext"), dividerY, measure), rows };
 }
 
-const sectionBottom = (s: DetailCardSection) =>
-  s.rows.length > 0 ? s.rows[s.rows.length - 1].top + ROW_H + 6 : s.dividerY + 28;
+const sectionBottom = (s: DetailCardSection) => {
+  if (s.rows.length === 0) return s.dividerY + 28;
+  const last = s.rows[s.rows.length - 1]!;
+  return last.top + last.height + 6;
+};
 
 // ── Actions ──
 

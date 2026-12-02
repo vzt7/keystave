@@ -7,6 +7,12 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import {
+  extractEntityNameFromToken,
+  renderEntityAvatarDataUri,
+  resolveEntityAvatarChoice,
+  type EntityAvatarSelection,
+} from "./entityAvatar.ts";
 import { localDateString } from "./lib/localDate.ts";
 import {
   listModeCompletionKinds,
@@ -14,6 +20,7 @@ import {
   resolveNodeKindLabel,
 } from "./modeCatalog.ts";
 import type { ModeSchemaManifest, NodeClass } from "./types.ts";
+import { getEntityAvatarSelection } from "./workbench/sidebar/entityAvatarStore.ts";
 
 export interface KeystaveTokenMatch {
   from: number;
@@ -49,6 +56,15 @@ let dynamicEditorTokenRules: CustomKeystaveTokenRule[] = [];
 let activeEditorDomainMode = "decision_os";
 let activeEditorModeSchema: ModeSchemaManifest | null = null;
 let activeEditorLang: EditorLangCode = "zh";
+let activeEditorProjectId = "";
+
+export function setActiveEditorProjectId(projectId: string | null | undefined): void {
+  activeEditorProjectId = (projectId ?? "").trim();
+}
+
+export function getActiveEditorProjectId(): string {
+  return activeEditorProjectId;
+}
 
 export function setDynamicEditorTokenRules(rules: CustomKeystaveTokenRule[]): void {
   dynamicEditorTokenRules = [...rules];
@@ -325,10 +341,30 @@ export function extractNodeIdAtCursorLine(docText: string, cursorLineNumber: num
 
 class KeystavePillWidget extends WidgetType {
   readonly token: KeystaveTokenMatch;
+  readonly entityName: string;
+  readonly entitySelection: EntityAvatarSelection | null;
+  readonly avatarStyleId: string;
+  readonly avatarSeed: string;
 
   constructor(token: KeystaveTokenMatch) {
     super();
     this.token = token;
+    if (token.kind === "entity_tag") {
+      this.entityName = extractEntityNameFromToken(token.raw || token.label);
+      this.entitySelection = this.entityName
+        ? getEntityAvatarSelection(activeEditorProjectId, this.entityName)
+        : null;
+      const choice = this.entityName
+        ? resolveEntityAvatarChoice(this.entityName, this.entitySelection)
+        : null;
+      this.avatarStyleId = choice?.styleId ?? "";
+      this.avatarSeed = choice?.seed ?? "";
+    } else {
+      this.entityName = "";
+      this.entitySelection = null;
+      this.avatarStyleId = "";
+      this.avatarSeed = "";
+    }
   }
 
   override eq(other: KeystavePillWidget): boolean {
@@ -337,7 +373,9 @@ class KeystavePillWidget extends WidgetType {
       this.token.label === other.token.label &&
       this.token.subkind === other.token.subkind &&
       this.token.colorHex === other.token.colorHex &&
-      this.token.raw === other.token.raw
+      this.token.raw === other.token.raw &&
+      this.avatarStyleId === other.avatarStyleId &&
+      this.avatarSeed === other.avatarSeed
     );
   }
 
@@ -347,8 +385,29 @@ class KeystavePillWidget extends WidgetType {
       this.token.subkind && this.token.kind === "node_type"
         ? ` cm-ks-type-${this.token.subkind}`
         : "";
-    span.className = `cm-ks-pill cm-ks-${this.token.kind}${subClass}`;
-    span.textContent = this.token.label;
+    const hasAvatar = this.token.kind === "entity_tag" && Boolean(this.entityName);
+    span.className = `cm-ks-pill cm-ks-${this.token.kind}${subClass}${hasAvatar ? " has-entity-avatar" : ""}`;
+    if (hasAvatar) {
+      const wrap = document.createElement("span");
+      wrap.className = "ks-entity-avatar ks-entity-avatar-xs";
+      wrap.dataset.avatarStyle = `dicebear-${this.avatarStyleId}`;
+      wrap.dataset.entitySeed = this.avatarSeed;
+      const img = document.createElement("img");
+      img.className = "ks-entity-avatar-svg";
+      img.dataset.avatarStyle = `dicebear-${this.avatarStyleId}`;
+      img.dataset.entitySeed = this.avatarSeed;
+      img.src = renderEntityAvatarDataUri(this.entityName, 14, this.entitySelection);
+      img.width = 13;
+      img.height = 13;
+      img.alt = "";
+      img.setAttribute("aria-hidden", "true");
+      img.draggable = false;
+      wrap.appendChild(img);
+      span.appendChild(wrap);
+      span.appendChild(document.createTextNode(this.token.label));
+    } else {
+      span.textContent = this.token.label;
+    }
     span.title = `${this.token.raw}`;
     span.dataset.raw = this.token.raw;
     span.dataset.kind = this.token.kind;
@@ -471,6 +530,8 @@ export interface KeystaveCompletionItem {
   insertText: string;
   /** Character offset from the start of `linePrefix` where replacement begins. */
   replaceFromOffset: number;
+  /** Clean entity name when this completion targets an `@entity` anchor (omitted for `@today` / `@source:`). */
+  entityName?: string;
 }
 
 export interface KeystaveCompletionContext {
@@ -627,6 +688,7 @@ export function resolveKeystaveEditorCompletions(
         detail: lang === "en" ? "Entity · @entity" : "实体锚点 · @entity",
         insertText: `${formatted} `,
         replaceFromOffset,
+        entityName: cleanEnt,
       });
     }
     const filtered = candidates

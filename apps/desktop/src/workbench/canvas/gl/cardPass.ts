@@ -9,7 +9,9 @@ import type { WorldWhatIfChipHitBox } from "../canvasTypes.ts";
 import { resolveNodeClassBadgeStyle, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import type { LodDetailAlphas } from "../lod.ts";
+import { orderNodeEntitiesForDisplay } from "../sceneStatic.ts";
 import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
+import { sharedCanvasAvatarPass } from "./avatarPass.ts";
 import { parseCssColorToRgba01, registerGlContextLifecycleListener } from "./glContext.ts";
 import { sharedCanvasGlyphPass } from "./glyphPass.ts";
 import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "./textAtlas.ts";
@@ -415,7 +417,11 @@ export interface RestCardGlRenderInput {
     resolvedTypeEn: string;
     dateLabel: string;
     linkedSourceCount: number;
+    entities?: readonly string[];
   };
+  projectId?: string | null;
+  activeEntitySpotlightName?: string | null;
+  isHighlightedEntity?: boolean;
   nodeWeight: number;
   hoverLift: number;
   emphMix: number;
@@ -455,6 +461,9 @@ export function enqueueRestNodeCardGl2D(
     node,
     effectiveStatus,
     meta,
+    projectId,
+    activeEntitySpotlightName,
+    isHighlightedEntity,
     nodeWeight,
     hoverLift,
     emphMix,
@@ -464,6 +473,7 @@ export function enqueueRestNodeCardGl2D(
     worldBoxY: y,
     baseAlpha,
     isOtherDoc,
+    isEmphasized,
     accent,
     cardFillHex,
     headerFillHex,
@@ -924,4 +934,71 @@ export function enqueueRestNodeCardGl2D(
     primaryColor: ink["ink.muted"],
     primaryAlpha: fullAlpha,
   });
+
+  // Full-LOD Footer Entity Avatars (up to 2 compact 13.5px rounded-square avatars + `+N`, spotlight entity pinned first)
+  const rawEntities = meta.entities;
+  if (rawEntities && rawEntities.length > 0 && !isOtherDoc) {
+    measureCtx.font = MONO_FONT_FOOTER;
+    const statusTextW = measureCtx.measureText(statusText).width;
+    const leftLimit = x + 12 + statusTextW + 7;
+    const rightLimit = footerRightTagX - 5;
+    const availW = rightLimit - leftLimit;
+    const avatarSz = 13.5;
+    const avatarGap = 2.5;
+    const moreW = 18;
+    if (availW >= avatarSz) {
+      const ordered = orderNodeEntitiesForDisplay(rawEntities, activeEntitySpotlightName);
+      let shownCount = 1;
+      if (ordered.length >= 2) {
+        const twoNeed = avatarSz * 2 + avatarGap + (ordered.length > 2 ? 3 + moreW : 0);
+        if (availW >= twoNeed) {
+          shownCount = 2;
+        } else if (ordered.length === 2 && availW >= avatarSz * 2 + avatarGap) {
+          shownCount = 2;
+        }
+      }
+      const overflowCount = ordered.length - shownCount;
+      const avatarAlpha = fullAlpha * (isEmphasized || isHighlightedEntity ? 1.0 : 0.88);
+      const avatarY = y + h - 17;
+      for (let i = 0; i < shownCount; i++) {
+        const entName = ordered[i]!;
+        const isSpotPrimary = Boolean(
+          i === 0 && isHighlightedEntity && activeEntitySpotlightName,
+        );
+        sharedCanvasAvatarPass.enqueueAvatar(gl, {
+          wx: leftLimit + i * (avatarSz + avatarGap),
+          wy: avatarY,
+          size: avatarSz,
+          radius: 3.5,
+          borderColor: isSpotPrimary ? "rgba(250, 249, 245, 0.68)" : "rgba(255, 255, 255, 0.14)",
+          borderWidth: isSpotPrimary ? 1.1 : 0.9,
+          alpha: avatarAlpha,
+          projectId,
+          entityName: entName,
+        });
+      }
+      if (overflowCount > 0) {
+        const moreX = leftLimit + shownCount * avatarSz + Math.max(0, shownCount - 1) * avatarGap + 3;
+        if (moreX + 14 <= rightLimit) {
+          const moreLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
+            text: `+${overflowCount}`,
+            font: MONO_FONT_BADGE,
+            fontSizePx: 8.5,
+            maxWidth: moreW,
+            maxLines: 1,
+            bucket,
+          });
+          sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+            x: moreX - 1,
+            y: y + h - 7 - 8.5,
+            w: moreLookup.logicalW,
+            h: moreLookup.logicalH,
+            lookup: moreLookup,
+            primaryColor: ink["ink.muted"],
+            primaryAlpha: avatarAlpha,
+          });
+        }
+      }
+    }
+  }
 }

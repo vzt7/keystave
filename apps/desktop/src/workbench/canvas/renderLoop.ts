@@ -42,7 +42,8 @@ export function startDioramaAndBoardLoop() {
         wb.hoveredSourceChipKey !== null ||
         wb.hoveredWhatIfChipKey !== null ||
         wb.hoveredPluginChipKey !== null ||
-        wb.hoveredCardRelationKey !== null,
+        wb.hoveredCardRelationKey !== null ||
+        wb.hoveredCardEntityChipKey !== null,
       isHoveringTerritoryHeader: wb.hoveredTerritoryHeaderId !== null,
       isHoveringSwimlaneHeader: wb.hoveredSwimlaneHeaderKey !== null,
       isHoveringNode: wb.hoveredNodeId !== null,

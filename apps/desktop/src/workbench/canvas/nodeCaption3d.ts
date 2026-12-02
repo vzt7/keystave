@@ -18,6 +18,7 @@ import {
   type NodeDecoratorLookup,
 } from "./captionDecorations3d.ts";
 import type {
+  WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
@@ -29,7 +30,9 @@ import { drawNodeDetailCardContent, resolveNodeDetailCard } from "./detailCard/d
 import { detailCardPlateSurface3D } from "./detailCard/detailCardTokens.ts";
 import { drawRoundedRect, statusAccentColor, wrapCjkTextCached } from "./drawPrimitives.ts";
 import { hexToRgba } from "./edgeStyling.ts";
+import { drawEntityAvatar2D } from "./entityAvatarBitmapCache.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "./expandedCard.ts";
+import { sharedCanvasAvatarPass } from "./gl/avatarPass.ts";
 import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
@@ -88,6 +91,8 @@ export function drawNodeSandboxCaption3D(
   targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
   targetTooltipHitBoxes: WorldCardTooltipHitBox[] = [],
   resolveDecorators: NodeDecoratorLookup = NO_NODE_DECORATORS,
+  targetEntityHitBoxes: WorldCardEntityHitBox[] = [],
+  activeEntitySpotlightName: string | null = null,
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -115,6 +120,9 @@ export function drawNodeSandboxCaption3D(
     Boolean(wb.hoveredTerritoryHeaderId || wb.activelyDraggedSwimlaneKey) &&
     item.inSpotlight === true;
   const emph = Math.max(0, Math.min(1, item.emphMix ?? 0));
+  const showSpotlightAvatar =
+    !isDimmed && isHighlightedEntity && Boolean(activeEntitySpotlightName);
+  const activeProjectId = wb.SNAP?.active_project_id;
 
   if (smoothExpand <= 0.01) {
     const forceFullLod = isFocused || isHighlightedEntity || isTerritorySpotlighted;
@@ -135,6 +143,7 @@ export function drawNodeSandboxCaption3D(
         ? resolveNodeCaptionDecorations(ctx, item.node, resolveDecorators)
         : NO_CAPTION_3D_DECORATIONS;
 
+    const avatarSlotW = showSpotlightAvatar && lodAlphas.fullAlpha > 0.01 ? 18 : 0;
     let shortLine = "";
     let pillW = Math.round(68 + nodeW * 18);
     const fontSizePx = Number((10.3 + nodeW * 0.8).toFixed(1));
@@ -144,7 +153,7 @@ export function drawNodeSandboxCaption3D(
       ctx.font = pillFont;
       shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
       const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-      pillW = Math.max(58, textW + 24 + wiBadgeExtraW + deco.badgesWidth);
+      pillW = Math.max(58, textW + 24 + avatarSlotW + wiBadgeExtraW + deco.badgesWidth);
     }
 
     // Whisper-quiet floating museum pill at rest (weighted by structural centrality, brightened under territory spotlight)
@@ -235,6 +244,19 @@ export function drawNodeSandboxCaption3D(
 
       if (lodAlphas.fullAlpha > 0.01) {
         const fullAlpha = baseAlpha * lodAlphas.fullAlpha;
+        if (showSpotlightAvatar && activeEntitySpotlightName) {
+          sharedCanvasAvatarPass.enqueueAvatar(gl, {
+            wx: pillX + 15.5,
+            wy: pillY + (pillH - 14) * 0.5,
+            size: 14,
+            radius: 3.5,
+            borderColor: "rgba(250, 249, 245, 0.55)",
+            borderWidth: 1.0,
+            alpha: fullAlpha,
+            projectId: activeProjectId,
+            entityName: activeEntitySpotlightName,
+          });
+        }
         const maxRestTextW = Math.round(104 + nodeW * 24);
         const textLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
           text: shortLine,
@@ -245,7 +267,7 @@ export function drawNodeSandboxCaption3D(
           bucket,
         });
         sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-          x: pillX + 16 - 1,
+          x: pillX + 16 + avatarSlotW - 1,
           y: pillY + pillH * 0.68 - fontSizePx,
           w: textLookup.logicalW,
           h: textLookup.logicalH,
@@ -410,12 +432,28 @@ export function drawNodeSandboxCaption3D(
     if (lodAlphas.fullAlpha > 0.01) {
       ctx.save();
       ctx.globalAlpha *= lodAlphas.fullAlpha;
+      if (showSpotlightAvatar && activeEntitySpotlightName) {
+        drawEntityAvatar2D(
+          ctx,
+          activeProjectId,
+          activeEntitySpotlightName,
+          pillX + 15.5,
+          pillY + (pillH - 14) * 0.5,
+          14,
+          {
+            radius: 3.5,
+            borderColor: "rgba(250, 249, 245, 0.55)",
+            borderWidth: 1.0,
+            alpha: 1,
+          },
+        );
+      }
       ctx.fillStyle = isDimmed
         ? "#71717A"
         : item.effectiveStatus === "falsified"
           ? "#94A3B8"
           : `rgba(248, 250, 252, ${(0.84 + nodeW * 0.16).toFixed(3)})`;
-      ctx.fillText(shortLine, pillX + 16, pillY + pillH * 0.68);
+      ctx.fillText(shortLine, pillX + 16 + avatarSlotW, pillY + pillH * 0.68);
 
       if (isWhatIfNode && wiToken) {
         const wiW = 46;
@@ -474,11 +512,12 @@ export function drawNodeSandboxCaption3D(
 
   // Measure rest pill dimensions for smooth expansion interpolation
   const expandDeco = resolveNodeCaptionDecorations(ctx, item.node, resolveDecorators);
+  const expandAvatarSlotW = showSpotlightAvatar ? 18 : 0;
   const maxRestTextW = Math.round(104 + nodeW * 24);
   ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
   const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-  const pillW = Math.max(58, textW + 24 + wiBadgeExtraW + expandDeco.badgesWidth);
+  const pillW = Math.max(58, textW + 24 + expandAvatarSlotW + wiBadgeExtraW + expandDeco.badgesWidth);
 
   // Shared peek / inspect detail card (fixed logical width, so expanding never re-wraps text)
   const card = resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches);
@@ -563,9 +602,25 @@ export function drawNodeSandboxCaption3D(
     ctx.beginPath();
     ctx.arc(curX + 9, curY + 10.5, 2.6, 0, Math.PI * 2);
     ctx.fill();
+    if (showSpotlightAvatar && activeEntitySpotlightName) {
+      drawEntityAvatar2D(
+        ctx,
+        activeProjectId,
+        activeEntitySpotlightName,
+        curX + 15.5,
+        curY + (21 - 14) * 0.5,
+        14,
+        {
+          radius: 3.5,
+          borderColor: "rgba(250, 249, 245, 0.55)",
+          borderWidth: 1.0,
+          alpha: 1,
+        },
+      );
+    }
     ctx.fillStyle = "rgba(248, 250, 252, 0.92)";
     ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    ctx.fillText(shortLine, curX + 16, curY + 14.2);
+    ctx.fillText(shortLine, curX + 16 + expandAvatarSlotW, curY + 14.2);
     ctx.restore();
   }
 
@@ -585,6 +640,7 @@ export function drawNodeSandboxCaption3D(
       whatIf: targetWhatIfChipHitBoxes,
       plugins: targetPluginChipHitBoxes,
       relations: targetRelationHitBoxes,
+      entities: targetEntityHitBoxes,
       tooltips: targetTooltipHitBoxes,
     },
   });

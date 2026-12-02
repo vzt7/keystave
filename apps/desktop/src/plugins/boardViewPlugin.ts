@@ -463,6 +463,16 @@ function createHeadlessElement(tag: string): HTMLElement {
   return el as unknown as HTMLElement;
 }
 
+interface BoardChipDom {
+  el: HTMLElement;
+  avatarWrapEl: HTMLElement;
+  avatarImgEl: HTMLElement;
+  labelEl: HTMLElement;
+  lastText: string;
+  lastAvatarUri: string;
+  lastActive: boolean;
+}
+
 interface MountedCardDom {
   key: string;
   el: HTMLElement;
@@ -482,7 +492,7 @@ interface MountedCardDom {
   bodyEl: HTMLElement;
   footEl: HTMLElement;
   chipsEl: HTMLElement;
-  chipEls: HTMLElement[];
+  chipEls: BoardChipDom[];
   srcEl: HTMLElement;
   lastTranslateY: number;
   lastNodeId: string;
@@ -578,8 +588,32 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const mountedColumns = new Map<string, MountedColumnDom>();
   const columnPool: MountedColumnDom[] = [];
   const cardPool: MountedCardDom[] = [];
-  const chipPool: HTMLElement[] = [];
+  const chipPool: BoardChipDom[] = [];
   let suppressColScroll = false;
+
+  const createChipDom = (): BoardChipDom => {
+    const el = createEl("span", "ks-board-chip");
+    const avatarWrapEl = createEl("span", "ks-board-chip-avatar");
+    avatarWrapEl.hidden = true;
+    const avatarImgEl = createEl("img", "ks-board-chip-avatar-img");
+    avatarImgEl.setAttribute("width", "13");
+    avatarImgEl.setAttribute("height", "13");
+    avatarImgEl.setAttribute("alt", "");
+    avatarImgEl.setAttribute("aria-hidden", "true");
+    avatarImgEl.setAttribute("draggable", "false");
+    avatarWrapEl.appendChild(avatarImgEl);
+    const labelEl = createEl("span", "ks-board-chip-label");
+    el.append(avatarWrapEl, labelEl);
+    return {
+      el,
+      avatarWrapEl,
+      avatarImgEl,
+      labelEl,
+      lastText: "",
+      lastAvatarUri: "",
+      lastActive: false,
+    };
+  };
 
   const viewportEl = createEl("div", "ks-board-viewport");
   viewportEl.tabIndex = 0;
@@ -962,9 +996,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.bodyEl.textContent = card.displayText;
       }
 
+      const avatarVersion = state.entityAvatarVersion ?? 0;
       const chipsKey =
         card.entities.length > 0
-          ? `${card.entities.join("\0")}\u0001${cleanHighlightedEntity}`
+          ? `${card.entities.join("\0")}\u0001${cleanHighlightedEntity}\u0001${avatarVersion}`
           : "";
       const srcText = card.sourceCount > 0 ? `@SRC · ${card.sourceCount}` : "";
       const prevShowFoot = cardDom.lastChipsKey !== "" || cardDom.lastSrcText !== "";
@@ -978,26 +1013,38 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         const needed = card.entities.length;
         while (cardDom.chipEls.length > needed) {
           const extra = cardDom.chipEls.pop()!;
-          extra.remove();
+          extra.el.remove();
           chipPool.push(extra);
         }
         for (let i = 0; i < needed; i++) {
           const ent = card.entities[i];
           let chip = cardDom.chipEls[i];
           if (!chip) {
-            chip = chipPool.pop() ?? createEl("span", "ks-board-chip");
+            chip = chipPool.pop() ?? createChipDom();
             cardDom.chipEls.push(chip);
-            cardDom.chipsEl.appendChild(chip);
+            cardDom.chipsEl.appendChild(chip.el);
           }
           const nextText = `@${ent}`;
-          if (chip.textContent !== nextText) {
-            chip.textContent = nextText;
+          if (chip.lastText !== nextText) {
+            chip.lastText = nextText;
+            chip.labelEl.textContent = nextText;
+          }
+          const nextAvatarUri = api.getEntityAvatarDataUri?.(ent, 14) ?? "";
+          if (chip.lastAvatarUri !== nextAvatarUri) {
+            chip.lastAvatarUri = nextAvatarUri;
+            if (nextAvatarUri) {
+              chip.avatarImgEl.setAttribute("src", nextAvatarUri);
+              chip.avatarWrapEl.hidden = false;
+            } else {
+              chip.avatarImgEl.removeAttribute("src");
+              chip.avatarWrapEl.hidden = true;
+            }
           }
           const isActive = Boolean(cleanHighlightedEntity && ent === cleanHighlightedEntity);
-          const curActive = chip.getAttribute("data-entity-active") === "true";
-          if (isActive !== curActive) {
-            if (isActive) chip.setAttribute("data-entity-active", "true");
-            else chip.removeAttribute("data-entity-active");
+          if (isActive !== chip.lastActive) {
+            chip.lastActive = isActive;
+            if (isActive) chip.el.setAttribute("data-entity-active", "true");
+            else chip.el.removeAttribute("data-entity-active");
           }
         }
       }

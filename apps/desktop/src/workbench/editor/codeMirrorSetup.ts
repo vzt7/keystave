@@ -6,8 +6,10 @@ import { drawSelection, dropCursor, EditorView, highlightActiveLine, keymap, lin
 import {
   createKeystaveLivePreviewExtension,
   type KeystaveCompletionItem,
+  refreshDynamicTokensEffect,
   resolveKeystaveEditorCompletions,
 } from "../../codemirrorKeystavePlugin.ts";
+import { extractEntityNameFromToken, renderEntityAvatarImgHtml } from "../../entityAvatar.ts";
 import { reassembleMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
@@ -16,10 +18,12 @@ import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import { entityAvatarStore, getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
 import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./editorCore.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
 const readOnlyCompartment = new Compartment();
+let unsubscribeEditorEntityAvatars: (() => void) | null = null;
 
 export function isCurrentEditorDocReadOnly(): boolean {
   if (!wb.SNAP) return false;
@@ -100,8 +104,16 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       acMenuEl.style.top = `${Math.round(top)}px`;
     }
     acMenuEl.innerHTML = acItems
-      .map(
-        (item, idx) => `
+      .map((item, idx) => {
+        const leadingVisual = item.entityName
+          ? renderEntityAvatarImgHtml(
+              item.entityName,
+              16,
+              getEntityAvatarSelection(wb.SNAP?.active_project_id, item.entityName),
+              "ks-entity-avatar-sm",
+            )
+          : `<span class="cm-ks-ac-dot" data-ac-kind="${escapeHtml(item.kind)}" aria-hidden="true"></span>`;
+        return `
         <button
           type="button"
           class="cm-ks-ac-item${idx === acActiveIndex ? " active" : ""}"
@@ -111,12 +123,12 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
           aria-selected="${idx === acActiveIndex ? "true" : "false"}"
         >
           <span class="cm-ks-ac-left">
-            <span class="cm-ks-ac-dot" data-ac-kind="${escapeHtml(item.kind)}" aria-hidden="true"></span>
+            ${leadingVisual}
             <span class="cm-ks-ac-label">${escapeHtml(item.label)}</span>
           </span>
           <span class="cm-ks-ac-detail">${escapeHtml(item.detail)}</span>
-        </button>`,
-      )
+        </button>`;
+      })
       .join("");
     acMenuEl.hidden = false;
     acMenuEl.classList.add("open");
@@ -280,6 +292,20 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
     parent: mountEl,
   });
 
+  unsubscribeEditorEntityAvatars?.();
+  let lastEditorAvatarVer = entityAvatarStore.getState().version;
+  unsubscribeEditorEntityAvatars = entityAvatarStore.subscribe((state) => {
+    if (state.version === lastEditorAvatarVer) return;
+    lastEditorAvatarVer = state.version;
+    if (!wb.editorView) return;
+    wb.editorView.dispatch({
+      effects: refreshDynamicTokensEffect.of(Date.now()),
+    });
+    if (acItems.length > 0) {
+      renderAutocompleteMenu(wb.editorView);
+    }
+  });
+
   mountEl.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (!target || !wb.editorView) return;
@@ -295,12 +321,14 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
   });
 
   mountEl.addEventListener("click", (ev) => {
-    const target = ev.target as HTMLElement | null;
-    if (!target || !target.classList.contains("cm-ks-pill")) return;
+    const rawTarget = ev.target as HTMLElement | null;
+    const target = rawTarget?.closest<HTMLElement>(".cm-ks-pill") ?? null;
+    if (!target) return;
     const kind = target.dataset.kind;
     const raw = target.dataset.raw ?? "";
     if (kind === "entity_tag") {
-      const entityName = raw.replace(/^@/, "");
+      const entityName = extractEntityNameFromToken(raw);
+      if (!entityName) return;
       const next = wb.SNAP?.highlighted_entity === entityName ? null : entityName;
       void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
         if (next) {

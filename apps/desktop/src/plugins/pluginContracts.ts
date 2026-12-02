@@ -460,6 +460,8 @@ export interface CanvasViewState {
   readonly hoveredNodeId: string | null;
   readonly spotlight: readonly string[] | null;
   readonly lang: "zh" | "en";
+  /** Monotonic counter bumped when user-selected built-in entity avatars change for the active project. */
+  readonly entityAvatarVersion?: number;
 }
 
 export interface CanvasViewChangeEvent {
@@ -496,6 +498,8 @@ export interface CanvasViewApi {
   getNodeStatusAtCurrentTime(node: NodeSpatialLayout): string;
   createNodeDecoratorResolver(): (node: NodeSpatialLayout) => CanvasNodeDecoratorResult[];
   getWhatIfBranches(): WhatIfBranchDetail[];
+  /** Returns an offline `data:image/svg+xml` URI for the entity's built-in avatar in the active project. */
+  getEntityAvatarDataUri?(entityName: string, size?: number): string;
 }
 
 /** Full-pane replacement view slot (`docs/modules/canvas-engine.md`). */

@@ -10,6 +10,7 @@ import {
   getVisibleCanvasCenterX,
 } from "../sceneBounds.ts";
 import {
+  hitTestCardEntityChip,
   hitTestCardRelation,
   hitTestCardTooltip,
   hitTestPluginChip,
@@ -406,6 +407,12 @@ export function wireCanvasMouseMove(
       hitChip || hitWhatIf || hitPlugin ? null : hitTestCardRelation(worldMouseX, worldMouseY);
     wb.hoveredCardRelationKey = hitRelation ? hitRelation.key : null;
 
+    const hitEntityChip =
+      hitChip || hitWhatIf || hitPlugin || hitRelation
+        ? null
+        : hitTestCardEntityChip(worldMouseX, worldMouseY);
+    wb.hoveredCardEntityChipKey = hitEntityChip ? hitEntityChip.key : null;
+
     let foundHover: string | null = hitChip
       ? hitChip.node_id
       : hitWhatIf
@@ -414,7 +421,9 @@ export function wireCanvasMouseMove(
           ? hitPlugin.node_id
           : hitRelation
             ? hitRelation.node_id
-            : null;
+            : hitEntityChip
+              ? hitEntityChip.node_id
+              : null;
     if (!foundHover) {
       for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = wb.renderedNodeHitBoxes[i];

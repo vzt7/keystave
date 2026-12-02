@@ -1,4 +1,5 @@
 // Agent panel rendering: context bar, chat feed, result cards, activity.
+import { extractEntityNameFromToken, renderEntityAvatarImgHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import { renderPiThinkingBlockHtml, renderPiToolTraceBlockHtml } from "../../piWebUiComponents.ts";
 import {
@@ -14,6 +15,10 @@ import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ModeChangePreview, ModeDraftValidation } from "../core/types.ts";
 import { syncAgentSubviewSlider } from "../drawer/rightDrawer.ts";
+import {
+  getEntityAvatarSelection,
+  getEntityAvatarStoreVersion,
+} from "../sidebar/entityAvatarStore.ts";
 import {
   bumpAgentFeed,
   computeAgentContextItems,
@@ -159,8 +164,17 @@ export function renderContextChipHtml(it: AgentContextItem, extraClass = "", rem
   const node = it.kind === "node" ? findSnapNode(it.value) : undefined;
   const statusCls = node ? ` st-${node.status}` : "";
   const origin = it.pinned ? "pinned" : "followed";
+  const leading =
+    it.kind === "entity"
+      ? renderEntityAvatarImgHtml(
+          it.value,
+          14,
+          getEntityAvatarSelection(wb.SNAP?.active_project_id, it.value),
+          "ks-entity-avatar-chip",
+        )
+      : contextChipIcon(it.kind);
   return `<span class="ap-ctx-chip kind-${it.kind}${statusCls} ${origin}${extraClass}" data-ctx-key="${escapeHtml(it.key)}" title="${escapeHtml(it.kind === "node" && node ? node.content : it.value)}">
-        ${contextChipIcon(it.kind)}
+        ${leading}
         <span class="ap-ctx-chip-text">${escapeHtml(it.label)}</span>
         ${removable ? `<button type="button" class="ap-ctx-remove" data-ctx-remove="${escapeHtml(it.key)}" aria-label="remove">${Icons.close}</button>` : ""}
       </span>`;
@@ -230,7 +244,16 @@ export function renderAgentIntentHint() {
 
 // ── Message Rendering (Trace · Linked Body · Result Card · Follow-Ups) ──
 
-function linkifyAgentRefs(html: string): string {
+function unescapeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'");
+}
+
+export function linkifyAgentRefs(html: string): string {
   return html
     .replace(/<code>#([a-zA-Z0-9_-]+)<\/code>/g, (_m, id: string) => {
       const node = findSnapNode(id);
@@ -256,8 +279,17 @@ function linkifyAgentRefs(html: string): string {
     )
     .replace(
       /<strong>@([^<]+)<\/strong>/g,
-      (_m, e: string) =>
-        `<button type="button" class="ap-ref ref-entity" data-ref-entity="${escapeHtml(e)}">@${escapeHtml(e)}</button>`,
+      (_m, e: string) => {
+        const decoded = unescapeHtmlEntities(e);
+        const cleanEntity = extractEntityNameFromToken(`@${decoded}`) || decoded.trim();
+        const avatarHtml = renderEntityAvatarImgHtml(
+          cleanEntity,
+          14,
+          getEntityAvatarSelection(wb.SNAP?.active_project_id, cleanEntity),
+          "ks-entity-avatar-chip",
+        );
+        return `<button type="button" class="ap-ref ref-entity" data-ref-entity="${escapeHtml(cleanEntity)}">${avatarHtml}<span>@${escapeHtml(cleanEntity)}</span></button>`;
+      },
     );
 }
 
@@ -269,8 +301,17 @@ function chipIcon(c: AgentActionChip): string {
       return Icons.rewind;
     case "switch_branch":
       return c.value === "main" ? Icons.undo : Icons.gitBranch;
-    case "highlight_entity":
-      return Icons.user;
+    case "highlight_entity": {
+      const cleanEntity = extractEntityNameFromToken(c.value);
+      return cleanEntity
+        ? renderEntityAvatarImgHtml(
+            cleanEntity,
+            14,
+            getEntityAvatarSelection(wb.SNAP?.active_project_id, cleanEntity),
+            "ks-entity-avatar-chip",
+          )
+        : Icons.user;
+    }
     case "open_doc":
       return Icons.fileText;
     case "open_canvas":
@@ -292,7 +333,7 @@ function chipIcon(c: AgentActionChip): string {
   }
 }
 
-function renderChipButtons(chips: AgentActionChip[] | undefined, cls = "ap-followup"): string {
+export function renderChipButtons(chips: AgentActionChip[] | undefined, cls = "ap-followup"): string {
   if (!chips || chips.length === 0) return "";
   return chips
     .slice(0, 3)
@@ -538,7 +579,7 @@ export function renderAgentChatFeed(force = false) {
     wb.agentChatHistory.length === 0
       ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}:${wb.SNAP.vault_files.length}:${wb.SNAP.overview.source_inventory?.unextracted_sources ?? -1}:${[...wb.selectedOnboardingSources].sort().join(",")}:${uncSig}`
       : "";
-  const sig = `${wb.currentLang}|${wb.agentFeedVersion}|${wb.agentChatHistory.length}|${emptySig}`;
+  const sig = `${wb.currentLang}|${wb.agentFeedVersion}|${getEntityAvatarStoreVersion()}|${wb.agentChatHistory.length}|${emptySig}`;
   if (!force && sig === wb.agentFeedSignature) return;
   wb.agentFeedSignature = sig;
 

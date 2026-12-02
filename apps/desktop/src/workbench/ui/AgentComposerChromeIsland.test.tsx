@@ -7,6 +7,10 @@ import { resetAgentStoreForTest } from "../agent/agentStore.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import {
+  resetEntityAvatarStoreForTest,
+  setEntityAvatarSelection,
+} from "../sidebar/entityAvatarStore.ts";
 import { AgentComposerChromeIsland } from "./AgentComposerChromeIsland.tsx";
 
 function makeSnapshot(): RuntimeSnapshot {
@@ -61,6 +65,7 @@ describe("AgentComposerChromeIsland", () => {
   beforeEach(() => {
     cleanup();
     resetAgentStoreForTest();
+    resetEntityAvatarStoreForTest();
     wb.currentLang = "zh";
     wb.agentFollowCanvas = true;
     wb.selectedNodeIds = new Set(["f-1"]);
@@ -89,6 +94,7 @@ describe("AgentComposerChromeIsland", () => {
 
   afterEach(() => {
     closeAgentPopover();
+    resetEntityAvatarStoreForTest();
     cleanup();
   });
 
@@ -154,7 +160,24 @@ describe("AgentComposerChromeIsland", () => {
       fireEvent.mouseDown(entityBtn!);
     });
     expect(popover.classList.contains("open")).toBe(false);
-    expect(ctxBar.querySelector('[data-ctx-key="entity:Alice"]')).not.toBeNull();
+    const pinnedEntityChip = ctxBar.querySelector<HTMLElement>('[data-ctx-key="entity:Alice"]');
+    expect(pinnedEntityChip).not.toBeNull();
+    const ctxAvatarImg = pinnedEntityChip?.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg");
+    expect(ctxAvatarImg).not.toBeNull();
+    expect(ctxAvatarImg?.getAttribute("data-avatar-style")).toBe("dicebear-gaze");
+
+    // Updating the entity's built-in avatar refreshes the context bar chip live
+    act(() => {
+      setEntityAvatarSelection("proj-1", "Alice", {
+        styleId: "voxel-bot",
+        presetSeed: "ks-preset-03",
+      });
+    });
+    expect(
+      ctxBar
+        .querySelector<HTMLImageElement>('[data-ctx-key="entity:Alice"] img.ks-entity-avatar-svg')
+        ?.getAttribute("data-avatar-style"),
+    ).toBe("dicebear-voxel-bot");
 
     // Typing a weave statement renders the weave intent hint
     input.value = "- [fact] 2026-05-01 confirmed fix";

@@ -6,7 +6,10 @@ import { act, fireEvent, render, type RenderResult } from "@testing-library/reac
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { HUD_PORTAL_ID } from "#lib/portal";
 import type { RuntimeSnapshot } from "../core/types.ts";
-import { setActiveEditorDomainMode } from "../../codemirrorKeystavePlugin.ts";
+import {
+  setActiveEditorDomainMode,
+  setActiveEditorProjectId,
+} from "../../codemirrorKeystavePlugin.ts";
 import { wireCanvasMouseDown, wireCanvasPointerRelease } from "../canvas/interaction/pointerDrag.ts";
 import { CanvasPointerState } from "../canvas/interaction/pointerState.ts";
 import { wb } from "../core/state.ts";
@@ -15,6 +18,10 @@ import { wireGlobalShortcuts } from "../globalInput.ts";
 import { applyLanguage } from "../language.ts";
 import { closeByokModelCombobox } from "../settings/byokModelCombobox.ts";
 import { resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
+import {
+  resetEntityAvatarStoreForTest,
+  setEntityAvatarSelection,
+} from "../sidebar/entityAvatarStore.ts";
 import { SettingsByokIsland } from "../ui/SettingsByokIsland.tsx";
 import { initCodeMirrorEditor, syncEditorReadOnlyState } from "./codeMirrorSetup.ts";
 import { initPureDocumentDrawerInteractions } from "./documentDrawer.ts";
@@ -367,4 +374,46 @@ test("clicking or Shift-dragging the canvas, timeline or grip prevents DOM range
   window.dispatchEvent(new Event("blur"));
   expect(editorPane.hasAttribute("data-drawer-resizing")).toBe(false);
   expect(document.body.classList.contains("ks-drawer-resizing")).toBe(false);
+});
+
+test("CodeMirror Live-Preview @entity pills embed entity avatars and refresh live on entityAvatarStore updates", () => {
+  resetEntityAvatarStoreForTest();
+  setActiveEditorProjectId("proj-cm6");
+  try {
+    view.dispatch({
+      changes: {
+        from: 0,
+        to: view.state.doc.length,
+        insert: "# Case\n- [fact] #f-202 @Elena met @[New York] team",
+      },
+      selection: { anchor: 0 },
+    });
+
+    const pills = Array.from(
+      document.querySelectorAll<HTMLElement>("#cm6-editor-host .cm-ks-entity_tag"),
+    );
+    expect(pills.length).toBe(2);
+    expect(pills[0]?.classList.contains("has-entity-avatar")).toBe(true);
+    expect(pills[0]?.textContent).toBe("@Elena");
+    expect(pills[1]?.textContent).toBe("@New York");
+
+    const elenaImg = pills[0]?.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg");
+    expect(elenaImg).not.toBeNull();
+    expect(elenaImg?.getAttribute("data-avatar-style")).toBe("dicebear-gaze");
+    expect(elenaImg?.getAttribute("src")).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+
+    // Updating Elena's built-in avatar refreshes the open CodeMirror pill immediately
+    setEntityAvatarSelection("proj-cm6", "Elena", {
+      styleId: "voxel-bot",
+      presetSeed: "ks-preset-02",
+    });
+
+    const refreshedImg = document.querySelector<HTMLImageElement>(
+      '#cm6-editor-host .cm-ks-entity_tag[data-raw="@Elena"] img.ks-entity-avatar-svg',
+    );
+    expect(refreshedImg?.getAttribute("data-avatar-style")).toBe("dicebear-voxel-bot");
+  } finally {
+    setActiveEditorProjectId("");
+    resetEntityAvatarStoreForTest();
+  }
 });

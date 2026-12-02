@@ -73,6 +73,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "hoveredWhatIfChipKey",
     "hoveredPluginChipKey",
     "hoveredCardRelationKey",
+    "hoveredCardEntityChipKey",
     "hoveredCardTooltipKey",
     "nodeHoverLiftMap",
     "nodeSpotlightMixMap",
@@ -112,6 +113,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "renderedWhatIfChipHitBoxes",
     "renderedPluginChipHitBoxes",
     "renderedCardRelationHitBoxes",
+    "renderedCardEntityHitBoxes",
     "renderedCardTooltipHitBoxes",
     "renderedSwimlaneHeaderHitBoxes",
     "renderedTerritoryHitBoxes",
@@ -235,6 +237,7 @@ export interface CanvasFrameHoverSlice {
   hoveredWhatIfChipKey: string | null;
   hoveredPluginChipKey: string | null;
   hoveredCardRelationKey: string | null;
+  hoveredCardEntityChipKey: string | null;
   hoveredCardTooltipKey: string | null;
 }
 
@@ -249,6 +252,7 @@ export function resetCanvasFrameHoverState(slice: CanvasFrameHoverSlice): void {
   slice.hoveredWhatIfChipKey = null;
   slice.hoveredPluginChipKey = null;
   slice.hoveredCardRelationKey = null;
+  slice.hoveredCardEntityChipKey = null;
   slice.hoveredCardTooltipKey = null;
 }
 

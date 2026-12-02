@@ -5,7 +5,11 @@ import { registerPiWebUiCustomElements } from "./piWebUiComponents.ts";
 import { closeAgentConversationMenu } from "./workbench/agent/agentConversations.ts";
 import { navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
 import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.ts";
-import { renderAgentContextBar, renderAgentPanel } from "./workbench/agent/agentRender.ts";
+import {
+  renderAgentChatFeed,
+  renderAgentContextBar,
+  renderAgentPanel,
+} from "./workbench/agent/agentRender.ts";
 import {
   dismissFirstRunOnboarding,
   maybeAutoOpenFirstRunOnboarding,
@@ -24,6 +28,7 @@ import { closeOpenTargetMenu } from "./workbench/project/projectExport.ts";
 import { closeTreeContextMenu } from "./workbench/sidebar/sidebarExplorer.ts";
 import { closeActiveCustomSelect } from "./workbench/toolbar/customSelect.ts";
 import { loadCustomNodePositionsFromStorage } from "./workbench/canvas/customPositions.ts";
+import { prewarmProjectEntityAvatars } from "./workbench/canvas/entityAvatarBitmapCache.ts";
 import { initCanvasPerfHudAndScenarios } from "./workbench/canvas/perf/perfScenarios.ts";
 import { startDioramaAndBoardLoop } from "./workbench/canvas/renderLoop.ts";
 import {
@@ -64,7 +69,10 @@ import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireSettingsModal } from "./workbench/settings/settingsControls.ts";
 import { openSettingsModalAtTab } from "./workbench/settings/settingsModal.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
-import { loadEntityAvatarsFromStorage } from "./workbench/sidebar/entityAvatarStore.ts";
+import {
+  entityAvatarStore,
+  loadEntityAvatarsFromStorage,
+} from "./workbench/sidebar/entityAvatarStore.ts";
 import {
   initLeftSidebarAndRibbonInteractions,
   loadSidebarStateFromStorage,
@@ -709,6 +717,17 @@ function restorePersistedHudState(): void {
   loadCanvasViewportStateFromStorage();
   loadPersistedCanvasViewsFromStorage();
   loadEntityAvatarsFromStorage();
+  let lastAvatarStoreVersion = entityAvatarStore.getState().version;
+  entityAvatarStore.subscribe((state) => {
+    if (state.version === lastAvatarStoreVersion) return;
+    lastAvatarStoreVersion = state.version;
+    if (!wb.SNAP) return;
+    if (wb.SNAP.entity_names && wb.SNAP.entity_names.length > 0) {
+      prewarmProjectEntityAvatars(wb.SNAP.active_project_id, wb.SNAP.entity_names);
+    }
+    renderAgentChatFeed();
+    notifyCanvasViewHostChange({ skipGraphHash: true });
+  });
   loadSidebarStateFromStorage();
   setActiveSidebarTab(wb.activeSidebarTab, false);
   window.addEventListener("beforeunload", () => {

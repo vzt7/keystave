@@ -112,6 +112,27 @@ export function normalizeEntitySeed(entityName: string): string {
   return entityName.replace(/^@+/, "").trim() || "entity";
 }
 
+/**
+ * Extracts a normalized `@entity` name from raw Markdown / pill tokens such as `@Alice` or
+ * `@[New York]`, stripping outer brackets and leading `@` prefixes.
+ */
+export function extractEntityNameFromToken(raw: string): string {
+  const trimmed = String(raw ?? "").trim();
+  const bracketed = trimmed.match(/^@\[([^\]]+)\]$/);
+  if (bracketed) {
+    return bracketed[1]!.trim();
+  }
+  return trimmed.replace(/^@+/, "").trim();
+}
+
+export function entityAvatarChoiceKey(
+  entityName: string,
+  selection?: EntityAvatarSelection | null,
+): string {
+  const choice = resolveEntityAvatarChoice(entityName, selection);
+  return `${choice.styleId}::${choice.seed}`;
+}
+
 export function isBuiltinEntityAvatarStyleId(value: unknown): value is EntityAvatarStyleId {
   return typeof value === "string" && STYLE_SPEC_MAP.has(value as EntityAvatarStyleId);
 }
@@ -288,6 +309,26 @@ export function renderEntityAvatarHtml(
   const choice = resolveEntityAvatarChoice(entityName, selection);
   const svg = renderEntityAvatarSvg(entityName, size, selection);
   return `<span class="ks-entity-avatar" data-avatar-style="dicebear-${escapeAttr(choice.styleId)}" data-entity-seed="${escapeAttr(choice.seed)}">${svg}</span>`;
+}
+
+/**
+ * Wraps an offline `data:image/svg+xml` `<img />` avatar inside `.ks-entity-avatar` for
+ * CSP-compliant HTML strings (`agentRender.ts`, autocomplete menus) without inline `<svg>` ID collisions.
+ */
+export function renderEntityAvatarImgHtml(
+  entityName: string,
+  size = 14,
+  selection?: EntityAvatarSelection | null,
+  extraClass = "ks-entity-avatar-xs",
+): string {
+  const choice = resolveEntityAvatarChoice(entityName, selection);
+  const uri = renderEntityAvatarDataUri(entityName, size, selection);
+  const cls = extraClass ? `ks-entity-avatar ${escapeAttr(extraClass)}` : "ks-entity-avatar";
+  return (
+    `<span class="${cls}" data-avatar-style="dicebear-${escapeAttr(choice.styleId)}" data-entity-seed="${escapeAttr(choice.seed)}" aria-hidden="true">` +
+    `<img class="ks-entity-avatar-svg" data-avatar-style="dicebear-${escapeAttr(choice.styleId)}" data-entity-seed="${escapeAttr(choice.seed)}" src="${escapeAttr(uri)}" width="${size}" height="${size}" alt="" aria-hidden="true" draggable="false" />` +
+    `</span>`
+  );
 }
 
 /**

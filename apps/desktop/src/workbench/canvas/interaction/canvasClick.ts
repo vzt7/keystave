@@ -20,6 +20,7 @@ import {
   syncCanvasSelectionState,
 } from "../selection.ts";
 import {
+  hitTestCardEntityChip,
   hitTestCardRelation,
   hitTestPluginChip,
   hitTestSourceChip,
@@ -111,6 +112,23 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
       centerCameraOnNode(hitRelation.peer_id, { branchId: hitRelation.peer_branch_id });
       wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
       renderAgentContextBar();
+      return;
+    }
+
+    // 1.8 Clicking an `@entity` chip on an inspect-tier detail card toggles entity spotlight in place
+    // without moving the camera away from the open card under the pointer.
+    const hitEntityChip = hitTestCardEntityChip(worldMouseX, worldMouseY);
+    if (hitEntityChip) {
+      e.stopPropagation();
+      wb.hoveredCardEntityChipKey = null;
+      wb.hoveredEntityName = null;
+      const cleanEntity = hitEntityChip.entity_name.replace(/^@+/, "").trim();
+      if (cleanEntity) {
+        const next = wb.SNAP?.highlighted_entity === cleanEntity ? null : cleanEntity;
+        void callIpc("highlight_entity_thread", { entity_name: next });
+        showToast(next ? `@${cleanEntity}` : "All Entities", "ENTITY");
+        renderAgentContextBar();
+      }
       return;
     }
 

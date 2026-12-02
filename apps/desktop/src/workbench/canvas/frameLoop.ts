@@ -7,6 +7,7 @@ import {
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
+import { beginEntityAvatarBitmapFrame } from "./entityAvatarBitmapCache.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import {
   isThemeCrossDissolveActive,
@@ -50,6 +51,7 @@ export function clearRenderedCanvasHitBoxes() {
   wb.renderedWhatIfChipHitBoxes.length = 0;
   wb.renderedPluginChipHitBoxes.length = 0;
   wb.renderedCardRelationHitBoxes.length = 0;
+  wb.renderedCardEntityHitBoxes.length = 0;
   wb.renderedCardTooltipHitBoxes.length = 0;
   wb.renderedSwimlaneHeaderHitBoxes.length = 0;
   wb.renderedTerritoryHitBoxes.length = 0;
@@ -88,6 +90,7 @@ export function startCanvasFrameLoop(
     if (glRuntime) {
       glRuntime.syncCanvasDimensions(rect.width * dpr, rect.height * dpr, dpr);
     } else {
+      beginEntityAvatarBitmapFrame();
       const pxW = Math.max(1, Math.round(rect.width * dpr));
       const pxH = Math.max(1, Math.round(rect.height * dpr));
       if (canvas!.width !== pxW || canvas!.height !== pxH) {

@@ -30,6 +30,10 @@ import {
   syncCanvasViewsWithHost,
 } from "../workbench/canvasView/viewHost.ts";
 import { wb } from "../workbench/core/state.ts";
+import {
+  resetEntityAvatarStoreForTest,
+  setEntityAvatarSelection,
+} from "../workbench/sidebar/entityAvatarStore.ts";
 
 function makeNode(over: Partial<NodeSpatialLayout> & { node_id: string; case_id: string }): NodeSpatialLayout {
   return {
@@ -1086,6 +1090,66 @@ test("ext.board-view matches @entity boundaries strictly, pulses branch-specific
     assert.notEqual(badgeBefore.style.color, colorBefore, "status badge color refreshes when status token changes");
   } finally {
     handle.dispose();
+    win.close();
+  }
+});
+
+test("ext.board-view renders built-in entity avatar thumbnails on chips and refreshes live on avatar change", () => {
+  const win = new Window({ width: 1280, height: 720 });
+  const doc = win.document as unknown as Document;
+  const hostEl = doc.createElement("div") as unknown as HTMLElement;
+  Object.defineProperty(hostEl, "clientWidth", { value: 1280, configurable: true });
+  Object.defineProperty(hostEl, "clientHeight", { value: 720, configurable: true });
+
+  const prevPluginHost = wb.pluginHost;
+  const prevSnap = wb.SNAP;
+  resetEntityAvatarStoreForTest();
+  resetCanvasViewHostForTest();
+
+  try {
+    const snap = buildSampleBoardSnapshot();
+    setHeadlessTestSnapshot(snap as any);
+    wb.SNAP = snap as any;
+    setCanvasViewHostElementForTest(hostEl);
+
+    const host = new KeystavePluginHost(createHostEnv());
+    wb.pluginHost = host;
+    host.registerPlugin(createBoardViewExtensionPlugin());
+    syncCanvasViewsWithHost();
+
+    assert.equal(activateCanvasView("ext.board-view"), true);
+    const f1Card = hostEl.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
+    assert.ok(f1Card, "f1 card renders in board view");
+    const chip = f1Card.querySelector(".ks-board-chip") as HTMLElement;
+    assert.ok(chip, "f1 card renders @Alice chip");
+    assert.equal(chip.textContent, "@Alice", "chip textContent remains clean @Alice");
+
+    const avatarImg = chip.querySelector<HTMLImageElement>(".ks-board-chip-avatar-img");
+    assert.ok(avatarImg, "chip embeds entity avatar img");
+    const initialSrc = avatarImg.getAttribute("src") ?? "";
+    assert.match(initialSrc, /^data:image\/svg\+xml;charset=utf-8,/);
+
+    setEntityAvatarSelection("proj-board", "Alice", {
+      styleId: "voxel-bot",
+      presetSeed: "ks-preset-05",
+    });
+    notifyCanvasViewHostChange({ skipGraphHash: true });
+
+    const updatedSrc = avatarImg.getAttribute("src") ?? "";
+    assert.match(updatedSrc, /^data:image\/svg\+xml;charset=utf-8,/);
+    assert.notEqual(updatedSrc, initialSrc, "board chip avatar refreshes immediately when entityAvatarStore changes");
+    const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
+    assert.equal(
+      viewport.getAttribute("data-structural-builds"),
+      "1",
+      "avatar refresh does not rebuild structural board index",
+    );
+  } finally {
+    resetEntityAvatarStoreForTest();
+    resetCanvasViewHostForTest();
+    setHeadlessTestSnapshot(null);
+    wb.pluginHost = prevPluginHost;
+    wb.SNAP = prevSnap;
     win.close();
   }
 });

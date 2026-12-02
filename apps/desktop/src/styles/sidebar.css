@@ -1264,6 +1264,16 @@
     height: 16px;
     border-radius: 4px;
   }
+  .ks-entity-avatar-chip {
+    width: 14px;
+    height: 14px;
+    border-radius: 3.5px;
+  }
+  .ks-entity-avatar-xs {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+  }
   .entity-chip:hover .ks-entity-avatar,
   .entity-chip.active .ks-entity-avatar {
     transform: scale(1.06);

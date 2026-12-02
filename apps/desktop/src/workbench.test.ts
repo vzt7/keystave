@@ -11754,3 +11754,206 @@ test("first-run guided Agent setup fullscreen page contracts hold across island 
     false,
   );
 });
+
+test("Entity avatar follow-through: detail card peek/inspect chips, CM6 completion & token extraction, and AI assistant refs", async () => {
+  const {
+    extractEntityNameFromToken,
+    renderEntityAvatarDataUri,
+    resolveEntityAvatarChoice,
+  } = await import("./entityAvatar.ts");
+  const {
+    DETAIL_CARD_WIDTH,
+    layoutNodeDetailCard,
+  } = await import("./workbench/canvas/detailCard/detailCardLayout.ts");
+  const { DETAIL_CARD_MIN_FONT_PX } = await import(
+    "./workbench/canvas/detailCard/detailCardTokens.ts"
+  );
+  const { drawNodeDetailCardContent } = await import("./workbench/canvas/detailCard/detailCardRenderer.ts");
+  const {
+    linkifyAgentRefs,
+    renderChipButtons,
+    renderContextChipHtml,
+  } = await import("./workbench/agent/agentRender.ts");
+  const {
+    resetEntityAvatarStoreForTest,
+    setEntityAvatarSelection,
+  } = await import("./workbench/sidebar/entityAvatarStore.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+
+  assert.equal(extractEntityNameFromToken("@Elena"), "Elena");
+  assert.equal(extractEntityNameFromToken("@[New York]"), "New York");
+  assert.equal(extractEntityNameFromToken("@@R&D"), "R&D");
+
+  // CM6 @ completion sets `entityName` only for entities, never for @today or @source:
+  const completions = resolveKeystaveEditorCompletions({
+    linePrefix: "  - @",
+    lang: "zh",
+    entities: ["Elena", "New York"],
+    today: "2026-06-01",
+  });
+  const todayItem = completions.find((c) => c.label === "@2026-06-01");
+  const sourceItem = completions.find((c) => c.label === "@source:");
+  const elenaItem = completions.find((c) => c.label === "@Elena");
+  const nyItem = completions.find((c) => c.label === "@[New York]");
+  assert.equal(todayItem?.entityName, undefined);
+  assert.equal(sourceItem?.entityName, undefined);
+  assert.equal(elenaItem?.entityName, "Elena");
+  assert.equal(nyItem?.entityName, "New York");
+
+  // Detail card peek avatars (capped at 2) and inspect interactive entity chips (capped at 6 + overflow)
+  const measure = (text: string, font: string) => {
+    const px = Number(font.match(/(\d+(?:\.\d+)?)px/)?.[1] ?? 12);
+    return text.length * px * 0.56;
+  };
+  const manyEntities = ["Alice", "Bob", "Carol", "Dave", "Eve", "Frank", "Grace", "Heidi"];
+  const { resolveCardWhatIfAction } = await import(
+    "./workbench/canvas/detailCard/detailCardModel.ts"
+  );
+  const cardModel: import("./workbench/canvas/detailCard/detailCardModel.ts").NodeDetailCardModel = {
+    cleanId: "n-ent",
+    idLabel: "#n-ent",
+    branchId: "main",
+    caseId: "c-ent",
+    lineNumber: 12,
+    typeLabel: "事实",
+    statusLabel: "有效",
+    statusTone: "default",
+    dateLabel: "2026-06-01",
+    recordedLabel: null,
+    invalidatedLabel: null,
+    locationLabel: "c-ent.md · L12",
+    branchBadge: null,
+    pivotCount: 0,
+    badges: [],
+    content: "Entity heavy node for layout verification.",
+    isContentMuted: false,
+    relations: {
+      upstream: [],
+      downstream: [],
+      upstreamTotal: 0,
+      downstreamTotal: 0,
+      hiddenUpstream: [],
+      hiddenDownstream: [],
+      falsifiedBy: null,
+    },
+    entities: manyEntities,
+    sources: [],
+    whatIf: resolveCardWhatIfAction({
+      cleanId: "n-ent",
+      nodeBranchId: "main",
+      pivotBranches: [],
+      activeSimBranchId: null,
+    }),
+    pluginActions: [],
+  };
+  const layout = layoutNodeDetailCard(cardModel, measure);
+  assert.ok(layout.peekMeta, "peekMeta renders when entities are present");
+  assert.equal(layout.peekMeta!.entityAvatars.length, 2, "peek meta row caps compact avatars at 2");
+  assert.equal(layout.peekMeta!.entityAvatars[0]?.entityName, "Alice");
+  assert.equal(layout.peekMeta!.entityAvatars[1]?.entityName, "Bob");
+  const contextSection = layout.sections.find((s) => s.id === "context");
+  const entityRow = contextSection?.rows.find((r) => (r.entityChips?.length ?? 0) > 0);
+  assert.ok(entityRow, "inspect context section emits interactive entity chip row");
+  assert.ok(
+    (entityRow!.entityChips?.length ?? 0) >= 1 && (entityRow!.entityChips?.length ?? 0) <= 6,
+    "inspect entity chips fit within 1..6 chips",
+  );
+  assert.ok(entityRow!.entityOverflow, "8 entities produce a +N overflow badge with tooltip");
+  assert.ok(entityRow!.entityOverflow!.tooltip.includes("@Heidi"));
+  for (const chip of entityRow!.entityChips!) {
+    const px = Number(chip.label.font.match(/(\d+(?:\.\d+)?)px/)?.[1] ?? 0);
+    assert.ok(px >= DETAIL_CARD_MIN_FONT_PX, "entity chip font respects DETAIL_CARD_MIN_FONT_PX");
+    assert.ok(
+      chip.x >= layout.padX - 0.01 && chip.x + chip.w <= DETAIL_CARD_WIDTH - layout.padX + 0.01,
+      "entity chip stays strictly inside card inner width",
+    );
+  }
+
+  // Drawing inspect detail card publishes WorldCardEntityHitBox entries
+  const entityHits: import("./workbench/canvas/canvasTypes.ts").WorldCardEntityHitBox[] = [];
+  const noopCtx = new Proxy(
+    { globalAlpha: 1 },
+    {
+      get(target, prop) {
+        if (prop === "globalAlpha") return target.globalAlpha;
+        if (prop === "measureText") return (text: string) => ({ width: measure(text, "500 12px x") });
+        return () => {};
+      },
+      set(target, prop, value) {
+        if (prop === "globalAlpha") target.globalAlpha = value;
+        return true;
+      },
+    },
+  ) as unknown as CanvasRenderingContext2D;
+  drawNodeDetailCardContent(
+    noopCtx,
+    { model: cardModel, layout },
+    {
+      left: 0,
+      top: 0,
+      alpha: 1,
+      inspectMix: 1,
+      accent: "#38BDF8",
+      hits: {
+        originX: 50,
+        originY: 60,
+        scale: 1,
+        isInteractive: true,
+        sources: [],
+        relations: [],
+        entities: entityHits,
+        whatIf: [],
+        plugins: [],
+        tooltips: [],
+      },
+    },
+  );
+  assert.equal(entityHits.length, entityRow!.entityChips!.length);
+  assert.equal(entityHits[0]?.entity_name, "Alice");
+
+  // AI assistant refs, context chip HTML, and highlight_entity follow-up chips follow entityAvatarStore
+  const prevSnap = wb.SNAP;
+  resetEntityAvatarStoreForTest();
+  try {
+    wb.SNAP = { active_project_id: "proj-ai-avatar", scene: { nodes: [] } } as any;
+    setEntityAvatarSelection("proj-ai-avatar", "R&D", {
+      styleId: "voxel-bot",
+      presetSeed: "ks-preset-02",
+    });
+    const expectedChoice = resolveEntityAvatarChoice("R&D", {
+      styleId: "voxel-bot",
+      presetSeed: "ks-preset-02",
+    });
+    const expectedUri = renderEntityAvatarDataUri("R&D", 14, {
+      styleId: "voxel-bot",
+      presetSeed: "ks-preset-02",
+    });
+
+    const linked = linkifyAgentRefs("Plain @Alice stays text, bold <strong>@R&amp;D</strong> links.");
+    assert.ok(linked.includes("Plain @Alice stays text"), "plain unbolded @mention stays plain text");
+    assert.ok(linked.includes('data-ref-entity="R&amp;D"'), "entity attribute is unescaped once then re-escaped");
+    assert.ok(linked.includes(`data-avatar-style="dicebear-${expectedChoice.styleId}"`));
+    assert.ok(linked.includes(`src="${expectedUri}"`));
+
+    const ctxHtml = renderContextChipHtml({
+      key: "entity:R&D",
+      kind: "entity",
+      value: "R&D",
+      label: "@R&D",
+      pinned: true,
+      removable: false,
+    });
+    assert.ok(ctxHtml.includes("ks-entity-avatar-chip") && ctxHtml.includes(`src="${expectedUri}"`));
+
+    const followupHtml = renderChipButtons([
+      { kind: "highlight_entity", value: "@R&D", label: "聚焦 @R&D" },
+    ]);
+    assert.ok(
+      followupHtml.includes("ks-entity-avatar-chip") && followupHtml.includes(`src="${expectedUri}"`),
+      "highlight_entity follow-up chip renders custom entity avatar",
+    );
+  } finally {
+    wb.SNAP = prevSnap;
+    resetEntityAvatarStoreForTest();
+  }
+});

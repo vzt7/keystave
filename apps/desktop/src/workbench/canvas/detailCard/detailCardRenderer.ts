@@ -6,6 +6,7 @@ import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type {
+  WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
@@ -14,6 +15,7 @@ import type {
 } from "../canvasTypes.ts";
 import { drawRoundedRect } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
+import { drawEntityAvatar2D } from "../entityAvatarBitmapCache.ts";
 import {
   buildNodeDetailCardModel,
   resolveStructuredInspectorActions,
@@ -160,6 +162,7 @@ export interface DetailCardHitSink {
   whatIf: WorldWhatIfChipHitBox[];
   plugins: WorldPluginChipHitBox[];
   relations: WorldCardRelationHitBox[];
+  entities?: WorldCardEntityHitBox[];
   tooltips?: WorldCardTooltipHitBox[];
 }
 
@@ -321,12 +324,33 @@ export function drawNodeDetailCardContent(
     });
   }
 
-  // Peek: entities + counters (← in, → out, sources, what-if pivots)
+  // Peek: entities (mini avatars + names) + counters (← in, → out, sources, what-if pivots)
+  const activeProjectId = wb.SNAP?.active_project_id;
   if (layout.peekMeta && peekAlpha > 0.01) {
     drawDivider(ctx, layout, layout.peekMeta.dividerY, peekAlpha);
+    const peekAvatars = layout.peekMeta.entityAvatars;
+    for (let i = 0; i < peekAvatars.length; i++) {
+      const av = peekAvatars[i]!;
+      ctx.globalAlpha = 1;
+      drawEntityAvatar2D(ctx, activeProjectId, av.entityName, av.x, av.y, av.size, {
+        radius: 3.5,
+        borderColor: i > 0 ? "#141413" : "rgba(250, 249, 245, 0.16)",
+        borderWidth: i > 0 ? 1.15 : 0.9,
+        alpha: peekAlpha,
+      });
+    }
     if (layout.peekMeta.left) {
       drawRun(ctx, layout.peekMeta.left, peekAlpha);
       pushRunTooltip(`tip::peek-meta::${model.cleanId}`, layout.peekMeta.left, peekAlpha);
+    } else if (peekAvatars.length > 0 && hits.isInteractive && hits.tooltips && peekAlpha > 0.5) {
+      const first = peekAvatars[0]!;
+      const last = peekAvatars[peekAvatars.length - 1]!;
+      hits.tooltips.push({
+        key: `tip::peek-meta-avatars::${model.cleanId}`,
+        node_id: model.cleanId,
+        text: model.entities.join(" · "),
+        ...toWorld(first.x - 2, first.y - 2, last.x + last.size - first.x + 4, first.size + 4),
+      });
     }
     for (const c of layout.peekMeta.counters) {
       drawCardIcon(ctx, c.icon, c.iconX + 5.5, c.run.y, DETAIL_CARD_COLORS.muted, peekAlpha);
@@ -344,10 +368,97 @@ export function drawNodeDetailCardContent(
 
   if (inspectAlpha > 0.01) {
     const interactive = hits.isInteractive && inspectAlpha > 0.6;
+    const activeHighlightedEntity = wb.SNAP?.highlighted_entity?.replace(/^@+/, "").trim() ?? "";
     for (const section of layout.sections) {
       drawDivider(ctx, layout, section.dividerY, inspectAlpha);
       drawRun(ctx, section.title, inspectAlpha);
       for (const row of section.rows) {
+        if (row.entityChips && row.entityChips.length > 0) {
+          for (const chip of row.entityChips) {
+            const isChipActive = Boolean(
+              activeHighlightedEntity && chip.entityName === activeHighlightedEntity,
+            );
+            const isChipHovered = wb.hoveredCardEntityChipKey === chip.key;
+            ctx.globalAlpha = inspectAlpha;
+            drawRoundedRect(ctx, chip.x, chip.y, chip.w, chip.h, 5);
+            ctx.fillStyle = isChipActive
+              ? "rgba(250, 249, 245, 0.09)"
+              : isChipHovered
+                ? DETAIL_CARD_COLORS.rowHover
+                : "rgba(13, 13, 12, 0.72)";
+            ctx.fill();
+            ctx.strokeStyle = isChipActive
+              ? "rgba(250, 249, 245, 0.52)"
+              : isChipHovered
+                ? DETAIL_CARD_COLORS.buttonBorderHover
+                : "rgba(250, 249, 245, 0.12)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.globalAlpha = 1;
+            drawEntityAvatar2D(
+              ctx,
+              activeProjectId,
+              chip.entityName,
+              chip.avatarX,
+              chip.avatarY,
+              chip.avatarSize,
+              {
+                radius: 3.5,
+                borderColor: isChipActive
+                  ? "rgba(250, 249, 245, 0.48)"
+                  : "rgba(255, 255, 255, 0.12)",
+                borderWidth: 0.9,
+                alpha: inspectAlpha,
+              },
+            );
+            drawRun(
+              ctx,
+              chip.label,
+              inspectAlpha,
+              isChipActive || isChipHovered ? DETAIL_CARD_COLORS.ink : DETAIL_CARD_COLORS.body,
+            );
+
+            const chipBox = toWorld(chip.x, chip.y, chip.w, chip.h);
+            if (hits.isInteractive && hits.tooltips && chip.tooltip && inspectAlpha > 0.5) {
+              hits.tooltips.push({
+                key: `tip::${chip.key}`,
+                node_id: model.cleanId,
+                text: chip.tooltip,
+                ...chipBox,
+              });
+            }
+            if (interactive && hits.entities) {
+              hits.entities.push({
+                key: chip.key,
+                node_id: model.cleanId,
+                entity_name: chip.entityName,
+                ...chipBox,
+              });
+            }
+          }
+          if (row.entityOverflow) {
+            const ov = row.entityOverflow;
+            ctx.globalAlpha = inspectAlpha;
+            drawRoundedRect(ctx, ov.x, ov.y, ov.w, ov.h, 5);
+            ctx.fillStyle = "rgba(13, 13, 12, 0.55)";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(250, 249, 245, 0.10)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            drawRun(ctx, ov.run, inspectAlpha);
+            if (hits.isInteractive && hits.tooltips && inspectAlpha > 0.5) {
+              hits.tooltips.push({
+                key: `tip::entity-overflow::${model.cleanId}`,
+                node_id: model.cleanId,
+                text: ov.tooltip,
+                ...toWorld(ov.x, ov.y, ov.w, ov.h),
+              });
+            }
+          }
+          continue;
+        }
+
         const isHovered =
           row.hit?.kind === "source"
             ? wb.hoveredSourceChipKey === row.key

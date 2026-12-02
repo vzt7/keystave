@@ -3620,6 +3620,252 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
   });
 });
 
+describe("Canvas entity avatar RGBA8 atlas, instanced pass, and SceneStatic entity metadata", () => {
+  it("packs RGBA8 tiles with opaque #0d0d0c gutters, enforces per-frame upload budget & LRU eviction, and recovers on context loss", async () => {
+    const {
+      CanvasAvatarAtlas,
+      CanvasGlAvatarPass,
+      MAX_NEW_AVATAR_UPLOADS_PER_FRAME,
+    } = await import("./gl/avatarPass.ts");
+    const {
+      ENTITY_AVATAR_TILE_PX,
+      injectEntityAvatarBitmapForTest,
+      resetEntityAvatarBitmapCacheForTest,
+    } = await import("./entityAvatarBitmapCache.ts");
+    const {
+      resetEntityAvatarStoreForTest,
+      setEntityAvatarSelection,
+    } = await import("../sidebar/entityAvatarStore.ts");
+
+    resetEntityAvatarBitmapCacheForTest();
+    resetEntityAvatarStoreForTest();
+    try {
+      const uploads: Array<{ x: number; y: number; w: number; h: number; pixels: Uint8Array }> = [];
+      let drawInstancedCalls = 0;
+      const mockGl = createMockWebGL2Context();
+      (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+      (mockGl as unknown as {
+        texSubImage2D: (
+          target: number,
+          level: number,
+          xoff: number,
+          yoff: number,
+          w: number,
+          h: number,
+          fmt: number,
+          type: number,
+          pixels: Uint8Array,
+        ) => void;
+      }).texSubImage2D = (_t, _l, x, y, w, h, _f, _ty, pixels) => {
+        uploads.push({ x, y, w, h, pixels: new Uint8Array(pixels) });
+      };
+      const origDraw = mockGl.drawArraysInstanced.bind(mockGl);
+      mockGl.drawArraysInstanced = (mode, first, count, instanceCount) => {
+        drawInstancedCalls++;
+        origDraw(mode, first, count, instanceCount);
+      };
+
+      // 2x2 grid (cellPx = 50 -> atlasSize = 100 -> 4 slots max) with budget = 2 uploads/frame
+      const atlas = new CanvasAvatarAtlas(100, ENTITY_AVATAR_TILE_PX, 1, 2);
+      const makeSolidRgba = (r: number, g: number, b: number) => {
+        const px = new Uint8Array(ENTITY_AVATAR_TILE_PX * ENTITY_AVATAR_TILE_PX * 4);
+        for (let i = 0; i < px.length; i += 4) {
+          px[i] = r;
+          px[i + 1] = g;
+          px[i + 2] = b;
+          px[i + 3] = 255;
+        }
+        return px;
+      };
+
+      for (const [idx, name] of ["Alice", "Bob", "Carol", "Dave", "Eve"].entries()) {
+        injectEntityAvatarBitmapForTest(
+          "proj-avatar",
+          name,
+          makeSolidRgba(40 + idx * 30, 120, 200),
+          ENTITY_AVATAR_TILE_PX,
+        );
+      }
+
+      atlas.beginFrame();
+      const sAlice = atlas.getOrUploadSlot(mockGl, "proj-avatar", "Alice");
+      const sBob = atlas.getOrUploadSlot(mockGl, "proj-avatar", "Bob");
+      const sCarolDeferred = atlas.getOrUploadSlot(mockGl, "proj-avatar", "Carol");
+      assert.ok(sAlice && sBob, "first two entities upload within frame budget");
+      assert.equal(sCarolDeferred, null, "third new upload defers past per-frame budget");
+      assert.equal(atlas.getUploadsThisFrame(), 2);
+      assert.equal(uploads.length, 2);
+      // Verify 1px #0d0d0c gutter corner and opaque center texel
+      assert.equal(uploads[0]!.w, ENTITY_AVATAR_TILE_PX + 2);
+      assert.equal(uploads[0]!.h, ENTITY_AVATAR_TILE_PX + 2);
+      assert.equal(uploads[0]!.pixels[0], 13);
+      assert.equal(uploads[0]!.pixels[1], 13);
+      assert.equal(uploads[0]!.pixels[2], 12);
+      assert.equal(uploads[0]!.pixels[3], 255);
+
+      // Frame 2: touch Alice (making Bob LRU), upload Carol & Dave -> atlas full (4 slots)
+      atlas.beginFrame();
+      assert.equal(atlas.getOrUploadSlot(mockGl, "proj-avatar", "Alice")?.slotIndex, sAlice!.slotIndex);
+      assert.ok(atlas.getOrUploadSlot(mockGl, "proj-avatar", "Carol"));
+      assert.ok(atlas.getOrUploadSlot(mockGl, "proj-avatar", "Dave"));
+      assert.equal(atlas.getSlotCount(), 4);
+
+      // Frame 3: uploading Eve evicts LRU slot (Bob)
+      atlas.beginFrame();
+      const sEve = atlas.getOrUploadSlot(mockGl, "proj-avatar", "Eve");
+      assert.ok(sEve, "5th entity uploads by evicting LRU slot");
+      assert.equal(sEve!.slotIndex, sBob!.slotIndex, "evicted Bob (LRU) rather than touched Alice");
+      assert.equal(atlas.getSlotCount(), 4);
+
+      // Context loss resets slots cleanly
+      atlas.resetGlHandles();
+      assert.equal(atlas.getSlotCount(), 0);
+
+      // Instanced pass flushes both textured and placeholder avatars in one draw call
+      const { sharedCanvasAvatarAtlas } = await import("./gl/avatarPass.ts");
+      sharedCanvasAvatarAtlas.resetGlHandles();
+      sharedCanvasAvatarAtlas.beginFrame();
+      const pass = new CanvasGlAvatarPass();
+      pass.enqueueAvatar(mockGl, {
+        wx: 10,
+        wy: 20,
+        size: 13.5,
+        radius: 3.5,
+        borderColor: "rgba(255, 255, 255, 0.14)",
+        borderWidth: 1,
+        alpha: 0.9,
+        projectId: "proj-avatar",
+        entityName: "Alice",
+      });
+      pass.enqueueAvatar(mockGl, {
+        wx: 28,
+        wy: 20,
+        size: 13.5,
+        radius: 3.5,
+        borderColor: "rgba(255, 255, 255, 0.14)",
+        borderWidth: 1,
+        alpha: 0.9,
+        projectId: "proj-avatar",
+        entityName: "PendingNotDecodedYet",
+      });
+      assert.equal(pass.getQueuedCount(), 2);
+      assert.equal(
+        pass.flush(mockGl, { viewportW: 800, viewportH: 600, dpr: 1, panX: 0, panY: 0, zoom: 1 }),
+        1,
+      );
+      assert.equal(drawInstancedCalls, 1, "all avatars batch into a single instanced draw call");
+      assert.equal(pass.getQueuedCount(), 0);
+      assert.ok(MAX_NEW_AVATAR_UPLOADS_PER_FRAME >= 1);
+
+      // Updating avatar selection changes the lookup key for subsequent frames without touching SceneStatic
+      setEntityAvatarSelection("proj-avatar", "Alice", { styleId: "rings", presetSeed: "ks-preset-01" });
+      pass.resetGlHandles();
+      sharedCanvasAvatarAtlas.resetGlHandles();
+    } finally {
+      resetEntityAvatarBitmapCacheForTest();
+      resetEntityAvatarStoreForTest();
+    }
+  });
+
+  it("precomputes NodeStaticMeta.entities in SceneStatic and orders active spotlight entity first without mutating", async () => {
+    const { getOrBuildSceneStatic, orderNodeEntitiesForDisplay } = await import("./sceneStatic.ts");
+    const snap = {
+      revisions: { scene: 7, files: 1, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-entities-static",
+      projects: [{ project_id: "proj-entities-static", name: "Static", mode: "decision_os", case_count: 1 }],
+      active_dimension: "2d" as const,
+      active_theme_id: "cosmos",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c1.md",
+      active_file_content: "# C1",
+      vault_files: [{ rel_path: "cases/c1.md", id: "c1", title: "Case 1", kind: "case" }],
+      entity_names: ["Alice", "Bob", "Carol"],
+      overview: {
+        total_cases: 1,
+        active_nodes: 2,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main", "what-if/alt"],
+        recent_mutations: [],
+      },
+      scene: {
+        nodes: [
+          {
+            node_id: "#n1",
+            branch_id: "main",
+            case_id: "c1",
+            track: "core",
+            rank: 1,
+            kind: "fact",
+            class: "evidence",
+            status: "active",
+            mesh_shape: "cube",
+            event_time: "2026-06-01",
+            recorded_at: "2026-06-01",
+            invalidated_at: null,
+            content: "Main node @Alice @Bob @Carol",
+            line_number: 5,
+            pos_2d: { x: 0, y: 0, z: 0 },
+            pos_2_5d: { x: 0, y: 0, z: 0 },
+            pos_3d: { x: 0, y: 0, z: 0 },
+          },
+          {
+            node_id: "#w1",
+            branch_id: "what-if/alt",
+            case_id: "c1",
+            track: "alt",
+            rank: 1,
+            kind: "fact",
+            class: "evidence",
+            status: "active",
+            mesh_shape: "cube",
+            event_time: "2026-06-02",
+            recorded_at: "2026-06-02",
+            invalidated_at: null,
+            content: "Branch node mentions @Carol only",
+            line_number: 6,
+            pos_2d: { x: 200, y: 0, z: 0 },
+            pos_2_5d: { x: 200, y: 0, z: 0 },
+            pos_3d: { x: 200, y: 0, z: 0 },
+          },
+        ],
+        edges: [],
+        entity_ribbons: {
+          Alice: { entity_name: "Alice", node_ids: ["#n1"] },
+          Bob: { entity_name: "Bob", node_ids: ["#n1"] },
+          Carol: { entity_name: "Carol", node_ids: ["#n1"] },
+        },
+      },
+    } as any;
+
+    const prevShowAll = wb.showAllWhatIfBranches;
+    wb.showAllWhatIfBranches = true;
+    setHeadlessTestSnapshot(snap, { viewMode: "2d" });
+    try {
+      const sceneStatic = getOrBuildSceneStatic(snap, "2d");
+      const n1Entities = sceneStatic.nodeStaticByKey.get("n1::main")?.entities ?? [];
+      const w1Entities = sceneStatic.nodeStaticByKey.get("w1::what-if/alt")?.entities ?? [];
+      assert.deepEqual(n1Entities, ["Alice", "Bob", "Carol"]);
+      assert.deepEqual(w1Entities, ["Carol"], "what-if node resolves entities via boundary-matched fallback");
+
+      const ordered = orderNodeEntitiesForDisplay(n1Entities, "Carol");
+      assert.deepEqual(ordered, ["Carol", "Alice", "Bob"]);
+      assert.deepEqual(n1Entities, ["Alice", "Bob", "Carol"], "does not mutate cached SceneStatic array");
+
+      // Repeated call reuses identical SceneStatic instance
+      assert.strictEqual(getOrBuildSceneStatic(snap, "2d"), sceneStatic);
+    } finally {
+      wb.showAllWhatIfBranches = prevShowAll;
+      setHeadlessTestSnapshot(null);
+    }
+  });
+});
+
 
 
 

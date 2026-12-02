@@ -13,6 +13,7 @@ import {
   computeTargetNodeOffsetInTerritory,
 } from "../../layout/projectLayout.ts";
 import type {
+  WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
@@ -277,6 +278,24 @@ export const hitTestCardRelation = (
       worldY <= row.wy + row.wh
     ) {
       return row;
+    }
+  }
+  return null;
+};
+
+export const hitTestCardEntityChip = (
+  worldX: number,
+  worldY: number,
+): WorldCardEntityHitBox | null => {
+  for (let i = wb.renderedCardEntityHitBoxes.length - 1; i >= 0; i--) {
+    const chip = wb.renderedCardEntityHitBoxes[i];
+    if (
+      worldX >= chip.wx &&
+      worldX <= chip.wx + chip.ww &&
+      worldY >= chip.wy &&
+      worldY <= chip.wy + chip.wh
+    ) {
+      return chip;
     }
   }
   return null;

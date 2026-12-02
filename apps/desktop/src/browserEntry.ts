@@ -64,6 +64,7 @@ import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireSettingsModal } from "./workbench/settings/settingsControls.ts";
 import { openSettingsModalAtTab } from "./workbench/settings/settingsModal.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
+import { loadEntityAvatarsFromStorage } from "./workbench/sidebar/entityAvatarStore.ts";
 import {
   initLeftSidebarAndRibbonInteractions,
   loadSidebarStateFromStorage,
@@ -705,6 +706,7 @@ function restorePersistedHudState(): void {
   loadCustomNodePositionsFromStorage();
   loadCanvasViewportStateFromStorage();
   loadPersistedCanvasViewsFromStorage();
+  loadEntityAvatarsFromStorage();
   loadSidebarStateFromStorage();
   setActiveSidebarTab(wb.activeSidebarTab, false);
   window.addEventListener("beforeunload", () => {

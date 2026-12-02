@@ -5,7 +5,11 @@
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
-import { renderEntityGazeAvatarDataUri } from "../../entityAvatar.ts";
+import {
+  normalizeEntitySeed,
+  renderEntityAvatarDataUri,
+  resolveEntityAvatarChoice,
+} from "../../entityAvatar.ts";
 import { contextChipIconName } from "../agent/agentContext.ts";
 import { activateAgentContextItem, removeAgentContextKey } from "../agent/agentFeedActions.ts";
 import { toggleAgentContextExpanded } from "../agent/agentRender.ts";
@@ -13,6 +17,10 @@ import { agentStore } from "../agent/agentStore.ts";
 import { findSnapNode } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
+import {
+  entityAvatarStore,
+  resolveEntityAvatarProjectKey,
+} from "../sidebar/entityAvatarStore.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 function AgentContextBarIsland() {
@@ -122,7 +130,10 @@ function AgentIntentHintIsland() {
 
 function AgentComposerPopoverIsland() {
   const popover = useStore(agentStore, (s) => s.composerPopover);
+  const snap = useHudStore((s) => s.snapshot);
   useHudStore((s) => s.lang);
+  const projectKey = resolveEntityAvatarProjectKey(snap?.active_project_id ?? wb.SNAP?.active_project_id);
+  const projectAvatars = useStore(entityAvatarStore, (s) => s.byProject[projectKey]);
 
   const container =
     typeof document !== "undefined" ? document.getElementById("agent-composer-popover") : null;
@@ -151,16 +162,29 @@ function AgentComposerPopoverIsland() {
             }}
           >
             <span className="ap-pop-icon">
-              {it.avatarEntity ? (
-                <img
-                  className="ks-entity-avatar-svg"
-                  src={renderEntityGazeAvatarDataUri(it.avatarEntity, 16)}
-                  width={16}
-                  height={16}
-                  alt=""
-                  aria-hidden="true"
-                />
-              ) : (
+              {it.avatarEntity ? (() => {
+                const avatarOverride = projectAvatars?.[normalizeEntitySeed(it.avatarEntity)] ?? null;
+                const avatarChoice = resolveEntityAvatarChoice(it.avatarEntity, avatarOverride);
+                return (
+                  <span
+                    className="ks-entity-avatar ks-entity-avatar-sm"
+                    data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                    data-entity-seed={avatarChoice.seed}
+                  >
+                    <img
+                      className="ks-entity-avatar-svg"
+                      data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                      data-entity-seed={avatarChoice.seed}
+                      src={renderEntityAvatarDataUri(it.avatarEntity, 16, avatarOverride)}
+                      width={16}
+                      height={16}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                    />
+                  </span>
+                );
+              })() : (
                 <Icon name={it.iconName ?? "sparkles"} />
               )}
             </span>

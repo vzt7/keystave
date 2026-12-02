@@ -67,6 +67,13 @@ export interface SettingsDialogState {
   seq: number;
 }
 
+export interface EntityAvatarPickerDialogState {
+  open: boolean;
+  entityName: string;
+  projectId: string;
+  seq: number;
+}
+
 export interface OpenNodeInspectorDialogInput {
   mode: OpenNodeInspectorOptions["mode"];
   nodeId?: string;
@@ -91,6 +98,7 @@ export interface DialogStoreState {
   relocateProject: RelocateProjectDialogState;
   nodeInspector: NodeInspectorDialogState;
   settings: SettingsDialogState;
+  entityAvatarPicker: EntityAvatarPickerDialogState;
 
   setActionConfirm(
     state: ActionConfirmModalState,
@@ -123,6 +131,9 @@ export interface DialogStoreState {
   syncSettingsCanvasPrefs(
     patch: Partial<Pick<SettingsDialogState, "layoutAlgo" | "edgeIntensity" | "territoryPadding">>,
   ): void;
+
+  openEntityAvatarPicker(entityName: string, projectId?: string | null): void;
+  closeEntityAvatarPicker(): void;
 
   hasOpenDialog(): boolean;
   closeAll(): boolean;
@@ -168,6 +179,12 @@ const INITIAL_SETTINGS: SettingsDialogState = {
   territoryPadding: "standard",
   seq: 0,
 };
+const INITIAL_ENTITY_AVATAR_PICKER: EntityAvatarPickerDialogState = {
+  open: false,
+  entityName: "",
+  projectId: "",
+  seq: 0,
+};
 
 export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   actionConfirm: createInitialActionConfirmModalState(),
@@ -179,6 +196,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   relocateProject: INITIAL_RELOCATE_PROJECT,
   nodeInspector: INITIAL_NODE_INSPECTOR,
   settings: INITIAL_SETTINGS,
+  entityAvatarPicker: INITIAL_ENTITY_AVATAR_PICKER,
 
   setActionConfirm: (state, callback) =>
     set({
@@ -339,6 +357,23 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       };
     }),
 
+  openEntityAvatarPicker: (entityName, projectId = "") =>
+    set((prev) => ({
+      entityAvatarPicker: {
+        open: true,
+        entityName: entityName.replace(/^@+/, "").trim(),
+        projectId: String(projectId ?? "").trim(),
+        seq: prev.entityAvatarPicker.seq + 1,
+      },
+    })),
+
+  closeEntityAvatarPicker: () =>
+    set((prev) =>
+      prev.entityAvatarPicker.open
+        ? { entityAvatarPicker: { ...prev.entityAvatarPicker, open: false } }
+        : prev,
+    ),
+
   hasOpenDialog: () => {
     const s = get();
     return (
@@ -349,7 +384,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.createProject.open ||
       s.relocateProject.open ||
       s.nodeInspector.open ||
-      s.settings.open
+      s.settings.open ||
+      s.entityAvatarPicker.open
     );
   },
 
@@ -364,7 +400,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.createProject.open ||
       s.relocateProject.open ||
       s.nodeInspector.open ||
-      s.settings.open;
+      s.settings.open ||
+      s.entityAvatarPicker.open;
     if (!hadAny) return false;
     set({
       actionConfirm: createInitialActionConfirmModalState(),
@@ -376,6 +413,7 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       relocateProject: { ...s.relocateProject, open: false, projectId: null },
       nodeInspector: { ...s.nodeInspector, open: false },
       settings: { ...s.settings, open: false },
+      entityAvatarPicker: { ...s.entityAvatarPicker, open: false },
     });
     return true;
   },

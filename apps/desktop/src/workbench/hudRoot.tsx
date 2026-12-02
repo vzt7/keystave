@@ -13,6 +13,7 @@ import { CanvasHelpPopoverIsland } from "./ui/CanvasHelpPopoverIsland.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
+import { EntityAvatarPickerDialog } from "./ui/EntityAvatarPickerDialog.tsx";
 import { FirstRunOnboardingIsland } from "./ui/FirstRunOnboardingIsland.tsx";
 import { NodeInspectorDialog } from "./ui/NodeInspectorDialog.tsx";
 import { OpenTargetMenuIsland } from "./ui/OpenTargetMenuIsland.tsx";
@@ -57,6 +58,7 @@ export function HudRoot() {
       <CreateProjectDialog />
       <RelocateProjectDialog />
       <NodeInspectorDialog />
+      <EntityAvatarPickerDialog />
       <ActionConfirmDialog />
     </>
   );

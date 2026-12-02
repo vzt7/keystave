@@ -1,11 +1,12 @@
 // Agent composer: input, slash/mention popovers and prompt submission.
 import { COMPOSER_MAX_PX, composerShouldExpand, composerTargetHeight } from "./agentComposerModel.ts";
-import { renderEntityGazeAvatarHtml } from "../../entityAvatar.ts";
+import { renderEntityAvatarHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
 import { cleanNodeIdOf, escapeHtml, fileBaseName, getAgentComposerInput } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
+import { getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
 import { computeAgentContextItems, detectAgentIntent, findSlashCommand, slashToken } from "./agentContext.ts";
 import { pushAgentMessage, renderAgentContextBar, renderAgentIntentHint } from "./agentRender.ts";
 import {
@@ -257,9 +258,10 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
 
   for (const ent of wb.SNAP.entity_names) {
     if (!q || ent.toLowerCase().includes(q)) {
+      const avatarSel = getEntityAvatarSelection(wb.SNAP.active_project_id, ent);
       out.push({
         key: `m-ent:${ent}`,
-        icon: renderEntityGazeAvatarHtml(ent, 16),
+        icon: renderEntityAvatarHtml(ent, 16, avatarSel),
         avatarEntity: ent,
         label: `@${ent}`,
         desc: t("agent.mentionEntity"),

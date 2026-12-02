@@ -1,17 +1,27 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { renderEntityGazeAvatarDataUri } from "../../entityAvatar.ts";
+import { Icon } from "#components/icon";
+import {
+  normalizeEntitySeed,
+  renderEntityAvatarDataUri,
+  resolveEntityAvatarChoice,
+} from "../../entityAvatar.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import {
   hideSidebarHoverTooltip,
   markSidebarScrolling,
   showSidebarHoverTooltip,
   showToast,
 } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import {
+  entityAvatarStore,
+  resolveEntityAvatarProjectKey,
+} from "../sidebar/entityAvatarStore.ts";
 import { closeTreeContextMenu } from "../sidebar/sidebarExplorer.ts";
 import {
   setOptimisticHighlightedEntity,
@@ -27,6 +37,8 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
   const snap = useHudStore((s) => s.snapshot);
   const hudLang = useHudStore((s) => s.lang);
   const optimisticHighlighted = useStore(sidebarStore, (s) => s.optimisticHighlightedEntity);
+  const projectKey = resolveEntityAvatarProjectKey(snap?.active_project_id);
+  const projectAvatars = useStore(entityAvatarStore, (s) => s.byProject[projectKey]);
 
   const snapshotHighlighted = snap?.highlighted_entity ?? null;
 
@@ -62,6 +74,12 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
       }
     });
     showToast(next ? `@${name}` : "All Entities", "ENTITY");
+  };
+
+  const handleOpenAvatarPicker = (ev: React.MouseEvent, name: string) => {
+    ev.stopPropagation();
+    hideSidebarHoverTooltip();
+    dialogStore.getState().openEntityAvatarPicker(name, snap?.active_project_id ?? "");
   };
 
   const handleClearEntityFilter = (ev: React.MouseEvent<HTMLButtonElement>) => {
@@ -135,18 +153,28 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
           const subText = zh
             ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
             : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
-          const cleanSeed = name.replace(/^@+/, "").trim() || "entity";
-          const avatarUri = renderEntityGazeAvatarDataUri(name, 20);
+          const cleanEntity = normalizeEntitySeed(name);
+          const avatarOverride = projectAvatars?.[cleanEntity] ?? null;
+          const avatarChoice = resolveEntityAvatarChoice(name, avatarOverride);
+          const avatarUri = renderEntityAvatarDataUri(name, 20, avatarOverride);
+          const changeAvatarLabel = tf("entities.changeAvatarTooltip", { name: cleanEntity });
 
           return (
-            <button
+            <div
               key={name}
-              type="button"
+              role="button"
+              tabIndex={0}
               className={`entity-chip${isActive ? " active" : ""}`}
               title={`@${name} (${refCount} nodes)`}
               data-entity={name}
               data-ref-count={refCount}
               onClick={() => handleToggleEntity(name)}
+              onKeyDown={(ev) => {
+                if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
+                  ev.preventDefault();
+                  handleToggleEntity(name);
+                }
+              }}
               onMouseEnter={(ev) => {
                 showSidebarHoverTooltip(ev.currentTarget, {
                   badge: zh ? "关联实体" : "ENTITY THREAD",
@@ -163,28 +191,45 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
             >
               <div className="entity-chip-top">
                 <span className="entity-chip-name">
-                  <span
-                    className="ks-entity-avatar"
-                    data-avatar-style="dicebear-gaze"
-                    data-entity-seed={cleanSeed}
+                  <button
+                    type="button"
+                    className="ks-entity-avatar ks-entity-avatar-trigger"
+                    data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                    data-entity-seed={avatarChoice.seed}
+                    data-entity-avatar-trigger={name}
+                    title={changeAvatarLabel}
+                    aria-label={changeAvatarLabel}
+                    onClick={(ev) => handleOpenAvatarPicker(ev, name)}
                   >
                     <img
                       className="ks-entity-avatar-svg"
-                      data-avatar-style="dicebear-gaze"
-                      data-entity-seed={cleanSeed}
+                      data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                      data-entity-seed={avatarChoice.seed}
                       src={avatarUri}
                       width={20}
                       height={20}
                       alt=""
                       draggable={false}
                     />
-                  </span>
-                  <span>@{name}</span>
+                  </button>
+                  <span className="entity-chip-label">@{name}</span>
                 </span>
-                <span className="entity-chip-count">{refCount}</span>
+                <span className="entity-chip-actions">
+                  <button
+                    type="button"
+                    className="entity-chip-avatar-edit-btn"
+                    data-entity-avatar-edit={name}
+                    title={changeAvatarLabel}
+                    aria-label={changeAvatarLabel}
+                    onClick={(ev) => handleOpenAvatarPicker(ev, name)}
+                  >
+                    <Icon name="edit" />
+                  </button>
+                  <span className="entity-chip-count">{refCount}</span>
+                </span>
               </div>
               <div className="entity-chip-sub">{subText}</div>
-            </button>
+            </div>
           );
         })}
       </div>

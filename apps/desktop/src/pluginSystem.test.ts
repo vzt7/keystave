@@ -2605,10 +2605,34 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     "Canvas node decorator must show NO @SRC badge when unverified filter is active",
   );
 
-  // Verify semantic icons and deterministic DiceBear Gaze entity avatars
-  const { renderEntityGazeAvatarHtml, renderEntityGazeAvatarSvg } = await import(
-    "./entityAvatar.ts"
-  );
+  // Verify semantic icons, strict-XML DiceBear entity avatars, and built-in catalog validation
+  const {
+    ENTITY_AVATAR_PRESET_SEEDS,
+    ENTITY_AVATAR_STYLES,
+    normalizeEntityAvatarSelection,
+    renderEntityAvatarDataUri,
+    renderEntityGazeAvatarHtml,
+    renderEntityGazeAvatarSvg,
+  } = await import("./entityAvatar.ts");
+  const {
+    ENTITY_AVATAR_STORAGE_KEY,
+    getEntityAvatarSelection,
+    loadEntityAvatarsFromStorage,
+    resetEntityAvatarStoreForTest,
+    setEntityAvatarSelection,
+  } = await import("./workbench/sidebar/entityAvatarStore.ts");
+
+  const assertUniqueRootSvgAttrs = (svg: string, label: string) => {
+    const openTag = svg.match(/^<svg\b([^>]*)>/)?.[1] ?? "";
+    assert.ok(openTag.length > 0, `${label}: must start with <svg ...>`);
+    const attrNames = [...openTag.matchAll(/\s([a-zA-Z_:][\w:.-]*)=/g)].map((m) => m[1]);
+    assert.strictEqual(
+      new Set(attrNames).size,
+      attrNames.length,
+      `${label}: root <svg> must not contain duplicate XML attributes (${attrNames.join(", ")})`,
+    );
+  };
+
   const avatarA1 = renderEntityGazeAvatarSvg("Elena", 20);
   const avatarA2 = renderEntityGazeAvatarSvg("@Elena", 20);
   const avatarB = renderEntityGazeAvatarSvg("Marcus", 20);
@@ -2622,10 +2646,83 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     avatarB,
     "Different entity names must produce distinct Gaze SVG avatars",
   );
+  assertUniqueRootSvgAttrs(avatarA1, "default gaze");
   assert.ok(
     renderEntityGazeAvatarHtml("Elena", 20).includes('data-avatar-style="dicebear-gaze"'),
     "Entity avatar HTML wrapper must carry data-avatar-style=dicebear-gaze",
   );
+
+  for (const spec of ENTITY_AVATAR_STYLES) {
+    const uri = renderEntityAvatarDataUri("@Elena", 20, {
+      styleId: spec.id,
+      presetSeed: ENTITY_AVATAR_PRESET_SEEDS[0],
+    });
+    assert.ok(
+      uri.startsWith("data:image/svg+xml;charset=utf-8,"),
+      `${spec.id}: data URI must use RFC 2397 charset=utf-8 prefix`,
+    );
+    const decodedSvg = decodeURIComponent(uri.slice("data:image/svg+xml;charset=utf-8,".length));
+    assertUniqueRootSvgAttrs(decodedSvg, `builtin:${spec.id}`);
+  }
+
+  assert.strictEqual(
+    normalizeEntityAvatarSelection({ styleId: "https://example.com/a.png", presetSeed: null }),
+    null,
+    "External URLs / non-builtin avatar styles must be rejected",
+  );
+  assert.strictEqual(
+    normalizeEntityAvatarSelection({ styleId: "gaze", presetSeed: "arbitrary-custom-seed" }),
+    null,
+    "Non-builtin preset seeds must be rejected",
+  );
+  assert.deepStrictEqual(
+    normalizeEntityAvatarSelection({ styleId: "planets", presetSeed: ENTITY_AVATAR_PRESET_SEEDS[2] }),
+    { styleId: "planets", presetSeed: ENTITY_AVATAR_PRESET_SEEDS[2] },
+  );
+
+  // Verify per-project persistence and validation on reload
+  resetEntityAvatarStoreForTest();
+  const avatarMem = new Map<string, string>();
+  const mockAvatarStorage = {
+    getItem: (k: string) => avatarMem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      avatarMem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      avatarMem.delete(k);
+    },
+  };
+  setEntityAvatarSelection(
+    "proj-a",
+    "@Elena",
+    { styleId: "voxel-bot", presetSeed: ENTITY_AVATAR_PRESET_SEEDS[1] },
+    mockAvatarStorage,
+  );
+  assert.deepStrictEqual(getEntityAvatarSelection("proj-a", "Elena"), {
+    styleId: "voxel-bot",
+    presetSeed: ENTITY_AVATAR_PRESET_SEEDS[1],
+  });
+  assert.strictEqual(getEntityAvatarSelection("proj-b", "Elena"), null);
+  assert.ok(avatarMem.has(ENTITY_AVATAR_STORAGE_KEY));
+
+  // Inject an invalid non-builtin entry and ensure reload filters it out
+  const persisted = JSON.parse(avatarMem.get(ENTITY_AVATAR_STORAGE_KEY)!) as Record<string, unknown>;
+  (persisted["proj-a"] as Record<string, unknown>).BadEntity = {
+    styleId: "external",
+    presetSeed: "https://evil.invalid/x.png",
+  };
+  avatarMem.set(ENTITY_AVATAR_STORAGE_KEY, JSON.stringify(persisted));
+  loadEntityAvatarsFromStorage(mockAvatarStorage);
+  assert.strictEqual(getEntityAvatarSelection("proj-a", "BadEntity"), null);
+  assert.deepStrictEqual(getEntityAvatarSelection("proj-a", "Elena"), {
+    styleId: "voxel-bot",
+    presetSeed: ENTITY_AVATAR_PRESET_SEEDS[1],
+  });
+
+  setEntityAvatarSelection("proj-a", "Elena", null, mockAvatarStorage);
+  assert.strictEqual(getEntityAvatarSelection("proj-a", "Elena"), null);
+  assert.strictEqual(avatarMem.has(ENTITY_AVATAR_STORAGE_KEY), false);
+  resetEntityAvatarStoreForTest();
 });
 
 

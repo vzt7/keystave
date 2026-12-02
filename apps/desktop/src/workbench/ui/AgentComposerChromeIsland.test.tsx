@@ -130,7 +130,7 @@ describe("AgentComposerChromeIsland", () => {
     expect(hint.classList.contains("intent-slash")).toBe(true);
     expect(hint.textContent?.trim().length).toBeGreaterThan(0);
 
-    // Typing `@Ali` opens mention popover with entity avatar `<img>` and pins entity on mousedown
+    // Typing `@Ali` opens mention popover with strict-XML entity avatar `<img>` and pins entity on mousedown
     input.value = "@Ali";
     input.selectionStart = input.value.length;
     act(() => {
@@ -138,7 +138,17 @@ describe("AgentComposerChromeIsland", () => {
     });
     const entityBtn = popover.querySelector<HTMLButtonElement>(".ap-pop-item");
     expect(entityBtn?.textContent).toContain("@Alice");
-    expect(entityBtn?.querySelector("img.ks-entity-avatar-svg")).not.toBeNull();
+    const mentionAvatarImg = entityBtn?.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg");
+    expect(mentionAvatarImg).not.toBeNull();
+    const mentionAvatarSrc = mentionAvatarImg?.getAttribute("src") ?? "";
+    expect(mentionAvatarSrc).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+    const decodedMentionSvg = decodeURIComponent(
+      mentionAvatarSrc.slice("data:image/svg+xml;charset=utf-8,".length),
+    );
+    const mentionRootAttrs = [
+      ...(decodedMentionSvg.match(/^<svg\b([^>]*)>/)?.[1] ?? "").matchAll(/\s([a-zA-Z_:][\w:.-]*)=/g),
+    ].map((m) => m[1]);
+    expect(new Set(mentionRootAttrs).size).toBe(mentionRootAttrs.length);
 
     act(() => {
       fireEvent.mouseDown(entityBtn!);

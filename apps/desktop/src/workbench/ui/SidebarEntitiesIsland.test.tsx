@@ -1,9 +1,16 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { ENTITY_AVATAR_PRESET_SEEDS, ENTITY_AVATAR_STYLES } from "../../entityAvatar.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import {
+  ENTITY_AVATAR_STORAGE_KEY,
+  resetEntityAvatarStoreForTest,
+} from "../sidebar/entityAvatarStore.ts";
 import { resetSidebarStoreForTest } from "../sidebar/sidebarStore.ts";
+import { EntityAvatarPickerDialog } from "./EntityAvatarPickerDialog.tsx";
 import { SidebarEntitiesIsland } from "./SidebarEntitiesIsland.tsx";
 
 interface RecordedIpc {
@@ -12,6 +19,20 @@ interface RecordedIpc {
 }
 
 let calls: RecordedIpc[] = [];
+
+function expectValidSvgDataUri(src: string | null | undefined): string {
+  expect(src).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+  const decoded = decodeURIComponent(src!.slice("data:image/svg+xml;charset=utf-8,".length));
+  const openTag = decoded.match(/^<svg\b([^>]*)>/)?.[1] ?? "";
+  expect(openTag.length).toBeGreaterThan(0);
+  const attrNames = [...openTag.matchAll(/\s([a-zA-Z_:][\w:.-]*)=/g)].map((m) => m[1]);
+  // Strict XML forbids duplicate attributes (regression guard for broken `<img src="data:image/svg+xml">` avatars)
+  expect(new Set(attrNames).size).toBe(attrNames.length);
+  expect(attrNames).toContain("width");
+  expect(attrNames).toContain("height");
+  expect(attrNames).toContain("xmlns");
+  return decoded;
+}
 
 function makeSnapshot(
   entityNames: string[],
@@ -72,8 +93,12 @@ beforeEach(() => {
   wb.currentLang = "zh";
   hudStore.getState().setLang("zh");
   resetSidebarStoreForTest();
+  resetEntityAvatarStoreForTest();
+  dialogStore.getState().closeAll();
+  window.localStorage.removeItem(ENTITY_AVATAR_STORAGE_KEY);
 
   document.body.innerHTML = `
+    <div id="ks-react-portal"></div>
     <section class="sidebar-tab-panel sidebar-primary-entities" id="sidebar-panel-entities" data-tab-panel="entities" data-react-island="sidebar-entities"></section>
   `;
 
@@ -98,9 +123,12 @@ afterEach(() => {
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   wb.SNAP = null;
   resetSidebarStoreForTest();
+  resetEntityAvatarStoreForTest();
+  dialogStore.getState().closeAll();
+  window.localStorage.removeItem(ENTITY_AVATAR_STORAGE_KEY);
 });
 
-test("SidebarEntitiesIsland renders keyed entity chips with DiceBear Gaze avatars, toggles highlight, and preserves DOM nodes", async () => {
+test("SidebarEntitiesIsland renders strict-XML DiceBear Gaze avatars, toggles highlight, and preserves DOM nodes", async () => {
   const snap1 = makeSnapshot(["Elena", "Marcus"], null);
   wb.SNAP = snap1;
   hudStore.getState().setSnapshot(snap1);
@@ -110,16 +138,16 @@ test("SidebarEntitiesIsland renders keyed entity chips with DiceBear Gaze avatar
   expect(document.getElementById("sidebar-entity-count-pill")?.textContent).toBe("2");
   expect(document.getElementById("clear-entity-filter-btn")?.style.display).toBe("none");
 
-  const elenaBtnBefore = document.querySelector<HTMLButtonElement>('.entity-chip[data-entity="Elena"]')!;
-  expect(elenaBtnBefore).not.toBeNull();
-  expect(elenaBtnBefore.dataset.refCount).toBe("2");
-  expect(elenaBtnBefore.querySelector(".entity-chip-sub")?.textContent).toBe("2 篇文档 · 1 有效 · 1 已失效");
-  const avatarImg = elenaBtnBefore.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg");
-  expect(avatarImg?.getAttribute("src")).toMatch(/^data:image\/svg\+xml;utf8,/);
+  const elenaCardBefore = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
+  expect(elenaCardBefore).not.toBeNull();
+  expect(elenaCardBefore.dataset.refCount).toBe("2");
+  expect(elenaCardBefore.querySelector(".entity-chip-sub")?.textContent).toBe("2 篇文档 · 1 有效 · 1 已失效");
+  const avatarImg = elenaCardBefore.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg");
+  expectValidSvgDataUri(avatarImg?.getAttribute("src"));
 
   // Clicking Elena toggles optimistic active highlight and dispatches highlight_entity_thread
-  fireEvent.click(elenaBtnBefore);
-  expect(elenaBtnBefore.classList.contains("active")).toBe(true);
+  fireEvent.click(elenaCardBefore);
+  expect(elenaCardBefore.classList.contains("active")).toBe(true);
   expect(document.getElementById("clear-entity-filter-btn")?.style.display).toBe("inline-flex");
   await waitFor(() => {
     expect(calls.some((c) => c.command === "highlight_entity_thread")).toBe(true);
@@ -135,9 +163,9 @@ test("SidebarEntitiesIsland renders keyed entity chips with DiceBear Gaze avatar
     hudStore.getState().setSnapshot(snap2);
   });
   expect(document.getElementById("sidebar-entity-count-pill")?.textContent).toBe("3");
-  const elenaBtnAfter = document.querySelector<HTMLButtonElement>('.entity-chip[data-entity="Elena"]')!;
-  expect(elenaBtnAfter).toBe(elenaBtnBefore);
-  expect(elenaBtnAfter.classList.contains("active")).toBe(true);
+  const elenaCardAfter = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
+  expect(elenaCardAfter).toBe(elenaCardBefore);
+  expect(elenaCardAfter.classList.contains("active")).toBe(true);
 
   // Clicking Clear Entity Filter dispatches highlight_entity_thread(null)
   fireEvent.click(document.getElementById("clear-entity-filter-btn")!);
@@ -148,5 +176,92 @@ test("SidebarEntitiesIsland renders keyed entity chips with DiceBear Gaze avatar
       ),
     ).toBe(true);
   });
-  expect(elenaBtnAfter.classList.contains("active")).toBe(false);
+  expect(elenaCardAfter.classList.contains("active")).toBe(false);
+});
+
+test("EntityAvatarPickerDialog lets users switch to built-in library avatars, persists per project, and resets to default", async () => {
+  const snap = makeSnapshot(["Elena", "Marcus"], null);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  render(
+    <>
+      <SidebarEntitiesIsland />
+      <EntityAvatarPickerDialog />
+    </>,
+  );
+
+  const elenaCard = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
+  const avatarTrigger = elenaCard.querySelector<HTMLButtonElement>(
+    '[data-entity-avatar-trigger="Elena"]',
+  )!;
+  const initialSrc = elenaCard
+    .querySelector<HTMLImageElement>("img.ks-entity-avatar-svg")
+    ?.getAttribute("src");
+
+  // Clicking avatar trigger opens picker WITHOUT dispatching highlight_entity_thread
+  fireEvent.click(avatarTrigger);
+  expect(calls.some((c) => c.command === "highlight_entity_thread")).toBe(false);
+
+  const modal = await waitFor(() => {
+    const el = document.getElementById("ks-entity-avatar-modal");
+    expect(el).not.toBeNull();
+    return el!;
+  });
+
+  // Strictly built-in avatars only: no file upload or external URL inputs
+  expect(modal.querySelectorAll('input[type="file"], input[type="url"], input[type="text"]').length).toBe(0);
+  expect(modal.querySelectorAll("[data-avatar-style-tab]").length).toBe(ENTITY_AVATAR_STYLES.length);
+  expect(modal.querySelectorAll(".ks-avatar-tile").length).toBe(1 + ENTITY_AVATAR_PRESET_SEEDS.length);
+
+  // Switch built-in style tab to `planets` and pick `ks-preset-03`
+  const planetsTab = modal.querySelector<HTMLButtonElement>('[data-avatar-style-tab="planets"]')!;
+  fireEvent.click(planetsTab);
+  const presetBtn = modal.querySelector<HTMLButtonElement>(
+    `[data-avatar-option-style="planets"][data-avatar-option-seed="${ENTITY_AVATAR_PRESET_SEEDS[2]}"]`,
+  )!;
+  expect(presetBtn).not.toBeNull();
+  fireEvent.click(presetBtn);
+  expect(presetBtn.getAttribute("aria-checked")).toBe("true");
+
+  // Apply selection
+  fireEvent.click(document.getElementById("apply-entity-avatar-btn")!);
+  await waitFor(() => {
+    expect(document.getElementById("ks-entity-avatar-modal")).toBeNull();
+  });
+
+  // Sidebar chip avatar updates reactively and persists in localStorage
+  const updatedImg = elenaCard.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg")!;
+  expect(updatedImg.dataset.avatarStyle).toBe("dicebear-planets");
+  expect(updatedImg.dataset.entitySeed).toBe(ENTITY_AVATAR_PRESET_SEEDS[2]);
+  expect(updatedImg.getAttribute("src")).not.toBe(initialSrc);
+  expectValidSvgDataUri(updatedImg.getAttribute("src"));
+
+  const stored = JSON.parse(window.localStorage.getItem(ENTITY_AVATAR_STORAGE_KEY) || "{}") as Record<
+    string,
+    Record<string, { styleId: string; presetSeed: string | null }>
+  >;
+  expect(stored["ent-proj"]?.Elena).toEqual({
+    styleId: "planets",
+    presetSeed: ENTITY_AVATAR_PRESET_SEEDS[2],
+  });
+
+  // Reopen via hover edit button and reset to default
+  const editBtn = elenaCard.querySelector<HTMLButtonElement>('[data-entity-avatar-edit="Elena"]')!;
+  fireEvent.click(editBtn);
+  await waitFor(() => {
+    expect(document.getElementById("ks-entity-avatar-modal")).not.toBeNull();
+  });
+  const resetBtn = document.getElementById("reset-entity-avatar-btn") as HTMLButtonElement;
+  expect(resetBtn.disabled).toBe(false);
+  fireEvent.click(resetBtn);
+
+  await waitFor(() => {
+    expect(document.getElementById("ks-entity-avatar-modal")).toBeNull();
+  });
+  const resetImg = elenaCard.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg")!;
+  expect(resetImg.dataset.avatarStyle).toBe("dicebear-gaze");
+  expect(resetImg.dataset.entitySeed).toBe("Elena");
+  expect(resetImg.getAttribute("src")).toBe(initialSrc);
+  expect(window.localStorage.getItem(ENTITY_AVATAR_STORAGE_KEY)).toBeNull();
 });

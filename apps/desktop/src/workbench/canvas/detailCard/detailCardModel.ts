@@ -17,8 +17,9 @@ import type { DetailCardStatusTone } from "./detailCardTokens.ts";
 export type NodeDetailCardTier = "none" | "peek" | "inspect";
 
 /**
- * - Hovering a node shows the `peek` card; an active `@entity` filter peeks every matching node.
+ * - Hovering a node shows the `peek` card.
  * - Hovering a selected node, or `Shift + Click` pinning it, upgrades to `inspect`.
+ * - Entity filtering and sidebar hover preview spotlight matching nodes in rest state without force-expanding cards.
  * - A normal click does not keep the card open once the pointer leaves the node.
  */
 export function resolveNodeDetailCardTier(params: {
@@ -31,7 +32,7 @@ export function resolveNodeDetailCardTier(params: {
 }): NodeDetailCardTier {
   if (!params.isSelectable) return "none";
   if (params.isSelected && (params.isShiftPinned || params.isHovered)) return "inspect";
-  if (params.isHovered || params.isHighlightedEntity || params.isEntityFocusSelected) return "peek";
+  if (params.isHovered) return "peek";
   return "none";
 }
 

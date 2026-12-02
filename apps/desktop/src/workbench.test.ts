@@ -5427,9 +5427,8 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
     "SidebarDocsIsland must own #ks-tree-context-menu for nested Explorer right-click actions (PIT-02)",
   );
 
-  // 3. Entity selection + clicked node focus z-layer elevation (`computeNodeCanvasLayerRank`)
-  // When an entity is selected in the 2nd tab, all related nodes expand (`expandMix = 1.0`).
-  // Clicking one node to focus it must elevate its z-layer strictly above unselected entity-expanded nodes.
+  // 3. Entity spotlighting keeps nodes in clean rest-state cards (no bulk peek expansion) while
+  // preserving z-layer elevation (`computeNodeCanvasLayerRank`) above dimmed background nodes.
   assert.equal(
     shouldExpandNodeDetailCard({
       isSelectable: true,
@@ -5438,7 +5437,7 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
       isShiftPinned: false,
       isHighlightedEntity: true,
     }),
-    true,
+    false,
   );
   const unselectedEntityExpandedRank = computeNodeCanvasLayerRank({
     isSelectable: true,
@@ -7208,15 +7207,19 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   };
   const fontPx = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 0);
 
-  // 1. Tiers: hover = peek, selected + hover or Shift-pinned = inspect, entity filter = peek
+  // 1. Tiers: hover = peek, selected + hover or Shift-pinned = inspect, entity spotlight = rest ("none")
   const base = { isSelectable: true, isHovered: false, isSelected: false, isShiftPinned: false };
   assert.equal(resolveNodeDetailCardTier(base), "none");
   assert.equal(resolveNodeDetailCardTier({ ...base, isHovered: true }), "peek");
   assert.equal(resolveNodeDetailCardTier({ ...base, isHovered: true, isSelected: true }), "inspect");
   assert.equal(resolveNodeDetailCardTier({ ...base, isSelected: true }), "none");
   assert.equal(resolveNodeDetailCardTier({ ...base, isSelected: true, isShiftPinned: true }), "inspect");
-  assert.equal(resolveNodeDetailCardTier({ ...base, isHighlightedEntity: true }), "peek");
-  assert.equal(resolveNodeDetailCardTier({ ...base, isSelected: true, isEntityFocusSelected: true }), "peek");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isHighlightedEntity: true }), "none");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isSelected: true, isEntityFocusSelected: true }), "none");
+  assert.equal(
+    resolveNodeDetailCardTier({ ...base, isHovered: true, isHighlightedEntity: true }),
+    "peek",
+  );
   assert.equal(resolveNodeDetailCardTier({ ...base, isSelectable: false, isHovered: true }), "none");
 
   // 2. Causal relations: direction, polarity, per-direction limit + totals, branch isolation, falsifier
@@ -8931,6 +8934,63 @@ test("territory title hover spotlight (Scheme A) isolates all nodes in the hover
   const fallbackSet = computeActiveSpotlightSet("#g-201", null);
   assert.ok(fallbackSet);
   assert.deepEqual(Array.from(fallbackSet), ["g-201"]);
+
+  // Entity spotlight priority: hovered territory > hovered entity preview > locked entity filter (+ active node selection) > selected node
+  setHeadlessTestSnapshot({
+    active_project_id: "entity-spotlight-test",
+    active_branch_id: "main",
+    active_theme_id: "studio",
+    active_dimension: "3d",
+    active_file_path: "cases/case-alpha.md",
+    active_file_content: "",
+    highlighted_entity: "Elena",
+    projects: [],
+    vault_files: [],
+    entity_names: ["Elena", "Marcus"],
+    overview: {
+      total_cases: 2,
+      active_nodes: 3,
+      stale_nodes: 0,
+      falsified_nodes: 0,
+      total_edges: 0,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [],
+    },
+    scene: {
+      nodes: [
+        { node_id: "#f-101", case_id: "case-alpha", branch_id: "main", node_type: "fact", status: "active", content: "@Elena found latency", line_number: 1, layer: 1, x: 0, y: 0, z: 0 },
+        { node_id: "#h-102", case_id: "case-alpha", branch_id: "main", node_type: "hypothesis", status: "active", content: "@Marcus checked cache", line_number: 2, layer: 2, x: 10, y: 0, z: 0 },
+        { node_id: "#g-201", case_id: "case-beta", branch_id: "main", node_type: "fact", status: "active", content: "@Elena confirmed SLA", line_number: 1, layer: 1, x: 100, y: 0, z: 0 },
+      ],
+      edges: [],
+      entity_ribbons: {
+        Elena: { entity_name: "Elena", node_ids: ["#f-101", "#g-201"] },
+        Marcus: { entity_name: "Marcus", node_ids: ["#h-102"] },
+      },
+    },
+  } as unknown as Parameters<typeof setHeadlessTestSnapshot>[0]);
+
+  // Locked entity filter spotlights matching entity nodes even with no selected node
+  const lockedOnly = computeActiveSpotlightSet(null, null, null);
+  assert.ok(lockedOnly);
+  assert.deepEqual(Array.from(lockedOnly).sort(), ["f-101", "g-201"]);
+
+  // Selecting a node while an entity filter is locked keeps entity nodes AND the clicked node spotlighted
+  const lockedPlusSelection = computeActiveSpotlightSet("#h-102", null, null);
+  assert.ok(lockedPlusSelection);
+  assert.deepEqual(Array.from(lockedPlusSelection).sort(), ["f-101", "g-201", "h-102"]);
+
+  // Hovering a different entity in the sidebar previews ONLY that hovered entity (overrides locked entity & selection)
+  const hoverPreview = computeActiveSpotlightSet("#g-201", null, "Marcus");
+  assert.ok(hoverPreview);
+  assert.deepEqual(Array.from(hoverPreview), ["h-102"]);
+
+  // Hovered territory still wins over hovered entity preview
+  const territoryWins = computeActiveSpotlightSet("#g-201", "case-alpha", "Elena");
+  assert.ok(territoryWins);
+  assert.deepEqual(Array.from(territoryWins).sort(), ["f-101", "h-102"]);
+  setHeadlessTestSnapshot(null);
 });
 
 test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized edge relations, #node-ids, and @entities/@today", () => {

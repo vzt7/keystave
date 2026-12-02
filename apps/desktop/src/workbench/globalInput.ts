@@ -15,6 +15,7 @@ import {
 } from "./canvas/selection.ts";
 import { eventTargetsElement, hideSidebarHoverTooltip } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
+import { callIpc } from "./core/ipc.ts";
 import { isReactOwned } from "./core/islands.ts";
 import { closeAllKsModals, isModalOpen } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
@@ -48,6 +49,7 @@ import {
   isTreeContextMenuOpen,
   treeContextMenuContains,
 } from "./sidebar/sidebarExplorer.ts";
+import { setOptimisticHighlightedEntity } from "./sidebar/sidebarStore.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
@@ -252,12 +254,18 @@ export function wireGlobalShortcuts(): void {
         closeRightDrawer();
         return;
       }
+      wb.hoveredEntityName = null;
       if (wb.selectedNodeIds.size > 0 || wb.focusedNodeId !== null) {
         syncCanvasSelectionState(
           applyCanvasNodeSelection(getCurrentCanvasSelectionState(), null, false),
         );
         renderSourceAndProvenanceBar();
         renderAgentContextBar();
+        return;
+      }
+      if (wb.SNAP?.highlighted_entity) {
+        setOptimisticHighlightedEntity(null);
+        void callIpc("highlight_entity_thread", { entity_name: null });
       }
     }
   });

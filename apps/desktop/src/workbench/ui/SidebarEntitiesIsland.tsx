@@ -49,6 +49,12 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
     }
   }, [snapshotHighlighted]);
 
+  useEffect(() => {
+    return () => {
+      wb.hoveredEntityName = null;
+    };
+  }, []);
+
   const targetEl =
     container ??
     (typeof document !== "undefined"
@@ -66,6 +72,7 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
 
   const handleToggleEntity = (name: string) => {
     hideSidebarHoverTooltip();
+    wb.hoveredEntityName = null;
     const next = highlightedEntity === name ? null : name;
     setOptimisticHighlightedEntity(next);
     void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
@@ -79,12 +86,14 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
   const handleOpenAvatarPicker = (ev: React.MouseEvent, name: string) => {
     ev.stopPropagation();
     hideSidebarHoverTooltip();
+    wb.hoveredEntityName = null;
     dialogStore.getState().openEntityAvatarPicker(name, snap?.active_project_id ?? "");
   };
 
   const handleClearEntityFilter = (ev: React.MouseEvent<HTMLButtonElement>) => {
     ev.stopPropagation();
     hideSidebarHoverTooltip();
+    wb.hoveredEntityName = null;
     setOptimisticHighlightedEntity(null);
     void callIpc("highlight_entity_thread", { entity_name: null });
     showToast("All Entities", "ENTITY");
@@ -141,6 +150,10 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
         onScroll={() => {
           markSidebarScrolling();
           closeTreeContextMenu();
+          wb.hoveredEntityName = null;
+        }}
+        onMouseLeave={() => {
+          wb.hoveredEntityName = null;
         }}
       >
         {entityNames.map((name) => {
@@ -176,16 +189,22 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
                 }
               }}
               onMouseEnter={(ev) => {
+                if (wb.activeStageMode === "canvas") {
+                  wb.hoveredEntityName = name;
+                }
                 showSidebarHoverTooltip(ev.currentTarget, {
                   badge: zh ? "关联实体" : "ENTITY THREAD",
                   rightMeta: zh ? `${refCount} 节点` : `${refCount} Nodes`,
                   title: `@${name}`,
                   subMeta: zh
-                    ? `点击高亮 @${name} 关联的全部跨文档节点`
-                    : `Click to filter all nodes involving @${name}`,
+                    ? `悬停预览聚光灯 · 点击锁定并聚焦 @${name}`
+                    : `Hover to preview spotlight · Click to lock & frame @${name}`,
                 });
               }}
               onMouseLeave={() => {
+                if (wb.hoveredEntityName === name) {
+                  wb.hoveredEntityName = null;
+                }
                 hideSidebarHoverTooltip();
               }}
             >

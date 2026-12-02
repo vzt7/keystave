@@ -9,7 +9,12 @@ import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedNodeWorldPos } from "../../layout/projectLayout.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
-import { computeActiveSpotlightSet, resolveActiveTerritorySpotlightId } from "../nodeRenderModel.ts";
+import {
+  computeActiveSpotlightSet,
+  resolveActiveEntitySpotlightName,
+  resolveActiveTerritorySpotlightId,
+  resolveEntitySpotlightNodeIds,
+} from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
 import { getOrBuildSceneStatic, type NodeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
@@ -104,7 +109,20 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
   const isNodeSelected = (cleanId: string) =>
     wb.selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
   const territorySpotlightId = resolveActiveTerritorySpotlightId(null, wb.hoveredTerritoryHeaderId);
-  const spotlightSet = computeActiveSpotlightSet(selectedCleanId, territorySpotlightId);
+  const hoveredEntitySpotlightName = territorySpotlightId
+    ? null
+    : resolveActiveEntitySpotlightName(wb.hoveredEntityName, null);
+  const activeEntitySpotlightName = territorySpotlightId
+    ? null
+    : resolveActiveEntitySpotlightName(wb.hoveredEntityName, wb.SNAP?.highlighted_entity ?? null);
+  const activeEntitySpotlightSet = activeEntitySpotlightName
+    ? resolveEntitySpotlightNodeIds(activeEntitySpotlightName)
+    : null;
+  const spotlightSet = computeActiveSpotlightSet(
+    selectedCleanId,
+    territorySpotlightId,
+    hoveredEntitySpotlightName,
+  );
   const padCfg = getTerritoryPaddingConfig("2d");
 
   const CARD_W = 228;
@@ -132,6 +150,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     temporalPulse: number;
     branchFocus: NodeBranchFocusProfile;
     inSpotlight: boolean;
+    isHighlightedEntity: boolean;
     spotMix: number;
     emphMix: number;
     expandMix: number;
@@ -197,6 +216,9 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     scrubDate,
     selectedCleanId,
     spatialLayout2d,
+    activeEntitySpotlightName,
+    activeEntitySpotlightSet,
+    hoveredEntitySpotlightName,
     spotlightSet,
     territories,
     territoryBounds,
@@ -221,6 +243,9 @@ export function placeWorkflowNodes2D(
   const {
     CARD_H,
     CARD_W,
+    activeEntitySpotlightName,
+    activeEntitySpotlightSet,
+    hoveredEntitySpotlightName,
     isNodeSelected,
     mappedNodes,
     padCfg,
@@ -236,7 +261,7 @@ export function placeWorkflowNodes2D(
     territorySpotlightId,
   );
   const accentPrimary = frame.blend("accent.primary");
-  const hasHighlightedEntity = Boolean(wb.SNAP?.highlighted_entity);
+  const hasHighlightedEntity = Boolean(activeEntitySpotlightName);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   for (let globalIdx = 0; globalIdx < mappedNodes.length; globalIdx++) {
     const mapped = mappedNodes[globalIdx];
@@ -312,10 +337,27 @@ export function placeWorkflowNodes2D(
       territoryKey === activeTerritorySpotlightId;
     const isOutsideTerritorySpotlight =
       activeTerritorySpotlightId !== null && territoryKey !== activeTerritorySpotlightId;
+    const inSpotlight =
+      !isOtherDoc &&
+      (activeTerritorySpotlightId !== null
+        ? inTerritorySpotlight
+        : !spotlightSet || spotlightSet.has(cleanId));
+    const isHighlightedEntity =
+      !isOtherDoc &&
+      activeTerritorySpotlightId === null &&
+      (activeEntitySpotlightSet ? activeEntitySpotlightSet.has(cleanId) : meta.inHighlightedEntity);
+    const isOutsideTransientSpotlight =
+      isOutsideTerritorySpotlight || (hoveredEntitySpotlightName !== null && !inSpotlight);
 
-    // Item 5: Single-node hover lift animation (and subtle group lift when territory title is hovered)
+    // Item 5: Single-node hover lift animation (and subtle group lift when territory or entity is spotlighted)
     const curLift = animCache.lift;
-    const targetLift = isHovered ? 6.5 : isSelected ? 3.0 : inTerritorySpotlight ? 2.5 : 0;
+    const targetLift = isHovered
+      ? 6.5
+      : isSelected && !isOutsideTransientSpotlight
+        ? 3.0
+        : inTerritorySpotlight || isHighlightedEntity
+          ? 2.5
+          : 0;
     const nextLift = Math.abs(targetLift - curLift) < 1e-4 ? targetLift : curLift + (targetLift - curLift) * 0.24;
     if (nextLift !== curLift) {
       animCache.lift = nextLift;
@@ -391,12 +433,6 @@ export function placeWorkflowNodes2D(
       byBranch.set(n.branch_id, laneBnd);
     }
 
-    const inSpotlight =
-      !isOtherDoc &&
-      (activeTerritorySpotlightId !== null
-        ? inTerritorySpotlight
-        : !spotlightSet || spotlightSet.has(cleanId));
-    const isHighlightedEntity = !isOtherDoc && meta.inHighlightedEntity;
     const prevSpotMix = animCache.spotMix;
     const targetSpotMix = isOtherDoc ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix =
@@ -409,16 +445,16 @@ export function placeWorkflowNodes2D(
     }
 
     const prevEmphMix = animCache.emphMix;
-    const baseTargetEmph = isOutsideTerritorySpotlight
+    const baseTargetEmph = isOutsideTransientSpotlight
       ? 0.0
       : isSelected
         ? 1.0
         : isHovered || inTerritorySpotlight
           ? 0.85
-          : Boolean(spotlightSet) && inSpotlight
-            ? 0.86
-            : isHighlightedEntity
-              ? 0.80
+          : isHighlightedEntity
+            ? 0.80
+            : Boolean(spotlightSet) && inSpotlight
+              ? 0.86
               : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix =
@@ -494,6 +530,7 @@ export function placeWorkflowNodes2D(
         temporalPulse: temporalState.pulse,
         branchFocus,
         inSpotlight,
+        isHighlightedEntity,
         spotMix: nextSpotMix,
         emphMix: nextEmphMix,
         expandMix: nextExpandMix,
@@ -525,6 +562,7 @@ export function placeWorkflowNodes2D(
       entry.temporalPulse = temporalState.pulse;
       entry.branchFocus = branchFocus;
       entry.inSpotlight = inSpotlight;
+      entry.isHighlightedEntity = isHighlightedEntity;
       entry.spotMix = nextSpotMix;
       entry.emphMix = nextEmphMix;
       entry.expandMix = nextExpandMix;

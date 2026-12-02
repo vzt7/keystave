@@ -265,3 +265,46 @@ test("EntityAvatarPickerDialog lets users switch to built-in library avatars, pe
   expect(resetImg.getAttribute("src")).toBe(initialSrc);
   expect(window.localStorage.getItem(ENTITY_AVATAR_STORAGE_KEY)).toBeNull();
 });
+
+test("SidebarEntitiesIsland previews entity spotlight on hover in canvas mode only and clears on leave/click", async () => {
+  const snap = makeSnapshot(["Elena", "Marcus"], null);
+  wb.SNAP = snap;
+  wb.activeStageMode = "canvas";
+  wb.hoveredEntityName = null;
+  hudStore.getState().setSnapshot(snap);
+
+  render(<SidebarEntitiesIsland />);
+
+  const elenaCard = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
+  const marcusCard = document.querySelector<HTMLElement>('.entity-chip[data-entity="Marcus"]')!;
+
+  // Hovering Elena sets transient hover preview without calling highlight_entity_thread
+  fireEvent.mouseEnter(elenaCard);
+  expect(wb.hoveredEntityName).toBe("Elena");
+  expect(calls.some((c) => c.command === "highlight_entity_thread")).toBe(false);
+
+  // Moving to Marcus switches transient preview; leaving clears it
+  fireEvent.mouseEnter(marcusCard);
+  expect(wb.hoveredEntityName).toBe("Marcus");
+  fireEvent.mouseLeave(marcusCard);
+  expect(wb.hoveredEntityName).toBeNull();
+
+  // In full-stage chat (`preview`) mode, hovering never sets canvas spotlight preview
+  wb.activeStageMode = "preview";
+  fireEvent.mouseEnter(elenaCard);
+  expect(wb.hoveredEntityName).toBeNull();
+
+  // Clicking in canvas mode clears hover preview and locks highlight_entity_thread
+  wb.activeStageMode = "canvas";
+  fireEvent.mouseEnter(elenaCard);
+  expect(wb.hoveredEntityName).toBe("Elena");
+  fireEvent.click(elenaCard);
+  expect(wb.hoveredEntityName).toBeNull();
+  await waitFor(() => {
+    expect(
+      calls.some(
+        (c) => c.command === "highlight_entity_thread" && c.payload.entity_name === "Elena",
+      ),
+    ).toBe(true);
+  });
+});

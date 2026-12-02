@@ -112,7 +112,7 @@ export function drawWorkflowNodeCards2D(
         isSelected: !entry.isOtherDoc && isNodeSelected(cleanId),
         isFocused: !entry.isOtherDoc && cleanId === selectedCleanId,
         isHovered: !entry.isOtherDoc && cleanId === wb.hoveredNodeId,
-        isHighlightedEntity: !entry.isOtherDoc && entry.meta.inHighlightedEntity,
+        isHighlightedEntity: entry.isHighlightedEntity,
         inSpotlight: entry.inSpotlight,
         expandMix: entry.expandMix,
         spotMix: entry.spotMix,
@@ -220,8 +220,11 @@ export function drawWorkflowNodeCards2D(
 
     const isOutsideTerritorySpotlight =
       scene.territorySpotlightId !== null && item.node.case_id !== scene.territorySpotlightId;
+    const isOutsideTransientSpotlight =
+      isOutsideTerritorySpotlight ||
+      (scene.hoveredEntitySpotlightName !== null && !item.inSpotlight);
     const isHighlightedOrExpanding =
-      isEmphasized || smoothExpand > 0.01 || (!isOtherDoc && item.meta.inHighlightedEntity);
+      isEmphasized || smoothExpand > 0.01 || item.isHighlightedEntity;
     const cardLodAlphas: LodDetailAlphas = isHighlightedOrExpanding
       ? { tier: "full", reducedAlpha: 1, fullAlpha: 1 }
       : baseCardLodAlphas;
@@ -229,10 +232,11 @@ export function drawWorkflowNodeCards2D(
     const baseAlpha =
       (isOtherDoc
         ? 0.28
-        : isSelected && !isOutsideTerritorySpotlight
+        : isSelected && !isOutsideTransientSpotlight
           ? 1.0
           : Math.max(
-              (hasSelection && snap?.highlighted_entity ? 0.12 : 0.18) + item.spotMix * 0.82,
+              (hasSelection && Boolean(scene.activeEntitySpotlightName) ? 0.12 : 0.18) +
+                item.spotMix * 0.82,
               smoothExpand,
             )) *
       item.temporalPresence *

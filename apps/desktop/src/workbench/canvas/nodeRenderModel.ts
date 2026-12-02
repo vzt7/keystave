@@ -6,6 +6,11 @@ let cachedTerritorySpotlightCaseId: string | null = null;
 let cachedTerritorySpotlightNodesRef: unknown = null;
 let cachedTerritorySpotlightSet: Set<string> = new Set();
 
+let cachedEntitySpotlightName: string | null = null;
+let cachedEntitySpotlightNodesRef: unknown = null;
+let cachedEntitySpotlightRibbonsRef: unknown = null;
+let cachedEntitySpotlightSet: Set<string> = new Set();
+
 /**
  * Resolves the case/territory ID currently receiving a Territory Spotlight (`方案 A`) when the user
  * hovers a territory's title header (`wb.hoveredTerritoryHeaderId`) or drags a territory (`activelyDraggedTerritoryId`).
@@ -18,15 +23,69 @@ export function resolveActiveTerritorySpotlightId(
 }
 
 /**
- * Active spotlight set:
- * - When a territory title header is hovered (`territorySpotlightId` is non-null), returns all nodes
- *   belonging to that territory (`方案 A：区域聚光灯`), taking precedence over any prior node selection.
- * - Otherwise returns ONLY the explicitly selected nodes (`selectedNodeIds`, or `[seedNodeId]` if passed).
- * Never runs a whole-graph BFS so `Shift + Click` multi-selection never lights up unselected nodes across the graph!
+ * Resolves the entity name currently spotlighted on the canvas: transient sidebar hover preview
+ * (`hoveredEntityName`) takes precedence over the locked entity filter (`highlightedEntity`).
+ */
+export function resolveActiveEntitySpotlightName(
+  hoveredEntityName: string | null = wb.hoveredEntityName,
+  highlightedEntity: string | null = wb.SNAP?.highlighted_entity ?? null,
+): string | null {
+  const hovered = hoveredEntityName?.replace(/^@+/, "").trim() ?? "";
+  if (hovered) return hovered;
+  const locked = highlightedEntity?.replace(/^@+/, "").trim() ?? "";
+  return locked || null;
+}
+
+/**
+ * Collects the clean node IDs matching `entityName` from the current snapshot (cached by snapshot
+ * object identity so hovering entity rows never triggers a `SceneStatic` rebuild).
+ */
+export function resolveEntitySpotlightNodeIds(entityName: string | null): Set<string> | null {
+  const cleanEntity = entityName?.replace(/^@+/, "").trim() ?? "";
+  if (!cleanEntity || !wb.SNAP?.scene) return null;
+  const nodesRef = wb.SNAP.scene.nodes;
+  const ribbonsRef = wb.SNAP.scene.entity_ribbons;
+  if (
+    cachedEntitySpotlightName !== cleanEntity ||
+    cachedEntitySpotlightNodesRef !== nodesRef ||
+    cachedEntitySpotlightRibbonsRef !== ribbonsRef
+  ) {
+    const nextSet = new Set<string>();
+    const ribbons = ribbonsRef;
+    if (ribbons && !Array.isArray(ribbons)) {
+      const directRibbon = ribbons[cleanEntity];
+      if (directRibbon && Array.isArray(directRibbon.node_ids)) {
+        for (const id of directRibbon.node_ids) {
+          nextSet.add(id.replace(/^#/, ""));
+        }
+      }
+    }
+    for (const n of nodesRef) {
+      if (n.content.includes(cleanEntity)) {
+        nextSet.add(n.node_id.replace(/^#/, ""));
+      }
+    }
+    cachedEntitySpotlightName = cleanEntity;
+    cachedEntitySpotlightNodesRef = nodesRef;
+    cachedEntitySpotlightRibbonsRef = ribbonsRef;
+    cachedEntitySpotlightSet = nextSet;
+  }
+  return cachedEntitySpotlightSet.size > 0 ? cachedEntitySpotlightSet : null;
+}
+
+/**
+ * Active spotlight set (priority order):
+ * 1. Hovered/dragged territory header (`territorySpotlightId`)
+ * 2. Transient sidebar entity hover preview (`hoveredEntityName`)
+ * 3. Plugin spotlight (`wb.pluginSpotlightSet`)
+ * 4. Locked entity filter (`wb.SNAP.highlighted_entity`, unioned with any active node selection)
+ * 5. Explicitly selected / focused nodes (`selectedNodeIds`, or `[seedNodeId]`)
+ * Never runs a whole-graph BFS so `Shift + Click` multi-selection never lights up unselected nodes across the graph.
  */
 export function computeActiveSpotlightSet(
   seedNodeId: string | null = wb.focusedNodeId,
   territorySpotlightId: string | null = wb.hoveredTerritoryHeaderId,
+  hoveredEntityName: string | null = wb.hoveredEntityName,
 ): Set<string> | null {
   if (territorySpotlightId && wb.SNAP) {
     const nodesRef = wb.SNAP.scene.nodes;
@@ -46,10 +105,28 @@ export function computeActiveSpotlightSet(
     }
     return cachedTerritorySpotlightSet;
   }
+  if (!wb.SNAP) return null;
+  const hoverEntity = hoveredEntityName?.replace(/^@+/, "").trim() ?? "";
+  if (hoverEntity) {
+    const hoverSet = resolveEntitySpotlightNodeIds(hoverEntity);
+    if (hoverSet) return hoverSet;
+  }
   if (wb.pluginSpotlightSet !== null) {
     return new Set<string>(wb.pluginSpotlightSet);
   }
-  if (!wb.SNAP) return null;
+  const lockedEntity = wb.SNAP.highlighted_entity?.replace(/^@+/, "").trim() ?? "";
+  if (lockedEntity) {
+    const lockedSet = resolveEntitySpotlightNodeIds(lockedEntity);
+    if (lockedSet) {
+      if (wb.selectedNodeIds.size > 0 || seedNodeId) {
+        const merged = new Set<string>(lockedSet);
+        for (const id of wb.selectedNodeIds) merged.add(id.replace(/^#/, ""));
+        if (seedNodeId) merged.add(seedNodeId.replace(/^#/, ""));
+        return merged;
+      }
+      return lockedSet;
+    }
+  }
   if (wb.selectedNodeIds.size > 0) {
     return new Set<string>(wb.selectedNodeIds);
   }
@@ -116,11 +193,11 @@ export function computeNodeCanvasLayerRank(params: NodeCanvasLayerRankInput): nu
 }
 
 /**
- * Determines whether a node's full detail card should be expanded on the canvas:
+ * Determines whether a node's detail card should be expanded on the canvas:
  * - Hovering a node (`isHovered = true`) expands its detail card; moving the pointer away (`isHovered = false`)
- *   automatically closes it unless the node was pinned via `Shift + Click` or belongs to an active entity filter.
- * - Normal click (`isSelected = true`, `isShiftPinned = false`) does NOT pin the detail card open once hover leaves,
- *   unless an entity filter is active (`isHighlightedEntity = true`).
+ *   automatically closes it unless the node was pinned via `Shift + Click`.
+ * - Normal click (`isSelected = true`, `isShiftPinned = false`) and active entity spotlighting keep nodes
+ *   in their clean rest-state cards without bulk-expanding detail plaques.
  * - `Shift + Click` (`isSelected = true`, `isShiftPinned = true`) pins the detail card open (`常驻`) until dismissed.
  */
 export function shouldExpandNodeDetailCard(params: {

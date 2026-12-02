@@ -102,9 +102,7 @@ export function drawNodeSandboxCaption3D(
   const bx = item.topX;
   const by = item.topY;
   const nodeW = Math.max(0, Math.min(1, item.nodeWeight ?? 0));
-  const rawExpand = isDimmed
-    ? 0.0
-    : (item.expandMix ?? (isFocused || isHighlightedEntity ? 1.0 : 0.0));
+  const rawExpand = isDimmed ? 0.0 : (item.expandMix ?? 0.0);
   const smoothExpand = rawExpand * rawExpand * (3 - 2 * rawExpand);
 
   const isWhatIfNode = item.node.branch_id !== "main";

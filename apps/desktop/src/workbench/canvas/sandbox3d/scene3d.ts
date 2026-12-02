@@ -12,7 +12,9 @@ import { statusAccentColor } from "../drawPrimitives.ts";
 import {
   compute3DNodeVisualOpacity,
   computeActiveSpotlightSet,
+  resolveActiveEntitySpotlightName,
   resolveActiveTerritorySpotlightId,
+  resolveEntitySpotlightNodeIds,
 } from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
 import { syncSandboxSceneReach3D } from "../sandboxProjection.ts";
@@ -111,7 +113,20 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
   const isNodeSelected = (cleanId: string) =>
     wb.selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
   const territorySpotlightId = resolveActiveTerritorySpotlightId(null, wb.hoveredTerritoryHeaderId);
-  const spotlightSet = computeActiveSpotlightSet(selectedCleanId, territorySpotlightId);
+  const hoveredEntitySpotlightName = territorySpotlightId
+    ? null
+    : resolveActiveEntitySpotlightName(wb.hoveredEntityName, null);
+  const activeEntitySpotlightName = territorySpotlightId
+    ? null
+    : resolveActiveEntitySpotlightName(wb.hoveredEntityName, wb.SNAP?.highlighted_entity ?? null);
+  const activeEntitySpotlightSet = activeEntitySpotlightName
+    ? resolveEntitySpotlightNodeIds(activeEntitySpotlightName)
+    : null;
+  const spotlightSet = computeActiveSpotlightSet(
+    selectedCleanId,
+    territorySpotlightId,
+    hoveredEntitySpotlightName,
+  );
   const padCfg = getTerritoryPaddingConfig("3d");
 
   const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
@@ -138,6 +153,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     temporalPulse: number;
     branchFocus: NodeBranchFocusProfile;
     inSpotlight: boolean;
+    isHighlightedEntity: boolean;
     spotMix: number;
     emphMix: number;
     expandMix: number;
@@ -211,6 +227,9 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     scrubDate,
     selectedCleanId,
     spatialLayout3d,
+    activeEntitySpotlightName,
+    activeEntitySpotlightSet,
+    hoveredEntitySpotlightName,
     spotlightSet,
     territories,
     territoryBounds,
@@ -233,7 +252,10 @@ export function placeSandboxNodes3D(
   scene: SandboxScene3D,
 ) {
   const {
+    activeEntitySpotlightName,
+    activeEntitySpotlightSet,
     hasSelection,
+    hoveredEntitySpotlightName,
     isNodeSelected,
     isoProject,
     mappedNodes,
@@ -250,7 +272,7 @@ export function placeSandboxNodes3D(
     territorySpotlightId,
   );
   const accentPrimary = frame.blend("accent.primary");
-  const hasHighlightedEntity = Boolean(wb.SNAP?.highlighted_entity);
+  const hasHighlightedEntity = Boolean(activeEntitySpotlightName);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const morphFrame = wb.dimensionMorphFrame;
   const volumetricTargetMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
@@ -328,10 +350,27 @@ export function placeSandboxNodes3D(
       territoryKey === activeTerritorySpotlightId;
     const isOutsideTerritorySpotlight =
       activeTerritorySpotlightId !== null && territoryKey !== activeTerritorySpotlightId;
+    const inSpotlight =
+      docScopeState.isSelectable &&
+      (activeTerritorySpotlightId !== null
+        ? inTerritorySpotlight
+        : !spotlightSet || spotlightSet.has(cleanId));
+    const isHighlightedEntity =
+      docScopeState.isSelectable &&
+      activeTerritorySpotlightId === null &&
+      (activeEntitySpotlightSet ? activeEntitySpotlightSet.has(cleanId) : meta.inHighlightedEntity);
+    const isOutsideTransientSpotlight =
+      isOutsideTerritorySpotlight || (hoveredEntitySpotlightName !== null && !inSpotlight);
 
-    // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`; territory spotlight lifts `+5.5px`
+    // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`; territory/entity spotlight lifts `+5.5px`
     const curLift = animCache.lift;
-    const targetLift = isHovered ? 14 : isSelected ? 7 : inTerritorySpotlight ? 5.5 : 0;
+    const targetLift = isHovered
+      ? 14
+      : isSelected && !isOutsideTransientSpotlight
+        ? 7
+        : inTerritorySpotlight || isHighlightedEntity
+          ? 5.5
+          : 0;
     const nextLift = Math.abs(targetLift - curLift) < 1e-4 ? targetLift : curLift + (targetLift - curLift) * 0.22;
     if (nextLift !== curLift) {
       animCache.lift = nextLift;
@@ -426,13 +465,6 @@ export function placeSandboxNodes3D(
       byBranch.set(n.branch_id, laneBnd);
     }
 
-    const inSpotlight =
-      docScopeState.isSelectable &&
-      (activeTerritorySpotlightId !== null
-        ? inTerritorySpotlight
-        : !spotlightSet || spotlightSet.has(cleanId));
-    const isHighlightedEntity = docScopeState.isSelectable && meta.inHighlightedEntity;
-
     const prevSpotMix = animCache.spotMix;
     const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix =
@@ -445,16 +477,16 @@ export function placeSandboxNodes3D(
     }
 
     const prevEmphMix = animCache.emphMix;
-    const baseTargetEmph = isOutsideTerritorySpotlight
+    const baseTargetEmph = isOutsideTransientSpotlight
       ? 0.0
       : isSelected
         ? 1.0
         : isHovered || inTerritorySpotlight
           ? 0.88
-          : Boolean(spotlightSet) && inSpotlight
-            ? 0.86
-            : isHighlightedEntity
-              ? 0.82
+          : isHighlightedEntity
+            ? 0.82
+            : Boolean(spotlightSet) && inSpotlight
+              ? 0.86
               : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(
       baseTargetEmph,
@@ -501,7 +533,7 @@ export function placeSandboxNodes3D(
     const isDimmedOtherDoc = docScopeState.isDimmedOtherDoc;
     const visualOpacity = compute3DNodeVisualOpacity({
       isOtherDoc: isDimmedOtherDoc,
-      isSelected: isSelected && !isOutsideTerritorySpotlight,
+      isSelected: isSelected && !isOutsideTransientSpotlight,
       hasSelection,
       hasHighlightedEntity,
       spotMix: nextSpotMix,
@@ -538,6 +570,7 @@ export function placeSandboxNodes3D(
         temporalPulse: temporalState.pulse,
         branchFocus,
         inSpotlight,
+        isHighlightedEntity,
         spotMix: nextSpotMix,
         emphMix: nextEmphMix,
         expandMix: nextExpandMix,
@@ -569,6 +602,7 @@ export function placeSandboxNodes3D(
       entry.temporalPulse = temporalState.pulse;
       entry.branchFocus = branchFocus;
       entry.inSpotlight = inSpotlight;
+      entry.isHighlightedEntity = isHighlightedEntity;
       entry.spotMix = nextSpotMix;
       entry.emphMix = nextEmphMix;
       entry.expandMix = nextExpandMix;

@@ -155,6 +155,9 @@ export function loadSidebarStateFromStorage() {
 export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
   const prevTab = wb.activeSidebarTab;
   wb.activeSidebarTab = tab;
+  if (tab !== "entities") {
+    wb.hoveredEntityName = null;
+  }
   const sidebarEl = document.getElementById("ks-sidebar");
   if (sidebarEl) {
     sidebarEl.setAttribute("data-sidebar-tab", tab);
@@ -221,6 +224,7 @@ export function setSidebarHoverState(hovered: boolean) {
     workspaceEl.setAttribute("data-sidebar-hover", hovered ? "true" : "false");
   }
   if (!hovered) {
+    wb.hoveredEntityName = null;
     hideSidebarHoverTooltip();
   }
 }

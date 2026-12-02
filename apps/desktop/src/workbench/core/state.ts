@@ -198,6 +198,7 @@ export class WorkbenchState {
   hoveredNodeId: string | null = null;
   hoveredTerritoryId: string | null = null;
   hoveredTerritoryHeaderId: string | null = null;
+  hoveredEntityName: string | null = null;
   hoveredSwimlaneHeaderKey: string | null = null;
   activelyDraggedSwimlaneKey: string | null = null;
   hoveredSourceChipKey: string | null = null;

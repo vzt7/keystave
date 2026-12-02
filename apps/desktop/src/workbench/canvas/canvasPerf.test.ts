@@ -459,6 +459,21 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
     assert.equal(sAfterEntity.entityHighlightSet.has("f-01"), true);
     assert.equal(sAfterEntity.entityHighlightSet.has("d-02"), false);
 
+    // Transient sidebar entity hover preview spotlights matching nodes WITHOUT rebuilding SceneStatic
+    wb.hoveredEntityName = "Alice";
+    const hoverScene3d = prepareSandboxScene3D(snap as never);
+    const hoverScene2d = prepareWorkflowScene2D(snap as never);
+    assert.equal(
+      getSceneStaticBuildCount(),
+      2,
+      "Hovering an entity row for spotlight preview must not trigger a SceneStatic rebuild",
+    );
+    assert.equal(hoverScene3d?.spotlightSet?.has("f-01"), true);
+    assert.equal(hoverScene3d?.spotlightSet?.has("d-02"), false);
+    assert.equal(hoverScene2d?.spotlightSet?.has("f-01"), true);
+    assert.equal(hoverScene2d?.spotlightSet?.has("d-02"), false);
+    wb.hoveredEntityName = null;
+
     // Scrubber timestamp change invalidates SceneStatic
     snap.scrubber_timestamp = "2026-03-11";
     const sAfterScrub = getOrBuildSceneStatic(snap as never, "3d");

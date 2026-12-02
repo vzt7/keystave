@@ -66,6 +66,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "hoveredNodeId",
     "hoveredTerritoryId",
     "hoveredTerritoryHeaderId",
+    "hoveredEntityName",
     "hoveredSwimlaneHeaderKey",
     "activelyDraggedSwimlaneKey",
     "hoveredSourceChipKey",
@@ -228,6 +229,7 @@ export interface CanvasFrameHoverSlice {
   hoveredNodeId: string | null;
   hoveredTerritoryId: string | null;
   hoveredTerritoryHeaderId: string | null;
+  hoveredEntityName: string | null;
   hoveredSwimlaneHeaderKey: string | null;
   hoveredSourceChipKey: string | null;
   hoveredWhatIfChipKey: string | null;
@@ -241,6 +243,7 @@ export function resetCanvasFrameHoverState(slice: CanvasFrameHoverSlice): void {
   slice.hoveredNodeId = null;
   slice.hoveredTerritoryId = null;
   slice.hoveredTerritoryHeaderId = null;
+  slice.hoveredEntityName = null;
   slice.hoveredSwimlaneHeaderKey = null;
   slice.hoveredSourceChipKey = null;
   slice.hoveredWhatIfChipKey = null;

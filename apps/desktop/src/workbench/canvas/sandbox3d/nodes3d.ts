@@ -37,7 +37,7 @@ export function orderSandboxCaptions3D(
       isSelected: entry.isSelectable && isNodeSelected(cleanId),
       isFocused: entry.isSelectable && cleanId === selectedCleanId,
       isHovered: entry.isSelectable && cleanId === wb.hoveredNodeId,
-      isHighlightedEntity: entry.isSelectable && entry.meta.inHighlightedEntity,
+      isHighlightedEntity: entry.isHighlightedEntity,
       inSpotlight: entry.inSpotlight,
       expandMix: entry.expandMix,
       spotMix: entry.spotMix,
@@ -107,7 +107,7 @@ export function drawSandboxNodes3D(
         wb.hoveredNodeId === cleanId ||
         item.temporalPulse > 0.28 ||
         (Boolean(spotlightSet) && item.inSpotlight));
-    const isHighlightedEntity = !isOtherDoc && item.meta.inHighlightedEntity;
+    const isHighlightedEntity = item.isHighlightedEntity;
     if (gl && (isEmphasized || isHighlightedEntity) && !flushedBackgroundRestCaptions) {
       flushGlCaptionBatch();
       flushedBackgroundRestCaptions = true;

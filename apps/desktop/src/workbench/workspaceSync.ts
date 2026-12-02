@@ -36,7 +36,6 @@ import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
-import { openRelocateProjectModal } from "./project/createProjectModal.ts";
 import { closeOpenTargetMenu, refreshAvailableOpenTargets } from "./project/projectExport.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
@@ -92,36 +91,6 @@ export function syncWorkspaceUi() {
   if (emptyOverlayEl) {
     emptyOverlayEl.hidden = hasActiveProj;
     emptyOverlayEl.setAttribute("data-open", hasActiveProj ? "false" : "true");
-    if (!hasActiveProj) {
-      const missingWrapEl = document.getElementById("empty-workspace-missing-wrap");
-      const missingListEl = document.getElementById("empty-workspace-missing-list");
-      const missingProjs = (wb.SNAP.projects ?? []).filter((p) => p.path_missing);
-      if (missingWrapEl) {
-        missingWrapEl.hidden = missingProjs.length === 0;
-      }
-      if (missingListEl) {
-        missingListEl.innerHTML = missingProjs
-          .map(
-            (p) =>
-              `<div class="ks-empty-missing-row">
-                <div class="ks-empty-missing-info">
-                  <span class="ks-empty-missing-name">${escapeHtml(p.name)}</span>
-                  <span class="ks-empty-missing-path">${escapeHtml(p.root_path || "")}</span>
-                </div>
-                <button type="button" class="ks-btn" data-relocate-proj="${escapeHtml(p.project_id)}">${escapeHtml(t("emptyWorkspace.relocateBtn"))}</button>
-              </div>`,
-          )
-          .join("");
-        missingListEl
-          .querySelectorAll<HTMLButtonElement>("[data-relocate-proj]")
-          .forEach((btn) => {
-            btn.onclick = () => {
-              const pid = btn.dataset.relocateProj;
-              if (pid) openRelocateProjectModal(pid);
-            };
-          });
-      }
-    }
   }
 
   for (const btnId of [

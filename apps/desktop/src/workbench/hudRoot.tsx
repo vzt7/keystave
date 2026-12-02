@@ -23,6 +23,7 @@ import { SidebarMutationsIsland } from "./ui/SidebarMutationsIsland.tsx";
 import { TimelineOverlaysIsland } from "./ui/TimelineOverlaysIsland.tsx";
 import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
 import { WhatIfDockIsland } from "./ui/WhatIfDockIsland.tsx";
+import { WorkspaceOverlaysIsland } from "./ui/WorkspaceOverlaysIsland.tsx";
 
 export const HUD_ROOT_ID = "ks-react-root";
 
@@ -40,6 +41,7 @@ export function HudRoot() {
       <DocHeaderPropertiesIsland />
       <AgentLaunchpadIsland />
       <AgentActivityAndMenuIsland />
+      <WorkspaceOverlaysIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

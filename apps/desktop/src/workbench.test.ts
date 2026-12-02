@@ -4902,8 +4902,17 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   });
   assert.equal(isLightweightMcpMode(lwTrayState), true);
   assert.ok(!INDEX_HTML.includes('id="ks-system-tray-btn"'));
-  assert.ok(INDEX_HTML.includes('id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" hidden'));
-  assert.ok(INDEX_HTML.includes('id="lightweight-wake-workbench-btn"'));
+  assert.ok(
+    INDEX_HTML.includes(
+      'id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" data-react-island="lightweight-mcp-hud" hidden',
+    ),
+  );
+  const workspaceOverlaysMarkup = readFileSync(
+    new URL("./workbench/ui/WorkspaceOverlaysIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!INDEX_HTML.includes('id="lightweight-wake-workbench-btn"'));
+  assert.ok(workspaceOverlaysMarkup.includes('id="lightweight-wake-workbench-btn"'));
 
   const wbTrayState = stepSystemTrayRuntimeState(lwTrayState, {
     type: "sync_from_snapshot",
@@ -4943,13 +4952,17 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.ok(!indexHtml.includes('id="ks-system-tray-btn"'), "index.html topbar must not include redundant in-window tray button");
   for (const requiredId of [
     'id="ks-lightweight-mcp-hud"',
-    'id="lightweight-wake-workbench-btn"',
     'id="top-reveal-project-btn"',
     'id="ks-empty-workspace-overlay"',
     'id="sidebar-panel-docs"',
   ]) {
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
   }
+  assert.ok(
+    !indexHtml.includes('id="lightweight-wake-workbench-btn"') &&
+      workspaceOverlaysMarkup.includes('id="lightweight-wake-workbench-btn"'),
+    "PIT-02: #lightweight-wake-workbench-btn lives only in WorkspaceOverlaysIsland.tsx",
+  );
   const sidebarDocsForMenu = readFileSync(
     new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
     "utf8",
@@ -5393,10 +5406,15 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
   assert.notEqual(computeSnapshotUiDigest(baseSnap), computeSnapshotUiDigest(mutatedSnap));
 
   // 2. Empty-workspace onboarding overlay (`#ks-empty-workspace-overlay`) and React-portaled Explorer context menu (`#ks-tree-context-menu`)
+  const workspaceOverlaysForEmpty = readFileSync(
+    new URL("./workbench/ui/WorkspaceOverlaysIsland.tsx", import.meta.url),
+    "utf8",
+  );
   assert.ok(
     hud.includes('id="ks-empty-workspace-overlay"') &&
-      hud.includes('id="empty-workspace-open-btn"'),
-    "HUD must mount #ks-empty-workspace-overlay with #empty-workspace-open-btn for zero-project onboarding",
+      !hud.includes('id="empty-workspace-open-btn"') &&
+      workspaceOverlaysForEmpty.includes('id="empty-workspace-open-btn"'),
+    "HUD mounts #ks-empty-workspace-overlay container while WorkspaceOverlaysIsland owns #empty-workspace-open-btn (PIT-02)",
   );
   const sidebarDocsCtxMarkup = readFileSync(
     new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url),
@@ -11590,7 +11608,12 @@ test("first-run guided Agent setup fullscreen page contracts hold across island 
   assert.ok(onboardingIslandMarkup.includes('id="onboarding-step2-skip-btn"'));
   assert.ok(onboardingIslandMarkup.includes('id="onboarding-visual-stage"'));
   assert.ok(onboardingIslandMarkup.includes('id="onboarding-apikey-toggle-btn"'));
-  assert.ok(INDEX_HTML.includes('id="empty-workspace-agent-setup-btn"'));
+  const workspaceOverlaysForOnb = readFileSync(
+    new URL("./workbench/ui/WorkspaceOverlaysIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.equal(INDEX_HTML.includes('id="empty-workspace-agent-setup-btn"'), false);
+  assert.ok(workspaceOverlaysForOnb.includes('id="empty-workspace-agent-setup-btn"'));
   const settingsDialogForOnboarding = readFileSync(
     new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
     "utf8",

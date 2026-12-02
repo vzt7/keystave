@@ -191,12 +191,64 @@ export function syncSystemTrayAndLightweightUi() {
   const lwHud = document.getElementById("ks-lightweight-mcp-hud");
   if (lwHud) {
     lwHud.hidden = !isLightweight;
-  }
-  const lwStdioCode = document.getElementById("lightweight-mcp-stdio-code");
-  if (lwStdioCode) {
-    lwStdioCode.textContent = stdioCmd;
+    if (!isReactOwned(lwHud)) {
+      const lwStdioCode = document.getElementById("lightweight-mcp-stdio-code");
+      if (lwStdioCode) {
+        lwStdioCode.textContent = stdioCmd;
+      }
+    }
   }
   syncMcpConnectionSnippetsDom(wb.SNAP);
+}
+
+export async function wakeWorkbenchFromLightweightHud(): Promise<void> {
+  wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
+    type: "wake_workbench",
+  });
+  await callIpc("wake_workbench_from_tray", {});
+  syncSystemTrayAndLightweightUi();
+  showToast(t("tray.wokeWorkbenchToast"), "WORKBENCH");
+}
+
+// A read-only check (`tools/list`): it proves the built-in server answers without writing
+// anything to the vault or signing a write as an external agent.
+export async function checkBuiltinMcpConnection(): Promise<void> {
+  wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
+    type: "record_mcp_call",
+    tool: "tools/list",
+    agent: "mcp:tray-check",
+  });
+  const { error, result } = await callIpcResult("dispatch_builtin_mcp_rpc", {
+    agent_name: "mcp:tray-check",
+    rpc: buildMcpSelfCheckRpc(Date.now()),
+  });
+  const outcome = summarizeMcpSelfCheck(result, error);
+  if (outcome.ok) {
+    showToast(t("tray.mcpCheckOkToast").replace("{count}", String(outcome.toolCount)), "MCP · OK");
+  } else {
+    showToast(`${t("tray.mcpCheckFailedToast")}: ${outcome.message}`, "MCP · ERROR");
+  }
+}
+
+export async function copyBuiltinMcpCommand(): Promise<void> {
+  const cmd =
+    wb.SNAP?.system_tray?.builtin_mcp_stdio_cmd ??
+    'keystave-desktop-tauri --mcp --vault "./my-universe"';
+  try {
+    await navigator.clipboard?.writeText(cmd);
+  } catch {
+    // Clipboard may be unavailable in headless test environments
+  }
+  showToast(t("agent.copied"), "MCP");
+}
+
+export function undoLastMcpMutation(): void {
+  requestUndoMutationWithConfirm({
+    onConfirm: async () => {
+      await callIpc("undo_last_mutation", {});
+      showToast(t("top.undo"), "UNDO");
+    },
+  });
 }
 
 export function initSystemTrayAndLightweightInteractions() {
@@ -209,10 +261,12 @@ export function initSystemTrayAndLightweightInteractions() {
   const trayUndoMcpBtn = document.getElementById("tray-undo-mcp-btn");
   const trayOpenSettingsBtn = document.getElementById("tray-open-mcp-settings-btn");
 
-  const lwWakeBtn = document.getElementById("lightweight-wake-workbench-btn");
-  const lwTestMcpBtn = document.getElementById("lightweight-test-mcp-btn");
-  const lwCopyMcpBtn = document.getElementById("lightweight-copy-mcp-btn");
-  const lwUndoBtn = document.getElementById("lightweight-undo-btn");
+  const lwHud = document.getElementById("ks-lightweight-mcp-hud");
+  const lwIsReact = lwHud ? isReactOwned(lwHud) : false;
+  const lwWakeBtn = lwIsReact ? null : document.getElementById("lightweight-wake-workbench-btn");
+  const lwTestMcpBtn = lwIsReact ? null : document.getElementById("lightweight-test-mcp-btn");
+  const lwCopyMcpBtn = lwIsReact ? null : document.getElementById("lightweight-copy-mcp-btn");
+  const lwUndoBtn = lwIsReact ? null : document.getElementById("lightweight-undo-btn");
 
   if (trayBtn) {
     trayBtn.onclick = (ev) => {
@@ -251,13 +305,7 @@ export function initSystemTrayAndLightweightInteractions() {
   if (lwWakeBtn) {
     lwWakeBtn.onclick = (ev) => {
       ev.stopPropagation();
-      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-        type: "wake_workbench",
-      });
-      void callIpc("wake_workbench_from_tray", {}).then(() => {
-        syncSystemTrayAndLightweightUi();
-        showToast(t("tray.wokeWorkbenchToast"), "WORKBENCH");
-      });
+      void wakeWorkbenchFromLightweightHud();
     };
   }
 
@@ -283,26 +331,6 @@ export function initSystemTrayAndLightweightInteractions() {
     };
   }
 
-  // A read-only check (`tools/list`): it proves the built-in server answers without writing
-  // anything to the vault or signing a write as an external agent.
-  const checkBuiltinMcpConnection = async () => {
-    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
-      type: "record_mcp_call",
-      tool: "tools/list",
-      agent: "mcp:tray-check",
-    });
-    const { error, result } = await callIpcResult("dispatch_builtin_mcp_rpc", {
-      agent_name: "mcp:tray-check",
-      rpc: buildMcpSelfCheckRpc(Date.now()),
-    });
-    const outcome = summarizeMcpSelfCheck(result, error);
-    if (outcome.ok) {
-      showToast(t("tray.mcpCheckOkToast").replace("{count}", String(outcome.toolCount)), "MCP · OK");
-    } else {
-      showToast(`${t("tray.mcpCheckFailedToast")}: ${outcome.message}`, "MCP · ERROR");
-    }
-  };
-
   if (trayTestMcpBtn) {
     trayTestMcpBtn.onclick = (ev) => {
       ev.stopPropagation();
@@ -316,18 +344,6 @@ export function initSystemTrayAndLightweightInteractions() {
     };
   }
 
-  const copyBuiltinMcpCommand = async () => {
-    const cmd =
-      wb.SNAP?.system_tray?.builtin_mcp_stdio_cmd ??
-      'keystave-desktop-tauri --mcp --vault "./my-universe"';
-    try {
-      await navigator.clipboard?.writeText(cmd);
-    } catch {
-      // Clipboard may be unavailable in headless test environments
-    }
-    showToast(t("agent.copied"), "MCP");
-  };
-
   if (trayCopyMcpBtn) {
     trayCopyMcpBtn.onclick = (ev) => {
       ev.stopPropagation();
@@ -340,15 +356,6 @@ export function initSystemTrayAndLightweightInteractions() {
       void copyBuiltinMcpCommand();
     };
   }
-
-  const undoLastMcpMutation = () => {
-    requestUndoMutationWithConfirm({
-      onConfirm: async () => {
-        await callIpc("undo_last_mutation", {});
-        showToast(t("top.undo"), "UNDO");
-      },
-    });
-  };
 
   if (trayUndoMcpBtn) {
     trayUndoMcpBtn.onclick = (ev) => {

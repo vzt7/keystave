@@ -97,65 +97,10 @@
 
     <!-- Unified Main Stage: Agent-First Focus Stage ⇄ Spatial Canvas + Real-Width Content Drawer ⇄ Full-Bleed Docs -->
     <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="preview" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer">
-      <section class="ks-lightweight-mcp-hud" id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" hidden>
-        <div class="ks-lw-card">
-          <div class="ks-lw-head">
-            <span class="ks-lw-badge" data-slot="badge">
-              <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
-              <span data-i18n="tray.lwBadge">轻量后台模式 · 纯 Headless MCP 运行中</span>
-            </span>
-            <span class="ks-lw-gpu-pill" id="lightweight-gpu-pill" data-i18n="tray.lwGpuSuspended">3D 渲染已挂起 · GPU 0%</span>
-          </div>
-          <h2 class="ks-lw-title" data-i18n="tray.lwTitle">工作台已最小化驻留至系统托盘，内置 MCP 服务持续在线</h2>
-          <p class="ks-lw-desc" data-i18n="tray.lwDesc">当前仅运行轻量级 Headless MCP 引擎。外部 AI 工具（Claude Code / Cursor / Codex CLI）可随时检索、写入、证伪与回溯当前项目事实库，或点击下方按钮一键唤起完整工作台。</p>
-          <div class="ks-lw-code-box">
-            <span class="ks-lw-code-label" data-i18n="tray.lwStdioLabel">内置 Headless MCP 命令</span>
-            <code id="lightweight-mcp-stdio-code">keystave-desktop-tauri --mcp --vault "./my-universe"</code>
-          </div>
-          <div class="ks-lw-actions">
-            <button type="button" class="ks-btn cmdk-trigger" id="lightweight-wake-workbench-btn" data-ipc="wake_workbench_from_tray">
-              <span data-i18n="tray.wakeWorkbench">唤起完整工作台</span>
-            </button>
-            <button type="button" class="ks-btn" id="lightweight-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc">
-              <span data-i18n="tray.testMcpCall">测试 MCP 连接</span>
-            </button>
-            <button type="button" class="ks-btn" id="lightweight-copy-mcp-btn">
-              <span data-i18n="tray.copyMcpCmd">复制内置 MCP 命令</span>
-            </button>
-            <button type="button" class="ks-btn" id="lightweight-undo-btn" data-ipc="undo_last_mutation">
-              <span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span>
-            </button>
-          </div>
-        </div>
-      </section>
+      <section class="ks-lightweight-mcp-hud" id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" data-react-island="lightweight-mcp-hud" hidden></section>
 
       <!-- Empty Workspace Onboarding Overlay (shown when `has_active_project === false`) -->
-      <section class="ks-empty-workspace-overlay" id="ks-empty-workspace-overlay" data-open="false" hidden>
-        <div class="ks-empty-workspace-card">
-          <div class="ks-empty-workspace-head">
-            <span class="ks-empty-workspace-badge">
-              <i class="ks-empty-workspace-dot"></i>
-              <span data-i18n="emptyWorkspace.badge">本地文件夹工作区</span>
-            </span>
-          </div>
-          <h2 class="ks-empty-workspace-title" data-i18n="emptyWorkspace.title">选择或新建一个本地项目目录</h2>
-          <p class="ks-empty-workspace-desc" data-i18n="emptyWorkspace.desc">每个项目对应电脑上的一个本地文件夹，文件夹内原有的笔记保持不变，随时可直接浏览与整理。</p>
-          <div class="ks-empty-workspace-actions">
-            <button type="button" class="ks-modal-submit-btn" id="empty-workspace-open-btn">
-              <svg class="ks-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19h14a2 2 0 0 0 1.84-1.22l2.1-5A2 2 0 0 0 21.1 10H7.9a2 2 0 0 0-1.84 1.22L4 16.5V6a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v1"/></svg>
-              <span data-i18n="emptyWorkspace.openFolderBtn">选择或新建项目目录…</span>
-            </button>
-            <button type="button" class="ks-modal-cancel-btn" id="empty-workspace-agent-setup-btn">
-              <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg>
-              <span data-i18n="emptyWorkspace.agentSetupBtn">配置 Agent 引导…</span>
-            </button>
-          </div>
-          <div class="ks-empty-missing-wrap" id="empty-workspace-missing-wrap" hidden>
-            <div class="ks-empty-missing-header" data-i18n="emptyWorkspace.missingHeader">以下已登记项目的本地目录已移动或不存在</div>
-            <div class="ks-empty-missing-list" id="empty-workspace-missing-list"></div>
-          </div>
-        </div>
-      </section>
+      <section class="ks-empty-workspace-overlay" id="ks-empty-workspace-overlay" data-open="false" data-react-island="empty-workspace-overlay" hidden></section>
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
       <section class="ks-graph-pane" id="ks-graph-pane" data-3d-theme-models="cosmos,sky,metropolis,oasis,studio" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs" data-canvas-view="builtin">

@@ -13,6 +13,7 @@ import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
 import { FirstRunOnboardingIsland } from "./ui/FirstRunOnboardingIsland.tsx";
 import { NodeInspectorDialog } from "./ui/NodeInspectorDialog.tsx";
+import { OpenTargetMenuIsland } from "./ui/OpenTargetMenuIsland.tsx";
 import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
 import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
@@ -42,6 +43,7 @@ export function HudRoot() {
       <AgentLaunchpadIsland />
       <AgentActivityAndMenuIsland />
       <WorkspaceOverlaysIsland />
+      <OpenTargetMenuIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

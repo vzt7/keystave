@@ -21,34 +21,38 @@ export function resolveFileManagerIconSvg(platform?: DesktopOsPlatform): string 
   return Icons[resolveFileManagerIconName(platform)];
 }
 
-export function resolveOpenTargetIconSvg(targetId: OpenTargetId): string {
+export function resolveOpenTargetIconName(targetId: OpenTargetId): keyof typeof Icons {
   switch (targetId) {
     case "finder":
-      return Icons.finder;
+      return "finder";
     case "explorer":
-      return Icons.explorer;
+      return "explorer";
     case "file_manager":
-      return Icons.linuxFileManager;
+      return "linuxFileManager";
     case "obsidian":
-      return Icons.obsidian;
+      return "obsidian";
     case "typora":
-      return Icons.typora;
+      return "typora";
     case "ghostty":
-      return Icons.ghostty;
+      return "ghostty";
     case "warp":
-      return Icons.warp;
+      return "warp";
     case "iterm2":
-      return Icons.iterm2;
+      return "iterm2";
     case "windows_terminal":
-      return Icons.windowsTerminal;
+      return "windowsTerminal";
     case "terminal":
     case "powershell":
     case "kitty":
     case "alacritty":
     case "gnome_terminal":
     case "konsole":
-      return Icons.terminal;
+      return "terminal";
   }
+}
+
+export function resolveOpenTargetIconSvg(targetId: OpenTargetId): string {
+  return Icons[resolveOpenTargetIconName(targetId)];
 }
 
 export type { ShowToastOptions, ToastTone };

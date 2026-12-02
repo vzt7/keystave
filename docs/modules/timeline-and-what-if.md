@@ -1,7 +1,7 @@
 # Timeline & What-If Sandbox
 
 - **Owns**: `apps/desktop/src/workbench/dock/`, `apps/desktop/src/diffAndWhatIf.ts`
-- **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts), [`timelineTransport.test.tsx`](../../apps/desktop/src/workbench/dock/timelineTransport.test.tsx), [`WhatIfDockIsland.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDockIsland.test.tsx)
+- **Tests**: [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts), [`timelineTransport.test.tsx`](../../apps/desktop/src/workbench/dock/timelineTransport.test.tsx), [`WhatIfDockIsland.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDockIsland.test.tsx), [`WhatIfDialogs.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDialogs.test.tsx)
 - **Related**: bi-temporal `as_of_time` & SQLite sandbox schema: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); IPC commands: [`ipc-and-mcp-contracts.md` §2](../standards/ipc-and-mcp-contracts.md#2-workbench-commands-dispatch_ipc); branch palette validation: [`schemas-and-modes.md` §3.3](../standards/schemas-and-modes.md#33-validation-rules--auto-branch-palettes); canvas pipeline & reveal routing: [`canvas-engine.md`](canvas-engine.md); drawer sandbox bar & mutation diff: [`workbench-and-editor.md`](workbench-and-editor.md); plugin `bottomDock.tab` & holds: [`plugin-kernel.md`](plugin-kernel.md)
 
 The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (时间轴, historical `as_of_time` replay) and **What-If** (平行推演, isolated counterfactual branches backed by .keystave/what-if/*.md)—plus counterfactual swimlane and temporal-morph encoding on the canvas.

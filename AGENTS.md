@@ -12,7 +12,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 1. `crates/keystave-core` is the headless library (AST, SQLite graph and FTS5, layout, modes, MCP). Never add `wgpu` or `tauri` to it.
 2. `crates/keystave-renderer` holds the workbench state the desktop host drives and no GPU resources: the canvas renders only in the webview. Never add `wgpu` or another GPU crate (M3 gate 4, [PIT-28](docs/lessons/pitfalls.md)).
 3. `pnpm --filter @keystave/desktop run build` writes `apps/desktop/dist/` (gitignored), which Tauri embeds at compile time: after editing `apps/desktop/src/` or `index.html`, build before `cargo test` or `cargo clippy` ([PIT-01](docs/lessons/pitfalls.md)).
-4. Each piece of HUD markup has one source: `apps/desktop/index.html` for the shell, the canvas and every panel not yet migrated to React, the component for a migrated panel. A `.ts` module never imports `.tsx`; shared mutable state is a field of `wb`; the module graph stays acyclic ([frontend-and-canvas.md](docs/standards/frontend-and-canvas.md), [PIT-02](docs/lessons/pitfalls.md)).
+4. Each piece of HUD markup has one source: `apps/desktop/index.html` holds the shell frame, imperative canvas/editor/timeline/streaming-feed hosts, and empty `[data-react-island]` containers; migrated panels and modals live only in their React components (`workbench/ui/`). A `.ts` module never imports `.tsx`; per-frame canvas and cross-module mutable state live on `wb`, React UI state lives in pure `.ts` `zustand/vanilla` leaf stores (`hudStore`, `dialogStore`, `*Store.ts`), and the module graph stays acyclic ([frontend-and-canvas.md](docs/standards/frontend-and-canvas.md), [PIT-02](docs/lessons/pitfalls.md)).
 5. The UI and its IPC never travel over TCP. The only listener is `POST /api/mcp`: loopback `Host`, no `Origin`, bearer token. Never add CORS, unauthenticated routes, inline `on*=` handlers, `eval` or `new Function` ([system-and-host.md §3](docs/arch/system-and-host.md), [ipc-and-mcp-contracts.md §3](docs/standards/ipc-and-mcp-contracts.md)).
 6. Plugins are bundled in-process modules registered at boot; never load plugin code from URLs or user input ([plugin-kernel.md](docs/modules/plugin-kernel.md)).
 7. The built-in assistant acts only through tools, and every call passes the permission gate: a new tool gets a risk class there, and settings, keys, projects and app modes never become tools ([assistant.md](docs/modules/assistant.md)).
@@ -28,7 +28,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 15. `what-if/*` branches persist incrementally in `<project_dir>/.keystave/what-if/<slug>.md` (`parent: main`) and replay into SQLite without overwriting mainline `.md` files ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
 
 ### UI
-16. No `window.prompt`, `window.confirm` or `window.alert`: use `.ks-modal-backdrop > .ks-modal-card` dialogs.
+16. No `window.prompt`, `window.confirm` or `window.alert`: use Base UI `Dialog` (`.ks-modal-backdrop` / `.ks-modal-card` in `#ks-react-portal`).
 17. No emoji in UI chrome; icons are `1.5px–1.8px` monochrome SVG strokes.
 18. No left-border highlights or left-edge indicator bars: chips, badges, pills, cards and active items have uniform 4-sided `1px` borders and `4.5px–5px` circular status dots ([DESIGN.md](DESIGN.md)).
 19. No CSS gradients in `#aeon-scrubber-dock` ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
@@ -51,21 +51,21 @@ Find the first row whose paths match the files you will change and read that doc
 | Paths | Doc |
 | :--- | :--- |
 | `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads}.rs`, `workbench/core/{ipc,ipcContracts}.ts` | [`docs/standards/ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md) |
-| `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, `crates/keystave-core/assets/{modes,canvas-themes}/`, `src/modeCatalog.ts`, `workbench/project/{projectModes,builtinModes.generated}.ts` | [`docs/standards/schemas-and-modes.md`](docs/standards/schemas-and-modes.md) |
+| `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, `crates/keystave-core/src/canvas_theme/`, `crates/keystave-core/assets/{modes,canvas-themes}/`, `src/modeCatalog.ts`, `workbench/project/{projectModes,builtinModes.generated}.ts`, `workbench/canvas/theme/builtinThemes.generated.ts` | [`docs/standards/schemas-and-modes.md`](docs/standards/schemas-and-modes.md) |
 | `crates/keystave-core/` (rest), `scripts/seed-mock-data.py`, `tests/datasets/` | [`docs/arch/storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md) |
 | `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `apps/desktop/src-tauri/examples/agent_ipc_stdio.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.ts`, `tests/agentic-e2e/` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
 | `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `workbench/tray/` | [`docs/arch/system-and-host.md`](docs/arch/system-and-host.md) (command tables: [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)) |
-| `src/sdf/nodeForms.ts`, `workbench/canvas/{edgeStyling,edgeBundling,edgeBundleBadges,captionDecorations3d}.ts`, `workbench/{hudRoot.tsx,ui/}`, `workbench/core/{hudStore,islands}.ts`, `src/styles/react-islands.css` | [`docs/standards/frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) |
+| `src/sdf/nodeForms.ts`, `workbench/canvas/{edgeStyling,edgeBundling,edgeBundleBadges,captionDecorations3d,canvasLegendModel}.ts`, `workbench/{hudRoot.tsx,ui/}`, `workbench/core/{hudStore,dialogStore,pluginModalStore,islands}.ts`, `src/styles/react-islands.css` | [`docs/standards/frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) |
 | `workbench/canvas/`, `workbench/canvasView/`, `workbench/layout/`, `workbench/toolbar/`, `workbench/settings/theme*.ts`, `src/{sdf,sdfStudioRenderer.ts,cameraRig3d.ts,meshes3d.ts,canvasStyleTypes.ts}`, `scripts/gen-stress-project.py` | [`docs/modules/canvas-engine.md`](docs/modules/canvas-engine.md) |
 | `src/plugins/`, `src/pluginSystem.ts`, `workbench/pluginHostBootstrap.ts`, `workbench/settings/pluginManager.ts` | [`docs/modules/plugin-kernel.md`](docs/modules/plugin-kernel.md) |
 | `workbench/dock/`, `src/diffAndWhatIf.ts` | [`docs/modules/timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) |
 | `src/styles/`, `src/components/ui/`, `src/components/icon.tsx`, `src/shadcnPrimitives.ts`, `src/icons.ts` | [`DESIGN.md`](DESIGN.md) |
-| everything else in `apps/desktop/src/` (`workbench/{core,sidebar,drawer,editor,overview,project,settings}/`, `codemirrorKeystavePlugin.ts`, `frontmatterParser.ts`, `workspaceSync.ts`, `globalInput.ts`, `language.ts`) and `apps/desktop/index.html` | [`docs/modules/workbench-and-editor.md`](docs/modules/workbench-and-editor.md) |
+| everything else in `apps/desktop/src/` (`src/lib/`, `workbench/{core,sidebar,drawer,editor,overview,project,settings}/`, `codemirrorKeystavePlugin.ts`, `frontmatterParser.ts`, `workspaceSync.ts`, `globalInput.ts`, `language.ts`) and `apps/desktop/index.html` | [`docs/modules/workbench-and-editor.md`](docs/modules/workbench-and-editor.md) |
 
 | Task without a single path | Doc |
 | :--- | :--- |
 | A bug that looks familiar (jitter, clipping, build order, path mismatch, dates) | [`docs/lessons/pitfalls.md`](docs/lessons/pitfalls.md) |
-| Known platform quirks, unguarded invariants & ongoing migration boundaries | [`docs/lessons/watchlist.md`](docs/lessons/watchlist.md) |
+| Known platform quirks, unguarded invariants & steady-state boundaries | [`docs/lessons/watchlist.md`](docs/lessons/watchlist.md) |
 | Visual tokens, typography, components, motion (easing, what to animate), brand assets (`assets/brand/`) | [`DESIGN.md`](DESIGN.md) |
 | Fixture and stress projects | [`tests/datasets/README.md`](tests/datasets/README.md), [`canvas-engine.md`](docs/modules/canvas-engine.md) |
 

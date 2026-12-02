@@ -105,7 +105,7 @@ All `rel_path` values use logical prefixes relative to the active project (`sour
 | `agent_tool_call` | `{ tool: string, arguments: object }` | Executes host-side assistant tools (`keystave_recall`, `keystave_overview`, `keystave_list_sources`, `keystave_upsert`, `keystave_invalidate`, `keystave_read_document` ≤ 200 KB, `keystave_edit_document` undoable exact replace strictly on `sources/*`) under channel `agent`. |
 | `write_project_agent_rules` | `{ target: 'agents_md' \| 'claude_md' \| 'cursor_rule' }` | UI-triggered helper (never an agent tool) that writes or refreshes the marked Keystave rules block (`keystave_core::agent_rules::upsert_agent_rules`) into the active project's `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/keystave.mdc`. |
 | `dispatch_builtin_mcp_rpc` | `{ agent_name?: string, rpc: JsonRpcRequest }` | Runs an MCP `2026-07-28` JSON-RPC call via `keystave_core::handle_rpc_value_with_options`, updates tray telemetry, and returns `{ snapshot, rpc_response }`. |
-| `undo_last_mutation` | `{ mutation_id?: string }` | Restores `previous_markdown` (and `what_if_snapshot_json` if present) from `mutation_log`. |
+| `undo_last_mutation` | `{ mutation_id?: string }` | Restores `files_snapshot_json` multi-file snapshots (or `previous_markdown` and `what_if_snapshot_json`) from `mutation_log`. |
 
 ---
 

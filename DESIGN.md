@@ -373,7 +373,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 
 [`shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts) renders shadcn-style markup for legacy and plugin code: `renderShadcnBadgeHtml`, `renderShadcnButtonHtml`, `renderShadcnCardHtml`, `renderShadcnInputHtml` and `renderShadcnSwitchHtml`, each tagged with `data-slot` (`badge`, `badge-dot`, `button`, `card`, `input`, `switch`). Its `SHADCN_EDITORIAL_OBSIDIAN_TOKENS` object mirrors the shadcn ladder for tests. A primary button gets `.ks-modal-submit-btn`, other buttons `.ks-btn`.
 
-Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `button.tsx`, `dialog.tsx` and `toast.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and coexistence rules: [`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) §2.
+Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/components/ui/`](apps/desktop/src/components/ui): `badge.tsx`, `button.tsx`, `dialog.tsx`, `dropdown-menu.tsx`, `input.tsx`, `popover.tsx`, `select.tsx`, `switch.tsx`, `tabs.tsx`, `textarea.tsx`, and `toast.tsx`, themed from the shadcn ladder. Their popups mount in `#ks-react-portal`. Islands and coexistence rules: [`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) §2.
 
 ### Chips and badges
 
@@ -388,7 +388,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 - **`button-ghost`** (`.ks-modal-cancel-btn`): transparent, `#9696a3`, `7px 13px`, 8px radius; hover fills `#16161e` with `#f4f4f8` text.
 - **`button-hud`** (`.ks-btn`): `#141413` fill, `--border-hairline` border, `--text-secondary`, `4.5px 9px`, 6px radius.
 - **`button-icon-close`** (`.ks-modal-close-btn`): 28×28px, 6px radius, a 15px stroke `×` in `#70707c`; hover fills `#16161e`. Dialogs never use a boxed "Esc" text button.
-- **`sidebar-action-button`** (`.ks-sidebar-action-btn`: `#new-source-btn` + 随写, `#new-case-btn` + 文档, `#sidebar-chronicle-toggle-btn` 时间流): transparent, no visible border, `--text-secondary`, `5px 8px`, 28px minimum height, 6px radius; hover fills `#1c1b19` with `#faf9f5` text. No dots; tier dots live in the tree's scope pills and rows below.
+- **`sidebar-action-button`** (`.ks-sidebar-action-btn`: `#new-source-btn` + 随写, `#sidebar-chronicle-toggle-btn` 时间流): transparent, no visible border, `--text-secondary`, `5px 8px`, 28px minimum height, 6px radius; hover fills `#1c1b19` with `#faf9f5` text. No dots; tier dots live in the tree's scope pills and rows below.
 - **Zoom readout** (`#canvas-zoom-label`, `.canvas-zoom-readout`): the zoom percentage is itself the reset button (`data-hud-action="reset-view"`), with no border, fill or separate reset icon. It inherits the zoom HUD's mono metrics with tabular numbers; hover turns the glyphs `--text-primary`, and `:focus-visible` draws a 1px `--border-strong` outline. A click resets and fits the view ([`canvas-engine.md`](docs/modules/canvas-engine.md) §4).
 - **Jump-return HUD** (`#ks-jump-return-pill`): matches `#canvas-zoom-hud` (`#0e0e13`, 1px `--border-hairline`, 6px radius, floating top-left below `.pane-tab-bar`), holding an arrow, optional stack count and concise target label on `#ks-jump-return-back-btn`, a 1px `--border-hairline` divider (`.ks-jump-return-sep`), and `#ks-jump-return-clear-btn`.
 
@@ -407,11 +407,11 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 [`agent.css`](apps/desktop/src/styles/agent.css) styles `#agent-panel-view` in the dialog family. Behavior is in [`assistant.md`](docs/modules/assistant.md).
 - User turns are a filled bubble (`.ap-bubble`, `#16161e`, 10px radius, no border); agent turns have no box.
 - Thinking and tool traces are disclosure lines whose bodies are borderless `#08080b` wells. A result card (`.ap-card`, 1px `#1e1e26`, 8px radius) is the only bordered box in a reply: its diff is a borderless well, its tone colors only the title icon, and its actions are `.ap-card-btn` (outline, `ghost`, or ivory `primary`).
-- Status is a dot (`st-active`, `st-stale`, `st-falsified`) or an icon color. Empty-state suggestions are hairline rows. Selectors must match what `agentRender.ts`, `agentComposer.ts` and `renderComposerModelSwitcherPopover` emit.
+- Status is a dot (`st-active`, `st-stale`, `st-falsified`) or an icon color. Empty-state suggestions are hairline rows. Selectors must match what `agentRender.ts`, `AgentLaunchpadIsland.tsx`, `AgentActivityAndMenuIsland.tsx`, and `AgentComposerChromeIsland.tsx` emit.
 
 ### Segmented controls
 
-**Dialog switches** (`segmented-track` + `segmented-slider` + `segmented-tab`): `.ks-doc-kind-switch`, `.ks-settings-nav-track`, `.ks-proj-theme-tabs`, `.ks-byok-scope-switcher` and `.ks-byok-provider-cards` share one look.
+**Dialog switches** (`segmented-track` + `segmented-slider` + `segmented-tab`): `.ks-settings-nav-track`, `.ks-proj-theme-tabs`, `.ks-byok-scope-switcher` and `.ks-byok-provider-cards` share one look.
 - Track: `#060608`, 1px `#1c1c23`, 8px radius, 3px padding (`4px` in `.ks-byok-provider-cards`).
 - Slider: `#14141a`, 1px `#282833`, 6px radius, shadow `0 2px 8px rgba(0,0,0,0.5)`.
 - Tabs: `7px 12px`, 12–12.5px, `#9696a3`, hover `#d4d4df`, active `#f4f4f8` (600 in the settings and scenario tabs). Tier identity is never a colored tab border.
@@ -433,7 +433,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 **Native select baseline** ([PIT-04](docs/lessons/pitfalls.md)): every styled `<select>` sets `appearance: none`, an SVG chevron 9–11px from the right edge (12–13px), and `padding-right` of 28–34px.
 
-**`custom-select`** (`.ks-custom-select`, `.ks-custom-select-btn`, `.ks-custom-select-portal`): `initCustomSelectsAndMenuHoverTransitions` upgrades a fixed list of selects with `upgradeSelectToCustomSelect` ([`customSelect.ts`](apps/desktop/src/workbench/toolbar/customSelect.ts)). The native select stays in the DOM, visually hidden, and keeps the value.
+**`custom-select`** (`.ks-custom-select`, `.ks-custom-select-btn`, `.ks-custom-select-portal`): `initCustomSelectsAndMenuHoverTransitions` upgrades remaining legacy `<select>` controls (such as `#project-select`) with `upgradeSelectToCustomSelect` ([`customSelect.ts`](apps/desktop/src/workbench/toolbar/customSelect.ts)); migrated dialogs and settings use Base UI `Select`. The native select stays in the DOM, visually hidden, and keeps the value.
 - The trigger matches `text-input`; `.ks-cs-inline` (selects with `.ks-select`) is a compact 6px-radius variant, transparent in the top bar.
 - Options render into one `#ks-custom-select-portal` on `document.body` (`position: fixed`, z-index 650, `#0d0d12`, 1px `#23232c`, 10px radius, 5px padding, at most 280px tall). It opens below the trigger, or above when there is no room.
 - Opening rotates `.ks-cs-chevron` 180° (0.22s) and moves the portal from opacity 0, `translateY(-5px) scale(0.985)` to rest (opacity 0.16s, transform 0.18s). The selected option shows an emerald check.

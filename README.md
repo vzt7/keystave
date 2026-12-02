@@ -33,8 +33,8 @@
 - **Agent-First Workflow (Built-in Agent & External MCP as Equal First-Class Engines)**: Work primarily through natural language in the **Chat** stage using a built-in model (auto-detecting local Ollama / LM Studio, or your own OpenAI / Anthropic / OpenAI-compatible API key), or connect **Claude Code, Cursor, Codex CLI, OpenCode, DSH, or Pi** via MCP with 1-click project rules injection (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/keystave.mdc`). Close the window anytime to keep a lightweight MCP daemon running in the system tray.
 - **Zero-Copy Import & Guided Two-Phase Onboarding**: Point Keystave at any existing notes folder or Git repository—your original files stay untouched as `sources/`. Immediately after import, the Agent scans your folder read-only, proposes a topic-grouped extraction plan, and waits for your confirmation before writing structured causal nodes into `.keystave/cases/` with exact `@source` line citations.
 - **Non-Destructive Invalidation & Time Travel**: Never overwrite history when a premise fails. When evidence disproves an earlier assumption, the Agent (or you) marks it `falsified`, automatically flags downstream dependents as `stale`, and lets you re-validate or update conclusions with full undo. Scrub the bottom timeline to see what was known on any past date.
-- **Parallel What-If Sandbox**: Ask the Agent to fork any decision into an isolated SQLite-only `what-if/*` branch to explore alternatives without touching mainline Markdown, then promote or discard with one click.
-- **On-Demand 2D / 2.5D / 3D Canvas & Plain Markdown**: Switch top-bar tabs (**Canvas | Chat | Docs**) anytime to audit causal chains visually across seven layouts and five themes, or inspect and edit the underlying plain Markdown files directly.
+- **Parallel What-If Sandbox**: Ask the Agent to fork any decision into an isolated `what-if/*` branch (persisted incrementally in `.keystave/what-if/<slug>.md` and replayed into SQLite without touching mainline Markdown), then promote or discard with one click.
+- **On-Demand 2D / 2.5D / 3D Canvas & Plain Markdown**: Switch top-bar tabs (**Canvas | Chat**) or the right drawer switch (**Copilot | Docs**) anytime to audit causal chains visually across seven layouts and five themes, or inspect and edit the underlying plain Markdown files directly.
 
 ---
 
@@ -77,7 +77,7 @@ You don't need to write Keystave's causal syntax by hand—your Agent maintains 
 ---
 case_id: "search-migration"
 title: "Search Index Migration"
-mode: "decision_os"
+track: "Core-Platform"
 status: "active"
 ---
 
@@ -93,7 +93,7 @@ status: "active"
 ```
 
 - **Three tiers**: Free-form notes stay in place in `<project_dir>/` (`sources/`), structured causal nodes live in `.keystave/cases/`, and reusable rules live in `.keystave/principles/`.
-- **Node layers**: `[fact]`, `[note]`, `[idea]`, `[decision]`, `[principle]` and domain-mode tags (such as `[决议]` or `[canon]`).
+- **Semantic classes & tags**: Built-in tags (`[fact]`, `[note]`, `[idea]`, `[question]`, `[option]`, `[decision]`, `[outcome]`, `[goal]`, `[principle]`) and domain-mode vocabulary tags (such as `[决议]` or `[canon]`) map cleanly to 8 semantic classes.
 - **Bi-temporal modifiers**: `folded`, `recorded @date`, `falsified @date`, `stale`, `revalidated @date`.
 - **Polarized links**: Positive (`<- causes`, `<- supports`, `<- depends_on`, `-> links`) and negative (`! falsifies`, `! supersedes`).
 
@@ -109,6 +109,7 @@ keystave status --vault ./my-vault                                 # Show vault 
 keystave rebuild --vault ./my-vault                                # Rebuild the local index from Markdown
 keystave undo --vault ./my-vault                                   # Revert the latest write
 keystave mcp --vault ./my-vault                                    # Serve MCP over stdio
+keystave lint --vault ./my-vault                                   # Run non-blocking schema & edge lint
 keystave rules --write AGENTS.md                                   # Inject or refresh agent rules (or CLAUDE.md)
 keystave rules --format cursor --write .cursor/rules/keystave.mdc  # Inject or refresh Cursor rules
 ```

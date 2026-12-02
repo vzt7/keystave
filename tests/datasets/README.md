@@ -41,5 +41,5 @@ Machine-checked expected counts and unknown-mode invariants live in [`manifest.j
 
 Notes:
 
-- `what-if/*` branches live only in SQLite (`AGENTS.md` §1.15), so they are exercised dynamically in [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs) and [`agenticE2e.test.ts`](../agentic-e2e/agenticE2e.test.ts) rather than committed as static files.
+- `what-if/*` branches persist incrementally in `<project_dir>/.keystave/what-if/<slug>.md` and replay into SQLite without overwriting mainline `.md` files (`AGENTS.md` §1.15); they are exercised dynamically in [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs) and [`agenticE2e.test.ts`](../agentic-e2e/agenticE2e.test.ts) rather than committed as static dataset fixtures.
 - For synthetic multi-thousand-node canvas benchmarks (`stress-1k`, `stress-3k`, `stress-10k`), use [`scripts/gen-stress-project.py`](../../scripts/gen-stress-project.py).

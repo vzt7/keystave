@@ -71,7 +71,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-03] Dropdown menus clipped inside the top bar
 - **Cause**: `.ks-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping absolutely positioned child menus.
-- **Rule**: Render select menus in the fixed singleton `#ks-custom-select-portal` on `document.body`, placed from the trigger's `getBoundingClientRect()` (`customSelect.ts`) ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Rule**: Render topbar menus outside `.ks-topbar`—legacy selects in fixed `#ks-custom-select-portal` on `document.body` (`customSelect.ts`), and React menus such as `#ks-open-target-portal` (`OpenTargetMenuIsland.tsx`) in `#ks-react-portal`, placed from the trigger's `getBoundingClientRect()` ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: None.
 
 ### [PIT-04] Native `<select>` chevron cramped against the border or under the text
@@ -106,7 +106,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-21] Sidebar horizontal scroll stutters, and the sidebar flickers every few seconds
 - **Cause**: `scroll-behavior: smooth` with `scrollLeft += delta` per wheel event restarts the scroll, and `preventDefault` breaks native trackpad swipes. Rewriting sidebar `innerHTML` on every poll rebuilds the DOM mid-scroll.
-- **Rule**: No smooth scrolling on wheel-scrolled bars; translate only vertical wheel input (`computeHorizontalWheelTranslation`). Skip unchanged polls (`computeSnapshotUiDigest`, PIT-42), compare list HTML before writing it, and hide `#ks-sidebar-tooltip` while scrolling ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Rule**: No smooth scrolling on wheel-scrolled bars; translate only vertical wheel input (`computeHorizontalWheelTranslation`). Skip unchanged polls (`computeSnapshotUiDigest`, PIT-42), reconcile sidebar lists via React Islands (`SidebarDocsIsland`, `SidebarEntitiesIsland`, `SidebarMutationsIsland`) and diff remaining legacy selects (`lastRenderedProjSelectHtml`), and hide `#ks-sidebar-tooltip` while scrolling ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `workbench.test.ts` "Docs tab header overflow scroll, …".
 
 ### [PIT-29] Canvas toolbar buttons cut off beside the pinned sidebar and the drawer
@@ -279,7 +279,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-34] An external agent's what-if step lands in mainline Markdown, or a node loses its edges
 - **Cause**: `Vault::upsert` previously ignored `branch_id` or overwrote existing nodes without preserving edges.
-- **Rule**: Enforce `what-if/*` SQLite routing and `refuse_dropping_edges` inside `keystave-core`'s `Vault::upsert` ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
+- **Rule**: Enforce incremental `.keystave/what-if/<slug>.md` + SQLite routing (`upsert_into_what_if`, never touching mainline `.md`) and `refuse_dropping_edges` inside `keystave-core`'s `Vault::upsert` ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
 - **Guard**: `upsert_guards.rs`.
 
 ### [PIT-35] A falsification, capture or new case dated a day unrelated to it

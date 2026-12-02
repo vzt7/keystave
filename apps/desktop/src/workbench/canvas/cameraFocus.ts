@@ -1,4 +1,5 @@
 // Camera framing: fit, reset, and focus on a territory, node, what-if scenario, timeline slice or entity.
+import { extractEntityNameFromToken } from "../../entityAvatar.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
 import type { WhatIfFocusTarget } from "../../types.ts";
@@ -8,6 +9,7 @@ import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "./asOfTime.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
+import { resolveEntitySpotlightNodeIds } from "./nodeRenderModel.ts";
 import {
   collectDeterministicSceneWorldGeometry,
   computeFitCameraTargetForBounds,
@@ -662,7 +664,7 @@ export function focusEntityThreadOnCanvas(
     leftSidebarOpen?: boolean;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
-  const cleanEntity = entityName.replace(/^@/, "").trim();
+  const cleanEntity = extractEntityNameFromToken(entityName);
   if (!cleanEntity || !wb.SNAP || !wb.SNAP.scene) return null;
   if (wb.activeStageMode === "preview" && typeof document !== "undefined") {
     expandRightDrawer({ exitPreviewToCanvas: true });
@@ -675,8 +677,8 @@ export function focusEntityThreadOnCanvas(
     options?.overrideStageWidth,
     options?.leftSidebarOpen,
   );
-  const aspect =
-    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  // Match `frameLoop.ts` (`w / Math.max(1, h)`) so 3D projected bounds align 1:1 with the live rig
+  const aspect = vp.width > 0 && vp.height > 0 ? vp.width / Math.max(1, vp.height) : 16 / 9;
   const geom = collectDeterministicSceneWorldGeometry({
     mode: wb.activeViewMode,
     targetYaw: wb.targetCameraYaw,
@@ -685,7 +687,8 @@ export function focusEntityThreadOnCanvas(
   });
   if (!geom) return null;
 
-  const matched = geom.nodes.filter((e) => e.node.content.includes(cleanEntity));
+  const spotlightIds = resolveEntitySpotlightNodeIds(cleanEntity);
+  const matched = spotlightIds ? geom.nodes.filter((e) => spotlightIds.has(e.cleanId)) : [];
   if (matched.length === 0) return null;
 
   if (
@@ -704,6 +707,7 @@ export function focusEntityThreadOnCanvas(
   ) {
     wb.canvasScope = "project";
     if (typeof document !== "undefined") {
+      document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", "project");
       syncUnifiedToolbarDropdownUi();
     }
   }

@@ -1,4 +1,5 @@
 // Node draw-order, spotlight, detail-card and cursor decisions (pure).
+import { contentMentionsEntity, extractEntityNameFromToken } from "../../entityAvatar.ts";
 import { wb } from "../core/state.ts";
 import { resolveNodeDetailCardTier } from "./detailCard/detailCardModel.ts";
 
@@ -39,9 +40,12 @@ export function resolveActiveEntitySpotlightName(
 /**
  * Collects the clean node IDs matching `entityName` from the current snapshot (cached by snapshot
  * object identity so hovering entity rows never triggers a `SceneStatic` rebuild).
+ * Combines Rust AST `entity_ribbons` (authoritative for stripped leading `@entity` tokens),
+ * optional node-level `entities` arrays, and boundary-safe `@entity` mentions in `content`
+ * (covering `what-if/*` branches and inline prose mentions without false substring hits).
  */
 export function resolveEntitySpotlightNodeIds(entityName: string | null): Set<string> | null {
-  const cleanEntity = entityName?.replace(/^@+/, "").trim() ?? "";
+  const cleanEntity = extractEntityNameFromToken(entityName ?? "");
   if (!cleanEntity || !wb.SNAP?.scene) return null;
   const nodesRef = wb.SNAP.scene.nodes;
   const ribbonsRef = wb.SNAP.scene.entity_ribbons;
@@ -61,8 +65,15 @@ export function resolveEntitySpotlightNodeIds(entityName: string | null): Set<st
       }
     }
     for (const n of nodesRef) {
-      if (n.content.includes(cleanEntity)) {
-        nextSet.add(n.node_id.replace(/^#/, ""));
+      const cleanId = n.node_id.replace(/^#/, "");
+      if (nextSet.has(cleanId)) continue;
+      const explicitEntities = (n as { entities?: ReadonlyArray<string> }).entities;
+      if (
+        (Array.isArray(explicitEntities) &&
+          explicitEntities.some((ent) => extractEntityNameFromToken(ent) === cleanEntity)) ||
+        contentMentionsEntity(n.content, cleanEntity)
+      ) {
+        nextSet.add(cleanId);
       }
     }
     cachedEntitySpotlightName = cleanEntity;

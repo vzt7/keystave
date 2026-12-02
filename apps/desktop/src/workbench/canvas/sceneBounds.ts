@@ -194,8 +194,8 @@ const BOTTOM_DOCK_OPEN_INSET_PX = 68;
 
 // `.ks-graph-pane` and `.ks-editor-pane` are flex siblings inside `#unified-main-stage`, so `<canvas>`
 // already excludes the right drawer width (`rectWidth`). However, `#ks-sidebar` (`position: absolute;
-// left: 44px;`) floats over the left edge of `<canvas>` when pinned or hover-expanded, shifting the
-// unobstructed horizontal center right by `leftInset * 0.5`.
+// left: 44px;`) floats over the left edge of `<canvas>` when pinned (transient collapsed hover-peek is
+// ignored), shifting the unobstructed horizontal center right by `leftInset * 0.5`.
 export function getVisibleCanvasCenterX(rectWidth: number, leftSidebarInset?: number): number {
   const leftInset = Math.max(
     0,
@@ -211,8 +211,8 @@ export function getVisibleCanvasCenterX(rectWidth: number, leftSidebarInset?: nu
  * Resolves the settled `<canvas>` viewport dimensions and unobstructed visual center:
  * - Immune to mid-transition `.ks-editor-pane` CSS `width` animations (`0px ⇄ --drawer-w`)
  *   by deriving settled canvas width from `#unified-main-stage` width minus target drawer width.
- * - Accounts for the floating left sidebar (`#ks-sidebar`, `--sidebar-width`) when pinned or
- *   hover-expanded so `centerX` sits at the midpoint of the unobstructed `[leftInset .. settledW]` span.
+ * - Accounts for the floating left sidebar (`#ks-sidebar`, `--sidebar-width`) only when pinned
+ *   so `centerX` sits at the midpoint of the unobstructed `[leftInset .. settledW]` span.
  * - Subtracts the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`)
  *   so focused nodes, territories, and Parallel Deduction (`what-if`) swimlanes are never occluded.
  */

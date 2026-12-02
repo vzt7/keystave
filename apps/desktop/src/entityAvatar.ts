@@ -125,6 +125,46 @@ export function extractEntityNameFromToken(raw: string): string {
   return trimmed.replace(/^@+/, "").trim();
 }
 
+const ENTITY_MENTION_BOUNDARY_RE = /[\s,.;:!?()[\]{}<>"'`/\\，。；：！？（）【】、]/;
+const ASCII_EMAIL_PREFIX_RE = /[A-Za-z0-9._+-]/;
+const ASCII_WORD_CHAR_RE = /[A-Za-z0-9_-]/;
+
+/**
+ * Returns true when `content` contains an explicit boundary-safe `@Entity` or `@[Entity Name]`
+ * mention, avoiding email addresses (`user@Entity`) and false prefix hits (`@Al` inside `@Alice`).
+ */
+export function contentMentionsEntity(content: string, entityName: string): boolean {
+  const clean = extractEntityNameFromToken(entityName);
+  if (!content || !clean || !content.includes("@")) return false;
+  const targets = clean.includes(" ")
+    ? [`@[${clean}]`, `@${clean}`]
+    : [`@${clean}`, `@[${clean}]`];
+  const endsWithAsciiWord = ASCII_WORD_CHAR_RE.test(clean[clean.length - 1] ?? "");
+
+  for (const needle of targets) {
+    const isBracketed = needle.endsWith("]");
+    let from = 0;
+    while (from < content.length) {
+      const idx = content.indexOf(needle, from);
+      if (idx < 0) break;
+      const prevCh = idx > 0 ? content[idx - 1] : undefined;
+      const nextCh = content[idx + needle.length];
+      const prevOk = prevCh === undefined || !ASCII_EMAIL_PREFIX_RE.test(prevCh);
+      const nextOk =
+        isBracketed ||
+        nextCh === undefined ||
+        (endsWithAsciiWord
+          ? !ASCII_WORD_CHAR_RE.test(nextCh)
+          : ENTITY_MENTION_BOUNDARY_RE.test(nextCh));
+      if (prevOk && nextOk) {
+        return true;
+      }
+      from = idx + 1;
+    }
+  }
+  return false;
+}
+
 export function entityAvatarChoiceKey(
   entityName: string,
   selection?: EntityAvatarSelection | null,

@@ -1,7 +1,11 @@
 // Canvas view host (`docs/modules/canvas-engine.md`): mounts `canvas.view` plugins inside
 // `#ks-canvas-view-host`, suspends the built-in canvas, persists per-project view choices,
 // preserves workbench reveal linkages, and handles faults / `headless_mcp` fallback.
-import { renderEntityAvatarDataUri } from "../../entityAvatar.ts";
+import {
+  contentMentionsEntity,
+  extractEntityNameFromToken,
+  renderEntityAvatarDataUri,
+} from "../../entityAvatar.ts";
 import {
   type CanvasNodeDecoratorResult,
   type CanvasRelationKind,
@@ -444,14 +448,20 @@ function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
   }
 
   if (target.kind === "entity") {
-    const cleanEntity = target.entity.replace(/^@/, "").trim();
+    const cleanEntity = extractEntityNameFromToken(target.entity);
     if (!cleanEntity) return;
     const ribbon = wb.SNAP?.scene?.entity_ribbons?.[cleanEntity];
     const ribbonIds = ribbon ? new Set(ribbon.node_ids.map(cleanNodeIdOf)) : null;
-    const mentionNeedle = `@${cleanEntity}`;
     const matched = sceneNodes.filter((n) => {
       if (ribbonIds?.has(cleanNodeIdOf(n.node_id))) return true;
-      return n.content.includes(mentionNeedle);
+      const explicitEntities = (n as { entities?: ReadonlyArray<string> }).entities;
+      if (
+        Array.isArray(explicitEntities) &&
+        explicitEntities.some((ent) => extractEntityNameFromToken(ent) === cleanEntity)
+      ) {
+        return true;
+      }
+      return contentMentionsEntity(n.content, cleanEntity);
     });
     if (matched.length > 0 && !areAllNodesSelectableInFileScope(matched)) {
       widenDocScopeToProject();

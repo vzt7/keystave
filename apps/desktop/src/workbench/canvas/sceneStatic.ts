@@ -2,6 +2,7 @@
 // Precomputes filtered counterfactual graphs, structural node weights, spatial layouts,
 // mapped territory nodes, pivot branch lookups, and per-node static metadata once when
 // the snapshot or view configuration changes instead of rebuilding them on every rAF tick.
+import { contentMentionsEntity, extractEntityNameFromToken } from "../../entityAvatar.ts";
 import { isPrincipleTierNode, resolveNodeKindLabel } from "../../modeCatalog.ts";
 import {
   computeNodeBranchFocusProfile,
@@ -55,31 +56,6 @@ import {
 } from "./edgeStyling.ts";
 
 const EMPTY_NODE_ENTITIES: readonly string[] = Object.freeze([]);
-const ENTITY_MENTION_BOUNDARY_RE = /[\s,.;:!?()[\]{}<>"'`/\\，。；：！？（）【】、]/;
-
-function contentMentionsEntity(content: string, entityName: string): boolean {
-  if (!content.includes("@") || !entityName) return false;
-  const targets = entityName.includes(" ")
-    ? [`@[${entityName}]`, `@${entityName}`]
-    : [`@${entityName}`, `@[${entityName}]`];
-  for (const needle of targets) {
-    let from = 0;
-    while (from < content.length) {
-      const idx = content.indexOf(needle, from);
-      if (idx < 0) break;
-      const prevCh = idx > 0 ? content[idx - 1] : undefined;
-      const nextCh = content[idx + needle.length];
-      if (
-        (prevCh === undefined || ENTITY_MENTION_BOUNDARY_RE.test(prevCh)) &&
-        (nextCh === undefined || ENTITY_MENTION_BOUNDARY_RE.test(nextCh))
-      ) {
-        return true;
-      }
-      from = idx + 1;
-    }
-  }
-  return false;
-}
 
 /**
  * Moves the active spotlight entity (sidebar hover preview or locked filter) to index 0 so
@@ -570,13 +546,29 @@ export function getOrBuildSceneStatic(
       }
     }
     const entityHighlightSet = new Set<string>();
-    const hlEntity = snap.highlighted_entity;
+    const hlEntity = extractEntityNameFromToken(snap.highlighted_entity ?? "");
+    if (hlEntity) {
+      for (const [cid, entList] of entitiesByCleanId.entries()) {
+        if (entList.includes(hlEntity)) {
+          entityHighlightSet.add(cid);
+        }
+      }
+    }
+    const matchesHighlighted = (nd: NodeSpatialLayout): boolean => {
+      if (!hlEntity) return false;
+      const explicitEntities = (nd as { entities?: ReadonlyArray<string> }).entities;
+      return (
+        (Array.isArray(explicitEntities) &&
+          explicitEntities.some((ent) => extractEntityNameFromToken(ent) === hlEntity)) ||
+        contentMentionsEntity(nd.content, hlEntity)
+      );
+    };
     for (const nd of snap.scene.nodes) {
       const cleanId = nd.node_id.replace(/^#/, "");
       if (!nodeByCleanId.has(cleanId) || nd.branch_id === "main") {
         nodeByCleanId.set(cleanId, nd);
       }
-      if (hlEntity && nd.content.includes(hlEntity)) {
+      if (matchesHighlighted(nd)) {
         entityHighlightSet.add(cleanId);
       }
     }
@@ -585,7 +577,7 @@ export function getOrBuildSceneStatic(
       if (!nodeByCleanId.has(cleanId)) {
         nodeByCleanId.set(cleanId, nd);
       }
-      if (hlEntity && nd.content.includes(hlEntity)) {
+      if (matchesHighlighted(nd)) {
         entityHighlightSet.add(cleanId);
       }
     }

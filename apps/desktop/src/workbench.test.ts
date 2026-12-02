@@ -11957,3 +11957,185 @@ test("Entity avatar follow-through: detail card peek/inspect chips, CM6 completi
     resetEntityAvatarStoreForTest();
   }
 });
+
+test("focusEntityThreadOnCanvas centers on all entity_ribbons nodes (even when AST stripped leading @entity) and ignores unpinned sidebar hover-peek width", async () => {
+  const {
+    focusEntityThreadOnCanvas,
+    setHeadlessTestSnapshot,
+    resolveEntitySpotlightNodeIds,
+  } = await import("./index.ts");
+  const { leftSidebarVisibleWidth } = await import("./workbench/drawer/drawerMetrics.ts");
+  const { collectDeterministicSceneWorldGeometry } = await import("./workbench/canvas/sceneBounds.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+
+  const snap = {
+    active_project_id: "proj-entity-center",
+    projects: [{ project_id: "proj-entity-center", name: "Center", mode: "decision_os", case_count: 3 }],
+    active_dimension: "2d" as const,
+    active_theme_id: "cosmos",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: "Al",
+    active_file_path: "cases/c1.md",
+    active_file_content: "",
+    vault_files: [
+      { id: "c1", rel_path: "cases/c1.md", title: "Case 1", kind: "case" },
+      { id: "c2", rel_path: "cases/c2.md", title: "Case 2", kind: "case" },
+      { id: "c3", rel_path: "cases/c3.md", title: "Case 3", kind: "case" },
+    ],
+    entity_names: ["Al"],
+    overview: {
+      total_cases: 3,
+      active_nodes: 3,
+      falsified_nodes: 0,
+      stale_nodes: 0,
+      total_edges: 0,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [],
+    },
+    scene: {
+      nodes: [
+        // Leading `@Al` stripped from content by Rust AST — linked purely via `entity_ribbons`
+        {
+          node_id: "#a-1",
+          branch_id: "main",
+          case_id: "c1",
+          track: "core",
+          rank: 1,
+          kind: "fact",
+          class: "evidence",
+          status: "active",
+          mesh_shape: "cube",
+          event_time: "2026-06-01",
+          recorded_at: "2026-06-01",
+          invalidated_at: null,
+          content: "Completed architecture review",
+          line_number: 5,
+          pos_2d: { x: 0, y: 0, z: 0 },
+          pos_2_5d: { x: 0, y: 0, z: 0 },
+          pos_3d: { x: 0, y: 0, z: 0 },
+        },
+        {
+          node_id: "#a-2",
+          branch_id: "main",
+          case_id: "c2",
+          track: "core",
+          rank: 2,
+          kind: "decision",
+          class: "decision",
+          status: "active",
+          mesh_shape: "cube",
+          event_time: "2026-06-02",
+          recorded_at: "2026-06-02",
+          invalidated_at: null,
+          content: "Approved rollout schedule",
+          line_number: 6,
+          pos_2d: { x: 400, y: 0, z: 0 },
+          pos_2_5d: { x: 400, y: 0, z: 0 },
+          pos_3d: { x: 400, y: 0, z: 0 },
+        },
+        // Unrelated node whose plain prose contains substring "Al" ("Algorithm") without `@Al`
+        {
+          node_id: "#u-9",
+          branch_id: "main",
+          case_id: "c3",
+          track: "core",
+          rank: 1,
+          kind: "fact",
+          class: "evidence",
+          status: "active",
+          mesh_shape: "cube",
+          event_time: "2026-06-03",
+          recorded_at: "2026-06-03",
+          invalidated_at: null,
+          content: "Algorithm benchmark passed without mentioning the entity",
+          line_number: 7,
+          pos_2d: { x: 1800, y: 0, z: 0 },
+          pos_2_5d: { x: 1800, y: 0, z: 0 },
+          pos_3d: { x: 1800, y: 0, z: 0 },
+        },
+      ],
+      edges: [],
+      entity_ribbons: {
+        Al: { entity_name: "Al", node_ids: ["#a-1", "#a-2"] },
+      },
+    },
+  } as any;
+
+  const prevSnap = wb.SNAP;
+  const prevPinned = wb.sidebarPinnedOpen;
+  const prevHover = wb.sidebarHoverOpen;
+  const prevWidth = wb.sidebarWidth;
+  try {
+    setHeadlessTestSnapshot(snap, {
+      sidebarExpanded: false,
+      sidebarWidth: 248,
+      drawerExpanded: false,
+      bottomDockOpen: false,
+      viewMode: "2d",
+      canvasScopeMode: "project",
+    });
+
+    // Spotlight IDs include both AST ribbon nodes and exclude plain-substring "Algorithm"
+    const ids = resolveEntitySpotlightNodeIds("Al");
+    assert.deepEqual(Array.from(ids ?? []).sort(), ["a-1", "a-2"]);
+
+    // Collapsed sidebar with transient hover-peek (`sidebarHoverOpen = true`) must NOT reserve left inset
+    wb.sidebarPinnedOpen = false;
+    wb.sidebarHoverOpen = true;
+    wb.sidebarWidth = 248;
+    assert.equal(leftSidebarVisibleWidth(1280), 0, "transient hover-peek does not shift canvas center");
+
+    const geom = collectDeterministicSceneWorldGeometry({ mode: "2d" })!;
+    const a1 = geom.nodes.find((n) => n.cleanId === "a-1")!;
+    const a2 = geom.nodes.find((n) => n.cleanId === "a-2")!;
+    const unionCenterX =
+      (Math.min(a1.projectedBounds.minX, a2.projectedBounds.minX) +
+        Math.max(a1.projectedBounds.maxX, a2.projectedBounds.maxX)) *
+      0.5;
+    const unionCenterY =
+      (Math.min(a1.projectedBounds.minY, a2.projectedBounds.minY) +
+        Math.max(a1.projectedBounds.maxY, a2.projectedBounds.maxY)) *
+      0.5;
+
+    const unpinnedCam = focusEntityThreadOnCanvas("Al", {
+      overrideStageWidth: 1280,
+      overrideViewportH: 800,
+      bottomDockOpen: false,
+    });
+    assert.ok(unpinnedCam, "frames ribbon-only nodes even when content lacks literal entity name");
+    const unpinnedScreenX = unionCenterX * unpinnedCam!.targetZoom + unpinnedCam!.targetPanX;
+    const unpinnedScreenY = unionCenterY * unpinnedCam!.targetZoom + unpinnedCam!.targetPanY;
+    assert.ok(
+      Math.abs(unpinnedScreenX - 640) <= 1,
+      `unpinned hover-peek centers on full canvas midpoint 640, got ${unpinnedScreenX}`,
+    );
+    assert.ok(
+      Math.abs(unpinnedScreenY - 400) <= 1,
+      `centers vertically at 400, got ${unpinnedScreenY}`,
+    );
+
+    // Pinned sidebar (`sidebarPinnedOpen = true`) DOES reserve 248px left inset -> midpoint = 248 + (1280-248)/2 = 764
+    wb.sidebarPinnedOpen = true;
+    wb.sidebarHoverOpen = false;
+    assert.equal(leftSidebarVisibleWidth(1280), 248);
+    const pinnedCam = focusEntityThreadOnCanvas("Al", {
+      overrideStageWidth: 1280,
+      overrideViewportH: 800,
+      bottomDockOpen: false,
+    });
+    assert.ok(pinnedCam);
+    const pinnedScreenX = unionCenterX * pinnedCam!.targetZoom + pinnedCam!.targetPanX;
+    assert.ok(
+      Math.abs(pinnedScreenX - 764) <= 1,
+      `pinned sidebar centers on unobstructed midpoint 764, got ${pinnedScreenX}`,
+    );
+  } finally {
+    wb.sidebarPinnedOpen = prevPinned;
+    wb.sidebarHoverOpen = prevHover;
+    wb.sidebarWidth = prevWidth;
+    setHeadlessTestSnapshot(prevSnap as any);
+  }
+});

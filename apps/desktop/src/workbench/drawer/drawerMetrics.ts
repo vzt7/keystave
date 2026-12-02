@@ -34,14 +34,16 @@ export function canvasDrawerVisibleWidth(
 }
 
 /**
- * Visible width of the floating left sidebar (`#ks-sidebar`) that overlays the left edge of `<canvas>`.
+ * Visible width of the pinned left sidebar (`#ks-sidebar`) that overlays the left edge of `<canvas>`.
+ * Transient collapsed hover-peek (`wb.sidebarHoverOpen`) floats temporarily and is ignored so
+ * settled camera framing and clicks while peeking stay centered on the full canvas.
  * When `maxCanvasWidth` is provided, reserves at least `120px` of unobstructed canvas width.
  */
 export function leftSidebarVisibleWidth(
   maxCanvasWidth?: number,
   sidebarOpenOverride?: boolean,
 ): number {
-  const isOpen = sidebarOpenOverride ?? (wb.sidebarPinnedOpen || wb.sidebarHoverOpen);
+  const isOpen = sidebarOpenOverride ?? wb.sidebarPinnedOpen;
   if (!isOpen) return 0;
   const raw = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, wb.sidebarWidth));
   if (typeof maxCanvasWidth === "number" && maxCanvasWidth > 0) {

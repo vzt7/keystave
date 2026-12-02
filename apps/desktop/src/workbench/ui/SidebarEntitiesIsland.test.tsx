@@ -308,3 +308,34 @@ test("SidebarEntitiesIsland previews entity spotlight on hover in canvas mode on
     ).toBe(true);
   });
 });
+
+test("SidebarEntitiesIsland counts entity_ribbons nodes whose leading @entity was stripped from content", () => {
+  const snap = makeSnapshot(["Elena"], null);
+  snap.scene.nodes = [
+    {
+      node_id: "#n-10",
+      case_id: "case-1",
+      branch_id: "main",
+      status: "active",
+      content: "Completed review without repeating entity name in body",
+    },
+    {
+      node_id: "#n-11",
+      case_id: "case-2",
+      branch_id: "main",
+      status: "falsified",
+      content: "Superseded plan without repeating entity name in body",
+    },
+  ] as any;
+  (snap.scene as any).entity_ribbons = {
+    Elena: { entity_name: "Elena", node_ids: ["#n-10", "#n-11"] },
+  };
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  render(<SidebarEntitiesIsland />);
+
+  const elenaCard = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
+  expect(elenaCard.dataset.refCount).toBe("2");
+  expect(elenaCard.textContent).toContain("2 篇文档 · 1 有效 · 1 已失效");
+});

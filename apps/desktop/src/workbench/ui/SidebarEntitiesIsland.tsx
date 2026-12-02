@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import {
+  contentMentionsEntity,
+  extractEntityNameFromToken,
   normalizeEntitySeed,
   renderEntityAvatarDataUri,
   resolveEntityAvatarChoice,
@@ -159,7 +161,23 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
       >
         {entityNames.map((name) => {
           const isActive = highlightedEntity === name;
-          const refNodes = mainNodes.filter((n) => n.content.includes(name));
+          const cleanName = extractEntityNameFromToken(name);
+          const ribbon = snap?.scene?.entity_ribbons?.[cleanName];
+          const ribbonIds =
+            ribbon && Array.isArray(ribbon.node_ids)
+              ? new Set(ribbon.node_ids.map((id) => id.replace(/^#/, "")))
+              : null;
+          const refNodes = mainNodes.filter((n) => {
+            if (ribbonIds?.has(n.node_id.replace(/^#/, ""))) return true;
+            const explicitEntities = (n as { entities?: ReadonlyArray<string> }).entities;
+            if (
+              Array.isArray(explicitEntities) &&
+              explicitEntities.some((ent) => extractEntityNameFromToken(ent) === cleanName)
+            ) {
+              return true;
+            }
+            return contentMentionsEntity(n.content, cleanName);
+          });
           const refCount = Math.max(1, refNodes.length);
           const activeCnt = refNodes.filter((n) => n.status === "active").length;
           const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;

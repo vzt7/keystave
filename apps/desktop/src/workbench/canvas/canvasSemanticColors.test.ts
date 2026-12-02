@@ -8,6 +8,11 @@ import { BUILTIN_SCULPTURE_MODULES } from "../../sdf/sculptureModules.ts";
 import { BUILTIN_TERRITORY_MODULES } from "../../sdf/territoryModules.ts";
 import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 import {
+  CANVAS_LEGEND_CLASS_ITEMS,
+  CANVAS_LEGEND_EDGE_SPECS,
+  CANVAS_LEGEND_STATUS_COLORS,
+} from "./canvasLegendModel.ts";
+import {
   NODE_CLASS_COLORS,
   SEMANTIC_HUE_FAMILIES,
   resolveNodeClassAccentColor,
@@ -331,13 +336,13 @@ describe("packet edge style", () => {
 
 describe("canvas legend (#canvas-help-popover)", () => {
   const html = fs.readFileSync(new URL("../../../index.html", import.meta.url), "utf8");
-  const legend = html.slice(
-    html.indexOf('id="canvas-help-popover"'),
-    html.indexOf('data-i18n="help.controlsTitle"'),
+  const island = fs.readFileSync(
+    new URL("../ui/CanvasHelpPopoverIsland.tsx", import.meta.url),
+    "utf8",
   );
 
   it("shows each semantic class in its canvas color and badge style", () => {
-    for (const cls of [
+    const classes = [
       "evidence",
       "claim",
       "question",
@@ -346,48 +351,57 @@ describe("canvas legend (#canvas-help-popover)", () => {
       "outcome",
       "goal",
       "principle",
-    ] as const) {
-      const match = legend.match(
-        new RegExp(`data-legend-class="${cls}" style="(?:background:|--legend-accent:)(#[0-9A-Fa-f]{6})"`),
-      );
-      assert.ok(match, `class ${cls} has a legend dot`);
-      assert.equal(match[1].toUpperCase(), NODE_CLASS_COLORS[cls]);
-      assert.ok(legend.includes(`"legend.class.${cls}"`), `class ${cls} is labelled`);
+    ] as const;
+    assert.deepEqual(
+      CANVAS_LEGEND_CLASS_ITEMS.map((item) => item.cls),
+      classes,
+    );
+    for (const item of CANVAS_LEGEND_CLASS_ITEMS) {
+      assert.equal(item.color.toUpperCase(), NODE_CLASS_COLORS[item.cls]);
+      assert.equal(item.labelKey, `legend.class.${item.cls}`);
     }
+    assert.ok(island.includes("data-legend-class={item.cls}"));
+    assert.ok(island.includes("data-i18n={item.labelKey}"));
   });
 
   it("shows the fixed status colors, a dashed what-if mark and no single 'active' color", () => {
-    assert.match(legend, new RegExp(`data-legend-status="stale" style="background:${STALE}"`));
-    assert.match(legend, new RegExp(`data-legend-status="falsified" style="background:${FALSIFIED}"`));
-    assert.ok(legend.includes('data-legend-status="what-if"'));
-    assert.ok(!legend.includes("legend.active"), "active nodes take their layer color");
-    assert.ok(!/#10B981|#38BDF8/i.test(legend), "no retired single-color 'active' or 'what-if' dot");
+    assert.equal(CANVAS_LEGEND_STATUS_COLORS.stale, STALE);
+    assert.equal(CANVAS_LEGEND_STATUS_COLORS.falsified, FALSIFIED);
+    assert.ok(island.includes('data-legend-status="stale"'));
+    assert.ok(island.includes('data-legend-status="falsified"'));
+    assert.ok(island.includes('data-legend-status="what-if"'));
+    assert.ok(!island.includes("legend.active"), "active nodes take their layer color");
+    assert.ok(!/#10B981|#38BDF8/i.test(island), "no retired single-color 'active' or 'what-if' dot");
   });
 
   it("explains every relation", () => {
-    for (const kind of ["causes", "supports", "depends_on", "links", "falsifies", "supersedes"]) {
-      assert.ok(legend.includes(`data-legend-edge="${kind}"`), `relation ${kind}`);
-      assert.ok(legend.includes(`"legend.edge.${kind}"`), `relation ${kind} is labelled`);
+    for (const kind of ["causes", "supports", "depends_on", "links", "falsifies", "supersedes"] as const) {
+      assert.ok(island.includes(`data-legend-edge="${kind}"`), `relation ${kind}`);
+      assert.equal(CANVAS_LEGEND_EDGE_SPECS[kind].labelKey, `legend.edge.${kind}`);
     }
-    const swatch = (kind: string) => {
-      const start = legend.indexOf(`data-legend-edge="${kind}"`);
-      return legend.slice(start, legend.indexOf("</svg>", start));
-    };
-    const stops = [...swatch("causes").matchAll(/stop-color="(#[0-9A-F]{6})"/g)].map((m) => m[1]);
     assert.deepEqual(
-      stops,
+      [CANVAS_LEGEND_EDGE_SPECS.causes.startColor, CANVAS_LEGEND_EDGE_SPECS.causes.endColor],
       [NODE_CLASS_COLORS.evidence, NODE_CLASS_COLORS.decision],
       "causes blends two semantic class colors",
     );
-    assert.ok(swatch("depends_on").includes("stroke-dasharray"), "depends_on is dotted");
-    assert.ok(swatch("falsifies").includes(`stroke="${FALSIFIED}"`));
-    assert.ok(swatch("supersedes").includes(`stroke="${resolveEdgeRelationStyle("SUPERSEDES").fixedHex}"`));
+    assert.ok(CANVAS_LEGEND_EDGE_SPECS.depends_on.dashArray.length > 0, "depends_on is dotted");
+    assert.equal(CANVAS_LEGEND_EDGE_SPECS.falsifies.stroke, FALSIFIED);
+    assert.equal(
+      CANVAS_LEGEND_EDGE_SPECS.supersedes.stroke,
+      resolveEdgeRelationStyle("SUPERSEDES").fixedHex,
+    );
   });
 
-  it("keeps the legend inside the help popover without legacy corner bars", () => {
+  it("keeps the legend inside the help popover island without legacy corner bars or duplicated HTML", () => {
     assert.equal(html.includes('id="graph-legend-bar"'), false);
     assert.equal(html.includes('id="wgpu-telemetry-bar"'), false);
     assert.ok(html.includes('id="canvas-help-popover"'));
+    assert.ok(html.includes('data-react-island="canvas-help-popover"'));
+    assert.equal(
+      html.includes("data-legend-class="),
+      false,
+      "PIT-02: legend markup lives only in CanvasHelpPopoverIsland.tsx",
+    );
   });
 });
 

@@ -8,6 +8,7 @@ import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
 import { AgentActivityAndMenuIsland } from "./ui/AgentActivityAndMenuIsland.tsx";
 import { AgentLaunchpadIsland } from "./ui/AgentLaunchpadIsland.tsx";
+import { CanvasHelpPopoverIsland } from "./ui/CanvasHelpPopoverIsland.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
@@ -44,6 +45,7 @@ export function HudRoot() {
       <AgentActivityAndMenuIsland />
       <WorkspaceOverlaysIsland />
       <OpenTargetMenuIsland />
+      <CanvasHelpPopoverIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

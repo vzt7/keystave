@@ -8885,13 +8885,23 @@ test("resolveCanvasBackgroundDragKind maps left/right/shift+left across 2D, 2.5D
   assert.equal(resolveCanvasBackgroundDragKind(2, false, "3d", true), "pan");
   assert.equal(resolveCanvasBackgroundDragKind(0, true, "3d", true), "pan");
 
-  // 4. Bottom-right help popover (#canvas-help-popover) documents all 3 modes
-  assert.ok(INDEX_HTML.includes('data-i18n="help.space3d"'));
-  assert.ok(INDEX_HTML.includes('data-i18n="help.space3dKey"'));
-  assert.ok(INDEX_HTML.includes('data-i18n="help.rotate3d"'));
-  assert.ok(INDEX_HTML.includes('data-i18n="help.rotate3dKey"'));
-  assert.ok(INDEX_HTML.includes('data-i18n="help.panZoom"'));
-  assert.ok(INDEX_HTML.includes('data-i18n="help.panZoomKey"'));
+  // 4. Bottom-right help popover (#canvas-help-popover) documents all 3 modes via CanvasHelpPopoverIsland (PIT-02)
+  assert.ok(INDEX_HTML.includes('id="canvas-help-popover"'));
+  assert.equal(INDEX_HTML.includes('data-i18n="help.space3d"'), false);
+  const canvasLegendModelSrc = readFileSync(
+    new URL("./workbench/canvas/canvasLegendModel.ts", import.meta.url),
+    "utf8",
+  );
+  for (const key of [
+    "help.space3d",
+    "help.space3dKey",
+    "help.rotate3d",
+    "help.rotate3dKey",
+    "help.panZoom",
+    "help.panZoomKey",
+  ]) {
+    assert.ok(canvasLegendModelSrc.includes(`"${key}"`), `canvasLegendModel missing ${key}`);
+  }
 });
 
 test("territory title hover spotlight (Scheme A) isolates all nodes in the hovered territory and overrides prior node selection", async () => {

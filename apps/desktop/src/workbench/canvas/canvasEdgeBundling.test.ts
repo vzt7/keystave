@@ -1,8 +1,31 @@
-// Cross-document edge bundles (`docs/standards/frontend-and-canvas.md` §3.4): positive mainline edges between
-// two documents share a trunk at rest with a count badge, and leave it while an end is in focus.
+// Cross-document edge bundles & unified edge pills (`docs/standards/frontend-and-canvas.md` §3.3):
+// positive mainline edges between two documents share a trunk at rest with a count badge, and leave
+// it while an end is in focus or while the bundle badge is hovered.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { describe, it } from "node:test";
 import { evalCubicBezier } from "./drawPrimitives.ts";
+import {
+  buildEdgeBundleBadgeHitBoxes,
+  computeCenteredEdgePillLayout,
+  drawEdgeBundleBadgesCpu,
+  drawEdgeRelationLabelsCpu,
+  EDGE_BUNDLE_BADGE_FONT,
+  EDGE_BUNDLE_BADGE_FONT_PX,
+  EDGE_BUNDLE_BADGE_H,
+  EDGE_BUNDLE_BADGE_MIN_W,
+  EDGE_BUNDLE_BADGE_PAD_X,
+  EDGE_PILL_RADIUS,
+  enqueueEdgeBundleBadgesGl,
+  enqueueEdgeRelationLabelsGl,
+  formatEdgeBundleFocusToast,
+  formatEdgeBundleTooltip,
+  layoutEdgeBundleBadges,
+  resolveEdgePillThemeColors,
+  resolveEdgePillWorldScale,
+  resolveEdgeRelationLabelTextColor,
+  selectNonOverlappingEdgeRelationLabels,
+} from "./edgeBundleBadges.ts";
 import {
   applyEdgeBundlePortReach2D,
   beginEdgeBundleFrame,
@@ -13,6 +36,7 @@ import {
   createEdgeBundleFrame,
   EDGE_BUNDLE_PORT_REACH,
   type EdgeBundleBadge,
+  edgeBundleKey,
   groupEdgeBundles,
   isEdgeBundleFocus,
   noteEdgeBundleMember,
@@ -26,6 +50,14 @@ import {
   project3DElevatedArchSpline,
   resolveBundleTrunkArchLift3D,
 } from "./edgeSplines.ts";
+import {
+  evaluateCanvasEdgeHighlightProfile,
+  formatEdgeRelationDisplayLabel,
+} from "./edgeStyling.ts";
+import { sharedCanvasCardPass2D, type SdfBoxInstanceInput } from "./gl/cardPass.ts";
+import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
+import { resolveCanvasCursorStyle } from "./nodeRenderModel.ts";
+import { getCanvasTheme } from "./theme/themeRegistry.ts";
 
 const edge = (sourceCaseId: string, targetCaseId: string, extra: { isNeg?: boolean; isWhatIf?: boolean } = {}) =>
   resolveEdgeBundleKey({ sourceCaseId, targetCaseId, isNeg: extra.isNeg ?? false, isWhatIf: extra.isWhatIf ?? false });
@@ -215,5 +247,392 @@ describe("3D bundle arches", () => {
     assert.equal(resolveBundleTrunkArchLift3D(800, 0, 0), computeBaseArchLift3D(800, 0, true));
     assert.equal(resolveBundleTrunkArchLift3D(800, 0, 99), 99);
     assert.ok(resolveBundleTrunkArchLift3D(800, 120, 99) < 99, "eased over a steep span");
+  });
+});
+
+function createMockMeasureCtx(metricsByText?: Record<string, { width: number; ascent?: number; descent?: number }>) {
+  const fills: Array<{ text: string; x: number; y: number; align: string; baseline: string }> = [];
+  let strokeCount = 0;
+  let fillCount = 0;
+  let curAlign = "start";
+  let curBaseline = "alphabetic";
+  const ctx = {
+    font: "",
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    globalAlpha: 1,
+    get textAlign() {
+      return curAlign;
+    },
+    set textAlign(v: string) {
+      curAlign = v;
+    },
+    get textBaseline() {
+      return curBaseline;
+    },
+    set textBaseline(v: string) {
+      curBaseline = v;
+    },
+    save() {},
+    restore() {},
+    translate() {},
+    scale() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    fill() {
+      fillCount += 1;
+    },
+    stroke() {
+      strokeCount += 1;
+    },
+    measureText(text: string) {
+      const m = metricsByText?.[text];
+      return {
+        width: m?.width ?? text.length * 6,
+        actualBoundingBoxAscent: m?.ascent,
+        actualBoundingBoxDescent: m?.descent,
+      } as TextMetrics;
+    },
+    fillText(text: string, x: number, y: number) {
+      fills.push({ text, x, y, align: curAlign, baseline: curBaseline });
+    },
+  } as unknown as CanvasRenderingContext2D;
+  return {
+    ctx,
+    fills,
+    getStrokeCount: () => strokeCount,
+    getFillCount: () => fillCount,
+  };
+}
+
+describe("edge pill centering, borderless styling & localization", () => {
+  it("centers 1-digit, 2-digit and CJK glyphs with 0.00px drift in both GL and CPU coordinates", () => {
+    const { ctx } = createMockMeasureCtx({
+      "2": { width: 5.4, ascent: 6.8, descent: 0 },
+      "12": { width: 10.8, ascent: 6.8, descent: 0 },
+      导致: { width: 19, ascent: 7.6, descent: 1.4 },
+      plain: { width: 24 },
+    });
+
+    for (const [label, zoom] of [
+      ["2", 1.0],
+      ["12", 1.0],
+      ["2", 0.5],
+      ["导致", 1.0],
+    ] as const) {
+      const layout = computeCenteredEdgePillLayout(ctx, label, 200, 120, {
+        font: EDGE_BUNDLE_BADGE_FONT,
+        fontSizePx: EDGE_BUNDLE_BADGE_FONT_PX,
+        minW: EDGE_BUNDLE_BADGE_MIN_W,
+        padX: EDGE_BUNDLE_BADGE_PAD_X,
+        height: EDGE_BUNDLE_BADGE_H,
+        zoom,
+      });
+      // In `CanvasTextAtlas`, text starts at tile-local x = 1 with baseline at y = fontSizePx.
+      const glTextLeft = layout.glyphX + 1 * layout.scale;
+      const glTextCenterX = glTextLeft + (layout.textW * 0.5) * layout.scale;
+      assert.ok(
+        Math.abs(glTextCenterX - 200) < 1e-9,
+        `${label} @ zoom ${zoom}: horizontal GL center ${glTextCenterX} === 200`,
+      );
+      const glBaselineY = layout.glyphY + layout.fontSizePx * layout.scale;
+      const expectedBaselineY = 120 + layout.baselineOffsetY * layout.scale;
+      assert.ok(
+        Math.abs(glBaselineY - expectedBaselineY) < 1e-9,
+        `${label} @ zoom ${zoom}: vertical GL baseline ${glBaselineY} === ${expectedBaselineY}`,
+      );
+      assert.equal(layout.radius, EDGE_PILL_RADIUS * layout.scale, "uniform 4px radius, never stadium");
+    }
+
+    const fallback = computeCenteredEdgePillLayout(ctx, "plain", 100, 50, {
+      font: EDGE_BUNDLE_BADGE_FONT,
+      fontSizePx: EDGE_BUNDLE_BADGE_FONT_PX,
+      minW: EDGE_BUNDLE_BADGE_MIN_W,
+      padX: EDGE_BUNDLE_BADGE_PAD_X,
+      height: EDGE_BUNDLE_BADGE_H,
+      zoom: 1,
+    });
+    assert.ok(Math.abs(fallback.baselineOffsetY - EDGE_BUNDLE_BADGE_FONT_PX * 0.35) < 1e-9);
+    assert.equal(resolveEdgePillWorldScale(1.0), 1);
+    assert.ok(resolveEdgePillWorldScale(0.5) > 1 && resolveEdgePillWorldScale(0.5) <= 1.55);
+  });
+
+  it("renders borderless knockout pills at rest and a subtle hairline only on hovered bundle badges (GL & CPU)", () => {
+    const studio = getCanvasTheme("studio");
+    const oasis = getCanvasTheme("oasis");
+    const studioFrame = {
+      theme: studio,
+      blend: (token: keyof typeof studio.tokens) => String(studio.tokens[token] ?? "#151518"),
+    };
+    const oasisFrame = {
+      theme: oasis,
+      blend: (token: keyof typeof oasis.tokens) => String(oasis.tokens[token] ?? "#1A1613"),
+    };
+    const studioColors = resolveEdgePillThemeColors(studioFrame);
+    const oasisColors = resolveEdgePillThemeColors(oasisFrame);
+    assert.notEqual(studioColors.fillColor, oasisColors.fillColor, "pill fill follows canvas theme");
+
+    const mock = createMockMeasureCtx({
+      "3": { width: 5.4, ascent: 6.8, descent: 0 },
+      "5": { width: 5.4, ascent: 6.8, descent: 0 },
+      导致: { width: 19, ascent: 7.6, descent: 1.4 },
+    });
+    const restingBadges = layoutEdgeBundleBadges(
+      mock.ctx,
+      [{ x: 100, y: 80, count: 3, alpha: 0.8, bundleIdx: 0, isHovered: false }],
+      1,
+    );
+    const hoveredBadges = layoutEdgeBundleBadges(
+      mock.ctx,
+      [{ x: 200, y: 80, count: 5, alpha: 0.96, bundleIdx: 1, isHovered: true }],
+      1,
+    );
+
+    const boxes: SdfBoxInstanceInput[] = [];
+    const glyphs: Array<{ x?: number; y?: number; scale?: number }> = [];
+    const origBox = sharedCanvasCardPass2D.enqueueBox;
+    const origGlyph = sharedCanvasGlyphPass.enqueueAxisAlignedGlyph;
+    sharedCanvasCardPass2D.enqueueBox = (input: SdfBoxInstanceInput) => {
+      boxes.push(input);
+    };
+    sharedCanvasGlyphPass.enqueueAxisAlignedGlyph = (params) => {
+      glyphs.push({ x: params.x, y: params.y, scale: params.scale });
+    };
+    try {
+      const dummyGl = null as unknown as WebGL2RenderingContext;
+      enqueueEdgeBundleBadgesGl(dummyGl, mock.ctx, [...restingBadges, ...hoveredBadges], 1, {
+        frame: studioFrame,
+        zoom: 1,
+        dpr: 1,
+      });
+      const relLabels = selectNonOverlappingEdgeRelationLabels(
+        mock.ctx,
+        [
+          {
+            x: 320,
+            y: 80,
+            relation: "CAUSES",
+            isNeg: false,
+            isWhatIf: false,
+            alpha: 0.9,
+            priority: 200,
+            orderIdx: 0,
+          },
+        ],
+        { zoom: 1, lang: "zh", themeColors: studioColors },
+      );
+      enqueueEdgeRelationLabelsGl(dummyGl, mock.ctx, relLabels, 1, 1, studioColors);
+    } finally {
+      sharedCanvasCardPass2D.enqueueBox = origBox;
+      sharedCanvasGlyphPass.enqueueAxisAlignedGlyph = origGlyph;
+    }
+
+    assert.equal(boxes.length, 3);
+    assert.equal(boxes[0]!.borderWidth, 0, "resting bundle badge has no border");
+    assert.equal(boxes[1]!.borderWidth, 1, "hovered bundle badge shows subtle hairline border");
+    assert.equal(boxes[2]!.borderWidth, 0, "relation label pill has no border");
+    assert.equal(boxes[0]!.radius, EDGE_PILL_RADIUS);
+    assert.equal(glyphs.length, 3);
+
+    // CPU fallback parity: resting draws fill only (0 strokes), hovered draws 1 stroke, explicit center/alphabetic
+    drawEdgeBundleBadgesCpu(mock.ctx, restingBadges, { frame: studioFrame, zoom: 1 });
+    assert.equal(mock.getStrokeCount(), 0, "CPU resting bundle badge has no stroke");
+    drawEdgeBundleBadgesCpu(mock.ctx, hoveredBadges, { frame: studioFrame, zoom: 1 });
+    assert.equal(mock.getStrokeCount(), 1, "CPU hovered bundle badge draws hover hairline");
+    const relCpu = selectNonOverlappingEdgeRelationLabels(
+      mock.ctx,
+      [
+        {
+          x: 320,
+          y: 80,
+          relation: "CAUSES",
+          isNeg: false,
+          isWhatIf: false,
+          alpha: 0.9,
+          priority: 200,
+          orderIdx: 0,
+        },
+      ],
+      { zoom: 1, lang: "zh", themeColors: studioColors },
+    );
+    drawEdgeRelationLabelsCpu(mock.ctx, relCpu, studioColors);
+    assert.equal(mock.getStrokeCount(), 1, "CPU relation pill has no stroke");
+    assert.equal(mock.fills[0]!.align, "center");
+    assert.equal(mock.fills[0]!.baseline, "alphabetic");
+  });
+
+  it("localizes edge relation labels and keeps supersedes neutral instead of falsified rose", () => {
+    assert.equal(formatEdgeRelationDisplayLabel("CAUSES", "zh"), "导致");
+    assert.equal(formatEdgeRelationDisplayLabel("DEPENDS_ON", "zh"), "依赖");
+    assert.equal(formatEdgeRelationDisplayLabel("FALSIFIES", "zh", { isNeg: true }), "! 证伪");
+    assert.equal(formatEdgeRelationDisplayLabel("SUPERSEDES", "zh", { isNeg: true }), "! 取代");
+    assert.equal(formatEdgeRelationDisplayLabel("CAUSES", "zh", { isWhatIf: true }), "⑂ 导致");
+    assert.equal(formatEdgeRelationDisplayLabel("DEPENDS_ON", "en"), "depends on");
+    assert.equal(formatEdgeRelationDisplayLabel("FALSIFIES", "en", { isNeg: true }), "! falsifies");
+
+    const colors = resolveEdgePillThemeColors();
+    assert.equal(
+      resolveEdgeRelationLabelTextColor("FALSIFIES", { isNeg: true }, colors),
+      "#FDA4AF",
+    );
+    assert.equal(
+      resolveEdgeRelationLabelTextColor("SUPERSEDES", { isNeg: true }, colors),
+      colors.bodyTextColor,
+      "supersedes stays neutral and never takes falsified rose",
+    );
+  });
+
+  it("de-conflicts overlapping relation labels by priority and keeps clear of bundle badges", () => {
+    const { ctx } = createMockMeasureCtx();
+    const colors = resolveEdgePillThemeColors();
+    const kept = selectNonOverlappingEdgeRelationLabels(
+      ctx,
+      [
+        { x: 100, y: 100, relation: "LINKS", isNeg: false, isWhatIf: false, alpha: 0.9, priority: 100, orderIdx: 1 },
+        { x: 104, y: 102, relation: "CAUSES", isNeg: false, isWhatIf: false, alpha: 0.9, priority: 300, orderIdx: 2 },
+        { x: 240, y: 100, relation: "SUPPORTS", isNeg: false, isWhatIf: false, alpha: 0.9, priority: 200, orderIdx: 3 },
+        { x: 400, y: 100, relation: "DEPENDS_ON", isNeg: false, isWhatIf: false, alpha: 0.9, priority: 220, orderIdx: 4 },
+      ],
+      {
+        zoom: 1,
+        lang: "zh",
+        themeColors: colors,
+        occupiedRects: [{ wx: 230, wy: 92, ww: 20, wh: 15 }],
+      },
+    );
+    assert.deepEqual(
+      kept.map((item) => item.input.relation),
+      ["CAUSES", "DEPENDS_ON"],
+      "higher-priority CAUSES wins over colliding LINKS; SUPPORTS yields to occupied bundle badge",
+    );
+  });
+
+  it("keeps hovered bundle badges anchored while edges fan out, formats summaries, and sets pointer cursor", () => {
+    const trunks = [
+      computeEdgeBundleTrunk([
+        { a: [0, 0, 0], b: [800, 0, 0] },
+        { a: [0, 20, 0], b: [800, 20, 0] },
+        { a: [0, 40, 0], b: [800, 40, 0] },
+      ]),
+    ];
+    const frame = beginEdgeBundleFrame(createEdgeBundleFrame(), trunks.length);
+    // All 3 edges have peeled off the trunk while hovered -> samples = 0, peeled = 3
+    noteEdgeBundlePeeled(frame, 0);
+    noteEdgeBundlePeeled(frame, 0);
+    noteEdgeBundlePeeled(frame, 0);
+    const badges: EdgeBundleBadge[] = [];
+    collectEdgeBundleBadges(frame, trunks, badges, {
+      hoveredBundleIdx: 0,
+      hoveredAnchor: { x: 400, y: 20 },
+    });
+    assert.equal(badges.length, 1, "hovered badge stays visible at anchor without flickering");
+    assert.deepEqual(
+      [badges[0]!.x, badges[0]!.y, badges[0]!.count, badges[0]!.isHovered],
+      [400, 20, 3, true],
+    );
+
+    const bundles = [{ caseA: "doc-a", caseB: "doc-b", members: [0, 1, 2] }];
+    const { ctx } = createMockMeasureCtx();
+    const laidOut = layoutEdgeBundleBadges(ctx, badges, 1);
+    const members = [
+      { sClean: "n1", tClean: "n4", relation: "CAUSES", isPresent: true },
+      { sClean: "n2", tClean: "n4", relation: "CAUSES", isPresent: true },
+      { sClean: "n3", tClean: "n5", relation: "LINKS", isPresent: true },
+    ];
+    const hitBoxes = buildEdgeBundleBadgeHitBoxes(laidOut, bundles, (idx) => members[idx] ?? null);
+    assert.equal(hitBoxes.length, 1);
+    assert.equal(hitBoxes[0]!.key, edgeBundleKey(bundles[0]!));
+    assert.deepEqual(hitBoxes[0]!.relationCounts, [
+      { relation: "causes", count: 2 },
+      { relation: "links", count: 1 },
+    ]);
+    assert.deepEqual(hitBoxes[0]!.endpointNodeIds.sort(), ["n1", "n2", "n3", "n4", "n5"]);
+
+    assert.equal(
+      formatEdgeBundleTooltip({
+        docA: "需求分析",
+        docB: "架构方案",
+        count: 3,
+        relationCounts: hitBoxes[0]!.relationCounts,
+        lang: "zh",
+      }),
+      "需求分析 ⇄ 架构方案 · 3 条连线（2 导致 · 1 关联）",
+    );
+    assert.equal(
+      formatEdgeBundleTooltip({
+        docA: "Spec",
+        docB: "Design",
+        count: 3,
+        relationCounts: hitBoxes[0]!.relationCounts,
+        lang: "en",
+      }),
+      "Spec ⇄ Design · 3 edges (2 causes · 1 links)",
+    );
+    assert.equal(
+      formatEdgeBundleFocusToast({
+        docA: "需求分析",
+        docB: "架构方案",
+        edgeCount: 3,
+        nodeCount: 5,
+        lang: "zh",
+      }),
+      "需求分析 ⇄ 架构方案 · 3 条连线 · 5 个节点",
+    );
+
+    const hoveredProfile = evaluateCanvasEdgeHighlightProfile({
+      mode: "2d",
+      isDimmedOtherDoc: false,
+      hasSelection: false,
+      selectedCount: 0,
+      isSourceSelected: false,
+      isTargetSelected: false,
+      isSourceHovered: false,
+      isTargetHovered: false,
+      isBundleHovered: true,
+      hasActiveSpotlight: false,
+      sourceInSpotlight: false,
+      targetInSpotlight: false,
+      sourceSpotMix: 1,
+      targetSpotMix: 1,
+      sourceEmphMix: 0,
+      targetEmphMix: 0,
+      sourceTemporalPresence: 1,
+      targetTemporalPresence: 1,
+      sourceTemporalPulse: 0,
+      targetTemporalPulse: 0,
+      edgeBranchAlpha: 1,
+      backboneWeight: 0.2,
+      idleHighlightBoost: 0.05,
+      isWhatIf: false,
+      edgeIntensity: "focus_reactive",
+      relation: "LINKS",
+    });
+    assert.ok(hoveredProfile.targetHighlight >= 0.75, "hovered bundle lights up its members");
+    assert.ok(hoveredProfile.drawRank >= 165, "hovered bundle draws above idle wires");
+
+    assert.equal(
+      resolveCanvasCursorStyle({
+        isDraggingCanvas: false,
+        isOrbitDragging: false,
+        isDraggingNode: false,
+        isHoveringSourceChip: false,
+        isHoveringEdgeBundleBadge: true,
+        isHoveringNode: false,
+      }),
+      "pointer",
+    );
+  });
+
+  it("does not reset sharedCanvasTextAtlas mid-frame inside drawSandboxEdges3D", () => {
+    const src = fs.readFileSync(new URL("./sandbox3d/edges3d.ts", import.meta.url), "utf8");
+    assert.equal(
+      src.includes("sharedCanvasTextAtlas.beginFrame()"),
+      false,
+      "glContext onFrameStart already advances the text atlas once per frame",
+    );
   });
 });

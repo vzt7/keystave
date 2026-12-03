@@ -272,6 +272,7 @@ export function resolveCanvasCursorStyle(state: {
   isDraggingTerritory?: boolean;
   isDraggingSwimlane?: boolean;
   isHoveringSourceChip: boolean;
+  isHoveringEdgeBundleBadge?: boolean;
   isHoveringTerritoryHeader?: boolean;
   isHoveringSwimlaneHeader?: boolean;
   isHoveringNode: boolean;
@@ -285,7 +286,7 @@ export function resolveCanvasCursorStyle(state: {
   ) {
     return "grabbing";
   }
-  if (state.isHoveringSourceChip) {
+  if (state.isHoveringSourceChip || state.isHoveringEdgeBundleBadge) {
     return "pointer";
   }
   if (state.isHoveringNode || state.isHoveringTerritoryHeader || state.isHoveringSwimlaneHeader) {

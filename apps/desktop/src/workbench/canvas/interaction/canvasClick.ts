@@ -10,8 +10,13 @@ import { openCreateWhatIfModal, openWhatIfStepModal } from "../../dock/whatIfMod
 import { formatWhatIfFriendlyName, getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../../drawer/rightDrawer.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "../../editor/sourceCitations.ts";
-import { centerCameraOnNode, focusWhatIfScenarioOnCanvas } from "../cameraFocus.ts";
+import {
+  centerCameraOnNode,
+  focusNodeSetOnCanvas,
+  focusWhatIfScenarioOnCanvas,
+} from "../cameraFocus.ts";
 import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvasNavigation.ts";
+import { formatEdgeBundleFocusToast } from "../edgeBundleBadges.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import {
   applyCanvasNodeSelection,
@@ -22,11 +27,13 @@ import {
 import {
   hitTestCardEntityChip,
   hitTestCardRelation,
+  hitTestEdgeBundleBadge,
   hitTestPluginChip,
   hitTestSourceChip,
   hitTestSwimlaneHeader,
   hitTestTerritoryHeader,
   hitTestWhatIfChip,
+  resolveBundleDocumentTitle,
 } from "./canvasHitTests.ts";
 import type { CanvasPointerState } from "./pointerState.ts";
 
@@ -172,6 +179,36 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
         }
         return;
       }
+    }
+
+    // 1.9 Clicking a cross-document edge bundle count badge selects & focuses all endpoint nodes
+    const hitEdgeBundle = hitTestEdgeBundleBadge(worldMouseX, worldMouseY);
+    if (hitEdgeBundle) {
+      e.stopPropagation();
+      wb.hoveredEdgeBundleKey = null;
+      if (hitEdgeBundle.endpointNodeIds.length > 0) {
+        pushJumpReturnPoint();
+        syncCanvasSelectionState({
+          selectedNodeIds: hitEdgeBundle.endpointNodeIds,
+          pinnedDetailNodeIds: [],
+          focusedNodeId: hitEdgeBundle.endpointNodeIds[0] ?? null,
+        });
+        focusNodeSetOnCanvas(hitEdgeBundle.endpointNodeIds);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+        renderAgentContextBar();
+        renderSourceAndProvenanceBar();
+        showToast(
+          formatEdgeBundleFocusToast({
+            docA: resolveBundleDocumentTitle(hitEdgeBundle.caseA),
+            docB: resolveBundleDocumentTitle(hitEdgeBundle.caseB),
+            edgeCount: hitEdgeBundle.count,
+            nodeCount: hitEdgeBundle.endpointNodeIds.length,
+            lang: wb.currentLang,
+          }),
+          "BUNDLE",
+        );
+      }
+      return;
     }
 
     const clickedSwimlaneHeader = hitTestSwimlaneHeader(worldMouseX, worldMouseY);

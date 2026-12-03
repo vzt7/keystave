@@ -29,6 +29,7 @@ import type {
   WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
+  WorldEdgeBundleBadgeHitBox,
   WorldNodeHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
@@ -208,6 +209,7 @@ export class WorkbenchState {
   hoveredCardRelationKey: string | null = null;
   hoveredCardEntityChipKey: string | null = null;
   hoveredCardTooltipKey: string | null = null;
+  hoveredEdgeBundleKey: string | null = null;
   nodeHoverLiftMap = new Map<string, number>();
   nodeSpotlightMixMap = new Map<string, number>();
   nodeEmphasisMixMap = new Map<string, number>();
@@ -262,6 +264,7 @@ export class WorkbenchState {
   renderedCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   renderedCardEntityHitBoxes: WorldCardEntityHitBox[] = [];
   renderedCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
+  renderedEdgeBundleBadgeHitBoxes: WorldEdgeBundleBadgeHitBox[] = [];
   renderedSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 

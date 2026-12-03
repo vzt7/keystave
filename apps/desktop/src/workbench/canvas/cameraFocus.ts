@@ -744,6 +744,98 @@ export function focusEntityThreadOnCanvas(
 }
 
 /**
+ * Smoothly frames an arbitrary set of canvas nodes (e.g., both ends of a clicked cross-document
+ * edge bundle), widening `file` scope to `project` when any target node sits in another document.
+ */
+export function focusNodeSetOnCanvas(
+  nodeIds: ReadonlyArray<string>,
+  options?: {
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+    leftSidebarOpen?: boolean;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  if (!wb.SNAP || !wb.SNAP.scene || nodeIds.length === 0) return null;
+  const targetSet = new Set(nodeIds.map((id) => id.replace(/^#/, "")).filter(Boolean));
+  if (targetSet.size === 0) return null;
+  if (wb.activeStageMode === "preview" && typeof document !== "undefined") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+    options?.leftSidebarOpen,
+  );
+  const aspect = vp.width > 0 && vp.height > 0 ? vp.width / Math.max(1, vp.height) : 16 / 9;
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
+    aspectRatio: aspect,
+  });
+  if (!geom) return null;
+
+  const matched = geom.nodes.filter((e) => targetSet.has(e.cleanId));
+  if (matched.length === 0) return null;
+
+  if (
+    wb.canvasScope === "file" &&
+    matched.some(
+      (e) =>
+        !evaluateCanvasDocScopeItem(
+          wb.canvasScope,
+          e.node.case_id,
+          `cases/${e.node.case_id}.md`,
+          wb.SNAP!.active_file_path,
+          wb.SNAP!.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
+        ).isSelectable,
+    )
+  ) {
+    wb.canvasScope = "project";
+    if (typeof document !== "undefined") {
+      document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", "project");
+      syncUnifiedToolbarDropdownUi();
+    }
+  }
+
+  if (matched.length === 1) {
+    return centerCameraOnNode(matched[0]!.cleanId, {
+      branchId: matched[0]!.node.branch_id,
+      ...options,
+    });
+  }
+
+  const union = unionWorldBounds(matched.map((e) => e.projectedBounds));
+  if (!union) return null;
+  const padded: WorldBoundsBox = {
+    minX: union.minX - 36,
+    minY: union.minY - 36,
+    maxX: union.maxX + 36,
+    maxY: union.maxY + 36,
+    centerX: union.centerX,
+    centerY: union.centerY,
+  };
+  return applyCameraBoundsFocus(padded, {
+    fitZoom: true,
+    minZoom: 0.1,
+    maxZoom: 0.92,
+    padX: 48,
+    padY: 44,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+    leftSidebarOpen: options?.leftSidebarOpen,
+  });
+}
+
+/**
  * Smoothly frames the canvas nodes triggered by a timeline transition when camera-follow is enabled:
  * - Forward dated step: frames appearing / status-changed nodes at `pt.date` (`[62%, 128%]` single-node zoom or fit union).
  * - Backward step (`<= 2` slice dates changed): frames the disappearing / status-reverted nodes first so the camera arrives ahead of their fade-out.

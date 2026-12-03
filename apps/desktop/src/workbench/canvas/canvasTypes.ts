@@ -115,6 +115,24 @@ export interface WorldCardTooltipHitBox {
   wh: number;
 }
 
+/** Cross-document edge bundle count badge; hover fans out & summarizes, click focuses its endpoint nodes. */
+export interface WorldEdgeBundleBadgeHitBox {
+  key: string;
+  caseA: string;
+  caseB: string;
+  count: number;
+  relationCounts: Array<{ relation: string; count: number }>;
+  endpointNodeIds: string[];
+  /** World-space center of the badge (anchor held steady while hovered). */
+  cx: number;
+  cy: number;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+  isDimmed: boolean;
+}
+
 export interface WorldSwimlaneHeaderHitBox {
   key: string;
   case_id: string;

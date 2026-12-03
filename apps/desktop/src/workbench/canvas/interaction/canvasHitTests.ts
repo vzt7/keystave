@@ -16,6 +16,7 @@ import type {
   WorldCardEntityHitBox,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
+  WorldEdgeBundleBadgeHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
   WorldSwimlaneHeaderHitBox,
@@ -317,4 +318,34 @@ export const hitTestCardTooltip = (
     }
   }
   return null;
+};
+
+/** Hit-tests cross-document edge bundle count badges (with a slight padding for easy targeting). */
+export const hitTestEdgeBundleBadge = (
+  worldX: number,
+  worldY: number,
+): WorldEdgeBundleBadgeHitBox | null => {
+  const pad = 2 / Math.max(0.35, wb.zoom);
+  for (let i = wb.renderedEdgeBundleBadgeHitBoxes.length - 1; i >= 0; i--) {
+    const badge = wb.renderedEdgeBundleBadgeHitBoxes[i];
+    if (
+      worldX >= badge.wx - pad &&
+      worldX <= badge.wx + badge.ww + pad &&
+      worldY >= badge.wy - pad &&
+      worldY <= badge.wy + badge.wh + pad
+    ) {
+      return badge;
+    }
+  }
+  return null;
+};
+
+/** Resolves a human-readable document title for a bundle's `case_id` from the active snapshot. */
+export const resolveBundleDocumentTitle = (caseId: string): string => {
+  const files = wb.SNAP?.vault_files;
+  if (files) {
+    const match = files.find((f) => f.id === caseId);
+    if (match?.title) return match.title;
+  }
+  return caseId;
 };

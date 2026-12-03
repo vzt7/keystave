@@ -3,8 +3,19 @@ import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { EdgeCurveLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { SculptureObstacle3D } from "../canvasTypes.ts";
-import { drawRoundedRect, evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
-import { drawEdgeBundleBadgesCpu, enqueueEdgeBundleBadgesGl } from "../edgeBundleBadges.ts";
+import { evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
+import {
+  buildEdgeBundleBadgeHitBoxes,
+  drawEdgeBundleBadgesCpu,
+  drawEdgeRelationLabelsCpu,
+  EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD,
+  type EdgeRelationLabelInput,
+  enqueueEdgeBundleBadgesGl,
+  enqueueEdgeRelationLabelsGl,
+  layoutEdgeBundleBadges,
+  resolveEdgePillThemeColors,
+  selectNonOverlappingEdgeRelationLabels,
+} from "../edgeBundleBadges.ts";
 import {
   addEdgeBundleEnds,
   beginEdgeBundleFrame,
@@ -16,6 +27,7 @@ import {
   EDGE_BUNDLE_BADGE_MIX,
   type EdgeBundleBadge,
   type EdgeBundleTrunk,
+  edgeBundleKey,
   finalizeEdgeBundleTrunk,
   isEdgeBundleFocus,
   noteEdgeBundleMember,
@@ -57,7 +69,6 @@ import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
-import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "../gl/textAtlas.ts";
 import { sculptureObstacleBounds3D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { EdgeStaticMeta } from "../sceneStatic.ts";
@@ -71,6 +82,7 @@ const reusableSceneSculptureObstacles3D: SculptureObstacle3D[] = [];
 let lastSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
 let lastGeometryDigest3d = 0;
 const reusableGlEdges3d: GlEdgeInstanceInput[] = [];
+const reusableRelLabelCandidates3d: EdgeRelationLabelInput[] = [];
 const reusableBundleTrunks3D: EdgeBundleTrunk[] = [];
 const reusableBundleFrame3D = createEdgeBundleFrame();
 const reusableBundleControls3D = createEdgeBundleControls();
@@ -201,7 +213,8 @@ export function routeSandboxEdges3D(
   geometryDigest3d >>>= 0;
 
   const sceneSculptureObstacles3D = reusableSceneSculptureObstacles3D;
-  if (lastSceneStatic3d !== sceneStatic || lastGeometryDigest3d !== geometryDigest3d) {
+  const geometryChanged3d = lastSceneStatic3d !== sceneStatic || lastGeometryDigest3d !== geometryDigest3d;
+  if (geometryChanged3d) {
     lastSceneStatic3d = sceneStatic;
     lastGeometryDigest3d = geometryDigest3d;
     sceneSculptureObstacles3D.length = 0;
@@ -241,7 +254,17 @@ export function routeSandboxEdges3D(
       finalizeEdgeBundleTrunk(trunk);
     }
   }
-  const bundleCount3d = sceneStatic.edgeBundles.length;
+  const edgeBundles3d = sceneStatic.edgeBundles;
+  const bundleCount3d = edgeBundles3d.length;
+  let hoveredBundleIdx3d = -1;
+  if (wb.hoveredEdgeBundleKey !== null) {
+    for (let i = 0; i < bundleCount3d; i++) {
+      if (edgeBundleKey(edgeBundles3d[i]!) === wb.hoveredEdgeBundleKey) {
+        hoveredBundleIdx3d = i;
+        break;
+      }
+    }
+  }
   if (bundleMemberLiftNext3D.length < bundleCount3d) {
     bundleMemberLiftPrev3D = new Float64Array(bundleCount3d);
     bundleMemberLiftNext3D = new Float64Array(bundleCount3d);
@@ -332,12 +355,17 @@ export function routeSandboxEdges3D(
     const isTargetHovered =
       !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
 
+    const bundleIdx = edgeMeta.bundleIdx;
+    const isBundleHovered =
+      bundleIdx >= 0 && bundleIdx === hoveredBundleIdx3d && !isEdgeOutsideActiveFile;
+
     const prevHighlight = anim3d.highlight;
     const preForceKeep =
       isSourceSelected ||
       isTargetSelected ||
       isSourceHovered ||
       isTargetHovered ||
+      isBundleHovered ||
       (Boolean(spotlightSet) && (s.inSpotlight || tNode.inSpotlight)) ||
       (prevHighlight !== undefined && prevHighlight > 0.56);
     if (!preForceKeep) {
@@ -371,6 +399,7 @@ export function routeSandboxEdges3D(
       isTargetSelected,
       isSourceHovered,
       isTargetHovered,
+      isBundleHovered,
       hasActiveSpotlight: Boolean(spotlightSet),
       sourceInSpotlight: s.inSpotlight,
       targetInSpotlight: tNode.inSpotlight,
@@ -402,14 +431,13 @@ export function routeSandboxEdges3D(
       wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
     }
 
-    const bundleIdx = edgeMeta.bundleIdx;
     let bundleMix = 0;
     if (bundleIdx >= 0) {
       bundleMix = stepEdgeBundleMix(
         anim3d.bundleMix,
         resolveEdgeBundleTargetMix(
           reusableBundleTrunks3D[bundleIdx]?.strength ?? 0,
-          isEdgeBundleFocus(edgeProfile, Boolean(spotlightSet)),
+          isBundleHovered || isEdgeBundleFocus(edgeProfile, Boolean(spotlightSet)),
           wb.activeEdgeIntensity,
         ),
       );
@@ -420,6 +448,7 @@ export function routeSandboxEdges3D(
     const isEdgeHighlighted =
       edgeProfile.isDirectSelected ||
       edgeProfile.isDirectHovered ||
+      isBundleHovered ||
       (Boolean(spotlightSet) && edgeProfile.anyInSpotlight) ||
       edgeProfile.smoothHighlight > 0.56;
 
@@ -704,7 +733,47 @@ export function routeSandboxEdges3D(
       item.isEdgeOutsideActiveFile,
     );
   }
-  const bundleBadges = collectEdgeBundleBadges(bundleFrame, reusableBundleTrunks3D, reusableBundleBadges3D);
+  let hoveredAnchor3d: { x: number; y: number } | null = null;
+  if (hoveredBundleIdx3d >= 0 && !geometryChanged3d && wb.hoveredEdgeBundleKey !== null) {
+    const prevHit = wb.renderedEdgeBundleBadgeHitBoxes.find(
+      (b) => b.key === wb.hoveredEdgeBundleKey,
+    );
+    if (prevHit) {
+      hoveredAnchor3d = { x: prevHit.cx, y: prevHit.cy };
+    }
+  }
+  const hoveredFallback3d =
+    hoveredBundleIdx3d >= 0
+      ? (() => {
+          const trunk = reusableBundleTrunks3D[hoveredBundleIdx3d];
+          if (!trunk) return undefined;
+          const lift = resolveBundleTrunkArchLift3D(
+            Math.hypot(trunk.bx - trunk.ax, trunk.by - trunk.ay),
+            trunk.bz - trunk.az,
+            bundleMemberLiftPrev3D[hoveredBundleIdx3d] ?? 0,
+          );
+          const pt = isoProject(
+            (trunk.ax + trunk.bx) * 0.5,
+            (trunk.ay + trunk.by) * 0.5,
+            (trunk.az + trunk.bz) * 0.5 + lift * 0.75,
+          );
+          return { x: pt.x, y: pt.y };
+        })()
+      : undefined;
+  const bundleBadges = collectEdgeBundleBadges(
+    bundleFrame,
+    reusableBundleTrunks3D,
+    reusableBundleBadges3D,
+    hoveredBundleIdx3d >= 0
+      ? {
+          hoveredBundleIdx: hoveredBundleIdx3d,
+          hoveredAnchor: hoveredAnchor3d,
+          fallbackAnchors: hoveredFallback3d
+            ? Object.assign([], { [hoveredBundleIdx3d]: hoveredFallback3d })
+            : undefined,
+        }
+      : undefined,
+  );
   return { bundleBadges, canvasRect3d, preparedEdges3d, sceneSculptureObstacles3D };
 }
 
@@ -716,19 +785,112 @@ export function drawSandboxEdges3D(
   ctx: CanvasRenderingContext2D,
   frame: FrameTheme,
   animTick: number,
-  _scene: SandboxScene3D,
+  scene: SandboxScene3D,
   edgeRoutes: SandboxEdgeRoutes3D,
 ) {
   const { preparedEdges3d } = edgeRoutes;
+  const showBundleBadges = resolveEdgeLodTier(wb.zoom) !== "minimal";
+  if (!showBundleBadges && wb.hoveredEdgeBundleKey !== null) {
+    wb.hoveredEdgeBundleKey = null;
+  }
+  const themeColors = resolveEdgePillThemeColors(frame);
+  const laidOutBadges = showBundleBadges
+    ? layoutEdgeBundleBadges(ctx, edgeRoutes.bundleBadges, wb.zoom)
+    : [];
+  const { edgeSourceNodeIdx, edgeTargetNodeIdx } = scene.sceneStatic.activeModeStatic;
+  const staticEdges = scene.sceneStatic.staticEdges;
+  wb.renderedEdgeBundleBadgeHitBoxes = showBundleBadges
+    ? buildEdgeBundleBadgeHitBoxes(
+        laidOutBadges,
+        scene.sceneStatic.edgeBundles,
+        (orderIdx) => {
+          const meta = staticEdges[orderIdx];
+          if (!meta) return null;
+          const s = scene.placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]!];
+          const tNode = scene.placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]!];
+          return {
+            sClean: meta.sClean,
+            tClean: meta.tClean,
+            relation: meta.edge.relation,
+            isPresent: Boolean(
+              s && tNode && s.temporalPresence >= 0.15 && tNode.temporalPresence >= 0.15,
+            ),
+          };
+        },
+      )
+    : [];
+
+  reusableRelLabelCandidates3d.length = 0;
+  for (let i = 0; i < preparedEdges3d.length; i++) {
+    const item = preparedEdges3d[i]!;
+    const {
+      edgeIdx,
+      e,
+      s,
+      tNode,
+      isNeg,
+      isWhatIf,
+      wiEdgeToken,
+      edgeProfile,
+      isEdgeHighlighted,
+      roofSpline,
+      bundleIdx,
+      bundleMix,
+    } = item;
+    const { smoothHighlight, edgeTemporalPresence, fadeProfile } = edgeProfile;
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+    if (
+      edgeLodTier === "minimal" ||
+      smoothHighlight <= EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD ||
+      edgeTemporalPresence <= 0.15 ||
+      (bundleIdx >= 0 && bundleMix > EDGE_BUNDLE_BADGE_MIX)
+    ) {
+      continue;
+    }
+    const mid = evalCubicBezier(
+      s.roofX,
+      s.roofY,
+      roofSpline.c1x,
+      roofSpline.c1y,
+      roofSpline.c2x,
+      roofSpline.c2y,
+      tNode.roofX,
+      tNode.roofY,
+      0.5,
+    );
+    const midWeight =
+      fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
+    const pillAlpha =
+      Math.min(1.0, (smoothHighlight - EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD) * 2.1) *
+      edgeTemporalPresence *
+      midWeight;
+    if (pillAlpha <= 0.02) continue;
+    reusableRelLabelCandidates3d.push({
+      x: mid.x,
+      y: mid.y,
+      relation: e.relation,
+      isNeg,
+      isWhatIf,
+      wiTextHex: wiEdgeToken?.textHex,
+      alpha: pillAlpha,
+      priority: item.drawRank,
+      orderIdx: edgeIdx,
+    });
+  }
+  const laidOutRelLabels = selectNonOverlappingEdgeRelationLabels(ctx, reusableRelLabelCandidates3d, {
+    zoom: wb.zoom,
+    lang: wb.currentLang,
+    themeColors,
+    occupiedRects: laidOutBadges.map((b) => b.layout),
+  });
+
   const glRuntime = getActiveCanvasGlRuntime();
   const gl = glRuntime?.getGlContext() ?? null;
   if (gl) {
     reusableGlEdges3d.length = 0;
     sharedCanvasCardPass2D.clearQueue();
     sharedCanvasGlyphPass.clearQueue();
-    sharedCanvasTextAtlas.beginFrame();
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    const zoomBucket = resolveTextZoomBucket(wb.zoom, dpr);
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
     for (let i = 0; i < preparedEdges3d.length; i++) {
@@ -844,64 +1006,13 @@ export function drawSandboxEdges3D(
         show3dTerminals: hasHighlightExtras,
         terminalRadius: 1.6 + smoothHighlight * 0.75,
       });
-
-      if (hasHighlightExtras && smoothHighlight > 0.56) {
-        const mid = evalCubicBezier(
-          startX,
-          startY,
-          roofSpline.c1x,
-          roofSpline.c1y,
-          roofSpline.c2x,
-          roofSpline.c2y,
-          endX,
-          endY,
-          0.5,
-        );
-        const relLabel = isNeg
-          ? `! ${e.relation}`
-          : wiEdgeToken
-            ? `⑂ ${e.relation}`
-            : e.relation;
-        const midWeight =
-          fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
-        const pillAlpha =
-          Math.min(0.95, (smoothHighlight - 0.56) * 2.2) * edgeTemporalPresence * midWeight;
-        const relFont = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-        ctx.font = relFont;
-        const tw = ctx.measureText(relLabel).width + 10;
-        sharedCanvasCardPass2D.enqueueBox({
-          wx: mid.x - tw * 0.5,
-          wy: mid.y - 7,
-          ww: tw,
-          wh: 14,
-          radius: 4,
-          fillColor: "rgba(10, 14, 26, 0.90)",
-          borderColor: edgeColors.midHex,
-          borderWidth: 0.95,
-          alpha: pillAlpha,
-        });
-        const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
-          text: relLabel,
-          font: relFont,
-          fontSizePx: 8.5,
-          maxWidth: Math.max(24, tw),
-          maxLines: 1,
-          bucket: zoomBucket,
-        });
-        sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-          x: mid.x - tw * 0.5 + 5,
-          y: mid.y - 4.2,
-          w: lookup.logicalW,
-          h: lookup.logicalH,
-          lookup,
-          primaryColor: isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#F1F5F9",
-          primaryAlpha: pillAlpha,
-        });
-      }
     }
 
-    if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
-      enqueueEdgeBundleBadgesGl(gl, ctx, edgeRoutes.bundleBadges, zoomBucket);
+    if (laidOutRelLabels.length > 0) {
+      enqueueEdgeRelationLabelsGl(gl, ctx, laidOutRelLabels, wb.zoom, dpr, themeColors);
+    }
+    if (laidOutBadges.length > 0) {
+      enqueueEdgeBundleBadgesGl(gl, ctx, laidOutBadges, wb.zoom, { frame, zoom: wb.zoom, dpr });
     }
     const pixelWidth = glRuntime!.mainCanvas.width || 1280;
     const pixelHeight = glRuntime!.mainCanvas.height || 800;
@@ -1185,41 +1296,6 @@ export function drawSandboxEdges3D(
         );
         ctx.stroke();
       }
-
-      if (smoothHighlight > 0.56) {
-        const mid = evalCubicBezier(
-          startX,
-          startY,
-          roofSpline.c1x,
-          roofSpline.c1y,
-          roofSpline.c2x,
-          roofSpline.c2y,
-          endX,
-          endY,
-          0.5,
-        );
-        const relLabel = isNeg
-          ? `! ${e.relation}`
-          : wiEdgeToken
-            ? `⑂ ${e.relation}`
-            : e.relation;
-        const midWeight =
-          fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
-        ctx.save();
-        ctx.globalAlpha =
-          Math.min(0.95, (smoothHighlight - 0.56) * 2.2) * edgeTemporalPresence * midWeight;
-        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-        const tw = ctx.measureText(relLabel).width + 10;
-        ctx.fillStyle = "rgba(10, 14, 26, 0.90)";
-        ctx.strokeStyle = pipeColor;
-        ctx.lineWidth = 0.95;
-        drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7, tw, 14, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#F1F5F9";
-        ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 2.8);
-        ctx.restore();
-      }
     }
 
     // Pass 4a: `packet` edge style, square data packets marching along highlighted wires
@@ -1308,7 +1384,10 @@ export function drawSandboxEdges3D(
 
     ctx.restore();
   }
-  if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
-    drawEdgeBundleBadgesCpu(ctx, edgeRoutes.bundleBadges);
+  if (laidOutRelLabels.length > 0) {
+    drawEdgeRelationLabelsCpu(ctx, laidOutRelLabels, themeColors);
+  }
+  if (laidOutBadges.length > 0) {
+    drawEdgeBundleBadgesCpu(ctx, laidOutBadges, { frame, zoom: wb.zoom });
   }
 }

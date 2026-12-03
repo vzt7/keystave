@@ -4,6 +4,7 @@ import { cleanNodeIdOf, hideCanvasHoverTooltip, showCanvasHoverTooltip } from ".
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import { leftSidebarVisibleWidth } from "../../drawer/drawerMetrics.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
+import { formatEdgeBundleTooltip } from "../edgeBundleBadges.ts";
 import {
   type CachedCanvasRect,
   getCachedCanvasBoundingRect,
@@ -13,11 +14,13 @@ import {
   hitTestCardEntityChip,
   hitTestCardRelation,
   hitTestCardTooltip,
+  hitTestEdgeBundleBadge,
   hitTestPluginChip,
   hitTestSourceChip,
   hitTestSwimlaneHeader,
   hitTestTerritoryHeader,
   hitTestWhatIfChip,
+  resolveBundleDocumentTitle,
 } from "./canvasHitTests.ts";
 import type { CanvasPointerState } from "./pointerState.ts";
 
@@ -51,6 +54,18 @@ export function syncCanvasHoverTooltip(
   }
   wb.hoveredCardTooltipKey = null;
   if (!wb.hoveredNodeId) {
+    const hitBundle = hitTestEdgeBundleBadge(worldMouseX, worldMouseY);
+    if (hitBundle) {
+      const tipText = formatEdgeBundleTooltip({
+        docA: resolveBundleDocumentTitle(hitBundle.caseA),
+        docB: resolveBundleDocumentTitle(hitBundle.caseB),
+        count: hitBundle.count,
+        relationCounts: hitBundle.relationCounts,
+        lang: wb.currentLang,
+      });
+      showCanvasHoverTooltip(canvas, tipText, pointer.lastClientX, pointer.lastClientY);
+      return;
+    }
     const hitSwimlaneHdr = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
     if (hitSwimlaneHdr?.titleTruncated && hitSwimlaneHdr.title) {
       showCanvasHoverTooltip(canvas, hitSwimlaneHdr.title, pointer.lastClientX, pointer.lastClientY);
@@ -449,15 +464,23 @@ export function wireCanvasMouseMove(
       wb.pluginHost.emitNodeHover(hovNode);
     }
 
+    const hitEdgeBundle = foundHover ? null : hitTestEdgeBundleBadge(worldMouseX, worldMouseY);
+    wb.hoveredEdgeBundleKey = hitEdgeBundle ? hitEdgeBundle.key : null;
+
     // Track hovered swimlane header and document territory so their background & header highlight smoothly on focus
-    const hitSwimlaneHdr = foundHover ? null : hitTestSwimlaneHeader(worldMouseX, worldMouseY);
+    const hitSwimlaneHdr =
+      foundHover || hitEdgeBundle ? null : hitTestSwimlaneHeader(worldMouseX, worldMouseY);
     wb.hoveredSwimlaneHeaderKey = hitSwimlaneHdr ? hitSwimlaneHdr.key : null;
 
     let foundTerritory: string | null = null;
     let foundTerritoryHeader: string | null = null;
     const hitHeaderTb =
-      foundHover || hitSwimlaneHdr ? null : hitTestTerritoryHeader(worldMouseX, worldMouseY);
-    if (hitSwimlaneHdr) {
+      foundHover || hitEdgeBundle || hitSwimlaneHdr
+        ? null
+        : hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (hitEdgeBundle) {
+      foundTerritory = null;
+    } else if (hitSwimlaneHdr) {
       foundTerritory = hitSwimlaneHdr.case_id;
     } else if (hitHeaderTb) {
       foundTerritory = hitHeaderTb.case_id;

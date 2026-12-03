@@ -1,5 +1,7 @@
 // Node/edge structural weights, edge highlight profiles and endpoint colors.
-import type { EdgeIntensityMode } from "../core/types.ts";
+import { I18N_EN } from "../core/i18nEn.ts";
+import { I18N_ZH } from "../core/i18nZh.ts";
+import type { EdgeIntensityMode, LangCode } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import { evalCubicBezier, lerpHexColor } from "./drawPrimitives.ts";
 
@@ -304,6 +306,8 @@ export interface CanvasEdgeHighlightProfileInput {
   isTargetSelected: boolean;
   isSourceHovered: boolean;
   isTargetHovered: boolean;
+  /** True while the pointer hovers this edge's cross-document bundle count badge. */
+  isBundleHovered?: boolean;
   hasActiveSpotlight: boolean;
   sourceInSpotlight: boolean;
   targetInSpotlight: boolean;
@@ -514,6 +518,40 @@ export function drawEdgeRelationMarkCpu(
   ctx.restore();
 }
 
+const CANONICAL_EDGE_RELATION_SET = new Set<string>([
+  "causes",
+  "supports",
+  "depends_on",
+  "links",
+  "falsifies",
+  "supersedes",
+]);
+
+/**
+ * Formats a localized canvas edge relation label from its SQL/AST keyword (`CAUSES`, `DEPENDS_ON`, ...).
+ * Canonical relations resolve through `legend.edge.*` (Chinese nouns/verbs as-is, lowercase English),
+ * while unknown custom relations fall back to human-spaced lowercase words.
+ */
+export function formatEdgeRelationDisplayLabel(
+  relation: string | null | undefined,
+  lang: LangCode,
+  opts?: { isNeg?: boolean; isWhatIf?: boolean },
+): string {
+  const raw = typeof relation === "string" ? relation.trim() : "";
+  const key = raw.toLowerCase();
+  let base: string;
+  if (CANONICAL_EDGE_RELATION_SET.has(key)) {
+    const dict = lang === "en" ? I18N_EN : I18N_ZH;
+    const translated = dict[`legend.edge.${key}`] ?? key.replace(/_/g, " ");
+    base = lang === "en" ? translated.toLowerCase() : translated;
+  } else {
+    base = key ? key.replace(/_/g, " ") : lang === "en" ? "links" : "关联";
+  }
+  if (opts?.isNeg) return `! ${base}`;
+  if (opts?.isWhatIf) return `⑂ ${base}`;
+  return base;
+}
+
 /** The line style of a relation (`CAUSES`, `falsifies`, ...); an unknown relation draws like `causes`. */
 export function resolveEdgeRelationStyle(relation: string | null | undefined): EdgeRelationStyle {
   const key = relation ?? "";
@@ -553,6 +591,7 @@ export function evaluateCanvasEdgeHighlightProfile(
     (input.isSourceSelected || input.isTargetSelected);
   const isDirectHovered =
     !input.isDimmedOtherDoc && (input.isSourceHovered || input.isTargetHovered);
+  const isBundleHovered = !input.isDimmedOtherDoc && Boolean(input.isBundleHovered);
   const bothInSpotlight = input.sourceInSpotlight && input.targetInSpotlight;
   const anyInSpotlight = input.sourceInSpotlight || input.targetInSpotlight;
 
@@ -560,7 +599,7 @@ export function evaluateCanvasEdgeHighlightProfile(
   const tSpot = Math.max(0, Math.min(1, input.targetSpotMix));
   const edgeIncidentSpotMix = input.isDimmedOtherDoc
     ? 0.0
-    : Math.max(sSpot, tSpot, isDirectHovered ? 0.72 : 0.0);
+    : Math.max(sSpot, tSpot, isBundleHovered ? 0.92 : isDirectHovered ? 0.72 : 0.0);
 
   const edgeTemporalPresence =
     Math.min(input.sourceTemporalPresence, input.targetTemporalPresence) *
@@ -572,6 +611,8 @@ export function evaluateCanvasEdgeHighlightProfile(
   let baseTargetHighlight: number;
   if (input.isDimmedOtherDoc) {
     baseTargetHighlight = 0.0;
+  } else if (isBundleHovered) {
+    baseTargetHighlight = (is3d ? 0.80 : 0.78) + input.backboneWeight * 0.12;
   } else if (input.hasSelection) {
     if (isDirectSelected) {
       baseTargetHighlight = isBothSelected || input.selectedCount <= 1 ? 1.0 : 0.90;
@@ -610,6 +651,8 @@ export function evaluateCanvasEdgeHighlightProfile(
   let baseTargetParticle: number;
   if (input.isDimmedOtherDoc) {
     baseTargetParticle = 0.0;
+  } else if (isBundleHovered) {
+    baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : is3d ? 0.78 : 0.76;
   } else if (input.hasSelection) {
     if (isDirectSelected) {
       baseTargetParticle =
@@ -667,10 +710,14 @@ export function evaluateCanvasEdgeHighlightProfile(
 
   const effectiveSourceEmph = input.isDimmedOtherDoc
     ? 0.0
-    : input.sourceEmphMix * Math.max(sSpot, input.isSourceHovered ? 0.85 : 0.0);
+    : isBundleHovered
+      ? Math.max(0.9, input.sourceEmphMix)
+      : input.sourceEmphMix * Math.max(sSpot, input.isSourceHovered ? 0.85 : 0.0);
   const effectiveTargetEmph = input.isDimmedOtherDoc
     ? 0.0
-    : input.targetEmphMix * Math.max(tSpot, input.isTargetHovered ? 0.85 : 0.0);
+    : isBundleHovered
+      ? Math.max(0.9, input.targetEmphMix)
+      : input.targetEmphMix * Math.max(tSpot, input.isTargetHovered ? 0.85 : 0.0);
 
   const fadeProfile = computeEdgeEndpointFadeProfile({
     sourceEmphMix: effectiveSourceEmph,
@@ -687,15 +734,17 @@ export function evaluateCanvasEdgeHighlightProfile(
       ? 300
       : isDirectSelected
         ? 220
-        : isDirectHovered
-          ? 150
-          : bothInSpotlight
-            ? 120
-            : anyInSpotlight
-              ? 90
-              : input.isDimmedOtherDoc
-                ? 0
-                : 20) +
+        : isBundleHovered
+          ? 165
+          : isDirectHovered
+            ? 150
+            : bothInSpotlight
+              ? 120
+              : anyInSpotlight
+                ? 90
+                : input.isDimmedOtherDoc
+                  ? 0
+                  : 20) +
     smoothHighlight * 10;
 
   return {

@@ -1,6 +1,7 @@
-// Cross-document edge bundles (`docs/standards/frontend-and-canvas.md` §3.4). Positive mainline edges between
+// Cross-document edge bundles (`docs/standards/frontend-and-canvas.md` §3.3). Positive mainline edges between
 // the same two documents share one trunk at rest, with a count badge on it, and fan out to their own
-// nodes near the ends; an edge leaves the trunk for its own route while either end is in focus.
+// nodes near the ends; an edge leaves the trunk for its own route while either end is in focus or while its
+// bundle badge is hovered.
 // The 2D and 3D edge passes route each edge as usual and then bend its control points onto the trunk,
 // so the Worker routes and the route memos never see a bundle.
 import type { EdgeIntensityMode } from "../core/types.ts";
@@ -43,6 +44,13 @@ export interface EdgeBundle {
   caseB: string;
   /** The members' `orderIdx` in the scene's edge list. */
   members: readonly number[];
+}
+
+/** Canonical stable key for an unordered cross-document bundle pair. */
+export function edgeBundleKey(bundle: Pick<EdgeBundle, "caseA" | "caseB">): string {
+  return bundle.caseA < bundle.caseB
+    ? `${bundle.caseA}${KEY_SEPARATOR}${bundle.caseB}`
+    : `${bundle.caseB}${KEY_SEPARATOR}${bundle.caseA}`;
 }
 
 /**
@@ -313,6 +321,21 @@ export interface EdgeBundleBadge {
   y: number;
   count: number;
   alpha: number;
+  /** Index into `SceneStatic.edgeBundles` (set by `collectEdgeBundleBadges`). */
+  bundleIdx?: number;
+  /** True while the pointer hovers this badge (badge stays anchored while members fan out). */
+  isHovered?: boolean;
+  /** True when every visible member of the bundle sits outside the active document scope. */
+  isDimmed?: boolean;
+}
+
+export interface CollectEdgeBundleBadgesOptions {
+  /** Bundle index currently hovered by the pointer (`-1` or `undefined` when none). */
+  hoveredBundleIdx?: number;
+  /** World-space anchor holding the hovered badge steady while its members peel out. */
+  hoveredAnchor?: { readonly x: number; readonly y: number } | null;
+  /** Fallback world-space trunk midpoints indexed by `bundleIdx`. */
+  fallbackAnchors?: ReadonlyArray<{ readonly x: number; readonly y: number } | undefined>;
 }
 
 /** Per-frame tallies behind the badges: module-level in each edge pass and reused. */
@@ -391,17 +414,45 @@ export function resolveEdgeBundleBadgeAlpha(maxMidAlpha: number, allDimmed: bool
  * Writes one badge per bundle that still has `EDGE_BUNDLE_MIN_SIZE` resting members and at least one
  * of them on screen into `out` (reusing its objects): the count is the present members minus those that
  * left the trunk, the position the mean of the visible resting members' midpoints.
+ * A hovered bundle badge stays anchored at its trunk position while its members fan out.
  */
 export function collectEdgeBundleBadges(
   frame: EdgeBundleFrame,
   trunks: ReadonlyArray<EdgeBundleTrunk>,
   out: EdgeBundleBadge[],
+  options?: CollectEdgeBundleBadgesOptions,
 ): EdgeBundleBadge[] {
+  const hoveredIdx = options?.hoveredBundleIdx ?? -1;
   let n = 0;
   for (let idx = 0; idx < frame.size; idx++) {
-    const samples = frame.samples[idx]!;
     const trunk = trunks[idx];
-    if (samples === 0 || !trunk) continue;
+    if (!trunk) continue;
+    const isHovered = idx === hoveredIdx;
+    const samples = frame.samples[idx]!;
+    if (isHovered) {
+      if (trunk.count < EDGE_BUNDLE_MIN_SIZE || trunk.strength <= 1e-3) continue;
+      const anchor =
+        options?.hoveredAnchor ??
+        (samples > 0
+          ? { x: frame.sumX[idx]! / samples, y: frame.sumY[idx]! / samples }
+          : options?.fallbackAnchors?.[idx]);
+      if (!anchor) continue;
+      let badge = out[n];
+      if (!badge) {
+        badge = { x: 0, y: 0, count: 0, alpha: 0 };
+        out[n] = badge;
+      }
+      badge.x = anchor.x;
+      badge.y = anchor.y;
+      badge.count = trunk.count;
+      badge.alpha = 0.96;
+      badge.bundleIdx = idx;
+      badge.isHovered = true;
+      badge.isDimmed = false;
+      n += 1;
+      continue;
+    }
+    if (samples === 0) continue;
     const count = trunk.count - frame.peeled[idx]!;
     if (count < EDGE_BUNDLE_MIN_SIZE) continue;
     let badge = out[n];
@@ -413,6 +464,9 @@ export function collectEdgeBundleBadges(
     badge.y = frame.sumY[idx]! / samples;
     badge.count = count;
     badge.alpha = resolveEdgeBundleBadgeAlpha(frame.maxMidAlpha[idx]!, frame.anyLit[idx] === 0);
+    badge.bundleIdx = idx;
+    badge.isHovered = false;
+    badge.isDimmed = frame.anyLit[idx] === 0;
     n += 1;
   }
   out.length = n;

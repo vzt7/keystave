@@ -5,8 +5,19 @@ import type { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { AdaptiveEdgePortPair2D } from "../../layout/layoutTypes.ts";
 import type { CardObstacleBox2D } from "../canvasTypes.ts";
-import { drawRoundedRect, evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
-import { drawEdgeBundleBadgesCpu, enqueueEdgeBundleBadgesGl } from "../edgeBundleBadges.ts";
+import { evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
+import {
+  buildEdgeBundleBadgeHitBoxes,
+  drawEdgeBundleBadgesCpu,
+  drawEdgeRelationLabelsCpu,
+  EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD,
+  type EdgeRelationLabelInput,
+  enqueueEdgeBundleBadgesGl,
+  enqueueEdgeRelationLabelsGl,
+  layoutEdgeBundleBadges,
+  resolveEdgePillThemeColors,
+  selectNonOverlappingEdgeRelationLabels,
+} from "../edgeBundleBadges.ts";
 import {
   addEdgeBundleEnds,
   applyEdgeBundlePortReach2D,
@@ -19,6 +30,7 @@ import {
   EDGE_BUNDLE_BADGE_MIX,
   type EdgeBundleBadge,
   type EdgeBundleTrunk,
+  edgeBundleKey,
   finalizeEdgeBundleTrunk,
   isEdgeBundleFocus,
   noteEdgeBundleMember,
@@ -58,7 +70,6 @@ import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
-import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "../gl/textAtlas.ts";
 import { cardObstacleBounds2D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import {
@@ -88,6 +99,7 @@ let reusableInFanOffsetByEdgeIdx = new Float32Array(0);
 let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
 let lastGeometryDigest2d = 0;
 const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
+const reusableRelLabelCandidates2d: EdgeRelationLabelInput[] = [];
 const reusableBundleTrunks2D: EdgeBundleTrunk[] = [];
 const reusableBundleFrame2D = createEdgeBundleFrame();
 const reusableBundleControls2D = createEdgeBundleControls();
@@ -142,7 +154,8 @@ export function routeWorkflowEdges2D(
   const cardObstacleByMappedIdx = reusableCardObstacleByMappedIdx;
   const resolvedPortPairByEdgeIdx = reusableResolvedPortPairByEdgeIdx;
 
-  if (lastSceneStatic2d !== sceneStatic || lastGeometryDigest2d !== geometryDigest2d) {
+  const geometryChanged2d = lastSceneStatic2d !== sceneStatic || lastGeometryDigest2d !== geometryDigest2d;
+  if (geometryChanged2d) {
     lastSceneStatic2d = sceneStatic;
     lastGeometryDigest2d = geometryDigest2d;
 
@@ -287,7 +300,17 @@ export function routeWorkflowEdges2D(
       finalizeEdgeBundleTrunk(trunk);
     }
   }
-  const bundleFrame = beginEdgeBundleFrame(reusableBundleFrame2D, sceneStatic.edgeBundles.length);
+  const edgeBundles2d = sceneStatic.edgeBundles;
+  let hoveredBundleIdx2d = -1;
+  if (wb.hoveredEdgeBundleKey !== null) {
+    for (let i = 0; i < edgeBundles2d.length; i++) {
+      if (edgeBundleKey(edgeBundles2d[i]!) === wb.hoveredEdgeBundleKey) {
+        hoveredBundleIdx2d = i;
+        break;
+      }
+    }
+  }
+  const bundleFrame = beginEdgeBundleFrame(reusableBundleFrame2D, edgeBundles2d.length);
   const outFanOffsetByEdgeIdx = reusableOutFanOffsetByEdgeIdx;
   const inFanOffsetByEdgeIdx = reusableInFanOffsetByEdgeIdx;
 
@@ -386,12 +409,16 @@ export function routeWorkflowEdges2D(
     const tx = portPair ? portPair.tx : tNode.inPortX;
     const ty = portPair ? portPair.ty : tNode.inPortY;
 
+    const bundleIdx = edgeMeta.bundleIdx;
+    const isBundleHovered = bundleIdx >= 0 && bundleIdx === hoveredBundleIdx2d && !touchesOtherDoc;
+
     const prevHighlight = anim2d.highlight;
     const preForceKeep =
       isSourceSelected ||
       isTargetSelected ||
       isSourceHovered ||
       isTargetHovered ||
+      isBundleHovered ||
       (Boolean(spotlightSet) && (s.inSpotlight || tNode.inSpotlight)) ||
       (prevHighlight !== undefined && prevHighlight > 0.56);
     if (!preForceKeep) {
@@ -437,6 +464,7 @@ export function routeWorkflowEdges2D(
       isTargetSelected,
       isSourceHovered,
       isTargetHovered,
+      isBundleHovered,
       hasActiveSpotlight: Boolean(spotlightSet),
       sourceInSpotlight: s.inSpotlight,
       targetInSpotlight: tNode.inSpotlight,
@@ -468,14 +496,13 @@ export function routeWorkflowEdges2D(
       wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
     }
 
-    const bundleIdx = edgeMeta.bundleIdx;
     let bundleMix = 0;
     if (bundleIdx >= 0) {
       bundleMix = stepEdgeBundleMix(
         anim2d.bundleMix,
         resolveEdgeBundleTargetMix(
           reusableBundleTrunks2D[bundleIdx]?.strength ?? 0,
-          isEdgeBundleFocus(edgeProfile, Boolean(spotlightSet)),
+          isBundleHovered || isEdgeBundleFocus(edgeProfile, Boolean(spotlightSet)),
           wb.activeEdgeIntensity,
         ),
       );
@@ -486,6 +513,7 @@ export function routeWorkflowEdges2D(
     const isEdgeHighlighted =
       edgeProfile.isDirectSelected ||
       edgeProfile.isDirectHovered ||
+      isBundleHovered ||
       (Boolean(spotlightSet) && edgeProfile.anyInSpotlight) ||
       edgeProfile.smoothHighlight > 0.56;
 
@@ -806,15 +834,48 @@ export function routeWorkflowEdges2D(
       item.touchesOtherDoc,
     );
   }
-  const bundleBadges = collectEdgeBundleBadges(bundleFrame, reusableBundleTrunks2D, reusableBundleBadges2D);
+  let hoveredAnchor2d: { x: number; y: number } | null = null;
+  if (hoveredBundleIdx2d >= 0 && !geometryChanged2d && wb.hoveredEdgeBundleKey !== null) {
+    const prevHit = wb.renderedEdgeBundleBadgeHitBoxes.find(
+      (b) => b.key === wb.hoveredEdgeBundleKey,
+    );
+    if (prevHit) {
+      hoveredAnchor2d = { x: prevHit.cx, y: prevHit.cy };
+    }
+  }
+  const hoveredFallback2d =
+    hoveredBundleIdx2d >= 0
+      ? (() => {
+          const trunk = reusableBundleTrunks2D[hoveredBundleIdx2d];
+          return trunk
+            ? { x: (trunk.ax + trunk.bx) * 0.5, y: (trunk.ay + trunk.by) * 0.5 }
+            : undefined;
+        })()
+      : undefined;
+  const bundleBadges = collectEdgeBundleBadges(
+    bundleFrame,
+    reusableBundleTrunks2D,
+    reusableBundleBadges2D,
+    hoveredBundleIdx2d >= 0
+      ? {
+          hoveredBundleIdx: hoveredBundleIdx2d,
+          hoveredAnchor: hoveredAnchor2d,
+          fallbackAnchors: hoveredFallback2d
+            ? Object.assign([], { [hoveredBundleIdx2d]: hoveredFallback2d })
+            : undefined,
+        }
+      : undefined,
+  );
 
   return {
     bundleBadges,
     inFanOffsetByEdgeIdx,
     outFanOffsetByEdgeIdx,
+    placedNodesByMappedIdx,
     preparedEdges2d,
     resolvedPortPairByEdgeIdx,
     sceneCardObstacles2D,
+    sceneStatic,
     viewRect2d,
   };
 }
@@ -830,10 +891,102 @@ export function drawWorkflowEdges2D(
   edgeRoutes: WorkflowEdgeRoutes2D,
 ) {
   const { preparedEdges2d } = edgeRoutes;
+  const showBundleBadges = resolveEdgeLodTier(wb.zoom) !== "minimal";
+  if (!showBundleBadges && wb.hoveredEdgeBundleKey !== null) {
+    wb.hoveredEdgeBundleKey = null;
+  }
+  const themeColors = resolveEdgePillThemeColors(frame);
+  const laidOutBadges = showBundleBadges
+    ? layoutEdgeBundleBadges(ctx, edgeRoutes.bundleBadges, wb.zoom)
+    : [];
+  const { edgeSourceNodeIdx, edgeTargetNodeIdx } = edgeRoutes.sceneStatic.activeModeStatic;
+  const staticEdges = edgeRoutes.sceneStatic.staticEdges;
+  wb.renderedEdgeBundleBadgeHitBoxes = showBundleBadges
+    ? buildEdgeBundleBadgeHitBoxes(
+        laidOutBadges,
+        edgeRoutes.sceneStatic.edgeBundles,
+        (orderIdx) => {
+          const meta = staticEdges[orderIdx];
+          if (!meta) return null;
+          const s = edgeRoutes.placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]!];
+          const tNode = edgeRoutes.placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]!];
+          return {
+            sClean: meta.sClean,
+            tClean: meta.tClean,
+            relation: meta.edge.relation,
+            isPresent: Boolean(
+              s && tNode && s.temporalPresence >= 0.15 && tNode.temporalPresence >= 0.15,
+            ),
+          };
+        },
+      )
+    : [];
+
+  reusableRelLabelCandidates2d.length = 0;
+  for (let i = 0; i < preparedEdges2d.length; i++) {
+    const item = preparedEdges2d[i]!;
+    const {
+      e,
+      sx,
+      sy,
+      tx,
+      ty,
+      c1x,
+      c1y,
+      c2x,
+      c2y,
+      isNeg,
+      isWhatIf,
+      wiEdgeToken,
+      edgeProfile,
+      isEdgeHighlighted,
+      bundleIdx,
+      bundleMix,
+      orderIdx,
+    } = item;
+    const { smoothHighlight, edgeTemporalPresence, fadeProfile } = edgeProfile;
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+    if (
+      edgeLodTier === "minimal" ||
+      smoothHighlight <= EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD ||
+      edgeTemporalPresence <= 0.15 ||
+      (bundleIdx >= 0 && bundleMix > EDGE_BUNDLE_BADGE_MIX)
+    ) {
+      continue;
+    }
+    const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
+    const midWeight =
+      fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
+    const pillAlpha =
+      Math.min(1.0, (smoothHighlight - EDGE_REL_LABEL_HIGHLIGHT_THRESHOLD) * 2.1) *
+      edgeTemporalPresence *
+      midWeight;
+    if (pillAlpha <= 0.02) continue;
+    reusableRelLabelCandidates2d.push({
+      x: mid.x,
+      y: mid.y,
+      relation: e.relation,
+      isNeg,
+      isWhatIf,
+      wiTextHex: wiEdgeToken?.textHex,
+      alpha: pillAlpha,
+      priority: item.drawRank,
+      orderIdx,
+    });
+  }
+  const laidOutRelLabels = selectNonOverlappingEdgeRelationLabels(ctx, reusableRelLabelCandidates2d, {
+    zoom: wb.zoom,
+    lang: wb.currentLang,
+    themeColors,
+    occupiedRects: laidOutBadges.map((b) => b.layout),
+  });
+
   const glRuntime = getActiveCanvasGlRuntime();
   const gl = glRuntime?.getGlContext() ?? null;
   if (gl) {
     reusableGlEdges2d.length = 0;
+    sharedCanvasCardPass2D.clearQueue();
+    sharedCanvasGlyphPass.clearQueue();
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
     for (let i = 0; i < preparedEdges2d.length; i++) {
@@ -955,61 +1108,14 @@ export function drawWorkflowEdges2D(
         show3dTerminals: false,
         terminalRadius: 0,
       });
-
-      if (
-        edgeLodTier !== "minimal" &&
-        smoothHighlight > 0.52 &&
-        edgeTemporalPresence > 0.15
-      ) {
-        const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
-        const relLabel = isNeg
-          ? `! ${e.relation}`
-          : wiEdgeToken
-            ? `⑂ ${e.relation}`
-            : e.relation;
-        const midWeight =
-          fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
-        const pillAlpha =
-          Math.min(1.0, (smoothHighlight - 0.52) * 2.1) * edgeTemporalPresence * midWeight;
-        const relFont = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-        ctx.font = relFont;
-        const tw = ctx.measureText(relLabel).width + 10;
-        const dprForRel = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-        const bucket = resolveTextZoomBucket(wb.zoom, dprForRel);
-        sharedCanvasCardPass2D.enqueueBox({
-          wx: mid.x - tw * 0.5,
-          wy: mid.y - 7.5,
-          ww: tw,
-          wh: 15,
-          radius: 4,
-          fillColor: "#0D0D12",
-          borderColor: edgeColors.midHex,
-          borderWidth: 1,
-          alpha: pillAlpha,
-        });
-        const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
-          text: relLabel,
-          font: relFont,
-          fontSizePx: 9.5,
-          maxWidth: Math.max(24, tw),
-          maxLines: 1,
-          bucket,
-        });
-        sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-          x: mid.x - tw * 0.5 + 5 - 1,
-          y: mid.y + 3 - 9.5,
-          w: lookup.logicalW,
-          h: lookup.logicalH,
-          lookup,
-          primaryColor: isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#E4E4E7",
-          primaryAlpha: pillAlpha,
-        });
-      }
     }
 
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
-      enqueueEdgeBundleBadgesGl(gl, ctx, edgeRoutes.bundleBadges, resolveTextZoomBucket(wb.zoom, dpr));
+    if (laidOutRelLabels.length > 0) {
+      enqueueEdgeRelationLabelsGl(gl, ctx, laidOutRelLabels, wb.zoom, dpr, themeColors);
+    }
+    if (laidOutBadges.length > 0) {
+      enqueueEdgeBundleBadgesGl(gl, ctx, laidOutBadges, wb.zoom, { frame, zoom: wb.zoom, dpr });
     }
     const pxW = glRuntime!.mainCanvas.width || 1280;
     const pxH = glRuntime!.mainCanvas.height || 800;
@@ -1283,34 +1389,12 @@ export function drawWorkflowEdges2D(
       }
     }
 
-    if (smoothHighlight > 0.52 && edgeTemporalPresence > 0.15) {
-      const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
-      const relLabel = isNeg
-        ? `! ${e.relation}`
-        : wiEdgeToken
-          ? `⑂ ${e.relation}`
-          : e.relation;
-      const midWeight =
-        fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
-      ctx.save();
-      ctx.globalAlpha =
-        Math.min(1.0, (smoothHighlight - 0.52) * 2.1) * edgeTemporalPresence * midWeight;
-      ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-      const tw = ctx.measureText(relLabel).width + 10;
-      ctx.fillStyle = "#0D0D12";
-      ctx.strokeStyle = wireColor;
-      ctx.lineWidth = 1;
-      drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7.5, tw, 15, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#E4E4E7";
-      ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 3);
-      ctx.restore();
-    }
     ctx.restore();
   }
-  if (resolveEdgeLodTier(wb.zoom) !== "minimal") {
-    drawEdgeBundleBadgesCpu(ctx, edgeRoutes.bundleBadges);
+  if (laidOutRelLabels.length > 0) {
+    drawEdgeRelationLabelsCpu(ctx, laidOutRelLabels, themeColors);
+  }
+  if (laidOutBadges.length > 0) {
+    drawEdgeBundleBadgesCpu(ctx, laidOutBadges, { frame, zoom: wb.zoom });
   }
 }

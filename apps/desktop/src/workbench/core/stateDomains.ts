@@ -75,6 +75,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "hoveredCardRelationKey",
     "hoveredCardEntityChipKey",
     "hoveredCardTooltipKey",
+    "hoveredEdgeBundleKey",
     "nodeHoverLiftMap",
     "nodeSpotlightMixMap",
     "nodeEmphasisMixMap",
@@ -115,6 +116,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "renderedCardRelationHitBoxes",
     "renderedCardEntityHitBoxes",
     "renderedCardTooltipHitBoxes",
+    "renderedEdgeBundleBadgeHitBoxes",
     "renderedSwimlaneHeaderHitBoxes",
     "renderedTerritoryHitBoxes",
     "canonicalSpatialLayoutCache",
@@ -239,6 +241,7 @@ export interface CanvasFrameHoverSlice {
   hoveredCardRelationKey: string | null;
   hoveredCardEntityChipKey: string | null;
   hoveredCardTooltipKey: string | null;
+  hoveredEdgeBundleKey: string | null;
 }
 
 /** Clears transient canvas pointer hover targets (accepts either `wb` or `wb.canvasFrame`). */
@@ -254,6 +257,7 @@ export function resetCanvasFrameHoverState(slice: CanvasFrameHoverSlice): void {
   slice.hoveredCardRelationKey = null;
   slice.hoveredCardEntityChipKey = null;
   slice.hoveredCardTooltipKey = null;
+  slice.hoveredEdgeBundleKey = null;
 }
 
 export interface EditorDocumentSlice {

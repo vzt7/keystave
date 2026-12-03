@@ -44,6 +44,7 @@ export function startDioramaAndBoardLoop() {
         wb.hoveredPluginChipKey !== null ||
         wb.hoveredCardRelationKey !== null ||
         wb.hoveredCardEntityChipKey !== null,
+      isHoveringEdgeBundleBadge: wb.hoveredEdgeBundleKey !== null,
       isHoveringTerritoryHeader: wb.hoveredTerritoryHeaderId !== null,
       isHoveringSwimlaneHeader: wb.hoveredSwimlaneHeaderKey !== null,
       isHoveringNode: wb.hoveredNodeId !== null,

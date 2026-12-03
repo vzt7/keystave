@@ -53,6 +53,7 @@ export function clearRenderedCanvasHitBoxes() {
   wb.renderedCardRelationHitBoxes.length = 0;
   wb.renderedCardEntityHitBoxes.length = 0;
   wb.renderedCardTooltipHitBoxes.length = 0;
+  wb.renderedEdgeBundleBadgeHitBoxes.length = 0;
   wb.renderedSwimlaneHeaderHitBoxes.length = 0;
   wb.renderedTerritoryHitBoxes.length = 0;
 }

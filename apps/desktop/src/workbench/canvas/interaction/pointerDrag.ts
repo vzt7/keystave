@@ -9,6 +9,7 @@ import {
   collectSwimlaneDragSnapshot,
   collectTerritoryCustomNodeSnapshot,
   hitTestCardRelation,
+  hitTestEdgeBundleBadge,
   hitTestPluginChip,
   hitTestSourceChip,
   hitTestSwimlaneHeader,
@@ -114,6 +115,13 @@ export function wireCanvasMouseDown(
         }
       }
 
+      // Clicking a cross-document edge bundle count badge acts as a direct button click rather than starting a pan
+      if (hitTestEdgeBundleBadge(worldMouseX, worldMouseY)) {
+        pointer.dragMoved = false;
+        syncCanvasCursor();
+        return;
+      }
+
       // Check if pointer pressed down on a What-If swimlane's title header bar to drag all counterfactual nodes in that swimlane
       const hitSwimlaneHdr = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
       if (hitSwimlaneHdr) {
@@ -187,6 +195,7 @@ export function wireCanvasPointerRelease(
   canvas.addEventListener("mouseleave", () => {
     pointer.isPointerOnCanvas = false;
     wb.hoveredCardTooltipKey = null;
+    wb.hoveredEdgeBundleKey = null;
     hideCanvasHoverTooltip(canvas);
     if (
       !pointer.isDragging &&
@@ -248,6 +257,7 @@ export function wireCanvasPointerRelease(
   window.addEventListener("blur", () => {
     pointer.isPointerOnCanvas = false;
     wb.hoveredCardTooltipKey = null;
+    wb.hoveredEdgeBundleKey = null;
     hideCanvasHoverTooltip(canvas);
     pointer.draggingSwimlane = null;
     wb.activelyDraggedSwimlaneKey = null;

@@ -12390,3 +12390,169 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
   assert.doesNotMatch(overviewCss, /border-left\s*:/i, "overview-and-hud.css uses zero left-border highlights");
   assert.doesNotMatch(settingsCss, /border-left\s*:/i, "settings.css uses zero left-border highlights");
 });
+
+test("Entity highlight zero-jitter header, floating canvas indicator, ribbon dot, and layered empty-canvas click dismissal", async () => {
+  const { resolveCanvasEmptyClickClearPlan, setSingleCanvasNodeSelection } = await import(
+    "./workbench/canvas/selection.ts"
+  );
+  const { wireCanvasClick } = await import("./workbench/canvas/interaction/canvasClick.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+  const { resetSidebarStoreForTest, sidebarStore } = await import("./workbench/sidebar/sidebarStore.ts");
+
+  // 1. Pure layered empty-canvas dismissal plan (mirrors Esc)
+  assert.deepEqual(
+    resolveCanvasEmptyClickClearPlan({ hasNodeSelection: true, hasHighlightedEntity: true }),
+    { clearNodeSelection: true, clearEntityFilter: false },
+  );
+  assert.deepEqual(
+    resolveCanvasEmptyClickClearPlan({ hasNodeSelection: false, hasHighlightedEntity: true }),
+    { clearNodeSelection: false, clearEntityFilter: true },
+  );
+  assert.deepEqual(
+    resolveCanvasEmptyClickClearPlan({ hasNodeSelection: false, hasHighlightedEntity: false }),
+    { clearNodeSelection: false, clearEntityFilter: false },
+  );
+
+  // 2. Runtime wireCanvasClick empty background click behavior (layered 2-step + drag guard)
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  const prevSnap = wb.SNAP;
+  const prevSelected = new Set(wb.selectedNodeIds);
+  const prevPinned = new Set(wb.pinnedDetailNodeIds);
+  const prevFocused = wb.focusedNodeId;
+  const prevHitBoxes = wb.renderedNodeHitBoxes;
+  const prevPanX = wb.panX;
+  const prevPanY = wb.panY;
+  const prevZoom = wb.zoom;
+  const ipcCalls: Array<{ command: string; payload: Record<string, unknown> }> = [];
+
+  try {
+    resetSidebarStoreForTest();
+    (globalThis as any).document = {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    wb.renderedNodeHitBoxes = [];
+    wb.panX = 0;
+    wb.panY = 0;
+    wb.zoom = 1;
+    wb.SNAP = {
+      active_project_id: "proj-test",
+      active_file_path: "cases/demo.md",
+      vault_files: [],
+      highlighted_entity: "Elena",
+      scene: { nodes: [], edges: [], entity_ribbons: {} },
+    } as any;
+
+    (globalThis as any).window = {
+      __TAURI__: {
+        core: {
+          invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+            if (cmd === "dispatch_ipc") {
+              ipcCalls.push({
+                command: String(args.command ?? ""),
+                payload: (args.payload ?? {}) as Record<string, unknown>,
+              });
+              return { snapshot_omitted: true, result: null, error: null };
+            }
+            return wb.SNAP;
+          },
+        },
+      },
+    };
+
+    const listeners: Record<string, Array<(ev: any) => void>> = {};
+    const fakeCanvas = {
+      addEventListener: (type: string, fn: (ev: any) => void) => {
+        (listeners[type] ??= []).push(fn);
+      },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    } as unknown as HTMLCanvasElement;
+    const pointer = { dragMoved: false } as any;
+    wireCanvasClick(fakeCanvas, pointer);
+    const dispatchEmptyClick = () => {
+      for (const fn of listeners.click ?? []) {
+        fn({ clientX: 400, clientY: 300, shiftKey: false, stopPropagation() {} });
+      }
+    };
+
+    // Drag-end clicks never clear node selection or entity highlight
+    setSingleCanvasNodeSelection("#n-1", false);
+    pointer.dragMoved = true;
+    dispatchEmptyClick();
+    assert.equal(wb.selectedNodeIds.size, 1);
+    assert.equal(ipcCalls.length, 0);
+
+    // First real click on empty canvas clears node selection first, preserving entity spotlight
+    pointer.dragMoved = false;
+    dispatchEmptyClick();
+    assert.equal(wb.selectedNodeIds.size, 0);
+    assert.equal(wb.focusedNodeId, null);
+    assert.equal(ipcCalls.length, 0, "first click preserves locked entity spotlight while clearing node selection");
+
+    // Second click on empty canvas (or single click when no node was selected) clears highlighted_entity
+    dispatchEmptyClick();
+    assert.equal(sidebarStore.getState().optimisticHighlightedEntity, null);
+    assert.equal(
+      ipcCalls.some((c) => c.command === "highlight_entity_thread" && c.payload.entity_name === null),
+      true,
+      "empty canvas click with no selected node clears locked entity highlight",
+    );
+  } finally {
+    resetSidebarStoreForTest();
+    wb.SNAP = prevSnap;
+    wb.selectedNodeIds = prevSelected;
+    wb.pinnedDetailNodeIds = prevPinned;
+    wb.focusedNodeId = prevFocused;
+    wb.renderedNodeHitBoxes = prevHitBoxes;
+    wb.panX = prevPanX;
+    wb.panY = prevPanY;
+    wb.zoom = prevZoom;
+    if (prevWin === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWin;
+    if (prevDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDoc;
+  }
+
+  // 3. Markup, CSS zero-jitter & Editorial Obsidian guards
+  assert.ok(
+    INDEX_HTML.includes('id="ribbon-entity-filter-dot" hidden aria-hidden="true"'),
+    "index.html includes #ribbon-entity-filter-dot inside #ribbon-entities-btn",
+  );
+  assert.ok(
+    INDEX_HTML.includes(
+      'id="ks-entity-filter-pill" data-react-island="canvas-entity-filter" hidden',
+    ),
+    "index.html includes empty #ks-entity-filter-pill React island container",
+  );
+
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+  const overviewCss = readFileSync(new URL("./styles/overview-and-hud.css", import.meta.url), "utf8");
+  const drawerSrc = readFileSync(new URL("./workbench/editor/documentDrawer.ts", import.meta.url), "utf8");
+
+  assert.match(
+    sidebarCss,
+    /\.sidebar-primary-entities\s*>\s*\.sidebar-section-header,\s*\.sidebar-primary-mutations\s*>\s*\.sidebar-section-header\s*\{[^}]*height:\s*37px;[^}]*min-height:\s*37px;[^}]*box-sizing:\s*border-box;/,
+    "Entities & Mutations headers keep fixed 37px height so #clear-entity-filter-btn causes zero vertical jitter",
+  );
+  assert.match(
+    sidebarCss,
+    /\.entity-clear-filter-btn\s*\{[^}]*height:\s*22px;/,
+    "Entities clear filter button has compact 22px height inside 37px header",
+  );
+  assert.match(
+    sidebarCss,
+    /\.ribbon-entity-filter-dot\s*\{[^}]*width:\s*5px;[^}]*height:\s*5px;[^}]*border-radius:\s*50%;/,
+    "Ribbon entity filter indicator uses 5px circular dot",
+  );
+
+  const entityPillCss = overviewCss.slice(overviewCss.indexOf(".ks-entity-filter-pill"));
+  assert.ok(entityPillCss.includes("top: 48px;"));
+  assert.ok(entityPillCss.includes("right: 14px;"));
+  assert.ok(entityPillCss.includes("border-radius: 6px;"));
+  assert.ok(!entityPillCss.includes("border-left"));
+  assert.ok(!entityPillCss.includes("999px"));
+  assert.ok(!entityPillCss.includes("gradient("));
+  assert.ok(drawerSrc.includes('"#ks-entity-filter-pill"'));
+});

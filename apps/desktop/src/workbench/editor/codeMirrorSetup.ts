@@ -19,6 +19,7 @@ import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { entityAvatarStore, getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
+import { setOptimisticHighlightedEntity, sidebarStore } from "../sidebar/sidebarStore.ts";
 import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./editorCore.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
@@ -329,7 +330,11 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
     if (kind === "entity_tag") {
       const entityName = extractEntityNameFromToken(raw);
       if (!entityName) return;
-      const next = wb.SNAP?.highlighted_entity === entityName ? null : entityName;
+      const optimistic = sidebarStore.getState().optimisticHighlightedEntity;
+      const currentHighlighted =
+        optimistic !== undefined ? optimistic : (wb.SNAP?.highlighted_entity ?? null);
+      const next = currentHighlighted === entityName ? null : entityName;
+      setOptimisticHighlightedEntity(next);
       void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
         if (next) {
           revealOnCanvas({ kind: "entity", entity: next });

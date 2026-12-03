@@ -69,6 +69,7 @@
       </div>
       <div class="ribbon-icon" id="ribbon-entities-btn" data-sidebar-tab="entities" data-i18n-title="sidebar.entities" title="关联对象">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_group_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.2"/><path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2"/><circle cx="17" cy="8.5" r="2.5"/><path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8"/></svg>
+        <span class="ribbon-entity-filter-dot" id="ribbon-entity-filter-dot" hidden aria-hidden="true"></span>
       </div>
       <div class="ribbon-icon" id="ribbon-mutations-btn" data-sidebar-tab="mutations" data-i18n-title="sidebar.mutations" title="变更历史">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
@@ -253,6 +254,9 @@
 
         <!-- Collapsible Out-of-Flow Floating Project Panorama Overview Drawer -->
         <div class="project-overview-drawer" id="project-overview-drawer" data-react-island="project-overview" data-overview-layout="floating-overlay" data-hover-auto-collapse="true" data-card-hover="in-place-visual-expand"></div>
+
+        <!-- Floating Active Entity Filter HUD (top-right, mirrors #ks-jump-return-pill) -->
+        <div class="ks-entity-filter-pill" id="ks-entity-filter-pill" data-react-island="canvas-entity-filter" hidden></div>
 
         <div class="graph-canvas-wrap">
           <canvas id="bitemporal-graph-canvas"></canvas>

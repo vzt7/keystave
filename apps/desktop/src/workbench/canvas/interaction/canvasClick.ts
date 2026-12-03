@@ -10,6 +10,7 @@ import { openCreateWhatIfModal, openWhatIfStepModal } from "../../dock/whatIfMod
 import { formatWhatIfFriendlyName, getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../../drawer/rightDrawer.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "../../editor/sourceCitations.ts";
+import { setOptimisticHighlightedEntity, sidebarStore } from "../../sidebar/sidebarStore.ts";
 import {
   centerCameraOnNode,
   focusNodeSetOnCanvas,
@@ -21,6 +22,7 @@ import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import {
   applyCanvasNodeSelection,
   getCurrentCanvasSelectionState,
+  resolveCanvasEmptyClickClearPlan,
   setSingleCanvasNodeSelection,
   syncCanvasSelectionState,
 } from "../selection.ts";
@@ -131,7 +133,11 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
       wb.hoveredEntityName = null;
       const cleanEntity = hitEntityChip.entity_name.replace(/^@+/, "").trim();
       if (cleanEntity) {
-        const next = wb.SNAP?.highlighted_entity === cleanEntity ? null : cleanEntity;
+        const optimistic = sidebarStore.getState().optimisticHighlightedEntity;
+        const currentHighlighted =
+          optimistic !== undefined ? optimistic : (wb.SNAP?.highlighted_entity ?? null);
+        const next = currentHighlighted === cleanEntity ? null : cleanEntity;
+        setOptimisticHighlightedEntity(next);
         void callIpc("highlight_entity_thread", { entity_name: next });
         showToast(next ? `@${cleanEntity}` : "All Entities", "ENTITY");
         renderAgentContextBar();
@@ -257,10 +263,27 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
       return;
     }
 
-    // Clicking empty canvas space clears node selection (`selectedNodeIds`, `pinnedDetailNodeIds`, `focusedNodeId`)
-    // so highlight smoothly transitions back to neutral without collapsing the content-area right drawer.
-    setSingleCanvasNodeSelection(null);
-    renderAgentContextBar();
-    renderSourceAndProvenanceBar();
+    // Clicking empty canvas space uses layered dismissal (mirroring Esc):
+    // 1. If nodes are selected/pinned/focused, clear node selection first without collapsing the right drawer.
+    // 2. Otherwise, if a locked entity spotlight is active, clear `highlighted_entity` on a single background click.
+    const optimisticEntity = sidebarStore.getState().optimisticHighlightedEntity;
+    const activeHighlightedEntity =
+      optimisticEntity !== undefined ? optimisticEntity : (wb.SNAP?.highlighted_entity ?? null);
+    const hasNodeSelection =
+      wb.selectedNodeIds.size > 0 || wb.pinnedDetailNodeIds.size > 0 || wb.focusedNodeId !== null;
+    const clearPlan = resolveCanvasEmptyClickClearPlan({
+      hasNodeSelection,
+      hasHighlightedEntity: Boolean(activeHighlightedEntity),
+    });
+    if (clearPlan.clearNodeSelection) {
+      setSingleCanvasNodeSelection(null);
+      renderAgentContextBar();
+      renderSourceAndProvenanceBar();
+    } else if (clearPlan.clearEntityFilter) {
+      wb.hoveredEntityName = null;
+      setOptimisticHighlightedEntity(null);
+      void callIpc("highlight_entity_thread", { entity_name: null });
+      renderAgentContextBar();
+    }
   });
 }

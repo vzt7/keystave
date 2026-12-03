@@ -8,6 +8,30 @@ export interface CanvasNodeSelectionState {
   focusedNodeId: string | null;
 }
 
+export interface CanvasEmptyClickClearPlan {
+  clearNodeSelection: boolean;
+  clearEntityFilter: boolean;
+}
+
+/**
+ * Layered dismissal order when clicking empty canvas background (mirrors Esc):
+ * 1. If any canvas node is selected/pinned/focused, clear node selection first while keeping
+ *    an active entity filter intact so users can step out of a node without losing the entity spotlight.
+ * 2. Otherwise, if a locked entity spotlight is active, a single empty-canvas click clears it.
+ */
+export function resolveCanvasEmptyClickClearPlan(state: {
+  hasNodeSelection: boolean;
+  hasHighlightedEntity: boolean;
+}): CanvasEmptyClickClearPlan {
+  if (state.hasNodeSelection) {
+    return { clearNodeSelection: true, clearEntityFilter: false };
+  }
+  if (state.hasHighlightedEntity) {
+    return { clearNodeSelection: false, clearEntityFilter: true };
+  }
+  return { clearNodeSelection: false, clearEntityFilter: false };
+}
+
 /**
  * Pure state machine for Normal Click vs `Shift + Click` multi-selection on the spatial canvas:
  * - Normal Click (`isShiftClick = false`):

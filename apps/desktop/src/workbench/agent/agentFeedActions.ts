@@ -11,6 +11,7 @@ import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
+import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
 import { submitAgentPrompt } from "./agentComposer.ts";
 import {
   bumpAgentFeed,
@@ -330,6 +331,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   if (kind === "highlight_entity") {
     ensureCanvasStageForAgentAction();
     const cleanEntity = val.replace(/^@/, "");
+    setOptimisticHighlightedEntity(cleanEntity || null);
     await callIpc("highlight_entity_thread", { entity_name: cleanEntity });
     revealOnCanvas({ kind: "entity", entity: cleanEntity });
     showToast(`@${cleanEntity}`, "ENTITY");

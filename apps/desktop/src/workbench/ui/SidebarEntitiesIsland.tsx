@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -21,6 +21,7 @@ import {
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
 import {
   entityAvatarStore,
   resolveEntityAvatarProjectKey,
@@ -32,11 +33,38 @@ import {
 } from "../sidebar/sidebarStore.ts";
 import { useHudStore } from "./useHudStore.ts";
 
-export interface SidebarEntitiesIslandProps {
-  container?: HTMLElement | null;
+type MainSceneNode = RuntimeSnapshot["scene"]["nodes"][number];
+
+function collectMatchingEntityNodes(
+  mainNodes: ReadonlyArray<MainSceneNode>,
+  entityRibbons: RuntimeSnapshot["scene"]["entity_ribbons"] | undefined,
+  rawName: string,
+): MainSceneNode[] {
+  const cleanName = extractEntityNameFromToken(rawName);
+  const ribbon = entityRibbons?.[cleanName];
+  const ribbonIds =
+    ribbon && Array.isArray(ribbon.node_ids)
+      ? new Set(ribbon.node_ids.map((id) => id.replace(/^#/, "")))
+      : null;
+  return mainNodes.filter((n) => {
+    if (ribbonIds?.has(n.node_id.replace(/^#/, ""))) return true;
+    const explicitEntities = (n as { entities?: ReadonlyArray<string> }).entities;
+    if (
+      Array.isArray(explicitEntities) &&
+      explicitEntities.some((ent) => extractEntityNameFromToken(ent) === cleanName)
+    ) {
+      return true;
+    }
+    return contentMentionsEntity(n.content, cleanName);
+  });
 }
 
-export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps) {
+export interface SidebarEntitiesIslandProps {
+  container?: HTMLElement | null;
+  pillContainer?: HTMLElement | null;
+}
+
+export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntitiesIslandProps) {
   const snap = useHudStore((s) => s.snapshot);
   const hudLang = useHudStore((s) => s.lang);
   const optimisticHighlighted = useStore(sidebarStore, (s) => s.optimisticHighlightedEntity);
@@ -44,6 +72,8 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
   const projectAvatars = useStore(entityAvatarStore, (s) => s.byProject[projectKey]);
 
   const snapshotHighlighted = snap?.highlighted_entity ?? null;
+  const highlightedEntity =
+    optimisticHighlighted !== undefined ? optimisticHighlighted : snapshotHighlighted;
 
   // Clear optimistic override once snapshot reconciles the highlighted entity.
   useEffect(() => {
@@ -64,14 +94,59 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
       ? (document.getElementById("sidebar-panel-entities") ??
         document.querySelector<HTMLElement>('.sidebar-tab-panel[data-tab-panel="entities"]'))
       : null);
-  if (!targetEl) return null;
+  const pillEl =
+    pillContainer ??
+    (typeof document !== "undefined" ? document.getElementById("ks-entity-filter-pill") : null);
+
+  // Sync the floating canvas entity-filter host and far-left ribbon indicator dot.
+  useLayoutEffect(() => {
+    if (typeof document === "undefined") return;
+    const active = Boolean(highlightedEntity);
+    if (pillEl) {
+      pillEl.hidden = !active;
+      if (active && highlightedEntity) {
+        pillEl.setAttribute("data-open", "true");
+        pillEl.dataset.entity = highlightedEntity;
+      } else {
+        pillEl.removeAttribute("data-open");
+        delete pillEl.dataset.entity;
+      }
+    }
+    const ribbonDot = document.getElementById("ribbon-entity-filter-dot");
+    if (ribbonDot) {
+      ribbonDot.hidden = !active;
+    }
+    const ribbonBtn = document.getElementById("ribbon-entities-btn");
+    if (ribbonBtn) {
+      if (active) {
+        ribbonBtn.dataset.entityFilterActive = "true";
+      } else {
+        delete ribbonBtn.dataset.entityFilterActive;
+      }
+    }
+    return () => {
+      if (pillEl) {
+        pillEl.hidden = true;
+        pillEl.removeAttribute("data-open");
+        delete pillEl.dataset.entity;
+      }
+      if (ribbonDot) {
+        ribbonDot.hidden = true;
+      }
+      if (ribbonBtn) {
+        delete ribbonBtn.dataset.entityFilterActive;
+      }
+    };
+  }, [highlightedEntity, pillEl]);
+
+  if (!targetEl && !pillEl) return null;
 
   const lang = hudLang ?? wb.currentLang;
   const zh = lang === "zh";
   const entityNames = snap?.entity_names ?? [];
   const mainNodes = (snap?.scene?.nodes ?? []).filter((n) => n.branch_id === "main");
-  const highlightedEntity =
-    optimisticHighlighted !== undefined ? optimisticHighlighted : snapshotHighlighted;
+  const entityRibbons = snap?.scene?.entity_ribbons;
+  const clearFilterTip = t("canvas.entityFilterClearTip");
 
   const handleToggleEntity = (name: string) => {
     hideSidebarHoverTooltip();
@@ -102,177 +177,231 @@ export function SidebarEntitiesIsland({ container }: SidebarEntitiesIslandProps)
     showToast("All Entities", "ENTITY");
   };
 
-  return createPortal(
-    <>
-      <div
-        className="sidebar-section-header"
-        onScroll={() => {
-          markSidebarScrolling();
-        }}
-      >
-        <span className="sidebar-header-label">
-          <svg
-            className="ks-svg-icon mgc-icon"
-            data-mgc="mgc_group_line"
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="9" cy="7.5" r="3.2" />
-            <path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2" />
-            <circle cx="17" cy="8.5" r="2.5" />
-            <path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8" />
-          </svg>
-          <span>{t("sidebar.entities")}</span>
-          <span className="sidebar-count-pill" id="sidebar-entity-count-pill">
-            {entityNames.length}
-          </span>
-        </span>
+  const handleFocusActiveEntity = (ev: React.MouseEvent<HTMLButtonElement>) => {
+    ev.stopPropagation();
+    if (!highlightedEntity) return;
+    revealOnCanvas({ kind: "entity", entity: highlightedEntity });
+  };
+
+  let pillPortal: ReturnType<typeof createPortal> | null = null;
+  if (pillEl && highlightedEntity) {
+    const pillCleanName = extractEntityNameFromToken(highlightedEntity);
+    const pillSeed = normalizeEntitySeed(highlightedEntity);
+    const pillAvatarOverride = projectAvatars?.[pillSeed] ?? null;
+    const pillAvatarChoice = resolveEntityAvatarChoice(highlightedEntity, pillAvatarOverride);
+    const pillAvatarUri = renderEntityAvatarDataUri(highlightedEntity, 16, pillAvatarOverride);
+    const pillRefCount = Math.max(
+      1,
+      collectMatchingEntityNodes(mainNodes, entityRibbons, highlightedEntity).length,
+    );
+    const focusTip = tf("canvas.entityFilterFocusTip", { name: pillCleanName });
+
+    pillPortal = createPortal(
+      <>
         <button
           type="button"
-          className="ks-btn"
-          id="clear-entity-filter-btn"
-          style={{
-            display: highlightedEntity ? "inline-flex" : "none",
-            padding: "2px 6px",
-            fontSize: "var(--fs-2xs)",
-          }}
+          className="ks-entity-filter-main"
+          id="ks-entity-filter-focus-btn"
+          title={focusTip}
+          aria-label={focusTip}
+          onClick={handleFocusActiveEntity}
+        >
+          <span
+            className="ks-entity-avatar ks-entity-avatar-sm"
+            data-avatar-style={`dicebear-${pillAvatarChoice.styleId}`}
+            data-entity-seed={pillAvatarChoice.seed}
+          >
+            <img
+              className="ks-entity-avatar-svg"
+              data-avatar-style={`dicebear-${pillAvatarChoice.styleId}`}
+              data-entity-seed={pillAvatarChoice.seed}
+              src={pillAvatarUri}
+              width={16}
+              height={16}
+              alt=""
+              draggable={false}
+            />
+          </span>
+          <span className="ks-entity-filter-name">@{pillCleanName}</span>
+          <span className="ks-entity-filter-count">{pillRefCount}</span>
+        </button>
+        <span className="ks-entity-filter-sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="ks-entity-filter-clear"
+          id="ks-entity-filter-clear-btn"
+          title={clearFilterTip}
+          aria-label={clearFilterTip}
           onClick={handleClearEntityFilter}
         >
-          {zh ? "全部实体" : "All"}
+          <Icon name="close" />
         </button>
-      </div>
-      <div
-        className="entity-chips-wrap"
-        id="sidebar-entity-list"
-        onScroll={() => {
-          markSidebarScrolling();
-          closeTreeContextMenu();
-          wb.hoveredEntityName = null;
-        }}
-        onMouseLeave={() => {
-          wb.hoveredEntityName = null;
-        }}
-      >
-        {entityNames.map((name) => {
-          const isActive = highlightedEntity === name;
-          const cleanName = extractEntityNameFromToken(name);
-          const ribbon = snap?.scene?.entity_ribbons?.[cleanName];
-          const ribbonIds =
-            ribbon && Array.isArray(ribbon.node_ids)
-              ? new Set(ribbon.node_ids.map((id) => id.replace(/^#/, "")))
-              : null;
-          const refNodes = mainNodes.filter((n) => {
-            if (ribbonIds?.has(n.node_id.replace(/^#/, ""))) return true;
-            const explicitEntities = (n as { entities?: ReadonlyArray<string> }).entities;
-            if (
-              Array.isArray(explicitEntities) &&
-              explicitEntities.some((ent) => extractEntityNameFromToken(ent) === cleanName)
-            ) {
-              return true;
-            }
-            return contentMentionsEntity(n.content, cleanName);
-          });
-          const refCount = Math.max(1, refNodes.length);
-          const activeCnt = refNodes.filter((n) => n.status === "active").length;
-          const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
-          const caseSet = new Set(refNodes.map((n) => n.case_id));
-          const subText = zh
-            ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
-            : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
-          const cleanEntity = normalizeEntitySeed(name);
-          const avatarOverride = projectAvatars?.[cleanEntity] ?? null;
-          const avatarChoice = resolveEntityAvatarChoice(name, avatarOverride);
-          const avatarUri = renderEntityAvatarDataUri(name, 20, avatarOverride);
-          const changeAvatarLabel = tf("entities.changeAvatarTooltip", { name: cleanEntity });
+      </>,
+      pillEl,
+    );
+  }
 
-          return (
-            <div
-              key={name}
-              role="button"
-              tabIndex={0}
-              className={`entity-chip${isActive ? " active" : ""}`}
-              title={`@${name} (${refCount} nodes)`}
-              data-entity={name}
-              data-ref-count={refCount}
-              onClick={() => handleToggleEntity(name)}
-              onKeyDown={(ev) => {
-                if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
-                  ev.preventDefault();
-                  handleToggleEntity(name);
-                }
-              }}
-              onMouseEnter={(ev) => {
-                if (wb.activeStageMode === "canvas") {
-                  wb.hoveredEntityName = name;
-                  prewarmSingleEntityAvatar(snap?.active_project_id, name);
-                }
-                showSidebarHoverTooltip(ev.currentTarget, {
-                  badge: zh ? "关联实体" : "ENTITY THREAD",
-                  rightMeta: zh ? `${refCount} 节点` : `${refCount} Nodes`,
-                  title: `@${name}`,
-                  subMeta: zh
-                    ? `悬停预览聚光灯 · 点击锁定并聚焦 @${name}`
-                    : `Hover to preview spotlight · Click to lock & frame @${name}`,
-                });
-              }}
-              onMouseLeave={() => {
-                if (wb.hoveredEntityName === name) {
-                  wb.hoveredEntityName = null;
-                }
-                hideSidebarHoverTooltip();
-              }}
-            >
-              <div className="entity-chip-top">
-                <span className="entity-chip-name">
-                  <button
-                    type="button"
-                    className="ks-entity-avatar ks-entity-avatar-trigger"
-                    data-avatar-style={`dicebear-${avatarChoice.styleId}`}
-                    data-entity-seed={avatarChoice.seed}
-                    data-entity-avatar-trigger={name}
-                    title={changeAvatarLabel}
-                    aria-label={changeAvatarLabel}
-                    onClick={(ev) => handleOpenAvatarPicker(ev, name)}
+  return (
+    <>
+      {targetEl
+        ? createPortal(
+            <>
+              <div
+                className="sidebar-section-header"
+                onScroll={() => {
+                  markSidebarScrolling();
+                }}
+              >
+                <span className="sidebar-header-label">
+                  <svg
+                    className="ks-svg-icon mgc-icon"
+                    data-mgc="mgc_group_line"
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   >
-                    <img
-                      className="ks-entity-avatar-svg"
-                      data-avatar-style={`dicebear-${avatarChoice.styleId}`}
-                      data-entity-seed={avatarChoice.seed}
-                      src={avatarUri}
-                      width={20}
-                      height={20}
-                      alt=""
-                      draggable={false}
-                    />
-                  </button>
-                  <span className="entity-chip-label">@{name}</span>
+                    <circle cx="9" cy="7.5" r="3.2" />
+                    <path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2" />
+                    <circle cx="17" cy="8.5" r="2.5" />
+                    <path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8" />
+                  </svg>
+                  <span>{t("sidebar.entities")}</span>
+                  <span className="sidebar-count-pill" id="sidebar-entity-count-pill">
+                    {entityNames.length}
+                  </span>
                 </span>
-                <span className="entity-chip-actions">
-                  <button
-                    type="button"
-                    className="entity-chip-avatar-edit-btn"
-                    data-entity-avatar-edit={name}
-                    title={changeAvatarLabel}
-                    aria-label={changeAvatarLabel}
-                    onClick={(ev) => handleOpenAvatarPicker(ev, name)}
-                  >
-                    <Icon name="edit" />
-                  </button>
-                  <span className="entity-chip-count">{refCount}</span>
-                </span>
+                <button
+                  type="button"
+                  className="entity-clear-filter-btn"
+                  id="clear-entity-filter-btn"
+                  style={{ display: highlightedEntity ? "inline-flex" : "none" }}
+                  title={clearFilterTip}
+                  aria-label={clearFilterTip}
+                  onClick={handleClearEntityFilter}
+                >
+                  <Icon name="close" />
+                  <span>{t("entities.clearFilterBtn")}</span>
+                </button>
               </div>
-              <div className="entity-chip-sub">{subText}</div>
-            </div>
-          );
-        })}
-      </div>
-    </>,
-    targetEl,
+              <div
+                className="entity-chips-wrap"
+                id="sidebar-entity-list"
+                onScroll={() => {
+                  markSidebarScrolling();
+                  closeTreeContextMenu();
+                  wb.hoveredEntityName = null;
+                }}
+                onMouseLeave={() => {
+                  wb.hoveredEntityName = null;
+                }}
+              >
+                {entityNames.map((name) => {
+                  const isActive = highlightedEntity === name;
+                  const refNodes = collectMatchingEntityNodes(mainNodes, entityRibbons, name);
+                  const refCount = Math.max(1, refNodes.length);
+                  const activeCnt = refNodes.filter((n) => n.status === "active").length;
+                  const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
+                  const caseSet = new Set(refNodes.map((n) => n.case_id));
+                  const subText = zh
+                    ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
+                    : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
+                  const cleanEntity = normalizeEntitySeed(name);
+                  const avatarOverride = projectAvatars?.[cleanEntity] ?? null;
+                  const avatarChoice = resolveEntityAvatarChoice(name, avatarOverride);
+                  const avatarUri = renderEntityAvatarDataUri(name, 20, avatarOverride);
+                  const changeAvatarLabel = tf("entities.changeAvatarTooltip", { name: cleanEntity });
+
+                  return (
+                    <div
+                      key={name}
+                      role="button"
+                      tabIndex={0}
+                      className={`entity-chip${isActive ? " active" : ""}`}
+                      title={`@${name} (${refCount} nodes)`}
+                      data-entity={name}
+                      data-ref-count={refCount}
+                      onClick={() => handleToggleEntity(name)}
+                      onKeyDown={(ev) => {
+                        if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
+                          ev.preventDefault();
+                          handleToggleEntity(name);
+                        }
+                      }}
+                      onMouseEnter={(ev) => {
+                        if (wb.activeStageMode === "canvas") {
+                          wb.hoveredEntityName = name;
+                          prewarmSingleEntityAvatar(snap?.active_project_id, name);
+                        }
+                        showSidebarHoverTooltip(ev.currentTarget, {
+                          badge: zh ? "关联实体" : "ENTITY THREAD",
+                          rightMeta: zh ? `${refCount} 节点` : `${refCount} Nodes`,
+                          title: `@${name}`,
+                          subMeta: zh
+                            ? `悬停预览聚光灯 · 点击锁定并聚焦 @${name}`
+                            : `Hover to preview spotlight · Click to lock & frame @${name}`,
+                        });
+                      }}
+                      onMouseLeave={() => {
+                        if (wb.hoveredEntityName === name) {
+                          wb.hoveredEntityName = null;
+                        }
+                        hideSidebarHoverTooltip();
+                      }}
+                    >
+                      <div className="entity-chip-top">
+                        <span className="entity-chip-name">
+                          <button
+                            type="button"
+                            className="ks-entity-avatar ks-entity-avatar-trigger"
+                            data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                            data-entity-seed={avatarChoice.seed}
+                            data-entity-avatar-trigger={name}
+                            title={changeAvatarLabel}
+                            aria-label={changeAvatarLabel}
+                            onClick={(ev) => handleOpenAvatarPicker(ev, name)}
+                          >
+                            <img
+                              className="ks-entity-avatar-svg"
+                              data-avatar-style={`dicebear-${avatarChoice.styleId}`}
+                              data-entity-seed={avatarChoice.seed}
+                              src={avatarUri}
+                              width={20}
+                              height={20}
+                              alt=""
+                              draggable={false}
+                            />
+                          </button>
+                          <span className="entity-chip-label">@{name}</span>
+                        </span>
+                        <span className="entity-chip-actions">
+                          <button
+                            type="button"
+                            className="entity-chip-avatar-edit-btn"
+                            data-entity-avatar-edit={name}
+                            title={changeAvatarLabel}
+                            aria-label={changeAvatarLabel}
+                            onClick={(ev) => handleOpenAvatarPicker(ev, name)}
+                          >
+                            <Icon name="edit" />
+                          </button>
+                          <span className="entity-chip-count">{refCount}</span>
+                        </span>
+                      </div>
+                      <div className="entity-chip-sub">{subText}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>,
+            targetEl,
+          )
+        : null}
+      {pillPortal}
+    </>
   );
 }

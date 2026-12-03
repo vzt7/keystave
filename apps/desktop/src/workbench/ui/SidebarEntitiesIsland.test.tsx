@@ -339,3 +339,59 @@ test("SidebarEntitiesIsland counts entity_ribbons nodes whose leading @entity wa
   expect(elenaCard.dataset.refCount).toBe("2");
   expect(elenaCard.textContent).toContain("2 篇文档 · 1 有效 · 1 已失效");
 });
+
+test("SidebarEntitiesIsland syncs floating #ks-entity-filter-pill and #ribbon-entity-filter-dot across tabs", async () => {
+  document.body.innerHTML += `
+    <div class="ribbon-icon" id="ribbon-entities-btn" data-sidebar-tab="entities">
+      <span class="ribbon-entity-filter-dot" id="ribbon-entity-filter-dot" hidden aria-hidden="true"></span>
+    </div>
+    <div class="ks-entity-filter-pill" id="ks-entity-filter-pill" data-react-island="canvas-entity-filter" hidden></div>
+  `;
+
+  const snap = makeSnapshot(["Elena", "Marcus"], null);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  render(<SidebarEntitiesIsland />);
+
+  const pillHost = document.getElementById("ks-entity-filter-pill")!;
+  const ribbonDot = document.getElementById("ribbon-entity-filter-dot")!;
+  const ribbonBtn = document.getElementById("ribbon-entities-btn")!;
+
+  expect(pillHost.hidden).toBe(true);
+  expect(pillHost.getAttribute("data-open")).toBeNull();
+  expect(ribbonDot.hidden).toBe(true);
+  expect(ribbonBtn.dataset.entityFilterActive).toBeUndefined();
+
+  // Selecting Elena surfaces the floating canvas pill and lights the ribbon indicator dot
+  const elenaCard = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
+  fireEvent.click(elenaCard);
+
+  expect(pillHost.hidden).toBe(false);
+  expect(pillHost.getAttribute("data-open")).toBe("true");
+  expect(pillHost.dataset.entity).toBe("Elena");
+  expect(pillHost.querySelector(".ks-entity-filter-name")?.textContent).toBe("@Elena");
+  expect(pillHost.querySelector(".ks-entity-filter-count")?.textContent).toBe("2");
+  expectValidSvgDataUri(
+    pillHost.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg")?.getAttribute("src"),
+  );
+  expect(ribbonDot.hidden).toBe(false);
+  expect(ribbonBtn.dataset.entityFilterActive).toBe("true");
+
+  // Clearing via the floating pill's close button resets both indicators and dispatches IPC
+  const clearBtn = document.getElementById("ks-entity-filter-clear-btn")!;
+  fireEvent.click(clearBtn);
+
+  expect(pillHost.hidden).toBe(true);
+  expect(pillHost.getAttribute("data-open")).toBeNull();
+  expect(ribbonDot.hidden).toBe(true);
+  expect(ribbonBtn.dataset.entityFilterActive).toBeUndefined();
+  expect(elenaCard.classList.contains("active")).toBe(false);
+  await waitFor(() => {
+    expect(
+      calls.some(
+        (c) => c.command === "highlight_entity_thread" && c.payload.entity_name === null,
+      ),
+    ).toBe(true);
+  });
+});

@@ -49,7 +49,7 @@ import {
   isTreeContextMenuOpen,
   treeContextMenuContains,
 } from "./sidebar/sidebarExplorer.ts";
-import { setOptimisticHighlightedEntity } from "./sidebar/sidebarStore.ts";
+import { setOptimisticHighlightedEntity, sidebarStore } from "./sidebar/sidebarStore.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
@@ -263,9 +263,13 @@ export function wireGlobalShortcuts(): void {
         renderAgentContextBar();
         return;
       }
-      if (wb.SNAP?.highlighted_entity) {
+      const optimisticEntity = sidebarStore.getState().optimisticHighlightedEntity;
+      const activeHighlightedEntity =
+        optimisticEntity !== undefined ? optimisticEntity : (wb.SNAP?.highlighted_entity ?? null);
+      if (activeHighlightedEntity) {
         setOptimisticHighlightedEntity(null);
         void callIpc("highlight_entity_thread", { entity_name: null });
+        renderAgentContextBar();
       }
     }
   });

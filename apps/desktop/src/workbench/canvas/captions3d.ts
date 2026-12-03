@@ -99,6 +99,189 @@ export function stepVolumetricCaptionVisibilityMix(
   return next;
 }
 
+/**
+ * Smoothly steps a volumetric 3D plaque's upward occlusion-avoidance lift (in world-canvas Y units).
+ * Snaps on first sight to prevent initial jumps and eases smoothly during camera orbit/zoom.
+ */
+export function stepVolumetricCaptionLiftY(
+  key: string,
+  targetLiftY: number,
+  dtSeconds = wb.lastFrameDt,
+): number {
+  const safeTarget = Number.isFinite(targetLiftY) ? Math.max(0, targetLiftY) : 0;
+  const prev = wb.volumetricCaptionLiftMap.get(key);
+  if (prev === undefined) {
+    if (safeTarget > 0) {
+      wb.volumetricCaptionLiftMap.set(key, safeTarget);
+    }
+    return safeTarget;
+  }
+  const dt =
+    Number.isFinite(dtSeconds) && dtSeconds > 0
+      ? Math.max(0.004, Math.min(0.05, dtSeconds))
+      : 1 / 60;
+  const alpha = 1 - Math.exp(-14 * dt);
+  let next = prev + (safeTarget - prev) * alpha;
+  if (Math.abs(safeTarget - next) < 0.25) {
+    next = safeTarget;
+  }
+  if (next <= 0) {
+    wb.volumetricCaptionLiftMap.delete(key);
+    return 0;
+  }
+  wb.volumetricCaptionLiftMap.set(key, next);
+  return next;
+}
+
+export interface VolumetricCaptionOccluder3D {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  depth: number;
+  territoryKey: string;
+  kind: "sculpture" | "node_pill" | "detail_card";
+}
+
+export interface VolumetricCaptionOcclusionResult3D {
+  /** True when foreground 3D sculptures, node pills, or detail cards heavily occlude the plaque. */
+  occluded: boolean;
+  /** Upward world-canvas Y offset (`>= 0`) that clears a mild foreground edge graze. */
+  liftWorldY: number;
+  /** Fraction `[0..1]` of the plaque's resting rect covered by foreground occluders. */
+  coverRatio: number;
+}
+
+/**
+ * Pure deterministic occlusion resolver for volumetric 3D crown plaques:
+ * - Hovered/dragged plaque headers stay anchored under the pointer (`isHeaderInteractive`).
+ * - Mild foreground edge grazes (`4%..36%` covered) compute a small upward lift (`<= maxLift`)
+ *   that clears the foreground edge cleanly while keeping the plaque attached to its cluster.
+ * - Heavy foreground occlusion (or expanded detail-card overlap that cannot clear within `maxLift`)
+ *   marks `occluded: true` so the whole plaque fades out smoothly instead of bleeding across
+ *   foreground 3D sculptures or getting cut in half.
+ */
+export function resolveVolumetricCaptionOcclusion3D(
+  plaque: {
+    tid: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    plaqueDepth: number;
+    depthScale: number;
+    isHeaderInteractive: boolean;
+    isClusterFocused: boolean;
+  },
+  occluders: ReadonlyArray<VolumetricCaptionOccluder3D>,
+): VolumetricCaptionOcclusionResult3D {
+  if (plaque.isHeaderInteractive || occluders.length === 0 || plaque.w <= 1 || plaque.h <= 1) {
+    return { occluded: false, liftWorldY: 0, coverRatio: 0 };
+  }
+
+  const plaqueArea = plaque.w * plaque.h;
+  const depthScale = Math.max(0.75, plaque.depthScale || 1.0);
+  const maxLift = Math.min(34 * depthScale, plaque.h * 1.35);
+
+  const measureOcclusion = (rectY: number) => {
+    const rx0 = plaque.x;
+    const rx1 = plaque.x + plaque.w;
+    const ry0 = rectY;
+    const ry1 = rectY + plaque.h;
+    let coveredArea = 0;
+    let highestBlockingTopY = Number.POSITIVE_INFINITY;
+    let hitByDetailCard = false;
+
+    for (let i = 0; i < occluders.length; i++) {
+      const occ = occluders[i]!;
+      if (occ.kind !== "detail_card") {
+        if (occ.territoryKey === plaque.tid) continue;
+        // Smaller camera depth = closer to the viewer; only strictly closer foreground items occlude.
+        if (occ.depth >= plaque.plaqueDepth - 10) continue;
+      }
+      const pad = occ.kind === "detail_card" ? 2 : 0;
+      const ox0 = occ.x - pad;
+      const ox1 = occ.x + occ.w + pad;
+      if (ox1 <= rx0 || ox0 >= rx1) continue;
+      const oy0 = occ.y - pad;
+      const oy1 = occ.y + occ.h + pad;
+      if (oy1 <= ry0 || oy0 >= ry1) continue;
+
+      const interW = Math.min(rx1, ox1) - Math.max(rx0, ox0);
+      const interH = Math.min(ry1, oy1) - Math.max(ry0, oy0);
+      if (interW <= 0 || interH <= 0) continue;
+      coveredArea += interW * interH;
+      if (oy0 < highestBlockingTopY) {
+        highestBlockingTopY = oy0;
+      }
+      if (occ.kind === "detail_card") {
+        hitByDetailCard = true;
+      }
+    }
+
+    return {
+      coverRatio: Math.min(1, coveredArea / plaqueArea),
+      highestBlockingTopY,
+      hitByDetailCard,
+    };
+  };
+
+  const base = measureOcclusion(plaque.y);
+  if (base.coverRatio < 0.04) {
+    return { occluded: false, liftWorldY: 0, coverRatio: base.coverRatio };
+  }
+
+  // Try a gentle upward lift to clear mild edge grazes (or keep a hovered cluster clear of sculptures)
+  if (
+    Number.isFinite(base.highestBlockingTopY) &&
+    (base.coverRatio < 0.36 || (plaque.isClusterFocused && !base.hitByDetailCard))
+  ) {
+    const neededLift = plaque.y + plaque.h - (base.highestBlockingTopY - 4 * depthScale);
+    if (neededLift > 0 && neededLift <= maxLift) {
+      const shifted = measureOcclusion(plaque.y - neededLift);
+      if (shifted.coverRatio < 0.08) {
+        return {
+          occluded: false,
+          liftWorldY: neededLift,
+          coverRatio: base.coverRatio,
+        };
+      }
+    }
+  }
+
+  // Explicitly hovered cluster stays visible above unrelated sculptures, but still yields to expanded detail cards
+  if (plaque.isClusterFocused && !base.hitByDetailCard) {
+    const clampedLift = Number.isFinite(base.highestBlockingTopY)
+      ? Math.max(0, Math.min(maxLift, plaque.y + plaque.h - (base.highestBlockingTopY - 4 * depthScale)))
+      : 0;
+    return {
+      occluded: false,
+      liftWorldY: clampedLift,
+      coverRatio: base.coverRatio,
+    };
+  }
+
+  return {
+    occluded: true,
+    liftWorldY: 0,
+    coverRatio: base.coverRatio,
+  };
+}
+
+/** Shifts a caption layout vertically by `deltaY` (negative = upward) so draw and hit-test stay synced. */
+export function offsetTerritoryCaptionLayoutY(
+  layout: TerritoryCaptionLayout3D,
+  deltaY: number,
+): TerritoryCaptionLayout3D {
+  if (!Number.isFinite(deltaY) || Math.abs(deltaY) < 1e-4) return layout;
+  return {
+    ...layout,
+    originY: layout.originY + deltaY,
+    headerWy: layout.headerWy + deltaY,
+    plaqueBottomY: layout.plaqueBottomY + deltaY,
+  };
+}
+
 export interface VolumetricCaptionCandidate3D {
   tid: string;
   title: string;
@@ -317,6 +500,8 @@ export interface TerritoryCaptionLayout3D {
   /** Bottom-center world-canvas point of the minimal floating crown plaque (stemless). */
   plaqueCenterX: number;
   plaqueBottomY: number;
+  /** Camera-space 3D depth of the volumetric crown anchor (smaller = closer to viewer). */
+  plaqueDepth: number;
 }
 
 export interface TerritoryCaptionLayoutOptions3D {
@@ -458,6 +643,7 @@ export function computeTerritoryCaptionLayout3D(
   let bbOriginY = planarOriginY;
   let depthScale = 1.0;
   let depthAlpha = 1.0;
+  let plaqueDepth = 0;
   let crownWorldX = options?.anchorX ?? (minX + maxX) * 0.5;
   let crownWorldY = options?.anchorY ?? minY + 16;
   const crownWorldZ = options?.baseZ ?? 46;
@@ -468,6 +654,7 @@ export function computeTerritoryCaptionLayout3D(
       crownWorldY = minY + 16;
     }
     const pCrown = rig.projectPoint(crownWorldX, crownWorldY, crownWorldZ);
+    plaqueDepth = pCrown.depth;
     depthScale = Math.max(0.80, Math.min(1.15, 1.0 + (pCrown.scale - 1.0) * 0.34));
     depthAlpha = Math.max(0.58, Math.min(1.0, 0.84 + (pCrown.scale - 1.0) * 0.55));
 
@@ -562,6 +749,7 @@ export function computeTerritoryCaptionLayout3D(
     depthAlpha: finalDepthAlpha,
     plaqueCenterX,
     plaqueBottomY,
+    plaqueDepth,
   };
 }
 
@@ -999,6 +1187,7 @@ export function computeSwimlaneCaptionLayout3D(
     depthAlpha: 1,
     plaqueCenterX: originX,
     plaqueBottomY: originY,
+    plaqueDepth: 0,
   };
 }
 

@@ -35,6 +35,7 @@ export function setHeadlessTestSnapshot(
   wb.hoveredEntityName = null;
   wb.territoryHeaderHoverMixMap.clear();
   wb.volumetricCaptionVisibilityMap.clear();
+  wb.volumetricCaptionLiftMap.clear();
   wb.selectedNodeIds.clear();
   wb.pinnedDetailNodeIds.clear();
   wb.focusedNodeId = null;

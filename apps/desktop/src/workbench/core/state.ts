@@ -221,6 +221,7 @@ export class WorkbenchState {
   territoryFocusAlphaMap = new Map<string, number>();
   territoryHeaderHoverMixMap = new Map<string, number>();
   volumetricCaptionVisibilityMap = new Map<string, number>();
+  volumetricCaptionLiftMap = new Map<string, number>();
 
   // Critically damped spring camera state + 2.5D/3D Sandbox Orbit Yaw / Pitch
   panX = 54;

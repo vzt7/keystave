@@ -86,6 +86,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "territoryFocusAlphaMap",
     "territoryHeaderHoverMixMap",
     "volumetricCaptionVisibilityMap",
+    "volumetricCaptionLiftMap",
     "panX",
     "panY",
     "targetPanX",

@@ -67,8 +67,11 @@ import {
   computeTerritoryCaptionLayout3D,
   drawMinimalSwimlaneCaption3D,
   drawMinimalTerritoryCaption3D,
+  offsetTerritoryCaptionLayoutY,
   planVolumetricTerritoryCaptions3D,
+  resolveVolumetricCaptionOcclusion3D,
   stepTerritoryHeaderHoverMix,
+  stepVolumetricCaptionLiftY,
   stepVolumetricCaptionVisibilityMix,
 } from "./captions3d.ts";
 import { hitTestSwimlaneHeaderBox, hitTestTerritoryHeaderBox } from "./customPositions.ts";
@@ -2836,6 +2839,91 @@ describe("3D captions through the atlas (T2.5)", () => {
     const v2 = stepVolumetricCaptionVisibilityMix("3d::vol-vis::cluster-8", true, 0.016);
     assert.ok(v1 > 0.1 && v1 < 0.5 && v2 > v1 && v2 <= 1.0);
     wb.volumetricCaptionVisibilityMap.clear();
+
+    // 5) Foreground occlusion avoidance: mild edge graze lifts plaque upward; heavy occlusion fades whole plaque; hover stays anchored
+    const basePlaque = {
+      tid: "case-back",
+      x: 200,
+      y: 120,
+      w: 150,
+      h: 26,
+      plaqueDepth: 120,
+      depthScale: 1.0,
+      isHeaderInteractive: false,
+      isClusterFocused: false,
+    };
+    // Deeper background sculpture (`depth >= plaqueDepth - 10`) and own-cluster sculpture never occlude
+    const clearByDepth = resolveVolumetricCaptionOcclusion3D(basePlaque, [
+      { x: 220, y: 118, w: 60, h: 40, depth: 180, territoryKey: "case-far", kind: "sculpture" },
+      { x: 220, y: 118, w: 60, h: 40, depth: 40, territoryKey: "case-back", kind: "sculpture" },
+    ]);
+    assert.equal(clearByDepth.occluded, false);
+    assert.equal(clearByDepth.liftWorldY, 0);
+
+    // Mild bottom-edge graze by a closer foreground sculpture -> lifts upward cleanly without hiding
+    const mildGraze = resolveVolumetricCaptionOcclusion3D(basePlaque, [
+      { x: 230, y: 140, w: 50, h: 46, depth: 40, territoryKey: "case-front", kind: "sculpture" },
+    ]);
+    assert.equal(mildGraze.occluded, false);
+    assert.ok(
+      mildGraze.liftWorldY >= 9 && mildGraze.liftWorldY <= 20,
+      `mild graze should lift plaque just above occluder, got ${mildGraze.liftWorldY}`,
+    );
+
+    // Heavy coverage by a closer foreground sculpture or expanded detail card -> whole plaque fades cleanly
+    const heavySculpture = resolveVolumetricCaptionOcclusion3D(basePlaque, [
+      { x: 205, y: 105, w: 120, h: 60, depth: 30, territoryKey: "case-front", kind: "sculpture" },
+    ]);
+    assert.equal(heavySculpture.occluded, true);
+    assert.equal(heavySculpture.liftWorldY, 0);
+
+    const detailCardCover = resolveVolumetricCaptionOcclusion3D(basePlaque, [
+      { x: 180, y: 95, w: 288, h: 210, depth: 120, territoryKey: "case-back", kind: "detail_card" },
+    ]);
+    assert.equal(detailCardCover.occluded, true);
+
+    // Interactive hovered/dragged plaque header stays visible and locked under the cursor
+    const interactivePinned = resolveVolumetricCaptionOcclusion3D(
+      { ...basePlaque, isHeaderInteractive: true },
+      [{ x: 205, y: 105, w: 120, h: 60, depth: 30, territoryKey: "case-front", kind: "sculpture" }],
+    );
+    assert.equal(interactivePinned.occluded, false);
+    assert.equal(interactivePinned.liftWorldY, 0);
+
+    // Smooth lift easing & vertical layout shift keep draw and hit-test frames synced
+    wb.volumetricCaptionLiftMap.clear();
+    assert.equal(stepVolumetricCaptionLiftY("3d::vol-lift::case-back", 14, 0.016), 14);
+    const l1 = stepVolumetricCaptionLiftY("3d::vol-lift::case-back", 0, 0.016);
+    assert.ok(l1 > 0 && l1 < 14, `lift should decay smoothly back to 0, got ${l1}`);
+    let lDone = l1;
+    for (let i = 0; i < 40; i++) {
+      lDone = stepVolumetricCaptionLiftY("3d::vol-lift::case-back", 0, 0.016);
+    }
+    assert.equal(lDone, 0);
+    assert.equal(wb.volumetricCaptionLiftMap.has("3d::vol-lift::case-back"), false);
+
+    const sampleVol = computeTerritoryCaptionLayout3D(
+      measureCtx,
+      740,
+      340,
+      1100,
+      new KeystaveCameraRig3D({
+        yaw: -0.28,
+        pitch: 0.48,
+        lookAtX: 620,
+        lookAtY: 360,
+        lookAtZ: 90,
+        orthoBlend: 0.18,
+        allowVolumetricPitch: true,
+      }),
+      "星团主脉络",
+      5,
+      { baseZ: 180, volumetricMix: 1.0, kind: "case", anchorX: 920, anchorY: 480 },
+    );
+    const liftedVol = offsetTerritoryCaptionLayoutY(sampleVol, -12);
+    assert.equal(liftedVol.originY, sampleVol.originY - 12);
+    assert.equal(liftedVol.headerWy, sampleVol.headerWy - 12);
+    assert.equal(liftedVol.plaqueBottomY, sampleVol.plaqueBottomY - 12);
   });
 });
 

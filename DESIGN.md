@@ -378,7 +378,8 @@ Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/comp
 ### Chips and badges
 
 Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1px border on all four sides, no tinted fill, and semantic state as a 4.5–5px circular dot (`::before`, or `<i data-slot="badge-dot" class="ks-ui-badge-dot">`).
-- **HUD pills** (warm): `#141413` fill, `#262522` border, 4px radius, mono 11px, such as `.cm-ks-pill`, `.obs-status-badge`, `.obs-tag-pill`, `.kbd-hint`. Entity chips (`.entity-chip`) use the same colors with 6px radius and sans 12px.
+- **HUD pills** (warm): `#141413` fill, `#262522` border, 4px radius, mono 11px, such as `.cm-ks-pill`, `.obs-status-badge`, `.obs-tag-pill`, `.kbd-hint`.
+- **Sidebar entity rows** (`.entity-chip`, matching `.tree-item` on `--bg-sidebar`): transparent with a `1px solid transparent` frame, `--text-secondary` ink, and borderless mono `.entity-chip-count` at rest (6px radius, sans 12px); `--bg-hover` and `--border-hairline` on hover; elevated `#181820` fill with a uniform 1px `rgba(255, 255, 255, 0.16)` border and `#faf9f5` bold label when `.active`.
 - **Settings chips** (`.ks-blueprint-chip`, `.ks-ui-badge`, `.ks-model-chip`): `#0e0e13` fill, `#22222b` border, 6px radius, `4px 9px`, mono 11.5px. A model chip's border turns `#30303d` on hover and when active, and the active one's dot is emerald.
 - **Assistant chips** (context chips, refs, follow-ups, source chips, model pill): transparent with a 1px `#1c1c23` / `#22222b` border, 5–6px radius.
 

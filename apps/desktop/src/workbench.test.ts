@@ -12139,3 +12139,36 @@ test("focusEntityThreadOnCanvas centers on all entity_ribbons nodes (even when A
     setHeadlessTestSnapshot(prevSnap as any);
   }
 });
+
+test("sidebar entity items (.entity-chip) stay flat and frameless at rest with clear active elevation", () => {
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+  const entitySectionStart = sidebarCss.indexOf("/* ── Entity Threads Panel inside Left Sidebar");
+  const entitySectionEnd = sidebarCss.indexOf("/* ── Built-in Entity Avatar Picker Dialog");
+  assert.ok(entitySectionStart >= 0 && entitySectionEnd > entitySectionStart);
+  const entityCss = sidebarCss.slice(entitySectionStart, entitySectionEnd);
+
+  const restMatch = entityCss.match(/\.entity-chip\s*\{([^}]+)\}/);
+  assert.ok(restMatch, "found resting .entity-chip rule");
+  assert.match(restMatch![1], /background:\s*transparent;/, "resting entity row has no card fill");
+  assert.match(
+    restMatch![1],
+    /border:\s*1px solid transparent;/,
+    "resting entity row uses transparent 4-sided 1px frame",
+  );
+
+  const hoverMatch = entityCss.match(/\.entity-chip:hover\s*\{([^}]+)\}/);
+  assert.ok(hoverMatch, "found hover .entity-chip rule");
+  assert.match(hoverMatch![1], /background:\s*var\(--bg-hover\);/);
+
+  const activeMatch = entityCss.match(/\.entity-chip\.active\s*\{([^}]+)\}/);
+  assert.ok(activeMatch, "found active .entity-chip rule");
+  assert.match(activeMatch![1], /background:\s*#181820;/, "active entity row elevates clearly above hover");
+  assert.match(activeMatch![1], /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
+
+  const countMatch = entityCss.match(/\.entity-chip-count\s*\{([^}]+)\}/);
+  assert.ok(countMatch, "found .entity-chip-count rule");
+  assert.match(countMatch![1], /background:\s*transparent;/, "plain entity count drops nested box fill");
+  assert.match(countMatch![1], /border:\s*1px solid transparent;/, "keeps border box for toned plugin counts");
+
+  assert.doesNotMatch(entityCss, /border-left\s*:/i, "no left-edge highlight bar on entity items");
+});

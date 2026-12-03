@@ -497,10 +497,11 @@ export class CanvasGlAvatarPass {
     if (alpha <= 0.004 || input.size <= 0.5) return;
 
     const slot = sharedCanvasAvatarAtlas.getOrUploadSlot(gl, input.projectId, input.entityName);
+    const borderWidth = input.borderWidth ?? 0;
     const borderRgba =
-      input.borderColor && (input.borderWidth ?? 1) > 0
+      input.borderColor && borderWidth > 0
         ? parseCssColorToRgba01(input.borderColor, 1)
-        : ([1, 1, 1, 0.14] as const);
+        : ([0, 0, 0, 0] as const);
 
     const idx = this.instanceCount;
     this.ensureCapacity(idx + 1);
@@ -518,7 +519,7 @@ export class CanvasGlAvatarPass {
     buf[off + 7] = slot ? slot.v1 : 0;
 
     buf[off + 8] = input.radius ?? Math.min(4, Math.max(2.5, input.size * 0.27));
-    buf[off + 9] = input.borderWidth ?? 1.0;
+    buf[off + 9] = borderWidth;
     buf[off + 10] = alpha;
     buf[off + 11] = slot ? 1.0 : 0.0;
 

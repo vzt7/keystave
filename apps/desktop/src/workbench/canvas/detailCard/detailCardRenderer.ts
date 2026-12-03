@@ -334,8 +334,7 @@ export function drawNodeDetailCardContent(
       ctx.globalAlpha = 1;
       drawEntityAvatar2D(ctx, activeProjectId, av.entityName, av.x, av.y, av.size, {
         radius: 3.5,
-        borderColor: i > 0 ? "#141413" : "rgba(250, 249, 245, 0.16)",
-        borderWidth: i > 0 ? 1.15 : 0.9,
+        borderWidth: 0,
         alpha: peekAlpha,
       });
     }
@@ -405,10 +404,7 @@ export function drawNodeDetailCardContent(
               chip.avatarSize,
               {
                 radius: 3.5,
-                borderColor: isChipActive
-                  ? "rgba(250, 249, 245, 0.48)"
-                  : "rgba(255, 255, 255, 0.12)",
-                borderWidth: 0.9,
+                borderWidth: 0,
                 alpha: inspectAlpha,
               },
             );

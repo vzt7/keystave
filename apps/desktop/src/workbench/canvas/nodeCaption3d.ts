@@ -250,8 +250,7 @@ export function drawNodeSandboxCaption3D(
             wy: pillY + (pillH - 14) * 0.5,
             size: 14,
             radius: 3.5,
-            borderColor: "rgba(250, 249, 245, 0.55)",
-            borderWidth: 1.0,
+            borderWidth: 0,
             alpha: fullAlpha,
             projectId: activeProjectId,
             entityName: activeEntitySpotlightName,
@@ -442,8 +441,7 @@ export function drawNodeSandboxCaption3D(
           14,
           {
             radius: 3.5,
-            borderColor: "rgba(250, 249, 245, 0.55)",
-            borderWidth: 1.0,
+            borderWidth: 0,
             alpha: 1,
           },
         );
@@ -612,8 +610,7 @@ export function drawNodeSandboxCaption3D(
         14,
         {
           radius: 3.5,
-          borderColor: "rgba(250, 249, 245, 0.55)",
-          borderWidth: 1.0,
+          borderWidth: 0,
           alpha: 1,
         },
       );

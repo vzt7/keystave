@@ -698,9 +698,6 @@ function drawRestCardContent2D(
       const avatarY = y + h - 17;
       for (let i = 0; i < shownCount; i++) {
         const entName = ordered[i]!;
-        const isSpotPrimary = Boolean(
-          i === 0 && opts.isHighlightedEntity && opts.activeEntitySpotlightName,
-        );
         drawEntityAvatar2D(
           ctx,
           snap.active_project_id,
@@ -710,8 +707,7 @@ function drawRestCardContent2D(
           avatarSz,
           {
             radius: 3.5,
-            borderColor: isSpotPrimary ? "rgba(250, 249, 245, 0.68)" : "rgba(255, 255, 255, 0.14)",
-            borderWidth: isSpotPrimary ? 1.1 : 0.9,
+            borderWidth: 0,
             alpha: avatarRelAlpha,
           },
         );

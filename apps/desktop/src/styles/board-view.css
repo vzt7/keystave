@@ -326,7 +326,7 @@
   height: 13px;
   border-radius: 3px;
   background: #0d0d0c;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: none;
   flex: 0 0 auto;
   overflow: hidden;
 }
@@ -348,10 +348,6 @@
 .ks-board-chip[data-entity-active="true"] {
   border-color: color-mix(in srgb, var(--ks-board-ink-primary, #faf9f5) 42%, transparent);
   color: var(--ks-board-ink-primary, #faf9f5);
-}
-
-.ks-board-chip[data-entity-active="true"] .ks-board-chip-avatar {
-  border-color: color-mix(in srgb, var(--ks-board-ink-primary, #faf9f5) 48%, transparent);
 }
 
 .ks-board-src {

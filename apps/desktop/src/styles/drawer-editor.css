@@ -821,7 +821,6 @@
     display: none;
   }
   .cm-ks-entity_tag.has-entity-avatar .ks-entity-avatar {
-    border-color: rgba(255, 255, 255, 0.12);
     pointer-events: none;
   }
   .cm-ks-edge_positive::before {
@@ -887,9 +886,6 @@
     gap: 6px;
     min-width: 0;
     flex-shrink: 0;
-  }
-  .cm-ks-ac-left .ks-entity-avatar {
-    border-color: rgba(255, 255, 255, 0.1);
   }
   .cm-ks-ac-dot {
     width: 4.5px;

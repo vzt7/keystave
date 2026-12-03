@@ -1254,10 +1254,10 @@
     padding: 0;
     border-radius: 5px;
     background: #0d0d0c;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    border: none;
     flex-shrink: 0;
     overflow: hidden;
-    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.14s ease;
   }
   .ks-entity-avatar-sm {
     width: 16px;
@@ -1277,7 +1277,6 @@
   .entity-chip:hover .ks-entity-avatar,
   .entity-chip.active .ks-entity-avatar {
     transform: scale(1.06);
-    border-color: rgba(255, 255, 255, 0.16);
   }
   .ks-entity-avatar-trigger {
     cursor: pointer;
@@ -1285,7 +1284,7 @@
   }
   .entity-chip .ks-entity-avatar-trigger:hover,
   .entity-chip .ks-entity-avatar-trigger:focus-visible {
-    border-color: rgba(250, 249, 245, 0.55);
+    box-shadow: 0 0 0 1px rgba(250, 249, 245, 0.24);
     transform: scale(1.08);
     outline: none;
   }
@@ -1337,7 +1336,7 @@
     height: 44px;
     border-radius: 10px;
     background: #0d0d0c;
-    border: 1px solid #282833;
+    border: none;
     overflow: hidden;
     flex-shrink: 0;
   }
@@ -1420,7 +1419,7 @@
     height: 16px;
     border-radius: 4px;
     background: #0d0d0c;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: none;
     overflow: hidden;
     flex-shrink: 0;
   }

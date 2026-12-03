@@ -199,8 +199,8 @@ export function drawEntityAvatar2D(
   if (alpha <= 0.01 || size <= 0.5) return false;
 
   const radius = opts?.radius ?? Math.min(4.5, Math.max(2.5, size * 0.26));
-  const borderColor = opts?.borderColor ?? "rgba(255, 255, 255, 0.14)";
-  const borderWidth = opts?.borderWidth ?? 1;
+  const borderColor = opts?.borderColor ?? "";
+  const borderWidth = opts?.borderWidth ?? 0;
   const entry = getOrRequestEntityAvatarBitmap(projectId, entityName, ENTITY_AVATAR_TILE_PX);
 
   ctx.save();

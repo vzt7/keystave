@@ -962,16 +962,12 @@ export function enqueueRestNodeCardGl2D(
       const avatarY = y + h - 17;
       for (let i = 0; i < shownCount; i++) {
         const entName = ordered[i]!;
-        const isSpotPrimary = Boolean(
-          i === 0 && isHighlightedEntity && activeEntitySpotlightName,
-        );
         sharedCanvasAvatarPass.enqueueAvatar(gl, {
           wx: leftLimit + i * (avatarSz + avatarGap),
           wy: avatarY,
           size: avatarSz,
           radius: 3.5,
-          borderColor: isSpotPrimary ? "rgba(250, 249, 245, 0.68)" : "rgba(255, 255, 255, 0.14)",
-          borderWidth: isSpotPrimary ? 1.1 : 0.9,
+          borderWidth: 0,
           alpha: avatarAlpha,
           projectId,
           entityName: entName,

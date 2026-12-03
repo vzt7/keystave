@@ -593,7 +593,7 @@ export function NodeInspectorDialog() {
                     <span
                       data-avatar-style={`dicebear-${avatarChoice.styleId}`}
                       data-entity-seed={avatarChoice.seed}
-                      className="inline-flex size-[15px] shrink-0 items-center justify-center overflow-hidden rounded-[3.5px] border border-white/15 bg-[#0d0d0c]"
+                      className="inline-flex size-[15px] shrink-0 items-center justify-center overflow-hidden rounded-[3.5px] bg-[#0d0d0c]"
                     >
                       <img
                         src={renderEntityAvatarDataUri(ent, 16, avatarOverride)}
@@ -632,7 +632,7 @@ export function NodeInspectorDialog() {
                     <span
                       data-avatar-style={`dicebear-${avatarChoice.styleId}`}
                       data-entity-seed={avatarChoice.seed}
-                      className="inline-flex size-[14px] shrink-0 items-center justify-center overflow-hidden rounded-[3.5px] border border-white/10 bg-[#0d0d0c]"
+                      className="inline-flex size-[14px] shrink-0 items-center justify-center overflow-hidden rounded-[3.5px] bg-[#0d0d0c]"
                     >
                       <img
                         src={renderEntityAvatarDataUri(ent, 14, avatarOverride)}

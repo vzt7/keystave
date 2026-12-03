@@ -397,7 +397,7 @@ function layoutPeekMeta(
     const fullEntities = model.entities.join(" · ");
     const availW = right - PAD_X;
     const avatarSz = 14;
-    const avatarStep = 11.5;
+    const avatarStep = 16;
     let textStartX = PAD_X;
     if (availW >= avatarSz + 6) {
       const showCount =

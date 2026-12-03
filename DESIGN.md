@@ -249,96 +249,92 @@ Key traits:
 
 ### Token ladders
 
-[`tokens.css`](apps/desktop/src/styles/tokens.css) defines two sets of variables on `:root`; read it for the full list instead of copying it here.
+[`tokens.css`](apps/desktop/src/styles/tokens.css) defines `:root` variables:
 
-- **Chrome variables** (`--bg-*`, `--text-*`, `--border-*`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text and white-alpha hairlines. The legacy HUD uses them for the page and ribbon (`--bg-app`, also the plugin sidebar's search well), the sidebar (`--bg-sidebar`), the right drawer, its assistant view in preview mode and the editor gutter (`--bg-drawer`), body and list text (`--text-primary` to `--text-faint`) and structural dividers (`--border-hairline`).
-- **shadcn ladder** (`--background`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--radius: 8px`): warm charcoal surfaces and ivory ink. Only React components read it, through Tailwind names that [`react-islands.css`](apps/desktop/src/styles/react-islands.css) maps with `@theme inline` (`--color-*`, and a radius scale derived from `--radius`).
+- **Chrome variables** (`--bg-*`, `--text-*`, `--border-*`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text, and white-alpha hairlines for page/ribbon (`--bg-app`), sidebar (`--bg-sidebar`), drawer/editor gutter (`--bg-drawer`), body text (`--text-primary`..`--text-faint`), and hairlines (`--border-hairline`).
+- **shadcn ladder** (`--background`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--radius: 8px`): read by React components via `@theme inline` in [`react-islands.css`](apps/desktop/src/styles/react-islands.css).
 
-A stylesheet `var(--name)` without a fallback names a variable that is defined somewhere (CSS, `index.html`, or HUD code that sets it); an undefined one drops the whole declaration. `workbench.test.ts` "every custom property the stylesheets read without a fallback is defined" guards this.
-
-Most component CSS writes colors as literal hex values in one of two families, listed in the YAML front matter:
-- **Dialog family** (cool): every `.ks-modal-card` dialog, the settings modal and the assistant panel. Card `#0b0b0e` with a `#1f1f27` border, wells `#060608` with `#1e1e26` borders that turn `#30303d` on hover and focus, dividers `#1c1c23`, text `#f4f4f8` / `#9696a3` / `#70707c`.
-- **Warm family**: the HUD around the canvas, such as sidebar tree rows, the top bar and toolbar menus, drawer pills, toasts, the overview drawer, plugin panels and the tray popover. Fills `#141413` / `#1c1b19` / `#242320`, borders `#262522` / `#363430`, ink `#faf9f5`. The node detail card and the canvas card ink use the same ladder (`ink` → `body` → `muted` → `muted-soft`).
-- The ivory primary (`#faf9f5`, pressed `#e8e0d2`, ink `#141413`) is shared by both families.
+Every `var(--name)` without a fallback must be defined (`workbench.test.ts` guards this). Component CSS groups literal hex values into cool and warm Editorial Obsidian ladders (see front matter):
+- **Dialog family** (cool): `.ks-modal-card`, settings, assistant, and full-stage overlays (`.ks-lw-card`, `.ks-empty-workspace-card`). Card `#0b0b0e` / `#1f1f27`, wells `#060608` / `#1e1e26` (`#30303d` hover/focus), dividers `#1c1c23`, text `#f4f4f8` / `#9696a3` / `#70707c`.
+- **Cool workbench surfaces**: flat sidebar rows, overview cards, plugin dock/audit panels, and `.source-manuscript-bar` use `#0a0a0e`–`#0d0d12` / `#1e1e26` surfaces and `#181820` active elevation (details below).
+- **Warm family**: legacy HUD chrome (`.tree-item`, menus, `.cm-ks-pill`, `.obs-status-badge`, `.obs-tag-pill`, toasts, tray popover) and canvas card ink (`#141413` / `#1c1b19` / `#242320`, borders `#262522` / `#363430`, ink `#faf9f5`).
+- The ivory primary (`#faf9f5`, active `#e8e0d2`, ink `#141413`) is shared across all families.
 
 ### Semantic hues
 
-- **Document tiers**: `cases/` sky `#38bdf8`, `principles/` amber `#f59e0b`, `sources/` indigo `#818cf8`. They color tier dots, tree icons, the create-document kind dot and the active tree row's tint.
-- **Node status**: active emerald `#10b981`, stale amber `#f59e0b`, falsified rose `#f43f5e`. HUD dots use these. On the canvas the stale and falsified colors are fixed in every theme and active nodes take a cognitive-layer color ([`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) §3.1).
-- **Coral** `#cc785c` appears once, on the assistant's suggestion-row icon hover.
-- A hue never colors a structural border. The one tinted fill is an active sidebar tree row: about 6% of the tier hue with a tier-tinted border.
+- **Document tiers**: `cases/` sky `#38bdf8`, `principles/` amber `#f59e0b`, `sources/` indigo `#818cf8` (dots, tree icons, create-doc kind dot, active tree row tint).
+- **Node status**: active emerald `#10b981`, stale amber `#f59e0b`, falsified rose `#f43f5e`. On canvas, stale/falsified are theme-invariant and active nodes take class colors ([`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) §3.1).
+- **Coral** `#cc785c` is used only on assistant suggestion-row icon hover.
+- Hues never color structural borders; only active `.tree-item` rows use ~6% tier tint.
 
 ## Typography
 
 ### Font families
 
-`--font-sans` and `--font-display` are `"Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text" / "SF Pro Display", "PingFang SC", …`; `--font-mono` is `"JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace`. Plus Jakarta Sans (400–700) and JetBrains Mono (400–600) load from Google Fonts in [`index.html`](apps/desktop/index.html), allowed by the CSP `font-src`; offline, the stack falls back to Inter or the system font. There is no serif.
-
-`body` sets `--font-sans` at `--fs-sm` (13px), line height 1.5, letter spacing `-0.011em`, `font-variant-numeric: tabular-nums` and antialiased smoothing.
+`--font-sans` / `--font-display` use Plus Jakarta Sans (with Inter / system fallbacks); `--font-mono` uses JetBrains Mono. Both load via Google Fonts in [`index.html`](apps/desktop/index.html) (allowed by CSP `font-src`). No serif is used. `body` sets `--font-sans`, `--fs-sm` (13px), line-height 1.5, letter-spacing `-0.011em`, `tabular-nums`, and antialiased smoothing.
 
 ### Scale
 
-`--fs-2xs` 11px · `--fs-xs` 12px · `--fs-sm` 13px · `--fs-base` 14px · `--fs-md` 15px · `--fs-lg` 18px. Dialog CSS also uses literal 12.5px and 13.5px.
+`--fs-2xs` 11px · `--fs-xs` 12px · `--fs-sm` 13px · `--fs-base` 14px · `--fs-md` 15px · `--fs-lg` 18px (dialogs also use 12.5px / 13.5px):
 
 | Token | Size / weight | Use |
 |---|---|---|
-| `{typography.display}` | 18px / 600, `-0.02em` | Document title in the drawer (`.obs-doc-title`) |
+| `{typography.display}` | 18px / 600, `-0.02em` | Document title (`.obs-doc-title`) |
 | `{typography.dialog-title}` | 16px / 600, `-0.2px` | `.ks-modal-title` |
-| `{typography.dialog-subtitle}` | 12.5px / 400 | `.ks-modal-subtitle`, the dialog's one-line description |
+| `{typography.dialog-subtitle}` | 12.5px / 400 | `.ks-modal-subtitle` |
 | `{typography.settings-title}` | 13.5px / 550 | `.ks-settings-title` |
-| `{typography.input}` | 13.5px / 400 | Dialog text inputs and textareas |
-| `{typography.label}` | 12px / 500 | Dialog field labels (`.ks-form-field`) |
-| `{typography.control}` | 12px / 500 | HUD buttons, menu items, ghost buttons |
+| `{typography.input}` | 13.5px / 400 | Dialog inputs and textareas |
+| `{typography.label}` | 12px / 500 | `.ks-form-field` labels |
+| `{typography.control}` | 12px / 500 | HUD buttons, menus, ghost buttons |
 | `{typography.button}` | 12px / 600 | Primary button |
 | `{typography.section-header}` | 11px / 600, uppercase | Sidebar section headers |
-| `{typography.editor}` | 13px mono, line height 1.74 | CodeMirror document editor |
-| `{typography.mono-pill}` | 11px mono | Inline pills, keyboard hints, status and tag badges |
+| `{typography.editor}` | 13px mono, 1.74 | CodeMirror editor |
+| `{typography.mono-pill}` | 11px mono | Pills, hints, status/tag badges |
 
 ### Principles
-- Titles take a small negative letter spacing; labels stay 12px and muted.
-- Mono is for paths, ids, dates, counts, code and the Markdown editor; dialog titles and prose descriptions stay in sans.
-- Labels carry no bilingual parenthetical (`文档标题`, not `文档标题 (Title)`).
+- Titles use tight tracking; labels stay 12px muted without bilingual parentheticals (`文档标题`, not `文档标题 (Title)`).
+- Mono is for paths, ids, dates, counts, code, and Markdown; dialog titles and prose stay sans.
 
 ## Layout
 
 ### Shell
 
-- **Top bar** (`.ks-topbar`): 44px tall on `#08080a`, three grid tracks with the stage toggle centered. On macOS the title bar overlays it: the traffic lights sit at x 18–78px and the left track's 84px inset starts the wordmark at 96px.
-- **Ribbon** (`.ks-ribbon`): 44px column; 30px icon buttons with 6px radius and 15.5px glyphs.
-- **Left sidebar** (`.ks-sidebar`): an out-of-flow overlay beside the ribbon, `--sidebar-width` 248px by default, 180–420px. States and resizing: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §2.2.
-- **Right drawer** (`#ks-editor-pane`): a flex sibling of the canvas. Widths, caps and states: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1.
-- **Bottom dock** (`#aeon-scrubber-dock`): a 36px bar with a 66px panel above it. Layers and states: [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) §2.
+- **Top bar** (`.ks-topbar`): 44px on `#08080a`; macOS traffic lights span x 18–78px with an 84px left inset starting the wordmark at 96px.
+- **Ribbon** (`.ks-ribbon`): 44px column; 30px icon buttons, 6px radius, 15.5px glyphs.
+- **Left sidebar** (`.ks-sidebar`): out-of-flow overlay (`--sidebar-width` 248px, range 180–420px; [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §2.2).
+- **Right drawer** (`#ks-editor-pane`): flex sibling of the canvas ([`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1).
+- **Bottom dock** (`#aeon-scrubber-dock`): 36px bar with 66px expandable panel ([`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) §2).
 
 ### Dialog sizes
 
 | Dialog | Size | Padding |
 |---|---|---|
-| `.ks-modal-card` (`#create-doc-modal` and most dialogs) | `min(560px, 94vw)` | `20px 22px`, 15px gap between header, switch, fields and footer |
-| `#create-project-modal` | `min(780px, 94vw)`, scrolls past `90vh` | `22px 28px 20px`, 16px gap |
-| `#ks-settings-modal` | `min(980px, 94vw)` × `min(740px, 90vh)` | Header, tab bar and body share a 28px side gutter |
+| `.ks-modal-card` (default) | `min(560px, 94vw)` | `20px 22px`, 15px gap |
+| `#create-project-modal` | `min(780px, 94vw)`, max `90vh` | `22px 28px 20px`, 16px gap |
+| `#ks-settings-modal` | `min(980px, 94vw)` × `min(740px, 90vh)` | 28px shared gutter |
 
-Field labels sit 6px above their input. The footer (`.ks-modal-footer`) is right-aligned, 8px apart, above a `#1c1c23` hairline.
+Field labels sit 6px above inputs; `.ks-modal-footer` is right-aligned above a `#1c1c23` hairline.
 
 ### Density
 
-Density comes from removing boxes, not from tighter spacing: a dialog has one recessed segmented control and a one-line subtitle under its title, not a bordered banner above a bordered tab bar above a bordered path pill.
+Density comes from removing boxes: dialogs use one recessed segmented control and a one-line subtitle, avoiding stacked bordered banners.
 
 ### Responsive behavior
 
-The stylesheets have no width breakpoints; the only `@media` rules are `prefers-reduced-motion` (Motion). Narrow windows are handled in code: the drawer's shown width is capped by the stage ([`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1), and the canvas toolbar drops badges, then labels ([`canvas-engine.md`](docs/modules/canvas-engine.md) §3). Dialogs cap at `94vw` and `90vh`.
+No width breakpoints exist except `prefers-reduced-motion` (Motion). Code caps drawer width ([`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1) and toolbar density ([`canvas-engine.md`](docs/modules/canvas-engine.md) §3); dialogs cap at `94vw` / `90vh`.
 
 ## Elevation & Depth
 
 | Level | Treatment | Use |
 |---|---|---|
-| Canvas floor | The canvas theme's ground ([`schemas-and-modes.md`](docs/standards/schemas-and-modes.md)) | 2D / 2.5D / 3D canvas |
-| Docked chrome | Flat fill, `--border-hairline` dividers, no shadow | Top bar, ribbon, pinned sidebar, right drawer, dock (`#08080b`) |
-| Recessed well | `#060608` + 1px `#1e1e26` (`#1c1c23` for segmented tracks) | Dialog inputs, affix wells, segmented tracks |
-| Floating panel | Sidebar peek: `20px 0 48px rgba(0,0,0,0.78), 4px 0 14px rgba(0,0,0,0.45)`; overview drawer: `0 24px 56px rgba(0,0,0,0.78), inset 0 -1px 0 rgba(255,255,255,0.05)`; open dock sheet: `0 -14px 34px rgba(0,0,0,0.62)` | Collapsed sidebar on hover, project overview, dock panel |
-| Menu | `0 20px 52px rgba(0,0,0,0.85)` + `inset 0 1px 0 rgba(255,255,255,0.05)`; the select portal adds `0 4px 12px rgba(0,0,0,0.55)` | Toolbar droplists, custom select portal |
+| Canvas floor | Theme ground ([`schemas-and-modes.md`](docs/standards/schemas-and-modes.md)) | 2D / 2.5D / 3D canvas |
+| Docked chrome | Flat fill, `--border-hairline` dividers | Top bar, ribbon, pinned sidebar, drawer, dock (`#08080b`) |
+| Recessed well | `#060608` + 1px `#1e1e26` (`#1c1c23` tracks) | Inputs, affix wells, segmented tracks |
+| Floating panel | Sidebar peek `20px 0 48px rgba(0,0,0,0.78), 4px 0 14px rgba(0,0,0,0.45)`; overview `0 24px 56px rgba(0,0,0,0.78), inset 0 -1px 0 rgba(255,255,255,0.05)`; dock `0 -14px 34px rgba(0,0,0,0.62)` | Peeking sidebar, overview drawer, open dock |
+| Menu | `0 20px 52px rgba(0,0,0,0.85)` + `inset 0 1px 0 rgba(255,255,255,0.05)`; portal adds `0 4px 12px rgba(0,0,0,0.55)` | Toolbar droplists, select portal |
 | Dialog | Backdrop `rgba(3,3,5,0.82)` + `blur(14px)`; card `0 36px 84px rgba(0,0,0,0.88), 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.05)` | `.ks-modal-backdrop > .ks-modal-card` |
 
-Stacking: dialogs at z-index 100, toolbar droplists 110, the select portal 650, the editor autocomplete menu 680. React popups and toasts render in `#ks-react-portal` at `--z-react-portal: 700`, above every legacy overlay.
+Z-index stack: dialogs 100, toolbar droplists 110, select portal 650, autocomplete menu 680, `#ks-react-portal` (`--z-react-portal`) 700.
 
 ## Shapes
 
@@ -352,7 +348,7 @@ Stacking: dialogs at z-index 100, toolbar droplists 110, the select portal 650, 
 | `{rounded.xl}` | 14px | `.ks-modal-card` |
 | `{rounded.dot}` | 50% | Status and tier dots, 4.5–6px |
 
-The right drawer has square corners (`border-radius: 0`) in both stage modes. Text chips and badges never use `999px` stadium shapes.
+The right drawer has square corners (`border-radius: 0`) in both stage modes. Text chips and badges never use `99px` or `999px` stadium shapes.
 
 ## Brand & Icons
 
@@ -379,8 +375,9 @@ Generated shadcn/ui components on Base UI (style `base-nova`) live in [`src/comp
 
 Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1px border on all four sides, no tinted fill, and semantic state as a 4.5–5px circular dot (`::before`, or `<i data-slot="badge-dot" class="ks-ui-badge-dot">`).
 - **HUD pills** (warm): `#141413` fill, `#262522` border, 4px radius, mono 11px, such as `.cm-ks-pill`, `.obs-status-badge`, `.obs-tag-pill`, `.kbd-hint`.
-- **Sidebar entity rows** (`.entity-chip`, matching `.tree-item` on `--bg-sidebar`): transparent with a `1px solid transparent` frame, `--text-secondary` ink, and borderless mono `.entity-chip-count` at rest (6px radius, sans 12px); `--bg-hover` and `--border-hairline` on hover; elevated `#181820` fill with a uniform 1px `rgba(255, 255, 255, 0.16)` border and `#faf9f5` bold label when `.active`.
-- **Settings chips** (`.ks-blueprint-chip`, `.ks-ui-badge`, `.ks-model-chip`): `#0e0e13` fill, `#22222b` border, 6px radius, `4px 9px`, mono 11.5px. A model chip's border turns `#30303d` on hover and when active, and the active one's dot is emerald.
+- **Sidebar flat rows** (`.entity-chip`, `.chronicle-node-item`, `.mutation-card`, `.sidebar-settings-trigger` on `--bg-sidebar`): transparent with a `1px solid transparent` frame and `--text-secondary` ink at rest (`.entity-chip-count`, `.chronicle-doc-pill`, and `.settings-trigger-summary` drop nested boxes; `.mut-undo-btn` stays a borderless ghost until hovered); `--bg-hover` and `--border-hairline` on hover; elevated `#181820` fill with a uniform 1px `rgba(255, 255, 255, 0.16)` border and `#faf9f5` highlight when active (`.active` / `.active-diff`).
+- **Settings chips & gallery cards**: `.ks-blueprint-chip`, `.ks-ui-badge`, `.ks-model-chip` (`#0e0e13` fill, `#22222b` border, 6px radius, `4px 9px`, mono 11.5px; model chip borders turn `#30303d` on hover/active with an emerald dot). `.ks-theme-card` and `.ks-mode-lib-card` share the cool `#060608` / `#1e1e26` base with `#14141a` / `#4a4a5a` active/selected states; `.ks-mode-lib-source-pill` and `.ks-theme-mode-badge` use 4px radius.
+- **Avatar picker tiles** (`.ks-avatar-tile`): cool low-contrast `#0d0d11` + `rgba(255, 255, 255, 0.055)` rest state inside the `#060608` grid, stepping to `#15151d` / `#30303d` on hover and `#181822` / `rgba(250, 249, 245, 0.72)` when `.active`.
 - **Assistant chips** (context chips, refs, follow-ups, source chips, model pill): transparent with a 1px `#1c1c23` / `#22222b` border, 5–6px radius.
 
 ### Buttons
@@ -460,6 +457,11 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 **`doc-drawer`** (`#ks-editor-pane`): a `--bg-drawer` surface with square corners and no shadow, separated from the canvas by a 1px `--border-hairline` left edge that brightens to `rgba(255,255,255,0.14)` while the grip is hovered or dragged.
 - The left-edge grip's 2px × 34px pill (`rgba(255,255,255,0.34)`) is invisible when closed, at 0.22 opacity while expanded, and at full opacity, 52px tall and `rgba(255,255,255,0.42)` on hover or drag. Widths, states and dismissal: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1.
 - The CodeMirror gutter (`.cm-gutters`) is opaque `var(--bg-drawer)` (never `transparent`) with a `rgba(255,255,255,0.04)` right hairline. It runs flush against the drawer's left edge: `.cm-scroller` has no left padding and the canvas-mode document view is `inset: 0`; preview mode puts its 14px of space inside the gutter ([PIT-11](docs/lessons/pitfalls.md)).
+- `.ks-doc-header` shares `var(--bg-drawer)`, and `.source-manuscript-bar` uses cool `#0a0a0e` with a 1px `--border-hairline` frame while keeping internal buttons/chips (`.smb-return-btn`, `.smb-link-chip`, `.smb-source-chip`) transparent and borderless until hovered.
+
+**Overview & plugin panels**:
+- In `.project-overview-drawer`, `.proj-kpi-box` and `.proj-doc-card` use `#0d0d11` + `#1e1e26` at rest (with borderless `.proj-doc-kind-badge` and `.proj-doc-node-id`), elevating to `#13131a` + `#30303d` on hover and `#181820` + `rgba(255, 255, 255, 0.16)` when `.active` (keeping an identical 3-entry `box-shadow` list with `inset` per [PIT-07](docs/lessons/pitfalls.md)).
+- In Risk Radar, `.ks-risk-dock-node-card` (gradient-free inside `#aeon-scrubber-dock`, 4px `.ks-risk-filter-count`) and `.ks-plugin-rank-item` sit transparent at rest, brighten on `--bg-hover`, and elevate to `#181820` + `rgba(255, 255, 255, 0.16)` when `.active` / `.selected`; inline `.ks-plugin-rank-detail.ks-plugin-audit-card` panels drop outer borders in favor of a single top `--border-hairline`.
 
 **`timeline-dock`** (`#aeon-scrubber-dock`): solid `#08080b` with no gradients and no left-border highlights. The 36px header holds the tabs and summary; the 66px panel opens above it with a top hairline and an upward shadow. Layers and open / pin behavior: [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) §2.
 
@@ -506,7 +508,7 @@ Under `prefers-reduced-motion: reduce`, the assistant panel turns off the new-co
 
 ### Don't
 - **Never use a left-border highlight** (`border-left: 2px solid ...` or a left-edge active bar) anywhere. The editor caret is a text cursor, not a highlight.
-- Don't nest bordered cards inside dialogs, and don't use `999px` stadium pills or tinted `rgba(...)` fills and borders for chips and badges.
+- Don't nest bordered cards inside dialogs, and don't use `99px` or `999px` stadium pills or tinted `rgba(...)` fills and borders for chips and badges.
 - Don't color structural borders of segmented tabs, dialog cards or sidebar buttons with semantic hues.
 - Don't stack a boxed hint banner or diagnostic footer inside a dialog.
 - Don't use `linear-gradient` or `radial-gradient` in `#aeon-scrubber-dock`.

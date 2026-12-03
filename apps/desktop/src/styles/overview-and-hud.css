@@ -1,7 +1,7 @@
   /* Collapsible Out-of-Flow Floating Project Panorama Overview Drawer (Zero Layout Height) */
   #toggle-project-overview-btn.active {
-    background: #1c1b19;
-    border-color: #363430;
+    background: #181820;
+    border-color: rgba(255, 255, 255, 0.16);
     color: #faf9f5;
   }
   #toggle-project-overview-btn.active .ks-trigger-chevron {
@@ -16,10 +16,10 @@
     max-height: calc(100% - 38px - 36px);
     display: flex;
     flex-direction: column;
-    background: rgba(13, 13, 12, 0.96);
+    background: rgba(11, 11, 15, 0.96);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
-    border-bottom: 1px solid #262522;
+    border-bottom: 1px solid #1e1e26;
     padding: 14px 0 0 0;
     opacity: 0;
     visibility: hidden;
@@ -104,9 +104,9 @@
     font-size: var(--fs-2xs);
     padding: 1.5px 7px;
     border-radius: 4px;
-    background: #141413;
-    color: #a09d96;
-    border: 1px solid #262522;
+    background: transparent;
+    color: var(--text-muted);
+    border: 1px solid var(--border-hairline);
     max-width: 45%;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -131,8 +131,8 @@
     flex-wrap: wrap;
   }
   .proj-kpi-box {
-    background: #141413;
-    border: 1px solid #262522;
+    background: #0d0d11;
+    border: 1px solid #1e1e26;
     border-radius: 7px;
     padding: 6px 12px;
     display: flex;
@@ -145,6 +145,11 @@
     max-width: 100%;
     overflow: hidden;
     white-space: nowrap;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .proj-kpi-box[data-plugin-kpi-id]:hover {
+    background: #13131a;
+    border-color: #30303d;
   }
   .proj-kpi-box .kpi-val {
     font-family: var(--font-mono);
@@ -211,8 +216,8 @@
     height: 94px;
     max-height: 94px;
     overflow: hidden;
-    background: #141413;
-    border: 1px solid #262522;
+    background: #0d0d11;
+    border: 1px solid #1e1e26;
     border-radius: 8px;
     padding: 10px 12px;
     display: flex;
@@ -225,7 +230,8 @@
     transform-origin: top center;
     box-shadow:
       0 18px 42px rgba(0, 0, 0, 0),
-      0 4px 14px rgba(0, 0, 0, 0);
+      0 4px 14px rgba(0, 0, 0, 0),
+      inset 0 1px 0 rgba(255, 255, 255, 0);
     transition:
       max-height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
       transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
@@ -240,15 +246,28 @@
     z-index: 60;
     pointer-events: auto;
     transform: translate3d(0, var(--card-hover-lift-y, -3px), 0);
-    border-color: rgba(250, 249, 245, 0.28);
-    background: #1c1b19;
+    border-color: #30303d;
+    background: #13131a;
     box-shadow:
       0 20px 44px rgba(0, 0, 0, 0.9),
-      0 4px 14px rgba(0, 0, 0, 0.62);
+      0 4px 14px rgba(0, 0, 0, 0.62),
+      inset 0 1px 0 rgba(255, 255, 255, 0.04);
   }
   .proj-doc-card.active {
-    border-color: rgba(250, 249, 245, 0.24);
-    background: #1c1b19;
+    border-color: rgba(255, 255, 255, 0.16);
+    background: #181820;
+    box-shadow:
+      0 18px 42px rgba(0, 0, 0, 0),
+      0 4px 14px rgba(0, 0, 0, 0),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+  .proj-doc-card-slot:hover .proj-doc-card.active {
+    border-color: rgba(255, 255, 255, 0.24);
+    background: #1d1d27;
+    box-shadow:
+      0 20px 44px rgba(0, 0, 0, 0.9),
+      0 4px 14px rgba(0, 0, 0, 0.62),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   .proj-doc-card.is-dimmed-doc {
     opacity: 0.56;
@@ -270,15 +289,15 @@
   .proj-doc-kind-badge {
     display: inline-flex;
     align-items: center;
-    gap: 4.5px;
+    gap: 5px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 500;
-    padding: 1px 6px;
+    padding: 0;
     border-radius: 4px;
-    background: #0d0d0c;
-    border: 1px solid #262522;
-    color: #d4d2ca;
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -291,13 +310,13 @@
     flex-shrink: 0;
   }
   .proj-doc-kind-badge.principle {
-    color: #faf9f5;
+    color: var(--text-primary);
   }
   .proj-doc-kind-badge.principle::before {
     background: #f59e0b;
   }
   .proj-doc-kind-badge.source {
-    color: #faf9f5;
+    color: var(--text-primary);
   }
   .proj-doc-kind-badge.source::before {
     background: #818cf8;
@@ -422,11 +441,11 @@
   .proj-doc-node-id {
     font-family: var(--font-mono);
     font-size: 10px;
-    color: #d4d2ca;
-    background: #121211;
-    border: 1px solid #262522;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
     border-radius: 3px;
-    padding: 0 4.5px;
+    padding: 0;
     flex-shrink: 0;
     max-width: 44%;
     overflow: hidden;
@@ -449,7 +468,7 @@
     padding-top: 4px;
     font-size: 10.5px;
     font-family: var(--font-mono);
-    color: #a09d96;
+    color: var(--text-muted);
     min-width: 0;
     overflow: hidden;
   }

@@ -325,10 +325,10 @@
     padding: 1.5px 8px;
     font-size: 11px;
     font-weight: 500;
-    color: #d4d2ca;
+    color: #d4d4df;
     background: #101016;
     border: 1px solid #262632;
-    border-radius: 999px;
+    border-radius: 4px;
     line-height: 1.4;
   }
   .ks-theme-mode-badge::before {
@@ -1515,15 +1515,17 @@
     font-family: var(--font-sans);
     text-align: left;
     cursor: pointer;
-    transition: border-color 0.14s ease, color 0.14s ease;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
   .ks-mode-lib-card:hover {
-    border-color: #323240;
+    background: #0c0c11;
+    border-color: #30303d;
     color: #f4f4f8;
   }
   .ks-mode-lib-card.is-selected,
   .ks-mode-lib-card.is-active {
-    border-color: #5282c8;
+    background: #14141a;
+    border-color: #4a4a5a;
     color: #f4f4f8;
   }
   .ks-mode-lib-card-top {
@@ -1543,7 +1545,7 @@
     font-size: 10px;
     padding: 1px 6px;
     border: 1px solid #262632;
-    border-radius: 99px;
+    border-radius: 4px;
     color: #9696a3;
     flex-shrink: 0;
   }
@@ -1673,9 +1675,16 @@
     color: #d4d4df;
     font-size: 11.5px;
     cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .ks-proj-user-mode-pill:hover {
+    background: #0e0e13;
+    border-color: #30303d;
+    color: #f4f4f8;
   }
   .ks-proj-user-mode-pill.active {
-    border-color: #5282c8;
+    background: #14141a;
+    border-color: #4a4a5a;
     color: #f4f4f8;
   }
   .ks-proj-custom-mode-check {

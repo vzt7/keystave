@@ -12172,3 +12172,221 @@ test("sidebar entity items (.entity-chip) stay flat and frameless at rest with c
 
   assert.doesNotMatch(entityCss, /border-left\s*:/i, "no left-edge highlight bar on entity items");
 });
+
+test("Editorial Obsidian rest/hover/active and cool-surface invariants across all 9 refactored panels", () => {
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+  const overviewCss = readFileSync(new URL("./styles/overview-and-hud.css", import.meta.url), "utf8");
+  const modalsCss = readFileSync(new URL("./styles/modals-and-plugins.css", import.meta.url), "utf8");
+  const drawerCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  const settingsCss = readFileSync(new URL("./styles/settings.css", import.meta.url), "utf8");
+
+  const ruleBody = (css: string, selectorRegex: RegExp, label: string): string => {
+    const m = css.match(selectorRegex);
+    assert.ok(m, `found CSS rule for ${label}`);
+    return m![1];
+  };
+
+  // 1. Sidebar chronicle node items (.chronicle-node-item & .chronicle-doc-pill)
+  const chronicleRest = ruleBody(sidebarCss, /\.chronicle-node-item\s*\{([^}]+)\}/, ".chronicle-node-item");
+  assert.match(chronicleRest, /background:\s*transparent;/);
+  assert.match(chronicleRest, /border:\s*1px solid transparent;/);
+  const chronicleHover = ruleBody(sidebarCss, /\.chronicle-node-item:hover\s*\{([^}]+)\}/, ".chronicle-node-item:hover");
+  assert.match(chronicleHover, /background:\s*var\(--bg-hover\);/);
+  assert.match(chronicleHover, /border-color:\s*var\(--border-hairline\);/);
+  const chronicleActive = ruleBody(sidebarCss, /\.chronicle-node-item\.active\s*\{([^}]+)\}/, ".chronicle-node-item.active");
+  assert.match(chronicleActive, /background:\s*#181820;/);
+  assert.match(chronicleActive, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
+  const chroniclePill = ruleBody(sidebarCss, /\.chronicle-doc-pill\s*\{([^}]+)\}/, ".chronicle-doc-pill");
+  assert.match(chroniclePill, /background:\s*transparent;/);
+  assert.match(chroniclePill, /border:\s*none;/);
+
+  // 2. Sidebar mutation cards (.mutation-card, .active-diff, .mut-undo-btn)
+  const mutRest = ruleBody(sidebarCss, /\.mutation-card\s*\{([^}]+)\}/, ".mutation-card");
+  assert.match(mutRest, /background:\s*transparent;/);
+  assert.match(mutRest, /border:\s*1px solid transparent;/);
+  const mutHover = ruleBody(sidebarCss, /\.mutation-card:hover\s*\{([^}]+)\}/, ".mutation-card:hover");
+  assert.match(mutHover, /background:\s*var\(--bg-hover\);/);
+  const mutActive = ruleBody(sidebarCss, /\.mutation-card\.active-diff\s*\{([^}]+)\}/, ".mutation-card.active-diff");
+  assert.match(mutActive, /background:\s*#181820;/);
+  assert.match(mutActive, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
+  const mutUndo = ruleBody(sidebarCss, /\.mut-undo-btn\s*\{([^}]+)\}/, ".mut-undo-btn");
+  assert.match(mutUndo, /background:\s*transparent;/);
+  assert.match(mutUndo, /border:\s*1px solid transparent;/);
+
+  // 3. Sidebar bottom settings trigger (.sidebar-settings-trigger & .settings-trigger-summary)
+  const settingsTriggerRest = ruleBody(
+    sidebarCss,
+    /\.sidebar-settings-trigger\s*\{([^}]+)\}/,
+    ".sidebar-settings-trigger",
+  );
+  assert.match(settingsTriggerRest, /background:\s*transparent;/);
+  assert.match(settingsTriggerRest, /border:\s*1px solid transparent;/);
+  const settingsTriggerHover = ruleBody(
+    sidebarCss,
+    /\.sidebar-settings-trigger:hover\s*\{([^}]+)\}/,
+    ".sidebar-settings-trigger:hover",
+  );
+  assert.match(settingsTriggerHover, /background:\s*var\(--bg-hover\);/);
+  const settingsSummary = ruleBody(
+    sidebarCss,
+    /\.settings-trigger-summary\s*\{([^}]+)\}/,
+    ".settings-trigger-summary",
+  );
+  assert.match(settingsSummary, /background:\s*transparent;/);
+  assert.match(settingsSummary, /border:\s*none;/);
+
+  // 4. Overview drawer (.proj-kpi-box, .proj-doc-card, nested labels, Rest/Hover/Active separation & PIT-07)
+  const ovKpi = ruleBody(overviewCss, /\.proj-kpi-box\s*\{([^}]+)\}/, ".proj-kpi-box");
+  assert.match(ovKpi, /background:\s*#0d0d11;/);
+  assert.match(ovKpi, /border:\s*1px solid #1e1e26;/);
+  const ovCardRest = ruleBody(overviewCss, /\.proj-doc-card\s*\{([^}]+)\}/, ".proj-doc-card");
+  assert.match(ovCardRest, /background:\s*#0d0d11;/);
+  assert.match(ovCardRest, /border:\s*1px solid #1e1e26;/);
+  assert.match(ovCardRest, /inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\)/, "PIT-07 rest inset shadow");
+  const ovCardHover = ruleBody(
+    overviewCss,
+    /\.proj-doc-card-slot:hover \.proj-doc-card\s*\{([^}]+)\}/,
+    ".proj-doc-card-slot:hover .proj-doc-card",
+  );
+  assert.match(ovCardHover, /background:\s*#13131a;/);
+  assert.match(ovCardHover, /border-color:\s*#30303d;/);
+  const ovCardActive = ruleBody(overviewCss, /\.proj-doc-card\.active\s*\{([^}]+)\}/, ".proj-doc-card.active");
+  assert.match(ovCardActive, /background:\s*#181820;/);
+  assert.match(ovCardActive, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
+  const ovBadge = ruleBody(overviewCss, /\.proj-doc-kind-badge\s*\{([^}]+)\}/, ".proj-doc-kind-badge");
+  assert.match(ovBadge, /background:\s*transparent;/);
+  assert.match(ovBadge, /border:\s*none;/);
+  const ovNodeId = ruleBody(overviewCss, /\.proj-doc-node-id\s*\{([^}]+)\}/, ".proj-doc-node-id");
+  assert.match(ovNodeId, /background:\s*transparent;/);
+  assert.match(ovNodeId, /border:\s*none;/);
+
+  // 5. Plugin Risk Radar panels (dock risk card, filter count, audit card, rank item)
+  const riskDockCard = ruleBody(
+    modalsCss,
+    /\.ks-risk-dock-node-card\s*\{([^}]+)\}/,
+    ".ks-risk-dock-node-card",
+  );
+  assert.match(riskDockCard, /background:\s*transparent;/);
+  const riskDockCardActive = ruleBody(
+    modalsCss,
+    /\.ks-risk-dock-node-card\.active\s*\{([^}]+)\}/,
+    ".ks-risk-dock-node-card.active",
+  );
+  assert.match(riskDockCardActive, /background:\s*#181820;/);
+  assert.match(riskDockCardActive, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
+  const riskDockScore = ruleBody(
+    modalsCss,
+    /\.ks-risk-dock-node-score\s*\{([^}]+)\}/,
+    ".ks-risk-dock-node-score",
+  );
+  assert.match(riskDockScore, /background:\s*transparent;/);
+  assert.match(riskDockScore, /border:\s*none;/);
+  const riskFilterCount = ruleBody(
+    modalsCss,
+    /\.ks-risk-filter-count\s*\{([^}]+)\}/,
+    ".ks-risk-filter-count",
+  );
+  assert.match(riskFilterCount, /border-radius:\s*4px;/);
+  const auditCard = ruleBody(modalsCss, /\.ks-plugin-audit-card\s*\{([^}]+)\}/, ".ks-plugin-audit-card");
+  assert.match(auditCard, /background:\s*#0d0d12;/);
+  assert.match(auditCard, /border:\s*1px solid #1e1e26;/);
+  const rankItem = ruleBody(modalsCss, /\.ks-plugin-rank-item\s*\{([^}]+)\}/, ".ks-plugin-rank-item");
+  assert.match(rankItem, /background:\s*transparent;/);
+  assert.match(rankItem, /border:\s*1px solid transparent;/);
+  const rankSelected = ruleBody(
+    modalsCss,
+    /\.ks-plugin-rank-item\.selected\s*\{([^}]+)\}/,
+    ".ks-plugin-rank-item.selected",
+  );
+  assert.match(rankSelected, /background:\s*#181820;/);
+  assert.match(rankSelected, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
+  const rankDetail = ruleBody(modalsCss, /\.ks-plugin-rank-detail\s*\{([^}]+)\}/, ".ks-plugin-rank-detail");
+  assert.match(rankDetail, /background:\s*transparent;/);
+  assert.match(rankDetail, /border:\s*none;/);
+  const dockSection = modalsCss.slice(
+    modalsCss.indexOf(".ks-plugin-dock-bar"),
+    modalsCss.indexOf(".ks-plugin-drawer-wrap"),
+  );
+  assert.doesNotMatch(dockSection, /gradient\(/i, "zero gradients in bottom-dock plugin panel");
+
+  // 6. Entity avatar picker tiles (.ks-avatar-tile)
+  const avatarTile = ruleBody(sidebarCss, /\.ks-avatar-tile\s*\{([^}]+)\}/, ".ks-avatar-tile");
+  assert.match(avatarTile, /background:\s*#0d0d11;/);
+  assert.doesNotMatch(avatarTile, /#141413|#262522/);
+  const avatarTileHover = ruleBody(sidebarCss, /\.ks-avatar-tile:hover\s*\{([^}]+)\}/, ".ks-avatar-tile:hover");
+  assert.match(avatarTileHover, /background:\s*#15151d;/);
+  assert.match(avatarTileHover, /border-color:\s*#30303d;/);
+  const avatarTileActive = ruleBody(sidebarCss, /\.ks-avatar-tile\.active\s*\{([^}]+)\}/, ".ks-avatar-tile.active");
+  assert.match(avatarTileActive, /background:\s*#181822;/);
+
+  // 7. Source manuscript bar in right drawer (.source-manuscript-bar & inner chips)
+  const smbBar = ruleBody(drawerCss, /\.source-manuscript-bar\s*\{([^}]+)\}/, ".source-manuscript-bar");
+  assert.match(smbBar, /background:\s*#0a0a0e;/);
+  assert.match(smbBar, /border:\s*1px solid var\(--border-hairline\);/);
+  const smbReturn = ruleBody(
+    drawerCss,
+    /\.source-return-btn,\s*\.smb-return-btn\s*\{([^}]+)\}/,
+    ".smb-return-btn",
+  );
+  assert.match(smbReturn, /background:\s*transparent;/);
+  assert.match(smbReturn, /border:\s*1px solid transparent;/);
+  const smbChip = ruleBody(
+    drawerCss,
+    /\.smb-link-chip,\s*\.smb-source-chip\s*\{([^}]+)\}/,
+    ".smb-source-chip",
+  );
+  assert.match(smbChip, /background:\s*transparent;/);
+  assert.match(smbChip, /border:\s*1px solid transparent;/);
+
+  // 8. Settings mode library cards (.ks-mode-lib-card, .ks-mode-lib-source-pill, .ks-theme-mode-badge)
+  const modeActive = ruleBody(
+    settingsCss,
+    /\.ks-mode-lib-card\.is-selected,\s*\.ks-mode-lib-card\.is-active\s*\{([^}]+)\}/,
+    ".ks-mode-lib-card active",
+  );
+  assert.match(modeActive, /background:\s*#14141a;/);
+  assert.match(modeActive, /border-color:\s*#4a4a5a;/);
+  assert.doesNotMatch(settingsCss, /#5282c8/i, "no discordant blue selection border in settings");
+  const modePill = ruleBody(
+    settingsCss,
+    /\.ks-mode-lib-source-pill\s*\{([^}]+)\}/,
+    ".ks-mode-lib-source-pill",
+  );
+  assert.match(modePill, /border-radius:\s*4px;/);
+  assert.doesNotMatch(settingsCss, /99px|999px/, "no 99px/999px stadium pills in settings.css");
+
+  // 9. Empty workspace & lightweight MCP full-stage cards (.ks-lw-card, .ks-empty-workspace-card)
+  const lwCard = ruleBody(modalsCss, /\.ks-lw-card\s*\{([^}]+)\}/, ".ks-lw-card");
+  assert.match(lwCard, /background:\s*#0b0b0e;/);
+  assert.match(lwCard, /border:\s*1px solid #1f1f27;/);
+  const lwCodeBox = ruleBody(modalsCss, /\.ks-lw-code-box\s*\{([^}]+)\}/, ".ks-lw-code-box");
+  assert.match(lwCodeBox, /background:\s*#060608;/);
+  assert.match(lwCodeBox, /border:\s*1px solid #1e1e26;/);
+  const emptyCard = ruleBody(
+    modalsCss,
+    /\.ks-empty-workspace-card\s*\{([^}]+)\}/,
+    ".ks-empty-workspace-card",
+  );
+  assert.match(emptyCard, /background:\s*#0b0b0e;/);
+  assert.match(emptyCard, /border:\s*1px solid #1f1f27;/);
+  const emptyMissingRow = ruleBody(
+    modalsCss,
+    /\.ks-empty-missing-row\s*\{([^}]+)\}/,
+    ".ks-empty-missing-row",
+  );
+  assert.match(emptyMissingRow, /background:\s*#060608;/);
+  assert.match(emptyMissingRow, /border:\s*1px solid #1e1e26;/);
+
+  // Global guards across all edited stylesheets
+  for (const [name, css] of [
+    ["sidebar.css", sidebarCss],
+    ["overview-and-hud.css", overviewCss],
+    ["modals-and-plugins.css", modalsCss],
+    ["settings.css", settingsCss],
+  ] as const) {
+    assert.doesNotMatch(css, /99px|999px/, `${name} avoids 99px/999px stadium pills`);
+  }
+  assert.doesNotMatch(sidebarCss, /border-left\s*:/i, "sidebar.css uses zero left-border highlights");
+  assert.doesNotMatch(overviewCss, /border-left\s*:/i, "overview-and-hud.css uses zero left-border highlights");
+  assert.doesNotMatch(settingsCss, /border-left\s*:/i, "settings.css uses zero left-border highlights");
+});

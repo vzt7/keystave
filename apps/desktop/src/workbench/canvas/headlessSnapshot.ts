@@ -33,6 +33,7 @@ export function setHeadlessTestSnapshot(
   wb.pluginSpotlightSet = null;
   wb.hoveredTerritoryHeaderId = null;
   wb.hoveredEntityName = null;
+  wb.territoryHeaderHoverMixMap.clear();
   wb.selectedNodeIds.clear();
   wb.pinnedDetailNodeIds.clear();
   wb.focusedNodeId = null;

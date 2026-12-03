@@ -421,6 +421,7 @@ export function drawLowPolySandboxIsland(
   animTick: number,
   isDimmed = false,
   isBeingDragged = false,
+  skipCaption = false,
 ) {
   const localW = Math.max(168, maxX - minX);
   const localH = Math.max(160, maxY - minY);
@@ -497,19 +498,21 @@ export function drawLowPolySandboxIsland(
   ctx.stroke();
   ctx.restore();
 
-  drawMinimalTerritoryCaption3D(
-    ctx,
-    frame,
-    minX,
-    minY,
-    maxXClamped,
-    rig,
-    info,
-    nodeCount,
-    focusAlpha,
-    isDimmed,
-    isBeingDragged,
-  );
+  if (!skipCaption) {
+    drawMinimalTerritoryCaption3D(
+      ctx,
+      frame,
+      minX,
+      minY,
+      maxXClamped,
+      rig,
+      info,
+      nodeCount,
+      focusAlpha,
+      isDimmed,
+      isBeingDragged,
+    );
+  }
 
   void animTick;
   ctx.restore();

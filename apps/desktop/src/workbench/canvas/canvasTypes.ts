@@ -184,6 +184,10 @@ export interface WorldTerritoryHitBox {
   groundMinY?: number;
   groundMaxX?: number;
   groundMaxY?: number;
+  /** 3D cluster centroid anchor used for volumetric 3D title dragging. */
+  anchorWx?: number;
+  anchorWy?: number;
+  anchorWz?: number;
   isActiveDoc: boolean;
   isSelectable: boolean;
 }

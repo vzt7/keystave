@@ -58,7 +58,8 @@ export function layoutSandboxTerritories3D(
 
   // ── Layer 1: Draw True 3D Rounded-Slab Territory Islands (Sorted Back-to-Front by 3D View Depth) ──
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
-  const volumetricActive = isVolumetric3DSceneActive() || wb.volumetric3DMix > 0.05;
+  const volMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
+  const volumetricActive = volMix > 0.05;
   const preparedTerritories: Array<{
     tid: string;
     bnd: {
@@ -68,14 +69,19 @@ export function layoutSandboxTerritories3D(
       maxY: number;
       minZ: number;
       maxZ: number;
+      sumX: number;
+      sumY: number;
       sumZ: number;
       zCount: number;
+      minNodeRoofY: number;
       info: TerritoryLayoutInfo;
       nodeCount: number;
       maxNodePresence: number;
       hasFocusedOrHoveredNode: boolean;
     };
     smoothBnd: { minX: number; minY: number; maxX: number; maxY: number };
+    anchorWx: number;
+    anchorWy: number;
     centerZ: number;
     focusAlpha: number;
     centerDepth: number;
@@ -170,10 +176,14 @@ export function layoutSandboxTerritories3D(
       continue;
     }
 
+    const clusterCenterX =
+      bnd.zCount > 0 ? bnd.sumX / bnd.zCount : (smoothBnd.minX + clampedMaxX) * 0.5;
+    const clusterCenterY =
+      bnd.zCount > 0 ? bnd.sumY / bnd.zCount : (smoothBnd.minY + clampedMaxY) * 0.5;
     const captionZ = volumetricActive
       ? Number.isFinite(bnd.maxZ)
-        ? bnd.maxZ + 38
-        : centerZ + 38
+        ? bnd.maxZ + 48
+        : centerZ + 48
       : 0.5;
     const captionLayout = computeTerritoryCaptionLayout3D(
       ctx,
@@ -183,13 +193,22 @@ export function layoutSandboxTerritories3D(
       rig,
       bnd.info.title,
       bnd.nodeCount,
-      { baseZ: captionZ, billboard: volumetricActive },
+      {
+        baseZ: captionZ,
+        billboard: volumetricActive,
+        volumetricMix: volMix,
+        anchorX: clusterCenterX,
+        anchorY: clusterCenterY,
+        clusterTopScreenY: bnd.minNodeRoofY,
+      },
     );
 
     preparedTerritories.push({
       tid,
       bnd,
       smoothBnd,
+      anchorWx: clusterCenterX,
+      anchorWy: clusterCenterY,
       centerZ,
       focusAlpha,
       centerDepth: centerPt.depth,
@@ -236,6 +255,9 @@ export function layoutSandboxTerritories3D(
       groundMinY: t.smoothBnd.minY,
       groundMaxX: t.clampedMaxX,
       groundMaxY: t.clampedMaxY,
+      anchorWx: t.anchorWx,
+      anchorWy: t.anchorWy,
+      anchorWz: t.centerZ,
       isActiveDoc: t.isActiveDoc,
       isSelectable: t.isSelectable,
     });
@@ -266,6 +288,7 @@ export function drawSandboxTerritoryCaptions3D(
   const { preparedTerritories } = territoryLayout;
   const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes } = gpuPass;
   const volMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
+  const deferCaptionsToVolumetricPass = volMix >= 0.5;
   const undatedLabel3d = t("timeline.undated");
   const baseTerrLodAlphas = stepLodDetailAlphas(
     "terr-caption-3d::base",
@@ -299,8 +322,10 @@ export function drawSandboxTerritoryCaptions3D(
         animTick,
         t.isDimmed,
         isBeingDragged,
+        true,
       );
-    } else {
+    }
+    if (!deferCaptionsToVolumetricPass) {
       drawMinimalTerritoryCaption3D(
         ctx,
         frame,
@@ -319,6 +344,7 @@ export function drawSandboxTerritoryCaptions3D(
     }
 
     if (
+      volMix < 0.5 &&
       terrLod.fullAlpha > 0.01 &&
       wb.activeLayoutAlgo === "chronological" &&
       t.bnd.info.kind !== "principle" &&
@@ -521,6 +547,7 @@ export function drawSandboxTerritoryCaptions3D(
           t.isDimmed,
           isLaneBeingDragged,
           laneFocusProfile.alphaMultiplier,
+          laneHeaderKey3d,
         );
         ctx.restore();
 
@@ -568,5 +595,91 @@ export function drawSandboxTerritoryCaptions3D(
     };
     sharedCanvasCardPass2D.flush(gl, flushParams);
     sharedCanvasGlyphPass.flush(gl, flushParams);
+  }
+}
+
+/**
+ * Draws centered 3D volumetric cluster title plaques and vertical anchor stems during the
+ * `node_captions` pass (after 3D edges, particles, and sculptures so wires never cut across
+ * floating titles, while staying below `#ks-canvas-overlay` expanded node detail cards).
+ */
+export function drawVolumetricTerritoryCaptions3D(
+  ctx: CanvasRenderingContext2D,
+  frame: FrameTheme,
+  activelyDraggedTerritoryId: string | null,
+  scene: SandboxScene3D,
+  territoryLayout: SandboxTerritoryLayout3D,
+  gpuPass: SandboxGpuSlabState3D,
+) {
+  const volMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
+  if (volMix < 0.5) return;
+  const { rig } = scene;
+  const { preparedTerritories } = territoryLayout;
+  if (preparedTerritories.length === 0) return;
+
+  const baseTerrLodAlphas = stepLodDetailAlphas(
+    "terr-caption-3d::base",
+    resolveTerritoryCaptionLodTier(wb.zoom, false),
+    wb.lastFrameDt,
+  );
+  // Draw back-to-front by 3D depth, keeping any hovered or dragged territory title on top
+  const deferredTop: typeof preparedTerritories = [];
+  const drawOne = (t: (typeof preparedTerritories)[number]) => {
+    const isBeingDragged = activelyDraggedTerritoryId === t.bnd.info.case_id;
+    const isTerrFocusedOrHovered =
+      t.focusAlpha > 0.5 ||
+      wb.hoveredTerritoryId === t.tid ||
+      wb.hoveredTerritoryHeaderId === t.tid ||
+      isBeingDragged;
+    const terrLod = isTerrFocusedOrHovered
+      ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
+      : baseTerrLodAlphas;
+    drawMinimalTerritoryCaption3D(
+      ctx,
+      frame,
+      t.smoothBnd.minX,
+      t.smoothBnd.minY,
+      t.clampedMaxX,
+      rig,
+      t.bnd.info,
+      t.bnd.nodeCount,
+      t.focusAlpha,
+      t.isDimmed,
+      isBeingDragged,
+      t.captionLayout,
+      terrLod,
+    );
+  };
+
+  for (const t of preparedTerritories) {
+    const isTop =
+      activelyDraggedTerritoryId === t.bnd.info.case_id ||
+      wb.hoveredTerritoryHeaderId === t.tid;
+    if (isTop) {
+      deferredTop.push(t);
+    } else {
+      drawOne(t);
+    }
+  }
+  for (const t of deferredTop) {
+    drawOne(t);
+  }
+
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  if (gl) {
+    const { sdfScene } = gpuPass;
+    const dpr = sdfScene.dpr || 1;
+    const viewportW = Math.max(1, sdfScene.pixelWidth / dpr);
+    const viewportH = Math.max(1, sdfScene.pixelHeight / dpr);
+    sharedCanvasGlyphPass.flush(gl, {
+      viewportW,
+      viewportH,
+      pixelWidth: sdfScene.pixelWidth,
+      pixelHeight: sdfScene.pixelHeight,
+      dpr,
+      panX: sdfScene.panX,
+      panY: sdfScene.panY,
+      zoom: sdfScene.zoom,
+    });
   }
 }

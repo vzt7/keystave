@@ -154,6 +154,9 @@ export function wireCanvasMouseDown(
           title: hitTerrHeader.title,
           startClientX: e.clientX,
           startClientY: e.clientY,
+          anchorWx: hitTerrHeader.anchorWx,
+          anchorWy: hitTerrHeader.anchorWy,
+          anchorWz: hitTerrHeader.anchorWz,
           snapshot: collectTerritoryCustomNodeSnapshot(hitTerrHeader.case_id, wb.activeViewMode),
           moved: false,
         };

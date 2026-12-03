@@ -11,6 +11,7 @@ import type {
   WorldTerritoryHitBox,
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
+import { stepTerritoryHeaderHoverMix } from "../captions3d.ts";
 import { drawRoundedRect, lerpHexColor, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
@@ -145,6 +146,13 @@ export function drawWorkflowTerritories2D(
     const hdrH = 26;
     const isHeaderActive =
       !isOtherDoc && (wb.hoveredTerritoryHeaderId === tid || activelyDraggedTerritoryId === tid);
+    const headerHoverMix = stepTerritoryHeaderHoverMix(
+      `2d::terr::${tid}`,
+      isHeaderActive,
+      wb.lastFrameDt,
+    );
+    const smoothHeaderHover =
+      headerHoverMix * headerHoverMix * (3 - 2 * headerHoverMix);
     const terrLod =
       isTerritoryFocused || isHeaderActive
         ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
@@ -245,6 +253,7 @@ export function drawWorkflowTerritories2D(
           isOtherDoc,
           isPrinciple,
           isHeaderActive,
+          headerHoverMix,
           cardHex,
           cardRaisedHex,
           tierHex,
@@ -277,25 +286,31 @@ export function drawWorkflowTerritories2D(
       : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
     ctx.fill();
 
+    const restBorderHex = isPrinciple ? tierHex : "#FFFFFF";
+    const hoverBorderHex = isPrinciple ? tierHex : accentHex;
+    const restBorderAlpha = isPrinciple ? 0.07 + focusAlpha * 0.26 : 0.038 + focusAlpha * 0.14;
     ctx.strokeStyle = isOtherDoc
       ? "rgba(148, 163, 184, 0.032)"
-      : isHeaderActive
-        ? isPrinciple
-          ? hexToRgba(tierHex, 0.58)
-          : hexToRgba(accentHex, 0.58)
-        : isPrinciple
-          ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
-          : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
-    ctx.lineWidth = isOtherDoc ? 1 : isHeaderActive ? 1.25 : 1 + focusAlpha * 0.4;
+      : hexToRgba(
+          smoothHeaderHover > 0.01
+            ? lerpHexColor(restBorderHex, hoverBorderHex, smoothHeaderHover)
+            : restBorderHex,
+          restBorderAlpha + (0.58 - restBorderAlpha) * smoothHeaderHover,
+        );
+    const restBorderW = 1 + focusAlpha * 0.4;
+    ctx.lineWidth = isOtherDoc ? 1 : restBorderW + (1.25 - restBorderW) * smoothHeaderHover;
     ctx.stroke();
     ctx.clip();
 
     // Top Info Bar inside 2D Doc Territory (borderless tinted strip -> zero nested border)
+    const restHdrAlpha = 0.18 + focusAlpha * 0.42;
+    const hdrHex =
+      smoothHeaderHover > 0.01
+        ? lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1 * smoothHeaderHover)
+        : cardRaisedHex;
     ctx.fillStyle = isOtherDoc
       ? "rgba(18, 19, 25, 0.12)"
-      : isHeaderActive
-        ? hexToRgba(lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1), 0.72)
-        : hexToRgba(cardRaisedHex, 0.18 + focusAlpha * 0.42);
+      : hexToRgba(hdrHex, restHdrAlpha + (0.72 - restHdrAlpha) * smoothHeaderHover);
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
 

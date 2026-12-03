@@ -1,10 +1,15 @@
-// Planar 3D territory and swimlane captions and their hit-test layouts.
+// Planar 2.5D and volumetric 3D territory / swimlane captions and their hit-test layouts.
 import type { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { wb } from "../core/state.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import type { ChronologicalTimeBand } from "../layout/territoryNodeOffsets.ts";
-import { drawRoundedRect, statusAccentColor, truncateTextToWidth } from "./drawPrimitives.ts";
-import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
+import {
+  drawRoundedRect,
+  lerpHexColor,
+  statusAccentColor,
+  truncateTextToWidth,
+} from "./drawPrimitives.ts";
+import { hexToRgba } from "./edgeStyling.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
 import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "./gl/textAtlas.ts";
@@ -13,6 +18,51 @@ import type { FrameTheme } from "./theme/frameTheme.ts";
 const CAPTION_FONT_TITLE_3D = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
 const CAPTION_FONT_BADGE_3D = `500 10px "JetBrains Mono", "SF Mono", monospace`;
 const CAPTION_FONT_TICK_3D = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+
+const PILL_LOCAL_X = -4;
+const PILL_LOCAL_Y = 1.5;
+const PILL_LOCAL_H = 23;
+const PILL_LOCAL_RADIUS_TERR = 6;
+const PILL_LOCAL_RADIUS_LANE = 5.5;
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const smoothstep01 = (v: number) => {
+  const c = clamp01(v);
+  return c * c * (3 - 2 * c);
+};
+
+/**
+ * Smoothly steps a territory or swimlane header's hover mix in `[0, 1]` using frame-rate-independent
+ * exponential smoothing so hover pills and highlight borders glide in/out without a 1-frame snap.
+ */
+export function stepTerritoryHeaderHoverMix(
+  key: string,
+  active: boolean,
+  dtSeconds = wb.lastFrameDt,
+): number {
+  const target = active ? 1 : 0;
+  const prev = wb.territoryHeaderHoverMixMap.get(key);
+  if (prev === undefined) {
+    if (!active) return 0;
+  }
+  const cur = prev ?? 0;
+  const dt =
+    Number.isFinite(dtSeconds) && dtSeconds > 0
+      ? Math.max(0.004, Math.min(0.05, dtSeconds))
+      : 1 / 60;
+  const rate = active ? 16 : 12;
+  const alpha = 1 - Math.exp(-rate * dt);
+  let next = cur + (target - cur) * alpha;
+  if (Math.abs(target - next) < 0.005) {
+    next = target;
+  }
+  if (next <= 0) {
+    wb.territoryHeaderHoverMixMap.delete(key);
+    return 0;
+  }
+  wb.territoryHeaderHoverMixMap.set(key, next);
+  return next;
+}
 
 export interface TerritoryCaptionLayout3D {
   hdrMinX: number;
@@ -39,12 +89,42 @@ export interface TerritoryCaptionLayout3D {
   headerWy: number;
   headerWw: number;
   headerWh: number;
+  /** `0` = planar 2.5D tabletop engraving on the slab, `1` = centered 3D volumetric crown plaque. */
+  volumetricMix: number;
+  /** Gentle perspective scale applied to volumetric crown plaques (`1.0` in planar 2.5D). */
+  depthScale: number;
+  /** Distance readability opacity multiplier in volumetric 3D (`1.0` in planar 2.5D). */
+  depthAlpha: number;
+  /** Bottom-center anchor of the volumetric plaque and plumb stem tip toward the cluster apex. */
+  stemTopX: number;
+  stemTopY: number;
+  stemBottomX: number;
+  stemBottomY: number;
+  stemAlpha: number;
+}
+
+export interface TerritoryCaptionLayoutOptions3D {
+  baseZ?: number;
+  billboard?: boolean;
+  /** Continuous blend `[0..1]` from planar 2.5D slab engraving (`0`) to centered volumetric 3D crown (`1`). */
+  volumetricMix?: number;
+  /** True 3D cluster node centroid X/Y for centered volumetric crown placement. */
+  anchorX?: number;
+  anchorY?: number;
+  /** Topmost projected node roof Y in world-canvas coordinates (clears the entire cluster silhouette). */
+  clusterTopScreenY?: number;
 }
 
 /**
  * Computes the exact 2D canvas affine basis `(originX, originY, tx, ty, bx, by)` and local pill
  * bounds `[localMinX .. localMaxX] × [localMinY .. localMaxY]` used by `drawMinimalTerritoryCaption3D`
  * and `hitTestTerritoryHeaderBox` so rendering and pointer hit-testing share a single 0.00px-drift frame.
+ *
+ * - In 2.5D tabletop (`volumetricMix = 0`): projects onto the tilted slab plane (`Z = 0.5`) and flips
+ *   180° in-plane when `tx < 0` (rear hemisphere orbit) so slab titles never read upside-down.
+ * - In 3D volumetric space (`volumetricMix = 1`): centers a screen-facing architectural plaque above
+ *   the cluster's 3D centroid crown with gentle perspective scaling, zenith clearance, and a vertical stem.
+ * - For `0 < volumetricMix < 1`: smoothly glides and unfolds between both layouts.
  */
 export function computeTerritoryCaptionLayout3D(
   ctx: CanvasRenderingContext2D | null,
@@ -54,14 +134,22 @@ export function computeTerritoryCaptionLayout3D(
   rig: KeystaveCameraRig3D,
   title: string,
   nodeCount: number,
-  options?: { baseZ?: number; billboard?: boolean },
+  options?: TerritoryCaptionLayoutOptions3D,
 ): TerritoryCaptionLayout3D {
   const localW = Math.max(168, maxX - minX);
   const hdrMinX = minX + 22;
   const hdrMinY = minY + 16;
   const hdrW = Math.max(120, localW - 44);
   const hdrH = 26;
-  const maxTitleW = Math.max(60, hdrW - 64);
+  const volMix =
+    options?.volumetricMix !== undefined
+      ? clamp01(options.volumetricMix)
+      : options?.billboard
+        ? 1.0
+        : 0.0;
+  const smoothVol = smoothstep01(volMix);
+  const maxTitleW =
+    volMix > 0.5 ? Math.min(220, Math.max(120, hdrW - 64)) : Math.max(60, hdrW - 64);
 
   let fittedTitle = title;
   let titleW = Math.min(maxTitleW, Math.max(24, title.length * 9));
@@ -70,46 +158,137 @@ export function computeTerritoryCaptionLayout3D(
 
   if (ctx) {
     ctx.save();
-    ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    ctx.font = CAPTION_FONT_TITLE_3D;
     fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
     titleW = ctx.measureText(fittedTitle).width;
-    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = CAPTION_FONT_BADGE_3D;
     badgeW = ctx.measureText(badgeText).width;
     ctx.restore();
   }
 
-  const pillW = Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
+  const pillW =
+    volMix > 0.5
+      ? Math.min(maxTitleW + badgeW + 34, Math.max(68, Math.ceil(19 + titleW + badgeW + 12)))
+      : Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
   const basisSpanX = Math.max(80, Math.min(hdrW, pillW));
-  const baseZ = options?.baseZ ?? 0.5;
-  const billboard = options?.billboard ?? false;
-
-  const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, baseZ);
-  let tx = 1;
-  let ty = 0;
-  let bx = 0;
-  let by = 1;
-  if (!billboard) {
-    const pRight = rig.projectPoint(hdrMinX + basisSpanX, hdrMinY, baseZ);
-    const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, baseZ);
-    tx = (pRight.x - pOrigin.x) / basisSpanX;
-    ty = (pRight.y - pOrigin.y) / basisSpanX;
-    bx = (pDown.x - pOrigin.x) / hdrH;
-    by = (pDown.y - pOrigin.y) / hdrH;
-  }
 
   const localMinX = -7;
-  const localMaxX = -4 + pillW + 3;
+  const localMaxX = PILL_LOCAL_X + pillW + 3;
   const localMinY = -2;
   const localMaxY = 26.5;
+  const localCenterX = PILL_LOCAL_X + pillW * 0.5;
+  const localCenterY = PILL_LOCAL_Y + PILL_LOCAL_H * 0.5;
 
-  const c0x = pOrigin.x + tx * localMinX + bx * localMinY;
-  const c0y = pOrigin.y + ty * localMinX + by * localMinY;
-  const c1x = pOrigin.x + tx * localMaxX + bx * localMinY;
-  const c1y = pOrigin.y + ty * localMaxX + by * localMinY;
-  const c2x = pOrigin.x + tx * localMaxX + bx * localMaxY;
-  const c2y = pOrigin.y + ty * localMaxX + by * localMaxY;
-  const c3x = pOrigin.x + tx * localMinX + bx * localMaxY;
-  const c3y = pOrigin.y + ty * localMinX + by * localMaxY;
+  // 1) Planar 2.5D tabletop basis projected onto the tilted slab surface
+  let planarOriginX = 0;
+  let planarOriginY = 0;
+  let planarTx = 1;
+  let planarTy = 0;
+  let planarBx = 0;
+  let planarBy = 1;
+  if (smoothVol < 0.999) {
+    const planarZ = options?.volumetricMix !== undefined ? 0.5 : (options?.baseZ ?? 0.5);
+    const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, planarZ);
+    const pRight = rig.projectPoint(hdrMinX + basisSpanX, hdrMinY, planarZ);
+    const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, planarZ);
+    planarOriginX = pOrigin.x;
+    planarOriginY = pOrigin.y;
+    planarTx = (pRight.x - pOrigin.x) / basisSpanX;
+    planarTy = (pRight.y - pOrigin.y) / basisSpanX;
+    planarBx = (pDown.x - pOrigin.x) / hdrH;
+    planarBy = (pDown.y - pOrigin.y) / hdrH;
+
+    // Keep slab engraving upright (never upside-down) when orbiting behind the diorama (`|yaw| > 90°`)
+    if (planarTx < -1e-3) {
+      planarOriginX = planarOriginX + planarTx * (localCenterX * 2) + planarBx * (localCenterY * 2);
+      planarOriginY = planarOriginY + planarTy * (localCenterX * 2) + planarBy * (localCenterY * 2);
+      planarTx = -planarTx;
+      planarTy = -planarTy;
+      planarBx = -planarBx;
+      planarBy = -planarBy;
+    }
+  }
+
+  // 2) Volumetric 3D centered crown plaque basis with gentle perspective scaling & zenith clearance
+  let bbOriginX = planarOriginX;
+  let bbOriginY = planarOriginY;
+  let depthScale = 1.0;
+  let depthAlpha = 1.0;
+  let crownWorldX = options?.anchorX ?? (minX + maxX) * 0.5;
+  let crownWorldY = options?.anchorY ?? minY + 16;
+  let crownWorldZ = options?.baseZ ?? 46;
+  let zenithBlend = 0;
+
+  if (smoothVol > 0.001) {
+    if (options?.anchorX === undefined && options?.billboard && options?.volumetricMix === undefined) {
+      crownWorldX = (minX + maxX) * 0.5;
+      crownWorldY = minY + 16;
+    }
+    const pCrown = rig.projectPoint(crownWorldX, crownWorldY, crownWorldZ);
+    depthScale = Math.max(0.80, Math.min(1.15, 1.0 + (pCrown.scale - 1.0) * 0.34));
+    depthAlpha = Math.max(0.58, Math.min(1.0, 0.84 + (pCrown.scale - 1.0) * 0.55));
+    zenithBlend = smoothstep01((rig.sinPitch - 0.66) / 0.26);
+
+    const crownScreenY =
+      options?.clusterTopScreenY !== undefined && Number.isFinite(options.clusterTopScreenY)
+        ? Math.min(pCrown.y, options.clusterTopScreenY - 16 * depthScale)
+        : pCrown.y;
+
+    bbOriginX = pCrown.x - localCenterX * depthScale;
+    bbOriginY = crownScreenY - (PILL_LOCAL_Y + PILL_LOCAL_H + 1.5) * depthScale;
+  }
+
+  const originX =
+    smoothVol <= 0.001
+      ? planarOriginX
+      : smoothVol >= 0.999
+        ? bbOriginX
+        : planarOriginX + (bbOriginX - planarOriginX) * smoothVol;
+  const originY =
+    smoothVol <= 0.001
+      ? planarOriginY
+      : smoothVol >= 0.999
+        ? bbOriginY
+        : planarOriginY + (bbOriginY - planarOriginY) * smoothVol;
+  const tx =
+    smoothVol <= 0.001
+      ? planarTx
+      : smoothVol >= 0.999
+        ? depthScale
+        : planarTx + (depthScale - planarTx) * smoothVol;
+  const ty = smoothVol <= 0.001 ? planarTy : smoothVol >= 0.999 ? 0 : planarTy * (1 - smoothVol);
+  const bx = smoothVol <= 0.001 ? planarBx : smoothVol >= 0.999 ? 0 : planarBx * (1 - smoothVol);
+  const by =
+    smoothVol <= 0.001
+      ? planarBy
+      : smoothVol >= 0.999
+        ? depthScale
+        : planarBy + (depthScale - planarBy) * smoothVol;
+
+  const finalDepthScale = 1.0 + (depthScale - 1.0) * smoothVol;
+  const finalDepthAlpha = 1.0 + (depthAlpha - 1.0) * smoothVol;
+
+  // Delicate vertical plumb stem from plaque bottom-center pointing toward the cluster crown silhouette
+  const stemTopX = originX + tx * localCenterX + bx * (PILL_LOCAL_Y + PILL_LOCAL_H);
+  const stemTopY = originY + ty * localCenterX + by * (PILL_LOCAL_Y + PILL_LOCAL_H);
+  let stemBottomX = stemTopX;
+  let stemBottomY = stemTopY;
+  let stemAlpha = 0;
+  if (smoothVol > 0.01) {
+    const stemLen = (13.5 - zenithBlend * 2.5) * finalDepthScale;
+    stemBottomX = stemTopX;
+    stemBottomY = stemTopY + stemLen;
+    stemAlpha = smoothVol;
+  }
+
+  const c0x = originX + tx * localMinX + bx * localMinY;
+  const c0y = originY + ty * localMinX + by * localMinY;
+  const c1x = originX + tx * localMaxX + bx * localMinY;
+  const c1y = originY + ty * localMaxX + by * localMinY;
+  const c2x = originX + tx * localMaxX + bx * localMaxY;
+  const c2y = originY + ty * localMaxX + by * localMaxY;
+  const c3x = originX + tx * localMinX + bx * localMaxY;
+  const c3y = originY + ty * localMinX + by * localMaxY;
 
   const headerWx = Math.min(c0x, c1x, c2x, c3x);
   const headerWy = Math.min(c0y, c1y, c2y, c3y);
@@ -127,8 +306,8 @@ export function computeTerritoryCaptionLayout3D(
     badgeText,
     badgeW,
     pillW,
-    originX: pOrigin.x,
-    originY: pOrigin.y,
+    originX,
+    originY,
     tx,
     ty,
     bx,
@@ -141,12 +320,20 @@ export function computeTerritoryCaptionLayout3D(
     headerWy,
     headerWw,
     headerWh,
+    volumetricMix: volMix,
+    depthScale: finalDepthScale,
+    depthAlpha: finalDepthAlpha,
+    stemTopX,
+    stemTopY,
+    stemBottomX,
+    stemBottomY,
+    stemAlpha,
   };
 }
 
 /**
- * Minimalist frameless architectural engraving on the top-left of a 3D territory slab (Scheme 3).
- * Replaces bulky boxed header bars with whisper-quiet museum typography projected onto the slab plane.
+ * Architectural territory title for both 2.5D tabletop slabs (tilted planar engraving with an exact
+ * affine-tilted hover pill) and 3D volumetric space (centered frosted crown plaque + vertical stem).
  */
 export function drawMinimalTerritoryCaption3D(
   ctx: CanvasRenderingContext2D,
@@ -187,44 +374,150 @@ export function drawMinimalTerritoryCaption3D(
 
   const isHeaderHovered =
     !isDimmed && (wb.hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
+  const hoverMix = stepTerritoryHeaderHoverMix(
+    `3d::terr::${info.case_id}`,
+    isHeaderHovered,
+    wb.lastFrameDt,
+  );
+  const smoothHover = smoothstep01(hoverMix);
+  const smoothVol = smoothstep01(layout.volumetricMix);
+
   const isOtherTerritorySpotlighted =
     !isDimmed &&
     !isHeaderHovered &&
     wb.hoveredTerritoryHeaderId !== null &&
     wb.hoveredTerritoryHeaderId !== info.case_id;
-  const baseAlpha =
-    (isDimmed
+
+  const restAlphaBase = isDimmed
+    ? 0.28
+    : isOtherTerritorySpotlighted
       ? 0.28
-      : isHeaderHovered
-        ? 1.0
-        : isOtherTerritorySpotlighted
-          ? 0.28
-          : 0.68 + focusAlpha * 0.32) * reducedAlpha;
+      : (0.68 + focusAlpha * 0.32) * (1 - smoothVol + smoothVol * layout.depthAlpha);
+  const hoveredAlphaTarget = isDimmed ? 0.28 : 1.0;
+  const baseAlpha =
+    (restAlphaBase + (hoveredAlphaTarget - restAlphaBase) * smoothHover) * reducedAlpha;
+
+  // Theme-harmonized pill fill and uniform 1px hairline border (zero theme-id branching)
+  const restSurfaceHex = frame.theme.tokens["surface.plate3d"] || frame.blend("surface.card");
+  const hoverSurfaceHex = lerpHexColor(frame.blend("surface.cardRaised"), "#FFFFFF", 0.05);
+  const pillSurfaceHex =
+    smoothHover > 0.01 ? lerpHexColor(restSurfaceHex, hoverSurfaceHex, smoothHover) : restSurfaceHex;
+  const restFillOpacity = smoothVol * (isDimmed ? 0.52 : 0.82);
+  const hoverFillOpacity = 0.72 + smoothVol * 0.20;
+  const pillFillOpacity = restFillOpacity + (hoverFillOpacity - restFillOpacity) * smoothHover;
+
+  const restBorderHex = isDimmed ? "#71717A" : isPrinciple ? dotColor : "#FFFFFF";
+  const restBorderOpacity =
+    smoothVol * (isDimmed ? 0.16 : isPrinciple ? 0.26 + focusAlpha * 0.16 : 0.15 + focusAlpha * 0.13);
+  const hoverBorderOpacity = isBeingDragged ? 0.82 : 0.56 + smoothVol * 0.16;
+  const pillBorderHex =
+    smoothHover > 0.01 ? lerpHexColor(restBorderHex, dotColor, smoothHover) : restBorderHex;
+  const pillBorderOpacity =
+    restBorderOpacity + (hoverBorderOpacity - restBorderOpacity) * smoothHover;
+  const pillBorderWidth = 1.0 + smoothHover * 0.12;
+  const showPill = pillFillOpacity > 0.005 || pillBorderOpacity > 0.005;
+
+  const primaryInkBase = frame.theme.tokens["ink.primary"] || "#FAF9F5";
+  const titleHex = isDimmed
+    ? "#71717A"
+    : smoothHover > 0.02
+      ? lerpHexColor(primaryInkBase, "#FFFFFF", smoothHover)
+      : primaryInkBase;
+  const badgeHex = isDimmed
+    ? "#71717A"
+    : smoothHover > 0.02
+      ? lerpHexColor("#CBD5E1", dotColor, smoothHover)
+      : "#CBD5E1";
+  const badgeAlphaMul = isDimmed ? 0.65 : 0.80 + smoothHover * 0.20;
+  const dotRadius = 2.6 + smoothHover * 0.35;
+
+  const stemVisible = layout.stemAlpha > 0.01;
+  const stemColorHex = isDimmed
+    ? "#71717A"
+    : smoothHover > 0.02
+      ? lerpHexColor(isPrinciple ? dotColor : "#E2E8F0", dotColor, smoothHover)
+      : isPrinciple
+        ? dotColor
+        : "#E2E8F0";
+  const stemLineAlpha =
+    baseAlpha * layout.stemAlpha * (0.24 + focusAlpha * 0.14 + smoothHover * 0.42);
+  const stemDotAlpha =
+    baseAlpha * layout.stemAlpha * (0.48 + focusAlpha * 0.22 + smoothHover * 0.30);
+
   const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   if (gl) {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const bucket = resolveTextZoomBucket(wb.zoom, dpr);
-    if (isHeaderHovered) {
-      sharedCanvasCardPass2D.enqueueBox({
-        wx: layout.headerWx,
-        wy: layout.headerWy,
-        ww: layout.headerWw,
-        wh: layout.headerWh,
-        radius: 6,
-        fillColor: "rgba(18, 26, 40, 0.88)",
-        borderColor: dotColor,
-        borderWidth: 1.35,
+
+    // 1) Volumetric 3D plumb stem + crown anchor pinpoint (drawn under the plaque)
+    if (stemVisible) {
+      const stemW = Math.max(0.9, 1.0 * layout.depthScale);
+      const stemLen = layout.stemBottomY - layout.stemTopY;
+      if (stemLen > 1 && stemLineAlpha > 0.005) {
+        sharedCanvasGlyphPass.enqueueAffineQuad({
+          originX: layout.stemTopX - stemW * 0.5,
+          originY: layout.stemTopY,
+          axisXx: stemW,
+          axisXy: 0,
+          axisYx: 0,
+          axisYy: stemLen,
+          fillColor: stemColorHex,
+          alpha: stemLineAlpha,
+        });
+      }
+      if (stemDotAlpha > 0.005) {
+        sharedCanvasGlyphPass.enqueueAffineEllipse({
+          originX: layout.stemBottomX,
+          originY: layout.stemBottomY,
+          tx: layout.depthScale,
+          ty: 0,
+          bx: 0,
+          by: layout.depthScale,
+          localCx: 0,
+          localCy: 0,
+          r: 1.7 + smoothHover * 0.55,
+          fillColor: dotColor,
+          alpha: stemDotAlpha,
+        });
+      }
+    }
+
+    // 2) Affine-tilted hover pill (2.5D) or frosted crown plaque (3D volumetric) in exact caption basis
+    if (showPill) {
+      sharedCanvasGlyphPass.enqueueAffineRoundedRect({
+        originX: layout.originX + layout.tx * PILL_LOCAL_X + layout.bx * PILL_LOCAL_Y,
+        originY: layout.originY + layout.ty * PILL_LOCAL_X + layout.by * PILL_LOCAL_Y,
+        tx: layout.tx,
+        ty: layout.ty,
+        bx: layout.bx,
+        by: layout.by,
+        localW: layout.pillW,
+        localH: PILL_LOCAL_H,
+        radius: PILL_LOCAL_RADIUS_TERR,
+        fillColor: pillFillOpacity > 0.004 ? hexToRgba(pillSurfaceHex, pillFillOpacity) : undefined,
+        borderColor:
+          pillBorderOpacity > 0.004 ? hexToRgba(pillBorderHex, pillBorderOpacity) : undefined,
+        borderWidth: pillBorderOpacity > 0.004 ? pillBorderWidth : 0,
         alpha: baseAlpha,
       });
     }
-    const dotScale = Math.max(0.5, Math.hypot(layout.tx, layout.ty));
-    sharedCanvasCardPass2D.enqueueCircle({
-      cx: layout.originX + layout.tx * 4 + layout.bx * 13,
-      cy: layout.originY + layout.ty * 4 + layout.by * 13,
-      r: (isHeaderHovered ? 3.0 : 2.6) * dotScale,
+
+    // 3) Foreshortened planar dot in exact caption basis
+    sharedCanvasGlyphPass.enqueueAffineEllipse({
+      originX: layout.originX,
+      originY: layout.originY,
+      tx: layout.tx,
+      ty: layout.ty,
+      bx: layout.bx,
+      by: layout.by,
+      localCx: 4,
+      localCy: 13,
+      r: dotRadius,
       fillColor: dotColor,
       alpha: baseAlpha,
     });
+
+    // 4) Affine title + node-count badge glyphs
     const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
       text: layout.fittedTitle,
       font: CAPTION_FONT_TITLE_3D,
@@ -247,50 +540,81 @@ export function drawMinimalTerritoryCaption3D(
       axisYx: layout.bx * lookup.logicalH,
       axisYy: layout.by * lookup.logicalH,
       lookup,
-      primaryHex: isDimmed ? "#71717A" : isHeaderHovered ? "#FFFFFF" : "#FAF9F5",
+      primaryHex: titleHex,
       primaryAlpha: baseAlpha,
-      secondaryHex: isDimmed ? "#71717A" : isHeaderHovered ? dotColor : "#E2E8F0",
-      secondaryAlpha: fullAlpha > 0.01 ? baseAlpha * fullAlpha * (isDimmed ? 0.65 : isHeaderHovered ? 1.0 : 0.82) : 0,
+      secondaryHex: badgeHex,
+      secondaryAlpha: fullAlpha > 0.01 ? baseAlpha * fullAlpha * badgeAlphaMul : 0,
     });
     return;
+  }
+
+  // Canvas 2D fallback (visual parity with WebGL2 path)
+  if (stemVisible) {
+    ctx.save();
+    if (stemLineAlpha > 0.005) {
+      ctx.globalAlpha = stemLineAlpha;
+      ctx.strokeStyle = stemColorHex;
+      ctx.lineWidth = Math.max(0.9, 1.0 * layout.depthScale);
+      ctx.beginPath();
+      ctx.moveTo(layout.stemTopX, layout.stemTopY);
+      ctx.lineTo(layout.stemBottomX, layout.stemBottomY);
+      ctx.stroke();
+    }
+    if (stemDotAlpha > 0.005) {
+      ctx.globalAlpha = stemDotAlpha;
+      ctx.fillStyle = dotColor;
+      ctx.beginPath();
+      ctx.arc(
+        layout.stemBottomX,
+        layout.stemBottomY,
+        (1.7 + smoothHover * 0.55) * layout.depthScale,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   ctx.save();
   ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
   ctx.globalAlpha = baseAlpha;
 
-  if (isHeaderHovered) {
+  if (showPill) {
     ctx.save();
     ctx.shadowBlur = 0;
-    ctx.fillStyle = "rgba(18, 26, 40, 0.88)";
-    ctx.strokeStyle = dotColor;
-    ctx.lineWidth = 1.35;
-    drawRoundedRect(ctx, -4, 1.5, layout.pillW, 23, 6);
-    ctx.fill();
-    ctx.stroke();
+    drawRoundedRect(ctx, PILL_LOCAL_X, PILL_LOCAL_Y, layout.pillW, PILL_LOCAL_H, PILL_LOCAL_RADIUS_TERR);
+    if (pillFillOpacity > 0.004) {
+      ctx.fillStyle = hexToRgba(pillSurfaceHex, pillFillOpacity);
+      ctx.fill();
+    }
+    if (pillBorderOpacity > 0.004) {
+      ctx.strokeStyle = hexToRgba(pillBorderHex, pillBorderOpacity);
+      ctx.lineWidth = pillBorderWidth;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
-  ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
-  ctx.shadowBlur = 4;
+  const textShadowFactor = 1 - Math.max(smoothHover, smoothVol);
+  if (textShadowFactor > 0.05) {
+    ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+    ctx.shadowBlur = 4 * textShadowFactor;
+  }
 
   ctx.fillStyle = dotColor;
   ctx.beginPath();
-  ctx.arc(4, 13, isHeaderHovered ? 3.0 : 2.6, 0, Math.PI * 2);
+  ctx.arc(4, 13, dotRadius, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = isDimmed ? "#71717A" : isHeaderHovered ? "#FFFFFF" : "#FAF9F5";
-  ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  ctx.fillStyle = titleHex;
+  ctx.font = CAPTION_FONT_TITLE_3D;
   ctx.fillText(layout.fittedTitle, 13, 17);
 
   if (fullAlpha > 0.01) {
-    ctx.globalAlpha = baseAlpha * fullAlpha;
-    ctx.fillStyle = isDimmed
-      ? "rgba(113, 113, 122, 0.65)"
-      : isHeaderHovered
-        ? dotColor
-        : "rgba(226, 232, 240, 0.82)";
-    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.globalAlpha = baseAlpha * fullAlpha * badgeAlphaMul;
+    ctx.fillStyle = badgeHex;
+    ctx.font = CAPTION_FONT_BADGE_3D;
     ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
   }
 
@@ -323,7 +647,7 @@ export function computeSwimlaneCaptionLayout3D(
   let badgeW = Math.max(18, badgeText.length * 6.2);
   if (ctx) {
     ctx.save();
-    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = CAPTION_FONT_BADGE_3D;
     badgeW = ctx.measureText(badgeText).width;
     ctx.restore();
   }
@@ -334,7 +658,7 @@ export function computeSwimlaneCaptionLayout3D(
 
   if (ctx) {
     ctx.save();
-    ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    ctx.font = CAPTION_FONT_TITLE_3D;
     fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
     titleW = ctx.measureText(fittedTitle).width;
     ctx.restore();
@@ -346,24 +670,37 @@ export function computeSwimlaneCaptionLayout3D(
   const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, 1.2);
   const pRight = rig.projectPoint(hdrMinX + basisSpanX, hdrMinY, 1.2);
   const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, 1.2);
-  const tx = (pRight.x - pOrigin.x) / basisSpanX;
-  const ty = (pRight.y - pOrigin.y) / basisSpanX;
-  const bx = (pDown.x - pOrigin.x) / hdrH;
-  const by = (pDown.y - pOrigin.y) / hdrH;
+  let originX = pOrigin.x;
+  let originY = pOrigin.y;
+  let tx = (pRight.x - pOrigin.x) / basisSpanX;
+  let ty = (pRight.y - pOrigin.y) / basisSpanX;
+  let bx = (pDown.x - pOrigin.x) / hdrH;
+  let by = (pDown.y - pOrigin.y) / hdrH;
 
   const localMinX = -7;
-  const localMaxX = -4 + pillW + 3;
+  const localMaxX = PILL_LOCAL_X + pillW + 3;
   const localMinY = -2;
   const localMaxY = 26.5;
 
-  const c0x = pOrigin.x + tx * localMinX + bx * localMinY;
-  const c0y = pOrigin.y + ty * localMinX + by * localMinY;
-  const c1x = pOrigin.x + tx * localMaxX + bx * localMinY;
-  const c1y = pOrigin.y + ty * localMaxX + by * localMinY;
-  const c2x = pOrigin.x + tx * localMaxX + bx * localMaxY;
-  const c2y = pOrigin.y + ty * localMaxX + by * localMaxY;
-  const c3x = pOrigin.x + tx * localMinX + bx * localMaxY;
-  const c3y = pOrigin.y + ty * localMinX + by * localMaxY;
+  if (tx < -1e-3) {
+    const localCenterX = PILL_LOCAL_X + pillW * 0.5;
+    const localCenterY = PILL_LOCAL_Y + PILL_LOCAL_H * 0.5;
+    originX = originX + tx * (localCenterX * 2) + bx * (localCenterY * 2);
+    originY = originY + ty * (localCenterX * 2) + by * (localCenterY * 2);
+    tx = -tx;
+    ty = -ty;
+    bx = -bx;
+    by = -by;
+  }
+
+  const c0x = originX + tx * localMinX + bx * localMinY;
+  const c0y = originY + ty * localMinX + by * localMinY;
+  const c1x = originX + tx * localMaxX + bx * localMinY;
+  const c1y = originY + ty * localMaxX + by * localMinY;
+  const c2x = originX + tx * localMaxX + bx * localMaxY;
+  const c2y = originY + ty * localMaxX + by * localMaxY;
+  const c3x = originX + tx * localMinX + bx * localMaxY;
+  const c3y = originY + ty * localMinX + by * localMaxY;
 
   const headerWx = Math.min(c0x, c1x, c2x, c3x);
   const headerWy = Math.min(c0y, c1y, c2y, c3y);
@@ -381,8 +718,8 @@ export function computeSwimlaneCaptionLayout3D(
     badgeText,
     badgeW,
     pillW,
-    originX: pOrigin.x,
-    originY: pOrigin.y,
+    originX,
+    originY,
     tx,
     ty,
     bx,
@@ -395,13 +732,21 @@ export function computeSwimlaneCaptionLayout3D(
     headerWy,
     headerWw,
     headerWh,
+    volumetricMix: 0,
+    depthScale: 1,
+    depthAlpha: 1,
+    stemTopX: originX,
+    stemTopY: originY,
+    stemBottomX: originX,
+    stemBottomY: originY,
+    stemAlpha: 0,
   };
 }
 
 /**
  * Architectural planar engraving for a 3D What-If counterfactual swimlane (`Z = 1.2`),
  * matching `drawMinimalTerritoryCaption3D` typography (`600 12px Plus Jakarta Sans` + `2.6px` accent dot +
- * `500 10px JetBrains Mono` metadata) and tilting seamlessly with the swimlane plane.
+ * `500 10px JetBrains Mono` metadata) and tilting seamlessly with the swimlane plane (including its hover pill).
  */
 export function drawMinimalSwimlaneCaption3D(
   ctx: CanvasRenderingContext2D,
@@ -412,32 +757,55 @@ export function drawMinimalSwimlaneCaption3D(
   isDimmed = false,
   isBeingDragged = false,
   alphaMultiplier = 1,
+  hoverKey?: string,
 ) {
   const isHeaderActive = !isDimmed && (isHovered || isBeingDragged);
-  const baseAlpha =
-    (isDimmed ? 0.28 : isHeaderActive ? 1.0 : 0.72 + focusAlpha * 0.28) * alphaMultiplier;
+  const hoverMix = stepTerritoryHeaderHoverMix(
+    hoverKey ?? `3d::swimlane::${layout.hdrMinX}::${layout.hdrMinY}::${layout.fittedTitle}`,
+    isHeaderActive,
+    wb.lastFrameDt,
+  );
+  const smoothHover = smoothstep01(hoverMix);
+  const restAlpha = isDimmed ? 0.28 : 0.72 + focusAlpha * 0.28;
+  const activeAlpha = isDimmed ? 0.28 : 1.0;
+  const baseAlpha = (restAlpha + (activeAlpha - restAlpha) * smoothHover) * alphaMultiplier;
+  const dotRadius = 2.6 + smoothHover * 0.3;
+  const titleHex = isDimmed
+    ? "#71717A"
+    : smoothHover > 0.02
+      ? lerpHexColor("#FAF9F5", "#FFFFFF", smoothHover)
+      : "#FAF9F5";
   const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   if (gl) {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const bucket = resolveTextZoomBucket(wb.zoom, dpr);
-    if (isHeaderActive) {
-      sharedCanvasCardPass2D.enqueueBox({
-        wx: layout.headerWx,
-        wy: layout.headerWy,
-        ww: layout.headerWw,
-        wh: layout.headerWh,
-        radius: 5,
+    if (smoothHover > 0.005) {
+      sharedCanvasGlyphPass.enqueueAffineRoundedRect({
+        originX: layout.originX + layout.tx * PILL_LOCAL_X + layout.bx * PILL_LOCAL_Y,
+        originY: layout.originY + layout.ty * PILL_LOCAL_X + layout.by * PILL_LOCAL_Y,
+        tx: layout.tx,
+        ty: layout.ty,
+        bx: layout.bx,
+        by: layout.by,
+        localW: layout.pillW,
+        localH: PILL_LOCAL_H,
+        radius: PILL_LOCAL_RADIUS_LANE,
         fillColor: wiToken.badgeBg,
-        borderColor: wiToken.accentHex,
-        borderWidth: 0.9,
-        alpha: baseAlpha,
+        borderColor: hexToRgba(wiToken.accentHex, isBeingDragged ? 0.85 : 0.65),
+        borderWidth: 1.0,
+        alpha: baseAlpha * smoothHover,
       });
     }
-    const dotScale = Math.max(0.5, Math.hypot(layout.tx, layout.ty));
-    sharedCanvasCardPass2D.enqueueCircle({
-      cx: layout.originX + layout.tx * 4 + layout.bx * 13,
-      cy: layout.originY + layout.ty * 4 + layout.by * 13,
-      r: 2.6 * dotScale,
+    sharedCanvasGlyphPass.enqueueAffineEllipse({
+      originX: layout.originX,
+      originY: layout.originY,
+      tx: layout.tx,
+      ty: layout.ty,
+      bx: layout.bx,
+      by: layout.by,
+      localCx: 4,
+      localCy: 13,
+      r: dotRadius,
       fillColor: isDimmed ? "#52525B" : wiToken.accentHex,
       alpha: baseAlpha,
     });
@@ -463,7 +831,7 @@ export function drawMinimalSwimlaneCaption3D(
       axisYx: layout.bx * lookup.logicalH,
       axisYy: layout.by * lookup.logicalH,
       lookup,
-      primaryHex: isDimmed ? "#71717A" : isHeaderActive ? "#FFFFFF" : "#FAF9F5",
+      primaryHex: titleHex,
       primaryAlpha: baseAlpha,
       secondaryHex: isDimmed ? "#71717A" : wiToken.textHex,
       secondaryAlpha: baseAlpha * (isDimmed ? 0.65 : 1.0),
@@ -475,32 +843,35 @@ export function drawMinimalSwimlaneCaption3D(
   ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
   ctx.globalAlpha = baseAlpha;
 
-  if (isHeaderActive) {
+  if (smoothHover > 0.005) {
     ctx.save();
+    ctx.globalAlpha = baseAlpha * smoothHover;
     ctx.shadowBlur = 0;
     ctx.fillStyle = wiToken.badgeBg;
-    ctx.strokeStyle = wiToken.accentHex;
-    ctx.lineWidth = 0.9;
-    drawRoundedRect(ctx, -4, 1.5, layout.pillW, 23, 5);
+    ctx.strokeStyle = hexToRgba(wiToken.accentHex, isBeingDragged ? 0.85 : 0.65);
+    ctx.lineWidth = 1.0;
+    drawRoundedRect(ctx, PILL_LOCAL_X, PILL_LOCAL_Y, layout.pillW, PILL_LOCAL_H, PILL_LOCAL_RADIUS_LANE);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
 
-  ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
-  ctx.shadowBlur = 4;
+  if (smoothHover < 0.95) {
+    ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+    ctx.shadowBlur = 4 * (1 - smoothHover);
+  }
 
   ctx.fillStyle = isDimmed ? "#52525B" : wiToken.accentHex;
   ctx.beginPath();
-  ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
+  ctx.arc(4, 13, dotRadius, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = isDimmed ? "#71717A" : isHeaderActive ? "#FFFFFF" : "#FAF9F5";
-  ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  ctx.fillStyle = titleHex;
+  ctx.font = CAPTION_FONT_TITLE_3D;
   ctx.fillText(layout.fittedTitle, 13, 17);
 
   ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : wiToken.textHex;
-  ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.font = CAPTION_FONT_BADGE_3D;
   ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
 
   ctx.restore();
@@ -589,11 +960,16 @@ export function drawChronologicalTimeBands3D(
     const by = (pDown.y - pOrigin.y) / 18;
 
     if (gl) {
-      const dotScale = Math.max(0.5, Math.hypot(tx, ty));
-      sharedCanvasCardPass2D.enqueueCircle({
-        cx: pOrigin.x + tx * 3.5 + bx * 9,
-        cy: pOrigin.y + ty * 3.5 + by * 9,
-        r: 2.1 * dotScale,
+      sharedCanvasGlyphPass.enqueueAffineEllipse({
+        originX: pOrigin.x,
+        originY: pOrigin.y,
+        tx,
+        ty,
+        bx,
+        by,
+        localCx: 3.5,
+        localCy: 9,
+        r: 2.1,
         fillColor: isDimmed ? "#52525B" : band.isUndated ? "#71717A" : accentHex,
         alpha: bandAlpha,
       });

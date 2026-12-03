@@ -33,6 +33,9 @@ export class CanvasPointerState {
     title: string;
     startClientX: number;
     startClientY: number;
+    anchorWx?: number;
+    anchorWy?: number;
+    anchorWz?: number;
     snapshot: TerritoryDragSnapshot;
     moved: boolean;
   } | null = null;

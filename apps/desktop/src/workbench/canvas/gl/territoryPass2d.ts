@@ -30,6 +30,7 @@ export interface TerritoryGlRenderInput {
   isOtherDoc: boolean;
   isPrinciple: boolean;
   isHeaderActive: boolean;
+  headerHoverMix?: number;
   cardHex: string;
   cardRaisedHex: string;
   tierHex: string;
@@ -88,6 +89,7 @@ export function enqueueTerritoryGl2D(
     isOtherDoc,
     isPrinciple,
     isHeaderActive,
+    headerHoverMix,
     cardHex,
     cardRaisedHex,
     tierHex,
@@ -108,18 +110,21 @@ export function enqueueTerritoryGl2D(
   const bucket = resolveTextZoomBucket(wb.zoom, dpr);
 
   // 1. Territory Outer Rounded Rect + Single Perimeter Border
+  const rawHover = Math.max(0, Math.min(1, headerHoverMix ?? (isHeaderActive ? 1 : 0)));
+  const smoothHover = rawHover * rawHover * (3 - 2 * rawHover);
   const terrFill = isOtherDoc
     ? "rgba(12, 13, 18, 0.07)"
     : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
+  const restBorderHex = isPrinciple ? tierHex : "#FFFFFF";
+  const hoverBorderHex = isPrinciple ? tierHex : accentHex;
+  const restBorderAlpha = isPrinciple ? 0.07 + focusAlpha * 0.26 : 0.038 + focusAlpha * 0.14;
   const terrStroke = isOtherDoc
     ? "rgba(148, 163, 184, 0.032)"
-    : isHeaderActive
-      ? isPrinciple
-        ? hexToRgba(tierHex, 0.58)
-        : hexToRgba(accentHex, 0.58)
-      : isPrinciple
-        ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
-        : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
+    : hexToRgba(
+        smoothHover > 0.01 ? lerpHexColor(restBorderHex, hoverBorderHex, smoothHover) : restBorderHex,
+        restBorderAlpha + (0.58 - restBorderAlpha) * smoothHover,
+      );
+  const restBorderW = 1 + focusAlpha * 0.4;
   sharedCanvasTerritoryPass2D.enqueueBox({
     wx: gx,
     wy: gy,
@@ -128,7 +133,7 @@ export function enqueueTerritoryGl2D(
     radius: 10,
     fillColor: terrFill,
     borderColor: terrStroke,
-    borderWidth: isOtherDoc ? 1 : isHeaderActive ? 1.25 : 1 + focusAlpha * 0.4,
+    borderWidth: isOtherDoc ? 1 : restBorderW + (1.25 - restBorderW) * smoothHover,
     alpha: baseAlpha,
   });
 
@@ -137,11 +142,12 @@ export function enqueueTerritoryGl2D(
   const hdrY = gy + 8;
   const hdrW = Math.max(80, gw - 16);
   const hdrH = 26;
+  const restHdrAlpha = 0.18 + focusAlpha * 0.42;
+  const hdrHex =
+    smoothHover > 0.01 ? lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1 * smoothHover) : cardRaisedHex;
   const hdrFill = isOtherDoc
     ? "rgba(18, 19, 25, 0.12)"
-    : isHeaderActive
-      ? hexToRgba(lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1), 0.72)
-      : hexToRgba(cardRaisedHex, 0.18 + focusAlpha * 0.42);
+    : hexToRgba(hdrHex, restHdrAlpha + (0.72 - restHdrAlpha) * smoothHover);
   sharedCanvasTerritoryPass2D.enqueueBox({
     wx: hdrX,
     wy: hdrY,

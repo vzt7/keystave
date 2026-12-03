@@ -15,6 +15,7 @@ import {
 import { placeSandboxNodes3D, prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
 import {
   drawSandboxTerritoryCaptions3D,
+  drawVolumetricTerritoryCaptions3D,
   layoutSandboxTerritories3D,
 } from "./sandbox3d/territories3d.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
@@ -104,6 +105,16 @@ export function render3DIsometricSandboxScene(
         captionPass,
       );
       markFramePhase("nodes");
+    },
+    node_captions: () => {
+      drawVolumetricTerritoryCaptions3D(
+        ctx,
+        frame,
+        activelyDraggedTerritoryId,
+        scene,
+        territoryLayout,
+        gpuPass,
+      );
     },
   });
   setFrameSceneCounts(

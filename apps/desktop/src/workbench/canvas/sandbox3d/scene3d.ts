@@ -178,8 +178,11 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
       maxY: number;
       minZ: number;
       maxZ: number;
+      sumX: number;
+      sumY: number;
       sumZ: number;
       zCount: number;
+      minNodeRoofY: number;
       info: TerritoryLayoutInfo;
       nodeCount: number;
       maxNodePresence: number;
@@ -195,8 +198,11 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
       maxY: Number.NEGATIVE_INFINITY,
       minZ: Number.POSITIVE_INFINITY,
       maxZ: Number.NEGATIVE_INFINITY,
+      sumX: 0,
+      sumY: 0,
       sumZ: 0,
       zCount: 0,
+      minNodeRoofY: Number.POSITIVE_INFINITY,
       info: tinfo,
       nodeCount: 0,
       maxNodePresence: 0,
@@ -440,8 +446,11 @@ export function placeSandboxNodes3D(
       bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom + extraChronoBottom3d);
       bnd.minZ = Math.min(bnd.minZ, baseWz);
       bnd.maxZ = Math.max(bnd.maxZ, baseWz);
+      bnd.sumX += wx;
+      bnd.sumY += wy;
       bnd.sumZ += baseWz;
       bnd.zCount += 1;
+      bnd.minNodeRoofY = Math.min(bnd.minNodeRoofY, roofPt.y);
     }
 
     if (n.branch_id && n.branch_id !== "main" && isReachedAtScrubber) {

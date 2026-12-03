@@ -166,20 +166,37 @@ export function wireCanvasMouseMove(
         let dWx = px;
         let dWy = py;
         if (wb.activeViewMode === "3d") {
-          const startWorldX = (pointer.draggingTerritory.startClientX - rect.left - wb.panX) / wb.zoom;
-          const startWorldY = (pointer.draggingTerritory.startClientY - rect.top - wb.panY) / wb.zoom;
-          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
-            startWorldX,
-            startWorldY,
-            0.5,
-          );
-          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
-            startWorldX + px,
-            startWorldY + py,
-            0.5,
-          );
-          dWx = curGround.wx - startGround.wx;
-          dWy = curGround.wy - startGround.wy;
+          if (
+            isVolumetric3DSceneActive() &&
+            pointer.draggingTerritory.anchorWx !== undefined &&
+            pointer.draggingTerritory.anchorWy !== undefined
+          ) {
+            const delta3d = wb.activeSandboxCameraRig.unprojectScreenDeltaAt3DPoint(
+              px,
+              py,
+              pointer.draggingTerritory.anchorWx,
+              pointer.draggingTerritory.anchorWy,
+              pointer.draggingTerritory.anchorWz ?? 0,
+              false,
+            );
+            dWx = delta3d.dWx;
+            dWy = delta3d.dWy;
+          } else {
+            const startWorldX = (pointer.draggingTerritory.startClientX - rect.left - wb.panX) / wb.zoom;
+            const startWorldY = (pointer.draggingTerritory.startClientY - rect.top - wb.panY) / wb.zoom;
+            const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+              startWorldX,
+              startWorldY,
+              0.5,
+            );
+            const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+              startWorldX + px,
+              startWorldY + py,
+              0.5,
+            );
+            dWx = curGround.wx - startGround.wx;
+            dWy = curGround.wy - startGround.wy;
+          }
         }
         applyTerritoryDragDelta(pointer.draggingTerritory.snapshot, dWx, dWy);
         wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);

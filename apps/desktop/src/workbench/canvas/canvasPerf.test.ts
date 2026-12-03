@@ -61,6 +61,14 @@ import {
   resolveEdgeSegmentTier,
   sharedCanvasEdgePass,
 } from "./gl/edgePass.ts";
+import {
+  computeSwimlaneCaptionLayout3D,
+  computeTerritoryCaptionLayout3D,
+  drawMinimalSwimlaneCaption3D,
+  drawMinimalTerritoryCaption3D,
+  stepTerritoryHeaderHoverMix,
+} from "./captions3d.ts";
+import { hitTestSwimlaneHeaderBox, hitTestTerritoryHeaderBox } from "./customPositions.ts";
 import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
 import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
 import { sharedCanvasTerritoryPass2D } from "./gl/territoryPass2d.ts";
@@ -2290,7 +2298,8 @@ describe("3D captions through the atlas (T2.5)", () => {
     try {
       const overlayCtx = makeMock2D();
       render3DIsometricSandboxScene(overlayCtx, frame, 1.0, 1280, 800, null, null);
-      assert.ok(instancedCalls >= 4, `expected >= 4 instanced calls in 3D GL mode, got ${instancedCalls}`);
+      // 1 unified affine `glyphPass` batch for territory captions/dots/pills + 2 batches (`cardPass` + `glyphPass`) for node rest pills
+      assert.ok(instancedCalls >= 3, `expected >= 3 instanced calls in 3D GL mode, got ${instancedCalls}`);
       // Overlay Canvas 2D should not call fillText for 3D territory captions or rest node caption pills
       assert.equal(overlayCtx.getFillTexts(), 0);
       assert.deepEqual(
@@ -2316,6 +2325,431 @@ describe("3D captions through the atlas (T2.5)", () => {
       sharedCanvasTerritoryPass2D.resetGlHandles();
       sharedCanvasGlyphPass.resetGlHandles();
       sharedCanvasEdgePass.resetGlHandles();
+      setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
+    }
+  });
+
+  it("tilts 2.5D territory & swimlane hover pills in the exact slab affine basis (no axis-aligned AABB pop) and eases hover smoothly", () => {
+    const mockGl = createMockWebGL2Context();
+    (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
+    (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
+    (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+    (mockGl as unknown as { getError: () => number }).getError = () => 0;
+    const mainCanvas = {
+      width: 1280,
+      height: 800,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: (type: string) => (type === "webgl2" ? mockGl : null),
+    } as unknown as HTMLCanvasElement;
+    const measureCtx = {
+      save() {},
+      restore() {},
+      measureText(t: string) {
+        return { width: t.length * 7 };
+      },
+      font: "",
+    } as unknown as CanvasRenderingContext2D;
+
+    const frame = stepFrameTheme("studio", 0.016);
+    const rig = new KeystaveCameraRig3D({
+      yaw: -0.34,
+      pitch: 0.56,
+      lookAtX: 620,
+      lookAtY: 320,
+      orthoBlend: 0.42,
+    });
+    const layout = computeTerritoryCaptionLayout3D(
+      measureCtx,
+      900,
+      460,
+      1460,
+      rig,
+      "核心推演区",
+      6,
+    );
+    assert.ok(Math.abs(layout.ty) > 0.05, "2.5D tilted slab should have non-zero X-axis slope");
+    assert.ok(Math.abs(layout.bx) > 0.05, "2.5D tilted slab should have non-zero Y-axis shear");
+
+    // Smooth hover ramp rises gradually over frames and decays cleanly back to 0 without leaking map entries
+    wb.territoryHeaderHoverMixMap.clear();
+    const m1 = stepTerritoryHeaderHoverMix("test::hover-ramp", true, 0.016);
+    const m2 = stepTerritoryHeaderHoverMix("test::hover-ramp", true, 0.016);
+    const m3 = stepTerritoryHeaderHoverMix("test::hover-ramp", true, 0.016);
+    assert.ok(m1 > 0.1 && m1 < 0.5, `first frame hover mix should ease smoothly, got ${m1}`);
+    assert.ok(m2 > m1 && m3 > m2 && m3 <= 1.0);
+    let mOut = m3;
+    for (let i = 0; i < 40; i++) {
+      mOut = stepTerritoryHeaderHoverMix("test::hover-ramp", false, 0.016);
+    }
+    assert.equal(mOut, 0);
+    assert.equal(wb.territoryHeaderHoverMixMap.has("test::hover-ramp"), false);
+
+    setCanvasRendererMode("gl");
+    const runtime = initCanvasGlRuntime(mainCanvas, null);
+    try {
+      sharedCanvasCardPass2D.clearQueue();
+      sharedCanvasGlyphPass.clearQueue();
+      wb.hoveredTerritoryHeaderId = "case-tilt";
+      wb.lastFrameDt = 0.016;
+      const info = {
+        case_id: "case-tilt",
+        rel_path: "cases/tilt.md",
+        title: "核心推演区",
+        kind: "case" as const,
+        originX: 900,
+        originY: 460,
+        originZ: 0,
+      };
+      drawMinimalTerritoryCaption3D(
+        measureCtx,
+        frame,
+        900,
+        460,
+        1460,
+        rig,
+        info,
+        6,
+        0.8,
+        false,
+        false,
+        layout,
+      );
+
+      // Zero axis-aligned boxes enqueued into `sharedCanvasCardPass2D` for tilted 2.5D hover pills or dots
+      assert.equal(sharedCanvasCardPass2D.getQueuedCount(), 0);
+      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 3);
+
+      const pillInst = sharedCanvasGlyphPass.readQueuedInstance(0)!;
+      const dotInst = sharedCanvasGlyphPass.readQueuedInstance(1)!;
+      const glyphInst = sharedCanvasGlyphPass.readQueuedInstance(2)!;
+      assert.equal(pillInst.mode, 4.0, "hover pill must use mode 4.0 affine SDF rounded rect");
+      assert.equal(dotInst.mode, 4.0, "status dot must use mode 4.0 affine ellipse");
+      assert.equal(glyphInst.mode, 0.0);
+
+      const expectedAngleX = Math.atan2(layout.ty, layout.tx);
+      const expectedAngleY = Math.atan2(layout.by, layout.bx);
+      assert.ok(
+        Math.abs(Math.atan2(pillInst.axisXy, pillInst.axisXx) - expectedAngleX) < 1e-5,
+        "hover pill X-axis tilt must match slab caption basis",
+      );
+      assert.ok(
+        Math.abs(Math.atan2(pillInst.axisYy, pillInst.axisYx) - expectedAngleY) < 1e-5,
+        "hover pill Y-axis shear must match slab caption basis",
+      );
+      assert.ok(
+        Math.abs(Math.atan2(dotInst.axisXy, dotInst.axisXx) - expectedAngleX) < 1e-5,
+        "dot X-axis tilt must match slab caption basis",
+      );
+      assert.ok(pillInst.fillAlpha > 0 && pillInst.borderAlpha > 0);
+
+      // Swimlane hover pill also uses affine mode 4.0 in `sharedCanvasGlyphPass` (draws above deck, below text)
+      sharedCanvasCardPass2D.clearQueue();
+      sharedCanvasGlyphPass.clearQueue();
+      const laneLayout = computeSwimlaneCaptionLayout3D(
+        measureCtx,
+        940,
+        520,
+        1340,
+        rig,
+        "counterfactual-lane",
+        "· #n-1 · 2",
+      );
+      const wiToken = getWhatIfBranchVisualToken("what-if/test-lane");
+      drawMinimalSwimlaneCaption3D(
+        measureCtx,
+        laneLayout,
+        wiToken,
+        0.7,
+        true,
+        false,
+        false,
+        1.0,
+        "whatif-lane-3d::case-tilt::what-if/test-lane",
+      );
+      assert.equal(sharedCanvasCardPass2D.getQueuedCount(), 0);
+      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 3);
+      const lanePill = sharedCanvasGlyphPass.readQueuedInstance(0)!;
+      assert.equal(lanePill.mode, 4.0);
+      assert.ok(
+        Math.abs(Math.atan2(lanePill.axisXy, lanePill.axisXx) - Math.atan2(laneLayout.ty, laneLayout.tx)) <
+          1e-5,
+      );
+    } finally {
+      wb.hoveredTerritoryHeaderId = null;
+      wb.territoryHeaderHoverMixMap.clear();
+      sharedCanvasCardPass2D.clearQueue();
+      sharedCanvasGlyphPass.clearQueue();
+      runtime.setRequestedMode("canvas2d");
+      sharedCanvasCardPass2D.resetGlHandles();
+      sharedCanvasGlyphPass.resetGlHandles();
+      setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
+    }
+  });
+
+  it("keeps 2.5D slab titles upright during rear-view orbit (|yaw| > 90deg) and centers 3D volumetric crown plaques above clusters", () => {
+    const measureCtx = {
+      save() {},
+      restore() {},
+      measureText(t: string) {
+        return { width: t.length * 7 };
+      },
+      font: "",
+    } as unknown as CanvasRenderingContext2D;
+
+    // 1) Rear-hemisphere 2.5D orbit (`|yaw| > PI/2`) flips 180deg in-plane so text reads left-to-right with 0.00px hit drift
+    for (const rearYaw of [Math.PI, 2.45, -2.6] as const) {
+      const rearRig = new KeystaveCameraRig3D({
+        yaw: rearYaw,
+        pitch: 0.65,
+        lookAtX: 620,
+        lookAtY: 320,
+        orthoBlend: 0.42,
+      });
+      const rearTerr = computeTerritoryCaptionLayout3D(
+        measureCtx,
+        780,
+        420,
+        1340,
+        rearRig,
+        "背面视角区域",
+        5,
+      );
+      assert.ok(rearTerr.tx > 0, `expected upright tx > 0 at yaw=${rearYaw}, got ${rearTerr.tx}`);
+      assert.ok(
+        rearTerr.tx * rearTerr.by - rearTerr.bx * rearTerr.ty > 0,
+        "rear-view flip must remain right-handed (non-mirrored)",
+      );
+      const cx = rearTerr.originX + rearTerr.tx * (rearTerr.pillW * 0.4) + rearTerr.bx * 13;
+      const cy = rearTerr.originY + rearTerr.ty * (rearTerr.pillW * 0.4) + rearTerr.by * 13;
+      assert.equal(
+        hitTestTerritoryHeaderBox(
+          {
+            isSelectable: true,
+            wx: rearTerr.headerWx,
+            wy: rearTerr.headerWy,
+            ww: rearTerr.headerWw,
+            wh: rearTerr.headerWh,
+            headerOriginX: rearTerr.originX,
+            headerOriginY: rearTerr.originY,
+            headerTx: rearTerr.tx,
+            headerTy: rearTerr.ty,
+            headerBx: rearTerr.bx,
+            headerBy: rearTerr.by,
+            headerLocalMinX: rearTerr.localMinX,
+            headerLocalMaxX: rearTerr.localMaxX,
+            headerLocalMinY: rearTerr.localMinY,
+            headerLocalMaxY: rearTerr.localMaxY,
+          },
+          cx,
+          cy,
+          "3d",
+        ),
+        true,
+      );
+
+      const rearLane = computeSwimlaneCaptionLayout3D(
+        measureCtx,
+        820,
+        480,
+        1220,
+        rearRig,
+        "rear-swimlane",
+        "· 2",
+      );
+      assert.ok(rearLane.tx > 0);
+      const lcx = rearLane.originX + rearLane.tx * (rearLane.pillW * 0.4) + rearLane.bx * 13;
+      const lcy = rearLane.originY + rearLane.ty * (rearLane.pillW * 0.4) + rearLane.by * 13;
+      assert.equal(
+        hitTestSwimlaneHeaderBox(
+          {
+            isSelectable: true,
+            wx: rearLane.headerWx,
+            wy: rearLane.headerWy,
+            ww: rearLane.headerWw,
+            wh: rearLane.headerWh,
+            headerOriginX: rearLane.originX,
+            headerOriginY: rearLane.originY,
+            headerTx: rearLane.tx,
+            headerTy: rearLane.ty,
+            headerBx: rearLane.bx,
+            headerBy: rearLane.by,
+            headerLocalMinX: rearLane.localMinX,
+            headerLocalMaxX: rearLane.localMaxX,
+            headerLocalMinY: rearLane.localMinY,
+            headerLocalMaxY: rearLane.localMaxY,
+          },
+          lcx,
+          lcy,
+          "3d",
+        ),
+        true,
+      );
+    }
+
+    // 2) Volumetric 3D crown plaques center horizontally on cluster centroid and stay clear above topmost node roof across all presets
+    for (const [yaw, pitch] of [
+      [-0.28, 0.48], // 3d_space_iso
+      [0.18, 0.24], // 3d_space_horizon
+      [0.0, 0.92], // 3d_space_zenith
+    ] as const) {
+      const volRig = new KeystaveCameraRig3D({
+        yaw,
+        pitch,
+        lookAtX: 620,
+        lookAtY: 360,
+        lookAtZ: 90,
+        orthoBlend: 0.18,
+        allowVolumetricPitch: true,
+      });
+      const anchorX = 920;
+      const anchorY = 480;
+      const baseZ = 220;
+      const pCrown = volRig.projectPoint(anchorX, anchorY, baseZ);
+      const clusterTopScreenY = pCrown.y - 45;
+      const volLayout = computeTerritoryCaptionLayout3D(
+        measureCtx,
+        740,
+        340,
+        1100,
+        volRig,
+        "星团主脉络",
+        9,
+        {
+          baseZ,
+          billboard: true,
+          volumetricMix: 1.0,
+          anchorX,
+          anchorY,
+          clusterTopScreenY,
+        },
+      );
+      assert.equal(volLayout.volumetricMix, 1.0);
+      assert.equal(volLayout.ty, 0);
+      assert.equal(volLayout.bx, 0);
+      assert.ok(volLayout.depthScale >= 0.80 && volLayout.depthScale <= 1.15);
+      assert.ok(volLayout.stemAlpha > 0.9, "volumetric crown plaque should expose vertical plumb stem");
+      assert.ok(Math.abs(volLayout.stemTopX - pCrown.x) < 1e-3, "plaque must center horizontally on 3D cluster centroid");
+      assert.ok(
+        volLayout.stemTopY <= clusterTopScreenY,
+        `plaque bottom (${volLayout.stemTopY}) must stay clear above cluster top (${clusterTopScreenY}) at pitch=${pitch}`,
+      );
+      assert.ok(volLayout.stemBottomY > volLayout.stemTopY + 5);
+
+      const hitCenterX = volLayout.stemTopX;
+      const hitCenterY = volLayout.originY + volLayout.by * 13;
+      assert.equal(
+        hitTestTerritoryHeaderBox(
+          {
+            isSelectable: true,
+            wx: volLayout.headerWx,
+            wy: volLayout.headerWy,
+            ww: volLayout.headerWw,
+            wh: volLayout.headerWh,
+            headerOriginX: volLayout.originX,
+            headerOriginY: volLayout.originY,
+            headerTx: volLayout.tx,
+            headerTy: volLayout.ty,
+            headerBx: volLayout.bx,
+            headerBy: volLayout.by,
+            headerLocalMinX: volLayout.localMinX,
+            headerLocalMaxX: volLayout.localMaxX,
+            headerLocalMinY: volLayout.localMinY,
+            headerLocalMaxY: volLayout.localMaxY,
+          },
+          hitCenterX,
+          hitCenterY,
+          "3d",
+        ),
+        true,
+      );
+    }
+
+    // 3) Volumetric 3D rendering draws floating crown plaques in `node_captions` pass (resting frosted plaque + stem + dot + text)
+    const mockGl = createMockWebGL2Context();
+    (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
+    (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
+    (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+    (mockGl as unknown as { getError: () => number }).getError = () => 0;
+    const mainCanvas = {
+      width: 1280,
+      height: 800,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: (type: string) => (type === "webgl2" ? mockGl : null),
+    } as unknown as HTMLCanvasElement;
+    const frame = stepFrameTheme("cosmos", 0.016);
+    setCanvasRendererMode("gl");
+    const runtime = initCanvasGlRuntime(mainCanvas, null);
+    try {
+      sharedCanvasCardPass2D.clearQueue();
+      sharedCanvasGlyphPass.clearQueue();
+      const volRig = new KeystaveCameraRig3D({
+        yaw: -0.28,
+        pitch: 0.48,
+        lookAtX: 620,
+        lookAtY: 360,
+        lookAtZ: 90,
+        orthoBlend: 0.18,
+        allowVolumetricPitch: true,
+      });
+      const volLayout = computeTerritoryCaptionLayout3D(
+        measureCtx,
+        740,
+        340,
+        1100,
+        volRig,
+        "星团主脉络",
+        9,
+        {
+          baseZ: 220,
+          billboard: true,
+          volumetricMix: 1.0,
+          anchorX: 920,
+          anchorY: 480,
+          clusterTopScreenY: 160,
+        },
+      );
+      wb.hoveredTerritoryHeaderId = null;
+      drawMinimalTerritoryCaption3D(
+        measureCtx,
+        frame,
+        740,
+        340,
+        1100,
+        volRig,
+        {
+          case_id: "case-vol",
+          rel_path: "cases/vol.md",
+          title: "星团主脉络",
+          kind: "case",
+          originX: 740,
+          originY: 340,
+          originZ: 120,
+        },
+        9,
+        0.5,
+        false,
+        false,
+        volLayout,
+      );
+      // Resting volumetric crown plaque enqueues: stem quad (2.0) + stem pinpoint (4.0) + frosted plaque (4.0) + dot (4.0) + text (0.0)
+      assert.equal(sharedCanvasCardPass2D.getQueuedCount(), 0);
+      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 5);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(0)!.mode, 2.0);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(1)!.mode, 4.0);
+      const plaqueInst = sharedCanvasGlyphPass.readQueuedInstance(2)!;
+      assert.equal(plaqueInst.mode, 4.0);
+      assert.ok(plaqueInst.fillAlpha > 0.4, "volumetric plaque should have translucent frosted fill at rest");
+      assert.ok(plaqueInst.borderAlpha > 0.05, "volumetric plaque should have 1px hairline border at rest");
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(3)!.mode, 4.0);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(4)!.mode, 0.0);
+    } finally {
+      sharedCanvasCardPass2D.clearQueue();
+      sharedCanvasGlyphPass.clearQueue();
+      runtime.setRequestedMode("canvas2d");
+      sharedCanvasCardPass2D.resetGlHandles();
+      sharedCanvasGlyphPass.resetGlHandles();
       setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
     }
   });

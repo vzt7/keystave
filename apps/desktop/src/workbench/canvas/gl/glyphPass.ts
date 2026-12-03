@@ -95,6 +95,49 @@ float computeQuadPerimeterCoord(vec2 p, vec2 span) {
 
 void main() {
   float mode = v_modeExtra.x;
+  if (mode > 3.5) {
+    // Mode 4.0: Procedural affine SDF rounded rectangle / pill / foreshortened ellipse
+    // Shares the exact (origin, axisX, axisY) plane basis with tilted 3D captions and swimlane titles.
+    vec2 size = max(vec2(0.5), v_procParams.xy);
+    vec2 halfSize = size * 0.5;
+    float pad = max(0.0, v_modeExtra.y);
+    vec2 p = (v_local01 - 0.5) * (size + 2.0 * pad);
+    float r = clamp(v_procParams.z, 0.0, min(halfSize.x, halfSize.y));
+    vec2 q = abs(p) - halfSize + vec2(r);
+    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+
+    // Exact directional screen-space pixel scale along the local SDF normal (singularity-free for tiny dots)
+    vec2 s = vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+    vec2 n;
+    if (q.x > 0.0 || q.y > 0.0) {
+      n = s * normalize(max(q, vec2(1e-5)));
+    } else if (q.x > q.y) {
+      n = vec2(s.x, 0.0);
+    } else {
+      n = vec2(0.0, s.y);
+    }
+    vec2 dpdx = dFdx(p);
+    vec2 dpdy = dFdy(p);
+    float grad = max(1e-4, length(vec2(dot(n, dpdx), dot(n, dpdy))));
+    float dPx = d / grad;
+
+    float fillMask = 1.0 - smoothstep(-0.65, 0.65, dPx);
+    float strokeMask = 0.0;
+    float borderW = v_procParams.w;
+    if (borderW > 0.001 && v_secondaryColor.a > 0.001) {
+      float halfStrokePx = max(0.55, (borderW * 0.5) / grad);
+      strokeMask = 1.0 - smoothstep(halfStrokePx - 0.65, halfStrokePx + 0.65, abs(dPx));
+    }
+
+    float aFill = fillMask * v_primaryColor.a;
+    float aStroke = strokeMask * v_secondaryColor.a;
+    float outA = aStroke + aFill * (1.0 - aStroke);
+    if (outA < 0.003) discard;
+    vec3 outRgb = (v_secondaryColor.rgb * aStroke + v_primaryColor.rgb * aFill * (1.0 - aStroke)) / max(outA, 1e-4);
+    fragColor = vec4(outRgb * outA, outA);
+    return;
+  }
+
   if (mode > 2.5) {
     // Mode 3.0: Procedural affine dashed ellipse ring (3D what-if plinth rings at Z = 1.5)
     vec2 q = (v_local01 - 0.5) * 2.30;
@@ -493,6 +536,159 @@ export class CanvasGlGlyphPass {
     data[off + 18] = 0;
     data[off + 19] = 0;
     this.instanceCount = idx + 1;
+  }
+
+  /**
+   * Enqueues a procedural affine SDF rounded rectangle (`mode = 4.0`) in local plane units
+   * `(localW, localH)` mapped through `(originX, originY, tx, ty, bx, by)`.
+   * Used for tilted 2.5D territory/swimlane hover pills, foreshortened dots, and 3D volumetric header plaques.
+   */
+  public enqueueAffineRoundedRect(params: {
+    originX: number;
+    originY: number;
+    tx: number;
+    ty: number;
+    bx: number;
+    by: number;
+    localW: number;
+    localH: number;
+    radius?: number;
+    fillColor?: string;
+    borderColor?: string;
+    borderWidth?: number;
+    alpha?: number;
+  }): void {
+    const alpha = params.alpha ?? 1.0;
+    if (alpha <= 0.002 || params.localW <= 0 || params.localH <= 0) return;
+    const fillRgba = params.fillColor
+      ? parseCssColorToRgba01(params.fillColor, alpha)
+      : ([0, 0, 0, 0] as const);
+    const borderW = params.borderWidth ?? 0;
+    const borderRgba =
+      params.borderColor && borderW > 0
+        ? parseCssColorToRgba01(params.borderColor, alpha)
+        : ([0, 0, 0, 0] as const);
+    if (fillRgba[3] <= 0.002 && borderRgba[3] <= 0.002) return;
+
+    const idx = this.instanceCount;
+    if (idx + 1 > this.capacity) {
+      const nextCap = nextPowerOfTwoCapacity(this.capacity, idx + 1);
+      const nextBuf = new Float32Array(nextCap * GLYPH_FLOATS_PER_INSTANCE);
+      nextBuf.set(this.instanceData);
+      this.capacity = nextCap;
+      this.instanceData = nextBuf;
+    }
+
+    const minAxisScale = Math.max(
+      0.2,
+      Math.min(Math.hypot(params.tx, params.ty), Math.hypot(params.bx, params.by)),
+    );
+    const zoomSafe = Math.max(0.25, wb.zoom || 1);
+    const aaLocalMargin = Math.min(16, 2.5 / (minAxisScale * zoomSafe));
+    const pad = Math.max(2.0 + Math.max(0, borderW) * 0.5, aaLocalMargin);
+    const spanW = params.localW + 2 * pad;
+    const spanH = params.localH + 2 * pad;
+    const originX = params.originX - params.tx * pad - params.bx * pad;
+    const originY = params.originY - params.ty * pad - params.by * pad;
+
+    const data = this.instanceData;
+    const off = idx * GLYPH_FLOATS_PER_INSTANCE;
+    data[off + 0] = originX;
+    data[off + 1] = originY;
+    data[off + 2] = params.tx * spanW;
+    data[off + 3] = params.ty * spanW;
+    data[off + 4] = params.bx * spanH;
+    data[off + 5] = params.by * spanH;
+    data[off + 6] = params.localW;
+    data[off + 7] = params.localH;
+    data[off + 8] = Math.max(0, params.radius ?? 0);
+    data[off + 9] = Math.max(0, borderW);
+    data[off + 10] = 4.0;
+    data[off + 11] = pad;
+    data[off + 12] = fillRgba[0];
+    data[off + 13] = fillRgba[1];
+    data[off + 14] = fillRgba[2];
+    data[off + 15] = fillRgba[3];
+    data[off + 16] = borderRgba[0];
+    data[off + 17] = borderRgba[1];
+    data[off + 18] = borderRgba[2];
+    data[off + 19] = borderRgba[3];
+    this.instanceCount = idx + 1;
+  }
+
+  /**
+   * Enqueues a foreshortened planar circle/dot (`mode = 4.0`, `radius = r`) centered at
+   * `(localCx, localCy)` in the caption's affine plane `(originX, originY, tx, ty, bx, by)`.
+   */
+  public enqueueAffineEllipse(params: {
+    originX: number;
+    originY: number;
+    tx: number;
+    ty: number;
+    bx: number;
+    by: number;
+    localCx: number;
+    localCy: number;
+    r: number;
+    fillColor?: string;
+    borderColor?: string;
+    borderWidth?: number;
+    alpha?: number;
+  }): void {
+    const r = Math.max(0.25, params.r);
+    const lx = params.localCx - r;
+    const ly = params.localCy - r;
+    this.enqueueAffineRoundedRect({
+      originX: params.originX + params.tx * lx + params.bx * ly,
+      originY: params.originY + params.ty * lx + params.by * ly,
+      tx: params.tx,
+      ty: params.ty,
+      bx: params.bx,
+      by: params.by,
+      localW: r * 2,
+      localH: r * 2,
+      radius: r,
+      fillColor: params.fillColor,
+      borderColor: params.borderColor,
+      borderWidth: params.borderWidth,
+      alpha: params.alpha,
+    });
+  }
+
+  /** Read-only snapshot of a queued instance's affine geometry and mode (used by unit tests). */
+  public readQueuedInstance(index: number): {
+    originX: number;
+    originY: number;
+    axisXx: number;
+    axisXy: number;
+    axisYx: number;
+    axisYy: number;
+    mode: number;
+    localW: number;
+    localH: number;
+    radius: number;
+    borderWidth: number;
+    fillAlpha: number;
+    borderAlpha: number;
+  } | null {
+    if (index < 0 || index >= this.instanceCount) return null;
+    const off = index * GLYPH_FLOATS_PER_INSTANCE;
+    const d = this.instanceData;
+    return {
+      originX: d[off + 0]!,
+      originY: d[off + 1]!,
+      axisXx: d[off + 2]!,
+      axisXy: d[off + 3]!,
+      axisYx: d[off + 4]!,
+      axisYy: d[off + 5]!,
+      localW: d[off + 6]!,
+      localH: d[off + 7]!,
+      radius: d[off + 8]!,
+      borderWidth: d[off + 9]!,
+      mode: d[off + 10]!,
+      fillAlpha: d[off + 15]!,
+      borderAlpha: d[off + 19]!,
+    };
   }
 
   public flush(

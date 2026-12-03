@@ -5,7 +5,6 @@ import { Button } from "#components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -115,9 +114,6 @@ export function EntityAvatarPickerDialog() {
           <DialogTitle id="entity-avatar-modal-title">
             {t("entities.avatarModalTitle")}
           </DialogTitle>
-          <DialogDescription id="entity-avatar-modal-subtitle">
-            {t("entities.avatarModalSubtitle")}
-          </DialogDescription>
         </DialogHeader>
 
         {dialog.open ? (

@@ -250,7 +250,6 @@ export const I18N_ZH: Record<string, string> = {
   "entities.changeAvatarBtn": "修改头像",
   "entities.changeAvatarTooltip": "修改 @{name} 的内置头像",
   "entities.avatarModalTitle": "选择内置头像",
-  "entities.avatarModalSubtitle": "仅提供库内置的离线矢量头像可选，修改后将保存在当前项目中。",
   "entities.avatarAutoBadge": "默认头像",
   "entities.avatarCustomBadge": "已自定义",
   "entities.avatarAutoSlotTitle": "按对象名生成",

@@ -269,7 +269,6 @@ export const I18N_EN: Record<string, string> = {
   "entities.changeAvatarBtn": "Change Avatar",
   "entities.changeAvatarTooltip": "Change built-in avatar for @{name}",
   "entities.avatarModalTitle": "Choose Built-in Avatar",
-  "entities.avatarModalSubtitle": "Only bundled offline library avatars are available; selection is saved per project.",
   "entities.avatarAutoBadge": "Default",
   "entities.avatarCustomBadge": "Custom",
   "entities.avatarAutoSlotTitle": "Generated from entity name",

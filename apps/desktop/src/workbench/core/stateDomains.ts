@@ -85,6 +85,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "edgeParticleMixMap",
     "territoryFocusAlphaMap",
     "territoryHeaderHoverMixMap",
+    "volumetricCaptionVisibilityMap",
     "panX",
     "panY",
     "targetPanX",

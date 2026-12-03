@@ -16,6 +16,8 @@ import {
   drawChronologicalTimeBands3D,
   drawMinimalSwimlaneCaption3D,
   drawMinimalTerritoryCaption3D,
+  planVolumetricTerritoryCaptions3D,
+  stepVolumetricCaptionVisibilityMix,
   type TerritoryCaptionLayout3D,
 } from "../captions3d.ts";
 import { drawLowPolySandboxIsland, drawTerritorySceneProps3D } from "../sandboxProps3d.ts";
@@ -83,6 +85,8 @@ export function layoutSandboxTerritories3D(
     anchorWx: number;
     anchorWy: number;
     centerZ: number;
+    captionZ: number;
+    centerDist: number;
     focusAlpha: number;
     centerDepth: number;
     isDimmed: boolean;
@@ -95,6 +99,10 @@ export function layoutSandboxTerritories3D(
     clampedMaxX: number;
     clampedMaxY: number;
     captionLayout: TerritoryCaptionLayout3D;
+    volumetricAlpha: number;
+    volumetricIsLandmark: boolean;
+    absorbedCount: number;
+    clusterSummaryTooltip?: string;
   }> = [];
 
   for (const [tid, bnd] of territoryBounds.entries()) {
@@ -197,6 +205,7 @@ export function layoutSandboxTerritories3D(
         baseZ: captionZ,
         billboard: volumetricActive,
         volumetricMix: volMix,
+        kind: bnd.info.kind,
         anchorX: clusterCenterX,
         anchorY: clusterCenterY,
         clusterTopScreenY: bnd.minNodeRoofY,
@@ -210,6 +219,8 @@ export function layoutSandboxTerritories3D(
       anchorWx: clusterCenterX,
       anchorWy: clusterCenterY,
       centerZ,
+      captionZ,
+      centerDist,
       focusAlpha,
       centerDepth: centerPt.depth,
       isDimmed: isOtherDocDimmed,
@@ -222,11 +233,97 @@ export function layoutSandboxTerritories3D(
       clampedMaxX,
       clampedMaxY,
       captionLayout,
+      volumetricAlpha: 1,
+      volumetricIsLandmark: false,
+      absorbedCount: 0,
     });
   }
 
   // Sort territory islands back-to-front by 3D camera depth (`b.centerDepth - a.centerDepth`)
   preparedTerritories.sort((a, b) => b.centerDepth - a.centerDepth);
+
+  // Volumetric 3D declutter & far-distance secondary cluster aggregation
+  if (volMix >= 0.5 && preparedTerritories.length > 0) {
+    const volPlans = planVolumetricTerritoryCaptions3D(
+      preparedTerritories.map((t) => ({
+        tid: t.tid,
+        title: t.bnd.info.title,
+        nodeCount: t.bnd.nodeCount,
+        depthScale: t.captionLayout.depthScale,
+        centerDepth: t.centerDepth,
+        centerDist: t.centerDist,
+        focusAlpha: t.focusAlpha,
+        isActiveDoc: t.isActiveDoc,
+        isDimmed: t.isDimmed,
+        isPinned:
+          activelyDraggedTerritoryId === t.bnd.info.case_id ||
+          wb.hoveredTerritoryHeaderId === t.tid ||
+          wb.hoveredTerritoryId === t.tid ||
+          t.bnd.hasFocusedOrHoveredNode,
+        headerWx: t.captionLayout.headerWx,
+        headerWy: t.captionLayout.headerWy,
+        headerWw: t.captionLayout.headerWw,
+        headerWh: t.captionLayout.headerWh,
+      })),
+      {
+        zoom: wb.zoom,
+        previousVisibleMap: wb.volumetricCaptionVisibilityMap,
+      },
+    );
+    const seenVisKeys = new Set<string>();
+    for (const t of preparedTerritories) {
+      const plan = volPlans.get(t.tid);
+      const visKey = `3d::vol-vis::${t.tid}`;
+      seenVisKeys.add(visKey);
+      t.volumetricAlpha = stepVolumetricCaptionVisibilityMix(
+        visKey,
+        plan?.visible ?? true,
+        wb.lastFrameDt,
+      );
+      t.volumetricIsLandmark = plan?.isLandmark ?? false;
+      t.absorbedCount = plan?.absorbedCount ?? 0;
+      if (plan && plan.absorbedCount > 0) {
+        t.captionLayout = computeTerritoryCaptionLayout3D(
+          ctx,
+          t.smoothBnd.minX,
+          t.smoothBnd.minY,
+          t.clampedMaxX,
+          rig,
+          t.bnd.info.title,
+          t.bnd.nodeCount,
+          {
+            baseZ: t.captionZ,
+            billboard: volumetricActive,
+            volumetricMix: volMix,
+            kind: t.bnd.info.kind,
+            extraCountBadge: `+${plan.absorbedCount}`,
+            anchorX: t.anchorWx,
+            anchorY: t.anchorWy,
+            clusterTopScreenY: t.bnd.minNodeRoofY,
+          },
+        );
+        const isZh = wb.currentLang === "zh";
+        const sampleNames = plan.absorbedTitles.slice(0, 3).join(isZh ? "、" : ", ");
+        const moreSuffix =
+          plan.absorbedTitles.length > 3
+            ? isZh
+              ? ` 等 ${plan.absorbedTitles.length} 个区域`
+              : ` +${plan.absorbedTitles.length - 3} more`
+            : "";
+        t.clusterSummaryTooltip = isZh
+          ? `${t.bnd.info.title}（+${plan.absorbedCount} 聚合区域：${sampleNames}${moreSuffix}）`
+          : `${t.bnd.info.title} (+${plan.absorbedCount} grouped: ${sampleNames}${moreSuffix})`;
+      }
+    }
+    for (const key of wb.volumetricCaptionVisibilityMap.keys()) {
+      if (!seenVisKeys.has(key)) {
+        wb.volumetricCaptionVisibilityMap.delete(key);
+      }
+    }
+  } else if (wb.volumetricCaptionVisibilityMap.size > 0) {
+    wb.volumetricCaptionVisibilityMap.clear();
+  }
+
   for (const t of preparedTerritories) {
     nextTerritoryBoxes.push({
       case_id: t.bnd.info.case_id,
@@ -258,6 +355,8 @@ export function layoutSandboxTerritories3D(
       anchorWx: t.anchorWx,
       anchorWy: t.anchorWy,
       anchorWz: t.centerZ,
+      headerHidden: volMix >= 0.5 && t.volumetricAlpha < 0.12,
+      clusterSummaryTooltip: t.clusterSummaryTooltip,
       isActiveDoc: t.isActiveDoc,
       isSelectable: t.isSelectable,
     });
@@ -599,9 +698,10 @@ export function drawSandboxTerritoryCaptions3D(
 }
 
 /**
- * Draws centered 3D volumetric cluster title plaques and vertical anchor stems during the
- * `node_captions` pass (after 3D edges, particles, and sculptures so wires never cut across
- * floating titles, while staying below `#ks-canvas-overlay` expanded node detail cards).
+ * Draws centered, stemless 3D volumetric cluster crown plaques (with `CASE` / `PRINCIPLE` tier
+ * badges and far-distance declutter/aggregation) during the `node_captions` pass (after 3D edges,
+ * particles, and sculptures so wires never cut across floating titles, while staying below
+ * `#ks-canvas-overlay` expanded node detail cards).
  */
 export function drawVolumetricTerritoryCaptions3D(
   ctx: CanvasRenderingContext2D,
@@ -625,6 +725,7 @@ export function drawVolumetricTerritoryCaptions3D(
   // Draw back-to-front by 3D depth, keeping any hovered or dragged territory title on top
   const deferredTop: typeof preparedTerritories = [];
   const drawOne = (t: (typeof preparedTerritories)[number]) => {
+    if (t.volumetricAlpha <= 0.01) return;
     const isBeingDragged = activelyDraggedTerritoryId === t.bnd.info.case_id;
     const isTerrFocusedOrHovered =
       t.focusAlpha > 0.5 ||
@@ -633,7 +734,13 @@ export function drawVolumetricTerritoryCaptions3D(
       isBeingDragged;
     const terrLod = isTerrFocusedOrHovered
       ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
-      : baseTerrLodAlphas;
+      : t.volumetricIsLandmark && baseTerrLodAlphas.reducedAlpha < 0.99
+        ? {
+            tier: baseTerrLodAlphas.tier === "full" ? ("full" as const) : ("reduced" as const),
+            reducedAlpha: 1,
+            fullAlpha: baseTerrLodAlphas.fullAlpha,
+          }
+        : baseTerrLodAlphas;
     drawMinimalTerritoryCaption3D(
       ctx,
       frame,
@@ -648,6 +755,7 @@ export function drawVolumetricTerritoryCaptions3D(
       isBeingDragged,
       t.captionLayout,
       terrLod,
+      t.volumetricAlpha,
     );
   };
 

@@ -188,6 +188,10 @@ export interface WorldTerritoryHitBox {
   anchorWx?: number;
   anchorWy?: number;
   anchorWz?: number;
+  /** True when a volumetric 3D secondary title has faded out at far zoom / overlap so pointer hit-testing skips it. */
+  headerHidden?: boolean;
+  /** Localized tooltip summarizing absorbed secondary clusters when a volumetric 3D plaque displays a `+N` aggregate badge. */
+  clusterSummaryTooltip?: string;
   isActiveDoc: boolean;
   isSelectable: boolean;
 }

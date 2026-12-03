@@ -151,13 +151,14 @@ export function hitTestTerritoryHeaderBox(
     groundMinY?: number;
     groundMaxX?: number;
     groundMaxY?: number;
+    headerHidden?: boolean;
   },
   worldMouseX: number,
   worldMouseY: number,
   mode: "2d" | "3d" = "2d",
   groundPt?: { wx: number; wy: number } | null,
 ): boolean {
-  if (!box.isSelectable) return false;
+  if (!box.isSelectable || box.headerHidden) return false;
   if (
     mode === "3d" &&
     typeof box.headerOriginX === "number" &&

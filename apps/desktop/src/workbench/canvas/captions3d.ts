@@ -16,6 +16,7 @@ import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "./gl/textAtlas.ts"
 import type { FrameTheme } from "./theme/frameTheme.ts";
 
 const CAPTION_FONT_TITLE_3D = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+const CAPTION_FONT_TIER_3D = `600 9px "JetBrains Mono", "SF Mono", monospace`;
 const CAPTION_FONT_BADGE_3D = `500 10px "JetBrains Mono", "SF Mono", monospace`;
 const CAPTION_FONT_TICK_3D = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
 
@@ -24,6 +25,10 @@ const PILL_LOCAL_Y = 1.5;
 const PILL_LOCAL_H = 23;
 const PILL_LOCAL_RADIUS_TERR = 6;
 const PILL_LOCAL_RADIUS_LANE = 5.5;
+const TIER_BADGE_LOCAL_X = 10.5;
+const TIER_BADGE_LOCAL_Y = 5.75;
+const TIER_BADGE_LOCAL_H = 14.5;
+const TIER_BADGE_LOCAL_RADIUS = 3.5;
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const smoothstep01 = (v: number) => {
@@ -64,6 +69,213 @@ export function stepTerritoryHeaderHoverMix(
   return next;
 }
 
+/**
+ * Smoothly steps a volumetric 3D cluster title's declutter visibility alpha in `[0, 1]`.
+ * First-seen entries snap cleanly to their initial target (`0` or `1`) so distant clusters never
+ * flash on mount, while subsequent zoom/orbit/hover transitions fade smoothly without flicker.
+ */
+export function stepVolumetricCaptionVisibilityMix(
+  key: string,
+  visible: boolean,
+  dtSeconds = wb.lastFrameDt,
+): number {
+  const target = visible ? 1 : 0;
+  const prev = wb.volumetricCaptionVisibilityMap.get(key);
+  if (prev === undefined) {
+    wb.volumetricCaptionVisibilityMap.set(key, target);
+    return target;
+  }
+  const dt =
+    Number.isFinite(dtSeconds) && dtSeconds > 0
+      ? Math.max(0.004, Math.min(0.05, dtSeconds))
+      : 1 / 60;
+  const rate = visible ? 14 : 10;
+  const alpha = 1 - Math.exp(-rate * dt);
+  let next = prev + (target - prev) * alpha;
+  if (Math.abs(target - next) < 0.008) {
+    next = target;
+  }
+  wb.volumetricCaptionVisibilityMap.set(key, next);
+  return next;
+}
+
+export interface VolumetricCaptionCandidate3D {
+  tid: string;
+  title: string;
+  nodeCount: number;
+  depthScale: number;
+  centerDepth: number;
+  centerDist: number;
+  focusAlpha: number;
+  isActiveDoc: boolean;
+  isDimmed: boolean;
+  /** True when hovered, dragged, or containing a hovered/focused/spotlighted node (always visible). */
+  isPinned: boolean;
+  headerWx: number;
+  headerWy: number;
+  headerWw: number;
+  headerWh: number;
+}
+
+export interface VolumetricCaptionVisibilityPlan3D {
+  visible: boolean;
+  isLandmark: boolean;
+  absorbedCount: number;
+  absorbedTitles: string[];
+}
+
+/**
+ * Pure deterministic volumetric 3D cluster title declutter & far-distance aggregation planner:
+ * - Interactive / pinned clusters (`isPinned`) are always visible and never suppressed.
+ * - Overlapping screen-space plaques suppress the lower-priority neighbor and roll it into the
+ *   foreground plaque's `+N` cluster aggregate count.
+ * - At mid/far zoom (`zoom < 0.72`), caps secondary cluster titles to foreground/largest landmarks,
+ *   folding nearby suppressed clusters into their closest visible landmark so galaxy view stays clean.
+ */
+export function planVolumetricTerritoryCaptions3D(
+  candidates: ReadonlyArray<VolumetricCaptionCandidate3D>,
+  options: {
+    zoom: number;
+    previousVisibleMap?: ReadonlyMap<string, number>;
+    visibilityKeyPrefix?: string;
+  },
+): Map<string, VolumetricCaptionVisibilityPlan3D> {
+  const result = new Map<string, VolumetricCaptionVisibilityPlan3D>();
+  if (candidates.length === 0) return result;
+
+  const zoom = Math.max(0.1, Number.isFinite(options.zoom) ? options.zoom : 1.0);
+  const keyPrefix = options.visibilityKeyPrefix ?? "3d::vol-vis::";
+  const prevMap = options.previousVisibleMap;
+
+  const maxSecondary =
+    zoom >= 0.72 ? Number.POSITIVE_INFINITY : zoom >= 0.5 ? 10 : zoom >= 0.32 ? 6 : 4;
+  const screenGapPx = zoom < 0.5 ? 12 : zoom < 0.72 ? 8 : 4;
+  const padX = screenGapPx / Math.max(0.15, zoom);
+  const padY = (screenGapPx * 0.65) / Math.max(0.15, zoom);
+  const aggregateRadiusWorld = 240 / Math.max(0.2, zoom);
+
+  const ranked = candidates
+    .map((c) => {
+      const tier = c.isPinned
+        ? 3
+        : c.isActiveDoc || c.focusAlpha > 0.55
+          ? 2
+          : !c.isDimmed
+            ? 1
+            : 0;
+      const prevVis = prevMap?.get(`${keyPrefix}${c.tid}`) ?? 0;
+      const hysteresisBonus = prevVis > 0.5 ? 2.5 : 0;
+      const score =
+        c.nodeCount * 2.4 +
+        c.depthScale * 18 -
+        Math.min(4000, c.centerDist) * 0.006 +
+        hysteresisBonus;
+      return { c, tier, score };
+    })
+    .sort((a, b) => {
+      if (b.tier !== a.tier) return b.tier - a.tier;
+      if (Math.abs(b.score - a.score) > 1e-4) return b.score - a.score;
+      return a.c.tid.localeCompare(b.c.tid);
+    });
+
+  interface AcceptedEntry {
+    c: VolumetricCaptionCandidate3D;
+    plan: VolumetricCaptionVisibilityPlan3D;
+    cx: number;
+    cy: number;
+  }
+  const accepted: AcceptedEntry[] = [];
+  let acceptedSecondaryCount = 0;
+
+  const boxesOverlap = (a: VolumetricCaptionCandidate3D, b: VolumetricCaptionCandidate3D) =>
+    a.headerWx - padX < b.headerWx + b.headerWw &&
+    a.headerWx + a.headerWw + padX > b.headerWx &&
+    a.headerWy - padY < b.headerWy + b.headerWh &&
+    a.headerWy + a.headerWh + padY > b.headerWy;
+
+  for (const { c, tier } of ranked) {
+    const cx = c.headerWx + c.headerWw * 0.5;
+    const cy = c.headerWy + c.headerWh * 0.5;
+
+    if (tier === 3) {
+      const plan: VolumetricCaptionVisibilityPlan3D = {
+        visible: true,
+        isLandmark: true,
+        absorbedCount: 0,
+        absorbedTitles: [],
+      };
+      result.set(c.tid, plan);
+      accepted.push({ c, plan, cx, cy });
+      continue;
+    }
+
+    // Check screen-space collision against higher-priority already-accepted plaques
+    let overlappingWinner: AcceptedEntry | null = null;
+    for (let i = 0; i < accepted.length; i++) {
+      const acc = accepted[i]!;
+      if (boxesOverlap(c, acc.c)) {
+        overlappingWinner = acc;
+        break;
+      }
+    }
+    if (overlappingWinner && (tier < 2 || overlappingWinner.c.isPinned)) {
+      overlappingWinner.plan.absorbedCount += 1;
+      overlappingWinner.plan.absorbedTitles.push(c.title);
+      result.set(c.tid, {
+        visible: false,
+        isLandmark: false,
+        absorbedCount: 0,
+        absorbedTitles: [],
+      });
+      continue;
+    }
+
+    // Far-distance decluttering for non-pinned secondary clusters
+    const isFarDimmed = c.isDimmed && zoom < 0.55;
+    const isFarBackgroundSecondary =
+      tier <= 1 && zoom < 0.48 && c.depthScale < 0.88 && acceptedSecondaryCount >= 3;
+    const exceedsBudget = tier <= 1 && acceptedSecondaryCount >= maxSecondary;
+    if (isFarDimmed || isFarBackgroundSecondary || exceedsBudget) {
+      // Fold into nearest visible landmark if spatially adjacent in screen-projected world space
+      let nearest: AcceptedEntry | null = null;
+      let nearestDist = aggregateRadiusWorld;
+      for (let i = 0; i < accepted.length; i++) {
+        const acc = accepted[i]!;
+        const d = Math.hypot(cx - acc.cx, cy - acc.cy);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearest = acc;
+        }
+      }
+      if (nearest) {
+        nearest.plan.absorbedCount += 1;
+        nearest.plan.absorbedTitles.push(c.title);
+      }
+      result.set(c.tid, {
+        visible: false,
+        isLandmark: false,
+        absorbedCount: 0,
+        absorbedTitles: [],
+      });
+      continue;
+    }
+
+    if (tier <= 1) {
+      acceptedSecondaryCount += 1;
+    }
+    const plan: VolumetricCaptionVisibilityPlan3D = {
+      visible: true,
+      isLandmark: tier >= 2 || zoom < 0.55,
+      absorbedCount: 0,
+      absorbedTitles: [],
+    };
+    result.set(c.tid, plan);
+    accepted.push({ c, plan, cx, cy });
+  }
+
+  return result;
+}
+
 export interface TerritoryCaptionLayout3D {
   hdrMinX: number;
   hdrMinY: number;
@@ -72,7 +284,14 @@ export interface TerritoryCaptionLayout3D {
   maxTitleW: number;
   fittedTitle: string;
   titleW: number;
+  /** Compact `CASE` / `PRINCIPLE` badge shown inside 3D volumetric plaques (`""` in planar 2.5D). */
+  tierBadgeLabel: string;
+  tierBadgeX: number;
+  tierBadgeW: number;
+  titleStartX: number;
   badgeText: string;
+  /** Non-empty (`"+N"`) when a volumetric 3D plaque aggregates overlapping/distant cluster titles. */
+  extraCountBadge: string;
   badgeW: number;
   pillW: number;
   originX: number;
@@ -95,12 +314,9 @@ export interface TerritoryCaptionLayout3D {
   depthScale: number;
   /** Distance readability opacity multiplier in volumetric 3D (`1.0` in planar 2.5D). */
   depthAlpha: number;
-  /** Bottom-center anchor of the volumetric plaque and plumb stem tip toward the cluster apex. */
-  stemTopX: number;
-  stemTopY: number;
-  stemBottomX: number;
-  stemBottomY: number;
-  stemAlpha: number;
+  /** Bottom-center world-canvas point of the minimal floating crown plaque (stemless). */
+  plaqueCenterX: number;
+  plaqueBottomY: number;
 }
 
 export interface TerritoryCaptionLayoutOptions3D {
@@ -108,6 +324,10 @@ export interface TerritoryCaptionLayoutOptions3D {
   billboard?: boolean;
   /** Continuous blend `[0..1]` from planar 2.5D slab engraving (`0`) to centered volumetric 3D crown (`1`). */
   volumetricMix?: number;
+  /** Territory document tier used to render the compact `CASE` / `PRINCIPLE` badge in volumetric 3D. */
+  kind?: string;
+  /** Optional cluster aggregation suffix (e.g. `"+2"`) appended when overlapping distant titles merge. */
+  extraCountBadge?: string;
   /** True 3D cluster node centroid X/Y for centered volumetric crown placement. */
   anchorX?: number;
   anchorY?: number;
@@ -122,8 +342,8 @@ export interface TerritoryCaptionLayoutOptions3D {
  *
  * - In 2.5D tabletop (`volumetricMix = 0`): projects onto the tilted slab plane (`Z = 0.5`) and flips
  *   180° in-plane when `tx < 0` (rear hemisphere orbit) so slab titles never read upside-down.
- * - In 3D volumetric space (`volumetricMix = 1`): centers a screen-facing architectural plaque above
- *   the cluster's 3D centroid crown with gentle perspective scaling, zenith clearance, and a vertical stem.
+ * - In 3D volumetric space (`volumetricMix = 1`): centers a stemless, screen-facing frosted crown plaque
+ *   with a compact `CASE` / `PRINCIPLE` tier badge directly above the cluster's 3D silhouette.
  * - For `0 < volumetricMix < 1`: smoothly glides and unfolds between both layouts.
  */
 export function computeTerritoryCaptionLayout3D(
@@ -148,28 +368,52 @@ export function computeTerritoryCaptionLayout3D(
         ? 1.0
         : 0.0;
   const smoothVol = smoothstep01(volMix);
-  const maxTitleW =
-    volMix > 0.5 ? Math.min(220, Math.max(120, hdrW - 64)) : Math.max(60, hdrW - 64);
+  const isVolumetric = volMix > 0.5;
 
-  let fittedTitle = title;
-  let titleW = Math.min(maxTitleW, Math.max(24, title.length * 9));
-  const badgeText = `· ${nodeCount}`;
+  const tierBadgeLabel = isVolumetric
+    ? options?.kind === "principle"
+      ? "PRINCIPLE"
+      : "CASE"
+    : "";
+  let tierTextW = tierBadgeLabel ? tierBadgeLabel.length * 5.5 : 0;
+  const extraCountBadge = options?.extraCountBadge?.trim() ?? "";
+  const badgeText = extraCountBadge ? `· ${nodeCount} ${extraCountBadge}` : `· ${nodeCount}`;
   let badgeW = Math.max(18, badgeText.length * 6.2);
 
   if (ctx) {
     ctx.save();
-    ctx.font = CAPTION_FONT_TITLE_3D;
-    fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
-    titleW = ctx.measureText(fittedTitle).width;
+    if (tierBadgeLabel) {
+      ctx.font = CAPTION_FONT_TIER_3D;
+      tierTextW = ctx.measureText(tierBadgeLabel).width;
+    }
     ctx.font = CAPTION_FONT_BADGE_3D;
     badgeW = ctx.measureText(badgeText).width;
     ctx.restore();
   }
 
-  const pillW =
-    volMix > 0.5
-      ? Math.min(maxTitleW + badgeW + 34, Math.max(68, Math.ceil(19 + titleW + badgeW + 12)))
-      : Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
+  const tierBadgeX = tierBadgeLabel ? TIER_BADGE_LOCAL_X : 0;
+  const tierBadgeW = tierBadgeLabel ? Math.ceil(tierTextW + 9) : 0;
+  const titleStartX = tierBadgeLabel ? tierBadgeX + tierBadgeW + 6 : 13;
+  const maxTitleW = isVolumetric
+    ? Math.min(200, Math.max(108, hdrW - 56))
+    : Math.max(60, hdrW - 64);
+
+  let fittedTitle = title;
+  let titleW = Math.min(maxTitleW, Math.max(24, title.length * 9));
+  if (ctx) {
+    ctx.save();
+    ctx.font = CAPTION_FONT_TITLE_3D;
+    fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
+    titleW = ctx.measureText(fittedTitle).width;
+    ctx.restore();
+  }
+
+  const pillW = isVolumetric
+    ? Math.min(
+        maxTitleW + tierBadgeW + badgeW + 40,
+        Math.max(76, Math.ceil(titleStartX - PILL_LOCAL_X + titleW + 6 + badgeW + 8)),
+      )
+    : Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
   const basisSpanX = Math.max(80, Math.min(hdrW, pillW));
 
   const localMinX = -7;
@@ -209,15 +453,14 @@ export function computeTerritoryCaptionLayout3D(
     }
   }
 
-  // 2) Volumetric 3D centered crown plaque basis with gentle perspective scaling & zenith clearance
+  // 2) Volumetric 3D minimal stemless crown plaque basis with gentle perspective scaling & clearance
   let bbOriginX = planarOriginX;
   let bbOriginY = planarOriginY;
   let depthScale = 1.0;
   let depthAlpha = 1.0;
   let crownWorldX = options?.anchorX ?? (minX + maxX) * 0.5;
   let crownWorldY = options?.anchorY ?? minY + 16;
-  let crownWorldZ = options?.baseZ ?? 46;
-  let zenithBlend = 0;
+  const crownWorldZ = options?.baseZ ?? 46;
 
   if (smoothVol > 0.001) {
     if (options?.anchorX === undefined && options?.billboard && options?.volumetricMix === undefined) {
@@ -227,15 +470,14 @@ export function computeTerritoryCaptionLayout3D(
     const pCrown = rig.projectPoint(crownWorldX, crownWorldY, crownWorldZ);
     depthScale = Math.max(0.80, Math.min(1.15, 1.0 + (pCrown.scale - 1.0) * 0.34));
     depthAlpha = Math.max(0.58, Math.min(1.0, 0.84 + (pCrown.scale - 1.0) * 0.55));
-    zenithBlend = smoothstep01((rig.sinPitch - 0.66) / 0.26);
 
     const crownScreenY =
       options?.clusterTopScreenY !== undefined && Number.isFinite(options.clusterTopScreenY)
-        ? Math.min(pCrown.y, options.clusterTopScreenY - 16 * depthScale)
+        ? Math.min(pCrown.y, options.clusterTopScreenY - 12 * depthScale)
         : pCrown.y;
 
     bbOriginX = pCrown.x - localCenterX * depthScale;
-    bbOriginY = crownScreenY - (PILL_LOCAL_Y + PILL_LOCAL_H + 1.5) * depthScale;
+    bbOriginY = crownScreenY - (PILL_LOCAL_Y + PILL_LOCAL_H) * depthScale;
   }
 
   const originX =
@@ -268,18 +510,8 @@ export function computeTerritoryCaptionLayout3D(
   const finalDepthScale = 1.0 + (depthScale - 1.0) * smoothVol;
   const finalDepthAlpha = 1.0 + (depthAlpha - 1.0) * smoothVol;
 
-  // Delicate vertical plumb stem from plaque bottom-center pointing toward the cluster crown silhouette
-  const stemTopX = originX + tx * localCenterX + bx * (PILL_LOCAL_Y + PILL_LOCAL_H);
-  const stemTopY = originY + ty * localCenterX + by * (PILL_LOCAL_Y + PILL_LOCAL_H);
-  let stemBottomX = stemTopX;
-  let stemBottomY = stemTopY;
-  let stemAlpha = 0;
-  if (smoothVol > 0.01) {
-    const stemLen = (13.5 - zenithBlend * 2.5) * finalDepthScale;
-    stemBottomX = stemTopX;
-    stemBottomY = stemTopY + stemLen;
-    stemAlpha = smoothVol;
-  }
+  const plaqueCenterX = originX + tx * localCenterX + bx * (PILL_LOCAL_Y + PILL_LOCAL_H);
+  const plaqueBottomY = originY + ty * localCenterX + by * (PILL_LOCAL_Y + PILL_LOCAL_H);
 
   const c0x = originX + tx * localMinX + bx * localMinY;
   const c0y = originY + ty * localMinX + by * localMinY;
@@ -303,7 +535,12 @@ export function computeTerritoryCaptionLayout3D(
     maxTitleW,
     fittedTitle,
     titleW,
+    tierBadgeLabel,
+    tierBadgeX,
+    tierBadgeW,
+    titleStartX,
     badgeText,
+    extraCountBadge,
     badgeW,
     pillW,
     originX,
@@ -323,17 +560,15 @@ export function computeTerritoryCaptionLayout3D(
     volumetricMix: volMix,
     depthScale: finalDepthScale,
     depthAlpha: finalDepthAlpha,
-    stemTopX,
-    stemTopY,
-    stemBottomX,
-    stemBottomY,
-    stemAlpha,
+    plaqueCenterX,
+    plaqueBottomY,
   };
 }
 
 /**
  * Architectural territory title for both 2.5D tabletop slabs (tilted planar engraving with an exact
- * affine-tilted hover pill) and 3D volumetric space (centered frosted crown plaque + vertical stem).
+ * affine-tilted hover pill) and 3D volumetric space (minimal stemless frosted crown plaque with
+ * compact `CASE` / `PRINCIPLE` tier badge and far-distance declutter/aggregation).
  */
 export function drawMinimalTerritoryCaption3D(
   ctx: CanvasRenderingContext2D,
@@ -349,10 +584,12 @@ export function drawMinimalTerritoryCaption3D(
   isBeingDragged = false,
   precomputedLayout?: TerritoryCaptionLayout3D,
   lodAlphas?: { reducedAlpha: number; fullAlpha: number },
+  visibilityAlpha = 1.0,
 ) {
   const reducedAlpha = lodAlphas ? lodAlphas.reducedAlpha : 1.0;
   const fullAlpha = lodAlphas ? lodAlphas.fullAlpha : 1.0;
-  if (reducedAlpha <= 0.01) return;
+  const clampedVis = clamp01(visibilityAlpha);
+  if (reducedAlpha <= 0.01 || clampedVis <= 0.01) return;
   const layout =
     precomputedLayout ??
     computeTerritoryCaptionLayout3D(
@@ -363,6 +600,7 @@ export function drawMinimalTerritoryCaption3D(
       rig,
       info.title,
       nodeCount,
+      { kind: info.kind },
     );
 
   const isPrinciple = info.kind === "principle";
@@ -395,7 +633,10 @@ export function drawMinimalTerritoryCaption3D(
       : (0.68 + focusAlpha * 0.32) * (1 - smoothVol + smoothVol * layout.depthAlpha);
   const hoveredAlphaTarget = isDimmed ? 0.28 : 1.0;
   const baseAlpha =
-    (restAlphaBase + (hoveredAlphaTarget - restAlphaBase) * smoothHover) * reducedAlpha;
+    (restAlphaBase + (hoveredAlphaTarget - restAlphaBase) * smoothHover) *
+    reducedAlpha *
+    clampedVis;
+  if (baseAlpha <= 0.005) return;
 
   // Theme-harmonized pill fill and uniform 1px hairline border (zero theme-id branching)
   const restSurfaceHex = frame.theme.tokens["surface.plate3d"] || frame.blend("surface.card");
@@ -418,6 +659,7 @@ export function drawMinimalTerritoryCaption3D(
   const showPill = pillFillOpacity > 0.005 || pillBorderOpacity > 0.005;
 
   const primaryInkBase = frame.theme.tokens["ink.primary"] || "#FAF9F5";
+  const mutedInkBase = frame.theme.tokens["ink.muted"] || "#A1A1AA";
   const titleHex = isDimmed
     ? "#71717A"
     : smoothHover > 0.02
@@ -431,58 +673,39 @@ export function drawMinimalTerritoryCaption3D(
   const badgeAlphaMul = isDimmed ? 0.65 : 0.80 + smoothHover * 0.20;
   const dotRadius = 2.6 + smoothHover * 0.35;
 
-  const stemVisible = layout.stemAlpha > 0.01;
-  const stemColorHex = isDimmed
-    ? "#71717A"
-    : smoothHover > 0.02
-      ? lerpHexColor(isPrinciple ? dotColor : "#E2E8F0", dotColor, smoothHover)
-      : isPrinciple
-        ? dotColor
-        : "#E2E8F0";
-  const stemLineAlpha =
-    baseAlpha * layout.stemAlpha * (0.24 + focusAlpha * 0.14 + smoothHover * 0.42);
-  const stemDotAlpha =
-    baseAlpha * layout.stemAlpha * (0.48 + focusAlpha * 0.22 + smoothHover * 0.30);
+  const showTierBadge = layout.tierBadgeW > 0 && layout.tierBadgeLabel.length > 0;
+  const tierFillColor = isDimmed
+    ? "rgba(148, 163, 184, 0.08)"
+    : isPrinciple
+      ? hexToRgba(dotColor, 0.18 + smoothHover * 0.08)
+      : `rgba(255, 255, 255, ${(0.075 + smoothHover * 0.045).toFixed(3)})`;
+  const tierInkHex = isDimmed
+    ? "#64748B"
+    : isPrinciple
+      ? dotColor
+      : smoothHover > 0.02
+        ? lerpHexColor(mutedInkBase, primaryInkBase, smoothHover)
+        : mutedInkBase;
+
+  const secondaryBadgeText =
+    fullAlpha > 0.01
+      ? layout.badgeText
+      : layout.extraCountBadge
+        ? `· ${layout.extraCountBadge}`
+        : undefined;
+  const secondaryBadgeAlpha =
+    fullAlpha > 0.01
+      ? baseAlpha * fullAlpha * badgeAlphaMul
+      : layout.extraCountBadge
+        ? baseAlpha * badgeAlphaMul
+        : 0;
 
   const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   if (gl) {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const bucket = resolveTextZoomBucket(wb.zoom, dpr);
 
-    // 1) Volumetric 3D plumb stem + crown anchor pinpoint (drawn under the plaque)
-    if (stemVisible) {
-      const stemW = Math.max(0.9, 1.0 * layout.depthScale);
-      const stemLen = layout.stemBottomY - layout.stemTopY;
-      if (stemLen > 1 && stemLineAlpha > 0.005) {
-        sharedCanvasGlyphPass.enqueueAffineQuad({
-          originX: layout.stemTopX - stemW * 0.5,
-          originY: layout.stemTopY,
-          axisXx: stemW,
-          axisXy: 0,
-          axisYx: 0,
-          axisYy: stemLen,
-          fillColor: stemColorHex,
-          alpha: stemLineAlpha,
-        });
-      }
-      if (stemDotAlpha > 0.005) {
-        sharedCanvasGlyphPass.enqueueAffineEllipse({
-          originX: layout.stemBottomX,
-          originY: layout.stemBottomY,
-          tx: layout.depthScale,
-          ty: 0,
-          bx: 0,
-          by: layout.depthScale,
-          localCx: 0,
-          localCy: 0,
-          r: 1.7 + smoothHover * 0.55,
-          fillColor: dotColor,
-          alpha: stemDotAlpha,
-        });
-      }
-    }
-
-    // 2) Affine-tilted hover pill (2.5D) or frosted crown plaque (3D volumetric) in exact caption basis
+    // 1) Affine-tilted hover pill (2.5D) or stemless frosted crown plaque (3D volumetric)
     if (showPill) {
       sharedCanvasGlyphPass.enqueueAffineRoundedRect({
         originX: layout.originX + layout.tx * PILL_LOCAL_X + layout.bx * PILL_LOCAL_Y,
@@ -502,7 +725,7 @@ export function drawMinimalTerritoryCaption3D(
       });
     }
 
-    // 3) Foreshortened planar dot in exact caption basis
+    // 2) Foreshortened planar dot in exact caption basis
     sharedCanvasGlyphPass.enqueueAffineEllipse({
       originX: layout.originX,
       originY: layout.originY,
@@ -517,7 +740,49 @@ export function drawMinimalTerritoryCaption3D(
       alpha: baseAlpha,
     });
 
-    // 4) Affine title + node-count badge glyphs
+    // 3) Compact borderless `CASE` / `PRINCIPLE` tier badge inside volumetric 3D plaques
+    if (showTierBadge) {
+      sharedCanvasGlyphPass.enqueueAffineRoundedRect({
+        originX:
+          layout.originX + layout.tx * layout.tierBadgeX + layout.bx * TIER_BADGE_LOCAL_Y,
+        originY:
+          layout.originY + layout.ty * layout.tierBadgeX + layout.by * TIER_BADGE_LOCAL_Y,
+        tx: layout.tx,
+        ty: layout.ty,
+        bx: layout.bx,
+        by: layout.by,
+        localW: layout.tierBadgeW,
+        localH: TIER_BADGE_LOCAL_H,
+        radius: TIER_BADGE_LOCAL_RADIUS,
+        fillColor: tierFillColor,
+        alpha: baseAlpha,
+      });
+      const tierLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+        text: layout.tierBadgeLabel,
+        font: CAPTION_FONT_TIER_3D,
+        fontSizePx: 9,
+        maxWidth: layout.tierBadgeW,
+        maxLines: 1,
+        bucket,
+      });
+      const tierTextLocalX = layout.tierBadgeX + 4.5 - 1;
+      const tierTextLocalY = 7;
+      sharedCanvasGlyphPass.enqueueAffineGlyph({
+        originX:
+          layout.originX + layout.tx * tierTextLocalX + layout.bx * tierTextLocalY,
+        originY:
+          layout.originY + layout.ty * tierTextLocalX + layout.by * tierTextLocalY,
+        axisXx: layout.tx * tierLookup.logicalW,
+        axisXy: layout.ty * tierLookup.logicalW,
+        axisYx: layout.bx * tierLookup.logicalH,
+        axisYy: layout.by * tierLookup.logicalH,
+        lookup: tierLookup,
+        primaryHex: tierInkHex,
+        primaryAlpha: baseAlpha,
+      });
+    }
+
+    // 4) Affine title + node-count / cluster-aggregate badge glyphs
     const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
       text: layout.fittedTitle,
       font: CAPTION_FONT_TITLE_3D,
@@ -525,12 +790,12 @@ export function drawMinimalTerritoryCaption3D(
       maxWidth: Math.max(48, layout.titleW + layout.badgeW + 18),
       maxLines: 1,
       bucket,
-      secondaryText: fullAlpha > 0.01 ? layout.badgeText : undefined,
+      secondaryText: secondaryBadgeText,
       secondaryFont: CAPTION_FONT_BADGE_3D,
       secondaryOffsetX: 1 + 6 + layout.titleW,
       secondaryOffsetY: 11.5,
     });
-    const localX = 12;
+    const localX = layout.titleStartX - 1;
     const localY = 5;
     sharedCanvasGlyphPass.enqueueAffineGlyph({
       originX: layout.originX + layout.tx * localX + layout.bx * localY,
@@ -543,39 +808,12 @@ export function drawMinimalTerritoryCaption3D(
       primaryHex: titleHex,
       primaryAlpha: baseAlpha,
       secondaryHex: badgeHex,
-      secondaryAlpha: fullAlpha > 0.01 ? baseAlpha * fullAlpha * badgeAlphaMul : 0,
+      secondaryAlpha: secondaryBadgeAlpha,
     });
     return;
   }
 
   // Canvas 2D fallback (visual parity with WebGL2 path)
-  if (stemVisible) {
-    ctx.save();
-    if (stemLineAlpha > 0.005) {
-      ctx.globalAlpha = stemLineAlpha;
-      ctx.strokeStyle = stemColorHex;
-      ctx.lineWidth = Math.max(0.9, 1.0 * layout.depthScale);
-      ctx.beginPath();
-      ctx.moveTo(layout.stemTopX, layout.stemTopY);
-      ctx.lineTo(layout.stemBottomX, layout.stemBottomY);
-      ctx.stroke();
-    }
-    if (stemDotAlpha > 0.005) {
-      ctx.globalAlpha = stemDotAlpha;
-      ctx.fillStyle = dotColor;
-      ctx.beginPath();
-      ctx.arc(
-        layout.stemBottomX,
-        layout.stemBottomY,
-        (1.7 + smoothHover * 0.55) * layout.depthScale,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
   ctx.save();
   ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
   ctx.globalAlpha = baseAlpha;
@@ -607,15 +845,34 @@ export function drawMinimalTerritoryCaption3D(
   ctx.arc(4, 13, dotRadius, 0, Math.PI * 2);
   ctx.fill();
 
+  if (showTierBadge) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    drawRoundedRect(
+      ctx,
+      layout.tierBadgeX,
+      TIER_BADGE_LOCAL_Y,
+      layout.tierBadgeW,
+      TIER_BADGE_LOCAL_H,
+      TIER_BADGE_LOCAL_RADIUS,
+    );
+    ctx.fillStyle = tierFillColor;
+    ctx.fill();
+    ctx.fillStyle = tierInkHex;
+    ctx.font = CAPTION_FONT_TIER_3D;
+    ctx.fillText(layout.tierBadgeLabel, layout.tierBadgeX + 4.5, 16.0);
+    ctx.restore();
+  }
+
   ctx.fillStyle = titleHex;
   ctx.font = CAPTION_FONT_TITLE_3D;
-  ctx.fillText(layout.fittedTitle, 13, 17);
+  ctx.fillText(layout.fittedTitle, layout.titleStartX, 17);
 
-  if (fullAlpha > 0.01) {
-    ctx.globalAlpha = baseAlpha * fullAlpha * badgeAlphaMul;
+  if (secondaryBadgeText && secondaryBadgeAlpha > 0.005) {
+    ctx.globalAlpha = secondaryBadgeAlpha;
     ctx.fillStyle = badgeHex;
     ctx.font = CAPTION_FONT_BADGE_3D;
-    ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
+    ctx.fillText(secondaryBadgeText, layout.titleStartX + 6 + layout.titleW, 16.5);
   }
 
   ctx.restore();
@@ -715,7 +972,12 @@ export function computeSwimlaneCaptionLayout3D(
     maxTitleW,
     fittedTitle,
     titleW,
+    tierBadgeLabel: "",
+    tierBadgeX: 0,
+    tierBadgeW: 0,
+    titleStartX: 13,
     badgeText,
+    extraCountBadge: "",
     badgeW,
     pillW,
     originX,
@@ -735,11 +997,8 @@ export function computeSwimlaneCaptionLayout3D(
     volumetricMix: 0,
     depthScale: 1,
     depthAlpha: 1,
-    stemTopX: originX,
-    stemTopY: originY,
-    stemBottomX: originX,
-    stemBottomY: originY,
-    stemAlpha: 0,
+    plaqueCenterX: originX,
+    plaqueBottomY: originY,
   };
 }
 

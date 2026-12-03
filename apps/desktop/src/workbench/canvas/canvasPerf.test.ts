@@ -66,7 +66,9 @@ import {
   computeTerritoryCaptionLayout3D,
   drawMinimalSwimlaneCaption3D,
   drawMinimalTerritoryCaption3D,
+  planVolumetricTerritoryCaptions3D,
   stepTerritoryHeaderHoverMix,
+  stepVolumetricCaptionVisibilityMix,
 } from "./captions3d.ts";
 import { hitTestSwimlaneHeaderBox, hitTestTerritoryHeaderBox } from "./customPositions.ts";
 import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
@@ -2587,11 +2589,11 @@ describe("3D captions through the atlas (T2.5)", () => {
       );
     }
 
-    // 2) Volumetric 3D crown plaques center horizontally on cluster centroid and stay clear above topmost node roof across all presets
-    for (const [yaw, pitch] of [
-      [-0.28, 0.48], // 3d_space_iso
-      [0.18, 0.24], // 3d_space_horizon
-      [0.0, 0.92], // 3d_space_zenith
+    // 2) Volumetric 3D stemless crown plaques include CASE / PRINCIPLE tier badges, center on cluster centroid, and clear cluster top
+    for (const [yaw, pitch, kind] of [
+      [-0.28, 0.48, "case"], // 3d_space_iso
+      [0.18, 0.24, "principle"], // 3d_space_horizon
+      [0.0, 0.92, "case"], // 3d_space_zenith
     ] as const) {
       const volRig = new KeystaveCameraRig3D({
         yaw,
@@ -2619,6 +2621,8 @@ describe("3D captions through the atlas (T2.5)", () => {
           baseZ,
           billboard: true,
           volumetricMix: 1.0,
+          kind,
+          extraCountBadge: "+2",
           anchorX,
           anchorY,
           clusterTopScreenY,
@@ -2628,44 +2632,46 @@ describe("3D captions through the atlas (T2.5)", () => {
       assert.equal(volLayout.ty, 0);
       assert.equal(volLayout.bx, 0);
       assert.ok(volLayout.depthScale >= 0.80 && volLayout.depthScale <= 1.15);
-      assert.ok(volLayout.stemAlpha > 0.9, "volumetric crown plaque should expose vertical plumb stem");
-      assert.ok(Math.abs(volLayout.stemTopX - pCrown.x) < 1e-3, "plaque must center horizontally on 3D cluster centroid");
+      assert.equal(volLayout.tierBadgeLabel, kind === "principle" ? "PRINCIPLE" : "CASE");
+      assert.ok(volLayout.tierBadgeW > 20, "volumetric crown plaque should measure compact tier badge");
+      assert.equal(volLayout.badgeText, "· 9 +2");
       assert.ok(
-        volLayout.stemTopY <= clusterTopScreenY,
-        `plaque bottom (${volLayout.stemTopY}) must stay clear above cluster top (${clusterTopScreenY}) at pitch=${pitch}`,
+        Math.abs(volLayout.plaqueCenterX - pCrown.x) < 1e-3,
+        "plaque must center horizontally on 3D cluster centroid",
       );
-      assert.ok(volLayout.stemBottomY > volLayout.stemTopY + 5);
+      assert.ok(
+        volLayout.plaqueBottomY <= clusterTopScreenY,
+        `plaque bottom (${volLayout.plaqueBottomY}) must stay clear above cluster top (${clusterTopScreenY}) at pitch=${pitch}`,
+      );
 
-      const hitCenterX = volLayout.stemTopX;
+      const hitCenterX = volLayout.plaqueCenterX;
       const hitCenterY = volLayout.originY + volLayout.by * 13;
+      const hitBox = {
+        isSelectable: true,
+        wx: volLayout.headerWx,
+        wy: volLayout.headerWy,
+        ww: volLayout.headerWw,
+        wh: volLayout.headerWh,
+        headerOriginX: volLayout.originX,
+        headerOriginY: volLayout.originY,
+        headerTx: volLayout.tx,
+        headerTy: volLayout.ty,
+        headerBx: volLayout.bx,
+        headerBy: volLayout.by,
+        headerLocalMinX: volLayout.localMinX,
+        headerLocalMaxX: volLayout.localMaxX,
+        headerLocalMinY: volLayout.localMinY,
+        headerLocalMaxY: volLayout.localMaxY,
+      };
+      assert.equal(hitTestTerritoryHeaderBox(hitBox, hitCenterX, hitCenterY, "3d"), true);
       assert.equal(
-        hitTestTerritoryHeaderBox(
-          {
-            isSelectable: true,
-            wx: volLayout.headerWx,
-            wy: volLayout.headerWy,
-            ww: volLayout.headerWw,
-            wh: volLayout.headerWh,
-            headerOriginX: volLayout.originX,
-            headerOriginY: volLayout.originY,
-            headerTx: volLayout.tx,
-            headerTy: volLayout.ty,
-            headerBx: volLayout.bx,
-            headerBy: volLayout.by,
-            headerLocalMinX: volLayout.localMinX,
-            headerLocalMaxX: volLayout.localMaxX,
-            headerLocalMinY: volLayout.localMinY,
-            headerLocalMaxY: volLayout.localMaxY,
-          },
-          hitCenterX,
-          hitCenterY,
-          "3d",
-        ),
-        true,
+        hitTestTerritoryHeaderBox({ ...hitBox, headerHidden: true }, hitCenterX, hitCenterY, "3d"),
+        false,
+        "hidden secondary volumetric titles must not intercept header pointer hits",
       );
     }
 
-    // 3) Volumetric 3D rendering draws floating crown plaques in `node_captions` pass (resting frosted plaque + stem + dot + text)
+    // 3) Volumetric 3D rendering draws stemless frosted plaques with tier badges (zero mode 2.0 stems, zero cardPass2D)
     const mockGl = createMockWebGL2Context();
     (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
     (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
@@ -2705,6 +2711,7 @@ describe("3D captions through the atlas (T2.5)", () => {
           baseZ: 220,
           billboard: true,
           volumetricMix: 1.0,
+          kind: "principle",
           anchorX: 920,
           anchorY: 480,
           clusterTopScreenY: 160,
@@ -2719,10 +2726,10 @@ describe("3D captions through the atlas (T2.5)", () => {
         1100,
         volRig,
         {
-          case_id: "case-vol",
-          rel_path: "cases/vol.md",
+          case_id: "prin-vol",
+          rel_path: "principles/vol.md",
           title: "星团主脉络",
-          kind: "case",
+          kind: "principle",
           originX: 740,
           originY: 340,
           originZ: 120,
@@ -2733,16 +2740,16 @@ describe("3D captions through the atlas (T2.5)", () => {
         false,
         volLayout,
       );
-      // Resting volumetric crown plaque enqueues: stem quad (2.0) + stem pinpoint (4.0) + frosted plaque (4.0) + dot (4.0) + text (0.0)
+      // Stemless volumetric plaque enqueues: frosted plaque (4.0) + dot (4.0) + tier badge pill (4.0) + tier text (0.0) + title/count text (0.0)
       assert.equal(sharedCanvasCardPass2D.getQueuedCount(), 0);
       assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 5);
-      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(0)!.mode, 2.0);
-      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(1)!.mode, 4.0);
-      const plaqueInst = sharedCanvasGlyphPass.readQueuedInstance(2)!;
+      const plaqueInst = sharedCanvasGlyphPass.readQueuedInstance(0)!;
       assert.equal(plaqueInst.mode, 4.0);
       assert.ok(plaqueInst.fillAlpha > 0.4, "volumetric plaque should have translucent frosted fill at rest");
       assert.ok(plaqueInst.borderAlpha > 0.05, "volumetric plaque should have 1px hairline border at rest");
-      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(3)!.mode, 4.0);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(1)!.mode, 4.0);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(2)!.mode, 4.0);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(3)!.mode, 0.0);
       assert.equal(sharedCanvasGlyphPass.readQueuedInstance(4)!.mode, 0.0);
     } finally {
       sharedCanvasCardPass2D.clearQueue();
@@ -2752,6 +2759,82 @@ describe("3D captions through the atlas (T2.5)", () => {
       sharedCanvasGlyphPass.resetGlHandles();
       setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
     }
+
+    // 4) Far-distance decluttering & overlap aggregation suppresses secondary volumetric titles and reveals them smoothly on hover/zoom
+    const overlapping = planVolumetricTerritoryCaptions3D(
+      [
+        {
+          tid: "hero",
+          title: "核心主脉",
+          nodeCount: 14,
+          depthScale: 1.08,
+          centerDepth: -40,
+          centerDist: 120,
+          focusAlpha: 0.4,
+          isActiveDoc: false,
+          isDimmed: false,
+          isPinned: false,
+          headerWx: 100,
+          headerWy: 100,
+          headerWw: 160,
+          headerWh: 28,
+        },
+        {
+          tid: "behind",
+          title: "后景次要簇",
+          nodeCount: 3,
+          depthScale: 0.86,
+          centerDepth: 120,
+          centerDist: 140,
+          focusAlpha: 0.1,
+          isActiveDoc: false,
+          isDimmed: false,
+          isPinned: false,
+          headerWx: 130,
+          headerWy: 106,
+          headerWw: 140,
+          headerWh: 28,
+        },
+      ],
+      { zoom: 0.9 },
+    );
+    assert.equal(overlapping.get("hero")?.visible, true);
+    assert.equal(overlapping.get("hero")?.absorbedCount, 1);
+    assert.deepEqual(overlapping.get("hero")?.absorbedTitles, ["后景次要簇"]);
+    assert.equal(overlapping.get("behind")?.visible, false);
+
+    // Galaxy far zoom (`zoom = 0.25`) caps non-pinned secondary clusters to 4 hero landmarks while keeping pinned/active clusters visible
+    const galaxyCandidates = Array.from({ length: 10 }, (_, idx) => ({
+      tid: `cluster-${idx}`,
+      title: `星团 ${idx}`,
+      nodeCount: 12 - idx,
+      depthScale: 1.06 - idx * 0.025,
+      centerDepth: idx * 35,
+      centerDist: idx * 90,
+      focusAlpha: 0.1,
+      isActiveDoc: false,
+      isDimmed: false,
+      isPinned: idx === 9, // hovering the smallest/farthest cluster must still reveal it
+      headerWx: (idx % 5) * 420,
+      headerWy: Math.floor(idx / 5) * 260,
+      headerWw: 150,
+      headerWh: 28,
+    }));
+    const galaxyPlan = planVolumetricTerritoryCaptions3D(galaxyCandidates, { zoom: 0.25 });
+    const visibleSecondary = galaxyCandidates.filter(
+      (c) => !c.isPinned && galaxyPlan.get(c.tid)?.visible,
+    );
+    assert.equal(visibleSecondary.length, 4, "far zoom should keep 4 hero landmarks");
+    assert.equal(galaxyPlan.get("cluster-9")?.visible, true, "pinned/hovered cluster is never hidden");
+    assert.equal(galaxyPlan.get("cluster-8")?.visible, false, "unhovered distant secondary cluster hides");
+
+    // Smooth visibility mix snaps cleanly on first frame and eases on hover reveal
+    wb.volumetricCaptionVisibilityMap.clear();
+    assert.equal(stepVolumetricCaptionVisibilityMix("3d::vol-vis::cluster-8", false, 0.016), 0);
+    const v1 = stepVolumetricCaptionVisibilityMix("3d::vol-vis::cluster-8", true, 0.016);
+    const v2 = stepVolumetricCaptionVisibilityMix("3d::vol-vis::cluster-8", true, 0.016);
+    assert.ok(v1 > 0.1 && v1 < 0.5 && v2 > v1 && v2 <= 1.0);
+    wb.volumetricCaptionVisibilityMap.clear();
   });
 });
 

@@ -72,6 +72,15 @@ export function syncCanvasHoverTooltip(
       return;
     }
     const hitHeaderTb = hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (hitHeaderTb?.clusterSummaryTooltip) {
+      showCanvasHoverTooltip(
+        canvas,
+        hitHeaderTb.clusterSummaryTooltip,
+        pointer.lastClientX,
+        pointer.lastClientY,
+      );
+      return;
+    }
     if (hitHeaderTb?.titleTruncated && hitHeaderTb.title) {
       showCanvasHoverTooltip(canvas, hitHeaderTb.title, pointer.lastClientX, pointer.lastClientY);
       return;

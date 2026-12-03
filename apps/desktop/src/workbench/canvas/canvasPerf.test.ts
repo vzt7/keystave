@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   areRevisionsEqual,
@@ -3733,6 +3734,147 @@ describe("Right drawer transition canvas jitter prevention (PIT-44)", () => {
     } finally {
       wb.drawerTransitionHoldUntilMs = 0;
       wb.canvasDrawerState = "closed";
+      if (prevDoc === undefined) {
+        delete g.document;
+      } else {
+        g.document = prevDoc;
+      }
+    }
+  });
+
+  it("tracks window grow and shrink via the .graph-canvas-wrap host even after inline style.width/height lock (PIT-44)", () => {
+    // Regression guard: locking inline `canvas.style.width/height` to `buffer / dpr` must never
+    // freeze `getCachedCanvasBoundingRect` or block `.graph-canvas-wrap` flex shrinking on window resize.
+    const canvasStageCss = readFileSync(new URL("../../styles/canvas-stage.css", import.meta.url), "utf8");
+    const wrapBlock = canvasStageCss.match(/\.graph-canvas-wrap\s*\{([^}]+)\}/)?.[1] ?? "";
+    const mainCanvasBlock = canvasStageCss.match(/#bitemporal-graph-canvas\s*\{([^}]+)\}/)?.[1] ?? "";
+    assert.match(wrapBlock, /min-width:\s*0;/, ".graph-canvas-wrap must allow flex shrinking horizontally");
+    assert.match(wrapBlock, /min-height:\s*0;/, ".graph-canvas-wrap must allow flex shrinking vertically");
+    assert.match(
+      mainCanvasBlock,
+      /position:\s*absolute;/,
+      "#bitemporal-graph-canvas must stay out of flex flow so inline px size never expands its host",
+    );
+
+    const g = globalThis as Record<string, unknown>;
+    const prevResizeObserver = g.ResizeObserver;
+    const prevDoc = g.document;
+    const observedTargets: unknown[] = [];
+    let roCallback: (() => void) | null = null;
+    g.ResizeObserver = class MockResizeObserver {
+      constructor(cb: () => void) {
+        roCallback = cb;
+      }
+      observe(target: unknown) {
+        observedTargets.push(target);
+      }
+      disconnect() {
+        observedTargets.length = 0;
+      }
+    };
+
+    let hostW = 1024;
+    let hostH = 700;
+    const hostWrap = {
+      tagName: "DIV",
+      getBoundingClientRect: () => ({
+        left: 44,
+        top: 82,
+        right: 44 + hostW,
+        bottom: 82 + hostH,
+        width: hostW,
+        height: hostH,
+      }),
+    };
+    // Simulate real browser behavior: once `syncCanvasDimensions` writes inline `style.width/height`,
+    // `mainCanvas.getBoundingClientRect()` mirrors those inline px values rather than the parent wrap!
+    const styleObj = { width: "", height: "" };
+    const mainCanvas = {
+      width: 0,
+      height: 0,
+      style: styleObj,
+      parentElement: hostWrap,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: () => null,
+      getBoundingClientRect: () => {
+        const inlineW = parseFloat(styleObj.width);
+        const inlineH = parseFloat(styleObj.height);
+        const w = Number.isFinite(inlineW) && inlineW > 0 ? inlineW : hostW;
+        const h = Number.isFinite(inlineH) && inlineH > 0 ? inlineH : hostH;
+        return { left: 44, top: 82, right: 44 + w, bottom: 82 + h, width: w, height: h };
+      },
+    } as unknown as HTMLCanvasElement;
+    const overlayCanvas = {
+      width: 0,
+      height: 0,
+      style: { width: "", height: "" },
+      getContext: () => null,
+    } as unknown as HTMLCanvasElement;
+
+    g.document = {
+      getElementById: (id: string) =>
+        id === "unified-main-stage"
+          ? {
+              getBoundingClientRect: () => ({
+                left: 44,
+                top: 44,
+                right: 44 + hostW,
+                bottom: 82 + hostH,
+                width: hostW,
+                height: hostH + 38,
+              }),
+            }
+          : null,
+    };
+
+    try {
+      wb.drawerTransitionHoldUntilMs = 0;
+      const runtime = new CanvasGlRuntime(mainCanvas, overlayCanvas, "canvas2d");
+      observeCanvasBoundingRect(mainCanvas);
+      assert.ok(observedTargets.includes(hostWrap), "ResizeObserver must watch .graph-canvas-wrap host");
+
+      const r1 = getCachedCanvasBoundingRect(mainCanvas);
+      assert.equal(r1.width, 1024);
+      assert.equal(r1.height, 700);
+      runtime.syncCanvasDimensions(r1.width * 2, r1.height * 2, 2);
+      assert.equal(mainCanvas.style.width, "1024px");
+      assert.equal(mainCanvas.style.height, "700px");
+
+      // Window grows to 1600 x 980 while mainCanvas still carries inline 1024px x 700px
+      hostW = 1600;
+      hostH = 980;
+      assert.equal(mainCanvas.getBoundingClientRect().width, 1024);
+      roCallback!();
+      const rGrow = getCachedCanvasBoundingRect(mainCanvas);
+      assert.equal(rGrow.width, 1600, "cached rect must grow to follow .graph-canvas-wrap");
+      assert.equal(rGrow.height, 980);
+      runtime.syncCanvasDimensions(rGrow.width * 2, rGrow.height * 2, 2);
+      assert.equal(mainCanvas.width, 3200);
+      assert.equal(mainCanvas.height, 1960);
+      assert.equal(mainCanvas.style.width, "1600px");
+      assert.equal(mainCanvas.style.height, "980px");
+
+      // Window shrinks to 760 x 520 while mainCanvas still carries inline 1600px x 980px
+      hostW = 760;
+      hostH = 520;
+      assert.equal(mainCanvas.getBoundingClientRect().width, 1600);
+      roCallback!();
+      const rShrink = getCachedCanvasBoundingRect(mainCanvas);
+      assert.equal(rShrink.width, 760, "cached rect must shrink to follow .graph-canvas-wrap");
+      assert.equal(rShrink.height, 520);
+      runtime.syncCanvasDimensions(rShrink.width * 2, rShrink.height * 2, 2);
+      assert.equal(mainCanvas.width, 1520);
+      assert.equal(mainCanvas.height, 1040);
+      assert.equal(mainCanvas.style.width, "760px");
+      assert.equal(mainCanvas.style.height, "520px");
+    } finally {
+      wb.drawerTransitionHoldUntilMs = 0;
+      if (prevResizeObserver === undefined) {
+        delete g.ResizeObserver;
+      } else {
+        g.ResizeObserver = prevResizeObserver;
+      }
       if (prevDoc === undefined) {
         delete g.document;
       } else {

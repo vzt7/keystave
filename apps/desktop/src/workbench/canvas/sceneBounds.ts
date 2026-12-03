@@ -57,14 +57,61 @@ const cachedTransitionRect: CachedCanvasRect = {
 };
 let cachedStageWidth = 0;
 let observedCanvasEl: HTMLCanvasElement | null = null;
+let observedBoundsHostEl: Element | null = null;
 let canvasResizeObserver: ResizeObserver | null = null;
 let windowResizeListenerBound = false;
 let boundDrawerTransitionPane: HTMLElement | null = null;
 
+/**
+ * Resolves the flex layout container (`.graph-canvas-wrap`) that owns the canvas viewport size.
+ * Measuring the `<canvas>` itself is unsafe once PIT-44 locks `canvas.style.width/height` to
+ * `buffer / dpr` inline pixels, because the inline px dimensions would freeze `getBoundingClientRect`
+ * and `ResizeObserver` when the window grows or shrinks.
+ */
+function resolveCanvasBoundsHost(canvas: HTMLCanvasElement | null): Element | null {
+  if (!canvas) return null;
+  const parent = canvas.parentElement;
+  if (
+    parent &&
+    typeof parent.getBoundingClientRect === "function" &&
+    parent.tagName?.toUpperCase() !== "BODY" &&
+    parent.tagName?.toUpperCase() !== "HTML"
+  ) {
+    if (parent.classList?.contains("graph-canvas-wrap")) {
+      return parent;
+    }
+    const pr = parent.getBoundingClientRect();
+    if (pr.width > 0 || pr.height > 0) {
+      return parent;
+    }
+  }
+  return canvas;
+}
+
+function readCanvasBoundsRect(canvas: HTMLCanvasElement | null): DOMRect | null {
+  if (!canvas) return null;
+  const host = resolveCanvasBoundsHost(canvas);
+  if (!host || typeof host.getBoundingClientRect !== "function") return null;
+  const r = host.getBoundingClientRect();
+  if (
+    host !== canvas &&
+    r.width <= 0 &&
+    r.height <= 0 &&
+    !canvas.style?.width &&
+    typeof canvas.getBoundingClientRect === "function"
+  ) {
+    const cr = canvas.getBoundingClientRect();
+    if (cr.width > 0 || cr.height > 0) {
+      return cr;
+    }
+  }
+  return r;
+}
+
 function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanvasEl): void {
   wb.canvasRectNeedsSync = false;
-  if (!canvas || typeof canvas.getBoundingClientRect !== "function") return;
-  const r = canvas.getBoundingClientRect();
+  const r = readCanvasBoundsRect(canvas);
+  if (!r) return;
   cachedCanvasRect.left = r.left;
   cachedCanvasRect.top = r.top;
   cachedCanvasRect.right = r.right;
@@ -125,21 +172,32 @@ function bindEditorPaneTransitionEndListener(): void {
  */
 export function observeCanvasBoundingRect(canvas: HTMLCanvasElement): void {
   bindEditorPaneTransitionEndListener();
-  if (observedCanvasEl === canvas && canvasResizeObserver !== null) {
+  const boundsHost = resolveCanvasBoundsHost(canvas);
+  if (
+    observedCanvasEl === canvas &&
+    observedBoundsHostEl === boundsHost &&
+    canvasResizeObserver !== null
+  ) {
     refreshCachedCanvasRect(canvas);
     return;
   }
   observedCanvasEl = canvas;
+  observedBoundsHostEl = boundsHost;
   refreshCachedCanvasRect(canvas);
   if (typeof ResizeObserver !== "undefined") {
     canvasResizeObserver?.disconnect();
     canvasResizeObserver = new ResizeObserver(() => {
       refreshCachedCanvasRect(observedCanvasEl);
     });
-    canvasResizeObserver.observe(canvas);
+    if (boundsHost) {
+      canvasResizeObserver.observe(boundsHost);
+    }
+    if (boundsHost !== canvas) {
+      canvasResizeObserver.observe(canvas);
+    }
     const stageEl =
       typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
-    if (stageEl) {
+    if (stageEl && stageEl !== boundsHost) {
       canvasResizeObserver.observe(stageEl);
     }
   }
@@ -275,7 +333,7 @@ export function resolveSettledCanvasViewportMetrics(
       ? (document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null)
       : null;
   const stageRect = stageEl?.getBoundingClientRect();
-  const canvasRect = canvasEl?.getBoundingClientRect();
+  const canvasRect = readCanvasBoundsRect(canvasEl) ?? undefined;
 
   let settledW = overrideViewportW ?? 0;
   const usedExplicitViewportW = settledW > 0;

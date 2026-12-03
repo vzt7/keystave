@@ -141,9 +141,9 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Rule**: `Cmd+K` / `Cmd+J` toggle the assistant (`toggleAgentPanel`), closing the drawer in either mode while showing the assistant. A `temporary` drawer also closes on `Esc`, outside mousedown and grip click; a `pinned` one ignores those ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `workbench.test.ts` `stepRightDrawerState` and `data-drawer-dismiss` checks.
 
-### [PIT-44] Canvas jitters and reallocates its framebuffer while the right drawer opens or closes
-- **Cause**: `requestAnimationFrame` runs before `ResizeObserver`, stretching stale-width buffers, and inconsistent backing-size rounding reallocated twice per frame; focusing a `0px` editor scrolled ancestors.
-- **Rule**: Round backing sizes with `Math.max(1, Math.round(...))` and lock CSS width to `buffer / dpr`. Change drawer state only through `applyRightDrawerState` (`wb.drawerTransitionHoldUntilMs`); focus the editor only when asked or in `preview` ([workbench-and-editor.md](../modules/workbench-and-editor.md), [canvas-engine.md](../modules/canvas-engine.md)).
+### [PIT-44] Canvas jitters, reallocates its framebuffer while the right drawer opens/closes, or freezes size on window resize
+- **Cause**: `requestAnimationFrame` runs before `ResizeObserver`, stretching stale-width buffers, and inconsistent backing-size rounding reallocated twice per frame; focusing a `0px` editor scrolled ancestors. Locking `canvas.style.width/height` inline to `buffer / dpr` while observing `<canvas>` directly also froze `getBoundingClientRect()` when the window resized.
+- **Rule**: Round backing sizes with `Math.max(1, Math.round(...))`, keep `#bitemporal-graph-canvas` out of flex flow (`position: absolute`) with CSS width/height locked to `buffer / dpr`, and observe/measure its `.graph-canvas-wrap` host (`observeCanvasBoundingRect` / `sceneBounds.ts`). Change drawer state only through `applyRightDrawerState` (`wb.drawerTransitionHoldUntilMs`); focus the editor only when asked or in `preview` ([workbench-and-editor.md](../modules/workbench-and-editor.md), [canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `canvasPerf.test.ts` PIT-44 test; `workbench.test.ts` cached bounds check.
 
 ## Canvas rendering and interaction

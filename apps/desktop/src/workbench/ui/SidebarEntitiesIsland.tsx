@@ -189,7 +189,7 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
     const pillSeed = normalizeEntitySeed(highlightedEntity);
     const pillAvatarOverride = projectAvatars?.[pillSeed] ?? null;
     const pillAvatarChoice = resolveEntityAvatarChoice(highlightedEntity, pillAvatarOverride);
-    const pillAvatarUri = renderEntityAvatarDataUri(highlightedEntity, 16, pillAvatarOverride);
+    const pillAvatarUri = renderEntityAvatarDataUri(highlightedEntity, 14, pillAvatarOverride);
     const pillRefCount = Math.max(
       1,
       collectMatchingEntityNodes(mainNodes, entityRibbons, highlightedEntity).length,
@@ -207,7 +207,7 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
           onClick={handleFocusActiveEntity}
         >
           <span
-            className="ks-entity-avatar ks-entity-avatar-sm"
+            className="ks-entity-avatar ks-entity-avatar-chip"
             data-avatar-style={`dicebear-${pillAvatarChoice.styleId}`}
             data-entity-seed={pillAvatarChoice.seed}
           >
@@ -216,8 +216,8 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
               data-avatar-style={`dicebear-${pillAvatarChoice.styleId}`}
               data-entity-seed={pillAvatarChoice.seed}
               src={pillAvatarUri}
-              width={16}
-              height={16}
+              width={14}
+              height={14}
               alt=""
               draggable={false}
             />

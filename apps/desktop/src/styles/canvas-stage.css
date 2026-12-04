@@ -64,16 +64,23 @@
     flex-shrink: 0;
     white-space: nowrap;
   }
-  .scope-doc-count {
+  .scope-doc-count,
+  .ks-trigger-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-muted);
+    border: 1px solid transparent;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    padding: 0.5px 5px;
-    border-radius: 4px;
-    background: #1c1b19;
-    color: #d4d2ca;
-    border: 1px solid transparent;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
     white-space: nowrap;
     flex-shrink: 0;
+    transition: background 0.14s ease, color 0.14s ease;
   }
   #scope-toggle-btn[data-canvas-scope="file"] .scope-doc-count {
     background: rgba(217, 119, 87, 0.16);
@@ -96,21 +103,35 @@
     height: 8px;
     pointer-events: auto;
   }
-  .ks-toolbar-trigger-btn {
+  .ks-toolbar-trigger-btn,
+  .pane-tab-bar .ks-plugin-toolbar-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    height: 26px;
+    box-sizing: border-box;
     background: transparent;
     color: var(--text-secondary);
     border: 1px solid transparent;
-    padding: 4.5px 10px;
+    padding: 0 9px;
     border-radius: 6px;
     font-size: var(--fs-xs);
     font-family: var(--font-sans);
     font-weight: 500;
+    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
     transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .pane-tab-bar .ks-plugin-toolbar-btn .ks-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .pane-tab-bar .ks-plugin-toolbar-btn .ks-icon svg {
+    width: 12.5px;
+    height: 12.5px;
   }
   #layout-cycle-btn,
   #view-mode-cycle-btn,
@@ -119,19 +140,30 @@
   }
   .ks-toolbar-dropdown:hover .ks-toolbar-trigger-btn,
   .ks-toolbar-trigger-btn:hover,
-  .ks-toolbar-trigger-btn[data-overview-open="true"] {
-    background: #1c1b19;
+  .pane-tab-bar .ks-plugin-toolbar-btn:hover {
+    background: var(--bg-hover);
     color: var(--text-primary);
     border-color: transparent;
   }
-  .ks-trigger-badge {
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    padding: 0.5px 5.5px;
-    border-radius: 4px;
-    background: #1c1b19;
-    color: #a09d96;
-    border: 1px solid transparent;
+  .ks-toolbar-trigger-btn[data-overview-open="true"],
+  .pane-tab-bar .ks-plugin-toolbar-btn.active {
+    background: #181820;
+    color: #faf9f5;
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+  .ks-toolbar-trigger-btn[data-overview-open="true"]:hover,
+  .pane-tab-bar .ks-plugin-toolbar-btn.active:hover {
+    background: #1d1d27;
+    color: #faf9f5;
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+  .ks-toolbar-dropdown:hover :is(.scope-doc-count, .ks-trigger-badge),
+  .ks-toolbar-trigger-btn:hover :is(.scope-doc-count, .ks-trigger-badge) {
+    color: var(--text-secondary);
+  }
+  #scope-toggle-btn[data-canvas-scope="file"]:hover .scope-doc-count,
+  #scope-dropdown-wrap:hover #scope-toggle-btn[data-canvas-scope="file"] .scope-doc-count {
+    color: #f3b89f;
   }
   .ks-trigger-chevron {
     display: none;
@@ -170,8 +202,8 @@
     top: calc(100% + 5px);
     right: 0;
     min-width: 236px;
-    background: #141413;
-    border: 1px solid #262522;
+    background: #0E0E13;
+    border: 1px solid #1f1f27;
     box-shadow:
       0 20px 52px rgba(0, 0, 0, 0.85),
       inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -208,7 +240,7 @@
     top: 0;
     height: 30px;
     border-radius: 6px;
-    background: #242320;
+    background: #181820;
     border: 1px solid rgba(255, 255, 255, 0.06);
     opacity: 0;
     pointer-events: none;
@@ -255,7 +287,7 @@
     color: var(--text-primary);
   }
   .ks-toolbar-droplist:not([data-has-hover-pill="true"]) .ks-droplist-item:hover {
-    background: #242320;
+    background: #181820;
   }
   .ks-droplist-item.active {
     background: rgba(255, 255, 255, 0.045);
@@ -286,8 +318,8 @@
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-muted);
-    background: #1b1a18;
-    padding: 0.5px 5.5px;
+    background: rgba(255, 255, 255, 0.06);
+    padding: 1px 5px;
     border-radius: 4px;
   }
   /* Vault canvas theme rows, added at runtime; laid out as direct items of the droplist. */

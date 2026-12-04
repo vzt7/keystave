@@ -721,11 +721,11 @@
     flex-shrink: 0;
   }
 
-  /* ── Floating Jump Return HUD (#ks-jump-return-pill) — Sidebar-Aware Compact HUD Chip ── */
-  .ks-jump-return-pill {
+  /* ── Floating Canvas HUD Pills (#ks-jump-return-pill top-left, #ks-entity-filter-pill top-right) ── */
+  .ks-jump-return-pill,
+  .ks-entity-filter-pill {
     position: absolute;
     top: 48px;
-    left: 12px;
     max-width: min(260px, calc(100% - 24px));
     z-index: 44;
     display: inline-flex;
@@ -737,7 +737,6 @@
     border: 1px solid var(--border-hairline);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     opacity: 0;
-    visibility: hidden;
     pointer-events: none;
     transform: translate3d(0, -4px, 0);
     transition:
@@ -747,11 +746,22 @@
       border-color 0.16s ease,
       visibility 0.16s ease;
   }
+  .ks-jump-return-pill {
+    left: 12px;
+    visibility: hidden;
+  }
   .ks-workspace[data-sidebar-state="pinned"] .ks-jump-return-pill {
     left: calc(var(--sidebar-width, 248px) + 12px);
     max-width: min(260px, calc(100% - var(--sidebar-width, 248px) - 24px));
   }
-  .ks-jump-return-pill[hidden] {
+  .ks-entity-filter-pill {
+    right: 12px;
+  }
+  .ks-workspace[data-sidebar-state="pinned"] .ks-entity-filter-pill {
+    max-width: min(260px, calc(100% - var(--sidebar-width, 248px) - 24px));
+  }
+  .ks-jump-return-pill[hidden],
+  .ks-entity-filter-pill[hidden] {
     display: none;
   }
   .ks-jump-return-pill.visible {
@@ -760,10 +770,17 @@
     pointer-events: auto;
     transform: translate3d(0, 0, 0);
   }
-  .ks-jump-return-pill:hover {
+  .ks-entity-filter-pill[data-open="true"] {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0);
+  }
+  .ks-jump-return-pill:hover,
+  .ks-entity-filter-pill:hover {
     border-color: var(--border-strong);
   }
-  .ks-jump-return-main {
+  .ks-jump-return-main,
+  .ks-entity-filter-main {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -781,12 +798,15 @@
     cursor: pointer;
     transition: background 0.14s ease, color 0.14s ease;
   }
-  .ks-jump-return-main:hover {
+  .ks-jump-return-main:hover,
+  .ks-entity-filter-main:hover {
     background: rgba(255, 255, 255, 0.06);
     color: var(--text-primary);
   }
   .ks-jump-return-main:focus-visible,
-  .ks-jump-return-clear:focus-visible {
+  .ks-jump-return-clear:focus-visible,
+  .ks-entity-filter-main:focus-visible,
+  .ks-entity-filter-clear:focus-visible {
     outline: 1px solid var(--border-strong);
     outline-offset: 1px;
   }
@@ -801,7 +821,8 @@
   .ks-jump-return-main:hover .ks-jump-return-icon {
     color: var(--text-primary);
   }
-  .ks-jump-return-depth {
+  .ks-jump-return-depth,
+  .ks-entity-filter-count {
     font-family: var(--font-mono);
     font-size: 10.5px;
     font-variant-numeric: tabular-nums;
@@ -811,117 +832,14 @@
   .ks-jump-return-depth[hidden] {
     display: none;
   }
-  .ks-jump-return-text {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ks-jump-return-sep {
-    width: 1px;
-    height: 12px;
-    background: var(--border-hairline);
-    margin: 0 1px;
-    flex-shrink: 0;
-  }
-  .ks-jump-return-clear {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-muted);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.14s ease, color 0.14s ease;
-  }
-  .ks-jump-return-clear:hover {
-    background: rgba(255, 255, 255, 0.07);
-    color: var(--text-primary);
-  }
-
-  /* ── Floating Active Entity Filter HUD (#ks-entity-filter-pill) — Top-Right Canvas Indicator ── */
-  .ks-entity-filter-pill {
-    position: absolute;
-    top: 48px;
-    right: 14px;
-    max-width: min(260px, calc(100% - 28px));
-    z-index: 44;
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 6px;
-    background: #0E0E13;
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-    opacity: 0;
-    pointer-events: none;
-    transform: translate3d(0, -4px, 0);
-    transition:
-      opacity 0.16s ease,
-      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 0.16s ease;
-  }
-  .ks-workspace[data-sidebar-state="pinned"] .ks-entity-filter-pill {
-    max-width: min(260px, calc(100% - var(--sidebar-width, 248px) - 28px));
-  }
-  .ks-entity-filter-pill[hidden] {
-    display: none;
-  }
-  .ks-entity-filter-pill[data-open="true"] {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translate3d(0, 0, 0);
-  }
-  .ks-entity-filter-pill:hover {
-    border-color: rgba(56, 189, 248, 0.46);
-  }
-  .ks-entity-filter-main {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 22px;
-    padding: 0 7px 0 4px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-primary);
-    font-family: var(--font-sans);
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    line-height: 1;
-    cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease;
-  }
-  .ks-entity-filter-main:hover {
-    background: rgba(255, 255, 255, 0.06);
-    color: #faf9f5;
-  }
-  .ks-entity-filter-main:focus-visible,
-  .ks-entity-filter-clear:focus-visible {
-    outline: 1px solid var(--border-strong);
-    outline-offset: 1px;
-  }
+  .ks-jump-return-text,
   .ks-entity-filter-name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: #faf9f5;
   }
-  .ks-entity-filter-count {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
-    flex-shrink: 0;
-  }
+  .ks-jump-return-sep,
   .ks-entity-filter-sep {
     width: 1px;
     height: 12px;
@@ -929,6 +847,7 @@
     margin: 0 1px;
     flex-shrink: 0;
   }
+  .ks-jump-return-clear,
   .ks-entity-filter-clear {
     display: inline-flex;
     align-items: center;
@@ -944,13 +863,10 @@
     flex-shrink: 0;
     transition: background 0.14s ease, color 0.14s ease;
   }
+  .ks-jump-return-clear:hover,
   .ks-entity-filter-clear:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.07);
     color: var(--text-primary);
-  }
-  .ks-entity-filter-clear svg {
-    width: 12px;
-    height: 12px;
   }
 
 

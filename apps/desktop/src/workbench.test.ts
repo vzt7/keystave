@@ -12547,12 +12547,33 @@ test("Entity highlight zero-jitter header, floating canvas indicator, ribbon dot
     "Ribbon entity filter indicator uses 5px circular dot",
   );
 
-  const entityPillCss = overviewCss.slice(overviewCss.indexOf(".ks-entity-filter-pill"));
-  assert.ok(entityPillCss.includes("top: 48px;"));
-  assert.ok(entityPillCss.includes("right: 14px;"));
-  assert.ok(entityPillCss.includes("border-radius: 6px;"));
-  assert.ok(!entityPillCss.includes("border-left"));
-  assert.ok(!entityPillCss.includes("999px"));
-  assert.ok(!entityPillCss.includes("gradient("));
+  const floatingPillsCss = overviewCss.slice(overviewCss.indexOf(".ks-jump-return-pill"));
+  assert.ok(floatingPillsCss.includes(".ks-jump-return-pill,\n  .ks-entity-filter-pill {"));
+  assert.ok(floatingPillsCss.includes("top: 48px;"));
+  assert.ok(floatingPillsCss.includes("left: 12px;"));
+  assert.ok(floatingPillsCss.includes("right: 12px;"));
+  assert.ok(floatingPillsCss.includes("border: 1px solid var(--border-hairline);"));
+  assert.ok(floatingPillsCss.includes("border-radius: 6px;"));
+  assert.ok(floatingPillsCss.includes(".ks-jump-return-main,\n  .ks-entity-filter-main {"));
+  assert.ok(floatingPillsCss.includes(".ks-jump-return-clear,\n  .ks-entity-filter-clear {"));
+  assert.ok(!floatingPillsCss.includes("border-left"));
+  assert.ok(!floatingPillsCss.includes("999px"));
+  assert.ok(!floatingPillsCss.includes("gradient("));
+  assert.ok(
+    sidebarCss.includes('.ks-workspace[data-sidebar-resizing="true"] .ks-entity-filter-pill'),
+  );
   assert.ok(drawerSrc.includes('"#ks-entity-filter-pill"'));
+
+  // 4. Canvas top toolbar (.pane-tab-bar) left/right visual parity (buttons, badges, plugin items, menus)
+  const canvasStageCss = readFileSync(new URL("./styles/canvas-stage.css", import.meta.url), "utf8");
+  assert.ok(
+    canvasStageCss.includes(".scope-doc-count,\n  .ks-trigger-badge {"),
+    "top-left scope count badge and top-right view angle badge share one Editorial Obsidian rule",
+  );
+  assert.ok(
+    canvasStageCss.includes(".ks-toolbar-trigger-btn,\n  .pane-tab-bar .ks-plugin-toolbar-btn {"),
+    "plugin canvas toolbar buttons share transparent 26px ghost styling with built-in toolbar triggers",
+  );
+  assert.match(canvasStageCss, /\.ks-toolbar-droplist\s*\{[^}]*background:\s*#0E0E13;/);
+  assert.doesNotMatch(canvasStageCss, /border-left\s*:/i, "canvas-stage.css uses zero left-border highlights");
 });

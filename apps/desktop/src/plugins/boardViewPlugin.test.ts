@@ -432,8 +432,8 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     assert.equal(n1El.dataset.status, "falsified");
     assert.equal(n1El.querySelectorAll("img").length, 0, "HTML inside node content must not parse");
     assert.ok(n1El.querySelector(".ks-board-card-body")?.textContent?.includes("<img src=x"));
-    assert.equal(col1Cards[0].querySelector(".ks-board-dot")?.getAttribute("style")?.includes("#45BF82") || (col1Cards[0].querySelector(".ks-board-dot") as HTMLElement).style.background !== "", true);
-    assert.equal(NODE_CLASS_COLORS.evidence, "#45BF82");
+    assert.equal(col1Cards[0].querySelector(".ks-board-dot")?.getAttribute("style")?.includes("#6AA87F") || (col1Cards[0].querySelector(".ks-board-dot") as HTMLElement).style.background !== "", true);
+    assert.equal(NODE_CLASS_COLORS.evidence, "#6AA87F");
 
     // 3. Risk Radar decorator badge/border & spotlight linkage
     assert.ok(

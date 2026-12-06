@@ -17,6 +17,11 @@ import {
 } from "../../sdf/nodeForms.ts";
 import { BUILTIN_SCULPTURE_MODULES } from "../../sdf/sculptureModules.ts";
 import { listSdfStyleModules } from "../../sdf/styleRegistry.ts";
+import {
+  computeCaptionDepthAlpha3D,
+  selectVisibleRestingCaptions3D,
+  type Caption3DDeclutterCandidate,
+} from "./captionDeclutter3d.ts";
 import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
 
 /** The edge and caption anchor sits at `wz + 32 * scale` (`scene3d.ts` roof). */
@@ -75,12 +80,16 @@ describe("semantic class archetypes", () => {
     assert.equal(selectNodeMeshArchetype("", "unclassified"), "fact_ashlar");
   });
 
-  it("grow taller across the 8 archetypes and stay under the edge roof", () => {
+  it("grow taller across the 8 archetypes as a 3-tier architectural skyline under the edge roof", () => {
     const tops = NODE_FORM_ARCHETYPES.map((archetype) => NODE_FORM_TOP_Z[archetype]);
     for (let i = 1; i < tops.length; i++) {
       assert.ok(tops[i]! > tops[i - 1]!, `${NODE_FORM_ARCHETYPES[i]} is taller than ${NODE_FORM_ARCHETYPES[i - 1]}`);
     }
     assert.ok(tops[tops.length - 1]! < ROOF_Z);
+    assert.ok(
+      NODE_FORM_TOP_Z.goal_beacon / NODE_FORM_TOP_Z.fact_ashlar >= 2.5,
+      "skyline landmarks tower clearly above foundation figurines",
+    );
   });
 
   it("encode all 8 archetypes and the status form in one instance code", () => {
@@ -158,5 +167,54 @@ describe("Canvas2D fallback meshes", () => {
     const cut = NODE_FORM_TOP_Z.decision_stave * 0.6;
     assert.ok(rings.filter((ring) => ring.z < cut - 1).every((ring) => !ring.ox), "the base stays put");
     assert.ok(rings.some((ring) => (ring.ox ?? 0) > 1), "the upper part slides off");
+  });
+});
+
+describe("3D resting caption decluttering & depth cueing", () => {
+  const mkCand = (
+    cleanId: string,
+    overrides: Partial<Caption3DDeclutterCandidate> = {},
+  ): Caption3DDeclutterCandidate => ({
+    cleanId,
+    topX: 0,
+    topY: 0,
+    depth: 100,
+    nodeWeight: 0.2,
+    nodeClass: "evidence",
+    effectiveStatus: "active",
+    isWhatIf: false,
+    isOtherDoc: false,
+    forceKeep: false,
+    estWidth: 100,
+    estHeight: 21,
+    ...overrides,
+  });
+
+  it("always retains focused/forced captions and hides colliding lower-priority resting pills", () => {
+    const visible = selectVisibleRestingCaptions3D(
+      [
+        mkCand("bg-evidence", { topX: 100, topY: 100, depth: 320, nodeClass: "evidence" }),
+        mkCand("fg-goal", { topX: 108, topY: 104, depth: 120, nodeClass: "goal", nodeWeight: 0.8 }),
+        mkCand("forced-node", { topX: 250, topY: 100, depth: 400, forceKeep: true }),
+        mkCand("collides-forced", { topX: 255, topY: 102, depth: 50, nodeClass: "goal", nodeWeight: 1 }),
+        mkCand("far-clear", { topX: 460, topY: 100, depth: 300 }),
+      ],
+      1.0,
+      new Set(),
+    );
+    assert.equal(visible.has("fg-goal"), true, "higher-tier foreground landmark wins over colliding evidence");
+    assert.equal(visible.has("bg-evidence"), false, "colliding low-priority resting pill is hidden");
+    assert.equal(visible.has("forced-node"), true, "forceKeep caption always stays visible");
+    assert.equal(visible.has("collides-forced"), false, "resting pill colliding with forceKeep is hidden");
+    assert.equal(visible.has("far-clear"), true, "non-overlapping resting pill remains visible");
+  });
+
+  it("recedes distant resting caption alpha monotonically while keeping focused/alert captions at 1.0", () => {
+    assert.equal(computeCaptionDepthAlpha3D(500, 100, 400, true), 1.0);
+    const near = computeCaptionDepthAlpha3D(100, 100, 400, false);
+    const mid = computeCaptionDepthAlpha3D(300, 100, 400, false);
+    const far = computeCaptionDepthAlpha3D(500, 100, 400, false);
+    assert.equal(near, 1.0);
+    assert.ok(mid < near && far < mid && far >= 0.65);
   });
 });

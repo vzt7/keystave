@@ -920,8 +920,8 @@ void main() {
   float innerBevel = smoothstep(-26.0, -1.0, dTop) * topMask;
   curOut.rgb += chamferTint * innerBevel * (0.015 + focusAlpha * 0.022);
   if (isDimmed < 0.5) {
-    vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.40)) * (0.11 + focusAlpha * 0.06);
-    curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.55);
+    vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.55)) * (0.045 + focusAlpha * 0.065);
+    curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.58);
   }
 
   if (isDimmed > 0.5) {
@@ -1182,7 +1182,7 @@ vec2 ksStatusForm(vec3 p, int code, int arch, int statusForm, float time, float 
   }
   vec2 res = mapSculptureForCode(p, code, arch, time, phase);
   if (statusForm == 1) {
-    res = opMatMin(res, vec2(sdTorus(p - vec3(0.0, 0.0, 0.8), vec2(9.2, 0.55)), 2.0));
+    res = opMatMin(res, vec2(sdTorus(p - vec3(0.0, 0.0, 0.7), vec2(8.4, 0.48)), 2.0));
   }
   return res;
 }
@@ -1438,8 +1438,12 @@ void main() {
 
   float em = clamp(emphasisMix, 0.0, 1.0);
   vec3 rawShellLin = mix(srgbToLinear(u_sculptureColors[0]), srgbToLinear(u_sculptureColors[1]), em);
-  vec3 bodyAlbedo = mix(rawShellLin, statusLin * (0.76 + 0.20 * emphasisMix), u_accentMix * 0.16);
+  // Architectural maquette restraint: resting sculpture bodies stay 85-95% pure theme material so
+  // PBR light, shadow, and skyline silhouettes lead; semantic hue infuses gently on focus.
+  vec3 bodyAlbedo = mix(rawShellLin, statusLin * (0.72 + 0.24 * em), u_accentMix * (0.04 + 0.14 * em));
   int statusForm = arch / KS_ARCH_COUNT;
+  bool isAlertStatus = statusForm > 0;
+  float glowGate = max(em, isAlertStatus ? 0.85 : 0.0);
   if (statusForm == 2) {
     // A falsified node's body loses its color; only the cleave and the lens keep the status hue
     float bodyLuma = dot(bodyAlbedo, vec3(0.2126, 0.7152, 0.0722));
@@ -1610,9 +1614,9 @@ void main() {
 
   vec3 albedo = bodyAlbedo;
   if (isAccentPart) {
-    albedo = mix(statusLin, vec3(0.96, 0.98, 1.0), 0.14);
-    roughness = 0.11;
-    metallic = 0.22;
+    albedo = mix(statusLin, vec3(0.95, 0.96, 0.98), 0.10 + 0.06 * glowGate);
+    roughness = mix(0.24, 0.11, glowGate);
+    metallic = 0.18;
   } else if (isFittingsPart) {
     albedo = mix(bodyAlbedo * 0.38, groundLin, 0.32);
     roughness = clamp(roughness + 0.22, 0.28, 0.88);
@@ -1623,13 +1627,13 @@ void main() {
     metallic = clamp(metallic + 0.28, 0.36, 0.88);
   } else if (isCowlPart) {
     albedo = mix(
-      mix(bodyAlbedo * 0.72, mix(groundLin, skyLin, 0.38), 0.30),
+      mix(bodyAlbedo * 0.74, mix(groundLin, skyLin, 0.38), 0.28),
       statusLin,
-      u_accentMix * 0.24
+      u_accentMix * (0.06 + 0.16 * em)
     );
     roughness = clamp(roughness + 0.06, 0.20, 0.68);
   } else if (isMountPart) {
-    albedo = mix(clamp(bodyAlbedo * 1.25, 0.0, 1.0), skyLin, 0.40);
+    albedo = mix(clamp(bodyAlbedo * 1.22, 0.0, 1.0), skyLin, 0.38);
     roughness = 0.14;
     metallic = clamp(metallic + 0.36, 0.50, 0.92);
   }
@@ -1662,39 +1666,42 @@ void main() {
   float hemi = 0.5 + 0.5 * max(N.z, -0.35);
   vec3 diffuseIBL = mix(groundLin * 0.65, skyLin * 0.95, hemi) * kD_ibl * albedo * 0.52 * effAO;
   vec3 envSpec = evalStudioEnv(R, roughness, skyLin, groundLin);
-  // Subtle upward status color bounce onto undersides of pedestals & bodies
-  float baseBounce = smoothstep(10.0, 0.0, pLocal.z) * (0.10 + 0.16 * emphasisMix);
+  // Restrained status bounce, SSS, rim & emissive: healthy resting figurines read as tactile architectural
+  // sculptures; alert states (stale/falsified) and focused/hovered nodes ignite with optical radiance.
+  float baseBounce = smoothstep(8.0, 0.0, pLocal.z) * (0.03 + 0.14 * glowGate);
   vec3 specularIBL = envSpec * F_ibl * mix(0.55, 1.15, 1.0 - roughness) * mix(0.65, 1.0, effAO);
 
   // Convex bevel edge catch-light (gives crisp architectural definition to every chamfer)
   float bevelLit = 0.35 + 0.65 * max(dot(N, Lkey), 0.0) * keyShadow;
-  vec3 bevelSpecular = mix(vec3(0.95, 0.97, 1.0), mix(skyLin, statusLin, 0.35), 0.42)
-    * convexBevel * bevelLit * mix(0.08, 0.24, 1.0 - roughness) * (0.85 + 0.45 * emphasisMix);
+  vec3 bevelSpecular = mix(vec3(0.95, 0.97, 1.0), mix(skyLin, statusLin, 0.18 + 0.32 * glowGate), 0.38)
+    * convexBevel * bevelLit * mix(0.10, 0.26, 1.0 - roughness) * (0.88 + 0.42 * em);
 
-  // Subsurface scattering wrap + optical rim accent
+  // Subsurface scattering wrap + architectural rim highlight
   float wrapNdotL = max(0.0, (dot(N, Lkey) + 0.44) / 1.44);
-  vec3 sssCol = statusLin * wrapNdotL * sssStrength * (isAccentPart ? 0.95 : (isMountPart || isCowlPart ? 0.30 : 0.16));
+  vec3 sssCol = statusLin * wrapNdotL * sssStrength * (0.28 + 0.72 * glowGate)
+    * (isAccentPart ? 0.85 : (isMountPart || isCowlPart ? 0.20 : 0.10));
 
   float fresnelRim = pow(1.0 - NdotV, 3.0);
-  vec3 rimGlow = mix(mix(skyLin, vec3(0.95, 0.97, 1.0), 0.45), statusLin, isAccentPart ? 0.80 : 0.42)
-    * fresnelRim * (0.28 + 0.44 * emphasisMix);
+  vec3 rimGlow = mix(mix(skyLin, vec3(0.95, 0.97, 1.0), 0.55), statusLin, isAccentPart ? (0.45 + 0.40 * glowGate) : (0.12 + 0.45 * glowGate))
+    * fresnelRim * (0.22 + 0.42 * em);
 
-  // Self-luminous optical lens / falsified fracture cut (linear HDR -> smooth AgX luminous core)
+  // Accent inlays stay calm satin enamel at rest; alert and focused nodes ignite cleanly into HDR
   vec3 emissive = isAccentPart
-    ? statusLin * (1.35 + 0.95 * emphasisMix + 0.16 * sin(effTime * 3.0 + animPhase))
+    ? statusLin * (0.24 + 1.48 * glowGate + 0.14 * glowGate * sin(effTime * 3.0 + animPhase))
     : (isMountPart
-        ? statusLin * (0.08 + 0.12 * emphasisMix)
+        ? statusLin * (0.02 + 0.12 * glowGate)
         : statusLin * baseBounce);
 
   vec3 color = directKey + directRim + diffuseIBL + specularIBL + bevelSpecular + sssCol + rimGlow + emissive;
 
-  // Subtle volumetric 3D aerial perspective (gives deep 3D space layouts photographic depth cues)
-  if (u_volumetricMix > 0.01) {
-    float camDepth = dot(nodeBase - u_lookAt, u_depthAxis);
-    float reachSafe = max(900.0, u_sceneReach);
-    float depthAtten = smoothstep(reachSafe * 0.25, reachSafe * 1.45, camDepth) * 0.24 * clamp(u_volumetricMix, 0.0, 1.0);
-    vec3 hazeLin = mix(groundLin, skyLin, 0.25) * 0.16;
-    color = mix(color, hazeLin, depthAtten * (1.0 - 0.65 * emphasisMix));
+  // Unified 2.5D + 3D atmospheric depth cueing (foreground stays razor-sharp, far rows gently recede; focused nodes immune)
+  float camDepth = dot(nodeBase - u_lookAt, u_depthAxis);
+  float reachSafe = max(780.0, u_sceneReach);
+  float depthMaxAtten = mix(0.16, 0.34, clamp(u_volumetricMix, 0.0, 1.0));
+  float depthAtten = smoothstep(reachSafe * 0.12, reachSafe * 1.35, camDepth) * depthMaxAtten;
+  if (depthAtten > 0.002) {
+    vec3 hazeLin = mix(groundLin, skyLin, 0.22) * 0.15;
+    color = mix(color, hazeLin, depthAtten * (1.0 - 0.85 * glowGate));
   }
 
   if (isDimmedDoc) {
@@ -1703,19 +1710,22 @@ void main() {
   }
   color = agxToneMap(color);
 
-  // Selective HDR radiance excess (only extracted by Dual-Kawase bloom above 1.02; zero bleed on matte bodies)
+  // Selective HDR radiance excess reserved strictly for focused/hovered/alert sculptures (zero resting bloom noise)
   if (u_hdrOutput > 0.5 && !isDimmedDoc) {
-    vec3 hdrBoost = vec3(0.0);
-    if (isAccentPart) {
-      float lensBreath = 0.92 + 0.08 * sin(effTime * 3.0 + animPhase);
-      hdrBoost += mix(statusSrgb, vec3(1.0), 0.04) * (0.26 + 0.56 * emphasisMix) * lensBreath;
-    } else if (isMountPart) {
-      hdrBoost += mix(statusSrgb, vec3(1.0), 0.16) * (0.05 + 0.18 * emphasisMix);
+    float bloomGate = smoothstep(0.18, 0.82, glowGate);
+    if (bloomGate > 0.005) {
+      vec3 hdrBoost = vec3(0.0);
+      if (isAccentPart) {
+        float lensBreath = 0.92 + 0.08 * sin(effTime * 3.0 + animPhase);
+        hdrBoost += mix(statusSrgb, vec3(1.0), 0.05) * (0.68 * bloomGate) * lensBreath;
+      } else if (isMountPart) {
+        hdrBoost += mix(statusSrgb, vec3(1.0), 0.16) * (0.18 * bloomGate);
+      }
+      float specPeak = max(0.0, max(keySpec.r, max(keySpec.g, keySpec.b)) * NdotL * keyShadow - 0.70);
+      hdrBoost += vec3(1.0, 0.98, 0.95) * min(specPeak * 0.22, 0.38) * bloomGate;
+      hdrBoost += mix(statusSrgb, vec3(1.0), 0.12) * fresnelRim * bloomGate * 0.28;
+      color += hdrBoost * passAlpha;
     }
-    float specPeak = max(0.0, max(keySpec.r, max(keySpec.g, keySpec.b)) * NdotL * keyShadow - 0.65);
-    hdrBoost += vec3(1.0, 0.98, 0.95) * min(specPeak * 0.24, 0.45);
-    hdrBoost += mix(statusSrgb, vec3(1.0), 0.12) * fresnelRim * emphasisMix * 0.30;
-    color += hdrBoost * passAlpha;
   }
 
   // Premultiplied Porter-Duff output so WebGL2 -> 2D Canvas compositing applies linear nodeOpacity 1:1 with floating captions

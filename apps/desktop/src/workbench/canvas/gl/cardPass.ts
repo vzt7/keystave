@@ -581,9 +581,9 @@ export function enqueueRestNodeCardGl2D(
             ? hexToRgba(accent, 0.55 + nodeWeight * 0.25)
             : emphMix > 0.15
               ? accent
-              : nodeWeight > 0.55
-                ? hexToRgba(accent, 0.28 + nodeWeight * 0.28)
-                : `rgba(255, 255, 255, ${(borderAlpha + nodeWeight * 0.14).toFixed(3)})`;
+              : effectiveStatus === "falsified" || effectiveStatus === "stale"
+                ? hexToRgba(accent, 0.52)
+                : `rgba(255, 255, 255, ${(borderAlpha + nodeWeight * 0.12).toFixed(3)})`;
   const perimeterBorderWidth =
     nodeBranchToken.isWhatIf && !isOtherDoc
       ? 1.2 + emphMix * 0.75

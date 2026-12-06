@@ -162,16 +162,17 @@ export function drawNodeSandboxCaption3D(
     const pillFill = isDimmed ? "rgba(12, 12, 16, 0.68)" : frame.theme.tokens["caption.pillFill"];
     // A decorator ring is the pill border (never a base ring, which means `stale`); a what-if border wins
     const ringHex = !isDimmed && !isWhatIfNode ? deco.ringHex : null;
+    const isAlertStatus = item.effectiveStatus === "falsified" || item.effectiveStatus === "stale";
     const pillStroke = isDimmed
       ? "rgba(113, 113, 122, 0.14)"
       : isWhatIfNode && wiToken
         ? wiToken.badgeBorder
         : ringHex
           ? hexToRgba(ringHex, emph > 0.15 ? 1 : 0.62 + nodeW * 0.22)
-          : isTerritorySpotlighted || emph > 0.45 || nodeW > 0.55
-            ? hexToRgba(accent, Math.max(0.28 + nodeW * 0.26, isTerritorySpotlighted ? 0.68 : emph * 0.56))
+          : isTerritorySpotlighted || emph > 0.45 || isAlertStatus
+            ? hexToRgba(accent, Math.max(isAlertStatus ? 0.56 : 0.34, isTerritorySpotlighted ? 0.68 : emph * 0.62))
             : (frame.theme.tokens["caption.pillStroke"] ??
-              `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`);
+              `rgba(255, 255, 255, ${(0.08 + nodeW * 0.10).toFixed(3)})`);
     const pillBorderW = isWhatIfNode
       ? 1.15
       : isTerritorySpotlighted || ringHex

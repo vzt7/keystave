@@ -136,18 +136,19 @@ export function computeNodeAnimPhase(cleanId: string): number {
 }
 
 /**
- * Five fixed semantic hue families (`docs/standards/frontend-and-canvas.md` §1), invariant across themes:
- * `observe`, `reason`, `inquire`, `act` sit at OKLCH L ≈ 0.72 every ~50° of hue clear of stale amber (70°)
- * and falsified rose (16°); `guide` uses warm ivory so `principle` / `goal` never read as stale; `neutral`
- * uses `ink.muted` (`#A09D96`), never `#52525B` ("other document").
+ * Five fixed Morandi architectural semantic hue families (`docs/standards/frontend-and-canvas.md` §3.1),
+ * invariant across themes: restrained chroma (`C ≈ 0.085–0.109`, OKLCH `L ≈ 0.66–0.68`, `>= 46°` apart)
+ * keeps resting graphs calm and clear of stale amber (`#F59E0B`) and falsified rose (`#F43F5E`);
+ * `guide` uses warm architectural ivory (`#EDE8D9`) so `principle` / `goal` read as bright landmarks;
+ * `neutral` uses warm stone (`#9A9892`), never `#52525B` ("other document").
  */
 export const SEMANTIC_HUE_FAMILIES = {
-  observe: "#45BF82",
-  reason: "#2DBED7",
-  inquire: "#C487E8",
-  act: "#6D9DF5",
+  observe: "#6AA87F",
+  reason: "#4F9FB6",
+  inquire: "#AE84C2",
+  act: "#758ED4",
   guide: "#EDE8D9",
-  neutral: "#A09D96",
+  neutral: "#9A9892",
 } as const;
 
 export const NODE_CLASS_COLORS: Readonly<Record<NodeClass, string>> = {

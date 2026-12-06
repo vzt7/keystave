@@ -1,6 +1,7 @@
 // 3D sandbox frame preparation: layout, scope dimming, selection and node placement.
 import type { NodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { evaluateCanvasDocScopeItem } from "../../core/hudModels.ts";
+import { NODE_FORM_TOP_Z, selectNodeMeshArchetype } from "../../../sdf/nodeForms.ts";
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
@@ -143,6 +144,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     wz: number;
     nodeWeight: number;
     scale3d: number;
+    crownTopZ: number;
     depth: number;
     tileX: number;
     tileY: number;
@@ -454,9 +456,11 @@ export function placeSandboxNodes3D(
     const baseWz = planPos ? smoothPos.wz * morphFrame!.mix : smoothPos.wz;
     const wz = baseWz + nextLift + slicePulseLift + statusFlashLift + waveLift + entranceLift + morphExtrusionLift;
 
+    const arch = selectNodeMeshArchetype(n.mesh_shape, n.class || n.rank);
+    const crownTopZ = Math.min(32, (NODE_FORM_TOP_Z[arch] ?? 24) + 1.5);
     const tilePt = isoProject(wx, wy, baseWz);
     const topPt = isoProject(wx, wy, wz);
-    const roofPt = isoProject(wx, wy, wz + 32 * effectiveScale3d);
+    const roofPt = isoProject(wx, wy, wz + crownTopZ * effectiveScale3d);
 
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
@@ -604,6 +608,7 @@ export function placeSandboxNodes3D(
         wz,
         nodeWeight,
         scale3d: effectiveScale3d,
+        crownTopZ,
         depth: topPt.depth,
         tileX: tilePt.x,
         tileY: tilePt.y,
@@ -637,6 +642,7 @@ export function placeSandboxNodes3D(
       entry.wz = wz;
       entry.nodeWeight = nodeWeight;
       entry.scale3d = effectiveScale3d;
+      entry.crownTopZ = crownTopZ;
       entry.depth = topPt.depth;
       entry.tileX = tilePt.x;
       entry.tileY = tilePt.y;

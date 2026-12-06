@@ -29,17 +29,18 @@ export type NodeMeshArchetypeId = (typeof NODE_FORM_ARCHETYPES)[number];
 
 /**
  * Top of each form above the node's base, in sculpture units (before the node's weight scale). Forms
- * grow taller with semantic archetype order and stay under the edge and caption roof at `wz + 32 * scale`.
+ * follow a 3-tier architectural skyline — grounded foundation (`9.5..14.5`), midground decisions/outcomes
+ * (`18.5..23.5`), and towering landmarks (`28.0..31.0`) — staying under the edge/caption roof (`wz + 32 * scale`).
  */
 export const NODE_FORM_TOP_Z: Readonly<Record<NodeMeshArchetypeId, number>> = {
-  fact_ashlar: 12,
-  note_prism: 19,
-  idea_capsule: 21,
-  option_frame: 23,
-  decision_stave: 25,
-  outcome_plinth: 27,
-  principle_keystone: 29,
-  goal_beacon: 30.5,
+  fact_ashlar: 9.5,
+  note_prism: 12.5,
+  idea_capsule: 14.5,
+  option_frame: 18.5,
+  decision_stave: 21.0,
+  outcome_plinth: 23.5,
+  principle_keystone: 28.0,
+  goal_beacon: 31.0,
 };
 
 /** Share of a form's height where a falsified node's cleave plane crosses its axis. */

@@ -83,10 +83,12 @@ export interface ElevatedArch3DSolveParams {
   sWy: number;
   sWz: number;
   sScale3d?: number;
+  sCrownTopZ?: number;
   tWx: number;
   tWy: number;
   tWz: number;
   tScale3d?: number;
+  tCrownTopZ?: number;
   algo: LayoutAlgorithmId;
   isCrossDoc?: boolean;
   backboneWeight?: number;
@@ -99,15 +101,15 @@ export interface ElevatedArch3DSolveParams {
  * cross-document arches used to tower over the scene; past this height an obstacle is passed by the
  * lateral shift instead. A volumetric span (an end lifted off the floor) is not capped.
  */
-export const ARCH_LIFT_MAX_Z = 100;
+export const ARCH_LIFT_MAX_Z = 60;
 
 /**
  * Solves the target 3D world-space arch lift and lateral shift (`EdgeArchState3D`) for one 3D edge
  * against intermediate sculpture obstacles.
  */
-/** An arch's lift before obstacle clearance: higher for backbone and cross-document edges and longer spans. */
+/** An arch's lift before obstacle clearance: disciplined low-profile curve hugging the architectural skyline. */
 export function computeBaseArchLift3D(worldDist: number, backboneWeight = 0, isCrossDoc = false): number {
-  return 28 + backboneWeight * 14 + (isCrossDoc ? 12 : 0) + Math.min(54, worldDist * 0.068);
+  return 18 + backboneWeight * 10 + (isCrossDoc ? 8 : 0) + Math.min(26, worldDist * 0.042);
 }
 
 /**
@@ -127,8 +129,8 @@ export function resolveBundleTrunkArchLift3D(
 export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): EdgeArchState3D {
   const sScale = params.sScale3d ?? 1.0;
   const tScale = params.tScale3d ?? 1.0;
-  const sCrownWz = params.sWz + 32 * sScale;
-  const tCrownWz = params.tWz + 32 * tScale;
+  const sCrownWz = params.sWz + (params.sCrownTopZ ?? 32) * sScale;
+  const tCrownWz = params.tWz + (params.tCrownTopZ ?? 32) * tScale;
 
   const dWx = params.tWx - params.sWx;
   const dWy = params.tWy - params.sWy;
@@ -225,10 +227,12 @@ export function project3DElevatedArchSpline(
     sWy: number;
     sWz: number;
     sScale3d?: number;
+    sCrownTopZ?: number;
     tWx: number;
     tWy: number;
     tWz: number;
     tScale3d?: number;
+    tCrownTopZ?: number;
     projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
   },
   smoothedState: EdgeArchState3D,
@@ -247,8 +251,8 @@ export function project3DElevatedArchSpline(
 } {
   const sScale = params.sScale3d ?? 1.0;
   const tScale = params.tScale3d ?? 1.0;
-  const sCrownWz = params.sWz + 32 * sScale;
-  const tCrownWz = params.tWz + 32 * tScale;
+  const sCrownWz = params.sWz + (params.sCrownTopZ ?? 32) * sScale;
+  const tCrownWz = params.tWz + (params.tCrownTopZ ?? 32) * tScale;
 
   const startPt = params.projectPoint(params.sWx, params.sWy, sCrownWz);
   const endPt = params.projectPoint(params.tWx, params.tWy, tCrownWz);

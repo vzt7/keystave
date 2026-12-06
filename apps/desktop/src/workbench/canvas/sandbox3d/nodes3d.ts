@@ -9,6 +9,11 @@ import type {
   WorldNodeHitBox,
   WorldSourceChipHitBox,
 } from "../canvasTypes.ts";
+import {
+  type Caption3DDeclutterCandidate,
+  computeCaptionDepthAlpha3D,
+  selectVisibleRestingCaptions3D,
+} from "../captionDeclutter3d.ts";
 import { NO_NODE_DECORATORS } from "../captionDecorations3d.ts";
 import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/detailCardLayout.ts";
 import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
@@ -24,6 +29,8 @@ import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
+
+const reusableDeclutterCandidates3d: Caption3DDeclutterCandidate[] = [];
 
 /** Orders node captions so focused/selected/hovered cards draw above overlapping cards. */
 export function orderSandboxCaptions3D(
@@ -104,6 +111,46 @@ export function drawSandboxNodes3D(
   // Validate the decorator cache once for the whole pass (PIT-27)
   const resolveNodeDecorators = wb.pluginHost?.createNodeDecoratorResolver() ?? NO_NODE_DECORATORS;
 
+  // Compute screen-space non-overlapping resting 3D captions + depth bounds once per frame
+  reusableDeclutterCandidates3d.length = 0;
+  let minCaptionDepth = Number.POSITIVE_INFINITY;
+  let maxCaptionDepth = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < captionModels.length; i++) {
+    const item = captionModels[i]![1];
+    const cleanId = item.cleanId;
+    if (item.depth < minCaptionDepth) minCaptionDepth = item.depth;
+    if (item.depth > maxCaptionDepth) maxCaptionDepth = item.depth;
+    const isOtherDoc = item.isDimmedOtherDoc;
+    const isForceKeep =
+      !isOtherDoc &&
+      (isNodeSelected(cleanId) ||
+        wb.hoveredNodeId === cleanId ||
+        item.expandMix > 0.01 ||
+        item.isHighlightedEntity ||
+        item.temporalPulse > 0.28 ||
+        (Boolean(spotlightSet) && item.inSpotlight) ||
+        (Boolean(wb.hoveredTerritoryHeaderId || wb.activelyDraggedSwimlaneKey) &&
+          item.inSpotlight === true));
+    const estW = Math.min(138, Math.max(76, 86 + item.nodeWeight * 28));
+    const estH = Math.round(20.5 + item.nodeWeight * 2.0);
+    reusableDeclutterCandidates3d.push({
+      cleanId,
+      topX: item.topX,
+      topY: item.topY,
+      depth: item.depth,
+      nodeWeight: item.nodeWeight,
+      nodeClass: item.node.class,
+      effectiveStatus: item.effectiveStatus,
+      isWhatIf: item.node.branch_id !== "main",
+      isOtherDoc,
+      forceKeep: isForceKeep,
+      estWidth: estW,
+      estHeight: estH,
+    });
+  }
+  const visibleRestingCaptions = selectVisibleRestingCaptions3D(reusableDeclutterCandidates3d, wb.zoom);
+  const captionDepthSpan = Math.max(120, maxCaptionDepth - minCaptionDepth);
+
   for (const [, item] of captionModels) {
     const cleanId = item.cleanId;
     const pivotBranches =
@@ -121,6 +168,7 @@ export function drawSandboxNodes3D(
       flushedBackgroundRestCaptions = true;
     }
 
+    const showCaptionPill = visibleRestingCaptions.has(cleanId);
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
     const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
     const estCard =
@@ -142,10 +190,14 @@ export function drawSandboxNodes3D(
     );
     const sculptureHalfW = 28 * item.scale3d;
     const sculptureTopY = Math.min(item.roofY, item.topY - 26 * item.scale3d) - 6;
-    const hitMinX = Math.min(item.topX - sculptureHalfW, clampedCard.centerX - estCardW * 0.5);
-    const hitMaxX = Math.max(item.topX + sculptureHalfW, clampedCard.centerX + estCardW * 0.5);
-    const hitMinY = Math.min(sculptureTopY, clampedCard.topY);
-    const hitMaxY = Math.max(item.topY + 36, clampedCard.topY + estCardH);
+    const hitMinX = showCaptionPill
+      ? Math.min(item.topX - sculptureHalfW, clampedCard.centerX - estCardW * 0.5)
+      : item.topX - sculptureHalfW;
+    const hitMaxX = showCaptionPill
+      ? Math.max(item.topX + sculptureHalfW, clampedCard.centerX + estCardW * 0.5)
+      : item.topX + sculptureHalfW;
+    const hitMinY = showCaptionPill ? Math.min(sculptureTopY, clampedCard.topY) : sculptureTopY;
+    const hitMaxY = showCaptionPill ? Math.max(item.topY + 36, clampedCard.topY + estCardH) : item.topY + 20;
 
     if (item.temporalPresence > 0.45) {
       nextHitBoxes.push({
@@ -165,9 +217,26 @@ export function drawSandboxNodes3D(
       });
     }
 
+    if (gpuNodesRendered && !showCaptionPill && smoothExpand <= 0.01) {
+      continue;
+    }
+
+    const isFocusedOrAlert =
+      isEmphasized ||
+      isHighlightedEntity ||
+      item.effectiveStatus === "falsified" ||
+      item.effectiveStatus === "stale";
+    const depthCaptionAlpha = computeCaptionDepthAlpha3D(
+      item.depth,
+      minCaptionDepth,
+      captionDepthSpan,
+      isFocusedOrAlert,
+    );
+    const effectiveCaptionOpacity = item.visualOpacity * depthCaptionAlpha;
+
     ctx.save();
-    // Apply the exact same unified visualOpacity used by the 3D SDF sculpture pass above
-    ctx.globalAlpha = item.visualOpacity;
+    // Apply unified visualOpacity + front-to-back 3D depth cueing
+    ctx.globalAlpha = effectiveCaptionOpacity;
 
     if (!gpuNodesRendered) {
       drawSkeuomorphicLowPolyNodeModel(
@@ -193,6 +262,8 @@ export function drawSandboxNodes3D(
         scene.activeEntitySpotlightName,
       );
     } else {
+      const prevVisualOpacity = item.visualOpacity;
+      item.visualOpacity = effectiveCaptionOpacity;
       drawNodeSandboxCaption3D(
         ctx,
         frame,
@@ -213,6 +284,7 @@ export function drawSandboxNodes3D(
         nextCardEntityHitBoxes,
         scene.activeEntitySpotlightName,
       );
+      item.visualOpacity = prevVisualOpacity;
     }
 
     ctx.restore();

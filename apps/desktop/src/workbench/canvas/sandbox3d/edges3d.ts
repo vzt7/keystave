@@ -47,6 +47,7 @@ import {
   stepEdgeSplineOffsets3D,
 } from "../edgeSplines.ts";
 import {
+  applyRestingEdgeColorRestraint,
   type CanvasEdgeHighlightProfileResult,
   createEdgeGradientOrColor,
   drawEdgeRelationMarkCpu,
@@ -244,8 +245,8 @@ export function routeSandboxEdges3D(
         const s = placedNodesByMappedIdx[edgeSourceNodeIdx[orderIdx]];
         const tNode = placedNodesByMappedIdx[edgeTargetNodeIdx[orderIdx]];
         if (!s || !tNode || s.temporalPresence < 0.15 || tNode.temporalPresence < 0.15) continue;
-        const sCrown = s.wz + 32 * s.scale3d;
-        const tCrown = tNode.wz + 32 * tNode.scale3d;
+        const sCrown = s.wz + s.crownTopZ * s.scale3d;
+        const tCrown = tNode.wz + tNode.crownTopZ * tNode.scale3d;
         if (staticEdges[orderIdx]!.bundleSourceOnA) {
           addEdgeBundleEnds(trunk, s.wx, s.wy, sCrown, tNode.wx, tNode.wy, tCrown);
         } else {
@@ -677,10 +678,12 @@ export function routeSandboxEdges3D(
         sWy: s.wy,
         sWz: s.wz,
         sScale3d: s.scale3d,
+        sCrownTopZ: s.crownTopZ,
         tWx: tNode.wx,
         tWy: tNode.wy,
         tWz: tNode.wz,
         tScale3d: tNode.scale3d,
+        tCrownTopZ: tNode.crownTopZ,
         projectPoint: (wx, wy, wz) => isoProject(wx, wy, wz),
       },
       smoothedArch3D,
@@ -894,8 +897,19 @@ export function drawSandboxEdges3D(
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
+    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#8A8F99", 0.45);
     const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
     const causalWaveActive = hasActiveCausalWave(waveNowSec);
+    // Compute visible 3D depth span once for smooth front-to-back edge depth cueing (zero allocations)
+    let minEdgeDepth = Number.POSITIVE_INFINITY;
+    let maxEdgeDepth = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < preparedEdges3d.length; i++) {
+      const item = preparedEdges3d[i]!;
+      const md = 0.5 * (item.s.depth + item.tNode.depth);
+      if (md < minEdgeDepth) minEdgeDepth = md;
+      if (md > maxEdgeDepth) maxEdgeDepth = md;
+    }
+    const edgeDepthSpan = Math.max(120, maxEdgeDepth - minEdgeDepth);
     for (let i = 0; i < preparedEdges3d.length; i++) {
       const item = preparedEdges3d[i]!;
       const {
@@ -926,7 +940,7 @@ export function drawSandboxEdges3D(
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
       const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12);
-      const edgeColors = resolveEdgeEndpointColors({
+      const rawEdgeColors = resolveEdgeEndpointColors({
         mainlineAccentHex,
         isDimmed: isEdgeOutsideActiveFile,
         isNeg,
@@ -938,6 +952,32 @@ export function drawSandboxEdges3D(
         targetStatus: tNode.node.status,
         relation: e.relation,
       });
+      const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
+        smoothHighlight,
+        neutralWireHex,
+        isDimmed: isEdgeOutsideActiveFile,
+        isNeg,
+        isWhatIf,
+        sourceStatus: s.node.status,
+        targetStatus: tNode.node.status,
+      });
+
+      // Smooth 3D depth cueing: distant resting arches recede gently behind foreground wires
+      const midDepth = 0.5 * (s.depth + tNode.depth);
+      const depthNorm = Math.max(0, Math.min(1, (midDepth - minEdgeDepth) / edgeDepthSpan));
+      const depthAlphaScale =
+        isEdgeHighlighted || smoothHighlight > 0.42
+          ? 1.0
+          : 1.0 - depthNorm * 0.42 * (1.0 - Math.min(1, smoothHighlight * 2.2));
+      const depthFadeProfile =
+        depthAlphaScale >= 0.995
+          ? fadeProfile
+          : {
+              ...fadeProfile,
+              startAlpha: fadeProfile.startAlpha * depthAlphaScale,
+              midAlpha: fadeProfile.midAlpha * depthAlphaScale,
+              endAlpha: fadeProfile.endAlpha * depthAlphaScale,
+            };
 
       const startX = s.roofX;
       const startY = s.roofY;
@@ -950,9 +990,10 @@ export function drawSandboxEdges3D(
         !isNeg &&
         !wiEdgeToken &&
         edgeTemporalPresence > 0.05;
-      const hasAura = edgeLodTier === "full";
+      const hasAura =
+        edgeLodTier === "full" && smoothHighlight > 0.38 && edgeTemporalPresence > 0.08;
       const coreWidth =
-        (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.9 + (isCrossDoc ? 0.25 : 0)) *
+        (0.88 + edgeSalience.widthBoost3d * 0.72 + smoothHighlight * 1.15 + (isCrossDoc ? 0.18 : 0)) *
         edgeStyle.coreWidth *
         edgeProfile.widthScale;
 
@@ -966,9 +1007,11 @@ export function drawSandboxEdges3D(
       });
 
       const allowParticles =
-        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted || edgeWave > 0.1);
+        edgeLodTier !== "minimal" &&
+        smoothParticle > 0.04 &&
+        (edgeLodTier === "full" || isEdgeHighlighted || edgeWave > 0.1);
       const hasHighlightExtras =
-        edgeLodTier !== "minimal" && smoothHighlight > 0.2 && edgeTemporalPresence > 0.1;
+        edgeLodTier !== "minimal" && smoothHighlight > 0.42 && edgeTemporalPresence > 0.1;
 
       reusableGlEdges3d.push({
         sx: startX,
@@ -980,18 +1023,20 @@ export function drawSandboxEdges3D(
         tx: endX,
         ty: endY,
         colors: edgeColors,
-        fadeProfile,
+        fadeProfile: depthFadeProfile,
         coreWidth,
-        coreAlphaScale: edgeLodTier === "minimal" ? 0.82 : 1.0,
+        coreAlphaScale: edgeLodTier === "minimal" ? 0.78 : 1.0,
         auraWidth: hasAura
-          ? (2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0)) *
+          ? (2.2 + edgeSalience.widthBoost3d * 1.4 + smoothHighlight * 2.4 + (isCrossDoc ? 0.5 : 0)) *
             edgeProfile.widthScale
           : 0,
-        auraAlpha: hasAura ? (0.18 + smoothHighlight * 0.1) * edgeProfile.widthScale : 0,
+        auraAlpha: hasAura ? (0.12 + smoothHighlight * 0.14) * edgeProfile.widthScale : 0,
         ribbonWidth: hasRibbon
-          ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2) * edgeProfile.widthScale
+          ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 1.6) * edgeProfile.widthScale
           : 0,
-        ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
+        ribbonAlpha: hasRibbon
+          ? edgeStyle.ribbonAlpha * (0.38 + smoothHighlight * 0.92)
+          : 0,
         dashPeriod: wireDash.period,
         dashDuty: wireDash.duty,
         dashPhase: wireDash.phase,
@@ -1087,7 +1132,8 @@ export function drawSandboxEdges3D(
     const { edgeStyle } = frame;
     const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
-    const edgeColors = resolveEdgeEndpointColors({
+    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#8A8F99", 0.45);
+    const rawEdgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
       isDimmed: isEdgeOutsideActiveFile,
       isNeg,
@@ -1098,6 +1144,15 @@ export function drawSandboxEdges3D(
       sourceStatus: s.node.status,
       targetStatus: tNode.node.status,
       relation: e.relation,
+    });
+    const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
+      smoothHighlight,
+      neutralWireHex,
+      isDimmed: isEdgeOutsideActiveFile,
+      isNeg,
+      isWhatIf,
+      sourceStatus: s.node.status,
+      targetStatus: tNode.node.status,
     });
     const pipeColor = edgeColors.midHex;
 
@@ -1137,8 +1192,8 @@ export function drawSandboxEdges3D(
       ctx.stroke();
     }
 
-    // Pass 1: Soft Optical Bloom Halo (fades out toward unhighlighted endpoint)
-    if (edgeLodTier === "full") {
+    // Pass 1: Soft Optical Bloom Halo (strictly on highlighted edges)
+    if (edgeLodTier === "full" && smoothHighlight > 0.38 && edgeTemporalPresence > 0.08) {
       ctx.globalAlpha = 1.0;
       ctx.strokeStyle = createEdgeGradientOrColor(
         ctx,
@@ -1148,10 +1203,10 @@ export function drawSandboxEdges3D(
         endY,
         edgeColors,
         fadeProfile,
-        (0.18 + smoothHighlight * 0.10) * edgeProfile.widthScale,
+        (0.12 + smoothHighlight * 0.14) * edgeProfile.widthScale,
       );
       ctx.lineWidth =
-        (2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0)) *
+        (2.2 + edgeSalience.widthBoost3d * 1.4 + smoothHighlight * 2.4 + (isCrossDoc ? 0.5 : 0)) *
         edgeProfile.widthScale;
       ctx.beginPath();
       ctx.moveTo(startX, startY);
@@ -1170,7 +1225,7 @@ export function drawSandboxEdges3D(
     ctx.globalAlpha = 1.0;
     ctx.strokeStyle =
       edgeLodTier === "minimal"
-        ? hexToRgba(pipeColor, fadeProfile.midAlpha * 0.82)
+        ? hexToRgba(pipeColor, fadeProfile.midAlpha * 0.78)
         : edgeLodTier === "reduced" && !isEdgeHighlighted
           ? hexToRgba(pipeColor, fadeProfile.midAlpha)
           : createEdgeGradientOrColor(
@@ -1184,7 +1239,7 @@ export function drawSandboxEdges3D(
               1.0,
             );
     ctx.lineWidth =
-      (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0)) *
+      (0.88 + edgeSalience.widthBoost3d * 0.72 + smoothHighlight * 1.15 + (isCrossDoc ? 0.18 : 0)) *
       edgeStyle.coreWidth *
       edgeProfile.widthScale;
     const relationStyle = resolveEdgeRelationStyle(e.relation);
@@ -1215,7 +1270,7 @@ export function drawSandboxEdges3D(
       ctx.restore();
       continue;
     }
-    const allowParticles = edgeLodTier === "full" || isEdgeHighlighted;
+    const allowParticles = smoothParticle > 0.04 && (edgeLodTier === "full" || isEdgeHighlighted);
 
     // Relation marks (frontend-and-canvas.md §3.1): the resting causal chevron and the negative mark
     const markCurve = {
@@ -1231,10 +1286,10 @@ export function drawSandboxEdges3D(
     if (
       relationStyle.restingChevron &&
       edgeLodTier === "full" &&
-      smoothHighlight <= 0.2 &&
+      smoothHighlight <= 0.42 &&
       edgeTemporalPresence > 0.1
     ) {
-      drawEdgeRelationMarkCpu(ctx, "chevron", markCurve, EDGE_CHEVRON_T, 3.8, 1.1, edgeColors.endHex,
+      drawEdgeRelationMarkCpu(ctx, "chevron", markCurve, EDGE_CHEVRON_T, 3.6, 1.05, edgeColors.endHex,
         sampleEdgeFadeAlphaAtT(fadeProfile, EDGE_CHEVRON_T));
     }
     if (relationStyle.terminal !== "none") {
@@ -1256,7 +1311,7 @@ export function drawSandboxEdges3D(
     }
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals, Relation Badge & Directional Chevron
-    if (smoothHighlight > 0.20 && edgeTemporalPresence > 0.1) {
+    if (smoothHighlight > 0.42 && edgeTemporalPresence > 0.1) {
       const termR = 1.6 + smoothHighlight * 0.75;
       ctx.fillStyle = edgeColors.startHex;
       ctx.globalAlpha = fadeProfile.startAlpha;

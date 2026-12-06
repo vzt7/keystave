@@ -100,7 +100,7 @@ export function renderSandboxGpuBase3D(
       isStale: item.effectiveStatus === "stale",
       inSpotlight: !isOtherDoc ? item.inSpotlight && branchAlpha >= 0.55 : false,
       emphasisMix: !isOtherDoc
-        ? Math.max(item.emphMix, item.nodeWeight * 0.36) * item.temporalPresence * branchAlpha
+        ? Math.max(item.emphMix, item.nodeWeight * 0.08) * item.temporalPresence * branchAlpha
         : 0.0,
       spotlightMix: !isOtherDoc ? item.spotMix * item.temporalPresence * branchAlpha : 0.0,
       opacity: item.visualOpacity,

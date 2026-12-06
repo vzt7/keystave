@@ -64,30 +64,30 @@ Node colors, 3D silhouettes, and edge line styles carry identical meaning across
 
 ### 3.1 Semantic Class Colors & 2D Badge Differentiation
 
-- `statusAccentColor(status, branchId, mainlineAccentHex, classOrKind?, inkMutedHex?)` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` never branch on theme ID: `falsified` (`#F43F5E`), `stale` (`#F59E0B`), and what-if branch swatches win; active mainline nodes use fixed `NODE_CLASS_COLORS` across 5 semantic hue families (`SEMANTIC_HUE_FAMILIES`, `resolveNodeClassAccentColor`, `normalizeNodeClass`):
-  - `observe` `#45BF82` (158°): `evidence` (solid badge) · `outcome` (bullseye badge)
-  - `reason` `#2DBED7` (212°): `claim` (solid badge)
-  - `inquire` `#C487E8` (312°): `question` (inner-dot ring badge)
-  - `act` `#6D9DF5` (262°): `option` (hollow ring badge) · `decision` (solid badge)
-  - `guide` `#EDE8D9` (ivory, never resembling `stale` amber): `principle` (solid badge) · `goal` (bullseye badge)
-  - `neutral` `ink.muted` (`#A09D96` default, never `#52525B`): `unclassified` (hollow ring badge)
+- `statusAccentColor(status, branchId, mainlineAccentHex, classOrKind?, inkMutedHex?)` ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)) and `resolveEdgeEndpointColors` never branch on theme ID: `falsified` (`#F43F5E`), `stale` (`#F59E0B`), and what-if branch swatches win; active mainline nodes use fixed Morandi architectural `NODE_CLASS_COLORS` across 5 semantic hue families (`SEMANTIC_HUE_FAMILIES`, `resolveNodeClassAccentColor`, `normalizeNodeClass`, restrained chroma `C ≈ 0.085–0.109` so resting graphs stay calm while alerts and focused chains pop):
+  - `observe` `#6AA87F` (154°): `evidence` (solid badge) · `outcome` (bullseye badge)
+  - `reason` `#4F9FB6` (219°): `claim` (solid badge)
+  - `inquire` `#AE84C2` (315°): `question` (inner-dot ring badge)
+  - `act` `#758ED4` (268°): `option` (hollow ring badge) · `decision` (solid badge)
+  - `guide` `#EDE8D9` (warm architectural ivory, never resembling `stale` amber): `principle` (solid badge) · `goal` (bullseye badge)
+  - `neutral` `ink.muted` (`#9A9892` default, never `#52525B`): `unclassified` (hollow ring badge)
 - `maturity: "draft"` softens 2D card alpha (`0.84×`) with a solid border (dashes remain exclusive to negative edges and what-if).
 - `#canvas-help-popover` (`<CanvasHelpPopoverIsland>`, driven by `canvasLegendModel.ts`) derives its 8-class and 6-relation legend directly from `NODE_CLASS_COLORS` and `resolveEdgeRelationStyle`, checked by `canvasSemanticColors.test.ts` and `CanvasHelpPopoverIsland.test.tsx`.
 
 ### 3.2 Node Forms
 
-`selectNodeMeshArchetype` ([`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts)) maps `mesh_shape` or `NodeClass` across 8 strictly ascending shared heights (`NODE_FORM_TOP_Z`, under caption roof `wz + 32 * scale`, mirrored between WebGL2 `ksLayerForm` and Canvas 2D `NODE_FORM_MESHES`):
+`selectNodeMeshArchetype` ([`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts)) maps `mesh_shape` or `NodeClass` across a strictly ascending 3-tier architectural skyline (`NODE_FORM_TOP_Z`: grounded foundation `9.5..14.5`, midground actions/outcomes `18.5..23.5`, towering landmarks `28.0..31.0`, all under caption roof `wz + 32 * scale`, mirrored between WebGL2 `ksLayerForm` and Canvas 2D `NODE_FORM_MESHES`). Resting healthy figurines keep 85–95% pure theme architectural PBR material with calm satin accents; only alerts (`stale`/`falsified`) and focused/hovered sculptures ignite emissive radiance and HDR bloom:
 
-| Class | `mesh_shape` | Shader Archetype (`arch`) | Everyday-Object Figurine & Top Z |
+| Class | `mesh_shape` | Shader Archetype (`arch`) | Everyday-Object Figurine & Skyline Top Z |
 | :--- | :--- | :--- | :--- |
-| `evidence` (`unclassified`) | `fact_ashlar` (`sphere`) | `fact_ashlar` (0) | Staggered hardcover archive book stack + glowing bookmark (`12`) |
-| `claim` | `note_prism` (`octahedron`) | `note_prism` (1) | Studio lightbulb with threaded socket & glowing globe (`19`) |
-| `question` | `idea_capsule` (`capsule`) | `idea_capsule` (2) | Sculpted 3D question mark (`?`) with hovering jewel dot (`21`) |
-| `option` | `option_frame` (`frame`) | `option_frame` (3) | Forked wayfinding signpost with two staggered arrow blades (`23`) |
-| `decision` | `decision_stave` (`monolith`) | `decision_stave` (4) | Tilted judge's gavel poised over a circular sound block (`25`) |
-| `outcome` | `outcome_plinth` (`plinth`) | `outcome_plinth` (5) | Three-pillar architectural hourglass with glowing sand cone (`27`) |
-| `principle` | `principle_keystone` (`hex_prism`) | `principle_keystone` (6) | Classical fluted Doric pillar with stepped plinth & crowned capital (`29`) |
-| `goal` | `goal_beacon` (`beacon`) | `goal_beacon` (7) | Maritime lighthouse with gallery rail, glowing lantern room & dome (`30.5`) |
+| `evidence` (`unclassified`) | `fact_ashlar` (`sphere`) | `fact_ashlar` (0) | Grounded staggered archive book stack + bookmark (`9.5`) |
+| `claim` | `note_prism` (`octahedron`) | `note_prism` (1) | Compact studio lightbulb with threaded socket (`12.5`) |
+| `question` | `idea_capsule` (`capsule`) | `idea_capsule` (2) | Compact sculpted 3D question mark (`?`) + jewel dot (`14.5`) |
+| `option` | `option_frame` (`frame`) | `option_frame` (3) | Midground forked wayfinding signpost with opposing arrows (`18.5`) |
+| `decision` | `decision_stave` (`monolith`) | `decision_stave` (4) | Midground tilted judge's gavel over circular sound block (`21.0`) |
+| `outcome` | `outcome_plinth` (`plinth`) | `outcome_plinth` (5) | Midground three-pillar architectural hourglass with sand cone (`23.5`) |
+| `principle` | `principle_keystone` (`hex_prism`) | `principle_keystone` (6) | Towering fluted Doric landmark pillar with crowned capital (`28.0`) |
+| `goal` | `goal_beacon` (`beacon`) | `goal_beacon` (7) | Commanding maritime lighthouse with gallery, lantern & dome (`31.0`) |
 
 - **Status forms (`ksStatusForm`, `encodeSculptureCode = arch + KS_ARCH_COUNT × statusForm`, `KS_ARCH_COUNT = 8`)**: `stale` adds a base ring (`drawStatusBaseRing` in Canvas 2D); `falsified` cleaves the upper part along a tilted plane at `FALSIFIED_CLEAVE_HEIGHT` (60%), lighting cut faces in rose and desaturating the body (`buildFalsifiedMeshVariant` on `NODE_FORM_MESHES`). Under 4px screen radius sculptures draw flat class glyphs (`ksLayerGlyph`); under 1.5px a point.
 
@@ -104,6 +104,7 @@ Node colors, 3D silhouettes, and edge line styles carry identical meaning across
 | `falsifies` | long dashes, period `10` (`1.0`) | cross at `EDGE_RELATION_MARK_T` | falsified rose `#F43F5E` |
 | `supersedes` | long dashes, period `10` (`0.9`) | bar at `EDGE_RELATION_MARK_T` | neutral `#A1A1AA` |
 
+- **Resting edge restraint & focus ignition (`applyRestingEdgeColorRestraint`, `RESTING_NEUTRAL_EDGE_HEX`)**: at rest in default `focus_reactive` mode, positive mainline wires soften into quiet neutral architectural hairlines (zero idle aura, particles, terminals, or HDR bloom; `stale`/`falsified` endpoints retain a stronger joint tint), then smoothly ignite to full semantic endpoint gradients and optical pulses when hovered, selected, spotlit, or energized by a causal wave.
 - **Dash priority (`resolveEdgeWireDash`)**: negative relation dashes > what-if branch dashes > `depends_on` dots; `packet` style streams packets only when highlighted (`packetStreamAlpha` in `0.56..0.85`) so resting `packet` wires stay solid.
 - **Endpoint status hue hold**: when exactly one endpoint of a positive edge is `stale` or `falsified`, `EDGE_STATUS_COLOR_HOLD` (`0.3` via `edgeColorMixAt`) confines the status hue to the nearest 30% of the wire.
 - **Cross-document bundling (`groupEdgeBundles` in [`edgeBundling.ts`](../../apps/desktop/src/workbench/canvas/edgeBundling.ts), [`edgeBundleBadges.ts`](../../apps/desktop/src/workbench/canvas/edgeBundleBadges.ts))**: ≥ `EDGE_BUNDLE_MIN_SIZE` (`2`) positive mainline edges between compact document pairs share a centroid trunk (`computeEdgeBundleControls`, `EDGE_BUNDLE_PINCH`, `applyEdgeBundlePortReach2D`, `resolveBundleTrunkArchLift3D`, `finalizeEdgeBundleTrunk`) with a count pill at ≥ reduced LOD. Focusing either endpoint (`isEdgeBundleFocus`) or hovering the badge (`hoveredEdgeBundleKey`, anchored while members fan out) peels edges back onto individual routes; `full` intensity disables bundling.

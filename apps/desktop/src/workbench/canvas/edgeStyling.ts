@@ -637,7 +637,7 @@ export function evaluateCanvasEdgeHighlightProfile(
     baseTargetHighlight = 0.0;
   } else {
     baseTargetHighlight =
-      (is3d ? 0.32 : 0.30) + input.idleHighlightBoost + (input.isWhatIf ? 0.12 : 0);
+      (is3d ? 0.14 : 0.12) + input.idleHighlightBoost * 0.42 + (input.isWhatIf ? 0.10 : 0);
   }
 
   const targetHighlight = input.isDimmedOtherDoc
@@ -680,10 +680,10 @@ export function evaluateCanvasEdgeHighlightProfile(
     baseTargetParticle = is3d ? 0.72 : 0.70;
   } else if (input.edgeIntensity === "full") {
     baseTargetParticle = (is3d ? 0.54 : 0.50) + input.backboneWeight * 0.14;
-  } else if (input.edgeIntensity === "minimal" || isQuietLink) {
-    baseTargetParticle = 0.0;
   } else {
-    baseTargetParticle = (is3d ? 0.34 : 0.32) + input.backboneWeight * 0.16;
+    // In `focus_reactive` (default) and `minimal` modes, resting edges stay still and quiet;
+    // optical flow pulses ignite only on hovered/selected/spotlit chains or live wave events.
+    baseTargetParticle = 0.0;
   }
 
   const targetParticle = input.isDimmedOtherDoc
@@ -694,19 +694,19 @@ export function evaluateCanvasEdgeHighlightProfile(
       ? targetParticle
       : input.prevParticle + (targetParticle - input.prevParticle) * 0.18;
 
-  // A resting link starts fainter and reaches the usual alpha as it gains highlight.
-  const restEdgeAlpha = isQuietLink ? 0.14 + 0.12 * smoothHighlight : 0.26;
+  // Resting wires stay whisper-quiet architectural silver hairlines; focused chains ignite to full alpha.
+  const restEdgeAlpha = isQuietLink ? 0.09 + 0.09 * smoothHighlight : 0.18;
   const peakEdgeAlpha = input.isDimmedOtherDoc
     ? is3d || input.bothOtherDoc
-      ? 0.14
-      : 0.22
-    : restEdgeAlpha + smoothHighlight * 0.70;
+      ? 0.10
+      : 0.16
+    : Math.min(1.0, restEdgeAlpha + smoothHighlight * 0.80);
   const unhighlightedEdgeAlpha =
     (input.isDimmedOtherDoc
-      ? 0.12
+      ? 0.08
       : input.hasSelection || input.hasActiveSpotlight
-        ? 0.18
-        : 0.22) * (isQuietLink && !input.isDimmedOtherDoc ? 0.6 : 1);
+        ? 0.14
+        : 0.16) * (isQuietLink && !input.isDimmedOtherDoc ? 0.55 : 1);
 
   const effectiveSourceEmph = input.isDimmedOtherDoc
     ? 0.0
@@ -918,6 +918,56 @@ export function resolveEdgeEndpointColors(
     return { startHex, midHex: startHex, endHex, colorHold: -EDGE_STATUS_COLOR_HOLD };
   }
   return { startHex, midHex: lerpHexColor(startHex, endHex, 0.5), endHex };
+}
+
+/** Default architectural neutral silver-slate tint for resting positive edges. */
+export const RESTING_NEUTRAL_EDGE_HEX = "#8A8F99";
+
+/**
+ * Calms resting positive mainline edges into neutral architectural hairlines so edges never
+ * overpower nodes in dense graphs, then smoothly restores full semantic endpoint hues as an edge
+ * becomes hovered, selected, spotlit, or energized by a causal ripple wave (`smoothHighlight`).
+ * Negative relations, what-if branches, dimmed edges, and stale/falsified endpoint alerts retain
+ * their structural clarity.
+ */
+export function applyRestingEdgeColorRestraint(
+  colors: EdgeEndpointColorPair,
+  opts: {
+    smoothHighlight: number;
+    neutralWireHex?: string;
+    isDimmed?: boolean;
+    isNeg?: boolean;
+    isWhatIf?: boolean;
+    sourceStatus?: string;
+    targetStatus?: string;
+  },
+): EdgeEndpointColorPair {
+  if (opts.isDimmed || opts.isNeg || opts.isWhatIf) {
+    return colors;
+  }
+  const focusChroma = smoothstep01(0.24, 0.72, opts.smoothHighlight);
+  if (focusChroma >= 0.999) {
+    return colors;
+  }
+  const neutral = opts.neutralWireHex || RESTING_NEUTRAL_EDGE_HEX;
+  const baseRetention = 0.16 + 0.84 * focusChroma;
+  const alertRetention = 0.56 + 0.44 * focusChroma;
+  const startRet = isStatusTinted(opts.sourceStatus) ? alertRetention : baseRetention;
+  const endRet = isStatusTinted(opts.targetStatus) ? alertRetention : baseRetention;
+  const startHex = lerpHexColor(neutral, colors.startHex, startRet);
+  const endHex = lerpHexColor(neutral, colors.endHex, endRet);
+  const midHex =
+    colors.colorHold && colors.colorHold > 0
+      ? endHex
+      : colors.colorHold && colors.colorHold < 0
+        ? startHex
+        : lerpHexColor(startHex, endHex, 0.5);
+  return {
+    startHex,
+    midHex,
+    endHex,
+    ...(colors.colorHold !== undefined ? { colorHold: colors.colorHold } : {}),
+  };
 }
 
 /** Edge colors lifted towards white, for the `packet` edge style's moving dashes. */

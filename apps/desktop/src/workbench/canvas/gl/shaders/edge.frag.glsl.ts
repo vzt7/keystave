@@ -88,19 +88,19 @@ void main() {
   float outA = aRibbon + aAura * (1.0 - aRibbon);
   outA = outA + aCore * (1.0 - outA);
 
-  // Optical glass core centerline highlight on active/highlighted wires
+  // Optical glass core centerline highlight & HDR radiance reserved strictly for focused/highlighted chains
   float coreCenter = exp(-(d * d) / max(0.06, coreHalf * coreHalf * 0.72)) * cMask;
-  float highlightGlow = smoothstep(0.55, 0.96, fadeAlpha);
-  vec3 outRgb = mix(wireCol, vec3(0.99, 0.99, 0.97), 0.16 * coreCenter * highlightGlow);
+  float highlightGlow = smoothstep(0.62, 0.96, fadeAlpha);
+  vec3 outRgb = mix(wireCol, vec3(0.99, 0.99, 0.97), 0.15 * coreCenter * highlightGlow);
 
-  // Subtle selective HDR radiance on strongly highlighted wires & packet overlays
+  // Selective HDR radiance only on focused chains & marching packet overlays (zero bloom on resting hairlines)
   float hdrMult = 1.0;
   if (u_hdrOutput > 0.5) {
     bool isPacketOverlay = v_pulseParams.y < -0.5;
     if (isPacketOverlay) {
-      hdrMult += 1.05 * cMask * clamp(coreAlphaScale, 0.0, 1.0);
-    } else {
-      hdrMult += 0.34 * highlightGlow * coreCenter;
+      hdrMult += 0.95 * cMask * clamp(coreAlphaScale, 0.0, 1.0);
+    } else if (highlightGlow > 0.01) {
+      hdrMult += 0.30 * highlightGlow * coreCenter;
     }
   }
   vec3 premulRgb = outRgb * hdrMult * outA;

@@ -48,6 +48,7 @@ import {
   stepEdgeSplineOffsets2D,
 } from "../edgeSplines.ts";
 import {
+  applyRestingEdgeColorRestraint,
   type CanvasEdgeHighlightProfileResult,
   createEdgeGradientOrColor,
   drawEdgeRelationMarkCpu,
@@ -990,6 +991,7 @@ export function drawWorkflowEdges2D(
     sharedCanvasGlyphPass.clearQueue();
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
+    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#8A8F99", 0.45);
     const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
     const causalWaveActive = hasActiveCausalWave(waveNowSec);
     for (let i = 0; i < preparedEdges2d.length; i++) {
@@ -1028,7 +1030,7 @@ export function drawWorkflowEdges2D(
       const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
       const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
       const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12);
-      const edgeColors = resolveEdgeEndpointColors({
+      const rawEdgeColors = resolveEdgeEndpointColors({
         mainlineAccentHex,
         isDimmed: touchesOtherDoc,
         isNeg,
@@ -1040,6 +1042,15 @@ export function drawWorkflowEdges2D(
         targetStatus: tNode.node.status,
         relation: e.relation,
       });
+      const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
+        smoothHighlight,
+        neutralWireHex,
+        isDimmed: touchesOtherDoc,
+        isNeg,
+        isWhatIf,
+        sourceStatus: s.node.status,
+        targetStatus: tNode.node.status,
+      });
 
       const hasRibbon =
         edgeLodTier === "full" &&
@@ -1048,13 +1059,13 @@ export function drawWorkflowEdges2D(
         !wiEdgeToken &&
         edgeTemporalPresence > 0.05;
       const hasAura =
-        edgeLodTier === "full" && smoothHighlight > 0.18 && edgeTemporalPresence > 0.08;
+        edgeLodTier === "full" && smoothHighlight > 0.38 && edgeTemporalPresence > 0.08;
       const coreWidth =
-        (1.15 +
-          edgeSalience.widthBoost2d +
-          smoothHighlight * 1.15 +
-          (isCrossDoc ? 0.25 : 0) +
-          (isWhatIf ? 0.2 : 0)) *
+        (0.95 +
+          edgeSalience.widthBoost2d * 0.75 +
+          smoothHighlight * 1.2 +
+          (isCrossDoc ? 0.18 : 0) +
+          (isWhatIf ? 0.18 : 0)) *
         edgeStyle.coreWidth *
         edgeProfile.widthScale;
 
@@ -1068,7 +1079,9 @@ export function drawWorkflowEdges2D(
       });
 
       const allowParticles =
-        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted || edgeWave > 0.1);
+        edgeLodTier !== "minimal" &&
+        smoothParticle > 0.04 &&
+        (edgeLodTier === "full" || isEdgeHighlighted || edgeWave > 0.1);
       reusableGlEdges2d.push({
         sx,
         sy,
@@ -1081,19 +1094,21 @@ export function drawWorkflowEdges2D(
         colors: edgeColors,
         fadeProfile,
         coreWidth,
-        coreAlphaScale: edgeLodTier === "minimal" ? 0.82 : 1.0,
+        coreAlphaScale: edgeLodTier === "minimal" ? 0.78 : 1.0,
         auraWidth: hasAura
-          ? (2.8 +
-              edgeSalience.widthBoost2d * 1.5 +
-              smoothHighlight * 2.5 +
-              (isCrossDoc ? 0.5 : 0)) *
+          ? (2.5 +
+              edgeSalience.widthBoost2d * 1.4 +
+              smoothHighlight * 2.4 +
+              (isCrossDoc ? 0.45 : 0)) *
             edgeProfile.widthScale
           : 0,
-        auraAlpha: hasAura ? 0.14 + smoothHighlight * 0.14 : 0,
+        auraAlpha: hasAura ? 0.12 + smoothHighlight * 0.14 : 0,
         ribbonWidth: hasRibbon
-          ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2) * edgeProfile.widthScale
+          ? (edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 1.6) * edgeProfile.widthScale
           : 0,
-        ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
+        ribbonAlpha: hasRibbon
+          ? edgeStyle.ribbonAlpha * (0.38 + smoothHighlight * 0.92)
+          : 0,
         dashPeriod: wireDash.period,
         dashDuty: wireDash.duty,
         dashPhase: wireDash.phase,
@@ -1196,7 +1211,8 @@ export function drawWorkflowEdges2D(
     const { edgeStyle } = frame;
     const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
-    const edgeColors = resolveEdgeEndpointColors({
+    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#8A8F99", 0.45);
+    const rawEdgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
       isDimmed: touchesOtherDoc,
       isNeg,
@@ -1207,6 +1223,15 @@ export function drawWorkflowEdges2D(
       sourceStatus: s.node.status,
       targetStatus: tNode.node.status,
       relation: e.relation,
+    });
+    const edgeColors = applyRestingEdgeColorRestraint(rawEdgeColors, {
+      smoothHighlight,
+      neutralWireHex,
+      isDimmed: touchesOtherDoc,
+      isNeg,
+      isWhatIf,
+      sourceStatus: s.node.status,
+      targetStatus: tNode.node.status,
     });
     const wireColor = edgeColors.midHex;
 
@@ -1241,7 +1266,7 @@ export function drawWorkflowEdges2D(
     }
 
     // Pass 1: Soft Optical Bloom Halo when edge is highlighted (selected, spotlighted, or hovered)
-    if (edgeLodTier === "full" && smoothHighlight > 0.18 && edgeTemporalPresence > 0.08) {
+    if (edgeLodTier === "full" && smoothHighlight > 0.38 && edgeTemporalPresence > 0.08) {
       ctx.strokeStyle = createEdgeGradientOrColor(
         ctx,
         sx,
@@ -1250,13 +1275,13 @@ export function drawWorkflowEdges2D(
         ty,
         edgeColors,
         fadeProfile,
-        0.14 + smoothHighlight * 0.14,
+        0.12 + smoothHighlight * 0.14,
       );
       ctx.lineWidth =
-        (2.8 +
-          edgeSalience.widthBoost2d * 1.5 +
-          smoothHighlight * 2.5 +
-          (isCrossDoc ? 0.5 : 0)) *
+        (2.5 +
+          edgeSalience.widthBoost2d * 1.4 +
+          smoothHighlight * 2.4 +
+          (isCrossDoc ? 0.45 : 0)) *
         edgeProfile.widthScale;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
@@ -1267,7 +1292,7 @@ export function drawWorkflowEdges2D(
     // Pass 2: Crisp Luminous Core Wire
     ctx.strokeStyle =
       edgeLodTier === "minimal"
-        ? hexToRgba(wireColor, fadeProfile.midAlpha * 0.82)
+        ? hexToRgba(wireColor, fadeProfile.midAlpha * 0.78)
         : edgeLodTier === "reduced" && !isEdgeHighlighted
           ? hexToRgba(wireColor, fadeProfile.midAlpha)
           : createEdgeGradientOrColor(
@@ -1281,11 +1306,11 @@ export function drawWorkflowEdges2D(
               1.0,
             );
     ctx.lineWidth =
-      (1.15 +
-        edgeSalience.widthBoost2d +
-        smoothHighlight * 1.15 +
-        (isCrossDoc ? 0.25 : 0) +
-        (isWhatIf ? 0.2 : 0)) *
+      (0.95 +
+        edgeSalience.widthBoost2d * 0.75 +
+        smoothHighlight * 1.2 +
+        (isCrossDoc ? 0.18 : 0) +
+        (isWhatIf ? 0.18 : 0)) *
       edgeStyle.coreWidth *
       edgeProfile.widthScale;
     const relationStyle = resolveEdgeRelationStyle(e.relation);
@@ -1309,7 +1334,7 @@ export function drawWorkflowEdges2D(
       ctx.restore();
       continue;
     }
-    const allowParticles = edgeLodTier === "full" || isEdgeHighlighted;
+    const allowParticles = smoothParticle > 0.04 && (edgeLodTier === "full" || isEdgeHighlighted);
 
     // Direction chevron (highlighted edges, and resting causal edges) and the negative relation mark
     const markCurve = { sx, sy, c1x, c1y, c2x, c2y, tx, ty };

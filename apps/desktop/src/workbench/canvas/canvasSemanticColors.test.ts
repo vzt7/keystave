@@ -19,6 +19,7 @@ import {
   statusAccentColor,
 } from "./drawPrimitives.ts";
 import {
+  applyRestingEdgeColorRestraint,
   EDGE_STATUS_COLOR_HOLD,
   edgeColorMixAt,
   evaluateCanvasEdgeHighlightProfile,
@@ -26,6 +27,7 @@ import {
   packetStreamAlpha,
   resolveEdgeEndpointColors,
   resolveEdgeRelationStyle,
+  RESTING_NEUTRAL_EDGE_HEX,
   type CanvasEdgeHighlightProfileInput,
 } from "./edgeStyling.ts";
 import {
@@ -253,6 +255,63 @@ describe("edge status hue", () => {
     assert.equal(edgeColorMixAt(0.5, -0.3), 0);
     assert.equal(edgeColorMixAt(0.7, -0.3), 0);
     assert.equal(edgeColorMixAt(1, -0.3), 1);
+  });
+  it("keeps resting positive mainline edges calm silver hairlines and ignites full hues on focus", () => {
+    const raw = resolveEdgeEndpointColors({
+      mainlineAccentHex: "#5AB8F5",
+      sourceAccentHex: NODE_CLASS_COLORS.evidence,
+      targetAccentHex: NODE_CLASS_COLORS.decision,
+      sourceStatus: "active",
+      targetStatus: "active",
+    });
+    const resting = applyRestingEdgeColorRestraint(raw, {
+      smoothHighlight: 0.14,
+      neutralWireHex: RESTING_NEUTRAL_EDGE_HEX,
+    });
+    assert.ok(chroma(resting.midHex) < chroma(raw.midHex) * 0.35, "resting edge chroma is strongly restrained");
+    const focused = applyRestingEdgeColorRestraint(raw, {
+      smoothHighlight: 0.85,
+      neutralWireHex: RESTING_NEUTRAL_EDGE_HEX,
+    });
+    assert.deepEqual(focused, raw, "focused edge ignites to full semantic endpoint gradient");
+
+    const toStale = resolveEdgeEndpointColors({
+      mainlineAccentHex: "#5AB8F5",
+      sourceAccentHex: NODE_CLASS_COLORS.evidence,
+      targetAccentHex: STALE,
+      sourceStatus: "active",
+      targetStatus: "stale",
+    });
+    const restingToStale = applyRestingEdgeColorRestraint(toStale, {
+      smoothHighlight: 0.14,
+      neutralWireHex: RESTING_NEUTRAL_EDGE_HEX,
+      sourceStatus: "active",
+      targetStatus: "stale",
+    });
+    assert.ok(
+      chroma(restingToStale.endHex) > chroma(restingToStale.startHex) * 2.0,
+      "stale endpoint retains stronger health-alert tint at the joint",
+    );
+
+    const negRaw = resolveEdgeEndpointColors({
+      mainlineAccentHex: "#5AB8F5",
+      isNeg: true,
+      relation: "FALSIFIES",
+    });
+    assert.deepEqual(
+      applyRestingEdgeColorRestraint(negRaw, { smoothHighlight: 0.1, isNeg: true }),
+      negRaw,
+      "negative edges preserve their fixed structural hue",
+    );
+
+    const restingCauses = evaluateCanvasEdgeHighlightProfile(
+      profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES" }),
+    );
+    assert.equal(restingCauses.targetParticle, 0, "default focus_reactive resting edges emit no idle particles");
+    const fullCauses = evaluateCanvasEdgeHighlightProfile(
+      profileInput({ mode: "3d", edgeIntensity: "full", relation: "CAUSES" }),
+    );
+    assert.ok(fullCauses.targetParticle > 0.4, "full intensity mode still streams resting particles");
   });
 });
 

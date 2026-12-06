@@ -897,6 +897,66 @@ export function computeTerritoryNodeOffsets(
       c.dx = Math.round(c.dx - minDx + baseStartX);
       c.dy = Math.round(c.dy - minDy + baseStartY);
     }
+  } else if (algo === "3d_lattice") {
+    // ── Volumetric 3D Layout 4: 3D Stratified Orthogonal Lattice (`3d_lattice`) ──
+    // - Elevates `compact_matrix` into an architectural 3D cubic lattice: nodes group by epistemic
+    //   layer into crisp orthogonal XY decks with half-cell inter-layer shear for clean vertical sightlines.
+    const byLayer = new Map<number, Array<{ n: NodeSpatialLayout; docIdx: number }>>();
+    nodesInTerr.forEach((n, docIdx) => {
+      const layerNum =
+        Number.isFinite(n.rank) && n.rank >= 1 && n.rank <= 6
+          ? Math.round(n.rank)
+          : Math.min(6, Math.max(1, resolveSemanticCausalTier(n) * 2 + 1));
+      const list = byLayer.get(layerNum) ?? [];
+      list.push({ n, docIdx });
+      byLayer.set(layerNum, list);
+    });
+
+    const sortedLayers = Array.from(byLayer.keys()).sort((a, b) => a - b);
+    const stepX = 252;
+    const stepY = 192;
+    const forceTierZ = sortedLayers.length < 3 && nodesInTerr.length >= 3;
+
+    sortedLayers.forEach((layerNum, layerOrderIdx) => {
+      const items = byLayer.get(layerNum)!;
+      const cols = Math.max(1, Math.ceil(Math.sqrt(items.length)));
+      const rows = Math.max(1, Math.ceil(items.length / cols));
+      const halfSpanX = ((cols - 1) * stepX) * 0.5;
+      const halfSpanY = ((rows - 1) * stepY) * 0.5;
+      const shearX = (layerOrderIdx % 2) * 44;
+      const shearY = (layerOrderIdx % 2) * 32;
+
+      items.forEach((item, idxInLayer) => {
+        const col = idxInLayer % cols;
+        const row = Math.floor(idxInLayer / cols);
+        const dx = Math.round(baseStartX + 260 + col * stepX - halfSpanX + shearX);
+        const dy = Math.round(baseStartY + 190 + row * stepY - halfSpanY + shearY);
+        const dz = forceTierZ
+          ? ((idxInLayer % 3) - 1) * 165
+          : resolveNodeLayerAltitudeZ(item.n, idxInLayer);
+        placedCoords.push({
+          key: nodeKey(item.n),
+          cleanId: cleanIdOf(item.n),
+          branchId: item.n.branch_id,
+          colGroup: layerNum,
+          dx,
+          dy,
+          dz,
+          pinOrder: layerNum * 100 + idxInLayer,
+        });
+      });
+    });
+
+    let minDx = Number.POSITIVE_INFINITY;
+    let minDy = Number.POSITIVE_INFINITY;
+    for (const c of placedCoords) {
+      minDx = Math.min(minDx, c.dx);
+      minDy = Math.min(minDy, c.dy);
+    }
+    for (const c of placedCoords) {
+      c.dx = Math.round(c.dx - minDx + baseStartX);
+      c.dy = Math.round(c.dy - minDy + baseStartY);
+    }
   } else {
     // `compact_matrix` (`GRID`): Left -> Right, Top -> Bottom Corridor Matrix
     // - Never reverses odd rows right-to-left (preserving canonical Left -> Right card flow within every row).

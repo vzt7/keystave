@@ -56,8 +56,8 @@ import {
   type BottomDockOpenState,
 } from "./hudModels.ts";
 import {
-  isVolumetric3DLayoutAlgo,
   isVolumetric3DViewPreset,
+  resolveEffectiveLayoutSolverAlgo,
   type AgentEnvironmentProbe,
   type ByokCatalogModel,
   type ByokProjectPolicyId,
@@ -148,6 +148,8 @@ export class WorkbenchState {
   // ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets & 2D <-> 3D Morph ──
   activeViewMode: "2d" | "3d" = "3d";
   activeViewPreset: ViewPresetId = "3d_iso";
+  lastTabletopViewPreset: ViewPresetId = "3d_iso";
+  lastVolumetricViewPreset: ViewPresetId = "3d_space_iso";
   modeMorph = 1.0;
 
   viewDimTransitionState: ViewDimensionTransitionState =
@@ -442,13 +444,17 @@ export {
 export const wb = new WorkbenchState();
 
 /**
- * Returns `true` when the active 3D scene uses true volumetric `(wx, wy, wz)` space
- * (either via a `3d_space_*` view preset or a `3d_*` volumetric layout algorithm).
+ * Returns `true` when the active 3D scene uses true volumetric `(wx, wy, wz)` space.
+ * Controlled solely by the active View Space (`3d_space_*` view preset) so View and Layout never conflict.
  */
 export function isVolumetric3DSceneActive(): boolean {
-  return (
-    wb.activeViewMode === "3d" &&
-    (isVolumetric3DViewPreset(wb.activeViewPreset) ||
-      isVolumetric3DLayoutAlgo(wb.activeLayoutAlgo))
-  );
+  return wb.activeViewMode === "3d" && isVolumetric3DViewPreset(wb.activeViewPreset);
+}
+
+/** Resolves the concrete spatial layout solver for the current (or specified) render dimension. */
+export function resolveActiveEffectiveLayoutAlgo(
+  mode: "2d" | "3d" = wb.activeViewMode,
+): LayoutAlgorithmId {
+  const volumetric = mode === "3d" && isVolumetric3DViewPreset(wb.activeViewPreset);
+  return resolveEffectiveLayoutSolverAlgo(wb.activeLayoutAlgo, volumetric);
 }

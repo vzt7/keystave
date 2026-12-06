@@ -17,6 +17,7 @@ import {
 } from "../canvas/sceneBounds.ts";
 import { nextCanvasThemeId } from "../canvas/theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "../canvas/viewDimension.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
@@ -24,8 +25,18 @@ import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
-import { wb } from "../core/state.ts";
-import { isVolumetric3DLayoutAlgo, type LayoutAlgorithmId, type ViewPresetId } from "../core/types.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
+import {
+  type CanvasSpaceMode,
+  isTabletop25DViewPreset,
+  isVolumetric3DLayoutAlgo,
+  isVolumetric3DViewPreset,
+  type LayoutAlgorithmId,
+  normalizeSemanticLayoutAlgo,
+  resolveCanvasSpaceMode,
+  SEMANTIC_LAYOUT_ALGORITHMS,
+  type ViewPresetId,
+} from "../core/types.ts";
 import { refreshAllCustomSelects } from "./customSelect.ts";
 import {
   getLayoutDisplayLabel,
@@ -179,7 +190,13 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
     activateBuiltinCanvasView({ persist: true });
   }
   const prevMode = wb.activeViewMode;
+  const prevVolumetric = isVolumetric3DSceneActive();
   wb.activeViewPreset = preset;
+  if (isTabletop25DViewPreset(preset)) {
+    wb.lastTabletopViewPreset = preset;
+  } else if (isVolumetric3DViewPreset(preset)) {
+    wb.lastVolumetricViewPreset = preset;
+  }
   if (preset === "2d_workflow") {
     wb.activeViewMode = "2d";
     if (typeof document !== "undefined") {
@@ -221,12 +238,40 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
     }
   }
 
+  const nextVolumetric = isVolumetric3DSceneActive();
+  const volumetricChanged = prevVolumetric !== nextVolumetric;
+
   if (prevMode !== wb.activeViewMode) {
     wb.pluginHost?.emitCameraDimensionChange(wb.activeViewMode);
     beginViewDimensionMorph(prevMode);
+    if (volumetricChanged && wb.SNAP && wb.SNAP.scene) {
+      scheduleWorkerLayoutAndRoutingSolve({
+        mode: wb.activeViewMode,
+        onSettled: () => {
+          if (wb.SNAP && wb.SNAP.scene) {
+            revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.78 });
+          }
+        },
+      });
+    }
+  } else if (volumetricChanged && wb.SNAP && wb.SNAP.scene) {
+    // Switching between 2.5D tabletop and 3D volumetric space automatically elevates/flattens
+    // the active semantic layout and smoothly frames the newly arranged scene.
+    const workerJob = scheduleWorkerLayoutAndRoutingSolve({
+      mode: wb.activeViewMode,
+      onSettled: () => {
+        if (wb.SNAP && wb.SNAP.scene) {
+          revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.78 });
+        }
+      },
+    });
+    if (!workerJob.scheduled) {
+      revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.78 });
+    }
   }
 
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.78);
+  wakeCanvasFrameLoop();
   saveCanvasViewportStateToStorage();
   syncUnifiedToolbarDropdownUi();
   refreshAllCustomSelects();
@@ -246,68 +291,48 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
   }
 }
 
+export const VIEW_SPACE_CYCLE_ORDER: readonly CanvasSpaceMode[] = ["2d", "2.5d", "3d"];
+
+/** Primary preset cycle order across the three orthogonal canvas spaces (2D -> 2.5D -> 3D). */
 export const VIEW_PRESET_CYCLE_ORDER: readonly ViewPresetId[] = [
   "2d_workflow",
   "3d_iso",
-  "3d_low",
-  "3d_west",
-  "3d_top",
   "3d_space_iso",
-  "3d_space_horizon",
-  "3d_space_zenith",
 ];
+
+/** Switches to one of the three orthogonal canvas spaces using its remembered camera angle preset. */
+export function applyViewSpaceMode(space: CanvasSpaceMode, announce = true): ViewPresetId {
+  const targetPreset: ViewPresetId =
+    space === "2d"
+      ? "2d_workflow"
+      : space === "3d"
+        ? wb.lastVolumetricViewPreset
+        : wb.lastTabletopViewPreset;
+  applyViewPreset(targetPreset, announce);
+  return targetPreset;
+}
 
 export function cycleViewPresetOrMode(): ViewPresetId {
   if (wb.activeCanvasViewId !== "builtin") {
     applyViewPreset(wb.activeViewPreset, true);
     return wb.activeViewPreset;
   }
-  const domOrder =
-    typeof document !== "undefined"
-      ? Array.from(
-          document.querySelectorAll<HTMLElement>("#view-mode-droplist-menu [data-view-preset]"),
-        )
-          .map((el) => el.getAttribute("data-view-preset") as ViewPresetId | null)
-          .filter(
-            (v): v is ViewPresetId =>
-              v === "2d_workflow" ||
-              v === "3d_iso" ||
-              v === "3d_low" ||
-              v === "3d_west" ||
-              v === "3d_top" ||
-              v === "3d_space_iso" ||
-              v === "3d_space_horizon" ||
-              v === "3d_space_zenith",
-          )
-      : [];
-  const order: readonly ViewPresetId[] =
-    domOrder.length >= 2 ? domOrder : VIEW_PRESET_CYCLE_ORDER;
-  const idx = order.indexOf(wb.activeViewPreset);
-  const nextPreset = order[(idx + 1) % order.length];
-  applyViewPreset(nextPreset, true);
-  return nextPreset;
+  const currentSpace = resolveCanvasSpaceMode(wb.activeViewPreset);
+  const idx = VIEW_SPACE_CYCLE_ORDER.indexOf(currentSpace);
+  const nextSpace = VIEW_SPACE_CYCLE_ORDER[(idx + 1) % VIEW_SPACE_CYCLE_ORDER.length]!;
+  return applyViewSpaceMode(nextSpace, true);
 }
 
 export function cycleSpatialLayoutAlgorithm(): LayoutAlgorithmId {
-  const coreOrder: LayoutAlgorithmId[] = [
-    "dag_layered",
-    "chronological",
-    "radial_hub",
-    "compact_matrix",
-  ];
-  const volumetricOrder: LayoutAlgorithmId[] = [
-    "3d_stratified",
-    "3d_force_galaxy",
-    "3d_chronos_helix",
-  ];
+  const coreOrder: LayoutAlgorithmId[] = [...SEMANTIC_LAYOUT_ALGORITHMS];
   const pluginOrder = wb.pluginHost ? Array.from(wb.pluginHost.slots.map("canvas.layout").keys()) : [];
   const order: LayoutAlgorithmId[] = [
     ...coreOrder,
-    ...pluginOrder.filter((id) => !coreOrder.includes(id) && !volumetricOrder.includes(id)),
-    ...volumetricOrder,
+    ...pluginOrder.filter((id) => !coreOrder.includes(id)),
   ];
-  const idx = order.indexOf(wb.activeLayoutAlgo);
-  const nextAlgo = order[(idx + 1) % order.length];
+  const normalizedCurrent = normalizeSemanticLayoutAlgo(wb.activeLayoutAlgo);
+  const idx = order.indexOf(normalizedCurrent);
+  const nextAlgo = order[(idx + 1) % order.length]!;
   setSpatialLayoutAlgorithm(nextAlgo, true);
   return nextAlgo;
 }
@@ -316,12 +341,16 @@ export function setSpatialLayoutAlgorithm(
   algo: LayoutAlgorithmId,
   announce = true,
 ): { switched: boolean; resetPositions: boolean; activeAlgo: LayoutAlgorithmId } {
-  const isReclickActive = algo === wb.activeLayoutAlgo;
-  wb.activeLayoutAlgo = algo;
-  if (announce && isVolumetric3DLayoutAlgo(algo) && wb.activeViewMode === "2d") {
-    applyViewPreset("3d_space_iso", false);
+  const requestedVolumetricLegacy = isVolumetric3DLayoutAlgo(algo);
+  const normalizedAlgo = requestedVolumetricLegacy ? normalizeSemanticLayoutAlgo(algo) : algo;
+  const isReclickActive =
+    normalizedAlgo === wb.activeLayoutAlgo && (!requestedVolumetricLegacy || isVolumetric3DSceneActive());
+  wb.activeLayoutAlgo = normalizedAlgo;
+  if (requestedVolumetricLegacy && !isVolumetric3DSceneActive()) {
+    applyViewPreset(wb.lastVolumetricViewPreset, false);
   }
-  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: algo });
+  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: normalizedAlgo });
+  wakeCanvasFrameLoop();
 
   // Clicking the already-selected layout option resets custom dragged node/territory positions
   if (isReclickActive) {
@@ -341,7 +370,6 @@ export function setSpatialLayoutAlgorithm(
   if (wb.SNAP && wb.SNAP.scene) {
     const workerJob = scheduleWorkerLayoutAndRoutingSolve({
       mode: wb.activeViewMode,
-      algo,
       onSettled: () => {
         if (wb.SNAP && wb.SNAP.scene) {
           revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.75 });
@@ -365,7 +393,7 @@ export function setSpatialLayoutAlgorithm(
     syncUnifiedToolbarDropdownUi();
     refreshAllCustomSelects();
     if (announce) {
-      showToast(getLayoutDisplayLabel(algo), "LAYOUT");
+      showToast(getLayoutDisplayLabel(normalizedAlgo), "LAYOUT");
     }
   }
   return { switched: true, resetPositions: false, activeAlgo: wb.activeLayoutAlgo };

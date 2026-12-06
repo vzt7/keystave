@@ -2,7 +2,13 @@
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
-import { isBuiltinLayoutAlgo, isVolumetric3DLayoutAlgo, isVolumetric3DViewPreset } from "../core/types.ts";
+import {
+  isBuiltinLayoutAlgo,
+  isTabletop25DViewPreset,
+  isVolumetric3DLayoutAlgo,
+  isVolumetric3DViewPreset,
+  normalizeSemanticLayoutAlgo,
+} from "../core/types.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
 import { liveSandboxSceneReach3D } from "./sandboxProjection.ts";
@@ -91,20 +97,30 @@ export function applyPersistedCanvasViewportState(
   wb.dimensionMorphPlan = null;
   if (
     state.viewPreset === "2d_workflow" ||
-    state.viewPreset === "3d_iso" ||
-    state.viewPreset === "3d_low" ||
-    state.viewPreset === "3d_west" ||
-    state.viewPreset === "3d_top" ||
+    isTabletop25DViewPreset(state.viewPreset ?? "") ||
     isVolumetric3DViewPreset(state.viewPreset ?? "")
   ) {
     wb.activeViewPreset = state.viewPreset!;
+    if (isTabletop25DViewPreset(wb.activeViewPreset)) {
+      wb.lastTabletopViewPreset = wb.activeViewPreset;
+    } else if (isVolumetric3DViewPreset(wb.activeViewPreset)) {
+      wb.lastVolumetricViewPreset = wb.activeViewPreset;
+    }
   }
   if (state.layoutAlgo) {
     if (
       isBuiltinLayoutAlgo(state.layoutAlgo) ||
       Boolean(wb.pluginHost?.slots.map("canvas.layout").has(state.layoutAlgo))
     ) {
-      wb.activeLayoutAlgo = state.layoutAlgo;
+      // Seamless migration for legacy saved volumetric layout IDs (`3d_stratified` etc.)
+      if (isVolumetric3DLayoutAlgo(state.layoutAlgo)) {
+        wb.activeLayoutAlgo = normalizeSemanticLayoutAlgo(state.layoutAlgo);
+        if (wb.activeViewMode === "3d" && !isVolumetric3DViewPreset(wb.activeViewPreset)) {
+          wb.activeViewPreset = wb.lastVolumetricViewPreset;
+        }
+      } else {
+        wb.activeLayoutAlgo = state.layoutAlgo;
+      }
       wb.pendingPersistedPluginLayoutAlgo = null;
     } else {
       wb.pendingPersistedPluginLayoutAlgo = state.layoutAlgo;
@@ -125,8 +141,7 @@ export function applyPersistedCanvasViewportState(
       }
     }
   }
-  const allowVolPitch =
-    isVolumetric3DViewPreset(wb.activeViewPreset) || isVolumetric3DLayoutAlgo(wb.activeLayoutAlgo);
+  const allowVolPitch = isVolumetric3DSceneActive();
   if (typeof state.cameraPitch === "number" && Number.isFinite(state.cameraPitch)) {
     const clampedPitch = Math.max(
       allowVolPitch ? -0.45 : 0.38,

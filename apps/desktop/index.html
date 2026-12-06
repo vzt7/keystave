@@ -131,7 +131,7 @@
             </button>
           </div>
           <div class="pane-tab-group">
-            <!-- Item 1A: Unified Spatial Layout Button (Click to cycle layout, Hover for Droplist; clicking active layout resets custom positions) -->
+            <!-- Item 1A: Unified Spatial Layout Button (4 orthogonal semantic layouts; auto-elevated in 3D space) -->
             <div class="ks-toolbar-dropdown" id="layout-dropdown-wrap" data-active-reclick="reset-positions">
               <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" title="Click to cycle layout algorithm · Hover to open droplist">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_grid_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="13.5" rx="1.5"/><rect width="7" height="7" x="3.5" y="13.5" rx="1.5"/></svg>
@@ -140,80 +140,60 @@
               <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu" data-active-reclick="reset-positions">
                 <div class="ks-droplist-header" data-i18n="settings.layoutLabel">默认排布方式</div>
                 <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered" data-reclick-action="reset-positions">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.dag">逻辑层级排列</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span class="ks-layout-item-label" data-i18n="layout.dag">逻辑层级排列</span></span>
                   <span class="ks-droplist-tag">DAG</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="chronological" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.chrono">时间先后排列</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span class="ks-layout-item-label" data-i18n="layout.chrono">时间先后排列</span></span>
                   <span class="ks-droplist-tag">TIME</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.radial">核心主题聚合</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span class="ks-layout-item-label" data-i18n="layout.radial">核心主题聚合</span></span>
                   <span class="ks-droplist-tag">HUB</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.matrix">紧凑网格平铺</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span class="ks-layout-item-label" data-i18n="layout.matrix">紧凑网格平铺</span></span>
                   <span class="ks-droplist-tag">GRID</span>
-                </button>
-                <div class="ks-droplist-divider"></div>
-                <button type="button" class="ks-droplist-item" data-layout-opt="3d_stratified" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.3dStratified">三维五层星塔</span></span>
-                  <span class="ks-droplist-tag">3D·TOWER</span>
-                </button>
-                <button type="button" class="ks-droplist-item" data-layout-opt="3d_force_galaxy" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.3dGalaxy">三维引力星系</span></span>
-                  <span class="ks-droplist-tag">3D·GALAXY</span>
-                </button>
-                <button type="button" class="ks-droplist-item" data-layout-opt="3d_chronos_helix" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.3dHelix">三维时空螺旋</span></span>
-                  <span class="ks-droplist-tag">3D·HELIX</span>
                 </button>
               </div>
             </div>
 
-            <!-- Item 1B: Unified 2D / 3D / Viewport Camera Switcher Button (Click to switch 2D/3D/View, Hover for Droplist) -->
+            <!-- Item 1B: Unified 2D / 2.5D / 3D Space Switcher + Compact Camera Angle Presets -->
             <div class="ks-toolbar-dropdown" id="view-mode-dropdown-wrap">
-              <button type="button" class="ks-toolbar-trigger-btn" id="view-mode-cycle-btn" title="Click to switch 2D/3D/View · Hover to choose mode or camera angle">
+              <button type="button" class="ks-toolbar-trigger-btn" id="view-mode-cycle-btn" title="Click to switch 2D / 2.5D / 3D space · Hover for space & camera presets">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/></svg>
-                <span class="ks-trigger-label" id="view-mode-trigger-label" data-i18n="canvas.mode3d">立体视图</span>
-                <span class="ks-trigger-badge" id="view-mode-angle-badge">2.5D Iso</span>
+                <span class="ks-trigger-label" id="view-mode-trigger-label" data-i18n="canvas.mode25d">2.5D 沙盘</span>
+                <span class="ks-trigger-badge" id="view-mode-angle-badge">标准</span>
               </button>
               <div class="ks-toolbar-droplist" id="view-mode-droplist-menu" role="menu">
-                <div class="ks-droplist-header" data-i18n="view.menuHeader">视图模式与观察角度</div>
-                <button type="button" class="ks-droplist-item" data-view-preset="2d_workflow">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt2d">平面流程图 (2D)</span></span>
+                <div class="ks-droplist-header" data-i18n="view.menuHeader">画布空间视图</div>
+                <button type="button" class="ks-droplist-item" data-view-space="2d" data-view-preset="2d_workflow">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.space2d">平面流程图</span></span>
                   <span class="ks-droplist-tag">2D</span>
                 </button>
-                <div class="ks-droplist-divider"></div>
-                <button type="button" class="ks-droplist-item active" data-view-preset="3d_iso">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dIso">立体视图 · 标准视角</span></span>
-                  <span class="ks-droplist-tag">2.5D Iso</span>
+                <button type="button" class="ks-droplist-item active" data-view-space="2.5d">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.space25d">立体沙盘</span></span>
+                  <span class="ks-droplist-tag">2.5D</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-view-preset="3d_low">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dLow">立体视图 · 平视近景</span></span>
-                  <span class="ks-droplist-tag">Low 33°</span>
+                <button type="button" class="ks-droplist-item" data-view-space="3d">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.space3d">全维空间</span></span>
+                  <span class="ks-droplist-tag">3D</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-view-preset="3d_west">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dWest">立体视图 · 侧面纵览</span></span>
-                  <span class="ks-droplist-tag">West -18°</span>
-                </button>
-                <button type="button" class="ks-droplist-item" data-view-preset="3d_top">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dTop">立体视图 · 全局俯视</span></span>
-                  <span class="ks-droplist-tag">Top 50°</span>
-                </button>
-                <div class="ks-droplist-divider"></div>
-                <button type="button" class="ks-droplist-item" data-view-preset="3d_space_iso">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dSpaceIso">3D 全维空间 · 全景星图</span></span>
-                  <span class="ks-droplist-tag">3D Space</span>
-                </button>
-                <button type="button" class="ks-droplist-item" data-view-preset="3d_space_horizon">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dSpaceHorizon">3D 全维空间 · 水平仰望</span></span>
-                  <span class="ks-droplist-tag">Horizon 14°</span>
-                </button>
-                <button type="button" class="ks-droplist-item" data-view-preset="3d_space_zenith">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dSpaceZenith">3D 全维空间 · 穹顶俯瞰</span></span>
-                  <span class="ks-droplist-tag">Zenith 72°</span>
-                </button>
+                <div class="ks-droplist-angle-section" id="view-mode-angle-section">
+                  <div class="ks-droplist-divider"></div>
+                  <div class="ks-droplist-angle-header" data-i18n="view.angleHeader">观察机位</div>
+                  <div class="ks-droplist-angle-seg" id="view-mode-angle-group-25d" role="group">
+                    <button type="button" class="ks-droplist-angle-btn active" data-view-preset="3d_iso" data-i18n="view.angleIso">标准</button>
+                    <button type="button" class="ks-droplist-angle-btn" data-view-preset="3d_low" data-i18n="view.angleLow">平视</button>
+                    <button type="button" class="ks-droplist-angle-btn" data-view-preset="3d_west" data-i18n="view.angleWest">侧面</button>
+                    <button type="button" class="ks-droplist-angle-btn" data-view-preset="3d_top" data-i18n="view.angleTop">俯视</button>
+                  </div>
+                  <div class="ks-droplist-angle-seg" id="view-mode-angle-group-3d" role="group" hidden>
+                    <button type="button" class="ks-droplist-angle-btn" data-view-preset="3d_space_iso" data-i18n="view.angleStar">全景</button>
+                    <button type="button" class="ks-droplist-angle-btn" data-view-preset="3d_space_horizon" data-i18n="view.angleHorizon">仰望</button>
+                    <button type="button" class="ks-droplist-angle-btn" data-view-preset="3d_space_zenith" data-i18n="view.angleZenith">穹顶</button>
+                  </div>
+                </div>
                 <div class="ks-droplist-custom" id="view-mode-droplist-plugins" hidden></div>
               </div>
             </div>

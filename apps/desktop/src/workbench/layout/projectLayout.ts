@@ -1,11 +1,13 @@
 // Project-wide spatial layout (territories + nodes), cached per snapshot, with interpolation.
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
-import { wb } from "../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
   type EdgeCurveLayout,
   isBuiltinLayoutAlgo,
+  isVolumetric3DLayoutAlgo,
   type LayoutAlgorithmId,
   type NodeSpatialLayout,
+  resolveEffectiveLayoutSolverAlgo,
   type VaultFileEntry,
 } from "../core/types.ts";
 import { getTerritoryPaddingConfig } from "./layoutGeometry.ts";
@@ -706,6 +708,74 @@ export function solveCanonicalSpatialLayoutCore(params: {
       });
       cursorX += Math.round(bnd.width * 0.78 + interGapX);
     });
+  } else if (algo === "3d_lattice") {
+    // ── Volumetric 3D Inter-Territory Layout 4: 3D Stratified Lattice (`3d_lattice`) ──
+    // - Arranges Case blocks on an orderly orthogonal XY grid with crisp Z-tier staging (`-140 / 0 / +140`),
+    //   and crowns Principle blocks above the lattice (`originZ = +240`).
+    const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
+    const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
+    const gridCols = caseFiles.length <= 1 ? 1 : caseFiles.length <= 5 ? 2 : 3;
+    const gridRows = Math.max(1, Math.ceil(caseFiles.length / gridCols));
+    const colWidths = new Array<number>(gridCols).fill(0);
+    const rowHeights = new Array<number>(gridRows).fill(0);
+
+    caseFiles.forEach((vf, idx) => {
+      const col = idx % gridCols;
+      const row = Math.floor(idx / gridCols);
+      const bnd = territoryBounds.get(vf.id)!;
+      colWidths[col] = Math.max(colWidths[col], bnd.width);
+      rowHeights[row] = Math.max(rowHeights[row], bnd.height);
+    });
+
+    const colLeftX = new Array<number>(gridCols).fill(0);
+    for (let c = 1; c < gridCols; c++) {
+      colLeftX[c] = colLeftX[c - 1] + colWidths[c - 1] + interGapX;
+    }
+    const rowTopY = new Array<number>(gridRows).fill(0);
+    for (let r = 1; r < gridRows; r++) {
+      rowTopY[r] = rowTopY[r - 1] + rowHeights[r - 1] + interGapY;
+    }
+
+    let gridCenterX = 520;
+    let gridCenterY = 320;
+    if (caseFiles.length > 0) {
+      const totalGridW = colLeftX[gridCols - 1] + colWidths[gridCols - 1];
+      const totalGridH = rowTopY[gridRows - 1] + rowHeights[gridRows - 1];
+      gridCenterX = Math.round(totalGridW * 0.5);
+      gridCenterY = Math.round(totalGridH * 0.5);
+    }
+
+    caseFiles.forEach((vf, idx) => {
+      const col = idx % gridCols;
+      const row = Math.floor(idx / gridCols);
+      const bnd = territoryBounds.get(vf.id)!;
+      const cellCenterOffsetX = Math.max(0, Math.round((colWidths[col] - bnd.width) * 0.5));
+      const zTier = caseFiles.length <= 1 ? 0 : (((col + row) % 3) - 1) * 140;
+      placedTerritories.push({
+        vf,
+        id: vf.id,
+        originX: Math.round(colLeftX[col] + cellCenterOffsetX - bnd.localMinX),
+        originY: Math.round(rowTopY[row] - bnd.localMinY),
+        originZ: zTier,
+        bounds: bnd,
+      });
+    });
+
+    principleFiles.forEach((pf, idx) => {
+      const bnd = territoryBounds.get(pf.id)!;
+      const shiftX =
+        principleFiles.length <= 1
+          ? 0
+          : (idx - (principleFiles.length - 1) * 0.5) * (bnd.width + interGapX);
+      placedTerritories.push({
+        vf: pf,
+        id: pf.id,
+        originX: Math.round(gridCenterX + shiftX - (bnd.localMinX + bnd.width * 0.5)),
+        originY: Math.round(gridCenterY - (bnd.localMinY + bnd.height * 0.5)),
+        originZ: 240 + idx * 70,
+        bounds: bnd,
+      });
+    });
   } else {
     // `compact_matrix`: Left -> Right, Top -> Bottom Bento Matrix with balanced column centering
     const gridCols = populatedFiles.length <= 1 ? 1 : populatedFiles.length <= 5 ? 2 : 3;
@@ -798,6 +868,7 @@ function materializeSpatialLayoutFromCacheEntry(
 export function computeProjectSpatialLayout(options?: {
   mode?: "2d" | "3d";
   algo?: LayoutAlgorithmId;
+  volumetric?: boolean;
   vaultFiles?: VaultFileEntry[];
   sceneNodes?: NodeSpatialLayout[];
   sceneEdges?: EdgeCurveLayout[];
@@ -809,7 +880,15 @@ export function computeProjectSpatialLayout(options?: {
   orderedBranchIds?: ReadonlyArray<string>;
 }): ProjectSpatialLayoutResult {
   const mode = options?.mode ?? wb.activeViewMode;
-  const algo = options?.algo ?? wb.activeLayoutAlgo;
+  const requestedAlgo = options?.algo ?? wb.activeLayoutAlgo;
+  const isVolumetric =
+    options?.volumetric ??
+    (mode === "3d" &&
+      (isVolumetric3DLayoutAlgo(requestedAlgo) ||
+        (options?.algo === undefined && isVolumetric3DSceneActive())));
+  const algo = isVolumetric3DLayoutAlgo(requestedAlgo)
+    ? requestedAlgo
+    : resolveEffectiveLayoutSolverAlgo(requestedAlgo, mode === "3d" && isVolumetric);
   const vaultFiles = options?.vaultFiles ?? wb.SNAP?.vault_files ?? [];
   const rawSceneNodes = options?.sceneNodes ?? wb.SNAP?.scene?.nodes ?? [];
   const rawSceneEdges = options?.sceneEdges ?? wb.SNAP?.scene?.edges ?? [];

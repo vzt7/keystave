@@ -46,6 +46,8 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "nodeTemporalStateMap",
     "activeViewMode",
     "activeViewPreset",
+    "lastTabletopViewPreset",
+    "lastVolumetricViewPreset",
     "modeMorph",
     "viewDimTransitionState",
     "dimensionMorphPlan",

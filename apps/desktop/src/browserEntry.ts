@@ -383,6 +383,10 @@ export { isVolumetric3DSceneActive };
 export {
   isVolumetric3DLayoutAlgo,
   isVolumetric3DViewPreset,
+  normalizeSemanticLayoutAlgo,
+  resolveCanvasSpaceMode,
+  resolveEffectiveLayoutSolverAlgo,
+  SEMANTIC_LAYOUT_ALGORITHMS,
   type ByokProjectPolicyId,
   type ByokScopeViewId,
   type CanvasDocScopeMode,
@@ -608,12 +612,14 @@ export {
 export { getLayoutDisplayLabel } from "./workbench/toolbar/toolbarUi.ts";
 export {
   applyViewPreset,
+  applyViewSpaceMode,
   applyVisualTheme,
   cycleSpatialLayoutAlgorithm,
   cycleViewPresetOrMode,
   cycleVisualTheme,
   setSpatialLayoutAlgorithm,
   VIEW_PRESET_CYCLE_ORDER,
+  VIEW_SPACE_CYCLE_ORDER,
 } from "./workbench/toolbar/viewControls.ts";
 export {
   buildMcpClientSnippet,

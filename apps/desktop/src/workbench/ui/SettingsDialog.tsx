@@ -42,9 +42,6 @@ const BUILTIN_LAYOUT_OPTIONS: ReadonlyArray<{ value: LayoutAlgorithmId; labelKey
   { value: "chronological", labelKey: "layout.chrono" },
   { value: "radial_hub", labelKey: "layout.radial" },
   { value: "compact_matrix", labelKey: "layout.matrix" },
-  { value: "3d_stratified", labelKey: "layout.3dStratified" },
-  { value: "3d_force_galaxy", labelKey: "layout.3dGalaxy" },
-  { value: "3d_chronos_helix", labelKey: "layout.3dHelix" },
 ];
 
 const EDGE_INTENSITY_OPTIONS: ReadonlyArray<{ value: EdgeIntensityMode; labelKey: string }> = [

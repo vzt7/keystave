@@ -322,6 +322,66 @@
     padding: 1px 5px;
     border-radius: 4px;
   }
+  .ks-droplist-angle-section {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 2px 2px 2px;
+  }
+  .ks-droplist-angle-section[hidden] {
+    display: none;
+  }
+  .ks-droplist-angle-header {
+    font-size: var(--fs-2xs);
+    font-family: var(--font-mono);
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 6px 1px 6px;
+  }
+  .ks-droplist-angle-seg {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .ks-droplist-angle-seg[hidden] {
+    display: none;
+  }
+  .ks-droplist-angle-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 4.5px 6px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-family: var(--font-sans);
+    font-weight: 500;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background 0.14s ease,
+      color 0.14s ease,
+      border-color 0.14s ease;
+  }
+  .ks-droplist-angle-btn:hover {
+    background: #181820;
+    color: var(--text-primary);
+  }
+  .ks-droplist-angle-btn.active {
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #faf9f5;
+    font-weight: 600;
+  }
   /* Vault canvas theme rows, added at runtime; laid out as direct items of the droplist. */
   .ks-droplist-custom {
     display: contents;

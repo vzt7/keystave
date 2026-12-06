@@ -3,12 +3,14 @@ export type {
   OffscreenCanvasSpikeReport,
   OffscreenCanvasWorkerProbePayload,
 } from "./offscreenSpike.ts";
-import { wb } from "../../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import {
   type EdgeCurveLayout,
   isBuiltinLayoutAlgo,
+  isVolumetric3DLayoutAlgo,
   type LayoutAlgorithmId,
   type NodeSpatialLayout,
+  resolveEffectiveLayoutSolverAlgo,
   type VaultFileEntry,
 } from "../../core/types.ts";
 import { getOrderedWhatIfBranchIds } from "../../dock/whatIfModel.ts";
@@ -260,7 +262,10 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
   promise: Promise<WorkerLayoutAndRouteJobResult | null>;
 } {
   const mode = options?.mode ?? wb.activeViewMode;
-  const algo = options?.algo ?? wb.activeLayoutAlgo;
+  const requestedAlgo = options?.algo ?? wb.activeLayoutAlgo;
+  const algo = isVolumetric3DLayoutAlgo(requestedAlgo)
+    ? requestedAlgo
+    : resolveEffectiveLayoutSolverAlgo(requestedAlgo, mode === "3d" && isVolumetric3DSceneActive());
   const vaultFiles = options?.vaultFiles ?? wb.SNAP?.vault_files ?? [];
   const rawSceneNodes = options?.sceneNodes ?? wb.SNAP?.scene?.nodes ?? [];
   const rawSceneEdges = options?.sceneEdges ?? wb.SNAP?.scene?.edges ?? [];

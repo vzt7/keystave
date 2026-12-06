@@ -14,7 +14,7 @@ import {
 } from "../../diffAndWhatIf.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
-import { wb } from "../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type {
   CanvasDocScopeMode,
   EdgeCurveLayout,
@@ -244,6 +244,7 @@ export function computeSceneStaticKey(
     : `${snap.scene.nodes.length}:${snap.scene.edges.length}:${snap.vault_files.length}:${snap.overview?.recent_mutations?.length ?? 0}`;
   const scope = opts?.canvasScope ?? wb.canvasScope;
   const algo = opts?.layoutAlgo ?? wb.activeLayoutAlgo;
+  const volumetricTag = isVolumetric3DSceneActive() ? "vol3d" : "planar";
   const pad = opts?.territoryPadding ?? wb.activeTerritoryPadding;
   const showAllWi = opts?.showAllWhatIf ?? wb.showAllWhatIfBranches;
   const breadcrumb = opts?.breadcrumbCaseId ?? wb.sourceReturnBreadcrumb?.caseId ?? "";
@@ -260,6 +261,7 @@ export function computeSceneStaticKey(
     scope,
     breadcrumb,
     algo,
+    volumetricTag,
     pad,
     `${wiCount}:${branchCount}`,
     computeCustomOffsetsSignature(),

@@ -55,9 +55,12 @@ export function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
   menuEl.setAttribute("data-has-hover-pill", "true");
 
   const handleHover = (ev: Event) => {
-    const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(itemSelector);
+    const rawTarget = ev.target as HTMLElement | null;
+    const target = rawTarget?.closest<HTMLElement>(itemSelector);
     if (target && menuEl.contains(target)) {
       glideMenuHoverPillToItem(menuEl, target);
+    } else if (rawTarget?.closest(".ks-droplist-angle-section")) {
+      glideMenuHoverPillToItem(menuEl, null);
     }
   };
 

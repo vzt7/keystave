@@ -11,6 +11,7 @@ import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type {
   CanvasDocScopeMode,
+  CanvasSpaceMode,
   LayoutAlgorithmId,
   ViewPresetId,
 } from "../core/types.ts";
@@ -22,6 +23,7 @@ import { refreshAllCustomSelects } from "./customSelect.ts";
 import { getLayoutDisplayLabel } from "./toolbarUi.ts";
 import {
   applyViewPreset,
+  applyViewSpaceMode,
   applyVisualTheme,
   cycleSpatialLayoutAlgorithm,
   cycleViewPresetOrMode,
@@ -64,7 +66,7 @@ export function wireToolbarControls(): void {
       };
     });
 
-  // Item 1 (New): Unified 2D/3D/Viewport Switch Button (Hover opens Droplist, Click directly switches)
+  // Item 1 (New): Unified 2D / 2.5D / 3D Space & Camera Angle Switcher
   const viewModeCycleBtn = document.getElementById("view-mode-cycle-btn");
   if (viewModeCycleBtn) {
     viewModeCycleBtn.onclick = (ev) => {
@@ -73,7 +75,18 @@ export function wireToolbarControls(): void {
     };
   }
   document
-    .querySelectorAll<HTMLButtonElement>("#view-mode-droplist-menu [data-view-preset]")
+    .querySelectorAll<HTMLButtonElement>("#view-mode-droplist-menu [data-view-space]")
+    .forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const space = btn.getAttribute("data-view-space") as CanvasSpaceMode | null;
+        if (space === "2d" || space === "2.5d" || space === "3d") {
+          applyViewSpaceMode(space, true);
+        }
+      };
+    });
+  document
+    .querySelectorAll<HTMLButtonElement>("#view-mode-droplist-menu [data-view-preset]:not([data-view-space])")
     .forEach((btn) => {
       btn.onclick = (ev) => {
         ev.stopPropagation();

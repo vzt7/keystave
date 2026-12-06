@@ -1,7 +1,7 @@
 // User-dragged node and territory offsets: persistence, keys and header hit-testing.
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { wb } from "../core/state.ts";
+import { resolveActiveEffectiveLayoutAlgo, wb } from "../core/state.ts";
 
 // ── Item 4: Free Node & Territory Dragging + Automatic Persistence of Custom Layout Positions ──
 const CUSTOM_POS_STORAGE_KEY = "keystave_custom_node_positions_v1";
@@ -66,12 +66,14 @@ export function getCustomNodePosKey(
   mode: "2d" | "3d",
 ): string {
   const projId = wb.SNAP?.active_project_id ?? "default";
-  return `${projId}::${wb.activeLayoutAlgo}::${mode}::${cleanNodeId}::${branchId}`;
+  const effectiveAlgo = resolveActiveEffectiveLayoutAlgo(mode);
+  return `${projId}::${effectiveAlgo}::${mode}::${cleanNodeId}::${branchId}`;
 }
 
 export function getCustomTerritoryOffsetKey(caseId: string, mode: "2d" | "3d"): string {
   const projId = wb.SNAP?.active_project_id ?? "default";
-  return `${projId}::${wb.activeLayoutAlgo}::${mode}::${caseId}`;
+  const effectiveAlgo = resolveActiveEffectiveLayoutAlgo(mode);
+  return `${projId}::${effectiveAlgo}::${mode}::${caseId}`;
 }
 
 export interface TerritoryDragSnapshot {
@@ -271,7 +273,8 @@ export function hitTestSwimlaneHeaderBox(
 
 export function hasCustomDraggedPositionsForActiveLayout(): boolean {
   const projId = wb.SNAP?.active_project_id ?? "default";
-  const prefix = `${projId}::${wb.activeLayoutAlgo}::`;
+  const effectiveAlgo = resolveActiveEffectiveLayoutAlgo(wb.activeViewMode);
+  const prefix = `${projId}::${effectiveAlgo}::`;
   for (const key of wb.customNodePosMap.keys()) {
     if (key.startsWith(prefix)) return true;
   }
@@ -283,7 +286,8 @@ export function hasCustomDraggedPositionsForActiveLayout(): boolean {
 
 export function resetCustomDraggedPositions(announce = true) {
   const projId = wb.SNAP?.active_project_id ?? "default";
-  const prefix = `${projId}::${wb.activeLayoutAlgo}::`;
+  const effectiveAlgo = resolveActiveEffectiveLayoutAlgo(wb.activeViewMode);
+  const prefix = `${projId}::${effectiveAlgo}::`;
   for (const key of Array.from(wb.customNodePosMap.keys())) {
     if (key.startsWith(prefix)) {
       wb.customNodePosMap.delete(key);

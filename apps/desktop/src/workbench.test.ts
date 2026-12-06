@@ -2501,18 +2501,19 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(restoredProjA.layoutAlgo, "radial_hub");
   assert.equal(loadCanvasViewportStateFromStorage("proj-orion-lore")?.zoom, 0.68);
 
-  // (i) View Preset Cycle Order (`cycleViewPresetOrMode`):
-  //     - Cycles strictly in the top-to-bottom droplist order: `2d_workflow -> 3d_iso -> 3d_low -> 3d_west -> 3d_top -> 3d_space_iso -> 3d_space_horizon -> 3d_space_zenith -> 2d_workflow`
+  // (i) Orthogonal 3-Space Cycle (`cycleViewPresetOrMode`: 2D -> 2.5D -> 3D) & Compact Angle Presets:
+  //     - Clicking the view trigger cycles cleanly across the 3 orthogonal spaces while remembering the user's
+  //       preferred camera angle per space; all 8 camera presets remain accessible in `#view-mode-droplist-menu`.
   assert.deepEqual(VIEW_PRESET_CYCLE_ORDER, [
     "2d_workflow",
     "3d_iso",
-    "3d_low",
-    "3d_west",
-    "3d_top",
     "3d_space_iso",
-    "3d_space_horizon",
-    "3d_space_zenith",
   ]);
+  const droplistSpaceMatches = Array.from(
+    hudHtml.matchAll(/data-view-space="([^"]+)"/g),
+    (m) => m[1],
+  );
+  assert.deepEqual(droplistSpaceMatches, ["2d", "2.5d", "3d"]);
   const droplistPresetMatches = Array.from(
     hudHtml.matchAll(/data-view-preset="([^"]+)"/g),
     (m) => m[1],
@@ -2527,21 +2528,71 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     "3d_space_horizon",
     "3d_space_zenith",
   ]);
+  // Layout droplist exposes the 4 orthogonal semantic layouts (auto-elevating in 3D space)
+  const droplistLayoutMatches = Array.from(
+    hudHtml.matchAll(/data-layout-opt="([^"]+)"/g),
+    (m) => m[1],
+  );
+  assert.deepEqual(droplistLayoutMatches, [
+    "dag_layered",
+    "chronological",
+    "radial_hub",
+    "compact_matrix",
+  ]);
+
+  applyViewPreset("3d_iso", false);
+  applyViewPreset("3d_space_iso", false);
   applyViewPreset("2d_workflow", false);
   assert.equal(getCurrentSettledCanvasViewportState().viewPreset, "2d_workflow");
+  assert.equal(isVolumetric3DSceneActive(), false);
   assert.equal(cycleViewPresetOrMode(), "3d_iso");
-  assert.equal(cycleViewPresetOrMode(), "3d_low");
-  assert.equal(cycleViewPresetOrMode(), "3d_west");
-  assert.equal(cycleViewPresetOrMode(), "3d_top");
+  assert.equal(isVolumetric3DSceneActive(), false);
+  // Picking a custom 2.5D camera angle is remembered when cycling back to 2.5D
+  applyViewPreset("3d_west", false);
   assert.equal(cycleViewPresetOrMode(), "3d_space_iso");
   assert.equal(isVolumetric3DViewPreset("3d_space_iso"), true);
   assert.equal(isVolumetric3DSceneActive(), true);
-  assert.equal(cycleViewPresetOrMode(), "3d_space_horizon");
-  assert.equal(cycleViewPresetOrMode(), "3d_space_zenith");
+  applyViewPreset("3d_space_horizon", false);
   assert.equal(cycleViewPresetOrMode(), "2d_workflow");
+  assert.equal(cycleViewPresetOrMode(), "3d_west");
+  assert.equal(cycleViewPresetOrMode(), "3d_space_horizon");
+  // Restore default presets before remaining assertions
+  applyViewPreset("3d_space_iso", false);
+  applyViewPreset("3d_iso", false);
 
-  // (i.2) Volumetric 3D Layouts (`3d_stratified`, `3d_force_galaxy`, `3d_chronos_helix`) & 3D Camera / Ray-AABB Slab Math:
-  const volumetricAlgos = ["3d_stratified", "3d_force_galaxy", "3d_chronos_helix"] as const;
+  // (i.1) Strict View/Layout orthogonality: returning to 2.5D or 2D never gets stuck in volumetric 3D,
+  //       and semantic layouts automatically elevate in 3D space without altering the active View Space.
+  setSpatialLayoutAlgorithm("dag_layered", false);
+  applyViewPreset("3d_space_iso", false);
+  assert.equal(isVolumetric3DSceneActive(), true);
+  assert.equal(wb.activeLayoutAlgo, "dag_layered");
+  // Returning to 2.5D immediately disables volumetric 3D (restoring plinths)
+  applyViewPreset("3d_iso", false);
+  assert.equal(isVolumetric3DSceneActive(), false);
+  assert.equal(wb.activeLayoutAlgo, "dag_layered");
+  // Legacy volumetric algo ID passed via persisted state migrates cleanly to semantic algo + 3D space
+  applyPersistedCanvasViewportState({
+    viewMode: "3d",
+    viewPreset: "3d_iso",
+    layoutAlgo: "3d_force_galaxy",
+  });
+  assert.equal(wb.activeLayoutAlgo, "radial_hub");
+  assert.equal(isVolumetric3DSceneActive(), true);
+  setSpatialLayoutAlgorithm("dag_layered", false);
+  // Leave viewport settled in 2D before (j) tests the 2D -> 3D dimension morph
+  applyPersistedCanvasViewportState({
+    viewMode: "2d",
+    viewPreset: "2d_workflow",
+    layoutAlgo: "dag_layered",
+  });
+
+  // (i.2) Volumetric 3D Solvers (`3d_stratified`, `3d_force_galaxy`, `3d_chronos_helix`, `3d_lattice`) & 3D Camera Math:
+  const volumetricAlgos = [
+    "3d_stratified",
+    "3d_force_galaxy",
+    "3d_chronos_helix",
+    "3d_lattice",
+  ] as const;
   for (const volAlgo of volumetricAlgos) {
     assert.equal(isVolumetric3DLayoutAlgo(volAlgo), true);
     const volRes = computeProjectSpatialLayout({

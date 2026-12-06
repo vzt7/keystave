@@ -204,35 +204,83 @@ export interface RuntimeSnapshot {
 // ── Comprehensive Multi-Language (i18n) System (`zh` ⇄ `en`) ──
 export type LangCode = "zh" | "en";
 
-export type LayoutAlgorithmId =
+export type SemanticLayoutAlgorithmId =
   | "dag_layered"
   | "chronological"
   | "radial_hub"
-  | "compact_matrix"
+  | "compact_matrix";
+
+export type VolumetricLayoutAlgorithmId =
   | "3d_stratified"
   | "3d_force_galaxy"
   | "3d_chronos_helix"
+  | "3d_lattice";
+
+export type LayoutAlgorithmId =
+  | SemanticLayoutAlgorithmId
+  | VolumetricLayoutAlgorithmId
   | (string & {});
 
-export function isBuiltinLayoutAlgo(algo: string): boolean {
+export const SEMANTIC_LAYOUT_ALGORITHMS: readonly SemanticLayoutAlgorithmId[] = [
+  "dag_layered",
+  "chronological",
+  "radial_hub",
+  "compact_matrix",
+];
+
+export function isSemanticLayoutAlgo(algo: string): algo is SemanticLayoutAlgorithmId {
   return (
     algo === "dag_layered" ||
     algo === "chronological" ||
     algo === "radial_hub" ||
-    algo === "compact_matrix" ||
-    algo === "3d_stratified" ||
-    algo === "3d_force_galaxy" ||
-    algo === "3d_chronos_helix"
+    algo === "compact_matrix"
   );
 }
 
-export function isVolumetric3DLayoutAlgo(algo: string): boolean {
+export function isBuiltinLayoutAlgo(algo: string): boolean {
+  return isSemanticLayoutAlgo(algo) || isVolumetric3DLayoutAlgo(algo);
+}
+
+export function isVolumetric3DLayoutAlgo(algo: string): algo is VolumetricLayoutAlgorithmId {
   return (
     algo === "3d_stratified" ||
     algo === "3d_force_galaxy" ||
-    algo === "3d_chronos_helix"
+    algo === "3d_chronos_helix" ||
+    algo === "3d_lattice"
   );
 }
+
+/** Normalizes any legacy volumetric `3d_*` layout ID to its orthogonal semantic counterpart. */
+export function normalizeSemanticLayoutAlgo(algo: LayoutAlgorithmId): LayoutAlgorithmId {
+  if (algo === "3d_stratified") return "dag_layered";
+  if (algo === "3d_chronos_helix") return "chronological";
+  if (algo === "3d_force_galaxy") return "radial_hub";
+  if (algo === "3d_lattice") return "compact_matrix";
+  return algo;
+}
+
+/**
+ * Resolves the concrete spatial solver algorithm for a semantic layout and active space mode:
+ * - Planar (`2d` / `2.5d`): keeps the semantic planar layout (`dag_layered`, `chronological`, `radial_hub`, `compact_matrix`).
+ * - Volumetric (`3d` space): automatically elevates to its 3D counterpart (`3d_stratified`, `3d_chronos_helix`,
+ *   `3d_force_galaxy`, `3d_lattice`).
+ * - Plugin layouts (`canvas.layout`) pass through untouched.
+ */
+export function resolveEffectiveLayoutSolverAlgo(
+  algo: LayoutAlgorithmId,
+  volumetric: boolean,
+): LayoutAlgorithmId {
+  if (!volumetric) {
+    return isVolumetric3DLayoutAlgo(algo) ? normalizeSemanticLayoutAlgo(algo) : algo;
+  }
+  if (algo === "dag_layered") return "3d_stratified";
+  if (algo === "chronological") return "3d_chronos_helix";
+  if (algo === "radial_hub") return "3d_force_galaxy";
+  if (algo === "compact_matrix") return "3d_lattice";
+  return algo;
+}
+
+export type CanvasSpaceMode = "2d" | "2.5d" | "3d";
 
 export type ViewPresetId =
   | "2d_workflow"
@@ -250,6 +298,21 @@ export function isVolumetric3DViewPreset(preset: string): boolean {
     preset === "3d_space_horizon" ||
     preset === "3d_space_zenith"
   );
+}
+
+export function isTabletop25DViewPreset(preset: string): boolean {
+  return (
+    preset === "3d_iso" ||
+    preset === "3d_low" ||
+    preset === "3d_west" ||
+    preset === "3d_top"
+  );
+}
+
+export function resolveCanvasSpaceMode(preset: ViewPresetId): CanvasSpaceMode {
+  if (preset === "2d_workflow") return "2d";
+  if (isVolumetric3DViewPreset(preset)) return "3d";
+  return "2.5d";
 }
 export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
 export type TerritoryPaddingMode = "spacious" | "standard" | "compact";

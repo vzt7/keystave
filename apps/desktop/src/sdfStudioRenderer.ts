@@ -418,24 +418,24 @@ vec3 evalDomePinpoints(vec2 sphCoord, float scale, float density, vec2 seedOff, 
   return mix(tintA, tintB, rnd.y) * (core + glint) * lum;
 }
 
-// Crisp architectural observatory dome for volumetric 3D space (smooth studio zenith + 1px graticule + pinpoint parallax dust)
+// Crisp architectural observatory dome for volumetric 3D space (deep dark void + subtle 1px graticule + 1px pinpoints)
 vec3 evalVolumetricSkyDome(vec3 rd, vec3 floorCol, vec3 horizonCol, vec3 tintA, vec3 tintB) {
   float absZ = abs(rd.z);
   float up = clamp(rd.z * 0.5 + 0.5, 0.0, 1.0);
-  // Silky vertical architectural dome gradient: calm luminous horizon band lifting cleanly above near-black
-  vec3 baseDark = max(horizonCol * 1.38, vec3(0.030, 0.034, 0.044));
-  vec3 midTone = max(mix(floorCol, tintA, 0.20) * 1.48, vec3(0.054, 0.060, 0.074));
-  vec3 domeCol = mix(baseDark, midTone, exp(-absZ * 3.0) * 0.78 + up * 0.22);
+  // Deep quiet museum-dark void so foreground sculptures & wires pop with effortless contrast
+  vec3 baseDark = horizonCol * 0.68;
+  vec3 midTone = mix(floorCol, tintA, 0.05) * 0.80;
+  vec3 domeCol = mix(baseDark, midTone, exp(-absZ * 3.6) * 0.70 + up * 0.16);
 
-  // Subtle slow celestial cloud/atmosphere variation (zero blocky noise)
+  // Whisper-subtle atmospheric depth variation
   float theta = atan(rd.y, rd.x);
   float phi = asin(clamp(rd.z, -1.0, 1.0));
   vec2 corrSph = vec2(theta * max(cos(phi), 0.22), phi);
   float atmo = ksValueNoise(corrSph * 2.4 + vec2(3.1, 1.7)) * 0.65
              + ksValueNoise(corrSph * 5.2 - vec2(4.2, 2.9)) * 0.35;
-  domeCol += tintA * smoothstep(0.34, 0.92, atmo) * 0.038 * (1.0 - absZ * 0.45);
+  domeCol += tintA * smoothstep(0.42, 0.95, atmo) * 0.011 * (1.0 - absZ * 0.45);
 
-  // Precision 1px architectural spherical graticule (15 deg latitude/longitude hairlines, pole-guarded)
+  // Precision 1px architectural spherical graticule (15 deg latitude/longitude hairlines, very quiet)
   float poleMask = 1.0 - smoothstep(0.72, 0.94, absZ);
   float lonStep = 0.2617994; // 15 deg
   float latStep = 0.2617994;
@@ -445,13 +445,13 @@ vec3 evalVolumetricSkyDome(vec3 rd, vec3 floorCol, vec3 horizonCol, vec3 tintA, 
   float latLine = aaLine(latDist, 0.0) * (1.0 - smoothstep(0.04, 0.14, fwidth(phi / latStep)));
   float eqLine = aaLine(phi, 0.0);
   vec3 lineTint = mix(tintA, tintB, 0.45);
-  domeCol += lineTint * max(lonLine, latLine) * 0.055 * poleMask * (0.48 + 0.52 * exp(-absZ * 2.4));
-  domeCol += lineTint * eqLine * 0.095;
+  domeCol += lineTint * max(lonLine, latLine) * 0.022 * poleMask * (0.45 + 0.55 * exp(-absZ * 2.4));
+  domeCol += lineTint * eqLine * 0.042;
 
   // Dual-layer sparse 1px crystalline pinpoint motes (strictly isotropic screen-pixel derivative locked)
   float bandMask = 0.55 + 0.45 * smoothstep(0.0, 0.45, absZ + 0.12);
-  vec3 starsNear = evalDomePinpoints(corrSph, 42.0, 0.095, vec2(17.3, 41.9), tintA, tintB) * 0.42;
-  vec3 starsFar  = evalDomePinpoints(corrSph, 84.0, 0.115, vec2(73.1, 19.7), tintB, vec3(0.94, 0.96, 1.0)) * 0.24;
+  vec3 starsNear = evalDomePinpoints(corrSph, 42.0, 0.095, vec2(17.3, 41.9), tintA, tintB) * 0.26;
+  vec3 starsFar  = evalDomePinpoints(corrSph, 84.0, 0.115, vec2(73.1, 19.7), tintB, vec3(0.94, 0.96, 1.0)) * 0.14;
   domeCol += (starsNear + starsFar) * bandMask;
   return domeCol;
 }
@@ -547,24 +547,24 @@ void main() {
     float localMix = smoothstep(0.0, 1.0, clamp(u_backdropMix, 0.0, 1.0));
     col = mix(prevCol, col, localMix);
   }
-  // Gentle exposure lift so 2.5D architectural floors & motif textures read cleanly without sinking to black
-  col *= 1.18;
+  // Keep 2.5D floor subtly recessed below decks so foreground edges and sculptures stand out cleanly
+  col *= 0.88;
 
-  // In volumetric 3D space, cleanly cross-fade from planar floor into the crisp architectural observatory dome
+  // In volumetric 3D space, cleanly cross-fade from planar floor into the deep crisp observatory dome
   float volMix = clamp(u_volumetricMix, 0.0, 1.0);
   if (volMix > 0.005) {
     ks_palBase = 0;
     vec3 floorPal = KS_PAL(0);
     vec3 horPal = KS_PAL(1);
-    vec3 domeTintA = max(KS_PAL(2), vec3(0.24, 0.30, 0.40));
-    vec3 domeTintB = max(KS_PAL(3), vec3(0.42, 0.50, 0.62));
+    vec3 domeTintA = max(KS_PAL(2), vec3(0.16, 0.21, 0.29));
+    vec3 domeTintB = max(KS_PAL(3), vec3(0.30, 0.38, 0.48));
     vec3 domeCol = evalVolumetricSkyDome(rd, floorPal, horPal, domeTintA, domeTintB);
     col = mix(col, domeCol, smoothstep(0.0, 1.0, volMix));
   }
 
-  // Gentle studio vignette to anchor focus while keeping outer canvas comfortably luminous
-  float vig = 1.0 - dot(v_ndc, v_ndc) * 0.042;
-  col *= clamp(vig, 0.91, 1.0);
+  // Subtle studio vignette to anchor spatial focus without competing with foreground graph
+  float vig = 1.0 - dot(v_ndc, v_ndc) * 0.068;
+  col *= clamp(vig, 0.84, 1.0);
 
   col = acesFilm(col);
 
@@ -960,19 +960,19 @@ void main() {
     curOut = mix(prevOut, curOut, localMix);
   }
 
-  // Apply monolithic studio skylight gradient on top deck, oriented sidewall lighting, chamfer catch-light, and sculpture GI bounce
+  // Apply restrained studio skylight gradient on dark top deck so foreground sculptures & wires pop clearly
   vec2 normLocal = clamp((pTop.xy - center) / max(halfSize, vec2(1.0)), vec2(-1.0), vec2(1.0));
   float deckKeySheen = clamp(0.5 - 0.32 * normLocal.x - 0.36 * normLocal.y, 0.0, 1.0);
   vec3 deckLiftTint = isPrinciple > 0.5 ? curStyle.topPrinciple : curStyle.top;
-  curOut.rgb += deckLiftTint * (0.46 + 0.48 * deckKeySheen + 0.24 * focusAlpha) * topMask * (1.0 - nodeAO * 0.82);
-  curOut.rgb *= mix(1.0, sideLight * 1.12, sideMask);
+  curOut.rgb += deckLiftTint * (0.26 + 0.34 * deckKeySheen + 0.20 * focusAlpha) * topMask * (1.0 - nodeAO * 0.85);
+  curOut.rgb *= mix(1.0, sideLight, sideMask);
   vec3 chamferTint = isPrinciple > 0.5 ? curStyle.rimPrinciple : curStyle.rim;
-  curOut.rgb += chamferTint * outerChamfer * sideKey * (0.18 + focusAlpha * 0.24);
+  curOut.rgb += chamferTint * outerChamfer * sideKey * (0.14 + focusAlpha * 0.20);
   float innerBevel = smoothstep(-26.0, -1.0, dTop) * topMask;
-  curOut.rgb += chamferTint * innerBevel * (0.022 + focusAlpha * 0.028);
+  curOut.rgb += chamferTint * innerBevel * (0.015 + focusAlpha * 0.022);
   if (isDimmed < 0.5) {
-    vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.50)) * (0.055 + focusAlpha * 0.075);
-    curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.55);
+    vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.55)) * (0.045 + focusAlpha * 0.065);
+    curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.58);
   }
 
   if (isDimmed > 0.5) {

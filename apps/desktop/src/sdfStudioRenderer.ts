@@ -1182,7 +1182,7 @@ vec2 ksStatusForm(vec3 p, int code, int arch, int statusForm, float time, float 
   }
   vec2 res = mapSculptureForCode(p, code, arch, time, phase);
   if (statusForm == 1) {
-    res = opMatMin(res, vec2(sdTorus(p - vec3(0.0, 0.0, 0.8), vec2(11.6, 0.55)), 2.0));
+    res = opMatMin(res, vec2(sdTorus(p - vec3(0.0, 0.0, 0.8), vec2(9.2, 0.55)), 2.0));
   }
   return res;
 }
@@ -1200,24 +1200,56 @@ float sdGlyphBox(vec2 p, vec2 b) {
 }
 
 float ksLayerGlyph(vec2 g, int arch) {
-  if (arch == 0) return sdGlyphBox(g - vec2(0.0, -0.2), vec2(0.92, 0.5)) - 0.08;
-  if (arch == 1) return (abs(g.x) * 0.9 + abs(g.y - 0.05) * 0.6 - 0.62);
-  if (arch == 2) return length(g - vec2(0.0, 0.12)) - 0.64;
+  if (arch == 0) {
+    // 0 · evidence: stacked archive books
+    float b1 = sdGlyphBox(g - vec2(-0.06, -0.32), vec2(0.86, 0.26)) - 0.06;
+    float b2 = sdGlyphBox(g - vec2(0.06, 0.18), vec2(0.76, 0.24)) - 0.06;
+    return min(b1, b2);
+  }
+  if (arch == 1) {
+    // 1 · claim: lightbulb globe + screw base
+    float bulb = length(g - vec2(0.0, 0.24)) - 0.56;
+    float sock = sdGlyphBox(g - vec2(0.0, -0.52), vec2(0.28, 0.26)) - 0.05;
+    return min(bulb, sock);
+  }
+  if (arch == 2) {
+    // 2 · question: question mark arc + lower dot
+    float ring = abs(length(g - vec2(0.0, 0.36)) - 0.38) - 0.14;
+    float cut = max(ring, -g.y + 0.14);
+    float dotG = length(g - vec2(0.0, -0.52)) - 0.2;
+    return min(cut, dotG);
+  }
   if (arch == 3) {
-    float outerG = sdGlyphBox(g, vec2(0.72, 0.88)) - 0.06;
-    float innerG = sdGlyphBox(g - vec2(0.0, -0.04), vec2(0.42, 0.56));
-    return max(outerG, -innerG);
+    // 3 · option: forked signpost
+    float pole = sdGlyphBox(g, vec2(0.14, 0.86)) - 0.04;
+    float armR = sdGlyphBox(g - vec2(0.32, 0.36), vec2(0.54, 0.18)) - 0.04;
+    float armL = sdGlyphBox(g - vec2(-0.32, -0.14), vec2(0.54, 0.18)) - 0.04;
+    return min(pole, min(armR, armL));
   }
-  if (arch == 4) return sdGlyphBox(g, vec2(0.46, 0.92)) - 0.06;
+  if (arch == 4) {
+    // 4 · decision: tilted gavel
+    vec2 rg = rot2D(-0.55) * g;
+    float head = sdGlyphBox(rg - vec2(-0.22, 0.0), vec2(0.28, 0.56)) - 0.06;
+    float shaft = sdGlyphBox(rg - vec2(0.36, 0.0), vec2(0.54, 0.14)) - 0.04;
+    return min(head, shaft);
+  }
   if (arch == 5) {
-    float plinthG = sdGlyphBox(g - vec2(0.0, -0.26), vec2(0.84, 0.44)) - 0.06;
-    float crownG = abs(length(g - vec2(0.0, 0.52)) - 0.36) - 0.12;
-    return min(plinthG, crownG);
+    // 5 · outcome: hourglass X-frame
+    float caps = sdGlyphBox(vec2(g.x, abs(g.y) - 0.72), vec2(0.68, 0.14)) - 0.04;
+    float waist = max(abs(g.y) - 0.68, (abs(g.x) - abs(g.y) * 0.82 - 0.12) * 0.78);
+    return min(caps, waist);
   }
-  if (arch == 6) return max(sdGlyphBox(g, vec2(0.9, 0.86)), (abs(g.x) - 0.62 - 0.3 * g.y) * 0.958);
-  float spireG = sdGlyphBox(g - vec2(0.0, -0.18), vec2(0.32, 0.72)) - 0.05;
-  float beaconG = length(g - vec2(0.0, 0.56)) - 0.38;
-  return min(spireG, beaconG);
+  if (arch == 6) {
+    // 6 · principle: classical Doric pillar
+    float cap = sdGlyphBox(g - vec2(0.0, 0.66), vec2(0.78, 0.18)) - 0.05;
+    float col = sdGlyphBox(g - vec2(0.0, -0.04), vec2(0.36, 0.62)) - 0.05;
+    float base = sdGlyphBox(g - vec2(0.0, -0.72), vec2(0.72, 0.16)) - 0.05;
+    return min(col, min(cap, base));
+  }
+  // 7 · goal: lighthouse tower + lantern beacon
+  float tower = max(sdGlyphBox(g - vec2(0.0, -0.18), vec2(0.56, 0.68)), (abs(g.x) + g.y * 0.24 - 0.36) * 0.96);
+  float lantern = length(g - vec2(0.0, 0.62)) - 0.3;
+  return min(tower, lantern);
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {

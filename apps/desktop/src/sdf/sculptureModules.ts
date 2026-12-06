@@ -1,87 +1,248 @@
-// Built-in `sculpture3d` modules (`sdfStudioRenderer.ts` pass 2). Every module draws the same layer forms
-// (`NODE_LAYER_FORM_GLSL`, `docs/standards/frontend-and-canvas.md` §2) on its own pedestal, and differs from the
-// others only in that pedestal and its PBR material. Zones: `1.0` body, `2.0` lens (the node's status or
-// layer color), `3.0` fittings (pedestal), `4.0` frame, `5.0` cowl, `6.0` mount (bright trim).
+// Built-in `sculpture3d` modules (`sdfStudioRenderer.ts` pass 2). Every module draws the same 8 iconic
+// everyday-object figurines (`NODE_LAYER_FORM_GLSL`, `docs/standards/frontend-and-canvas.md` §3.2) on
+// its own slimmed coaster pedestal, differing only in pedestal silhouette and PBR material.
+// Material zones: `1.0` warm body, `2.0` luminous accent/glass, `3.0` pedestal fittings,
+// `4.0` dark architectural frame/metal, `5.0` matte secondary cowl, `6.0` bright machined trim.
 import { NODE_FORM_ARCHETYPES, NODE_FORM_TOP_Z } from "./nodeForms.ts";
 import type { SdfSculptureModule } from "./styleTypes.ts";
 
 /**
- * The shared semantic forms, inlined once into the node pass before the module chunks. `z = 0` is the
- * node's base; a module's pedestal stays below `z = 2`, where every form starts. `arch` indexes
- * `NODE_FORM_ARCHETYPES` (`0 fact_ashlar` .. `7 goal_beacon`).
+ * The shared semantic figurines, inlined once into the node pass before the module chunks. `z = 0` is
+ * the node's base; a module's slim pedestal stays below `z = 1.6`, where every figurine begins.
+ * `arch` indexes `NODE_FORM_ARCHETYPES` (`0 fact_ashlar` .. `7 goal_beacon`):
+ *   0 evidence  -> Stacked archive books / dossier with glowing bookmark
+ *   1 claim     -> Studio lightbulb with threaded metal socket and warm glowing globe
+ *   2 question  -> Sculpted 3D question mark (`?`) with hovering jewel dot
+ *   3 option    -> Forked wayfinding signpost with two staggered angled arrow blades
+ *   4 decision  -> Tilted judge's gavel poised over a circular sound block
+ *   5 outcome   -> Three-pillar hourglass with glowing settled sand cone
+ *   6 principle -> Classical fluted Doric pillar with stepped base and crowned capital
+ *   7 goal      -> Maritime lighthouse with observation gallery, glowing lantern room, and dome
  */
-export const NODE_LAYER_FORM_GLSL = `// Shared class forms (frontend-and-canvas.md 3.2): the same silhouette per class in every theme
+export const NODE_LAYER_FORM_GLSL = `// Shared everyday-object figurines (frontend-and-canvas.md 3.2): unmistakable silhouettes in every theme
 const int KS_ARCH_COUNT = ${NODE_FORM_ARCHETYPES.length};
 const float KS_FORM_TOP[${NODE_FORM_ARCHETYPES.length}] = float[${NODE_FORM_ARCHETYPES.length}](${NODE_FORM_ARCHETYPES.map(
   (archetype) => NODE_FORM_TOP_Z[archetype].toFixed(1),
 ).join(", ")});
 
+float sdArrowBlade(vec3 q) {
+  // Long sleek wayfinding signboard overhanging the post and tapering to a sharp arrow point along +X
+  float body = sdRoundBox(q - vec3(5.1, 0.0, 0.0), vec3(7.1, 0.78, 1.75), 0.26);
+  float tipPlane = (abs(q.z) + 0.625 * (q.x - 12.2)) * 0.848;
+  return max(body, tipPlane);
+}
+
+float sdTorusArcXZ(vec3 q, float R, float rTube, float aMin, float aMax) {
+  // Exact branch-cut-free circular arc in the XZ plane (IQ symmetric fold around midpoint angle)
+  float mid = 0.5 * (aMin + aMax);
+  float halfSpan = 0.5 * (aMax - aMin);
+  vec2 xz = rot2D(mid) * q.xz;
+  xz.y = abs(xz.y);
+  vec2 sc = vec2(cos(halfSpan), sin(halfSpan));
+  float d2 = (sc.y * xz.x > sc.x * xz.y)
+    ? abs(length(xz) - R)
+    : length(xz - R * sc);
+  return length(vec2(d2, q.y)) - rTube;
+}
+
 vec2 ksLayerForm(vec3 p, int arch, float bob) {
   if (arch == 0) {
-    // 0 · evidence (fact_ashlar, top 12): a low, wide ashlar block girded by a status band
-    vec3 q = p - vec3(0.0, 0.0, 7.0);
-    float block = sdRoundBox(q, vec3(8.0, 8.0, 5.0), 1.1);
-    float band = sdRoundBox(q, vec3(8.45, 8.45, 0.9), 0.5);
-    return opMatMin(vec2(block, 1.0), vec2(band, 2.0));
+    // 0 · evidence (fact_ashlar, top 12.0): two staggered hardcover archive books + metal spine + glowing bookmark
+    vec3 b1p = p - vec3(-0.3, 0.1, 4.1);
+    float book1Cover = sdRoundBox(b1p, vec3(8.5, 6.2, 2.0), 0.45);
+    float book1Pages = sdRoundBox(b1p - vec3(0.45, 0.0, 0.0), vec3(8.35, 5.7, 1.45), 0.25);
+    float book1Spine = sdRoundBox(b1p - vec3(-8.2, 0.0, 0.0), vec3(0.65, 6.25, 2.05), 0.28);
+
+    vec3 b2p = p - vec3(0.3, -0.15, 8.7);
+    b2p.xy = rot2D(0.22) * b2p.xy;
+    float book2Cover = sdRoundBox(b2p, vec3(7.6, 5.6, 1.9), 0.45);
+    float book2Pages = sdRoundBox(b2p - vec3(0.4, 0.0, 0.0), vec3(7.45, 5.15, 1.35), 0.22);
+    float book2Spine = sdRoundBox(b2p - vec3(-7.35, 0.0, 0.0), vec3(0.6, 5.65, 1.95), 0.25);
+    // Glowing bookmark ribbon peeking out from the upper book + top index clasp
+    float bookmark = sdRoundBox(b2p - vec3(7.7, -1.3, 0.1), vec3(1.6, 1.25, 0.42), 0.22);
+    float topLabel = sdRoundBox(b2p - vec3(-0.8, 0.0, 2.05), vec3(3.6, 2.0, 0.28), 0.14);
+
+    vec2 res = opMatMin(vec2(book1Cover, 1.0), vec2(book2Cover, 1.0));
+    res = opMatMin(res, vec2(min(book1Pages, book2Pages), 5.0));
+    res = opMatMin(res, vec2(min(book1Spine, book2Spine), 4.0));
+    res = opMatMin(res, vec2(min(bookmark, topLabel), 2.0));
+    return res;
   }
   if (arch == 1) {
-    // 1 · claim (note_prism, top 19): a hexagonal shaft with a crystal tip
-    float shaft = sdHexPrism(p - vec3(0.0, 0.0, 7.2), vec2(5.4, 5.2));
-    vec3 c = (p - vec3(0.0, 0.0, 13.8)) * vec3(1.0, 1.0, 0.72);
-    float tip = sdOctahedron(c, 3.8) * 0.7;
-    return opMatMin(vec2(shaft, 1.0), vec2(tip, 2.0));
+    // 1 · claim (note_prism, top 19.0): classic warm studio lightbulb (threaded brass socket + frosted glowing bulb)
+    float tip = sdCappedCone(p - vec3(0.0, 0.0, 2.3), 0.65, 1.8, 2.9);
+    float screwCore = sdCappedCylinder(p - vec3(0.0, 0.0, 4.7), 3.15, 2.1);
+    float threadA = sdTorus(p - vec3(0.0, 0.0, 3.8), vec2(3.15, 0.48));
+    float threadB = sdTorus(p - vec3(0.0, 0.0, 5.3), vec2(3.25, 0.48));
+    float collar = sdCappedCylinder(p - vec3(0.0, 0.0, 7.1), 3.85, 0.95);
+    // Classic smooth teardrop bulb profile formed by smooth union of lower neck cone and spherical globe
+    float neckCone = sdCappedCone(p - vec3(0.0, 0.0, 10.2), 2.8, 3.4, 5.4);
+    float globe = length(p - vec3(0.0, 0.0, 13.4 + bob * 0.12)) - 5.55;
+    float bulbGlass = opSmoothUnion(neckCone, globe, 1.65);
+    // Crisp metal retention ring around the glass-to-socket junction
+    float retentionRing = sdTorus(p - vec3(0.0, 0.0, 8.1), vec2(3.85, 0.42));
+
+    vec2 res = opMatMin(vec2(min(screwCore, min(threadA, threadB)), 4.0), vec2(min(tip, retentionRing), 6.0));
+    res = opMatMin(res, vec2(collar, 1.0));
+    res = opMatMin(res, vec2(bulbGlass, 2.0));
+    return res;
   }
   if (arch == 2) {
-    // 2 · question (idea_capsule, top 21): a glowing capsule hovering over socket and ring
-    float socket = sdCappedCylinder(p - vec3(0.0, 0.0, 3.2), 1.8, 1.2);
-    float ring = sdTorus(p - vec3(0.0, 0.0, 5.8), vec2(5.0, 0.45));
-    vec3 c = p - vec3(0.0, 0.0, 14.0 + bob * 0.5);
-    float capsule = sdCapsuleSeg(c, vec3(0.0, 0.0, -3.0), vec3(0.0, 0.0, 3.0), 4.0);
-    return opMatMin(opMatMin(vec2(socket, 1.0), vec2(ring, 4.0)), vec2(capsule, 2.0));
+    // 2 · question (idea_capsule, top 21.0): silky branch-cut-free sculpted 3D '?' + hovering jewel dot
+    float cradle = sdTorus(p - vec3(0.0, 0.0, 2.2), vec2(3.3, 0.46));
+    float dotOrb = length(p - vec3(0.0, 0.0, 4.9 + bob * 0.25)) - 2.2;
+    // Exact continuous torus arc in XZ plane (center at z=15.8, R=3.6) flowing smoothly into vertical stem
+    float rTube = 1.55;
+    vec3 arcP = p - vec3(0.0, 0.0, 15.8);
+    float topArc = sdTorusArcXZ(arcP, 3.6, rTube, -0.35, 3.0);
+    float elbow = sdCapsuleSeg(p, vec3(3.38, 0.0, 14.57), vec3(0.0, 0.0, 12.1), rTube);
+    float stem = sdCapsuleSeg(p, vec3(0.0, 0.0, 12.1), vec3(0.0, 0.0, 9.2), rTube);
+    float hook = opSmoothUnion(topArc, elbow, 0.65);
+    hook = opSmoothUnion(hook, stem, 0.75);
+    // Double-sided glowing accent inlay along both front & back faces of the '?' + crisp stem collar
+    vec3 glowArcP = vec3(arcP.x, abs(arcP.y) - 1.24, arcP.z);
+    float faceGlow = sdTorusArcXZ(glowArcP, 3.6, 0.46, 0.15, 2.75);
+    float stemCap = sdCappedCylinder(p - vec3(0.0, 0.0, 8.95), 1.72, 0.4);
+
+    vec2 res = opMatMin(vec2(cradle, 4.0), vec2(stemCap, 6.0));
+    res = opMatMin(res, vec2(hook, 1.0));
+    res = opMatMin(res, vec2(min(dotOrb, faceGlow), 2.0));
+    return res;
   }
   if (arch == 3) {
-    // 3 · option (option_frame, top 23): a hollow upright portal frame crowned by a lens lintel
-    vec3 q = p - vec3(0.0, 0.0, 12.2);
-    float outerBox = sdRoundBox(q, vec3(7.2, 2.8, 10.2), 0.7);
-    float cutOpening = sdRoundBox(q - vec3(0.0, 0.0, -0.4), vec3(4.2, 4.2, 6.8), 0.35);
-    float frame = max(outerBox, -cutOpening);
-    float lintel = sdRoundBox(p - vec3(0.0, 0.0, 22.3), vec3(7.4, 3.1, 0.7), 0.35);
-    return opMatMin(vec2(frame, 1.0), vec2(lintel, 2.0));
+    // 3 · option (option_frame, top 23.0): forked wayfinding signpost with two wide opposing arrow boards
+    float post = sdCappedCylinder(p - vec3(0.0, 0.0, 11.4), 1.05, 9.8);
+    float finial = length(p - vec3(0.0, 0.0, 21.65)) - 1.35;
+    float baseCollar = sdCappedCylinder(p - vec3(0.0, 0.0, 2.55), 2.15, 0.85);
+
+    // Upper signboard pointing boldly right (+X, slight yaw for 3D depth)
+    vec3 qUp = p - vec3(0.0, 0.0, 16.9);
+    qUp.xy = rot2D(-0.16) * qUp.xy;
+    float bladeUp = sdArrowBlade(qUp);
+    float clampUp = sdCappedCylinder(qUp, 1.52, 1.92);
+    float tipPlaneUp = (abs(qUp.z) + 0.625 * (qUp.x - 12.2)) * 0.848;
+    float tipGlowUp = max(sdRoundBox(qUp - vec3(9.8, 0.0, 0.0), vec3(2.55, 0.88, 1.42), 0.2), tipPlaneUp);
+
+    // Lower signboard pointing boldly left (-X, opposite splay for unmistakable crossroad wingspan)
+    vec3 qLo = p - vec3(0.0, 0.0, 10.4);
+    qLo.xy = rot2D(0.28) * qLo.xy;
+    qLo.x = -qLo.x;
+    float bladeLo = sdArrowBlade(qLo);
+    float clampLo = sdCappedCylinder(qLo, 1.52, 1.92);
+    float tipPlaneLo = (abs(qLo.z) + 0.625 * (qLo.x - 12.2)) * 0.848;
+    float tipGlowLo = max(sdRoundBox(qLo - vec3(9.8, 0.0, 0.0), vec3(2.55, 0.88, 1.42), 0.2), tipPlaneLo);
+
+    vec2 res = opMatMin(vec2(min(post, baseCollar), 4.0), vec2(min(finial, min(clampUp, clampLo)), 6.0));
+    res = opMatMin(res, vec2(min(bladeUp, bladeLo), 1.0));
+    res = opMatMin(res, vec2(min(tipGlowUp, tipGlowLo), 2.0));
+    return res;
   }
   if (arch == 4) {
-    // 4 · decision (decision_stave, top 25): an upright stave, a tall slab with a vertical inlay
-    vec3 q = p - vec3(0.0, 0.0, 13.5);
-    float slab = sdRoundBox(q, vec3(7.0, 3.0, 11.5), 0.9);
-    float inlay = sdRoundBox(q - vec3(0.0, 0.0, 1.6), vec3(1.0, 3.35, 7.0), 0.3);
-    return opMatMin(vec2(slab, 1.0), vec2(inlay, 2.0));
+    // 4 · decision (decision_stave, top 25.0): tilted judge's gavel poised decisively over a round sound block
+    float block = sdCappedCylinder(p - vec3(-1.4, 0.0, 3.45), 6.2, 1.65);
+    float impactRing = sdTorus(p - vec3(-1.4, 0.0, 5.15), vec2(4.9, 0.42));
+
+    // Tilted gavel frame: head sits above the sound block while turned handle sweeps up to top Z ~ 24.8
+    vec3 g = p - vec3(-0.2, 0.0, 12.6);
+    g.xy = rot2D(0.24) * g.xy;
+    g.xz = rot2D(-0.62) * g.xz;
+
+    // Substantial barrel-shaped gavel head aligned along local Z, with brass end bands and central glowing band
+    float headCore = sdCappedCylinder(g, 3.65, 5.2);
+    float headBevelA = sdCappedCone(g - vec3(0.0, 0.0, 5.65), 0.7, 3.65, 3.05);
+    float headBevelB = sdCappedCone(g - vec3(0.0, 0.0, -5.65), 0.7, 3.05, 3.65);
+    float headBody = min(headCore, min(headBevelA, headBevelB));
+    float bandA = sdTorus(g - vec3(0.0, 0.0, 3.7), vec2(3.68, 0.44));
+    float bandB = sdTorus(g - vec3(0.0, 0.0, -3.7), vec2(3.68, 0.44));
+    float centerGlow = sdTorus(g, vec2(3.72, 0.56));
+
+    // Turned handle projecting along local +X up toward the crown (with pommel bulb at the tip)
+    float handleShaft = sdCapsuleSeg(g, vec3(2.8, 0.0, 0.0), vec3(13.8, 0.0, 0.0), 1.28);
+    float pommel = length(g - vec3(14.3, 0.0, 0.0)) - 1.95;
+    float gripCollar = sdCapsuleSeg(g, vec3(4.2, 0.0, 0.0), vec3(4.9, 0.0, 0.0), 1.68);
+
+    vec2 res = opMatMin(vec2(block, 5.0), vec2(headBody, 1.0));
+    res = opMatMin(res, vec2(min(handleShaft, pommel), 4.0));
+    res = opMatMin(res, vec2(min(gripCollar, min(bandA, bandB)), 6.0));
+    res = opMatMin(res, vec2(min(impactRing, centerGlow), 2.0));
+    return res;
   }
   if (arch == 5) {
-    // 5 · outcome (outcome_plinth, top 27): stepped octagonal plinth with hovering crown ring
-    float lowerPlinth = sdRoundBox(p - vec3(0.0, 0.0, 6.8), vec3(8.0, 8.0, 4.8), 0.8);
-    float upperPlinth = sdRoundBox(p - vec3(0.0, 0.0, 15.2), vec3(5.8, 5.8, 3.8), 0.6);
-    float crownRing = sdTorus(p - vec3(0.0, 0.0, 24.4 + bob * 0.35), vec2(5.6, 1.35));
-    float body = min(lowerPlinth, upperPlinth);
-    return opMatMin(vec2(body, 1.0), vec2(crownRing, 2.0));
+    // 5 · outcome (outcome_plinth, top 27.0): architectural 3-pillar hourglass with gleaming sand & open waist
+    float botCap = sdCappedCylinder(p - vec3(0.0, 0.0, 3.05), 6.9, 1.25);
+    float topCap = sdCappedCylinder(p - vec3(0.0, 0.0, 25.85), 6.9, 1.15);
+    float botRim = sdTorus(p - vec3(0.0, 0.0, 4.35), vec2(6.55, 0.42));
+    float topRim = sdTorus(p - vec3(0.0, 0.0, 24.65), vec2(6.55, 0.42));
+
+    // Three slender 120-deg frame rods keep the interior hourglass silhouette unobstructed from all angles
+    float rRod = 5.95;
+    float rod0 = sdCappedCylinder(p - vec3(rRod, 0.0, 14.45), 0.56, 10.5);
+    float rod1 = sdCappedCylinder(p - vec3(-0.5 * rRod, 0.866 * rRod, 14.45), 0.56, 10.5);
+    float rod2 = sdCappedCylinder(p - vec3(-0.5 * rRod, -0.866 * rRod, 14.45), 0.56, 10.5);
+    float rods = min(rod0, min(rod1, rod2));
+
+    // Upper frosted glass dome tapering seamlessly into the draining luminous sand funnel and brass waist collar
+    float upperGlass = sdCappedCone(p - vec3(0.0, 0.0, 21.7), 2.95, 3.9, 4.95);
+    float upperSand = sdCappedCone(p - vec3(0.0, 0.0, 16.7), 2.15, 0.88, 4.05);
+    float waistRing = sdTorus(p - vec3(0.0, 0.0, 14.45), vec2(1.55, 0.42));
+    // Open luminous falling sand stream pouring onto the plump glowing settled sand mound below
+    float sandStream = sdCappedCylinder(p - vec3(0.0, 0.0, 12.85), 0.68, 2.05);
+    float sandMound = sdCappedCone(p - vec3(0.0, 0.0, 7.85), 3.55, 5.1, 1.15);
+    float sand = opSmoothUnion(min(upperSand, sandStream), sandMound, 0.45);
+
+    vec2 res = opMatMin(vec2(min(botCap, topCap), 1.0), vec2(rods, 4.0));
+    res = opMatMin(res, vec2(min(waistRing, min(botRim, topRim)), 6.0));
+    res = opMatMin(res, vec2(upperGlass, 5.0));
+    res = opMatMin(res, vec2(sand, 2.0));
+    return res;
   }
   if (arch == 6) {
-    // 6 · principle (principle_keystone, top 29): keystone wedge on a column under a crown band
-    float column = sdRoundBox(p - vec3(0.0, 0.0, 8.0), vec3(3.4, 3.4, 6.0), 0.6);
-    vec3 q = p - vec3(0.0, 0.0, 21.0);
-    float wedge = max(sdRoundBox(q, vec3(8.6, 4.2, 7.0), 0.5), (abs(q.x) - 0.32 * q.z - 6.3) * 0.952);
-    float crown = sdRoundBox(p - vec3(0.0, 0.0, 28.4), vec3(8.3, 3.9, 0.6), 0.3);
-    return opMatMin(opMatMin(vec2(column, 4.0), vec2(wedge, 1.0)), vec2(crown, 2.0));
+    // 6 · principle (principle_keystone, top 29.0): classical fluted Doric pillar with stepped plinth & crowned capital
+    float baseLow = sdRoundBox(p - vec3(0.0, 0.0, 3.0), vec3(7.1, 7.1, 1.15), 0.32);
+    float baseHi = sdRoundBox(p - vec3(0.0, 0.0, 4.85), vec3(5.8, 5.8, 0.85), 0.28);
+    float torusBase = sdTorus(p - vec3(0.0, 0.0, 6.0), vec2(4.55, 0.55));
+
+    // Gently tapered classical column shaft with 8 architectural vertical flutes (safe Lipschitz scale)
+    float shaftRaw = sdCappedCone(p - vec3(0.0, 0.0, 14.2), 8.2, 4.45, 3.75);
+    float fluteAng = atan(p.y, p.x);
+    float fluteMask = smoothstep(6.2, 7.6, p.z) * smoothstep(22.2, 20.6, p.z);
+    float shaft = (shaftRaw + 0.24 * cos(fluteAng * 8.0) * fluteMask) * 0.84;
+
+    // Classical capital: necking ring -> flared echinus -> broad square abacus slab + luminous crown frieze
+    float neckRing = sdTorus(p - vec3(0.0, 0.0, 22.4), vec2(4.0, 0.44));
+    float echinus = sdCappedCone(p - vec3(0.0, 0.0, 24.3), 1.7, 3.85, 6.35);
+    float abacus = sdRoundBox(p - vec3(0.0, 0.0, 27.3), vec3(7.4, 7.4, 1.5), 0.35);
+    float crownBand = sdRoundBox(p - vec3(0.0, 0.0, 27.3), vec3(7.65, 7.65, 0.42), 0.2);
+
+    vec2 res = opMatMin(vec2(min(min(baseLow, baseHi), min(shaft, min(echinus, abacus))), 1.0), vec2(min(torusBase, neckRing), 6.0));
+    res = opMatMin(res, vec2(crownBand, 2.0));
+    return res;
   }
-  // 7 · goal (goal_beacon, top 30.5): slender tapered spire carrying an elevated beacon ring & core
-  float baseShaft = sdCappedCylinder(p - vec3(0.0, 0.0, 11.5), 4.2, 9.5);
-  float collar = sdCappedCylinder(p - vec3(0.0, 0.0, 22.0), 5.2, 0.9);
-  float beaconRing = sdTorus(p - vec3(0.0, 0.0, 26.2), vec2(4.4, 0.65));
-  vec3 c = (p - vec3(0.0, 0.0, 27.1 + bob * 0.3)) * vec3(1.0, 1.0, 0.85);
-  float beaconCore = sdOctahedron(c, 3.2) * 0.72;
-  return opMatMin(opMatMin(vec2(baseShaft, 1.0), vec2(collar, 4.0)), opMatMin(vec2(beaconRing, 4.0), vec2(beaconCore, 2.0)));
+  // 7 · goal (goal_beacon, top 30.5): sculptural maritime lighthouse with gallery, glowing lantern room & dome
+  float foundation = sdOctPrism(p - vec3(0.0, 0.0, 3.3), 6.2, 1.5);
+  // Classic tapered conical lighthouse tower with a subtle mid-height architectural band
+  float tower = sdCappedCone(p - vec3(0.0, 0.0, 12.6), 8.1, 5.25, 3.45);
+  float midBand = sdCappedCone(p - vec3(0.0, 0.0, 12.6), 1.45, 4.65, 4.35);
+  // Cantilevered observation gallery deck & circumferential handrail
+  float galleryDeck = sdCappedCylinder(p - vec3(0.0, 0.0, 21.1), 5.35, 0.72);
+  float galleryRail = sdTorus(p - vec3(0.0, 0.0, 22.45), vec2(5.05, 0.38));
+  // 360-deg luminous glass lantern room with 4 slender dark metal mullions
+  float lanternCore = sdCappedCylinder(p - vec3(0.0, 0.0, 24.5 + bob * 0.08), 3.1, 2.35);
+  vec2 mp = abs(p.xy);
+  float mullion = sdCappedCylinder(vec3(mp.x - 2.35, mp.y - 2.35, p.z - 24.5), 0.34, 2.45);
+  // Domed cupola cap + spire finial topping right at z = 30.5
+  float cupola = sdCappedCone(p - vec3(0.0, 0.0, 28.05), 1.4, 3.65, 0.9);
+  float finialBall = length(p - vec3(0.0, 0.0, 29.85)) - 0.68;
+
+  vec2 res = opMatMin(vec2(tower, 1.0), vec2(min(foundation, min(galleryDeck, mullion)), 4.0));
+  res = opMatMin(res, vec2(min(midBand, cupola), 5.0));
+  res = opMatMin(res, vec2(min(galleryRail, finialBall), 6.0));
+  res = opMatMin(res, vec2(lanternCore, 2.0));
+  return res;
 }
 `;
 
-/** A module chunk: the shared form on the module's pedestal (`pedestal` is GLSL returning a zoned vec2). */
+/** A module chunk: the shared form on the module's slimmed pedestal (`pedestal` is GLSL returning a zoned vec2). */
 function pedestalChunk(comment: string, pedestal: string): string {
   return `// ${comment}
 vec2 KS_FN(vec3 p, int arch, float time, float phase, float bob) {
@@ -99,10 +260,10 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     chunk: {
       key: "sculpture.orrery",
       glsl: pedestalChunk(
-        "cosmos: an octagonal instrument plate inside a fine dial ring",
+        "cosmos: slim octagonal instrument coaster inside a fine dial ring",
         `  vec2 base = opMatMin(
-    vec2(sdOctPrism(p - vec3(0.0, 0.0, 1.0), 9.6, 1.0), 3.0),
-    vec2(sdTorus(p - vec3(0.0, 0.0, 0.5), vec2(11.2, 0.35)), 6.0)
+    vec2(sdOctPrism(p - vec3(0.0, 0.0, 0.8), 7.5, 0.8), 3.0),
+    vec2(sdTorus(p - vec3(0.0, 0.0, 0.45), vec2(8.35, 0.28)), 6.0)
   );`,
       ),
     },
@@ -123,14 +284,11 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     chunk: {
       key: "sculpture.terrace",
       glsl: pedestalChunk(
-        "sky: a stepped contour terrace, three stacked discs like a relief model",
+        "sky: slim stepped contour coaster, two stacked basalt discs",
         `  vec2 base = vec2(
     min(
-      min(
-        sdCappedCylinder(p - vec3(0.0, 0.0, 0.35), 10.4, 0.35),
-        sdCappedCylinder(p - vec3(0.0, 0.0, 1.0), 8.6, 0.3)
-      ),
-      sdCappedCylinder(p - vec3(0.0, 0.0, 1.6), 6.8, 0.25)
+      sdCappedCylinder(p - vec3(0.0, 0.0, 0.45), 7.9, 0.45),
+      sdCappedCylinder(p - vec3(0.0, 0.0, 1.15), 6.8, 0.35)
     ) - 0.08,
     3.0
   );`,
@@ -153,12 +311,12 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     chunk: {
       key: "sculpture.mainframe",
       glsl: pedestalChunk(
-        "metropolis: a square circuit plate with a raised trace frame",
+        "metropolis: slim square circuit coaster with a raised trace rim",
         `  float trace = max(
-    sdRoundBox(p - vec3(0.0, 0.0, 2.0), vec3(10.0, 10.0, 0.2), 0.1),
-    -sdRoundBox(p - vec3(0.0, 0.0, 2.0), vec3(9.2, 9.2, 0.6), 0.1)
+    sdRoundBox(p - vec3(0.0, 0.0, 1.65), vec3(7.5, 7.5, 0.16), 0.1),
+    -sdRoundBox(p - vec3(0.0, 0.0, 1.65), vec3(6.85, 6.85, 0.5), 0.1)
   );
-  vec2 base = opMatMin(vec2(sdRoundBox(p - vec3(0.0, 0.0, 0.9), vec3(10.0, 10.0, 0.9), 0.3), 3.0), vec2(trace, 4.0));`,
+  vec2 base = opMatMin(vec2(sdRoundBox(p - vec3(0.0, 0.0, 0.75), vec3(7.5, 7.5, 0.75), 0.28), 3.0), vec2(trace, 4.0));`,
       ),
     },
     // Anodized slate-violet ceramic with a neon sky
@@ -178,11 +336,11 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     chunk: {
       key: "sculpture.obelisk",
       glsl: pedestalChunk(
-        "oasis: a two-step sandstone plinth",
+        "oasis: slim two-step sandstone plinth",
         `  vec2 base = vec2(
     min(
-      sdRoundBox(p - vec3(0.0, 0.0, 0.6), vec3(10.6, 10.6, 0.6), 0.25),
-      sdRoundBox(p - vec3(0.0, 0.0, 1.6), vec3(9.2, 9.2, 0.4), 0.25)
+      sdRoundBox(p - vec3(0.0, 0.0, 0.5), vec3(7.9, 7.9, 0.5), 0.22),
+      sdRoundBox(p - vec3(0.0, 0.0, 1.25), vec3(6.9, 6.9, 0.35), 0.22)
     ),
     3.0
   );`,
@@ -205,8 +363,8 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     chunk: {
       key: "sculpture.plaster",
       glsl: pedestalChunk(
-        "studio: a plain round plate",
-        `  vec2 base = vec2(sdCappedCylinder(p - vec3(0.0, 0.0, 1.0), 9.8, 1.0), 3.0);`,
+        "studio: slim round architectural coaster",
+        `  vec2 base = vec2(sdCappedCylinder(p - vec3(0.0, 0.0, 0.75), 7.4, 0.75), 3.0);`,
       ),
     },
     // Matte architectural plaster on a slate plate

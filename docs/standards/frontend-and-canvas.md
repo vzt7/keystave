@@ -78,16 +78,16 @@ Node colors, 3D silhouettes, and edge line styles carry identical meaning across
 
 `selectNodeMeshArchetype` ([`nodeForms.ts`](../../apps/desktop/src/sdf/nodeForms.ts)) maps `mesh_shape` or `NodeClass` across 8 strictly ascending shared heights (`NODE_FORM_TOP_Z`, under caption roof `wz + 32 * scale`, mirrored between WebGL2 `ksLayerForm` and Canvas 2D `NODE_FORM_MESHES`):
 
-| Class | `mesh_shape` | Shader Archetype (`arch`) | Form & Top Z |
+| Class | `mesh_shape` | Shader Archetype (`arch`) | Everyday-Object Figurine & Top Z |
 | :--- | :--- | :--- | :--- |
-| `evidence` (`unclassified`) | `fact_ashlar` (`sphere`) | `fact_ashlar` (0) | Low wide ashlar block girded by a lens band (`12`) |
-| `claim` | `note_prism` (`octahedron`) | `note_prism` (1) | Hexagonal shaft with faceted crystal tip (`19`) |
-| `question` | `idea_capsule` (`capsule`) | `idea_capsule` (2) | Capsule floating over socket and ring (`21`) |
-| `option` | `option_frame` (`frame`) | `option_frame` (3) | Hollow upright portal frame with lens lintel (`23`) |
-| `decision` | `decision_stave` (`monolith`) | `decision_stave` (4) | Tall slab with vertical inlay (`25`) |
-| `outcome` | `outcome_plinth` (`plinth`) | `outcome_plinth` (5) | Stepped plinth crowned by hovering torus ring (`27`) |
-| `principle` | `principle_keystone` (`hex_prism`) | `principle_keystone` (6) | Keystone wedge on column under crown band (`29`) |
-| `goal` | `goal_beacon` (`beacon`) | `goal_beacon` (7) | Tapered spire carrying elevated beacon ring & core (`30.5`) |
+| `evidence` (`unclassified`) | `fact_ashlar` (`sphere`) | `fact_ashlar` (0) | Staggered hardcover archive book stack + glowing bookmark (`12`) |
+| `claim` | `note_prism` (`octahedron`) | `note_prism` (1) | Studio lightbulb with threaded socket & glowing globe (`19`) |
+| `question` | `idea_capsule` (`capsule`) | `idea_capsule` (2) | Sculpted 3D question mark (`?`) with hovering jewel dot (`21`) |
+| `option` | `option_frame` (`frame`) | `option_frame` (3) | Forked wayfinding signpost with two staggered arrow blades (`23`) |
+| `decision` | `decision_stave` (`monolith`) | `decision_stave` (4) | Tilted judge's gavel poised over a circular sound block (`25`) |
+| `outcome` | `outcome_plinth` (`plinth`) | `outcome_plinth` (5) | Three-pillar architectural hourglass with glowing sand cone (`27`) |
+| `principle` | `principle_keystone` (`hex_prism`) | `principle_keystone` (6) | Classical fluted Doric pillar with stepped plinth & crowned capital (`29`) |
+| `goal` | `goal_beacon` (`beacon`) | `goal_beacon` (7) | Maritime lighthouse with gallery rail, glowing lantern room & dome (`30.5`) |
 
 - **Status forms (`ksStatusForm`, `encodeSculptureCode = arch + KS_ARCH_COUNT × statusForm`, `KS_ARCH_COUNT = 8`)**: `stale` adds a base ring (`drawStatusBaseRing` in Canvas 2D); `falsified` cleaves the upper part along a tilted plane at `FALSIFIED_CLEAVE_HEIGHT` (60%), lighting cut faces in rose and desaturating the body (`buildFalsifiedMeshVariant` on `NODE_FORM_MESHES`). Under 4px screen radius sculptures draw flat class glyphs (`ksLayerGlyph`); under 1.5px a point.
 

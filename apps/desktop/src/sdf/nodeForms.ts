@@ -5,23 +5,23 @@
 
 import type { NodeClass } from "../types.ts";
 
-/** The eight shared 3D sculpture archetypes (1-to-1 with the 8 semantic `NodeClass` categories); index is shader `arch`. */
+/** The eight shared 3D everyday-object figurines (1-to-1 with the 8 semantic `NodeClass` categories); index is shader `arch`. */
 export const NODE_FORM_ARCHETYPES = [
-  /** `evidence` (and `unclassified` fallback): low wide ashlar block, the foundation everything rests on. */
+  /** `evidence` (and `unclassified` fallback): staggered hardcover archive book stack with glowing bookmark. */
   "fact_ashlar",
-  /** `claim`: faceted hexagonal prism with a crystal tip. */
+  /** `claim`: studio lightbulb with threaded metal socket and warm glowing globe. */
   "note_prism",
-  /** `question`: capsule hovering over a socket and ring. */
+  /** `question`: sculpted 3D question mark (`?`) with hovering jewel dot. */
   "idea_capsule",
-  /** `option`: hollow upright portal frame holding open alternatives. */
+  /** `option`: forked wayfinding signpost with two staggered angled arrow blades. */
   "option_frame",
-  /** `decision`: tall upright stave with a vertical inlay. */
+  /** `decision`: tilted judge's gavel poised over a circular sound block. */
   "decision_stave",
-  /** `outcome`: stepped plinth crowned by a hovering status torus ring. */
+  /** `outcome`: three-pillar architectural hourglass with glowing settled sand cone. */
   "outcome_plinth",
-  /** `principle`: keystone wedge on a short architectural column. */
+  /** `principle`: classical fluted Doric pillar with stepped plinth and crowned capital. */
   "principle_keystone",
-  /** `goal`: tapered spire topped by an elevated beacon ring & core. */
+  /** `goal`: maritime lighthouse with cantilevered gallery, glowing lantern room, and dome. */
   "goal_beacon",
 ] as const;
 

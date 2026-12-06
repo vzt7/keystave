@@ -115,6 +115,8 @@ describe("SDF sculpture modules", () => {
       ...listSdfStyleModules("sculpture3d"),
     ]);
     assert.equal(shaders.node.match(/vec2 ksLayerForm\(/g)?.length, 1, "the forms are defined once per pass");
+    assert.ok(shaders.node.includes("float sdTorusArcXZ("), "exact arc helper powers the sculpted question mark");
+    assert.ok(shaders.node.includes("float sdArrowBlade("), "signpost arrow helper powers the option figurine");
     assert.ok(shaders.node.includes("vec2 ksStatusForm("), "status forms wrap every module");
     assert.ok(!/composePolyforkZones|sdTripodStruts/.test(shaders.node), "the retired kits are gone");
   });

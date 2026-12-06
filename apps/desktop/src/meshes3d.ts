@@ -66,99 +66,104 @@ function loft(
   };
 }
 
-/** The round plate every fallback form stands on (the SDF pedestals vary by theme). */
+/** The slim round coaster every fallback figurine stands on (the SDF pedestals vary by theme). */
 const FALLBACK_PEDESTAL = loft("plinth", 12, [
-  [0, 9.8],
-  [2, 9.8],
+  [0, 7.6],
+  [1.6, 7.6],
 ]);
 
 /**
- * The layer forms of `docs/standards/frontend-and-canvas.md` §2 as lofted regular polygons, sized like the SDF
- * forms (`NODE_LAYER_FORM_GLSL`). Lofts are regular, so the decision stave becomes a square pillar and
- * the principle keystone a square frustum. `crown` parts take the status or layer color.
+ * The everyday-object figurines of `docs/standards/frontend-and-canvas.md` §3.2 as lofted regular
+ * polygons, sized to match the SDF figurines (`NODE_LAYER_FORM_GLSL`). `crown` parts take the status
+ * or semantic class color.
  */
 export const NODE_FORM_MESHES: Readonly<Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset>> = {
   fact_ashlar: {
     id: "fact_ashlar",
-    label: "Ashlar block",
+    label: "Archive book stack",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 4, [[2, 11.3], [12, 11.3]], { baseAngleRad: QUARTER_TURN }),
-      loft("crown", 4, [[6.1, 11.95], [7.9, 11.95]], { baseAngleRad: QUARTER_TURN, capTop: false }),
+      loft("body", 4, [[1.6, 10.6], [6.4, 10.6]], { baseAngleRad: QUARTER_TURN }),
+      loft("body", 4, [[6.4, 9.6], [11.2, 9.6]], { baseAngleRad: QUARTER_TURN + 0.22 }),
+      loft("crown", 4, [[11.2, 4.8], [12.0, 4.8]], { baseAngleRad: QUARTER_TURN + 0.22 }),
     ],
   },
   note_prism: {
     id: "note_prism",
-    label: "Prism with crystal tip",
+    label: "Studio lightbulb",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 6, [[2, 6.24], [13.0, 6.24]], { baseAngleRad: Math.PI / 6 }),
-      loft("crown", 4, [[9, 0], [14.2, 4.2], [19, 0]], { capTop: false }),
+      loft("frame", 10, [[1.6, 3.2], [7.2, 3.6]]),
+      loft("crown", 14, [[7.2, 3.4], [10.4, 5.4], [13.8, 5.6], [17.0, 4.2], [19.0, 0]], {
+        capTop: false,
+      }),
     ],
   },
   idea_capsule: {
     id: "idea_capsule",
-    label: "Floating capsule",
+    label: "Sculpted question mark",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("frame", 10, [[2, 1.8], [4.4, 1.8]]),
-      loft("frame", 16, [[5.4, 5.4], [6.2, 5.4]], { capTop: false }),
-      loft(
-        "crown",
-        14,
-        [[6.8, 0], [8.0, 3.0], [9.4, 4.1], [10.8, 4.2], [16.8, 4.2], [18.2, 4.1], [19.6, 3.0], [21, 0]],
-        { floatWeight: 0.3, capTop: false },
-      ),
+      loft("crown", 12, [[2.6, 0], [4.7, 2.2], [6.8, 0]], { floatWeight: 0.25, capTop: false }),
+      loft("body", 10, [[9.0, 1.9], [13.0, 2.1]]),
+      loft("body", 10, [[13.0, 2.0], [16.4, 2.2], [19.2, 2.0]], { ox: 2.2 }),
+      loft("crown", 10, [[18.8, 4.6], [21.0, 3.6]]),
     ],
   },
   option_frame: {
     id: "option_frame",
-    label: "Hollow portal frame",
+    label: "Forked signpost",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("frame", 4, [[2, 9.6], [4.6, 9.6]], { baseAngleRad: QUARTER_TURN }),
-      loft("body", 4, [[4.6, 2.8], [21.6, 2.8]], { baseAngleRad: QUARTER_TURN, ox: -5.4 }),
-      loft("body", 4, [[4.6, 2.8], [21.6, 2.8]], { baseAngleRad: QUARTER_TURN, ox: 5.4 }),
-      loft("crown", 4, [[21.6, 10.2], [23, 10.2]], { baseAngleRad: QUARTER_TURN }),
+      loft("frame", 8, [[1.6, 1.5], [22.2, 1.5]]),
+      loft("body", 4, [[8.8, 4.4], [12.4, 4.4]], { baseAngleRad: QUARTER_TURN, ox: -3.2 }),
+      loft("body", 4, [[15.6, 4.4], [19.2, 4.4]], { baseAngleRad: QUARTER_TURN, ox: 3.2 }),
+      loft("crown", 8, [[21.4, 1.8], [23.0, 0]], { capTop: false }),
     ],
   },
   decision_stave: {
     id: "decision_stave",
-    label: "Stave pillar",
+    label: "Judge gavel",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 4, [[2, 7.6], [23.6, 7.6]], { baseAngleRad: QUARTER_TURN }),
-      loft("crown", 4, [[23.6, 7.6], [25, 7.6]], { baseAngleRad: QUARTER_TURN }),
+      loft("cowl", 12, [[1.6, 6.2], [5.0, 6.2]]),
+      loft("body", 10, [[7.8, 4.2], [16.8, 4.2]]),
+      loft("crown", 10, [[11.6, 4.5], [13.0, 4.5]], { capTop: false }),
+      loft("frame", 8, [[15.2, 1.5], [23.4, 1.5], [25.0, 2.0]], { ox: 4.2 }),
     ],
   },
   outcome_plinth: {
     id: "outcome_plinth",
-    label: "Stepped outcome plinth",
+    label: "Architectural hourglass",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 8, [[2, 10.2], [12.0, 10.2]]),
-      loft("frame", 8, [[12.0, 7.2], [19.6, 7.2]]),
-      loft("crown", 10, [[23.2, 5.6], [25.2, 6.8], [27, 5.0]], { floatWeight: 0.25 }),
+      loft("body", 12, [[1.6, 6.8], [4.2, 6.8]]),
+      loft("crown", 12, [[4.2, 4.8], [14.4, 1.1]]),
+      loft("cowl", 12, [[14.4, 1.1], [24.6, 4.8]]),
+      loft("body", 12, [[24.6, 6.8], [27.0, 6.8]]),
     ],
   },
   principle_keystone: {
     id: "principle_keystone",
-    label: "Keystone on a column",
+    label: "Classical Doric pillar",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("frame", 4, [[2, 4.8], [14, 4.8]], { baseAngleRad: QUARTER_TURN, capTop: false }),
-      loft("body", 4, [[14, 5.74], [28, 12.08]], { baseAngleRad: QUARTER_TURN, capTop: false }),
-      loft("crown", 4, [[28, 11.8], [29, 11.8]], { baseAngleRad: QUARTER_TURN }),
+      loft("body", 4, [[1.6, 9.8], [5.6, 8.2]], { baseAngleRad: QUARTER_TURN }),
+      loft("body", 8, [[5.6, 4.5], [22.4, 3.8]]),
+      loft("body", 4, [[22.4, 5.4], [25.8, 9.8], [28.0, 10.4]], { baseAngleRad: QUARTER_TURN }),
+      loft("crown", 4, [[28.0, 10.6], [29.0, 10.6]], { baseAngleRad: QUARTER_TURN }),
     ],
   },
   goal_beacon: {
     id: "goal_beacon",
-    label: "Goal beacon spire",
+    label: "Maritime lighthouse",
     parts: [
       FALLBACK_PEDESTAL,
-      loft("body", 6, [[2, 6.2], [21.8, 3.2]], { baseAngleRad: Math.PI / 6 }),
-      loft("frame", 8, [[21.8, 5.4], [23.4, 5.4]]),
-      loft("crown", 4, [[24.2, 0], [27.3, 4.2], [30.5, 0]], { floatWeight: 0.25, capTop: false }),
+      loft("frame", 8, [[1.6, 6.2], [4.8, 6.2]]),
+      loft("body", 10, [[4.8, 5.2], [20.6, 3.5]]),
+      loft("frame", 12, [[20.6, 5.4], [22.2, 5.4]]),
+      loft("crown", 10, [[22.2, 3.2], [26.8, 3.2]]),
+      loft("cowl", 10, [[26.8, 3.6], [29.4, 0.9], [30.5, 0]], { capTop: false }),
     ],
   },
 };
@@ -256,7 +261,7 @@ export function drawStatusBaseRing(
   ctx.beginPath();
   for (let i = 0; i <= segments; i++) {
     const a = (i / segments) * Math.PI * 2;
-    const pt = rig.projectPoint(wx + Math.cos(a) * 11.6 * scale, wy + Math.sin(a) * 11.6 * scale, wz + 0.8 * scale);
+    const pt = rig.projectPoint(wx + Math.cos(a) * 9.2 * scale, wy + Math.sin(a) * 9.2 * scale, wz + 0.8 * scale);
     if (i === 0) ctx.moveTo(pt.x, pt.y);
     else ctx.lineTo(pt.x, pt.y);
   }

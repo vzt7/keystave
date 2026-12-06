@@ -1,6 +1,7 @@
 // 2D workflow scene renderer.
 import { wb } from "../core/state.ts";
-import { runScheduledCanvasPasses } from "./gl/glContext.ts";
+import { sharedCanvasHdrBloomPass } from "./gl/bloomPass.ts";
+import { getActiveCanvasGlRuntime, runScheduledCanvasPasses } from "./gl/glContext.ts";
 import { markFramePhase, setFrameSceneCounts } from "./perf/frameProfiler.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 import {
@@ -54,6 +55,10 @@ export function render2DWorkflowScene(
       markFramePhase("edges");
     },
     cards2d: () => {
+      // Resolve 2D HDR optical bloom on glowing causal edge pulses before drawing crisp obsidian cards
+      sharedCanvasHdrBloomPass.resolveHdrScene(getActiveCanvasGlRuntime()?.getGlContext() ?? null, {
+        bloomIntensity: 0.26,
+      });
       nodePass = drawWorkflowNodeCards2D(
         snap,
         ctx,

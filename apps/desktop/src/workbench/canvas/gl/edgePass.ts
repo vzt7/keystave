@@ -98,7 +98,7 @@ export interface GlEdgeInstanceInput {
   terminalRadius: number;
 }
 
-const STRIP_FLOATS_PER_INSTANCE = 28;
+const STRIP_FLOATS_PER_INSTANCE = 32;
 const SPRITE_FLOATS_PER_INSTANCE = 20;
 
 interface EdgeStripProgramHandles {
@@ -109,6 +109,8 @@ interface EdgeStripProgramHandles {
   u_dpr: WebGLUniformLocation | null;
   u_pan: WebGLUniformLocation | null;
   u_zoom: WebGLUniformLocation | null;
+  u_time: WebGLUniformLocation | null;
+  u_hdrOutput: WebGLUniformLocation | null;
 }
 
 interface EdgeSpriteProgramHandles {
@@ -120,6 +122,7 @@ interface EdgeSpriteProgramHandles {
   u_pan: WebGLUniformLocation | null;
   u_zoom: WebGLUniformLocation | null;
   u_time: WebGLUniformLocation | null;
+  u_hdrOutput: WebGLUniformLocation | null;
 }
 
 function buildStripVertices(segments: EdgeSegmentTier): Float32Array {
@@ -243,7 +246,7 @@ export class CanvasGlEdgePass {
 
       gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
       gl.bufferData(gl.ARRAY_BUFFER, this.stripDataByTier[tier].byteLength, gl.DYNAMIC_DRAW);
-      for (let attr = 0; attr < 7; attr++) {
+      for (let attr = 0; attr < 8; attr++) {
         const loc = 1 + attr;
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, strideBytes, attr * 16);
@@ -289,6 +292,8 @@ export class CanvasGlEdgePass {
       u_dpr: gl.getUniformLocation(stripProg, "u_dpr"),
       u_pan: gl.getUniformLocation(stripProg, "u_pan"),
       u_zoom: gl.getUniformLocation(stripProg, "u_zoom"),
+      u_time: gl.getUniformLocation(stripProg, "u_time"),
+      u_hdrOutput: gl.getUniformLocation(stripProg, "u_hdrOutput"),
     };
     this.spriteHandles = {
       program: spriteProg,
@@ -299,6 +304,7 @@ export class CanvasGlEdgePass {
       u_pan: gl.getUniformLocation(spriteProg, "u_pan"),
       u_zoom: gl.getUniformLocation(spriteProg, "u_zoom"),
       u_time: gl.getUniformLocation(spriteProg, "u_time"),
+      u_hdrOutput: gl.getUniformLocation(spriteProg, "u_hdrOutput"),
     };
     return true;
   }
@@ -330,6 +336,10 @@ export class CanvasGlEdgePass {
     coreAlphaScale: number,
     approxLen: number,
     colorHold: number,
+    pulsePhaseOffset = 0,
+    pulseAlpha = 0,
+    sourceParticleWeight = 1,
+    targetParticleWeight = 1,
   ): void {
     const idx = this.stripCountByTier[tier];
     if (idx + 1 > this.stripCapByTier[tier]) {
@@ -373,6 +383,10 @@ export class CanvasGlEdgePass {
     data[off + 25] = coreAlphaScale;
     data[off + 26] = approxLen;
     data[off + 27] = colorHold;
+    data[off + 28] = pulsePhaseOffset;
+    data[off + 29] = pulseAlpha;
+    data[off + 30] = sourceParticleWeight;
+    data[off + 31] = targetParticleWeight;
     this.stripCountByTier[tier] = idx + 1;
   }
 
@@ -473,6 +487,15 @@ export class CanvasGlEdgePass {
       const startRgb = parseCssColorToRgb01(e.colors.startHex);
       const endRgb = parseCssColorToRgb01(e.colors.endHex);
 
+      const hasCometPulse =
+        e.allowParticles &&
+        e.particleStyle === "comet" &&
+        e.smoothParticle > 0.03 &&
+        e.edgeTemporalPresence > 0.05;
+      const cometPulseAlpha = hasCometPulse
+        ? Math.min(0.96, e.smoothParticle * 0.96) * e.edgeTemporalPresence
+        : 0;
+
       this.pushStripInstance(
         gl,
         tier,
@@ -500,6 +523,10 @@ export class CanvasGlEdgePass {
         e.coreAlphaScale,
         approxLen,
         e.colors.colorHold ?? 0,
+        e.phaseOffset,
+        cometPulseAlpha,
+        e.fadeProfile.sourceParticleWeight,
+        e.fadeProfile.targetParticleWeight,
       );
 
       // Packet particle mode: second dashed strip pass along the same Bezier curve, only while the
@@ -548,6 +575,10 @@ export class CanvasGlEdgePass {
           pktAlphaScale,
           approxLen,
           pktColors.colorHold ?? 0,
+          0,
+          -1,
+          1,
+          1,
         );
       }
 
@@ -662,43 +693,34 @@ export class CanvasGlEdgePass {
         );
       }
 
-      // Comet particles (3 trail samples in 3D, 1 head sample in 2D)
-      if (
-        e.allowParticles &&
-        e.particleStyle === "comet" &&
-        e.smoothParticle > 0.03 &&
-        e.edgeTemporalPresence > 0.05
-      ) {
-        const particleAlpha = Math.min(0.96, e.smoothParticle * 0.96) * e.edgeTemporalPresence;
+      // Comet head spark orb (continuous liquid-fiber tail renders in EDGE_STRIP_FRAGMENT_SHADER)
+      if (hasCometPulse) {
         const pStartRgb = e.particleTintHex
           ? parseCssColorToRgb01(e.particleTintHex)
           : startRgb;
         const pEndRgb = e.particleTintHex ? parseCssColorToRgb01(e.particleTintHex) : endRgb;
         const baseRadius = is3d
-          ? 1.75 + e.smoothHighlight * 0.8
-          : 2.0 + e.smoothHighlight * 1.15;
-        const sampleCount = is3d ? 3 : 1;
-        for (let tIdx = 0; tIdx < sampleCount; tIdx++) {
-          this.pushSpriteInstance(
-            gl,
-            e.sx,
-            e.sy,
-            e.c1x,
-            e.c1y,
-            e.c2x,
-            e.c2y,
-            e.tx,
-            e.ty,
-            pStartRgb,
-            pEndRgb,
-            particleAlpha,
-            e.fadeProfile.sourceParticleWeight,
-            0,
-            e.phaseOffset,
-            baseRadius,
-            encodeCometSpriteExtra(tIdx, e.fadeProfile.targetParticleWeight, is3d),
-          );
-        }
+          ? 1.7 + e.smoothHighlight * 0.75
+          : 1.9 + e.smoothHighlight * 1.05;
+        this.pushSpriteInstance(
+          gl,
+          e.sx,
+          e.sy,
+          e.c1x,
+          e.c1y,
+          e.c2x,
+          e.c2y,
+          e.tx,
+          e.ty,
+          pStartRgb,
+          pEndRgb,
+          cometPulseAlpha,
+          e.fadeProfile.sourceParticleWeight,
+          0,
+          e.phaseOffset,
+          baseRadius,
+          encodeCometSpriteExtra(0, e.fadeProfile.targetParticleWeight, is3d),
+        );
       }
     }
 
@@ -708,12 +730,16 @@ export class CanvasGlEdgePass {
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+    const hdrFlag = sharedSdfStudioRenderer.isHdrOutputActive() ? 1.0 : 0.0;
+
     // Draw instanced Bezier strips by segment tier (8 / 16 / 32)
     gl.useProgram(this.stripHandles.program);
     gl.uniform2f(this.stripHandles.u_viewport, params.pixelWidth, params.pixelHeight);
     gl.uniform1f(this.stripHandles.u_dpr, params.dpr);
     gl.uniform2f(this.stripHandles.u_pan, params.panX, params.panY);
     gl.uniform1f(this.stripHandles.u_zoom, params.zoom);
+    gl.uniform1f(this.stripHandles.u_time, params.animTick);
+    gl.uniform1f(this.stripHandles.u_hdrOutput, hdrFlag);
 
     const tiers: EdgeSegmentTier[] = [8, 16, 32];
     for (const tier of tiers) {
@@ -737,6 +763,7 @@ export class CanvasGlEdgePass {
       gl.uniform2f(this.spriteHandles.u_pan, params.panX, params.panY);
       gl.uniform1f(this.spriteHandles.u_zoom, params.zoom);
       gl.uniform1f(this.spriteHandles.u_time, params.animTick);
+      gl.uniform1f(this.spriteHandles.u_hdrOutput, hdrFlag);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteHandles.instanceBuffer);
       gl.bufferSubData(

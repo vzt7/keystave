@@ -1,6 +1,7 @@
 // 3D isometric sandbox scene renderer.
 import { wb } from "../core/state.ts";
-import { runScheduledCanvasPasses } from "./gl/glContext.ts";
+import { sharedCanvasHdrBloomPass } from "./gl/bloomPass.ts";
+import { getActiveCanvasGlRuntime, runScheduledCanvasPasses } from "./gl/glContext.ts";
 import { markFramePhase, setFrameSceneCounts } from "./perf/frameProfiler.ts";
 import {
   drawSandboxEdges3D,
@@ -53,70 +54,79 @@ export function render3DIsometricSandboxScene(
   let edgeRoutes!: ReturnType<typeof routeSandboxEdges3D>;
   let captionPass!: ReturnType<typeof orderSandboxCaptions3D>;
   let nodePass!: ReturnType<typeof drawSandboxNodes3D>;
-  runScheduledCanvasPasses("3d", {
-    slabs: () => {
-      gpuPass = renderSandboxGpuBase3D(
-        ctx,
-        frame,
-        animTick,
-        viewportW,
-        viewportH,
-        scene,
-        territoryLayout,
-        activelyDraggedNodeId,
-      );
-      markFramePhase("gpuBase");
-    },
-    territory_captions: () => {
-      drawSandboxTerritoryCaptions3D(
-        ctx,
-        frame,
-        animTick,
-        activelyDraggedTerritoryId,
-        scene,
-        territoryLayout,
-        gpuPass,
-      );
-    },
-    what_if_rings: () => {
-      drawWhatIfPlinthRings3D(ctx, scene, gpuPass);
-      markFramePhase("captions");
-    },
-    edges: () => {
-      edgeRoutes = routeSandboxEdges3D(snap, scene, gpuPass);
-      markFramePhase("route");
-      drawSandboxEdges3D(snap, ctx, frame, animTick, scene, edgeRoutes);
-      markFramePhase("edges");
-    },
-    caption_order: () => {
-      captionPass = orderSandboxCaptions3D(scene, gpuPass);
-      markFramePhase("captions");
-    },
-    sculptures: () => {
-      nodePass = drawSandboxNodes3D(
-        snap,
-        ctx,
-        frame,
-        animTick,
-        viewportW,
-        viewportH,
-        scene,
-        gpuPass,
-        captionPass,
-      );
-      markFramePhase("nodes");
-    },
-    node_captions: () => {
-      drawVolumetricTerritoryCaptions3D(
-        ctx,
-        frame,
-        activelyDraggedTerritoryId,
-        scene,
-        territoryLayout,
-        gpuPass,
-      );
-    },
-  });
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const hdrPixelW = ctx.canvas.width || Math.round(viewportW * dpr);
+  const hdrPixelH = ctx.canvas.height || Math.round(viewportH * dpr);
+  sharedCanvasHdrBloomPass.beginHdrScene(gl, hdrPixelW, hdrPixelH);
+  try {
+    runScheduledCanvasPasses("3d", {
+      slabs: () => {
+        gpuPass = renderSandboxGpuBase3D(
+          ctx,
+          frame,
+          animTick,
+          viewportW,
+          viewportH,
+          scene,
+          territoryLayout,
+          activelyDraggedNodeId,
+        );
+        markFramePhase("gpuBase");
+      },
+      territory_captions: () => {
+        drawSandboxTerritoryCaptions3D(
+          ctx,
+          frame,
+          animTick,
+          activelyDraggedTerritoryId,
+          scene,
+          territoryLayout,
+          gpuPass,
+        );
+      },
+      what_if_rings: () => {
+        drawWhatIfPlinthRings3D(ctx, scene, gpuPass);
+        markFramePhase("captions");
+      },
+      edges: () => {
+        edgeRoutes = routeSandboxEdges3D(snap, scene, gpuPass);
+        markFramePhase("route");
+        drawSandboxEdges3D(snap, ctx, frame, animTick, scene, edgeRoutes);
+        markFramePhase("edges");
+      },
+      caption_order: () => {
+        captionPass = orderSandboxCaptions3D(scene, gpuPass);
+        markFramePhase("captions");
+      },
+      sculptures: () => {
+        nodePass = drawSandboxNodes3D(
+          snap,
+          ctx,
+          frame,
+          animTick,
+          viewportW,
+          viewportH,
+          scene,
+          gpuPass,
+          captionPass,
+        );
+        markFramePhase("nodes");
+      },
+      node_captions: () => {
+        drawVolumetricTerritoryCaptions3D(
+          ctx,
+          frame,
+          activelyDraggedTerritoryId,
+          scene,
+          territoryLayout,
+          gpuPass,
+        );
+      },
+    });
+  } finally {
+    sharedCanvasHdrBloomPass.abortIfActive(gl);
+  }
   setFrameSceneCounts(
     nodePass.visibleNodeCount,
     edgeRoutes.preparedEdges3d.length,

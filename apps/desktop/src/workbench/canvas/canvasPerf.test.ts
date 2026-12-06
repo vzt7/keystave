@@ -88,6 +88,12 @@ import {
   MAX_NEW_TEXT_BLOCKS_PER_FRAME,
   resolveTextZoomBucket,
 } from "./gl/textAtlas.ts";
+import { CanvasGlHdrBloomPass } from "./gl/bloomPass.ts";
+import { EDGE_STRIP_VERTEX_SHADER } from "./gl/shaders/edge.vert.glsl.ts";
+import {
+  EDGE_SPRITE_FRAGMENT_SHADER,
+  EDGE_STRIP_FRAGMENT_SHADER,
+} from "./gl/shaders/edge.frag.glsl.ts";
 import { edgeParticlePhaseAt } from "./edgeStyling.ts";
 import { clearRenderedCanvasHitBoxes, startCanvasFrameLoop } from "./frameLoop.ts";
 import { prewarmInactiveViewDimension } from "./dimensionPrewarm.ts";
@@ -4667,6 +4673,136 @@ describe("Canvas entity avatar RGBA8 atlas, instanced pass, and SceneStatic enti
       wb.showAllWhatIfBranches = prevShowAll;
       setHeadlessTestSnapshot(null);
     }
+  });
+});
+
+describe("Phase 2 HDR bloom, liquid-fiber edges, and anisotropic text atlas", () => {
+  it("falls back cleanly to SDR when RGBA16F is absent and runs 4-level Dual-Kawase bloom when float FBOs exist", () => {
+    const pass = new CanvasGlHdrBloomPass();
+    const sdrGl = createMockWebGL2Context();
+
+    // Without RGBA16F on the mock context, beginHdrScene is a safe SDR no-op
+    assert.equal(pass.beginHdrScene(sdrGl, 1280, 800), false);
+    assert.equal(pass.isHdrSupported(), false);
+    assert.equal(sharedSdfStudioRenderer.isHdrOutputActive(), false);
+    assert.equal(pass.resolveHdrScene(sdrGl), false);
+    pass.resetGlHandles();
+
+    // Build an RGBA16F-capable WebGL2 mock tracking fullscreen draws and FBO restoration
+    const hdrGl = createMockWebGL2Context() as unknown as Record<string, unknown>;
+    let drawCalls = 0;
+    const boundFbos: Array<unknown> = [];
+    hdrGl.RGBA16F = 0x881a;
+    hdrGl.TEXTURE1 = 0x84c1;
+    hdrGl.drawArrays = () => {
+      drawCalls += 1;
+    };
+    hdrGl.bindFramebuffer = (_target: number, fbo: unknown) => {
+      boundFbos.push(fbo);
+    };
+    const gl = hdrGl as unknown as WebGL2RenderingContext;
+
+    const fakeOuterFbo = { tag: "transition-outer-fbo" } as unknown as WebGLFramebuffer;
+    const prevTarget = sharedSdfStudioRenderer.getTargetFramebuffer();
+    sharedSdfStudioRenderer.setTargetFramebuffer(fakeOuterFbo);
+    try {
+      assert.equal(pass.beginHdrScene(gl, 1280, 800), true);
+      assert.equal(pass.isSceneCaptureActive(), true);
+      assert.equal(pass.isHdrSupported(), true);
+      assert.equal(sharedSdfStudioRenderer.isHdrOutputActive(), true);
+      assert.notStrictEqual(sharedSdfStudioRenderer.getTargetFramebuffer(), fakeOuterFbo);
+
+      assert.equal(pass.resolveHdrScene(gl, { bloomIntensity: 0.34 }), true);
+      assert.equal(pass.isSceneCaptureActive(), false);
+      assert.equal(sharedSdfStudioRenderer.isHdrOutputActive(), false);
+      assert.strictEqual(
+        sharedSdfStudioRenderer.getTargetFramebuffer(),
+        fakeOuterFbo,
+        "resolveHdrScene restores the saved outer target FBO (e.g. transitionPass)",
+      );
+      assert.strictEqual(boundFbos[boundFbos.length - 1], fakeOuterFbo);
+      // 1 prefilter + 3 Dual-Kawase downsamples + 3 additive upsamples + 1 composite = 8 fullscreen draws
+      assert.equal(drawCalls, 8);
+      const diag = pass.getDiagnostics();
+      assert.equal(diag.hdrSupported, true);
+      assert.equal(diag.mipLevels, 4);
+      assert.equal(diag.resolveCount, 1);
+
+      // abortIfActive restores outer FBO and clears HDR output flag on abnormal exit
+      assert.equal(pass.beginHdrScene(gl, 1280, 800), true);
+      assert.equal(sharedSdfStudioRenderer.isHdrOutputActive(), true);
+      pass.abortIfActive(gl);
+      assert.equal(pass.isSceneCaptureActive(), false);
+      assert.equal(sharedSdfStudioRenderer.isHdrOutputActive(), false);
+      assert.strictEqual(sharedSdfStudioRenderer.getTargetFramebuffer(), fakeOuterFbo);
+    } finally {
+      pass.resetGlHandles();
+      sharedSdfStudioRenderer.setTargetFramebuffer(prevTarget);
+    }
+  });
+
+  it("includes arc-length dash mapping, continuous liquid-fiber pulses, and selective HDR radiance in edge and node shaders", () => {
+    assert.match(EDGE_STRIP_VERTEX_SHADER, /evalArcLengthToT/);
+    assert.match(EDGE_STRIP_VERTEX_SHADER, /a_pulseParams/);
+    assert.match(EDGE_STRIP_VERTEX_SHADER, /STRIP_PARTICLE_SPEED/);
+    assert.match(EDGE_STRIP_FRAGMENT_SHADER, /v_pulseParams/);
+    assert.match(EDGE_STRIP_FRAGMENT_SHADER, /u_hdrOutput/);
+    assert.match(EDGE_SPRITE_FRAGMENT_SHADER, /u_hdrOutput/);
+
+    const shaders = buildSdfFragmentShaders([
+      ...listSdfStyleModules("backdrop3d"),
+      ...listSdfStyleModules("territory3d"),
+      ...listSdfStyleModules("sculpture3d"),
+    ]);
+    assert.match(shaders.node, /u_hdrOutput/);
+    assert.match(shaders.node, /hdrBoost/);
+  });
+
+  it("configures 1-level mipmaps + <=8x anisotropy on CanvasTextAtlas and syncs mipmaps lazily only when dirty", () => {
+    const atlas = new CanvasTextAtlas(256, MAX_NEW_TEXT_BLOCKS_PER_FRAME);
+    const mockGl = createMockWebGL2Context() as unknown as Record<string, unknown>;
+    const texParams: Array<{ pname: number; param: number }> = [];
+    let mipmapCalls = 0;
+
+    mockGl.LINEAR_MIPMAP_LINEAR = 0x2703;
+    mockGl.TEXTURE_MAX_LEVEL = 0x813d;
+    mockGl.getExtension = (name: string) =>
+      name === "EXT_texture_filter_anisotropic"
+        ? {
+            TEXTURE_MAX_ANISOTROPY_EXT: 0x84fe,
+            MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84ff,
+          }
+        : null;
+    mockGl.getParameter = (pname: number) => (pname === 0x84ff ? 16 : 0);
+    mockGl.texParameteri = (_target: number, pname: number, param: number) => {
+      texParams.push({ pname, param });
+    };
+    mockGl.texParameterf = (_target: number, pname: number, param: number) => {
+      texParams.push({ pname, param });
+    };
+    mockGl.generateMipmap = () => {
+      mipmapCalls += 1;
+    };
+
+    const gl = mockGl as unknown as WebGL2RenderingContext;
+    assert.ok(atlas.ensureTexture(gl));
+    assert.equal(atlas.getMaxAnisotropy(), 8, "anisotropy clamps to 8x even on 16x hardware");
+    assert.ok(
+      texParams.some((p) => p.pname === 0x813d && p.param === 1),
+      "TEXTURE_MAX_LEVEL pinned to 1 to prevent cross-tile bleed",
+    );
+    assert.ok(
+      texParams.some((p) => p.pname === 0x84fe && p.param === 8),
+      "anisotropy applied to text atlas texture",
+    );
+
+    // Initial texture init marks dirty once -> first sync generates mipmaps, second clean frame is a no-op
+    atlas.syncMipmapsIfDirty(gl);
+    assert.equal(mipmapCalls, 1);
+    atlas.syncMipmapsIfDirty(gl);
+    assert.equal(mipmapCalls, 1, "clean frames must not regenerate mipmaps");
+
+    atlas.resetGlHandles();
   });
 });
 

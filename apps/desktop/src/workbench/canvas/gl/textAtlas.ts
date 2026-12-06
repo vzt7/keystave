@@ -110,6 +110,9 @@ export class CanvasTextAtlas {
   private boundGl: WebGL2RenderingContext | null = null;
   private texture: WebGLTexture | null = null;
   private rg8Supported = true;
+  private mipmapsEnabled = false;
+  private mipmapDirty = false;
+  private maxAnisotropy = 1;
   private scratchCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
   private scratchCtx:
     | CanvasRenderingContext2D
@@ -131,10 +134,17 @@ export class CanvasTextAtlas {
   public resetGlHandles(): void {
     this.boundGl = null;
     this.texture = null;
+    this.mipmapsEnabled = false;
+    this.mipmapDirty = false;
+    this.maxAnisotropy = 1;
     this.entries.clear();
     this.shelves.length = 0;
     this.nextShelfY = 0;
     this.newBlocksThisFrame = 0;
+  }
+
+  public getMaxAnisotropy(): number {
+    return this.maxAnisotropy;
   }
 
   public beginFrame(): void {
@@ -162,10 +172,41 @@ export class CanvasTextAtlas {
     const tex = gl.createTexture();
     if (!tex) return null;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    const canMipmap =
+      typeof gl.generateMipmap === "function" &&
+      typeof gl.LINEAR_MIPMAP_LINEAR === "number" &&
+      typeof gl.TEXTURE_MAX_LEVEL === "number";
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      canMipmap ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (canMipmap) {
+      // 1-level mipmap keeps oblique 2.5D slab text shimmer-free without inter-tile bleed or full pyramid cost
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 1);
+      const anisoExt =
+        gl.getExtension("EXT_texture_filter_anisotropic") ||
+        gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
+      if (anisoExt && typeof gl.getParameter === "function") {
+        const ext = anisoExt as {
+          MAX_TEXTURE_MAX_ANISOTROPY_EXT?: number;
+          TEXTURE_MAX_ANISOTROPY_EXT?: number;
+        };
+        if (
+          typeof ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT === "number" &&
+          typeof ext.TEXTURE_MAX_ANISOTROPY_EXT === "number"
+        ) {
+          const hwMax = Number(gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 1;
+          this.maxAnisotropy = Math.min(8, Math.max(1, hwMax));
+          gl.texParameterf?.(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAnisotropy);
+        }
+      }
+    }
+    this.mipmapsEnabled = canMipmap;
+    this.mipmapDirty = canMipmap;
     gl.pixelStorei?.(gl.UNPACK_ALIGNMENT ?? 0x0cf5, 1);
 
     try {
@@ -473,6 +514,9 @@ export class CanvasTextAtlas {
           gl.UNSIGNED_BYTE,
           uploadBytes,
         );
+        if (this.mipmapsEnabled) {
+          this.mipmapDirty = true;
+        }
       }
     }
 
@@ -482,6 +526,14 @@ export class CanvasTextAtlas {
       logicalW: quadLogicalW,
       logicalH: quadLogicalH,
     };
+  }
+
+  /** Refreshes the 1-level mipmap at most once per frame when new glyph blocks were uploaded. */
+  public syncMipmapsIfDirty(gl: WebGL2RenderingContext): void {
+    if (!this.mipmapsEnabled || !this.mipmapDirty || !this.texture || this.boundGl !== gl) return;
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.mipmapDirty = false;
   }
 }
 

@@ -8,6 +8,7 @@ import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
 import { beginEntityAvatarBitmapFrame } from "./entityAvatarBitmapCache.ts";
+import { sharedCanvasHdrBloomPass } from "./gl/bloomPass.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import {
   isThemeCrossDissolveActive,
@@ -314,6 +315,14 @@ export function startCanvasFrameLoop(
         mode === "3d" && morphPlan
           ? { planNodePositions: morphPlan.planNodePositions, mix: dimTransition.sandboxMorph }
           : null;
+      const glFor2dHdr = mode === "2d" ? (getActiveCanvasGlRuntime()?.getGlContext() ?? null) : null;
+      if (glFor2dHdr && wb.SNAP && wb.SNAP.scene) {
+        sharedCanvasHdrBloomPass.beginHdrScene(
+          glFor2dHdr,
+          targetCtx.canvas.width || Math.round(w * dpr),
+          targetCtx.canvas.height || Math.round(h * dpr),
+        );
+      }
       try {
         targetCtx.save();
         targetCtx.scale(dpr, dpr);
@@ -348,6 +357,9 @@ export function startCanvasFrameLoop(
         targetCtx.restore();
         targetCtx.restore();
       } finally {
+        if (glFor2dHdr) {
+          sharedCanvasHdrBloomPass.abortIfActive(glFor2dHdr);
+        }
         wb.panX = savedPanX;
         wb.panY = savedPanY;
         wb.zoom = savedZoom;

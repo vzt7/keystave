@@ -24,11 +24,16 @@ layout(location = 6) in vec4 a_styleParams;
 // a_extraParams: (dashPhase, coreAlphaScale, approxLength, colorHold)
 // colorHold: 0 = linear start-to-end color; h > 0 = change within the first h; h < 0 = within the last |h|
 layout(location = 7) in vec4 a_extraParams;
+// a_pulseParams: (phaseOffset, pulseAlpha, sourceParticleWeight, targetParticleWeight)
+// pulseAlpha > 0 enables continuous liquid-fiber comet pulse inside the strip shader;
+// pulseAlpha < 0 marks an HDR packet-stream overlay strip.
+layout(location = 8) in vec4 a_pulseParams;
 
 uniform vec2 u_viewport;
 uniform float u_dpr;
 uniform vec2 u_pan;
 uniform float u_zoom;
+uniform float u_time;
 
 out float v_t;
 out float v_perpDist;
@@ -40,6 +45,9 @@ flat out vec3 v_widths;
 flat out vec4 v_styleParams;
 flat out vec2 v_extra;
 flat out float v_colorHold;
+flat out vec4 v_pulseParams;
+
+const float STRIP_PARTICLE_SPEED = ${EDGE_PARTICLE_SPEED.toFixed(4)};
 
 vec2 evalBezier(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float t) {
   float u = 1.0 - t;
@@ -51,6 +59,19 @@ vec2 evalBezier(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float t) {
 vec2 evalBezierDerivative(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float t) {
   float u = 1.0 - t;
   return 3.0 * u * u * (p1 - p0) + 6.0 * u * t * (p2 - p1) + 3.0 * t * t * (p3 - p2);
+}
+
+// 4-substep chord integral for geometrically uniform dashes/dots along curved Beziers
+float evalArcLengthToT(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float t) {
+  vec2 prev = p0;
+  float acc = 0.0;
+  for (int i = 1; i <= 4; i++) {
+    float s = t * (float(i) * 0.25);
+    vec2 cur = evalBezier(p0, p1, p2, p3, s);
+    acc += length(cur - prev);
+    prev = cur;
+  }
+  return acc;
 }
 
 void main() {
@@ -68,7 +89,8 @@ void main() {
   vec2 dir = dLen > 1e-3 ? (deriv / dLen) : normalize(p3 - p0 + vec2(1e-4, 0.0));
   vec2 normal = vec2(-dir.y, dir.x);
 
-  float maxWidth = max(a_widths.x, max(a_widths.y, a_widths.z));
+  float pulseExtent = a_pulseParams.y > 0.01 ? max(a_widths.x * 4.0, 6.2) : 0.0;
+  float maxWidth = max(pulseExtent, max(a_widths.x, max(a_widths.y, a_widths.z)));
   float aaMargin = 2.0 / max(0.05, u_zoom);
   float halfExtent = 0.5 * maxWidth + aaMargin;
 
@@ -83,7 +105,7 @@ void main() {
   gl_Position = vec4(ndc, 0.0, 1.0);
   v_t = t;
   v_perpDist = side * halfExtent;
-  v_arcPos = t * a_extraParams.z;
+  v_arcPos = evalArcLengthToT(p0, p1, p2, p3, t);
   v_startRgb = a_startColor.rgb;
   v_endRgb = a_endColor.rgb;
   v_fadeAlphas = vec3(a_startColor.a, a_widths.w, a_endColor.a);
@@ -91,6 +113,9 @@ void main() {
   v_styleParams = a_styleParams;
   v_extra = a_extraParams.xy;
   v_colorHold = a_extraParams.w;
+  // Exact PIT-26 constant-velocity phase (independent of selection/hover)
+  float headPhase = fract(u_time * STRIP_PARTICLE_SPEED + a_pulseParams.x);
+  v_pulseParams = vec4(headPhase, a_pulseParams.y, a_pulseParams.z, a_pulseParams.w);
 }
 `;
 

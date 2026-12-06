@@ -15,6 +15,7 @@ import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
 import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
 import { sharedCanvasAvatarPass } from "../gl/avatarPass.ts";
+import { sharedCanvasHdrBloomPass } from "../gl/bloomPass.ts";
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
@@ -71,14 +72,17 @@ export function drawSandboxNodes3D(
     sdfScene,
   } = gpuPass;
   const { captionModels } = captionPass;
-  // ── Layer 3: GPU Per-Pixel SDF Raymarched 3D Sculptures + Smoothly Expanding Full-Info Captions ──
+  // ── Layer 3: GPU Per-Pixel SDF Raymarched 3D Sculptures + Selective HDR Bloom Resolve ──
   const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  // Resolve the RGBA16F HDR world buffer + Dual-Kawase Bloom BEFORE floating captions/pills draw,
+  // keeping typography 100% razor-sharp while emissive lenses and causal pulses radiate true optical bloom.
+  sharedCanvasHdrBloomPass.resolveHdrScene(gl, { bloomIntensity: 0.34 });
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   const nextCardEntityHitBoxes: WorldCardEntityHitBox[] = [];
   const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
-  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   const flushGlCaptionBatch = () => {
     if (!gl) return;
     const dpr = sdfScene.dpr || 1;

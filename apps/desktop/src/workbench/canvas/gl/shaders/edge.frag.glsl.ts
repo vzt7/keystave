@@ -14,8 +14,10 @@ flat in vec3 v_widths;
 flat in vec4 v_styleParams;
 flat in vec2 v_extra;
 flat in float v_colorHold;
+flat in vec4 v_pulseParams;
 
 uniform float u_zoom;
+uniform float u_hdrOutput;
 
 out vec4 fragColor;
 
@@ -82,13 +84,63 @@ void main() {
   float cMask = (1.0 - smoothstep(coreHalf - aa, coreHalf + aa, d)) * dashMask;
   float aCore = fadeAlpha * coreAlphaScale * cMask;
 
-  // Composite premultiplied layers (ribbon -> aura -> core)
+  // Composite premultiplied base layers (ribbon -> aura -> optical core filament)
   float outA = aRibbon + aAura * (1.0 - aRibbon);
   outA = outA + aCore * (1.0 - outA);
+
+  // Optical glass core centerline highlight on active/highlighted wires
+  float coreCenter = exp(-(d * d) / max(0.06, coreHalf * coreHalf * 0.72)) * cMask;
+  float highlightGlow = smoothstep(0.55, 0.96, fadeAlpha);
+  vec3 outRgb = mix(wireCol, vec3(0.99, 0.99, 0.97), 0.16 * coreCenter * highlightGlow);
+
+  // Subtle selective HDR radiance on strongly highlighted wires & packet overlays
+  float hdrMult = 1.0;
+  if (u_hdrOutput > 0.5) {
+    bool isPacketOverlay = v_pulseParams.y < -0.5;
+    if (isPacketOverlay) {
+      hdrMult += 1.05 * cMask * clamp(coreAlphaScale, 0.0, 1.0);
+    } else {
+      hdrMult += 0.34 * highlightGlow * coreCenter;
+    }
+  }
+  vec3 premulRgb = outRgb * hdrMult * outA;
+
+  // Continuous liquid-fiber causal energy pulse travelling along the curve (PIT-26 constant velocity)
+  float pulseAlpha = v_pulseParams.y;
+  if (pulseAlpha > 0.01) {
+    float ct = clamp(v_t, 0.0, 1.0);
+    float distBehind = fract(v_pulseParams.x - ct + 1.0);
+    float smoothT = ct * ct * (3.0 - 2.0 * ct);
+    float pWeight = mix(v_pulseParams.z, v_pulseParams.w, smoothT);
+    float endTuck = smoothstep(0.0, 0.045, ct) * smoothstep(1.0, 0.955, ct);
+    // Tail smoothly tapers ~22% behind the head and wraps cleanly at head
+    float wrapMask = smoothstep(0.0, 0.015, 1.0 - distBehind);
+    float tailEnv = exp(-distBehind * 14.5) * wrapMask;
+    float headEnv = exp(-distBehind * 62.0) * wrapMask;
+
+    float pulseCoreR = max(coreHalf * 1.45, 0.85);
+    float pulseAuraR = max(coreHalf * 3.4, 2.35);
+    float crossCore = exp(-(d * d) / max(0.18, pulseCoreR * pulseCoreR));
+    float crossAura = exp(-(d * d) / max(0.80, pulseAuraR * pulseAuraR));
+
+    float energy = pWeight * endTuck * pulseAlpha;
+    float pCoreA = clamp((tailEnv * 0.68 + headEnv * 0.96) * crossCore * energy, 0.0, 0.98);
+    float pAuraA = clamp(tailEnv * 0.36 * crossAura * energy, 0.0, 0.72);
+    float pTotalA = clamp(pCoreA + pAuraA * (1.0 - pCoreA), 0.0, 0.98);
+
+    if (pTotalA > 0.002) {
+      vec3 pulseCol = mix(wireCol, vec3(1.0, 0.992, 0.968), clamp(headEnv * 0.82 + 0.14, 0.0, 0.92));
+      float pulseHdr = u_hdrOutput > 0.5 ? (1.0 + (headEnv * 1.55 + tailEnv * 0.55) * crossCore) : 1.0;
+      // Source-over blend luminous liquid pulse cleanly above the wire
+      premulRgb = pulseCol * pulseHdr * pTotalA + premulRgb * (1.0 - pTotalA);
+      outA = pTotalA + outA * (1.0 - pTotalA);
+    }
+  }
+
   if (outA < 0.003) {
     discard;
   }
-  fragColor = vec4(wireCol * outA, outA);
+  fragColor = vec4(premulRgb, outA);
 }
 `;
 
@@ -104,6 +156,7 @@ flat in float v_strokeWidth;
 flat in float v_haloRadius;
 
 uniform float u_zoom;
+uniform float u_hdrOutput;
 
 out vec4 fragColor;
 
@@ -121,16 +174,17 @@ void main() {
   float aa = 0.75 / max(0.05, u_zoom);
 
   if (v_kind == 0) {
-    // Comet particle (core orb + optional 3D head halo)
+    // Comet head spark orb (continuous tail renders inside EDGE_STRIP_FRAGMENT_SHADER)
     float r = length(v_localCoord);
     float coreMask = 1.0 - smoothstep(v_sizeWorld - aa, v_sizeWorld + aa, r);
     float haloMask = 0.0;
     if (v_haloRadius > v_sizeWorld) {
-      haloMask = (1.0 - smoothstep(v_haloRadius * 0.25, v_haloRadius, r)) * 0.32;
+      haloMask = (1.0 - smoothstep(v_haloRadius * 0.22, v_haloRadius, r)) * 0.38;
     }
     float totalA = clamp(v_alpha * max(coreMask, haloMask), 0.0, 1.0);
     if (totalA < 0.005) discard;
-    fragColor = vec4(v_rgb * totalA, totalA);
+    float hdrGain = u_hdrOutput > 0.5 ? (1.0 + coreMask * 1.15 + haloMask * 0.45) : 1.0;
+    fragColor = vec4(v_rgb * hdrGain * totalA, totalA);
     return;
   }
 
@@ -145,7 +199,8 @@ void main() {
     float mask = 1.0 - smoothstep(halfW - aa, halfW + aa, d);
     float outA = v_alpha * mask;
     if (outA < 0.005) discard;
-    fragColor = vec4(v_rgb * outA, outA);
+    float markHdr = (u_hdrOutput > 0.5 && v_kind == 4) ? 1.38 : 1.0;
+    fragColor = vec4(v_rgb * markHdr * outA, outA);
     return;
   }
 
@@ -174,7 +229,8 @@ void main() {
     float mask = 1.0 - smoothstep(halfW - aa, halfW + aa, d);
     float outA = v_alpha * mask;
     if (outA < 0.005) discard;
-    fragColor = vec4(v_rgb * outA, outA);
+    float markHdr = (u_hdrOutput > 0.5 && v_kind == 4) ? 1.38 : 1.0;
+    fragColor = vec4(v_rgb * markHdr * outA, outA);
     return;
   }
 

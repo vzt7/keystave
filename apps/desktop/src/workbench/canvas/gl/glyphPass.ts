@@ -38,6 +38,7 @@ flat out vec4 v_procParams;
 flat out vec2 v_modeExtra;
 flat out vec4 v_primaryColor;
 flat out vec4 v_secondaryColor;
+flat out float v_isTilted;
 
 void main() {
   vec2 origin = a_originAxisX.xy;
@@ -48,7 +49,8 @@ void main() {
   float mode = a_uv1Mode.z;
 
   vec2 physOrigin = (u_pan + origin * u_zoom) * u_dpr;
-  if (u_snapPixels > 0.5 && mode < 0.5 && abs(axisX.y) < 1e-4 && abs(axisY.x) < 1e-4) {
+  bool isAxisAligned = abs(axisX.y) < 1e-4 && abs(axisY.x) < 1e-4;
+  if (u_snapPixels > 0.5 && mode < 0.5 && isAxisAligned) {
     physOrigin = floor(physOrigin + 0.5);
   }
   vec2 physPos = physOrigin + (axisX * a_uvQuad.x + axisY * a_uvQuad.y) * (u_zoom * u_dpr);
@@ -64,6 +66,7 @@ void main() {
   v_modeExtra = a_uv1Mode.zw;
   v_primaryColor = a_primaryColor;
   v_secondaryColor = a_secondaryColor;
+  v_isTilted = isAxisAligned ? 0.0 : 1.0;
 }
 `;
 
@@ -76,6 +79,7 @@ flat in vec4 v_procParams;
 flat in vec2 v_modeExtra;
 flat in vec4 v_primaryColor;
 flat in vec4 v_secondaryColor;
+flat in float v_isTilted;
 
 uniform sampler2D u_atlasTex;
 
@@ -205,6 +209,10 @@ void main() {
   }
 
   vec2 rg = texture(u_atlasTex, v_uv).rg;
+  if (v_isTilted > 0.5) {
+    // Crisp contrast shaping on oblique 2.5D plane captions (counters foreshortened mip softening)
+    rg = smoothstep(vec2(0.05), vec2(0.93), rg);
+  }
   float aPrimary = rg.r * v_primaryColor.a;
   float aSecondary = rg.g * v_secondaryColor.a;
   float outA = aPrimary + aSecondary * (1.0 - aPrimary);
@@ -746,6 +754,7 @@ export class CanvasGlGlyphPass {
     gl.uniform1f(this.handles.u_snapPixels, shouldSnap ? 1.0 : 0.0);
 
     gl.activeTexture(gl.TEXTURE0);
+    sharedCanvasTextAtlas.syncMipmapsIfDirty(gl);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.uniform1i(this.handles.u_atlasTex, 0);
 

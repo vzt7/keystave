@@ -1059,6 +1059,7 @@ uniform vec3 u_sculptureColors[4];    // material bodyIdle, bodyEmphasis, sky, g
 uniform vec3 u_sculptureSurface;      // material roughness, metallic, subsurface
 uniform float u_accentMix;            // material.accentMix: status color share of the body albedo
 uniform float u_passAlpha;            // pass-level alpha multiplier for direct GL cross-dissolves
+uniform float u_hdrOutput;            // 1.0 when rendering into RGBA16F HDR bloom buffer, 0.0 for direct SDR
 uniform float u_volumetricMix;        // 1.0 in true volumetric 3D space (enables subtle aerial perspective)
 uniform float u_sceneReach;           // scene reach for calibrated 3D depth attenuation
 uniform float u_time;
@@ -1670,6 +1671,21 @@ void main() {
   }
   color = agxToneMap(color);
 
+  // Selective HDR radiance excess (only extracted by Dual-Kawase bloom above 1.02; zero bleed on matte bodies)
+  if (u_hdrOutput > 0.5 && !isDimmedDoc) {
+    vec3 hdrBoost = vec3(0.0);
+    if (isAccentPart) {
+      float lensBreath = 0.92 + 0.08 * sin(effTime * 3.0 + animPhase);
+      hdrBoost += mix(statusSrgb, vec3(1.0), 0.04) * (0.26 + 0.56 * emphasisMix) * lensBreath;
+    } else if (isMountPart) {
+      hdrBoost += mix(statusSrgb, vec3(1.0), 0.16) * (0.05 + 0.18 * emphasisMix);
+    }
+    float specPeak = max(0.0, max(keySpec.r, max(keySpec.g, keySpec.b)) * NdotL * keyShadow - 0.65);
+    hdrBoost += vec3(1.0, 0.98, 0.95) * min(specPeak * 0.24, 0.45);
+    hdrBoost += mix(statusSrgb, vec3(1.0), 0.12) * fresnelRim * emphasisMix * 0.30;
+    color += hdrBoost * passAlpha;
+  }
+
   // Premultiplied Porter-Duff output so WebGL2 -> 2D Canvas compositing applies linear nodeOpacity 1:1 with floating captions
   float alpha = (hit ? 1.0 : edgeAA) * nodeOpacity;
   fragColor = vec4(color * alpha, alpha);
@@ -1831,6 +1847,7 @@ interface SdfNodeProgram {
   camera: SdfCameraUniformLocations;
   u_accentMix: WebGLUniformLocation | null;
   u_passAlpha: WebGLUniformLocation | null;
+  u_hdrOutput: WebGLUniformLocation | null;
   u_volumetricMix: WebGLUniformLocation | null;
   u_sceneReach: WebGLUniformLocation | null;
   u_sculptureCode: WebGLUniformLocation | null;
@@ -1875,6 +1892,7 @@ export class KeystaveSdfStudioRenderer {
   private gl: WebGL2RenderingContext | null = null;
   private screenGl: WebGL2RenderingContext | null = null;
   private targetFramebuffer: WebGLFramebuffer | null = null;
+  private hdrOutputActive = false;
   private programs: SdfProgramSet | null = null;
   /** Why the last program build left out registered (plugin) modules, if it did. */
   private shaderError: string | null = null;
@@ -2043,6 +2061,14 @@ export class KeystaveSdfStudioRenderer {
 
   public getTargetFramebuffer(): WebGLFramebuffer | null {
     return this.targetFramebuffer;
+  }
+
+  public setHdrOutputActive(active: boolean): void {
+    this.hdrOutputActive = active;
+  }
+
+  public isHdrOutputActive(): boolean {
+    return this.hdrOutputActive;
   }
 
   private ensureContext(pixelWidth: number, pixelHeight: number): WebGL2RenderingContext | null {
@@ -2353,6 +2379,7 @@ export class KeystaveSdfStudioRenderer {
         camera: cacheCameraUniforms(gl, nodeProg),
         u_accentMix: gl.getUniformLocation(nodeProg, "u_accentMix"),
         u_passAlpha: gl.getUniformLocation(nodeProg, "u_passAlpha"),
+        u_hdrOutput: gl.getUniformLocation(nodeProg, "u_hdrOutput"),
         u_volumetricMix: gl.getUniformLocation(nodeProg, "u_volumetricMix"),
         u_sceneReach: gl.getUniformLocation(nodeProg, "u_sceneReach"),
         u_sculptureCode: gl.getUniformLocation(nodeProg, "u_sculptureCode"),
@@ -2737,6 +2764,7 @@ export class KeystaveSdfStudioRenderer {
     const accentMix = scene.styles.accentMix ?? 0.38;
     const volumetricMix = Math.max(0, Math.min(1, scene.volumetricMix ?? 0));
     const sceneReach = Math.max(0, scene.sceneReach ?? 0);
+    gl.uniform1f(programs.node.u_hdrOutput, this.hdrOutputActive ? 1.0 : 0.0);
     gl.uniform1f(programs.node.u_volumetricMix, volumetricMix);
     gl.uniform1f(programs.node.u_sceneReach, sceneReach);
 

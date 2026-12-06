@@ -89,6 +89,28 @@ import {
   resolveTextZoomBucket,
 } from "./gl/textAtlas.ts";
 import { CanvasGlHdrBloomPass } from "./gl/bloomPass.ts";
+import {
+  CAUSAL_WAVE_HOP_DELAY_SEC,
+  CAUSAL_WAVE_MAX_EDGES,
+  CAUSAL_WAVE_MAX_NODES,
+  hasActiveCausalWave,
+  resetCausalWaveForTest,
+  sampleCausalWaveEdgeEnergy,
+  sampleCausalWaveNodeEnergy,
+  triggerCausalSelectionWave,
+} from "./causalWave.ts";
+import {
+  CanvasIdleFrameController,
+  evaluateCanvasFrameCadence,
+  IDLE_AMBIENT_INTERVAL_MS,
+  IDLE_SETTLE_GRACE_MS,
+  resetGlobalCanvasWakeForTest,
+  wakeCanvasFrameLoop,
+} from "./idleThrottle.ts";
+import {
+  hasActiveNodeTemporalTransitions,
+  stepNodeTemporalTransition,
+} from "./nodeTemporal.ts";
 import { EDGE_STRIP_VERTEX_SHADER } from "./gl/shaders/edge.vert.glsl.ts";
 import {
   EDGE_SPRITE_FRAGMENT_SHADER,
@@ -4803,6 +4825,190 @@ describe("Phase 2 HDR bloom, liquid-fiber edges, and anisotropic text atlas", ()
     assert.equal(mipmapCalls, 1, "clean frames must not regenerate mipmaps");
 
     atlas.resetGlHandles();
+  });
+});
+
+describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, and idle throttling", () => {
+  it("compiles five distinct territory3d architectural plinth shaders with fwidth anti-aliasing", () => {
+    const shaders = buildSdfFragmentShaders([
+      ...listSdfStyleModules("backdrop3d"),
+      ...listSdfStyleModules("territory3d"),
+      ...listSdfStyleModules("sculpture3d"),
+    ]);
+    assert.equal(shaders.codes.territory3d.size, 5);
+    assert.match(shaders.slab, /astrolabeRing/);
+    assert.match(shaders.slab, /indexContour/);
+    assert.match(shaders.slab, /twill/);
+    assert.match(shaders.slab, /mortar/);
+    assert.match(shaders.slab, /brushLine/);
+  });
+
+  it("propagates bounded multi-hop causal selection ripple waves and auto-expires cleanly", () => {
+    resetCausalWaveForTest();
+    try {
+      const edges = [
+        { source_id: "#u0", target_id: "#a" },
+        { source_id: "#a", target_id: "#b" },
+        { source_id: "#b", target_id: "#c" },
+        { source_id: "#c", target_id: "#d" }, // hop 3 -> outside 2-hop cap
+      ];
+      triggerCausalSelectionWave("#a", edges, 10.0);
+      assert.equal(hasActiveCausalWave(10.05), true);
+
+      // Hop 0 edge (`a->b`) peaks immediately; hop 1 edge (`b->c`) waits for hop delay
+      assert.ok(sampleCausalWaveEdgeEnergy("a", "b", 10.12) > 0.25);
+      assert.equal(sampleCausalWaveEdgeEnergy("b", "c", 10.12), 0);
+      assert.ok(sampleCausalWaveEdgeEnergy("b", "c", 10.0 + CAUSAL_WAVE_HOP_DELAY_SEC + 0.14) > 0.15);
+      assert.equal(sampleCausalWaveEdgeEnergy("c", "d", 10.6), 0, "hop 3 stays bounded");
+
+      // Upstream 1-hop echo (`u0->a`) receives softer illumination; downstream nodes lift on arrival
+      assert.ok(sampleCausalWaveEdgeEnergy("u0", "a", 10.18) > 0.1);
+      assert.ok(sampleCausalWaveNodeEnergy("b", 10.28) > 0.2);
+
+      // Wave auto-expires and clears internal maps
+      assert.equal(hasActiveCausalWave(12.5), false);
+      assert.equal(sampleCausalWaveEdgeEnergy("a", "b", 12.5), 0);
+
+      // Large fan-out stays strictly bounded within CAUSAL_WAVE_MAX_EDGES / CAUSAL_WAVE_MAX_NODES
+      const fanEdges = Array.from({ length: 120 }, (_, i) => ({
+        source_id: "#root",
+        target_id: `#leaf-${i}`,
+      }));
+      triggerCausalSelectionWave("#root", fanEdges, 20.0);
+      let activeEdgeCount = 0;
+      let activeNodeCount = 0;
+      for (let i = 0; i < 120; i++) {
+        if (sampleCausalWaveEdgeEnergy("root", `leaf-${i}`, 20.15) > 0) activeEdgeCount += 1;
+        if (sampleCausalWaveNodeEnergy(`leaf-${i}`, 20.25) > 0) activeNodeCount += 1;
+      }
+      assert.ok(activeEdgeCount <= CAUSAL_WAVE_MAX_EDGES);
+      assert.ok(activeNodeCount <= CAUSAL_WAVE_MAX_NODES);
+    } finally {
+      resetCausalWaveForTest();
+    }
+  });
+
+  it("triggers decaying statusFlash bursts on live falsified/stale/restored transitions", () => {
+    const t0 = stepNodeTemporalTransition(undefined, true, "#10b981", 1 / 60, "active");
+    assert.equal(t0.lastStatus, "active");
+    assert.equal(t0.statusFlash, undefined);
+
+    const falsified = stepNodeTemporalTransition(t0, true, "#f43f5e", 1 / 60, "falsified");
+    assert.equal(falsified.lastStatus, "falsified");
+    assert.equal(falsified.statusFlashKind, "falsified");
+    assert.ok((falsified.statusFlash ?? 0) > 0.7);
+    assert.ok(falsified.pulse > 0.7);
+
+    const map = new Map([["n1::main", falsified]]);
+    assert.equal(hasActiveNodeTemporalTransitions(map), true);
+
+    // Step forward until settled
+    let cur = falsified;
+    for (let i = 0; i < 120; i++) {
+      cur = stepNodeTemporalTransition(cur, true, "#f43f5e", 0.04, "falsified");
+    }
+    assert.equal(cur.statusFlash, undefined);
+    assert.equal(cur.pulse, 0);
+    map.set("n1::main", cur);
+    assert.equal(hasActiveNodeTemporalTransitions(map), false);
+
+    // Restoring back to active fires a restored flash
+    const restored = stepNodeTemporalTransition(cur, true, "#10b981", 1 / 60, "active");
+    assert.equal(restored.statusFlashKind, "restored");
+    assert.ok((restored.statusFlash ?? 0) > 0.7);
+  });
+
+  it("throttles idle canvas frames to calm ambient cadence, suspends when hidden, and wakes at 0ms latency", () => {
+    resetGlobalCanvasWakeForTest();
+    try {
+      // Pure cadence check
+      assert.equal(
+        evaluateCanvasFrameCadence({
+          nowMs: 100,
+          lastActivityMs: 0,
+          lastRenderedMs: 0,
+          hasRenderedFirstFrame: false,
+          isHiddenOrCollapsed: true,
+          isInteractingOrAnimating: true,
+          stateDigestChanged: true,
+        }).mode,
+        "hidden",
+      );
+
+      const ctrl = new CanvasIdleFrameController();
+      // Frame 0 always renders actively
+      const f0 = ctrl.evaluate({
+        nowMs: 1000,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: false,
+        isInteractingOrAnimating: false,
+      });
+      assert.equal(f0.shouldRender, true);
+      assert.equal(f0.mode, "active");
+
+      // Within settle grace period -> active 60fps
+      const f1 = ctrl.evaluate({
+        nowMs: 1000 + IDLE_SETTLE_GRACE_MS - 100,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: false,
+        isInteractingOrAnimating: false,
+      });
+      assert.equal(f1.shouldRender, true);
+      assert.equal(f1.mode, "active");
+
+      // Past settle grace period -> ambient cadence skips intermediate 16ms ticks
+      const settledBase = 1000 + IDLE_SETTLE_GRACE_MS + 10;
+      const fSkip = ctrl.evaluate({
+        nowMs: settledBase,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: false,
+        isInteractingOrAnimating: false,
+      });
+      assert.equal(fSkip.mode, "ambient");
+      assert.equal(fSkip.shouldRender, true, "first ambient tick after >66ms renders");
+
+      const fSkip2 = ctrl.evaluate({
+        nowMs: settledBase + 16,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: false,
+        isInteractingOrAnimating: false,
+      });
+      assert.equal(fSkip2.mode, "ambient");
+      assert.equal(fSkip2.shouldRender, false, "16ms after ambient render is skipped");
+      assert.ok(ctrl.getSkippedFrames() >= 1);
+
+      const fAmbientTick = ctrl.evaluate({
+        nowMs: settledBase + IDLE_AMBIENT_INTERVAL_MS + 2,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: false,
+        isInteractingOrAnimating: false,
+      });
+      assert.equal(fAmbientTick.mode, "ambient");
+      assert.equal(fAmbientTick.shouldRender, true, "renders once ambient interval elapses");
+
+      // Global wake snaps back to active 60fps immediately
+      wakeCanvasFrameLoop(settledBase + IDLE_AMBIENT_INTERVAL_MS + 18);
+      const fWake = ctrl.evaluate({
+        nowMs: settledBase + IDLE_AMBIENT_INTERVAL_MS + 18,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: false,
+        isInteractingOrAnimating: false,
+      });
+      assert.equal(fWake.mode, "active");
+      assert.equal(fWake.shouldRender, true);
+
+      // Hidden/collapsed suspends rendering completely
+      const fHidden = ctrl.evaluate({
+        nowMs: settledBase + IDLE_AMBIENT_INTERVAL_MS + 34,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: true,
+        isInteractingOrAnimating: true,
+      });
+      assert.equal(fHidden.mode, "hidden");
+      assert.equal(fHidden.shouldRender, false);
+    } finally {
+      resetGlobalCanvasWakeForTest();
+    }
   });
 });
 

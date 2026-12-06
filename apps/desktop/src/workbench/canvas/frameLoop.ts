@@ -5,6 +5,7 @@ import {
   type ZoomDampingSpringState,
 } from "../../cameraRig3d.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
+import { hasActiveCausalWave } from "./causalWave.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
 import { beginEntityAvatarBitmapFrame } from "./entityAvatarBitmapCache.ts";
@@ -14,11 +15,18 @@ import {
   isThemeCrossDissolveActive,
   sharedCanvasTransitionPass,
 } from "./gl/transitionPass.ts";
+import { CanvasIdleFrameController } from "./idleThrottle.ts";
 import { syncCanvasHoverTooltip } from "./interaction/pointerHover.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
+import { hasActiveNodeTemporalTransitions } from "./nodeTemporal.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
-import { beginFrame, endFrame, markFramePhase } from "./perf/frameProfiler.ts";
+import {
+  beginFrame,
+  endFrame,
+  isFrameProfilerEnabled,
+  markFramePhase,
+} from "./perf/frameProfiler.ts";
 import { liveSandboxSceneReach3D } from "./sandboxProjection.ts";
 import { tickPerfHudIfMounted } from "./perf/perfHud.ts";
 import {
@@ -67,7 +75,45 @@ export function startCanvasFrameLoop(
 ) {
   let animTick = 0;
   let lastFrameTimeMs = 0;
+  const idleController = new CanvasIdleFrameController();
   observeCanvasBoundingRect(canvas);
+
+  function buildCanvasIdleStateDigest(rectW: number, rectH: number, dpr: number): string {
+    const snap = wb.SNAP;
+    const rev = snap?.revisions;
+    return [
+      snap?.active_project_id ?? "",
+      rev?.scene ?? 0,
+      rev?.files ?? 0,
+      rev?.config ?? 0,
+      snap?.active_theme_id ?? "",
+      snap?.active_branch_id ?? "",
+      snap?.scrubber_timestamp ?? "",
+      snap?.highlighted_entity ?? "",
+      snap?.active_file_path ?? "",
+      wb.activeViewMode,
+      wb.activeViewPreset,
+      wb.activeLayoutAlgo,
+      wb.canvasScope,
+      wb.focusedNodeId ?? "",
+      wb.selectedNodeIds.size,
+      wb.pinnedDetailNodeIds.size,
+      wb.hoveredNodeId ?? "",
+      wb.hoveredTerritoryId ?? "",
+      wb.hoveredTerritoryHeaderId ?? "",
+      wb.hoveredEntityName ?? "",
+      wb.hoveredEdgeBundleKey ?? "",
+      wb.hoveredCardTooltipKey ?? "",
+      wb.hoveredSourceChipKey ?? "",
+      wb.hoveredWhatIfChipKey ?? "",
+      wb.hoveredPluginChipKey ?? "",
+      wb.hoveredCardRelationKey ?? "",
+      wb.hoveredCardEntityChipKey ?? "",
+      Math.round(rectW),
+      Math.round(rectH),
+      dpr,
+    ].join("|");
+  }
 
   function renderFrame(nowMs = performance.now()) {
     if (
@@ -83,11 +129,69 @@ export function startCanvasFrameLoop(
         ? Math.max(0.004, Math.min(0.033, (nowMs - lastFrameTimeMs) * 0.001))
         : 1 / 60;
     lastFrameTimeMs = nowMs;
-    animTick += dt;
-    beginFrame(nowMs);
 
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const rect = getCachedCanvasBoundingRect(canvas);
+    const isHiddenOrCollapsed =
+      (typeof document !== "undefined" && document.hidden) ||
+      rect.width < 2 ||
+      rect.height < 2;
+
+    const panPending =
+      Math.abs(wb.targetPanX - wb.panX) > 0.05 ||
+      Math.abs(wb.targetPanY - wb.panY) > 0.05 ||
+      Math.abs(wb.panVelX) > 0.05 ||
+      Math.abs(wb.panVelY) > 0.05;
+    const zoomPending =
+      Math.abs(wb.targetZoom - wb.zoom) > 1e-4 || Math.abs(wb.logZoomVelocity) > 1e-4;
+    const orbitPending =
+      Math.abs(wb.targetCameraYaw - wb.cameraYaw) > 1e-4 ||
+      Math.abs(wb.targetCameraPitch - wb.cameraPitch) > 1e-4;
+    const volTargetCheck = isVolumetric3DSceneActive() ? 1.0 : 0.0;
+    const volPending =
+      Math.abs(volTargetCheck - wb.volumetric3DMix) > 1e-4 ||
+      Math.abs(wb.targetSandboxLookAtZ - wb.activeSandboxLookAtZ) > 1e-4 ||
+      Math.abs(wb.targetSandboxSceneReach3D - wb.activeSandboxSceneReach3D) > 0.5;
+    const isAnyDragActive =
+      pointer.isDragging ||
+      pointer.isOrbitDragging ||
+      Boolean(pointer.draggingNode) ||
+      Boolean(pointer.draggingTerritory) ||
+      Boolean(pointer.draggingSwimlane);
+    const waveNowSec = nowMs * 0.001;
+    const perfProfilerActive = isFrameProfilerEnabled();
+
+    const isInteractingOrAnimating =
+      isAnyDragActive ||
+      panPending ||
+      zoomPending ||
+      orbitPending ||
+      volPending ||
+      wb.cameraMotionEnergy > 0 ||
+      wb.cameraTimelineLeadSec > 0 ||
+      wb.viewDimTransitionState.isTransitioning ||
+      wb.timelinePlaying ||
+      wb.pendingScrubberTimestamp !== undefined ||
+      hasActiveCausalWave(waveNowSec) ||
+      hasActiveNodeTemporalTransitions(wb.nodeTemporalStateMap);
+
+    const elapsedAnimDt = idleController.getElapsedSinceLastRenderSec(nowMs, dt);
+    const cadence = idleController.evaluate({
+      nowMs,
+      stateDigest: buildCanvasIdleStateDigest(rect.width, rect.height, dpr),
+      isHiddenOrCollapsed,
+      isInteractingOrAnimating,
+      forceFullRate: perfProfilerActive,
+    });
+    if (!cadence.shouldRender) {
+      requestAnimationFrame(renderFrame);
+      return;
+    }
+
+    // Advance animTick by real elapsed wall time (<=120ms) so liquid pulses stay true-speed at 15fps ambient
+    animTick += cadence.mode === "ambient" ? elapsedAnimDt : dt;
+    beginFrame(nowMs);
+
     const glRuntime = getActiveCanvasGlRuntime();
     if (glRuntime) {
       glRuntime.syncCanvasDimensions(rect.width * dpr, rect.height * dpr, dpr);
@@ -293,6 +397,9 @@ export function startCanvasFrameLoop(
     wb.lastFrameDt = dt;
 
     const frameTheme = stepFrameTheme(wb.SNAP?.active_theme_id ?? DEFAULT_CANVAS_THEME_ID, dt);
+    if (frameTheme.mix < 0.999) {
+      idleController.wake(nowMs);
+    }
 
     const renderModeLayerToCtx = (
       targetCtx: CanvasRenderingContext2D,
@@ -420,12 +527,14 @@ export function startCanvasFrameLoop(
       renderTransitionLayer(ctx!, dimTransition.fromMode);
       clearRenderedCanvasHitBoxes();
     } else if (isDimensionMorphing) {
-      // Dissolve: outgoing and incoming scenes render into FBOs and are composited
+      // Dissolve with subtle 2D <-> 3D extrusion perspective warp: outgoing and incoming scenes render into FBOs
+      const extrusionDir = dimTransition.toMode === "3d" ? 1.0 : -1.0;
       sharedCanvasTransitionPass.renderCrossDissolveTransition({
         ctx: ctx!,
         pixelWidth: pxW,
         pixelHeight: pxH,
         alpha: dimTransition.toAlpha,
+        perspectiveWarp: extrusionDir,
         renderFrom: (targetCtx) => renderTransitionLayer(targetCtx, dimTransition.fromMode),
         renderTo: (targetCtx) => renderTransitionLayer(targetCtx, dimTransition.toMode),
       });

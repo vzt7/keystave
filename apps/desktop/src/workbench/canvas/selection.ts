@@ -1,6 +1,8 @@
 // Canvas node selection state machine and its sync into `wb`.
 import { hooks } from "../core/hooks.ts";
 import { wb } from "../core/state.ts";
+import { triggerCausalSelectionWave } from "./causalWave.ts";
+import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 
 export interface CanvasNodeSelectionState {
   selectedNodeIds: string[];
@@ -98,6 +100,7 @@ export function getCurrentCanvasSelectionState(): CanvasNodeSelectionState {
 }
 
 export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
+  const prevFocusedId = wb.focusedNodeId;
   wb.selectedNodeIds.clear();
   for (const id of next.selectedNodeIds) {
     wb.selectedNodeIds.add(id.replace(/^#/, ""));
@@ -108,6 +111,12 @@ export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
   }
   wb.focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
   wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
+  if (wb.focusedNodeId && wb.focusedNodeId !== prevFocusedId) {
+    triggerCausalSelectionWave(wb.focusedNodeId, wb.SNAP?.scene?.edges ?? []);
+  } else if (!wb.focusedNodeId && prevFocusedId) {
+    triggerCausalSelectionWave(null, []);
+  }
+  wakeCanvasFrameLoop();
   if (wb.pluginHost) {
     const selNode = wb.focusedNodeId
       ? (wb.SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === wb.focusedNodeId) ?? null)

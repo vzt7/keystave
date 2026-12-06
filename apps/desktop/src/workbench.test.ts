@@ -4578,8 +4578,8 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
   const { drawTerritorySceneProps3D } = await import("./workbench/canvas/sandboxProps3d.ts");
   const { KeystaveCameraRig3D } = await import("./cameraRig3d.ts");
 
-  // 1. Each slot's chunks are inlined once and dispatched by code; the 5 plinth looks share one function,
-  //    while every sculpture module compiles one pedestal chunk around the shared layer forms
+  // 1. Each slot's chunks are inlined once and dispatched by code: 5 backdrops, 5 architectural plinths,
+  //    and 5 sculpture pedestals around the shared layer forms
   const allModules = [
     ...listSdfStyleModules("backdrop3d"),
     ...listSdfStyleModules("territory3d"),
@@ -4588,13 +4588,22 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
   const builtinBackdropCount = listSdfStyleModules("backdrop3d").length;
   const shaders = buildSdfFragmentShaders(allModules);
   assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3, 4]);
-  assert.deepEqual([...shaders.codes.territory3d.entries()], [["territory.plinth", 0]]);
+  assert.deepEqual(
+    [...shaders.codes.territory3d.entries()],
+    [
+      ["territory.indigo", 0],
+      ["territory.slate", 1],
+      ["territory.carbon", 2],
+      ["territory.sandstone", 3],
+      ["territory.graphite", 4],
+    ],
+  );
   assert.equal(shaders.codes.sculpture3d.size, 5);
   for (const source of [shaders.backdrop, shaders.slab, shaders.node]) {
     assert.ok(!source.includes("KS_FN") && !source.includes("/*KS_"), "every placeholder is filled");
   }
   assert.ok(shaders.backdrop.includes("void ks_backdrop_3(") && shaders.backdrop.includes("if (code == 2)"));
-  assert.equal(shaders.slab.match(/vec4 ks_territory_\d+\(/g)?.length, 1);
+  assert.equal(shaders.slab.match(/vec4 ks_territory_\d+\(/g)?.length, 5);
   assert.ok(
     shaders.node.includes("vec2 ksLayerForm(") && shaders.node.includes("float sdChamferBox("),
     "node shader includes the shared layer forms and the faceted primitives every chunk may use",

@@ -5,6 +5,7 @@ import type { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { AdaptiveEdgePortPair2D } from "../../layout/layoutTypes.ts";
 import type { CardObstacleBox2D } from "../canvasTypes.ts";
+import { hasActiveCausalWave, sampleCausalWaveEdgeEnergy } from "../causalWave.ts";
 import { evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
 import {
   buildEdgeBundleBadgeHitBoxes,
@@ -989,6 +990,8 @@ export function drawWorkflowEdges2D(
     sharedCanvasGlyphPass.clearQueue();
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
+    const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
+    const causalWaveActive = hasActiveCausalWave(waveNowSec);
     for (let i = 0; i < preparedEdges2d.length; i++) {
       const item = preparedEdges2d[i]!;
       const {
@@ -1012,8 +1015,19 @@ export function drawWorkflowEdges2D(
         edgeProfile,
         isEdgeHighlighted,
       } = item;
-      const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
-      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+      const {
+        smoothHighlight: baseSmoothHighlight,
+        smoothParticle: baseSmoothParticle,
+        edgeTemporalPresence,
+        fadeProfile,
+      } = edgeProfile;
+      const edgeWave =
+        causalWaveActive && !touchesOtherDoc
+          ? sampleCausalWaveEdgeEnergy(s.cleanId, tNode.cleanId, waveNowSec)
+          : 0;
+      const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
+      const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
+      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12);
       const edgeColors = resolveEdgeEndpointColors({
         mainlineAccentHex,
         isDimmed: touchesOtherDoc,
@@ -1054,7 +1068,7 @@ export function drawWorkflowEdges2D(
       });
 
       const allowParticles =
-        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted);
+        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted || edgeWave > 0.1);
       reusableGlEdges2d.push({
         sx,
         sy,

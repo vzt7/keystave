@@ -3,6 +3,7 @@ import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { EdgeCurveLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { SculptureObstacle3D } from "../canvasTypes.ts";
+import { hasActiveCausalWave, sampleCausalWaveEdgeEnergy } from "../causalWave.ts";
 import { evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
 import {
   buildEdgeBundleBadgeHitBoxes,
@@ -893,6 +894,8 @@ export function drawSandboxEdges3D(
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
+    const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
+    const causalWaveActive = hasActiveCausalWave(waveNowSec);
     for (let i = 0; i < preparedEdges3d.length; i++) {
       const item = preparedEdges3d[i]!;
       const {
@@ -910,8 +913,19 @@ export function drawSandboxEdges3D(
         isEdgeHighlighted,
         roofSpline,
       } = item;
-      const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
-      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+      const {
+        smoothHighlight: baseSmoothHighlight,
+        smoothParticle: baseSmoothParticle,
+        edgeTemporalPresence,
+        fadeProfile,
+      } = edgeProfile;
+      const edgeWave =
+        causalWaveActive && !isEdgeOutsideActiveFile
+          ? sampleCausalWaveEdgeEnergy(s.cleanId, tNode.cleanId, waveNowSec)
+          : 0;
+      const smoothHighlight = Math.min(1.0, baseSmoothHighlight + edgeWave * 0.78);
+      const smoothParticle = Math.min(1.0, baseSmoothParticle + edgeWave * 0.85);
+      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted || edgeWave > 0.12);
       const edgeColors = resolveEdgeEndpointColors({
         mainlineAccentHex,
         isDimmed: isEdgeOutsideActiveFile,
@@ -952,7 +966,7 @@ export function drawSandboxEdges3D(
       });
 
       const allowParticles =
-        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted);
+        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted || edgeWave > 0.1);
       const hasHighlightExtras =
         edgeLodTier !== "minimal" && smoothHighlight > 0.2 && edgeTemporalPresence > 0.1;
 

@@ -7,6 +7,10 @@ import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
 import { getTerritoryPaddingConfig } from "../../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedNodeWorldPos } from "../../layout/projectLayout.ts";
+import {
+  hasActiveCausalWave,
+  sampleCausalWaveNodeEnergy,
+} from "../causalWave.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
 import {
@@ -282,6 +286,15 @@ export function placeSandboxNodes3D(
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const morphFrame = wb.dimensionMorphFrame;
   const volumetricTargetMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
+  const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
+  const causalWaveActive = hasActiveCausalWave(waveNowSec);
+  const morphExtrusionT = morphFrame ? Math.min(1, morphFrame.mix * 1.45) : 1;
+  const morphExtrusionScale = morphFrame
+    ? 0.75 + 0.25 * (1 - Math.pow(1 - morphExtrusionT, 3))
+    : 1.0;
+  const morphExtrusionLift = morphFrame
+    ? (1 - Math.min(1, morphFrame.mix * 1.35)) * -14.0
+    : 0.0;
   for (let globalIdx = 0; globalIdx < mappedNodes.length; globalIdx++) {
     const mapped = mappedNodes[globalIdx];
     const {
@@ -321,6 +334,7 @@ export function placeSandboxNodes3D(
       isReachedAtScrubber,
       targetAccentHex,
       wb.lastFrameDt,
+      effectiveStatus,
     );
     if (temporalState !== prevTemporal) {
       wb.nodeTemporalStateMap.set(temporalKey, temporalState);
@@ -332,8 +346,28 @@ export function placeSandboxNodes3D(
       temporalState.presence === 1.0
         ? 1.0
         : temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
+    const statusFlash = temporalState.statusFlash ?? 0;
+    const statusFlashLift =
+      statusFlash > 0
+        ? Math.sin(statusFlash * Math.PI) *
+          (temporalState.statusFlashKind === "falsified"
+            ? 9.5
+            : temporalState.statusFlashKind === "restored"
+              ? 6.5
+              : 5.0)
+        : 0;
+    const nodeWaveEnergy =
+      causalWaveActive && docScopeState.isSelectable
+        ? sampleCausalWaveNodeEnergy(cleanId, waveNowSec)
+        : 0;
+    const waveLift = nodeWaveEnergy * 6.5;
     const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 11.0 : 0;
-    const entranceLift = (1.0 - smoothPresence) * -18.0;
+    const entranceLift =
+      smoothPresence < 0.999
+        ? (1.0 - smoothPresence) * -18.0 + Math.sin(smoothPresence * Math.PI) * 5.0 * (1.0 - smoothPresence)
+        : 0;
+    const effectiveScale3d =
+      scale3d * (smoothPresence < 0.999 ? 0.78 + 0.22 * smoothPresence : 1.0) * morphExtrusionScale;
 
     const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
     const isSelected =
@@ -418,11 +452,11 @@ export function placeSandboxNodes3D(
     const wx = planPos ? planPos.wx + (smoothPos.wx - planPos.wx) * morphFrame!.mix : smoothPos.wx;
     const wy = planPos ? planPos.wy + (smoothPos.wy - planPos.wy) * morphFrame!.mix : smoothPos.wy;
     const baseWz = planPos ? smoothPos.wz * morphFrame!.mix : smoothPos.wz;
-    const wz = baseWz + nextLift + slicePulseLift + entranceLift;
+    const wz = baseWz + nextLift + slicePulseLift + statusFlashLift + waveLift + entranceLift + morphExtrusionLift;
 
     const tilePt = isoProject(wx, wy, baseWz);
     const topPt = isoProject(wx, wy, wz);
-    const roofPt = isoProject(wx, wy, wz + 32 * scale3d);
+    const roofPt = isoProject(wx, wy, wz + 32 * effectiveScale3d);
 
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
@@ -497,9 +531,14 @@ export function placeSandboxNodes3D(
             : Boolean(spotlightSet) && inSpotlight
               ? 0.86
               : branchFocus.emphasisBoost;
-    const targetEmphMix = Math.max(
-      baseTargetEmph,
-      docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
+    const targetEmphMix = Math.min(
+      1.0,
+      Math.max(
+        baseTargetEmph,
+        docScopeState.isSelectable
+          ? Math.max(temporalState.pulse * 0.76, statusFlash * 0.95, nodeWaveEnergy * 0.85)
+          : 0.0,
+      ),
     );
     const nextEmphMix =
       Math.abs(targetEmphMix - prevEmphMix) < 1e-4
@@ -564,7 +603,7 @@ export function placeSandboxNodes3D(
         wy,
         wz,
         nodeWeight,
-        scale3d,
+        scale3d: effectiveScale3d,
         depth: topPt.depth,
         tileX: tilePt.x,
         tileY: tilePt.y,
@@ -597,7 +636,7 @@ export function placeSandboxNodes3D(
       entry.wy = wy;
       entry.wz = wz;
       entry.nodeWeight = nodeWeight;
-      entry.scale3d = scale3d;
+      entry.scale3d = effectiveScale3d;
       entry.depth = topPt.depth;
       entry.tileX = tilePt.x;
       entry.tileY = tilePt.y;

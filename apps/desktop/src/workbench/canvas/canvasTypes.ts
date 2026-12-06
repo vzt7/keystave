@@ -13,6 +13,12 @@ export interface NodeTemporalTransitionState {
   heldStatus?: string;
   /** Optional custom exponential morph rate (`1/s`) for timeline narrative pacing. */
   morphRate?: number;
+  /** Last observed effective status so live invalidations / timeline scrubs trigger cleave or alert flashes. */
+  lastStatus?: string;
+  /** Decaying `[0 .. 1]` burst triggered on live status transition (`falsified` / `stale` / `restored`). */
+  statusFlash?: number;
+  /** Semantic direction of the active `statusFlash` micro-animation. */
+  statusFlashKind?: "falsified" | "stale" | "restored";
 }
 
 export interface CanvasViewportPersistedState {

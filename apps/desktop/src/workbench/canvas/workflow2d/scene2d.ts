@@ -304,6 +304,7 @@ export function placeWorkflowNodes2D(
       isReachedAtScrubber,
       targetAccentHex,
       wb.lastFrameDt,
+      effectiveStatus,
     );
     if (temporalState !== prevTemporal) {
       wb.nodeTemporalStateMap.set(temporalKey, temporalState);

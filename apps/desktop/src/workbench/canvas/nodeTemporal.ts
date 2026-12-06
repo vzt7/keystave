@@ -5,30 +5,53 @@ import type { NodeTemporalTransitionState } from "./canvasTypes.ts";
 import { lerpHexColor } from "./drawPrimitives.ts";
 
 const DEFAULT_TEMPORAL_MORPH_RATE = 7.2;
+const STATUS_FLASH_DECAY_RATE = 3.4;
+
+function resolveStatusFlashKind(
+  prevStatus: string | undefined,
+  nextStatus: string | undefined,
+): "falsified" | "stale" | "restored" | undefined {
+  if (!prevStatus || !nextStatus || prevStatus === nextStatus) return undefined;
+  if (nextStatus === "falsified") return "falsified";
+  if (nextStatus === "stale") return "stale";
+  if (prevStatus === "falsified" || prevStatus === "stale") return "restored";
+  return undefined;
+}
 
 export function stepNodeTemporalTransition(
   prev: NodeTemporalTransitionState | undefined,
   targetVisible: boolean,
   targetAccentHex: string,
   dt = 1 / 60,
+  targetStatus?: string,
 ): NodeTemporalTransitionState {
   const targetPresence = targetVisible ? 1.0 : 0.0;
   if (!prev) {
-    return {
+    const initial: NodeTemporalTransitionState = {
       presence: targetPresence,
       pulse: 0.0,
       accentHex: targetAccentHex,
     };
+    if (targetStatus !== undefined) {
+      initial.lastStatus = targetStatus;
+    }
+    return initial;
   }
   const prevHold = prev.holdSec && prev.holdSec > 0 ? prev.holdSec : 0;
+  const statusChangedKind =
+    prevHold === 0 ? resolveStatusFlashKind(prev.lastStatus, targetStatus) : undefined;
+  const prevFlash = prev.statusFlash && prev.statusFlash > 0 ? prev.statusFlash : 0;
   if (
     prevHold === 0 &&
     prev.presence === targetPresence &&
     prev.pulse === 0.0 &&
+    prevFlash === 0 &&
+    statusChangedKind === undefined &&
     prev.accentHex === targetAccentHex &&
     prev.pendingPulse === undefined &&
     prev.heldStatus === undefined &&
-    prev.morphRate === undefined
+    prev.morphRate === undefined &&
+    (targetStatus === undefined || prev.lastStatus === targetStatus)
   ) {
     return prev;
   }
@@ -66,15 +89,22 @@ export function stepNodeTemporalTransition(
       if (prev.morphRate !== undefined) {
         heldNext.morphRate = prev.morphRate;
       }
+      if (prev.lastStatus !== undefined) {
+        heldNext.lastStatus = prev.lastStatus;
+      }
       return heldNext;
     }
   }
 
   const remDt = prevHold > 0 ? Math.max(0.0005, safeDt - prevHold) : safeDt;
-  const basePulse =
+  const triggerKind =
+    statusChangedKind ??
+    (prevHold > 0 ? resolveStatusFlashKind(prev.heldStatus ?? prev.lastStatus, targetStatus) : undefined);
+  const rawBasePulse =
     prevHold > 0 && prev.pendingPulse && prev.pendingPulse > 0
       ? Math.max(prev.pulse, prev.pendingPulse)
       : prev.pulse;
+  const basePulse = triggerKind ? Math.max(rawBasePulse, 0.92) : rawBasePulse;
   const alpha = Math.min(1.0, 1.0 - Math.exp(-rate * remDt));
   const nextPresence = prev.presence + (targetPresence - prev.presence) * alpha;
   const snappedPresence =
@@ -86,6 +116,12 @@ export function stepNodeTemporalTransition(
         ? basePulse * Math.exp(-pulseDecayRate * remDt)
         : 0.0;
   const snappedPulse = nextPulse > 0.004 ? nextPulse : 0.0;
+
+  const baseFlash = triggerKind ? 1.0 : prevFlash;
+  const decayedFlash = baseFlash > 0.004 ? baseFlash * Math.exp(-STATUS_FLASH_DECAY_RATE * remDt) : 0.0;
+  const snappedFlash = decayedFlash > 0.004 ? decayedFlash : 0.0;
+  const nextFlashKind = snappedFlash > 0 ? (triggerKind ?? prev.statusFlashKind) : undefined;
+
   const nextAccentHex =
     prev.accentHex.toLowerCase() === targetAccentHex.toLowerCase()
       ? targetAccentHex
@@ -93,16 +129,44 @@ export function stepNodeTemporalTransition(
   const settled =
     snappedPresence === targetPresence &&
     snappedPulse === 0.0 &&
+    snappedFlash === 0.0 &&
     nextAccentHex.toLowerCase() === targetAccentHex.toLowerCase();
   const nextState: NodeTemporalTransitionState = {
     presence: snappedPresence,
     pulse: snappedPulse,
     accentHex: nextAccentHex,
   };
+  if (targetStatus !== undefined) {
+    nextState.lastStatus = targetStatus;
+  } else if (prev.lastStatus !== undefined) {
+    nextState.lastStatus = prev.lastStatus;
+  }
+  if (snappedFlash > 0) {
+    nextState.statusFlash = snappedFlash;
+    if (nextFlashKind) {
+      nextState.statusFlashKind = nextFlashKind;
+    }
+  }
   if (!settled && prev.morphRate !== undefined) {
     nextState.morphRate = prev.morphRate;
   }
   return nextState;
+}
+
+export function hasActiveNodeTemporalTransitions(
+  map: ReadonlyMap<string, NodeTemporalTransitionState>,
+): boolean {
+  for (const state of map.values()) {
+    if (
+      (state.holdSec !== undefined && state.holdSec > 0) ||
+      state.pulse > 0.004 ||
+      (state.statusFlash !== undefined && state.statusFlash > 0.004) ||
+      (state.presence > 0.003 && state.presence < 0.997)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function getNodeTemporalPulseState(

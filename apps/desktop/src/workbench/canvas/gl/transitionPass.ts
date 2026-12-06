@@ -31,14 +31,36 @@ in vec2 v_uv;
 uniform sampler2D u_fromTex;
 uniform sampler2D u_toTex;
 uniform float u_alpha;
+uniform float u_perspectiveWarp;
 out vec4 fragColor;
 
+vec2 applyExtrusionUv(vec2 uv, float warp) {
+  if (abs(warp) < 1e-4) {
+    return uv;
+  }
+  vec2 centered = uv - vec2(0.5);
+  // Subtle perspective keystone + dolly pull that vanishes cleanly at alpha = 0 and alpha = 1
+  float scale = 1.0 - warp * 0.022;
+  float keystone = 1.0 + centered.y * warp * 0.028;
+  vec2 warped = vec2(centered.x * scale * keystone, centered.y * scale) + vec2(0.5);
+  return clamp(warped, vec2(0.0), vec2(1.0));
+}
+
 void main() {
-  vec4 cFrom = texture(u_fromTex, v_uv);
-  vec4 cTo = texture(u_toTex, v_uv);
   float a = clamp(u_alpha, 0.0, 1.0);
+  float midPulse = 4.0 * a * (1.0 - a);
+  vec2 fromUv = applyExtrusionUv(v_uv, u_perspectiveWarp * a * 0.55);
+  vec2 toUv = applyExtrusionUv(v_uv, -u_perspectiveWarp * (1.0 - a) * 0.55);
+  vec4 cFrom = texture(u_fromTex, fromUv);
+  vec4 cTo = texture(u_toTex, toUv);
   // Premultiplied source-over of (cTo * a) over cFrom (for opaque scenes, equals mix(cFrom, cTo, a))
-  fragColor = cFrom * (1.0 - cTo.a * a) + cTo * a;
+  vec4 outCol = cFrom * (1.0 - cTo.a * a) + cTo * a;
+  // Whisper-subtle depth vignette during 2D <-> 3D extrusion handoff (zero effect when u_perspectiveWarp == 0)
+  if (abs(u_perspectiveWarp) > 1e-4) {
+    float r2 = dot(v_uv - vec2(0.5), v_uv - vec2(0.5));
+    outCol.rgb *= 1.0 - r2 * 0.09 * midPulse;
+  }
+  fragColor = outCol;
 }
 `;
 
@@ -47,6 +69,8 @@ export interface CrossDissolveTransitionParams {
   pixelWidth: number;
   pixelHeight: number;
   alpha: number;
+  /** Optional `[-1..1]` perspective extrusion warp (`+1` for 2D->3D, `-1` for 3D->2D, `0` for flat cross-dissolve). */
+  perspectiveWarp?: number;
   renderFrom: (targetCtx: CanvasRenderingContext2D) => void;
   renderTo: (targetCtx: CanvasRenderingContext2D) => void;
 }
@@ -84,6 +108,7 @@ export class CanvasGlTransitionPass {
   private uFromTexLoc: WebGLUniformLocation | null = null;
   private uToTexLoc: WebGLUniformLocation | null = null;
   private uAlphaLoc: WebGLUniformLocation | null = null;
+  private uPerspectiveWarpLoc: WebGLUniformLocation | null = null;
 
   // Fallback 2D canvas used only when WebGL2 is unavailable (`canvas2d` mode)
   private fallbackCanvas2d: HTMLCanvasElement | null = null;
@@ -113,6 +138,7 @@ export class CanvasGlTransitionPass {
     this.uFromTexLoc = null;
     this.uToTexLoc = null;
     this.uAlphaLoc = null;
+    this.uPerspectiveWarpLoc = null;
   }
 
   resetDiagnostics(): void {
@@ -177,6 +203,7 @@ export class CanvasGlTransitionPass {
     this.uFromTexLoc = gl.getUniformLocation(program, "u_fromTex");
     this.uToTexLoc = gl.getUniformLocation(program, "u_toTex");
     this.uAlphaLoc = gl.getUniformLocation(program, "u_alpha");
+    this.uPerspectiveWarpLoc = gl.getUniformLocation(program, "u_perspectiveWarp");
     return true;
   }
 
@@ -231,7 +258,7 @@ export class CanvasGlTransitionPass {
   }
 
   renderCrossDissolveTransition(params: CrossDissolveTransitionParams): void {
-    const { ctx, pixelWidth, pixelHeight, alpha, renderFrom, renderTo } = params;
+    const { ctx, pixelWidth, pixelHeight, alpha, perspectiveWarp = 0, renderFrom, renderTo } = params;
     const clampedAlpha = Math.max(0, Math.min(1, alpha));
     this.lastAlpha = clampedAlpha;
 
@@ -292,6 +319,9 @@ export class CanvasGlTransitionPass {
 
         if (this.uAlphaLoc !== null) {
           gl.uniform1f(this.uAlphaLoc, clampedAlpha);
+        }
+        if (this.uPerspectiveWarpLoc !== null) {
+          gl.uniform1f(this.uPerspectiveWarpLoc, perspectiveWarp);
         }
 
         gl.bindVertexArray(this.vao);

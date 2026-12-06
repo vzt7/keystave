@@ -1261,6 +1261,63 @@ describe("SDF renderer cap removal, texture passes & sculpture LOD (T1.7, T1.8)"
     assert.match(shaders.node, /v_screenRadius < 1\.5/);
     assert.match(shaders.node, /v_screenRadius < 4\.0/);
     assert.match(shaders.node, /int maxSteps = clamp\(int\(v_screenRadius \* 2\.25\), 10, 40\);/);
+    assert.match(shaders.node, /agxToneMap/);
+    assert.match(shaders.node, /evalStudioEnv/);
+    assert.match(shaders.node, /calcSoftShadow/);
+    assert.match(shaders.node, /calcSurfaceCurvature/);
+    assert.match(shaders.node, /pixelSizeWorld/);
+    assert.match(shaders.aoSplat, /giFalloff/);
+    assert.match(shaders.slab, /gradRoundBox2D/);
+    assert.match(shaders.slab, /giPool/);
+  });
+
+  it("reuses pre-allocated GPU instance buffers via bufferSubData across consecutive flushes without reallocating", () => {
+    let bufferDataCalls = 0;
+    let bufferSubDataCalls = 0;
+    const mockGl = createMockWebGL2Context();
+    mockGl.bufferData = (() => {
+      bufferDataCalls += 1;
+    }) as typeof mockGl.bufferData;
+    mockGl.bufferSubData = (() => {
+      bufferSubDataCalls += 1;
+    }) as typeof mockGl.bufferSubData;
+
+    sharedCanvasCardPass2D.resetGlHandles();
+    try {
+      const flushParams = { viewportW: 1280, viewportH: 800, dpr: 2, panX: 0, panY: 0, zoom: 1 };
+      // First flush initializes VAO + VBO (2 bufferData calls: static quad + initial dynamic instance capacity)
+      sharedCanvasCardPass2D.enqueueBox({
+        wx: 10,
+        wy: 20,
+        ww: 160,
+        wh: 72,
+        radius: 7.5,
+        shadowBlur: 10,
+        fillColor: "rgba(0, 0, 0, 0.32)",
+      });
+      sharedCanvasCardPass2D.flush(mockGl, flushParams);
+      const afterInitBufferData = bufferDataCalls;
+      assert.equal(bufferSubDataCalls, 1);
+
+      // Subsequent flushes within capacity must upload strictly via bufferSubData without calling bufferData again
+      for (let f = 0; f < 5; f++) {
+        sharedCanvasCardPass2D.enqueueBox({
+          wx: 10 + f * 20,
+          wy: 20,
+          ww: 160,
+          wh: 72,
+          radius: 7.5,
+          fillColor: "#11151D",
+          borderColor: "rgba(255, 255, 255, 0.12)",
+          borderWidth: 1,
+        });
+        sharedCanvasCardPass2D.flush(mockGl, flushParams);
+      }
+      assert.equal(bufferDataCalls, afterInitBufferData);
+      assert.equal(bufferSubDataCalls, 6);
+    } finally {
+      sharedCanvasCardPass2D.resetGlHandles();
+    }
   });
 });
 

@@ -31,15 +31,15 @@ const PLINTH_GLSL = `vec4 KS_FN(
   vec3 slabColor = topAlbedo * topMask + mix(sideChassisAlbedo, rimHighlightCol, 0.22 + perimFlow * 0.18) * sideMask;
   slabColor += rimHighlightCol * outerChamfer * (0.34 + focusAlpha * 0.38 + perimFlow * 0.26);
 
-  // A matte deck backing so each document reads as one stage above the floor
+  // Calibrated architectural deck opacity (composited with exact premultiplied alpha in SLAB_FRAGMENT_TEMPLATE)
   float baseDeckOpacity = style.deckOpacity;
-  float deckAlpha = (baseDeckOpacity + focusAlpha * 0.26) * topMask;
-  float edgeAlpha = (0.46 + focusAlpha * 0.32) * sideMask;
-  float borderAlpha = outerChamfer * (0.30 + focusAlpha * 0.34);
-  float bodyAlpha = clamp(deckAlpha + edgeAlpha + borderAlpha, 0.0, 0.84);
+  float deckAlpha = clamp(baseDeckOpacity * 0.78 + focusAlpha * 0.24, 0.0, 0.78) * topMask;
+  float edgeAlpha = (0.64 + focusAlpha * 0.26) * sideMask;
+  float borderAlpha = outerChamfer * (0.36 + focusAlpha * 0.38);
+  float bodyAlpha = clamp(deckAlpha + edgeAlpha + borderAlpha, 0.0, 0.86);
 
-  vec3 shadowTint = vec3(0.008, 0.014, 0.032);
-  float finalAlpha = clamp(bodyAlpha + shadowAlpha, 0.0, 0.82);
+  vec3 shadowTint = vec3(0.006, 0.010, 0.022);
+  float finalAlpha = clamp(bodyAlpha + shadowAlpha * 1.15, 0.0, 0.86);
   vec3 finalRgb = mix(shadowTint, slabColor, clamp(bodyAlpha / max(finalAlpha, 1e-4), 0.0, 1.0));
   return vec4(finalRgb, finalAlpha);
 }`;

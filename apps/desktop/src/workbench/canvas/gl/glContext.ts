@@ -107,7 +107,9 @@ export function runScheduledCanvasPasses(
 const BACKDROP_2D_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec2 a_quad;
+out vec2 v_ndc;
 void main() {
+  v_ndc = a_quad;
   gl_Position = vec4(a_quad, 0.0, 1.0);
 }
 `;
@@ -115,10 +117,13 @@ void main() {
 const BACKDROP_2D_FS = `#version 300 es
 precision highp float;
 
+in vec2 v_ndc;
+
 uniform vec2 u_logicalSize;
 uniform float u_dpr;
-uniform vec2 u_offset;
-uniform float u_step;
+uniform vec2 u_pan;
+uniform float u_zoom;
+uniform float u_spacing;
 uniform float u_dotSize;
 uniform int u_pattern; // 0 = none, 1 = dots, 2 = lines
 uniform vec3 u_groundColor;
@@ -127,23 +132,60 @@ uniform vec3 u_gridColor;
 out vec4 fragColor;
 
 void main() {
-  if (u_pattern == 0) {
-    fragColor = vec4(u_groundColor, 1.0);
-    return;
+  vec3 col = u_groundColor;
+  if (u_pattern != 0) {
+    vec2 logicalPos = vec2(
+      gl_FragCoord.x / max(u_dpr, 1.0),
+      u_logicalSize.y - (gl_FragCoord.y / max(u_dpr, 1.0))
+    );
+    float safeZoom = max(0.05, u_zoom);
+    float safeSpacing = max(4.0, u_spacing);
+    vec2 worldPos = (logicalPos - u_pan) / safeZoom;
+
+    // Continuous dual-octave adaptive LOD grid (smooth zoom transitions, zero aliasing or snap pops)
+    float rawOct = max(0.0, log2(max(1.0, 18.0 / max(0.5, safeSpacing * safeZoom))));
+    float octFloor = floor(rawOct * 0.5) * 2.0; // powers of 4 so major grid stays world-locked
+    float minorStepWorld = safeSpacing * exp2(octFloor);
+    float majorStepWorld = minorStepWorld * 4.0;
+    float minorPx = minorStepWorld * safeZoom;
+    float majorPx = majorStepWorld * safeZoom;
+    float aa = 0.68 / max(1.0, u_dpr);
+
+    vec2 minorCellPx = (fract(worldPos / minorStepWorld + 0.5) - 0.5) * minorPx;
+    vec2 majorCellPx = (fract(worldPos / majorStepWorld + 0.5) - 0.5) * majorPx;
+
+    float minorFade = smoothstep(7.5, 18.0, minorPx);
+    float majorFade = smoothstep(10.0, 26.0, majorPx);
+    float gridMask = 0.0;
+
+    if (u_pattern == 1) {
+      float minorR = max(0.55, u_dotSize * 0.58);
+      float majorR = max(0.80, u_dotSize * 0.82);
+      float dMinor = length(minorCellPx);
+      float dMajor = length(majorCellPx);
+      float mMinor = (1.0 - smoothstep(minorR - aa, minorR + aa, dMinor)) * minorFade * 0.78;
+      float mMajor = (1.0 - smoothstep(majorR - aa, majorR + aa, dMajor)) * majorFade * 1.15;
+      gridMask = clamp(max(mMinor, mMajor), 0.0, 1.0);
+    } else {
+      float halfMinor = max(0.35, u_dotSize * 0.5);
+      float halfMajor = max(0.45, u_dotSize * 0.65);
+      float dMinor = min(abs(minorCellPx.x), abs(minorCellPx.y));
+      float dMajor = min(abs(majorCellPx.x), abs(majorCellPx.y));
+      float mMinor = (1.0 - smoothstep(halfMinor - aa, halfMinor + aa, dMinor)) * minorFade * 0.52;
+      float mMajor = (1.0 - smoothstep(halfMajor - aa, halfMajor + aa, dMajor)) * majorFade * 0.92;
+      gridMask = clamp(max(mMinor, mMajor), 0.0, 1.0);
+    }
+
+    // Subtle radial focus falloff on the grid so outer canvas margins breathe cleanly
+    float radialAtten = 1.0 - dot(v_ndc, v_ndc) * 0.14;
+    col = mix(u_groundColor, u_gridColor, gridMask * clamp(radialAtten, 0.65, 1.0));
   }
-  vec2 logicalPos = vec2(
-    gl_FragCoord.x / u_dpr,
-    u_logicalSize.y - (gl_FragCoord.y / u_dpr)
-  );
-  vec2 cell = mod(logicalPos - u_offset + u_step * 1024.0, u_step);
-  bool hit = false;
-  if (u_pattern == 1) {
-    hit = cell.x < u_dotSize && cell.y < u_dotSize;
-  } else {
-    hit = cell.x < u_dotSize || cell.y < u_dotSize;
-  }
-  vec3 col = hit ? u_gridColor : u_groundColor;
-  fragColor = vec4(col, 1.0);
+
+  // Ultra-subtle editorial studio vignette + 8-bit band-free dither
+  float vig = 1.0 - dot(v_ndc, v_ndc) * 0.055;
+  col *= clamp(vig, 0.88, 1.0);
+  float dither = (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+  fragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
 }
 `;
 
@@ -152,8 +194,9 @@ interface Backdrop2DGlProgram {
   vao: WebGLVertexArrayObject;
   u_logicalSize: WebGLUniformLocation | null;
   u_dpr: WebGLUniformLocation | null;
-  u_offset: WebGLUniformLocation | null;
-  u_step: WebGLUniformLocation | null;
+  u_pan: WebGLUniformLocation | null;
+  u_zoom: WebGLUniformLocation | null;
+  u_spacing: WebGLUniformLocation | null;
   u_dotSize: WebGLUniformLocation | null;
   u_pattern: WebGLUniformLocation | null;
   u_groundColor: WebGLUniformLocation | null;
@@ -417,8 +460,9 @@ export class CanvasGlRuntime {
       vao,
       u_logicalSize: gl.getUniformLocation(program, "u_logicalSize"),
       u_dpr: gl.getUniformLocation(program, "u_dpr"),
-      u_offset: gl.getUniformLocation(program, "u_offset"),
-      u_step: gl.getUniformLocation(program, "u_step"),
+      u_pan: gl.getUniformLocation(program, "u_pan"),
+      u_zoom: gl.getUniformLocation(program, "u_zoom"),
+      u_spacing: gl.getUniformLocation(program, "u_spacing"),
       u_dotSize: gl.getUniformLocation(program, "u_dotSize"),
       u_pattern: gl.getUniformLocation(program, "u_pattern"),
       u_groundColor: gl.getUniformLocation(program, "u_groundColor"),
@@ -447,25 +491,22 @@ export class CanvasGlRuntime {
     gl.bindFramebuffer(gl.FRAMEBUFFER, sharedSdfStudioRenderer.getTargetFramebuffer());
     gl.viewport(0, 0, pixelW, pixelH);
     const { pattern, spacing, size } = frame.backdrop2d;
-    if (!prog || pattern === "none") {
+    if (!prog) {
       gl.clearColor(groundRgb[0], groundRgb[1], groundRgb[2], 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       return true;
     }
 
-    const worldStep = spacing * (zoom < 0.35 ? 4 : zoom < 0.7 ? 2 : 1);
-    const step = Math.max(4, worldStep * zoom);
-    const ox = ((panX % step) + step) % step;
-    const oy = ((panY % step) + step) % step;
-
+    const patternCode = pattern === "none" ? 0 : pattern === "lines" ? 2 : 1;
     gl.disable(gl.BLEND);
     gl.useProgram(prog.program);
     gl.uniform2f(prog.u_logicalSize, logicalW, logicalH);
     gl.uniform1f(prog.u_dpr, dpr);
-    gl.uniform2f(prog.u_offset, ox, oy);
-    gl.uniform1f(prog.u_step, step);
+    gl.uniform2f(prog.u_pan, panX, panY);
+    gl.uniform1f(prog.u_zoom, zoom);
+    gl.uniform1f(prog.u_spacing, spacing);
     gl.uniform1f(prog.u_dotSize, size);
-    gl.uniform1i(prog.u_pattern, pattern === "lines" ? 2 : 1);
+    gl.uniform1i(prog.u_pattern, patternCode);
     gl.uniform3f(prog.u_groundColor, groundRgb[0], groundRgb[1], groundRgb[2]);
     gl.uniform3f(prog.u_gridColor, gridRgb[0], gridRgb[1], gridRgb[2]);
     gl.bindVertexArray(prog.vao);

@@ -391,6 +391,23 @@ float ksPatternFade(vec2 wPos, float spacing) {
   return 1.0 - smoothstep(spacing / 12.0, spacing / 5.0, px);
 }
 
+// Subtle 3D spherical parallax micro-dust / starfield for volumetric 3D space (zero planar warp)
+vec3 evalVolumetricSkyDome(vec3 rd, vec3 tintA, vec3 tintB) {
+  float theta = atan(rd.y, rd.x);
+  float phi = asin(clamp(rd.z, -1.0, 1.0));
+  vec2 sphereUv = vec2(theta * 5.729578, phi * 11.459156); // ~36x18 cells
+  vec2 id = floor(sphereUv);
+  vec2 gv = fract(sphereUv) - 0.5;
+  vec2 rnd = hash22(id + vec2(17.3, 41.9));
+  if (rnd.x > 0.24) return vec3(0.0);
+  vec2 off = (rnd - 0.5) * 0.62;
+  float r = length(gv - off);
+  float core = 1.0 - smoothstep(0.015, 0.068, r);
+  float halo = exp(-r * 22.0) * 0.24;
+  float bandFade = smoothstep(0.02, 0.32, abs(rd.z) + 0.14);
+  return mix(tintA, tintB, rnd.y) * (core + halo) * 0.22 * bandFade;
+}
+
 // A backdrop chunk reads its module's palette as KS_PAL(i); evalBackdrop points ks_palBase at it.
 int ks_palBase = 0;
 #define KS_PAL(i) u_backdropPalette[ks_palBase + (i)]
@@ -417,10 +434,11 @@ vec3 evalBackdrop(
 
   /*KS_BACKDROP_DISPATCH*/
 
-  // Gentle, understated contact shadow under islands so territory blocks blend softly into the floor
+  // Two-tier architectural contact shadow under floating islands (tight contact + broad soft penumbra)
   if (u_slabCount > 0) {
-    float islandAO = exp(-max(0.0, dArchipelago) / 26.0) * 0.16;
-    col *= (1.0 - islandAO);
+    float dOut = max(0.0, dArchipelago);
+    float islandAO = exp(-dOut / 34.0) * 0.22 + exp(-dOut / 9.5) * 0.14;
+    col *= (1.0 - clamp(islandAO, 0.0, 0.36));
   }
 
   return mix(col, horizonCol, horizonMix);
@@ -482,6 +500,21 @@ void main() {
     col = mix(prevCol, col, localMix);
   }
 
+  // In volumetric 3D space, layer true 360-degree spherical parallax micro-stars and a soft horizon glow
+  float volMix = clamp(u_volumetricMix, 0.0, 1.0);
+  if (volMix > 0.01) {
+    ks_palBase = 0;
+    vec3 domeTintA = max(KS_PAL(2), vec3(0.18, 0.24, 0.34));
+    vec3 domeTintB = max(KS_PAL(3), vec3(0.32, 0.40, 0.52));
+    float equatorBand = exp(-abs(rd.z) * 5.2) * 0.065 * volMix;
+    col += domeTintA * equatorBand;
+    col += evalVolumetricSkyDome(rd, domeTintA, domeTintB) * volMix;
+  }
+
+  // Subtle studio vignette to anchor spatial focus without dimming edge legibility
+  float vig = 1.0 - dot(v_ndc, v_ndc) * 0.068;
+  col *= clamp(vig, 0.84, 1.0);
+
   col = acesFilm(col);
 
   // Subtle blue-noise dither for 100% band-free precision
@@ -491,9 +524,9 @@ void main() {
 `;
 
 // ============================================================================
-// PASS 1A: HALF-RES CONTACT AO TEXTURE (`ao_splat`, MAX blend)
-// - Splat-renders soft contact AO penumbras under every 3D sculpture onto the Z = 0.0
-//   slab top deck plane in one instanced draw (no 96-node cap).
+// PASS 1A: HALF-RES CONTACT AO + COLORED SCULPTURE GI SPLAT (`ao_splat`, MAX blend)
+// - Splat-renders soft contact AO penumbras (A) and subtle colored sculpture bounce light
+//   pools (RGB) under every 3D sculpture onto the Z = 0.0 slab top deck in one instanced draw.
 // ============================================================================
 
 const AO_SPLAT_VERTEX_SHADER = `#version 300 es
@@ -517,7 +550,11 @@ uniform float u_perspK;
 out vec2 v_canvasWorld;
 flat out vec2 v_shadowCenter;
 flat out float v_shadowRadius;
+flat out vec2 v_nodeCenter;
+flat out float v_giRadius;
+flat out vec4 v_colorFocus;
 flat out float v_nodeAlphaWeight;
+flat out float v_giStrength;
 
 vec2 projectWorldToCanvas(vec3 w) {
   vec3 d = w - u_lookAt;
@@ -532,16 +569,26 @@ vec2 projectWorldToCanvas(vec3 w) {
 void main() {
   vec3 np = a_posType.xyz;
   float lift = max(0.0, np.z);
+  float nodeScale = clamp(a_extra.z > 0.1 ? a_extra.z : 1.0, 0.75, 1.55);
   float rawOpacity = a_extra.x;
+  float isDimmed = rawOpacity < 0.0 ? 1.0 : 0.0;
   float nodeAlphaWeight = clamp(rawOpacity < 0.0 ? (-rawOpacity - 0.001) : rawOpacity, 0.0, 1.0);
-  vec2 shadowCenter = np.xy + vec2(2.5 + lift * 0.2, 3.8 + lift * 0.25);
-  float shadowRadius = 16.0 + lift * 0.35;
-  float pad = shadowRadius * 2.6;
+  float emphasis = clamp(a_colorFocus.w, 0.0, 1.0);
 
-  vec2 p0 = projectWorldToCanvas(vec3(shadowCenter.x - pad, shadowCenter.y - pad, 0.0));
-  vec2 p1 = projectWorldToCanvas(vec3(shadowCenter.x + pad, shadowCenter.y - pad, 0.0));
-  vec2 p2 = projectWorldToCanvas(vec3(shadowCenter.x + pad, shadowCenter.y + pad, 0.0));
-  vec2 p3 = projectWorldToCanvas(vec3(shadowCenter.x - pad, shadowCenter.y + pad, 0.0));
+  // Offset contact shadow opposite Lkey (-0.48, -0.58, 0.66) for physically grounded sculptures
+  vec2 shadowCenter = np.xy + vec2(3.0 + lift * 0.22, 4.2 + lift * 0.26);
+  float shadowRadius = (15.5 + lift * 0.34) * nodeScale;
+  float giRadius = (26.0 + emphasis * 18.0 + lift * 0.26) * nodeScale;
+  float heightAtten = 1.0 / (1.0 + lift * 0.032);
+  float giStrength = (1.0 - isDimmed) * nodeAlphaWeight * heightAtten * (0.26 + 0.56 * emphasis);
+
+  float pad = max(shadowRadius * 2.6, giRadius * 2.35);
+  vec2 centerPad = 0.5 * (np.xy + shadowCenter);
+
+  vec2 p0 = projectWorldToCanvas(vec3(centerPad.x - pad, centerPad.y - pad, 0.0));
+  vec2 p1 = projectWorldToCanvas(vec3(centerPad.x + pad, centerPad.y - pad, 0.0));
+  vec2 p2 = projectWorldToCanvas(vec3(centerPad.x + pad, centerPad.y + pad, 0.0));
+  vec2 p3 = projectWorldToCanvas(vec3(centerPad.x - pad, centerPad.y + pad, 0.0));
 
   vec2 minP = min(min(p0, p1), min(p2, p3));
   vec2 maxP = max(max(p0, p1), max(p2, p3));
@@ -550,9 +597,11 @@ void main() {
   v_canvasWorld = cwPos;
   v_shadowCenter = shadowCenter;
   v_shadowRadius = shadowRadius;
+  v_nodeCenter = np.xy;
+  v_giRadius = giRadius;
+  v_colorFocus = a_colorFocus;
   v_nodeAlphaWeight = nodeAlphaWeight;
-  // Touch a_colorFocus so attribute layout matches nodeVao
-  float colorGuard = a_colorFocus.x * 0.0;
+  v_giStrength = giStrength;
 
   vec2 logicalScreen = u_pan + cwPos * u_zoom;
   vec2 physPos = logicalScreen * u_dpr;
@@ -560,7 +609,7 @@ void main() {
     (physPos.x / u_viewport.x) * 2.0 - 1.0,
     1.0 - (physPos.y / u_viewport.y) * 2.0
   );
-  gl_Position = vec4(ndc, 0.5 + colorGuard, 1.0);
+  gl_Position = vec4(ndc, 0.5, 1.0);
 }
 `;
 
@@ -570,7 +619,11 @@ precision highp float;
 in vec2 v_canvasWorld;
 flat in vec2 v_shadowCenter;
 flat in float v_shadowRadius;
+flat in vec2 v_nodeCenter;
+flat in float v_giRadius;
+flat in vec4 v_colorFocus;
 flat in float v_nodeAlphaWeight;
+flat in float v_giStrength;
 
 uniform vec3 u_lookAt;
 uniform vec3 u_rightAxis;
@@ -591,12 +644,18 @@ void main() {
 
   vec3 pTop = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
   float distS = length(pTop.xy - v_shadowCenter);
-  float softPenumbra = exp(-(distS * distS) / (2.0 * v_shadowRadius * v_shadowRadius * 0.36));
-  float ao = clamp(softPenumbra * 0.28 * v_nodeAlphaWeight, 0.0, 0.42);
-  if (ao < 0.002) {
+  float softPenumbra = exp(-(distS * distS) / (2.0 * v_shadowRadius * v_shadowRadius * 0.34));
+  float tightContact = exp(-(distS * distS) / (2.0 * v_shadowRadius * v_shadowRadius * 0.09));
+  float ao = clamp((softPenumbra * 0.24 + tightContact * 0.22) * v_nodeAlphaWeight, 0.0, 0.48);
+
+  float distG = length(pTop.xy - v_nodeCenter);
+  float giFalloff = exp(-(distG * distG) / (2.0 * v_giRadius * v_giRadius * 0.28));
+  vec3 giRgb = clamp(v_colorFocus.rgb * giFalloff * v_giStrength, 0.0, 1.0);
+
+  if (ao < 0.002 && max(giRgb.r, max(giRgb.g, giRgb.b)) < 0.002) {
     discard;
   }
-  fragColor = vec4(ao, ao, ao, 1.0);
+  fragColor = vec4(giRgb, ao);
 }
 `;
 
@@ -800,8 +859,19 @@ void main() {
     discard;
   }
 
-  // Soft contact AO under each 3D node sampled in O(1) from the half-res ao_splat texture
-  float nodeAO = clamp(texture(u_aoTex, v_screenUv).r, 0.0, 0.42);
+  // Soft contact AO (A) + colored sculpture GI radiance pool (RGB) sampled in O(1) from half-res ao_splat
+  vec4 aoGi = texture(u_aoTex, v_screenUv);
+  float nodeAO = clamp(aoGi.a, 0.0, 0.48);
+  vec3 nodeGI = aoGi.rgb;
+
+  // True 3D directional lighting for the 9px bevelled sidewall & top chamfer matching sculpture Lkey / Lrim
+  vec2 wallGrad = gradRoundBox2D(pBot.xy - center, halfSize + vec2(4.0), cornerR + 3.0);
+  vec3 sideNormal = normalize(vec3(wallGrad * 0.90, 0.435));
+  vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
+  vec3 Lrim = normalize(vec3(0.65, 0.52, 0.55));
+  float sideKey = max(dot(sideNormal, Lkey), 0.0);
+  float sideRim = max(dot(sideNormal, Lrim), 0.0);
+  float sideLight = 0.58 + 0.52 * sideKey + 0.22 * sideRim;
 
   float tilePitch = 56.0;
   vec2 tileDist = abs(fract(pTop.xy / tilePitch + 0.5) - 0.5) * tilePitch;
@@ -839,6 +909,21 @@ void main() {
     curOut = mix(prevOut, curOut, localMix);
   }
 
+  // Apply monolithic studio skylight gradient on top deck, oriented sidewall lighting, chamfer catch-light, and sculpture GI bounce
+  vec2 normLocal = clamp((pTop.xy - center) / max(halfSize, vec2(1.0)), vec2(-1.0), vec2(1.0));
+  float deckKeySheen = clamp(0.5 - 0.32 * normLocal.x - 0.36 * normLocal.y, 0.0, 1.0);
+  vec3 deckLiftTint = isPrinciple > 0.5 ? curStyle.topPrinciple : curStyle.top;
+  curOut.rgb += deckLiftTint * (0.34 + 0.42 * deckKeySheen + 0.22 * focusAlpha) * topMask * (1.0 - nodeAO * 0.85);
+  curOut.rgb *= mix(1.0, sideLight, sideMask);
+  vec3 chamferTint = isPrinciple > 0.5 ? curStyle.rimPrinciple : curStyle.rim;
+  curOut.rgb += chamferTint * outerChamfer * sideKey * (0.14 + focusAlpha * 0.20);
+  float innerBevel = smoothstep(-26.0, -1.0, dTop) * topMask;
+  curOut.rgb += chamferTint * innerBevel * (0.015 + focusAlpha * 0.022);
+  if (isDimmed < 0.5) {
+    vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.40)) * (0.11 + focusAlpha * 0.06);
+    curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.55);
+  }
+
   if (isDimmed > 0.5) {
     float luma = dot(curOut.rgb, vec3(0.299, 0.587, 0.114));
     curOut.rgb = mix(curOut.rgb, vec3(luma * 0.72), 0.88);
@@ -846,8 +931,9 @@ void main() {
   }
 
   vec3 slabTone = acesFilm(curOut.rgb);
-  float effSlabAlpha = curOut.a * curOut.a;
-  fragColor = vec4(slabTone * curOut.a * effSlabAlpha, effSlabAlpha);
+  // Exact Porter-Duff premultiplied alpha (no double/triple alpha darkening)
+  float finalAlpha = clamp(curOut.a, 0.0, 0.88);
+  fragColor = vec4(slabTone * finalAlpha, finalAlpha);
 }
 `;
 
@@ -961,6 +1047,7 @@ flat in vec3 v_extra;
 flat in vec2 v_impostorCenterCW;
 flat in float v_screenRadius;
 
+uniform float u_dpr;
 uniform float u_zoom;
 uniform vec3 u_lookAt;
 uniform vec3 u_rightAxis;
@@ -972,6 +1059,8 @@ uniform vec3 u_sculptureColors[4];    // material bodyIdle, bodyEmphasis, sky, g
 uniform vec3 u_sculptureSurface;      // material roughness, metallic, subsurface
 uniform float u_accentMix;            // material.accentMix: status color share of the body albedo
 uniform float u_passAlpha;            // pass-level alpha multiplier for direct GL cross-dissolves
+uniform float u_volumetricMix;        // 1.0 in true volumetric 3D space (enables subtle aerial perspective)
+uniform float u_sceneReach;           // scene reach for calibrated 3D depth attenuation
 uniform float u_time;
 
 out vec4 fragColor;
@@ -1131,7 +1220,7 @@ float ksLayerGlyph(vec2 g, int arch) {
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {
-  const vec2 e = vec2(0.18, -0.18);
+  const vec2 e = vec2(0.16, -0.16);
   return normalize(
     e.xyy * mapSculpture(p + e.xyy, arch, time, phase).x +
     e.yyx * mapSculpture(p + e.yyx, arch, time, phase).x +
@@ -1144,12 +1233,63 @@ float calcSoftAO(vec3 pos, vec3 nor, int arch, float time, float phase) {
   float occ = 0.0;
   float sca = 1.0;
   for (int i = 0; i < 4; i++) {
-    float h = 1.2 + 3.2 * float(i) / 3.0;
+    float h = 1.1 + 3.2 * float(i) / 3.0;
     float d = mapSculpture(pos + h * nor, arch, time, phase).x;
     occ += (h - d) * sca;
     sca *= 0.65;
   }
-  return clamp(1.0 - 0.14 * occ, 0.25, 1.0);
+  return clamp(1.0 - 0.145 * occ, 0.22, 1.0);
+}
+
+// 6-step SDF soft directional self-shadowing (gated by screen radius LOD so distant nodes pay zero cost)
+float calcSoftShadow(vec3 ro, vec3 rd, int arch, float time, float phase) {
+  float res = 1.0;
+  float t = 0.85;
+  for (int i = 0; i < 6; i++) {
+    float h = mapSculpture(ro + rd * t, arch, time, phase).x;
+    res = min(res, clamp(5.8 * h / max(t, 0.35), 0.0, 1.0));
+    if (res < 0.04) break;
+    t += clamp(h, 1.0, 4.4);
+    if (t > 24.0) break;
+  }
+  return smoothstep(0.0, 1.0, res);
+}
+
+// Geometric bevel curvature from 4 tangent SDF taps: positive on convex ridges/chamfers, negative in crevices
+float calcSurfaceCurvature(vec3 p, vec3 N, int arch, float time, float phase) {
+  vec3 T1 = normalize(abs(N.z) < 0.9 ? cross(N, vec3(0.0, 0.0, 1.0)) : cross(N, vec3(1.0, 0.0, 0.0)));
+  vec3 T2 = cross(N, T1);
+  float eps = 0.72;
+  float s = mapSculpture(p + T1 * eps, arch, time, phase).x
+          + mapSculpture(p - T1 * eps, arch, time, phase).x
+          + mapSculpture(p + T2 * eps, arch, time, phase).x
+          + mapSculpture(p - T2 * eps, arch, time, phase).x;
+  return clamp(s / (eps * 1.15), -1.0, 1.0);
+}
+
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float microGrain3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  float n000 = hash31(i);
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+  float nx00 = mix(n000, n100, u.x);
+  float nx10 = mix(n010, n110, u.x);
+  float nx01 = mix(n001, n101, u.x);
+  float nx11 = mix(n011, n111, u.x);
+  return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
 }
 
 float distributionGGX(vec3 N, vec3 H, float roughness) {
@@ -1176,19 +1316,80 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
   return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-vec3 acesFilm(vec3 x) {
-  const float a = 2.51;
-  const float b = 0.03;
-  const float c = 2.43;
-  const float d = 0.59;
-  const float e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness) {
+  return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 srgbToLinear(vec3 c) {
+  return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+// Analytic Studio Softbox IBL: overhead architectural skylight, dual angled softboxes, and horizon sheen
+vec3 evalStudioEnv(vec3 R, float roughness, vec3 skyLin, vec3 groundLin) {
+  float up = clamp(R.z * 0.5 + 0.5, 0.0, 1.0);
+  vec3 baseDome = mix(groundLin * 0.72, skyLin * 0.96, smoothstep(0.16, 0.88, up));
+  float horizonBand = exp(-abs(R.z) * mix(5.2, 1.6, roughness)) * mix(0.46, 0.20, roughness);
+  baseDome += mix(skyLin, vec3(0.92, 0.96, 1.0), 0.42) * horizonBand;
+
+  vec3 keyBoxDir = normalize(vec3(-0.42, -0.52, 0.74));
+  float keyCos = max(dot(R, keyBoxDir), 0.0);
+  float keyExp = mix(30.0, 3.2, roughness * roughness);
+  float keySoftbox = pow(keyCos, keyExp) * mix(1.75, 0.42, roughness);
+
+  vec3 fillBoxDir = normalize(vec3(0.68, 0.46, 0.56));
+  float fillCos = max(dot(R, fillBoxDir), 0.0);
+  float fillExp = mix(16.0, 2.5, roughness * roughness);
+  float fillSoftbox = pow(fillCos, fillExp) * mix(0.78, 0.26, roughness);
+
+  return baseDome
+    + vec3(1.0, 0.985, 0.96) * keySoftbox
+    + mix(skyLin, vec3(0.86, 0.93, 1.0), 0.50) * fillSoftbox;
+}
+
+// AgX Punchy Filmic Tone Mapping (linear HDR -> display-encoded sRGB; preserves hue on bright lenses)
+vec3 agxDefaultContrastApprox(vec3 x) {
+  vec3 x2 = x * x;
+  vec3 x4 = x2 * x2;
+  return 15.5 * x4 * x2
+       - 40.14 * x4 * x
+       + 31.96 * x4
+       - 6.868 * x2 * x
+       + 0.4298 * x2
+       + 0.1191 * x
+       - 0.00232;
+}
+
+vec3 agxToneMap(vec3 col) {
+  const mat3 agxMat = mat3(
+    0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+    0.0784335999999992, 0.878468636469772, 0.0784336,
+    0.0792237451477643, 0.0791661274605434, 0.879142973793104
+  );
+  const mat3 agxMatInv = mat3(
+    1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+    -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+    -0.0990297440797205, -0.0989611768448433, 1.15107367264116
+  );
+  const float minEv = -12.47393;
+  const float maxEv = 4.026069;
+
+  vec3 v = agxMat * max(col, vec3(0.0));
+  v = clamp(log2(max(v, vec3(1e-6))), minEv, maxEv);
+  v = (v - minEv) / (maxEv - minEv);
+  v = clamp(agxDefaultContrastApprox(v), 0.0, 1.0);
+  // Subtle Punchy look: sculpted contrast + chroma integrity without shifting luminance
+  v = pow(v, vec3(1.10));
+  float luma = dot(v, vec3(0.2126, 0.7152, 0.0722));
+  v = mix(vec3(luma), v, 1.14);
+  v = agxMatInv * v;
+  return clamp(v, 0.0, 1.0);
 }
 
 void main() {
   vec3 nodeBase = v_posType.xyz;
   int arch = int(v_posType.w + 0.5);
-  vec3 statusCol = v_colorFocus.rgb;
+  vec3 statusSrgb = v_colorFocus.rgb;
+  vec3 statusLin = srgbToLinear(statusSrgb);
   float emphasisMix = clamp(v_colorFocus.w, 0.0, 1.0);
   float rawOpacity = v_extra.x;
   bool isDimmedDoc = rawOpacity < 0.0;
@@ -1203,13 +1404,13 @@ void main() {
   float effTime = isDimmedDoc ? 0.0 : u_time;
 
   float em = clamp(emphasisMix, 0.0, 1.0);
-  vec3 rawShell = mix(u_sculptureColors[0], u_sculptureColors[1], em);
-  vec3 bodyAlbedo = mix(rawShell, statusCol * (0.72 + 0.18 * emphasisMix), u_accentMix * 0.14);
+  vec3 rawShellLin = mix(srgbToLinear(u_sculptureColors[0]), srgbToLinear(u_sculptureColors[1]), em);
+  vec3 bodyAlbedo = mix(rawShellLin, statusLin * (0.76 + 0.20 * emphasisMix), u_accentMix * 0.16);
   int statusForm = arch / KS_ARCH_COUNT;
   if (statusForm == 2) {
     // A falsified node's body loses its color; only the cleave and the lens keep the status hue
-    float bodyLuma = dot(bodyAlbedo, vec3(0.299, 0.587, 0.114));
-    bodyAlbedo = mix(bodyAlbedo, vec3(bodyLuma) * 0.82, 0.65);
+    float bodyLuma = dot(bodyAlbedo, vec3(0.2126, 0.7152, 0.0722));
+    bodyAlbedo = mix(bodyAlbedo, vec3(bodyLuma) * 0.78, 0.70);
   }
 
   // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & layer glyph impostor (< 4.0px)
@@ -1219,12 +1420,12 @@ void main() {
     if (ptMask < 0.01) {
       discard;
     }
-    vec3 ptCol = mix(bodyAlbedo, statusCol, 0.55 + 0.30 * em);
+    vec3 ptCol = mix(bodyAlbedo, statusLin, 0.58 + 0.30 * em) * 1.25;
     if (isDimmedDoc) {
-      float luma = dot(ptCol, vec3(0.299, 0.587, 0.114));
-      ptCol = mix(ptCol, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
+      float luma = dot(ptCol, vec3(0.2126, 0.7152, 0.0722));
+      ptCol = mix(ptCol, vec3(luma) * vec3(0.72, 0.76, 0.82), 0.90) * 0.65;
     }
-    ptCol = acesFilm(ptCol);
+    ptCol = agxToneMap(ptCol);
     float ptAlpha = ptMask * nodeOpacity;
     fragColor = vec4(ptCol * ptAlpha, ptAlpha);
     return;
@@ -1243,13 +1444,13 @@ void main() {
     if (glyphMask < 0.01) {
       discard;
     }
-    float glyphLight = 0.72 + 0.28 * clamp(0.5 + 0.5 * (g.y - g.x * 0.4), 0.0, 1.0);
-    vec3 glyphCol = mix(bodyAlbedo, statusCol, 0.55 + 0.30 * em) * glyphLight + statusCol * 0.18;
+    float glyphLight = 0.68 + 0.36 * clamp(0.5 + 0.5 * (g.y - g.x * 0.4), 0.0, 1.0);
+    vec3 glyphCol = mix(bodyAlbedo, statusLin, 0.58 + 0.30 * em) * glyphLight * 1.15 + statusLin * 0.22;
     if (isDimmedDoc) {
-      float luma = dot(glyphCol, vec3(0.299, 0.587, 0.114));
-      glyphCol = mix(glyphCol, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
+      float luma = dot(glyphCol, vec3(0.2126, 0.7152, 0.0722));
+      glyphCol = mix(glyphCol, vec3(luma) * vec3(0.72, 0.76, 0.82), 0.90) * 0.65;
     }
-    glyphCol = acesFilm(glyphCol);
+    glyphCol = agxToneMap(glyphCol);
     float glyphAlpha = glyphMask * nodeOpacity;
     fragColor = vec4(glyphCol * glyphAlpha, glyphAlpha);
     return;
@@ -1283,8 +1484,13 @@ void main() {
   vec3 ro = (pPlane + raySlope * tStart) - nodeBase;
   float maxDist = (tEnd - tStart) * rayLen;
 
+  // Pixel-aware raymarch hit threshold & silhouette cone AA (razor-sharp at 10%..210% zoom)
+  float pixelSizeWorld = 1.0 / max(0.15, u_zoom * max(u_dpr, 1.0));
+  float hitEps = clamp(pixelSizeWorld * 0.28, 0.045, 0.16);
+
   float t = 0.0;
   float minDist = 1e5;
+  float bestT = 0.0;
   float hitMat = 1.0;
   bool hit = false;
   int maxSteps = clamp(int(v_screenRadius * 2.25), 10, 40);
@@ -1294,8 +1500,12 @@ void main() {
     vec3 p = ro + rd * t;
     vec2 res = mapSculpture(p * invScale, arch, effTime, animPhase);
     float scaledDist = res.x * nodeScale;
-    minDist = min(minDist, scaledDist);
-    if (scaledDist < 0.16) {
+    if (scaledDist < minDist) {
+      minDist = scaledDist;
+      bestT = t;
+      hitMat = res.y;
+    }
+    if (scaledDist < hitEps) {
       hit = true;
       hitMat = res.y;
       break;
@@ -1304,22 +1514,41 @@ void main() {
     if (t > maxDist) break;
   }
 
-  float edgeAA = 1.0 - smoothstep(0.0, 0.95, minDist);
+  float aaWidth = clamp(pixelSizeWorld * 1.15, 0.08, 0.95);
+  float edgeAA = 1.0 - smoothstep(0.0, aaWidth, minDist);
   if (!hit && edgeAA < 0.01) {
     discard;
   }
 
-  vec3 pHit = ro + rd * t;
+  vec3 pHit = ro + rd * (hit ? t : bestT);
   vec3 pLocal = pHit * invScale;
   vec3 N = calcNormal(pLocal, arch, effTime, animPhase);
   vec3 V = normalize(-rd);
   vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
   vec3 Lrim = normalize(vec3(0.65, 0.52, 0.55));
   vec3 Hkey = normalize(V + Lkey);
+  vec3 Hrim = normalize(V + Lrim);
+  float NdotV = max(dot(N, V), 0.0);
   float ao = calcSoftAO(pLocal, N, arch, effTime, animPhase);
 
-  vec3 skyColor = u_sculptureColors[2];
-  vec3 groundColor = u_sculptureColors[3];
+  // LOD-gated SDF soft self-shadowing (zero cost when zoomed out; crisp penumbras on close-up sculptures)
+  float shadowWeight = smoothstep(10.0, 16.0, v_screenRadius);
+  float rawShadow = shadowWeight > 0.001
+    ? calcSoftShadow(pLocal + N * 0.32, Lkey, arch, effTime, animPhase)
+    : 1.0;
+  float keyShadow = mix(0.26, 1.0, mix(1.0, rawShadow, shadowWeight));
+
+  // LOD-gated geometric bevel curvature (convex chamfer catch-light + concave crevice AO)
+  float curvWeight = smoothstep(12.0, 18.0, v_screenRadius);
+  float curvature = curvWeight > 0.001
+    ? calcSurfaceCurvature(pLocal, N, arch, effTime, animPhase) * curvWeight
+    : 0.0;
+  float convexBevel = max(0.0, curvature);
+  float cavityAO = clamp(1.0 + min(0.0, curvature) * 0.42, 0.62, 1.0);
+  float effAO = ao * cavityAO;
+
+  vec3 skyLin = srgbToLinear(u_sculptureColors[2]);
+  vec3 groundLin = srgbToLinear(u_sculptureColors[3]);
   float roughness = u_sculptureSurface.x;
   float metallic = u_sculptureSurface.y;
   float sssStrength = u_sculptureSurface.z;
@@ -1330,31 +1559,50 @@ void main() {
   bool isCowlPart = hitMat >= 4.5 && hitMat < 5.5;
   bool isMountPart = hitMat >= 5.5;
 
+  // Material-property-driven micro-surface tactility (fine mineral grain on matte, brushed satin on metallic)
+  float grain = 0.0;
+  if (v_screenRadius >= 11.0 && !isAccentPart) {
+    float grainFade = smoothstep(11.0, 18.0, v_screenRadius);
+    float mineralWeight = smoothstep(0.36, 0.58, roughness) * (1.0 - metallic);
+    float brushedWeight = smoothstep(0.22, 0.48, metallic);
+    if (mineralWeight > 0.01) {
+      float g3 = microGrain3D(pLocal * 1.45) - 0.5;
+      grain += g3 * mineralWeight * grainFade;
+    }
+    if (brushedWeight > 0.01) {
+      float brush = sin(pLocal.z * 6.5 + atan(pLocal.y, pLocal.x) * 2.0) * 0.5;
+      grain += brush * 0.35 * brushedWeight * grainFade;
+    }
+  }
+
   vec3 albedo = bodyAlbedo;
   if (isAccentPart) {
-    albedo = mix(statusCol, vec3(1.0), 0.20);
-    roughness = 0.14;
-    metallic = 0.24;
+    albedo = mix(statusLin, vec3(0.96, 0.98, 1.0), 0.14);
+    roughness = 0.11;
+    metallic = 0.22;
   } else if (isFittingsPart) {
-    albedo = mix(bodyAlbedo * 0.42, groundColor, 0.28);
-    roughness = clamp(roughness + 0.24, 0.30, 0.86);
-    metallic = clamp(metallic * 0.55, 0.05, 0.45);
+    albedo = mix(bodyAlbedo * 0.38, groundLin, 0.32);
+    roughness = clamp(roughness + 0.22, 0.28, 0.88);
+    metallic = clamp(metallic * 0.55, 0.05, 0.48);
   } else if (isFramePart) {
-    albedo = mix(bodyAlbedo * 0.62, skyColor * 0.52, 0.26);
-    roughness = clamp(roughness * 0.85, 0.18, 0.52);
-    metallic = clamp(metallic + 0.26, 0.32, 0.86);
+    albedo = mix(bodyAlbedo * 0.62, skyLin * 0.48, 0.28);
+    roughness = clamp(roughness * 0.80, 0.16, 0.48);
+    metallic = clamp(metallic + 0.28, 0.36, 0.88);
   } else if (isCowlPart) {
     albedo = mix(
-      mix(bodyAlbedo * 0.74, mix(groundColor, skyColor, 0.38), 0.30),
-      statusCol,
-      u_accentMix * 0.22
+      mix(bodyAlbedo * 0.72, mix(groundLin, skyLin, 0.38), 0.30),
+      statusLin,
+      u_accentMix * 0.24
     );
     roughness = clamp(roughness + 0.06, 0.20, 0.68);
   } else if (isMountPart) {
-    albedo = mix(clamp(bodyAlbedo * 1.26, 0.0, 1.0), skyColor, 0.42);
-    roughness = 0.16;
-    metallic = clamp(metallic + 0.34, 0.45, 0.90);
+    albedo = mix(clamp(bodyAlbedo * 1.25, 0.0, 1.0), skyLin, 0.40);
+    roughness = 0.14;
+    metallic = clamp(metallic + 0.36, 0.50, 0.92);
   }
+
+  roughness = clamp(roughness + grain * 0.08, 0.08, 0.92);
+  albedo *= (1.0 + grain * 0.055);
 
   vec3 F0 = mix(vec3(0.04), albedo, metallic);
   float NDF = distributionGGX(N, Hkey, roughness);
@@ -1362,32 +1610,65 @@ void main() {
   vec3 F = fresnelSchlick(max(dot(Hkey, V), 0.0), F0);
   vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
 
+  // Direct studio key light (warm architectural neutral) with soft self-shadow
   float NdotL = max(dot(N, Lkey), 0.0);
-  vec3 specular = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.001);
+  vec3 keySpec = (NDF * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+  vec3 keyRadiance = vec3(1.0, 0.985, 0.96) * 2.35;
+  vec3 directKey = (kD * albedo / 3.14159265 + keySpec * 1.35) * keyRadiance * NdotL * keyShadow * effAO;
 
-  float hemi = 0.5 + 0.5 * N.z;
-  vec3 ambientGI = mix(groundColor, skyColor, hemi) * albedo * 0.60 * ao;
+  // Secondary cool fill/rim light (sculpts dark sides so silhouettes read crisply on dark themes)
+  float NdotRim = max(dot(N, Lrim), 0.0);
+  float rimNDF = distributionGGX(N, Hrim, clamp(roughness + 0.12, 0.16, 0.92));
+  vec3 rimRadiance = mix(skyLin, vec3(0.86, 0.93, 1.0), 0.45) * 0.72;
+  vec3 directRim = (kD * albedo / 3.14159265 + rimNDF * F * 0.28) * rimRadiance * NdotRim * effAO;
 
-  float wrapNdotL = max(0.0, (dot(N, Lkey) + 0.42) / 1.42);
-  vec3 sssCol = statusCol * wrapNdotL * sssStrength * (isAccentPart ? 0.85 : (isMountPart || isCowlPart ? 0.28 : 0.18));
+  // Studio IBL: diffuse hemisphere irradiance + specular softbox reflection dome
+  vec3 R = reflect(-V, N);
+  vec3 F_ibl = fresnelSchlickRoughness(NdotV, F0, roughness);
+  vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic);
+  float hemi = 0.5 + 0.5 * max(N.z, -0.35);
+  vec3 diffuseIBL = mix(groundLin * 0.65, skyLin * 0.95, hemi) * kD_ibl * albedo * 0.52 * effAO;
+  vec3 envSpec = evalStudioEnv(R, roughness, skyLin, groundLin);
+  // Subtle upward status color bounce onto undersides of pedestals & bodies
+  float baseBounce = smoothstep(10.0, 0.0, pLocal.z) * (0.10 + 0.16 * emphasisMix);
+  vec3 specularIBL = envSpec * F_ibl * mix(0.55, 1.15, 1.0 - roughness) * mix(0.65, 1.0, effAO);
 
-  float fresnelRim = pow(1.0 - max(dot(N, V), 0.0), 2.8);
-  vec3 rimLight = mix(vec3(0.94, 0.96, 1.0), statusCol, isAccentPart ? 0.75 : 0.38) * fresnelRim * (0.42 + 0.44 * emphasisMix);
-  float backLight = max(dot(N, Lrim), 0.0);
-  rimLight += mix(skyColor, statusCol, 0.45) * backLight * 0.26 * ao;
+  // Convex bevel edge catch-light (gives crisp architectural definition to every chamfer)
+  float bevelLit = 0.35 + 0.65 * max(dot(N, Lkey), 0.0) * keyShadow;
+  vec3 bevelSpecular = mix(vec3(0.95, 0.97, 1.0), mix(skyLin, statusLin, 0.35), 0.42)
+    * convexBevel * bevelLit * mix(0.08, 0.24, 1.0 - roughness) * (0.85 + 0.45 * emphasisMix);
 
+  // Subsurface scattering wrap + optical rim accent
+  float wrapNdotL = max(0.0, (dot(N, Lkey) + 0.44) / 1.44);
+  vec3 sssCol = statusLin * wrapNdotL * sssStrength * (isAccentPart ? 0.95 : (isMountPart || isCowlPart ? 0.30 : 0.16));
+
+  float fresnelRim = pow(1.0 - NdotV, 3.0);
+  vec3 rimGlow = mix(mix(skyLin, vec3(0.95, 0.97, 1.0), 0.45), statusLin, isAccentPart ? 0.80 : 0.42)
+    * fresnelRim * (0.28 + 0.44 * emphasisMix);
+
+  // Self-luminous optical lens / falsified fracture cut (linear HDR -> smooth AgX luminous core)
   vec3 emissive = isAccentPart
-    ? statusCol * (0.76 + 0.46 * emphasisMix + 0.15 * sin(effTime * 3.0 + animPhase))
+    ? statusLin * (1.35 + 0.95 * emphasisMix + 0.16 * sin(effTime * 3.0 + animPhase))
     : (isMountPart
-        ? statusCol * (0.08 + 0.10 * emphasisMix)
-        : statusCol * smoothstep(9.0, 0.0, pHit.z) * (0.10 + 0.10 * emphasisMix));
+        ? statusLin * (0.08 + 0.12 * emphasisMix)
+        : statusLin * baseBounce);
 
-  vec3 color = ambientGI + (kD * albedo / 3.14159265 + specular * 1.45) * NdotL * 1.56 * ao + sssCol + rimLight + emissive;
-  if (isDimmedDoc) {
-    float luma = dot(color, vec3(0.299, 0.587, 0.114));
-    color = mix(color, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
+  vec3 color = directKey + directRim + diffuseIBL + specularIBL + bevelSpecular + sssCol + rimGlow + emissive;
+
+  // Subtle volumetric 3D aerial perspective (gives deep 3D space layouts photographic depth cues)
+  if (u_volumetricMix > 0.01) {
+    float camDepth = dot(nodeBase - u_lookAt, u_depthAxis);
+    float reachSafe = max(900.0, u_sceneReach);
+    float depthAtten = smoothstep(reachSafe * 0.25, reachSafe * 1.45, camDepth) * 0.24 * clamp(u_volumetricMix, 0.0, 1.0);
+    vec3 hazeLin = mix(groundLin, skyLin, 0.25) * 0.16;
+    color = mix(color, hazeLin, depthAtten * (1.0 - 0.65 * emphasisMix));
   }
-  color = acesFilm(color);
+
+  if (isDimmedDoc) {
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = mix(color, vec3(luma) * vec3(0.72, 0.76, 0.82), 0.90) * 0.64;
+  }
+  color = agxToneMap(color);
 
   // Premultiplied Porter-Duff output so WebGL2 -> 2D Canvas compositing applies linear nodeOpacity 1:1 with floating captions
   float alpha = (hit ? 1.0 : edgeAA) * nodeOpacity;
@@ -1550,6 +1831,8 @@ interface SdfNodeProgram {
   camera: SdfCameraUniformLocations;
   u_accentMix: WebGLUniformLocation | null;
   u_passAlpha: WebGLUniformLocation | null;
+  u_volumetricMix: WebGLUniformLocation | null;
+  u_sceneReach: WebGLUniformLocation | null;
   u_sculptureCode: WebGLUniformLocation | null;
   u_sculptureColors: WebGLUniformLocation | null;
   u_sculptureSurface: WebGLUniformLocation | null;
@@ -1969,14 +2252,11 @@ export class KeystaveSdfStudioRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, aoW, aoH, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+    // RGBA8 holds colored sculpture GI radiance pools (RGB) + contact AO penumbra (A)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, aoW, aoH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.aoTex, 0);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, aoW, aoH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.aoTex, 0);
-    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
     this.aoWidth = aoW;
@@ -2073,6 +2353,8 @@ export class KeystaveSdfStudioRenderer {
         camera: cacheCameraUniforms(gl, nodeProg),
         u_accentMix: gl.getUniformLocation(nodeProg, "u_accentMix"),
         u_passAlpha: gl.getUniformLocation(nodeProg, "u_passAlpha"),
+        u_volumetricMix: gl.getUniformLocation(nodeProg, "u_volumetricMix"),
+        u_sceneReach: gl.getUniformLocation(nodeProg, "u_sceneReach"),
         u_sculptureCode: gl.getUniformLocation(nodeProg, "u_sculptureCode"),
         u_sculptureColors: gl.getUniformLocation(nodeProg, "u_sculptureColors"),
         u_sculptureSurface: gl.getUniformLocation(nodeProg, "u_sculptureSurface"),
@@ -2453,6 +2735,10 @@ export class KeystaveSdfStudioRenderer {
     );
     const curMaterial = scene.styles.material ?? curSculpture.material;
     const accentMix = scene.styles.accentMix ?? 0.38;
+    const volumetricMix = Math.max(0, Math.min(1, scene.volumetricMix ?? 0));
+    const sceneReach = Math.max(0, scene.sceneReach ?? 0);
+    gl.uniform1f(programs.node.u_volumetricMix, volumetricMix);
+    gl.uniform1f(programs.node.u_sceneReach, sceneReach);
 
     if (rawMix < 0.999 && prevSculpture !== curSculpture) {
       const smoothMix = rawMix * rawMix * (3 - 2 * rawMix);

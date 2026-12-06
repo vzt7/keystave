@@ -47,7 +47,9 @@ void main() {
   vec2 screenOrigin = u_pan + a_rect.xy * u_zoom;
   vec2 screenSize = max(vec2(0.5), a_rect.zw * u_zoom);
   vec4 stylePx = a_style * u_zoom;
-  float margin = max(2.0, stylePx.y * 0.75 + 1.5);
+  float margin = stylePx.y < -0.001
+    ? (max(2.0, -stylePx.y * 1.55) + max(0.0, stylePx.z) + 2.0)
+    : max(2.0, stylePx.y * 0.75 + 1.5);
 
   vec2 expandedOrigin = screenOrigin - vec2(margin);
   vec2 expandedSize = screenSize + vec2(margin * 2.0);
@@ -118,6 +120,24 @@ void main() {
 
   float d = sdRoundBox(p, halfSize, r);
 
+  // Analytic soft Gaussian elevation shadow mode (encoded via negative borderWidth = -shadowBlur)
+  if (v_stylePx.y < -0.001) {
+    float blurPx = max(1.0, -v_stylePx.y);
+    float spreadPx = v_stylePx.z;
+    float dSh = sdRoundBox(p, halfSize + vec2(spreadPx), clamp(r + max(0.0, spreadPx), 0.0, min(halfSize.x, halfSize.y) + max(0.0, spreadPx)));
+    float tOuter = clamp((dSh + blurPx * 0.42) / (blurPx * 1.48), 0.0, 1.0);
+    float penumbra = (1.0 - tOuter) * (1.0 - tOuter) * (1.0 + 2.0 * tOuter);
+    float tInner = clamp((dSh + blurPx * 0.16) / max(1.0, blurPx * 0.56), 0.0, 1.0);
+    float contact = (1.0 - tInner) * (1.0 - tInner);
+    float shadowMask = clamp(penumbra * 0.72 + contact * 0.28, 0.0, 1.0);
+    float outA = shadowMask * v_fillColor.a;
+    if (outA < 0.002) {
+      discard;
+    }
+    fragColor = vec4(v_fillColor.rgb * outA, outA);
+    return;
+  }
+
   float fillMask = 1.0 - smoothstep(-0.6, 0.6, d);
   if (dashOn > 0.01 && borderW <= 0.01) {
     // Dashed straight line / bar mode
@@ -170,6 +190,10 @@ export interface SdfBoxInstanceInput {
   radius?: number;
   /** Round only the top-left and top-right corners while keeping the bottom edge flat. */
   topCornersOnly?: boolean;
+  /** Analytic soft Gaussian shadow blur radius (world units); when > 0 renders a soft shadow instead of a hard box. */
+  shadowBlur?: number;
+  /** Optional spread (world units) for analytic soft shadow mode. */
+  shadowSpread?: number;
   fillColor?: string;
   borderColor?: string;
   borderWidth?: number;
@@ -182,6 +206,7 @@ export class CanvasGlSdfBoxPass {
   private boundGl: WebGL2RenderingContext | null = null;
   private handles: SdfBoxProgramHandles | null = null;
   private capacity = 512;
+  private allocatedGpuCapacity = 0;
   private instanceData = new Float32Array(512 * SDF_BOX_FLOATS_PER_INSTANCE);
   private instanceCount = 0;
 
@@ -197,6 +222,7 @@ export class CanvasGlSdfBoxPass {
   public resetGlHandles(): void {
     this.boundGl = null;
     this.handles = null;
+    this.allocatedGpuCapacity = 0;
   }
 
   public clearQueue(): void {
@@ -255,6 +281,7 @@ export class CanvasGlSdfBoxPass {
 
     gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
     gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
+    this.allocatedGpuCapacity = this.capacity;
     const stride = SDF_BOX_FLOATS_PER_INSTANCE * 4;
     for (let i = 0; i < 4; i++) {
       const loc = 1 + i;
@@ -309,10 +336,11 @@ export class CanvasGlSdfBoxPass {
     buf[base + 3] = input.wh;
 
     const rawRadius = Math.max(0, input.radius ?? 0);
+    const shadowBlur = input.shadowBlur ?? 0;
     buf[base + 4] = input.topCornersOnly ? -rawRadius : rawRadius;
-    buf[base + 5] = input.borderWidth ?? 0;
-    buf[base + 6] = input.dashOn ?? 0;
-    buf[base + 7] = input.dashOff ?? 0;
+    buf[base + 5] = shadowBlur > 0 ? -shadowBlur : (input.borderWidth ?? 0);
+    buf[base + 6] = shadowBlur > 0 ? (input.shadowSpread ?? 0) : (input.dashOn ?? 0);
+    buf[base + 7] = shadowBlur > 0 ? 0 : (input.dashOff ?? 0);
 
     buf[base + 8] = fillRgba[0];
     buf[base + 9] = fillRgba[1];
@@ -384,8 +412,15 @@ export class CanvasGlSdfBoxPass {
     gl.bindVertexArray(this.handles.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.handles.instanceBuffer);
     const sub = this.instanceData.subarray(0, count * SDF_BOX_FLOATS_PER_INSTANCE);
-    gl.bufferData(gl.ARRAY_BUFFER, sub.byteLength, gl.DYNAMIC_DRAW);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sub);
+    if (this.capacity > this.allocatedGpuCapacity || typeof gl.bufferSubData !== "function") {
+      gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
+      this.allocatedGpuCapacity = this.capacity;
+    }
+    if (typeof gl.bufferSubData === "function") {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, sub);
+    } else {
+      gl.bufferData(gl.ARRAY_BUFFER, sub, gl.DYNAMIC_DRAW);
+    }
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
     gl.bindVertexArray(null);
 
@@ -492,18 +527,23 @@ export function enqueueRestNodeCardGl2D(
   const nodeBranchToken = getWhatIfBranchVisualToken(node.branch_id);
   const bucket = resolveTextZoomBucket(wb.zoom, dpr);
 
-  // 1. Elevation drop shadow
-  if (lodAlphas.fullAlpha > 0.01 && !isOtherDoc && (hoverLift > 0.4 || nodeWeight > 0.55)) {
+  // 1. Analytic soft elevation drop shadow (subtle grounded ambient shadow + deep lift shadow on hover/hub)
+  if (lodAlphas.fullAlpha > 0.01 && !isOtherDoc) {
+    const liftNorm = Math.max(0, Math.min(1, hoverLift / 4));
     const shadowAlpha = Math.min(
-      0.76,
-      (hoverLift * 0.08 + nodeWeight * 0.16) * lodAlphas.fullAlpha,
+      0.66,
+      (0.24 + nodeWeight * 0.14 + liftNorm * 0.28) * lodAlphas.fullAlpha,
     );
+    const shadowBlur = 8.5 + nodeWeight * 4.0 + liftNorm * 10.5;
+    const shadowOffsetY = 3.2 + nodeWeight * 1.4 + liftNorm * 4.2;
     sharedCanvasCardPass2D.enqueueBox({
-      wx: x + 2,
-      wy: y + 5,
+      wx: x,
+      wy: y + shadowOffsetY,
       ww: w,
       wh: h,
       radius: cornerRadius,
+      shadowBlur,
+      shadowSpread: -0.5,
       fillColor: `rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`,
       alpha: baseAlpha,
     });
@@ -595,6 +635,17 @@ export function enqueueRestNodeCardGl2D(
       fillColor: hdrFill,
       alpha: baseAlpha,
     });
+    // Subtle 1px top-edge specular catch-light matching Editorial Obsidian elevation (`DESIGN.md`)
+    if (!isOtherDoc && lodAlphas.reducedAlpha > 0.01) {
+      sharedCanvasCardPass2D.enqueueBox({
+        wx: x + Math.min(cornerRadius, 6),
+        wy: y + 1,
+        ww: Math.max(8, w - Math.min(cornerRadius, 6) * 2),
+        wh: 1,
+        fillColor: `rgba(255, 255, 255, ${(0.048 + emphMix * 0.042).toFixed(3)})`,
+        alpha: baseAlpha * lodAlphas.reducedAlpha,
+      });
+    }
     sharedCanvasCardPass2D.enqueueBox({
       wx: x,
       wy: y,

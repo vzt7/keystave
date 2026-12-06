@@ -387,6 +387,7 @@ export class CanvasGlAvatarPass {
   private boundGl: WebGL2RenderingContext | null = null;
   private handles: AvatarProgramHandles | null = null;
   private capacity = 256;
+  private allocatedGpuCapacity = 0;
   private instanceData = new Float32Array(256 * AVATAR_FLOATS_PER_INSTANCE);
   private instanceCount = 0;
 
@@ -402,6 +403,7 @@ export class CanvasGlAvatarPass {
   public resetGlHandles(): void {
     this.boundGl = null;
     this.handles = null;
+    this.allocatedGpuCapacity = 0;
   }
 
   public clearQueue(): void {
@@ -460,6 +462,7 @@ export class CanvasGlAvatarPass {
 
     gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
     gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
+    this.allocatedGpuCapacity = this.capacity;
     const stride = AVATAR_FLOATS_PER_INSTANCE * 4;
     for (let i = 0; i < 4; i++) {
       const loc = 1 + i;
@@ -583,8 +586,15 @@ export class CanvasGlAvatarPass {
     gl.bindVertexArray(this.handles.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.handles.instanceBuffer);
     const sub = this.instanceData.subarray(0, count * AVATAR_FLOATS_PER_INSTANCE);
-    gl.bufferData(gl.ARRAY_BUFFER, sub.byteLength, gl.DYNAMIC_DRAW);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sub);
+    if (this.capacity > this.allocatedGpuCapacity || typeof gl.bufferSubData !== "function") {
+      gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
+      this.allocatedGpuCapacity = this.capacity;
+    }
+    if (typeof gl.bufferSubData === "function") {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, sub);
+    } else {
+      gl.bufferData(gl.ARRAY_BUFFER, sub, gl.DYNAMIC_DRAW);
+    }
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
     gl.bindVertexArray(null);
 

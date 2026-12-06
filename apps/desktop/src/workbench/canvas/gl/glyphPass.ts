@@ -234,6 +234,7 @@ export class CanvasGlGlyphPass {
   private boundGl: WebGL2RenderingContext | null = null;
   private handles: GlyphProgramHandles | null = null;
   private capacity = 512;
+  private allocatedGpuCapacity = 0;
   private instanceData = new Float32Array(512 * GLYPH_FLOATS_PER_INSTANCE);
   private instanceCount = 0;
 
@@ -249,6 +250,7 @@ export class CanvasGlGlyphPass {
   public resetGlHandles(): void {
     this.boundGl = null;
     this.handles = null;
+    this.allocatedGpuCapacity = 0;
   }
 
   public clearQueue(): void {
@@ -305,6 +307,7 @@ export class CanvasGlGlyphPass {
     const strideBytes = GLYPH_FLOATS_PER_INSTANCE * 4;
     gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
     gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
+    this.allocatedGpuCapacity = this.capacity;
     for (let attr = 0; attr < 5; attr++) {
       const loc = 1 + attr;
       gl.enableVertexAttribArray(loc);
@@ -747,11 +750,16 @@ export class CanvasGlGlyphPass {
     gl.uniform1i(this.handles.u_atlasTex, 0);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.handles.instanceBuffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      this.instanceData.subarray(0, count * GLYPH_FLOATS_PER_INSTANCE),
-      gl.DYNAMIC_DRAW,
-    );
+    const sub = this.instanceData.subarray(0, count * GLYPH_FLOATS_PER_INSTANCE);
+    if (this.capacity > this.allocatedGpuCapacity || typeof gl.bufferSubData !== "function") {
+      gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
+      this.allocatedGpuCapacity = this.capacity;
+    }
+    if (typeof gl.bufferSubData === "function") {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, sub);
+    } else {
+      gl.bufferData(gl.ARRAY_BUFFER, sub, gl.DYNAMIC_DRAW);
+    }
     gl.bindVertexArray(this.handles.vao);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
     gl.bindVertexArray(null);

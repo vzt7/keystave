@@ -71,8 +71,9 @@ const INDIGO_PLINTH_GLSL = `vec4 KS_FN(
 ${PLINTH_FINISH}
 }`;
 
-// 2. Slate (等高线图 Contour Map): terraced topographic basalt with continuous anti-aliased cartographic
-//    elevation contours, subtle mineral slate grain, and precision surveyor corner bracket framing.
+// 2. Slate (等高线图 Contour Map): calm honed matte basalt deck (keeping topographic contours exclusively on
+//    the outer world floor so sculptures and causal arches stay crystal clear), with fine slate mineral grain
+//    and an understated surveyor perimeter frame.
 const SLATE_PLINTH_GLSL = `vec4 KS_FN(
   SlabStyle style,
   vec3 pTop,
@@ -95,34 +96,15 @@ const SLATE_PLINTH_GLSL = `vec4 KS_FN(
   vec3 sideChassisAlbedo = style.side;
   vec3 rimHighlightCol = isPrinciple > 0.5 ? style.rimPrinciple : style.rim;
 
-  vec2 q = pTop.xy * 0.011;
   float wPat = style.patternWeight;
-
-  // Smooth multi-harmonic elevation field producing organic topographic contours across the basalt terrace
-  float elev = sin(q.x * 1.4 + sin(q.y * 1.15) * 0.85) * 0.55
-             + cos(q.y * 1.25 - cos(q.x * 0.9) * 0.7) * 0.45
-             + sin((q.x + q.y) * 0.65) * 0.25;
-  float contourFreq = 4.6;
-  float elevScaled = elev * contourFreq;
-  float contourDist = abs(fract(elevScaled + 0.5) - 0.5) / max(fwidth(elevScaled), 0.015);
-  float minorContour = (1.0 - smoothstep(0.45, 1.35, contourDist)) * smoothstep(-1.5, -10.0, dTop);
-
-  // Every 3rd contour is a bolder index contour; terraced shading gives subtle stepped relief
-  float indexScaled = elevScaled / 3.0;
-  float indexDist = abs(fract(indexScaled + 0.5) - 0.5) / max(fwidth(indexScaled), 0.015);
-  float indexContour = (1.0 - smoothstep(0.55, 1.55, indexDist)) * smoothstep(-1.5, -10.0, dTop);
-  float terraceShade = (fract(elevScaled) - 0.5) * 0.012 * smoothstep(-1.5, -12.0, dTop);
-
-  float surveyorFrame = aaLine(dTop + 8.0, 0.20) * topMask;
+  float surveyorFrame = aaLine(dTop + 7.5, 0.18) * topMask;
   float pxScale = clamp(length(fwidth(pTop.xy)), 0.25, 12.0);
-  float grain = (hash21(floor(pTop.xy * 0.35)) - 0.5) * 0.011 * (1.0 - smoothstep(2.0, 6.0, pxScale));
+  float basaltGrain = (hash21(floor(pTop.xy * 0.40)) - 0.5) * 0.010 * (1.0 - smoothstep(2.0, 6.0, pxScale));
 
-  topAlbedo += vec3(terraceShade + grain) * (0.7 + wPat * 0.8);
+  topAlbedo += vec3(basaltGrain) * (0.65 + wPat * 0.65);
   topAlbedo += rimHighlightCol * (
-    minorContour * 0.048 +
-    indexContour * 0.088 +
-    fiducialCross * 0.065 * cellBreathe +
-    surveyorFrame * (0.068 + focusAlpha * 0.085)
+    fiducialCross * 0.055 * cellBreathe +
+    surveyorFrame * (0.075 + focusAlpha * 0.095)
   ) * wPat;
 ${PLINTH_FINISH}
 }`;

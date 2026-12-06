@@ -344,11 +344,11 @@
   .ks-droplist-angle-seg {
     display: flex;
     align-items: center;
-    gap: 3px;
-    padding: 2px;
-    border-radius: 7px;
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    gap: 2px;
+    padding: 0;
+    border-radius: 6px;
+    background: transparent;
+    border: none;
   }
   .ks-droplist-angle-seg[hidden] {
     display: none;
@@ -358,7 +358,7 @@
     min-width: 0;
     padding: 4.5px 6px;
     border-radius: 5px;
-    border: 1px solid transparent;
+    border: none;
     background: transparent;
     color: var(--text-secondary);
     font-size: 11px;
@@ -369,16 +369,14 @@
     cursor: pointer;
     transition:
       background 0.14s ease,
-      color 0.14s ease,
-      border-color 0.14s ease;
+      color 0.14s ease;
   }
   .ks-droplist-angle-btn:hover {
-    background: #181820;
+    background: rgba(255, 255, 255, 0.05);
     color: var(--text-primary);
   }
   .ks-droplist-angle-btn.active {
-    background: rgba(255, 255, 255, 0.075);
-    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.09);
     color: #faf9f5;
     font-weight: 600;
   }

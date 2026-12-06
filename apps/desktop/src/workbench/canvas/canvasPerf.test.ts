@@ -4837,7 +4837,8 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
     ]);
     assert.equal(shaders.codes.territory3d.size, 5);
     assert.match(shaders.slab, /astrolabeRing/);
-    assert.match(shaders.slab, /indexContour/);
+    assert.match(shaders.slab, /basaltGrain/);
+    assert.doesNotMatch(shaders.slab, /minorContour|indexContour/);
     assert.match(shaders.slab, /twill/);
     assert.match(shaders.slab, /mortar/);
     assert.match(shaders.slab, /brushLine/);

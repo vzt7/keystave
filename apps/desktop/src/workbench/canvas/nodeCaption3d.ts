@@ -172,7 +172,7 @@ export function drawNodeSandboxCaption3D(
           : isTerritorySpotlighted || emph > 0.45 || isAlertStatus
             ? hexToRgba(accent, Math.max(isAlertStatus ? 0.56 : 0.34, isTerritorySpotlighted ? 0.68 : emph * 0.62))
             : (frame.theme.tokens["caption.pillStroke"] ??
-              `rgba(255, 255, 255, ${(0.08 + nodeW * 0.10).toFixed(3)})`);
+              `rgba(255, 255, 255, ${(0.13 + nodeW * 0.12).toFixed(3)})`);
     const pillBorderW = isWhatIfNode
       ? 1.15
       : isTerritorySpotlighted || ringHex

@@ -421,7 +421,7 @@ export function drawWorkflowNodeCards2D(
               ? accent
               : item.effectiveStatus === "falsified" || item.effectiveStatus === "stale"
                 ? hexToRgba(accent, 0.52)
-                : `rgba(255, 255, 255, ${(card.borderAlpha + item.nodeWeight * 0.12).toFixed(3)})`;
+                : `rgba(255, 255, 255, ${(card.borderAlpha + 0.04 + item.nodeWeight * 0.12).toFixed(3)})`;
       ctx.lineWidth = 1 + item.nodeWeight * 0.38 + item.emphMix * 0.75;
       drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
       ctx.stroke();

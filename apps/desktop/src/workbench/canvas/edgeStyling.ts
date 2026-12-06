@@ -694,19 +694,19 @@ export function evaluateCanvasEdgeHighlightProfile(
       ? targetParticle
       : input.prevParticle + (targetParticle - input.prevParticle) * 0.18;
 
-  // Resting wires stay whisper-quiet architectural silver hairlines; focused chains ignite to full alpha.
-  const restEdgeAlpha = isQuietLink ? 0.09 + 0.09 * smoothHighlight : 0.18;
+  // Resting wires stay crisp architectural silver hairlines; focused chains ignite to full alpha.
+  const restEdgeAlpha = isQuietLink ? 0.12 + 0.10 * smoothHighlight : 0.24;
   const peakEdgeAlpha = input.isDimmedOtherDoc
     ? is3d || input.bothOtherDoc
-      ? 0.10
-      : 0.16
-    : Math.min(1.0, restEdgeAlpha + smoothHighlight * 0.80);
+      ? 0.12
+      : 0.18
+    : Math.min(1.0, restEdgeAlpha + smoothHighlight * 0.74);
   const unhighlightedEdgeAlpha =
     (input.isDimmedOtherDoc
-      ? 0.08
+      ? 0.10
       : input.hasSelection || input.hasActiveSpotlight
-        ? 0.14
-        : 0.16) * (isQuietLink && !input.isDimmedOtherDoc ? 0.55 : 1);
+        ? 0.15
+        : 0.20) * (isQuietLink && !input.isDimmedOtherDoc ? 0.58 : 1);
 
   const effectiveSourceEmph = input.isDimmedOtherDoc
     ? 0.0
@@ -920,8 +920,8 @@ export function resolveEdgeEndpointColors(
   return { startHex, midHex: lerpHexColor(startHex, endHex, 0.5), endHex };
 }
 
-/** Default architectural neutral silver-slate tint for resting positive edges. */
-export const RESTING_NEUTRAL_EDGE_HEX = "#8A8F99";
+/** Default architectural neutral platinum-silver tint for resting positive edges. */
+export const RESTING_NEUTRAL_EDGE_HEX = "#AEB2B8";
 
 /**
  * Calms resting positive mainline edges into neutral architectural hairlines so edges never

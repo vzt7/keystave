@@ -391,21 +391,69 @@ float ksPatternFade(vec2 wPos, float spacing) {
   return 1.0 - smoothstep(spacing / 12.0, spacing / 5.0, px);
 }
 
-// Subtle 3D spherical parallax micro-dust / starfield for volumetric 3D space (zero planar warp)
-vec3 evalVolumetricSkyDome(vec3 rd, vec3 tintA, vec3 tintB) {
+// Derivative-locked 1px pinpoint celestial layer in tangent-corrected spherical space (zero blurry blobs at any FOV)
+vec3 evalDomePinpoints(vec2 sphCoord, float scale, float density, vec2 seedOff, vec3 tintA, vec3 tintB) {
+  vec2 uv = sphCoord * scale;
+  // Exact Euclidean Jacobian per axis (tighter & cleaner than Manhattan fwidth on diagonal rays)
+  vec2 dUv = vec2(
+    max(length(vec2(dFdx(uv.x), dFdy(uv.x))), 1e-5),
+    max(length(vec2(dFdx(uv.y), dFdy(uv.y))), 1e-5)
+  );
+  // Guard against branch-cut / pole derivative spikes
+  if (max(dUv.x, dUv.y) > 0.30) return vec3(0.0);
+  vec2 id = floor(uv);
+  vec2 gv = fract(uv) - 0.5;
+  vec2 rnd = hash22(id + seedOff);
+  if (rnd.x > density) return vec3(0.0);
+  vec2 off = (rnd - 0.5) * 0.68;
+  // Convert cell offset into exact screen pixels so every pinpoint is a crisp 1px crystalline speck
+  vec2 dPx = (gv - off) / dUv;
+  float rPx = length(dPx);
+  float mag = fract(rnd.x * 37.3 + rnd.y * 19.1);
+  float sizeVar = 0.65 + 0.55 * mag * mag;
+  float core = 1.0 - smoothstep(0.32 * sizeVar, 1.05 * sizeVar, rPx);
+  float glint = exp(-rPx / max(0.55 * sizeVar, 0.32)) * 0.16;
+  // Natural magnitude hierarchy: mostly subtle micro-dust with rare crisp pinpoint highlights
+  float lum = 0.24 + 0.76 * (mag * mag);
+  return mix(tintA, tintB, rnd.y) * (core + glint) * lum;
+}
+
+// Crisp architectural observatory dome for volumetric 3D space (smooth studio zenith + 1px graticule + pinpoint parallax dust)
+vec3 evalVolumetricSkyDome(vec3 rd, vec3 floorCol, vec3 horizonCol, vec3 tintA, vec3 tintB) {
+  float absZ = abs(rd.z);
+  float up = clamp(rd.z * 0.5 + 0.5, 0.0, 1.0);
+  // Silky vertical architectural dome gradient: calm luminous horizon band lifting cleanly above near-black
+  vec3 baseDark = max(horizonCol * 1.38, vec3(0.030, 0.034, 0.044));
+  vec3 midTone = max(mix(floorCol, tintA, 0.20) * 1.48, vec3(0.054, 0.060, 0.074));
+  vec3 domeCol = mix(baseDark, midTone, exp(-absZ * 3.0) * 0.78 + up * 0.22);
+
+  // Subtle slow celestial cloud/atmosphere variation (zero blocky noise)
   float theta = atan(rd.y, rd.x);
   float phi = asin(clamp(rd.z, -1.0, 1.0));
-  vec2 sphereUv = vec2(theta * 5.729578, phi * 11.459156); // ~36x18 cells
-  vec2 id = floor(sphereUv);
-  vec2 gv = fract(sphereUv) - 0.5;
-  vec2 rnd = hash22(id + vec2(17.3, 41.9));
-  if (rnd.x > 0.24) return vec3(0.0);
-  vec2 off = (rnd - 0.5) * 0.62;
-  float r = length(gv - off);
-  float core = 1.0 - smoothstep(0.015, 0.068, r);
-  float halo = exp(-r * 22.0) * 0.24;
-  float bandFade = smoothstep(0.02, 0.32, abs(rd.z) + 0.14);
-  return mix(tintA, tintB, rnd.y) * (core + halo) * 0.22 * bandFade;
+  vec2 corrSph = vec2(theta * max(cos(phi), 0.22), phi);
+  float atmo = ksValueNoise(corrSph * 2.4 + vec2(3.1, 1.7)) * 0.65
+             + ksValueNoise(corrSph * 5.2 - vec2(4.2, 2.9)) * 0.35;
+  domeCol += tintA * smoothstep(0.34, 0.92, atmo) * 0.038 * (1.0 - absZ * 0.45);
+
+  // Precision 1px architectural spherical graticule (15 deg latitude/longitude hairlines, pole-guarded)
+  float poleMask = 1.0 - smoothstep(0.72, 0.94, absZ);
+  float lonStep = 0.2617994; // 15 deg
+  float latStep = 0.2617994;
+  float lonDist = abs(fract(theta / lonStep + 0.5) - 0.5) * lonStep;
+  float latDist = abs(fract(phi / latStep + 0.5) - 0.5) * latStep;
+  float lonLine = aaLine(lonDist, 0.0) * (1.0 - smoothstep(0.04, 0.14, fwidth(theta / lonStep)));
+  float latLine = aaLine(latDist, 0.0) * (1.0 - smoothstep(0.04, 0.14, fwidth(phi / latStep)));
+  float eqLine = aaLine(phi, 0.0);
+  vec3 lineTint = mix(tintA, tintB, 0.45);
+  domeCol += lineTint * max(lonLine, latLine) * 0.055 * poleMask * (0.48 + 0.52 * exp(-absZ * 2.4));
+  domeCol += lineTint * eqLine * 0.095;
+
+  // Dual-layer sparse 1px crystalline pinpoint motes (strictly isotropic screen-pixel derivative locked)
+  float bandMask = 0.55 + 0.45 * smoothstep(0.0, 0.45, absZ + 0.12);
+  vec3 starsNear = evalDomePinpoints(corrSph, 42.0, 0.095, vec2(17.3, 41.9), tintA, tintB) * 0.42;
+  vec3 starsFar  = evalDomePinpoints(corrSph, 84.0, 0.115, vec2(73.1, 19.7), tintB, vec3(0.94, 0.96, 1.0)) * 0.24;
+  domeCol += (starsNear + starsFar) * bandMask;
+  return domeCol;
 }
 
 // A backdrop chunk reads its module's palette as KS_PAL(i); evalBackdrop points ks_palBase at it.
@@ -499,21 +547,24 @@ void main() {
     float localMix = smoothstep(0.0, 1.0, clamp(u_backdropMix, 0.0, 1.0));
     col = mix(prevCol, col, localMix);
   }
+  // Gentle exposure lift so 2.5D architectural floors & motif textures read cleanly without sinking to black
+  col *= 1.18;
 
-  // In volumetric 3D space, layer true 360-degree spherical parallax micro-stars and a soft horizon glow
+  // In volumetric 3D space, cleanly cross-fade from planar floor into the crisp architectural observatory dome
   float volMix = clamp(u_volumetricMix, 0.0, 1.0);
-  if (volMix > 0.01) {
+  if (volMix > 0.005) {
     ks_palBase = 0;
-    vec3 domeTintA = max(KS_PAL(2), vec3(0.18, 0.24, 0.34));
-    vec3 domeTintB = max(KS_PAL(3), vec3(0.32, 0.40, 0.52));
-    float equatorBand = exp(-abs(rd.z) * 5.2) * 0.065 * volMix;
-    col += domeTintA * equatorBand;
-    col += evalVolumetricSkyDome(rd, domeTintA, domeTintB) * volMix;
+    vec3 floorPal = KS_PAL(0);
+    vec3 horPal = KS_PAL(1);
+    vec3 domeTintA = max(KS_PAL(2), vec3(0.24, 0.30, 0.40));
+    vec3 domeTintB = max(KS_PAL(3), vec3(0.42, 0.50, 0.62));
+    vec3 domeCol = evalVolumetricSkyDome(rd, floorPal, horPal, domeTintA, domeTintB);
+    col = mix(col, domeCol, smoothstep(0.0, 1.0, volMix));
   }
 
-  // Subtle studio vignette to anchor spatial focus without dimming edge legibility
-  float vig = 1.0 - dot(v_ndc, v_ndc) * 0.068;
-  col *= clamp(vig, 0.84, 1.0);
+  // Gentle studio vignette to anchor focus while keeping outer canvas comfortably luminous
+  float vig = 1.0 - dot(v_ndc, v_ndc) * 0.042;
+  col *= clamp(vig, 0.91, 1.0);
 
   col = acesFilm(col);
 
@@ -913,15 +964,15 @@ void main() {
   vec2 normLocal = clamp((pTop.xy - center) / max(halfSize, vec2(1.0)), vec2(-1.0), vec2(1.0));
   float deckKeySheen = clamp(0.5 - 0.32 * normLocal.x - 0.36 * normLocal.y, 0.0, 1.0);
   vec3 deckLiftTint = isPrinciple > 0.5 ? curStyle.topPrinciple : curStyle.top;
-  curOut.rgb += deckLiftTint * (0.34 + 0.42 * deckKeySheen + 0.22 * focusAlpha) * topMask * (1.0 - nodeAO * 0.85);
-  curOut.rgb *= mix(1.0, sideLight, sideMask);
+  curOut.rgb += deckLiftTint * (0.46 + 0.48 * deckKeySheen + 0.24 * focusAlpha) * topMask * (1.0 - nodeAO * 0.82);
+  curOut.rgb *= mix(1.0, sideLight * 1.12, sideMask);
   vec3 chamferTint = isPrinciple > 0.5 ? curStyle.rimPrinciple : curStyle.rim;
-  curOut.rgb += chamferTint * outerChamfer * sideKey * (0.14 + focusAlpha * 0.20);
+  curOut.rgb += chamferTint * outerChamfer * sideKey * (0.18 + focusAlpha * 0.24);
   float innerBevel = smoothstep(-26.0, -1.0, dTop) * topMask;
-  curOut.rgb += chamferTint * innerBevel * (0.015 + focusAlpha * 0.022);
+  curOut.rgb += chamferTint * innerBevel * (0.022 + focusAlpha * 0.028);
   if (isDimmed < 0.5) {
-    vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.55)) * (0.045 + focusAlpha * 0.065);
-    curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.58);
+    vec3 giPool = pow(max(nodeGI, vec3(0.0)), vec3(1.50)) * (0.055 + focusAlpha * 0.075);
+    curOut.rgb += giPool * topMask * (1.0 - nodeAO * 0.55);
   }
 
   if (isDimmed > 0.5) {
@@ -1650,57 +1701,57 @@ void main() {
   // Direct studio key light (warm architectural neutral) with soft self-shadow
   float NdotL = max(dot(N, Lkey), 0.0);
   vec3 keySpec = (NDF * G * F) / max(4.0 * NdotV * NdotL, 0.001);
-  vec3 keyRadiance = vec3(1.0, 0.985, 0.96) * 2.35;
-  vec3 directKey = (kD * albedo / 3.14159265 + keySpec * 1.35) * keyRadiance * NdotL * keyShadow * effAO;
+  vec3 keyRadiance = vec3(1.0, 0.99, 0.97) * 3.15;
+  vec3 directKey = (kD * albedo / 3.14159265 + keySpec * 1.45) * keyRadiance * NdotL * keyShadow * effAO;
 
-  // Secondary cool fill/rim light (sculpts dark sides so silhouettes read crisply on dark themes)
+  // Secondary cool fill/rim light (sculpts shadow sides cleanly so figurines pop on dark architectural themes)
   float NdotRim = max(dot(N, Lrim), 0.0);
   float rimNDF = distributionGGX(N, Hrim, clamp(roughness + 0.12, 0.16, 0.92));
-  vec3 rimRadiance = mix(skyLin, vec3(0.86, 0.93, 1.0), 0.45) * 0.72;
-  vec3 directRim = (kD * albedo / 3.14159265 + rimNDF * F * 0.28) * rimRadiance * NdotRim * effAO;
+  vec3 rimRadiance = mix(skyLin, vec3(0.88, 0.94, 1.0), 0.48) * 1.08;
+  vec3 directRim = (kD * albedo / 3.14159265 + rimNDF * F * 0.34) * rimRadiance * NdotRim * effAO;
 
-  // Studio IBL: diffuse hemisphere irradiance + specular softbox reflection dome
+  // Studio IBL: balanced hemisphere irradiance + crisp softbox specular dome
   vec3 R = reflect(-V, N);
   vec3 F_ibl = fresnelSchlickRoughness(NdotV, F0, roughness);
   vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic);
   float hemi = 0.5 + 0.5 * max(N.z, -0.35);
-  vec3 diffuseIBL = mix(groundLin * 0.65, skyLin * 0.95, hemi) * kD_ibl * albedo * 0.52 * effAO;
+  vec3 diffuseIBL = mix(groundLin * 0.78, skyLin * 1.12, hemi) * kD_ibl * albedo * 0.80 * effAO;
   vec3 envSpec = evalStudioEnv(R, roughness, skyLin, groundLin);
-  // Restrained status bounce, SSS, rim & emissive: healthy resting figurines read as tactile architectural
-  // sculptures; alert states (stale/falsified) and focused/hovered nodes ignite with optical radiance.
-  float baseBounce = smoothstep(8.0, 0.0, pLocal.z) * (0.03 + 0.14 * glowGate);
-  vec3 specularIBL = envSpec * F_ibl * mix(0.55, 1.15, 1.0 - roughness) * mix(0.65, 1.0, effAO);
+  // Restrained status bounce, SSS, rim & emissive: luminous tactile architectural sculptures at rest;
+  // alert states (stale/falsified) and focused/hovered nodes ignite with optical HDR radiance.
+  float baseBounce = smoothstep(8.0, 0.0, pLocal.z) * (0.04 + 0.16 * glowGate);
+  vec3 specularIBL = envSpec * F_ibl * mix(0.68, 1.28, 1.0 - roughness) * mix(0.72, 1.0, effAO);
 
   // Convex bevel edge catch-light (gives crisp architectural definition to every chamfer)
-  float bevelLit = 0.35 + 0.65 * max(dot(N, Lkey), 0.0) * keyShadow;
-  vec3 bevelSpecular = mix(vec3(0.95, 0.97, 1.0), mix(skyLin, statusLin, 0.18 + 0.32 * glowGate), 0.38)
-    * convexBevel * bevelLit * mix(0.10, 0.26, 1.0 - roughness) * (0.88 + 0.42 * em);
+  float bevelLit = 0.40 + 0.60 * max(dot(N, Lkey), 0.0) * keyShadow;
+  vec3 bevelSpecular = mix(vec3(0.96, 0.98, 1.0), mix(skyLin, statusLin, 0.18 + 0.34 * glowGate), 0.38)
+    * convexBevel * bevelLit * mix(0.14, 0.30, 1.0 - roughness) * (0.95 + 0.40 * em);
 
   // Subsurface scattering wrap + architectural rim highlight
   float wrapNdotL = max(0.0, (dot(N, Lkey) + 0.44) / 1.44);
-  vec3 sssCol = statusLin * wrapNdotL * sssStrength * (0.28 + 0.72 * glowGate)
-    * (isAccentPart ? 0.85 : (isMountPart || isCowlPart ? 0.20 : 0.10));
+  vec3 sssCol = statusLin * wrapNdotL * sssStrength * (0.36 + 0.64 * glowGate)
+    * (isAccentPart ? 0.92 : (isMountPart || isCowlPart ? 0.24 : 0.12));
 
-  float fresnelRim = pow(1.0 - NdotV, 3.0);
-  vec3 rimGlow = mix(mix(skyLin, vec3(0.95, 0.97, 1.0), 0.55), statusLin, isAccentPart ? (0.45 + 0.40 * glowGate) : (0.12 + 0.45 * glowGate))
-    * fresnelRim * (0.22 + 0.42 * em);
+  float fresnelRim = pow(1.0 - NdotV, 2.8);
+  vec3 rimGlow = mix(mix(skyLin, vec3(0.96, 0.98, 1.0), 0.58), statusLin, isAccentPart ? (0.48 + 0.38 * glowGate) : (0.14 + 0.44 * glowGate))
+    * fresnelRim * (0.30 + 0.42 * em);
 
-  // Accent inlays stay calm satin enamel at rest; alert and focused nodes ignite cleanly into HDR
+  // Accent inlays gleam warmly as satin enamel/glass at rest (zero HDR bloom); alert & focused nodes ignite
   vec3 emissive = isAccentPart
-    ? statusLin * (0.24 + 1.48 * glowGate + 0.14 * glowGate * sin(effTime * 3.0 + animPhase))
+    ? statusLin * (0.56 + 1.32 * glowGate + 0.14 * glowGate * sin(effTime * 3.0 + animPhase))
     : (isMountPart
-        ? statusLin * (0.02 + 0.12 * glowGate)
+        ? statusLin * (0.04 + 0.14 * glowGate)
         : statusLin * baseBounce);
 
   vec3 color = directKey + directRim + diffuseIBL + specularIBL + bevelSpecular + sssCol + rimGlow + emissive;
 
-  // Unified 2.5D + 3D atmospheric depth cueing (foreground stays razor-sharp, far rows gently recede; focused nodes immune)
+  // Unified 2.5D + 3D atmospheric depth cueing (gentle front-to-back separation without darkening into black)
   float camDepth = dot(nodeBase - u_lookAt, u_depthAxis);
   float reachSafe = max(780.0, u_sceneReach);
-  float depthMaxAtten = mix(0.16, 0.34, clamp(u_volumetricMix, 0.0, 1.0));
-  float depthAtten = smoothstep(reachSafe * 0.12, reachSafe * 1.35, camDepth) * depthMaxAtten;
+  float depthMaxAtten = mix(0.11, 0.22, clamp(u_volumetricMix, 0.0, 1.0));
+  float depthAtten = smoothstep(reachSafe * 0.16, reachSafe * 1.40, camDepth) * depthMaxAtten;
   if (depthAtten > 0.002) {
-    vec3 hazeLin = mix(groundLin, skyLin, 0.22) * 0.15;
+    vec3 hazeLin = mix(groundLin, skyLin, 0.32) * 0.24;
     color = mix(color, hazeLin, depthAtten * (1.0 - 0.85 * glowGate));
   }
 

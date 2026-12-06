@@ -63,7 +63,7 @@ export function computeCaptionDepthAlpha3D(
     return 1.0;
   }
   const t = Math.max(0, Math.min(1, (depth - minDepth) / depthSpan));
-  return 1.0 - t * 0.30;
+  return 1.0 - t * 0.20;
 }
 
 interface ScoredCandidate {

@@ -991,7 +991,7 @@ export function drawWorkflowEdges2D(
     sharedCanvasGlyphPass.clearQueue();
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
-    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#8A8F99", 0.45);
+    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#AEB2B8", 0.58);
     const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
     const causalWaveActive = hasActiveCausalWave(waveNowSec);
     for (let i = 0; i < preparedEdges2d.length; i++) {
@@ -1061,9 +1061,9 @@ export function drawWorkflowEdges2D(
       const hasAura =
         edgeLodTier === "full" && smoothHighlight > 0.38 && edgeTemporalPresence > 0.08;
       const coreWidth =
-        (0.95 +
+        (1.05 +
           edgeSalience.widthBoost2d * 0.75 +
-          smoothHighlight * 1.2 +
+          smoothHighlight * 1.12 +
           (isCrossDoc ? 0.18 : 0) +
           (isWhatIf ? 0.18 : 0)) *
         edgeStyle.coreWidth *
@@ -1211,7 +1211,7 @@ export function drawWorkflowEdges2D(
     const { edgeStyle } = frame;
     const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
-    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#8A8F99", 0.45);
+    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#AEB2B8", 0.58);
     const rawEdgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
       isDimmed: touchesOtherDoc,
@@ -1306,9 +1306,9 @@ export function drawWorkflowEdges2D(
               1.0,
             );
     ctx.lineWidth =
-      (0.95 +
+      (1.05 +
         edgeSalience.widthBoost2d * 0.75 +
-        smoothHighlight * 1.2 +
+        smoothHighlight * 1.12 +
         (isCrossDoc ? 0.18 : 0) +
         (isWhatIf ? 0.18 : 0)) *
       edgeStyle.coreWidth *

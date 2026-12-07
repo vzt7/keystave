@@ -17,6 +17,7 @@ import {
 import { getOrderedWhatIfBranchIds } from "../../dock/whatIfModel.ts";
 import type { CanonicalSpatialLayoutCacheEntry } from "../../layout/layoutTypes.ts";
 import { computeCanonicalSpatialLayoutCacheKey } from "../../layout/projectLayout.ts";
+import { wakeCanvasFrameLoop } from "../idleThrottle.ts";
 import {
   type CanvasComputeWorkerRequest,
   type CanvasComputeWorkerResponse,
@@ -371,6 +372,7 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
       wb.pendingWorkerLayoutKey = null;
     }
     wb.layoutSolveGeneration += 1;
+    wakeCanvasFrameLoop();
 
     stats.jobsCompleted += 1;
     stats.usedDedicatedWorker = usedDedicatedWorker;

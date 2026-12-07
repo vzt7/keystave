@@ -94,6 +94,8 @@ export function startCanvasFrameLoop(
       wb.activeViewMode,
       wb.activeViewPreset,
       wb.activeLayoutAlgo,
+      wb.activeTerritoryPadding,
+      wb.layoutSolveGeneration,
       wb.canvasScope,
       wb.focusedNodeId ?? "",
       wb.selectedNodeIds.size,
@@ -168,6 +170,7 @@ export function startCanvasFrameLoop(
       orbitPending ||
       volPending ||
       wb.cameraMotionEnergy > 0 ||
+      wb.hasPendingLayoutLerp ||
       wb.cameraTimelineLeadSec > 0 ||
       wb.viewDimTransitionState.isTransitioning ||
       wb.timelinePlaying ||
@@ -395,6 +398,7 @@ export function startCanvasFrameLoop(
     }
     wb.activeSandboxCameraRig = nextRig;
     wb.lastFrameDt = dt;
+    wb.hasPendingLayoutLerp = false;
 
     const frameTheme = stepFrameTheme(wb.SNAP?.active_theme_id ?? DEFAULT_CANVAS_THEME_ID, dt);
     if (frameTheme.mix < 0.999) {

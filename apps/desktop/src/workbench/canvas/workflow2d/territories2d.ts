@@ -73,6 +73,14 @@ export function drawWorkflowTerritories2D(
       bnd.maxY,
       activelyDraggedTerritoryId === tid || Boolean(activelyDraggedNodeId),
     );
+    if (
+      Math.abs(bnd.minX - smoothBnd.minX) > 0.25 ||
+      Math.abs(bnd.minY - smoothBnd.minY) > 0.25 ||
+      Math.abs(bnd.maxX - smoothBnd.maxX) > 0.25 ||
+      Math.abs(bnd.maxY - smoothBnd.maxY) > 0.25
+    ) {
+      wb.hasPendingLayoutLerp = true;
+    }
     const gx = smoothBnd.minX;
     const gy = smoothBnd.minY;
     const gw = Math.max(244, smoothBnd.maxX - smoothBnd.minX);

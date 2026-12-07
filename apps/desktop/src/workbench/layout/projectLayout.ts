@@ -1,5 +1,6 @@
 // Project-wide spatial layout (territories + nodes), cached per snapshot, with interpolation.
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import { isPrincipleTierNode } from "../../modeCatalog.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
   type EdgeCurveLayout,
@@ -11,7 +12,15 @@ import {
   type TerritoryPaddingMode,
   type VaultFileEntry,
 } from "../core/types.ts";
-import { getLayoutSpacingProfile, getTerritoryPaddingConfig } from "./layoutGeometry.ts";
+import {
+  CARD_HEIGHT_2D,
+  CARD_HUB_OVERHANG_X_2D,
+  CARD_HUB_OVERHANG_Y_2D,
+  CARD_WIDTH_2D,
+  getLayoutSpacingProfile,
+  getTerritoryPaddingConfig,
+  scaleLayoutStep2D,
+} from "./layoutGeometry.ts";
 import type {
   CanonicalSpatialLayoutCacheEntry,
   ProjectSpatialLayoutResult,
@@ -32,10 +41,9 @@ function computeTerritoryIntrinsicBounds(
   mode: "2d" | "3d",
   paddingPreset: TerritoryPaddingMode,
   extraBottom = 0,
+  extraTop = 0,
 ): TerritoryIntrinsicBounds {
   const padCfg = getTerritoryPaddingConfig(mode, paddingPreset);
-  const CARD_W = 228;
-  const CARD_H = 82;
   if (offsets.length === 0) {
     const w = mode === "3d" ? 640 : 540;
     const h = mode === "3d" ? 360 : 260;
@@ -49,24 +57,26 @@ function computeTerritoryIntrinsicBounds(
 
   for (const pt of offsets) {
     if (mode === "2d") {
-      minX = Math.min(minX, pt.dx - padCfg.padX);
-      minY = Math.min(minY, pt.dy - padCfg.padTop);
-      maxX = Math.max(maxX, pt.dx + CARD_W + padCfg.padX);
-      maxY = Math.max(maxY, pt.dy + CARD_H + padCfg.padBottom + extraBottom);
+      minX = Math.min(minX, pt.dx - CARD_HUB_OVERHANG_X_2D - padCfg.padX);
+      minY = Math.min(minY, pt.dy - CARD_HUB_OVERHANG_Y_2D - padCfg.padTop - extraTop);
+      maxX = Math.max(maxX, pt.dx + CARD_WIDTH_2D + CARD_HUB_OVERHANG_X_2D + padCfg.padX);
+      maxY = Math.max(
+        maxY,
+        pt.dy + CARD_HEIGHT_2D + CARD_HUB_OVERHANG_Y_2D + padCfg.padBottom + extraBottom,
+      );
     } else {
       minX = Math.min(minX, pt.dx - 68 - padCfg.padX);
-      minY = Math.min(minY, pt.dy - 56 - padCfg.padTop);
+      minY = Math.min(minY, pt.dy - 56 - padCfg.padTop - extraTop);
       maxX = Math.max(maxX, pt.dx + 68 + padCfg.padX);
       maxY = Math.max(maxY, pt.dy + 52 + padCfg.padBottom + extraBottom);
     }
   }
 
+  // Expand minimum spans rightward/downward to match `territories2d.ts` and `territories3d.ts` 1:1.
   const minSpanX = mode === "3d" ? 168 : 244;
   const minSpanY = mode === "3d" ? 160 : 180;
   if (maxX - minX < minSpanX) {
-    const halfPadX = (minSpanX - (maxX - minX)) * 0.5;
-    minX = Math.round(minX - halfPadX);
-    maxX = Math.round(maxX + halfPadX);
+    maxX = minX + minSpanX;
   }
   if (maxY - minY < minSpanY) {
     maxY = minY + minSpanY;
@@ -92,7 +102,10 @@ function enforceTerritoryAABBNonOverlap(
   interGapY: number,
 ) {
   if (items.length <= 1) return;
-  for (let pass = 0; pass < 12; pass++) {
+
+  // Phase 1: Symmetric AABB relaxation (eliminates single-sided oscillation when surrounded)
+  let converged = false;
+  for (let pass = 0; pass < 64; pass++) {
     let movedAny = false;
     for (let i = 0; i < items.length; i++) {
       for (let j = i + 1; j < items.length; j++) {
@@ -118,19 +131,84 @@ function enforceTerritoryAABBNonOverlap(
           const bCenterX = (bMinX + bMaxX) * 0.5;
           const aCenterY = (aMinY + aMaxY) * 0.5;
           const bCenterY = (bMinY + bMaxY) * 0.5;
-          const shiftX = bCenterX >= aCenterX ? penRight : -penLeft;
-          const shiftY = bCenterY >= aCenterY ? penDown : -penUp;
+          const sameCenter = Math.abs(bCenterX - aCenterX) < 1 && Math.abs(bCenterY - aCenterY) < 1;
+          const shiftX =
+            sameCenter
+              ? ((i + j) % 2 === 0 ? penRight : -penLeft)
+              : bCenterX >= aCenterX
+                ? penRight
+                : -penLeft;
+          const shiftY =
+            sameCenter
+              ? ((i + j) % 2 === 0 ? penDown : -penUp)
+              : bCenterY >= aCenterY
+                ? penDown
+                : -penUp;
 
           if (Math.abs(shiftX) <= Math.abs(shiftY)) {
-            b.originX = Math.round(b.originX + shiftX);
+            const total = Math.ceil(Math.abs(shiftX));
+            const sign = shiftX >= 0 ? 1 : -1;
+            const halfA = Math.floor(total * 0.5);
+            const halfB = total - halfA;
+            a.originX -= sign * halfA;
+            b.originX += sign * halfB;
           } else {
-            b.originY = Math.round(b.originY + shiftY);
+            const total = Math.ceil(Math.abs(shiftY));
+            const sign = shiftY >= 0 ? 1 : -1;
+            const halfA = Math.floor(total * 0.5);
+            const halfB = total - halfA;
+            a.originY -= sign * halfA;
+            b.originY += sign * halfB;
           }
           movedAny = true;
         }
       }
     }
-    if (!movedAny) break;
+    if (!movedAny) {
+      converged = true;
+      break;
+    }
+  }
+
+  // Phase 2: Deterministic monotone rightward sweep guarantee if any dense cluster did not finish in Phase 1
+  if (!converged) {
+    const order = items
+      .map((item, idx) => ({
+        item,
+        idx,
+        minY: item.originY + item.bounds.localMinY,
+        minX: item.originX + item.bounds.localMinX,
+      }))
+      .sort((u, v) => (u.minY !== v.minY ? u.minY - v.minY : u.minX !== v.minX ? u.minX - v.minX : u.idx - v.idx));
+
+    for (let k = 1; k < order.length; k++) {
+      const cur = order[k].item;
+      let cleared = false;
+      while (!cleared) {
+        cleared = true;
+        const cMinX = cur.originX + cur.bounds.localMinX;
+        const cMaxX = cur.originX + cur.bounds.localMaxX;
+        const cMinY = cur.originY + cur.bounds.localMinY;
+        const cMaxY = cur.originY + cur.bounds.localMaxY;
+        for (let p = 0; p < k; p++) {
+          const prev = order[p].item;
+          const pMinX = prev.originX + prev.bounds.localMinX;
+          const pMaxX = prev.originX + prev.bounds.localMaxX;
+          const pMinY = prev.originY + prev.bounds.localMinY;
+          const pMaxY = prev.originY + prev.bounds.localMaxY;
+          if (
+            cMinX < pMaxX + interGapX &&
+            cMaxX + interGapX > pMinX &&
+            cMinY < pMaxY + interGapY &&
+            cMaxY + interGapY > pMinY
+          ) {
+            cur.originX = Math.ceil(pMaxX + interGapX - cur.bounds.localMinX);
+            cleared = false;
+            break;
+          }
+        }
+      }
+    }
   }
 }
 
@@ -213,7 +291,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
       const matched = files.find(
         (tItem) =>
           tItem.id === n.case_id ||
-          (tItem.kind === "principle" && n.tier === "principle"),
+          (tItem.kind === "principle" && isPrincipleTierNode(n)),
       );
       if (matched) {
         territoryKey = matched.id;
@@ -294,12 +372,17 @@ export function solveCanonicalSpatialLayoutCore(params: {
       nodeOffsets.set(k, pos);
     }
     const extraChronoBottom =
-      algo === "chronological" && vf.kind !== "principle" ? 18 : 0;
+      (algo === "chronological" || algo === "3d_chronos_helix") && vf.kind !== "principle"
+        ? 18
+        : 0;
+    const hasWhatIfNodes = terrNodes.some((n) => Boolean(n.branch_id && n.branch_id !== "main"));
+    const extraSwimlaneTop = hasWhatIfNodes ? (mode === "2d" ? 24 : 28) : 0;
     const intrinsic = computeTerritoryIntrinsicBounds(
       Array.from(terrNodeMap.values()),
       mode,
       paddingPreset,
       extraChronoBottom,
+      extraSwimlaneTop,
     );
     territoryBounds.set(vf.id, intrinsic);
   }
@@ -563,30 +646,68 @@ export function solveCanonicalSpatialLayoutCore(params: {
     }
   } else if (algo === "3d_stratified") {
     // ── Volumetric 3D Inter-Territory Layout 1: Stratified Epistemic Tower Ring (`3d_stratified`) ──
-    // - Places Case pillars on a spacious horizontal orbital ring around the central axis `(620, 360)`.
-    // - Elevates Principle files into the central Apex Sanctuary (`originZ = +180`) so `derives_from`
-    //   arcs ascend from the surrounding case towers into the apex.
+    // - Places Principle files at the central Apex Sanctuary (`originZ = +180`) without colliding with surrounding Cases.
+    // - Places Case pillars on a spacious horizontal orbital ring sized cleanly outside the Principle sanctuary.
     const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
     const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
     const ringCenterX = 620;
     const ringCenterY = 360;
-    const avgW =
+
+    const principleTotalW =
+      principleFiles.reduce((s, pf) => s + territoryBounds.get(pf.id)!.width, 0) +
+      Math.max(0, principleFiles.length - 1) * interGapX;
+    const principleMaxH =
+      principleFiles.length > 0
+        ? Math.max(...principleFiles.map((pf) => territoryBounds.get(pf.id)!.height))
+        : 0;
+
+    let curPrincX = ringCenterX - principleTotalW * 0.5;
+    principleFiles.forEach((pf, idx) => {
+      const bnd = territoryBounds.get(pf.id)!;
+      placedTerritories.push({
+        vf: pf,
+        id: pf.id,
+        originX: Math.round(curPrincX - bnd.localMinX),
+        originY: Math.round(ringCenterY - (bnd.localMinY + bnd.height * 0.5)),
+        originZ: Math.round((180 + idx * 70) * spacing.zScale3d),
+        bounds: bnd,
+      });
+      curPrincX += bnd.width + interGapX;
+    });
+
+    const maxCaseW =
       caseFiles.length > 0
-        ? caseFiles.reduce((s, f) => s + territoryBounds.get(f.id)!.width, 0) / caseFiles.length
+        ? Math.max(...caseFiles.map((f) => territoryBounds.get(f.id)!.width))
         : 640;
-    const avgH =
+    const maxCaseH =
       caseFiles.length > 0
-        ? caseFiles.reduce((s, f) => s + territoryBounds.get(f.id)!.height, 0) / caseFiles.length
+        ? Math.max(...caseFiles.map((f) => territoryBounds.get(f.id)!.height))
         : 420;
+    const sumCaseW = caseFiles.reduce((s, f) => s + territoryBounds.get(f.id)!.width + interGapX, 0);
+    const sumCaseH = caseFiles.reduce((s, f) => s + territoryBounds.get(f.id)!.height + interGapY, 0);
+    const minCoreClearX =
+      principleFiles.length > 0
+        ? principleTotalW * 0.5 + maxCaseW * 0.5 + interGapX * 1.15
+        : maxCaseW * 0.65 + interGapX;
+    const minCoreClearY =
+      principleFiles.length > 0
+        ? principleMaxH * 0.5 + maxCaseH * 0.5 + interGapY * 1.15
+        : maxCaseH * 0.65 + interGapY;
     const ringRadiusX =
-      caseFiles.length <= 1 ? 0 : Math.max(avgW * 0.72 + interGapX, (caseFiles.length * (avgW + interGapX)) / (Math.PI * 1.65));
+      caseFiles.length <= 1
+        ? principleFiles.length > 0
+          ? minCoreClearX
+          : 0
+        : Math.max(minCoreClearX, sumCaseW / (Math.PI * 1.85));
     const ringRadiusY =
-      caseFiles.length <= 1 ? 0 : Math.max(avgH * 0.72 + interGapY, (caseFiles.length * (avgH + interGapY)) / (Math.PI * 1.65));
+      caseFiles.length <= 1
+        ? 0
+        : Math.max(minCoreClearY, sumCaseH / (Math.PI * 1.85));
 
     caseFiles.forEach((vf, idx) => {
       const bnd = territoryBounds.get(vf.id)!;
       const angle =
-        caseFiles.length <= 1 ? 0 : -Math.PI * 0.5 + (idx / caseFiles.length) * Math.PI * 2;
+        caseFiles.length <= 1 ? Math.PI : -Math.PI * 0.5 + (idx / caseFiles.length) * Math.PI * 2;
       const cx = ringCenterX + Math.cos(angle) * ringRadiusX;
       const cy = ringCenterY + Math.sin(angle) * ringRadiusY;
       placedTerritories.push({
@@ -594,71 +715,76 @@ export function solveCanonicalSpatialLayoutCore(params: {
         id: vf.id,
         originX: Math.round(cx - (bnd.localMinX + bnd.width * 0.5)),
         originY: Math.round(cy - (bnd.localMinY + bnd.height * 0.5)),
-        originZ: Math.round(Math.sin(angle * 2) * 36),
-        bounds: bnd,
-      });
-    });
-
-    principleFiles.forEach((pf, idx) => {
-      const bnd = territoryBounds.get(pf.id)!;
-      const offsetX =
-        principleFiles.length <= 1
-          ? 0
-          : (idx - (principleFiles.length - 1) * 0.5) * (bnd.width + interGapX);
-      placedTerritories.push({
-        vf: pf,
-        id: pf.id,
-        originX: Math.round(ringCenterX + offsetX - (bnd.localMinX + bnd.width * 0.5)),
-        originY: Math.round(ringCenterY - (bnd.localMinY + bnd.height * 0.5)),
-        originZ: Math.round((180 + idx * 70) * spacing.zScale3d),
+        originZ: Math.round(Math.sin(angle * 2) * 36 * spacing.zScale3d),
         bounds: bnd,
       });
     });
   } else if (algo === "3d_force_galaxy") {
     // ── Volumetric 3D Inter-Territory Layout 2: 3D Force Constellation / Fibonacci Sphere (`3d_force_galaxy`) ──
-    // - Places Principle files at the Galactic Core `(620, 360, originZ = +160)`.
-    // - Distributes Case nebulae on a 3D Golden Fibonacci Sphere around `(620, 360, 0)` with distinct
-    //   3D elevations `originZ in [-320, +320]`.
+    // - Places Principle files at the Galactic Core `(620, 360, originZ = +180)` side-by-side without overlap.
+    // - Distributes Case nebulae on concentric 3D orbital shells outside the core footprint with distinct `originZ`.
     const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
     const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
     const coreX = 620;
     const coreY = 360;
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
+    const principleTotalW =
+      principleFiles.reduce((s, pf) => s + territoryBounds.get(pf.id)!.width, 0) +
+      Math.max(0, principleFiles.length - 1) * interGapX;
+    const principleMaxH =
+      principleFiles.length > 0
+        ? Math.max(...principleFiles.map((pf) => territoryBounds.get(pf.id)!.height))
+        : 0;
+
+    let curCoreX = coreX - principleTotalW * 0.5;
     principleFiles.forEach((pf, idx) => {
       const bnd = territoryBounds.get(pf.id)!;
-      const shiftX =
-        principleFiles.length <= 1
-          ? 0
-          : (idx - (principleFiles.length - 1) * 0.5) * (bnd.width + interGapX);
       placedTerritories.push({
         vf: pf,
         id: pf.id,
-        originX: Math.round(coreX + shiftX - (bnd.localMinX + bnd.width * 0.5)),
+        originX: Math.round(curCoreX - bnd.localMinX),
         originY: Math.round(coreY - (bnd.localMinY + bnd.height * 0.5)),
         originZ: Math.round((180 + idx * 80) * spacing.zScale3d),
         bounds: bnd,
       });
+      curCoreX += bnd.width + interGapX;
     });
 
     const totalCases = Math.max(1, caseFiles.length);
+    const maxCaseW =
+      caseFiles.length > 0
+        ? Math.max(...caseFiles.map((f) => territoryBounds.get(f.id)!.width))
+        : 540;
+    const maxCaseH =
+      caseFiles.length > 0
+        ? Math.max(...caseFiles.map((f) => territoryBounds.get(f.id)!.height))
+        : 420;
+    const baseShellX = Math.max(
+      Math.round(540 * spacing.territoryGapScale),
+      principleTotalW * 0.5 + maxCaseW * 0.55 + interGapX * 1.35,
+    );
+    const baseShellY = Math.max(
+      Math.round(420 * spacing.territoryGapScale),
+      principleMaxH * 0.5 + maxCaseH * 0.55 + interGapY * 1.35,
+    );
+
     caseFiles.forEach((vf, idx) => {
       const bnd = territoryBounds.get(vf.id)!;
       const u = totalCases <= 1 ? 0 : 1 - (2 * (idx + 0.5)) / totalCases;
-      const rSphereXY = Math.sqrt(Math.max(0.22, 1 - u * u * 0.65));
+      const shellIdx = Math.floor(idx / 6);
+      const rSphereXY = Math.max(0.82, Math.sqrt(Math.max(0.22, 1 - u * u * 0.45)));
       const theta = idx * goldenAngle;
-      const shellDistX =
-        Math.max(Math.round(540 * spacing.territoryGapScale), bnd.width * 0.85 + interGapX * 1.4) *
-        (1 + Math.floor(idx / 6) * 0.45);
-      const shellDistY =
-        Math.max(Math.round(420 * spacing.territoryGapScale), bnd.height * 0.85 + interGapY * 1.4) *
-        (1 + Math.floor(idx / 6) * 0.45);
-      const cx = totalCases <= 1 && principleFiles.length === 0
-        ? coreX
-        : coreX + Math.cos(theta) * rSphereXY * shellDistX;
-      const cy = totalCases <= 1 && principleFiles.length === 0
-        ? coreY
-        : coreY + Math.sin(theta) * rSphereXY * shellDistY;
+      const shellDistX = baseShellX * (1 + shellIdx * 0.85);
+      const shellDistY = baseShellY * (1 + shellIdx * 0.85);
+      const cx =
+        totalCases <= 1 && principleFiles.length === 0
+          ? coreX
+          : coreX + Math.cos(theta) * rSphereXY * shellDistX;
+      const cy =
+        totalCases <= 1 && principleFiles.length === 0
+          ? coreY
+          : coreY + Math.sin(theta) * rSphereXY * shellDistY;
       const cz = Math.round(u * 320 * spacing.zScale3d);
       placedTerritories.push({
         vf,
@@ -698,7 +824,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
     chronoOrderedFiles.forEach((vf, idx) => {
       const bnd = territoryBounds.get(vf.id)!;
       const helixPhase = idx * 1.15;
-      const waveY = Math.round(Math.sin(helixPhase) * (bnd.height * 0.48 + interGapY * 0.6));
+      const waveY = Math.round(Math.sin(helixPhase) * (bnd.height * 0.42 + interGapY * 0.55));
       const climbZ =
         vf.kind === "principle"
           ? Math.round(320 * spacing.zScale3d)
@@ -713,12 +839,12 @@ export function solveCanonicalSpatialLayoutCore(params: {
         originZ: climbZ,
         bounds: bnd,
       });
-      cursorX += Math.round(bnd.width * 0.78 + interGapX);
+      cursorX += Math.round(bnd.width + interGapX);
     });
   } else if (algo === "3d_lattice") {
     // ── Volumetric 3D Inter-Territory Layout 4: 3D Stratified Lattice (`3d_lattice`) ──
     // - Arranges Case blocks on an orderly orthogonal XY grid with crisp Z-tier staging (`-140 / 0 / +140`),
-    //   and crowns Principle blocks above the lattice (`originZ = +240`).
+    //   and crowns Principle blocks on a dedicated elevated sanctuary column (`originZ = +240`) with zero XY overlap.
     const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
     const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
     const gridCols = caseFiles.length <= 1 ? 1 : caseFiles.length <= 5 ? 2 : 3;
@@ -743,14 +869,10 @@ export function solveCanonicalSpatialLayoutCore(params: {
       rowTopY[r] = rowTopY[r - 1] + rowHeights[r - 1] + interGapY;
     }
 
-    let gridCenterX = 520;
-    let gridCenterY = 320;
-    if (caseFiles.length > 0) {
-      const totalGridW = colLeftX[gridCols - 1] + colWidths[gridCols - 1];
-      const totalGridH = rowTopY[gridRows - 1] + rowHeights[gridRows - 1];
-      gridCenterX = Math.round(totalGridW * 0.5);
-      gridCenterY = Math.round(totalGridH * 0.5);
-    }
+    const totalGridW =
+      caseFiles.length > 0 ? colLeftX[gridCols - 1] + colWidths[gridCols - 1] : 0;
+    const totalGridH =
+      caseFiles.length > 0 ? rowTopY[gridRows - 1] + rowHeights[gridRows - 1] : 0;
 
     caseFiles.forEach((vf, idx) => {
       const col = idx % gridCols;
@@ -769,21 +891,26 @@ export function solveCanonicalSpatialLayoutCore(params: {
       });
     });
 
-    principleFiles.forEach((pf, idx) => {
-      const bnd = territoryBounds.get(pf.id)!;
-      const shiftX =
-        principleFiles.length <= 1
-          ? 0
-          : (idx - (principleFiles.length - 1) * 0.5) * (bnd.width + interGapX);
-      placedTerritories.push({
-        vf: pf,
-        id: pf.id,
-        originX: Math.round(gridCenterX + shiftX - (bnd.localMinX + bnd.width * 0.5)),
-        originY: Math.round(gridCenterY - (bnd.localMinY + bnd.height * 0.5)),
-        originZ: Math.round((240 + idx * 70) * spacing.zScale3d),
-        bounds: bnd,
+    if (principleFiles.length > 0) {
+      const govLeftX = caseFiles.length > 0 ? totalGridW + Math.round(interGapX * 1.2) : 0;
+      const totalGovH =
+        principleFiles.reduce((acc, pf) => acc + territoryBounds.get(pf.id)!.height, 0) +
+        Math.max(0, principleFiles.length - 1) * interGapY;
+      let curGovTopY = Math.max(0, Math.round((totalGridH - totalGovH) * 0.5));
+
+      principleFiles.forEach((pf, idx) => {
+        const bnd = territoryBounds.get(pf.id)!;
+        placedTerritories.push({
+          vf: pf,
+          id: pf.id,
+          originX: Math.round(govLeftX - bnd.localMinX),
+          originY: Math.round(curGovTopY - bnd.localMinY),
+          originZ: Math.round((240 + idx * 70) * spacing.zScale3d),
+          bounds: bnd,
+        });
+        curGovTopY += bnd.height + interGapY;
       });
-    });
+    }
   } else {
     // `compact_matrix`: Left -> Right, Top -> Bottom Bento Matrix with balanced column centering
     const gridCols = populatedFiles.length <= 1 ? 1 : populatedFiles.length <= 5 ? 2 : 3;
@@ -1032,11 +1159,16 @@ export function computeTargetNodeOffsetInTerritory(
   }
 
   const is3d = mode === "3d";
+  const spacing = getLayoutSpacingProfile(wb.activeTerritoryPadding);
   const cols = totalInTerritory <= 1 ? 1 : totalInTerritory <= 6 ? 2 : 3;
   const col = localIdx % cols;
   const row = Math.floor(localIdx / cols);
-  const stepX = is3d ? 286 : 288;
-  const stepY = is3d ? 160 : 120;
+  const stepX = is3d
+    ? Math.round(286 * spacing.xyScale3d)
+    : scaleLayoutStep2D(288, CARD_WIDTH_2D, wb.activeTerritoryPadding);
+  const stepY = is3d
+    ? Math.round(160 * spacing.xyScale3d)
+    : scaleLayoutStep2D(120, CARD_HEIGHT_2D, wb.activeTerritoryPadding);
   return {
     dx: (is3d ? 148 : 38) + col * stepX,
     dy: (is3d ? 118 : 58) + row * stepY,

@@ -114,15 +114,33 @@ export function evaluateIntraTerritoryLayoutCost(
   };
 }
 
+export interface MinNodeSeparationOptions {
+  /** When true, separates full `(minGapX, minGapY)` within each Z band (`|dz| < minGapZ`) and applies gentle vertical-sightline XY clearance across distinct Z bands. */
+  volumetric3d?: boolean;
+  /** Vertical altitude difference above which two volumetric 3D nodes sit on distinct decks. */
+  minGapZ?: number;
+  /** Minimum XY stagger kept between nodes on distinct volumetric 3D decks so vertical sightlines stay clear. */
+  minSightlineXY?: number;
+  /** Minimum Euclidean 3D distance enforced between any two nodes in volumetric 3D space. */
+  minDist3d?: number;
+}
+
 export function enforceMinNodeSeparation(
-  coords: Array<{ key: string; dx: number; dy: number; pinOrder: number }>,
+  coords: Array<{ key: string; dx: number; dy: number; dz?: number; pinOrder: number }>,
   minGapX: number,
   minGapY: number,
   baseStartX: number,
   baseStartY: number,
+  options?: MinNodeSeparationOptions,
 ) {
   if (coords.length <= 1) return;
-  for (let pass = 0; pass < 10; pass++) {
+  const volumetric3d = Boolean(options?.volumetric3d);
+  const minGapZ = options?.minGapZ ?? 104;
+  const minSightlineXY = options?.minSightlineXY ?? 60;
+  const minDist3d = options?.minDist3d ?? 124;
+  const maxPasses = coords.length > 120 ? 24 : 40;
+
+  for (let pass = 0; pass < maxPasses; pass++) {
     let movedAny = false;
     for (let i = 0; i < coords.length; i++) {
       for (let j = i + 1; j < coords.length; j++) {
@@ -132,16 +150,40 @@ export function enforceMinNodeSeparation(
         const diffY = b.dy - a.dy;
         const absX = Math.abs(diffX);
         const absY = Math.abs(diffY);
-        if (absX < minGapX && absY < minGapY) {
-          const penX = minGapX - absX;
-          const penY = minGapY - absY;
-          // Push the later node (`b`) along the axis requiring smaller normalized shift
-          if (penX / minGapX <= penY / minGapY) {
-            const signX = diffX >= 0 ? 1 : -1;
-            b.dx = Math.round(b.dx + signX * (penX + 4));
+
+        let reqX = minGapX;
+        let reqY = minGapY;
+        if (volumetric3d) {
+          const absZ = Math.abs((b.dz ?? 0) - (a.dz ?? 0));
+          if (absZ >= minGapZ) {
+            const needXY =
+              absZ < minDist3d
+                ? Math.ceil(Math.sqrt(Math.max(0, minDist3d * minDist3d - absZ * absZ)))
+                : 0;
+            reqX = Math.max(minSightlineXY, needXY);
+            reqY = Math.max(minSightlineXY, needXY);
+          }
+        }
+
+        if (absX < reqX && absY < reqY) {
+          const penX = reqX - absX;
+          const penY = reqY - absY;
+          // Push both nodes symmetrically along the axis requiring smaller normalized shift
+          // so dense clusters converge smoothly without single-sided chain oscillation.
+          if (penX / reqX <= penY / reqY) {
+            const signX = diffX === 0 ? ((i + j) % 2 === 0 ? 1 : -1) : diffX > 0 ? 1 : -1;
+            const totalShift = penX + 4;
+            const halfA = Math.floor(totalShift * 0.5);
+            const halfB = totalShift - halfA;
+            a.dx = Math.round(a.dx - signX * halfA);
+            b.dx = Math.round(b.dx + signX * halfB);
           } else {
-            const signY = diffY >= 0 ? 1 : -1;
-            b.dy = Math.round(b.dy + signY * (penY + 4));
+            const signY = diffY === 0 ? ((i + j) % 2 === 0 ? 1 : -1) : diffY > 0 ? 1 : -1;
+            const totalShift = penY + 4;
+            const halfA = Math.floor(totalShift * 0.5);
+            const halfB = totalShift - halfA;
+            a.dy = Math.round(a.dy - signY * halfA);
+            b.dy = Math.round(b.dy + signY * halfB);
           }
           movedAny = true;
         }
@@ -157,8 +199,8 @@ export function enforceMinNodeSeparation(
     minDy = Math.min(minDy, c.dy);
   }
   if (Number.isFinite(minDx) && Number.isFinite(minDy)) {
-    const shiftX = minDx < baseStartX ? baseStartX - minDx : 0;
-    const shiftY = minDy < baseStartY ? baseStartY - minDy : 0;
+    const shiftX = minDx !== baseStartX ? baseStartX - minDx : 0;
+    const shiftY = minDy !== baseStartY ? baseStartY - minDy : 0;
     if (shiftX !== 0 || shiftY !== 0) {
       for (const c of coords) {
         c.dx = Math.round(c.dx + shiftX);

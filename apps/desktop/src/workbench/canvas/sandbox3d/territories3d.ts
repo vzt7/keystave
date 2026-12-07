@@ -127,6 +127,14 @@ export function layoutSandboxTerritories3D(
         Boolean(activelyDraggedNodeId) ||
         wb.dimensionMorphFrame !== null,
     );
+    if (
+      Math.abs(bnd.minX - smoothBnd.minX) > 0.25 ||
+      Math.abs(bnd.minY - smoothBnd.minY) > 0.25 ||
+      Math.abs(bnd.maxX - smoothBnd.maxX) > 0.25 ||
+      Math.abs(bnd.maxY - smoothBnd.maxY) > 0.25
+    ) {
+      wb.hasPendingLayoutLerp = true;
+    }
     const clampedMaxX = Math.max(smoothBnd.minX + 168, smoothBnd.maxX);
     const clampedMaxY = Math.max(smoothBnd.minY + 160, smoothBnd.maxY);
     const centerZ = bnd.zCount > 0 ? bnd.sumZ / bnd.zCount : 0;

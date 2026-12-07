@@ -1,6 +1,7 @@
 // Settled viewport metrics and deterministic scene world bounds for camera framing.
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import { isPrincipleTierNode } from "../../modeCatalog.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
@@ -522,7 +523,7 @@ export function collectDeterministicSceneWorldGeometry(options?: {
       const matched = Array.from(territories.values()).find(
         (tItem) =>
           tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && n.tier === "principle"),
+          (tItem.kind === "principle" && isPrincipleTierNode(n)),
       );
       if (matched) {
         territoryKey = matched.case_id;

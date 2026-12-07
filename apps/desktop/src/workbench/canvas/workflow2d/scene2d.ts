@@ -380,17 +380,32 @@ export function placeWorkflowNodes2D(
         isBeingDragged,
       );
       animCache.smoothPosRef = smoothPos;
+      if (
+        !isBeingDragged &&
+        (Math.abs(targetCardX - smoothPos.wx) > 0.25 ||
+          Math.abs(targetCardY - smoothPos.wy) > 0.25)
+      ) {
+        wb.hasPendingLayoutLerp = true;
+      }
     } else if (
       Math.abs(targetCardX - smoothPos.wx) > 1e-3 ||
       Math.abs(targetCardY - smoothPos.wy) > 1e-3
     ) {
       smoothPos.wx += (targetCardX - smoothPos.wx) * 0.18;
       smoothPos.wy += (targetCardY - smoothPos.wy) * 0.18;
+      if (
+        Math.abs(targetCardX - smoothPos.wx) > 0.25 ||
+        Math.abs(targetCardY - smoothPos.wy) > 0.25
+      ) {
+        wb.hasPendingLayoutLerp = true;
+      }
     }
     const baseCardX = smoothPos.wx;
     const baseCardY = smoothPos.wy;
     const cardX = baseCardX;
     const cardY = baseCardY - nextLift - slicePulseLift + entranceLift;
+    const restOffsetX = (CARD_W - restCardW) * 0.5;
+    const restOffsetY = (CARD_H - restCardH) * 0.5;
 
     const bnd = territoryBounds.get(territoryKey);
     if (bnd) {
@@ -407,10 +422,19 @@ export function placeWorkflowNodes2D(
       const extraChronoBottom2d =
         wb.activeLayoutAlgo === "chronological" && bnd.info.kind !== "principle" ? 18 : 0;
       const extraSwimlaneTop2d = n.branch_id && n.branch_id !== "main" ? 24 : 0;
-      bnd.minX = Math.min(bnd.minX, baseCardX - padCfg.padX);
-      bnd.minY = Math.min(bnd.minY, baseCardY - padCfg.padTop - extraSwimlaneTop2d);
-      bnd.maxX = Math.max(bnd.maxX, baseCardX + CARD_W + padCfg.padX);
-      bnd.maxY = Math.max(bnd.maxY, baseCardY + CARD_H + padCfg.padBottom + extraChronoBottom2d);
+      bnd.minX = Math.min(bnd.minX, baseCardX + Math.min(0, restOffsetX) - padCfg.padX);
+      bnd.minY = Math.min(
+        bnd.minY,
+        baseCardY + Math.min(0, restOffsetY) - padCfg.padTop - extraSwimlaneTop2d,
+      );
+      bnd.maxX = Math.max(
+        bnd.maxX,
+        baseCardX + Math.max(CARD_W, restOffsetX + restCardW) + padCfg.padX,
+      );
+      bnd.maxY = Math.max(
+        bnd.maxY,
+        baseCardY + Math.max(CARD_H, restOffsetY + restCardH) + padCfg.padBottom + extraChronoBottom2d,
+      );
     }
 
     if (n.branch_id && n.branch_id !== "main" && isReachedAtScrubber) {
@@ -496,7 +520,6 @@ export function placeWorkflowNodes2D(
       wb.nodeInspectMixMap.set(mixKey, nextInspectMix);
     }
 
-    const restOffsetX = (CARD_W - restCardW) * 0.5;
     const inPortX = cardX + restOffsetX;
     const inPortY = cardY + CARD_H * 0.5;
     const outPortX = cardX + restOffsetX + restCardW;

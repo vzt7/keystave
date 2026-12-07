@@ -1037,7 +1037,12 @@ export class PluginDomMounter {
             e.stopPropagation();
             this.env.setLayoutAlgorithm(ext.id);
           });
-          layoutMenu.appendChild(btn);
+          const spacingSection = layoutMenu.querySelector("#layout-spacing-section");
+          if (spacingSection) {
+            layoutMenu.insertBefore(btn, spacingSection);
+          } else {
+            layoutMenu.appendChild(btn);
+          }
         }
         const labelText = resolveLocalizedText(ext.label, lang);
         btn.innerHTML = `<span class="ks-icon">${Icons.layers}</span><span>${escapePluginHtml(labelText)}</span>`;

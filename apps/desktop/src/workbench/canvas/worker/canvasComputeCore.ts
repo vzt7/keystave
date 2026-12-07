@@ -3,6 +3,7 @@ import {
   filterAndOverlayCounterfactualScene,
   shouldShowNodeInBranchView,
 } from "../../../diffAndWhatIf.ts";
+import { isPrincipleTierNode } from "../../../modeCatalog.ts";
 import {
   isVolumetric3DLayoutAlgo,
   type EdgeCurveLayout,
@@ -11,7 +12,14 @@ import {
   type TerritoryPaddingMode,
   type VaultFileEntry,
 } from "../../core/types.ts";
-import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
+import {
+  CARD_HEIGHT_2D,
+  CARD_WIDTH_2D,
+  getLayoutSpacingProfile,
+  portFanSortCoord,
+  resolveAdaptive2DEdgePorts,
+  scaleLayoutStep2D,
+} from "../../layout/layoutGeometry.ts";
 import type { TerritoryIntrinsicBounds, TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { solveCanonicalSpatialLayoutCore } from "../../layout/projectLayout.ts";
 import type {
@@ -117,6 +125,7 @@ export function batchPreSolveEdgeRoutes(params: {
   projectId: string;
   mode: "2d" | "3d";
   algo: LayoutAlgorithmId;
+  paddingPreset?: TerritoryPaddingMode;
   activeBranchId: string;
   includeAllWhatIfBranches: boolean;
   territories: ReadonlyMap<string, TerritoryLayoutInfo>;
@@ -133,6 +142,7 @@ export function batchPreSolveEdgeRoutes(params: {
     projectId,
     mode,
     algo,
+    paddingPreset = "standard",
     activeBranchId,
     includeAllWhatIfBranches,
     territories,
@@ -189,7 +199,7 @@ export function batchPreSolveEdgeRoutes(params: {
       const matched = territoryList.find(
         (tItem) =>
           tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && n.tier === "principle"),
+          (tItem.kind === "principle" && isPrincipleTierNode(n)),
       );
       if (matched) territoryKey = matched.case_id;
     }
@@ -207,7 +217,7 @@ export function batchPreSolveEdgeRoutes(params: {
       const matched = territoryList.find(
         (tItem) =>
           tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && n.tier === "principle"),
+          (tItem.kind === "principle" && isPrincipleTierNode(n)),
       );
       if (matched) territoryKey = matched.case_id;
     }
@@ -222,12 +232,19 @@ export function batchPreSolveEdgeRoutes(params: {
 
     let offset = nodeOffsets.get(nodeKey);
     if (!offset) {
+      const spacing = getLayoutSpacingProfile(paddingPreset);
       const cols = totalInTerritory <= 1 ? 1 : totalInTerritory <= 6 ? 2 : 3;
       const col = localIdx % cols;
       const row = Math.floor(localIdx / cols);
+      const stepX = is3d
+        ? Math.round(286 * spacing.xyScale3d)
+        : scaleLayoutStep2D(288, CARD_WIDTH_2D, paddingPreset);
+      const stepY = is3d
+        ? Math.round(160 * spacing.xyScale3d)
+        : scaleLayoutStep2D(120, CARD_HEIGHT_2D, paddingPreset);
       offset = {
-        dx: (is3d ? 148 : 38) + col * (is3d ? 286 : 288),
-        dy: (is3d ? 118 : 58) + row * (is3d ? 160 : 120),
+        dx: (is3d ? 148 : 38) + col * stepX,
+        dy: (is3d ? 118 : 58) + row * stepY,
       };
     }
 
@@ -567,6 +584,7 @@ export function executeWorkerLayoutAndRouteJob(
     projectId: payload.projectId,
     mode: payload.mode,
     algo: payload.algo,
+    paddingPreset: payload.paddingPreset,
     activeBranchId: payload.activeBranchId,
     includeAllWhatIfBranches: payload.includeAllWhatIfBranches,
     territories,

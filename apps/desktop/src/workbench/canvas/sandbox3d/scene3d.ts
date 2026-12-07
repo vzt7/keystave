@@ -441,6 +441,14 @@ export function placeSandboxNodes3D(
         targetWz,
       );
       animCache.smoothPosRef = smoothPos;
+      if (
+        !instantSnap &&
+        (Math.abs(targetWx - smoothPos.wx) > 0.25 ||
+          Math.abs(targetWy - smoothPos.wy) > 0.25 ||
+          Math.abs(targetWz - smoothPos.wz) > 0.25)
+      ) {
+        wb.hasPendingLayoutLerp = true;
+      }
     } else if (
       Math.abs(targetWx - smoothPos.wx) > 1e-3 ||
       Math.abs(targetWy - smoothPos.wy) > 1e-3 ||
@@ -449,6 +457,13 @@ export function placeSandboxNodes3D(
       smoothPos.wx += (targetWx - smoothPos.wx) * 0.18;
       smoothPos.wy += (targetWy - smoothPos.wy) * 0.18;
       smoothPos.wz += (targetWz - smoothPos.wz) * 0.18;
+      if (
+        Math.abs(targetWx - smoothPos.wx) > 0.25 ||
+        Math.abs(targetWy - smoothPos.wy) > 0.25 ||
+        Math.abs(targetWz - smoothPos.wz) > 0.25
+      ) {
+        wb.hasPendingLayoutLerp = true;
+      }
     }
     const planPos = morphFrame?.planNodePositions.get(temporalKey);
     const wx = planPos ? planPos.wx + (smoothPos.wx - planPos.wx) * morphFrame!.mix : smoothPos.wx;

@@ -5,6 +5,9 @@ import type { AdaptiveEdgePortPair2D, PortSide2D } from "./layoutTypes.ts";
 
 export const CARD_WIDTH_2D = 228;
 export const CARD_HEIGHT_2D = 82;
+/** Max extra half-width/half-height overhang of weighted 2D hub cards (`scale2d <= 1.10`, `restCardH <= 86`). */
+export const CARD_HUB_OVERHANG_X_2D = 12;
+export const CARD_HUB_OVERHANG_Y_2D = 2;
 
 export interface LayoutSpacingProfile {
   preset: TerritoryPaddingMode;
@@ -21,31 +24,31 @@ export interface LayoutSpacingProfile {
 const LAYOUT_SPACING_PROFILES: Record<TerritoryPaddingMode, LayoutSpacingProfile> = {
   compact: {
     preset: "compact",
-    gapScale2d: 0.78,
-    xyScale3d: 0.78,
-    zScale3d: 0.78,
-    territoryGapScale: 0.78,
+    gapScale2d: 0.70,
+    xyScale3d: 0.72,
+    zScale3d: 0.74,
+    territoryGapScale: 0.72,
   },
   standard: {
     preset: "standard",
-    gapScale2d: 1.24,
+    gapScale2d: 1.30,
     xyScale3d: 1.0,
     zScale3d: 1.0,
     territoryGapScale: 1.0,
   },
   spacious: {
     preset: "spacious",
-    gapScale2d: 1.75,
-    xyScale3d: 1.32,
-    zScale3d: 1.30,
-    territoryGapScale: 1.30,
+    gapScale2d: 2.25,
+    xyScale3d: 1.42,
+    zScale3d: 1.38,
+    territoryGapScale: 1.38,
   },
   wide: {
     preset: "wide",
-    gapScale2d: 2.35,
-    xyScale3d: 1.65,
-    zScale3d: 1.58,
-    territoryGapScale: 1.60,
+    gapScale2d: 3.45,
+    xyScale3d: 1.92,
+    zScale3d: 1.78,
+    territoryGapScale: 1.82,
   },
 };
 
@@ -70,10 +73,10 @@ export function getTerritoryPaddingConfig(
   paddingPreset: TerritoryPaddingMode = wb.activeTerritoryPadding,
 ) {
   if (mode === "2d") {
-    if (paddingPreset === "compact") return { padX: 6, padTop: 52, padBottom: 16 };
-    if (paddingPreset === "standard") return { padX: 10, padTop: 58, padBottom: 20 };
-    if (paddingPreset === "spacious") return { padX: 18, padTop: 66, padBottom: 28 };
-    return { padX: 26, padTop: 74, padBottom: 36 };
+    if (paddingPreset === "compact") return { padX: 10, padTop: 52, padBottom: 18 };
+    if (paddingPreset === "standard") return { padX: 14, padTop: 58, padBottom: 22 };
+    if (paddingPreset === "spacious") return { padX: 22, padTop: 68, padBottom: 30 };
+    return { padX: 30, padTop: 78, padBottom: 38 };
   }
   // Balanced boundary clearance for 3D document islands (added to 68px node half-extent)
   if (paddingPreset === "compact") {

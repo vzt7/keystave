@@ -1,11 +1,12 @@
 // Node placement inside a territory for every built-in and plugin layout algorithm.
 import { computeWhatIfSwimlaneOffsets } from "../../diffAndWhatIf.ts";
 import { wb } from "../core/state.ts";
-import type {
-  EdgeCurveLayout,
-  LayoutAlgorithmId,
-  NodeSpatialLayout,
-  TerritoryPaddingMode,
+import {
+  type EdgeCurveLayout,
+  isVolumetric3DLayoutAlgo,
+  type LayoutAlgorithmId,
+  type NodeSpatialLayout,
+  type TerritoryPaddingMode,
 } from "../core/types.ts";
 import { getOrderedWhatIfBranchIds } from "../dock/whatIfModel.ts";
 import {
@@ -99,7 +100,7 @@ export function computeTerritoryNodeOffsets(
     ? Math.round(236 * spacing.xyScale3d)
     : scaleLayoutStep2D(272, CARD_WIDTH_2D, paddingPreset);
   const minGapY = is3d
-    ? Math.round(148 * spacing.xyScale3d)
+    ? Math.round(170 * spacing.xyScale3d)
     : scaleLayoutStep2D(112, CARD_HEIGHT_2D, paddingPreset);
 
   const nodeKey = (n: NodeSpatialLayout) => `${n.node_id.replace(/^#/, "")}::${n.branch_id}`;
@@ -173,166 +174,54 @@ export function computeTerritoryNodeOffsets(
   }> = [];
 
   if (algo === "dag_layered") {
-    // 1. Semantic causal tier (0..3) refined by intra-territory directed edges up to tier 5
-    const tierByCleanId = new Map<string, number>();
-    for (const n of nodesInTerr) {
-      tierByCleanId.set(cleanIdOf(n), resolveSemanticCausalTier(n));
-    }
-    for (let pass = 0; pass < 5; pass++) {
-      for (const n of nodesInTerr) {
-        const cid = cleanIdOf(n);
-        const curTier = tierByCleanId.get(cid) ?? 1;
-        const parents = incomingInTerr.get(cid) ?? [];
-        for (const pId of parents) {
-          const pTier = tierByCleanId.get(pId) ?? 0;
-          // Guard against 2-cycles pushing both nodes to max tier
-          const isMutualCycle = (incomingInTerr.get(pId) ?? []).includes(cid);
-          if (!isMutualCycle && curTier <= pTier && pTier < 5) {
-            tierByCleanId.set(cid, Math.min(5, pTier + 1));
-          }
-        }
-      }
-    }
-
-    // 2. Group nodes by causal column
-    const rawCols = new Map<number, Array<{ n: NodeSpatialLayout; docIdx: number }>>();
-    nodesInTerr.forEach((n, docIdx) => {
-      const tVal = tierByCleanId.get(cleanIdOf(n)) ?? 1;
-      const list = rawCols.get(tVal) ?? [];
-      list.push({ n, docIdx });
-      rawCols.set(tVal, list);
-    });
-    const sortedTiers = Array.from(rawCols.keys()).sort((a, b) => a - b);
-
-    // Max rows per column before splitting into an adjacent sub-column so columns stay balanced
-    const maxRowsPerCol =
-      sortedTiers.length === 1 && nodesInTerr.length >= 3
-        ? 2
-        : nodesInTerr.length <= 9
-          ? 3
-          : nodesInTerr.length <= 20
-            ? 4
-            : 5;
-
-    const finalColumns: Array<Array<{ n: NodeSpatialLayout; docIdx: number }>> = [];
-    for (const tVal of sortedTiers) {
-      const group = rawCols.get(tVal)!;
-      const tierMemberIds = new Set(group.map((g) => cleanIdOf(g.n)));
-      // Sort intra-tier parents before intra-tier children when splitting a large tier into sub-columns
-      group.sort((a, b) => {
-        const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
-        if (branchCmp !== 0) return branchCmp;
-        const idA = cleanIdOf(a.n);
-        const idB = cleanIdOf(b.n);
-        if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
-        if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
-        const intraInA = (incomingInTerr.get(idA) ?? []).filter((p) => tierMemberIds.has(p)).length;
-        const intraInB = (incomingInTerr.get(idB) ?? []).filter((p) => tierMemberIds.has(p)).length;
-        if (intraInA !== intraInB) return intraInA - intraInB;
-        return a.docIdx - b.docIdx;
-      });
-
-      for (let start = 0; start < group.length; start += maxRowsPerCol) {
-        finalColumns.push(group.slice(start, start + maxRowsPerCol));
-      }
-    }
-
-    // 3. Multi-Pass Bi-Directional Sugiyama Barycenter Sweep (Forward 0 -> K-1 & Backward K-1 -> 0)
-    const assignedPos = new Map<string, { col: number; row: number; normY: number }>();
-    const syncAssignedPos = () => {
-      finalColumns.forEach((col, cIdx) => {
-        const len = col.length;
-        col.forEach((item, rIdx) => {
-          assignedPos.set(cleanIdOf(item.n), {
-            col: cIdx,
-            row: rIdx,
-            normY: len <= 1 ? 0.5 : rIdx / (len - 1),
-          });
-        });
-      });
-    };
-    syncAssignedPos();
-
-    const computeBarycenterForNode = (
-      cid: string,
-      curCol: number,
-      preferUpstream: boolean,
-    ): number | null => {
-      let weightedSum = 0;
-      let totalWeight = 0;
-      const parents = incomingInTerr.get(cid) ?? [];
-      const children = outgoingInTerr.get(cid) ?? [];
-
-      for (const pId of parents) {
-        const pos = assignedPos.get(pId);
-        if (!pos) continue;
-        const w = pos.col < curCol ? (preferUpstream ? 1.0 : 0.45) : 0.25;
-        weightedSum += pos.normY * w;
-        totalWeight += w;
-      }
-      for (const chId of children) {
-        const pos = assignedPos.get(chId);
-        if (!pos) continue;
-        const w = pos.col > curCol ? (!preferUpstream ? 1.0 : 0.45) : 0.25;
-        weightedSum += pos.normY * w;
-        totalWeight += w;
-      }
-      return totalWeight > 0 ? weightedSum / totalWeight : null;
-    };
-
-    for (let sweep = 0; sweep < 4; sweep++) {
-      // Forward pass (Left -> Right)
-      for (let c = 0; c < finalColumns.length; c++) {
-        const col = finalColumns[c];
-        if (col.length <= 1) continue;
-        col.sort((a, b) => {
-          const branchCmp =
-            (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
-          if (branchCmp !== 0) return branchCmp;
-          const bA = computeBarycenterForNode(cleanIdOf(a.n), c, true);
-          const bB = computeBarycenterForNode(cleanIdOf(b.n), c, true);
-          if (bA !== null && bB !== null && Math.abs(bA - bB) > 0.01) {
-            return bA - bB;
-          }
-          return a.docIdx - b.docIdx;
-        });
-        syncAssignedPos();
-      }
-
-      // Backward pass (Right -> Left)
-      for (let c = finalColumns.length - 1; c >= 0; c--) {
-        const col = finalColumns[c];
-        if (col.length <= 1) continue;
-        col.sort((a, b) => {
-          const branchCmp =
-            (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
-          if (branchCmp !== 0) return branchCmp;
-          const bA = computeBarycenterForNode(cleanIdOf(a.n), c, false);
-          const bB = computeBarycenterForNode(cleanIdOf(b.n), c, false);
-          if (bA !== null && bB !== null && Math.abs(bA - bB) > 0.01) {
-            return bA - bB;
-          }
-          return a.docIdx - b.docIdx;
-        });
-        syncAssignedPos();
-      }
-    }
-
     const stepX = is3d
       ? Math.round(264 * spacing.xyScale3d)
       : scaleLayoutStep2D(286, CARD_WIDTH_2D, paddingPreset);
     const stepY = is3d
       ? Math.round(162 * spacing.xyScale3d)
       : scaleLayoutStep2D(122, CARD_HEIGHT_2D, paddingPreset);
-    const maxRows = Math.max(1, ...finalColumns.map((col) => col.length));
+    const staggerUnit = is3d
+      ? Math.round(20 * spacing.xyScale3d)
+      : Math.round(14 * Math.min(2.0, spacing.gapScale2d));
 
-    finalColumns.forEach((colItems, colIdx) => {
-      const centerOffY = ((maxRows - colItems.length) * stepY) * 0.5;
-      const staggerY = (colIdx % 2) * (is3d ? 20 : 16);
-      colItems.forEach((item, rowInCol) => {
+    // Separate intra-territory connected nodes from intra-territory isolated nodes (`0` intra-edges):
+    // - Connected nodes form clean causal columns without isolated nodes splitting tiers or breaking barycenter sort order.
+    // - Isolated nodes sit in a dedicated, spacing-scaled bottom shelf (or balanced grid if the whole territory is unlinked).
+    const connectedItems: Array<{ n: NodeSpatialLayout; docIdx: number }> = [];
+    const isolatedItems: Array<{ n: NodeSpatialLayout; docIdx: number }> = [];
+    nodesInTerr.forEach((n, docIdx) => {
+      const cid = cleanIdOf(n);
+      const hasIntraEdge =
+        (incomingInTerr.get(cid)?.length ?? 0) > 0 ||
+        (outgoingInTerr.get(cid)?.length ?? 0) > 0;
+      if (hasIntraEdge) {
+        connectedItems.push({ n, docIdx });
+      } else {
+        isolatedItems.push({ n, docIdx });
+      }
+    });
+
+    isolatedItems.sort((a, b) => {
+      const branchCmp =
+        (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+      if (branchCmp !== 0) return branchCmp;
+      const tierCmp = resolveSemanticCausalTier(a.n) - resolveSemanticCausalTier(b.n);
+      if (tierCmp !== 0) return tierCmp;
+      return a.docIdx - b.docIdx;
+    });
+
+    if (connectedItems.length === 0) {
+      const isoCols = Math.max(
+        1,
+        Math.min(4, Math.ceil(Math.sqrt(isolatedItems.length * 1.4))),
+      );
+      isolatedItems.forEach((item, idx) => {
+        const colIdx = idx % isoCols;
+        const rowIdx = Math.floor(idx / isoCols);
+        const staggerY = isoCols > 1 ? (colIdx % 2) * staggerUnit : 0;
         const dx = Math.round(baseStartX + colIdx * stepX);
-        const dy = Math.round(baseStartY + centerOffY + rowInCol * stepY + staggerY);
-        const dz = resolveNodeLayerAltitudeZ(item.n, colIdx + rowInCol, spacing.zScale3d);
+        const dy = Math.round(baseStartY + rowIdx * stepY + staggerY);
+        const dz = resolveNodeLayerAltitudeZ(item.n, colIdx + rowIdx, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -341,10 +230,212 @@ export function computeTerritoryNodeOffsets(
           dx,
           dy,
           dz,
-          pinOrder: colIdx * 100 + rowInCol,
+          pinOrder: idx,
         });
       });
-    });
+    } else {
+      // 1. Semantic causal tier (0..3) refined by intra-territory directed edges up to tier 5
+      const tierByCleanId = new Map<string, number>();
+      for (const item of connectedItems) {
+        tierByCleanId.set(cleanIdOf(item.n), resolveSemanticCausalTier(item.n));
+      }
+      for (let pass = 0; pass < 5; pass++) {
+        for (const item of connectedItems) {
+          const cid = cleanIdOf(item.n);
+          const curTier = tierByCleanId.get(cid) ?? 1;
+          const parents = incomingInTerr.get(cid) ?? [];
+          for (const pId of parents) {
+            const pTier = tierByCleanId.get(pId) ?? 0;
+            // Guard against 2-cycles pushing both nodes to max tier
+            const isMutualCycle = (incomingInTerr.get(pId) ?? []).includes(cid);
+            if (!isMutualCycle && curTier <= pTier && pTier < 5) {
+              tierByCleanId.set(cid, Math.min(5, pTier + 1));
+            }
+          }
+        }
+      }
+
+      // 2. Group connected nodes by causal column
+      const rawCols = new Map<number, Array<{ n: NodeSpatialLayout; docIdx: number }>>();
+      for (const item of connectedItems) {
+        const tVal = tierByCleanId.get(cleanIdOf(item.n)) ?? 1;
+        const list = rawCols.get(tVal) ?? [];
+        list.push(item);
+        rawCols.set(tVal, list);
+      }
+      const sortedTiers = Array.from(rawCols.keys()).sort((a, b) => a - b);
+
+      // Max rows per column before splitting into an adjacent sub-column so columns stay balanced
+      const maxRowsPerCol =
+        sortedTiers.length === 1 && connectedItems.length >= 3
+          ? 2
+          : connectedItems.length <= 9
+            ? 3
+            : connectedItems.length <= 20
+              ? 4
+              : 5;
+
+      const finalColumns: Array<Array<{ n: NodeSpatialLayout; docIdx: number }>> = [];
+      for (const tVal of sortedTiers) {
+        const group = rawCols.get(tVal)!;
+        const tierMemberIds = new Set(group.map((g) => cleanIdOf(g.n)));
+        // Sort intra-tier parents before intra-tier children when splitting a large tier into sub-columns
+        group.sort((a, b) => {
+          const branchCmp =
+            (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+          if (branchCmp !== 0) return branchCmp;
+          const idA = cleanIdOf(a.n);
+          const idB = cleanIdOf(b.n);
+          if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
+          if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
+          const intraInA = (incomingInTerr.get(idA) ?? []).filter((p) => tierMemberIds.has(p)).length;
+          const intraInB = (incomingInTerr.get(idB) ?? []).filter((p) => tierMemberIds.has(p)).length;
+          if (intraInA !== intraInB) return intraInA - intraInB;
+          return a.docIdx - b.docIdx;
+        });
+
+        for (let start = 0; start < group.length; start += maxRowsPerCol) {
+          finalColumns.push(group.slice(start, start + maxRowsPerCol));
+        }
+      }
+
+      // 3. Multi-Pass Bi-Directional Sugiyama Barycenter Sweep (Forward 0 -> K-1 & Backward K-1 -> 0)
+      const assignedPos = new Map<string, { col: number; row: number; normY: number }>();
+      const syncAssignedPos = () => {
+        finalColumns.forEach((col, cIdx) => {
+          const len = col.length;
+          col.forEach((item, rIdx) => {
+            assignedPos.set(cleanIdOf(item.n), {
+              col: cIdx,
+              row: rIdx,
+              normY: len <= 1 ? 0.5 : rIdx / (len - 1),
+            });
+          });
+        });
+      };
+      syncAssignedPos();
+
+      const computeBarycenterForNode = (
+        cid: string,
+        curCol: number,
+        preferUpstream: boolean,
+      ): number | null => {
+        let weightedSum = 0;
+        let totalWeight = 0;
+        const parents = incomingInTerr.get(cid) ?? [];
+        const children = outgoingInTerr.get(cid) ?? [];
+
+        for (const pId of parents) {
+          const pos = assignedPos.get(pId);
+          if (!pos) continue;
+          const w = pos.col < curCol ? (preferUpstream ? 1.0 : 0.45) : 0.25;
+          weightedSum += pos.normY * w;
+          totalWeight += w;
+        }
+        for (const chId of children) {
+          const pos = assignedPos.get(chId);
+          if (!pos) continue;
+          const w = pos.col > curCol ? (!preferUpstream ? 1.0 : 0.45) : 0.25;
+          weightedSum += pos.normY * w;
+          totalWeight += w;
+        }
+        return totalWeight > 0 ? weightedSum / totalWeight : null;
+      };
+
+      const sortColumnByBarycenter = (
+        col: Array<{ n: NodeSpatialLayout; docIdx: number }>,
+        colIdx: number,
+        preferUpstream: boolean,
+      ) => {
+        // Precompute strict-weak-order scalar keys so null barycenters never break sort transitivity
+        const keyMap = new Map<string, number>();
+        for (const item of col) {
+          const cid = cleanIdOf(item.n);
+          const b = computeBarycenterForNode(cid, colIdx, preferUpstream);
+          keyMap.set(cid, b ?? 0.5);
+        }
+        col.sort((a, b) => {
+          const branchCmp =
+            (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+          if (branchCmp !== 0) return branchCmp;
+          const kA = keyMap.get(cleanIdOf(a.n)) ?? 0.5;
+          const kB = keyMap.get(cleanIdOf(b.n)) ?? 0.5;
+          if (Math.abs(kA - kB) > 0.01) return kA - kB;
+          return a.docIdx - b.docIdx;
+        });
+      };
+
+      for (let sweep = 0; sweep < 4; sweep++) {
+        // Forward pass (Left -> Right)
+        for (let c = 0; c < finalColumns.length; c++) {
+          const col = finalColumns[c];
+          if (col.length <= 1) continue;
+          sortColumnByBarycenter(col, c, true);
+          syncAssignedPos();
+        }
+
+        // Backward pass (Right -> Left)
+        for (let c = finalColumns.length - 1; c >= 0; c--) {
+          const col = finalColumns[c];
+          if (col.length <= 1) continue;
+          sortColumnByBarycenter(col, c, false);
+          syncAssignedPos();
+        }
+      }
+
+      const maxRows = Math.max(1, ...finalColumns.map((col) => col.length));
+      let connectedMaxY = baseStartY;
+
+      finalColumns.forEach((colItems, colIdx) => {
+        const centerOffY = (maxRows - colItems.length) * stepY * 0.5;
+        const staggerY = (colIdx % 2) * staggerUnit;
+        colItems.forEach((item, rowInCol) => {
+          const dx = Math.round(baseStartX + colIdx * stepX);
+          const dy = Math.round(baseStartY + centerOffY + rowInCol * stepY + staggerY);
+          connectedMaxY = Math.max(connectedMaxY, dy);
+          const dz = resolveNodeLayerAltitudeZ(item.n, colIdx + rowInCol, spacing.zScale3d);
+          placedCoords.push({
+            key: nodeKey(item.n),
+            cleanId: cleanIdOf(item.n),
+            branchId: item.n.branch_id,
+            colGroup: colIdx,
+            dx,
+            dy,
+            dz,
+            pinOrder: colIdx * 100 + rowInCol,
+          });
+        });
+      });
+
+      // 4. Place intra-territory isolated nodes in a clean spacing-scaled shelf beneath the causal DAG
+      if (isolatedItems.length > 0) {
+        const isoCols = Math.max(
+          1,
+          Math.min(
+            Math.max(2, finalColumns.length),
+            Math.ceil(Math.sqrt(isolatedItems.length * 1.6)),
+          ),
+        );
+        const isoStartY = Math.round(connectedMaxY + stepY * 1.15);
+        isolatedItems.forEach((item, idx) => {
+          const colIdx = idx % isoCols;
+          const rowIdx = Math.floor(idx / isoCols);
+          const dx = Math.round(baseStartX + colIdx * stepX);
+          const dy = Math.round(isoStartY + rowIdx * stepY);
+          const dz = resolveNodeLayerAltitudeZ(item.n, colIdx + rowIdx, spacing.zScale3d);
+          placedCoords.push({
+            key: nodeKey(item.n),
+            cleanId: cleanIdOf(item.n),
+            branchId: item.n.branch_id,
+            colGroup: 1000 + rowIdx,
+            dx,
+            dy,
+            dz,
+            pinOrder: 10000 + idx,
+          });
+        });
+      }
+    }
   } else if (algo === "chronological") {
     // Left -> Right Chronological Time Columns (`TIME`):
     // - Never reverses odd rows right-to-left (which would force Left-Input / Right-Output 2D cards into backward loops).
@@ -392,11 +483,18 @@ export function computeTerritoryNodeOffsets(
       const stepX = is3d
         ? Math.round(256 * spacing.xyScale3d)
         : scaleLayoutStep2D(272, CARD_WIDTH_2D, paddingPreset);
-      const tierStepY = is3d ? Math.round(44 * spacing.xyScale3d) : Math.round(38 * Math.min(1.5, spacing.gapScale2d));
-      const waveStepY = is3d ? Math.round(38 * spacing.xyScale3d) : Math.round(34 * Math.min(1.5, spacing.gapScale2d));
+      const tierStepY = is3d
+        ? Math.round(44 * spacing.xyScale3d)
+        : Math.round(38 * spacing.gapScale2d);
+      const waveStepY = is3d
+        ? Math.round(38 * spacing.xyScale3d)
+        : Math.round(34 * spacing.gapScale2d);
+      const microDipY = is3d
+        ? Math.round(18 * spacing.xyScale3d)
+        : Math.round(18 * Math.min(2.0, spacing.gapScale2d));
       sorted.forEach((item, rank) => {
         const tier = resolveSemanticCausalTier(item.n);
-        const wave = (rank % 2 === 0 ? 0 : 1) * waveStepY + (rank % 3 === 2 ? -18 : 0);
+        const wave = (rank % 2 === 0 ? 0 : 1) * waveStepY + (rank % 3 === 2 ? -microDipY : 0);
         const dx = Math.round(baseStartX + rank * stepX);
         const dy = Math.round(baseStartY + tier * tierStepY + wave);
         const dz = Math.round((-160 + rank * 76 + (tier - 1.5) * 42) * spacing.zScale3d);
@@ -476,7 +574,13 @@ export function computeTerritoryNodeOffsets(
 
       timeColumns.forEach((colItems, colIdx) => {
         const centerOffY = ((maxRows - colItems.length) * stepY) * 0.5;
-        const staggerY = maxRows === 1 ? (colIdx % 2) * (is3d ? 22 : 18) : 0;
+        const staggerY =
+          maxRows === 1
+            ? (colIdx % 2) *
+              (is3d
+                ? Math.round(22 * spacing.xyScale3d)
+                : Math.round(18 * Math.min(2.0, spacing.gapScale2d)))
+            : 0;
         colItems.forEach((item, rowInCol) => {
           const tier = resolveSemanticCausalTier(item.n);
           const dz = Math.round(
@@ -525,7 +629,7 @@ export function computeTerritoryNodeOffsets(
         colGroup: 0,
         dx: baseStartX + (is3d ? 110 : 80),
         dy: baseStartY + (is3d ? 70 : 50),
-        dz: resolveNodeLayerAltitudeZ(degreeSorted[0].n, 0),
+        dz: resolveNodeLayerAltitudeZ(degreeSorted[0].n, 0, spacing.zScale3d),
         pinOrder: 0,
       });
     } else {
@@ -652,8 +756,21 @@ export function computeTerritoryNodeOffsets(
           slice.forEach((item, idxInArc) => {
             const normIdx = count <= 1 ? 0 : (idxInArc - halfSpan) / Math.max(1, halfSpan);
             const curvePullX =
-              count <= 1 ? 0 : Math.round((1 - normIdx * normIdx) * (is3d ? 38 : 34));
-            const staggerY = count === 1 ? (ringIdx % 2 === 1 ? -18 : 18) : 0;
+              count <= 1
+                ? 0
+                : Math.round(
+                    (1 - normIdx * normIdx) *
+                      (is3d
+                        ? 38 * spacing.xyScale3d
+                        : 34 * Math.min(2.2, spacing.gapScale2d)),
+                  );
+            const staggerY =
+              count === 1
+                ? (ringIdx % 2 === 1 ? -1 : 1) *
+                  Math.round(
+                    18 * (is3d ? spacing.xyScale3d : Math.min(2.0, spacing.gapScale2d)),
+                  )
+                : 0;
             const dx = sideSign * (baseRx + curvePullX);
             const dy = Math.round((idxInArc - halfSpan) * stepY + staggerY);
             const dz = Math.round(
@@ -713,34 +830,27 @@ export function computeTerritoryNodeOffsets(
     const towerCenterX = baseStartX + 280;
     const towerCenterY = baseStartY + 210;
 
+    const singleOrbitR =
+      sortedLayers.length <= 1 ? 0 : Math.round(145 * spacing.xyScale3d);
+
     sortedLayers.forEach((layerNum, layerOrderIdx) => {
       const items = byLayer.get(layerNum)!;
       const count = items.length;
-      const layerPhase = layerNum * 1.18 + layerOrderIdx * 0.45;
+      const layerPhase = layerNum * 1.18 + layerOrderIdx * 0.65;
       const ringRadiusX =
-        count <= 1 ? 0 : Math.round(Math.max(178, count * 68) * spacing.xyScale3d);
+        count <= 1 ? singleOrbitR : Math.round(Math.max(178, count * 68) * spacing.xyScale3d);
       const ringRadiusY =
-        count <= 1 ? 0 : Math.round(Math.max(142, count * 54) * spacing.xyScale3d);
+        count <= 1
+          ? Math.round(singleOrbitR * 0.82)
+          : Math.round(Math.max(142, count * 54) * spacing.xyScale3d);
 
       items.forEach((item, idxInLayer) => {
         const angle =
           count <= 1
             ? layerPhase
             : layerPhase + (idxInLayer / count) * Math.PI * 2;
-        const radialShift =
-          count <= 1
-            ? Math.round((layerOrderIdx - (sortedLayers.length - 1) * 0.5) * 64 * spacing.xyScale3d)
-            : 0;
-        const dx = Math.round(
-          towerCenterX +
-            (count <= 1 ? radialShift : Math.cos(angle) * ringRadiusX),
-        );
-        const dy = Math.round(
-          towerCenterY +
-            (count <= 1
-              ? Math.round((layerOrderIdx % 2 === 0 ? -42 : 42) * spacing.xyScale3d)
-              : Math.sin(angle) * ringRadiusY),
-        );
+        const dx = Math.round(towerCenterX + Math.cos(angle) * ringRadiusX);
+        const dy = Math.round(towerCenterY + Math.sin(angle) * ringRadiusY);
         const dz = resolveNodeLayerAltitudeZ(item.n, idxInLayer, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
@@ -790,30 +900,47 @@ export function computeTerritoryNodeOffsets(
       y: number;
       z: number;
       pinned: boolean;
+      isIsolated: boolean;
+      targetShellR: number;
+      targetZ: number;
     }> = [];
 
     const hub = degreeSorted[0];
     const hubId = cleanIdOf(hub.n);
     const hubNeighbors = new Set(neighborsInTerr.get(hubId) ?? []);
-    pts3d.push({ item: hub, x: 0, y: 0, z: 0, pinned: true });
+    pts3d.push({
+      item: hub,
+      x: 0,
+      y: 0,
+      z: 0,
+      pinned: true,
+      isIsolated: (neighborsInTerr.get(hubId)?.length ?? 0) === 0,
+      targetShellR: 0,
+      targetZ: 0,
+    });
 
     const sats = degreeSorted.slice(1);
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
     sats.forEach((sat, idx) => {
       const sid = cleanIdOf(sat.n);
       const isDirect = hubNeighbors.has(sid);
+      const isIsolated = (neighborsInTerr.get(sid)?.length ?? 0) === 0;
       const shellR = Math.round((isDirect ? 255 : 395) * spacing.xyScale3d);
       const u = sats.length <= 1 ? 0 : 1 - (2 * (idx + 0.5)) / sats.length;
       const tierBias = (resolveSemanticCausalTier(sat.n) - 1.5) * 0.28;
       const zNorm = Math.max(-0.92, Math.min(0.92, u * 0.72 + tierBias));
       const rXY = Math.sqrt(Math.max(0.08, 1 - zNorm * zNorm));
       const theta = idx * goldenAngle;
+      const targetZ = zNorm * 260 * spacing.zScale3d;
       pts3d.push({
         item: sat,
         x: Math.cos(theta) * rXY * shellR,
         y: Math.sin(theta) * rXY * shellR * 0.86,
-        z: zNorm * 260 * spacing.zScale3d,
+        z: targetZ,
         pinned: false,
+        isIsolated,
+        targetShellR: Math.max(120 * spacing.xyScale3d, rXY * shellR),
+        targetZ,
       });
     });
 
@@ -870,6 +997,19 @@ export function computeTerritoryNodeOffsets(
         fx[ib] -= sx;
         fy[ib] -= sy;
         fz[ib] -= sz;
+      }
+
+      // Gentle radial shell tether for isolated & disconnected satellites so Coulomb repulsion
+      // spreads them evenly around the orbital shell at the active spacing preset without flinging them away
+      for (let i = 1; i < pts3d.length; i++) {
+        const p = pts3d[i];
+        if (p.pinned) continue;
+        const curR = Math.hypot(p.x, p.y) || 1;
+        const kShell = p.isIsolated ? 0.095 : 0.018;
+        const radialErr = p.targetShellR - curR;
+        fx[i] += (p.x / curR) * radialErr * kShell;
+        fy[i] += (p.y / curR) * radialErr * kShell;
+        fz[i] += (p.targetZ - p.z) * (p.isIsolated ? 0.08 : 0.015);
       }
 
       const damping = 0.22 * (1 - iter / 28);
@@ -986,8 +1126,15 @@ export function computeTerritoryNodeOffsets(
       const rows = Math.max(1, Math.ceil(items.length / cols));
       const halfSpanX = ((cols - 1) * stepX) * 0.5;
       const halfSpanY = ((rows - 1) * stepY) * 0.5;
-      const shearX = Math.round((layerOrderIdx % 2) * 44 * spacing.xyScale3d);
-      const shearY = Math.round((layerOrderIdx % 2) * 32 * spacing.xyScale3d);
+      const shearAngle = layerOrderIdx * ((Math.PI * 2) / 3);
+      const shearX =
+        sortedLayers.length <= 1
+          ? 0
+          : Math.round(Math.cos(shearAngle) * 62 * spacing.xyScale3d);
+      const shearY =
+        sortedLayers.length <= 1
+          ? 0
+          : Math.round(Math.sin(shearAngle) * 48 * spacing.xyScale3d);
 
       items.forEach((item, idxInLayer) => {
         const col = idxInLayer % cols;
@@ -1099,7 +1246,11 @@ export function computeTerritoryNodeOffsets(
       });
 
       rowSlice.forEach((item, colIdx) => {
-        const staggerY = (colIdx % 2) * (is3d ? 18 : 14);
+        const staggerY =
+          (colIdx % 2) *
+          (is3d
+            ? Math.round(18 * spacing.xyScale3d)
+            : Math.round(14 * Math.min(2.0, spacing.gapScale2d)));
         const dz = resolveNodeLayerAltitudeZ(item.n, rowIdx + colIdx, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
@@ -1115,8 +1266,10 @@ export function computeTerritoryNodeOffsets(
     }
   }
 
-  // 4. Local Transpose & Slot-Swap Crossing/Occlusion Minimization Pass (for DAG columns, Time columns, Radial arcs, and Matrix rows)
-  if (intraEdges.length > 0 && placedCoords.length >= 3) {
+  const isVolumetricAlgo = isVolumetric3DLayoutAlgo(algo);
+
+  // 4. Local Transpose & Slot-Swap Crossing/Occlusion Minimization Pass (for planar DAG columns, Time columns, Radial arcs, and Matrix rows)
+  if (!isVolumetricAlgo && intraEdges.length > 0 && placedCoords.length >= 3) {
     const coordByCleanId = new Map<string, { dx: number; dy: number }>();
     for (const c of placedCoords) {
       coordByCleanId.set(c.cleanId, { dx: c.dx, dy: c.dy });
@@ -1169,7 +1322,10 @@ export function computeTerritoryNodeOffsets(
     // 5. Skip-Layer Corridor Nudge: if a long edge still passes directly over an intermediate node,
     // test nudging that intermediate node vertically out of the edge's line of sight
     if (bestEval.occlusions > 0) {
-      const nudgeCandidates = is3d ? [-74, 74] : [-58, 58];
+      const nudgeAmp = is3d
+        ? Math.round(74 * spacing.xyScale3d)
+        : Math.round(58 * Math.min(2.2, spacing.gapScale2d));
+      const nudgeCandidates = [-nudgeAmp, nudgeAmp];
       for (const item of placedCoords) {
         const origDy = item.dy;
         for (const deltaY of nudgeCandidates) {
@@ -1197,7 +1353,21 @@ export function computeTerritoryNodeOffsets(
   }
 
   // Final deterministic separation pass so zero nodes ever overlap in any layout
-  enforceMinNodeSeparation(placedCoords, minGapX, minGapY, baseStartX, baseStartY);
+  enforceMinNodeSeparation(
+    placedCoords,
+    minGapX,
+    minGapY,
+    baseStartX,
+    baseStartY,
+    isVolumetricAlgo
+      ? {
+          volumetric3d: true,
+          minGapZ: Math.round(104 * spacing.zScale3d),
+          minSightlineXY: Math.round(64 * spacing.xyScale3d),
+          minDist3d: Math.round(172 * spacing.xyScale3d),
+        }
+      : undefined,
+  );
 
   for (const c of placedCoords) {
     result.set(c.key, { dx: c.dx, dy: c.dy, dz: c.dz });

@@ -56,6 +56,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "activeLayoutAlgo",
     "activeEdgeIntensity",
     "activeTerritoryPadding",
+    "hasPendingLayoutLerp",
     "customNodePosMap",
     "customTerritoryOffsetMap",
     "cameraMotionEnergy",

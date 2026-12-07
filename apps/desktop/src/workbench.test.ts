@@ -2625,6 +2625,181 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(volWideSpan.spanX > volCompactSpan.spanX * 1.4, "3D volumetric XY scales substantially from compact to wide");
   assert.ok(volWideSpan.spanZ > volCompactSpan.spanZ * 1.4, "3D volumetric Z scales substantially from compact to wide");
 
+  // Multi-territory zero-overlap, isolated-node participation & monotonic intra-territory spacing audit
+  // across 2D, 2.5D, and 3D volumetric × all 4 semantic layouts × all 4 spacing presets (with mixed
+  // connected + isolated nodes, all-isolated territory, single-node territory, multiple principles, and what-if swimlane)
+  const multiIsoFiles = [
+    { id: "case-mixed", rel_path: "cases/case-mixed.md", title: "Mixed DAG + Isolated", kind: "case" as const, node_count: 8 },
+    { id: "case-all-iso", rel_path: "cases/case-all-iso.md", title: "All Isolated Pool", kind: "case" as const, node_count: 6 },
+    { id: "case-single-1", rel_path: "cases/case-single-1.md", title: "Single Node 1", kind: "case" as const, node_count: 1 },
+    { id: "case-single-2", rel_path: "cases/case-single-2.md", title: "Single Node 2", kind: "case" as const, node_count: 1 },
+    { id: "case-chain-2", rel_path: "cases/case-chain-2.md", title: "Second Case Chain", kind: "case" as const, node_count: 5 },
+    { id: "princ-core", rel_path: "principles/princ-core.md", title: "Core Principles", kind: "principle" as const, node_count: 3 },
+    { id: "princ-ops", rel_path: "principles/princ-ops.md", title: "Ops Principles", kind: "principle" as const, node_count: 2 },
+  ];
+  const multiIsoNodes = [
+    makeNode("mi-1", "case-mixed", "fact", 1, 0),
+    makeNode("mi-2", "case-mixed", "note", 2, 1),
+    makeNode("mi-3", "case-mixed", "decision", 4, 2),
+    makeNode("mi-4", "case-mixed", "outcome", 5, 3),
+    makeNode("mi-iso-1", "case-mixed", "note", 2, 4),
+    makeNode("mi-iso-2", "case-mixed", "idea", 2, 5),
+    makeNode("mi-iso-3", "case-mixed", "fact", 1, 6),
+    { ...makeNode("mi-wi-1", "case-mixed", "decision", 4, 7), branch_id: "what-if/alt" },
+    makeNode("ai-1", "case-all-iso", "fact", 1, 0),
+    makeNode("ai-2", "case-all-iso", "note", 2, 1),
+    makeNode("ai-3", "case-all-iso", "option", 3, 2),
+    makeNode("ai-4", "case-all-iso", "decision", 4, 3),
+    makeNode("ai-5", "case-all-iso", "outcome", 5, 4),
+    makeNode("ai-6", "case-all-iso", "goal", 6, 5),
+    makeNode("sg-1", "case-single-1", "idea", 2, 0),
+    makeNode("sg-2", "case-single-2", "fact", 1, 0),
+    makeNode("c2-1", "case-chain-2", "fact", 1, 0),
+    makeNode("c2-2", "case-chain-2", "note", 2, 1),
+    makeNode("c2-3", "case-chain-2", "decision", 4, 2),
+    makeNode("c2-4", "case-chain-2", "outcome", 5, 3),
+    makeNode("c2-iso", "case-chain-2", "idea", 2, 4),
+    { ...makeNode("pr-1", "princ-core", "principle", 6, 0), tier: "principle" as const },
+    { ...makeNode("pr-2", "princ-core", "principle", 6, 1), tier: "principle" as const },
+    // Verify `isPrincipleTierNode` parity when a principle-tier node's `case_id` (`principles_set`) differs from filename stem
+    { ...makeNode("pr-3", "unmatched-princ-id", "principle", 6, 2), tier: "principle" as const, class: "principle" as const },
+    { ...makeNode("pr-4", "princ-ops", "principle", 6, 0), tier: "principle" as const },
+    { ...makeNode("pr-5", "princ-ops", "principle", 6, 1), tier: "principle" as const },
+  ];
+  const mkMultiEdge = (s: string, t: string, branch = "main") => ({
+    source_id: `#${s}`,
+    target_id: `#${t}`,
+    branch_id: branch,
+    polarity: "positive",
+    relation: "causes",
+    curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+  });
+  const multiIsoEdges = [
+    mkMultiEdge("mi-1", "mi-2"),
+    mkMultiEdge("mi-2", "mi-3"),
+    mkMultiEdge("mi-3", "mi-4"),
+    mkMultiEdge("mi-2", "mi-wi-1", "what-if/alt"),
+    mkMultiEdge("c2-1", "c2-2"),
+    mkMultiEdge("c2-2", "c2-3"),
+    mkMultiEdge("c2-3", "c2-4"),
+  ];
+  for (const spaceCfg of [
+    { label: "2d", mode: "2d" as const, volumetric: false },
+    { label: "2.5d", mode: "3d" as const, volumetric: false },
+    { label: "3d", mode: "3d" as const, volumetric: true },
+  ]) {
+    for (const algo of allAlgos) {
+      const avgAllIsoNN: number[] = [];
+      const avgMixedIsoNN: number[] = [];
+      for (const preset of LAYOUT_SPACING_PRESETS) {
+        const res = computeProjectSpatialLayout({
+          mode: spaceCfg.mode,
+          algo,
+          volumetric: spaceCfg.volumetric,
+          vaultFiles: multiIsoFiles,
+          sceneNodes: multiIsoNodes,
+          sceneEdges: multiIsoEdges,
+          paddingPreset: preset,
+          includeAllWhatIfBranches: true,
+          projectId: `proj-multi-iso-${spaceCfg.label}-${algo}-${preset}`,
+        });
+        // 1. Every single node (including isolated & principle-class nodes) receives a canonical offset
+        for (const n of multiIsoNodes) {
+          const off = res.nodeOffsets.get(`${n.node_id.replace(/^#/, "")}::${n.branch_id}`);
+          assert.ok(off, `Missing offset for ${n.node_id} in ${spaceCfg.label} ${algo} ${preset}`);
+        }
+        // 2. Zero canonical territory AABB overlaps across all 7 territories
+        const terrBoxes = Array.from(res.territories.entries()).map(([tid, tinfo]) => {
+          const b = res.territoryBounds.get(tid)!;
+          return {
+            tid,
+            minX: tinfo.originX + b.localMinX,
+            maxX: tinfo.originX + b.localMaxX,
+            minY: tinfo.originY + b.localMinY,
+            maxY: tinfo.originY + b.localMaxY,
+          };
+        });
+        for (let i = 0; i < terrBoxes.length; i++) {
+          for (let j = i + 1; j < terrBoxes.length; j++) {
+            const a = terrBoxes[i]!;
+            const b = terrBoxes[j]!;
+            const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+            const oy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+            assert.equal(
+              ox > 0 && oy > 0,
+              false,
+              `Territory overlap in ${spaceCfg.label} ${algo} ${preset}: ${a.tid} vs ${b.tid} (${ox}x${oy})`,
+            );
+          }
+        }
+        // 3. Measure intra-territory nearest-neighbor distance for all-isolated territory & isolated nodes in mixed territory
+        const nnMean = (ids: string[], poolIds: string[]) => {
+          let sum = 0;
+          for (const id of ids) {
+            const p = res.nodeOffsets.get(`${id}::main`)!;
+            let best = Infinity;
+            for (const qId of poolIds) {
+              if (qId === id) continue;
+              const q = res.nodeOffsets.get(`${qId}::main`)!;
+              const d = spaceCfg.volumetric
+                ? Math.hypot(p.dx - q.dx, p.dy - q.dy, (p.dz ?? 0) - (q.dz ?? 0))
+                : Math.hypot(p.dx - q.dx, p.dy - q.dy);
+              if (d < best) best = d;
+            }
+            sum += best;
+          }
+          return sum / ids.length;
+        };
+        const allIsoIds = ["ai-1", "ai-2", "ai-3", "ai-4", "ai-5", "ai-6"];
+        const mixedPool = ["mi-1", "mi-2", "mi-3", "mi-4", "mi-iso-1", "mi-iso-2", "mi-iso-3"];
+        avgAllIsoNN.push(nnMean(allIsoIds, allIsoIds));
+        avgMixedIsoNN.push(nnMean(["mi-iso-1", "mi-iso-2", "mi-iso-3"], mixedPool));
+      }
+      for (let k = 1; k < LAYOUT_SPACING_PRESETS.length; k++) {
+        assert.ok(
+          avgAllIsoNN[k]! > avgAllIsoNN[k - 1]!,
+          `All-isolated territory NN must strictly grow from ${LAYOUT_SPACING_PRESETS[k - 1]} to ${LAYOUT_SPACING_PRESETS[k]} in ${spaceCfg.label} ${algo} (${avgAllIsoNN[k - 1]!.toFixed(1)} -> ${avgAllIsoNN[k]!.toFixed(1)})`,
+        );
+        assert.ok(
+          avgMixedIsoNN[k]! > avgMixedIsoNN[k - 1]!,
+          `Mixed-territory isolated nodes NN must strictly grow from ${LAYOUT_SPACING_PRESETS[k - 1]} to ${LAYOUT_SPACING_PRESETS[k]} in ${spaceCfg.label} ${algo} (${avgMixedIsoNN[k - 1]!.toFixed(1)} -> ${avgMixedIsoNN[k]!.toFixed(1)})`,
+        );
+      }
+    }
+  }
+  // Dense 40-node territory in `2d radial_hub compact` must still converge with zero 228x82 card overlaps
+  const denseRadialFile = [
+    { id: "dense-rad", rel_path: "cases/dense-rad.md", title: "Dense 40", kind: "case" as const, node_count: 40 },
+  ];
+  const denseRadialNodes = Array.from({ length: 40 }, (_, i) =>
+    makeNode(`dr-${i + 1}`, "dense-rad", i % 2 === 0 ? "fact" : "decision", (i % 5) + 1, i),
+  );
+  const denseRadialEdges = Array.from({ length: 39 }, (_, i) =>
+    mkMultiEdge(`dr-${i + 1}`, `dr-${i + 2}`),
+  );
+  const denseRadialRes = computeProjectSpatialLayout({
+    mode: "2d",
+    algo: "radial_hub",
+    vaultFiles: denseRadialFile,
+    sceneNodes: denseRadialNodes,
+    sceneEdges: denseRadialEdges,
+    paddingPreset: "compact",
+    projectId: "proj-dense-radial-40",
+  });
+  const denseCoords = denseRadialNodes.map((n) => denseRadialRes.nodeOffsets.get(`${n.node_id.replace(/^#/, "")}::main`)!);
+  for (let i = 0; i < denseCoords.length; i++) {
+    for (let j = i + 1; j < denseCoords.length; j++) {
+      assert.equal(
+        Math.abs(denseCoords[i]!.dx - denseCoords[j]!.dx) < 228 &&
+          Math.abs(denseCoords[i]!.dy - denseCoords[j]!.dy) < 82,
+        false,
+        `Dense 40-node 2D radial_hub compact must have zero card overlap (${i} vs ${j})`,
+      );
+    }
+  }
+
   // (i) Orthogonal 3-Space Cycle (`cycleViewPresetOrMode`: 2D -> 2.5D -> 3D) & Compact Angle Presets:
   //     - Clicking the view trigger cycles cleanly across the 3 orthogonal spaces while remembering the user's
   //       preferred camera angle per space; all 8 camera presets remain accessible in `#view-mode-droplist-menu`.

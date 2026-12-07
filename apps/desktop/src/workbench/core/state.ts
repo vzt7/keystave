@@ -178,6 +178,8 @@ export class WorkbenchState {
   activeLayoutAlgo: LayoutAlgorithmId = "dag_layered";
   activeEdgeIntensity: EdgeIntensityMode = "focus_reactive";
   activeTerritoryPadding: TerritoryPaddingMode = "standard";
+  /** True while any node or territory lerp is still settling toward a new layout/spacing target. */
+  hasPendingLayoutLerp = false;
   customNodePosMap = new Map<string, { wx: number; wy: number; wz?: number }>();
   customTerritoryOffsetMap = new Map<string, { dx: number; dy: number; dz?: number }>();
 

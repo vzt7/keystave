@@ -4,6 +4,7 @@ import {
   COMPOSER_FOCUSED_MIN_PX,
   COMPOSER_MAX_PX,
   COMPOSER_MIN_PX,
+  classifyAgentQuickFocusKey,
   composerShouldExpand,
   composerTargetHeight,
 } from "./agentComposerModel.ts";
@@ -26,4 +27,34 @@ test("a draft keeps the composer open after blur; an empty or blank box folds", 
   assert.equal(composerShouldExpand(false, "draft"), true);
   assert.equal(composerShouldExpand(false, ""), false);
   assert.equal(composerShouldExpand(false, "  \n "), false);
+});
+
+test("classifyAgentQuickFocusKey handles plain Enter and / without hijacking inputs, modifiers, or buttons", () => {
+  const base = {
+    inEditableTarget: false,
+    inInteractiveControl: false,
+  };
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "Enter" }), "focus");
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "Enter", shiftKey: true }), null);
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "Enter", metaKey: true }), null);
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "Enter", isComposing: true }), null);
+  assert.equal(
+    classifyAgentQuickFocusKey({ ...base, key: "Enter", inInteractiveControl: true }),
+    null,
+    "Enter on a focused button/link/summary must keep native activation",
+  );
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "/" }), "slash");
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "、", code: "Slash" }), "slash");
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "?", code: "Slash", shiftKey: true }), null);
+  assert.equal(
+    classifyAgentQuickFocusKey({ ...base, key: "/", inInteractiveControl: true }),
+    "slash",
+    "/ on a non-editable button can still jump into composer",
+  );
+  assert.equal(
+    classifyAgentQuickFocusKey({ ...base, key: "/", inEditableTarget: true }),
+    null,
+    "never hijack editable inputs",
+  );
+  assert.equal(classifyAgentQuickFocusKey({ ...base, key: "a" }), null);
 });

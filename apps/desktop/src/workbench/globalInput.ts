@@ -1,6 +1,10 @@
 // Document-level input: outside-click dismissal and global keyboard shortcuts.
 import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent/agentConversations.ts";
-import { toggleAgentPanel } from "./agent/agentPanel.ts";
+import {
+  toggleAgentPanel,
+  tryFocusAgentComposerOnKey,
+  wireAgentAreaFocusTracking,
+} from "./agent/agentPanel.ts";
 import { renderAgentContextBar } from "./agent/agentRender.ts";
 import {
   closeProjectRulesConfirmPopover,
@@ -124,6 +128,7 @@ export function wireOutsideClickDismissal(): void {
 
 /** Global keyboard shortcuts: plugin shortcuts, Cmd+K / Cmd+J, Cmd+\, Cmd+=/-/0 (zoom & fit) and layered Esc. */
 export function wireGlobalShortcuts(): void {
+  wireAgentAreaFocusTracking();
   const canvasHelpBtn = document.getElementById("canvas-help-btn");
   const canvasHelpPopover = document.getElementById("canvas-help-popover");
   window.addEventListener("keydown", (ev) => {
@@ -206,6 +211,8 @@ export function wireGlobalShortcuts(): void {
       } else {
         stepTimelineBy(ev.key === "ArrowLeft" ? -1 : 1, ev.shiftKey, false);
       }
+    } else if (!isAgentConversationMenuOpen() && tryFocusAgentComposerOnKey(ev)) {
+      return;
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
       if (wb.systemTrayUiState.trayMenuOpen) {

@@ -39,6 +39,7 @@ import {
   toggleAgentFollowCanvas,
 } from "./agentFeedActions.ts";
 import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./agentRender.ts";
+import { wireAgentAreaFocusTracking } from "./agentPanel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
   refreshAgentEnvironmentProbe,
@@ -124,6 +125,7 @@ export function initAgentPanelInteractions() {
   // Dual-Track Launchpad (`#agent-byok-hijack-view`) is React-owned (`AgentLaunchpadIsland.tsx`);
   // only kick off the host environment probe here.
   void refreshAgentEnvironmentProbe();
+  wireAgentAreaFocusTracking();
 
   // Conversations (`#agent-conversation-bar`): a new one from the bar or the menu; the menu
   // lists, switches and deletes.

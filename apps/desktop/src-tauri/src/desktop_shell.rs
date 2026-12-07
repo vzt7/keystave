@@ -406,38 +406,83 @@ fn ipc_reply(snapshot: Value, answer: Option<&Value>, error: Option<String>) -> 
 enum RelayEvent {
     /// One SSE `data:` payload from the provider.
     Data { data: String },
-    /// Nothing follows. Sent after the last `Data`, because the command's own reply can reach the
-    /// webview before the channel has drained.
-    End,
+    /// Final HTTP status and optional non-streamed body, sent after the last `Data`.
+    Done { outcome: StreamOutcome },
+    /// Config or transport failure from the background relay worker.
+    Error { message: String },
 }
 
-/// Relays a BYOK LLM request through the host so the stored API key never enters the webview,
-/// streaming each SSE event to `on_event`. Error responses and non-streamed answers come back whole.
+/// Ensures an in-flight `request_id` is always unregistered and the webview always receives a
+/// terminal channel event, even if the blocking worker panics.
+struct RelayWorkerGuard {
+    streams: Arc<RelayStreams>,
+    request_id: String,
+    on_event: Channel<RelayEvent>,
+    finished: bool,
+}
+
+impl RelayWorkerGuard {
+    fn send_data(&self, data: String) -> bool {
+        self.on_event.send(RelayEvent::Data { data }).is_ok()
+    }
+
+    fn finish_with(mut self, event: RelayEvent) {
+        self.streams.finish(&self.request_id);
+        self.finished = true;
+        let _ = self.on_event.send(event);
+    }
+}
+
+impl Drop for RelayWorkerGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.streams.finish(&self.request_id);
+            let _ = self.on_event.send(RelayEvent::Error {
+                message: "BYOK relay worker terminated unexpectedly".into(),
+            });
+        }
+    }
+}
+
+/// Starts a host-side BYOK LLM relay so the stored API key never enters the webview, returning
+/// immediately while the background worker streams SSE events and the final outcome over `on_event`.
+/// Returning right away keeps the `ipc://` request well below WebView `fetch` timeouts (e.g. macOS
+/// WKWebView's 60 s default), preventing Tauri's `postMessage` fallback from replaying an in-flight
+/// `request_id` (PIT-48).
 #[tauri::command]
-async fn byok_proxy_stream(
+fn byok_proxy_stream(
     state: State<'_, ShellState>,
     api: String,
     body: Value,
     request_id: String,
     on_event: Channel<RelayEvent>,
-) -> Result<StreamOutcome, String> {
+) -> Result<(), String> {
     let api = LlmApi::parse(&api).ok_or_else(|| format!("unsupported LLM api '{api}'"))?;
     let streams = Arc::clone(&state.relay_streams);
     let cancelled = streams.begin(&request_id).map_err(|e| e.to_string())?;
     let bridge = Arc::clone(&state.bridge);
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let config = bridge.with_controller(|wb| Ok(wb.effective_router_config()))?;
-        let outcome = byok_proxy::relay_stream(&config, api, &body, &cancelled, |data| {
-            on_event.send(RelayEvent::Data { data }).is_ok()
-        });
-        let _ = on_event.send(RelayEvent::End);
-        outcome
-    })
-    .await;
-    streams.finish(&request_id);
-    outcome
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = RelayWorkerGuard {
+            streams,
+            request_id,
+            on_event,
+            finished: false,
+        };
+        let result = bridge
+            .with_controller(|wb| Ok(wb.effective_router_config()))
+            .and_then(|config| {
+                byok_proxy::relay_stream(&config, api, &body, &cancelled, |data| {
+                    guard.send_data(data)
+                })
+            });
+        match result {
+            Ok(outcome) => guard.finish_with(RelayEvent::Done { outcome }),
+            Err(err) => guard.finish_with(RelayEvent::Error {
+                message: format!("{err:#}"),
+            }),
+        }
+    });
+    Ok(())
 }
 
 /// Opens the native OS folder picker so the user can choose an existing or newly created folder
@@ -1801,5 +1846,249 @@ mod tests {
             wrong_proj.is_err(),
             "saving project plugin state for a non-active project must fail"
         );
+    }
+
+    /// Guard for PIT-48: `byok_proxy_stream` must return immediately after spawning the background
+    /// worker (never holding the `ipc://` fetch open across slow LLM responses) and deliver all
+    /// SSE chunks plus the terminal `done` / `error` event through `onEvent`.
+    #[test]
+    fn byok_proxy_stream_returns_immediately_and_delivers_events_via_channel() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        use tauri::ipc::InvokeResponseBody;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home_dir = tmp.path().join("home");
+        let vault_dir = tmp.path().join("vault");
+        std::fs::create_dir_all(&home_dir).expect("home");
+        std::fs::create_dir_all(&vault_dir).expect("vault");
+
+        let (chan_tx, chan_rx) = mpsc::channel::<Value>();
+        let bridge = Arc::new(
+            TauriHostBridge::open_workspace(home_dir, Some(&vault_dir), 320, 240).expect("bridge"),
+        );
+        let app = mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .channel_interceptor(move |_webview, callback, _index, body| {
+                if callback.0 != 77 {
+                    return false;
+                }
+                if let InvokeResponseBody::Json(raw) = body {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+                        let _ = chan_tx.send(parsed);
+                    }
+                }
+                true
+            })
+            .manage(ShellState {
+                bridge,
+                mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".into(),
+                mcp_http_token: "ks_test".into(),
+                tray_refresh_pending: AtomicBool::new(true),
+                last_tray_model: Mutex::new(None),
+                relay_streams: Arc::default(),
+                updater_slot: Arc::default(),
+                allow_exit: Arc::new(AtomicBool::new(false)),
+                app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
+            })
+            .invoke_handler(tauri::generate_handler![
+                dispatch_ipc,
+                byok_proxy_stream,
+                byok_proxy_cancel,
+            ])
+            .build(tauri::generate_context!(test = true))
+            .expect("mock app");
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .expect("main window");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let (accepted_tx, accepted_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut chunk).expect("read");
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf);
+                if let Some(idx) = text.find("\r\n\r\n") {
+                    let lower = text.to_ascii_lowercase();
+                    let len = lower
+                        .split("content-length:")
+                        .nth(1)
+                        .and_then(|rest| rest.split("\r\n").next())
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if buf.len() >= idx + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let _ = accepted_tx.send(());
+            // Hold the HTTP response until the test confirms `byok_proxy_stream` already returned.
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("release");
+            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",
+                sse.len()
+            )
+            .expect("write");
+        });
+
+        get_ipc_response(
+            &main,
+            invoke(
+                "dispatch_ipc",
+                json!({
+                    "command": "configure_byok_provider",
+                    "payload": {
+                        "scope": "global",
+                        "enabled": true,
+                        "provider": "openai-compatible",
+                        "model": "gpt-test",
+                        "base_url": format!("http://127.0.0.1:{port}/v1"),
+                        "api_key": "sk-test-relay"
+                    }
+                }),
+            ),
+        )
+        .expect("configure BYOK");
+
+        // Must return immediately while the upstream server is still blocked on `release_rx`.
+        get_ipc_response(
+            &main,
+            invoke(
+                "byok_proxy_stream",
+                json!({
+                    "api": "openai_chat",
+                    "body": { "model": "gpt-test", "stream": true },
+                    "requestId": "llm-immediate-1",
+                    "onEvent": "__CHANNEL__:77"
+                }),
+            ),
+        )
+        .expect("byok_proxy_stream returns immediately");
+
+        accepted_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker connected while command already returned");
+
+        // A duplicate requestId while the worker is still active is refused.
+        let dup = get_ipc_response(
+            &main,
+            invoke(
+                "byok_proxy_stream",
+                json!({
+                    "api": "openai_chat",
+                    "body": { "model": "gpt-test", "stream": true },
+                    "requestId": "llm-immediate-1",
+                    "onEvent": "__CHANNEL__:77"
+                }),
+            ),
+        )
+        .expect_err("duplicate in-flight requestId refused");
+        assert!(dup.to_string().contains("is already streaming"), "{dup}");
+
+        release_tx.send(()).expect("release server");
+        let ev1 = chan_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("first data event");
+        let ev2 = chan_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("done sentinel data event");
+        let ev3 = chan_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("terminal done event");
+        assert_eq!(ev1["kind"], "data");
+        assert_eq!(
+            ev1["data"],
+            "{\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}"
+        );
+        assert_eq!(ev2, json!({ "kind": "data", "data": "[DONE]" }));
+        assert_eq!(
+            ev3,
+            json!({ "kind": "done", "outcome": { "status": 200, "body": null } })
+        );
+        server.join().expect("server thread");
+
+        let still_active = get_ipc_response(
+            &main,
+            invoke(
+                "byok_proxy_cancel",
+                json!({ "requestId": "llm-immediate-1" }),
+            ),
+        )
+        .expect("cancel after done")
+        .deserialize::<bool>()
+        .expect("bool");
+        assert!(
+            !still_active,
+            "finished stream must be unregistered before done"
+        );
+
+        // Worker-side config/transport errors arrive over `onEvent` as `kind: "error"` and clean up.
+        get_ipc_response(
+            &main,
+            invoke(
+                "dispatch_ipc",
+                json!({
+                    "command": "configure_byok_provider",
+                    "payload": {
+                        "scope": "global",
+                        "enabled": false,
+                        "provider": "openai-compatible",
+                        "model": "gpt-test",
+                        "base_url": format!("http://127.0.0.1:{port}/v1")
+                    }
+                }),
+            ),
+        )
+        .expect("disable BYOK");
+
+        get_ipc_response(
+            &main,
+            invoke(
+                "byok_proxy_stream",
+                json!({
+                    "api": "openai_chat",
+                    "body": { "model": "gpt-test", "stream": true },
+                    "requestId": "llm-disabled-1",
+                    "onEvent": "__CHANNEL__:77"
+                }),
+            ),
+        )
+        .expect("byok_proxy_stream returns Ok before worker reports error");
+        let err_ev = chan_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("error event");
+        assert_eq!(err_ev["kind"], "error");
+        assert!(
+            err_ev["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("disabled")),
+            "{err_ev}"
+        );
+        let still_active_err = get_ipc_response(
+            &main,
+            invoke(
+                "byok_proxy_cancel",
+                json!({ "requestId": "llm-disabled-1" }),
+            ),
+        )
+        .expect("cancel after error")
+        .deserialize::<bool>()
+        .expect("bool");
+        assert!(!still_active_err, "failed stream must be unregistered");
     }
 }

@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-48); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-49); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -51,6 +51,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-45 | build | `pnpm dev` or `cargo` fails linking `_anon.*.llvm.*` symbols |
 | PIT-46 | HUD | Dragging timeline, canvas or sliders selects page text |
 | PIT-47 | HUD | Clicking inside a popover or droplist closes its parent dock |
+| PIT-48 | assistant | Long LLM turns fail with "relay request '...' is already streaming" |
 
 ## Build and HUD shell
 
@@ -274,6 +275,11 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Cause**: Inline `style.display = "block"` on `<pi-*>` elements overrode `.ap-msg` flex layout.
 - **Rule**: Style `<pi-*>` custom elements (`piWebUiComponents.ts`) exclusively in `agent.css` ([assistant.md](../modules/assistant.md)).
 - **Guard**: `workbench.test.ts` flex-gap check.
+
+### [PIT-48] Long LLM turns fail with `relay request '<id>' is already streaming`
+- **Cause**: Awaiting the entire LLM stream inside `byok_proxy_stream` left Tauri's `fetch("ipc://localhost/byok_proxy_stream")` without HTTP response headers past macOS `WKWebView`'s ~60 s timeout; WebKit dropped the `WKURLSchemeTask` without cancelling the Rust worker, and Tauri's custom-protocol IPC fallback replayed the exact same `requestId` over `window.ipc.postMessage`, colliding in `RelayStreams::begin`.
+- **Rule**: Return immediately from `byok_proxy_stream` after `streams.begin(&request_id)` and spawning the blocking worker; deliver all SSE chunks and terminal `done` / `error` outcomes over `Channel<RelayEvent>` (`agentRelay.ts`), cleaning up `RelayStreams` via a `Drop` guard (`RelayWorkerGuard`) ([ipc-and-mcp-contracts.md](../standards/ipc-and-mcp-contracts.md), [assistant.md](../modules/assistant.md)).
+- **Guard**: `desktop_shell.rs` `byok_proxy_stream_returns_immediately_and_delivers_events_via_channel`; `agentRelay.test.ts`.
 
 ## Vault writes, dates and MCP
 

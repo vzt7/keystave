@@ -86,7 +86,7 @@ impl LlmApi {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct StreamOutcome {
     pub status: u16,
     /// `None` when the reply streamed; otherwise the whole body (an error, or a provider that
@@ -114,6 +114,9 @@ pub fn relay_stream(
 ) -> Result<StreamOutcome> {
     if !config.enabled {
         bail!("BYOK provider is disabled");
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        bail!("Aborted");
     }
     let url = checked_url(api.endpoint_url(&config.base_url))?;
     let api_key = StructurerRouter::new(config.clone()).resolve_api_key();
@@ -678,6 +681,26 @@ mod tests {
             streams.begin("req-1").is_ok(),
             "a finished id can be reused"
         );
+    }
+
+    #[test]
+    fn relay_stream_aborts_before_connecting_when_already_cancelled() {
+        let cfg = RouterSection {
+            enabled: true,
+            provider: "openai".into(),
+            base_url: "http://127.0.0.1:1/v1".into(),
+            api_key: "sk-test".into(),
+            ..RouterSection::default()
+        };
+        let err = relay_stream(
+            &cfg,
+            LlmApi::OpenAiChat,
+            &json!({ "model": "gpt-test", "stream": true }),
+            &AtomicBool::new(true),
+            |_| panic!("cancelled stream must not emit data"),
+        )
+        .expect_err("pre-cancelled stream must abort");
+        assert_eq!(err.to_string(), "Aborted");
     }
 
     #[test]

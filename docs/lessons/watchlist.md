@@ -1,7 +1,7 @@
 # Engineering Watchlist, Known Limits & Ongoing Trade-Offs
 
 - **Owns**: cross-cutting architectural watchpoints, unguarded invariants, platform quirks, and open design trade-offs
-- **Related**: recurring bug history (`PIT-01..47`): [`pitfalls.md`](pitfalls.md); HUD & React Islands rules: [`frontend-and-canvas.md`](../standards/frontend-and-canvas.md); visual system: [`DESIGN.md`](../../DESIGN.md); canvas engine: [`canvas-engine.md`](../modules/canvas-engine.md); plugin kernel: [`plugin-kernel.md`](../modules/plugin-kernel.md)
+- **Related**: recurring bug history (`PIT-01..48`): [`pitfalls.md`](pitfalls.md); HUD & React Islands rules: [`frontend-and-canvas.md`](../standards/frontend-and-canvas.md); visual system: [`DESIGN.md`](../../DESIGN.md); canvas engine: [`canvas-engine.md`](../modules/canvas-engine.md); plugin kernel: [`plugin-kernel.md`](../modules/plugin-kernel.md)
 
 While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never recur, this watchlist tracks **active constraints, invariants without automated test coverage, and deliberate architectural boundaries** reviewers and agents must keep in mind.
 

@@ -4,6 +4,7 @@ import { dialogStore } from "../core/dialogStore.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
   isBuiltinLayoutAlgo,
+  isLayoutSpacingPreset,
   isTabletop25DViewPreset,
   isVolumetric3DLayoutAlgo,
   isVolumetric3DViewPreset,
@@ -57,6 +58,7 @@ export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedS
     viewMode: wb.activeViewMode,
     viewPreset: wb.activeViewPreset,
     layoutAlgo: wb.activeLayoutAlgo,
+    layoutSpacing: wb.activeTerritoryPadding,
     themeId: wb.SNAP?.active_theme_id || DEFAULT_CANVAS_THEME_ID,
     canvasScope: wb.canvasScope,
   };
@@ -129,6 +131,9 @@ export function applyPersistedCanvasViewportState(
   if (state.canvasScope === "project" || state.canvasScope === "file") {
     wb.canvasScope = state.canvasScope;
   }
+  if (isLayoutSpacingPreset(state.layoutSpacing)) {
+    wb.activeTerritoryPadding = state.layoutSpacing;
+  }
   if (typeof state.themeId === "string" && state.themeId.trim().length > 0) {
     const nextThemeId = state.themeId.trim();
     if (wb.SNAP && wb.SNAP.active_theme_id !== nextThemeId) {
@@ -165,7 +170,10 @@ export function applyPersistedCanvasViewportState(
     allowVolumetricPitch: allowVolPitch,
   });
 
-  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: wb.activeLayoutAlgo });
+  dialogStore.getState().syncSettingsCanvasPrefs({
+    layoutAlgo: wb.activeLayoutAlgo,
+    territoryPadding: wb.activeTerritoryPadding,
+  });
   if (typeof document !== "undefined") {
     const zoomLabel = document.getElementById("canvas-zoom-label");
     if (zoomLabel) {
@@ -223,6 +231,7 @@ export function loadCanvasViewportStateFromStorage(
                 viewMode: v.viewMode === "2d" ? "2d" : "3d",
                 viewPreset: v.viewPreset ?? "3d_iso",
                 layoutAlgo: v.layoutAlgo ?? "dag_layered",
+                layoutSpacing: isLayoutSpacingPreset(v.layoutSpacing) ? v.layoutSpacing : "standard",
                 themeId: typeof v.themeId === "string" ? v.themeId : undefined,
                 canvasScope: v.canvasScope === "file" ? "file" : "project",
               });

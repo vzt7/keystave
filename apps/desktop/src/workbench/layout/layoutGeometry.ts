@@ -1,23 +1,91 @@
-// Layout geometry helpers: padding, segment/card intersection, edge ports, soft splines.
+// Layout geometry helpers: spacing presets, padding, segment/card intersection, edge ports, soft splines.
 import { wb } from "../core/state.ts";
-import type { LayoutAlgorithmId } from "../core/types.ts";
+import type { LayoutAlgorithmId, TerritoryPaddingMode } from "../core/types.ts";
 import type { AdaptiveEdgePortPair2D, PortSide2D } from "./layoutTypes.ts";
+
+export const CARD_WIDTH_2D = 228;
+export const CARD_HEIGHT_2D = 82;
+
+export interface LayoutSpacingProfile {
+  preset: TerritoryPaddingMode;
+  /** Scales the empty corridor between fixed 228x82 cards in 2D (guarantees zero overlap). */
+  gapScale2d: number;
+  /** Scales intra-territory XY step & radial/force distances in 2.5D and 3D. */
+  xyScale3d: number;
+  /** Scales vertical Z altitude stratification in volumetric 3D space. */
+  zScale3d: number;
+  /** Scales inter-territory gaps and orbital/grid spans. */
+  territoryGapScale: number;
+}
+
+const LAYOUT_SPACING_PROFILES: Record<TerritoryPaddingMode, LayoutSpacingProfile> = {
+  compact: {
+    preset: "compact",
+    gapScale2d: 0.62,
+    xyScale3d: 0.78,
+    zScale3d: 0.78,
+    territoryGapScale: 0.78,
+  },
+  standard: {
+    preset: "standard",
+    gapScale2d: 1.0,
+    xyScale3d: 1.0,
+    zScale3d: 1.0,
+    territoryGapScale: 1.0,
+  },
+  spacious: {
+    preset: "spacious",
+    gapScale2d: 1.5,
+    xyScale3d: 1.32,
+    zScale3d: 1.30,
+    territoryGapScale: 1.30,
+  },
+  wide: {
+    preset: "wide",
+    gapScale2d: 2.0,
+    xyScale3d: 1.65,
+    zScale3d: 1.58,
+    territoryGapScale: 1.60,
+  },
+};
+
+export function getLayoutSpacingProfile(
+  preset: TerritoryPaddingMode = wb.activeTerritoryPadding,
+): LayoutSpacingProfile {
+  return LAYOUT_SPACING_PROFILES[preset] ?? LAYOUT_SPACING_PROFILES.standard;
+}
+
+export function scaleLayoutStep2D(
+  baseStep: number,
+  cardSize: number,
+  preset: TerritoryPaddingMode = wb.activeTerritoryPadding,
+): number {
+  const { gapScale2d } = getLayoutSpacingProfile(preset);
+  const baseGap = Math.max(16, baseStep - cardSize);
+  return Math.round(cardSize + baseGap * gapScale2d);
+}
 
 export function getTerritoryPaddingConfig(
   mode: "2d" | "3d",
-  paddingPreset: "compact" | "standard" | "spacious" = wb.activeTerritoryPadding,
+  paddingPreset: TerritoryPaddingMode = wb.activeTerritoryPadding,
 ) {
   if (mode === "2d") {
-    return { padX: 8, padTop: 58, padBottom: 20 };
+    if (paddingPreset === "compact") return { padX: 6, padTop: 52, padBottom: 16 };
+    if (paddingPreset === "standard") return { padX: 10, padTop: 58, padBottom: 20 };
+    if (paddingPreset === "spacious") return { padX: 18, padTop: 66, padBottom: 28 };
+    return { padX: 26, padTop: 74, padBottom: 36 };
   }
-  // Item 5: Balanced boundary clearance for 3D document islands (added to 68px node half-extent)
+  // Balanced boundary clearance for 3D document islands (added to 68px node half-extent)
   if (paddingPreset === "compact") {
-    return { padX: 16, padTop: 72, padBottom: 56 };
+    return { padX: 14, padTop: 68, padBottom: 52 };
   }
   if (paddingPreset === "standard") {
     return { padX: 22, padTop: 82, padBottom: 66 };
   }
-  return { padX: 28, padTop: 92, padBottom: 74 };
+  if (paddingPreset === "spacious") {
+    return { padX: 30, padTop: 94, padBottom: 76 };
+  }
+  return { padX: 40, padTop: 108, padBottom: 88 };
 }
 
 export function segmentsProperlyIntersect2D(

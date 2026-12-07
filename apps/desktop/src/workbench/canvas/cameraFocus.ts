@@ -1,5 +1,6 @@
 // Camera framing: fit, reset, and focus on a territory, node, what-if scenario, timeline slice or entity.
 import { extractEntityNameFromToken } from "../../entityAvatar.ts";
+import { dialogStore } from "../core/dialogStore.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
 import type { WhatIfFocusTarget } from "../../types.ts";
@@ -38,11 +39,16 @@ export function restoreOrFitProjectCanvasViewport(
     return applyPersistedCanvasViewportState(existing);
   }
   wb.lastRestoredViewportProjectId = projectId;
-  // Unvisited projects default to 2.5D Sandbox (`3d_iso` + `dag_layered` + all-documents scope)
+  // Unvisited projects default to 2.5D Sandbox (`3d_iso` + `dag_layered` + `standard` spacing + all-documents scope)
   wb.activeViewMode = "3d";
   wb.activeViewPreset = "3d_iso";
   wb.activeLayoutAlgo = "dag_layered";
+  wb.activeTerritoryPadding = "standard";
   wb.canvasScope = "project";
+  dialogStore.getState().syncSettingsCanvasPrefs({
+    layoutAlgo: wb.activeLayoutAlgo,
+    territoryPadding: wb.activeTerritoryPadding,
+  });
   wb.modeMorph = 1.0;
   wb.volumetric3DMix = 0.0;
   wb.cameraYaw = -0.14;

@@ -8,6 +8,7 @@ import {
   type EdgeCurveLayout,
   type LayoutAlgorithmId,
   type NodeSpatialLayout,
+  type TerritoryPaddingMode,
   type VaultFileEntry,
 } from "../../core/types.ts";
 import { portFanSortCoord, resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
@@ -42,7 +43,7 @@ export interface WorkerLayoutAndRouteJobPayload {
   projectId: string;
   mode: "2d" | "3d";
   algo: LayoutAlgorithmId;
-  paddingPreset: "compact" | "standard" | "spacious";
+  paddingPreset: TerritoryPaddingMode;
   activeBranchId: string;
   includeAllWhatIfBranches: boolean;
   orderedBranchIds: string[];

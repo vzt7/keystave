@@ -174,6 +174,22 @@ test("SettingsDialog opens into #ks-react-portal, switches all 4 tabs, updates w
   });
   expect(wb.activeEdgeIntensity).toBe("full");
 
+  // Update 4-tier Node & Group Spacing via Base UI Select (`疏朗` / `wide`)
+  fireEvent.click(document.getElementById("settings-territory-padding-select")!);
+  const wideSpacingOpt = await waitFor(() => {
+    const items = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    const match = items.find((el) => el.textContent?.includes("疏朗"));
+    if (!match) throw new Error("wide spacing option not found yet");
+    return match;
+  });
+  await act(async () => {
+    fireEvent.pointerDown(wideSpacingOpt);
+    fireEvent.mouseUp(wideSpacingOpt);
+    fireEvent.click(wideSpacingOpt);
+  });
+  expect(wb.activeTerritoryPadding).toBe("wide");
+  expect(dialogStore.getState().settings.territoryPadding).toBe("wide");
+
   // Stacking: opening ActionConfirmDialog while SettingsDialog is open keeps SettingsDialog alive when confirm cancels
   act(() => {
     openActionConfirmModal({

@@ -8,9 +8,10 @@ import {
   type LayoutAlgorithmId,
   type NodeSpatialLayout,
   resolveEffectiveLayoutSolverAlgo,
+  type TerritoryPaddingMode,
   type VaultFileEntry,
 } from "../core/types.ts";
-import { getTerritoryPaddingConfig } from "./layoutGeometry.ts";
+import { getLayoutSpacingProfile, getTerritoryPaddingConfig } from "./layoutGeometry.ts";
 import type {
   CanonicalSpatialLayoutCacheEntry,
   ProjectSpatialLayoutResult,
@@ -29,7 +30,7 @@ const animatedTerritoryBoundsMap = new Map<
 function computeTerritoryIntrinsicBounds(
   offsets: Array<{ dx: number; dy: number }>,
   mode: "2d" | "3d",
-  paddingPreset: "compact" | "standard" | "spacious",
+  paddingPreset: TerritoryPaddingMode,
   extraBottom = 0,
 ): TerritoryIntrinsicBounds {
   const padCfg = getTerritoryPaddingConfig(mode, paddingPreset);
@@ -137,7 +138,7 @@ export function computeCanonicalSpatialLayoutCacheKey(params: {
   projectId: string;
   mode: "2d" | "3d";
   algo: LayoutAlgorithmId;
-  paddingPreset: "compact" | "standard" | "spacious";
+  paddingPreset: TerritoryPaddingMode;
   activeBranchId: string;
   includeAllWhatIfBranches: boolean;
 }): string {
@@ -167,7 +168,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
   files: VaultFileEntry[];
   rawSceneNodes: NodeSpatialLayout[];
   rawSceneEdges: EdgeCurveLayout[];
-  paddingPreset: "compact" | "standard" | "spacious";
+  paddingPreset: TerritoryPaddingMode;
   activeBranchId: string;
   includeAllWhatIfBranches: boolean;
   orderedBranchIds?: ReadonlyArray<string>;
@@ -287,6 +288,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
       algo,
       mode,
       orderedBranchIds,
+      paddingPreset,
     );
     for (const [k, pos] of terrNodeMap.entries()) {
       nodeOffsets.set(k, pos);
@@ -304,8 +306,9 @@ export function solveCanonicalSpatialLayoutCore(params: {
 
   // 2. Solve inter-territory origins using actual territory widths & heights
   const is3d = mode === "3d";
-  const interGapX = is3d ? 136 : 104;
-  const interGapY = is3d ? 124 : 92;
+  const spacing = getLayoutSpacingProfile(paddingPreset);
+  const interGapX = Math.round((is3d ? 136 : 104) * spacing.territoryGapScale);
+  const interGapY = Math.round((is3d ? 124 : 92) * spacing.territoryGapScale);
   const placedTerritories: Array<{
     vf: VaultFileEntry;
     id: string;
@@ -607,7 +610,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
         id: pf.id,
         originX: Math.round(ringCenterX + offsetX - (bnd.localMinX + bnd.width * 0.5)),
         originY: Math.round(ringCenterY - (bnd.localMinY + bnd.height * 0.5)),
-        originZ: 180 + idx * 70,
+        originZ: Math.round((180 + idx * 70) * spacing.zScale3d),
         bounds: bnd,
       });
     });
@@ -633,7 +636,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
         id: pf.id,
         originX: Math.round(coreX + shiftX - (bnd.localMinX + bnd.width * 0.5)),
         originY: Math.round(coreY - (bnd.localMinY + bnd.height * 0.5)),
-        originZ: 180 + idx * 80,
+        originZ: Math.round((180 + idx * 80) * spacing.zScale3d),
         bounds: bnd,
       });
     });
@@ -644,15 +647,19 @@ export function solveCanonicalSpatialLayoutCore(params: {
       const u = totalCases <= 1 ? 0 : 1 - (2 * (idx + 0.5)) / totalCases;
       const rSphereXY = Math.sqrt(Math.max(0.22, 1 - u * u * 0.65));
       const theta = idx * goldenAngle;
-      const shellDistX = Math.max(540, bnd.width * 0.85 + interGapX * 1.4) * (1 + Math.floor(idx / 6) * 0.45);
-      const shellDistY = Math.max(420, bnd.height * 0.85 + interGapY * 1.4) * (1 + Math.floor(idx / 6) * 0.45);
+      const shellDistX =
+        Math.max(Math.round(540 * spacing.territoryGapScale), bnd.width * 0.85 + interGapX * 1.4) *
+        (1 + Math.floor(idx / 6) * 0.45);
+      const shellDistY =
+        Math.max(Math.round(420 * spacing.territoryGapScale), bnd.height * 0.85 + interGapY * 1.4) *
+        (1 + Math.floor(idx / 6) * 0.45);
       const cx = totalCases <= 1 && principleFiles.length === 0
         ? coreX
         : coreX + Math.cos(theta) * rSphereXY * shellDistX;
       const cy = totalCases <= 1 && principleFiles.length === 0
         ? coreY
         : coreY + Math.sin(theta) * rSphereXY * shellDistY;
-      const cz = Math.round(u * 320);
+      const cz = Math.round(u * 320 * spacing.zScale3d);
       placedTerritories.push({
         vf,
         id: vf.id,
@@ -694,10 +701,10 @@ export function solveCanonicalSpatialLayoutCore(params: {
       const waveY = Math.round(Math.sin(helixPhase) * (bnd.height * 0.48 + interGapY * 0.6));
       const climbZ =
         vf.kind === "principle"
-          ? 320
+          ? Math.round(320 * spacing.zScale3d)
           : total <= 1
             ? 0
-            : Math.round((idx / (total - 1) - 0.5) * 480 + Math.cos(helixPhase) * 75);
+            : Math.round(((idx / (total - 1) - 0.5) * 480 + Math.cos(helixPhase) * 75) * spacing.zScale3d);
       placedTerritories.push({
         vf,
         id: vf.id,
@@ -750,7 +757,8 @@ export function solveCanonicalSpatialLayoutCore(params: {
       const row = Math.floor(idx / gridCols);
       const bnd = territoryBounds.get(vf.id)!;
       const cellCenterOffsetX = Math.max(0, Math.round((colWidths[col] - bnd.width) * 0.5));
-      const zTier = caseFiles.length <= 1 ? 0 : (((col + row) % 3) - 1) * 140;
+      const zTier =
+        caseFiles.length <= 1 ? 0 : Math.round((((col + row) % 3) - 1) * 140 * spacing.zScale3d);
       placedTerritories.push({
         vf,
         id: vf.id,
@@ -772,7 +780,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
         id: pf.id,
         originX: Math.round(gridCenterX + shiftX - (bnd.localMinX + bnd.width * 0.5)),
         originY: Math.round(gridCenterY - (bnd.localMinY + bnd.height * 0.5)),
-        originZ: 240 + idx * 70,
+        originZ: Math.round((240 + idx * 70) * spacing.zScale3d),
         bounds: bnd,
       });
     });
@@ -872,7 +880,7 @@ export function computeProjectSpatialLayout(options?: {
   vaultFiles?: VaultFileEntry[];
   sceneNodes?: NodeSpatialLayout[];
   sceneEdges?: EdgeCurveLayout[];
-  paddingPreset?: "compact" | "standard" | "spacious";
+  paddingPreset?: TerritoryPaddingMode;
   activeBranchId?: string;
   includeAllWhatIfBranches?: boolean;
   territoryOffsetMap?: Map<string, { dx: number; dy: number; dz?: number }>;

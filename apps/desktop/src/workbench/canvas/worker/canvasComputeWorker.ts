@@ -11,6 +11,7 @@ import {
   type LayoutAlgorithmId,
   type NodeSpatialLayout,
   resolveEffectiveLayoutSolverAlgo,
+  type TerritoryPaddingMode,
   type VaultFileEntry,
 } from "../../core/types.ts";
 import { getOrderedWhatIfBranchIds } from "../../dock/whatIfModel.ts";
@@ -250,7 +251,7 @@ export function scheduleWorkerLayoutAndRoutingSolve(options?: {
   vaultFiles?: VaultFileEntry[];
   sceneNodes?: NodeSpatialLayout[];
   sceneEdges?: EdgeCurveLayout[];
-  paddingPreset?: "compact" | "standard" | "spacious";
+  paddingPreset?: TerritoryPaddingMode;
   activeBranchId?: string;
   includeAllWhatIfBranches?: boolean;
   projectId?: string;

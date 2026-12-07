@@ -1,18 +1,34 @@
 // Node placement inside a territory for every built-in and plugin layout algorithm.
 import { computeWhatIfSwimlaneOffsets } from "../../diffAndWhatIf.ts";
 import { wb } from "../core/state.ts";
-import type { EdgeCurveLayout, LayoutAlgorithmId, NodeSpatialLayout } from "../core/types.ts";
+import type {
+  EdgeCurveLayout,
+  LayoutAlgorithmId,
+  NodeSpatialLayout,
+  TerritoryPaddingMode,
+} from "../core/types.ts";
 import { getOrderedWhatIfBranchIds } from "../dock/whatIfModel.ts";
 import {
   enforceMinNodeSeparation,
   evaluateIntraTerritoryLayoutCost,
   resolveSemanticCausalTier,
 } from "./layoutCost.ts";
+import {
+  CARD_HEIGHT_2D,
+  CARD_WIDTH_2D,
+  getLayoutSpacingProfile,
+  scaleLayoutStep2D,
+} from "./layoutGeometry.ts";
 
 /**
- * Maps a node's layout `rank` (`1..6`) to a vertical 3D world-space altitude `Z` (`-220` .. `+500`).
+ * Maps a node's layout `rank` (`1..6`) to a vertical 3D world-space altitude `Z` (`-220` .. `+500`),
+ * scaled cleanly by the active layout spacing preset's vertical Z spread (`zScale`).
  */
-export function resolveNodeLayerAltitudeZ(n: NodeSpatialLayout, localRank = 0): number {
+export function resolveNodeLayerAltitudeZ(
+  n: NodeSpatialLayout,
+  localRank = 0,
+  zScale = 1.0,
+): number {
   const rawRank =
     Number.isFinite(n.rank) && n.rank >= 1 && n.rank <= 6
       ? Math.round(n.rank)
@@ -27,7 +43,7 @@ export function resolveNodeLayerAltitudeZ(n: NodeSpatialLayout, localRank = 0): 
   };
   const baseZ = baseAltitudes[rawRank] ?? 0;
   const microStep = ((localRank % 3) - 1) * 24;
-  return baseZ + microStep;
+  return Math.round((baseZ + microStep) * zScale);
 }
 
 export function computeTerritoryNodeOffsets(
@@ -36,9 +52,12 @@ export function computeTerritoryNodeOffsets(
   algo: LayoutAlgorithmId,
   mode: "2d" | "3d",
   orderedBranchIds?: ReadonlyArray<string>,
+  paddingPreset: TerritoryPaddingMode = "standard",
 ): Map<string, { dx: number; dy: number; dz?: number }> {
   const result = new Map<string, { dx: number; dy: number; dz?: number }>();
   if (nodesInTerr.length === 0) return result;
+
+  const spacing = getLayoutSpacingProfile(paddingPreset);
 
   // Partition Mainline (`main`) baseline nodes from Counterfactual (`what-if/*`) nodes:
   // - Mainline nodes are solved independently at the top of the territory so toggling branches never shifts mainline layout.
@@ -53,6 +72,7 @@ export function computeTerritoryNodeOffsets(
       algo,
       mode,
       orderedBranchIds,
+      paddingPreset,
     );
     const swimlaneRes = computeWhatIfSwimlaneOffsets({
       mainOffsets,
@@ -60,6 +80,8 @@ export function computeTerritoryNodeOffsets(
       edges: sceneEdges,
       mode,
       orderedBranchIds: orderedBranchIds ?? getOrderedWhatIfBranchIds(),
+      spacingScale2d: spacing.gapScale2d,
+      spacingScale3d: spacing.xyScale3d,
     });
     for (const [k, pos] of mainOffsets.entries()) {
       result.set(k, pos);
@@ -73,8 +95,12 @@ export function computeTerritoryNodeOffsets(
   const is3d = mode === "3d";
   const baseStartX = is3d ? 148 : 38;
   const baseStartY = is3d ? 118 : 58;
-  const minGapX = is3d ? 236 : 272;
-  const minGapY = is3d ? 148 : 112;
+  const minGapX = is3d
+    ? Math.round(236 * spacing.xyScale3d)
+    : scaleLayoutStep2D(272, CARD_WIDTH_2D, paddingPreset);
+  const minGapY = is3d
+    ? Math.round(148 * spacing.xyScale3d)
+    : scaleLayoutStep2D(112, CARD_HEIGHT_2D, paddingPreset);
 
   const nodeKey = (n: NodeSpatialLayout) => `${n.node_id.replace(/^#/, "")}::${n.branch_id}`;
   const cleanIdOf = (n: NodeSpatialLayout) => n.node_id.replace(/^#/, "");
@@ -292,8 +318,12 @@ export function computeTerritoryNodeOffsets(
       }
     }
 
-    const stepX = is3d ? 264 : 286;
-    const stepY = is3d ? 162 : 122;
+    const stepX = is3d
+      ? Math.round(264 * spacing.xyScale3d)
+      : scaleLayoutStep2D(286, CARD_WIDTH_2D, paddingPreset);
+    const stepY = is3d
+      ? Math.round(162 * spacing.xyScale3d)
+      : scaleLayoutStep2D(122, CARD_HEIGHT_2D, paddingPreset);
     const maxRows = Math.max(1, ...finalColumns.map((col) => col.length));
 
     finalColumns.forEach((colItems, colIdx) => {
@@ -302,7 +332,7 @@ export function computeTerritoryNodeOffsets(
       colItems.forEach((item, rowInCol) => {
         const dx = Math.round(baseStartX + colIdx * stepX);
         const dy = Math.round(baseStartY + centerOffY + rowInCol * stepY + staggerY);
-        const dz = resolveNodeLayerAltitudeZ(item.n, colIdx + rowInCol);
+        const dz = resolveNodeLayerAltitudeZ(item.n, colIdx + rowInCol, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -359,15 +389,17 @@ export function computeTerritoryNodeOffsets(
       distinctDateBuckets.size + (undatedItems.length > 0 ? 1 : 0);
 
     if (sorted.length <= 5 && totalDistinctBuckets === sorted.length) {
-      const stepX = is3d ? 256 : 272;
-      const tierStepY = is3d ? 44 : 38;
-      const waveStepY = is3d ? 38 : 34;
+      const stepX = is3d
+        ? Math.round(256 * spacing.xyScale3d)
+        : scaleLayoutStep2D(272, CARD_WIDTH_2D, paddingPreset);
+      const tierStepY = is3d ? Math.round(44 * spacing.xyScale3d) : Math.round(38 * Math.min(1.5, spacing.gapScale2d));
+      const waveStepY = is3d ? Math.round(38 * spacing.xyScale3d) : Math.round(34 * Math.min(1.5, spacing.gapScale2d));
       sorted.forEach((item, rank) => {
         const tier = resolveSemanticCausalTier(item.n);
         const wave = (rank % 2 === 0 ? 0 : 1) * waveStepY + (rank % 3 === 2 ? -18 : 0);
         const dx = Math.round(baseStartX + rank * stepX);
         const dy = Math.round(baseStartY + tier * tierStepY + wave);
-        const dz = Math.round(-160 + rank * 76 + (tier - 1.5) * 42);
+        const dz = Math.round((-160 + rank * 76 + (tier - 1.5) * 42) * spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -434,8 +466,12 @@ export function computeTerritoryNodeOffsets(
         }
       }
 
-      const stepX = is3d ? 256 : 272;
-      const stepY = is3d ? 160 : 128;
+      const stepX = is3d
+        ? Math.round(256 * spacing.xyScale3d)
+        : scaleLayoutStep2D(272, CARD_WIDTH_2D, paddingPreset);
+      const stepY = is3d
+        ? Math.round(160 * spacing.xyScale3d)
+        : scaleLayoutStep2D(128, CARD_HEIGHT_2D, paddingPreset);
       const maxRows = Math.max(1, ...timeColumns.map((c) => c.length));
 
       timeColumns.forEach((colItems, colIdx) => {
@@ -443,7 +479,10 @@ export function computeTerritoryNodeOffsets(
         const staggerY = maxRows === 1 ? (colIdx % 2) * (is3d ? 22 : 18) : 0;
         colItems.forEach((item, rowInCol) => {
           const tier = resolveSemanticCausalTier(item.n);
-          const dz = Math.round(-180 + colIdx * 82 + (rowInCol - (colItems.length - 1) * 0.5) * 48 + tier * 24);
+          const dz = Math.round(
+            (-180 + colIdx * 82 + (rowInCol - (colItems.length - 1) * 0.5) * 48 + tier * 24) *
+              spacing.zScale3d,
+          );
           placedCoords.push({
             key: nodeKey(item.n),
             cleanId: cleanIdOf(item.n),
@@ -597,8 +636,17 @@ export function computeTerritoryNodeOffsets(
           cursor += slice.length;
           const count = slice.length;
 
-          const baseRx = (is3d ? 286 : 324) + (ringIdx - 1) * (is3d ? 262 : 296);
-          const stepY = is3d ? 162 : 128;
+          const baseRx =
+            (is3d
+              ? Math.round(286 * spacing.xyScale3d)
+              : scaleLayoutStep2D(324, CARD_WIDTH_2D, paddingPreset)) +
+            (ringIdx - 1) *
+              (is3d
+                ? Math.round(262 * spacing.xyScale3d)
+                : scaleLayoutStep2D(296, CARD_WIDTH_2D, paddingPreset));
+          const stepY = is3d
+            ? Math.round(162 * spacing.xyScale3d)
+            : scaleLayoutStep2D(128, CARD_HEIGHT_2D, paddingPreset);
           const halfSpan = (count - 1) * 0.5;
 
           slice.forEach((item, idxInArc) => {
@@ -609,9 +657,10 @@ export function computeTerritoryNodeOffsets(
             const dx = sideSign * (baseRx + curvePullX);
             const dy = Math.round((idxInArc - halfSpan) * stepY + staggerY);
             const dz = Math.round(
-              sideSign * (95 + (ringIdx - 1) * 65) +
+              (sideSign * (95 + (ringIdx - 1) * 65) +
                 Math.sin(idxInArc * 1.45 + ringIdx) * 72 +
-                (resolveSemanticCausalTier(item.n) - hubTier) * 44,
+                (resolveSemanticCausalTier(item.n) - hubTier) * 44) *
+                spacing.zScale3d,
             );
             placedCoords.push({
               key: nodeKey(item.n),
@@ -668,24 +717,31 @@ export function computeTerritoryNodeOffsets(
       const items = byLayer.get(layerNum)!;
       const count = items.length;
       const layerPhase = layerNum * 1.18 + layerOrderIdx * 0.45;
-      const ringRadiusX = count <= 1 ? 0 : Math.max(178, count * 68);
-      const ringRadiusY = count <= 1 ? 0 : Math.max(142, count * 54);
+      const ringRadiusX =
+        count <= 1 ? 0 : Math.round(Math.max(178, count * 68) * spacing.xyScale3d);
+      const ringRadiusY =
+        count <= 1 ? 0 : Math.round(Math.max(142, count * 54) * spacing.xyScale3d);
 
       items.forEach((item, idxInLayer) => {
         const angle =
           count <= 1
             ? layerPhase
             : layerPhase + (idxInLayer / count) * Math.PI * 2;
-        const radialShift = count <= 1 ? (layerOrderIdx - (sortedLayers.length - 1) * 0.5) * 64 : 0;
+        const radialShift =
+          count <= 1
+            ? Math.round((layerOrderIdx - (sortedLayers.length - 1) * 0.5) * 64 * spacing.xyScale3d)
+            : 0;
         const dx = Math.round(
           towerCenterX +
             (count <= 1 ? radialShift : Math.cos(angle) * ringRadiusX),
         );
         const dy = Math.round(
           towerCenterY +
-            (count <= 1 ? (layerOrderIdx % 2 === 0 ? -42 : 42) : Math.sin(angle) * ringRadiusY),
+            (count <= 1
+              ? Math.round((layerOrderIdx % 2 === 0 ? -42 : 42) * spacing.xyScale3d)
+              : Math.sin(angle) * ringRadiusY),
         );
-        const dz = resolveNodeLayerAltitudeZ(item.n, idxInLayer);
+        const dz = resolveNodeLayerAltitudeZ(item.n, idxInLayer, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -746,7 +802,7 @@ export function computeTerritoryNodeOffsets(
     sats.forEach((sat, idx) => {
       const sid = cleanIdOf(sat.n);
       const isDirect = hubNeighbors.has(sid);
-      const shellR = isDirect ? 255 : 395;
+      const shellR = Math.round((isDirect ? 255 : 395) * spacing.xyScale3d);
       const u = sats.length <= 1 ? 0 : 1 - (2 * (idx + 0.5)) / sats.length;
       const tierBias = (resolveSemanticCausalTier(sat.n) - 1.5) * 0.28;
       const zNorm = Math.max(-0.92, Math.min(0.92, u * 0.72 + tierBias));
@@ -756,7 +812,7 @@ export function computeTerritoryNodeOffsets(
         item: sat,
         x: Math.cos(theta) * rXY * shellR,
         y: Math.sin(theta) * rXY * shellR * 0.86,
-        z: zNorm * 260,
+        z: zNorm * 260 * spacing.zScale3d,
         pinned: false,
       });
     });
@@ -764,6 +820,10 @@ export function computeTerritoryNodeOffsets(
     // 3D Force-Directed Spring-Electric Relaxation (deterministic)
     const idxByCleanId = new Map<string, number>();
     pts3d.forEach((p, idx) => idxByCleanId.set(cleanIdOf(p.item.n), idx));
+    const galaxyRepulsion = 420000 * spacing.xyScale3d * spacing.xyScale3d;
+    const galaxyIdealLen = Math.round(250 * spacing.xyScale3d);
+    const galaxyStepCapXY = 36 * spacing.xyScale3d;
+    const galaxyStepCapZ = 28 * spacing.zScale3d;
 
     for (let iter = 0; iter < 20 && pts3d.length > 2; iter++) {
       const fx = new Float64Array(pts3d.length);
@@ -778,7 +838,7 @@ export function computeTerritoryNodeOffsets(
           const dz = pts3d[j].z - pts3d[i].z;
           const dSq = dx * dx + dy * dy + dz * dz + 900;
           const d = Math.sqrt(dSq);
-          const rep = 420000 / dSq;
+          const rep = galaxyRepulsion / dSq;
           const rx = (dx / d) * rep;
           const ry = (dy / d) * rep;
           const rz = (dz / d) * rep;
@@ -800,8 +860,7 @@ export function computeTerritoryNodeOffsets(
         const dy = pts3d[ib].y - pts3d[ia].y;
         const dz = pts3d[ib].z - pts3d[ia].z;
         const d = Math.hypot(dx, dy, dz) || 1;
-        const idealLen = 250;
-        const springF = (d - idealLen) * 0.08;
+        const springF = (d - galaxyIdealLen) * 0.08;
         const sx = (dx / d) * springF;
         const sy = (dy / d) * springF;
         const sz = (dz / d) * springF;
@@ -816,9 +875,9 @@ export function computeTerritoryNodeOffsets(
       const damping = 0.22 * (1 - iter / 28);
       for (let i = 1; i < pts3d.length; i++) {
         if (pts3d[i].pinned) continue;
-        pts3d[i].x += Math.max(-36, Math.min(36, fx[i] * damping));
-        pts3d[i].y += Math.max(-36, Math.min(36, fy[i] * damping));
-        pts3d[i].z += Math.max(-28, Math.min(28, fz[i] * damping));
+        pts3d[i].x += Math.max(-galaxyStepCapXY, Math.min(galaxyStepCapXY, fx[i] * damping));
+        pts3d[i].y += Math.max(-galaxyStepCapXY, Math.min(galaxyStepCapXY, fy[i] * damping));
+        pts3d[i].z += Math.max(-galaxyStepCapZ, Math.min(galaxyStepCapZ, fz[i] * damping));
       }
     }
 
@@ -870,11 +929,15 @@ export function computeTerritoryNodeOffsets(
     sorted.forEach((item, rank) => {
       const tier = resolveSemanticCausalTier(item.n);
       const theta = rank * 1.05 + tier * 0.22;
-      const radiusY = 175 + (tier % 2) * 36;
-      const zProgress = total <= 1 ? 0 : (rank / (total - 1) - 0.5) * 440;
-      const dx = Math.round(baseStartX + rank * 218 + Math.cos(theta) * 46);
+      const radiusY = (175 + (tier % 2) * 36) * spacing.xyScale3d;
+      const zProgress = total <= 1 ? 0 : (rank / (total - 1) - 0.5) * 440 * spacing.zScale3d;
+      const dx = Math.round(
+        baseStartX + (rank * 218 + Math.cos(theta) * 46) * spacing.xyScale3d,
+      );
       const dy = Math.round(baseStartY + 190 + Math.sin(theta) * radiusY);
-      const dz = Math.round(zProgress + Math.cos(theta) * 95 + (tier - 1.5) * 32);
+      const dz = Math.round(
+        zProgress + (Math.cos(theta) * 95 + (tier - 1.5) * 32) * spacing.zScale3d,
+      );
       placedCoords.push({
         key: nodeKey(item.n),
         cleanId: cleanIdOf(item.n),
@@ -913,8 +976,8 @@ export function computeTerritoryNodeOffsets(
     });
 
     const sortedLayers = Array.from(byLayer.keys()).sort((a, b) => a - b);
-    const stepX = 252;
-    const stepY = 192;
+    const stepX = Math.round(252 * spacing.xyScale3d);
+    const stepY = Math.round(192 * spacing.xyScale3d);
     const forceTierZ = sortedLayers.length < 3 && nodesInTerr.length >= 3;
 
     sortedLayers.forEach((layerNum, layerOrderIdx) => {
@@ -923,8 +986,8 @@ export function computeTerritoryNodeOffsets(
       const rows = Math.max(1, Math.ceil(items.length / cols));
       const halfSpanX = ((cols - 1) * stepX) * 0.5;
       const halfSpanY = ((rows - 1) * stepY) * 0.5;
-      const shearX = (layerOrderIdx % 2) * 44;
-      const shearY = (layerOrderIdx % 2) * 32;
+      const shearX = Math.round((layerOrderIdx % 2) * 44 * spacing.xyScale3d);
+      const shearY = Math.round((layerOrderIdx % 2) * 32 * spacing.xyScale3d);
 
       items.forEach((item, idxInLayer) => {
         const col = idxInLayer % cols;
@@ -932,8 +995,8 @@ export function computeTerritoryNodeOffsets(
         const dx = Math.round(baseStartX + 260 + col * stepX - halfSpanX + shearX);
         const dy = Math.round(baseStartY + 190 + row * stepY - halfSpanY + shearY);
         const dz = forceTierZ
-          ? ((idxInLayer % 3) - 1) * 165
-          : resolveNodeLayerAltitudeZ(item.n, idxInLayer);
+          ? Math.round(((idxInLayer % 3) - 1) * 165 * spacing.zScale3d)
+          : resolveNodeLayerAltitudeZ(item.n, idxInLayer, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -1011,8 +1074,12 @@ export function computeTerritoryNodeOffsets(
 
     const cols =
       topoWalked.length <= 1 ? 1 : topoWalked.length <= 4 ? 2 : topoWalked.length <= 12 ? 3 : 4;
-    const stepX = is3d ? 256 : 284;
-    const stepY = is3d ? 168 : 138;
+    const stepX = is3d
+      ? Math.round(256 * spacing.xyScale3d)
+      : scaleLayoutStep2D(284, CARD_WIDTH_2D, paddingPreset);
+    const stepY = is3d
+      ? Math.round(168 * spacing.xyScale3d)
+      : scaleLayoutStep2D(138, CARD_HEIGHT_2D, paddingPreset);
 
     for (let rowStart = 0; rowStart < topoWalked.length; rowStart += cols) {
       const rowIdx = Math.floor(rowStart / cols);
@@ -1033,7 +1100,7 @@ export function computeTerritoryNodeOffsets(
 
       rowSlice.forEach((item, colIdx) => {
         const staggerY = (colIdx % 2) * (is3d ? 18 : 14);
-        const dz = resolveNodeLayerAltitudeZ(item.n, rowIdx + colIdx);
+        const dz = resolveNodeLayerAltitudeZ(item.n, rowIdx + colIdx, spacing.zScale3d);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),

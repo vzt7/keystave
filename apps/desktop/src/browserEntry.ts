@@ -381,8 +381,10 @@ export {
 } from "./workbench/core/ipc.ts";
 export { isVolumetric3DSceneActive };
 export {
+  isLayoutSpacingPreset,
   isVolumetric3DLayoutAlgo,
   isVolumetric3DViewPreset,
+  LAYOUT_SPACING_PRESETS,
   normalizeSemanticLayoutAlgo,
   resolveCanvasSpaceMode,
   resolveEffectiveLayoutSolverAlgo,
@@ -462,7 +464,9 @@ export {
 } from "./workbench/editor/sourceCitations.ts";
 export { applyLanguage } from "./workbench/language.ts";
 export {
+  getLayoutSpacingProfile,
   resolveAdaptive2DEdgePorts,
+  scaleLayoutStep2D,
   segmentIntersectsCardBox2D,
 } from "./workbench/layout/layoutGeometry.ts";
 export {
@@ -617,6 +621,7 @@ export {
   cycleSpatialLayoutAlgorithm,
   cycleViewPresetOrMode,
   cycleVisualTheme,
+  setLayoutSpacingPreset,
   setSpatialLayoutAlgorithm,
   VIEW_PRESET_CYCLE_ORDER,
   VIEW_SPACE_CYCLE_ORDER,

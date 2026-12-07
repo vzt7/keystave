@@ -28,7 +28,7 @@ import { applyLanguage } from "../language.ts";
 import { byokSettingsStore } from "../settings/byokSettingsStore.ts";
 import { pluginsSettingsStore } from "../settings/pluginManager.ts";
 import { closeSettingsModal, setActiveSettingsTab } from "../settings/settingsModal.ts";
-import { setSpatialLayoutAlgorithm } from "../toolbar/viewControls.ts";
+import { setLayoutSpacingPreset, setSpatialLayoutAlgorithm } from "../toolbar/viewControls.ts";
 import { SettingsAppUpdateIsland } from "./SettingsAppUpdateIsland.tsx";
 import { SettingsByokIsland } from "./SettingsByokIsland.tsx";
 import { SettingsCanvasThemeIsland } from "./SettingsCanvasThemeIsland.tsx";
@@ -51,9 +51,10 @@ const EDGE_INTENSITY_OPTIONS: ReadonlyArray<{ value: EdgeIntensityMode; labelKey
 ];
 
 const TERRITORY_PADDING_OPTIONS: ReadonlyArray<{ value: TerritoryPaddingMode; labelKey: string }> = [
-  { value: "spacious", labelKey: "settings.padSpacious" },
-  { value: "standard", labelKey: "settings.padStandard" },
   { value: "compact", labelKey: "settings.padCompact" },
+  { value: "standard", labelKey: "settings.padStandard" },
+  { value: "spacious", labelKey: "settings.padSpacious" },
+  { value: "wide", labelKey: "settings.padWide" },
 ];
 
 const SETTINGS_TABS: ReadonlyArray<{ id: SettingsModalTabId; labelKey: string }> = [
@@ -212,11 +213,7 @@ export function SettingsDialog() {
   const handleTerritoryPaddingChange = (val: string | null) => {
     if (!val) return;
     const mode = val as TerritoryPaddingMode;
-    wb.activeTerritoryPadding = mode;
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
-    dialogStore.getState().syncSettingsCanvasPrefs({ territoryPadding: mode });
-    const opt = TERRITORY_PADDING_OPTIONS.find((o) => o.value === mode);
-    showToast(opt ? t(opt.labelKey) : mode, "PADDING");
+    setLayoutSpacingPreset(mode, true);
   };
 
   const handleOpenOnboarding = () => {

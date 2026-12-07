@@ -252,6 +252,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('id="layout-dropdown-wrap"'));
   assert.ok(html.includes('id="layout-cycle-btn"'));
   assert.ok(html.includes('id="layout-droplist-menu"'));
+  assert.ok(html.includes('id="layout-spacing-section"'));
+  assert.ok(html.includes('id="layout-spacing-group"'));
   assert.ok(html.includes('id="theme-dropdown-wrap"'));
   assert.ok(html.includes('id="theme-cycle-btn"'));
   assert.ok(html.includes('id="theme-droplist-menu"'));
@@ -1655,6 +1657,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     compute3DElevatedArchSpline,
     stepEdgeSplineOffsets3D,
     setSpatialLayoutAlgorithm,
+    setLayoutSpacingPreset,
+    LAYOUT_SPACING_PRESETS,
     applyViewPreset,
     cycleViewPresetOrMode,
     VIEW_PRESET_CYCLE_ORDER,
@@ -2455,8 +2459,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     }
   }
 
-  // (h) Canvas Zoom & Position Persistence (`saveCanvasViewportStateToStorage`, `loadCanvasViewportStateFromStorage`, `restoreOrFitProjectCanvasViewport`):
-  //     - Remembers `panX`, `panY`, `zoom`, `cameraYaw`, `cameraPitch`, `viewMode`, `viewPreset`, and `layoutAlgo` per project and restores automatically
+  // (h) Canvas Zoom, Position & Per-Project 4-Tier Node Spacing Persistence (`saveCanvasViewportStateToStorage`, `loadCanvasViewportStateFromStorage`, `restoreOrFitProjectCanvasViewport`, `setLayoutSpacingPreset`):
+  //     - Remembers `panX`, `panY`, `zoom`, `cameraYaw`, `cameraPitch`, `viewMode`, `viewPreset`, `layoutAlgo`, and `layoutSpacing` independently per project
   applyPersistedCanvasViewportState({
     panX: -348.5,
     panY: 192.25,
@@ -2466,6 +2470,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     viewMode: "3d",
     viewPreset: "3d_low",
     layoutAlgo: "radial_hub",
+    layoutSpacing: "wide",
   });
   const savedProjA = saveCanvasViewportStateToStorage("proj-atlas-growth");
   assert.equal(savedProjA.panX, -348.5);
@@ -2476,8 +2481,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(savedProjA.viewMode, "3d");
   assert.equal(savedProjA.viewPreset, "3d_low");
   assert.equal(savedProjA.layoutAlgo, "radial_hub");
+  assert.equal(savedProjA.layoutSpacing, "wide");
 
-  // Switch to another project with its own distinct zoom and pan
+  // Switch to another project with its own distinct zoom, pan, and `compact` spacing
   applyPersistedCanvasViewportState({
     panX: 210,
     panY: -85,
@@ -2487,19 +2493,137 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     viewMode: "2d",
     viewPreset: "2d_workflow",
     layoutAlgo: "dag_layered",
+    layoutSpacing: "compact",
   });
   saveCanvasViewportStateToStorage("proj-orion-lore");
   assert.equal(getCurrentSettledCanvasViewportState().zoom, 0.68);
   assert.equal(getCurrentSettledCanvasViewportState().panX, 210);
+  assert.equal(getCurrentSettledCanvasViewportState().layoutSpacing, "compact");
 
-  // Restoring `proj-atlas-growth` brings back its exact remembered zoom (142%) and position (-348.5, 192.25)
+  // Changing spacing via `setLayoutSpacingPreset` keeps current zoom/pan anchored (no jarring auto-fit)
+  const spacingRes = setLayoutSpacingPreset("spacious", false);
+  assert.equal(spacingRes.activePreset, "spacious");
+  assert.equal(getCurrentSettledCanvasViewportState().zoom, 0.68);
+  assert.equal(getCurrentSettledCanvasViewportState().panX, 210);
+  assert.equal(getCurrentSettledCanvasViewportState().layoutSpacing, "spacious");
+  // Restore `compact` for proj-orion-lore before switching
+  setLayoutSpacingPreset("compact", false);
+  saveCanvasViewportStateToStorage("proj-orion-lore");
+
+  // Restoring `proj-atlas-growth` brings back its exact remembered zoom (142%), position, and `wide` spacing
   const restoredProjA = restoreOrFitProjectCanvasViewport("proj-atlas-growth");
   assert.equal(restoredProjA.panX, -348.5);
   assert.equal(restoredProjA.panY, 192.25);
   assert.equal(restoredProjA.zoom, 1.42);
   assert.equal(restoredProjA.viewPreset, "3d_low");
   assert.equal(restoredProjA.layoutAlgo, "radial_hub");
+  assert.equal(restoredProjA.layoutSpacing, "wide");
   assert.equal(loadCanvasViewportStateFromStorage("proj-orion-lore")?.zoom, 0.68);
+  assert.equal(loadCanvasViewportStateFromStorage("proj-orion-lore")?.layoutSpacing, "compact");
+  // Brand-new unvisited project starts independently at `standard` spacing (never inheriting `wide`/`compact`)
+  const freshProjC = restoreOrFitProjectCanvasViewport("proj-unvisited-spacing-check");
+  assert.equal(freshProjC.layoutSpacing, "standard");
+
+  // Verify 4-tier spacing presets (`compact < standard < spacious < wide`) monotonically widen
+  // node spread in 2D, 2.5D, and 3D volumetric layouts (including Z spread) with zero 2D card overlap
+  assert.deepEqual(LAYOUT_SPACING_PRESETS, ["compact", "standard", "spacious", "wide"]);
+  const droplistSpacingMatches = Array.from(
+    hudHtml.matchAll(/data-layout-spacing="([^"]+)"/g),
+    (m) => m[1],
+  );
+  assert.deepEqual(droplistSpacingMatches, ["compact", "standard", "spacious", "wide"]);
+
+  const measureSpan = (
+    offsets: ReadonlyMap<string, { dx: number; dy: number; dz?: number }>,
+  ) => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const p of offsets.values()) {
+      minX = Math.min(minX, p.dx);
+      maxX = Math.max(maxX, p.dx);
+      minY = Math.min(minY, p.dy);
+      maxY = Math.max(maxY, p.dy);
+      const z = p.dz ?? 0;
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+    }
+    return { spanX: maxX - minX, spanY: maxY - minY, spanZ: maxZ - minZ };
+  };
+  for (const modeCheck of ["2d", "3d"] as const) {
+    const spans: Array<{ spanX: number; spanY: number; spanZ: number }> =
+      LAYOUT_SPACING_PRESETS.map((preset) => {
+      const res = computeProjectSpatialLayout({
+        mode: modeCheck,
+        algo: "dag_layered",
+        vaultFiles: layoutTestFiles,
+        sceneNodes: layoutTestNodes,
+        sceneEdges: layoutTestEdges,
+        paddingPreset: preset,
+        projectId: `proj-spacing-check-${modeCheck}-${preset}`,
+      });
+      if (modeCheck === "2d") {
+        // Zero 228x82 card overlap inside every territory even at `compact`
+        for (const vf of layoutTestFiles) {
+          const cards = layoutTestNodes
+            .filter((n) => n.case_id === vf.id)
+            .map((n) => res.nodeOffsets.get(`${n.node_id.replace(/^#/, "")}::${n.branch_id}`))
+            .filter((p): p is { dx: number; dy: number; dz?: number } => Boolean(p));
+          for (let i = 0; i < cards.length; i++) {
+            for (let j = i + 1; j < cards.length; j++) {
+              const overlapX = Math.abs(cards[i]!.dx - cards[j]!.dx) < 228;
+              const overlapY = Math.abs(cards[i]!.dy - cards[j]!.dy) < 82;
+              assert.equal(
+                overlapX && overlapY,
+                false,
+                `2D ${preset} cards in ${vf.id} must never overlap`,
+              );
+            }
+          }
+        }
+      }
+      return measureSpan(res.nodeOffsets);
+    });
+    for (let i = 1; i < spans.length; i++) {
+      assert.ok(
+        spans[i]!.spanX > spans[i - 1]!.spanX,
+        `${modeCheck} dag_layered spanX must strictly increase from ${LAYOUT_SPACING_PRESETS[i - 1]} to ${LAYOUT_SPACING_PRESETS[i]}`,
+      );
+      if (modeCheck === "3d") {
+        assert.ok(
+          spans[i]!.spanZ > spans[i - 1]!.spanZ,
+          `3D spanZ must strictly increase from ${LAYOUT_SPACING_PRESETS[i - 1]} to ${LAYOUT_SPACING_PRESETS[i]}`,
+        );
+      }
+    }
+  }
+  const volCompact = computeProjectSpatialLayout({
+    mode: "3d",
+    algo: "3d_force_galaxy",
+    volumetric: true,
+    vaultFiles: layoutTestFiles,
+    sceneNodes: layoutTestNodes,
+    sceneEdges: layoutTestEdges,
+    paddingPreset: "compact",
+    projectId: "proj-spacing-vol-compact",
+  });
+  const volWide = computeProjectSpatialLayout({
+    mode: "3d",
+    algo: "3d_force_galaxy",
+    volumetric: true,
+    vaultFiles: layoutTestFiles,
+    sceneNodes: layoutTestNodes,
+    sceneEdges: layoutTestEdges,
+    paddingPreset: "wide",
+    projectId: "proj-spacing-vol-wide",
+  });
+  const volCompactSpan = measureSpan(volCompact.nodeOffsets);
+  const volWideSpan = measureSpan(volWide.nodeOffsets);
+  assert.ok(volWideSpan.spanX > volCompactSpan.spanX * 1.4, "3D volumetric XY scales substantially from compact to wide");
+  assert.ok(volWideSpan.spanZ > volCompactSpan.spanZ * 1.4, "3D volumetric Z scales substantially from compact to wide");
 
   // (i) Orthogonal 3-Space Cycle (`cycleViewPresetOrMode`: 2D -> 2.5D -> 3D) & Compact Angle Presets:
   //     - Clicking the view trigger cycles cleanly across the 3 orthogonal spaces while remembering the user's

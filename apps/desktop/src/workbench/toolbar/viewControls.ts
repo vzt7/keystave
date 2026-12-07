@@ -28,6 +28,7 @@ import { callIpc } from "../core/ipc.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
   type CanvasSpaceMode,
+  isLayoutSpacingPreset,
   isTabletop25DViewPreset,
   isVolumetric3DLayoutAlgo,
   isVolumetric3DViewPreset,
@@ -35,6 +36,7 @@ import {
   normalizeSemanticLayoutAlgo,
   resolveCanvasSpaceMode,
   SEMANTIC_LAYOUT_ALGORITHMS,
+  type TerritoryPaddingMode,
   type ViewPresetId,
 } from "../core/types.ts";
 import { refreshAllCustomSelects } from "./customSelect.ts";
@@ -397,4 +399,53 @@ export function setSpatialLayoutAlgorithm(
     }
   }
   return { switched: true, resetPositions: false, activeAlgo: wb.activeLayoutAlgo };
+}
+
+const SPACING_I18N_KEY_MAP: Record<TerritoryPaddingMode, string> = {
+  compact: "settings.padCompact",
+  standard: "settings.padStandard",
+  spacious: "settings.padSpacious",
+  wide: "settings.padWide",
+};
+
+/**
+ * Switches the per-project 4-tier node & territory spacing preset (`compact` | `standard` | `spacious` | `wide`).
+ * Keeps the current viewport zoom and center anchored so nodes glide smoothly outward/inward in place.
+ */
+export function setLayoutSpacingPreset(
+  preset: TerritoryPaddingMode,
+  announce = true,
+): { changed: boolean; activePreset: TerritoryPaddingMode } {
+  const safePreset: TerritoryPaddingMode = isLayoutSpacingPreset(preset) ? preset : "standard";
+  const changed = safePreset !== wb.activeTerritoryPadding;
+  wb.activeTerritoryPadding = safePreset;
+  dialogStore.getState().syncSettingsCanvasPrefs({ territoryPadding: safePreset });
+  wakeCanvasFrameLoop();
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
+
+  if (wb.SNAP && wb.SNAP.scene) {
+    const workerJob = scheduleWorkerLayoutAndRoutingSolve({
+      mode: wb.activeViewMode,
+      paddingPreset: safePreset,
+      onSettled: () => {
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
+        scheduleInactiveViewDimensionPrewarm();
+      },
+    });
+    if (!workerJob.scheduled) {
+      scheduleInactiveViewDimensionPrewarm();
+    }
+  } else {
+    scheduleInactiveViewDimensionPrewarm();
+  }
+  saveCanvasViewportStateToStorage();
+
+  if (typeof document !== "undefined") {
+    syncUnifiedToolbarDropdownUi();
+    refreshAllCustomSelects();
+    if (announce) {
+      showToast(`${t("layout.spacingHeader")} · ${t(SPACING_I18N_KEY_MAP[safePreset])}`, "SPACING");
+    }
+  }
+  return { changed, activePreset: safePreset };
 }

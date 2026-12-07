@@ -240,6 +240,11 @@ export function syncUnifiedToolbarDropdownUi() {
         }
       }
     });
+    layoutMenuEl.querySelectorAll<HTMLElement>("[data-layout-spacing]").forEach((btn) => {
+      const isActive = btn.dataset.layoutSpacing === wb.activeTerritoryPadding;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+    });
     syncMenuHoverPillIfIdle(layoutMenuEl);
   }
 

@@ -734,6 +734,8 @@ export function computeWhatIfSwimlaneOffsets(params: {
   edges: ReadonlyArray<WhatIfSwimlaneEdgeInput>;
   mode: "2d" | "3d";
   orderedBranchIds?: ReadonlyArray<string>;
+  spacingScale2d?: number;
+  spacingScale3d?: number;
 }): {
   nodeOffsets: Map<string, { dx: number; dy: number }>;
   swimlanes: WhatIfSwimlaneBandLayout[];
@@ -747,12 +749,14 @@ export function computeWhatIfSwimlaneOffsets(params: {
   }
 
   const is3d = mode === "3d";
+  const scale2d = params.spacingScale2d ?? 1.0;
+  const scale3d = params.spacingScale3d ?? 1.0;
   const baseStartX = is3d ? 148 : 38;
   const baseStartY = is3d ? 118 : 58;
-  const stepX = is3d ? 268 : 288;
-  const rowStepY = is3d ? 156 : 120;
-  const laneGapFromMain = is3d ? 186 : 152;
-  const interLaneGap = is3d ? 182 : 148;
+  const stepX = is3d ? Math.round(268 * scale3d) : Math.round(228 + (288 - 228) * scale2d);
+  const rowStepY = is3d ? Math.round(156 * scale3d) : Math.round(82 + (120 - 82) * scale2d);
+  const laneGapFromMain = is3d ? Math.round(186 * scale3d) : Math.round(82 + (152 - 82) * scale2d);
+  const interLaneGap = is3d ? Math.round(182 * scale3d) : Math.round(82 + (148 - 82) * scale2d);
 
   let mainMinX = Number.POSITIVE_INFINITY;
   let mainMaxX = Number.NEGATIVE_INFINITY;

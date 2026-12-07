@@ -315,7 +315,23 @@ export function resolveCanvasSpaceMode(preset: ViewPresetId): CanvasSpaceMode {
   return "2.5d";
 }
 export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
-export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
+export type TerritoryPaddingMode = "compact" | "standard" | "spacious" | "wide";
+
+export const LAYOUT_SPACING_PRESETS: readonly TerritoryPaddingMode[] = [
+  "compact",
+  "standard",
+  "spacious",
+  "wide",
+];
+
+export function isLayoutSpacingPreset(value: unknown): value is TerritoryPaddingMode {
+  return (
+    value === "compact" ||
+    value === "standard" ||
+    value === "spacious" ||
+    value === "wide"
+  );
+}
 
 // ── Resizable & Collapsible Left Document Sidebar (`#ks-sidebar` & `#ks-ribbon`) ──
 export type SidebarTabId = "docs" | "entities" | "mutations" | (string & {});

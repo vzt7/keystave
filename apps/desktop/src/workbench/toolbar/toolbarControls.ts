@@ -9,11 +9,12 @@ import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
-import type {
-  CanvasDocScopeMode,
-  CanvasSpaceMode,
-  LayoutAlgorithmId,
-  ViewPresetId,
+import {
+  type CanvasDocScopeMode,
+  type CanvasSpaceMode,
+  isLayoutSpacingPreset,
+  type LayoutAlgorithmId,
+  type ViewPresetId,
 } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
@@ -28,6 +29,7 @@ import {
   cycleSpatialLayoutAlgorithm,
   cycleViewPresetOrMode,
   cycleVisualTheme,
+  setLayoutSpacingPreset,
   setSpatialLayoutAlgorithm,
 } from "./viewControls.ts";
 
@@ -62,6 +64,17 @@ export function wireToolbarControls(): void {
             return;
           }
           setSpatialLayoutAlgorithm(algo, true);
+        }
+      };
+    });
+  document
+    .querySelectorAll<HTMLButtonElement>("#layout-droplist-menu [data-layout-spacing]")
+    .forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const preset = btn.getAttribute("data-layout-spacing");
+        if (isLayoutSpacingPreset(preset)) {
+          setLayoutSpacingPreset(preset, true);
         }
       };
     });

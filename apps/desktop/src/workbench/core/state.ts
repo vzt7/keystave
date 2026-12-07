@@ -174,10 +174,10 @@ export class WorkbenchState {
   bottomDockHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
   activeBottomDockTab = "timeline";
 
-  // ── Multi-Layout Algorithm, Edge/Particle Anti-Fatigue Mode, & 3D Territory Padding ──
+  // ── Multi-Layout Algorithm, Edge/Particle Anti-Fatigue Mode, & Node/Territory Spacing Preset ──
   activeLayoutAlgo: LayoutAlgorithmId = "dag_layered";
   activeEdgeIntensity: EdgeIntensityMode = "focus_reactive";
-  activeTerritoryPadding: TerritoryPaddingMode = "spacious";
+  activeTerritoryPadding: TerritoryPaddingMode = "standard";
   customNodePosMap = new Map<string, { wx: number; wy: number; wz?: number }>();
   customTerritoryOffsetMap = new Map<string, { dx: number; dy: number; dz?: number }>();
 

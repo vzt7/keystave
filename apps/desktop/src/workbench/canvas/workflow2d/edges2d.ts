@@ -61,6 +61,7 @@ import {
   hexToRgba,
   packetEdgeColors,
   packetStreamAlpha,
+  RESTING_NEUTRAL_EDGE_HEX,
   resolveEdgeEndpointColors,
   resolveEdgeRelationStyle,
   resolveEdgeWireDash,
@@ -991,7 +992,11 @@ export function drawWorkflowEdges2D(
     sharedCanvasGlyphPass.clearQueue();
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
-    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#AEB2B8", 0.58);
+    const neutralWireHex = lerpHexColor(
+      frame.theme.tokens["ink.muted"],
+      RESTING_NEUTRAL_EDGE_HEX,
+      0.78,
+    );
     const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
     const causalWaveActive = hasActiveCausalWave(waveNowSec);
     for (let i = 0; i < preparedEdges2d.length; i++) {
@@ -1061,10 +1066,10 @@ export function drawWorkflowEdges2D(
       const hasAura =
         edgeLodTier === "full" && smoothHighlight > 0.38 && edgeTemporalPresence > 0.08;
       const coreWidth =
-        (1.05 +
+        (1.25 +
           edgeSalience.widthBoost2d * 0.75 +
-          smoothHighlight * 1.12 +
-          (isCrossDoc ? 0.18 : 0) +
+          smoothHighlight * 1.05 +
+          (isCrossDoc ? 0.20 : 0) +
           (isWhatIf ? 0.18 : 0)) *
         edgeStyle.coreWidth *
         edgeProfile.widthScale;
@@ -1211,7 +1216,11 @@ export function drawWorkflowEdges2D(
     const { edgeStyle } = frame;
     const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
-    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#AEB2B8", 0.58);
+    const neutralWireHex = lerpHexColor(
+      frame.theme.tokens["ink.muted"],
+      RESTING_NEUTRAL_EDGE_HEX,
+      0.78,
+    );
     const rawEdgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
       isDimmed: touchesOtherDoc,
@@ -1306,10 +1315,10 @@ export function drawWorkflowEdges2D(
               1.0,
             );
     ctx.lineWidth =
-      (1.05 +
+      (1.25 +
         edgeSalience.widthBoost2d * 0.75 +
-        smoothHighlight * 1.12 +
-        (isCrossDoc ? 0.18 : 0) +
+        smoothHighlight * 1.05 +
+        (isCrossDoc ? 0.20 : 0) +
         (isWhatIf ? 0.18 : 0)) *
       edgeStyle.coreWidth *
       edgeProfile.widthScale;

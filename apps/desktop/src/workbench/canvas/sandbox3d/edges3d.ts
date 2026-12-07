@@ -60,6 +60,7 @@ import {
   hexToRgba,
   packetEdgeColors,
   packetStreamAlpha,
+  RESTING_NEUTRAL_EDGE_HEX,
   resolveEdgeEndpointColors,
   resolveEdgeRelationStyle,
   resolveEdgeWireDash,
@@ -897,7 +898,11 @@ export function drawSandboxEdges3D(
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
-    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#AEB2B8", 0.58);
+    const neutralWireHex = lerpHexColor(
+      frame.theme.tokens["ink.muted"],
+      RESTING_NEUTRAL_EDGE_HEX,
+      0.78,
+    );
     const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
     const causalWaveActive = hasActiveCausalWave(waveNowSec);
     // Compute visible 3D depth span once for smooth front-to-back edge depth cueing (zero allocations)
@@ -968,7 +973,7 @@ export function drawSandboxEdges3D(
       const depthAlphaScale =
         isEdgeHighlighted || smoothHighlight > 0.42
           ? 1.0
-          : 1.0 - depthNorm * 0.26 * (1.0 - Math.min(1, smoothHighlight * 2.2));
+          : 1.0 - depthNorm * 0.16 * (1.0 - Math.min(1, smoothHighlight * 2.2));
       const depthFadeProfile =
         depthAlphaScale >= 0.995
           ? fadeProfile
@@ -993,7 +998,7 @@ export function drawSandboxEdges3D(
       const hasAura =
         edgeLodTier === "full" && smoothHighlight > 0.38 && edgeTemporalPresence > 0.08;
       const coreWidth =
-        (0.98 + edgeSalience.widthBoost3d * 0.75 + smoothHighlight * 1.10 + (isCrossDoc ? 0.18 : 0)) *
+        (1.22 + edgeSalience.widthBoost3d * 0.75 + smoothHighlight * 1.05 + (isCrossDoc ? 0.20 : 0)) *
         edgeStyle.coreWidth *
         edgeProfile.widthScale;
 
@@ -1132,7 +1137,11 @@ export function drawSandboxEdges3D(
     const { edgeStyle } = frame;
     const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
-    const neutralWireHex = lerpHexColor(frame.theme.tokens["ink.muted"], "#AEB2B8", 0.58);
+    const neutralWireHex = lerpHexColor(
+      frame.theme.tokens["ink.muted"],
+      RESTING_NEUTRAL_EDGE_HEX,
+      0.78,
+    );
     const rawEdgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
       isDimmed: isEdgeOutsideActiveFile,
@@ -1239,7 +1248,7 @@ export function drawSandboxEdges3D(
               1.0,
             );
     ctx.lineWidth =
-      (0.98 + edgeSalience.widthBoost3d * 0.75 + smoothHighlight * 1.10 + (isCrossDoc ? 0.18 : 0)) *
+      (1.22 + edgeSalience.widthBoost3d * 0.75 + smoothHighlight * 1.05 + (isCrossDoc ? 0.20 : 0)) *
       edgeStyle.coreWidth *
       edgeProfile.widthScale;
     const relationStyle = resolveEdgeRelationStyle(e.relation);

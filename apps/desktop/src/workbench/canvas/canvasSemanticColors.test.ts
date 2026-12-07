@@ -308,6 +308,33 @@ describe("edge status hue", () => {
       profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "CAUSES" }),
     );
     assert.equal(restingCauses.targetParticle, 0, "default focus_reactive resting edges emit no idle particles");
+    assert.ok(
+      restingCauses.fadeProfile.startAlpha >= 0.34,
+      `resting edge stays cleanly legible over dark backdrop (got ${restingCauses.fadeProfile.startAlpha})`,
+    );
+    const restingFalsifies = evaluateCanvasEdgeHighlightProfile(
+      profileInput({ mode: "3d", edgeIntensity: "focus_reactive", relation: "FALSIFIES" }),
+    );
+    assert.ok(
+      restingFalsifies.peakEdgeAlpha > restingCauses.peakEdgeAlpha,
+      "dashed negative edge compensates alpha for ~50% dash duty cycle",
+    );
+    const unrelatedWhileSelected = evaluateCanvasEdgeHighlightProfile(
+      profileInput({
+        mode: "3d",
+        edgeIntensity: "focus_reactive",
+        relation: "CAUSES",
+        hasSelection: true,
+        selectedCount: 1,
+        hasActiveSpotlight: true,
+        sourceSpotMix: 0,
+        targetSpotMix: 0,
+      }),
+    );
+    assert.ok(
+      unrelatedWhileSelected.fadeProfile.startAlpha < 0.12,
+      "unrelated background edges recede sharply when a node is selected",
+    );
     const fullCauses = evaluateCanvasEdgeHighlightProfile(
       profileInput({ mode: "3d", edgeIntensity: "full", relation: "CAUSES" }),
     );

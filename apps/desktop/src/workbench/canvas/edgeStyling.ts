@@ -257,8 +257,8 @@ export function computeEdgeEndpointFadeProfile(params: {
   const activeSpan = Math.max(sW, tW);
   if (activeSpan <= 0.05 && hasStructuralWeights) {
     const wMax = Math.max(nodeWS, nodeWT);
-    const sTaper = 1.0 - 0.36 * Math.max(0, wMax - nodeWS);
-    const tTaper = 1.0 - 0.36 * Math.max(0, wMax - nodeWT);
+    const sTaper = 1.0 - 0.24 * Math.max(0, wMax - nodeWS);
+    const tTaper = 1.0 - 0.24 * Math.max(0, wMax - nodeWT);
     const startAlpha = Math.max(floor, peak * sTaper) * presence;
     const endAlpha = Math.max(floor, peak * tTaper) * presence;
     const midAlpha = (startAlpha * 0.5 + endAlpha * 0.5) * (1 - 0.08 * Math.abs(nodeWS - nodeWT));
@@ -694,19 +694,37 @@ export function evaluateCanvasEdgeHighlightProfile(
       ? targetParticle
       : input.prevParticle + (targetParticle - input.prevParticle) * 0.18;
 
-  // Resting wires stay crisp architectural silver hairlines; focused chains ignite to full alpha.
-  const restEdgeAlpha = isQuietLink ? 0.12 + 0.10 * smoothHighlight : 0.24;
+  // Resting wires stay crisp architectural silver hairlines; when a focus/selection is active,
+  // unrelated background wires recede cleanly so the active causal chain dominates.
+  const relLower = (input.relation ?? "").trim().toLowerCase();
+  const isDashedRest = relLower === "falsifies" || relLower === "supersedes" || input.isWhatIf;
+  const isUnrelatedWhileFocused =
+    !input.isDimmedOtherDoc &&
+    (input.hasSelection || input.hasActiveSpotlight) &&
+    !isDirectSelected &&
+    !anyInSpotlight &&
+    !isDirectHovered &&
+    !isBundleHovered;
+  const restEdgeAlpha = isQuietLink
+    ? isUnrelatedWhileFocused
+      ? 0.14
+      : 0.24 + 0.12 * smoothHighlight
+    : isUnrelatedWhileFocused
+      ? 0.24
+      : isDashedRest
+        ? 0.52
+        : 0.42;
   const peakEdgeAlpha = input.isDimmedOtherDoc
     ? is3d || input.bothOtherDoc
-      ? 0.12
-      : 0.18
-    : Math.min(1.0, restEdgeAlpha + smoothHighlight * 0.74);
+      ? 0.14
+      : 0.20
+    : Math.min(1.0, restEdgeAlpha + smoothHighlight * (1.0 - restEdgeAlpha));
   const unhighlightedEdgeAlpha =
     (input.isDimmedOtherDoc
-      ? 0.10
+      ? 0.12
       : input.hasSelection || input.hasActiveSpotlight
-        ? 0.15
-        : 0.20) * (isQuietLink && !input.isDimmedOtherDoc ? 0.58 : 1);
+        ? 0.16
+        : 0.34) * (isQuietLink && !input.isDimmedOtherDoc ? 0.62 : 1);
 
   const effectiveSourceEmph = input.isDimmedOtherDoc
     ? 0.0
@@ -921,7 +939,7 @@ export function resolveEdgeEndpointColors(
 }
 
 /** Default architectural neutral platinum-silver tint for resting positive edges. */
-export const RESTING_NEUTRAL_EDGE_HEX = "#AEB2B8";
+export const RESTING_NEUTRAL_EDGE_HEX = "#D2D5DA";
 
 /**
  * Calms resting positive mainline edges into neutral architectural hairlines so edges never

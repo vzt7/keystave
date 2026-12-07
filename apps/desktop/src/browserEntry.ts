@@ -69,6 +69,7 @@ import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
 import { wireSettingsModal } from "./workbench/settings/settingsControls.ts";
 import { openSettingsModalAtTab } from "./workbench/settings/settingsModal.ts";
 import { wireAppUpdater } from "./workbench/settings/appUpdater.ts";
+import { restorePersistedAppZoom } from "./workbench/settings/appZoom.ts";
 import {
   entityAvatarStore,
   loadEntityAvatarsFromStorage,
@@ -716,6 +717,7 @@ installWorkbenchHooks({
 // panels initialize and listeners register (several share `document` / `window` events).
 function bootWorkbench(): void {
   wireWindowChrome();
+  restorePersistedAppZoom();
   restorePersistedHudState();
   mountPanels();
   wireHudControls();

@@ -24,6 +24,7 @@ fn main() {
             "app_update_check",
             "app_update_install",
             "app_restart",
+            "set_app_zoom",
         ]),
     ))
     .expect("failed to run tauri-build");

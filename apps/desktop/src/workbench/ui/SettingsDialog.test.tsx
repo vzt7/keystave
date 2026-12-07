@@ -7,6 +7,7 @@ import { hudStore } from "../core/hudStore.ts";
 import { closeAllKsModals, isModalOpen, openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { resetAppZoomForTest, appZoomStore, APP_ZOOM_STORAGE_KEY } from "../settings/appZoom.ts";
 import { resetByokSyncStateForTest, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
 import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
 import { closeSettingsModal, openSettingsModalAtTab } from "../settings/settingsModal.ts";
@@ -98,6 +99,7 @@ beforeEach(() => {
   const snap = makeSnapshot();
   wb.SNAP = snap;
   hudStore.getState().setSnapshot(snap);
+  resetAppZoomForTest();
   resetByokSyncStateForTest();
   resetByokSettingsStoreForTest();
   closeAllKsModals();
@@ -111,6 +113,7 @@ afterEach(() => {
   closeAllKsModals();
   cleanup();
   wb.SNAP = null;
+  resetAppZoomForTest();
   resetByokSyncStateForTest();
   resetByokSettingsStoreForTest();
 });
@@ -158,8 +161,42 @@ test("SettingsDialog opens into #ks-react-portal, switches all 4 tabs, updates w
   expect(modal?.getAttribute("data-active-settings-tab")).toBe("plugins");
   expect(document.getElementById("settings-plugins-section")?.hidden).toBe(false);
 
-  // Return to workspace tab and update Edge Intensity via Base UI Select
+  // Return to workspace tab and update Interface Zoom via stepper buttons, preset Select, and Reset button
   fireEvent.click(document.querySelector('[data-settings-tab="workspace"]')!);
+  const zoomInBtn = document.getElementById("settings-app-zoom-in-btn") as HTMLButtonElement;
+  const zoomOutBtn = document.getElementById("settings-app-zoom-out-btn") as HTMLButtonElement;
+  const zoomResetBtn = document.getElementById("settings-app-zoom-reset-btn") as HTMLButtonElement;
+  expect(zoomResetBtn.disabled).toBe(true);
+
+  fireEvent.click(zoomInBtn);
+  expect(appZoomStore.getState().factor).toBe(1.1);
+  expect(window.localStorage.getItem(APP_ZOOM_STORAGE_KEY)).toBe("1.1");
+  expect(document.documentElement.dataset.appZoom).toBe("110");
+  expect(zoomResetBtn.disabled).toBe(false);
+
+  fireEvent.click(document.getElementById("settings-app-zoom-select")!);
+  const zoom140Opt = await waitFor(() => {
+    const items = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    const match = items.find((el) => el.textContent?.includes("140%"));
+    if (!match) throw new Error("140% zoom option not found yet");
+    return match;
+  });
+  await act(async () => {
+    fireEvent.pointerDown(zoom140Opt);
+    fireEvent.mouseUp(zoom140Opt);
+    fireEvent.click(zoom140Opt);
+  });
+  expect(appZoomStore.getState().factor).toBe(1.4);
+
+  fireEvent.click(zoomOutBtn);
+  expect(appZoomStore.getState().factor).toBe(1.25);
+
+  fireEvent.click(zoomResetBtn);
+  expect(appZoomStore.getState().factor).toBe(1.0);
+  expect(window.localStorage.getItem(APP_ZOOM_STORAGE_KEY)).toBeNull();
+  expect(zoomResetBtn.disabled).toBe(true);
+
+  // Update Edge Intensity via Base UI Select
   fireEvent.click(document.getElementById("settings-edge-intensity-select")!);
   const fullEdgeOpt = await waitFor(() => {
     const items = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));

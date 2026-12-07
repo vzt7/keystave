@@ -35,6 +35,9 @@ use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
 pub const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ID: &str = "keystave-epistemic-court-tray";
 const WINDOW_TITLE: &str = "Keystave";
+const APP_ZOOM_MIN: f64 = 0.75;
+const APP_ZOOM_MAX: f64 = 1.75;
+const APP_ZOOM_DEFAULT: f64 = 1.0;
 const SYNC_WEBVIEW_JS: &str = "window.__ksSyncStateFromTray && window.__ksSyncStateFromTray();";
 const OPEN_MCP_SETTINGS_JS: &str =
     "window.__ksOpenMcpSettingsFromTray && window.__ksOpenMcpSettingsFromTray();";
@@ -81,6 +84,26 @@ struct ShellState {
     updater_slot: Arc<UpdaterSlot>,
     /// Set right before an in-app update install / restart so the lightweight-mode exit guard allows shutdown.
     allow_exit: Arc<AtomicBool>,
+    /// Active UI zoom factor (`0.75..=1.75`), preserved across lightweight-mode window remounts
+    /// and used to normalize native DragDrop coordinates into CSS viewport pixels.
+    app_zoom: Mutex<f64>,
+}
+
+impl ShellState {
+    fn current_app_zoom(&self) -> f64 {
+        *self
+            .app_zoom
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn normalize_app_zoom(factor: f64) -> Result<f64, String> {
+    if !factor.is_finite() || factor <= 0.0 {
+        return Err("zoom factor must be a positive finite number".to_string());
+    }
+    let clamped = factor.clamp(APP_ZOOM_MIN, APP_ZOOM_MAX);
+    Ok((clamped * 100.0).round() / 100.0)
 }
 
 pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Result<()> {
@@ -114,6 +137,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             relay_streams: Arc::default(),
             updater_slot: Arc::default(),
             allow_exit,
+            app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
         })
         .invoke_handler(tauri::generate_handler![
             dispatch_ipc,
@@ -136,7 +160,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             probe_agent_environment,
             app_update_check,
             app_update_install,
-            app_restart
+            app_restart,
+            set_app_zoom
         ])
         .on_window_event(|window, event| {
             if window.label() != MAIN_WINDOW_LABEL {
@@ -156,14 +181,19 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
                 }
                 WindowEvent::DragDrop(drag_event) => {
                     let scale = window.scale_factor().unwrap_or(1.0);
+                    let zoom = window
+                        .app_handle()
+                        .state::<ShellState>()
+                        .current_app_zoom()
+                        .max(APP_ZOOM_MIN);
                     let payload = match drag_event {
                         DragDropEvent::Enter { paths, position } => {
                             let logical = position.to_logical::<f64>(scale);
                             json!({
                                 "phase": "enter",
                                 "paths": paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
-                                "x": logical.x,
-                                "y": logical.y,
+                                "x": logical.x / zoom,
+                                "y": logical.y / zoom,
                             })
                         }
                         DragDropEvent::Over { position } => {
@@ -171,8 +201,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
                             json!({
                                 "phase": "over",
                                 "paths": Vec::<String>::new(),
-                                "x": logical.x,
-                                "y": logical.y,
+                                "x": logical.x / zoom,
+                                "y": logical.y / zoom,
                             })
                         }
                         DragDropEvent::Drop { paths, position } => {
@@ -180,8 +210,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
                             json!({
                                 "phase": "drop",
                                 "paths": paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
-                                "x": logical.x,
-                                "y": logical.y,
+                                "x": logical.x / zoom,
+                                "y": logical.y / zoom,
                             })
                         }
                         DragDropEvent::Leave => json!({
@@ -877,6 +907,28 @@ fn app_restart<R: Runtime>(app: AppHandle<R>, state: State<'_, ShellState>) -> R
     Ok(())
 }
 
+/// Applies native WebView page zoom (`0.75..=1.75`) to the `main` window and remembers the factor
+/// across lightweight-mode window remounts.
+#[tauri::command]
+fn set_app_zoom<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ShellState>,
+    factor: f64,
+) -> Result<f64, String> {
+    let clamped = normalize_app_zoom(factor)?;
+    {
+        let mut slot = state
+            .app_zoom
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = clamped;
+    }
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        window.set_zoom(clamped).map_err(|e| e.to_string())?;
+    }
+    Ok(clamped)
+}
+
 /// Shell actions may create or destroy windows, which must not happen inside synchronous
 /// event handlers (it deadlocks on Windows), so they always run on a worker thread.
 fn spawn_shell_task<R: Runtime>(
@@ -930,6 +982,10 @@ fn mount_main_window<R: Runtime>(app: &AppHandle<R>, action: WakeAction) -> taur
             TRAFFIC_LIGHT_POSITION.1,
         ));
     let window = builder.build()?;
+    let saved_zoom = app.state::<ShellState>().current_app_zoom();
+    if (saved_zoom - APP_ZOOM_DEFAULT).abs() > f64::EPSILON {
+        let _ = window.set_zoom(saved_zoom);
+    }
     window.set_focus()?;
     Ok(())
 }
@@ -1183,6 +1239,7 @@ mod tests {
                 relay_streams: Arc::default(),
                 updater_slot: Arc::default(),
                 allow_exit: Arc::new(AtomicBool::new(false)),
+                app_zoom: Mutex::new(APP_ZOOM_DEFAULT),
             })
             .invoke_handler(tauri::generate_handler![
                 dispatch_ipc,
@@ -1205,7 +1262,8 @@ mod tests {
                 probe_agent_environment,
                 app_update_check,
                 app_update_install,
-                app_restart
+                app_restart,
+                set_app_zoom
             ])
             .build(tauri::generate_context!(test = true))
             .expect("mock app")
@@ -1549,6 +1607,30 @@ mod tests {
             install_err.to_string().contains("no pending update"),
             "{install_err}"
         );
+
+        // App zoom command is granted to the main window, clamps bounds, and rejects invalid factors.
+        let zoomed = get_ipc_response(&main, invoke("set_app_zoom", json!({ "factor": 1.25 })))
+            .expect("set_app_zoom allowed for the main window")
+            .deserialize::<f64>()
+            .expect("f64");
+        assert_eq!(zoomed, 1.25);
+        assert_eq!(app.state::<ShellState>().current_app_zoom(), 1.25);
+
+        let clamped_high =
+            get_ipc_response(&main, invoke("set_app_zoom", json!({ "factor": 9.5 })))
+                .expect("out-of-range zoom clamps cleanly")
+                .deserialize::<f64>()
+                .expect("f64");
+        assert_eq!(clamped_high, APP_ZOOM_MAX);
+        let clamped_low = get_ipc_response(&main, invoke("set_app_zoom", json!({ "factor": 0.2 })))
+            .expect("low zoom clamps cleanly")
+            .deserialize::<f64>()
+            .expect("f64");
+        assert_eq!(clamped_low, APP_ZOOM_MIN);
+        assert!(
+            get_ipc_response(&main, invoke("set_app_zoom", json!({ "factor": 0.0 }))).is_err(),
+            "zero zoom factor must be rejected"
+        );
     }
 
     #[test]
@@ -1574,6 +1656,7 @@ mod tests {
             ("app_update_check", json!({ "checkRemote": false })),
             ("app_update_install", json!({ "onEvent": "__CHANNEL__:1" })),
             ("app_restart", json!({})),
+            ("set_app_zoom", json!({ "factor": 1.25 })),
         ] {
             assert!(
                 get_ipc_response(&other, invoke(cmd, body)).is_err(),

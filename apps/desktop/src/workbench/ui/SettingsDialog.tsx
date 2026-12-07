@@ -25,6 +25,17 @@ import type {
   TerritoryPaddingMode,
 } from "../core/types.ts";
 import { applyLanguage } from "../language.ts";
+import {
+  APP_ZOOM_DEFAULT,
+  APP_ZOOM_MAX,
+  APP_ZOOM_MIN,
+  APP_ZOOM_PRESETS,
+  appZoomStore,
+  applyAppZoom,
+  formatAppZoomPercent,
+  resetAppZoom,
+  stepAppZoom,
+} from "../settings/appZoom.ts";
 import { byokSettingsStore } from "../settings/byokSettingsStore.ts";
 import { pluginsSettingsStore } from "../settings/pluginManager.ts";
 import { closeSettingsModal, setActiveSettingsTab } from "../settings/settingsModal.ts";
@@ -154,6 +165,7 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
 export function SettingsDialog() {
   const hudLang = useHudStore((s) => s.lang);
   const settings = useStore(dialogStore, (s) => s.settings);
+  const appZoom = useStore(appZoomStore, (s) => s.factor);
   const actionConfirmOpen = useStore(dialogStore, (s) => s.actionConfirm.isOpen);
   const byokScopeTab = useStore(byokSettingsStore, (s) => s.scopeTab);
   // Subscribe to plugin registry updates so plugin `canvas.layout` algorithms refresh automatically.
@@ -185,12 +197,21 @@ export function SettingsDialog() {
       "settings.padStandard",
   );
   const selectedLangLabel = lang === "en" ? "English" : "简体中文";
+  const selectedAppZoomLabel = formatAppZoomPercent(appZoom);
+  const isDefaultAppZoom = Math.abs(appZoom - APP_ZOOM_DEFAULT) <= 1e-4;
+  const canZoomOut = appZoom > APP_ZOOM_MIN + 1e-4;
+  const canZoomIn = appZoom < APP_ZOOM_MAX - 1e-4;
 
   const handleLanguageChange = (val: string | null) => {
     if (!val) return;
     const nextLang = val === "en" ? "en" : "zh";
     applyLanguage(nextLang);
     showToast(nextLang === "en" ? "Language: English" : "语言：简体中文", "I18N");
+  };
+
+  const handleAppZoomChange = (val: string | null) => {
+    if (!val) return;
+    applyAppZoom(Number(val), { persist: true, notifyToast: true });
   };
 
   const handleLayoutChange = (val: string | null) => {
@@ -328,6 +349,88 @@ export function SettingsDialog() {
                     <SelectItem value="en">English</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="ks-settings-row">
+                <div className="ks-settings-label-col">
+                  <span className="ks-settings-title">{t("settings.appZoomLabel")}</span>
+                  <span className="ks-settings-desc">{t("settings.appZoomDesc")}</span>
+                </div>
+                <div className="ks-app-zoom-control" id="settings-app-zoom-control">
+                  <button
+                    type="button"
+                    className="ks-app-zoom-step-btn"
+                    id="settings-app-zoom-out-btn"
+                    title={t("settings.appZoomOutTip")}
+                    aria-label={t("settings.appZoomOutTip")}
+                    disabled={!canZoomOut}
+                    onClick={() => stepAppZoom("out", { notifyToast: true })}
+                  >
+                    <svg
+                      className="ks-svg-icon"
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                    >
+                      <path d="M5 12h14" />
+                    </svg>
+                  </button>
+                  <Select value={String(appZoom)} onValueChange={handleAppZoomChange}>
+                    <SelectTrigger
+                      id="settings-app-zoom-select"
+                      title={t("settings.appZoomLabel")}
+                      className="min-w-[104px]"
+                    >
+                      <SelectValue>{() => selectedAppZoomLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {APP_ZOOM_PRESETS.map((preset) => (
+                        <SelectItem key={preset} value={String(preset)}>
+                          {formatAppZoomPercent(preset)}
+                          {Math.abs(preset - APP_ZOOM_DEFAULT) <= 1e-4
+                            ? t("settings.appZoomDefaultSuffix")
+                            : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <button
+                    type="button"
+                    className="ks-app-zoom-step-btn"
+                    id="settings-app-zoom-in-btn"
+                    title={t("settings.appZoomInTip")}
+                    aria-label={t("settings.appZoomInTip")}
+                    disabled={!canZoomIn}
+                    onClick={() => stepAppZoom("in", { notifyToast: true })}
+                  >
+                    <svg
+                      className="ks-svg-icon"
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                    >
+                      <path d="M12 5v14" />
+                      <path d="M5 12h14" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="ks-btn ks-app-zoom-reset-btn"
+                    id="settings-app-zoom-reset-btn"
+                    title={t("settings.appZoomResetTip")}
+                    disabled={isDefaultAppZoom}
+                    onClick={() => resetAppZoom({ notifyToast: true })}
+                  >
+                    <span>{t("settings.appZoomResetBtn")}</span>
+                  </button>
+                </div>
               </div>
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">

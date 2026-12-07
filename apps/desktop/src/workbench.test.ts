@@ -554,6 +554,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-app-update-check",
     "allow-app-update-install",
     "allow-app-restart",
+    "allow-set-app-zoom",
     "core:event:allow-listen",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
@@ -13050,4 +13051,156 @@ test("Adaptive A1 node hover-intent store, smart avoidance placement, and DOM/CS
   } finally {
     resetNodeDetailStore();
   }
+});
+
+test("global app UI zoom: presets, clamping, shortcuts, macOS traffic-light insets, and native IPC bridge", async () => {
+  const {
+    APP_ZOOM_DEFAULT,
+    APP_ZOOM_MAX,
+    APP_ZOOM_MIN,
+    APP_ZOOM_PRESETS,
+    APP_ZOOM_STORAGE_KEY,
+    appZoomStore,
+    applyAppZoom,
+    classifyAppZoomShortcut,
+    computeMacOverlayTrafficLightInsets,
+    formatAppZoomPercent,
+    normalizeAppZoomFactor,
+    resetAppZoomForTest,
+    resolveNextAppZoomStep,
+    restorePersistedAppZoom,
+    stepAppZoom,
+  } = await import("./workbench/settings/appZoom.ts");
+  const { isWindowFullscreenAtZoom } = await import("./workbench/core/windowChrome.ts");
+
+  // 1. Normalization & bounds clamping
+  assert.equal(normalizeAppZoomFactor(1.25), 1.25);
+  assert.equal(normalizeAppZoomFactor("0.8"), 0.8);
+  assert.equal(normalizeAppZoomFactor(0.1), APP_ZOOM_MIN);
+  assert.equal(normalizeAppZoomFactor(4.5), APP_ZOOM_MAX);
+  assert.equal(normalizeAppZoomFactor(Number.NaN), APP_ZOOM_DEFAULT);
+  assert.equal(normalizeAppZoomFactor(-1), APP_ZOOM_DEFAULT);
+  assert.equal(normalizeAppZoomFactor("bad"), APP_ZOOM_DEFAULT);
+  assert.equal(formatAppZoomPercent(1.25), "125%");
+
+  // 2. Stepper traverses APP_ZOOM_PRESETS cleanly and clamps at boundaries
+  assert.equal(resolveNextAppZoomStep(1.0, "in"), 1.1);
+  assert.equal(resolveNextAppZoomStep(1.1, "in"), 1.25);
+  assert.equal(resolveNextAppZoomStep(APP_ZOOM_MAX, "in"), APP_ZOOM_MAX);
+  assert.equal(resolveNextAppZoomStep(1.0, "out"), 0.9);
+  assert.equal(resolveNextAppZoomStep(APP_ZOOM_MIN, "out"), APP_ZOOM_MIN);
+  assert.ok(APP_ZOOM_PRESETS.includes(1.0));
+
+  // 3. Shortcut classification (Cmd/Ctrl +, -, 0, numpad, Shift+=)
+  assert.equal(classifyAppZoomShortcut({ metaKey: true, key: "=" }), "in");
+  assert.equal(classifyAppZoomShortcut({ metaKey: true, shiftKey: true, key: "+" }), "in");
+  assert.equal(classifyAppZoomShortcut({ ctrlKey: true, key: "+", code: "NumpadAdd" }), "in");
+  assert.equal(classifyAppZoomShortcut({ metaKey: true, key: "-" }), "out");
+  assert.equal(classifyAppZoomShortcut({ ctrlKey: true, key: "_", code: "Minus" }), "out");
+  assert.equal(classifyAppZoomShortcut({ metaKey: true, key: "0" }), "reset");
+  assert.equal(classifyAppZoomShortcut({ metaKey: true, shiftKey: true, key: "0" }), null);
+  assert.equal(classifyAppZoomShortcut({ metaKey: true, altKey: true, key: "=" }), null);
+  assert.equal(classifyAppZoomShortcut({ key: "=" }), null);
+
+  // 4. macOS overlay traffic-light insets keep native clearance at <100% zoom and avoid bloated gaps at >100%
+  assert.deepEqual(computeMacOverlayTrafficLightInsets(1.0), { topbarInsetPx: 84, onboardingInsetPx: 84 });
+  const inset75 = computeMacOverlayTrafficLightInsets(0.75);
+  assert.ok((12 + inset75.topbarInsetPx) * 0.75 >= 96, "75% zoom clears macOS traffic lights (x=78pt + 18pt gap)");
+  const inset150 = computeMacOverlayTrafficLightInsets(1.5);
+  assert.ok((12 + inset150.topbarInsetPx) * 1.5 >= 96 && inset150.topbarInsetPx < 84);
+
+  // 5. Fullscreen detection stays accurate under WebView pageZoom
+  assert.equal(
+    isWindowFullscreenAtZoom({
+      innerWidth: 1210,
+      innerHeight: 786,
+      screenWidth: 1512,
+      screenHeight: 982,
+      zoomFactor: 1.25,
+    }),
+    true,
+  );
+  assert.equal(
+    isWindowFullscreenAtZoom({
+      innerWidth: 1210,
+      innerHeight: 740,
+      screenWidth: 1512,
+      screenHeight: 982,
+      zoomFactor: 1.25,
+    }),
+    false,
+  );
+
+  // 6. Native Tauri command dispatch + localStorage persistence + CSS overlay rule presence
+  const invoked: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+  const storage = new Map<string, string>();
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  try {
+    const cssProps = new Map<string, string>();
+    const dataset: Record<string, string> = {};
+    (globalThis as Record<string, unknown>).document = {
+      documentElement: {
+        dataset,
+        style: {
+          setProperty: (k: string, v: string) => cssProps.set(k, v),
+          removeProperty: (k: string) => cssProps.delete(k),
+        },
+      },
+      getElementById: () => null,
+    };
+    (globalThis as Record<string, unknown>).window = {
+      innerWidth: 1440,
+      innerHeight: 900,
+      screen: { width: 1512, height: 982 },
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, v),
+        removeItem: (k: string) => storage.delete(k),
+      },
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+          invoked.push({ cmd, args });
+          return args.factor;
+        },
+      },
+    };
+
+    resetAppZoomForTest();
+    assert.equal(stepAppZoom("in", { notifyToast: false }), 1.1);
+    assert.equal(appZoomStore.getState().factor, 1.1);
+    assert.equal(storage.get(APP_ZOOM_STORAGE_KEY), "1.1");
+    assert.equal(dataset.appZoom, "110");
+    assert.equal(dataset.appZoomed, "true");
+    assert.equal(cssProps.has("zoom"), false, "native Tauri mode must not double-zoom via CSS");
+    assert.equal(invoked[invoked.length - 1]?.cmd, "set_app_zoom");
+    assert.equal(invoked[invoked.length - 1]?.args.factor, 1.1);
+
+    // Restoring persisted state reloads saved zoom factor
+    appZoomStore.getState().setFactor(1.0);
+    assert.equal(restorePersistedAppZoom(), 1.1);
+    assert.equal(appZoomStore.getState().factor, 1.1);
+
+    // Resetting back to 100% clears storage key and CSS vars
+    applyAppZoom(1.0, { persist: true, notifyToast: false });
+    assert.equal(storage.has(APP_ZOOM_STORAGE_KEY), false);
+    assert.equal(dataset.appZoom, "100");
+    assert.equal(dataset.appZoomed, "false");
+    assert.equal(cssProps.has("--ks-mac-overlay-inset"), false);
+  } finally {
+    resetAppZoomForTest();
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDocument;
+  }
+
+  assert.ok(
+    WORKBENCH_CSS.includes('[data-window-chrome="mac-overlay"][data-app-zoomed="true"] .topbar-left'),
+    "topbar.css compensates macOS traffic lights when zoomed",
+  );
+  assert.ok(
+    WORKBENCH_CSS.includes('[data-window-chrome="mac-overlay"][data-app-zoomed="true"] .ks-onb-topbar-left'),
+    "onboarding.css compensates macOS traffic lights when zoomed",
+  );
 });

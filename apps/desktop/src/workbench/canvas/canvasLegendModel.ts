@@ -83,6 +83,7 @@ export interface CanvasHelpShortcutRow {
 export const CANVAS_HELP_SHORTCUT_ROWS: readonly CanvasHelpShortcutRow[] = [
   { labelKey: "help.scAgent", kbd: "⌘J / ⌘K" },
   { labelKey: "help.scStage", kbd: "⌘\\" },
+  { labelKey: "help.scZoom", kbd: "⌘+ / ⌘- / ⌘0" },
   { labelKey: "help.scDim", kbd: "1 / 2 / 3" },
   { labelKey: "help.scEsc", kbd: "Esc" },
   { labelKey: "help.clickAway", kbd: "Click" },

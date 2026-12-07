@@ -38,6 +38,9 @@
   [data-window-chrome="mac-overlay"] .topbar-left {
     padding-left: 84px;
   }
+  [data-window-chrome="mac-overlay"][data-app-zoomed="true"] .topbar-left {
+    padding-left: var(--ks-mac-overlay-inset, 84px);
+  }
   .topbar-left .ks-custom-select.ks-cs-inline,
   .topbar-left select.ks-select {
     flex: 0 1 auto;

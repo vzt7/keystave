@@ -181,6 +181,10 @@
   padding-left: 84px;
 }
 
+[data-window-chrome="mac-overlay"][data-app-zoomed="true"] .ks-onb-topbar-left {
+  padding-left: var(--ks-mac-overlay-onb-inset, 84px);
+}
+
 .ks-onb-brand-divider {
   width: 1px;
   height: 12px;

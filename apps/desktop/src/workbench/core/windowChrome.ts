@@ -30,17 +30,68 @@ export function resolveWindowChrome(input: { hostChrome: unknown; fullscreen: bo
   return input.fullscreen ? "mac-fullscreen" : "mac-overlay";
 }
 
+export function isWindowFullscreenAtZoom(metrics: {
+  innerWidth: number;
+  innerHeight: number;
+  screenWidth: number;
+  screenHeight: number;
+  zoomFactor?: number;
+}): boolean {
+  const { innerWidth, innerHeight, screenWidth, screenHeight } = metrics;
+  if (innerWidth === screenWidth && innerHeight === screenHeight) {
+    return true;
+  }
+  const zoom =
+    typeof metrics.zoomFactor === "number" &&
+    Number.isFinite(metrics.zoomFactor) &&
+    metrics.zoomFactor > 0
+      ? metrics.zoomFactor
+      : 1;
+  if (Math.abs(zoom - 1) <= 1e-4) {
+    return false;
+  }
+  return (
+    Math.abs(innerWidth * zoom - screenWidth) <= 2 &&
+    Math.abs(innerHeight * zoom - screenHeight) <= 2
+  );
+}
+
 // A fullscreen macOS window fills its screen exactly; a zoomed one stops below the menu bar.
-function isWindowFullscreen(): boolean {
-  return window.innerWidth === window.screen.width && window.innerHeight === window.screen.height;
+function isWindowFullscreen(zoomFactor?: number): boolean {
+  const parsedDomZoom =
+    typeof document !== "undefined"
+      ? Number(document.documentElement?.dataset?.appZoom ?? "") / 100
+      : Number.NaN;
+  const effectiveZoom =
+    typeof zoomFactor === "number" && Number.isFinite(zoomFactor) && zoomFactor > 0
+      ? zoomFactor
+      : Number.isFinite(parsedDomZoom) && parsedDomZoom > 0
+        ? parsedDomZoom
+        : 1;
+  return isWindowFullscreenAtZoom({
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    screenWidth: window.screen.width,
+    screenHeight: window.screen.height,
+    zoomFactor: effectiveZoom,
+  });
+}
+
+export function syncWindowChrome(zoomFactor?: number): WindowChrome {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return "system";
+  }
+  const next = resolveWindowChrome({
+    hostChrome: (window as { __KS_WINDOW_CHROME__?: unknown }).__KS_WINDOW_CHROME__,
+    fullscreen: isWindowFullscreen(zoomFactor),
+  });
+  document.documentElement.dataset.windowChrome = next;
+  return next;
 }
 
 export function wireWindowChrome(): void {
   const apply = () => {
-    document.documentElement.dataset.windowChrome = resolveWindowChrome({
-      hostChrome: (window as { __KS_WINDOW_CHROME__?: unknown }).__KS_WINDOW_CHROME__,
-      fullscreen: isWindowFullscreen(),
-    });
+    syncWindowChrome();
   };
   apply();
   window.addEventListener("resize", apply);

@@ -107,6 +107,13 @@ export async function openProjectWithTarget(
   return result as OpenProjectTargetOutcome;
 }
 
+export async function setNativeAppZoom(factor: number): Promise<number | null> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return null;
+  const result = await tauriInvoke("set_app_zoom", { factor });
+  return typeof result === "number" && Number.isFinite(result) ? result : null;
+}
+
 interface RawPluginStateBundle {
   global?: {
     version?: number;

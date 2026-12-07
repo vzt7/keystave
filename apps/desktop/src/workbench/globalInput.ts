@@ -49,6 +49,13 @@ import {
   isTreeContextMenuOpen,
   treeContextMenuContains,
 } from "./sidebar/sidebarExplorer.ts";
+import {
+  APP_ZOOM_DEFAULT,
+  classifyAppZoomShortcut,
+  getAppZoomFactor,
+  resetAppZoom,
+  stepAppZoom,
+} from "./settings/appZoom.ts";
 import { setOptimisticHighlightedEntity, sidebarStore } from "./sidebar/sidebarStore.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
@@ -115,7 +122,7 @@ export function wireOutsideClickDismissal(): void {
   });
 }
 
-/** Global keyboard shortcuts: plugin shortcuts, Cmd+K / Cmd+J, Cmd+\, Cmd+0 and layered Esc. */
+/** Global keyboard shortcuts: plugin shortcuts, Cmd+K / Cmd+J, Cmd+\, Cmd+=/-/0 (zoom & fit) and layered Esc. */
 export function wireGlobalShortcuts(): void {
   const canvasHelpBtn = document.getElementById("canvas-help-btn");
   const canvasHelpPopover = document.getElementById("canvas-help-popover");
@@ -130,7 +137,25 @@ export function wireGlobalShortcuts(): void {
       return;
     }
     const mod = ev.metaKey || ev.ctrlKey;
-    if (mod && ev.key.toLowerCase() === "k") {
+    const zoomAction = classifyAppZoomShortcut(ev);
+    if (zoomAction === "in" || zoomAction === "out") {
+      ev.preventDefault();
+      stepAppZoom(zoomAction, { notifyToast: true });
+    } else if (zoomAction === "reset") {
+      const targetEl = ev.target as HTMLElement | null;
+      const inTextInput = Boolean(targetEl?.closest?.("input, textarea, .cm-editor"));
+      const isAppZoomed = Math.abs(getAppZoomFactor() - APP_ZOOM_DEFAULT) > 1e-4;
+      if (isAppZoomed) {
+        ev.preventDefault();
+        resetAppZoom({ notifyToast: true });
+      } else if (wb.activeStageMode === "canvas" && !inTextInput) {
+        ev.preventDefault();
+        revealOnCanvas({ kind: "fit" });
+      } else {
+        ev.preventDefault();
+        resetAppZoom({ notifyToast: true });
+      }
+    } else if (mod && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
       // `Cmd+K` toggles (mirrors `#cmd-k-trigger-btn`): a second press must dismiss the panel,
       // never leave it stuck open with no keyboard way out.
@@ -146,14 +171,6 @@ export function wireGlobalShortcuts(): void {
       } else {
         setStageMode("canvas");
       }
-    } else if (
-      mod &&
-      ev.key === "0" &&
-      wb.activeStageMode === "canvas" &&
-      !(ev.target as HTMLElement | null)?.closest?.("input, textarea, .cm-editor")
-    ) {
-      ev.preventDefault();
-      revealOnCanvas({ kind: "fit" });
     } else if (
       mod &&
       !ev.shiftKey &&

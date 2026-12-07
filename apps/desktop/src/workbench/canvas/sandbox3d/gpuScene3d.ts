@@ -112,6 +112,30 @@ export function renderSandboxGpuBase3D(
 
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
   const volumetricMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
+  let stageMinX = Number.POSITIVE_INFINITY;
+  let stageMinY = Number.POSITIVE_INFINITY;
+  let stageMaxX = Number.NEGATIVE_INFINITY;
+  let stageMaxY = Number.NEGATIVE_INFINITY;
+  let stageMinZ = Number.POSITIVE_INFINITY;
+  for (const bnd of scene.territoryBounds.values()) {
+    if (!Number.isFinite(bnd.minX) || bnd.nodeCount === 0) continue;
+    const clampedMaxX = Math.max(bnd.minX + 168, bnd.maxX);
+    const clampedMaxY = Math.max(bnd.minY + 160, bnd.maxY);
+    stageMinX = Math.min(stageMinX, bnd.minX);
+    stageMinY = Math.min(stageMinY, bnd.minY);
+    stageMaxX = Math.max(stageMaxX, clampedMaxX);
+    stageMaxY = Math.max(stageMaxY, clampedMaxY);
+    if (Number.isFinite(bnd.minZ)) stageMinZ = Math.min(stageMinZ, bnd.minZ);
+  }
+  const hasStageBounds = Number.isFinite(stageMinX) && Number.isFinite(stageMaxX);
+  const stageCx = hasStageBounds ? (stageMinX + stageMaxX) * 0.5 : rig.lookAtX;
+  const stageCy = hasStageBounds ? (stageMinY + stageMaxY) * 0.5 : rig.lookAtY;
+  const stageDatumZ = Number.isFinite(stageMinZ) ? stageMinZ - 58 : -260;
+  const stageHalfSpan = hasStageBounds
+    ? Math.hypot((stageMaxX - stageMinX) * 0.5, (stageMaxY - stageMinY) * 0.5)
+    : 520;
+  const stageRadius = Math.max(520, Math.min(5400, stageHalfSpan * 1.24));
+
   const sdfScene = {
     pixelWidth: ctx.canvas.width || Math.round(viewportW * dpr),
     pixelHeight: ctx.canvas.height || Math.round(viewportH * dpr),
@@ -122,6 +146,7 @@ export function renderSandboxGpuBase3D(
     ...sdfStyleInputs(frame),
     volumetricMix,
     sceneReach: liveSandboxSceneReach3D(),
+    volumetricStage: [stageCx, stageCy, stageDatumZ, stageRadius] as const,
     rig,
     animTick,
     slabs: sdfSlabs,

@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { BUILTIN_BACKDROP_MODULES } from "../../sdf/backdropModules.ts";
 import { BUILTIN_SCULPTURE_MODULES } from "../../sdf/sculptureModules.ts";
 import { BUILTIN_TERRITORY_MODULES } from "../../sdf/territoryModules.ts";
-import { buildSdfFragmentShaders } from "../../sdfStudioRenderer.ts";
+import { buildSdfFragmentShaders, deriveVolumetricBackdropAccent } from "../../sdfStudioRenderer.ts";
 import {
   CANVAS_LEGEND_CLASS_ITEMS,
   CANVAS_LEGEND_EDGE_SPECS,
@@ -189,6 +189,42 @@ describe("calm canvas background", () => {
       assert.ok(deckStep >= 0.04 && deckStep <= 0.08, `${theme.id} deck ${deck} step ${deckStep.toFixed(3)}`);
       assert.ok(cardStep >= 0.02 && cardStep <= 0.05, `${theme.id} card ${card} step ${cardStep.toFixed(3)}`);
     }
+  });
+
+  it("renders volumetric 3D with a seam-free cyclorama and recessed datum stage (zero equator line or atan seam)", () => {
+    const shaders = buildSdfFragmentShaders([
+      ...BUILTIN_BACKDROP_MODULES,
+      ...BUILTIN_TERRITORY_MODULES,
+      ...BUILTIN_SCULPTURE_MODULES,
+    ]);
+    assert.match(shaders.backdrop, /evalVolumetricStudioSpace/);
+    assert.match(shaders.backdrop, /evalCubeFacePinpoints/);
+    assert.match(shaders.backdrop, /ksValueNoise3D/);
+    assert.match(shaders.backdrop, /uniform vec4 u_volStage;/);
+    assert.match(shaders.backdrop, /uniform vec3 u_volAccent;/);
+    assert.match(shaders.territoryField, /uniform float u_fieldZ;/);
+    assert.match(shaders.territoryField, /uniform float u_volumetricMix;/);
+    // Regression guards: never re-introduce equator line, 15-deg spherical wireframe, or atan(y, x) seam
+    assert.doesNotMatch(shaders.backdrop, /\beqLine\b/);
+    assert.doesNotMatch(shaders.backdrop, /\blonLine\b|\blatLine\b/);
+    assert.doesNotMatch(shaders.backdrop, /atan\s*\(\s*rd\.y\s*,\s*rd\.x\s*\)/);
+    assert.doesNotMatch(shaders.backdrop, /evalVolumetricSkyDome/);
+
+    // Palette-derived volumetric accent preserves each module's own hue (no cold-blue pollution on warm/neutral themes)
+    const byId = new Map(BUILTIN_BACKDROP_MODULES.map((m) => [m.id, (m.palette ?? []).map((p) => p.color)]));
+    const oasisAcc = deriveVolumetricBackdropAccent(byId.get("flagstone")!);
+    assert.ok(oasisAcc[0] > oasisAcc[1] && oasisAcc[1] > oasisAcc[2], `flagstone stays warm (${oasisAcc.join(",")})`);
+    const studioAcc = deriveVolumetricBackdropAccent(byId.get("dotgrid")!);
+    assert.ok(
+      Math.max(...studioAcc) - Math.min(...studioAcc) < 0.03,
+      `dotgrid stays neutral (${studioAcc.join(",")})`,
+    );
+    const cosmosAcc = deriveVolumetricBackdropAccent(byId.get("starchart")!);
+    assert.ok(cosmosAcc[2] > cosmosAcc[0], `starchart stays cool indigo (${cosmosAcc.join(",")})`);
+    const skyAcc = deriveVolumetricBackdropAccent(byId.get("topo")!);
+    assert.ok(skyAcc[1] > skyAcc[0], `topo stays jade-slate (${skyAcc.join(",")})`);
+    const metroAcc = deriveVolumetricBackdropAccent(byId.get("motherboard")!);
+    assert.ok(metroAcc[2] > metroAcc[1], `motherboard stays nocturnal violet (${metroAcc.join(",")})`);
   });
 });
 

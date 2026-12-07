@@ -141,6 +141,8 @@ export interface SdfStudioSceneInput {
   volumetricMix?: number;
   /** The rig's scene reach (`measureLayoutSceneReach3D`): the backdrop's horizon fog starts beyond it. */
   sceneReach?: number;
+  /** Recessed world-space architectural datum stage `[centerX, centerY, datumZ, stageRadius]` for volumetric 3D space. */
+  volumetricStage?: readonly [number, number, number, number];
 }
 
 // ============================================================================
@@ -166,39 +168,54 @@ uniform vec3 u_rightAxis;
 uniform vec3 u_screenDownAxis;
 uniform vec3 u_depthAxis;
 uniform float u_perspK;
+uniform float u_fieldZ;
+uniform float u_volumetricMix;
 
 out vec2 v_canvasWorld;
 flat out vec4 v_bounds;
 
-vec2 projectWorldToCanvas(vec3 w) {
+vec2 projectWorldToCanvas(vec3 w, out float outWClip) {
   vec3 d = w - u_lookAt;
   float cx = dot(d, u_rightAxis);
   float cy = dot(d, u_screenDownAxis);
   float cz = dot(d, u_depthAxis);
-  float wClip = clamp(1.0 + u_perspK * cz, 0.42, 2.2);
+  outWClip = 1.0 + u_perspK * cz;
+  float wClip = clamp(outWClip, 0.42, 2.2);
   float s = 1.0 / wClip;
   return u_lookAt.xy + vec2(cx * s, cy * s);
 }
 
 void main() {
-  float pad = 720.0;
-  vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, -22.0);
-  vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, -22.0);
-  vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, -22.0);
-  vec3 c3 = vec3(a_bounds.x - pad, a_bounds.w + pad, -22.0);
-  vec3 c4 = vec3(a_bounds.x - pad, a_bounds.y - pad, 16.0);
-  vec3 c5 = vec3(a_bounds.z + pad, a_bounds.y - pad, 16.0);
-  vec3 c6 = vec3(a_bounds.z + pad, a_bounds.w + pad, 16.0);
-  vec3 c7 = vec3(a_bounds.x - pad, a_bounds.w + pad, 16.0);
+  float volMix = clamp(u_volumetricMix, 0.0, 1.0);
+  float pad = mix(720.0, 140.0, volMix);
+  float zLo = u_fieldZ;
+  float zHi = u_fieldZ + 38.0 * (1.0 - volMix);
+  vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, zLo);
+  vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, zLo);
+  vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, zLo);
+  vec3 c3 = vec3(a_bounds.x - pad, a_bounds.w + pad, zLo);
+  vec3 c4 = vec3(a_bounds.x - pad, a_bounds.y - pad, zHi);
+  vec3 c5 = vec3(a_bounds.z + pad, a_bounds.y - pad, zHi);
+  vec3 c6 = vec3(a_bounds.z + pad, a_bounds.w + pad, zHi);
+  vec3 c7 = vec3(a_bounds.x - pad, a_bounds.w + pad, zHi);
 
-  vec2 p0 = projectWorldToCanvas(c0);
-  vec2 p1 = projectWorldToCanvas(c1);
-  vec2 p2 = projectWorldToCanvas(c2);
-  vec2 p3 = projectWorldToCanvas(c3);
-  vec2 p4 = projectWorldToCanvas(c4);
-  vec2 p5 = projectWorldToCanvas(c5);
-  vec2 p6 = projectWorldToCanvas(c6);
-  vec2 p7 = projectWorldToCanvas(c7);
+  float w0, w1, w2, w3, w4, w5, w6, w7;
+  vec2 p0 = projectWorldToCanvas(c0, w0);
+  vec2 p1 = projectWorldToCanvas(c1, w1);
+  vec2 p2 = projectWorldToCanvas(c2, w2);
+  vec2 p3 = projectWorldToCanvas(c3, w3);
+  vec2 p4 = projectWorldToCanvas(c4, w4);
+  vec2 p5 = projectWorldToCanvas(c5, w5);
+  vec2 p6 = projectWorldToCanvas(c6, w6);
+  vec2 p7 = projectWorldToCanvas(c7, w7);
+
+  float maxW = max(max(max(w0, w1), max(w2, w3)), max(max(w4, w5), max(w6, w7)));
+  if (maxW <= 0.14) {
+    v_canvasWorld = vec2(0.0);
+    v_bounds = a_bounds;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
 
   vec2 minP = min(min(min(p0, p1), min(p2, p3)), min(min(p4, p5), min(p6, p7)));
   vec2 maxP = max(max(max(p0, p1), max(p2, p3)), max(max(p4, p5), max(p6, p7)));
@@ -230,6 +247,8 @@ uniform vec3 u_rightAxis;
 uniform vec3 u_screenDownAxis;
 uniform vec3 u_depthAxis;
 uniform float u_perspK;
+uniform float u_fieldZ;
+uniform float u_volumetricMix;
 
 out vec4 fragColor;
 
@@ -242,16 +261,38 @@ void main() {
   vec2 uvCam = v_canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis);
+  float volMix = clamp(u_volumetricMix, 0.0, 1.0);
   float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
-
-  vec3 pFloor = pPlane + raySlope * ((-22.0 - pPlane.z) / slopeZ);
-  vec3 pTopDeck = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
+  float tEye = -1.0 / max(u_perspK, 1e-4);
 
   vec2 sc = 0.5 * (v_bounds.xy + v_bounds.zw);
   vec2 sh = max(vec2(110.0, 80.0), 0.5 * (v_bounds.zw - v_bounds.xy));
-  float dFloor = sdRoundBox2D(pFloor.xy - sc, sh, 18.0);
-  float dTop = sdRoundBox2D(pTopDeck.xy - sc, sh, 18.0);
-  float d = min(dFloor, dTop);
+
+  float d = 1e4;
+  if (volMix >= 0.999) {
+    float tDatum = (u_fieldZ - pPlane.z) / slopeZ;
+    if (abs(raySlope.z) <= 1e-4 || tDatum < tEye * 0.85) {
+      fragColor = vec4(1.0);
+      return;
+    }
+    vec3 pDatum = pPlane + raySlope * tDatum;
+    d = sdRoundBox2D(pDatum.xy - sc, sh, 24.0);
+  } else {
+    vec3 pFloor = pPlane + raySlope * ((u_fieldZ - pPlane.z) / slopeZ);
+    vec3 pTopDeck = pPlane + raySlope * (((u_fieldZ + 22.0) - pPlane.z) / slopeZ);
+    float dFloor = sdRoundBox2D(pFloor.xy - sc, sh, 18.0);
+    float dTop = sdRoundBox2D(pTopDeck.xy - sc, sh, 18.0);
+    float d25 = min(dFloor, dTop);
+    if (volMix <= 0.001) {
+      d = d25;
+    } else {
+      float tDatum = (u_fieldZ - pPlane.z) / slopeZ;
+      float dDatum = (abs(raySlope.z) <= 1e-4 || tDatum < tEye * 0.85)
+        ? 1e4
+        : sdRoundBox2D((pPlane + raySlope * tDatum).xy - sc, sh, 24.0);
+      d = mix(d25, dDatum, volMix);
+    }
+  }
 
   // Channel R encodes near-field [-24, +136] for crisp clear-zone & contact AO;
   // Channel G encodes wide-field [-160, +720] for outer cloud-sea terraces.
@@ -302,6 +343,8 @@ uniform float u_time;
 uniform int u_slabCount;
 uniform float u_volumetricMix;
 uniform float u_sceneReach;
+uniform vec4 u_volStage;        // centerX, centerY, datumZ, stageRadius
+uniform vec3 u_volAccent;       // palette-derived architectural line accent for volumetric 3D
 uniform sampler2D u_territoryFieldTex;
 uniform vec2 u_territoryFieldTexelSize;
 
@@ -391,69 +434,206 @@ float ksPatternFade(vec2 wPos, float spacing) {
   return 1.0 - smoothstep(spacing / 12.0, spacing / 5.0, px);
 }
 
-// Derivative-locked 1px pinpoint celestial layer in tangent-corrected spherical space (zero blurry blobs at any FOV)
-vec3 evalDomePinpoints(vec2 sphCoord, float scale, float density, vec2 seedOff, vec3 tintA, vec3 tintB) {
-  vec2 uv = sphCoord * scale;
-  // Exact Euclidean Jacobian per axis (tighter & cleaner than Manhattan fwidth on diagonal rays)
+// Seamless 3D gradient-free quintic value noise (zero atan seams, zero poles, 100% C-infinity on S^2)
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float ksValueNoise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+  return mix(
+    mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+    mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+    u.z
+  );
+}
+
+// 100% seam-free 6-face equal-area cube-projected 1px crystalline pinpoints (zero atan, zero poles, zero blur)
+vec3 evalCubeFacePinpoints(vec3 rd, float scaleInt, float density, vec2 seedOff, vec3 tintA, vec3 tintB) {
+  vec3 ar = abs(rd);
+  vec2 faceUv;
+  float faceId;
+  if (ar.x >= ar.y && ar.x >= ar.z) {
+    faceId = rd.x >= 0.0 ? 0.0 : 1.0;
+    faceUv = vec2(rd.z, rd.y) / max(ar.x, 1e-4);
+  } else if (ar.y >= ar.x && ar.y >= ar.z) {
+    faceId = rd.y >= 0.0 ? 2.0 : 3.0;
+    faceUv = vec2(rd.x, rd.z) / max(ar.y, 1e-4);
+  } else {
+    faceId = rd.z >= 0.0 ? 4.0 : 5.0;
+    faceUv = vec2(rd.x, rd.y) / max(ar.z, 1e-4);
+  }
+  // Equal-area tangent correction maps [-1, 1]^2 -> [-1, 1]^2 without corner stretching
+  vec2 st = atan(faceUv) * 1.27323954;
+  vec2 uv = st * scaleInt;
   vec2 dUv = vec2(
     max(length(vec2(dFdx(uv.x), dFdy(uv.x))), 1e-5),
     max(length(vec2(dFdx(uv.y), dFdy(uv.y))), 1e-5)
   );
-  // Guard against branch-cut / pole derivative spikes
-  if (max(dUv.x, dUv.y) > 0.30) return vec3(0.0);
+  // 1px quad straddling a cube edge is strictly outside every star's [0.24..0.76] cell interior -> zero seam
+  if (max(dUv.x, dUv.y) > 0.28) return vec3(0.0);
+
   vec2 id = floor(uv);
   vec2 gv = fract(uv) - 0.5;
-  vec2 rnd = hash22(id + seedOff);
+  vec2 rnd = hash22(id + seedOff + vec2(faceId * 131.7, faceId * 71.3));
   if (rnd.x > density) return vec3(0.0);
-  vec2 off = (rnd - 0.5) * 0.68;
-  // Convert cell offset into exact screen pixels so every pinpoint is a crisp 1px crystalline speck
+  // Confined strictly inside [0.24..0.76] of each integer cell so no pinpoint ever touches a face or cell edge
+  vec2 off = (rnd - 0.5) * 0.52;
   vec2 dPx = (gv - off) / dUv;
   float rPx = length(dPx);
+
   float mag = fract(rnd.x * 37.3 + rnd.y * 19.1);
-  float sizeVar = 0.65 + 0.55 * mag * mag;
-  float core = 1.0 - smoothstep(0.32 * sizeVar, 1.05 * sizeVar, rPx);
-  float glint = exp(-rPx / max(0.55 * sizeVar, 0.32)) * 0.16;
-  // Natural magnitude hierarchy: mostly subtle micro-dust with rare crisp pinpoint highlights
+  float sizeVar = 0.62 + 0.52 * mag * mag;
+  float core = 1.0 - smoothstep(0.30 * sizeVar, 1.02 * sizeVar, rPx);
+  float glint = exp(-rPx / max(0.52 * sizeVar, 0.30)) * 0.14;
   float lum = 0.24 + 0.76 * (mag * mag);
   return mix(tintA, tintB, rnd.y) * (core + glint) * lum;
 }
 
-// Crisp architectural observatory dome for volumetric 3D space (deep dark void + subtle 1px graticule + 1px pinpoints)
-vec3 evalVolumetricSkyDome(vec3 rd, vec3 floorCol, vec3 horizonCol, vec3 tintA, vec3 tintB) {
-  float absZ = abs(rd.z);
-  float up = clamp(rd.z * 0.5 + 0.5, 0.0, 1.0);
-  // Deep quiet museum-dark void so foreground sculptures & wires pop with effortless contrast
-  vec3 baseDark = horizonCol * 0.68;
-  vec3 midTone = mix(floorCol, tintA, 0.05) * 0.80;
-  vec3 domeCol = mix(baseDark, midTone, exp(-absZ * 3.6) * 0.70 + up * 0.16);
+// Seamless C-infinity architectural darkroom cyclorama + recessed world-space 3D perspective datum stage
+// (Zero equator line, zero spherical wireframe seams, cohesive studio key-light dome, true 3D depth grounding)
+vec3 evalVolumetricStudioSpace(
+  vec3 pPlane,
+  vec3 raySlope,
+  vec3 rd,
+  vec3 floorCol,
+  vec3 horizonCol,
+  vec3 accentCol,
+  float dDatumField
+) {
+  // 1. C-infinity museum-dark cyclorama (strictly smooth z^2 Gaussian veil — zero |z| kink, zero equator line)
+  float upSmooth = smoothstep(-0.85, 0.85, rd.z);
+  float horizonVeil = exp(-rd.z * rd.z * 3.6);
+  vec3 nadirCol = horizonCol * 0.58;
+  vec3 zenithCol = horizonCol * 0.66;
+  vec3 midAirCol = mix(horizonCol * 0.82, floorCol * 1.02, 0.58);
+  vec3 col = mix(nadirCol, zenithCol, upSmooth);
+  col = mix(col, midAirCol, horizonVeil * 0.68);
 
-  // Whisper-subtle atmospheric depth variation
-  float theta = atan(rd.y, rd.x);
-  float phi = asin(clamp(rd.z, -1.0, 1.0));
-  vec2 corrSph = vec2(theta * max(cos(phi), 0.22), phi);
-  float atmo = ksValueNoise(corrSph * 2.4 + vec2(3.1, 1.7)) * 0.65
-             + ksValueNoise(corrSph * 5.2 - vec2(4.2, 2.9)) * 0.35;
-  domeCol += tintA * smoothstep(0.42, 0.95, atmo) * 0.011 * (1.0 - absZ * 0.45);
+  // Cohesive overhead studio softbox key-light wash synced with 3D figurine PBR key light
+  vec3 keyDir = normalize(vec3(-0.36, 0.34, 0.86));
+  float keyWash = pow(clamp(dot(rd, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.8);
+  col += mix(floorCol, accentCol, 0.18) * keyWash * 0.14;
 
-  // Precision 1px architectural spherical graticule (15 deg latitude/longitude hairlines, very quiet)
-  float poleMask = 1.0 - smoothstep(0.72, 0.94, absZ);
-  float lonStep = 0.2617994; // 15 deg
-  float latStep = 0.2617994;
-  float lonDist = abs(fract(theta / lonStep + 0.5) - 0.5) * lonStep;
-  float latDist = abs(fract(phi / latStep + 0.5) - 0.5) * latStep;
-  float lonLine = aaLine(lonDist, 0.0) * (1.0 - smoothstep(0.04, 0.14, fwidth(theta / lonStep)));
-  float latLine = aaLine(latDist, 0.0) * (1.0 - smoothstep(0.04, 0.14, fwidth(phi / latStep)));
-  float eqLine = aaLine(phi, 0.0);
-  vec3 lineTint = mix(tintA, tintB, 0.45);
-  domeCol += lineTint * max(lonLine, latLine) * 0.022 * poleMask * (0.45 + 0.55 * exp(-absZ * 2.4));
-  domeCol += lineTint * eqLine * 0.042;
+  // Seamless 3D atmospheric depth mottling on S^2 (zero atan seam anywhere in 360 deg orbit)
+  float atmo = ksValueNoise3D(rd * 2.1 + vec3(1.7, 3.1, 0.9)) * 0.65
+             + ksValueNoise3D(rd * 4.6 - vec3(2.9, 1.3, 4.1)) * 0.35;
+  col += mix(floorCol, accentCol, 0.22) * smoothstep(0.36, 0.94, atmo) * 0.044;
 
-  // Dual-layer sparse 1px crystalline pinpoint motes (strictly isotropic screen-pixel derivative locked)
-  float bandMask = 0.55 + 0.45 * smoothstep(0.0, 0.45, absZ + 0.12);
-  vec3 starsNear = evalDomePinpoints(corrSph, 42.0, 0.095, vec2(17.3, 41.9), tintA, tintB) * 0.26;
-  vec3 starsFar  = evalDomePinpoints(corrSph, 84.0, 0.115, vec2(73.1, 19.7), tintB, vec3(0.94, 0.96, 1.0)) * 0.14;
-  domeCol += (starsNear + starsFar) * bandMask;
-  return domeCol;
+  // 2. Recessed world-space architectural datum stage (Z = u_volStage.z, cleanly below lowest 3D figurine rank)
+  vec2 stageCenter = u_volStage.xy;
+  float datumZ = u_volStage.z;
+  float stageRadius = max(440.0, u_volStage.w);
+
+  float datumOccMask = 0.0;
+  float absSlopeZ = abs(raySlope.z);
+  if (absSlopeZ > 1e-4) {
+    float tDatum = (datumZ - pPlane.z) / raySlope.z;
+    float tEye = -1.0 / max(u_perspK, 1e-4);
+    float frontMask = smoothstep(tEye * 0.84, tEye * 0.54, tDatum);
+    // Smooth grazing fade prevents any horizon cut or horizontal seam even at pitch = 0
+    float grazeMask = smoothstep(0.045, 0.20, abs(rd.z));
+    // Translucent underside view when orbiting below the datum plane
+    float sideMask = mix(0.42, 1.0, smoothstep(-0.04, 0.08, -rd.z));
+
+    vec2 fp = (pPlane + raySlope * clamp(tDatum, tEye * 0.88, 12000.0)).xy;
+    vec2 rel = fp - stageCenter;
+    float rWorld = length(rel);
+    float rNorm = rWorld / stageRadius;
+    float stageEnv = exp(-rNorm * rNorm * 0.62) * smoothstep(2.35, 0.92, rNorm);
+    float datumVis = frontMask * grazeMask * sideMask * stageEnv;
+
+    if (datumVis > 0.002) {
+      datumOccMask = datumVis;
+      // Soft architectural stage lighting pool directly under the floating causal constellation
+      float poolGlow = exp(-rNorm * rNorm * 1.45);
+      vec3 stageSurface = mix(floorCol * 1.38, accentCol * 0.28, 0.14);
+      col = mix(col, stageSurface, datumVis * poolGlow * 0.56);
+
+      // Subtle territory ground-projection pads (translucent dark-glass footprints on the datum floor)
+      float insidePadMask = 0.0;
+      if (u_slabCount > 0 && dDatumField < 640.0) {
+        insidePadMask = smoothstep(10.0, -18.0, dDatumField);
+        vec3 padFill = mix(floorCol * 1.62, accentCol * 0.34, 0.22);
+        col = mix(col, padFill, insidePadMask * datumVis * 0.44);
+        // Tight recessed shadow halo outside each projected footprint
+        float dOut = max(0.0, dDatumField);
+        float padAO = exp(-dOut / 28.0) * 0.20;
+        col *= (1.0 - padAO * datumVis);
+        // Silky world-unit edge-lit perimeter (zero quarter-res texel stairstepping during orbit)
+        float padRim = exp(-abs(dDatumField) / 3.4) * smoothstep(24.0, 4.0, max(fwidth(fp.x), fwidth(fp.y)));
+        col += mix(accentCol, vec3(0.92, 0.95, 0.99), 0.18) * padRim * 0.16 * datumVis;
+      }
+
+      // Precision 320u structural bay grid + crisp 1px '+' fiducial ticks (anti-moire faded)
+      float bayStep = 320.0;
+      vec2 bayCell = abs(fract(rel / bayStep + 0.5) - 0.5) * bayStep;
+      float bayFade = ksPatternFade(fp, bayStep);
+      float bayGrid = max(aaLine(bayCell.x, 0.0), aaLine(bayCell.y, 0.0));
+      float bayFiducial = max(
+        aaLine(bayCell.x, 0.0) * (1.0 - smoothstep(7.5, 10.5, bayCell.y)),
+        aaLine(bayCell.y, 0.0) * (1.0 - smoothstep(7.5, 10.5, bayCell.x))
+      );
+      float gridPadQuiet = mix(1.0, 0.52, insidePadMask);
+      col += accentCol * bayGrid * 0.095 * bayFade * datumVis * gridPadQuiet;
+      col += mix(accentCol, vec3(0.92, 0.94, 0.98), 0.30) * bayFiducial * 0.24 * bayFade * datumVis;
+
+      // Tactile 80u core studio micro-dots (anisotropic screen-pixel circular dots — zero grazing oval stretch)
+      float subStep = 80.0;
+      float subFade = ksPatternFade(fp, subStep) * smoothstep(1.38, 0.50, rNorm);
+      if (subFade > 0.01) {
+        vec2 subCell = abs(fract(rel / subStep + 0.5) - 0.5) * subStep;
+        vec2 subPx = max(
+          vec2(length(vec2(dFdx(fp.x), dFdy(fp.x))), length(vec2(dFdx(fp.y), dFdy(fp.y)))),
+          vec2(0.5)
+        );
+        float subDot = 1.0 - smoothstep(0.62, 1.38, length(subCell / subPx));
+        col += accentCol * subDot * 0.14 * subFade * datumVis * gridPadQuiet;
+      }
+
+      // Concentric architectural observatory rings (foreshortened true-perspective 3D ellipses!)
+      float rFw = fwidth(rWorld);
+      float ringFade = 1.0 - smoothstep(stageRadius * 0.04, stageRadius * 0.14, rFw);
+      float rInner = stageRadius * 0.56;
+      float rMain = stageRadius * 1.00;
+      float rOuter = stageRadius * 1.44;
+      float ring1 = aaLine(rWorld - rInner, 0.0) * 0.16;
+      float ring2 = aaLine(rWorld - rMain, 0.0) * 0.29;
+      float ring3 = aaLine(rWorld - rOuter, 0.0) * 0.12;
+      // Pure algebraic 12-fold compass ticks (every 30 deg) strictly on the primary ring rim (zero atan!)
+      vec2 dir = rel / max(rWorld, 1.0);
+      float c2 = dir.x * dir.x - dir.y * dir.y;
+      float s2 = 2.0 * dir.x * dir.y;
+      float c4 = c2 * c2 - s2 * s2;
+      float s4 = 2.0 * c2 * s2;
+      float s6 = s4 * c2 + c4 * s2;
+      float tickMask = smoothstep(15.0, 9.5, abs(rWorld - rMain));
+      float compassTicks = aaLine(abs(s6) * (rWorld / 6.0), 0.0) * tickMask * 0.27;
+      vec3 ringTint = mix(accentCol, vec3(0.92, 0.94, 0.98), 0.24);
+      col += ringTint * (ring1 + ring2 + ring3 + compassTicks) * ringFade * datumVis;
+    }
+  }
+
+  // 3. Sparse crystalline 1px distant micro-pinpoints in the outer deep space (zero blur, zero seams)
+  float starQuietOverStage = 1.0 - datumOccMask * 0.72;
+  vec3 starTintA = mix(accentCol, vec3(0.86, 0.90, 0.96), 0.42);
+  vec3 starTintB = mix(accentCol, vec3(0.95, 0.94, 0.90), 0.65);
+  vec3 starsNear = evalCubeFacePinpoints(rd, 16.0, 0.085, vec2(17.3, 41.9), starTintA, starTintB) * 0.22;
+  vec3 starsFar  = evalCubeFacePinpoints(rd, 30.0, 0.105, vec2(73.1, 19.7), starTintB, vec3(0.94, 0.96, 1.0)) * 0.11;
+  col += (starsNear + starsFar) * starQuietOverStage;
+  return col;
 }
 
 // A backdrop chunk reads its module's palette as KS_PAL(i); evalBackdrop points ks_palBase at it.
@@ -532,34 +712,40 @@ void main() {
   }
 
   // Camera depth for smooth 3D aerial perspective horizon blend
-  vec3 dFromLook = pFloor - u_lookAt;
-  float camDepth = dot(dFromLook, u_depthAxis);
-  float radialDist = length(wPos - u_lookAt.xy);
-  // The fog starts beyond the scene, so a large project's far documents are never dimmed into the horizon
-  float fogScale = max(1.0, u_sceneReach / 1800.0);
-  float floorHorizon = clamp(smoothstep(900.0 * fogScale, 3400.0 * fogScale, radialDist) + smoothstep(450.0 * fogScale, 2200.0 * fogScale, camDepth) * 0.45, 0.0, 1.0);
-  float skyHorizon = clamp(0.28 + (1.0 - abs(rd.z)) * 0.46, 0.0, 0.85);
-  float horizonMix = mix(skyHorizon, floorHorizon, floorValid);
-
-  vec3 col = evalBackdrop(u_backdropCode, 0, wPos, dArchipelago, dSmoothArch, horizonMix);
-  if (u_backdropMix < 0.999 && u_prevBackdropCode != u_backdropCode) {
-    vec3 prevCol = evalBackdrop(u_prevBackdropCode, 10, wPos, dArchipelago, dSmoothArch, horizonMix);
-    float localMix = smoothstep(0.0, 1.0, clamp(u_backdropMix, 0.0, 1.0));
-    col = mix(prevCol, col, localMix);
-  }
-  // Keep 2.5D floor subtly recessed below decks so foreground edges and sculptures stand out cleanly
-  col *= 0.88;
-
-  // In volumetric 3D space, cleanly cross-fade from planar floor into the deep crisp observatory dome
   float volMix = clamp(u_volumetricMix, 0.0, 1.0);
+  vec3 col = vec3(0.0);
+  if (volMix < 0.995) {
+    vec3 dFromLook = pFloor - u_lookAt;
+    float camDepth = dot(dFromLook, u_depthAxis);
+    float radialDist = length(wPos - u_lookAt.xy);
+    // The fog starts beyond the scene, so a large project's far documents are never dimmed into the horizon
+    float fogScale = max(1.0, u_sceneReach / 1800.0);
+    float floorHorizon = clamp(smoothstep(900.0 * fogScale, 3400.0 * fogScale, radialDist) + smoothstep(450.0 * fogScale, 2200.0 * fogScale, camDepth) * 0.45, 0.0, 1.0);
+    float skyHorizon = clamp(0.28 + (1.0 - abs(rd.z)) * 0.46, 0.0, 0.85);
+    float horizonMix = mix(skyHorizon, floorHorizon, floorValid);
+
+    col = evalBackdrop(u_backdropCode, 0, wPos, dArchipelago, dSmoothArch, horizonMix);
+    if (u_backdropMix < 0.999 && u_prevBackdropCode != u_backdropCode) {
+      vec3 prevCol = evalBackdrop(u_prevBackdropCode, 10, wPos, dArchipelago, dSmoothArch, horizonMix);
+      float localMix = smoothstep(0.0, 1.0, clamp(u_backdropMix, 0.0, 1.0));
+      col = mix(prevCol, col, localMix);
+    }
+    // Keep 2.5D floor subtly recessed below decks so foreground edges and sculptures stand out cleanly
+    col *= 0.88;
+  }
+
+  // In volumetric 3D space, render the seamless studio cyclorama + recessed world-space datum stage
   if (volMix > 0.005) {
-    ks_palBase = 0;
-    vec3 floorPal = KS_PAL(0);
-    vec3 horPal = KS_PAL(1);
-    vec3 domeTintA = max(KS_PAL(2), vec3(0.16, 0.21, 0.29));
-    vec3 domeTintB = max(KS_PAL(3), vec3(0.30, 0.38, 0.48));
-    vec3 domeCol = evalVolumetricSkyDome(rd, floorPal, horPal, domeTintA, domeTintB);
-    col = mix(col, domeCol, smoothstep(0.0, 1.0, volMix));
+    float palMix = smoothstep(0.0, 1.0, clamp(u_backdropMix, 0.0, 1.0));
+    vec3 curFloor = u_backdropPalette[0];
+    vec3 curHor = u_backdropPalette[1];
+    vec3 prevFloor = u_backdropPalette[10];
+    vec3 prevHor = u_backdropPalette[11];
+    bool dissolving = u_backdropMix < 0.999 && u_prevBackdropCode != u_backdropCode;
+    vec3 floorPal = dissolving ? mix(prevFloor, curFloor, palMix) : curFloor;
+    vec3 horPal = dissolving ? mix(prevHor, curHor, palMix) : curHor;
+    vec3 volCol = evalVolumetricStudioSpace(pPlane, raySlope, rd, floorPal, horPal, u_volAccent, dArchipelago);
+    col = volMix >= 0.995 ? volCol : mix(col, volCol, smoothstep(0.0, 1.0, volMix));
   }
 
   // Subtle studio vignette to anchor spatial focus without competing with foreground graph
@@ -1903,6 +2089,8 @@ interface SdfCameraUniformLocations {
 interface SdfTerritoryFieldProgram {
   program: WebGLProgram;
   camera: SdfCameraUniformLocations;
+  u_fieldZ: WebGLUniformLocation | null;
+  u_volumetricMix: WebGLUniformLocation | null;
 }
 
 interface SdfBackdropProgram {
@@ -1915,6 +2103,8 @@ interface SdfBackdropProgram {
   u_slabCount: WebGLUniformLocation | null;
   u_volumetricMix: WebGLUniformLocation | null;
   u_sceneReach: WebGLUniformLocation | null;
+  u_volStage: WebGLUniformLocation | null;
+  u_volAccent: WebGLUniformLocation | null;
   u_territoryFieldTex: WebGLUniformLocation | null;
   u_territoryFieldTexelSize: WebGLUniformLocation | null;
 }
@@ -1979,6 +2169,38 @@ function cacheCameraUniforms(
 // ============================================================================
 // WEBGL2 STUDIO RENDERER CLASS
 // ============================================================================
+
+/**
+ * Derives a theme-faithful volumetric 3D architectural line accent purely from a `backdrop3d`
+ * module's RGB palette (zero theme-id branching). Prefers structural grid/contour/seam slots
+ * (`2..4`) when luminous enough; otherwise lifts the floor tone strictly along its own hue.
+ */
+export function deriveVolumetricBackdropAccent(colors: readonly RgbTriple[]): RgbTriple {
+  const floor = colors[0] ?? [0.05, 0.05, 0.056];
+  let best: RgbTriple | null = null;
+  let bestLuma = 0;
+  const structuralEnd = Math.min(colors.length, 5);
+  for (let i = 2; i < structuralEnd; i++) {
+    const c = colors[i]!;
+    const luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    if (luma > bestLuma) {
+      bestLuma = luma;
+      best = c;
+    }
+  }
+  if (best && bestLuma >= 0.14) {
+    const target = Math.min(0.62, Math.max(0.38, bestLuma));
+    const s = target / bestLuma;
+    return [Math.min(1, best[0] * s), Math.min(1, best[1] * s), Math.min(1, best[2] * s)];
+  }
+  const floorLuma = Math.max(0.02, 0.2126 * floor[0] + 0.7152 * floor[1] + 0.0722 * floor[2]);
+  const lift = 0.44 / floorLuma;
+  return [
+    Math.min(0.95, floor[0] * lift),
+    Math.min(0.95, floor[1] * lift),
+    Math.min(0.95, floor[2] * lift),
+  ];
+}
 
 export class KeystaveSdfStudioRenderer {
   private canvas: HTMLCanvasElement | null = null;
@@ -2439,6 +2661,8 @@ export class KeystaveSdfStudioRenderer {
       territoryField: {
         program: territoryFieldProg,
         camera: cacheCameraUniforms(gl, territoryFieldProg),
+        u_fieldZ: gl.getUniformLocation(territoryFieldProg, "u_fieldZ"),
+        u_volumetricMix: gl.getUniformLocation(territoryFieldProg, "u_volumetricMix"),
       },
       backdrop: {
         program: backdropProg,
@@ -2450,6 +2674,8 @@ export class KeystaveSdfStudioRenderer {
         u_slabCount: gl.getUniformLocation(backdropProg, "u_slabCount"),
         u_volumetricMix: gl.getUniformLocation(backdropProg, "u_volumetricMix"),
         u_sceneReach: gl.getUniformLocation(backdropProg, "u_sceneReach"),
+        u_volStage: gl.getUniformLocation(backdropProg, "u_volStage"),
+        u_volAccent: gl.getUniformLocation(backdropProg, "u_volAccent"),
         u_territoryFieldTex: gl.getUniformLocation(backdropProg, "u_territoryFieldTex"),
         u_territoryFieldTexelSize: gl.getUniformLocation(backdropProg, "u_territoryFieldTexelSize"),
       },
@@ -2576,19 +2802,40 @@ export class KeystaveSdfStudioRenderer {
     const { styles } = scene;
     const cur = resolveSdfStyleModule("backdrop3d", styles.backdrop3d);
     const prev = resolveSdfStyleModule("backdrop3d", styles.prevBackdrop3d ?? styles.backdrop3d);
-    const writePalette = (palette: readonly RgbTriple[] | undefined, fallback: typeof cur, offset: number) => {
-      const colors = palette ?? (fallback.palette ?? []).map((entry) => entry.color);
-      colors.slice(0, SDF_PALETTE_SIZE).forEach((rgb, i) => {
-        this.backdropPaletteUniformData.set(rgb, offset + i * 3);
-      });
-    };
-    writePalette(styles.backdropPalette, cur, 0);
-    writePalette(styles.prevBackdropPalette, prev, SDF_PALETTE_SIZE * 3);
+    const resolveColors = (
+      palette: readonly RgbTriple[] | undefined,
+      fallback: typeof cur,
+    ): readonly RgbTriple[] => palette ?? (fallback.palette ?? []).map((entry) => entry.color);
+    const curColors = resolveColors(styles.backdropPalette, cur);
+    const prevColors = resolveColors(styles.prevBackdropPalette, prev);
+
+    // Clear unused slots so a shorter palette (e.g. 3-entry dotgrid) never inherits stale entries
+    this.backdropPaletteUniformData.fill(0);
+    curColors.slice(0, SDF_PALETTE_SIZE).forEach((rgb, i) => {
+      this.backdropPaletteUniformData.set(rgb, i * 3);
+    });
+    prevColors.slice(0, SDF_PALETTE_SIZE).forEach((rgb, i) => {
+      this.backdropPaletteUniformData.set(rgb, SDF_PALETTE_SIZE * 3 + i * 3);
+    });
+
+    const mixT = this.styleMix(scene);
+    const curAcc = deriveVolumetricBackdropAccent(curColors);
+    const prevAcc = deriveVolumetricBackdropAccent(prevColors);
+    const volAcc: RgbTriple =
+      mixT >= 0.999 || prev === cur
+        ? curAcc
+        : [
+            prevAcc[0] + (curAcc[0] - prevAcc[0]) * mixT,
+            prevAcc[1] + (curAcc[1] - prevAcc[1]) * mixT,
+            prevAcc[2] + (curAcc[2] - prevAcc[2]) * mixT,
+          ];
+
     const backdrop = programs.backdrop;
     gl.uniform3fv(backdrop.u_backdropPalette, this.backdropPaletteUniformData);
     gl.uniform1i(backdrop.u_backdropCode, this.chunkCode(programs, cur));
     gl.uniform1i(backdrop.u_prevBackdropCode, this.chunkCode(programs, prev));
-    gl.uniform1f(backdrop.u_backdropMix, this.styleMix(scene));
+    gl.uniform1f(backdrop.u_backdropMix, mixT);
+    gl.uniform3f(backdrop.u_volAccent, volAcc[0], volAcc[1], volAcc[2]);
   }
 
   private bindSlabStyleUniforms(
@@ -2654,6 +2901,8 @@ export class KeystaveSdfStudioRenderer {
     gl: WebGL2RenderingContext,
     programs: SdfProgramSet,
     scene: SdfStudioSceneInput,
+    fieldZ: number,
+    volumetricMix: number,
   ): void {
     if (!this.ensureTerritoryFieldTarget(gl, scene.pixelWidth, scene.pixelHeight)) return;
     if (!this.territoryFieldFbo || !this.slabVao) return;
@@ -2672,6 +2921,8 @@ export class KeystaveSdfStudioRenderer {
 
       gl.useProgram(programs.territoryField.program);
       this.bindCameraUniforms(gl, programs.territoryField.camera, scene);
+      gl.uniform1f(programs.territoryField.u_fieldZ, fieldZ);
+      gl.uniform1f(programs.territoryField.u_volumetricMix, volumetricMix);
       gl.bindVertexArray(this.slabVao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, slabCount);
       gl.bindVertexArray(null);
@@ -2724,9 +2975,17 @@ export class KeystaveSdfStudioRenderer {
     if (!gl || (!directMode && !this.canvas) || !programs || !this.backdropVao) return false;
 
     const volumetricMix = Math.max(0, Math.min(1, scene.volumetricMix ?? 0));
-    const effectiveSlabCount = volumetricMix >= 0.999 ? 0 : scene.slabs.length;
+    const stage = scene.volumetricStage ?? [
+      scene.rig.lookAtX,
+      scene.rig.lookAtY,
+      -260,
+      Math.max(520, (scene.sceneReach ?? 900) * 0.65),
+    ];
+    const smoothVol = volumetricMix * volumetricMix * (3 - 2 * volumetricMix);
+    const fieldZ = -22.0 + (stage[2] - -22.0) * smoothVol;
+    const effectiveSlabCount = scene.slabs.length;
     if (effectiveSlabCount > 0) {
-      this.renderTerritoryFieldPass(gl, programs, scene);
+      this.renderTerritoryFieldPass(gl, programs, scene, fieldZ, volumetricMix);
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
@@ -2741,6 +3000,7 @@ export class KeystaveSdfStudioRenderer {
     gl.uniform1i(programs.backdrop.u_slabCount, effectiveSlabCount);
     gl.uniform1f(programs.backdrop.u_volumetricMix, volumetricMix);
     gl.uniform1f(programs.backdrop.u_sceneReach, Math.max(0, scene.sceneReach ?? 0));
+    gl.uniform4f(programs.backdrop.u_volStage, stage[0], stage[1], stage[2], stage[3]);
     if (this.territoryFieldTex && effectiveSlabCount > 0) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.territoryFieldTex);

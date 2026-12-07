@@ -16,6 +16,7 @@ import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
+import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
 
 const LEGACY_JUMP_BADGE_RE = /^「(.+)」\s*·\s*#[A-Za-z0-9._:-]+$/;
@@ -230,6 +231,10 @@ export async function selectNodeOnCanvas(
   if (preserveMultiSelect) {
     wb.focusedNodeId = cleanId;
     wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
+    syncNodeDetailSelection({
+      selectedNodeIds: Array.from(wb.selectedNodeIds),
+      focusedNodeId: wb.focusedNodeId,
+    });
   } else {
     setSingleCanvasNodeSelection(cleanId, chainMode);
   }

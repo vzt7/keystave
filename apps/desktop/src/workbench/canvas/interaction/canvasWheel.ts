@@ -2,6 +2,7 @@
 import { applyWheelZoomImpulse, type ZoomDampingSpringState } from "../../../cameraRig3d.ts";
 import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
+import { suppressHoverPeekForGesture } from "../detailCard/nodeDetailStore.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import { saveCanvasViewportStateToStorage } from "../viewport.ts";
 
@@ -14,6 +15,7 @@ export function wireCanvasWheel(canvas: HTMLCanvasElement) {
       e.preventDefault();
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
+      suppressHoverPeekForGesture(180);
       const rect = getCachedCanvasBoundingRect(canvas);
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;

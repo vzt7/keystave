@@ -3,11 +3,16 @@ import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { callIpc } from "../../core/ipc.ts";
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import { saveCustomNodePositionsToStorage } from "../customPositions.ts";
+import {
+  notifyCanvasNodePointerLeave,
+  releaseHoverPeekGestureSuppression,
+} from "../detailCard/nodeDetailStore.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import { saveCanvasViewportStateToStorage } from "../viewport.ts";
 import {
   collectSwimlaneDragSnapshot,
   collectTerritoryCustomNodeSnapshot,
+  hitTestCardEntityChip,
   hitTestCardRelation,
   hitTestEdgeBundleBadge,
   hitTestPluginChip,
@@ -79,7 +84,8 @@ export function wireCanvasMouseDown(
       (hitTestSourceChip(worldMouseX, worldMouseY) ||
         hitTestWhatIfChip(worldMouseX, worldMouseY) ||
         hitTestPluginChip(worldMouseX, worldMouseY) ||
-        hitTestCardRelation(worldMouseX, worldMouseY))
+        hitTestCardRelation(worldMouseX, worldMouseY) ||
+        hitTestCardEntityChip(worldMouseX, worldMouseY))
     ) {
       pointer.dragMoved = false;
       syncCanvasCursor();
@@ -200,6 +206,7 @@ export function wireCanvasPointerRelease(
     wb.hoveredCardTooltipKey = null;
     wb.hoveredEdgeBundleKey = null;
     hideCanvasHoverTooltip(canvas);
+    notifyCanvasNodePointerLeave();
     if (
       !pointer.isDragging &&
       !pointer.isOrbitDragging &&
@@ -219,6 +226,7 @@ export function wireCanvasPointerRelease(
       wb.hoveredWhatIfChipKey = null;
       wb.hoveredPluginChipKey = null;
       wb.hoveredCardRelationKey = null;
+      wb.hoveredCardEntityChipKey = null;
       syncCanvasCursor();
     }
   });
@@ -254,6 +262,7 @@ export function wireCanvasPointerRelease(
     }
     pointer.isDragging = false;
     pointer.isOrbitDragging = false;
+    releaseHoverPeekGestureSuppression();
     syncCanvasCursor();
   });
 
@@ -262,6 +271,8 @@ export function wireCanvasPointerRelease(
     wb.hoveredCardTooltipKey = null;
     wb.hoveredEdgeBundleKey = null;
     hideCanvasHoverTooltip(canvas);
+    notifyCanvasNodePointerLeave(true);
+    releaseHoverPeekGestureSuppression();
     pointer.draggingSwimlane = null;
     wb.activelyDraggedSwimlaneKey = null;
     pointer.draggingTerritory = null;

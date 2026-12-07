@@ -18,6 +18,7 @@ import {
   clearJumpReturnStack,
   renderJumpReturnBar,
 } from "./canvas/canvasNavigation.ts";
+import { resetNodeDetailStore } from "./canvas/detailCard/nodeDetailStore.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
 import {
@@ -177,6 +178,7 @@ export function syncWorkspaceUi() {
   if (activeProjId !== lastTreeProjectId) {
     lastTreeProjectId = activeProjId;
     lastTreeAutoExpandedFilePath = activeFilePath;
+    resetNodeDetailStore();
     syncSidebarTreeStateForProject(activeProjId);
   } else if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
     lastTreeAutoExpandedFilePath = activeFilePath;

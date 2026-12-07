@@ -16,6 +16,7 @@
 @import "./agent.css";
 @import "./settings.css";
 @import "./overview-and-hud.css";
+@import "./node-detail.css";
 @import "./bottom-dock.css";
 @import "./modals-and-plugins.css";
 @import "./onboarding.css";

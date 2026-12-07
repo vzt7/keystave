@@ -12936,3 +12936,118 @@ test("Entity highlight zero-jitter header, floating canvas indicator, ribbon dot
   assert.match(canvasStageCss, /\.ks-toolbar-droplist\s*\{[^}]*background:\s*#0E0E13;/);
   assert.doesNotMatch(canvasStageCss, /border-left\s*:/i, "canvas-stage.css uses zero left-border highlights");
 });
+
+test("Adaptive A1 node hover-intent store, smart avoidance placement, and DOM/CSS Editorial Obsidian invariants", async () => {
+  const {
+    HOVER_PEEK_COLD_DELAY_MS,
+    HOVER_PEEK_FAST_MOVE_EXTRA_MS,
+    HOVER_PEEK_WARM_DELAY_MS,
+    NODE_INSPECTOR_RIGHT_MIN_CANVAS_WIDTH,
+    computeHoverPeekPlacement,
+    nodeDetailStore,
+    notifyCanvasNodePointerHover,
+    notifyCanvasNodePointerLeave,
+    releaseHoverPeekGestureSuppression,
+    resetNodeDetailStore,
+    resolveAdaptiveInspectorDockMode,
+    resolveHoverPeekDelayMs,
+    suppressHoverPeekForGesture,
+    syncNodeDetailSelection,
+  } = await import("./workbench/canvas/detailCard/nodeDetailStore.ts");
+
+  try {
+    // 1. Adaptive A1 docking: right when drawer closed & width >= 820px; bottom when drawer opens or narrow
+    assert.equal(
+      resolveAdaptiveInspectorDockMode({ canvasWidth: NODE_INSPECTOR_RIGHT_MIN_CANVAS_WIDTH, rightDrawerExpanded: false }),
+      "right",
+    );
+    assert.equal(
+      resolveAdaptiveInspectorDockMode({ canvasWidth: NODE_INSPECTOR_RIGHT_MIN_CANVAS_WIDTH - 1, rightDrawerExpanded: false }),
+      "bottom",
+    );
+    assert.equal(
+      resolveAdaptiveInspectorDockMode({ canvasWidth: 1400, rightDrawerExpanded: true }),
+      "bottom",
+    );
+
+    // 2. Hover intent delay: cold dwell vs fast transit penalty vs warm handoff
+    assert.equal(
+      resolveHoverPeekDelayMs({ hasActivePeek: false, nowMs: 1000, warmUntilMs: 0, speedPxPerMs: 0.4 }),
+      HOVER_PEEK_COLD_DELAY_MS,
+    );
+    assert.equal(
+      resolveHoverPeekDelayMs({ hasActivePeek: false, nowMs: 1000, warmUntilMs: 0, speedPxPerMs: 2.4 }),
+      HOVER_PEEK_COLD_DELAY_MS + HOVER_PEEK_FAST_MOVE_EXTRA_MS,
+    );
+    assert.equal(
+      resolveHoverPeekDelayMs({ hasActivePeek: true, nowMs: 1000, warmUntilMs: 0, speedPxPerMs: 3.0 }),
+      HOVER_PEEK_WARM_DELAY_MS,
+    );
+    assert.equal(
+      resolveHoverPeekDelayMs({ hasActivePeek: false, nowMs: 1000, warmUntilMs: 1200, speedPxPerMs: 2.5 }),
+      HOVER_PEEK_WARM_DELAY_MS,
+    );
+
+    // 3. Smart avoidance placement: prefers right, flips left near right inspector, never overlaps anchor box
+    const midAnchor = { left: 260, top: 240, right: 380, bottom: 300, cx: 320, cy: 270 };
+    const rightPlace = computeHoverPeekPlacement({
+      anchor: midAnchor,
+      viewportW: 1200,
+      viewportH: 800,
+      cardW: 252,
+      cardH: 136,
+      rightInset: 348,
+    });
+    assert.equal(rightPlace.side, "right");
+    assert.ok(rightPlace.x >= midAnchor.right + 12, "right placement clears node anchor");
+
+    const nearInspectorAnchor = { left: 680, top: 240, right: 800, bottom: 300, cx: 740, cy: 270 };
+    const leftPlace = computeHoverPeekPlacement({
+      anchor: nearInspectorAnchor,
+      viewportW: 1200,
+      viewportH: 800,
+      cardW: 252,
+      cardH: 136,
+      rightInset: 348,
+    });
+    assert.equal(leftPlace.side, "left");
+    assert.ok(leftPlace.x + 252 <= nearInspectorAnchor.left - 12, "left flip avoids both node and right inspector");
+
+    // 4. Store lifecycle: immediate hover, duplicate suppression on select, gesture suppression & leave
+    resetNodeDetailStore();
+    notifyCanvasNodePointerHover("n-101", "main", midAnchor, { immediate: true });
+    assert.equal(nodeDetailStore.getState().peekNodeId, "n-101");
+    syncNodeDetailSelection({ selectedNodeIds: ["n-101"], focusedNodeId: "n-101" });
+    assert.equal(nodeDetailStore.getState().peekNodeId, null, "selecting hovered node clears duplicate peek");
+    assert.deepEqual(nodeDetailStore.getState().selectedNodeIds, ["n-101"]);
+
+    notifyCanvasNodePointerHover("n-102", "main", midAnchor, { immediate: true });
+    assert.equal(nodeDetailStore.getState().peekNodeId, "n-102");
+    suppressHoverPeekForGesture(0);
+    assert.equal(nodeDetailStore.getState().peekNodeId, null);
+    assert.equal(nodeDetailStore.getState().gestureSuppressed, true);
+    releaseHoverPeekGestureSuppression();
+    notifyCanvasNodePointerLeave(true);
+
+    // 5. DOM host, CSS Editorial Obsidian & outside-click exemption invariants
+    assert.ok(
+      INDEX_HTML.includes('id="ks-canvas-node-detail-host" data-react-island="canvas-node-detail"'),
+      "index.html includes empty #ks-canvas-node-detail-host React island container",
+    );
+    const nodeDetailCss = readFileSync(new URL("./styles/node-detail.css", import.meta.url), "utf8");
+    const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+    const drawerSrc = readFileSync(new URL("./workbench/editor/documentDrawer.ts", import.meta.url), "utf8");
+    const pointerDragSrc = readFileSync(new URL("./workbench/canvas/interaction/pointerDrag.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(nodeDetailCss, /border-left\s*:/i, "node-detail.css uses zero left-border highlights");
+    assert.doesNotMatch(nodeDetailCss, /gradient\(/i, "node-detail.css uses zero CSS gradients");
+    assert.ok(nodeDetailCss.includes("z-index: 25;"), "detail host stays below zoom HUD, help popover & dock");
+    assert.ok(sidebarCss.includes('.ks-workspace[data-sidebar-resizing="true"] .ks-nd-inspector'));
+    assert.ok(drawerSrc.includes('"#ks-canvas-node-detail-host"'));
+    assert.ok(
+      pointerDragSrc.includes("hitTestCardEntityChip(worldMouseX, worldMouseY)"),
+      "pointerDrag.ts exempts entity chips from starting a node drag",
+    );
+  } finally {
+    resetNodeDetailStore();
+  }
+});

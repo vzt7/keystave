@@ -1,0 +1,999 @@
+// React Island for `#ks-canvas-node-detail-host`: Adaptive A1 Spatial Node Hover Peek & Floating Inspector.
+// - Hover Peek: whisper-light non-obstructing gliding card (`pointer-events: none`), driven by the
+//   intent-aware dwell / warm-handoff state machine in `nodeDetailStore.ts`.
+// - Click Inspector: persistent Editorial Obsidian floating card that docks on the right when the
+//   right drawer is closed & canvas >= 820px, and smoothly yields to a centered dual-column bottom
+//   focus sheet whenever the right drawer expands or the canvas narrows.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useStore } from "zustand";
+import { Icon } from "#components/icon";
+import {
+  extractEntityNameFromToken,
+  normalizeEntitySeed,
+  renderEntityAvatarDataUri,
+} from "../../entityAvatar.ts";
+import { renderAgentContextBar } from "../agent/agentRender.ts";
+import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { statusAsOf } from "../canvas/asOfTime.ts";
+import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
+import {
+  buildNodeDetailCardModel,
+  formatCardRelationPhrase,
+  resolveStructuredInspectorActions,
+  type CardWhatIfAction,
+  type NodeCardRelation,
+  type NodeDetailCardModel,
+} from "../canvas/detailCard/detailCardModel.ts";
+import {
+  CANVAS_NODE_DETAIL_HOST_ID,
+  HOVER_PEEK_CARD_WIDTH,
+  HOVER_PEEK_EST_HEIGHT,
+  NODE_INSPECTOR_RIGHT_WIDTH,
+  computeHoverPeekPlacement,
+  nodeDetailStore,
+  resolveAdaptiveInspectorDockMode,
+  type AdaptiveInspectorDockMode,
+} from "../canvas/detailCard/nodeDetailStore.ts";
+import { statusAccentColor } from "../canvas/drawPrimitives.ts";
+import {
+  setSingleCanvasNodeSelection,
+  syncCanvasSelectionState,
+} from "../canvas/selection.ts";
+import { showToast } from "../core/dom.ts";
+import { t, tf } from "../core/i18n.ts";
+import { callIpc } from "../core/ipc.ts";
+import { wb } from "../core/state.ts";
+import type { NodeSpatialLayout, RuntimeSnapshot } from "../core/types.ts";
+import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
+import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
+import { openCreateWhatIfModal, openWhatIfStepModal } from "../dock/whatIfModals.ts";
+import {
+  formatWhatIfFriendlyName,
+  getResolvedWhatIfDetails,
+  getWhatIfBranchVisualToken,
+} from "../dock/whatIfModel.ts";
+import { openSourceCitation, renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
+import {
+  entityAvatarStore,
+  resolveEntityAvatarProjectKey,
+} from "../sidebar/entityAvatarStore.ts";
+import { setOptimisticHighlightedEntity, sidebarStore } from "../sidebar/sidebarStore.ts";
+import { useHudStore } from "./useHudStore.ts";
+
+interface CanvasStageMetrics {
+  canvasWidth: number;
+  canvasHeight: number;
+  stageMode: string;
+  activeCanvasViewId: string;
+  rightDrawerExpanded: boolean;
+  bottomDockOpen: boolean;
+  sidebarPinnedWidth: number;
+}
+
+function cleanNodeId(id: string | null | undefined): string {
+  return (id ?? "").replace(/^#/, "").trim();
+}
+
+function resolveCaseFileRelPath(snap: RuntimeSnapshot, caseId: string): string | null {
+  const files = snap.vault_files ?? [];
+  const file =
+    files.find((f) => f.id === caseId) ??
+    files.find((f) => caseId.includes(f.id) || f.id.includes(caseId));
+  return file?.rel_path ?? null;
+}
+
+function resolveSceneNode(
+  snap: RuntimeSnapshot,
+  targetCleanId: string | null,
+  preferredBranchId?: string | null,
+): NodeSpatialLayout | null {
+  if (!targetCleanId || !snap.scene?.nodes) return null;
+  const matches = snap.scene.nodes.filter((n) => cleanNodeId(n.node_id) === targetCleanId);
+  if (matches.length === 0) return null;
+  if (preferredBranchId) {
+    const exact = matches.find((n) => (n.branch_id || "main") === preferredBranchId);
+    if (exact) return exact;
+  }
+  const activeBranch = snap.active_branch_id || "main";
+  if (activeBranch !== "main") {
+    const branchHit = matches.find((n) => (n.branch_id || "main") === activeBranch);
+    if (branchHit) return branchHit;
+  }
+  return matches.find((n) => (n.branch_id || "main") === "main") ?? matches[0] ?? null;
+}
+
+function readStageMetrics(paneEl: HTMLElement | null): CanvasStageMetrics {
+  const stageEl = typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
+  const editorPaneEl = typeof document !== "undefined" ? document.getElementById("ks-editor-pane") : null;
+  const workspaceEl =
+    typeof document !== "undefined" ? document.querySelector<HTMLElement>(".ks-workspace") : null;
+
+  const rect = paneEl?.getBoundingClientRect();
+  const explicitW = Number(paneEl?.dataset.testCanvasWidth ?? "");
+  const explicitH = Number(paneEl?.dataset.testCanvasHeight ?? "");
+  const canvasWidth =
+    Number.isFinite(explicitW) && explicitW > 0
+      ? explicitW
+      : rect && rect.width > 0
+        ? Math.round(rect.width)
+        : 1120;
+  const canvasHeight =
+    Number.isFinite(explicitH) && explicitH > 0
+      ? explicitH
+      : rect && rect.height > 0
+        ? Math.round(rect.height)
+        : 760;
+
+  const stageMode = stageEl?.getAttribute("data-stage-mode") ?? wb.activeStageMode ?? "canvas";
+  const activeCanvasViewId =
+    paneEl?.getAttribute("data-canvas-view") ?? wb.activeCanvasViewId ?? "builtin";
+  const rightDrawerExpanded =
+    stageEl !== null
+      ? stageEl.getAttribute("data-drawer-state") === "expanded" ||
+        editorPaneEl?.getAttribute("data-drawer-state") === "expanded"
+      : wb.canvasDrawerState === "expanded";
+  const bottomDockOpen =
+    paneEl?.getAttribute("data-bottom-dock-open") === "true" || wb.bottomDockOpenState.isOpen;
+
+  let sidebarPinnedWidth = 0;
+  if (workspaceEl?.getAttribute("data-sidebar-state") === "pinned") {
+    const rawCssW =
+      typeof getComputedStyle === "function"
+        ? parseFloat(getComputedStyle(workspaceEl).getPropertyValue("--sidebar-width"))
+        : Number.NaN;
+    sidebarPinnedWidth = Number.isFinite(rawCssW) && rawCssW > 0 ? rawCssW : wb.sidebarWidth || 248;
+  }
+
+  return {
+    canvasWidth,
+    canvasHeight,
+    stageMode,
+    activeCanvasViewId,
+    rightDrawerExpanded,
+    bottomDockOpen,
+    sidebarPinnedWidth,
+  };
+}
+
+function buildResolvedDetailData(
+  snap: RuntimeSnapshot,
+  node: NodeSpatialLayout,
+): { model: NodeDetailCardModel; accentHex: string; effectiveStatus: string } {
+  const cleanId = cleanNodeId(node.node_id);
+  const effectiveStatus = statusAsOf(node, snap.scrubber_timestamp);
+  const branchId = node.branch_id || "main";
+  const branchToken = branchId !== "main" ? getWhatIfBranchVisualToken(branchId) : null;
+  const activeSimBranchId =
+    !wb.showAllWhatIfBranches && snap.active_branch_id && snap.active_branch_id !== "main"
+      ? snap.active_branch_id
+      : null;
+  const allWhatIfDetails = getResolvedWhatIfDetails();
+  const pivotBranches =
+    branchId === "main"
+      ? allWhatIfDetails.filter((d) => cleanNodeId(d.pivot_node_id) === cleanId)
+      : [];
+
+  const model = buildNodeDetailCardModel({
+    node,
+    effectiveStatus,
+    projectMode:
+      snap.projects.find((p) => p.project_id === snap.active_project_id)?.mode ?? "decision_os",
+    scene: snap.scene,
+    entityRibbons: snap.scene.entity_ribbons,
+    pivotBranches,
+    activeSimBranchId,
+    fileRelPath: resolveCaseFileRelPath(snap, node.case_id),
+    isHistoricalScrub: Boolean(snap.scrubber_timestamp),
+    branchBadge: branchToken
+      ? {
+          text: `⑂ ${branchToken.shortLabel}`,
+          accentHex: branchToken.accentHex,
+          textHex: branchToken.textHex,
+        }
+      : null,
+    badges: (wb.pluginHost?.evaluateNodeDecorators(node) ?? []).flatMap((dec) => {
+      const text = dec.badgeText ?? dec.badge?.text;
+      return text ? [{ text, accentHex: dec.colorHex ?? dec.badge?.accentHex ?? "#a09d96" }] : [];
+    }),
+    pluginActions: [
+      ...resolveStructuredInspectorActions({
+        node,
+        isHistoricalScrub: Boolean(snap.scrubber_timestamp),
+        readOnlyNewerFormat: Boolean(snap.read_only_newer_format),
+      }),
+      ...(wb.pluginHost?.evaluateCardActionChips(node) ?? []).map((chip) => ({
+        key: chip.key,
+        label: chip.ctaText?.trim() ? chip.ctaText : chip.label,
+        accentHex: chip.accentHex,
+        tooltip: chip.ctaText?.trim() && chip.ctaText !== chip.label ? chip.label : undefined,
+        onActivate: () => chip.onClick(node),
+      })),
+    ],
+  });
+
+  const accentHex = statusAccentColor(
+    effectiveStatus,
+    branchId,
+    "#38bdf8",
+    node.class || node.kind,
+    "#9A9892",
+  );
+  return { model, accentHex, effectiveStatus };
+}
+
+function handleWhatIfAction(whatIf: CardWhatIfAction, nodeId: string): void {
+  if (whatIf.action === "append-step") {
+    setActiveBottomDockTab("what-if");
+    applyBottomDockOpenState("click_inside");
+    openWhatIfStepModal({
+      branchId: whatIf.branchId,
+      defaultTargetNodeId: nodeId,
+    });
+    return;
+  }
+  if (whatIf.action === "create-branch") {
+    setActiveBottomDockTab("what-if");
+    applyBottomDockOpenState("click_inside");
+    openCreateWhatIfModal(nodeId);
+    return;
+  }
+  setActiveBottomDockTab("what-if");
+  applyBottomDockOpenState("click_inside");
+  const nextBranch =
+    !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === whatIf.branchId
+      ? "main"
+      : whatIf.branchId;
+  wb.showAllWhatIfBranches = false;
+  void callIpc("set_active_branch", {
+    branch_id: nextBranch,
+    compare_with_main: true,
+  }).then(() => {
+    renderWhatIfBottomDock(true);
+    revealOnCanvas({
+      kind: "whatIf",
+      focus:
+        nextBranch === "main"
+          ? { kind: "main", pivotNodeId: nodeId }
+          : { kind: "branch", branchId: nextBranch, pivotNodeId: nodeId },
+    });
+  });
+  showToast(
+    nextBranch === "main"
+      ? t("whatif.mainBranch")
+      : `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(nextBranch)}`,
+    "WHAT-IF",
+  );
+}
+
+export interface CanvasNodeDetailIslandProps {
+  container?: HTMLElement | null;
+}
+
+export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProps) {
+  const storeSnap = useHudStore((s) => s.snapshot);
+  const lang = useHudStore((s) => s.lang);
+  const snap = storeSnap ?? wb.SNAP;
+  const detailState = useStore(nodeDetailStore);
+  const optimisticHighlighted = useStore(sidebarStore, (s) => s.optimisticHighlightedEntity);
+  const avatarProjectKey = resolveEntityAvatarProjectKey(snap?.active_project_id);
+  const projectAvatars = useStore(entityAvatarStore, (s) => s.byProject[avatarProjectKey]);
+
+  const hostEl =
+    container ??
+    (typeof document !== "undefined" ? document.getElementById(CANVAS_NODE_DETAIL_HOST_ID) : null);
+
+  const [metrics, setMetrics] = useState<CanvasStageMetrics>(() =>
+    readStageMetrics(
+      typeof document !== "undefined" ? document.getElementById("ks-graph-pane") : null,
+    ),
+  );
+  const peekRef = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const wasPeekVisibleRef = useRef(false);
+
+  // Observe `#ks-graph-pane` dimensions & stage/drawer/dock/sidebar attributes with zero per-frame work.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const paneEl = document.getElementById("ks-graph-pane");
+    const stageEl = document.getElementById("unified-main-stage");
+    const editorPaneEl = document.getElementById("ks-editor-pane");
+    const workspaceEl = document.querySelector<HTMLElement>(".ks-workspace");
+
+    const syncMetrics = () => {
+      const next = readStageMetrics(paneEl);
+      setMetrics((prev) =>
+        prev.canvasWidth === next.canvasWidth &&
+        prev.canvasHeight === next.canvasHeight &&
+        prev.stageMode === next.stageMode &&
+        prev.activeCanvasViewId === next.activeCanvasViewId &&
+        prev.rightDrawerExpanded === next.rightDrawerExpanded &&
+        prev.bottomDockOpen === next.bottomDockOpen &&
+        prev.sidebarPinnedWidth === next.sidebarPinnedWidth
+          ? prev
+          : next,
+      );
+    };
+    syncMetrics();
+
+    const ro =
+      typeof ResizeObserver !== "undefined" && paneEl ? new ResizeObserver(syncMetrics) : null;
+    if (ro && paneEl) ro.observe(paneEl);
+
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(syncMetrics) : null;
+    const observeAttrs = (el: Element | null, attributeFilter: string[]) => {
+      if (mo && el) mo.observe(el, { attributes: true, attributeFilter });
+    };
+    observeAttrs(stageEl, ["data-stage-mode", "data-drawer-state"]);
+    observeAttrs(editorPaneEl, ["data-drawer-state"]);
+    observeAttrs(paneEl, ["data-bottom-dock-open", "data-canvas-view", "data-test-canvas-width"]);
+    observeAttrs(workspaceEl, ["data-sidebar-state", "style"]);
+
+    window.addEventListener("resize", syncMetrics);
+    return () => {
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener("resize", syncMetrics);
+    };
+  }, [hostEl]);
+
+  const highlightedEntity =
+    optimisticHighlighted !== undefined
+      ? optimisticHighlighted
+      : (snap?.highlighted_entity ?? null);
+  const cleanHighlightedEntity = extractEntityNameFromToken(highlightedEntity ?? "");
+
+  const isCanvasVisible =
+    Boolean(snap) &&
+    metrics.stageMode === "canvas" &&
+    metrics.activeCanvasViewId === "builtin";
+
+  const focusedNode = useMemo(
+    () => (isCanvasVisible && snap ? resolveSceneNode(snap, detailState.focusedNodeId) : null),
+    [isCanvasVisible, snap, detailState.focusedNodeId],
+  );
+  const focusedDetail = useMemo(
+    () => (focusedNode && snap ? buildResolvedDetailData(snap, focusedNode) : null),
+    // Include `lang` so localized labels update immediately on language switches.
+    [focusedNode, snap, lang],
+  );
+
+  const peekNode = useMemo(() => {
+    if (!isCanvasVisible || !snap || detailState.gestureSuppressed || !detailState.peekNodeId) {
+      return null;
+    }
+    if (focusedNode && cleanNodeId(focusedNode.node_id) === detailState.peekNodeId) {
+      return null;
+    }
+    return resolveSceneNode(snap, detailState.peekNodeId, detailState.peekBranchId);
+  }, [
+    isCanvasVisible,
+    snap,
+    detailState.gestureSuppressed,
+    detailState.peekNodeId,
+    detailState.peekBranchId,
+    focusedNode,
+  ]);
+  const peekDetail = useMemo(
+    () => (peekNode && snap ? buildResolvedDetailData(snap, peekNode) : null),
+    [peekNode, snap, lang],
+  );
+
+  const dockMode: AdaptiveInspectorDockMode = resolveAdaptiveInspectorDockMode({
+    canvasWidth: metrics.canvasWidth,
+    rightDrawerExpanded: metrics.rightDrawerExpanded,
+  });
+  const inspectorOpen = Boolean(focusedDetail);
+  const peekVisible = Boolean(peekDetail && detailState.peekAnchor);
+
+  const shouldSnapPeek = peekVisible && !wasPeekVisibleRef.current;
+  useEffect(() => {
+    wasPeekVisibleRef.current = peekVisible;
+  }, [peekVisible]);
+
+  if (!hostEl) return null;
+
+  const baseBottomInset = metrics.bottomDockOpen ? 152 : 84;
+  const bottomInspectorClearance =
+    inspectorOpen && dockMode === "bottom"
+      ? (inspectorRef.current?.offsetHeight || 244) + 14
+      : 0;
+
+  const peekPlacement =
+    peekVisible && detailState.peekAnchor
+      ? computeHoverPeekPlacement({
+          anchor: detailState.peekAnchor,
+          viewportW: metrics.canvasWidth,
+          viewportH: metrics.canvasHeight,
+          cardW: HOVER_PEEK_CARD_WIDTH,
+          cardH: peekRef.current?.offsetHeight || HOVER_PEEK_EST_HEIGHT,
+          leftInset: metrics.sidebarPinnedWidth,
+          rightInset:
+            inspectorOpen && dockMode === "right" ? NODE_INSPECTOR_RIGHT_WIDTH + 24 : 0,
+          topInset: 48,
+          bottomInset: baseBottomInset + bottomInspectorClearance,
+        })
+      : null;
+
+  const stopCanvasEvent = (ev: React.SyntheticEvent) => {
+    ev.stopPropagation();
+  };
+
+  const handleCloseInspector = () => {
+    setSingleCanvasNodeSelection(null);
+    renderAgentContextBar();
+    renderSourceAndProvenanceBar();
+  };
+
+  const handleFocusMultiTab = (nodeId: string) => {
+    syncCanvasSelectionState({
+      selectedNodeIds: detailState.selectedNodeIds,
+      pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
+      focusedNodeId: nodeId,
+    });
+    renderAgentContextBar();
+  };
+
+  const handleRemoveMultiTab = (ev: React.MouseEvent, nodeId: string) => {
+    ev.stopPropagation();
+    const nextSelected = detailState.selectedNodeIds.filter((id) => id !== nodeId);
+    const nextPinned = Array.from(wb.pinnedDetailNodeIds).filter((id) => id !== nodeId);
+    const nextFocused =
+      detailState.focusedNodeId === nodeId
+        ? (nextSelected[nextSelected.length - 1] ?? null)
+        : detailState.focusedNodeId;
+    syncCanvasSelectionState({
+      selectedNodeIds: nextSelected,
+      pinnedDetailNodeIds: nextPinned,
+      focusedNodeId: nextFocused,
+    });
+    renderAgentContextBar();
+    renderSourceAndProvenanceBar();
+  };
+
+  const handleCopyNodeId = (idLabel: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(idLabel).catch(() => {});
+    }
+    showToast(tf("card.copiedIdToast", { id: idLabel }), "COPIED");
+  };
+
+  const handleJumpToRelation = (rel: NodeCardRelation) => {
+    if (rel.peerCaseId === null || rel.peerLineNumber === null) return;
+    pushJumpReturnPoint();
+    void selectNodeOnCanvas(rel.peerCaseId, rel.peerLineNumber, rel.peerId);
+    revealOnCanvas(
+      { kind: "node", nodeId: rel.peerId, branchId: rel.peerBranchId },
+      { motionEnergy: 0.85 },
+    );
+    renderAgentContextBar();
+  };
+
+  const handleToggleEntityChip = (entityName: string) => {
+    const clean = extractEntityNameFromToken(entityName);
+    if (!clean) return;
+    wb.hoveredEntityName = null;
+    const next = cleanHighlightedEntity === clean ? null : clean;
+    setOptimisticHighlightedEntity(next);
+    void callIpc("highlight_entity_thread", { entity_name: next });
+    showToast(next ? `@${clean}` : "All Entities", "ENTITY");
+    renderAgentContextBar();
+  };
+
+  const handleOpenSource = (rawSource: string, nodeId: string) => {
+    pushJumpReturnPoint();
+    void openSourceCitation(rawSource, nodeId);
+  };
+
+  const handleOpenInDoc = (model: NodeDetailCardModel) => {
+    void selectNodeOnCanvas(model.caseId, model.lineNumber, model.cleanId, true);
+  };
+
+  const renderAvatarImg = (entityName: string, size = 14) => {
+    const seedKey = normalizeEntitySeed(entityName);
+    const avatarOverride = projectAvatars?.[seedKey] ?? null;
+    const uri = renderEntityAvatarDataUri(entityName, size, avatarOverride);
+    return (
+      <img
+        className="ks-nd-avatar"
+        src={uri}
+        width={size}
+        height={size}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+      />
+    );
+  };
+
+  const renderRelationsContent = (model: NodeDetailCardModel) => {
+    const allUpstream = [
+      ...model.relations.upstream,
+      ...(model.relations.hiddenUpstream ?? []),
+    ];
+    const allDownstream = [
+      ...model.relations.downstream,
+      ...(model.relations.hiddenDownstream ?? []),
+    ];
+    if (allUpstream.length === 0 && allDownstream.length === 0) {
+      return <div className="ks-nd-empty-hint">{t("card.noRelations")}</div>;
+    }
+
+    const renderRow = (rel: NodeCardRelation) => {
+      const phrase = formatCardRelationPhrase(rel.relation, rel.direction);
+      const canJump = rel.peerCaseId !== null && rel.peerLineNumber !== null;
+      const peerNode = snap ? resolveSceneNode(snap, rel.peerId, rel.peerBranchId) : null;
+      const peerAccent = peerNode
+        ? statusAccentColor(
+            statusAsOf(peerNode, snap?.scrubber_timestamp ?? null),
+            peerNode.branch_id,
+            "#38bdf8",
+            peerNode.class || peerNode.kind,
+            "#9A9892",
+          )
+        : rel.isNegative
+          ? "#F43F5E"
+          : "#9A9892";
+      return (
+        <button
+          key={`${rel.direction}::${rel.peerId}::${rel.relation}`}
+          type="button"
+          className="ks-nd-rel-row"
+          data-nd-rel-peer={rel.peerId}
+          disabled={!canJump}
+          title={`#${rel.peerId} ${rel.peerSnippet}`}
+          onClick={() => handleJumpToRelation(rel)}
+        >
+          <span className="ks-nd-dot" style={{ background: peerAccent }} />
+          {phrase.before ? (
+            <span className="ks-nd-rel-word" data-negative={rel.isNegative ? "true" : "false"}>
+              {phrase.before}
+            </span>
+          ) : null}
+          <span className="ks-nd-rel-peer">{rel.peerSnippet}</span>
+          {phrase.after ? (
+            <span className="ks-nd-rel-word" data-negative={rel.isNegative ? "true" : "false"}>
+              {phrase.after}
+            </span>
+          ) : null}
+        </button>
+      );
+    };
+
+    return (
+      <div className="ks-nd-rel-list">
+        {allUpstream.map(renderRow)}
+        {allUpstream.length > 0 && allDownstream.length > 0 ? (
+          <div className="ks-nd-rel-group-gap" aria-hidden="true" />
+        ) : null}
+        {allDownstream.map(renderRow)}
+      </div>
+    );
+  };
+
+  const renderContextMeta = (model: NodeDetailCardModel, compact = false) => {
+    const timeParts: string[] = [];
+    if (model.dateLabel) timeParts.push(`${t("card.timeEvent")} ${model.dateLabel}`);
+    if (model.recordedLabel && model.recordedLabel !== model.dateLabel) {
+      timeParts.push(`${t("card.timeRecorded")} ${model.recordedLabel}`);
+    }
+
+    return (
+      <>
+        {model.entities.length > 0 ? (
+          <div className="ks-nd-entity-chips">
+            {model.entities.map((entityName) => {
+              const clean = extractEntityNameFromToken(entityName);
+              const isActive = Boolean(cleanHighlightedEntity && clean === cleanHighlightedEntity);
+              return (
+                <button
+                  key={entityName}
+                  type="button"
+                  className="ks-nd-entity-chip"
+                  data-nd-entity={entityName}
+                  data-active={isActive ? "true" : "false"}
+                  title={`@${entityName}`}
+                  onClick={() => handleToggleEntityChip(entityName)}
+                >
+                  {renderAvatarImg(entityName, 14)}
+                  <span className="ks-nd-entity-label">@{entityName}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {model.sources.length > 0 ? (
+          <div className="ks-nd-source-list">
+            {model.sources.map((spec) => (
+              <button
+                key={spec.raw}
+                type="button"
+                className="ks-nd-source-row"
+                data-nd-source={spec.raw}
+                title={spec.label}
+                onClick={() => handleOpenSource(spec.raw, model.cleanId)}
+              >
+                <span className="ks-nd-dot" style={{ background: "#818cf8" }} />
+                <span className="ks-nd-source-label">{spec.label}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {!compact && (timeParts.length > 0 || model.invalidatedLabel || model.locationLabel) ? (
+          <div className="ks-nd-meta-rows">
+            {timeParts.length > 0 ? (
+              <div className="ks-nd-meta-line">
+                <span className="ks-nd-meta-icon" aria-hidden="true">
+                  <Icon name="clock" />
+                </span>
+                <span className="ks-nd-mono">{timeParts.join(" · ")}</span>
+              </div>
+            ) : null}
+            {model.invalidatedLabel ? (
+              <div className="ks-nd-meta-line" data-tone="danger">
+                <span className="ks-nd-meta-icon" aria-hidden="true">
+                  <Icon name="octagonAlert" />
+                </span>
+                <span>
+                  {t("card.timeFalsified")} {model.invalidatedLabel}
+                  {model.relations.falsifiedBy
+                    ? ` · ${model.relations.falsifiedBy.peerSnippet}`
+                    : ""}
+                </span>
+              </div>
+            ) : null}
+            {model.locationLabel ? (
+              <button
+                type="button"
+                className="ks-nd-location-btn"
+                data-nd-open-doc="true"
+                title={t("card.openInDocTip")}
+                onClick={() => handleOpenInDoc(model)}
+              >
+                <Icon name="fileText" />
+                <span>{model.locationLabel}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </>
+    );
+  };
+
+  const renderActions = (model: NodeDetailCardModel, accentHex: string) => {
+    const whatIfAccent = getWhatIfBranchVisualToken(model.whatIf.branchId).accentHex;
+    return (
+      <>
+        <button
+          type="button"
+          className="ks-nd-action-btn"
+          data-nd-action="what-if"
+          onClick={() => handleWhatIfAction(model.whatIf, model.cleanId)}
+        >
+          <span className="ks-nd-action-dot" style={{ background: whatIfAccent }} />
+          <span>{model.whatIf.label}</span>
+        </button>
+        {model.pluginActions.map((act) => (
+          <button
+            key={act.key}
+            type="button"
+            className="ks-nd-action-btn"
+            data-nd-action={act.key}
+            title={act.tooltip}
+            onClick={() => {
+              void act.onActivate();
+            }}
+          >
+            <span
+              className="ks-nd-action-dot"
+              style={{ background: act.accentHex || accentHex }}
+            />
+            <span>{act.label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className="ks-nd-action-btn"
+          data-nd-action="open-doc"
+          title={t("card.openInDocTip")}
+          onClick={() => handleOpenInDoc(model)}
+        >
+          <span className="ks-nd-action-dot" style={{ background: "#818cf8" }} />
+          <span>{t("card.openInDoc")}</span>
+        </button>
+      </>
+    );
+  };
+
+  const peekModel = peekDetail?.model ?? null;
+  const focusedModel = focusedDetail?.model ?? null;
+  const focusedAccent = focusedDetail?.accentHex ?? "#38bdf8";
+
+  const multiSelectNodes =
+    detailState.selectedNodeIds.length > 1 && snap
+      ? detailState.selectedNodeIds
+          .map((id) => {
+            const nd = resolveSceneNode(snap, id);
+            if (!nd) return null;
+            const st = statusAsOf(nd, snap.scrubber_timestamp);
+            const dot = statusAccentColor(
+              st,
+              nd.branch_id,
+              "#38bdf8",
+              nd.class || nd.kind,
+              "#9A9892",
+            );
+            return { id, dot };
+          })
+          .filter((item): item is { id: string; dot: string } => item !== null)
+      : [];
+
+  return createPortal(
+    <>
+      {/* 1. Gliding Whisper-Light Hover Peek Card (`pointer-events: none`) */}
+      <div
+        ref={peekRef}
+        id="ks-node-hover-peek"
+        className="ks-nd-peek"
+        data-visible={peekVisible ? "true" : "false"}
+        data-snap={shouldSnapPeek ? "true" : "false"}
+        data-peek-node={peekModel?.cleanId ?? ""}
+        data-peek-side={peekPlacement?.side ?? ""}
+        aria-hidden={!peekVisible}
+        style={
+          peekPlacement
+            ? { transform: `translate3d(${peekPlacement.x}px, ${peekPlacement.y}px, 0)` }
+            : undefined
+        }
+      >
+        {peekModel && peekDetail ? (
+          <div className="ks-nd-peek-inner" key={`${peekModel.cleanId}::${detailState.peekSeq}`}>
+            <div className="ks-nd-peek-head">
+              <div className="ks-nd-peek-head-left">
+                <span className="ks-nd-dot" style={{ background: peekDetail.accentHex }} />
+                <span className="ks-nd-type">{peekModel.typeLabel}</span>
+                <span className="ks-nd-status" data-tone={peekModel.statusTone}>
+                  · {peekModel.statusLabel}
+                </span>
+                {peekModel.badges.slice(0, 1).map((b) => (
+                  <span
+                    key={b.text}
+                    className="ks-nd-badge"
+                    style={{ color: b.accentHex, borderColor: `${b.accentHex}55` }}
+                  >
+                    {b.text}
+                  </span>
+                ))}
+              </div>
+              {peekModel.branchBadge ? (
+                <span
+                  className="ks-nd-badge"
+                  style={{
+                    color: peekModel.branchBadge.textHex,
+                    borderColor: `${peekModel.branchBadge.accentHex}66`,
+                  }}
+                >
+                  {peekModel.branchBadge.text}
+                </span>
+              ) : peekModel.dateLabel ? (
+                <span className="ks-nd-mono">{peekModel.dateLabel}</span>
+              ) : null}
+            </div>
+
+            <div className="ks-nd-peek-body" data-muted={peekModel.isContentMuted ? "true" : "false"}>
+              {peekModel.content}
+            </div>
+
+            {peekModel.entities.length > 0 ||
+            peekModel.relations.upstreamTotal > 0 ||
+            peekModel.relations.downstreamTotal > 0 ||
+            peekModel.sources.length > 0 ||
+            peekModel.pivotCount > 0 ? (
+              <div className="ks-nd-peek-meta">
+                <div className="ks-nd-peek-entities">
+                  {peekModel.entities.slice(0, 2).map((ent) => (
+                    <span key={ent}>{renderAvatarImg(ent, 14)}</span>
+                  ))}
+                  {peekModel.entities.length > 0 ? (
+                    <span className="ks-nd-peek-entity-names">
+                      {peekModel.entities.slice(0, 2).join(" · ")}
+                      {peekModel.entities.length > 2 ? ` +${peekModel.entities.length - 2}` : ""}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="ks-nd-peek-counters">
+                  {peekModel.relations.upstreamTotal > 0 ? (
+                    <span className="ks-nd-counter">←{peekModel.relations.upstreamTotal}</span>
+                  ) : null}
+                  {peekModel.relations.downstreamTotal > 0 ? (
+                    <span className="ks-nd-counter">→{peekModel.relations.downstreamTotal}</span>
+                  ) : null}
+                  {peekModel.sources.length > 0 ? (
+                    <span className="ks-nd-counter">SRC {peekModel.sources.length}</span>
+                  ) : null}
+                  {peekModel.pivotCount > 0 ? (
+                    <span className="ks-nd-counter">⑂{peekModel.pivotCount}</span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* 2. Adaptive A1 Floating Node Inspector (Right Docked <-> Auto-Yield Bottom Dual-Column) */}
+      <aside
+        ref={inspectorRef}
+        id="ks-node-detail-inspector"
+        className="ks-nd-inspector"
+        data-open={inspectorOpen ? "true" : "false"}
+        data-dock-mode={dockMode}
+        data-narrow={metrics.canvasWidth < 560 ? "true" : "false"}
+        data-below-entity-pill={cleanHighlightedEntity ? "true" : "false"}
+        data-node-id={focusedModel?.cleanId ?? ""}
+        aria-hidden={!inspectorOpen}
+        onMouseDown={stopCanvasEvent}
+        onClick={stopCanvasEvent}
+        onWheel={stopCanvasEvent}
+      >
+        {focusedModel ? (
+          <>
+            {multiSelectNodes.length > 1 ? (
+              <div className="ks-nd-tabs" role="tablist">
+                {multiSelectNodes.map((item) => {
+                  const isActive = item.id === focusedModel.cleanId;
+                  return (
+                    <div
+                      key={item.id}
+                      role="tab"
+                      aria-selected={isActive}
+                      className="ks-nd-tab"
+                      data-active={isActive ? "true" : "false"}
+                      data-nd-tab={item.id}
+                      onClick={() => handleFocusMultiTab(item.id)}
+                    >
+                      <span className="ks-nd-dot" style={{ background: item.dot }} />
+                      <span>#{item.id}</span>
+                      <button
+                        type="button"
+                        className="ks-nd-tab-remove"
+                        aria-label={tf("card.removeSelectedTip", { id: `#${item.id}` })}
+                        title={tf("card.removeSelectedTip", { id: `#${item.id}` })}
+                        onClick={(ev) => handleRemoveMultiTab(ev, item.id)}
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            <div className="ks-nd-header">
+              <div className="ks-nd-header-left">
+                <span className="ks-nd-dot" style={{ background: focusedAccent }} />
+                <span className="ks-nd-type">{focusedModel.typeLabel}</span>
+                <span className="ks-nd-status" data-tone={focusedModel.statusTone}>
+                  · {focusedModel.statusLabel}
+                </span>
+                {focusedModel.branchBadge ? (
+                  <span
+                    className="ks-nd-badge"
+                    style={{
+                      color: focusedModel.branchBadge.textHex,
+                      borderColor: `${focusedModel.branchBadge.accentHex}66`,
+                    }}
+                  >
+                    {focusedModel.branchBadge.text}
+                  </span>
+                ) : null}
+                {focusedModel.badges.map((b) => (
+                  <span
+                    key={b.text}
+                    className="ks-nd-badge"
+                    style={{ color: b.accentHex, borderColor: `${b.accentHex}55` }}
+                  >
+                    {b.text}
+                  </span>
+                ))}
+              </div>
+              <div className="ks-nd-header-right">
+                <button
+                  type="button"
+                  className="ks-nd-id-btn"
+                  data-nd-copy-id={focusedModel.idLabel}
+                  title={t("card.copyIdTip")}
+                  onClick={() => handleCopyNodeId(focusedModel.idLabel)}
+                >
+                  <span>{focusedModel.idLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ks-nd-close-btn"
+                  id="ks-node-inspector-close-btn"
+                  title={t("card.closeInspectorTip")}
+                  aria-label={t("card.closeInspectorTip")}
+                  onClick={handleCloseInspector}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="ks-nd-swap"
+              key={`${focusedModel.cleanId}::${focusedModel.branchId}::${dockMode}`}
+            >
+              {dockMode === "right" ? (
+                <>
+                  <div className="ks-nd-scroll">
+                    <div
+                      className="ks-nd-body"
+                      data-muted={focusedModel.isContentMuted ? "true" : "false"}
+                    >
+                      {focusedModel.content}
+                    </div>
+
+                    <div className="ks-nd-section">
+                      <div className="ks-nd-section-title">{t("card.sectionCausal")}</div>
+                      {renderRelationsContent(focusedModel)}
+                    </div>
+
+                    <div className="ks-nd-section">
+                      <div className="ks-nd-section-title">{t("card.sectionContext")}</div>
+                      {renderContextMeta(focusedModel, false)}
+                    </div>
+                  </div>
+
+                  <div className="ks-nd-actions">{renderActions(focusedModel, focusedAccent)}</div>
+                </>
+              ) : (
+                <div className="ks-nd-bottom-grid">
+                  <div className="ks-nd-bottom-col ks-nd-bottom-col-left">
+                    <div
+                      className="ks-nd-body"
+                      data-muted={focusedModel.isContentMuted ? "true" : "false"}
+                    >
+                      {focusedModel.content}
+                    </div>
+                    {renderContextMeta(focusedModel, true)}
+                    {focusedModel.dateLabel || focusedModel.locationLabel ? (
+                      <div className="ks-nd-meta-line">
+                        {focusedModel.dateLabel ? (
+                          <span className="ks-nd-mono">{focusedModel.dateLabel}</span>
+                        ) : null}
+                        {focusedModel.locationLabel ? (
+                          <button
+                            type="button"
+                            className="ks-nd-location-btn"
+                            data-nd-open-doc="true"
+                            title={t("card.openInDocTip")}
+                            onClick={() => handleOpenInDoc(focusedModel)}
+                          >
+                            <span>· {focusedModel.locationLabel}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="ks-nd-bottom-col ks-nd-bottom-col-right">
+                    <div className="ks-nd-section-flush">
+                      <div className="ks-nd-section-title">{t("card.sectionCausal")}</div>
+                      {renderRelationsContent(focusedModel)}
+                    </div>
+                    <div className="ks-nd-actions-inline">
+                      {renderActions(focusedModel, focusedAccent)}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        ) : null}
+      </aside>
+    </>,
+    hostEl,
+  );
+}

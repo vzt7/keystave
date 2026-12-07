@@ -334,7 +334,7 @@ No width breakpoints exist except `prefers-reduced-motion` (Motion). Code caps d
 | Menu | `0 20px 52px rgba(0,0,0,0.85)` + `inset 0 1px 0 rgba(255,255,255,0.05)`; portal adds `0 4px 12px rgba(0,0,0,0.55)` | Toolbar droplists, select portal |
 | Dialog | Backdrop `rgba(3,3,5,0.82)` + `blur(14px)`; card `0 36px 84px rgba(0,0,0,0.88), 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.05)` | `.ks-modal-backdrop > .ks-modal-card` |
 
-Z-index stack: dialogs 100, toolbar droplists 110, select portal 650, autocomplete menu 680, `#ks-react-portal` (`--z-react-portal`) 700.
+Z-index stack: canvas node detail host 25, zoom HUD 26, bottom dock 30, floating HUD pills 44, toolbar 65, dialogs 100, toolbar droplists 110, select portal 650, autocomplete menu 680, `#ks-react-portal` (`--z-react-portal`) 700.
 
 ## Shapes
 
@@ -449,10 +449,9 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 ### Spatial workbench panels
 
-**Node detail card** (canvas-drawn, `workbench/canvas/detailCard/`): tokens in [`detailCardTokens.ts`](apps/desktop/src/workbench/canvas/detailCard/detailCardTokens.ts); content, tiers and sizing in [`canvas-engine.md`](docs/modules/canvas-engine.md) §5.
-- Type: 11px minimum (`DETAIL_CARD_MIN_FONT_PX`); header 12px / 500, body 13px on a 20px line, section titles and meta 11px, buttons 12px / 500, in Plus Jakarta Sans and JetBrains Mono.
-- Ink: `#FAF9F5` → `#D4D2CA` → `#A09D96` → `#6C6A64`; status tones `#FBBF24` (warning) and `#FB7185` (danger). Dividers `rgba(250,249,245,0.08)`, row hover `rgba(250,249,245,0.06)`.
-- Buttons are 26px tall, 6px radius, a 1px `rgba(250,249,245,0.16)` stroke and a 5px dot. The 3D plate keeps the theme's `surface.plate3d` hue (`detailCardPlateSurface3D`).
+**Node hover peek & adaptive inspector** (`#ks-canvas-node-detail-host`, [`node-detail.css`](apps/desktop/src/styles/node-detail.css), [`detailCardTokens.ts`](apps/desktop/src/workbench/canvas/detailCard/detailCardTokens.ts); layout in [`canvas-engine.md`](docs/modules/canvas-engine.md) §5):
+- Frosted obsidian (`rgba(12,12,16,0.94)` `blur(18px)` `.ks-nd-inspector`, `rgba(13,13,18,0.93)` `blur(14px)` `.ks-nd-peek`), 4-sided `1px rgba(255,255,255,0.11)`, `9–10px` radius, `5.5px` dots, `border-right` column divider (zero `border-left`/gradients).
+- `#FAF9F5`→`#6C6A64` ink, `13px/1.62` selectable body, `11px` mono meta, `26px` buttons (`6px` radius); reduced motion collapses `--ks-nd-*` custom properties.
 
 **`doc-drawer`** (`#ks-editor-pane`): a `--bg-drawer` surface with square corners and no shadow, separated from the canvas by a 1px `--border-hairline` left edge that brightens to `rgba(255,255,255,0.14)` while the grip is hovered or dragged.
 - The left-edge grip's 2px × 34px pill (`rgba(255,255,255,0.34)`) is invisible when closed, at 0.22 opacity while expanded, and at full opacity, 52px tall and `rgba(255,255,255,0.42)` on hover or drag. Widths, states and dismissal: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §4.1.

@@ -10,6 +10,7 @@ import { AgentActivityAndMenuIsland } from "./ui/AgentActivityAndMenuIsland.tsx"
 import { AgentComposerChromeIsland } from "./ui/AgentComposerChromeIsland.tsx";
 import { AgentLaunchpadIsland } from "./ui/AgentLaunchpadIsland.tsx";
 import { CanvasHelpPopoverIsland } from "./ui/CanvasHelpPopoverIsland.tsx";
+import { CanvasNodeDetailIsland } from "./ui/CanvasNodeDetailIsland.tsx";
 import { CreateDocDialog } from "./ui/CreateDocDialog.tsx";
 import { DocHeaderPropertiesIsland } from "./ui/DocHeaderPropertiesIsland.tsx";
 import { DocMutationDiffIsland } from "./ui/DocMutationDiffIsland.tsx";
@@ -49,6 +50,7 @@ export function HudRoot() {
       <WorkspaceOverlaysIsland />
       <OpenTargetMenuIsland />
       <CanvasHelpPopoverIsland />
+      <CanvasNodeDetailIsland />
       <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />

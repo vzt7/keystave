@@ -2,6 +2,7 @@
 import { hooks } from "../core/hooks.ts";
 import { wb } from "../core/state.ts";
 import { triggerCausalSelectionWave } from "./causalWave.ts";
+import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 
 export interface CanvasNodeSelectionState {
@@ -111,6 +112,10 @@ export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
   }
   wb.focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
   wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
+  syncNodeDetailSelection({
+    selectedNodeIds: Array.from(wb.selectedNodeIds),
+    focusedNodeId: wb.focusedNodeId,
+  });
   if (wb.focusedNodeId && wb.focusedNodeId !== prevFocusedId) {
     triggerCausalSelectionWave(wb.focusedNodeId, wb.SNAP?.scene?.edges ?? []);
   } else if (!wb.focusedNodeId && prevFocusedId) {

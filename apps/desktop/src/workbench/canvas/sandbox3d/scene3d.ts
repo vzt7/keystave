@@ -13,6 +13,11 @@ import {
   sampleCausalWaveNodeEnergy,
 } from "../causalWave.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
+import {
+  isDomNodeDetailOverlayActive,
+  notifyCanvasNodePointerLeave,
+  syncNodeDetailSelection,
+} from "../detailCard/nodeDetailStore.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
 import {
   compute3DNodeVisualOpacity,
@@ -73,11 +78,13 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
   };
 
   if (wb.canvasScope === "file") {
+    let prunedSelection = false;
     for (const selId of Array.from(wb.selectedNodeIds)) {
       const sNode = nodeByCleanId.get(selId);
       if (sNode && !isCaseSelectableInFileScope(sNode.case_id)) {
         wb.selectedNodeIds.delete(selId);
         wb.pinnedDetailNodeIds.delete(selId);
+        prunedSelection = true;
       }
     }
     if (wb.focusedNodeId) {
@@ -87,13 +94,21 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
         const remaining = Array.from(wb.selectedNodeIds);
         wb.focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
         wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
+        prunedSelection = true;
       }
+    }
+    if (prunedSelection) {
+      syncNodeDetailSelection({
+        selectedNodeIds: Array.from(wb.selectedNodeIds),
+        focusedNodeId: wb.focusedNodeId,
+      });
     }
     if (wb.hoveredNodeId) {
       const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
       const hNode = nodeByCleanId.get(cleanHover);
       if (hNode && !isCaseSelectableInFileScope(hNode.case_id)) {
         wb.hoveredNodeId = null;
+        notifyCanvasNodePointerLeave(true);
       }
     }
     if (wb.hoveredTerritoryId) {
@@ -286,6 +301,11 @@ export function placeSandboxNodes3D(
   const accentPrimary = frame.blend("accent.primary");
   const hasHighlightedEntity = Boolean(activeEntitySpotlightName);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
+  const domDetailOverlay = isDomNodeDetailOverlayActive();
+  const frameDt = Math.max(0.004, Math.min(0.05, wb.lastFrameDt || 1 / 60));
+  const liftAlpha = 1 - Math.exp(-15.0 * frameDt);
+  const emphAlpha = 1 - Math.exp(-15.0 * frameDt);
+  const mixAlpha = 1 - Math.exp(-13.4 * frameDt);
   const morphFrame = wb.dimensionMorphFrame;
   const volumetricTargetMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
   const waveNowSec = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.001;
@@ -413,10 +433,14 @@ export function placeSandboxNodes3D(
         : inTerritorySpotlight || isHighlightedEntity
           ? 5.5
           : 0;
-    const nextLift = Math.abs(targetLift - curLift) < 1e-4 ? targetLift : curLift + (targetLift - curLift) * 0.22;
+    const nextLift =
+      Math.abs(targetLift - curLift) < 1e-3 ? targetLift : curLift + (targetLift - curLift) * liftAlpha;
     if (nextLift !== curLift) {
       animCache.lift = nextLift;
       wb.nodeHoverLiftMap.set(temporalKey, nextLift);
+      if (Math.abs(targetLift - nextLift) > 0.03) {
+        wb.hasPendingLayoutLerp = true;
+      }
     }
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
@@ -530,12 +554,15 @@ export function placeSandboxNodes3D(
     const prevSpotMix = animCache.spotMix;
     const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix =
-      Math.abs(targetSpotMix - prevSpotMix) < 1e-4
+      Math.abs(targetSpotMix - prevSpotMix) < 1e-3
         ? targetSpotMix
-        : prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
+        : prevSpotMix + (targetSpotMix - prevSpotMix) * mixAlpha;
     if (nextSpotMix !== prevSpotMix) {
       animCache.spotMix = nextSpotMix;
       wb.nodeSpotlightMixMap.set(mixKey, nextSpotMix);
+      if (Math.abs(targetSpotMix - nextSpotMix) > 2e-3) {
+        wb.hasPendingLayoutLerp = true;
+      }
     }
 
     const prevEmphMix = animCache.emphMix;
@@ -560,41 +587,52 @@ export function placeSandboxNodes3D(
       ),
     );
     const nextEmphMix =
-      Math.abs(targetEmphMix - prevEmphMix) < 1e-4
+      Math.abs(targetEmphMix - prevEmphMix) < 1e-3
         ? targetEmphMix
-        : prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
+        : prevEmphMix + (targetEmphMix - prevEmphMix) * emphAlpha;
     if (nextEmphMix !== prevEmphMix) {
       animCache.emphMix = nextEmphMix;
       wb.nodeEmphasisMixMap.set(mixKey, nextEmphMix);
+      if (Math.abs(targetEmphMix - nextEmphMix) > 2e-3) {
+        wb.hasPendingLayoutLerp = true;
+      }
     }
 
-    const detailTier = resolveNodeDetailCardTier({
-      isSelectable: docScopeState.isSelectable,
-      isHovered,
-      isSelected,
-      isShiftPinned,
-      isHighlightedEntity,
-      isEntityFocusSelected: hasHighlightedEntity && isSelected,
-    });
+    const detailTier = domDetailOverlay
+      ? "none"
+      : resolveNodeDetailCardTier({
+          isSelectable: docScopeState.isSelectable,
+          isHovered,
+          isSelected,
+          isShiftPinned,
+          isHighlightedEntity,
+          isEntityFocusSelected: hasHighlightedEntity && isSelected,
+        });
     const prevExpandMix = animCache.expandMix;
     const targetExpandMix = detailTier === "none" ? 0.0 : 1.0;
     const nextExpandMix =
-      Math.abs(targetExpandMix - prevExpandMix) < 1e-4
+      Math.abs(targetExpandMix - prevExpandMix) < 1e-3
         ? targetExpandMix
-        : prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
+        : prevExpandMix + (targetExpandMix - prevExpandMix) * mixAlpha;
     if (nextExpandMix !== prevExpandMix) {
       animCache.expandMix = nextExpandMix;
       wb.nodeInfoExpandMap.set(mixKey, nextExpandMix);
+      if (Math.abs(targetExpandMix - nextExpandMix) > 2e-3) {
+        wb.hasPendingLayoutLerp = true;
+      }
     }
     const prevInspectMix = animCache.inspectMix;
     const targetInspectMix = detailTier === "inspect" ? 1.0 : 0.0;
     const nextInspectMix =
-      Math.abs(targetInspectMix - prevInspectMix) < 1e-4
+      Math.abs(targetInspectMix - prevInspectMix) < 1e-3
         ? targetInspectMix
-        : prevInspectMix + (targetInspectMix - prevInspectMix) * 0.20;
+        : prevInspectMix + (targetInspectMix - prevInspectMix) * mixAlpha;
     if (nextInspectMix !== prevInspectMix) {
       animCache.inspectMix = nextInspectMix;
       wb.nodeInspectMixMap.set(mixKey, nextInspectMix);
+      if (Math.abs(targetInspectMix - nextInspectMix) > 2e-3) {
+        wb.hasPendingLayoutLerp = true;
+      }
     }
 
     const isDimmedOtherDoc = docScopeState.isDimmedOtherDoc;

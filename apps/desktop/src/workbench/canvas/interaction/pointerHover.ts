@@ -4,6 +4,12 @@ import { cleanNodeIdOf, hideCanvasHoverTooltip, showCanvasHoverTooltip } from ".
 import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import { leftSidebarVisibleWidth } from "../../drawer/drawerMetrics.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
+import {
+  type CanvasNodeAnchorBox,
+  notifyCanvasNodePointerHover,
+  notifyCanvasNodePointerLeave,
+  suppressHoverPeekForGesture,
+} from "../detailCard/nodeDetailStore.ts";
 import { formatEdgeBundleTooltip } from "../edgeBundleBadges.ts";
 import {
   type CachedCanvasRect,
@@ -95,7 +101,21 @@ export function wireCanvasMouseMove(
   syncCanvasCursor: () => void,
   pointer: CanvasPointerState,
 ) {
+  let prevMoveClientX = 0;
+  let prevMoveClientY = 0;
+  let prevMoveTimeMs = 0;
+
   window.addEventListener("mousemove", (e) => {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const dtMoveMs = prevMoveTimeMs > 0 ? Math.max(1, now - prevMoveTimeMs) : 16;
+    const speedPxPerMs =
+      prevMoveTimeMs > 0
+        ? Math.hypot(e.clientX - prevMoveClientX, e.clientY - prevMoveClientY) / dtMoveMs
+        : 0;
+    prevMoveClientX = e.clientX;
+    prevMoveClientY = e.clientY;
+    prevMoveTimeMs = now;
+
     const rect = getCachedCanvasBoundingRect(canvas);
     pointer.lastClientX = e.clientX;
     pointer.lastClientY = e.clientY;
@@ -108,6 +128,7 @@ export function wireCanvasMouseMove(
 
     // Active What-If Swimlane Header Dragging (moves all counterfactual nodes in the swimlane together)
     if (pointer.draggingSwimlane) {
+      suppressHoverPeekForGesture(0);
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
@@ -153,6 +174,7 @@ export function wireCanvasMouseMove(
 
     // Active Territory Header Dragging (moves the entire document territory and all nodes inside it)
     if (pointer.draggingTerritory) {
+      suppressHoverPeekForGesture(0);
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
@@ -215,6 +237,9 @@ export function wireCanvasMouseMove(
 
     // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D; Shift locks dominant axis)
     if (pointer.draggingNode) {
+      if (pointer.draggingNode.moved) {
+        suppressHoverPeekForGesture(0);
+      }
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
@@ -295,6 +320,9 @@ export function wireCanvasMouseMove(
     }
 
     if (pointer.isOrbitDragging) {
+      if (pointer.dragMoved) {
+        suppressHoverPeekForGesture(0);
+      }
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
@@ -392,6 +420,9 @@ export function wireCanvasMouseMove(
     }
 
     if (pointer.isDragging) {
+      if (pointer.dragMoved) {
+        suppressHoverPeekForGesture(0);
+      }
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
@@ -454,6 +485,18 @@ export function wireCanvasMouseMove(
         : hitTestCardEntityChip(worldMouseX, worldMouseY);
     wb.hoveredCardEntityChipKey = hitEntityChip ? hitEntityChip.key : null;
 
+    if (!pointer.isPointerOnCanvas) {
+      const prevHoverNodeId = wb.hoveredNodeId;
+      wb.hoveredNodeId = null;
+      if (prevHoverNodeId !== null && wb.pluginHost) {
+        wb.pluginHost.emitNodeHover(null);
+      }
+      notifyCanvasNodePointerLeave();
+      syncCanvasHoverTooltip(canvas, pointer, rect);
+      syncCanvasCursor();
+      return;
+    }
+
     let foundHover: string | null = hitChip
       ? hitChip.node_id
       : hitWhatIf
@@ -465,6 +508,9 @@ export function wireCanvasMouseMove(
             : hitEntityChip
               ? hitEntityChip.node_id
               : null;
+    let foundHitBox = foundHover
+      ? (wb.renderedNodeHitBoxes.find((b) => b.isSelectable && b.node_id === foundHover) ?? null)
+      : null;
     if (!foundHover) {
       for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = wb.renderedNodeHitBoxes[i];
@@ -476,12 +522,36 @@ export function wireCanvasMouseMove(
           worldMouseY <= b.wy + b.wh
         ) {
           foundHover = b.node_id;
+          foundHitBox = b;
           break;
         }
       }
     }
     const prevHoverNodeId = wb.hoveredNodeId;
     wb.hoveredNodeId = foundHover;
+    if (foundHover && foundHitBox) {
+      const paneEl = typeof document !== "undefined" ? document.getElementById("ks-graph-pane") : null;
+      const paneRect = paneEl?.getBoundingClientRect();
+      const offsetX = paneRect ? rect.left - paneRect.left : 0;
+      const offsetY = paneRect ? rect.top - paneRect.top : 38;
+      const left = offsetX + foundHitBox.wx * wb.zoom + wb.panX;
+      const top = offsetY + foundHitBox.wy * wb.zoom + wb.panY;
+      const right = offsetX + (foundHitBox.wx + foundHitBox.ww) * wb.zoom + wb.panX;
+      const bottom = offsetY + (foundHitBox.wy + foundHitBox.wh) * wb.zoom + wb.panY;
+      const anchorBox: CanvasNodeAnchorBox = {
+        left,
+        top,
+        right,
+        bottom,
+        cx: (left + right) * 0.5,
+        cy: (top + bottom) * 0.5,
+      };
+      notifyCanvasNodePointerHover(foundHover, foundHitBox.branch_id || "main", anchorBox, {
+        speedPxPerMs,
+      });
+    } else {
+      notifyCanvasNodePointerLeave();
+    }
     if (prevHoverNodeId !== wb.hoveredNodeId && wb.pluginHost) {
       const hovId = wb.hoveredNodeId;
       const hovNode = hovId

@@ -46,6 +46,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   "#canvas-zoom-hud",
   "#ks-jump-return-pill",
   "#ks-entity-filter-pill",
+  "#ks-canvas-node-detail-host",
   ".pane-tab-bar",
   ".proj-doc-card-slot",
   ".cm-ks-autocomplete-menu",

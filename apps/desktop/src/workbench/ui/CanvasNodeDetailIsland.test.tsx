@@ -1,0 +1,291 @@
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+import {
+  CANVAS_NODE_DETAIL_HOST_ID,
+  notifyCanvasNodePointerHover,
+  notifyCanvasNodePointerLeave,
+  releaseHoverPeekGestureSuppression,
+  resetNodeDetailStore,
+  suppressHoverPeekForGesture,
+  syncNodeDetailSelection,
+} from "../canvas/detailCard/nodeDetailStore.ts";
+import { hudStore } from "../core/hudStore.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
+import { CanvasNodeDetailIsland } from "./CanvasNodeDetailIsland.tsx";
+
+function buildFixtureSnapshot(): RuntimeSnapshot {
+  const mkNode = (
+    id: string,
+    kind: string,
+    cls: "goal" | "decision" | "evidence" | "claim" | "outcome",
+    content: string,
+    line: number,
+    status = "active",
+  ) => ({
+    node_id: id,
+    branch_id: "main",
+    case_id: "launch-review",
+    track: "Core",
+    rank: 2,
+    kind,
+    class: cls,
+    status,
+    mesh_shape: "monolith",
+    event_time: "2026-09-06",
+    recorded_at: "2026-09-06T08:00:00Z",
+    invalidated_at: status === "falsified" ? "2026-09-10T08:00:00Z" : null,
+    content,
+    line_number: line,
+    sources: ['sources/notes.md#L10-L24 "Design Critique"'],
+    pos_2d: { x: 0, y: 0, z: 0 },
+    pos_2_5d: { x: 0, y: 0, z: 0 },
+    pos_3d: { x: 0, y: 0, z: 0 },
+  });
+
+  return {
+    active_project_id: "proj-a1",
+    projects: [{ project_id: "proj-a1", name: "Alpha", mode: "decision_os" }],
+    active_dimension: "3d",
+    active_theme_id: "studio",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/launch-review.md",
+    active_file_content: "",
+    vault_files: [
+      {
+        rel_path: "cases/launch-review.md",
+        id: "launch-review",
+        title: "Launch Review",
+        kind: "case",
+      },
+    ],
+    entity_names: ["Alice", "Bob"],
+    overview: {
+      total_cases: 1,
+      active_nodes: 5,
+      falsified_nodes: 0,
+      stale_nodes: 1,
+      total_edges: 5,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [],
+    },
+    latest_frame: {
+      frame_time_micros: 0,
+      node_count: 6,
+      edge_count: 5,
+      active_visible_nodes_at_scrubber: 6,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+    scene: {
+      nodes: [
+        mkNode("d-301", "decision", "decision", "Adopt adaptive A1 inspector with hover dwell.", 18),
+        mkNode("c-201", "claim", "claim", "Upstream reason 1", 10),
+        mkNode("c-202", "claim", "claim", "Upstream reason 2", 12),
+        mkNode("c-203", "claim", "claim", "Upstream reason 3", 14),
+        mkNode("c-204", "claim", "claim", "Upstream reason 4 beyond legacy 3-row cap", 16),
+        mkNode("o-405", "outcome", "outcome", "Downstream stale outcome needing review", 24, "stale"),
+      ],
+      edges: [
+        { source_id: "c-201", target_id: "d-301", branch_id: "main", polarity: "positive", relation: "supports" },
+        { source_id: "c-202", target_id: "d-301", branch_id: "main", polarity: "positive", relation: "supports" },
+        { source_id: "c-203", target_id: "d-301", branch_id: "main", polarity: "positive", relation: "causes" },
+        { source_id: "c-204", target_id: "d-301", branch_id: "main", polarity: "positive", relation: "causes" },
+        { source_id: "d-301", target_id: "o-405", branch_id: "main", polarity: "positive", relation: "causes" },
+      ],
+      entity_ribbons: {
+        Alice: { entity_name: "Alice", node_ids: ["d-301", "o-405"] },
+        Bob: { entity_name: "Bob", node_ids: ["d-301"] },
+      },
+    },
+  } as unknown as RuntimeSnapshot;
+}
+
+function mountStageDom(opts?: {
+  stageMode?: "canvas" | "preview";
+  drawerState?: "closed" | "expanded";
+  canvasWidth?: number;
+  canvasView?: string;
+}): { stage: HTMLElement; pane: HTMLElement; host: HTMLElement } {
+  const stage = document.createElement("div");
+  stage.id = "unified-main-stage";
+  stage.setAttribute("data-stage-mode", opts?.stageMode ?? "canvas");
+  stage.setAttribute("data-drawer-state", opts?.drawerState ?? "closed");
+
+  const pane = document.createElement("section");
+  pane.id = "ks-graph-pane";
+  pane.setAttribute("data-canvas-view", opts?.canvasView ?? "builtin");
+  pane.dataset.testCanvasWidth = String(opts?.canvasWidth ?? 1120);
+  pane.dataset.testCanvasHeight = "760";
+
+  const host = document.createElement("div");
+  host.id = CANVAS_NODE_DETAIL_HOST_ID;
+  host.dataset.reactIsland = "canvas-node-detail";
+
+  pane.append(host);
+  stage.append(pane);
+  document.body.append(stage);
+  return { stage, pane, host };
+}
+
+afterEach(() => {
+  cleanup();
+  resetNodeDetailStore();
+  setOptimisticHighlightedEntity(undefined);
+  wb.selectedNodeIds.clear();
+  wb.pinnedDetailNodeIds.clear();
+  wb.focusedNodeId = null;
+  document.body.replaceChildren();
+});
+
+test("Adaptive A1 inspector docks right when drawer is closed and yields to bottom dual-column when drawer opens or canvas narrows", async () => {
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  try {
+    const { stage, pane } = mountStageDom({
+      stageMode: "canvas",
+      drawerState: "closed",
+      canvasWidth: 1120,
+    });
+    const snap = buildFixtureSnapshot();
+    wb.SNAP = snap;
+    wb.currentLang = "zh";
+    hudStore.getState().setSnapshot(snap);
+    hudStore.getState().setLang("zh");
+    syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+
+    render(<CanvasNodeDetailIsland />);
+
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+    expect(inspector.getAttribute("data-open")).toBe("true");
+    expect(inspector.getAttribute("data-dock-mode")).toBe("right");
+    expect(inspector.getAttribute("data-node-id")).toBe("d-301");
+
+    // Shows all 4 upstream + 1 downstream causal rows without truncating at 3
+    expect(inspector.querySelectorAll(".ks-nd-rel-row").length).toBe(5);
+    expect(inspector.textContent).toContain("Upstream reason 4 beyond legacy 3-row cap");
+
+    // Expanding the right drawer automatically yields inspector to bottom dual-column mode
+    await act(async () => {
+      stage.setAttribute("data-drawer-state", "expanded");
+      await Promise.resolve();
+    });
+    expect(inspector.getAttribute("data-dock-mode")).toBe("bottom");
+    expect(inspector.querySelector(".ks-nd-bottom-grid")).not.toBeNull();
+
+    // Hovering a peer near the lower canvas clears above the open bottom inspector instead of overlapping it
+    act(() => {
+      notifyCanvasNodePointerHover(
+        "c-201",
+        "main",
+        { left: 160, top: 500, right: 260, bottom: 540, cx: 210, cy: 520 },
+        { immediate: true },
+      );
+    });
+    const peekInBottomMode = document.getElementById("ks-node-hover-peek")!;
+    expect(peekInBottomMode.getAttribute("data-visible")).toBe("true");
+    const transformMatch = /translate3d\([^,]+,\s*(-?\d+(?:\.\d+)?)px/.exec(
+      peekInBottomMode.style.transform,
+    );
+    expect(transformMatch).not.toBeNull();
+    const peekY = Number(transformMatch![1]);
+    expect(peekY).toBeLessThan(360);
+    act(() => {
+      notifyCanvasNodePointerLeave(true);
+    });
+
+    // Closing drawer returns to right-docked mode when canvas >= 820px
+    await act(async () => {
+      stage.setAttribute("data-drawer-state", "closed");
+      await Promise.resolve();
+    });
+    expect(inspector.getAttribute("data-dock-mode")).toBe("right");
+
+    // Narrowing canvas below 820px also yields to bottom mode even while drawer is closed
+    await act(async () => {
+      pane.dataset.testCanvasWidth = "740";
+      await Promise.resolve();
+    });
+    expect(inspector.getAttribute("data-dock-mode")).toBe("bottom");
+
+    // Switching stage to preview (Chat) hides the inspector cleanly
+    await act(async () => {
+      stage.setAttribute("data-stage-mode", "preview");
+      await Promise.resolve();
+    });
+    expect(inspector.getAttribute("data-open")).toBe("false");
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+  }
+});
+
+test("Gliding hover peek avoids duplicating the inspected node, hides during gestures, and supports multi-select tabs", async () => {
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  try {
+    mountStageDom({ stageMode: "canvas", drawerState: "closed", canvasWidth: 1120 });
+    const snap = buildFixtureSnapshot();
+    wb.SNAP = snap;
+    wb.currentLang = "en";
+    hudStore.getState().setSnapshot(snap);
+    hudStore.getState().setLang("en");
+    syncNodeDetailSelection({ selectedNodeIds: ["d-301", "o-405"], focusedNodeId: "d-301" });
+
+    render(<CanvasNodeDetailIsland />);
+
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+    const peek = document.getElementById("ks-node-hover-peek")!;
+    const anchor = { left: 200, top: 200, right: 320, bottom: 260, cx: 260, cy: 230 };
+
+    // Multi-select renders compact tabs in the inspector header
+    const tabs = inspector.querySelectorAll("[data-nd-tab]");
+    expect(tabs.length).toBe(2);
+    expect(tabs[0]?.getAttribute("data-active")).toBe("true");
+
+    // Hovering the SAME node currently inspected does not show a duplicate peek card
+    act(() => {
+      notifyCanvasNodePointerHover("d-301", "main", anchor, { immediate: true });
+    });
+    expect(peek.getAttribute("data-visible")).toBe("false");
+
+    // Hovering a DIFFERENT node shows the whisper-light peek card alongside the open inspector
+    act(() => {
+      notifyCanvasNodePointerHover("c-201", "main", anchor, { immediate: true });
+    });
+    expect(peek.getAttribute("data-visible")).toBe("true");
+    expect(peek.getAttribute("data-peek-node")).toBe("c-201");
+    expect(peek.textContent).toContain("Upstream reason 1");
+
+    // Starting a pan/orbit/zoom gesture immediately suppresses the transient hover peek while keeping the inspector open
+    act(() => {
+      suppressHoverPeekForGesture(0);
+    });
+    expect(peek.getAttribute("data-visible")).toBe("false");
+    expect(inspector.getAttribute("data-open")).toBe("true");
+    releaseHoverPeekGestureSuppression();
+
+    // Clicking the second multi-select tab switches focus smoothly to #o-405 (stale node shows review actions)
+    fireEvent.click(tabs[1]!);
+    expect(inspector.getAttribute("data-node-id")).toBe("o-405");
+    expect(inspector.querySelector('[data-nd-action="revalidate-stale"]')).not.toBeNull();
+
+    // Clicking an @entity chip shifts the right inspector below #ks-entity-filter-pill
+    const aliceChip = inspector.querySelector<HTMLButtonElement>('[data-nd-entity="Alice"]')!;
+    fireEvent.click(aliceChip);
+    expect(inspector.getAttribute("data-below-entity-pill")).toBe("true");
+
+    // Clicking close button clears selection and dismisses the inspector
+    fireEvent.click(document.getElementById("ks-node-inspector-close-btn")!);
+    expect(inspector.getAttribute("data-open")).toBe("false");
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+  }
+});

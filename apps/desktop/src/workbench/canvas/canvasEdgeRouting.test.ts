@@ -132,4 +132,37 @@ describe("2D routes on top and bottom ports", () => {
       assert.equal(doesCubicBezierIntersectCardBox2D(curve, box, true), false, `folds back through ${box.id}`);
     }
   });
+
+  it("keeps narrow forward corridors strictly X-monotonic without backward Z-folds", () => {
+    for (const gap of [36, 45, 58, 72]) {
+      const sourceBox = card("s", 100, 100);
+      const targetBox = card("t", 100 + W + gap, 240);
+      const { curve } = route(sourceBox, targetBox, []);
+      assert.ok(curve.c1x > curve.sx, `gap=${gap}: c1x leaves rightwards`);
+      assert.ok(curve.c2x < curve.tx, `gap=${gap}: c2x arrives leftwards`);
+      assert.ok(
+        curve.c1x <= curve.c2x + 0.5,
+        `gap=${gap}: control handles stay monotonic (c1x=${curve.c1x}, c2x=${curve.c2x})`,
+      );
+    }
+  });
+
+  it("clears both corners of an intermediate card on a diagonal forward skip-edge", () => {
+    const sourceBox = card("cl-1", 338, 118);
+    const middle = card("opt-1", 638, 180);
+    const targetBox = card("dec-1", 938, 250);
+    const { curve } = route(sourceBox, targetBox, [middle]);
+    assert.equal(
+      doesCubicBezierIntersectCardBox2D(curve, middle),
+      false,
+      "diagonal skip-edge clears both top corners of the intermediate card",
+    );
+    for (const box of [sourceBox, targetBox]) {
+      assert.equal(
+        doesCubicBezierIntersectCardBox2D(curve, box, true),
+        false,
+        `does not fold back through ${box.id}`,
+      );
+    }
+  });
 });

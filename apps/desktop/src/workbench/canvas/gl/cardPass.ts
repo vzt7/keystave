@@ -436,7 +436,7 @@ const MONO_FONT_TYPE = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", mo
 const MONO_FONT_FOOTER = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
 const MONO_FONT_SRC = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
 const MONO_FONT_BADGE = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-const SANS_FONT_PREVIEW = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+const SANS_FONT_PREVIEW = `450 11.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
 
 export interface RestCardGlRenderInput {
   cleanId: string;
@@ -582,8 +582,8 @@ export function enqueueRestNodeCardGl2D(
             : emphMix > 0.15
               ? accent
               : effectiveStatus === "falsified" || effectiveStatus === "stale"
-                ? hexToRgba(accent, 0.52)
-                : `rgba(255, 255, 255, ${(borderAlpha + 0.04 + nodeWeight * 0.12).toFixed(3)})`;
+                ? hexToRgba(accent, 0.56)
+                : `rgba(255, 255, 255, ${(borderAlpha + 0.065 + nodeWeight * 0.12).toFixed(3)})`;
   const perimeterBorderWidth =
     nodeBranchToken.isWhatIf && !isOtherDoc
       ? 1.2 + emphMix * 0.75
@@ -642,7 +642,7 @@ export function enqueueRestNodeCardGl2D(
         wy: y + 1,
         ww: Math.max(8, w - Math.min(cornerRadius, 6) * 2),
         wh: 1,
-        fillColor: `rgba(255, 255, 255, ${(0.048 + emphMix * 0.042).toFixed(3)})`,
+        fillColor: `rgba(255, 255, 255, ${(0.062 + emphMix * 0.05).toFixed(3)})`,
         alpha: baseAlpha * lodAlphas.reducedAlpha,
       });
     }
@@ -761,21 +761,21 @@ export function enqueueRestNodeCardGl2D(
     return;
   }
 
-  // 7. Full-LOD Body Text (2-line preview), Decorator Badges & Footer
+  // 7. Full-LOD Body Text (2-line preview with balanced vertical margins), Decorator Badges & Footer
   const fullAlpha = baseAlpha * lodAlphas.fullAlpha;
-  const maxBodyLines = 39 + 14.8 < h - 19 ? 2 : 1;
+  const maxBodyLines = 36.5 + 14.0 < h - 18 ? 2 : 1;
   const bodyLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
     text: node.content,
     font: SANS_FONT_PREVIEW,
-    fontSizePx: 11.5,
-    lineHeightPx: 14.8,
+    fontSizePx: 11.2,
+    lineHeightPx: 14.0,
     maxWidth: previewW,
     maxLines: maxBodyLines,
     bucket,
   });
   sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
     x: x + 12 - 1,
-    y: y + 39 - 11.5,
+    y: y + 36.5 - 11.2,
     w: bodyLookup.logicalW,
     h: bodyLookup.logicalH,
     lookup: bodyLookup,
@@ -820,8 +820,11 @@ export function enqueueRestNodeCardGl2D(
     });
   }
 
-  // Footer Status
+  // Footer Status: keep alerts (`stale` / `falsified`) and counterfactual branches vivid,
+  // while calming healthy active status labels to muted ink so the header badge & alerts lead.
   const statusText = formatNodeStatusHumanLabel(effectiveStatus, wb.currentLang);
+  const isStatusAlertOrBranch =
+    effectiveStatus === "stale" || effectiveStatus === "falsified" || nodeBranchToken.isWhatIf;
   const statusLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
     text: statusText,
     font: MONO_FONT_FOOTER,
@@ -836,8 +839,8 @@ export function enqueueRestNodeCardGl2D(
     w: statusLookup.logicalW,
     h: statusLookup.logicalH,
     lookup: statusLookup,
-    primaryColor: accent,
-    primaryAlpha: fullAlpha,
+    primaryColor: isStatusAlertOrBranch ? accent : ink["ink.muted"],
+    primaryAlpha: fullAlpha * (isStatusAlertOrBranch ? 1.0 : 0.78),
   });
 
   let footerRightTagX = x + w - 36;

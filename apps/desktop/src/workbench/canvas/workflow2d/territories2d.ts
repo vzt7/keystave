@@ -283,12 +283,12 @@ export function drawWorkflowTerritories2D(
     drawRoundedRect(ctx, gx, gy, gw, gh, 10);
     ctx.fillStyle = isOtherDoc
       ? "rgba(12, 13, 18, 0.07)"
-      : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
+      : hexToRgba(cardHex, 0.22 + focusAlpha * 0.24);
     ctx.fill();
 
     const restBorderHex = isPrinciple ? tierHex : "#FFFFFF";
     const hoverBorderHex = isPrinciple ? tierHex : accentHex;
-    const restBorderAlpha = isPrinciple ? 0.07 + focusAlpha * 0.26 : 0.038 + focusAlpha * 0.14;
+    const restBorderAlpha = isPrinciple ? 0.10 + focusAlpha * 0.24 : 0.075 + focusAlpha * 0.14;
     ctx.strokeStyle = isOtherDoc
       ? "rgba(148, 163, 184, 0.032)"
       : hexToRgba(
@@ -303,7 +303,7 @@ export function drawWorkflowTerritories2D(
     ctx.clip();
 
     // Top Info Bar inside 2D Doc Territory (borderless tinted strip -> zero nested border)
-    const restHdrAlpha = 0.18 + focusAlpha * 0.42;
+    const restHdrAlpha = 0.28 + focusAlpha * 0.36;
     const hdrHex =
       smoothHeaderHover > 0.01
         ? lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1 * smoothHeaderHover)
@@ -315,7 +315,7 @@ export function drawWorkflowTerritories2D(
     ctx.fill();
 
     if (terrLod.reducedAlpha > 0.01) {
-      const contentAlpha = (isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52) * terrLod.reducedAlpha;
+      const contentAlpha = (isOtherDoc ? 0.26 : 0.66 + focusAlpha * 0.30) * terrLod.reducedAlpha;
       ctx.save();
       ctx.beginPath();
       ctx.rect(hdrX + 4, hdrY, hdrW - 8, hdrH);

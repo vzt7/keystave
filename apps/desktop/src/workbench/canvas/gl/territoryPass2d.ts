@@ -114,10 +114,10 @@ export function enqueueTerritoryGl2D(
   const smoothHover = rawHover * rawHover * (3 - 2 * rawHover);
   const terrFill = isOtherDoc
     ? "rgba(12, 13, 18, 0.07)"
-    : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
+    : hexToRgba(cardHex, 0.22 + focusAlpha * 0.24);
   const restBorderHex = isPrinciple ? tierHex : "#FFFFFF";
   const hoverBorderHex = isPrinciple ? tierHex : accentHex;
-  const restBorderAlpha = isPrinciple ? 0.07 + focusAlpha * 0.26 : 0.038 + focusAlpha * 0.14;
+  const restBorderAlpha = isPrinciple ? 0.10 + focusAlpha * 0.24 : 0.075 + focusAlpha * 0.14;
   const terrStroke = isOtherDoc
     ? "rgba(148, 163, 184, 0.032)"
     : hexToRgba(
@@ -142,7 +142,7 @@ export function enqueueTerritoryGl2D(
   const hdrY = gy + 8;
   const hdrW = Math.max(80, gw - 16);
   const hdrH = 26;
-  const restHdrAlpha = 0.18 + focusAlpha * 0.42;
+  const restHdrAlpha = 0.28 + focusAlpha * 0.36;
   const hdrHex =
     smoothHover > 0.01 ? lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1 * smoothHover) : cardRaisedHex;
   const hdrFill = isOtherDoc
@@ -161,7 +161,7 @@ export function enqueueTerritoryGl2D(
   // 3. Header Content (Badge Pill + Right Meta + Truncated Title)
   if (terrLod.reducedAlpha > 0.01) {
     const contentAlpha =
-      baseAlpha * (isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52) * terrLod.reducedAlpha;
+      baseAlpha * (isOtherDoc ? 0.26 : 0.66 + focusAlpha * 0.30) * terrLod.reducedAlpha;
     const badgeLabel = isPrinciple ? "PRINCIPLE" : "CASE";
     measureCtx.font = TERR_FONT_BADGE;
     const badgeW = measureCtx.measureText(badgeLabel).width + 12;

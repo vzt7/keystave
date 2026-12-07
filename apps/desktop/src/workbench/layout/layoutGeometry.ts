@@ -21,28 +21,28 @@ export interface LayoutSpacingProfile {
 const LAYOUT_SPACING_PROFILES: Record<TerritoryPaddingMode, LayoutSpacingProfile> = {
   compact: {
     preset: "compact",
-    gapScale2d: 0.62,
+    gapScale2d: 0.78,
     xyScale3d: 0.78,
     zScale3d: 0.78,
     territoryGapScale: 0.78,
   },
   standard: {
     preset: "standard",
-    gapScale2d: 1.0,
+    gapScale2d: 1.24,
     xyScale3d: 1.0,
     zScale3d: 1.0,
     territoryGapScale: 1.0,
   },
   spacious: {
     preset: "spacious",
-    gapScale2d: 1.5,
+    gapScale2d: 1.75,
     xyScale3d: 1.32,
     zScale3d: 1.30,
     territoryGapScale: 1.30,
   },
   wide: {
     preset: "wide",
-    gapScale2d: 2.0,
+    gapScale2d: 2.35,
     xyScale3d: 1.65,
     zScale3d: 1.58,
     territoryGapScale: 1.60,
@@ -269,9 +269,15 @@ export function computeLayoutAwareSoftSpline(
     };
   }
 
-  // Smooth horizontal-flow S-spline with gentle catenary lift
+  // Smooth horizontal-flow S-spline with gentle catenary lift.
+  // Smoothly caps forward horizontal tension at `0.46 * dx` across `dx in [-12, 24]` so adjacent
+  // columns never cross control handles (`c1x > c2x`) while remaining C1-continuous during drags.
   const dir = algo === "dag_layered" || algo === "chronological" ? 1 : Math.tanh(dx / 24);
-  const tension = Math.max(52, Math.min(220, Math.abs(dx) * 0.44 + dist * 0.08));
+  const rawTension = Math.min(220, Math.abs(dx) * 0.44 + dist * 0.06);
+  const backTension = Math.max(52, rawTension);
+  const fwdTension = Math.min(Math.max(14, Math.max(0, dx) * 0.46), Math.max(14, rawTension));
+  const posBlend = smoothstep01(-12, 24, dx);
+  const tension = backTension + (fwdTension - backTension) * posBlend;
   const hC1x = sx + dir * tension;
   const hC1y = sy - verticalArchLift * 0.85;
   const hC2x = tx - dir * tension;

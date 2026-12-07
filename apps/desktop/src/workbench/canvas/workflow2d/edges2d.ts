@@ -41,6 +41,7 @@ import {
   stepEdgeBundleMix,
 } from "../edgeBundling.ts";
 import {
+  doesCubicBezierIntersectCardBox2D,
   EDGE_ROUTE_WINDOW_PAD_X,
   EDGE_ROUTE_WINDOW_PAD_Y,
   getEffectiveRouteBudgetMs,
@@ -783,7 +784,9 @@ export function routeWorkflowEdges2D(
       item.c2y = smoothedCtrl.c2y;
     }
 
-    // Bend a resting cross-document edge onto its bundle's trunk; the route caches keep its own route
+    // Bend a resting cross-document edge onto its bundle's trunk; if the centroid trunk slices through
+    // intermediate 2D cards (e.g. a backward principle->case bridge), gently arch the trunk clear of the
+    // blocking cards or fall back smoothly to the obstacle-cleared route so bundled wires never cut cards.
     const bundleTrunk = item.bundleMix > 1e-3 ? reusableBundleTrunks2D[item.bundleIdx] : undefined;
     if (bundleTrunk) {
       const bundled = applyEdgeBundlePortReach2D(
@@ -796,10 +799,70 @@ export function routeWorkflowEdges2D(
         portPair?.targetNormal,
       );
       const mix = item.bundleMix;
-      item.c1x += (bundled.c1x - item.c1x) * mix;
-      item.c1y += (bundled.c1y - item.c1y) * mix;
-      item.c2x += (bundled.c2x - item.c2x) * mix;
-      item.c2y += (bundled.c2y - item.c2y) * mix;
+      const candC1x = item.c1x + (bundled.c1x - item.c1x) * mix;
+      let candC1y = item.c1y + (bundled.c1y - item.c1y) * mix;
+      const candC2x = item.c2x + (bundled.c2x - item.c2x) * mix;
+      let candC2y = item.c2y + (bundled.c2y - item.c2y) * mix;
+
+      const bMinX = Math.min(sx, tx, candC1x, candC2x) - 16;
+      const bMaxX = Math.max(sx, tx, candC1x, candC2x) + 16;
+      const bMinY = Math.min(sy, ty, candC1y, candC2y) - 16;
+      const bMaxY = Math.max(sy, ty, candC1y, candC2y) + 16;
+      const trunkObs = obstacleGrid2d.queryCorridor(
+        sx,
+        sy,
+        tx,
+        ty,
+        bMinX,
+        bMinY,
+        bMaxX,
+        bMaxY,
+        32,
+        32,
+        reusableLocalObstacles2d,
+      );
+      let hitMinY = Number.POSITIVE_INFINITY;
+      let hitMaxY = Number.NEGATIVE_INFINITY;
+      let hitAny = false;
+      const candCurve = { sx, sy, c1x: candC1x, c1y: candC1y, c2x: candC2x, c2y: candC2y, tx, ty };
+      for (let oi = 0; oi < trunkObs.length; oi++) {
+        const ob = trunkObs[oi]!;
+        if (ob.id === sClean || ob.id === tClean) continue;
+        if (doesCubicBezierIntersectCardBox2D(candCurve, ob, false, 4, 6)) {
+          hitAny = true;
+          if (ob.y < hitMinY) hitMinY = ob.y;
+          if (ob.y + ob.h > hitMaxY) hitMaxY = ob.y + ob.h;
+        }
+      }
+      if (!hitAny) {
+        item.c1x = candC1x;
+        item.c1y = candC1y;
+        item.c2x = candC2x;
+        item.c2y = candC2y;
+      } else {
+        // Try arching the bundle trunk cleanly above or below the blocking card band
+        const avgY = 0.5 * (candC1y + candC2y);
+        const upY = hitMinY - 40;
+        const downY = hitMaxY + 40;
+        const liftedY = Math.abs(upY - avgY) <= Math.abs(downY - avgY) ? upY : downY;
+        const liftedCurve = { sx, sy, c1x: candC1x, c1y: liftedY, c2x: candC2x, c2y: liftedY, tx, ty };
+        let liftedBlocked = false;
+        for (let oi = 0; oi < trunkObs.length; oi++) {
+          const ob = trunkObs[oi]!;
+          if (ob.id === sClean || ob.id === tClean) continue;
+          if (doesCubicBezierIntersectCardBox2D(liftedCurve, ob, false, 4, 6)) {
+            liftedBlocked = true;
+            break;
+          }
+        }
+        if (!liftedBlocked) {
+          item.c1x = candC1x;
+          item.c1y = liftedY;
+          item.c2x = candC2x;
+          item.c2y = liftedY;
+        }
+        // Otherwise keep the already-solved obstacle-free route in `item.c1x..c2y`
+      }
     }
 
     if (
@@ -957,7 +1020,27 @@ export function drawWorkflowEdges2D(
     ) {
       continue;
     }
-    const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
+    // Pick a midpoint along the Bézier curve that clears nearby card boxes via O(1) spatial grid lookup
+    // so relation pills float in the corridor and never stamp over card borders or text.
+    const pillHalfW = 20;
+    const pillHalfH = 10;
+    const candidateTs = [0.5, 0.44, 0.56, 0.36, 0.64];
+    let bestPt = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
+    for (let ti = 0; ti < candidateTs.length; ti++) {
+      const pt = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, candidateTs[ti]!);
+      const nearbyCards = obstacleGrid2d.queryRect(
+        pt.x - pillHalfW - 2,
+        pt.y - pillHalfH - 2,
+        pt.x + pillHalfW + 2,
+        pt.y + pillHalfH + 2,
+        reusableLocalObstacles2d,
+      );
+      if (nearbyCards.length === 0) {
+        bestPt = pt;
+        break;
+      }
+    }
+    const mid = bestPt;
     const midWeight =
       fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
     const pillAlpha =
@@ -977,12 +1060,31 @@ export function drawWorkflowEdges2D(
       orderIdx,
     });
   }
-  const laidOutRelLabels = selectNonOverlappingEdgeRelationLabels(ctx, reusableRelLabelCandidates2d, {
-    zoom: wb.zoom,
-    lang: wb.currentLang,
-    themeColors,
-    occupiedRects: laidOutBadges.map((b) => b.layout),
-  });
+  const laidOutRelLabels =
+    reusableRelLabelCandidates2d.length === 0
+      ? []
+      : (() => {
+          const occupied: Array<{ wx: number; wy: number; ww: number; wh: number }> =
+            laidOutBadges.map((b) => b.layout);
+          const vr = edgeRoutes.viewRect2d;
+          const visibleCards = obstacleGrid2d.queryRect(
+            vr.minX,
+            vr.minY,
+            vr.maxX,
+            vr.maxY,
+            reusableLocalObstacles2d,
+          );
+          for (let ci = 0; ci < visibleCards.length; ci++) {
+            const b = visibleCards[ci]!;
+            occupied.push({ wx: b.x, wy: b.y, ww: b.w, wh: b.h });
+          }
+          return selectNonOverlappingEdgeRelationLabels(ctx, reusableRelLabelCandidates2d, {
+            zoom: wb.zoom,
+            lang: wb.currentLang,
+            themeColors,
+            occupiedRects: occupied,
+          });
+        })();
 
   const glRuntime = getActiveCanvasGlRuntime();
   const gl = glRuntime?.getGlContext() ?? null;

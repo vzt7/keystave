@@ -241,8 +241,8 @@ export function drawWorkflowNodeCards2D(
         : isSelected && !isOutsideTransientSpotlight
           ? 1.0
           : Math.max(
-              (hasSelection && Boolean(scene.activeEntitySpotlightName) ? 0.12 : 0.18) +
-                item.spotMix * 0.82,
+              (hasSelection && Boolean(scene.activeEntitySpotlightName) ? 0.12 : 0.30) +
+                item.spotMix * 0.70,
               smoothExpand,
             )) *
       item.temporalPresence *
@@ -420,8 +420,8 @@ export function drawWorkflowNodeCards2D(
             : item.emphMix > 0.15
               ? accent
               : item.effectiveStatus === "falsified" || item.effectiveStatus === "stale"
-                ? hexToRgba(accent, 0.52)
-                : `rgba(255, 255, 255, ${(card.borderAlpha + 0.04 + item.nodeWeight * 0.12).toFixed(3)})`;
+                ? hexToRgba(accent, 0.56)
+                : `rgba(255, 255, 255, ${(card.borderAlpha + 0.065 + item.nodeWeight * 0.12).toFixed(3)})`;
       ctx.lineWidth = 1 + item.nodeWeight * 0.38 + item.emphMix * 0.75;
       drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
       ctx.stroke();
@@ -568,13 +568,13 @@ function drawRestCardContent2D(
   ctx.save();
   ctx.globalAlpha *= lodAlphas.fullAlpha;
 
-  // Body Text: 2-line preview
+  // Body Text: 2-line preview with balanced vertical margins
   ctx.fillStyle =
     isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : opts.ink["ink.primary"];
-  ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  ctx.font = `450 11.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   wrapCjkTextCached(ctx, item.node.content, opts.previewW, 2).forEach((ln, idx) => {
-    const ly = y + 39 + idx * 14.8;
-    if (ly < y + h - 19) {
+    const ly = y + 36.5 + idx * 14.0;
+    if (ly < y + h - 18) {
       ctx.fillText(ln, x + 12, ly);
     }
   });
@@ -598,10 +598,17 @@ function drawRestCardContent2D(
 
   // Footer Status, @source Provenance Indicator, What-If Pill & Line Number
   const statusText = formatNodeStatusHumanLabel(item.effectiveStatus, wb.currentLang);
-  ctx.fillStyle = accent;
+  const isStatusAlertOrBranch =
+    item.effectiveStatus === "stale" || item.effectiveStatus === "falsified" || nodeBranchToken.isWhatIf;
+  ctx.save();
+  if (!isStatusAlertOrBranch) {
+    ctx.globalAlpha *= 0.78;
+  }
+  ctx.fillStyle = isStatusAlertOrBranch ? accent : opts.ink["ink.muted"];
   ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(statusText, x + 12, y + h - 6.5);
   const statusTextW = ctx.measureText(statusText).width;
+  ctx.restore();
 
   let footerRightTagX = x + w - 36;
   const srcCount = item.meta.linkedSourceCount;

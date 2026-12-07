@@ -527,10 +527,13 @@ export function computeObstacleAware2DSpline(params: {
   const dx = tx - sx;
   const dy = ty - sy;
 
-  // 1. Forward S-spline branch (smoothly active for `dx > -4`, full weight for `dx >= 52`)
+  // 1. Forward S-spline branch (C1-smooth into `dx >= 36`).
+  // Keep `sx < fwdC1x <= fwdC2x < tx` for every positive corridor so tight gaps never fold backward in X.
   const raw = computeLayoutAwareSoftSpline(sx, sy, tx, ty, algo, 0);
-  const fwdC1x = Math.max(sx + 44, raw.c1x);
-  const fwdC2x = Math.min(tx - 44, raw.c2x);
+  const fwdCap = Math.max(14, Math.max(0, dx) * 0.48);
+  const fwdMin = Math.min(44, fwdCap * 0.88);
+  const fwdC1x = Math.max(sx + fwdMin, Math.min(sx + fwdCap, raw.c1x));
+  const fwdC2x = Math.min(tx - fwdMin, Math.max(tx - fwdCap, raw.c2x));
   const fwdC1y = raw.c1y + outFan;
   const fwdC2y = raw.c2y + inFan;
 
@@ -561,7 +564,7 @@ export function computeObstacleAware2DSpline(params: {
   const backC1y = cArchC1y + (sCurveC1y - cArchC1y) * sCurveMix;
   const backC2y = cArchC2y + (sCurveC2y - cArchC2y) * sCurveMix;
 
-  const fwdMix = smoothstep01(-4, 52, dx);
+  const fwdMix = smoothstep01(-20, 36, dx);
   const sideC1x = backC1x + (fwdC1x - backC1x) * fwdMix;
   const sideC1y = backC1y + (fwdC1y - backC1y) * fwdMix;
   const sideC2x = backC2x + (fwdC2x - backC2x) * fwdMix;
@@ -792,6 +795,29 @@ export function computeObstacleAware2DSpline(params: {
         c2x: baseC2x,
         c2y: baseC2y + shift * w2,
       });
+    }
+    // Level-crowned and endpoint-compensated ceiling & floor arches: align control points above/below
+    // the obstacle's full width and compensate the drop-off side (`sy > ob.y` or `ty > ob.y`) so diagonal
+    // skip-edges glide cleanly past BOTH corners with zero lopsided hump and zero corner grazing.
+    if (dx > 24 && portBackMix < 0.5) {
+      const archC1x = Math.max(sx + 16, Math.min(baseC1x, ob.x - 16));
+      const archC2x = Math.min(tx - 16, Math.max(baseC2x, ob.x + ob.w + 16));
+      const dropStartTop = Math.max(0, sy - ob.y);
+      const dropEndTop = Math.max(0, ty - ob.y);
+      const dropStartBot = Math.max(0, ob.y + ob.h - sy);
+      const dropEndBot = Math.max(0, ob.y + ob.h - ty);
+      for (const clearPad of [26, 44, 68]) {
+        const ceilY = Math.min(ob.y - clearPad, Math.min(sy, ty) - 8);
+        const floorY = Math.max(ob.y + ob.h + clearPad, Math.max(sy, ty) + 8);
+        const compCeil1 = ceilY - Math.min(96, dropStartTop * 0.55);
+        const compCeil2 = ceilY - Math.min(96, dropEndTop * 0.55);
+        const compFloor1 = floorY + Math.min(96, dropStartBot * 0.55);
+        const compFloor2 = floorY + Math.min(96, dropEndBot * 0.55);
+        candidates.push({ c1x: baseC1x, c1y: ceilY, c2x: baseC2x, c2y: ceilY });
+        candidates.push({ c1x: archC1x, c1y: compCeil1, c2x: archC2x, c2y: compCeil2 });
+        candidates.push({ c1x: baseC1x, c1y: floorY, c2x: baseC2x, c2y: floorY });
+        candidates.push({ c1x: archC1x, c1y: compFloor1, c2x: archC2x, c2y: compFloor2 });
+      }
     }
   }
 

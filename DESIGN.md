@@ -402,7 +402,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 ### Assistant panel
 
-[`agent.css`](apps/desktop/src/styles/agent.css) styles `#agent-panel-view` in the dialog family with a lifted reading scale (`--fs-base` 14px body/user bubbles/composer, 16.5px/15px headings, 13px inline code, 12.5px code blocks, 12px traces/chips/buttons). Behavior is in [`assistant.md`](docs/modules/assistant.md).
+[`agent.css`](apps/desktop/src/styles/agent.css) styles `#agent-panel-view` in the dialog family with a spacious reading scale (`15.5px` body/user bubbles/composer, `18.5px`/`16.5px` headings, `14px` inline code/tables, `13.5px` code blocks, `12.5–13px` traces/chips/buttons). Behavior is in [`assistant.md`](docs/modules/assistant.md).
 - User turns are a filled bubble (`.ap-bubble`, `#16161e`, 10px radius, no border); agent turns have no box.
 - Thinking and tool traces are disclosure lines whose bodies are borderless `#08080b` wells. A result card (`.ap-card`, 1px `#1e1e26`, 8px radius) is the only bordered box in a reply: its diff is a borderless well, its tone colors only the title icon, and its actions are `.ap-card-btn` (outline, `ghost`, or ivory `primary`).
 - Status is a dot (`st-active`, `st-stale`, `st-falsified`) or an icon color. Empty-state suggestions are hairline rows. Selectors must match what `agentRender.ts`, `AgentLaunchpadIsland.tsx`, `AgentActivityAndMenuIsland.tsx`, and `AgentComposerChromeIsland.tsx` emit.

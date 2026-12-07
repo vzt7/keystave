@@ -51,8 +51,8 @@
     background: transparent;
     color: #9696a3;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    max-width: 176px;
+    font-size: 12.5px;
+    max-width: 196px;
     min-width: 0;
     flex-shrink: 1;
     white-space: nowrap;
@@ -141,14 +141,14 @@
     justify-content: center;
     gap: 3px;
     min-width: 22px;
-    height: 22px;
+    height: 24px;
     padding: 0 7px;
     border-radius: 6px;
     border: 1px solid #1c1c23;
     background: transparent;
     color: #9696a3;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     cursor: pointer;
     flex-shrink: 0;
     transition: border-color 0.14s ease, color 0.14s ease;
@@ -175,7 +175,7 @@
     background: transparent;
     color: #9696a3;
     font-family: var(--font-sans);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
@@ -238,15 +238,15 @@
   }
   .ap-empty-title {
     font-family: var(--font-display);
-    font-size: 17px;
+    font-size: 19px;
     font-weight: 600;
-    letter-spacing: -0.2px;
+    letter-spacing: -0.25px;
     color: #f4f4f8;
     line-height: 1.38;
   }
   .ap-empty-sub {
     margin-top: -10px;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #9696a3;
   }
   .ap-empty-sub:empty {
@@ -256,7 +256,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px 14px;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #9696a3;
   }
   .ap-empty-stats > span {
@@ -298,13 +298,13 @@
     align-items: center;
     gap: 9px;
     width: 100%;
-    padding: 11px 8px;
+    padding: 12px 9px;
     border: none;
     border-bottom: 1px solid #1c1c23;
     background: transparent;
     color: #d4d4df;
     font-family: var(--font-sans);
-    font-size: 13.5px;
+    font-size: 14.5px;
     text-align: left;
     cursor: pointer;
     min-width: 0;
@@ -330,9 +330,9 @@
     white-space: nowrap;
   }
   .ap-empty-tip {
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #70707c;
-    line-height: 1.55;
+    line-height: 1.58;
   }
 
   /* ── Messages: user bubble, then a borderless agent response ── */
@@ -347,12 +347,12 @@
   }
   .ap-bubble {
     max-width: 88%;
-    padding: 9px 13px;
+    padding: 10px 14px;
     border-radius: 10px;
     background: #16161e;
     color: #f4f4f8;
-    font-size: var(--fs-base);
-    line-height: 1.58;
+    font-size: 15.5px;
+    line-height: 1.62;
     word-break: break-word;
   }
   .ap-bubble p {
@@ -370,7 +370,7 @@
   .ap-thinking,
   .ap-trace {
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     color: #70707c;
   }
   .ap-thinking > summary,
@@ -414,7 +414,7 @@
   }
   .pi-provider-trace-tag {
     color: #9696a3;
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -425,12 +425,12 @@
 
   /* Body text and inline reference chips (.ap-ref) */
   .ap-body {
-    font-size: var(--fs-base);
-    line-height: 1.68;
+    font-size: 15.5px;
+    line-height: 1.72;
     color: #d4d4df;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
     word-break: break-word;
   }
@@ -438,7 +438,7 @@
     margin: 0;
   }
   .ap-body ul {
-    margin: 2px 0 2px 20px;
+    margin: 2px 0 2px 22px;
     display: flex;
     flex-direction: column;
     gap: 5px;
@@ -449,29 +449,29 @@
   }
   .ap-body code {
     font-family: var(--font-mono);
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     background: #16161e;
     color: #f4f4f8;
-    padding: 1px 5px;
+    padding: 1px 6px;
     border-radius: 4px;
   }
 
   /* Model replies rendered from Markdown (agentMarkdown.ts) */
   .ap-body :is(h1, h2, h3, h4, h5, h6) {
-    margin: 5px 0 0;
+    margin: 6px 0 0;
     color: #f4f4f8;
     font-weight: 600;
     line-height: 1.4;
   }
   .ap-body :is(h1, h2) {
-    font-size: 16.5px;
-    letter-spacing: -0.015em;
+    font-size: 18.5px;
+    letter-spacing: -0.02em;
   }
   .ap-body :is(h3, h4, h5, h6) {
-    font-size: var(--fs-md);
+    font-size: 16.5px;
   }
   .ap-body ol {
-    margin: 2px 0 2px 22px;
+    margin: 2px 0 2px 24px;
     display: flex;
     flex-direction: column;
     gap: 5px;
@@ -484,7 +484,7 @@
   }
   .ap-body pre {
     margin: 0;
-    padding: 9px 11px;
+    padding: 10px 12px;
     border: 1px solid #1e1e26;
     border-radius: 6px;
     background: #08080b;
@@ -494,13 +494,13 @@
     padding: 0;
     background: none;
     color: #d4d4df;
-    font-size: 12.5px;
-    line-height: 1.6;
+    font-size: 13.5px;
+    line-height: 1.62;
     white-space: pre;
   }
   .ap-body blockquote {
     margin: 0;
-    padding: 7px 11px;
+    padding: 8px 12px;
     border: 1px solid #1e1e26;
     border-radius: 6px;
     background: #0d0d12;
@@ -517,10 +517,10 @@
     max-width: 100%;
     overflow-x: auto;
     border-collapse: collapse;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
   }
   .ap-body :is(th, td) {
-    padding: 5px 9px;
+    padding: 6px 10px;
     border: 1px solid #22222b;
     text-align: left;
   }
@@ -542,13 +542,13 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 9px 11px;
+    padding: 10px 12px;
     border: 1px solid #22222b;
     border-radius: 6px;
     background: #0d0d12;
     color: #9696a3;
-    font-size: var(--fs-sm);
-    line-height: 1.58;
+    font-size: var(--fs-base);
+    line-height: 1.6;
   }
   .ap-notice svg {
     flex-shrink: 0;
@@ -597,16 +597,16 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 0 6px;
+    padding: 0 6.5px;
     margin: 0 1px;
     border-radius: 5px;
     border: 1px solid #22222b;
     background: transparent;
     color: #f4f4f8;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     font-weight: 500;
-    line-height: 1.6;
+    line-height: 1.62;
     cursor: pointer;
     vertical-align: baseline;
     transition: border-color 0.12s ease, background 0.12s ease;
@@ -679,10 +679,10 @@
     gap: 7px;
     flex: 1;
     min-width: 0;
-    font-size: 13.5px;
+    font-size: 14.5px;
     font-weight: 600;
     color: #f4f4f8;
-    line-height: 1.42;
+    line-height: 1.44;
   }
   .ap-card-title > span {
     overflow: hidden;
@@ -699,7 +699,7 @@
   .ap-card.tone-rose .ap-card-title > svg { color: #fb7185; }
   .ap-card-meta {
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     color: #70707c;
     white-space: nowrap;
     flex-shrink: 0;
@@ -708,24 +708,24 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     color: #9696a3;
     flex-shrink: 0;
   }
   .ap-card-body {
-    font-size: 13.5px;
+    font-size: 14.5px;
     color: #d4d4df;
-    line-height: 1.58;
+    line-height: 1.62;
     word-break: break-word;
   }
   .ap-diff {
     margin: 0;
-    padding: 8px 10px;
+    padding: 9px 11px;
     border-radius: 6px;
     background: #08080b;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    line-height: 1.58;
+    font-size: var(--fs-sm);
+    line-height: 1.6;
     color: #d4d4df;
     white-space: pre-wrap;
     word-break: break-word;
@@ -740,7 +740,7 @@
   }
   .ap-card-note {
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     color: #70707c;
     min-width: 0;
     overflow: hidden;
@@ -759,13 +759,13 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 11px;
+    padding: 5.5px 12px;
     border-radius: 6px;
     border: 1px solid #22222b;
     background: transparent;
     color: #d4d4df;
     font-family: var(--font-sans);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -795,7 +795,7 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     color: #9696a3;
     min-width: 0;
   }
@@ -806,9 +806,9 @@
     color: #f4f4f8;
     border: 1px solid #1e1e26;
     border-radius: 6px;
-    padding: 6.5px 10px;
+    padding: 7px 10px;
     font-family: var(--font-sans);
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     line-height: 1.5;
     outline: none;
     resize: vertical;
@@ -827,13 +827,13 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2.5px 7.5px;
+    padding: 3px 8px;
     border-radius: 5px;
     border: 1px solid #22222b;
     background: transparent;
     color: #9696a3;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     cursor: pointer;
     transition: border-color 0.12s ease, color 0.12s ease;
   }
@@ -865,13 +865,13 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 10px;
+    padding: 5.5px 11px;
     border-radius: 6px;
     border: 1px solid #22222b;
     background: transparent;
     color: #9696a3;
     font-family: var(--font-sans);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
     max-width: 100%;
@@ -913,7 +913,7 @@
     justify-content: space-between;
     gap: 8px;
     padding: 0 2px;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     font-weight: 600;
     color: #9696a3;
   }
@@ -928,7 +928,7 @@
     padding: 28px 12px;
     text-align: center;
     color: #70707c;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
   }
   .ap-activity-item {
     padding: 11px 2px;
@@ -943,7 +943,7 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
   }
   .ap-activity-source {
     display: inline-flex;
@@ -977,9 +977,9 @@
     flex-shrink: 0;
   }
   .ap-activity-summary {
-    font-size: 13.5px;
+    font-size: 14.5px;
     color: #f4f4f8;
-    line-height: 1.55;
+    line-height: 1.58;
     word-break: break-word;
   }
   .ap-activity-actions {
@@ -992,13 +992,13 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 6px;
+    padding: 3.5px 7px;
     border-radius: 5px;
     border: none;
     background: transparent;
     color: #9696a3;
     font-family: var(--font-sans);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     cursor: pointer;
     transition: background 0.12s ease, color 0.12s ease;
   }
@@ -1064,13 +1064,13 @@
   .ap-pop-header,
   .ap-model-switcher-head {
     padding: 5px 8px 4px;
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     font-weight: 600;
     color: #70707c;
   }
   .ap-pop-empty {
     padding: 10px 8px;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #70707c;
   }
   .ap-pop-item,
@@ -1079,13 +1079,13 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 6.5px 8px;
+    padding: 7px 9px;
     border-radius: 6px;
     border: none;
     background: transparent;
     color: #d4d4df;
     font-family: var(--font-sans);
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     text-align: left;
     cursor: pointer;
     min-width: 0;
@@ -1111,7 +1111,7 @@
   .ap-pop-desc {
     flex: 1;
     min-width: 0;
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     color: #70707c;
     text-align: right;
     overflow: hidden;
@@ -1122,10 +1122,10 @@
     background: #060608;
     border: 1px solid #1e1e26;
     border-radius: 10px;
-    padding: 9px 10px 7px 12px;
+    padding: 10px 11px 8px 13px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
     transition: border-color 0.16s ease;
   }
   .ap-composer-box:focus-within {
@@ -1133,7 +1133,7 @@
   }
   #agent-composer-input {
     width: 100%;
-    min-height: 22px;
+    min-height: 24px;
     max-height: 168px;
     overflow-y: hidden;
     /* autosizeAgentComposer sets the height; focus opens ~3 lines, blur folds back. */
@@ -1143,7 +1143,7 @@
     outline: none;
     color: #f4f4f8;
     font-family: var(--font-sans);
-    font-size: var(--fs-base);
+    font-size: 15.5px;
     line-height: 1.55;
     resize: none;
   }
@@ -1190,7 +1190,7 @@
     align-items: center;
     gap: 5px;
     margin-left: 4px;
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     color: #70707c;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1239,9 +1239,9 @@
     align-items: center;
     gap: 6px;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     color: #d4d4df;
-    padding: 3.5px 8.5px;
+    padding: 4px 9px;
     border-radius: 6px;
     background: transparent;
     border: 1px solid #22222b;
@@ -1258,7 +1258,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: var(--fs-2xs);
+    font-size: 11.5px;
     font-weight: 600;
     color: #9696a3;
   }
@@ -1292,7 +1292,7 @@
   .ap-model-switcher-item {
     justify-content: space-between;
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: 13.5px;
   }
   .ap-model-switcher-item.active {
     color: #f4f4f8;
@@ -1315,7 +1315,7 @@
   }
   .ap-ms-provider {
     font-family: var(--font-sans);
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     font-weight: 400;
     color: #70707c;
     flex-shrink: 0;
@@ -1333,7 +1333,7 @@
     background: transparent;
     color: #9696a3;
     font-family: var(--font-sans);
-    font-size: 12.5px;
+    font-size: 13.5px;
     text-align: left;
     cursor: pointer;
     transition: color 0.12s ease;
@@ -1409,7 +1409,7 @@
     background: transparent;
     color: #70707c;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
   }
   .ap-launchpad-grid {
     display: grid;
@@ -1441,7 +1441,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 14.5px;
+    font-size: 16px;
     font-weight: 600;
     color: #f4f4f8;
   }
@@ -1453,7 +1453,7 @@
     border: none;
     background: transparent;
     color: #70707c;
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     font-family: var(--font-mono);
   }
   .ap-launchpad-tag.is-connected {
@@ -1461,9 +1461,9 @@
   }
   .ap-launchpad-card-desc {
     margin: 0;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #9696a3;
-    line-height: 1.58;
+    line-height: 1.6;
   }
   .ap-launchpad-local-banner {
     display: flex;
@@ -1475,7 +1475,7 @@
     border-bottom: 1px solid #1c1c23;
     border-radius: 0;
     background: transparent;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #c8c8d4;
   }
   .ap-launchpad-local-banner[hidden] {
@@ -1515,12 +1515,12 @@
   .ap-quick-provider-btn {
     position: relative;
     z-index: 1;
-    padding: 5.5px 8px;
+    padding: 6px 8px;
     border-radius: 5px;
     border: 1px solid transparent;
     background: transparent;
     color: #9696a3;
-    font-size: 12.5px;
+    font-size: 13.5px;
     font-weight: 500;
     font-family: var(--font-sans);
     cursor: pointer;
@@ -1547,19 +1547,19 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 12.5px;
+    font-size: 13.5px;
     color: #9696a3;
   }
   .ap-quick-field input {
     width: 100%;
     box-sizing: border-box;
-    padding: 7.5px 10px;
+    padding: 8px 11px;
     border-radius: 6px;
     border: 1px solid #1e1e26;
     background: #060608;
     color: #f4f4f8;
     font-family: var(--font-mono);
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     outline: none;
     transition: border-color 0.15s ease;
   }
@@ -1567,10 +1567,10 @@
     border-color: #3a3a4a;
   }
   .ap-quick-status {
-    min-height: 16px;
-    font-size: 12.5px;
+    min-height: 18px;
+    font-size: 13.5px;
     color: #9696a3;
-    line-height: 1.5;
+    line-height: 1.52;
   }
   .ap-quick-status:empty {
     display: none;
@@ -1589,7 +1589,7 @@
     border-top: 1px solid #1c1c23;
   }
   .ap-launchpad-rules-label {
-    font-size: 12.5px;
+    font-size: 13.5px;
     color: #9696a3;
   }
   .ap-launchpad-rules-btns {
@@ -1598,8 +1598,8 @@
     gap: 6px;
   }
   .ap-rule-write-btn {
-    font-size: 12.5px;
-    padding: 4.5px 9.5px;
+    font-size: 13.5px;
+    padding: 5px 10px;
     font-family: var(--font-mono);
   }
   .ap-rule-write-btn[data-installed="true"] {
@@ -1621,8 +1621,8 @@
     flex-wrap: wrap;
   }
   .ap-quick-enable-btn {
-    padding: 7.5px 15px;
-    font-size: var(--fs-sm);
+    padding: 8px 16px;
+    font-size: var(--fs-base);
   }
   /* ── Post-Import Guided Onboarding (flat Editorial surface inside #agent-chat-feed empty state) ── */
   .ap-onboard-card {
@@ -1642,25 +1642,25 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     font-family: var(--font-mono);
     color: #70707c;
   }
   .ap-onboard-title {
     font-family: var(--font-display);
-    font-size: 16.5px;
+    font-size: 18.5px;
     font-weight: 600;
     color: #faf9f5;
     line-height: 1.4;
   }
   .ap-onboard-desc {
     margin: 0;
-    font-size: 13.5px;
+    font-size: 14.5px;
     color: #9696a3;
-    line-height: 1.58;
+    line-height: 1.62;
   }
   .ap-onboard-source-hint {
-    font-size: 12.5px;
+    font-size: 13.5px;
     color: #70707c;
   }
   .ap-onboard-source-list {
@@ -1675,13 +1675,13 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 7.5px 4px;
+    padding: 8px 4px;
     border: none;
     border-bottom: 1px solid #1c1c23;
     border-radius: 0;
     background: transparent;
     color: #c8c8d4;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     font-family: var(--font-mono);
     cursor: pointer;
     min-width: 0;
@@ -1724,7 +1724,7 @@
     border-bottom: 1px solid #1c1c23;
     border-radius: 0;
     background: transparent;
-    font-size: 12.5px;
+    font-size: 13.5px;
     color: #9696a3;
   }
   .ap-activity-onboard-bar:empty {
@@ -1747,22 +1747,22 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: 13.5px;
     color: #70707c;
   }
   .ap-hijack-title {
     margin-top: 2px;
     font-family: var(--font-display);
-    font-size: 17px;
+    font-size: 19px;
     font-weight: 600;
-    letter-spacing: -0.2px;
+    letter-spacing: -0.25px;
     color: #f4f4f8;
     line-height: 1.4;
   }
   .ap-hijack-desc {
-    font-size: 13.5px;
+    font-size: 14.5px;
     color: #9696a3;
-    line-height: 1.58;
+    line-height: 1.6;
   }
 
   /* ── Hijack Tool Tabs Switcher (Unified Track + Sliding Pill) & Flat Panels ── */
@@ -1817,7 +1817,7 @@
     background: transparent;
     color: #9696a3;
     font-family: var(--font-sans);
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -1881,9 +1881,9 @@
     display: none;
   }
   .ap-hijack-panel-hint {
-    font-size: 12.5px;
+    font-size: 13.5px;
     color: #8b8b98;
-    line-height: 1.55;
+    line-height: 1.58;
   }
   .ap-hijack-cmd-row {
     display: flex;
@@ -1892,9 +1892,9 @@
     min-width: 0;
   }
   .ap-hijack-cmd-row .ap-copy-btn {
-    height: 36px;
-    padding: 0 12px;
-    font-size: var(--fs-sm);
+    height: 38px;
+    padding: 0 13px;
+    font-size: var(--fs-base);
     gap: 6px;
     flex-shrink: 0;
     display: inline-flex;
@@ -1912,11 +1912,11 @@
   .ap-hijack-mcp-cmd {
     flex: 1 1 0%;
     min-width: 0;
-    height: 36px;
+    height: 38px;
     display: flex;
     align-items: center;
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: 13.5px;
     color: #d4d4df;
     background: #060608;
     border: 1px solid #1e1e26;
@@ -1943,8 +1943,8 @@
     overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;
-    line-height: 1.62;
-    font-size: var(--fs-xs);
+    line-height: 1.64;
+    font-size: var(--fs-sm);
     scrollbar-width: thin;
   }
   .ap-hijack-prompt-pre {
@@ -1952,7 +1952,7 @@
     padding: 12px 14px;
     border: none;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     line-height: 1.65;
     color: #c8c8d4;
     max-height: 220px;
@@ -1976,7 +1976,7 @@
     flex-wrap: wrap;
   }
   .ap-hijack-fallback-label {
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #9696a3;
     line-height: 1.5;
     flex: 1;
@@ -2029,7 +2029,7 @@
     background: transparent;
     color: var(--text-muted);
     font-family: var(--font-sans);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.12s ease, color 0.12s ease;
@@ -2093,7 +2093,7 @@
     padding: 4px 4px 4px 8px;
   }
   .ap-conv-head-label {
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: #70707c;
   }
@@ -2101,13 +2101,13 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 3px 8px;
+    padding: 3.5px 9px;
     border-radius: 6px;
     border: 1px solid #23232c;
     background: transparent;
     color: #d4d4df;
     font-family: var(--font-sans);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
@@ -2148,7 +2148,7 @@
     background: transparent;
     color: #f4f4f8;
     font-family: var(--font-sans);
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
   }
   .ap-conv-search-input::placeholder {
     color: #5c5c68;
@@ -2165,18 +2165,18 @@
   }
   .ap-conv-empty {
     padding: 10px 8px;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     color: #70707c;
   }
   .ap-conv-item {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6.5px 4px 6.5px 8px;
+    padding: 7px 5px 7px 9px;
     border-radius: 6px;
     border: 1px solid transparent;
     color: #d4d4df;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-base);
     cursor: pointer;
     min-width: 0;
     transition: background 0.12s ease, color 0.12s ease;
@@ -2214,7 +2214,7 @@
   }
   .ap-conv-time {
     flex-shrink: 0;
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     color: #70707c;
     font-variant-numeric: tabular-nums;
   }
@@ -2264,10 +2264,10 @@
     overflow-y: auto;
   }
   .ap-mode-draft-preview {
-    padding: 6px 10px;
+    padding: 7px 11px;
     border: 1px solid #1d1d26;
     border-radius: 6px;
-    font-size: var(--fs-xs);
+    font-size: var(--fs-sm);
     color: #a1a1aa;
     margin-bottom: 6px;
   }

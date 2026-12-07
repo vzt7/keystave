@@ -204,9 +204,10 @@ describe("calm canvas background", () => {
     assert.match(shaders.backdrop, /uniform vec3 u_volAccent;/);
     assert.match(shaders.territoryField, /uniform float u_fieldZ;/);
     assert.match(shaders.territoryField, /uniform float u_volumetricMix;/);
-    // Regression guards: never re-introduce equator line, 15-deg spherical wireframe, or atan(y, x) seam
+    // Regression guards: never re-introduce equator line, 15-deg spherical wireframe, circular floor rings, or atan(y, x) seam
     assert.doesNotMatch(shaders.backdrop, /\beqLine\b/);
     assert.doesNotMatch(shaders.backdrop, /\blonLine\b|\blatLine\b/);
+    assert.doesNotMatch(shaders.backdrop, /\bcompassTicks\b|\bring1\b|\bring2\b|\bring3\b/);
     assert.doesNotMatch(shaders.backdrop, /atan\s*\(\s*rd\.y\s*,\s*rd\.x\s*\)/);
     assert.doesNotMatch(shaders.backdrop, /evalVolumetricSkyDome/);
 

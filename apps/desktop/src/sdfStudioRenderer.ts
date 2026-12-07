@@ -558,26 +558,26 @@ vec3 evalVolumetricStudioSpace(
     if (datumVis > 0.002) {
       datumOccMask = datumVis;
       // Soft architectural stage lighting pool directly under the floating causal constellation
-      float poolGlow = exp(-rNorm * rNorm * 1.45);
-      vec3 stageSurface = mix(floorCol * 1.38, accentCol * 0.28, 0.14);
-      col = mix(col, stageSurface, datumVis * poolGlow * 0.56);
+      float poolGlow = exp(-rNorm * rNorm * 1.55);
+      vec3 stageSurface = mix(floorCol * 1.24, accentCol * 0.22, 0.11);
+      col = mix(col, stageSurface, datumVis * poolGlow * 0.44);
 
-      // Subtle territory ground-projection pads (translucent dark-glass footprints on the datum floor)
+      // Whisper-subtle territory ground-projection pads (recessed dark-glass footprints on the datum floor)
       float insidePadMask = 0.0;
       if (u_slabCount > 0 && dDatumField < 640.0) {
         insidePadMask = smoothstep(10.0, -18.0, dDatumField);
-        vec3 padFill = mix(floorCol * 1.62, accentCol * 0.34, 0.22);
-        col = mix(col, padFill, insidePadMask * datumVis * 0.44);
-        // Tight recessed shadow halo outside each projected footprint
+        vec3 padFill = mix(floorCol * 1.32, accentCol * 0.20, 0.14);
+        col = mix(col, padFill, insidePadMask * datumVis * 0.25);
+        // Subtle recessed shadow halo outside each projected footprint
         float dOut = max(0.0, dDatumField);
-        float padAO = exp(-dOut / 28.0) * 0.20;
+        float padAO = exp(-dOut / 24.0) * 0.11;
         col *= (1.0 - padAO * datumVis);
-        // Silky world-unit edge-lit perimeter (zero quarter-res texel stairstepping during orbit)
-        float padRim = exp(-abs(dDatumField) / 3.4) * smoothstep(24.0, 4.0, max(fwidth(fp.x), fwidth(fp.y)));
-        col += mix(accentCol, vec3(0.92, 0.95, 0.99), 0.18) * padRim * 0.16 * datumVis;
+        // Ultra-quiet world-unit perimeter hairline (zero quarter-res stairstepping, never competes with graph)
+        float padRim = exp(-abs(dDatumField) / 2.6) * smoothstep(24.0, 4.0, max(fwidth(fp.x), fwidth(fp.y)));
+        col += accentCol * padRim * 0.062 * datumVis;
       }
 
-      // Precision 320u structural bay grid + crisp 1px '+' fiducial ticks (anti-moire faded)
+      // Precision 320u structural bay grid + crisp 1px '+' fiducial ticks (anti-moire faded, no circular rings)
       float bayStep = 320.0;
       vec2 bayCell = abs(fract(rel / bayStep + 0.5) - 0.5) * bayStep;
       float bayFade = ksPatternFade(fp, bayStep);
@@ -586,13 +586,13 @@ vec3 evalVolumetricStudioSpace(
         aaLine(bayCell.x, 0.0) * (1.0 - smoothstep(7.5, 10.5, bayCell.y)),
         aaLine(bayCell.y, 0.0) * (1.0 - smoothstep(7.5, 10.5, bayCell.x))
       );
-      float gridPadQuiet = mix(1.0, 0.52, insidePadMask);
-      col += accentCol * bayGrid * 0.095 * bayFade * datumVis * gridPadQuiet;
-      col += mix(accentCol, vec3(0.92, 0.94, 0.98), 0.30) * bayFiducial * 0.24 * bayFade * datumVis;
+      float gridPadQuiet = mix(1.0, 0.62, insidePadMask);
+      col += accentCol * bayGrid * 0.072 * bayFade * datumVis * gridPadQuiet;
+      col += mix(accentCol, vec3(0.92, 0.94, 0.98), 0.26) * bayFiducial * 0.18 * bayFade * datumVis;
 
       // Tactile 80u core studio micro-dots (anisotropic screen-pixel circular dots — zero grazing oval stretch)
       float subStep = 80.0;
-      float subFade = ksPatternFade(fp, subStep) * smoothstep(1.38, 0.50, rNorm);
+      float subFade = ksPatternFade(fp, subStep) * smoothstep(1.42, 0.50, rNorm);
       if (subFade > 0.01) {
         vec2 subCell = abs(fract(rel / subStep + 0.5) - 0.5) * subStep;
         vec2 subPx = max(
@@ -600,29 +600,8 @@ vec3 evalVolumetricStudioSpace(
           vec2(0.5)
         );
         float subDot = 1.0 - smoothstep(0.62, 1.38, length(subCell / subPx));
-        col += accentCol * subDot * 0.14 * subFade * datumVis * gridPadQuiet;
+        col += accentCol * subDot * 0.12 * subFade * datumVis * gridPadQuiet;
       }
-
-      // Concentric architectural observatory rings (foreshortened true-perspective 3D ellipses!)
-      float rFw = fwidth(rWorld);
-      float ringFade = 1.0 - smoothstep(stageRadius * 0.04, stageRadius * 0.14, rFw);
-      float rInner = stageRadius * 0.56;
-      float rMain = stageRadius * 1.00;
-      float rOuter = stageRadius * 1.44;
-      float ring1 = aaLine(rWorld - rInner, 0.0) * 0.16;
-      float ring2 = aaLine(rWorld - rMain, 0.0) * 0.29;
-      float ring3 = aaLine(rWorld - rOuter, 0.0) * 0.12;
-      // Pure algebraic 12-fold compass ticks (every 30 deg) strictly on the primary ring rim (zero atan!)
-      vec2 dir = rel / max(rWorld, 1.0);
-      float c2 = dir.x * dir.x - dir.y * dir.y;
-      float s2 = 2.0 * dir.x * dir.y;
-      float c4 = c2 * c2 - s2 * s2;
-      float s4 = 2.0 * c2 * s2;
-      float s6 = s4 * c2 + c4 * s2;
-      float tickMask = smoothstep(15.0, 9.5, abs(rWorld - rMain));
-      float compassTicks = aaLine(abs(s6) * (rWorld / 6.0), 0.0) * tickMask * 0.27;
-      vec3 ringTint = mix(accentCol, vec3(0.92, 0.94, 0.98), 0.24);
-      col += ringTint * (ring1 + ring2 + ring3 + compassTicks) * ringFade * datumVis;
     }
   }
 

@@ -96,4 +96,8 @@ test("overlay primitives portal into #ks-react-portal by default", () => {
   expect(portal.querySelector('[data-slot="popover-content"]')).not.toBeNull()
   expect(portal.querySelector('[data-slot="dropdown-menu-content"]')).not.toBeNull()
   expect(portal.querySelector('[data-slot="select-content"]')).not.toBeNull()
+
+  const selectPos = portal.querySelector('[data-slot="select-positioner"]') as HTMLElement | null
+  expect(selectPos?.style.position).toBe("fixed")
+  expect(selectPos?.getAttribute("data-align")).toBe("start")
 })

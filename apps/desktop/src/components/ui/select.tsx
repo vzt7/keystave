@@ -15,7 +15,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-[8px] border border-[#1e1e26] bg-[#060608] px-2.5 py-1 text-left text-[12.5px] text-[#e4e4ec] transition-colors outline-none hover:border-[#30303d] hover:bg-[#0c0c12] hover:text-[#f4f4f8] focus-visible:border-[#3a3a4a] focus-visible:ring-2 focus-visible:ring-[#f4f4f8]/10 disabled:pointer-events-none disabled:opacity-45",
+        "group/select-trigger flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-[8px] border border-[#1e1e26] bg-[#060608] px-2.5 py-1 text-left text-[12.5px] text-[#e4e4ec] transition-colors outline-none hover:border-[#30303d] hover:bg-[#0c0c12] hover:text-[#f4f4f8] data-[popup-open]:border-[#3a3a4a] data-[popup-open]:bg-[#0c0c12] data-[popup-open]:text-[#f4f4f8] focus-visible:border-[#3a3a4a] focus-visible:ring-2 focus-visible:ring-[#f4f4f8]/10 disabled:pointer-events-none disabled:opacity-45",
         className
       )}
       {...props}
@@ -23,7 +23,7 @@ function SelectTrigger({
       <span className="min-w-0 flex-1 truncate">{children}</span>
       <SelectPrimitive.Icon
         data-slot="select-icon"
-        className="shrink-0 text-[#70707c]"
+        className="shrink-0 text-[#70707c] transition-transform duration-150 group-data-[popup-open]/select-trigger:rotate-180 group-data-[popup-open]/select-trigger:text-[#d4d4df]"
       >
         <Icon name="chevronDown" className="size-3.5" />
       </SelectPrimitive.Icon>
@@ -54,10 +54,12 @@ function SelectPortal({ container, ...props }: SelectPrimitive.Portal.Props) {
 function SelectContent({
   className,
   children,
+  align = "start",
   sideOffset = 4,
   alignItemWithTrigger = false,
   ...props
 }: SelectPrimitive.Popup.Props & {
+  align?: SelectPrimitive.Positioner.Props["align"]
   sideOffset?: number
   alignItemWithTrigger?: boolean
 }) {
@@ -65,6 +67,8 @@ function SelectContent({
     <SelectPortal>
       <SelectPrimitive.Positioner
         data-slot="select-positioner"
+        positionMethod="fixed"
+        align={align}
         sideOffset={sideOffset}
         alignItemWithTrigger={alignItemWithTrigger}
         className="z-50 outline-none"
@@ -72,7 +76,7 @@ function SelectContent({
         <SelectPrimitive.Popup
           data-slot="select-content"
           className={cn(
-            "max-h-72 min-w-[var(--anchor-width)] overflow-y-auto rounded-[10px] border border-[#23232c] bg-[#0d0d12] p-1 text-[12.5px] text-[#d4d4df] shadow-[0_20px_48px_rgba(0,0,0,0.85),0_4px_12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.05)] outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "max-h-72 min-w-[var(--anchor-width)] origin-[var(--transform-origin)] overflow-y-auto rounded-[10px] border border-[#23232c] bg-[#0d0d12] p-1 text-[12.5px] text-[#d4d4df] shadow-[0_20px_48px_rgba(0,0,0,0.85),0_4px_12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.05)] outline-none [transition:opacity_140ms_cubic-bezier(0.22,1,0.36,1),transform_160ms_cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none data-starting-style:opacity-0 data-starting-style:[transform:translateY(-4px)_scale(0.985)] data-[side=top]:data-starting-style:[transform:translateY(4px)_scale(0.985)] data-ending-style:opacity-0 data-ending-style:[transform:translateY(-2px)_scale(0.985)] data-[side=top]:data-ending-style:[transform:translateY(2px)_scale(0.985)]",
             className
           )}
           {...props}

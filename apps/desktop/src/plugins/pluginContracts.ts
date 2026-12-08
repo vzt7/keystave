@@ -863,7 +863,7 @@ export interface PluginContext {
   registerLayoutAlgorithm(ext: CanvasLayoutExtension): Disposable;
   /**
    * Adds a canvas style module (an SDF shader module or a territory props painter) that themes can name
-   * in `modules` (`docs/modules/canvas-engine.md` §5.5). Throws on an invalid or duplicate module.
+   * in `modules` (`docs/modules/canvas-engine.md` §2.2). Throws on an invalid or duplicate module.
    */
   registerCanvasStyle(ext: CanvasStyleModule): Disposable;
   registerCanvasToolbarItem(ext: CanvasToolbarItemExtension): Disposable;

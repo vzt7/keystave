@@ -178,11 +178,6 @@ export function applyCreateProjectModeSelection(
 
   switchCreateProjectThemeTab(preset.themeTab, false);
 
-  const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
-  if (modeSelect && modeSelect.value !== preset.modeId) {
-    modeSelect.value = preset.modeId;
-  }
-
   document
     .querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")
     .forEach((cardEl) => {

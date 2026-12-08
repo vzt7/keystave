@@ -288,10 +288,11 @@
   }
   .ks-toolbar-droplist:not([data-has-hover-pill="true"]) .ks-droplist-item:hover {
     background: #181820;
+    border-color: rgba(255, 255, 255, 0.06);
   }
   .ks-droplist-item.active {
-    background: rgba(255, 255, 255, 0.045);
-    color: #faf9f5;
+    background: rgba(255, 255, 255, 0.055);
+    color: #f4f4f8;
     border-color: rgba(255, 255, 255, 0.11);
     font-weight: 600;
   }

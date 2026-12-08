@@ -10,6 +10,7 @@ import {
   markSidebarScrolling,
   showSidebarHoverTooltip,
 } from "../core/dom.ts";
+import { glideMenuHoverPillToItem, snapMenuHoverPillToItem } from "../toolbar/customSelect.ts";
 import { t } from "../core/i18n.ts";
 import { revealInFileManager } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -145,6 +146,30 @@ function TreeContextMenuPortal() {
     return () => cancelAnimationFrame(raf);
   }, [menu.open, menu.clientX, menu.clientY, menu.entries]);
 
+  useLayoutEffect(() => {
+    if (!menu.open || !menuRef.current) return;
+    const firstEnabled = menuRef.current.querySelector<HTMLElement>(
+      ".ks-tree-ctx-item:not(.is-disabled):not(.is-danger)",
+    );
+    snapMenuHoverPillToItem(menuRef.current, firstEnabled);
+  }, [menu.open, menu.entries]);
+
+  const handlePointerMove = (target: EventTarget | null) => {
+    const menuEl = menuRef.current;
+    if (!menuEl) return;
+    const item = (target as HTMLElement | null)?.closest<HTMLElement>(".ks-tree-ctx-item");
+    if (
+      item &&
+      menuEl.contains(item) &&
+      !item.classList.contains("is-disabled") &&
+      !item.classList.contains("is-danger")
+    ) {
+      glideMenuHoverPillToItem(menuEl, item);
+    } else {
+      glideMenuHoverPillToItem(menuEl, null);
+    }
+  };
+
   const portalTarget =
     typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
   if (!portalTarget || !menu.open || menu.entries.length === 0) return null;
@@ -156,8 +181,15 @@ function TreeContextMenuPortal() {
       id="ks-tree-context-menu"
       role="menu"
       data-open="true"
+      data-has-hover-pill="true"
       style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+      onPointerOver={(ev) => handlePointerMove(ev.target)}
+      onMouseOver={(ev) => handlePointerMove(ev.target)}
+      onMouseLeave={() => {
+        if (menuRef.current) glideMenuHoverPillToItem(menuRef.current, null);
+      }}
     >
+      <div className="ks-menu-hover-pill" aria-hidden="true" />
       {menu.entries.map((entry, idx) => {
         if (entry.kind === "divider") {
           return <div key={`div-${idx}`} className="ks-tree-ctx-divider" role="separator" />;

@@ -860,18 +860,21 @@
     left: 204px;
     transform: translateX(-50%) translateY(4px);
     width: 298px;
-    background: #141413;
-    border: 1px solid #262522;
-    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.82);
-    border-radius: 8px;
-    padding: 6px;
+    background: #0d0d12;
+    border: 1px solid #23232c;
+    box-shadow:
+      0 20px 48px rgba(0, 0, 0, 0.85),
+      0 4px 12px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    border-radius: 10px;
+    padding: 5px;
     pointer-events: none;
     opacity: 0;
-    transition: opacity 0.12s ease, transform 0.12s var(--ease-spring);
+    transition: opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
     z-index: 64;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
   }
   .timeline-more-menu[hidden] {
     display: none !important;
@@ -887,8 +890,8 @@
     font-weight: 600;
     letter-spacing: 0.04em;
     color: var(--text-muted);
-    padding: 2px 6px 4px;
-    border-bottom: 1px solid #22211e;
+    padding: 4px 8px 5px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   }
   .tl-more-item {
     width: 100%;
@@ -904,11 +907,11 @@
     text-align: left;
     cursor: pointer;
     font-family: var(--font-sans);
-    transition: background 0.14s ease, border-color 0.14s ease;
+    transition: background 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease;
   }
   .tl-more-item:hover {
-    background: #1c1b19;
-    border-color: #2c2b27;
+    background: #181820;
+    border-color: rgba(255, 255, 255, 0.06);
   }
   .tl-more-item.is-on {
     background: #171622;

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { HUD_PORTAL_ID } from "#lib/portal"
 import { Badge } from "./badge.tsx"
@@ -100,4 +100,26 @@ test("overlay primitives portal into #ks-react-portal by default", () => {
   const selectPos = portal.querySelector('[data-slot="select-positioner"]') as HTMLElement | null
   expect(selectPos?.style.position).toBe("fixed")
   expect(selectPos?.getAttribute("data-align")).toBe("start")
+
+  // Both Select and DropdownMenu render a unified sliding hover pill that tracks pointer hover
+  const selectList = portal.querySelector('[data-slot="select-list"]') as HTMLElement | null
+  const selectPill = selectList?.querySelector('[data-slot="menu-hover-pill"]') as HTMLElement | null
+  const falsifiesItem = selectList?.querySelectorAll<HTMLElement>('[data-slot="select-item"]')[1] ?? null
+  expect(selectList?.getAttribute("data-has-hover-pill")).toBe("true")
+  expect(selectPill).not.toBeNull()
+  expect(falsifiesItem).not.toBeNull()
+  fireEvent.mouseOver(falsifiesItem!)
+  expect(selectPill?.style.opacity).toBe("1")
+  fireEvent.mouseLeave(selectList!)
+  expect(selectPill?.style.opacity).toBe("0")
+
+  const menuList = portal.querySelector('[data-slot="dropdown-menu-list"]') as HTMLElement | null
+  const menuPill = menuList?.querySelector('[data-slot="menu-hover-pill"]') as HTMLElement | null
+  const menuItem = menuList?.querySelector<HTMLElement>('[data-slot="dropdown-menu-item"]') ?? null
+  expect(menuList?.getAttribute("data-has-hover-pill")).toBe("true")
+  expect(menuPill).not.toBeNull()
+  fireEvent.mouseOver(menuItem!)
+  expect(menuPill?.style.opacity).toBe("1")
+  fireEvent.mouseLeave(menuList!)
+  expect(menuPill?.style.opacity).toBe("0")
 })

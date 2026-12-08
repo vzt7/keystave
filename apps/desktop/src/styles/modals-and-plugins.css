@@ -584,9 +584,8 @@
   }
   .ks-custom-select-portal:not([data-has-hover-pill="true"]) .ks-cs-option:hover {
     background: #181820;
+    border-color: rgba(255, 255, 255, 0.06);
   }
-  /* The portal sits on the cool settings / modal surface, so its pill uses the same hover fill as
-     the other items there instead of the warm toolbar-droplist pill (#242320). */
   .ks-custom-select-portal > .ks-menu-hover-pill {
     background: #181820;
     border-color: rgba(255, 255, 255, 0.06);

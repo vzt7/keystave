@@ -2179,17 +2179,18 @@
     font-size: var(--fs-base);
     cursor: pointer;
     min-width: 0;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition: background 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, color 0.16s ease;
   }
   .ap-conv-item:hover,
   .ap-conv-item:focus-visible {
-    background: #16161e;
+    background: #181820;
+    border-color: rgba(255, 255, 255, 0.06);
     color: #f4f4f8;
     outline: none;
   }
   .ap-conv-item.active {
-    background: #13131a;
-    border-color: #23232c;
+    background: rgba(255, 255, 255, 0.055);
+    border-color: rgba(255, 255, 255, 0.11);
     color: #f4f4f8;
   }
   .ap-conv-dot {

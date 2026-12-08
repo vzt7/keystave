@@ -1,7 +1,9 @@
+import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
 
 import { Icon } from "#components/icon"
+import { attachSlidingMenuHoverPill } from "#lib/menuHoverPill"
 import { hudPortalContainer } from "#lib/portal"
 
 const Select = SelectPrimitive.Root
@@ -51,6 +53,35 @@ function SelectPortal({ container, ...props }: SelectPrimitive.Portal.Props) {
   )
 }
 
+function SelectListWithHoverPill({ children }: { children: React.ReactNode }) {
+  const listRef = React.useRef<HTMLDivElement>(null)
+  const pillRef = React.useRef<HTMLDivElement>(null)
+
+  React.useLayoutEffect(() => {
+    const listEl = listRef.current
+    const pillEl = pillRef.current
+    if (!listEl || !pillEl) return
+    return attachSlidingMenuHoverPill(listEl, pillEl, '[data-slot="select-item"]')
+  }, [])
+
+  return (
+    <SelectPrimitive.List
+      ref={listRef}
+      data-slot="select-list"
+      data-has-hover-pill="true"
+      className="relative flex flex-col gap-[2px]"
+    >
+      <div
+        ref={pillRef}
+        data-slot="menu-hover-pill"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 z-0 rounded-[6px] border border-white/[0.06] bg-[#181820] opacity-0 [transition:transform_180ms_cubic-bezier(0.22,1,0.36,1),height_180ms_cubic-bezier(0.22,1,0.36,1),opacity_140ms_ease] motion-reduce:transition-none"
+      />
+      {children}
+    </SelectPrimitive.List>
+  )
+}
+
 function SelectContent({
   className,
   children,
@@ -76,14 +107,12 @@ function SelectContent({
         <SelectPrimitive.Popup
           data-slot="select-content"
           className={cn(
-            "max-h-72 min-w-[var(--anchor-width)] origin-[var(--transform-origin)] overflow-y-auto rounded-[10px] border border-[#23232c] bg-[#0d0d12] p-1 text-[12.5px] text-[#d4d4df] shadow-[0_20px_48px_rgba(0,0,0,0.85),0_4px_12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.05)] outline-none [transition:opacity_140ms_cubic-bezier(0.22,1,0.36,1),transform_160ms_cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none data-starting-style:opacity-0 data-starting-style:[transform:translateY(-4px)_scale(0.985)] data-[side=top]:data-starting-style:[transform:translateY(4px)_scale(0.985)] data-ending-style:opacity-0 data-ending-style:[transform:translateY(-2px)_scale(0.985)] data-[side=top]:data-ending-style:[transform:translateY(2px)_scale(0.985)]",
+            "max-h-72 min-w-[var(--anchor-width)] origin-[var(--transform-origin)] overflow-y-auto rounded-[10px] border border-[#23232c] bg-[#0d0d12] p-[5px] text-[12px] text-[#d4d4df] shadow-[0_20px_48px_rgba(0,0,0,0.85),0_4px_12px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.05)] outline-none [transition:opacity_140ms_cubic-bezier(0.22,1,0.36,1),transform_160ms_cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none data-starting-style:opacity-0 data-starting-style:[transform:translateY(-4px)_scale(0.985)] data-[side=top]:data-starting-style:[transform:translateY(4px)_scale(0.985)] data-ending-style:opacity-0 data-ending-style:[transform:translateY(-2px)_scale(0.985)] data-[side=top]:data-ending-style:[transform:translateY(2px)_scale(0.985)]",
             className
           )}
           {...props}
         >
-          <SelectPrimitive.List data-slot="select-list">
-            {children}
-          </SelectPrimitive.List>
+          <SelectListWithHoverPill>{children}</SelectListWithHoverPill>
         </SelectPrimitive.Popup>
       </SelectPrimitive.Positioner>
     </SelectPortal>
@@ -99,7 +128,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] border border-transparent px-2.5 py-1.5 text-[12.5px] text-[#a1a1aa] outline-none select-none data-highlighted:bg-[#181820] data-highlighted:text-[#f4f4f8] data-selected:text-[#f4f4f8] data-disabled:pointer-events-none data-disabled:opacity-45",
+        "relative z-[1] flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-[6px] border border-transparent px-2 py-[6.5px] text-[12px] text-[#a1a1aa] outline-none select-none transition-colors duration-150 hover:text-[#f4f4f6] data-highlighted:text-[#f4f4f8] data-selected:border-white/[0.11] data-selected:bg-white/[0.055] data-selected:font-semibold data-selected:text-[#f4f4f8] data-disabled:pointer-events-none data-disabled:opacity-45",
         className
       )}
       {...props}
@@ -126,7 +155,7 @@ function SelectGroupLabel({
     <SelectPrimitive.GroupLabel
       data-slot="select-group-label"
       className={cn(
-        "px-2 py-1 text-xs font-medium text-muted-foreground",
+        "relative z-[1] px-2 py-1 text-[11px] font-medium text-[#70707c]",
         className
       )}
       {...props}
@@ -141,7 +170,7 @@ function SelectSeparator({
   return (
     <SelectPrimitive.Separator
       data-slot="select-separator"
-      className={cn("my-1 h-px bg-border", className)}
+      className={cn("relative z-[1] my-1 h-px bg-[#23232c]", className)}
       {...props}
     />
   )

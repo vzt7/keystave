@@ -215,7 +215,7 @@ components:
     rounded: "{rounded.menu}"
     padding: 5px
   menu-hover-pill:
-    backgroundColor: "{colors.surface-card}"
+    backgroundColor: "#181820"
     rounded: "{rounded.sm}"
   select-portal:
     backgroundColor: "#0d0d12"
@@ -435,15 +435,13 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 - Opening rotates `.ks-cs-chevron` 180° (0.22s) and moves the portal from opacity 0, `translateY(-5px) scale(0.985)` to rest (opacity 0.16s, transform 0.18s). The selected option shows an emerald check.
 - After changing a select's options or value from code, call `refreshAllCustomSelects()` so the trigger label follows.
 
-**`menu`** (`.ks-toolbar-droplist`: `#scope-droplist-menu`, `#layout-droplist-menu`, `#view-mode-droplist-menu`, `#theme-droplist-menu`): `#141413`, 1px `#262522`, 10px radius, 5px padding, opening with the portal's motion.
-- Items (`.ks-droplist-item`, `.ks-cs-option`): `6.5px 8px`, 6px radius, `--text-secondary`; hover changes only the text color to `--text-primary`, never a horizontal shift.
-- The active / selected item has a white wash (4.5% droplist, 5.5% option), a `rgba(255,255,255,0.11)` border, ivory text (`#faf9f5` droplist, `#f4f4f8` option) and weight 600; an active droplist dot turns emerald.
+**`menu`** (`.ks-toolbar-droplist`, `#ks-tree-context-menu`, `.ap-conv-menu`, `#timeline-more-menu`, `.cm-ks-autocomplete-menu`): cool obsidian (`#0d0d12` / `#0e0e13`, 1px `#23232c`, 10px radius, 5px padding, 2px gap).
+- Items (`.ks-droplist-item`, `.ks-cs-option`, Base UI `SelectItem` / `DropdownMenuItem`, `.ks-tree-ctx-item`): `6.5px 8px`, 6px radius, `--text-secondary`; hover changes only text color to `--text-primary` / `#f4f4f8` (never a horizontal shift).
+- Active / selected items share one wash (`rgba(255,255,255,0.055)`), `rgba(255,255,255,0.11)` border, `#f4f4f8` text and weight 600; active droplist dots and select checks use emerald `#10b981`.
 
-**`menu-hover-pill`** (`.ks-menu-hover-pill`): one pill per menu slides under the hovered item ([PIT-13](docs/lessons/pitfalls.md)).
-- Look: 6px radius, 1px `rgba(255,255,255,0.06)` border, no pointer events, under the items. The fill is `#242320` in toolbar droplists and `#181820` in the select portal and the BYOK model portal, to match the dialog surface.
-- `attachMenuHoverPill(menu, itemSelector)` sets `data-has-hover-pill="true"` and finds or creates the pill on every hover, so a re-rendered menu keeps working. It glides with `translate3d(0, <offsetTop>px, 0)` and the item's height (0.18s on the spatial curve, opacity 0.14s) and fades out on mouse leave; `glideMenuHoverPillToItem` does the same for keyboard highlights.
-- On open, `snapMenuHoverPillToItem` places the hidden pill on the active or selected item with transitions off, so the first hover slides from there instead of from the top.
-- Menus without a pill fall back to a plain hover fill (`#242320`, or `#181820` in the portal).
+**`menu-hover-pill`** (`.ks-menu-hover-pill` / `[data-slot="menu-hover-pill"]`): one sliding pill glides under the hovered or keyboard-highlighted item across toolbar droplists, custom selects, Base UI `Select`/`DropdownMenu` ([`menuHoverPill.ts`](apps/desktop/src/lib/menuHoverPill.ts)), BYOK combobox, open-target menu, and Explorer context menu ([PIT-13](docs/lessons/pitfalls.md)).
+- Look: `#181820` fill, 1px `rgba(255,255,255,0.06)` border, 6px radius, pointer-events none, under the items; menus without a sliding pill use the same `#181820` + `rgba(255,255,255,0.06)` hover fill.
+- `attachMenuHoverPill` / `attachSlidingMenuHoverPill` snap the hidden pill onto the selected item on open (`snapMenuHoverPillToItem`) and glide with `translate3d(0, <offsetTop>px, 0)` and height (`0.18s` spatial curve, `0.14s` opacity).
 
 ### Spatial workbench panels
 

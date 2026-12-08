@@ -13310,4 +13310,38 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   );
   assert.ok(appUpdaterSrc.includes('openSettingsModalAtTab("about")'), "Updater routes to About tab");
   assert.ok(settingsControlsSrc.includes('"about"'), "Ribbon settings button routes to About tab when update dot is active");
+
+  // 6. Unified cool Editorial Obsidian sliding hover pill (#181820 + rgba(255,255,255,0.06)) across every dropdown & menu
+  assert.ok(
+    selectTsx.includes("attachSlidingMenuHoverPill") &&
+      selectTsx.includes('data-slot="menu-hover-pill"') &&
+      selectTsx.includes("data-selected:bg-white/[0.055]"),
+    "Base UI Select uses the unified sliding hover pill and selected wash",
+  );
+  assert.ok(
+    menuTsx.includes("attachSlidingMenuHoverPill") &&
+      menuTsx.includes('data-slot="menu-hover-pill"') &&
+      !menuTsx.includes("data-highlighted:bg-accent"),
+    "Base UI DropdownMenu uses the unified cool sliding hover pill (no legacy warm bg-accent)",
+  );
+  const byokIslandSrc = readFileSync(new URL("./workbench/ui/SettingsByokIsland.tsx", import.meta.url), "utf8");
+  const sidebarDocsSrc = readFileSync(new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url), "utf8");
+  assert.ok(
+    byokIslandSrc.includes('data-has-hover-pill="true"') && byokIslandSrc.includes("glideMenuHoverPillToItem"),
+    "BYOK model combobox uses the unified sliding hover pill",
+  );
+  assert.ok(
+    sidebarDocsSrc.includes('data-has-hover-pill="true"') && sidebarDocsSrc.includes("glideMenuHoverPillToItem"),
+    "Explorer context menu uses the unified sliding hover pill",
+  );
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+  const agentCss = readFileSync(new URL("./styles/agent.css", import.meta.url), "utf8");
+  const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  assert.match(sidebarCss, /\.ks-tree-context-menu\s*\{[^}]*background:\s*#0d0d12;/);
+  assert.match(agentCss, /\.ap-conv-item:hover,\s*\.ap-conv-item:focus-visible\s*\{[^}]*background:\s*#181820;/);
+  assert.match(bottomDockCss, /\.timeline-more-menu\s*\{[^}]*background:\s*#0d0d12;/);
+  assert.match(bottomDockCss, /\.tl-more-item:hover\s*\{[^}]*background:\s*#181820;/);
+  assert.match(drawerEditorCss, /\.cm-ks-autocomplete-menu\s*\{[^}]*background:\s*#0d0d12;/);
+  assert.match(drawerEditorCss, /\.cm-ks-ac-item:hover\s*\{[^}]*background:\s*#181820;/);
 });

@@ -38,6 +38,7 @@ import {
   toggleByokEnabled,
 } from "../settings/byokSettings.ts";
 import { byokSettingsStore } from "../settings/byokSettingsStore.ts";
+import { glideMenuHoverPillToItem, snapMenuHoverPillToItem } from "../toolbar/customSelect.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 const AGENT_PERMISSION_OPTIONS: ReadonlyArray<{ value: string; labelKey: string }> = [
@@ -121,13 +122,27 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
     };
   }, [state.comboboxOpen]);
 
-  // Keep keyboard-highlighted option scrolled into view inside the portal.
+  // Snap the hover pill to the active/first option when the combobox opens.
+  useLayoutEffect(() => {
+    if (!state.comboboxOpen || !portalRef.current) return;
+    const anchor =
+      portalRef.current.querySelector<HTMLElement>(".ks-cs-option.selected") ??
+      portalRef.current.querySelector<HTMLElement>(".ks-cs-option");
+    snapMenuHoverPillToItem(portalRef.current, anchor);
+  }, [state.comboboxOpen]);
+
+  // Keep keyboard- or pointer-highlighted option scrolled into view and glide the hover pill onto it.
   useEffect(() => {
-    if (!state.comboboxOpen || effectiveHighlighted < 0) return;
-    const item = portalRef.current?.querySelector<HTMLElement>(
+    if (!state.comboboxOpen || !portalRef.current) return;
+    if (effectiveHighlighted < 0) {
+      glideMenuHoverPillToItem(portalRef.current, null);
+      return;
+    }
+    const item = portalRef.current.querySelector<HTMLElement>(
       `#byok-model-option-${effectiveHighlighted}`,
     );
     item?.scrollIntoView?.({ block: "nearest" });
+    glideMenuHoverPillToItem(portalRef.current, item);
   }, [state.comboboxOpen, effectiveHighlighted]);
 
   const targetEl = inline
@@ -851,6 +866,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
               id={BYOK_COMBOBOX_PORTAL_ID}
               className="ks-custom-select-portal ks-byok-model-portal open"
               role="listbox"
+              data-has-hover-pill="true"
               style={{
                 top: `${portalStyle.top}px`,
                 left: `${portalStyle.left}px`,
@@ -858,7 +874,12 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                 maxWidth: `${portalStyle.width}px`,
               }}
               onMouseDown={(ev) => ev.preventDefault()}
+              onMouseLeave={() => {
+                setHighlightedIndex(-1);
+                if (portalRef.current) glideMenuHoverPillToItem(portalRef.current, null);
+              }}
             >
+              <div className="ks-menu-hover-pill" aria-hidden="true" />
               <div className="ks-byok-model-portal-head">{comboboxData.sourceLabel}</div>
               {comboboxData.items.length > 0 ? (
                 comboboxData.items.map((option, index) => {
@@ -877,7 +898,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                       role="option"
                       id={`byok-model-option-${index}`}
                       aria-selected={index === effectiveHighlighted ? "true" : "false"}
-                      className={`ks-cs-option ks-byok-model-option${isCustomFirst ? " is-custom" : ""}${option.added ? " selected" : ""}`}
+                      className={`ks-cs-option ks-byok-model-option${isCustomFirst ? " is-custom" : ""}${option.added ? " selected" : ""}${index === effectiveHighlighted ? " is-hovered" : ""}`}
                       data-model-id={option.id}
                       title={option.id}
                       onMouseEnter={() => setHighlightedIndex(index)}

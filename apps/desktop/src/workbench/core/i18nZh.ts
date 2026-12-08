@@ -1007,7 +1007,6 @@ export const I18N_ZH: Record<string, string> = {
   "agent.modeDraftValidOk": "校验通过 · 覆盖 {classes}/8 类 · {kinds} 个词汇",
   "agent.modeDraftImpact": "影响当前项目：{newly} 个新归类 · {changed} 个改类",
   "modal.userModesLabel": "我的模板",
-  "modal.agentCustomModeToggle": "创建后由 AI 定制词汇",
   "settings.groupModeLibrary": "场景库",
   "modeLib.currentLabel": "当前",
   "modeLib.desc": "场景决定节点标签如何映射到语义类，不改动原文档。",

@@ -11765,7 +11765,11 @@ test("Slice 3 mode library Settings UI, create-project user library bar, and /mo
     "utf8",
   );
   assert.ok(projectDialogsMarkup.includes('id="new-proj-user-modes-bar"'));
-  assert.ok(projectDialogsMarkup.includes('id="new-proj-agent-custom-mode-toggle"'));
+  assert.equal(
+    projectDialogsMarkup.includes('id="new-proj-agent-custom-mode-toggle"'),
+    false,
+    "New Project dialog keeps its footer clean without a redundant post-create AI mode toggle",
+  );
   assert.ok(
     settingsDialogMarkup.indexOf('id="settings-mode-library-group"') >
       settingsDialogMarkup.indexOf('id="settings-canvas-theme-group"') &&

@@ -396,7 +396,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 **Settings (`#ks-settings-modal`)**: single-row `.ks-settings-header` (title left, 5-tab sliding `.ks-settings-nav-track` center with `5px` `.ks-settings-nav-dot` on `about` for updates, close right, zero divider). `.ks-settings-group` separates by 26px spacing; borderless `.ks-settings-row` rows illuminate on hover (`rgba(255,255,255,0.028)`) with a `216px` select column. Canvas Theme & Mode Library merge meta + actions in `.ks-settings-group-bar`; MCP uses 2-column `.ks-mcp-grid`. Behavior: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §3.
 
-**Create-project (`#create-project-modal`)**: dashed clickable `#new-proj-folder-bar` well with inline dot status (`#new-proj-detect-banner`), side-by-side `.ks-proj-identity-grid`, 4-tab sliding `.ks-proj-theme-tabs`, `.ks-proj-mode-card` (`102px`, `#08080c`→`#14141a`/`#4a4a5a`, dot-only 5-layer chain), and unboxed footer anchoring `#new-proj-agent-custom-mode-toggle` opposite Cancel + primary CTA.
+**Create-project (`#create-project-modal`)**: dashed clickable `#new-proj-folder-bar` well with inline dot status (`#new-proj-detect-banner`), side-by-side `.ks-proj-identity-grid`, 4-tab sliding `.ks-proj-theme-tabs`, `.ks-proj-mode-card` (`102px`, `#08080c`→`#14141a`/`#4a4a5a`, dot-only 5-layer chain), and unboxed footer with right-aligned Cancel + primary CTA.
 
 ### Assistant panel
 

@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from "#components/ui/dialog";
 import { Input } from "#components/ui/input";
-import { runAgentQuickSkill, setAgentSubView } from "../agent/agentSkills.ts";
+import { setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
@@ -79,7 +79,6 @@ export function CreateProjectDialog() {
   const [name, setName] = useState<string>("");
   const [description, setDescription] = useState<string>("");
   const [userModes, setUserModes] = useState<ModeLibraryEntry[]>([]);
-  const [wantCustomMode, setWantCustomMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const repickBtnRef = useRef<HTMLButtonElement>(null);
@@ -131,7 +130,6 @@ export function CreateProjectDialog() {
     setSelectedMode(defaultPreset.modeId);
     setName(lang === "zh" ? defaultPreset.sampleNameZh : defaultPreset.sampleNameEn);
     setDescription(lang === "zh" ? defaultPreset.sampleDescZh : defaultPreset.sampleDescEn);
-    setWantCustomMode(false);
     setSubmitting(false);
 
     let cancelled = false;
@@ -268,9 +266,6 @@ export function CreateProjectDialog() {
       setStageMode("preview");
       setAgentSubView("chat");
       showToast(resolvedName, "NEW PROJECT");
-      if (wantCustomMode) {
-        void runAgentQuickSkill("mode_design");
-      }
     } finally {
       setSubmitting(false);
     }
@@ -535,19 +530,6 @@ export function CreateProjectDialog() {
           </div>
 
           <div className="ks-create-project-footer" data-slot="dialog-footer">
-            <label
-              className="ks-proj-custom-mode-check"
-              hidden={!showInitFields}
-            >
-              <input
-                id="new-proj-agent-custom-mode-toggle"
-                type="checkbox"
-                checked={wantCustomMode}
-                disabled={!showInitFields}
-                onChange={(ev) => setWantCustomMode(ev.target.checked)}
-              />
-              <span>{t("modal.agentCustomModeToggle")}</span>
-            </label>
             <div className="ks-create-project-footer-actions">
               <button
                 id="cancel-project-modal-btn"

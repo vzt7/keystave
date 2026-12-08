@@ -1780,27 +1780,5 @@
     border-color: #4a4a5a;
     color: #f4f4f8;
   }
-  .ks-proj-custom-mode-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12px;
-    color: #8b8b99;
-    cursor: pointer;
-    user-select: none;
-    transition: color 0.14s ease;
-  }
-  .ks-proj-custom-mode-check:hover {
-    color: #d4d4df;
-  }
-  .ks-proj-custom-mode-check[hidden] {
-    display: none !important;
-  }
-  .ks-proj-custom-mode-check input[type="checkbox"] {
-    width: 14px;
-    height: 14px;
-    accent-color: #faf9f5;
-    cursor: pointer;
-  }
 
 

@@ -1010,7 +1010,6 @@ export const I18N_EN: Record<string, string> = {
   "agent.modeDraftValidOk": "Valid · {classes}/8 classes · {kinds} kinds",
   "agent.modeDraftImpact": "Project impact: {newly} newly classified · {changed} reclassified",
   "modal.userModesLabel": "My Modes",
-  "modal.agentCustomModeToggle": "Co-design mode with AI",
   "settings.groupModeLibrary": "Modes",
   "modeLib.currentLabel": "Active",
   "modeLib.desc": "Maps node tags to semantic classes without altering Markdown.",

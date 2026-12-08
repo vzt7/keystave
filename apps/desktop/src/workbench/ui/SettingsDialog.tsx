@@ -1,4 +1,5 @@
 import { useStore } from "zustand";
+import { Icon } from "#components/icon";
 import {
   Dialog,
   DialogContent,
@@ -262,62 +263,52 @@ export function SettingsDialog() {
         data-byok-scope-view={byokScopeTab}
         className="ks-settings-card flex max-w-none flex-col rounded-[14px] border border-[#1f1f27] bg-[#0b0b0e] p-0 gap-0 shadow-[0_36px_84px_rgba(0,0,0,0.88),0_12px_32px_rgba(0,0,0,0.65)] sm:max-w-none"
       >
-        <div className="ks-modal-header" data-slot="dialog-header">
-          <div className="ks-modal-title-group">
+        <div className="ks-settings-header" data-slot="dialog-header">
+          <div className="ks-settings-header-left">
             <DialogTitle className="ks-modal-title">{t("settings.modalTitle")}</DialogTitle>
-            <DialogDescription className="ks-modal-subtitle">
+            <DialogDescription className="ks-sr-only">
               {t("settings.modalSubtitle")}
             </DialogDescription>
           </div>
-          <button
-            type="button"
-            className="ks-modal-close-btn"
-            id="close-settings-modal-btn"
-            title="Close (Esc)"
-            aria-label="Close"
-            onClick={() => closeSettingsModal()}
-          >
-            <svg
-              className="ks-svg-icon"
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-        </div>
 
-        {/* Top-Level 4-Tab Segmented Navigation (通用 -> MCP 接入 -> 内置模型 (BYOK) -> 插件扩展) */}
-        <div
-          className="ks-settings-nav"
-          data-slot="tabs-list"
-          role="tablist"
-          aria-label="Settings Categories"
-        >
-          <div className="ks-settings-nav-track">
-            <span className="ks-settings-nav-slider" aria-hidden="true" />
-            {SETTINGS_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab.id ? "true" : "false"}
-                className={`ks-settings-nav-btn${activeTab === tab.id ? " active" : ""}`}
-                data-slot="tabs-trigger"
-                data-settings-tab={tab.id}
-                onClick={() => setActiveSettingsTab(tab.id)}
-              >
-                <TabIcon id={tab.id} />
-                <span>{t(tab.labelKey)}</span>
-              </button>
-            ))}
+          {/* Unified Top-Level 4-Tab Segmented Navigation (通用 -> MCP 接入 -> 内置模型 -> 插件扩展) */}
+          <div
+            className="ks-settings-nav"
+            data-slot="tabs-list"
+            role="tablist"
+            aria-label="Settings Categories"
+          >
+            <div className="ks-settings-nav-track">
+              <span className="ks-settings-nav-slider" aria-hidden="true" />
+              {SETTINGS_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id ? "true" : "false"}
+                  className={`ks-settings-nav-btn${activeTab === tab.id ? " active" : ""}`}
+                  data-slot="tabs-trigger"
+                  data-settings-tab={tab.id}
+                  onClick={() => setActiveSettingsTab(tab.id)}
+                >
+                  <TabIcon id={tab.id} />
+                  <span>{t(tab.labelKey)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="ks-settings-header-right">
+            <button
+              type="button"
+              className="ks-modal-close-btn"
+              id="close-settings-modal-btn"
+              title="Close (Esc)"
+              aria-label="Close"
+              onClick={() => closeSettingsModal()}
+            >
+              <Icon name="close" className="size-3.5" />
+            </button>
           </div>
         </div>
 
@@ -334,13 +325,12 @@ export function SettingsDialog() {
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">
                   <span className="ks-settings-title">{t("settings.langLabel")}</span>
-                  <span className="ks-settings-desc">{t("settings.langDesc")}</span>
                 </div>
                 <Select value={lang} onValueChange={handleLanguageChange}>
                   <SelectTrigger
                     id="lang-select"
-                    title="Switch Interface Language / 切换语言"
-                    className="min-w-[160px]"
+                    title={t("settings.langLabel")}
+                    className="w-[216px] shrink-0"
                   >
                     <SelectValue>{() => selectedLangLabel}</SelectValue>
                   </SelectTrigger>
@@ -352,77 +342,81 @@ export function SettingsDialog() {
               </div>
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">
-                  <span className="ks-settings-title">{t("settings.appZoomLabel")}</span>
-                  <span className="ks-settings-desc">{t("settings.appZoomDesc")}</span>
+                  <div className="ks-settings-title-line">
+                    <span className="ks-settings-title">{t("settings.appZoomLabel")}</span>
+                    <span className="ks-settings-kbd-hint">⌘+ / ⌘- / ⌘0</span>
+                  </div>
                 </div>
                 <div className="ks-app-zoom-control" id="settings-app-zoom-control">
+                  <div className="ks-app-zoom-stepper">
+                    <button
+                      type="button"
+                      className="ks-app-zoom-step-btn"
+                      id="settings-app-zoom-out-btn"
+                      title={t("settings.appZoomOutTip")}
+                      aria-label={t("settings.appZoomOutTip")}
+                      disabled={!canZoomOut}
+                      onClick={() => stepAppZoom("out", { notifyToast: true })}
+                    >
+                      <svg
+                        className="ks-svg-icon"
+                        width="12"
+                        height="12"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      >
+                        <path d="M5 12h14" />
+                      </svg>
+                    </button>
+                    <Select value={String(appZoom)} onValueChange={handleAppZoomChange}>
+                      <SelectTrigger
+                        id="settings-app-zoom-select"
+                        title={t("settings.appZoomLabel")}
+                        className="w-[82px]"
+                      >
+                        <SelectValue>{() => selectedAppZoomLabel}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {APP_ZOOM_PRESETS.map((preset) => (
+                          <SelectItem key={preset} value={String(preset)}>
+                            {formatAppZoomPercent(preset)}
+                            {Math.abs(preset - APP_ZOOM_DEFAULT) <= 1e-4
+                              ? t("settings.appZoomDefaultSuffix")
+                              : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <button
+                      type="button"
+                      className="ks-app-zoom-step-btn"
+                      id="settings-app-zoom-in-btn"
+                      title={t("settings.appZoomInTip")}
+                      aria-label={t("settings.appZoomInTip")}
+                      disabled={!canZoomIn}
+                      onClick={() => stepAppZoom("in", { notifyToast: true })}
+                    >
+                      <svg
+                        className="ks-svg-icon"
+                        width="12"
+                        height="12"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      >
+                        <path d="M12 5v14" />
+                        <path d="M5 12h14" />
+                      </svg>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    className="ks-app-zoom-step-btn"
-                    id="settings-app-zoom-out-btn"
-                    title={t("settings.appZoomOutTip")}
-                    aria-label={t("settings.appZoomOutTip")}
-                    disabled={!canZoomOut}
-                    onClick={() => stepAppZoom("out", { notifyToast: true })}
-                  >
-                    <svg
-                      className="ks-svg-icon"
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                    >
-                      <path d="M5 12h14" />
-                    </svg>
-                  </button>
-                  <Select value={String(appZoom)} onValueChange={handleAppZoomChange}>
-                    <SelectTrigger
-                      id="settings-app-zoom-select"
-                      title={t("settings.appZoomLabel")}
-                      className="min-w-[104px]"
-                    >
-                      <SelectValue>{() => selectedAppZoomLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {APP_ZOOM_PRESETS.map((preset) => (
-                        <SelectItem key={preset} value={String(preset)}>
-                          {formatAppZoomPercent(preset)}
-                          {Math.abs(preset - APP_ZOOM_DEFAULT) <= 1e-4
-                            ? t("settings.appZoomDefaultSuffix")
-                            : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <button
-                    type="button"
-                    className="ks-app-zoom-step-btn"
-                    id="settings-app-zoom-in-btn"
-                    title={t("settings.appZoomInTip")}
-                    aria-label={t("settings.appZoomInTip")}
-                    disabled={!canZoomIn}
-                    onClick={() => stepAppZoom("in", { notifyToast: true })}
-                  >
-                    <svg
-                      className="ks-svg-icon"
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                    >
-                      <path d="M12 5v14" />
-                      <path d="M5 12h14" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="ks-btn ks-app-zoom-reset-btn"
+                    className="ks-app-zoom-reset-btn"
                     id="settings-app-zoom-reset-btn"
                     title={t("settings.appZoomResetTip")}
                     disabled={isDefaultAppZoom}
@@ -435,7 +429,6 @@ export function SettingsDialog() {
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">
                   <span className="ks-settings-title">{t("settings.onboardingLabel")}</span>
-                  <span className="ks-settings-desc">{t("settings.onboardingDesc")}</span>
                 </div>
                 <button
                   type="button"
@@ -453,10 +446,9 @@ export function SettingsDialog() {
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">
                   <span className="ks-settings-title">{t("settings.layoutLabel")}</span>
-                  <span className="ks-settings-desc">{t("settings.layoutDesc")}</span>
                 </div>
                 <Select value={settings.layoutAlgo} onValueChange={handleLayoutChange}>
-                  <SelectTrigger id="settings-layout-select" className="min-w-[190px]">
+                  <SelectTrigger id="settings-layout-select" className="w-[216px] shrink-0">
                     <SelectValue>{() => selectedLayoutLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -471,10 +463,9 @@ export function SettingsDialog() {
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">
                   <span className="ks-settings-title">{t("settings.edgeIntensityLabel")}</span>
-                  <span className="ks-settings-desc">{t("settings.edgeIntensityDesc")}</span>
                 </div>
                 <Select value={settings.edgeIntensity} onValueChange={handleEdgeIntensityChange}>
-                  <SelectTrigger id="settings-edge-intensity-select" className="min-w-[190px]">
+                  <SelectTrigger id="settings-edge-intensity-select" className="w-[216px] shrink-0">
                     <SelectValue>{() => selectedEdgeLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
@@ -489,13 +480,12 @@ export function SettingsDialog() {
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">
                   <span className="ks-settings-title">{t("settings.paddingLabel")}</span>
-                  <span className="ks-settings-desc">{t("settings.paddingDesc")}</span>
                 </div>
                 <Select
                   value={settings.territoryPadding}
                   onValueChange={handleTerritoryPaddingChange}
                 >
-                  <SelectTrigger id="settings-territory-padding-select" className="min-w-[160px]">
+                  <SelectTrigger id="settings-territory-padding-select" className="w-[216px] shrink-0">
                     <SelectValue>{() => selectedPaddingLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>

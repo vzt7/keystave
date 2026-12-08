@@ -126,8 +126,8 @@ spacing:
   modal-padding: 20px 22px
   modal-gap: 15px
   field-gap: 6px
-  settings-gutter: 28px
-  settings-group-gap: 20px
+  settings-gutter: 26px
+  settings-group-gap: 26px
 
 components:
   button-primary:
@@ -174,7 +174,7 @@ components:
     backgroundColor: transparent
     textColor: "{colors.dialog-ink}"
     typography: "{typography.settings-title}"
-    padding: 13px 2px
+    padding: 9px 12px
   segmented-track:
     backgroundColor: "{colors.well}"
     rounded: "{rounded.md}"
@@ -310,10 +310,10 @@ Every `var(--name)` without a fallback must be defined (`workbench.test.ts` guar
 | Dialog | Size | Padding |
 |---|---|---|
 | `.ks-modal-card` (default) | `min(560px, 94vw)` | `20px 22px`, 15px gap |
-| `#create-project-modal` | `min(780px, 94vw)`, max `90vh` | `22px 28px 20px`, 16px gap |
-| `#ks-settings-modal` | `min(980px, 94vw)` × `min(740px, 90vh)` | 28px shared gutter |
+| `#create-project-modal` | `min(700px, 94vw)`, max `90vh` | `22px 26px 20px`, 18px gap |
+| `#ks-settings-modal` | `min(880px, 94vw)` × `min(710px, 88vh)` | 26px shared gutter |
 
-Field labels sit 6px above inputs; `.ks-modal-footer` is right-aligned above a `#1c1c23` hairline.
+Field labels sit 6px above inputs; dialog footers stay unboxed and right-aligned without heavy divider bands.
 
 ### Density
 
@@ -392,13 +392,11 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 
 ### Dialogs
 
-**`modal-card`** (`.ks-modal-backdrop > .ks-modal-card`): see Dialog sizes and Elevation. The header (`.ks-modal-header`) pairs the title and one-line subtitle on the left with the close button on the right. Dialogs never use native `window.prompt` / `confirm` / `alert`.
+**`modal-card` & Base UI `Dialog`** ([`dialog.tsx`](apps/desktop/src/components/ui/dialog.tsx), [`select.tsx`](apps/desktop/src/components/ui/select.tsx), [`input.tsx`](apps/desktop/src/components/ui/input.tsx)): cool obsidian shell (`#0b0b0e`, 1px `#1f1f27`, 14px radius, `rgba(3,3,5,0.78)` `blur(12px)` backdrop, `#060608`/`#1e1e26` inputs & triggers, `#0d0d12`/`#23232c` select portal, unboxed footers, `28px` close button). Avoid filler subtitles and native prompts.
 
-**`settings-row`** (`.ks-settings-row`): a flat row on the dialog surface, transparent, no outer border, a 1px `#1c1c23` bottom divider (none on the last row), `13px 2px` padding. Only the controls inside a row are recessed wells; row selects are at least 210px wide.
+**Settings (`#ks-settings-modal`)**: single-row `.ks-settings-header` (title left, 4-tab sliding `.ks-settings-nav-track` center, close right, zero divider). `.ks-settings-group` separates by 26px spacing (no hairline cages); borderless `.ks-settings-row` rows illuminate on hover (`rgba(255,255,255,0.028)`) with a `216px` select column. Canvas Theme & Mode Library merge meta + actions in `.ks-settings-group-bar`; MCP uses 2-column `.ks-mcp-grid`. Behavior: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §3.
 
-**Settings groups** (`.ks-settings-group-head` > `.ks-settings-group-title` + `.ks-settings-group-desc`): the one section header in every settings pane, a 12px / 600 `#9696a3` title with an optional 12px `#70707c` description and no box. Groups are separated by `.ks-settings-group + .ks-settings-group` (20px margin, 18px padding, `#1c1c23` hairline). Lists inside a pane are hairline-divided rows. The modal's tabs and their content are in [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md) §3.
-
-**Create-project form** (`#create-project-modal`): name and id side by side (`.ks-form-row`, the id in mono), the summary, a four-column scenario switch, scenario cards, then the import well. Scenario cards (`.ks-proj-mode-card`, unified 106px height, 1px `#1e1e26`, 8px radius; active `#14141a` with a `#4a4a5a` border; descriptions clamped at 2 lines with native title tooltip) carry the only border, and their layer chain is dot + text. The import well (`.ks-import-md-bar`) is a dashed line that turns solid with `.has-files`; its file list is flat rows with dot-only badges.
+**Create-project (`#create-project-modal`)**: dashed clickable `#new-proj-folder-bar` well with inline dot status (`#new-proj-detect-banner`), side-by-side `.ks-proj-identity-grid`, 4-tab sliding `.ks-proj-theme-tabs`, `.ks-proj-mode-card` (`102px`, `#08080c`→`#14141a`/`#4a4a5a`, dot-only 5-layer chain), and unboxed footer anchoring `#new-proj-agent-custom-mode-toggle` opposite Cancel + primary CTA.
 
 ### Assistant panel
 
@@ -499,7 +497,7 @@ Under `prefers-reduced-motion: reduce`, the assistant panel turns off the new-co
 ### Do
 - Give every chip, tag, badge and AST pill a uniform 1px border and show state with a 4.5–5px circular dot.
 - Put a dialog's one-line description in `.ks-modal-subtitle` under the title.
-- Use flat, hairline-divided rows inside `#ks-settings-modal`, so no bordered box sits inside another.
+- Use borderless hover-illuminated rows with spatial spacing inside `#ks-settings-modal`, avoiding stacked dividers and nested boxes.
 - Use `button-primary` for the one submit action of a dialog.
 - Show document tiers with dots: cases sky, principles amber, sources indigo.
 - Show the exact disk path inline in `input-affix-group`.

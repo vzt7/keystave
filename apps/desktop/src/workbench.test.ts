@@ -13204,3 +13204,65 @@ test("global app UI zoom: presets, clamping, shortcuts, macOS traffic-light inse
     "onboarding.css compensates macOS traffic lights when zoomed",
   );
 });
+
+test("New Project & Preferences modals share cool Editorial Obsidian shell, sliding tabs, and zero divider cages", () => {
+  const dialogTsx = readFileSync(new URL("./components/ui/dialog.tsx", import.meta.url), "utf8");
+  const selectTsx = readFileSync(new URL("./components/ui/select.tsx", import.meta.url), "utf8");
+  const inputTsx = readFileSync(new URL("./components/ui/input.tsx", import.meta.url), "utf8");
+  const projectDialogsTsx = readFileSync(
+    new URL("./workbench/ui/ProjectDialogs.tsx", import.meta.url),
+    "utf8",
+  );
+  const settingsDialogTsx = readFileSync(
+    new URL("./workbench/ui/SettingsDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  const settingsUpdateTsx = readFileSync(
+    new URL("./workbench/ui/SettingsAppUpdateIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  const settingsMcpTsx = readFileSync(
+    new URL("./workbench/ui/SettingsMcpIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  const settingsCss = readFileSync(new URL("./styles/settings.css", import.meta.url), "utf8");
+  const modalsCss = readFileSync(new URL("./styles/modals-and-plugins.css", import.meta.url), "utf8");
+
+  // 1. Shared Base UI primitives use cool Editorial Obsidian surfaces and unboxed footers
+  assert.ok(dialogTsx.includes("bg-[#030305]/78"), "DialogOverlay uses dark frosted obsidian backdrop");
+  assert.ok(dialogTsx.includes("bg-[#0b0b0e]"), "DialogContent defaults to cool obsidian card");
+  assert.ok(dialogTsx.includes("border-[#1f1f27]"), "DialogContent defaults to cool obsidian hairline");
+  assert.ok(!dialogTsx.includes("-mx-4 -mb-4"), "DialogFooter avoids legacy boxed negative-margin bar");
+  assert.ok(selectTsx.includes("bg-[#060608]"), "SelectTrigger matches recessed cool obsidian well");
+  assert.ok(selectTsx.includes("bg-[#0d0d12]"), "SelectContent matches cool obsidian portal surface");
+  assert.ok(inputTsx.includes("bg-[#060608]"), "Input matches recessed cool obsidian well");
+
+  // 2. CreateProjectDialog uses sliding 4-tab switcher, dot-only 5-layer chain, inline detect dot, and unboxed footer
+  assert.ok(projectDialogsTsx.includes("ks-proj-theme-slider"), "CreateProjectDialog uses sliding tab pill");
+  assert.ok(projectDialogsTsx.includes("ks-proj-identity-grid"), "CreateProjectDialog pairs name & summary");
+  assert.ok(projectDialogsTsx.includes("ks-proj-detect-inline"), "CreateProjectDialog inlines folder status");
+  assert.ok(
+    !projectDialogsTsx.includes("TAG_LAYER_CLASSES"),
+    "CreateProjectDialog avoids boxed rainbow tag pills",
+  );
+  assert.ok(
+    projectDialogsTsx.includes("ks-modal-submit-btn") && projectDialogsTsx.includes("ks-modal-cancel-btn"),
+    "CreateProjectDialog shares primary/ghost modal buttons with SettingsDialog",
+  );
+
+  // 3. SettingsDialog uses single-row centered-nav header, borderless hover rows, spatial group spacing, and 2-col MCP grid
+  assert.ok(settingsDialogTsx.includes('className="ks-settings-header"'));
+  assert.ok(settingsDialogTsx.includes('className="ks-app-zoom-stepper"'));
+  assert.ok(!settingsUpdateTsx.includes("ks-modal-primary-btn"), "Updater uses real .ks-modal-submit-btn");
+  assert.ok(settingsUpdateTsx.includes("ks-modal-submit-btn"));
+  assert.ok(settingsMcpTsx.includes('className="ks-mcp-grid"'));
+
+  const settingsRow = modalsCss.match(/\.ks-settings-row\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(!settingsRow.includes("border-bottom"), ".ks-settings-row drops bottom divider lines");
+  const settingsGroupPlus = settingsCss.match(/\.ks-settings-group \+ \.ks-settings-group\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(!settingsGroupPlus.includes("border-top"), ".ks-settings-group uses spacing instead of border-top");
+  const pluginCard = modalsCss.match(/\.ks-plugin-card\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(!pluginCard.includes("border-bottom"), ".ks-plugin-card drops bottom divider lines");
+  const byokFoot = settingsCss.match(/\.ks-byok-foot\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(!byokFoot.includes("border-top"), ".ks-byok-foot drops heavy top divider line");
+});

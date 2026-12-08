@@ -1,14 +1,10 @@
-import { cn } from "cn";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Icon, type IconName } from "#components/icon";
-import { Button } from "#components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
-  DialogHeader,
   DialogTitle,
 } from "#components/ui/dialog";
 import { Input } from "#components/ui/input";
@@ -59,14 +55,6 @@ const MODE_ICON_MAP: Record<string, IconName> = {
   knowledge_inquiry: "fileText",
   narrative_engine: "sourceNote",
 };
-
-const TAG_LAYER_CLASSES = [
-  "border-[#45bf82]/35 bg-[#45bf82]/10 text-[#6ee7b7]",
-  "border-[#2dbed7]/35 bg-[#2dbed7]/10 text-[#67e8f9]",
-  "border-[#c487e8]/35 bg-[#c487e8]/10 text-[#e9d5ff]",
-  "border-[#6d9df5]/35 bg-[#6d9df5]/10 text-[#bfdbfe]",
-  "border-[#ede8d9]/35 bg-[#ede8d9]/10 text-[#ede8d9]",
-] as const;
 
 function isInspectionRegisteredAndReachable(
   inspection: ProjectDirectoryInspection | null,
@@ -302,57 +290,75 @@ export function CreateProjectDialog() {
     >
       <DialogContent
         id="create-project-modal"
+        showCloseButton={false}
         data-project-mode-selector="humanistic-cards"
         data-active-theme-tab={activeThemeTab}
-        className="max-h-[90vh] overflow-y-auto sm:max-w-[680px]"
+        className="ks-create-project-card flex max-h-[90vh] max-w-none flex-col overflow-y-auto p-0 gap-0 sm:max-w-none"
       >
         <form
           id="create-project-form"
-          className="flex flex-col gap-4"
+          className="ks-create-project-form"
           onSubmit={(ev) => {
             void handleSubmit(ev);
           }}
         >
-          <DialogHeader>
-            <DialogTitle>{t("modal.newProjTitle")}</DialogTitle>
-            <DialogDescription>{t("modal.newProjSubtitle")}</DialogDescription>
-          </DialogHeader>
+          <div className="ks-modal-header" data-slot="dialog-header">
+            <div className="ks-modal-title-group">
+              <DialogTitle className="ks-modal-title">{t("modal.newProjTitle")}</DialogTitle>
+              <DialogDescription className="ks-sr-only">
+                {t("modal.newProjSubtitle")}
+              </DialogDescription>
+            </div>
+            <button
+              type="button"
+              className="ks-modal-close-btn"
+              title="Close (Esc)"
+              aria-label="Close"
+              disabled={submitting}
+              onClick={handleClose}
+            >
+              <Icon name="close" className="size-3.5" />
+            </button>
+          </div>
 
           <div
             id="new-proj-folder-bar"
             data-empty={inspection ? "false" : "true"}
+            data-detect-state={detectBanner?.state}
             onClick={(ev) => {
               if (inspection) return;
               if ((ev.target as HTMLElement | null)?.closest("#new-proj-repick-btn")) return;
               handlePickFolder();
             }}
-            className={cn(
-              "flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/60 px-3 py-2.5 transition-colors",
-              !inspection && "cursor-pointer hover:border-ring",
-            )}
+            className="ks-proj-folder-bar"
           >
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {t("modal.projFolderLabel")}
-              </span>
+            <div className="ks-proj-folder-icon" aria-hidden="true">
+              <Icon name="folder" className="size-4" />
+            </div>
+            <div className="ks-proj-folder-meta">
               <code
                 id="new-proj-path-display"
                 data-empty={inspection ? "false" : "true"}
                 title={inspection?.path}
-                className={cn(
-                  "truncate font-mono text-xs",
-                  inspection ? "text-foreground" : "text-muted-foreground",
-                )}
+                className="ks-proj-folder-path"
               >
                 {inspection ? inspection.path : t("modal.projFolderEmptyHint")}
               </code>
+              <div
+                id="new-proj-detect-banner"
+                hidden={!detectBanner}
+                data-detect-state={detectBanner?.state}
+                className="ks-proj-detect-inline"
+              >
+                <span className="ks-proj-detect-dot" aria-hidden="true" />
+                <span>{detectBanner?.text ?? ""}</span>
+              </div>
             </div>
-            <Button
+            <button
               ref={repickBtnRef}
               id="new-proj-repick-btn"
               type="button"
-              variant="outline"
-              size="sm"
+              className="ks-btn"
               onClick={(ev) => {
                 ev.stopPropagation();
                 handlePickFolder();
@@ -362,69 +368,56 @@ export function CreateProjectDialog() {
               <span id="new-proj-repick-label">
                 {inspection ? t("modal.projRepickBtn") : t("modal.projPickBtn")}
               </span>
-            </Button>
+            </button>
           </div>
 
-          <div
-            id="new-proj-detect-banner"
-            hidden={!detectBanner}
-            data-detect-state={detectBanner?.state}
-            className={cn(
-              "rounded-lg border px-3 py-2 text-xs leading-relaxed",
-              detectBanner?.state === "existing_project"
-                ? "border-[#45bf82]/35 bg-[#45bf82]/10 text-[#a7f3d0]"
-                : detectBanner?.state === "existing_notes"
-                  ? "border-[#6d9df5]/35 bg-[#6d9df5]/10 text-[#bfdbfe]"
-                  : "border-border bg-muted/50 text-muted-foreground",
-            )}
-          >
-            {detectBanner?.text ?? ""}
-          </div>
+          <div id="new-proj-init-fields" hidden={!showInitFields} className="ks-proj-init-stack">
+            <div className="ks-proj-identity-grid">
+              <label className="ks-proj-field">
+                <span className="ks-proj-field-label">{t("modal.projName")}</span>
+                <Input
+                  ref={nameInputRef}
+                  id="new-proj-name"
+                  type="text"
+                  value={name}
+                  disabled={!showInitFields}
+                  placeholder={namePlaceholder}
+                  required={showInitFields}
+                  onChange={(ev) => {
+                    wb.createProjFieldsManuallyEdited = true;
+                    setName(ev.target.value);
+                  }}
+                />
+              </label>
 
-          <div id="new-proj-init-fields" hidden={!showInitFields} className="flex flex-col gap-3.5">
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-              <span>{t("modal.projName")}</span>
-              <Input
-                ref={nameInputRef}
-                id="new-proj-name"
-                type="text"
-                value={name}
-                disabled={!showInitFields}
-                placeholder={namePlaceholder}
-                required={showInitFields}
-                onChange={(ev) => {
-                  wb.createProjFieldsManuallyEdited = true;
-                  setName(ev.target.value);
-                }}
-              />
-            </label>
+              <label className="ks-proj-field">
+                <span className="ks-proj-field-label">{t("modal.projDesc")}</span>
+                <Input
+                  id="new-proj-desc"
+                  type="text"
+                  value={description}
+                  disabled={!showInitFields}
+                  placeholder={descPlaceholder}
+                  onChange={(ev) => {
+                    wb.createProjFieldsManuallyEdited = true;
+                    setDescription(ev.target.value);
+                  }}
+                />
+              </label>
+            </div>
 
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-              <span>{t("modal.projDesc")}</span>
-              <Input
-                id="new-proj-desc"
-                type="text"
-                value={description}
-                disabled={!showInitFields}
-                placeholder={descPlaceholder}
-                onChange={(ev) => {
-                  wb.createProjFieldsManuallyEdited = true;
-                  setDescription(ev.target.value);
-                }}
-              />
-            </label>
-
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("modal.projMode")}
-              </span>
+            <div className="ks-proj-mode-section">
+              <div className="ks-proj-section-head">
+                <span className="ks-proj-field-label">{t("modal.projMode")}</span>
+              </div>
 
               <div
                 id="new-proj-theme-tabs"
                 role="tablist"
                 aria-label={t("modal.projMode")}
-                className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-muted p-1"
+                className="ks-proj-theme-tabs"
               >
+                <span className="ks-proj-theme-slider" aria-hidden="true" />
                 {THEME_TABS.map((tab) => {
                   const isTabSelected = activeThemeTab === tab.id;
                   return (
@@ -435,14 +428,9 @@ export function CreateProjectDialog() {
                       aria-selected={isTabSelected ? "true" : "false"}
                       data-proj-theme-tab={tab.id}
                       onClick={() => handleThemeTabClick(tab.id)}
-                      className={cn(
-                        "inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50",
-                        isTabSelected
-                          ? "border-border bg-accent text-foreground"
-                          : "border-transparent text-muted-foreground hover:text-foreground",
-                      )}
+                      className={`ks-proj-theme-tab${isTabSelected ? " active" : ""}`}
                     >
-                      <Icon name={tab.icon} className="size-3.5" />
+                      <Icon name={tab.icon} className="ks-proj-theme-tab-icon size-3.5" />
                       <span className="truncate">{t(tab.labelKey)}</span>
                     </button>
                   );
@@ -453,7 +441,7 @@ export function CreateProjectDialog() {
                 id="new-proj-mode-cards"
                 role="radiogroup"
                 aria-label={t("modal.projMode")}
-                className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                className="ks-proj-mode-grid"
               >
                 {HUMANISTIC_PROJECT_MODES.map((item) => {
                   const isVisible = item.themeTab === activeThemeTab;
@@ -476,54 +464,36 @@ export function CreateProjectDialog() {
                         setActiveThemeTab(item.themeTab);
                         setSelectedMode(item.modeId);
                       }}
-                      className={cn(
-                        "flex h-[108px] flex-col justify-between rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50",
-                        item.themeTab === "universal" && "sm:col-span-2",
-                        isChecked
-                          ? "border-foreground/30 bg-accent/85 text-foreground"
-                          : "border-border bg-card/70 text-foreground hover:border-ring hover:bg-accent/40",
-                      )}
+                      className={`ks-proj-mode-card${item.themeTab === "universal" ? " is-full-span" : ""}${isChecked ? " active" : ""}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 items-center gap-1.5">
+                      <div className="ks-proj-mode-card-head">
+                        <span className="ks-proj-mode-title-wrap">
                           <Icon
                             name={MODE_ICON_MAP[item.modeId] ?? "locate"}
-                            className="size-3.5 shrink-0 text-muted-foreground"
+                            className="ks-proj-mode-icon size-3.5"
                           />
-                          <span
-                            title={titleText}
-                            className="truncate text-xs font-semibold text-foreground"
-                          >
+                          <span title={titleText} className="ks-proj-mode-title">
                             {titleText}
                           </span>
                         </span>
-                        <span className="shrink-0 truncate rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-                          {entityText}
-                        </span>
+                        <span className="ks-proj-mode-entity-pill">{entityText}</span>
                       </div>
 
-                      <div
-                        title={descText}
-                        className="line-clamp-2 text-[11.5px] leading-[1.45] text-muted-foreground"
-                      >
+                      <div title={descText} className="ks-proj-mode-card-desc">
                         {descText}
                       </div>
 
-                      <div
-                        className="flex flex-wrap items-center gap-1"
-                        aria-label="5-layer semantic node tags"
-                      >
+                      <div className="ks-mode-chain-row" aria-label="5-layer semantic node tags">
                         {tags.map((tagText, idx) => (
-                          <span key={`${item.modeId}-${idx}`} className="inline-flex items-center gap-1">
+                          <span key={`${item.modeId}-${idx}`} className="ks-mode-chain-item">
                             {idx > 0 ? (
-                              <span className="text-[10px] text-muted-foreground/60">→</span>
+                              <span className="ks-mode-chain-arrow" aria-hidden="true">
+                                ›
+                              </span>
                             ) : null}
                             <span
                               data-mode-tag-layer={`l${idx + 1}`}
-                              className={cn(
-                                "rounded border px-1.5 py-0.25 text-[10.5px] leading-tight",
-                                TAG_LAYER_CLASSES[idx],
-                              )}
+                              className={`ks-mode-tag-pill l${idx + 1}`}
                             >
                               {tagText}
                             </span>
@@ -538,11 +508,9 @@ export function CreateProjectDialog() {
               <div
                 id="new-proj-user-modes-bar"
                 hidden={userModes.length === 0}
-                className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2.5 py-2"
+                className="ks-proj-user-modes-bar"
               >
-                <span className="text-[11px] font-medium text-muted-foreground">
-                  {t("modal.userModesLabel")}:
-                </span>
+                <span className="ks-proj-user-modes-label">{t("modal.userModesLabel")}</span>
                 {userModes.map((entry) => {
                   const label =
                     (lang === "en"
@@ -556,54 +524,53 @@ export function CreateProjectDialog() {
                       data-user-mode-card={entry.id}
                       aria-pressed={isUserChecked ? "true" : "false"}
                       onClick={() => setSelectedMode(entry.id)}
-                      className={cn(
-                        "rounded-md border px-2 py-0.5 text-xs transition-colors",
-                        isUserChecked
-                          ? "border-foreground/35 bg-accent text-foreground"
-                          : "border-border bg-card text-muted-foreground hover:text-foreground",
-                      )}
+                      className={`ks-proj-user-mode-pill${isUserChecked ? " active" : ""}`}
                     >
                       {label}
                     </button>
                   );
                 })}
               </div>
-
-              <label className="inline-flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-muted-foreground select-none">
-                <input
-                  id="new-proj-agent-custom-mode-toggle"
-                  type="checkbox"
-                  checked={wantCustomMode}
-                  disabled={!showInitFields}
-                  onChange={(ev) => setWantCustomMode(ev.target.checked)}
-                  className="size-3.5 accent-foreground"
-                />
-                <span>{t("modal.agentCustomModeToggle")}</span>
-              </label>
             </div>
           </div>
 
-          <DialogFooter>
-            <Button
-              id="cancel-project-modal-btn"
-              type="button"
-              variant="outline"
-              disabled={submitting}
-              onClick={handleClose}
+          <div className="ks-create-project-footer" data-slot="dialog-footer">
+            <label
+              className="ks-proj-custom-mode-check"
+              hidden={!showInitFields}
             >
-              <span>{t("modal.cancelBtn")}</span>
-            </Button>
-            <Button
-              ref={submitBtnRef}
-              id="create-project-submit-btn"
-              type="submit"
-              disabled={submitDisabled}
-            >
-              <span id="create-project-submit-label">
-                {isExistingProject ? t("modal.openExistingProjBtn") : t("modal.createBtn")}
-              </span>
-            </Button>
-          </DialogFooter>
+              <input
+                id="new-proj-agent-custom-mode-toggle"
+                type="checkbox"
+                checked={wantCustomMode}
+                disabled={!showInitFields}
+                onChange={(ev) => setWantCustomMode(ev.target.checked)}
+              />
+              <span>{t("modal.agentCustomModeToggle")}</span>
+            </label>
+            <div className="ks-create-project-footer-actions">
+              <button
+                id="cancel-project-modal-btn"
+                type="button"
+                className="ks-modal-cancel-btn"
+                disabled={submitting}
+                onClick={handleClose}
+              >
+                <span>{t("modal.cancelBtn")}</span>
+              </button>
+              <button
+                ref={submitBtnRef}
+                id="create-project-submit-btn"
+                type="submit"
+                className="ks-modal-submit-btn"
+                disabled={submitDisabled}
+              >
+                <span id="create-project-submit-label">
+                  {isExistingProject ? t("modal.openExistingProjBtn") : t("modal.createBtn")}
+                </span>
+              </button>
+            </div>
+          </div>
         </form>
       </DialogContent>
     </Dialog>
@@ -680,64 +647,78 @@ export function RelocateProjectDialog() {
     >
       <DialogContent
         id="relocate-project-modal"
+        showCloseButton={false}
         data-relocate-project-dialog="true"
-        className="sm:max-w-md"
+        className="ks-relocate-project-card flex max-w-none flex-col p-0 gap-0 sm:max-w-none"
       >
-        <DialogHeader>
-          <DialogTitle>{t("modal.relocateTitle")}</DialogTitle>
-          <DialogDescription>{t("modal.relocateSubtitle")}</DialogDescription>
-        </DialogHeader>
-
-        <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/60 px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <span
-              data-slot="badge-dot"
-              className="size-[5px] shrink-0 rounded-full bg-[#f59e0b]"
-            />
-            <span id="relocate-proj-name" className="truncate font-mono text-xs text-foreground">
-              {project?.name || projectId || "project"}
-            </span>
+        <div className="ks-create-project-form">
+          <div className="ks-modal-header" data-slot="dialog-header">
+            <div className="ks-modal-title-group">
+              <DialogTitle className="ks-modal-title">{t("modal.relocateTitle")}</DialogTitle>
+              <DialogDescription className="ks-modal-subtitle">
+                {t("modal.relocateSubtitle")}
+              </DialogDescription>
+            </div>
+            <button
+              type="button"
+              className="ks-modal-close-btn"
+              title="Close (Esc)"
+              aria-label="Close"
+              disabled={submitting}
+              onClick={handleClose}
+            >
+              <Icon name="close" className="size-3.5" />
+            </button>
           </div>
-          <div className="text-xs leading-relaxed text-muted-foreground">
-            <span>{t("modal.relocateMissingPathLabel")}</span>:{" "}
-            <code id="relocate-proj-missing-path" className="break-all font-mono text-[11px]">
+
+          <div className="ks-relocate-target-well">
+            <div className="ks-relocate-target-head">
+              <span data-slot="badge-dot" className="ks-relocate-target-dot" />
+              <span id="relocate-proj-name" className="ks-relocate-target-name">
+                {project?.name || projectId || "project"}
+              </span>
+            </div>
+            <code id="relocate-proj-missing-path" className="ks-relocate-target-path">
               {project?.root_path || ""}
             </code>
           </div>
-        </div>
 
-        <DialogFooter>
-          <Button
-            id="cancel-relocate-modal-btn"
-            type="button"
-            variant="outline"
-            disabled={submitting}
-            onClick={handleClose}
-          >
-            <span>{t("modal.cancelBtn")}</span>
-          </Button>
-          <Button
-            id="relocate-proj-remove-btn"
-            type="button"
-            variant="destructive"
-            disabled={submitting}
-            onClick={() => {
-              void handleRemoveFromRegistry();
-            }}
-          >
-            <span>{t("modal.relocateRemoveBtn")}</span>
-          </Button>
-          <Button
-            id="relocate-proj-pick-btn"
-            type="button"
-            disabled={submitting}
-            onClick={() => {
-              void handlePickNewDir();
-            }}
-          >
-            <span>{t("modal.relocatePickBtn")}</span>
-          </Button>
-        </DialogFooter>
+          <div className="ks-create-project-footer" data-slot="dialog-footer">
+            <button
+              id="relocate-proj-remove-btn"
+              type="button"
+              className="ks-modal-danger-ghost-btn"
+              disabled={submitting}
+              onClick={() => {
+                void handleRemoveFromRegistry();
+              }}
+            >
+              <span>{t("modal.relocateRemoveBtn")}</span>
+            </button>
+            <div className="ks-create-project-footer-actions">
+              <button
+                id="cancel-relocate-modal-btn"
+                type="button"
+                className="ks-modal-cancel-btn"
+                disabled={submitting}
+                onClick={handleClose}
+              >
+                <span>{t("modal.cancelBtn")}</span>
+              </button>
+              <button
+                id="relocate-proj-pick-btn"
+                type="button"
+                className="ks-modal-submit-btn"
+                disabled={submitting}
+                onClick={() => {
+                  void handlePickNewDir();
+                }}
+              >
+                <span>{t("modal.relocatePickBtn")}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   );

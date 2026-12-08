@@ -231,32 +231,31 @@ export function SettingsMcpIsland({
 
   const content = (
     <>
-      <div className="ks-byok-effective-strip ks-mcp-runtime-strip" id="settings-mcp-runtime-strip">
-        <div className="ks-mcp-runtime-info">
-          <span className="ks-mcp-runtime-title">{t("settings.mcpBuiltinTitle")}</span>
-          <span className="ks-mcp-runtime-desc">{t("settings.mcpBuiltinDesc")}</span>
-        </div>
-        <button
-          type="button"
-          className="ks-btn"
-          id="settings-enter-lightweight-btn"
-          data-ipc="enter_lightweight_mcp_mode"
-          onClick={(ev) => {
-            ev.stopPropagation();
-            handleEnterLightweight();
-          }}
-        >
-          <span>{t("tray.switchToLightweight")}</span>
-        </button>
-      </div>
-
       <div className="ks-settings-group" id="settings-tray-config-group">
         <div className="ks-settings-group-title">{t("settings.trayGroupTitle")}</div>
+
+        <div className="ks-settings-row" id="settings-mcp-runtime-strip">
+          <div className="ks-settings-label-col">
+            <span className="ks-settings-title">{t("settings.mcpBuiltinTitle")}</span>
+            <span className="ks-settings-desc">{t("settings.mcpBuiltinDesc")}</span>
+          </div>
+          <button
+            type="button"
+            className="ks-btn"
+            id="settings-enter-lightweight-btn"
+            data-ipc="enter_lightweight_mcp_mode"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              handleEnterLightweight();
+            }}
+          >
+            <span>{t("tray.switchToLightweight")}</span>
+          </button>
+        </div>
 
         <div className="ks-settings-row">
           <div className="ks-settings-label-col">
             <span className="ks-settings-title">{t("settings.mcpScopeLabel")}</span>
-            <span className="ks-settings-desc">{t("settings.mcpScopeDesc")}</span>
           </div>
           <Select
             value={mcpScope}
@@ -268,7 +267,7 @@ export function SettingsMcpIsland({
               id="settings-mcp-scope-select"
               data-ipc="set_mcp_project_scope"
               aria-label={t("settings.mcpScopeLabel")}
-              className="w-[240px] shrink-0"
+              className="w-[216px] shrink-0"
             >
               <SelectValue>{() => selectedScopeLabel}</SelectValue>
             </SelectTrigger>
@@ -285,7 +284,6 @@ export function SettingsMcpIsland({
         <div className="ks-settings-row">
           <div className="ks-settings-label-col">
             <span className="ks-settings-title">{t("settings.mcpPermissionLabel")}</span>
-            <span className="ks-settings-desc">{t("settings.mcpPermissionDesc")}</span>
           </div>
           <Select
             value={mcpPermission}
@@ -296,7 +294,7 @@ export function SettingsMcpIsland({
             <SelectTrigger
               id="settings-mcp-permission-select"
               aria-label={t("settings.mcpPermissionLabel")}
-              className="w-[240px] shrink-0"
+              className="w-[216px] shrink-0"
             >
               <SelectValue>{() => selectedPermLabel}</SelectValue>
             </SelectTrigger>
@@ -312,8 +310,78 @@ export function SettingsMcpIsland({
 
         <div className="ks-settings-row">
           <div className="ks-settings-label-col">
+            <span className="ks-settings-title">{t("settings.followLabel")}</span>
+          </div>
+          <Select
+            value={followValue}
+            onValueChange={(next) => {
+              if (typeof next === "string") handleFollowChange(next);
+            }}
+          >
+            <SelectTrigger
+              id="settings-follow-select"
+              aria-label={t("settings.followLabel")}
+              className="w-[216px] shrink-0"
+            >
+              <SelectValue>{() => selectedFollowLabel}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="on">{t("settings.followOn")}</SelectItem>
+              <SelectItem value="off">{t("settings.followOff")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="ks-settings-group" id="settings-mcp-connect-group">
+        <div className="ks-settings-group-title">{t("settings.mcpSection")}</div>
+
+        <div className="ks-mcp-grid">
+          {MCP_CLIENT_ROWS.map((row) => {
+            const isWide = row.kind === "prompt" || row.kind === "rules";
+            return (
+              <div
+                key={row.kind}
+                className={`ks-mcp-row${isWide ? " is-wide" : ""}`}
+                title={t(row.hintKey)}
+              >
+                <div className="ks-mcp-row-head">
+                  <span className="ks-mcp-name">
+                    {row.nameKey ? t(row.nameKey) : row.name}
+                  </span>
+                  <span className="ks-mcp-actions">
+                    <button
+                      type="button"
+                      className="ks-btn"
+                      data-copy-mcp={row.kind}
+                      onClick={() => {
+                        void handleCopyMcp(row.kind);
+                      }}
+                    >
+                      <span>{t(row.copyLabelKey)}</span>
+                    </button>
+                  </span>
+                </div>
+                <code
+                  className={row.isBlockCode ? "ks-mcp-code ks-mcp-code-block" : "ks-mcp-code"}
+                  onClick={() => {
+                    void handleCopyMcp(row.kind);
+                  }}
+                >
+                  {resolveMcpCopyText(row.kind, snap)}
+                </code>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="ks-settings-group" id="settings-tray-display-group">
+        <div className="ks-settings-group-title">{t("tray.modeWorkbench")}</div>
+
+        <div className="ks-settings-row">
+          <div className="ks-settings-label-col">
             <span className="ks-settings-title">{t("settings.trayBadgeModeLabel")}</span>
-            <span className="ks-settings-desc">{t("settings.trayBadgeModeDesc")}</span>
           </div>
           <Select
             value={iconStatusMode}
@@ -324,7 +392,7 @@ export function SettingsMcpIsland({
             <SelectTrigger
               id="settings-tray-badge-mode-select"
               aria-label={t("settings.trayBadgeModeLabel")}
-              className="w-[240px] shrink-0"
+              className="w-[216px] shrink-0"
             >
               <SelectValue>{() => selectedBadgeLabel}</SelectValue>
             </SelectTrigger>
@@ -341,7 +409,6 @@ export function SettingsMcpIsland({
         <div className="ks-settings-row">
           <div className="ks-settings-label-col">
             <span className="ks-settings-title">{t("settings.trayMenuStatusLabel")}</span>
-            <span className="ks-settings-desc">{t("settings.trayMenuStatusDesc")}</span>
           </div>
           <Select
             value={menuShowStatus ? "on" : "off"}
@@ -352,73 +419,13 @@ export function SettingsMcpIsland({
             <SelectTrigger
               id="settings-tray-menu-status-select"
               aria-label={t("settings.trayMenuStatusLabel")}
-              className="w-[240px] shrink-0"
+              className="w-[216px] shrink-0"
             >
               <SelectValue>{() => selectedMenuStatusLabel}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="off">{t("settings.trayMenuStatusOff")}</SelectItem>
               <SelectItem value="on">{t("settings.trayMenuStatusOn")}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      <div className="ks-settings-group" id="settings-mcp-connect-group">
-        <div className="ks-settings-group-head">
-          <span className="ks-settings-group-title">{t("settings.mcpSection")}</span>
-          <span className="ks-settings-group-desc">{t("settings.mcpDesc")}</span>
-        </div>
-
-        {MCP_CLIENT_ROWS.map((row) => (
-          <div key={row.kind} className="ks-mcp-row">
-            <div className="ks-mcp-row-head">
-              <div className="ks-mcp-meta">
-                <span className="ks-mcp-name">
-                  {row.nameKey ? t(row.nameKey) : row.name}
-                </span>
-                <span className="ks-mcp-hint">{t(row.hintKey)}</span>
-              </div>
-              <span className="ks-mcp-actions">
-                <button
-                  type="button"
-                  className="ks-btn"
-                  data-copy-mcp={row.kind}
-                  onClick={() => {
-                    void handleCopyMcp(row.kind);
-                  }}
-                >
-                  <span>{t(row.copyLabelKey)}</span>
-                </button>
-              </span>
-            </div>
-            <code className={row.isBlockCode ? "ks-mcp-code ks-mcp-code-block" : "ks-mcp-code"}>
-              {resolveMcpCopyText(row.kind, snap)}
-            </code>
-          </div>
-        ))}
-
-        <div className="ks-settings-row">
-          <div className="ks-settings-label-col">
-            <span className="ks-settings-title">{t("settings.followLabel")}</span>
-            <span className="ks-settings-desc">{t("settings.followDesc")}</span>
-          </div>
-          <Select
-            value={followValue}
-            onValueChange={(next) => {
-              if (typeof next === "string") handleFollowChange(next);
-            }}
-          >
-            <SelectTrigger
-              id="settings-follow-select"
-              aria-label={t("settings.followLabel")}
-              className="w-[140px] shrink-0"
-            >
-              <SelectValue>{() => selectedFollowLabel}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="on">{t("settings.followOn")}</SelectItem>
-              <SelectItem value="off">{t("settings.followOff")}</SelectItem>
             </SelectContent>
           </Select>
         </div>

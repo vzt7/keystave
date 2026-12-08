@@ -116,14 +116,10 @@ export function SettingsModeLibraryIsland({
 
   const content = (
     <>
-      <div className="ks-settings-group-head">
-        <span className="ks-settings-group-title">{t("settings.groupModeLibrary")}</span>
-        <span className="ks-settings-group-desc">{t("modeLib.desc")}</span>
-      </div>
-
-      <div className="ks-theme-action-bar" id="mode-library-action-bar">
+      <div className="ks-settings-group-bar" id="mode-library-action-bar">
         <div className="ks-theme-action-info">
-          <span className="ks-theme-action-label">{t("modeLib.currentLabel")}</span>
+          <span className="ks-settings-group-title">{t("settings.groupModeLibrary")}</span>
+          <span className="ks-theme-action-sep" aria-hidden="true">·</span>
           <span className="ks-theme-action-name" id="mode-current-name">
             {currentModeName}
           </span>

@@ -151,13 +151,13 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
   const effRouteSummary = isByokConfigured
     ? `${friendlyEffProvider} · ${eff.model}${extraCount}`
     : zh
-      ? "内置 AI 对话助手（当前未开启）"
-      : "Built-in AI Chat (Currently Off)";
+      ? "内置模型未开启"
+      : "Built-in Model Off";
   const effUrlSummary = isByokConfigured
     ? eff.base_url
     : zh
-      ? "配置 API Key 或本地 Ollama / LM Studio，直接在「对话」中梳理与追问项目"
-      : "Configure an API key or local Ollama / LM Studio to chat and organize projects directly in Chat";
+      ? "配置 API Key 或本地 Ollama / LM Studio 后即可在对话中使用"
+      : "Add an API key or local Ollama / LM Studio to chat directly";
   const effBadgeText = !isByokConfigured
     ? zh
       ? "未开启"
@@ -366,7 +366,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
       >
         <div className="ks-settings-label-col">
           <span className="ks-settings-title">{t("settings.byokPolicyRowLabel")}</span>
-          <span className="ks-settings-desc">{t("settings.byokPolicyRowDesc")}</span>
         </div>
         <div className="ks-byok-policy-switch">
           <button
@@ -452,6 +451,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
         <div
           className={`ks-byok-inherited-note${pendingRevert ? " is-pending-revert" : ""}`}
           id="byok-inherited-status-note"
+          hidden={!pendingRevert}
         >
           {inheritNoteText}
         </div>
@@ -463,8 +463,11 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
         id="byok-endpoint-editor-card"
         style={{ display: showEditorCard ? "flex" : "none" }}
       >
-        <div className="ks-byok-editor-head">
-          <span className="ks-byok-editor-title" id="byok-editor-scope-title">
+        <div className={`ks-byok-editor-head${isGlobalTab ? " is-compact" : ""}`}>
+          <span
+            className={isGlobalTab ? "ks-sr-only" : "ks-byok-editor-title"}
+            id="byok-editor-scope-title"
+          >
             {editorScopeTitle}
           </span>
           <button
@@ -792,7 +795,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
         <div className="ks-settings-row">
           <div className="ks-settings-label-col">
             <span className="ks-settings-title">{t("settings.agentPermissionLabel")}</span>
-            <span className="ks-settings-desc">{t("settings.agentPermissionDesc")}</span>
           </div>
           <Select
             value={state.agentPermission}
@@ -802,7 +804,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
               void setAgentPermissionLevel(val, opt ? t(opt.labelKey) : val);
             }}
           >
-            <SelectTrigger id="settings-agent-permission-select" className="min-w-[210px]">
+            <SelectTrigger id="settings-agent-permission-select" className="w-[216px] shrink-0">
               <SelectValue>
                 {(() => {
                   const found = AGENT_PERMISSION_OPTIONS.find(

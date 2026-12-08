@@ -106,9 +106,8 @@ export function SettingsPluginsIsland({
 
   const content = (
     <>
-      <div className="ks-settings-group-head" id="plugins-master-strip">
-        <span className="ks-settings-group-title">{t("settings.pluginsTitle")}</span>
-        <span className="ks-settings-group-desc">{t("settings.pluginsDesc")}</span>
+      <div className="ks-settings-group-title" id="plugins-master-strip">
+        {t("settings.pluginsTitle")}
       </div>
 
       <div className="ks-plugins-registry-list" id="settings-plugins-list">

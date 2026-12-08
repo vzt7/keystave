@@ -100,7 +100,6 @@ export function SettingsAppUpdateIsland({
               <span id="settings-update-status-text">{statusText}</span>
             </span>
           </div>
-          <span className="ks-settings-desc">{t("updater.desc")}</span>
         </div>
         <div className="ks-update-actions">
           <button
@@ -119,7 +118,7 @@ export function SettingsAppUpdateIsland({
           </button>
           <button
             type="button"
-            className="ks-modal-primary-btn"
+            className="ks-modal-submit-btn"
             id="settings-install-update-btn"
             hidden={!canInstall}
             disabled={!canInstall}
@@ -135,7 +134,7 @@ export function SettingsAppUpdateIsland({
           </button>
           <button
             type="button"
-            className="ks-modal-primary-btn"
+            className="ks-modal-submit-btn"
             id="settings-restart-update-btn"
             hidden={updateState.phase !== "installed"}
             onClick={() => {

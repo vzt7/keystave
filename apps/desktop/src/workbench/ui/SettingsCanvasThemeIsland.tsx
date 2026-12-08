@@ -226,7 +226,55 @@ export function SettingsCanvasThemeIsland({
 
   const content = (
     <>
-      <div className="ks-settings-group-title">{t("settings.groupCanvasTheme")}</div>
+      <div className="ks-settings-group-bar" id="canvas-theme-action-bar">
+        <div className="ks-theme-action-info">
+          <span className="ks-settings-group-title">{t("settings.groupCanvasTheme")}</span>
+          <span className="ks-theme-action-sep" aria-hidden="true">·</span>
+          <span className="ks-theme-action-name" id="theme-current-name">
+            {getCanvasThemeLabel(active.id)}
+          </span>
+          <span
+            className="ks-theme-mode-badge"
+            id="theme-current-badge"
+            data-mode={currentBadgeMode}
+          >
+            {currentBadgeText}
+          </span>
+        </div>
+        <div className="ks-theme-action-btns">
+          <button
+            type="button"
+            className="ks-btn"
+            id="theme-action-reset-btn"
+            hidden={!activeIsModifiedBuiltin}
+            disabled={s.busy}
+            onClick={() => requestResetModifiedBuiltinTheme()}
+          >
+            <span>{t("themeCustom.restoreDefault")}</span>
+          </button>
+          <button
+            type="button"
+            className="ks-btn"
+            id="theme-action-edit-btn"
+            onClick={handleToggleEdit}
+          >
+            <span id="theme-action-edit-label">
+              {s.panelState === "edit"
+                ? t("themeCustom.closeEditor")
+                : t("themeCustom.editCurrent")}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ks-btn"
+            id="theme-action-new-btn"
+            onClick={handleOpenNew}
+          >
+            <span>{t("themeCustom.newCard")}</span>
+          </button>
+        </div>
+      </div>
+
       <div className="ks-theme-gallery" id="canvas-theme-gallery" role="group" aria-label="Canvas themes">
         {BUILTIN_CARD_ORDER.map((id) => {
           const theme = getCanvasTheme(id);
@@ -299,54 +347,6 @@ export function SettingsCanvasThemeIsland({
             <span className="ks-theme-card-name">{t("themeCustom.newCard")}</span>
           </span>
         </button>
-      </div>
-
-      <div className="ks-theme-action-bar" id="canvas-theme-action-bar">
-        <div className="ks-theme-action-info">
-          <span className="ks-theme-action-label">{t("themeCustom.currentLabel")}</span>
-          <span className="ks-theme-action-name" id="theme-current-name">
-            {getCanvasThemeLabel(active.id)}
-          </span>
-          <span
-            className="ks-theme-mode-badge"
-            id="theme-current-badge"
-            data-mode={currentBadgeMode}
-          >
-            {currentBadgeText}
-          </span>
-        </div>
-        <div className="ks-theme-action-btns">
-          <button
-            type="button"
-            className="ks-btn"
-            id="theme-action-reset-btn"
-            hidden={!activeIsModifiedBuiltin}
-            disabled={s.busy}
-            onClick={() => requestResetModifiedBuiltinTheme()}
-          >
-            <span>{t("themeCustom.restoreDefault")}</span>
-          </button>
-          <button
-            type="button"
-            className="ks-btn"
-            id="theme-action-edit-btn"
-            onClick={handleToggleEdit}
-          >
-            <span id="theme-action-edit-label">
-              {s.panelState === "edit"
-                ? t("themeCustom.closeEditor")
-                : t("themeCustom.editCurrent")}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="ks-btn"
-            id="theme-action-new-btn"
-            onClick={handleOpenNew}
-          >
-            <span>{t("themeCustom.newCard")}</span>
-          </button>
-        </div>
       </div>
 
       <div
@@ -685,7 +685,7 @@ export function SettingsCanvasThemeIsland({
           </button>
           <button
             type="button"
-            className="ks-btn"
+            className="ks-modal-submit-btn"
             id="theme-custom-save"
             disabled={s.busy}
             onClick={() => {

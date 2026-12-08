@@ -337,7 +337,7 @@ export function isLayoutSpacingPreset(value: unknown): value is TerritoryPadding
 export type SidebarTabId = "docs" | "entities" | "mutations" | (string & {});
 export type CanvasDocScopeMode = "project" | "file";
 
-export type SettingsModalTabId = "workspace" | "byok" | "mcp" | "plugins";
+export type SettingsModalTabId = "workspace" | "byok" | "mcp" | "plugins" | "about";
 export type ByokScopeViewId = "global" | "project";
 export type ByokProjectPolicyId = "inherit" | "custom";
 

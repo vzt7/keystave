@@ -181,7 +181,7 @@ export async function restartAppForUpdate(): Promise<void> {
 }
 
 export function openUpdatesSettingsAndCheck(): void {
-  openSettingsModalAtTab("workspace");
+  openSettingsModalAtTab("about");
   document
     .getElementById("settings-app-update-group")
     ?.scrollIntoView({ block: "nearest", behavior: "smooth" });

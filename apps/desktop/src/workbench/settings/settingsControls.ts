@@ -16,7 +16,7 @@ export function wireSettingsModal(): void {
     syncAppUpdateSettingsDom();
     void refreshModeLibrarySettingsUi(true);
     const targetTab = shouldShowRibbonUpdateDot(getAppUpdatePhase())
-      ? "workspace"
+      ? "about"
       : wb.activeSettingsTab;
     openSettingsModalAtTab(targetTab);
   });

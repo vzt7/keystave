@@ -393,17 +393,24 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(settingsDialogMarkup.includes('settings.tabMcp'));
   assert.ok(settingsDialogMarkup.includes('settings.tabByok'));
   assert.ok(settingsDialogMarkup.includes('settings.tabPlugins'));
+  assert.ok(settingsDialogMarkup.includes('settings.tabAbout'));
   assert.ok(
     settingsDialogMarkup.indexOf('id: "workspace"') < settingsDialogMarkup.indexOf('id: "mcp"') &&
-      settingsDialogMarkup.indexOf('id: "mcp"') < settingsDialogMarkup.indexOf('id: "byok"'),
-    "Settings tabs must be ordered: 通用 -> MCP 接入 -> 内置模型 (BYOK)",
+      settingsDialogMarkup.indexOf('id: "mcp"') < settingsDialogMarkup.indexOf('id: "byok"') &&
+      settingsDialogMarkup.indexOf('id: "byok"') < settingsDialogMarkup.indexOf('id: "plugins"') &&
+      settingsDialogMarkup.indexOf('id: "plugins"') < settingsDialogMarkup.indexOf('id: "about"'),
+    "Settings tabs must be ordered: 通用 -> MCP -> 模型 -> 插件 -> 关于",
   );
   assert.ok(
     settingsDialogMarkup.indexOf('data-settings-pane="workspace"') <
       settingsDialogMarkup.indexOf('data-settings-pane="mcp"') &&
       settingsDialogMarkup.indexOf('data-settings-pane="mcp"') <
-        settingsDialogMarkup.indexOf('data-settings-pane="byok"'),
-    "Settings panes must be ordered: workspace -> mcp -> byok (last)",
+        settingsDialogMarkup.indexOf('data-settings-pane="byok"') &&
+      settingsDialogMarkup.indexOf('data-settings-pane="byok"') <
+        settingsDialogMarkup.indexOf('data-settings-pane="plugins"') &&
+      settingsDialogMarkup.indexOf('data-settings-pane="plugins"') <
+        settingsDialogMarkup.indexOf('data-settings-pane="about"'),
+    "Settings panes must be ordered: workspace -> mcp -> byok -> plugins -> about",
   );
   assert.ok(settingsDialogMarkup.includes("data-active-settings-tab={activeTab}"));
   assert.ok(settingsDialogMarkup.includes("data-byok-scope-view={byokScopeTab}"));
@@ -11763,8 +11770,15 @@ test("Slice 3 mode library Settings UI, create-project user library bar, and /mo
     settingsDialogMarkup.indexOf('id="settings-mode-library-group"') >
       settingsDialogMarkup.indexOf('id="settings-canvas-theme-group"') &&
       settingsDialogMarkup.indexOf('id="settings-mode-library-group"') <
-        settingsDialogMarkup.indexOf('id="settings-app-update-group"'),
+        settingsDialogMarkup.indexOf('data-settings-pane="mcp"'),
     "Settings Mode Library must live inside workspace pane cleanly after themes",
+  );
+  assert.ok(
+    settingsDialogMarkup.indexOf('id="settings-app-update-group"') >
+      settingsDialogMarkup.indexOf('data-settings-pane="about"') &&
+      settingsDialogMarkup.indexOf('id="settings-open-onboarding-btn"') >
+        settingsDialogMarkup.indexOf('data-settings-pane="about"'),
+    "Software updater and onboarding entry live inside the About settings pane",
   );
 
   const { AGENT_SLASH_COMMANDS } = await import("./workbench/agent/agentTypes.ts");
@@ -13265,4 +13279,35 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   assert.ok(!pluginCard.includes("border-bottom"), ".ks-plugin-card drops bottom divider lines");
   const byokFoot = settingsCss.match(/\.ks-byok-foot\s*\{([^}]+)\}/)?.[1] ?? "";
   assert.ok(!byokFoot.includes("border-top"), ".ks-byok-foot drops heavy top divider line");
+
+  // 4. Base UI Select / Popover / DropdownMenu use fixed positioning + transition-status styles (zero first-frame relayout flash)
+  const popoverTsx = readFileSync(new URL("./components/ui/popover.tsx", import.meta.url), "utf8");
+  const menuTsx = readFileSync(new URL("./components/ui/dropdown-menu.tsx", import.meta.url), "utf8");
+  assert.ok(selectTsx.includes('align = "start"'), "SelectContent defaults to start alignment to avoid anchor-width jump");
+  for (const [name, src] of [
+    ["select.tsx", selectTsx],
+    ["popover.tsx", popoverTsx],
+    ["dropdown-menu.tsx", menuTsx],
+  ] as const) {
+    assert.ok(src.includes('positionMethod="fixed"'), `${name} locks fixed positioning across measurement passes`);
+    assert.ok(src.includes("data-starting-style:opacity-0"), `${name} animates via Base UI starting-style transitions`);
+    assert.ok(src.includes("data-ending-style:opacity-0"), `${name} animates exit via Base UI ending-style transitions`);
+    assert.ok(!src.includes("data-open:animate-in"), `${name} avoids premature CSS keyframe race before positioning`);
+  }
+
+  // 5. About tab 5-column sliding header + updater routing
+  assert.ok(settingsCss.includes("repeat(5, minmax(78px, 1fr))"), "Settings nav track fits 5 tabs");
+  assert.ok(settingsCss.includes("calc((100% - 6px) / 5)"), "Settings nav slider width matches 5 tabs");
+  assert.ok(
+    settingsCss.includes('#ks-settings-modal[data-active-settings-tab="about"] .ks-settings-nav-slider') &&
+      settingsCss.includes("translate3d(400%, 0, 0)"),
+    "Settings nav slider slides to 5th tab (about)",
+  );
+  const appUpdaterSrc = readFileSync(new URL("./workbench/settings/appUpdater.ts", import.meta.url), "utf8");
+  const settingsControlsSrc = readFileSync(
+    new URL("./workbench/settings/settingsControls.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(appUpdaterSrc.includes('openSettingsModalAtTab("about")'), "Updater routes to About tab");
+  assert.ok(settingsControlsSrc.includes('"about"'), "Ribbon settings button routes to About tab when update dot is active");
 });

@@ -7,6 +7,7 @@ import { hudStore } from "../core/hudStore.ts";
 import { closeAllKsModals, isModalOpen, openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { appUpdateStore, openUpdatesSettingsAndCheck } from "../settings/appUpdater.ts";
 import { resetAppZoomForTest, appZoomStore, APP_ZOOM_STORAGE_KEY } from "../settings/appZoom.ts";
 import { resetByokSyncStateForTest, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
 import { byokSettingsStore, resetByokSettingsStoreForTest } from "../settings/byokSettingsStore.ts";
@@ -100,6 +101,7 @@ beforeEach(() => {
   wb.SNAP = snap;
   hudStore.getState().setSnapshot(snap);
   resetAppZoomForTest();
+  appUpdateStore.getState().reset();
   resetByokSyncStateForTest();
   resetByokSettingsStoreForTest();
   closeAllKsModals();
@@ -114,11 +116,12 @@ afterEach(() => {
   cleanup();
   wb.SNAP = null;
   resetAppZoomForTest();
+  appUpdateStore.getState().reset();
   resetByokSyncStateForTest();
   resetByokSettingsStoreForTest();
 });
 
-test("SettingsDialog opens into #ks-react-portal, switches all 4 tabs, updates workspace prefs, and clears ephemeral BYOK key on close", async () => {
+test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates workspace prefs, and clears ephemeral BYOK key on close", async () => {
   let onboardingOpened = false;
   hooks.openFirstRunOnboarding = () => {
     onboardingOpened = true;
@@ -160,6 +163,36 @@ test("SettingsDialog opens into #ks-react-portal, switches all 4 tabs, updates w
   fireEvent.click(document.querySelector('[data-settings-tab="plugins"]')!);
   expect(modal?.getAttribute("data-active-settings-tab")).toBe("plugins");
   expect(document.getElementById("settings-plugins-section")?.hidden).toBe(false);
+
+  // Switch to About tab and verify updater + onboarding + update indicator dot live there
+  expect(document.getElementById("settings-about-update-dot")).toBeNull();
+  act(() => {
+    appUpdateStore.getState().setState({
+      ...appUpdateStore.getState().state,
+      phase: "available",
+      targetVersion: "0.2.0",
+    });
+  });
+  expect(document.getElementById("settings-about-update-dot")?.getAttribute("data-update-tone")).toBe(
+    "available",
+  );
+  act(() => {
+    appUpdateStore.getState().setState({
+      ...appUpdateStore.getState().state,
+      phase: "installed",
+      targetVersion: "0.2.0",
+    });
+  });
+  expect(document.getElementById("settings-about-update-dot")?.getAttribute("data-update-tone")).toBe(
+    "installed",
+  );
+
+  fireEvent.click(document.querySelector('[data-settings-tab="about"]')!);
+  expect(modal?.getAttribute("data-active-settings-tab")).toBe("about");
+  const aboutPane = document.getElementById("settings-about-pane");
+  expect(aboutPane?.hidden).toBe(false);
+  expect(aboutPane?.contains(document.getElementById("settings-app-update-group"))).toBe(true);
+  expect(aboutPane?.contains(document.getElementById("settings-open-onboarding-btn"))).toBe(true);
 
   // Return to workspace tab and update Interface Zoom via stepper buttons, preset Select, and Reset button
   fireEvent.click(document.querySelector('[data-settings-tab="workspace"]')!);
@@ -240,13 +273,21 @@ test("SettingsDialog opens into #ks-react-portal, switches all 4 tabs, updates w
   fireEvent.click(document.getElementById("cancel-action-confirm-modal-btn")!);
   expect(dialogStore.getState().settings.open).toBe(true);
 
-  // Clicking "Open Onboarding" closes SettingsDialog, clears ephemeral BYOK key, and triggers onboarding hook
+  // Switch to About tab and click "Open Onboarding" -> closes SettingsDialog, clears ephemeral BYOK key, and triggers onboarding hook
+  fireEvent.click(document.querySelector('[data-settings-tab="about"]')!);
   fireEvent.click(document.getElementById("settings-open-onboarding-btn")!);
   expect(dialogStore.getState().settings.open).toBe(false);
   expect(byokSettingsStore.getState().apiKey).toBe("");
   expect(onboardingOpened).toBe(true);
 
-  // Reopen and close via closeSettingsModal()
+  // openUpdatesSettingsAndCheck() opens Settings directly on the About tab
+  act(() => {
+    openUpdatesSettingsAndCheck();
+  });
+  expect(dialogStore.getState().settings.open).toBe(true);
+  expect(dialogStore.getState().settings.activeTab).toBe("about");
+
+  // Reopen on MCP and close via closeSettingsModal()
   act(() => {
     openSettingsModalAtTab("mcp");
   });

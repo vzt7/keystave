@@ -43,5 +43,5 @@ Implementation: `desktop_shell.rs`, [`tray_menu.rs`](../../apps/desktop/src-taur
    - `切换为轻量模式 (释放桌面)` ⇄ `唤起桌面工作台`
    - `托管项目` submenu: `全部项目` (`mcp_project_scope = "all"`, default) or one pinned `<project_id>`, persisted in `~/.keystave/tray-config.json` and honored by both the desktop host and `keystave mcp`.
    - `复制 MCP 接入配置`: copies `mcpServers` JSON containing both the stdio command for this binary (`mcp_vault_path`) and the loopback HTTP endpoint with its bearer header (in-HUD onboarding buttons emit plain `keystave mcp` via `buildMcpClientSnippet`).
-   - `打开设置...` (wakes if needed and opens Settings › MCP), `检查更新...` (wakes if needed, opens Settings › General `#settings-app-update-group`, and runs `app_update_check`), and `退出 Keystave` (`app.exit(0)`).
+   - `打开设置...` (wakes if needed and opens Settings › MCP), `检查更新...` (wakes if needed, opens Settings › About `#settings-app-update-group`, and runs `app_update_check`), and `退出 Keystave` (`app.exit(0)`).
    - Optional tray status (`configure_system_tray_display` in `tray-config.json`): `tray_icon_status_mode` (`none` default, or `mode` / `mcp_calls` / `stale_nodes` / `project`) and `tray_menu_show_status` (`false` default).

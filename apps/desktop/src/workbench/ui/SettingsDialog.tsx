@@ -26,6 +26,8 @@ import type {
   TerritoryPaddingMode,
 } from "../core/types.ts";
 import { applyLanguage } from "../language.ts";
+import { shouldShowRibbonUpdateDot } from "../settings/appUpdateModel.ts";
+import { appUpdateStore } from "../settings/appUpdater.ts";
 import {
   APP_ZOOM_DEFAULT,
   APP_ZOOM_MAX,
@@ -74,6 +76,7 @@ const SETTINGS_TABS: ReadonlyArray<{ id: SettingsModalTabId; labelKey: string }>
   { id: "mcp", labelKey: "settings.tabMcp" },
   { id: "byok", labelKey: "settings.tabByok" },
   { id: "plugins", labelKey: "settings.tabPlugins" },
+  { id: "about", labelKey: "settings.tabAbout" },
 ];
 
 function TabIcon({ id }: { id: SettingsModalTabId }) {
@@ -145,10 +148,27 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
       </svg>
     );
   }
+  if (id === "plugins") {
+    return (
+      <svg
+        className="ks-svg-icon mgc-icon"
+        data-mgc="mgc_sparkles_line"
+        width="13"
+        height="13"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z" />
+      </svg>
+    );
+  }
   return (
     <svg
-      className="ks-svg-icon mgc-icon"
-      data-mgc="mgc_sparkles_line"
+      className="ks-svg-icon"
       width="13"
       height="13"
       viewBox="0 0 24 24"
@@ -158,7 +178,9 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z" />
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
     </svg>
   );
 }
@@ -169,6 +191,8 @@ export function SettingsDialog() {
   const appZoom = useStore(appZoomStore, (s) => s.factor);
   const actionConfirmOpen = useStore(dialogStore, (s) => s.actionConfirm.isOpen);
   const byokScopeTab = useStore(byokSettingsStore, (s) => s.scopeTab);
+  const updatePhase = useStore(appUpdateStore, (s) => s.state.phase);
+  const showUpdateDot = shouldShowRibbonUpdateDot(updatePhase);
   // Subscribe to plugin registry updates so plugin `canvas.layout` algorithms refresh automatically.
   useStore(pluginsSettingsStore, (s) => s.revision);
 
@@ -271,7 +295,7 @@ export function SettingsDialog() {
             </DialogDescription>
           </div>
 
-          {/* Unified Top-Level 4-Tab Segmented Navigation (通用 -> MCP 接入 -> 内置模型 -> 插件扩展) */}
+          {/* Unified Top-Level 5-Tab Segmented Navigation (通用 -> MCP -> 模型 -> 插件 -> 关于) */}
           <div
             className="ks-settings-nav"
             data-slot="tabs-list"
@@ -293,6 +317,14 @@ export function SettingsDialog() {
                 >
                   <TabIcon id={tab.id} />
                   <span>{t(tab.labelKey)}</span>
+                  {tab.id === "about" && showUpdateDot ? (
+                    <span
+                      className="ks-settings-nav-dot"
+                      id="settings-about-update-dot"
+                      data-update-tone={updatePhase === "installed" ? "installed" : "available"}
+                      aria-hidden="true"
+                    />
+                  ) : null}
                 </button>
               ))}
             </div>
@@ -426,19 +458,6 @@ export function SettingsDialog() {
                   </button>
                 </div>
               </div>
-              <div className="ks-settings-row">
-                <div className="ks-settings-label-col">
-                  <span className="ks-settings-title">{t("settings.onboardingLabel")}</span>
-                </div>
-                <button
-                  type="button"
-                  className="ks-btn"
-                  id="settings-open-onboarding-btn"
-                  onClick={handleOpenOnboarding}
-                >
-                  <span>{t("settings.onboardingBtn")}</span>
-                </button>
-              </div>
             </div>
 
             <div className="ks-settings-group">
@@ -506,10 +525,6 @@ export function SettingsDialog() {
             <div className="ks-settings-group" id="settings-mode-library-group">
               <SettingsModeLibraryIsland inline />
             </div>
-
-            <div className="ks-settings-group" id="settings-app-update-group">
-              <SettingsAppUpdateIsland inline />
-            </div>
           </div>
 
           {/* Pane 2: External Agent Integrations (MCP - Recommended) */}
@@ -546,6 +561,53 @@ export function SettingsDialog() {
             hidden={activeTab !== "plugins"}
           >
             <SettingsPluginsIsland inline />
+          </div>
+
+          {/* Pane 5: About Keystave, signed updates & local storage posture */}
+          <div
+            className="ks-settings-pane"
+            id="settings-about-pane"
+            data-slot="tabs-content"
+            data-settings-pane="about"
+            hidden={activeTab !== "about"}
+          >
+            <div className="ks-about-hero">
+              <Icon name="brandWordmark" className="ks-about-wordmark" />
+              <span className="ks-about-tagline">{t("settings.aboutTagline")}</span>
+            </div>
+
+            <div className="ks-settings-group" id="settings-app-update-group">
+              <SettingsAppUpdateIsland inline />
+            </div>
+
+            <div className="ks-settings-group" id="settings-about-meta-group">
+              <div className="ks-settings-group-title">{t("settings.aboutWorkspaceGroup")}</div>
+              <div className="ks-settings-row">
+                <div className="ks-settings-label-col">
+                  <span className="ks-settings-title">{t("settings.onboardingLabel")}</span>
+                </div>
+                <button
+                  type="button"
+                  className="ks-btn"
+                  id="settings-open-onboarding-btn"
+                  onClick={handleOpenOnboarding}
+                >
+                  <span>{t("settings.onboardingBtn")}</span>
+                </button>
+              </div>
+              <div className="ks-settings-row">
+                <div className="ks-settings-label-col">
+                  <span className="ks-settings-title">{t("settings.aboutConfigPathLabel")}</span>
+                </div>
+                <code className="ks-about-meta-val">~/.keystave/config.toml</code>
+              </div>
+              <div className="ks-settings-row">
+                <div className="ks-settings-label-col">
+                  <span className="ks-settings-title">{t("settings.aboutDataModelLabel")}</span>
+                </div>
+                <span className="ks-about-meta-val">{t("settings.aboutDataModelValue")}</span>
+              </div>
+            </div>
           </div>
         </div>
       </DialogContent>

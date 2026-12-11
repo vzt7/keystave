@@ -97,12 +97,15 @@ pnpm --filter @keystave/desktop run build
 pnpm --filter @keystave/desktop typecheck
 pnpm --filter @keystave/desktop test
 
-# Rust workspace & full-stack Agentic E2E
+# Rust workspace (T0) & deterministic full-stack Agentic E2E (T1)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
 pnpm --filter @keystave/desktop run test:agentic
+
+# Local opt-in live LLM evaluation (T3; reads .env / shell env, never run in CI)
+pnpm --filter @keystave/desktop run eval:agent
 ```
 
 | Gate | Entry file | Holds |
@@ -110,12 +113,22 @@ pnpm --filter @keystave/desktop run test:agentic
 | **Docs & Release Hygiene** | [`scripts/check-docs.py`](scripts/check-docs.py), [`scripts/check-version.py`](scripts/check-version.py), [`scripts/build-updater-manifest.py`](scripts/build-updater-manifest.py) | §3.1; single-source SemVer in root `Cargo.toml` (versionless JSON manifests); updater manifest builder self-test |
 | **Datasets Corpus** | [`datasets_corpus.rs`](crates/keystave-core/tests/datasets_corpus.rs) | Every fixture in `tests/datasets/manifest.json`: lossless round-trip, `keystave rebuild` determinism, bi-temporal slice, cross-case `stale` cascade & undo |
 | **M1 Storage & Recall** | [`m1_acceptance.rs`](crates/keystave-core/tests/m1_acceptance.rs) | Byte-exact `.md` round-trip after `upsert` + `undo`; single-file sync `<5ms`; 1,000-node recall `<3ms`; deterministic `keystave rebuild` |
-| **MCP E2E** | [`mcp_e2e.rs`](crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](crates/ks/tests/agentic_mcp_e2e.rs) | `keystave mcp` over stdio (and `POST /api/mcp` in `mcp_http.rs`) for every tool, multi-turn discovery, `confirm_writes` elicitation & cross-project recall |
-| **Agentic E2E** | [`agenticE2e.test.ts`](tests/agentic-e2e/agenticE2e.test.ts) | Full-stack `KeystavePiAgentRuntime` + `agent_ipc_stdio`: Mode A deterministic OpenAI/Anthropic SSE loop (CI & local) + Mode B env-configured live LLM eval (local opt-in) |
+| **MCP E2E (T0)** | [`mcp_e2e.rs`](crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](crates/ks/tests/agentic_mcp_e2e.rs) | `keystave mcp` over stdio (and `POST /api/mcp` in `mcp_http.rs`) for every tool, multi-turn discovery, `confirm_writes` elicitation & cross-project recall |
+| **Agentic E2E (T1)** | [`deterministic.test.ts`](tests/agentic-e2e/deterministic.test.ts) | Deterministic full-stack `KeystavePiAgentRuntime` + `agent_ipc_stdio` over local mock OpenAI/Anthropic SSE (CI & local; zero `.env`/network) |
+| **Agentic Live Eval (T3)** | [`liveEval.test.ts`](tests/agentic-e2e/liveEval.test.ts) | Env-configured live LLM prompt/tool-schema grading (`pnpm eval:agent`; local opt-in only, never in CI) |
 | **M2 Bi-Temporal & Modes** | [`m2_acceptance.rs`](crates/keystave-core/tests/m2_acceptance.rs) | Non-destructive `falsified` and downstream `stale`; `as_of_time` accuracy; 500-node layout `<3ms` |
 | **M3 Workbench** | [`m3_acceptance.rs`](crates/keystave-renderer/tests/m3_acceptance.rs) | 300 nodes + 500 edges host scene step `<8.3ms`; live growth `<100ms`; theme switch `<16ms`; no GPU crate, starts without a GPU (gate 4). Does not measure the webview canvas |
 | **Desktop & HUD** | [`lib.rs`](apps/desktop/src-tauri/src/lib.rs) tests, [`workbench.test.ts`](apps/desktop/src/workbench.test.ts), [`reactHouseRules.test.ts`](apps/desktop/src/reactHouseRules.test.ts), `src/**/*.test.tsx` (Vitest) | IPC coverage, HUD DOM invariants against `index.html`, React house rules, component markup |
 | **Canvas Performance** | [`canvasPerf.test.ts`](apps/desktop/src/workbench/canvas/canvasPerf.test.ts) | The performance rules in [`canvas-engine.md`](docs/modules/canvas-engine.md); measured `stress-10k` at 60fps |
+
+### E2E Tiers (`T0`–`T3`)
+
+| Tier | Scope | Command | When to run |
+| :--- | :--- | :--- | :--- |
+| **T0** | Headless Rust core, CLI & MCP E2E (`datasets_corpus.rs`, `m1_acceptance.rs`, `m2_acceptance.rs`, `m3_acceptance.rs`, `mcp_e2e.rs`, `agentic_mcp_e2e.rs`) | `cargo test --workspace` | Every backend change, commit & CI |
+| **T1** | Deterministic full-stack TS↔Rust Agentic E2E ([`deterministic.test.ts`](tests/agentic-e2e/deterministic.test.ts) + [`harness.ts`](tests/agentic-e2e/harness.ts), local mock SSE) | `pnpm test:agentic` | Every agent/tool/IPC change, PR & CI |
+| **T2** | Real desktop window smoke (WebGL2/SDF canvas, real WebView `ipc://` & `byok_proxy_stream`, tray, shortcuts, packaged app) | Manual smoke (`pnpm dev` / `pnpm tauri:build`) | Canvas/shell changes & pre-release (local manual) |
+| **T3** | Live LLM behavioral eval ([`liveEval.test.ts`](tests/agentic-e2e/liveEval.test.ts), reads `.env` / shell env / local Ollama) | `pnpm eval:agent` | System-prompt / tool-schema changes & pre-release (local opt-in, never CI) |
 
 ### Mock data
 

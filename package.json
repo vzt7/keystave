@@ -18,6 +18,7 @@
     "tauri:build": "pnpm --filter @keystave/desktop tauri build",
     "typecheck": "pnpm --filter @keystave/desktop typecheck",
     "test": "pnpm --filter @keystave/desktop test",
-    "test:agentic": "pnpm --filter @keystave/desktop run test:agentic"
+    "test:agentic": "pnpm --filter @keystave/desktop run test:agentic",
+    "eval:agent": "pnpm --filter @keystave/desktop run eval:agent"
   }
 }

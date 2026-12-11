@@ -125,9 +125,7 @@ jobs:
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
-      - name: Build headless IPC bridge & run deterministic Agentic E2E (Mode A)
-        env:
-          KEYSTAVE_E2E_MODE: deterministic
+      - name: Build headless IPC bridge & run T1 deterministic Agentic E2E
         run: |
           cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
           pnpm --filter @keystave/desktop run test:agentic

@@ -2,7 +2,7 @@ schema: 1
 id: "research_inquiry"
 extends: "_core"
 name:
-  zh: "抽丝剥茧 · 深度背调与求真"
+  zh: "抽丝剥茧：深度背调与求真"
   en: "Deep Investigation & Due Diligence"
 description:
   zh: "如侦探般做深度调查与求真（寻医问药、背调尽调、复杂事件查清真相），用一手线索排雷证伪。"

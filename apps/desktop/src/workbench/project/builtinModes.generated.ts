@@ -7,8 +7,8 @@ export const BUILTIN_MODE_SCHEMAS: readonly ModeSchemaManifest[] = [
     "schema": 1,
     "id": "universal_core",
     "name": {
-      "zh": "全维通用 · 个人万象记录",
-      "en": "Universal Core · Personal Vault"
+      "zh": "全维通用：个人万象记录",
+      "en": "Universal Core: Personal Vault"
     },
     "description": {
       "zh": "不设限的个人万象主库，记录生活中遇到的任何事件、思考、目标与决定，沉淀长期准则。",
@@ -274,8 +274,8 @@ export const BUILTIN_MODE_SCHEMAS: readonly ModeSchemaManifest[] = [
     "schema": 1,
     "id": "decision_os",
     "name": {
-      "zh": "知行破局 · 习惯与心智重塑",
-      "en": "Decision OS · Life & Self Mastery"
+      "zh": "知行破局：习惯与心智重塑",
+      "en": "Decision OS: Life & Self Mastery"
     },
     "description": {
       "zh": "重大抉择复盘、情绪与心智盲区觉察、最小实验破局与人生心法内化。",
@@ -538,7 +538,7 @@ export const BUILTIN_MODE_SCHEMAS: readonly ModeSchemaManifest[] = [
     "schema": 1,
     "id": "venture_decision",
     "name": {
-      "zh": "筹划博弈 · 商业与财富操盘",
+      "zh": "筹划博弈：商业与财富操盘",
       "en": "Venture & Capital Strategy"
     },
     "description": {
@@ -803,7 +803,7 @@ export const BUILTIN_MODE_SCHEMAS: readonly ModeSchemaManifest[] = [
     "schema": 1,
     "id": "research_inquiry",
     "name": {
-      "zh": "抽丝剥茧 · 深度背调与求真",
+      "zh": "抽丝剥茧：深度背调与求真",
       "en": "Deep Investigation & Due Diligence"
     },
     "description": {
@@ -1064,7 +1064,7 @@ export const BUILTIN_MODE_SCHEMAS: readonly ModeSchemaManifest[] = [
     "schema": 1,
     "id": "knowledge_inquiry",
     "name": {
-      "zh": "格物致知 · 读书与思想碰撞",
+      "zh": "格物致知：读书与思想碰撞",
       "en": "Reading & Philosophical Inquiry"
     },
     "description": {
@@ -1315,8 +1315,8 @@ export const BUILTIN_MODE_SCHEMAS: readonly ModeSchemaManifest[] = [
     "schema": 1,
     "id": "narrative_engine",
     "name": {
-      "zh": "造物叙事 · 故事与世界观构建",
-      "en": "Narrative Engine · Story & Worldbuilding"
+      "zh": "造物叙事：故事与世界观构建",
+      "en": "Narrative Engine: Story & Worldbuilding"
     },
     "description": {
       "zh": "编织小说传记与多线剧本大纲，追踪人物动机、伏笔回收与平行结局推演。",
@@ -1587,8 +1587,8 @@ export const BUILTIN_MODE_SCHEMAS: readonly ModeSchemaManifest[] = [
     "schema": 1,
     "id": "adr_architect",
     "name": {
-      "zh": "系统架构 · 决策与排障复盘",
-      "en": "System Architecture · ADR & Root-Cause"
+      "zh": "系统架构：决策与排障复盘",
+      "en": "System Architecture: ADR & Root-Cause"
     },
     "description": {
       "zh": "梳理系统架构选型（ADR）、线上故障根因排查（RCA）与性能演进；当压测或故障推翻早期假设时，自动预警下游决议。",

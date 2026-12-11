@@ -2,7 +2,7 @@ schema: 1
 id: "knowledge_inquiry"
 extends: "_core"
 name:
-  zh: "格物致知 · 读书与思想碰撞"
+  zh: "格物致知：读书与思想碰撞"
   en: "Reading & Philosophical Inquiry"
 description:
   zh: "连接阅读摘录与人生见闻，记录跨书思辨、旧知证伪迭代与个人底层通识。"

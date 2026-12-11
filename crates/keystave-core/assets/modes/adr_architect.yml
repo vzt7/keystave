@@ -2,8 +2,8 @@ schema: 1
 id: "adr_architect"
 extends: "_core"
 name:
-  zh: "系统架构 · 决策与排障复盘"
-  en: "System Architecture · ADR & Root-Cause"
+  zh: "系统架构：决策与排障复盘"
+  en: "System Architecture: ADR & Root-Cause"
 description:
   zh: "梳理系统架构选型（ADR）、线上故障根因排查（RCA）与性能演进；当压测或故障推翻早期假设时，自动预警下游决议。"
   en: "Track architectural decisions (ADRs), benchmarks, and incident root-cause analysis with stale cascades."

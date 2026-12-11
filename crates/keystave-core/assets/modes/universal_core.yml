@@ -2,8 +2,8 @@ schema: 1
 id: "universal_core"
 extends: "_core"
 name:
-  zh: "全维通用 · 个人万象记录"
-  en: "Universal Core · Personal Vault"
+  zh: "全维通用：个人万象记录"
+  en: "Universal Core: Personal Vault"
 description:
   zh: "不设限的个人万象主库，记录生活中遇到的任何事件、思考、目标与决定，沉淀长期准则。"
   en: "All-purpose personal vault for events, reflections, goals, decisions, outcomes, and principles."

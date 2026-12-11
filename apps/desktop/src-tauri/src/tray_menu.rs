@@ -83,12 +83,12 @@ impl TrayMenuModel {
 
         let status_header = tray_menu_show_status.then(|| {
             let mode_line = if desktop_mounted {
-                format!("Keystave · 桌面模式 (MCP 调用 {mcp_calls} 次)")
+                format!("Keystave 桌面模式（MCP 调用 {mcp_calls} 次）")
             } else {
-                format!("Keystave · 轻量模式 (桌面已释放 · MCP 调用 {mcp_calls} 次)")
+                format!("Keystave 轻量模式（桌面已释放，MCP 调用 {mcp_calls} 次）")
             };
             let metrics_line =
-                format!("托管: {scope_display_label} · {active_cnt} 有效 / {stale_cnt} 待重验");
+                format!("托管：{scope_display_label}，{active_cnt} 有效 / {stale_cnt} 待重验");
             (mode_line, metrics_line)
         });
 
@@ -107,7 +107,7 @@ impl TrayMenuModel {
 
         let title = match tray_icon_status_mode {
             "mode" => Some(if desktop_mounted { "桌面" } else { "MCP" }.to_string()),
-            "mcp_calls" => Some(format!("MCP·{mcp_calls}")),
+            "mcp_calls" => Some(format!("MCP {mcp_calls}")),
             "stale_nodes" => Some(if stale_cnt > 0 {
                 format!("!{stale_cnt}")
             } else {
@@ -181,7 +181,7 @@ impl TrayMenuModel {
         project_submenu.append(&CheckMenuItem::with_id(
             app,
             "tray_scope:all",
-            "全部项目 (默认 · 允许 Agent 自主选择)",
+            "全部项目（默认，允许 Agent 自主选择）",
             true,
             self.scope_all_checked,
             None::<&str>,

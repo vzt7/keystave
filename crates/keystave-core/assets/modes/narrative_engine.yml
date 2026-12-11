@@ -2,8 +2,8 @@ schema: 1
 id: "narrative_engine"
 extends: "_core"
 name:
-  zh: "造物叙事 · 故事与世界观构建"
-  en: "Narrative Engine · Story & Worldbuilding"
+  zh: "造物叙事：故事与世界观构建"
+  en: "Narrative Engine: Story & Worldbuilding"
 description:
   zh: "编织小说传记与多线剧本大纲，追踪人物动机、伏笔回收与平行结局推演。"
   en: "Weave multi-thread stories and world lore, tracking character motives, foreshadowing, and payoffs."

@@ -2,7 +2,7 @@ schema: 1
 id: "venture_decision"
 extends: "_core"
 name:
-  zh: "筹划博弈 · 商业与财富操盘"
+  zh: "筹划博弈：商业与财富操盘"
   en: "Venture & Capital Strategy"
 description:
   zh: "专为创业立项、商业谈判、资产配置与重大利益博弈设计，盯住局势筹码、变数与止损纪律。"

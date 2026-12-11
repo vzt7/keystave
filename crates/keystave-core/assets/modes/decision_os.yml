@@ -2,8 +2,8 @@ schema: 1
 id: "decision_os"
 extends: "_core"
 name:
-  zh: "知行破局 · 习惯与心智重塑"
-  en: "Decision OS · Life & Self Mastery"
+  zh: "知行破局：习惯与心智重塑"
+  en: "Decision OS: Life & Self Mastery"
 description:
   zh: "重大抉择复盘、情绪与心智盲区觉察、最小实验破局与人生心法内化。"
   en: "Major decision reviews, blind-spot awareness, minimal experiments, and personal principles."

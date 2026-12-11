@@ -265,11 +265,7 @@ impl StructurerRouter {
                 (evidence_kind.clone(), false)
             };
 
-            let prefix: String = kind
-                .chars()
-                .find(|c| c.is_ascii_alphanumeric())
-                .map(|c| c.to_ascii_lowercase().to_string())
-                .unwrap_or_else(|| "n".to_string());
+            let prefix = mode_schema.resolve_kind(&kind).class.id_prefix();
             let node_id = format!("{prefix}-auto-{:02}", idx + 1);
 
             let causes = if let Some(ref prev) = prev_node_id {

@@ -111,6 +111,7 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       project_id: wb.SNAP?.active_project_id ?? "default",
       project_name: activeProj?.name ?? "Keystave Vault",
       project_mode: activeProj?.mode ?? "decision_os",
+      active_mode_schema: wb.SNAP?.active_mode_schema ?? null,
       active_file_path: wb.SNAP?.active_file_path ?? "cases/index.md",
       active_branch_id: ctxBranch,
       scrubber_timestamp: ctxSlice,

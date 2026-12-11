@@ -71,10 +71,28 @@ test("upsert on main writes structured nodes into the open case", async () => {
   const sent = calls[0].args;
   assert.equal(calls[0].tool, "keystave_upsert");
   assert.equal(sent.case_id, "w");
-  assert.match(sent.nodes[0].id, /^n-[0-9a-z]+$/);
+  assert.equal(sent.nodes[0].id, "c-101");
   assert.deepEqual(sent.nodes[0].supports, ["d-401"]);
   assert.equal(result.details.kind, "write_diff");
   assert.equal(result.details.mutationId, "mut-1");
+});
+
+test("upsert assigns semantic sequential IDs for Chinese mode kinds instead of falling back to #n-xxx", async () => {
+  const { calls, deps } = fakeHost(
+    { project_mode: "adr_architect" },
+    { keystave_upsert: { file_path: "cases/w.md", mutation_id: "mut-zh-1" } },
+  );
+  await hostUpsert(deps, {
+    nodes: [
+      { kind: "现象", content: "数据库连接池打满" },
+      { kind: "根因", content: "重试风暴放大连接占用" },
+      { kind: "决议", content: "引入指数退避与熔断" },
+      { kind: "自定义词", content: "未归类自定义记录" },
+    ],
+  });
+  const ids = calls[0].args.nodes.map((n: { id: string }) => n.id);
+  // `f-102` is already taken in `view()`, so evidence starts at `f-101`
+  assert.deepEqual(ids, ["f-101", "c-101", "d-101", "n-101"]);
 });
 
 test("on a what-if branch upsert writes sandbox steps and never mainline Markdown", async () => {

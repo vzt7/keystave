@@ -118,6 +118,21 @@ impl NodeClass {
         }
     }
 
+    /// Canonical ASCII ID prefix used when auto-generating `#<prefix>-...` node IDs.
+    pub const fn id_prefix(&self) -> &'static str {
+        match self {
+            NodeClass::Evidence => "f",
+            NodeClass::Claim => "c",
+            NodeClass::Question => "q",
+            NodeClass::Option => "o",
+            NodeClass::Decision => "d",
+            NodeClass::Outcome => "r",
+            NodeClass::Goal => "g",
+            NodeClass::Principle => "p",
+            NodeClass::Unclassified => "n",
+        }
+    }
+
     pub const fn default_mesh_shape(&self) -> &'static str {
         match self {
             NodeClass::Evidence => "fact_ashlar",
@@ -1683,5 +1698,19 @@ kinds:
         assert!(ModeSchema::list_user_library_modes_in_home(home)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn semantic_id_prefix_resolves_chinese_mode_kinds_deterministically() {
+        let adr = ModeSchema::builtin("adr_architect").unwrap();
+        assert_eq!(adr.resolve_kind("现象").class.id_prefix(), "f");
+        assert_eq!(adr.resolve_kind("根因").class.id_prefix(), "c");
+        assert_eq!(adr.resolve_kind("排查").class.id_prefix(), "q");
+        assert_eq!(adr.resolve_kind("权宜").class.id_prefix(), "o");
+        assert_eq!(adr.resolve_kind("决议").class.id_prefix(), "d");
+        assert_eq!(adr.resolve_kind("修复").class.id_prefix(), "r");
+        assert_eq!(adr.resolve_kind("SLO").class.id_prefix(), "g");
+        assert_eq!(adr.resolve_kind("红线").class.id_prefix(), "p");
+        assert_eq!(adr.resolve_kind("未声明自定义词").class.id_prefix(), "n");
     }
 }

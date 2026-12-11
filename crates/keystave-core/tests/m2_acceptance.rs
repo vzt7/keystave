@@ -687,8 +687,8 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
         "expected f-auto-01 with recorded date:\n{offline_md}"
     );
     assert!(
-        offline_md.contains("#i-auto-02 @2026-10-15 @老张") && offline_md.contains(&recorded),
-        "expected i-auto-02 with recorded date:\n{offline_md}"
+        offline_md.contains("#c-auto-02 @2026-10-15 @老张") && offline_md.contains(&recorded),
+        "expected c-auto-02 with recorded date:\n{offline_md}"
     );
     assert!(
         offline_md.contains("#d-auto-03 @2026-10-15 @老张") && offline_md.contains(&recorded),

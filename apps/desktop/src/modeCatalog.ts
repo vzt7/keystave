@@ -49,6 +49,19 @@ export const DEFAULT_CLASS_LABELS: Readonly<Record<NodeClass, { readonly zh: str
   unclassified: { zh: "未归类", en: "Unclassified" },
 };
 
+/** Mirrors `NodeClass::id_prefix` in `crates/keystave-core/src/mode.rs`. */
+export const DEFAULT_CLASS_ID_PREFIXES: Readonly<Record<NodeClass, string>> = {
+  evidence: "f",
+  claim: "c",
+  question: "q",
+  option: "o",
+  decision: "d",
+  outcome: "r",
+  goal: "g",
+  principle: "p",
+  unclassified: "n",
+};
+
 const CORE_BASE_KEYS = new Set([
   "fact",
   "note",
@@ -293,6 +306,18 @@ export function resolveNodeKindLabel(
     return clean;
   }
   return lang === "en" ? formatRawAsciiTag(clean) : clean.toUpperCase();
+}
+
+/**
+ * Resolves the canonical ASCII node-ID prefix (`f`/`c`/`q`/`o`/`d`/`r`/`g`/`p`/`n`) for a kind tag
+ * using the active mode schema's semantic `NodeClass`, matching `NodeClass::id_prefix` in Rust.
+ */
+export function resolveNodeIdPrefix(
+  rawKind: string,
+  schemaOrModeId?: ModeSchemaManifest | string | null,
+): string {
+  const resolved = resolveKindFromModeSchema(rawKind, schemaOrModeId);
+  return DEFAULT_CLASS_ID_PREFIXES[resolved.class] ?? "n";
 }
 
 /** Lists completion tags for `- [` in the active mode: mode-defined kinds first, then standard classes. */

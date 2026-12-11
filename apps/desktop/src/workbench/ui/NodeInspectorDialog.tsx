@@ -28,7 +28,7 @@ import {
   resolveEntityAvatarChoice,
 } from "../../entityAvatar.ts";
 import { localDateString } from "../../lib/localDate.ts";
-import { listModeCompletionKinds } from "../../modeCatalog.ts";
+import { listModeCompletionKinds, resolveNodeIdPrefix } from "../../modeCatalog.ts";
 import { collectNodeCardEntities } from "../canvas/detailCard/detailCardModel.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
@@ -87,7 +87,9 @@ function parseInspectorEntitiesText(raw: string): string[] {
 }
 
 function suggestNodeId(kind: string, snap: RuntimeSnapshot | null): string {
-  const prefix = (kind || "n").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 2) || "n";
+  const activeMode =
+    snap?.projects?.find((p) => p.project_id === snap?.active_project_id)?.mode ?? "decision_os";
+  const prefix = resolveNodeIdPrefix(kind, snap?.active_mode_schema ?? activeMode);
   const taken = new Set((snap?.scene.nodes ?? []).map((n) => cleanId(n.node_id)));
   for (let i = 1; i < 9999; i++) {
     const candidate = `${prefix}-${String(100 + i)}`;
@@ -225,6 +227,7 @@ export function NodeInspectorDialog() {
   }, [snap, branchId, origNodeId]);
 
   const [nodeIdInput, setNodeIdInput] = useState("");
+  const [nodeIdTouched, setNodeIdTouched] = useState(false);
   const [kind, setKind] = useState("fact");
   const [maturity, setMaturity] = useState("working");
   const [eventDate, setEventDate] = useState("");
@@ -254,6 +257,7 @@ export function NodeInspectorDialog() {
     const initialKind = matchedNode?.kind || completionKinds[0]?.tag || "fact";
 
     setNodeIdInput(matchedNode ? matchedOrigId : suggestNodeId(initialKind, activeSnap));
+    setNodeIdTouched(false);
     setKind(initialKind);
     setMaturity(matchedNode?.maturity ?? "working");
     setEventDate(
@@ -499,10 +503,13 @@ export function NodeInspectorDialog() {
               <Input
                 id="node-inspector-id"
                 type="text"
-                placeholder="n-101"
+                placeholder="c-101"
                 value={nodeIdInput}
                 readOnly={isEditing}
-                onChange={(ev) => setNodeIdInput(ev.target.value)}
+                onChange={(ev) => {
+                  setNodeIdInput(ev.target.value);
+                  setNodeIdTouched(true);
+                }}
                 required
                 className={cn(isEditing && "opacity-70")}
               />
@@ -512,7 +519,13 @@ export function NodeInspectorDialog() {
               <span>{t("inspector.kindLabel")}</span>
               <Select
                 value={kind}
-                onValueChange={(next) => setKind(typeof next === "string" ? next : "fact")}
+                onValueChange={(next) => {
+                  const nextKind = typeof next === "string" ? next : "fact";
+                  setKind(nextKind);
+                  if (!isEditing && !nodeIdTouched) {
+                    setNodeIdInput(suggestNodeId(nextKind, storeSnap ?? wb.SNAP));
+                  }
+                }}
               >
                 <SelectTrigger id="node-inspector-kind" aria-label={t("inspector.kindLabel")}>
                   <SelectValue>{() => selectedKindLabel}</SelectValue>

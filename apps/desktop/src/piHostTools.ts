@@ -7,25 +7,14 @@
 // go to `upsert_what_if_node` (SQLite only); the host refuses mainline writes there as well.
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type, type Static } from "typebox";
+import { resolveNodeIdPrefix } from "./modeCatalog.ts";
+import type { ModeSchemaManifest } from "./types.ts";
 
 /** Model-visible tool output is clipped here; the request budget trims further if needed. */
 const RESULT_CHARS = 12000;
 const DOCUMENT_CHARS = 30000;
 const DIFF_LINE_CHARS = 160;
 const EDGE_FIELDS = ["causes", "supports", "depends_on", "links", "falsifies", "supersedes"] as const;
-const ID_PREFIX: Record<string, string> = {
-  fact: "f",
-  evidence: "e",
-  note: "n",
-  claim: "c",
-  idea: "i",
-  question: "q",
-  option: "o",
-  decision: "d",
-  outcome: "r",
-  goal: "g",
-  principle: "p",
-};
 
 interface HostNode {
   node_id: string;
@@ -45,6 +34,8 @@ export interface HostVaultView {
   active_branch_id: string;
   active_file_path: string;
   scrubber_timestamp: string | null;
+  project_mode?: string;
+  active_mode_schema?: ModeSchemaManifest | null;
   nodes: HostNode[];
   edges: HostEdge[];
 }
@@ -190,8 +181,19 @@ export const UpsertParamsSchema = Type.Object({
   ),
 });
 
-function newNodeId(kind: string, taken: Set<string>): string {
-  const prefix = ID_PREFIX[kind.toLowerCase()] ?? "n";
+function newNodeId(
+  kind: string,
+  taken: Set<string>,
+  schemaOrModeId?: ModeSchemaManifest | string | null,
+): string {
+  const prefix = resolveNodeIdPrefix(kind, schemaOrModeId);
+  for (let seq = 1; seq < 9999; seq++) {
+    const id = `${prefix}-${100 + seq}`;
+    if (!taken.has(id)) {
+      taken.add(id);
+      return id;
+    }
+  }
   for (let attempt = 0; ; attempt++) {
     const id = `${prefix}-${(Date.now() + attempt).toString(36).slice(-5)}`;
     if (!taken.has(id)) {
@@ -210,9 +212,10 @@ export async function hostUpsert(
   const view = deps.getVaultContext();
   const branch = view.active_branch_id || "main";
   const taken = new Set(view.nodes.map((n) => cleanId(n.node_id)));
+  const schemaOrMode = view.active_mode_schema ?? view.project_mode;
   const nodes = (params.nodes ?? []).map((n) => {
     const resolvedKind = (n.kind ?? n.node_type ?? "claim").trim() || "claim";
-    const id = n.id ? cleanId(n.id) : newNodeId(resolvedKind, taken);
+    const id = n.id ? cleanId(n.id) : newNodeId(resolvedKind, taken, schemaOrMode);
     taken.add(id);
     const cleanedSources = n.sources
       ?.map((s) => s.trim().replace(/^-?\s*@source:\s*/i, ""))

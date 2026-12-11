@@ -689,12 +689,7 @@ impl Vault {
             .unwrap_or(0);
         let mut prev_id: Option<String> = None;
         for (i, node) in upsert_req.nodes.iter_mut().enumerate() {
-            let prefix: String = node
-                .kind
-                .chars()
-                .find(|c| c.is_ascii_alphanumeric())
-                .map(|c| c.to_ascii_lowercase().to_string())
-                .unwrap_or_else(|| "n".to_string());
+            let prefix = mode_schema.resolve_kind(&node.kind).class.id_prefix();
             let new_id = format!("{prefix}-src-{:02}", existing_count + i + 1);
             if let Some(ref pid) = prev_id {
                 node.causes = vec![format!("#{pid}")];

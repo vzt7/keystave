@@ -19,6 +19,7 @@ import {
 } from "./workbench/agent/firstRunOnboarding.ts";
 import {
   closeAgentQuickConfirmPopover,
+  runBatchSourceExtractionViaAgent,
   runSourceExtractionViaAgent,
 } from "./workbench/agent/agentSkills.ts";
 import { closeTimelineMoreMenu } from "./workbench/dock/timeline.ts";
@@ -455,6 +456,7 @@ export {
 export { jumpToEditorLine, setSaveStatus } from "./workbench/editor/editorCore.ts";
 export {
   closeSourceExtractConfirmPopover,
+  copyBatchSourceExtractMcpPrompt,
   extractActiveSourceToCase,
   isSourceExtractConfirmPopoverOpen,
   openSourceCitation,
@@ -464,6 +466,7 @@ export {
   type ActiveSourceExtractionSelection,
   type SourceExtractConfirmPopoverAction,
   type SourceExtractConfirmPopoverState,
+  type ToggleSourceExtractPopoverOptions,
 } from "./workbench/editor/sourceCitations.ts";
 export { applyLanguage } from "./workbench/language.ts";
 export {
@@ -698,6 +701,7 @@ installWorkbenchHooks({
   syncCanvasViewState: notifyCanvasViewHostChange,
   runAgentNavigation: navigateForAgent,
   extractSourceViaAgent: runSourceExtractionViaAgent,
+  extractBatchSourcesViaAgent: runBatchSourceExtractionViaAgent,
   openNodeInspector: openNodeInspectorModal,
   openFirstRunOnboarding,
   dismissFirstRunOnboarding,

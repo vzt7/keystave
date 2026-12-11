@@ -81,7 +81,7 @@ afterEach(() => {
   resetDrawerStoreForTest();
 });
 
-test("DocHeaderPropertiesIsland renders frontmatter properties and source extraction confirm popover", () => {
+test("DocHeaderPropertiesIsland renders frontmatter properties and clean source status bar without header extract button", () => {
   wb.SNAP = makeSnap("sources/note-1.md");
   hudStore.getState().setSnapshot(wb.SNAP);
 
@@ -99,18 +99,10 @@ test("DocHeaderPropertiesIsland renders frontmatter properties and source extrac
 
   const bar = document.getElementById("source-manuscript-bar")!;
   expect(bar.classList.contains("mode-source")).toBe(true);
-
-  // Open secondary confirmation popover in #ks-react-portal
-  fireEvent.click(document.getElementById("extract-source-to-case-btn")!);
-  const pop = document.querySelector("#ks-react-portal #source-extract-confirm-popover");
-  expect(pop).not.toBeNull();
-  expect(pop?.getAttribute("data-confirm-open")).toBe("true");
-
-  // Confirming triggers hooks.extractSourceViaAgent and closes popover
-  fireEvent.click(pop!.querySelector('[data-extract-popover-action="confirm"]')!);
-  expect(extractedCalls.length).toBe(1);
-  expect(extractedCalls[0]?.sourcePath).toBe("sources/note-1.md");
+  // Extraction triggers are consolidated in the left sidebar document list.
+  expect(document.getElementById("extract-source-to-case-btn")).toBeNull();
   expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
+  expect(extractedCalls.length).toBe(0);
 });
 
 test("DocHeaderPropertiesIsland renders structured provenance chips and inspector actions on case docs", () => {

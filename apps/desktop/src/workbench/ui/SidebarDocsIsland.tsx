@@ -11,12 +11,20 @@ import {
   showSidebarHoverTooltip,
 } from "../core/dom.ts";
 import { glideMenuHoverPillToItem, snapMenuHoverPillToItem } from "../toolbar/customSelect.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { revealInFileManager } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { formatTimelineItemSummary } from "../dock/timeline.ts";
+import { drawerStore } from "../drawer/drawerStore.ts";
 import { openCreateDocumentDialog } from "../editor/createDocModal.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
+import {
+  closeSourceExtractConfirmPopover,
+  confirmSourceExtractPopover,
+  copyMcpFromSourceExtractPopover,
+  toggleSourceExtractConfirmPopover,
+} from "../editor/sourceCitations.ts";
+import { isByokReady } from "../settings/byokModel.ts";
 import {
   buildSidebarChronicleGroups,
   extractSectionHeadingByNodeIdFromMarkdown,
@@ -224,6 +232,161 @@ function TreeContextMenuPortal() {
   );
 }
 
+function SourceExtractConfirmPopoverPortal() {
+  const extractPop = useStore(drawerStore, (s) => s.sourceExtractPopover);
+  const storeSnap = useHudStore((s) => s.snapshot);
+  const hudLang = useHudStore((s) => s.lang);
+  const popRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState({ left: extractPop.leftPx, top: extractPop.topPx });
+
+  const isBatch = extractPop.mode === "batch";
+  const hasTarget = isBatch ? extractPop.batchPaths.length > 0 : Boolean(extractPop.sourcePath);
+  const isOpen = Boolean(extractPop.isOpen && hasTarget);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    setPos({ left: extractPop.leftPx, top: extractPop.topPx });
+    const raf = requestAnimationFrame(() => {
+      const el = popRef.current;
+      if (!el || typeof window === "undefined") return;
+      const rect = el.getBoundingClientRect();
+      const maxLeft = Math.max(12, window.innerWidth - rect.width - 12);
+      const maxTop = Math.max(48, window.innerHeight - rect.height - 12);
+      setPos({
+        left: Math.round(Math.max(12, Math.min(extractPop.leftPx, maxLeft))),
+        top: Math.round(Math.max(48, Math.min(extractPop.topPx, maxTop))),
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isOpen, extractPop.leftPx, extractPop.topPx, extractPop.sourcePath, extractPop.batchPaths]);
+
+  const portalTarget =
+    typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
+  if (!portalTarget || !isOpen) return null;
+
+  const snap = storeSnap ?? wb.SNAP;
+  // Touch hudLang so language switch always re-renders localized labels cleanly.
+  void hudLang;
+  const hasExplicitByok = Boolean(
+    snap?.byok && (snap.byok.byok_configured !== undefined || snap.byok.effective_config),
+  );
+  const byokOff = hasExplicitByok && !isByokReady(snap!.byok!);
+
+  const hasPopSelection = Boolean(
+    !isBatch && extractPop.rawExcerpt && extractPop.rawExcerpt.trim().length > 0,
+  );
+  const popScopeLabel = isBatch
+    ? tf("doc.extractBatchScopeCount", { n: extractPop.batchPaths.length })
+    : hasPopSelection
+      ? tf("doc.extractScopeSelection", { range: extractPop.lineRange ?? "" })
+      : extractPop.extractionState === "updated_pending"
+        ? t("doc.extractScopeUpdated")
+        : extractPop.extractionState === "extracted"
+          ? t("doc.extractScopeReextract")
+          : t("doc.extractScopeFull");
+
+  const popExcerptPreview =
+    hasPopSelection && extractPop.rawExcerpt
+      ? extractPop.rawExcerpt.length > 96
+        ? `${extractPop.rawExcerpt.slice(0, 96)}…`
+        : extractPop.rawExcerpt
+      : "";
+
+  const visibleBatchPaths = isBatch ? extractPop.batchPaths.slice(0, 4) : [];
+  const hiddenBatchCount = isBatch ? Math.max(0, extractPop.batchPaths.length - visibleBatchPaths.length) : 0;
+
+  return createPortal(
+    <div
+      ref={popRef}
+      className="source-extract-confirm-popover open"
+      id="source-extract-confirm-popover"
+      role="dialog"
+      aria-modal="false"
+      data-confirm-open="true"
+      data-extract-mode={extractPop.mode}
+      style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+    >
+      <div className="source-extract-confirm-top">
+        <div className="source-extract-confirm-head">
+          <span className="source-extract-confirm-dot" aria-hidden="true" />
+          <span className="source-extract-confirm-title">
+            {isBatch ? t("doc.extractBatchConfirmTitle") : t("doc.extractConfirmTitle")}
+          </span>
+        </div>
+        <span
+          className="source-extract-confirm-badge"
+          data-extract-scope={
+            isBatch ? "batch" : hasPopSelection ? "selection" : (extractPop.extractionState ?? "full")
+          }
+        >
+          {popScopeLabel}
+        </span>
+      </div>
+      {isBatch ? (
+        <div className="source-extract-confirm-batch-list">
+          {visibleBatchPaths.map((relPath) => (
+            <code key={relPath} title={relPath}>
+              {relPath.replace(/^sources\//, "")}
+            </code>
+          ))}
+          {hiddenBatchCount > 0 ? (
+            <span className="source-extract-confirm-batch-more">
+              {tf("doc.extractBatchMoreCount", { n: hiddenBatchCount })}
+            </span>
+          ) : null}
+        </div>
+      ) : (
+        <div className="source-extract-confirm-meta">
+          <code>{extractPop.sourcePath}</code>
+        </div>
+      )}
+      {popExcerptPreview ? (
+        <div className="source-extract-confirm-excerpt">“{popExcerptPreview}”</div>
+      ) : null}
+      <div className="source-extract-confirm-desc">
+        {isBatch ? t("doc.extractBatchConfirmDesc") : t("doc.extractConfirmDesc")}
+      </div>
+      {byokOff ? <div className="source-extract-confirm-byok-hint">{t("doc.extractByokHint")}</div> : null}
+      <div className="source-extract-confirm-actions">
+        <button
+          type="button"
+          className="source-extract-confirm-btn"
+          data-extract-popover-action="cancel"
+          onClick={(ev) => {
+            ev.stopPropagation();
+            closeSourceExtractConfirmPopover("cancel");
+          }}
+        >
+          {t("modal.cancelBtn")}
+        </button>
+        <button
+          type="button"
+          className={`source-extract-confirm-btn${byokOff ? " is-primary" : ""}`}
+          data-extract-popover-action="copy-mcp-prompt"
+          onClick={(ev) => {
+            ev.stopPropagation();
+            copyMcpFromSourceExtractPopover();
+          }}
+        >
+          {t("doc.extractCopyMcpPrompt")}
+        </button>
+        <button
+          type="button"
+          className={`source-extract-confirm-btn${byokOff ? "" : " is-primary"}`}
+          data-extract-popover-action="confirm"
+          onClick={(ev) => {
+            ev.stopPropagation();
+            confirmSourceExtractPopover();
+          }}
+        >
+          {isBatch ? t("doc.extractBatchConfirmSubmit") : t("doc.extractConfirmSubmit")}
+        </button>
+      </div>
+    </div>,
+    portalTarget,
+  );
+}
+
 export interface SidebarDocsIslandProps {
   container?: HTMLElement | null;
 }
@@ -233,6 +396,10 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
   const hudLang = useHudStore((s) => s.lang);
   useStore(sidebarStore, (s) => s.docsRev);
   const optimisticActiveFilePath = useStore(sidebarStore, (s) => s.optimisticActiveFilePath);
+  const extractPop = useStore(drawerStore, (s) => s.sourceExtractPopover);
+  const isBatchExtractOpen = Boolean(extractPop.isOpen && extractPop.mode === "batch");
+  const openSingleExtractPath =
+    extractPop.isOpen && extractPop.mode === "single" ? extractPop.sourcePath : null;
 
   const snap = storeSnap ?? wb.SNAP;
   const snapshotActivePath = snap?.active_file_path ?? null;
@@ -471,6 +638,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
             onScroll={() => {
               markSidebarScrolling();
               closeTreeContextMenu();
+              closeSourceExtractConfirmPopover("close");
             }}
             onContextMenu={(ev) => {
               const target = ev.target as HTMLElement | null;
@@ -564,6 +732,39 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                                 <Icon name="folderPlus" />
                               </button>
                             </span>
+                          ) : null}
+                          {row.withSourceQuickActions && row.pendingExtractPaths.length > 0 ? (
+                            <button
+                              type="button"
+                              id="sidebar-batch-extract-btn"
+                              className={`tree-batch-extract-btn${isBatchExtractOpen ? " active" : ""}`}
+                              data-tree-quick="batch-extract"
+                              data-pending-count={row.pendingExtractPaths.length}
+                              aria-haspopup="dialog"
+                              aria-expanded={isBatchExtractOpen ? "true" : "false"}
+                              title={tf("tree.batchExtractTitle", {
+                                n: row.pendingExtractPaths.length,
+                              })}
+                              onMouseEnter={() => hideSidebarHoverTooltip()}
+                              onClick={(ev) => {
+                                ev.preventDefault();
+                                ev.stopPropagation();
+                                hideSidebarHoverTooltip();
+                                closeTreeContextMenu();
+                                toggleSourceExtractConfirmPopover({
+                                  mode: "batch",
+                                  batchPaths: row.pendingExtractPaths,
+                                  anchorEl: ev.currentTarget,
+                                });
+                              }}
+                            >
+                              <Icon name="sparkles" />
+                              <span>
+                                {tf("tree.batchExtractBtn", {
+                                  n: row.pendingExtractPaths.length,
+                                })}
+                              </span>
+                            </button>
                           ) : null}
                           <span className="tree-group-count">{row.count}</span>
                         </span>
@@ -666,10 +867,12 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                           ? "脉络卷宗"
                           : "CASE";
 
+                  const isExtractOpen = row.isSource && openSingleExtractPath === f.rel_path;
+
                   return (
                     <li
                       key={row.key}
-                      className={`tree-item kind-${f.kind}${row.isActive ? " active" : ""}`}
+                      className={`tree-item kind-${f.kind}${row.isActive ? " active" : ""}${isExtractOpen ? " is-extract-open" : ""}`}
                       style={
                         row.indentPx !== null ? { paddingLeft: `${row.indentPx}px` } : undefined
                       }
@@ -683,13 +886,19 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                       data-tip-chips={row.tipChips.join("|")}
                       data-tip-sub={row.tipSubMeta}
                       data-extraction-state={row.extractionState ?? undefined}
-                      onClick={() => openExplorerDocument(f.rel_path, f.id, f.kind)}
+                      onClick={(ev) => {
+                        if ((ev.target as HTMLElement | null)?.closest("[data-tree-quick]")) {
+                          return;
+                        }
+                        openExplorerDocument(f.rel_path, f.id, f.kind);
+                      }}
                       onContextMenu={(ev) => {
                         ev.preventDefault();
                         ev.stopPropagation();
                         openExplorerDocumentContextMenu(f.rel_path, f.kind, ev.clientX, ev.clientY);
                       }}
                       onMouseEnter={(ev) => {
+                        if (extractPop.isOpen) return;
                         showSidebarHoverTooltip(ev.currentTarget, {
                           badge: kindBadge,
                           badgeTone,
@@ -705,9 +914,43 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         <Icon name={row.iconName} />
                       </span>
                       <span className="tree-title">{row.fileNameLabel}</span>
-                      <span className={`tree-node-count ${row.countTierClass}`}>
-                        {row.countBadge}
-                      </span>
+                      {row.isSource ? (
+                        <span className="tree-item-trailing">
+                          <span className={`tree-node-count ${row.countTierClass}`}>
+                            {row.countBadge}
+                          </span>
+                          <button
+                            type="button"
+                            className={`tree-extract-action-btn${isExtractOpen ? " active" : ""}`}
+                            data-tree-quick="extract-source"
+                            data-extract-source-path={f.rel_path}
+                            aria-haspopup="dialog"
+                            aria-expanded={isExtractOpen ? "true" : "false"}
+                            title={t("tree.extractRowTitle")}
+                            aria-label={`${t("tree.extractRowTitle")} ${row.fileNameLabel}`}
+                            onMouseEnter={() => hideSidebarHoverTooltip()}
+                            onClick={(ev) => {
+                              ev.preventDefault();
+                              ev.stopPropagation();
+                              hideSidebarHoverTooltip();
+                              closeTreeContextMenu();
+                              toggleSourceExtractConfirmPopover({
+                                mode: "single",
+                                sourcePath: f.rel_path,
+                                extractionState: row.extractionState,
+                                anchorEl: ev.currentTarget,
+                              });
+                            }}
+                          >
+                            <Icon name="sparkles" />
+                            <span>{t("tree.extractRowBtn")}</span>
+                          </button>
+                        </span>
+                      ) : (
+                        <span className={`tree-node-count ${row.countTierClass}`}>
+                          {row.countBadge}
+                        </span>
+                      )}
                     </li>
                   );
                 })
@@ -792,6 +1035,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
         targetEl,
       )}
       <TreeContextMenuPortal />
+      <SourceExtractConfirmPopoverPortal />
     </>
   );
 }

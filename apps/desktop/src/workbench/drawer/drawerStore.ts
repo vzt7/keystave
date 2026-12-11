@@ -21,9 +21,12 @@ export interface DocPropertiesView {
 
 export interface SourceExtractPopoverView {
   isOpen: boolean;
+  mode: "single" | "batch";
   sourcePath: string | null;
+  batchPaths: string[];
   rawExcerpt: string | null;
   lineRange: string | null;
+  extractionState: "unextracted" | "updated_pending" | "extracted" | null;
   leftPx: number;
   topPx: number;
 }
@@ -37,9 +40,12 @@ export interface DrawerStoreState {
 
 const initialExtractPopover: SourceExtractPopoverView = {
   isOpen: false,
+  mode: "single",
   sourcePath: null,
+  batchPaths: [],
   rawExcerpt: null,
   lineRange: null,
+  extractionState: null,
   leftPx: 12,
   topPx: 44,
 };

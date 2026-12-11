@@ -441,6 +441,80 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
+  .tree-item-trailing {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-shrink: 0;
+    min-width: 44px;
+    min-height: 20px;
+  }
+  .tree-item-trailing > .tree-node-count {
+    transition: opacity 0.12s ease;
+  }
+  .tree-item.kind-source:hover .tree-item-trailing > .tree-node-count,
+  .tree-item.kind-source:focus-within .tree-item-trailing > .tree-node-count,
+  .tree-item.kind-source.is-extract-open .tree-item-trailing > .tree-node-count {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .tree-extract-action-btn {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid #32302c;
+    background: #1d1c1a;
+    color: #dcd9d0;
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity 0.12s ease,
+      background 0.12s ease,
+      border-color 0.12s ease,
+      color 0.12s ease;
+  }
+  .tree-extract-action-btn .ks-svg-icon {
+    width: 11px;
+    height: 11px;
+    color: #a5b4fc;
+    flex-shrink: 0;
+  }
+  .tree-item.kind-source:hover .tree-extract-action-btn,
+  .tree-item.kind-source:focus-within .tree-extract-action-btn,
+  .tree-item.kind-source.is-extract-open .tree-extract-action-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .tree-extract-action-btn:hover {
+    background: #272522;
+    border-color: #494640;
+    color: #faf9f5;
+  }
+  .tree-extract-action-btn.active {
+    background: rgba(129, 140, 248, 0.14);
+    border-color: rgba(129, 140, 248, 0.48);
+    color: #e0e7ff;
+  }
+  .tree-extract-action-btn:focus-visible {
+    outline: none;
+    border-color: #818cf8;
+    color: #faf9f5;
+  }
   .tree-node-count.is-case-count,
   .tree-node-count.is-principle-count,
   .tree-node-count.is-source-ref,
@@ -1081,6 +1155,49 @@
   .tree-inline-action-btn:hover {
     background: #232220;
     border-color: #363430;
+    color: #faf9f5;
+  }
+  .tree-batch-extract-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 19px;
+    padding: 0 5.5px;
+    border-radius: 4px;
+    border: 1px solid rgba(129, 140, 248, 0.24);
+    background: rgba(129, 140, 248, 0.08);
+    color: #a5b4fc;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background 0.14s ease,
+      border-color 0.14s ease,
+      color 0.14s ease;
+  }
+  .tree-batch-extract-btn .ks-svg-icon {
+    width: 10.5px;
+    height: 10.5px;
+    flex-shrink: 0;
+  }
+  .tree-batch-extract-btn:hover {
+    background: rgba(129, 140, 248, 0.16);
+    border-color: rgba(129, 140, 248, 0.44);
+    color: #e0e7ff;
+  }
+  .tree-batch-extract-btn.active {
+    background: rgba(129, 140, 248, 0.2);
+    border-color: rgba(129, 140, 248, 0.56);
+    color: #eef2ff;
+  }
+  .tree-batch-extract-btn:focus-visible {
+    outline: none;
+    border-color: #818cf8;
     color: #faf9f5;
   }
   .tree-inline-edit-row {

@@ -541,7 +541,7 @@ impl WorkbenchController {
                 .unwrap_or_default();
             let today = local_today();
             format!(
-                "# {effective_title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可通过来源顶栏的「提炼为节点」萃取为结构化卷宗节点，并自动挂载 `@source` 溯源锚点。\n"
+                "# {effective_title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可在左侧文档列表悬停或右键触发「提炼为节点」，萃取为结构化卷宗节点并自动挂载 `@source` 溯源锚点。\n"
             )
         });
 

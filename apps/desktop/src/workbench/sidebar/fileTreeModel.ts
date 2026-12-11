@@ -813,12 +813,12 @@ export function evaluateSourceExtractionStatus(
       badgeClass: "is-source-unextracted",
       badgeText: { zh: "待提炼", en: "Unextracted" },
       tooltipText: {
-        zh: "项目文档，尚未提炼为画布节点（打开后可选中段落或整篇提炼）",
-        en: "Project document, not yet extracted into canvas nodes",
+        zh: "项目文档，尚未提炼为画布节点（悬停列表行或右键可提炼）",
+        en: "Project document, not yet extracted into canvas nodes (hover or right-click to extract)",
       },
       bannerText: {
-        zh: "尚未提炼为节点，可选中段落或点击右侧按钮提炼至脉络卷宗",
-        en: "Not extracted yet; select text or click Extract to create nodes",
+        zh: "尚未提炼为节点，可在左侧文档列表一键提炼至脉络卷宗",
+        en: "Not extracted yet; extract from the left file list",
       },
     };
   }
@@ -851,8 +851,8 @@ export function evaluateSourceExtractionStatus(
         en: `Document updated since last extraction (cited by ${citedCount} nodes)`,
       },
       bannerText: {
-        zh: `文档内容已更新，建议继续提炼同步至脉络卷宗（已引用 ${citedCount} 处）`,
-        en: `Updated since last extraction — re-extract to sync (${citedCount} citations)`,
+        zh: `文档内容已更新，可在左侧文档列表同步提炼至脉络卷宗（已引用 ${citedCount} 处）`,
+        en: `Updated since last extraction — re-extract from the file list (${citedCount} citations)`,
       },
     };
   }

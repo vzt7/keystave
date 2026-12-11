@@ -1,7 +1,6 @@
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
-import { hudPortalContainer } from "#lib/portal";
 import {
   cleanNodeIdOf,
   fileBaseName,
@@ -16,14 +15,7 @@ import { wb } from "../core/state.ts";
 import { drawerStore } from "../drawer/drawerStore.ts";
 import { parseSourceCitationSpec } from "../editor/citationModel.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
-import {
-  closeSourceExtractConfirmPopover,
-  confirmSourceExtractPopover,
-  copyMcpFromSourceExtractPopover,
-  openSourceCitation,
-  returnFromSourceBreadcrumb,
-  toggleSourceExtractConfirmPopover,
-} from "../editor/sourceCitations.ts";
+import { openSourceCitation, returnFromSourceBreadcrumb } from "../editor/sourceCitations.ts";
 import { evaluateSourceExtractionStatus } from "../sidebar/fileTreeModel.ts";
 import { useHudStore } from "./useHudStore.ts";
 
@@ -36,7 +28,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
   const hudLang = useHudStore((s) => s.lang);
   useStore(drawerStore, (s) => s.docHeaderRev);
   const docProps = useStore(drawerStore, (s) => s.docProperties);
-  const extractPop = useStore(drawerStore, (s) => s.sourceExtractPopover);
 
   const snap = storeSnap ?? wb.SNAP;
   const lang = hudLang ?? wb.currentLang;
@@ -45,8 +36,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
   const targetEl =
     container ??
     (typeof document !== "undefined" ? document.getElementById("ks-doc-header") : null);
-  const portalTarget =
-    typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
 
   const activePath = snap?.active_file_path || "";
   const docHumanTitle = snap ? formatDocHumanTitle(activePath) : "";
@@ -60,9 +49,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
     : "cases/getting-started.md";
 
   const isSourceDoc = Boolean(snap && activePath.startsWith("sources/"));
-  const isConfirmOpen = Boolean(
-    extractPop.isOpen && extractPop.sourcePath && extractPop.sourcePath === activePath,
-  );
 
   // Source manuscript bar calculations
   const sourceBanner = (() => {
@@ -155,17 +141,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
         : t("doc.structuredReadOnlyBadge"),
     };
   })();
-
-  const hasPopSelection = Boolean(extractPop.rawExcerpt && extractPop.rawExcerpt.trim().length > 0);
-  const popScopeLabel = hasPopSelection
-    ? t("doc.extractScopeSelection").replace("{range}", extractPop.lineRange ?? "")
-    : t("doc.extractScopeFull");
-  const popExcerptPreview =
-    hasPopSelection && extractPop.rawExcerpt
-      ? extractPop.rawExcerpt.length > 96
-        ? `${extractPop.rawExcerpt.slice(0, 96)}…`
-        : extractPop.rawExcerpt
-      : "";
 
   return (
     <>
@@ -281,24 +256,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                       <span>{sourceBanner.bannerCopy}</span>
                     </span>
                   </div>
-                  <div className="smb-right">
-                    <button
-                      type="button"
-                      className={`ks-btn smb-extract-btn${isConfirmOpen ? " active" : ""}`}
-                      id="extract-source-to-case-btn"
-                      aria-haspopup="dialog"
-                      aria-expanded={isConfirmOpen ? "true" : "false"}
-                      data-confirm-active={isConfirmOpen ? "true" : "false"}
-                      onMouseDown={(ev) => ev.preventDefault()}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        toggleSourceExtractConfirmPopover(ev.currentTarget);
-                      }}
-                    >
-                      <Icon name="sparkles" />
-                      <span>{t("doc.extractToCase")}</span>
-                    </button>
-                  </div>
                 </div>
               ) : provenanceBanner ? (
                 <div
@@ -395,77 +352,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
               )}
             </>,
             targetEl,
-          )
-        : null}
-
-      {portalTarget && extractPop.isOpen && extractPop.sourcePath
-        ? createPortal(
-            <div
-              className="source-extract-confirm-popover open"
-              id="source-extract-confirm-popover"
-              role="dialog"
-              aria-modal="false"
-              data-confirm-open="true"
-              style={{ left: `${extractPop.leftPx}px`, top: `${extractPop.topPx}px` }}
-            >
-              <div className="source-extract-confirm-top">
-                <div className="source-extract-confirm-head">
-                  <span className="source-extract-confirm-dot" aria-hidden="true" />
-                  <span className="source-extract-confirm-title">
-                    {t("doc.extractConfirmTitle")}
-                  </span>
-                </div>
-                <span
-                  className="source-extract-confirm-badge"
-                  data-extract-scope={hasPopSelection ? "selection" : "full"}
-                >
-                  {popScopeLabel}
-                </span>
-              </div>
-              <div className="source-extract-confirm-meta">
-                <code>{extractPop.sourcePath}</code>
-              </div>
-              {popExcerptPreview ? (
-                <div className="source-extract-confirm-excerpt">“{popExcerptPreview}”</div>
-              ) : null}
-              <div className="source-extract-confirm-desc">{t("doc.extractConfirmDesc")}</div>
-              <div className="source-extract-confirm-actions">
-                <button
-                  type="button"
-                  className="source-extract-confirm-btn"
-                  data-extract-popover-action="cancel"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    closeSourceExtractConfirmPopover("cancel");
-                  }}
-                >
-                  {t("modal.cancelBtn")}
-                </button>
-                <button
-                  type="button"
-                  className="source-extract-confirm-btn"
-                  data-extract-popover-action="copy-mcp-prompt"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    copyMcpFromSourceExtractPopover();
-                  }}
-                >
-                  {t("doc.extractCopyMcpPrompt")}
-                </button>
-                <button
-                  type="button"
-                  className="source-extract-confirm-btn is-primary"
-                  data-extract-popover-action="confirm"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    confirmSourceExtractPopover();
-                  }}
-                >
-                  {t("doc.extractConfirmSubmit")}
-                </button>
-              </div>
-            </div>,
-            portalTarget,
           )
         : null}
     </>

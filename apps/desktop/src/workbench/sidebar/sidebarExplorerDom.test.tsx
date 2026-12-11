@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { hooks } from "../core/hooks.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { resetDrawerStoreForTest } from "../drawer/drawerStore.ts";
+import { closeSourceExtractConfirmPopover } from "../editor/sourceCitations.ts";
 import { SidebarDocsIsland } from "../ui/SidebarDocsIsland.tsx";
 import {
   closeTreeContextMenu,
@@ -22,8 +25,12 @@ const prevDocsViewMode = wb.activeSidebarDocsViewMode;
 const prevCollapsed = wb.collapsedSidebarFolders;
 const prevExpanded = wb.expandedSourceSubdirs;
 const prevInlineEdit = wb.treeInlineEdit;
+const prevExtractHook = hooks.extractSourceViaAgent;
+const prevBatchExtractHook = hooks.extractBatchSourcesViaAgent;
 
 let calls: RecordedIpc[] = [];
+let singleExtractCalls: Array<{ sourcePath?: string; rawExcerpt?: string; lineRange?: string }> = [];
+let batchExtractCalls: Array<{ sourcePaths?: string[] }> = [];
 
 function makeSampleSnap(activeFilePath: string): RuntimeSnapshot {
   return {
@@ -81,9 +88,19 @@ function applySnap(snap: RuntimeSnapshot): void {
 
 beforeEach(() => {
   calls = [];
+  singleExtractCalls = [];
+  batchExtractCalls = [];
   wb.currentLang = "zh";
   hudStore.getState().setLang("zh");
   resetSidebarStoreForTest();
+  resetDrawerStoreForTest();
+  closeSourceExtractConfirmPopover("close");
+  hooks.extractSourceViaAgent = async (opts) => {
+    singleExtractCalls.push(opts ?? {});
+  };
+  hooks.extractBatchSourcesViaAgent = async (opts) => {
+    batchExtractCalls.push(opts ?? {});
+  };
   wb.activeSidebarFolderFilter = "all";
   wb.activeSidebarDocsViewMode = "files";
   wb.collapsedSidebarFolders = new Set();
@@ -120,6 +137,10 @@ afterEach(() => {
   wb.collapsedSidebarFolders = prevCollapsed;
   wb.expandedSourceSubdirs = prevExpanded;
   wb.treeInlineEdit = prevInlineEdit;
+  hooks.extractSourceViaAgent = prevExtractHook;
+  hooks.extractBatchSourcesViaAgent = prevBatchExtractHook;
+  closeSourceExtractConfirmPopover("close");
+  resetDrawerStoreForTest();
   resetSidebarStoreForTest();
 });
 
@@ -240,4 +261,97 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
   expect(chronicleBtn.getAttribute("aria-pressed")).toBe("true");
   expect(listEl.querySelector('.chronicle-date-group-header[data-chronicle-date="2026-04-01"]')).not.toBeNull();
   expect(listEl.querySelector('.chronicle-node-item[data-chronicle-node-id="#n-1"]')).not.toBeNull();
+});
+
+test("SidebarDocsIsland unifies single-file, right-click, and batch extraction through secondary confirmation popover", () => {
+  const snap = makeSampleSnap("cases/01-kickoff.md");
+  (snap.scene.nodes[0] as unknown as { sources?: string[] }).sources = ["sources/alpha.md#L1-L3"];
+  applySnap(snap);
+  render(<SidebarDocsIsland />);
+
+  const listEl = document.getElementById("vault-file-list")!;
+
+  // 1. Batch button on `sources/` header reflects the 2 unextracted sources (beta.md, research/deep.md)
+  const batchBtn = document.getElementById("sidebar-batch-extract-btn")!;
+  expect(batchBtn).not.toBeNull();
+  expect(batchBtn.getAttribute("data-pending-count")).toBe("2");
+
+  fireEvent.click(batchBtn);
+  const batchPop = document.querySelector("#ks-react-portal #source-extract-confirm-popover")!;
+  expect(batchPop).not.toBeNull();
+  expect(batchPop.getAttribute("data-extract-mode")).toBe("batch");
+  expect(batchPop.textContent).toContain("beta.md");
+  expect(batchPop.textContent).toContain("research/deep.md");
+
+  fireEvent.click(batchPop.querySelector('[data-extract-popover-action="confirm"]')!);
+  expect(batchExtractCalls.length).toBe(1);
+  expect(batchExtractCalls[0]?.sourcePaths).toEqual(["sources/beta.md", "sources/research/deep.md"]);
+  expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
+
+  // 2. Single-file hover action opens confirmation popover without opening/switching the document
+  const betaExtractBtn = listEl.querySelector<HTMLButtonElement>(
+    '.tree-extract-action-btn[data-extract-source-path="sources/beta.md"]',
+  )!;
+  expect(betaExtractBtn).not.toBeNull();
+  fireEvent.click(betaExtractBtn);
+  expect(calls.some((c) => c.command === "open_markdown_file")).toBe(false);
+
+  const singlePop = document.querySelector("#ks-react-portal #source-extract-confirm-popover")!;
+  expect(singlePop).not.toBeNull();
+  expect(singlePop.getAttribute("data-extract-mode")).toBe("single");
+  expect(singlePop.textContent).toContain("sources/beta.md");
+
+  fireEvent.click(singlePop.querySelector('[data-extract-popover-action="confirm"]')!);
+  expect(singleExtractCalls.length).toBe(1);
+  expect(singleExtractCalls[0]?.sourcePath).toBe("sources/beta.md");
+  expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
+
+  // 3. Right-click context menu `AI 提炼至脉络卷宗` also routes through the confirmation popover
+  const alphaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/alpha.md"]')!;
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  const ctxExtractBtn = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("#ks-tree-context-menu .ks-tree-ctx-item"),
+  ).find((btn) => btn.textContent?.includes("提炼"));
+  expect(ctxExtractBtn).toBeDefined();
+  fireEvent.click(ctxExtractBtn!);
+
+  const ctxPop = document.querySelector("#ks-react-portal #source-extract-confirm-popover")!;
+  expect(ctxPop).not.toBeNull();
+  expect(ctxPop.textContent).toContain("sources/alpha.md");
+  expect(singleExtractCalls.length).toBe(1);
+
+  fireEvent.click(ctxPop.querySelector('[data-extract-popover-action="cancel"]')!);
+  expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
+  expect(singleExtractCalls.length).toBe(1);
+});
+
+test("SidebarDocsIsland emphasizes MCP copy prompt inside confirmation popover when BYOK is off", () => {
+  const snap = makeSampleSnap("sources/beta.md");
+  (snap as unknown as { byok: Record<string, unknown> }).byok = {
+    byok_configured: false,
+    effective_config: {
+      enabled: false,
+      provider_type: "openai-compatible",
+      base_url: "",
+      model: "",
+      api_key_set: false,
+      api_key_available: false,
+    },
+  };
+  applySnap(snap);
+  render(<SidebarDocsIsland />);
+
+  const betaExtractBtn = document.querySelector<HTMLButtonElement>(
+    '.tree-extract-action-btn[data-extract-source-path="sources/beta.md"]',
+  )!;
+  fireEvent.click(betaExtractBtn);
+
+  const pop = document.querySelector("#ks-react-portal #source-extract-confirm-popover")!;
+  expect(pop.querySelector(".source-extract-confirm-byok-hint")).not.toBeNull();
+  expect(
+    pop.querySelector('[data-extract-popover-action="copy-mcp-prompt"]')?.classList.contains("is-primary"),
+  ).toBe(true);
+  expect(
+    pop.querySelector('[data-extract-popover-action="confirm"]')?.classList.contains("is-primary"),
+  ).toBe(false);
 });

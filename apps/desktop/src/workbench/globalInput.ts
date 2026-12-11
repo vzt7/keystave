@@ -77,7 +77,9 @@ export function wireOutsideClickDismissal(): void {
     }
     if (isSourceExtractConfirmPopoverOpen()) {
       const popEl = document.getElementById("source-extract-confirm-popover");
-      const clickedExtractTrigger = target?.closest("#extract-source-to-case-btn");
+      const clickedExtractTrigger = target?.closest(
+        '[data-tree-quick="extract-source"], [data-tree-quick="batch-extract"]',
+      );
       if (target && !eventTargetsElement(ev, popEl) && !clickedExtractTrigger) {
         closeSourceExtractConfirmPopover("close");
       }

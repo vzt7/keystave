@@ -357,7 +357,7 @@ export async function runSourceExtractionViaAgent(opts?: {
   lineRange?: string;
 }): Promise<void> {
   if (!wb.SNAP) return;
-  expandRightDrawer({ view: "agent", exitPreviewToCanvas: true });
+  expandRightDrawer({ view: "agent" });
   syncAgentProjectScope();
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
@@ -680,6 +680,36 @@ export async function runOnboardingScanPlan(
       accent: "emerald",
     },
   ]);
+}
+
+/** Batch source extraction triggered from the left sidebar `sources/` header. */
+export async function runBatchSourceExtractionViaAgent(opts?: {
+  sourcePaths?: string[];
+}): Promise<void> {
+  if (!wb.SNAP) return;
+  expandRightDrawer({ view: "agent" });
+  syncAgentProjectScope();
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
+
+  const picked = (opts?.sourcePaths ?? []).map((p) => p.trim()).filter(Boolean);
+  if (picked.length === 0) return;
+
+  const byokReady = Boolean(
+    wb.SNAP.byok && isByokReady(wb.SNAP.byok) && piAgentRuntime.hasLlmProvider(),
+  );
+  if (!byokReady) {
+    pushAgentMessage({
+      role: "agent",
+      htmlBody: `<p>${escapeHtml(t("doc.extractRequiresAi"))}</p>`,
+    });
+    showToast(t("doc.extractRequiresAi"), "AI EXTRACT");
+    return;
+  }
+
+  const title = tf("agent.batchExtractConversationTitle", { n: picked.length });
+  if (!startAgentConversation(title)) return;
+
+  await runOnboardingScanPlan(picked, { echoUser: true });
 }
 
 /** Phase 2 of post-import onboarding: executes the user-confirmed extraction plan. */

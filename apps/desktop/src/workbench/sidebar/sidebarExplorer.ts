@@ -25,6 +25,7 @@ import { closeMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { activeProjectDisplayLabel, vaultPathLabel } from "../editor/createDocModel.ts";
 import { openCreateDocumentDialog } from "../editor/createDocModal.ts";
+import { toggleSourceExtractConfirmPopover } from "../editor/sourceCitations.ts";
 import {
   buildMoveSourceEntryPayload,
   buildNestedSourceTree,
@@ -39,6 +40,7 @@ import {
   parentSourceSubdir,
   remapExpandedSourceSubdirsOnMove,
   type SidebarFolderTier,
+  type SourceExtractionState,
   type SourceTreeNode,
   stepSidebarFolderFilter,
   toggleSidebarChronicleViewMode,
@@ -71,6 +73,7 @@ export type SidebarExplorerRow =
       count: number;
       collapsed: boolean;
       withSourceQuickActions: boolean;
+      pendingExtractPaths: string[];
     }
   | {
       kind: "subfolder";
@@ -101,7 +104,7 @@ export type SidebarExplorerRow =
       tipChips: string[];
       tipSubMeta: string;
       statsText: string;
-      extractionState: string | null;
+      extractionState: SourceExtractionState | null;
     }
   | {
       kind: "inline-edit";
@@ -391,6 +394,24 @@ export function toggleExplorerTierFolder(tier: SidebarFolderTier): void {
   bumpSidebarDocsRev();
 }
 
+export function collectPendingExtractSourcePaths(snap: RuntimeSnapshot | null | undefined): string[] {
+  if (!snap) return [];
+  const pending: string[] = [];
+  for (const f of snap.vault_files ?? []) {
+    if (f.kind !== "source" && !f.rel_path.startsWith("sources/")) continue;
+    const status = evaluateSourceExtractionStatus(
+      f.rel_path,
+      f.id,
+      snap.scene.nodes,
+      snap.overview.recent_mutations,
+    );
+    if (status.state !== "extracted") {
+      pending.push(f.rel_path);
+    }
+  }
+  return pending;
+}
+
 export function openExplorerTierContextMenu(
   tier: SidebarFolderTier,
   clientX: number,
@@ -398,6 +419,25 @@ export function openExplorerTierContextMenu(
 ): void {
   const specs = buildTierFolderContextMenuItems(tier);
   const entries: TreeContextMenuEntry[] = [];
+  if (tier === "sources") {
+    const pendingPaths = collectPendingExtractSourcePaths(wb.SNAP);
+    if (pendingPaths.length > 0) {
+      entries.push({
+        iconName: "sparkles",
+        label: tf("tree.ctxBatchExtract", { n: pendingPaths.length }),
+        onSelect: () => {
+          toggleSourceExtractConfirmPopover({
+            mode: "batch",
+            batchPaths: pendingPaths,
+            clientX,
+            clientY,
+            forceOpen: true,
+          });
+        },
+      });
+      entries.push({ kind: "divider" });
+    }
+  }
   for (const spec of specs) {
     if (spec.id === "reveal_in_finder") {
       entries.push({ kind: "divider" });
@@ -515,13 +555,28 @@ export function openExplorerDocumentContextMenu(
 
   if (kind === "source") {
     const parentSub = parentSourceSubdir(relPath);
+    const matchedEntry = wb.SNAP?.vault_files.find((f) => f.rel_path === relPath);
+    const extractionState = wb.SNAP
+      ? evaluateSourceExtractionStatus(
+          relPath,
+          matchedEntry?.id ?? relPath.replace(/^sources\//, "").replace(/\.md$/, ""),
+          wb.SNAP.scene.nodes,
+          wb.SNAP.overview.recent_mutations,
+        ).state
+      : null;
     entries.push(
       {
         iconName: "sparkles",
         label: t("tree.ctxExtractToCase"),
-        onSelect: async () => {
-          await callIpc("open_markdown_file", { rel_path: relPath });
-          await hooks.extractSourceViaAgent({ sourcePath: relPath });
+        onSelect: () => {
+          toggleSourceExtractConfirmPopover({
+            mode: "single",
+            sourcePath: relPath,
+            extractionState,
+            clientX,
+            clientY,
+            forceOpen: true,
+          });
         },
       },
       {
@@ -763,6 +818,8 @@ export function buildSidebarExplorerRows(
   );
   const sourceDirs = snap.source_dirs ?? [];
 
+  const pendingExtractPaths = collectPendingExtractSourcePaths(snap);
+
   const rows: SidebarExplorerRow[] = [];
 
   const pushTierHeader = (
@@ -771,6 +828,7 @@ export function buildSidebarExplorerRows(
     tierClass: string,
     count: number,
     withSourceQuickActions = false,
+    tierPendingPaths: string[] = [],
   ) => {
     rows.push({
       kind: "tier-header",
@@ -781,6 +839,7 @@ export function buildSidebarExplorerRows(
       count,
       collapsed: wb.collapsedSidebarFolders.has(tier),
       withSourceQuickActions,
+      pendingExtractPaths: tierPendingPaths,
     });
   };
 
@@ -803,7 +862,7 @@ export function buildSidebarExplorerRows(
   }
 
   if (activeFilter === "all" || activeFilter === "sources") {
-    pushTierHeader("sources", "sources/", "source-tier", sourceFiles.length, true);
+    pushTierHeader("sources", "sources/", "source-tier", sourceFiles.length, true, pendingExtractPaths);
     if (!wb.collapsedSidebarFolders.has("sources")) {
       if (
         inlineEdit &&

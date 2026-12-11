@@ -266,33 +266,48 @@ test("source extraction secondary confirmation popover state machine and DOM con
     path.resolve(import.meta.dirname, "./workbench/ui/DocHeaderPropertiesIsland.tsx"),
     "utf8",
   );
-  assert.ok(docHeaderIsland.includes('id="source-extract-confirm-popover"'));
-  assert.ok(docHeaderIsland.includes('role="dialog"'));
-  assert.ok(docHeaderIsland.includes('aria-modal="false"'));
-  assert.ok(docHeaderIsland.includes('data-confirm-open="true"'));
+  assert.equal(docHeaderIsland.includes('id="extract-source-to-case-btn"'), false);
+  assert.equal(docHeaderIsland.includes('id="source-extract-confirm-popover"'), false);
+
+  const sidebarDocsIsland = fs.readFileSync(
+    path.resolve(import.meta.dirname, "./workbench/ui/SidebarDocsIsland.tsx"),
+    "utf8",
+  );
+  assert.ok(sidebarDocsIsland.includes('id="source-extract-confirm-popover"'));
+  assert.ok(sidebarDocsIsland.includes('id="sidebar-batch-extract-btn"'));
+  assert.ok(sidebarDocsIsland.includes('role="dialog"'));
+  assert.ok(sidebarDocsIsland.includes('aria-modal="false"'));
+  assert.ok(sidebarDocsIsland.includes('data-confirm-open="true"'));
 
   let state: SourceExtractConfirmPopoverState = {
     isOpen: false,
+    mode: "single",
     sourcePath: null,
+    batchPaths: [],
     rawExcerpt: null,
     lineRange: null,
+    extractionState: null,
   };
 
-  // First click on "提炼为节点" opens the confirmation popover with selection context
+  // First click on single-file extract button opens the confirmation popover
   state = stepSourceExtractConfirmPopoverState(state, {
     type: "toggle",
     sourcePath: "sources/2026-06-17-w-meeting.md",
     rawExcerpt: "关键节点失约",
     lineRange: "L4-L6",
+    extractionState: "unextracted",
   });
   assert.deepEqual(state, {
     isOpen: true,
+    mode: "single",
     sourcePath: "sources/2026-06-17-w-meeting.md",
+    batchPaths: [],
     rawExcerpt: "关键节点失约",
     lineRange: "L4-L6",
+    extractionState: "unextracted",
   });
 
-  // Second click on the same trigger button toggles it closed
+  // Second click on the same trigger toggles it closed
   state = stepSourceExtractConfirmPopoverState(state, {
     type: "toggle",
     sourcePath: "sources/2026-06-17-w-meeting.md",
@@ -305,10 +320,34 @@ test("source extraction secondary confirmation popover state machine and DOM con
     sourcePath: "sources/2026-06-17-w-meeting.md",
   });
   assert.equal(state.isOpen, true);
+  assert.equal(state.mode, "single");
   assert.equal(state.rawExcerpt, null);
   assert.equal(state.lineRange, null);
 
   state = stepSourceExtractConfirmPopoverState(state, { type: "confirm" });
   assert.equal(state.isOpen, false);
   assert.equal(state.sourcePath, "sources/2026-06-17-w-meeting.md");
+
+  // Batch extraction toggle opens in batch mode with deduplicated paths and toggles closed cleanly
+  state = stepSourceExtractConfirmPopoverState(state, {
+    type: "toggle",
+    mode: "batch",
+    batchPaths: ["sources/a.md", "sources/b.md", "sources/a.md"],
+  });
+  assert.deepEqual(state, {
+    isOpen: true,
+    mode: "batch",
+    sourcePath: null,
+    batchPaths: ["sources/a.md", "sources/b.md"],
+    rawExcerpt: null,
+    lineRange: null,
+    extractionState: null,
+  });
+
+  state = stepSourceExtractConfirmPopoverState(state, {
+    type: "toggle",
+    mode: "batch",
+    batchPaths: ["sources/a.md", "sources/b.md"],
+  });
+  assert.equal(state.isOpen, false);
 });

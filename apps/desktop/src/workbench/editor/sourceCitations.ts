@@ -1,6 +1,11 @@
-// Opening source citations, extracting a source via the AI assistant, and provenance bar controller.
-// Markup lives in `workbench/ui/DocHeaderPropertiesIsland.tsx`.
+// Opening source citations, extracting sources via the AI assistant, and provenance bar controller.
+// Sidebar extraction confirmation popover lives in `workbench/ui/SidebarDocsIsland.tsx`;
+// document header & provenance bar live in `workbench/ui/DocHeaderPropertiesIsland.tsx`.
 import { EditorView } from "@codemirror/view";
+import {
+  buildExternalMcpOnboardPrompt,
+  resolveProjectOnboardingState,
+} from "../agent/agentOnboardingModel.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { cleanNodeIdOf, findSnapNode, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
@@ -9,6 +14,7 @@ import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { bumpDocHeaderRev, setSourceExtractPopoverView } from "../drawer/drawerStore.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import type { SourceExtractionState } from "../sidebar/fileTreeModel.ts";
 import { buildSourceExtractionAgentPrompt, parseSourceCitationSpec } from "./citationModel.ts";
 import { jumpToEditorLine, setNewlyWovenLinesEffect } from "./editorCore.ts";
 
@@ -75,17 +81,27 @@ export interface ActiveSourceExtractionSelection {
 
 export interface SourceExtractConfirmPopoverState {
   isOpen: boolean;
+  mode: "single" | "batch";
   sourcePath: string | null;
+  batchPaths: string[];
   rawExcerpt: string | null;
   lineRange: string | null;
+  extractionState: SourceExtractionState | null;
 }
 
 export type SourceExtractConfirmPopoverAction =
   | {
       type: "toggle" | "open";
+      mode?: "single";
       sourcePath: string;
       rawExcerpt?: string;
       lineRange?: string;
+      extractionState?: SourceExtractionState | null;
+    }
+  | {
+      type: "toggle" | "open";
+      mode: "batch";
+      batchPaths: readonly string[];
     }
   | {
       type: "close" | "confirm" | "cancel";
@@ -101,32 +117,69 @@ export function stepSourceExtractConfirmPopoverState(
       isOpen: false,
     };
   }
+  if (action.mode === "batch") {
+    const cleanPaths = Array.from(
+      new Set(action.batchPaths.map((p) => p.trim()).filter(Boolean)),
+    );
+    if (cleanPaths.length === 0) {
+      return {
+        isOpen: false,
+        mode: "batch",
+        sourcePath: null,
+        batchPaths: [],
+        rawExcerpt: null,
+        lineRange: null,
+        extractionState: null,
+      };
+    }
+    const nextOpen =
+      action.type === "toggle" ? !(prev.isOpen && prev.mode === "batch") : true;
+    return {
+      isOpen: nextOpen,
+      mode: "batch",
+      sourcePath: null,
+      batchPaths: cleanPaths,
+      rawExcerpt: null,
+      lineRange: null,
+      extractionState: null,
+    };
+  }
+
   const nextSourcePath = action.sourcePath.trim();
   if (!nextSourcePath) {
     return {
       isOpen: false,
+      mode: "single",
       sourcePath: null,
+      batchPaths: [],
       rawExcerpt: null,
       lineRange: null,
+      extractionState: null,
     };
   }
   const nextOpen =
     action.type === "toggle"
-      ? !(prev.isOpen && prev.sourcePath === nextSourcePath)
+      ? !(prev.isOpen && prev.mode === "single" && prev.sourcePath === nextSourcePath)
       : true;
   return {
     isOpen: nextOpen,
+    mode: "single",
     sourcePath: nextSourcePath,
+    batchPaths: [],
     rawExcerpt: action.rawExcerpt?.trim() || null,
     lineRange: action.lineRange?.trim() || null,
+    extractionState: action.extractionState ?? null,
   };
 }
 
 let sourceExtractPopoverState: SourceExtractConfirmPopoverState = {
   isOpen: false,
+  mode: "single",
   sourcePath: null,
+  batchPaths: [],
   rawExcerpt: null,
   lineRange: null,
+  extractionState: null,
 };
 
 export function isSourceExtractConfirmPopoverOpen(): boolean {
@@ -141,9 +194,12 @@ export function closeSourceExtractConfirmPopover(
   });
   setSourceExtractPopoverView({
     isOpen: false,
+    mode: sourceExtractPopoverState.mode,
     sourcePath: sourceExtractPopoverState.sourcePath,
+    batchPaths: sourceExtractPopoverState.batchPaths,
     rawExcerpt: sourceExtractPopoverState.rawExcerpt,
     lineRange: sourceExtractPopoverState.lineRange,
+    extractionState: sourceExtractPopoverState.extractionState,
     leftPx: 12,
     topPx: 44,
   });
@@ -203,69 +259,165 @@ export async function copySourceExtractMcpPrompt(
     lineRange: resolved.lineRange,
     lang: wb.currentLang,
   });
-  await navigator.clipboard?.writeText(prompt);
+  try {
+    await navigator.clipboard?.writeText(prompt);
+  } catch {
+    // Clipboard may be unavailable in headless environments
+  }
   showToast(t("doc.extractCopiedMcpToast"), "MCP PROMPT");
   return prompt;
 }
 
-export function toggleSourceExtractConfirmPopover(anchorEl?: HTMLElement | null): void {
-  const selection = resolveActiveSourceExtractionSelection();
-  if (!selection.sourcePath) {
-    closeSourceExtractConfirmPopover("close");
-    return;
-  }
-  sourceExtractPopoverState = stepSourceExtractConfirmPopoverState(sourceExtractPopoverState, {
-    type: "toggle",
-    sourcePath: selection.sourcePath,
-    rawExcerpt: selection.rawExcerpt,
-    lineRange: selection.lineRange,
+export async function copyBatchSourceExtractMcpPrompt(batchPaths: readonly string[]): Promise<string> {
+  if (!wb.SNAP) return "";
+  const onboard = resolveProjectOnboardingState(wb.SNAP);
+  const picked = batchPaths.map((p) => p.trim()).filter(Boolean);
+  const prompt = buildExternalMcpOnboardPrompt({
+    projectId: onboard.projectId,
+    projectName: onboard.projectName,
+    unextractedCount: picked.length || onboard.unextractedSources || onboard.totalSources,
+    selectedSources: picked,
+    lang: wb.currentLang,
   });
+  try {
+    await navigator.clipboard?.writeText(prompt);
+  } catch {
+    // Clipboard may be unavailable in headless environments
+  }
+  showToast(t("doc.extractCopiedMcpToast"), "MCP PROMPT");
+  return prompt;
+}
+
+export interface ToggleSourceExtractPopoverOptions {
+  mode?: "single" | "batch";
+  sourcePath?: string;
+  batchPaths?: readonly string[];
+  rawExcerpt?: string;
+  lineRange?: string;
+  extractionState?: SourceExtractionState | null;
+  anchorEl?: HTMLElement | null;
+  clientX?: number;
+  clientY?: number;
+  forceOpen?: boolean;
+}
+
+function isHtmlElementArg(
+  input: HTMLElement | ToggleSourceExtractPopoverOptions | null | undefined,
+): input is HTMLElement {
+  return Boolean(input && typeof (input as HTMLElement).getBoundingClientRect === "function");
+}
+
+function resolveExtractPopoverAnchorCoords(
+  opts: Pick<ToggleSourceExtractPopoverOptions, "anchorEl" | "clientX" | "clientY">,
+): { leftPx: number; topPx: number } {
+  const popW = 324;
+  const estH = 224;
+  const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const winH = typeof window !== "undefined" ? window.innerHeight : 800;
+
+  if (opts.anchorEl) {
+    const rect = opts.anchorEl.getBoundingClientRect();
+    const sidebarRect = opts.anchorEl.closest("#ks-sidebar")?.getBoundingClientRect();
+    const rightEdge = sidebarRect ? Math.max(rect.right, sidebarRect.right) : rect.right;
+    const openRight = rightEdge + 10 + popW <= winW - 12;
+    const rawLeft = openRight ? rightEdge + 10 : rect.left - popW - 10;
+    const leftPx = Math.round(Math.max(12, Math.min(winW - popW - 12, rawLeft)));
+    const topPx = Math.round(Math.max(48, Math.min(winH - estH - 12, rect.top - 6)));
+    return { leftPx, topPx };
+  }
+  if (typeof opts.clientX === "number" && typeof opts.clientY === "number") {
+    const leftPx = Math.round(Math.max(12, Math.min(winW - popW - 12, opts.clientX + 8)));
+    const topPx = Math.round(Math.max(48, Math.min(winH - estH - 12, opts.clientY - 8)));
+    return { leftPx, topPx };
+  }
+  return { leftPx: 12, topPx: 52 };
+}
+
+export function toggleSourceExtractConfirmPopover(
+  anchorOrOpts?: HTMLElement | ToggleSourceExtractPopoverOptions | null,
+): void {
+  const opts: ToggleSourceExtractPopoverOptions = isHtmlElementArg(anchorOrOpts)
+    ? { anchorEl: anchorOrOpts }
+    : (anchorOrOpts ?? {});
+  const actionType: "open" | "toggle" = opts.forceOpen ? "open" : "toggle";
+
+  if (opts.mode === "batch") {
+    const batchPaths = (opts.batchPaths ?? []).map((p) => p.trim()).filter(Boolean);
+    if (batchPaths.length === 0) {
+      closeSourceExtractConfirmPopover("close");
+      return;
+    }
+    sourceExtractPopoverState = stepSourceExtractConfirmPopoverState(sourceExtractPopoverState, {
+      type: actionType,
+      mode: "batch",
+      batchPaths,
+    });
+  } else {
+    const fallback = opts.sourcePath ? null : resolveActiveSourceExtractionSelection();
+    const targetPath = opts.sourcePath?.trim() || fallback?.sourcePath?.trim() || "";
+    if (!targetPath) {
+      closeSourceExtractConfirmPopover("close");
+      return;
+    }
+    sourceExtractPopoverState = stepSourceExtractConfirmPopoverState(sourceExtractPopoverState, {
+      type: actionType,
+      mode: "single",
+      sourcePath: targetPath,
+      rawExcerpt: opts.rawExcerpt ?? fallback?.rawExcerpt,
+      lineRange: opts.lineRange ?? fallback?.lineRange,
+      extractionState: opts.extractionState ?? null,
+    });
+  }
+
   if (!sourceExtractPopoverState.isOpen) {
     closeSourceExtractConfirmPopover("close");
     return;
   }
 
-  let leftPx = 12;
-  let topPx = 44;
-  if (typeof document !== "undefined") {
-    const extractBtn = anchorEl ?? document.getElementById("extract-source-to-case-btn");
-    if (extractBtn) {
-      const rect = extractBtn.getBoundingClientRect();
-      const popW = 316;
-      leftPx = Math.round(
-        Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW)),
-      );
-      topPx = Math.round(Math.max(44, rect.bottom + 6));
-    }
-  }
+  const { leftPx, topPx } = resolveExtractPopoverAnchorCoords(opts);
   setSourceExtractPopoverView({
     isOpen: true,
+    mode: sourceExtractPopoverState.mode,
     sourcePath: sourceExtractPopoverState.sourcePath,
+    batchPaths: sourceExtractPopoverState.batchPaths,
     rawExcerpt: sourceExtractPopoverState.rawExcerpt,
     lineRange: sourceExtractPopoverState.lineRange,
+    extractionState: sourceExtractPopoverState.extractionState,
     leftPx,
     topPx,
   });
 }
 
 export function confirmSourceExtractPopover(): void {
-  const captured: ActiveSourceExtractionSelection = {
+  const mode = sourceExtractPopoverState.mode;
+  const capturedBatch = [...sourceExtractPopoverState.batchPaths];
+  const capturedSingle: ActiveSourceExtractionSelection = {
     sourcePath: sourceExtractPopoverState.sourcePath ?? undefined,
     rawExcerpt: sourceExtractPopoverState.rawExcerpt ?? undefined,
     lineRange: sourceExtractPopoverState.lineRange ?? undefined,
   };
   closeSourceExtractConfirmPopover("confirm");
-  void extractActiveSourceToCase(captured);
+  if (mode === "batch") {
+    void hooks.extractBatchSourcesViaAgent({ sourcePaths: capturedBatch });
+    return;
+  }
+  void extractActiveSourceToCase(capturedSingle);
 }
 
 export function copyMcpFromSourceExtractPopover(): void {
-  const captured: ActiveSourceExtractionSelection = {
+  const mode = sourceExtractPopoverState.mode;
+  const capturedBatch = [...sourceExtractPopoverState.batchPaths];
+  const capturedSingle: ActiveSourceExtractionSelection = {
     sourcePath: sourceExtractPopoverState.sourcePath ?? undefined,
     rawExcerpt: sourceExtractPopoverState.rawExcerpt ?? undefined,
     lineRange: sourceExtractPopoverState.lineRange ?? undefined,
   };
   closeSourceExtractConfirmPopover("confirm");
-  void copySourceExtractMcpPrompt(captured);
+  if (mode === "batch") {
+    void copyBatchSourceExtractMcpPrompt(capturedBatch);
+    return;
+  }
+  void copySourceExtractMcpPrompt(capturedSingle);
 }
 
 export async function returnFromSourceBreadcrumb(): Promise<void> {
@@ -283,12 +435,5 @@ export async function returnFromSourceBreadcrumb(): Promise<void> {
 
 export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, string | string[]>): void {
   if (!wb.SNAP) return;
-  const isSourceDoc = wb.SNAP.active_file_path.startsWith("sources/");
-  if (
-    sourceExtractPopoverState.isOpen &&
-    (!isSourceDoc || sourceExtractPopoverState.sourcePath !== wb.SNAP.active_file_path)
-  ) {
-    closeSourceExtractConfirmPopover("close");
-  }
   bumpDocHeaderRev();
 }

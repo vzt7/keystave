@@ -1,9 +1,9 @@
 // T1: Deterministic Full-Stack Agentic E2E (`KeystavePiAgentRuntime` <-> `agent_ipc_stdio` <-> `Vault`).
 //
-// Always runs locally and in CI (`pnpm test:agentic`) with zero external network calls and never
-// reads `.env` or live LLM keys. Exercises real Rust IPC, Markdown AST weaving, SQLite FTS5/graph
-// sync, permission gates, bi-temporal slicing, what-if sandbox isolation, session persistence, and
-// byte-exact `keystave_undo` against local mock OpenAI & Anthropic SSE servers.
+// Always runs locally and in CI (`pnpm test:agentic`) with zero external network calls or external
+// credentials. Exercises real Rust IPC, Markdown AST weaving, SQLite FTS5/graph sync, permission
+// gates, bi-temporal slicing, what-if sandbox isolation, session persistence, and byte-exact
+// `keystave_undo` against local mock OpenAI & Anthropic SSE servers.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";

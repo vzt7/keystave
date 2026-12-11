@@ -104,8 +104,8 @@ cargo test --workspace
 cargo build -p keystave-desktop-tauri --example agent_ipc_stdio
 pnpm --filter @keystave/desktop run test:agentic
 
-# Local opt-in live LLM evaluation (T3; reads .env / shell env, never run in CI)
-pnpm --filter @keystave/desktop run eval:agent
+# Agent-orchestrated blind evaluation (T3; zero config — run by the coding agent via subagents)
+pnpm eval:agent -- prepare --surface builtin
 ```
 
 | Gate | Entry file | Holds |
@@ -114,8 +114,8 @@ pnpm --filter @keystave/desktop run eval:agent
 | **Datasets Corpus** | [`datasets_corpus.rs`](crates/keystave-core/tests/datasets_corpus.rs) | Every fixture in `tests/datasets/manifest.json`: lossless round-trip, `keystave rebuild` determinism, bi-temporal slice, cross-case `stale` cascade & undo |
 | **M1 Storage & Recall** | [`m1_acceptance.rs`](crates/keystave-core/tests/m1_acceptance.rs) | Byte-exact `.md` round-trip after `upsert` + `undo`; single-file sync `<5ms`; 1,000-node recall `<3ms`; deterministic `keystave rebuild` |
 | **MCP E2E (T0)** | [`mcp_e2e.rs`](crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](crates/ks/tests/agentic_mcp_e2e.rs) | `keystave mcp` over stdio (and `POST /api/mcp` in `mcp_http.rs`) for every tool, multi-turn discovery, `confirm_writes` elicitation & cross-project recall |
-| **Agentic E2E (T1)** | [`deterministic.test.ts`](tests/agentic-e2e/deterministic.test.ts) | Deterministic full-stack `KeystavePiAgentRuntime` + `agent_ipc_stdio` over local mock OpenAI/Anthropic SSE (CI & local; zero `.env`/network) |
-| **Agentic Live Eval (T3)** | [`liveEval.test.ts`](tests/agentic-e2e/liveEval.test.ts) | Env-configured live LLM prompt/tool-schema grading (`pnpm eval:agent`; local opt-in only, never in CI) |
+| **Agentic E2E (T1)** | [`deterministic.test.ts`](tests/agentic-e2e/deterministic.test.ts) | Deterministic full-stack `KeystavePiAgentRuntime` + `agent_ipc_stdio` over local mock OpenAI/Anthropic SSE (CI & local; zero network or credentials) |
+| **Agentic Blind Eval (T3)** | [`t3Runner.ts`](tests/agentic-e2e/t3Runner.ts) | Zero-config `prepare` → blind subagent `tool` calls → deterministic `grade` over real `builtin` or `mcp` prompt/tool surfaces (never in CI) |
 | **M2 Bi-Temporal & Modes** | [`m2_acceptance.rs`](crates/keystave-core/tests/m2_acceptance.rs) | Non-destructive `falsified` and downstream `stale`; `as_of_time` accuracy; 500-node layout `<3ms` |
 | **M3 Workbench** | [`m3_acceptance.rs`](crates/keystave-renderer/tests/m3_acceptance.rs) | 300 nodes + 500 edges host scene step `<8.3ms`; live growth `<100ms`; theme switch `<16ms`; no GPU crate, starts without a GPU (gate 4). Does not measure the webview canvas |
 | **Desktop & HUD** | [`lib.rs`](apps/desktop/src-tauri/src/lib.rs) tests, [`workbench.test.ts`](apps/desktop/src/workbench.test.ts), [`reactHouseRules.test.ts`](apps/desktop/src/reactHouseRules.test.ts), `src/**/*.test.tsx` (Vitest) | IPC coverage, HUD DOM invariants against `index.html`, React house rules, component markup |
@@ -128,7 +128,12 @@ pnpm --filter @keystave/desktop run eval:agent
 | **T0** | Headless Rust core, CLI & MCP E2E (`datasets_corpus.rs`, `m1_acceptance.rs`, `m2_acceptance.rs`, `m3_acceptance.rs`, `mcp_e2e.rs`, `agentic_mcp_e2e.rs`) | `cargo test --workspace` | Every backend change, commit & CI |
 | **T1** | Deterministic full-stack TS↔Rust Agentic E2E ([`deterministic.test.ts`](tests/agentic-e2e/deterministic.test.ts) + [`harness.ts`](tests/agentic-e2e/harness.ts), local mock SSE) | `pnpm test:agentic` | Every agent/tool/IPC change, PR & CI |
 | **T2** | Real desktop window smoke (WebGL2/SDF canvas, real WebView `ipc://` & `byok_proxy_stream`, tray, shortcuts, packaged app) | Manual smoke (`pnpm dev` / `pnpm tauri:build`) | Canvas/shell changes & pre-release (local manual) |
-| **T3** | Live LLM behavioral eval ([`liveEval.test.ts`](tests/agentic-e2e/liveEval.test.ts), reads `.env` / shell env / local Ollama) | `pnpm eval:agent` | System-prompt / tool-schema changes & pre-release (local opt-in, never CI) |
+| **T3** | Agent-orchestrated blind behavioral eval ([`t3Runner.ts`](tests/agentic-e2e/t3Runner.ts), `builtin` & `mcp` surfaces) | `pnpm eval:agent` (`prepare` → blind subagents → `grade`) | System-prompt / tool-schema changes & pre-release (agent-run locally, never CI) |
+
+When asked to run **T3**, the active coding agent runs it directly without asking for any external API keys or project config:
+1. Run `pnpm eval:agent -- prepare --surface builtin` (or `--surface mcp`) to create isolated temporary vaults and export each scenario's blind brief JSON (real live system prompt / MCP instructions, tool schemas, and user task).
+2. Spawn an isolated blind subagent per scenario with **only** that scenario's blind brief JSON and `toolCommand` (forbidding it from reading repo source, tests, or vault files on disk); let it complete the task purely via `tool` calls and return its final assistant reply.
+3. Save each final reply with `pnpm eval:agent -- record-reply --run <runDir> --scenario <id> --reply ...`, then run `pnpm eval:agent -- grade --run <runDir>` to verify all deterministic invariants and clean up `<runDir>`.
 
 ### Mock data
 

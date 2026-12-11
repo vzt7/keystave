@@ -588,6 +588,53 @@ export class KeystavePiAgentRuntime {
   }
 
   /**
+   * Returns the exact system prompt (including `<keystave_context>` and permission notice) and
+   * tool schemas a model receives for the active vault state. Used by T3 blind-agent evaluation.
+   */
+  public describeEvalSurface(): {
+    systemPrompt: string;
+    tools: Array<{ name: string; description: string; parameters: unknown }>;
+  } {
+    const basePrompt = String(this.agent.state.systemPrompt ?? KEYSTAVE_SYSTEM_PROMPT);
+    const systemPrompt = `${basePrompt}\n\n${describeCanvasContext(this.adapter.getVaultContext())}\n${describePermission(this.permission)}`;
+    const tools = (this.agent.state.tools ?? []).map((t) => ({
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters,
+    }));
+    return { systemPrompt, tools };
+  }
+
+  /**
+   * Executes one tool call through the real permission gate and built-in tool registry.
+   * Used by T3 blind-agent evaluation so subagents drive the exact production tool surface.
+   */
+  public async invokeEvalTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    opts?: { autoConfirm?: boolean },
+  ): Promise<{ ok: boolean; blocked?: string; text: string; details?: unknown }> {
+    const gate = await this.gateToolCall(
+      { toolCall: { id: `eval-${Date.now()}`, name: toolName }, args },
+      undefined,
+      opts?.autoConfirm ? async () => true : undefined,
+    );
+    if (gate?.block) {
+      return { ok: false, blocked: gate.reason, text: gate.reason };
+    }
+    const tool = (this.agent.state.tools ?? []).find((t) => t.name === toolName);
+    if (!tool) {
+      return { ok: false, text: `Unknown Keystave tool: ${toolName}` };
+    }
+    const res = await tool.execute(`eval-${Date.now()}`, args);
+    const text = (res.content ?? [])
+      .filter((c: any) => c && c.type === "text" && typeof c.text === "string")
+      .map((c: any) => c.text)
+      .join("\n");
+    return { ok: true, text, details: res.details };
+  }
+
+  /**
    * Synchronizes dynamic plugin-registered `agent.tool` extensions into the `@earendil-works/pi-agent-core`
    * tool registry so both external LLM tool-calling and embedded Pi planning can invoke plugin tools.
    */

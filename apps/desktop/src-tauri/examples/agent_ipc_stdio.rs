@@ -1,7 +1,7 @@
 //! Headless line-delimited JSON-RPC bridge around [`TauriHostBridge`] for full-stack Agentic E2E tests.
 //!
 //! Never shipped in release installers; invoked by `tests/agentic-e2e/deterministic.test.ts` (T1)
-//! and `tests/agentic-e2e/liveEval.test.ts` (T3) so the TypeScript `KeystavePiAgentRuntime` drives
+//! and `tests/agentic-e2e/t3Runner.ts` (T3) so the TypeScript `KeystavePiAgentRuntime` drives
 //! the real Rust `WorkbenchController` + `Vault` + SQLite + Markdown AST weaver without needing a
 //! GUI window.
 

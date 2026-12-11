@@ -19,6 +19,6 @@
     "typecheck": "pnpm --filter @keystave/desktop typecheck",
     "test": "pnpm --filter @keystave/desktop test",
     "test:agentic": "pnpm --filter @keystave/desktop run test:agentic",
-    "eval:agent": "pnpm --filter @keystave/desktop run eval:agent"
+    "eval:agent": "node ./tests/agentic-e2e/t3Runner.ts"
   }
 }

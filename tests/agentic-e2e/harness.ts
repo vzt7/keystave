@@ -1,11 +1,11 @@
-// Shared harness for Keystave Agentic E2E tests (`T1` deterministic & `T3` live eval).
+// Shared harness for Keystave Agentic E2E tests (`T1` deterministic & `T3` blind-agent eval).
 //
 // Provides:
 // - Temporary dataset vault seeding (`createSeededTempVault`)
 // - Headless Rust IPC bridge (`HeadlessWorkbenchHost` driving `agent_ipc_stdio`)
 // - File-backed session store & host-side BYOK relay closure (API keys stay out of runtime config)
 // - Local OpenAI & Anthropic SSE mock server helpers (for `T1` deterministic tests)
-// - Non-overriding `.env` loader (called explicitly by `T3` live eval only — never on module import)
+// - On-demand `agent_ipc_stdio` & `keystave` CLI binary discovery
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -33,54 +33,34 @@ export const REPO_ROOT = path.resolve(THIS_DIR, "../..");
 export const DATASETS_DIR = path.join(REPO_ROOT, "tests", "datasets");
 export const DESKTOP_DIR = path.join(REPO_ROOT, "apps", "desktop");
 
-// ── Repository `.env` Loader (non-overriding, opt-in for T3 live eval) ──
-
-export function applyDotEnvContent(
-  raw: string,
-  targetEnv: Record<string, string | undefined>,
-): void {
-  const normalized = raw.replace(/^\uFEFF/, "");
-  for (const rawLine of normalized.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const withoutExport = trimmed.startsWith("export ") ? trimmed.slice(7).trimStart() : trimmed;
-    const eqIndex = withoutExport.indexOf("=");
-    if (eqIndex <= 0) continue;
-    const key = withoutExport.slice(0, eqIndex).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
-
-    let value = withoutExport.slice(eqIndex + 1).trim();
-    if (value.startsWith('"')) {
-      const match = /^"((?:[^"\\]|\\.)*)"(?:\s*(?:#.*)?)?$/.exec(value);
-      value = match
-        ? match[1]
-            .replace(/\\n/g, "\n")
-            .replace(/\\r/g, "\r")
-            .replace(/\\t/g, "\t")
-            .replace(/\\"/g, '"')
-            .replace(/\\\\/g, "\\")
-        : value.replace(/\s+#.*$/, "").trim();
-    } else if (value.startsWith("'")) {
-      const match = /^'([^']*)'(?:\s*(?:#.*)?)?$/.exec(value);
-      value = match ? match[1] : value.replace(/\s+#.*$/, "").trim();
-    } else {
-      value = value.replace(/\s+#.*$/, "").trim();
-    }
-
-    if (targetEnv[key] === undefined) {
-      targetEnv[key] = value;
-    }
-  }
-}
-
-export function loadRepoDotEnv(dotEnvPath = path.join(REPO_ROOT, ".env")): void {
-  if (!fs.existsSync(dotEnvPath)) return;
-  applyDotEnvContent(fs.readFileSync(dotEnvPath, "utf8"), process.env);
-}
-
 // ── Binary Discovery & On-Demand Build ──
 
 let cachedBridgeBin: string | null = null;
+let cachedCliBin: string | null = null;
+
+export function resolveKeystaveCliBin(): string {
+  if (cachedCliBin && fs.existsSync(cachedCliBin)) {
+    return cachedCliBin;
+  }
+  const exeName = process.platform === "win32" ? "keystave.exe" : "keystave";
+  const debugBin = path.join(REPO_ROOT, "target", "debug", exeName);
+  const releaseBin = path.join(REPO_ROOT, "target", "release", exeName);
+  if (fs.existsSync(debugBin)) {
+    cachedCliBin = debugBin;
+    return debugBin;
+  }
+  if (fs.existsSync(releaseBin)) {
+    cachedCliBin = releaseBin;
+    return releaseBin;
+  }
+  execFileSync("cargo", ["build", "-p", "ks", "--bin", "keystave"], {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+  });
+  assert.ok(fs.existsSync(debugBin), `expected compiled keystave CLI binary at ${debugBin}`);
+  cachedCliBin = debugBin;
+  return debugBin;
+}
 
 export function resolveAgentIpcBin(): string {
   if (cachedBridgeBin && fs.existsSync(cachedBridgeBin)) {

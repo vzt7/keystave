@@ -6,11 +6,11 @@
 //   Markdown AST weaving, SQLite FTS5/graph sync, permission gates, what-if sandbox isolation,
 //   session persistence, and byte-exact `keystave_undo`.
 //
-// Mode B (`KEYSTAVE_E2E_MODE=live`, or auto-enabled when live env vars are present):
+// Mode B (`KEYSTAVE_E2E_MODE=live`, or auto-enabled when live env vars are present locally):
 //   Connects `KeystavePiAgentRuntime` to a user-configured live LLM endpoint via environment
 //   variables (`KEYSTAVE_E2E_PROVIDER`, `KEYSTAVE_E2E_MODEL`, `KEYSTAVE_E2E_BASE_URL`,
-//   `KEYSTAVE_E2E_API_KEY`, with `OPENCODE_*` / `OPENAI_*` / `ANTHROPIC_*` fallbacks) and grades
-//   multi-turn natural-language tool trajectories against deterministic graph invariants.
+//   `KEYSTAVE_E2E_API_KEY`, with `ANTHROPIC_*` / `OPENAI_*` fallbacks or local loopback Ollama)
+//   and grades multi-turn natural-language tool trajectories against deterministic graph invariants.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
@@ -910,10 +910,6 @@ interface LiveLlmConfig {
   apiKey: string;
 }
 
-function normalizeOpenCodeModelId(raw: string): string {
-  return raw.trim().replace(/^opencode\//i, "");
-}
-
 function resolveLiveLlmConfig(
   env: Record<string, string | undefined> = process.env,
 ): LiveLlmConfig | null {
@@ -921,60 +917,21 @@ function resolveLiveLlmConfig(
   const explicitModel = env.KEYSTAVE_E2E_MODEL?.trim();
   const explicitBaseUrl = env.KEYSTAVE_E2E_BASE_URL?.trim();
   const explicitApiKey = env.KEYSTAVE_E2E_API_KEY?.trim();
-  const openCodeKey = env.OPENCODE_API_KEY?.trim() || "";
-  const openCodeBase = env.OPENCODE_BASE_URL?.trim() || "";
-  const openCodeModel = env.OPENCODE_MODEL?.trim() || "";
-
-  if (
-    explicitProvider === "opencode" ||
-    (!explicitProvider && !explicitApiKey && Boolean(openCodeKey))
-  ) {
-    const apiKey = explicitApiKey || openCodeKey;
-    if (!apiKey) return null;
-    const model = normalizeOpenCodeModelId(explicitModel || openCodeModel || "big-pickle");
-    const baseUrl = explicitBaseUrl || openCodeBase || "https://opencode.ai/zen/v1";
-    const provider: PiProviderKind = /^claude-/i.test(model) ? "anthropic" : "openai-compatible";
-    return { provider, model, baseUrl, apiKey };
-  }
 
   if (explicitProvider === "anthropic" || (!explicitProvider && env.ANTHROPIC_API_KEY?.trim())) {
-    const anthropicKey = env.ANTHROPIC_API_KEY?.trim() || "";
-    const useOpenCodeFallback =
-      explicitProvider === "anthropic" && !explicitApiKey && !anthropicKey && Boolean(openCodeKey);
-    const apiKey = explicitApiKey || anthropicKey || (useOpenCodeFallback ? openCodeKey : "");
+    const apiKey = explicitApiKey || env.ANTHROPIC_API_KEY?.trim() || "";
     if (!apiKey) return null;
-    const rawModel =
-      explicitModel ||
-      env.ANTHROPIC_MODEL?.trim() ||
-      (useOpenCodeFallback ? openCodeModel : "") ||
-      "claude-sonnet-4-5";
     return {
       provider: "anthropic",
-      model: useOpenCodeFallback ? normalizeOpenCodeModelId(rawModel) : rawModel,
-      baseUrl:
-        explicitBaseUrl ||
-        env.ANTHROPIC_BASE_URL?.trim() ||
-        (useOpenCodeFallback ? openCodeBase || "https://opencode.ai/zen/v1" : "https://api.anthropic.com"),
+      model: explicitModel || env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-4-5",
+      baseUrl: explicitBaseUrl || env.ANTHROPIC_BASE_URL?.trim() || "https://api.anthropic.com",
       apiKey,
     };
   }
 
-  const openAiDirectKey = env.OPENAI_API_KEY?.trim() || "";
-  const useOpenCodeCompatFallback =
-    Boolean(explicitProvider) && !explicitApiKey && !openAiDirectKey && Boolean(openCodeKey);
-  const openAiKey =
-    explicitApiKey || openAiDirectKey || (useOpenCodeCompatFallback ? openCodeKey : "");
-  const openAiBase =
-    explicitBaseUrl ||
-    env.OPENAI_BASE_URL?.trim() ||
-    (useOpenCodeCompatFallback ? openCodeBase || "https://opencode.ai/zen/v1" : "");
-  const openAiRawModel =
-    explicitModel ||
-    env.OPENAI_MODEL?.trim() ||
-    (useOpenCodeCompatFallback ? openCodeModel || "big-pickle" : "");
-  const openAiModel = useOpenCodeCompatFallback
-    ? normalizeOpenCodeModelId(openAiRawModel)
-    : openAiRawModel;
+  const openAiKey = explicitApiKey || env.OPENAI_API_KEY?.trim() || "";
+  const openAiBase = explicitBaseUrl || env.OPENAI_BASE_URL?.trim() || "";
+  const openAiModel = explicitModel || env.OPENAI_MODEL?.trim() || "";
 
   if (openAiKey) {
     const provider: PiProviderKind =
@@ -1012,56 +969,45 @@ function resolveLiveLlmConfig(
   return null;
 }
 
-test("resolveLiveLlmConfig supports OpenCode Zen/Go, opencode/ prefix stripping, and Claude routing", () => {
-  // Default OpenCode Zen `/chat/completions` resolution
-  assert.deepEqual(resolveLiveLlmConfig({ OPENCODE_API_KEY: "oc-tok-1" }), {
-    provider: "openai-compatible",
-    model: "big-pickle",
-    baseUrl: "https://opencode.ai/zen/v1",
-    apiKey: "oc-tok-1",
-  });
+test("resolveLiveLlmConfig resolves explicit KEYSTAVE_E2E_*, provider fallbacks, and local loopback endpoints", () => {
+  assert.equal(resolveLiveLlmConfig({}), null);
 
-  // `opencode/<model>` prefix stripped + OpenCode Go custom base URL
   assert.deepEqual(
     resolveLiveLlmConfig({
-      OPENCODE_API_KEY: "oc-tok-2",
-      OPENCODE_MODEL: "opencode/kimi-k2.5",
-      OPENCODE_BASE_URL: "https://opencode.ai/zen/go/v1",
-    }),
-    {
-      provider: "openai-compatible",
-      model: "kimi-k2.5",
-      baseUrl: "https://opencode.ai/zen/go/v1",
-      apiKey: "oc-tok-2",
-    },
-  );
-
-  // Claude models on OpenCode Zen automatically route to Anthropic `/messages` (`x-api-key`)
-  assert.deepEqual(
-    resolveLiveLlmConfig({
-      OPENCODE_API_KEY: "oc-tok-3",
-      OPENCODE_MODEL: "opencode/claude-sonnet-4-5",
+      ANTHROPIC_API_KEY: "sk-ant-1",
     }),
     {
       provider: "anthropic",
       model: "claude-sonnet-4-5",
-      baseUrl: "https://opencode.ai/zen/v1",
-      apiKey: "oc-tok-3",
+      baseUrl: "https://api.anthropic.com",
+      apiKey: "sk-ant-1",
     },
   );
 
-  // Explicit `KEYSTAVE_E2E_PROVIDER=openai-compatible` overrides auto-anthropic routing when desired
   assert.deepEqual(
     resolveLiveLlmConfig({
-      KEYSTAVE_E2E_PROVIDER: "openai-compatible",
-      OPENCODE_API_KEY: "oc-tok-4",
-      OPENCODE_MODEL: "claude-sonnet-4-5",
+      OPENAI_API_KEY: "sk-oai-1",
+      OPENAI_BASE_URL: "https://api.deepseek.com/v1",
+      OPENAI_MODEL: "deepseek-chat",
     }),
     {
       provider: "openai-compatible",
-      model: "claude-sonnet-4-5",
-      baseUrl: "https://opencode.ai/zen/v1",
-      apiKey: "oc-tok-4",
+      model: "deepseek-chat",
+      baseUrl: "https://api.deepseek.com/v1",
+      apiKey: "sk-oai-1",
+    },
+  );
+
+  assert.deepEqual(
+    resolveLiveLlmConfig({
+      KEYSTAVE_E2E_BASE_URL: "http://127.0.0.1:11434/v1",
+      KEYSTAVE_E2E_MODEL: "qwen2.5:14b",
+    }),
+    {
+      provider: "openai-compatible",
+      model: "qwen2.5:14b",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "",
     },
   );
 });
@@ -1612,7 +1558,7 @@ test(
     const liveCfg = resolveLiveLlmConfig();
     if (!liveCfg) {
       t.skip(
-        "Live LLM env not configured (set OPENCODE_API_KEY or KEYSTAVE_E2E_PROVIDER / KEYSTAVE_E2E_MODEL / KEYSTAVE_E2E_BASE_URL / KEYSTAVE_E2E_API_KEY)",
+        "Live LLM env not configured (set KEYSTAVE_E2E_PROVIDER / KEYSTAVE_E2E_MODEL / KEYSTAVE_E2E_BASE_URL / KEYSTAVE_E2E_API_KEY, or ANTHROPIC_API_KEY / OPENAI_API_KEY)",
       );
       return;
     }

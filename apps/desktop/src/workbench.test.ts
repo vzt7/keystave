@@ -10569,7 +10569,7 @@ test("classifyMutationOperation identifies every mutation kind and formatMutatio
     {
       input: { mutation_id: "mut-5", source_channel: "source-distiller", summary: "Upserted 1 node(s) into 2025-w" },
       expectedKind: "extract",
-      expectedMgc: "mgc_distill_line",
+      expectedMgc: "mgc_workflow_line",
     },
     {
       input: { mutation_id: "mut-6", source_channel: "what-if:promote", summary: "promote what-if/escrow (强制托管) -> 2025-w.md" },
@@ -13481,14 +13481,19 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   // 3. Dead warm-brown `.ai-convert-confirm-popover` template stays removed so it cannot be copy-pasted again
   assert.equal(modalsCss.includes(".ai-convert-confirm-popover"), false, "dead legacy .ai-convert-confirm-popover CSS is removed");
 
-  // 4. Sidebar row extract trigger stays monochrome & borderless at rest, `sources/` batch button uses semantic indigo,
-  // and all extraction surfaces use the dedicated `extractNodes` (`mgc_distill_line`) glyph rather than cliché `sparkles`.
+  // 4. Sidebar extraction triggers (`sources/` batch & row hover) share the standard Lucide `workflow`
+  // (`mgc_workflow_line`) icon at crisp 10.5px scale and unified indigo hover lift without warm-brown hexes.
   const rowExtractRule = extractRule(sidebarCss, /\.tree-extract-action-btn\s*\{([^}]+)\}/, ".tree-extract-action-btn");
-  assert.match(rowExtractRule, /background:\s*transparent;/);
-  assert.match(rowExtractRule, /border:\s*1px solid transparent;/);
-  assert.doesNotMatch(rowExtractRule, /#1d1c1a|#32302c|rgba\(129,\s*140,\s*248/i);
+  assert.match(rowExtractRule, /color:\s*#a5b4fc;/);
+  assert.doesNotMatch(rowExtractRule, /#1d1c1a|#32302c/i);
+  const rowExtractHover = extractRule(sidebarCss, /\.tree-extract-action-btn:hover\s*\{([^}]+)\}/, ".tree-extract-action-btn:hover");
+  assert.match(rowExtractHover, /color:\s*#ffffff;/);
+  assert.match(rowExtractHover, /rgba\(129,\s*140,\s*248,\s*0\.28\)/);
   const batchExtractRule = extractRule(sidebarCss, /\.tree-batch-extract-btn\s*\{([^}]+)\}/, ".tree-batch-extract-btn");
   assert.match(batchExtractRule, /color:\s*#a5b4fc;/);
+  assert.match(batchExtractRule, /margin-right:\s*5px;/);
+  const batchExtractHover = extractRule(sidebarCss, /\.tree-batch-extract-btn:hover\s*\{([^}]+)\}/, ".tree-batch-extract-btn:hover");
+  assert.match(batchExtractHover, /color:\s*#ffffff;/);
   const sidebarDocsTsx = readFileSync(new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url), "utf8");
   const sidebarExplorerTs = readFileSync(new URL("./workbench/sidebar/sidebarExplorer.ts", import.meta.url), "utf8");
   assert.equal(sidebarDocsTsx.includes('name="sparkles"'), false, "SidebarDocsIsland uses extractNodes instead of sparkles");

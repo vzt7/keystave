@@ -970,7 +970,7 @@ export const I18N_EN: Record<string, string> = {
   "tree.ctxBatchExtract": "Batch Extract Pending Notes ({n})",
   "tree.extractRowBtn": "Extract",
   "tree.extractRowTitle": "Extract into canvas nodes",
-  "tree.batchExtractBtn": "Extract {n}",
+  "tree.batchExtractBtn": "Extract",
   "tree.batchExtractTitle": "Batch scan & extract {n} pending or updated note(s)",
   "tree.ctxPinToAgent": "Pin to AI Copilot Context",
   "tree.ctxRename": "Rename",

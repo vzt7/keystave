@@ -763,11 +763,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                               }}
                             >
                               <Icon name="extractNodes" />
-                              <span>
-                                {tf("tree.batchExtractBtn", {
-                                  n: row.pendingExtractPaths.length,
-                                })}
-                              </span>
+                              <span>{t("tree.batchExtractBtn")}</span>
                             </button>
                           ) : null}
                           <span className="tree-group-count">{row.count}</span>

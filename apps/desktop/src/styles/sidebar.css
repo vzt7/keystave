@@ -468,13 +468,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    height: 20px;
-    padding: 0 5px;
-    border-radius: 4px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-secondary);
+    gap: 3.5px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(129, 140, 248, 0.26);
+    background: rgba(129, 140, 248, 0.1);
+    color: #a5b4fc;
     font-family: var(--font-sans);
     font-size: 10.5px;
     font-weight: 500;
@@ -485,13 +485,16 @@
     pointer-events: none;
     transition:
       opacity 0.12s ease,
-      background 0.12s ease,
-      border-color 0.12s ease,
-      color 0.12s ease;
+      background 0.14s ease,
+      border-color 0.14s ease,
+      color 0.14s ease,
+      box-shadow 0.14s ease;
   }
   .tree-extract-action-btn .ks-svg-icon {
-    width: 11px;
-    height: 11px;
+    display: block;
+    vertical-align: 0;
+    width: 10.5px;
+    height: 10.5px;
     color: currentColor;
     flex-shrink: 0;
   }
@@ -502,19 +505,21 @@
     pointer-events: auto;
   }
   .tree-extract-action-btn:hover {
-    background: #181820;
-    border-color: rgba(255, 255, 255, 0.1);
-    color: #f4f4f8;
+    background: rgba(129, 140, 248, 0.28);
+    border-color: rgba(129, 140, 248, 0.65);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.22);
   }
   .tree-extract-action-btn.active {
-    background: #181820;
-    border-color: rgba(255, 255, 255, 0.16);
-    color: #f4f4f8;
+    background: rgba(129, 140, 248, 0.32);
+    border-color: rgba(165, 180, 252, 0.78);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.3);
   }
   .tree-extract-action-btn:focus-visible {
     outline: none;
-    border-color: var(--border-strong);
-    color: #f4f4f8;
+    border-color: #818cf8;
+    color: #ffffff;
   }
   .tree-node-count.is-case-count,
   .tree-node-count.is-principle-count,
@@ -609,6 +614,8 @@
   .tree-group-count {
     font-size: 10px;
     color: var(--text-faint);
+    min-width: 14px;
+    text-align: right;
   }
   .tree-vault-root {
     flex-shrink: 0;
@@ -1169,11 +1176,12 @@
     align-items: center;
     justify-content: center;
     gap: 3.5px;
-    height: 20px;
-    padding: 0 6.5px;
+    height: 19px;
+    padding: 0 6px;
+    margin-right: 5px;
     border-radius: 5px;
-    border: 1px solid rgba(129, 140, 248, 0.28);
-    background: rgba(129, 140, 248, 0.1);
+    border: 1px solid rgba(129, 140, 248, 0.3);
+    background: rgba(129, 140, 248, 0.12);
     color: #a5b4fc;
     font-family: var(--font-sans);
     font-size: 10.5px;
@@ -1185,27 +1193,33 @@
     transition:
       background 0.14s ease,
       border-color 0.14s ease,
-      color 0.14s ease;
+      color 0.14s ease,
+      box-shadow 0.14s ease;
   }
   .tree-batch-extract-btn .ks-svg-icon {
-    width: 11px;
-    height: 11px;
+    display: block;
+    vertical-align: 0;
+    width: 10.5px;
+    height: 10.5px;
+    color: currentColor;
     flex-shrink: 0;
   }
   .tree-batch-extract-btn:hover {
-    background: rgba(129, 140, 248, 0.18);
-    border-color: rgba(129, 140, 248, 0.48);
-    color: #e0e7ff;
+    background: rgba(129, 140, 248, 0.28);
+    border-color: rgba(129, 140, 248, 0.65);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.22);
   }
   .tree-batch-extract-btn.active {
-    background: rgba(129, 140, 248, 0.24);
-    border-color: rgba(129, 140, 248, 0.6);
-    color: #eef2ff;
+    background: rgba(129, 140, 248, 0.32);
+    border-color: rgba(165, 180, 252, 0.78);
+    color: #ffffff;
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.3);
   }
   .tree-batch-extract-btn:focus-visible {
     outline: none;
     border-color: #818cf8;
-    color: #f4f4f8;
+    color: #ffffff;
   }
   .tree-inline-edit-row {
     list-style: none;

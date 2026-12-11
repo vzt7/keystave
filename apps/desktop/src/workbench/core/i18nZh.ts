@@ -967,7 +967,7 @@ export const I18N_ZH: Record<string, string> = {
   "tree.ctxBatchExtract": "批量梳理待提炼文档（{n}）",
   "tree.extractRowBtn": "提炼",
   "tree.extractRowTitle": "提炼为画布节点",
-  "tree.batchExtractBtn": "提炼 {n}",
+  "tree.batchExtractBtn": "提炼",
   "tree.batchExtractTitle": "批量梳理 {n} 篇待提炼或已更新文档",
   "tree.ctxPinToAgent": "发送到 AI 助理上下文",
   "tree.ctxRename": "重命名",

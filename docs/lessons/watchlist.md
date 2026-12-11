@@ -1,7 +1,7 @@
 # Engineering Watchlist, Known Limits & Ongoing Trade-Offs
 
 - **Owns**: cross-cutting architectural watchpoints, unguarded invariants, platform quirks, and open design trade-offs
-- **Related**: recurring bug history (`PIT-01..48`): [`pitfalls.md`](pitfalls.md); HUD & React Islands rules: [`frontend-and-canvas.md`](../standards/frontend-and-canvas.md); visual system: [`DESIGN.md`](../../DESIGN.md); canvas engine: [`canvas-engine.md`](../modules/canvas-engine.md); plugin kernel: [`plugin-kernel.md`](../modules/plugin-kernel.md)
+- **Related**: recurring bug history (`PIT-01..49`): [`pitfalls.md`](pitfalls.md); HUD & React Islands rules: [`frontend-and-canvas.md`](../standards/frontend-and-canvas.md); visual system: [`DESIGN.md`](../../DESIGN.md); canvas engine: [`canvas-engine.md`](../modules/canvas-engine.md); plugin kernel: [`plugin-kernel.md`](../modules/plugin-kernel.md)
 
 While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never recur, this watchlist tracks **active constraints, invariants without automated test coverage, and deliberate architectural boundaries** reviewers and agents must keep in mind.
 
@@ -21,7 +21,7 @@ While [`pitfalls.md`](pitfalls.md) records fixed regressions that must never rec
 
 - **React Islands steady-state boundary**: `<HudRoot>`, `<Toaster>`, `<PluginModalHost>`, and Base UI `src/components/ui/*.tsx` primitives power all declarative HUD surfaces (5-tab `<SettingsDialog>`, all business dialogs/overlays, sidebar panels, dock/drawer chrome, and assistant launchpad/chrome) via pure `.ts` leaf stores with zero modals left in `index.html`; the authoritative component inventory lives in [`frontend-and-canvas.md` §2](../standards/frontend-and-canvas.md#2-react-islands--tailwind-v4-coexistence).
   - Intentional imperative steady-state hosts: WebGL2/2D canvas (`#bitemporal-graph-canvas` / `#ks-canvas-view-host`), CodeMirror 6 (`#cm6-editor-host`), 120Hz timeline scrubber & spectrum canvas (`#kinetic-track-wrap`), streaming `<pi-assistant-message>` chat feed (`#agent-chat-feed`) & offscreen-mirror composer textarea (`#agent-composer-input`), static topbar/toolbar frame (`#project-select` via `customSelect.ts`), floating hover tooltips, and `PluginDomMounter` plugin hosts. Every legacy walker or outside-click handler must respect `isReactOwned()` (`REACT_OWNED_SELECTOR`).
-- **Literal hex colors in component stylesheets**: Most legacy CSS sheets repeat hex literals from the Dialog (cool) and Warm token families rather than referencing CSS custom properties in [`tokens.css`](../../apps/desktop/src/styles/tokens.css); prefer existing variables in `tokens.css` over introducing new literals ([`DESIGN.md`](../../DESIGN.md)).
+- **Literal hex colors in component stylesheets**: [`tokens.css`](../../apps/desktop/src/styles/tokens.css) and all floating popovers/confirm cards are now converged on the Cool Editorial Obsidian surface variables (`--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--shadow-popover`, guarded by [PIT-49](pitfalls.md)); some older docked CSS blocks still carry literal hex values—prefer existing variables in `tokens.css` over introducing new literals ([`DESIGN.md`](../../DESIGN.md)).
 
 ---
 

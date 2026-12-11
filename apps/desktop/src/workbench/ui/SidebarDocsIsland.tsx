@@ -350,7 +350,7 @@ function SourceExtractConfirmPopoverPortal() {
       <div className="source-extract-confirm-actions">
         <button
           type="button"
-          className="source-extract-confirm-btn"
+          className="source-extract-confirm-btn is-ghost"
           data-extract-popover-action="cancel"
           onClick={(ev) => {
             ev.stopPropagation();
@@ -673,10 +673,11 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                     );
                   }
                   if (row.kind === "tier-header") {
+                    const isTierBatchOpen = row.tier === "sources" && isBatchExtractOpen;
                     return (
                       <li
                         key={row.key}
-                        className={`tree-group-header tree-folder-row ${row.tierClass}`}
+                        className={`tree-group-header tree-folder-row ${row.tierClass}${isTierBatchOpen ? " is-extract-open" : ""}`}
                         data-folder-tier={row.tier}
                         data-folder-collapsed={row.collapsed ? "true" : "false"}
                         onClick={(ev) => {
@@ -703,6 +704,37 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         <span className="tree-subfolder-right">
                           {row.withSourceQuickActions ? (
                             <span className="tree-subfolder-actions">
+                              {row.pendingExtractPaths.length > 0 ? (
+                                <button
+                                  type="button"
+                                  id="sidebar-batch-extract-btn"
+                                  className={`tree-inline-action-btn${isTierBatchOpen ? " active" : ""}`}
+                                  data-tree-quick="batch-extract"
+                                  data-pending-count={row.pendingExtractPaths.length}
+                                  aria-haspopup="dialog"
+                                  aria-expanded={isTierBatchOpen ? "true" : "false"}
+                                  title={tf("tree.batchExtractTitle", {
+                                    n: row.pendingExtractPaths.length,
+                                  })}
+                                  aria-label={tf("tree.batchExtractTitle", {
+                                    n: row.pendingExtractPaths.length,
+                                  })}
+                                  onMouseEnter={() => hideSidebarHoverTooltip()}
+                                  onClick={(ev) => {
+                                    ev.preventDefault();
+                                    ev.stopPropagation();
+                                    hideSidebarHoverTooltip();
+                                    closeTreeContextMenu();
+                                    toggleSourceExtractConfirmPopover({
+                                      mode: "batch",
+                                      batchPaths: row.pendingExtractPaths,
+                                      anchorEl: ev.currentTarget,
+                                    });
+                                  }}
+                                >
+                                  <Icon name="sparkles" />
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="tree-inline-action-btn"
@@ -732,39 +764,6 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                                 <Icon name="folderPlus" />
                               </button>
                             </span>
-                          ) : null}
-                          {row.withSourceQuickActions && row.pendingExtractPaths.length > 0 ? (
-                            <button
-                              type="button"
-                              id="sidebar-batch-extract-btn"
-                              className={`tree-batch-extract-btn${isBatchExtractOpen ? " active" : ""}`}
-                              data-tree-quick="batch-extract"
-                              data-pending-count={row.pendingExtractPaths.length}
-                              aria-haspopup="dialog"
-                              aria-expanded={isBatchExtractOpen ? "true" : "false"}
-                              title={tf("tree.batchExtractTitle", {
-                                n: row.pendingExtractPaths.length,
-                              })}
-                              onMouseEnter={() => hideSidebarHoverTooltip()}
-                              onClick={(ev) => {
-                                ev.preventDefault();
-                                ev.stopPropagation();
-                                hideSidebarHoverTooltip();
-                                closeTreeContextMenu();
-                                toggleSourceExtractConfirmPopover({
-                                  mode: "batch",
-                                  batchPaths: row.pendingExtractPaths,
-                                  anchorEl: ev.currentTarget,
-                                });
-                              }}
-                            >
-                              <Icon name="sparkles" />
-                              <span>
-                                {tf("tree.batchExtractBtn", {
-                                  n: row.pendingExtractPaths.length,
-                                })}
-                              </span>
-                            </button>
                           ) : null}
                           <span className="tree-group-count">{row.count}</span>
                         </span>

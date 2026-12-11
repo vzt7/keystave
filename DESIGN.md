@@ -16,7 +16,7 @@ colors:
   text-faint: "#52525b"
   border-hairline: "rgba(255, 255, 255, 0.055)"
   border-strong: "rgba(255, 255, 255, 0.12)"
-  # Dialog family (literals in modals-and-plugins.css, settings.css, agent.css)
+  # Dialog & popover family (tokens.css + modals-and-plugins.css, settings.css, agent.css, drawer-editor.css)
   dialog-surface: "#0b0b0e"
   dialog-border: "#1f1f27"
   dialog-divider: "#1c1c23"
@@ -24,12 +24,16 @@ colors:
   dialog-muted: "#9696a3"
   dialog-faint: "#70707c"
   dialog-hover: "#16161e"
+  popover-surface: "#0d0d12"
+  popover-border: "#23232c"
   well: "#060608"
   well-border: "#1e1e26"
   well-border-active: "#30303d"
+  control-surface: "#111117"
+  control-border: "#24242f"
   slider: "#14141a"
   slider-border: "#282833"
-  # Warm family (shadcn variables in tokens.css, HUD pills, menus, toasts, detail card ink)
+  # Ivory primary & legacy warm HUD accents (detail card ink, CodeMirror pills, toasts)
   primary: "#faf9f5"
   primary-active: "#e8e0d2"
   on-primary: "#141413"
@@ -37,7 +41,7 @@ colors:
   body: "#d4d2ca"
   muted: "#a09d96"
   muted-soft: "#6c6a64"
-  surface-input: "#0d0d0c"
+  surface-input: "#060608"
   surface-dark: "#141413"
   surface-dark-elevated: "#1c1b19"
   surface-card: "#242320"
@@ -211,7 +215,7 @@ components:
     rounded: "{rounded.sm}"
     padding: 4px 9px
   menu:
-    backgroundColor: "{colors.surface-dark}"
+    backgroundColor: "{colors.popover-surface}"
     rounded: "{rounded.menu}"
     padding: 5px
   menu-hover-pill:
@@ -248,14 +252,14 @@ Key traits:
 
 [`tokens.css`](apps/desktop/src/styles/tokens.css) defines `:root` variables:
 
-- **Chrome variables** (`--bg-*`, `--text-*`, `--border-*`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text, and white-alpha hairlines for page/ribbon (`--bg-app`), sidebar (`--bg-sidebar`), drawer/editor gutter (`--bg-drawer`), body text (`--text-primary`..`--text-faint`), and hairlines (`--border-hairline`).
-- **shadcn ladder** (`--background`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--radius: 8px`): read by React components via `@theme inline` in [`react-islands.css`](apps/desktop/src/styles/react-islands.css).
+- **Chrome & floating surface variables** (`--bg-*`, `--text-*`, `--border-*`, `--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--surface-control`, `--border-control`, `--shadow-popover`, `--font-*`, `--fs-*`, `--ease-*`): cool near-blacks, zinc text, and white-alpha/slate hairlines for docked chrome, recessed wells, and all floating popovers/confirm cards ([PIT-49](docs/lessons/pitfalls.md)).
+- **shadcn ladder** (`--background: #0b0b0e`, `--card: #0d0d12`, `--popover: #0d0d12`, `--secondary: #14141a`, `--muted: #060608`, `--accent: #181820`, `--border: #1f1f27`, `--input: #060608`, `--ring: #30303d`, `--primary: #faf9f5`, `--radius: 8px`): converged onto Cool Editorial Obsidian and mapped by `@theme inline` in [`react-islands.css`](apps/desktop/src/styles/react-islands.css).
 
-Every `var(--name)` without a fallback must be defined (`workbench.test.ts` guards this). Component CSS groups literal hex values into cool and warm Editorial Obsidian ladders (see front matter):
-- **Dialog family** (cool): `.ks-modal-card`, settings, assistant, and full-stage overlays (`.ks-lw-card`, `.ks-empty-workspace-card`). Card `#0b0b0e` / `#1f1f27`, wells `#060608` / `#1e1e26` (`#30303d` hover/focus), dividers `#1c1c23`, text `#f4f4f8` / `#9696a3` / `#70707c`.
-- **Cool workbench surfaces**: flat sidebar rows, overview cards, plugin dock/audit panels, and `.source-manuscript-bar` use `#0a0a0e`–`#0d0d12` / `#1e1e26` surfaces and `#181820` active elevation (details below).
-- **Warm family**: legacy HUD chrome (`.tree-item`, menus, `.cm-ks-pill`, `.obs-status-badge`, `.obs-tag-pill`, toasts, tray popover) and canvas card ink (`#141413` / `#1c1b19` / `#242320`, borders `#262522` / `#363430`, ink `#faf9f5`).
-- The ivory primary (`#faf9f5`, active `#e8e0d2`, ink `#141413`) is shared across all families.
+Every `var(--name)` without a fallback must be defined (`workbench.test.ts` guards this). Component CSS follows the Cool Editorial Obsidian surface ladder (see front matter):
+- **Dialog & popover family** (cool): `.ks-modal-card`, `DialogContent`, `PopoverContent`, `.source-extract-confirm-popover`, `#agent-quick-confirm-popover`, `.whatif-confirm-popover`, `.timeline-hover-popover`, `.ks-system-tray-popover`, `.canvas-help-popover`, settings, assistant, and full-stage overlays. Dialogs use `#0b0b0e` / `#1f1f27`; popovers use `--surface-popover` (`#0d0d12`) / `--border-popover` (`#23232c`) / `--shadow-popover`; wells use `--surface-well` (`#060608`) / `--border-well` (`#1e1e26`); text uses `#f4f4f8` / `#9696a3` / `#70707c`.
+- **Cool workbench surfaces**: flat sidebar rows (`.tree-item`, `.entity-chip`, `.chronicle-node-item`, `.mutation-card`), overview cards, plugin dock/audit panels, and `.source-manuscript-bar` use `#0a0a0e`–`#0d0d12` / `#1e1e26` surfaces and `#181820` active elevation; inline row/folder quick actions (`.tree-inline-action-btn`, `.tree-extract-action-btn`) stay transparent, borderless, and monochrome at rest.
+- **Legacy warm accents**: inline CodeMirror AST pills (`.cm-ks-pill`), frontmatter tags (`.obs-status-badge`, `.obs-tag-pill`), and canvas card ink retain warm parchment-ivory contrast (`#faf9f5` / `#d4d2ca`).
+- The ivory primary (`#faf9f5`, active `#e8e0d2`, ink `#141413`) is shared across all dialogs and confirm popovers.
 
 ### Semantic hues
 

@@ -1278,76 +1278,6 @@
     border-color: #1e1d1a;
     color: #6c6a64;
   }
-  .ai-convert-confirm-popover {
-    position: fixed;
-    top: 84px;
-    left: 48px;
-    width: 316px;
-    background: #1c1b19;
-    border: 1px solid #363430;
-    border-radius: 10px;
-    padding: 11px 12px;
-    box-shadow: 0 18px 38px rgba(0, 0, 0, 0.86);
-    opacity: 0;
-    pointer-events: none;
-    transform: translateY(-4px);
-    transition:
-      opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1),
-      transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
-    z-index: 660;
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-  .ai-convert-confirm-popover.visible {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translateY(0);
-  }
-  .ai-convert-confirm-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .ai-convert-confirm-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 7px;
-    border-radius: 4px;
-    background: #141413;
-    border: 1px solid #262522;
-    color: #d4d2ca;
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    font-weight: 600;
-  }
-  .ai-convert-confirm-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #38bdf8;
-    flex-shrink: 0;
-  }
-  .ai-convert-confirm-title {
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    color: #faf9f5;
-    line-height: 1.35;
-  }
-  .ai-convert-confirm-desc {
-    font-size: 11px;
-    color: #a09d96;
-    line-height: 1.45;
-  }
-  .ai-convert-confirm-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-    margin-top: 2px;
-  }
   .ks-modal-footer {
     display: flex;
     justify-content: flex-end;
@@ -2425,11 +2355,11 @@
     top: 48px;
     right: 12px;
     width: 344px;
-    padding: 12px;
-    border: 1px solid #262522;
-    border-radius: 10px;
-    background: #141413;
-    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.86);
+    padding: 13px 14px;
+    border: 1px solid var(--border-popover);
+    border-radius: 12px;
+    background: var(--surface-popover);
+    box-shadow: var(--shadow-popover);
     display: flex;
     flex-direction: column;
     gap: 10px;

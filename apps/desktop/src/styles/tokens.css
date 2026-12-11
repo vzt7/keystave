@@ -23,25 +23,38 @@
     --fs-md: 15px;
     --fs-lg: 18px;
     --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
-    /* shadcn/ui Base Primitive Tokens Adapted to Editorial Obsidian (DESIGN.md) */
-    --background: #0f0f0e;
-    --foreground: #faf9f5;
-    --card: #141413;
-    --card-foreground: #faf9f5;
-    --popover: #1c1b19;
-    --popover-foreground: #faf9f5;
+    /* Canonical Cool Editorial Obsidian Floating Surfaces & Controls (DESIGN.md, PIT-49) */
+    --surface-popover: #0d0d12;
+    --border-popover: #23232c;
+    --surface-well: #060608;
+    --border-well: #1e1e26;
+    --surface-control: #111117;
+    --border-control: #24242f;
+    --surface-control-hover: #181822;
+    --border-control-hover: #363646;
+    --shadow-popover:
+      0 20px 48px rgba(0, 0, 0, 0.85),
+      0 4px 12px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    /* shadcn/ui Base Primitive Tokens Adapted to Cool Editorial Obsidian (DESIGN.md) */
+    --background: #0b0b0e;
+    --foreground: #f4f4f8;
+    --card: #0d0d12;
+    --card-foreground: #f4f4f8;
+    --popover: #0d0d12;
+    --popover-foreground: #f4f4f8;
     --primary: #faf9f5;
     --primary-foreground: #141413;
-    --secondary: #1c1b19;
-    --secondary-foreground: #d4d2ca;
-    --muted: #141413;
-    --muted-foreground: #a09d96;
-    --accent: #242320;
-    --accent-foreground: #faf9f5;
+    --secondary: #14141a;
+    --secondary-foreground: #d4d4df;
+    --muted: #060608;
+    --muted-foreground: #9696a3;
+    --accent: #181820;
+    --accent-foreground: #f4f4f8;
     --destructive: #f43f5e;
-    --border: #262522;
-    --input: #0d0d0c;
-    --ring: #363430;
+    --border: #1f1f27;
+    --input: #060608;
+    --ring: #30303d;
     --radius: 8px;
     /* Base UI popups (#ks-react-portal) stack above every legacy overlay (100–660). */
     --z-react-portal: 700;

@@ -1137,7 +1137,9 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
 
   // 4. Verify `shadcn/ui` Editorial Obsidian primitives (`SHADCN_EDITORIAL_OBSIDIAN_TOKENS` & `renderShadcnBadgeHtml`)
   const { SHADCN_EDITORIAL_OBSIDIAN_TOKENS, renderShadcnBadgeHtml } = await import("./index.ts");
-  assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--background"], "#0f0f0e");
+  assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--background"], "#0b0b0e");
+  assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--popover"], "#0d0d12");
+  assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--border"], "#1f1f27");
   assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--primary"], "#faf9f5");
   const badgeHtml = renderShadcnBadgeHtml({
     labelHtml: "<span>claude-sonnet-4-20250514 · 主模型</span>",
@@ -13433,4 +13435,56 @@ test("Topbar and right-drawer header tabs keep breathing room and avoid double-b
   assert.match(drawerEditorCss, /\.ap-subview-seg\s*\{[^}]*background:\s*transparent;[^}]*border:\s*none;[^}]*padding:\s*0;/);
   assert.match(drawerEditorCss, /\.ap-subview-slider\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*background:\s*#181820;/);
   assert.match(drawerEditorCss, /\.ap-subview-seg\s*>\s*button\s*\{[^}]*height:\s*26px;[^}]*line-height:\s*1;/);
+});
+
+test("Unified cool Editorial Obsidian floating popovers and neutral sidebar triggers (PIT-49)", () => {
+  const tokensCss = readFileSync(new URL("./styles/tokens.css", import.meta.url), "utf8");
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
+  const modalsCss = readFileSync(new URL("./styles/modals-and-plugins.css", import.meta.url), "utf8");
+  const overviewCss = readFileSync(new URL("./styles/overview-and-hud.css", import.meta.url), "utf8");
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
+  const popoverTsx = readFileSync(new URL("./components/ui/popover.tsx", import.meta.url), "utf8");
+
+  // 1. Canonical floating-surface & shadcn tokens in `tokens.css` use Cool Editorial Obsidian (never legacy warm brown)
+  assert.match(tokensCss, /--surface-popover:\s*#0d0d12;/);
+  assert.match(tokensCss, /--border-popover:\s*#23232c;/);
+  assert.match(tokensCss, /--surface-well:\s*#060608;/);
+  assert.match(tokensCss, /--border-well:\s*#1e1e26;/);
+  assert.match(tokensCss, /--popover:\s*#0d0d12;/);
+  assert.match(tokensCss, /--border:\s*#1f1f27;/);
+  assert.match(tokensCss, /--muted:\s*#060608;/);
+  assert.match(tokensCss, /--ring:\s*#30303d;/);
+  const warmSurfacePattern = /#(?:1c1b19|262522|363430|242320|0f0f0e|a09d96)/i;
+  assert.doesNotMatch(tokensCss, warmSurfacePattern, "tokens.css must not emit legacy warm-brown surface/border tokens");
+
+  // 2. Every floating popover surface across the app uses `--surface-popover` / `#0d0d12` (zero warm brown)
+  const extractRule = (css: string, selector: RegExp, label: string): string => {
+    const m = css.match(selector);
+    assert.ok(m?.[1], `${label} rule must exist`);
+    return m[1];
+  };
+  const popoverRules: Array<[string, string]> = [
+    [".source-extract-confirm-popover", extractRule(drawerEditorCss, /\.source-extract-confirm-popover\s*\{([^}]+)\}/, ".source-extract-confirm-popover")],
+    [".whatif-confirm-popover", extractRule(bottomDockCss, /\.whatif-confirm-popover\s*\{([^}]+)\}/, ".whatif-confirm-popover")],
+    [".timeline-hover-popover", extractRule(bottomDockCss, /\.timeline-hover-popover\s*\{([^}]+)\}/, ".timeline-hover-popover")],
+    [".ks-system-tray-popover", extractRule(modalsCss, /\.ks-system-tray-popover\s*\{([^}]+)\}/, ".ks-system-tray-popover")],
+    [".canvas-help-popover", extractRule(overviewCss, /\.canvas-help-popover\s*\{([^}]+)\}/, ".canvas-help-popover")],
+  ];
+  for (const [label, body] of popoverRules) {
+    assert.match(body, /background:\s*(?:var\(--surface-popover\)|#0d0d12);/, `${label} uses cool --surface-popover`);
+    assert.match(body, /border:\s*1px solid (?:var\(--border-popover\)|#23232c);/, `${label} uses cool --border-popover`);
+    assert.doesNotMatch(body, warmSurfacePattern, `${label} avoids legacy warm-brown hexes`);
+  }
+  assert.ok(popoverTsx.includes("bg-[#0d0d12]") && popoverTsx.includes("border-[#23232c]"), "Base UI PopoverContent matches cool obsidian");
+
+  // 3. Dead warm-brown `.ai-convert-confirm-popover` template stays removed so it cannot be copy-pasted again
+  assert.equal(modalsCss.includes(".ai-convert-confirm-popover"), false, "dead legacy .ai-convert-confirm-popover CSS is removed");
+
+  // 4. Sidebar extraction triggers stay monochrome & borderless at rest (DESIGN.md: no tinted chip fills/borders)
+  const rowExtractRule = extractRule(sidebarCss, /\.tree-extract-action-btn\s*\{([^}]+)\}/, ".tree-extract-action-btn");
+  assert.match(rowExtractRule, /background:\s*transparent;/);
+  assert.match(rowExtractRule, /border:\s*1px solid transparent;/);
+  assert.doesNotMatch(rowExtractRule, /#1d1c1a|#32302c|rgba\(129,\s*140,\s*248/i);
+  assert.equal(sidebarCss.includes(".tree-batch-extract-btn"), false, "sources/ batch trigger reuses monochrome .tree-inline-action-btn without a tinted chip");
 });

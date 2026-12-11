@@ -7,31 +7,31 @@
  * 1. **Zero Left-Border Highlights**: All components (`Badge`, `Card`, `Alert`, `TabsTrigger`, `Button`)
  *    strictly use uniform 4-sided `1px solid var(--border)` hairlines and communicate semantic status via
  *    `5px` circular indicator dots (`data-slot="badge-dot"`) or surface/text shifts — never `border-left: 2px`.
- * 2. **Editorial Obsidian Palette**: Warm charcoal-obsidian surfaces (`#0d0d0c` → `#0f0f0e` → `#141413` → `#1c1b19` → `#242320`)
- *    paired with warm parchment-ivory ink (`#faf9f5`) and terracotta/semantic accents.
+ * 2. **Cool Editorial Obsidian Palette**: Cool obsidian surfaces (`#060608` → `#0b0b0e` → `#0d0d12` → `#14141a` → `#181820`)
+ *    paired with crisp `#f4f4f8` ink, ivory primary CTA (`#faf9f5` on `#141413`), and cool hairline borders (`#1f1f27` / `#30303d`).
  */
 
 export const SHADCN_EDITORIAL_OBSIDIAN_TOKENS = {
-  "--background": "#0f0f0e",
-  "--foreground": "#faf9f5",
-  "--card": "#141413",
-  "--card-foreground": "#faf9f5",
-  "--popover": "#1c1b19",
-  "--popover-foreground": "#faf9f5",
+  "--background": "#0b0b0e",
+  "--foreground": "#f4f4f8",
+  "--card": "#0d0d12",
+  "--card-foreground": "#f4f4f8",
+  "--popover": "#0d0d12",
+  "--popover-foreground": "#f4f4f8",
   "--primary": "#faf9f5",
   "--primary-foreground": "#141413",
-  "--secondary": "#1c1b19",
-  "--secondary-foreground": "#d4d2ca",
-  "--muted": "#141413",
-  "--muted-foreground": "#a09d96",
-  "--accent": "#242320",
-  "--accent-foreground": "#faf9f5",
+  "--secondary": "#14141a",
+  "--secondary-foreground": "#d4d4df",
+  "--muted": "#060608",
+  "--muted-foreground": "#9696a3",
+  "--accent": "#181820",
+  "--accent-foreground": "#f4f4f8",
   "--destructive": "#f43f5e",
   "--destructive-foreground": "#fda4af",
-  "--border": "#262522",
-  "--border-strong": "#363430",
-  "--input": "#0d0d0c",
-  "--ring": "#363430",
+  "--border": "#1f1f27",
+  "--border-strong": "#30303d",
+  "--input": "#060608",
+  "--ring": "#30303d",
   "--radius-xs": "4px",
   "--radius-sm": "6px",
   "--radius-md": "8px",

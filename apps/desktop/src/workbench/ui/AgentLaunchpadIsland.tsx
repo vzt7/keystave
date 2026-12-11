@@ -136,7 +136,7 @@ function AgentQuickConfirmPopoverPortal() {
       <div className="source-extract-confirm-actions">
         <button
           type="button"
-          className="source-extract-confirm-btn"
+          className="source-extract-confirm-btn is-ghost"
           data-quick-confirm-action="cancel"
           onClick={(ev) => {
             ev.stopPropagation();

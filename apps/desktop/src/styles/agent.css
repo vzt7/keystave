@@ -620,6 +620,21 @@
     height: 11px;
     color: #9696a3;
   }
+  .ap-ref.ref-node {
+    font-family: var(--font-sans);
+    max-width: 240px;
+  }
+  .ap-ref.ref-node .ap-ref-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ap-ref.ref-node.is-missing {
+    font-family: var(--font-mono);
+    color: #8c8c9a;
+    border-color: #24242f;
+    opacity: 0.78;
+  }
   .ap-ref.ref-node::before {
     content: "";
     width: 4.5px;
@@ -627,6 +642,9 @@
     border-radius: 50%;
     background: #9696a3;
     flex-shrink: 0;
+  }
+  .ap-ref.ref-node.is-missing::before {
+    background: #626270;
   }
   .ap-ref.ref-node.st-active::before {
     background: #10b981;

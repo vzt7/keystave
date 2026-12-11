@@ -40,7 +40,7 @@ import {
   setSingleCanvasNodeSelection,
   syncCanvasSelectionState,
 } from "../canvas/selection.ts";
-import { showToast } from "../core/dom.ts";
+import { formatNodeHumanSummary, formatNodeIdHoverTooltip, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -75,12 +75,35 @@ function cleanNodeId(id: string | null | undefined): string {
   return (id ?? "").replace(/^#/, "").trim();
 }
 
-function resolveCaseFileRelPath(snap: RuntimeSnapshot, caseId: string): string | null {
+function resolveCaseFileMeta(
+  snap: RuntimeSnapshot,
+  caseId: string,
+): { relPath: string | null; title: string | null } {
   const files = snap.vault_files ?? [];
   const file =
     files.find((f) => f.id === caseId) ??
     files.find((f) => caseId.includes(f.id) || f.id.includes(caseId));
-  return file?.rel_path ?? null;
+  return {
+    relPath: file?.rel_path ?? null,
+    title: file?.title?.trim() || null,
+  };
+}
+
+function resolveNodeOriginChannel(
+  snap: RuntimeSnapshot,
+  cleanId: string,
+  caseId: string,
+  relPath: string | null,
+): string | null {
+  const muts = snap.overview?.recent_mutations ?? [];
+  const exactNodeHit = muts.find(
+    (m) => m.summary && m.summary.includes(`#${cleanId}`),
+  );
+  if (exactNodeHit?.source_channel) return exactNodeHit.source_channel;
+  const docHit = muts.find(
+    (m) => (relPath && m.file_path === relPath) || (caseId && m.case_id === caseId),
+  );
+  return docHit?.source_channel ?? null;
 }
 
 function resolveSceneNode(
@@ -174,6 +197,7 @@ function buildResolvedDetailData(
       ? allWhatIfDetails.filter((d) => cleanNodeId(d.pivot_node_id) === cleanId)
       : [];
 
+  const caseFileMeta = resolveCaseFileMeta(snap, node.case_id);
   const model = buildNodeDetailCardModel({
     node,
     effectiveStatus,
@@ -183,7 +207,9 @@ function buildResolvedDetailData(
     entityRibbons: snap.scene.entity_ribbons,
     pivotBranches,
     activeSimBranchId,
-    fileRelPath: resolveCaseFileRelPath(snap, node.case_id),
+    fileRelPath: caseFileMeta.relPath,
+    docTitle: caseFileMeta.title,
+    originChannel: resolveNodeOriginChannel(snap, cleanId, node.case_id, caseFileMeta.relPath),
     isHistoricalScrub: Boolean(snap.scrubber_timestamp),
     branchBadge: branchToken
       ? {
@@ -534,14 +560,22 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
         : rel.isNegative
           ? "#F43F5E"
           : "#9A9892";
+      const relTooltip = rel.peerMissing
+        ? tf("card.missingPeerTip", { id: `#${rel.peerId}` })
+        : formatNodeIdHoverTooltip(rel.peerId, {
+            includeContent: true,
+            includePurpose: true,
+            preferredBranchId: rel.peerBranchId,
+          }) || `#${rel.peerId} ${rel.peerSnippet}`;
       return (
         <button
           key={`${rel.direction}::${rel.peerId}::${rel.relation}`}
           type="button"
           className="ks-nd-rel-row"
           data-nd-rel-peer={rel.peerId}
+          data-missing={rel.peerMissing ? "true" : "false"}
           disabled={!canJump}
-          title={`#${rel.peerId} ${rel.peerSnippet}`}
+          title={relTooltip}
           onClick={() => handleJumpToRelation(rel)}
         >
           <span className="ks-nd-dot" style={{ background: peerAccent }} />
@@ -618,6 +652,13 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 <span className="ks-nd-source-label">{spec.label}</span>
               </button>
             ))}
+          </div>
+        ) : model.originHint ? (
+          <div className="ks-nd-origin-hint" data-nd-origin-hint="true">
+            <span className="ks-nd-meta-icon" aria-hidden="true">
+              <Icon name="sourceNote" />
+            </span>
+            <span>{model.originHint}</span>
           </div>
         ) : null}
 
@@ -725,9 +766,18 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
               nd.class || nd.kind,
               "#9A9892",
             );
-            return { id, dot };
+            const summary = formatNodeHumanSummary(id, 10);
+            const tooltip = formatNodeIdHoverTooltip(id, {
+              includeContent: true,
+              includePurpose: true,
+              preferredBranchId: nd.branch_id,
+            });
+            return { id, dot, summary, tooltip };
           })
-          .filter((item): item is { id: string; dot: string } => item !== null)
+          .filter(
+            (item): item is { id: string; dot: string; summary: string; tooltip: string } =>
+              item !== null,
+          )
       : [];
 
   return createPortal(
@@ -852,14 +902,15 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                       className="ks-nd-tab"
                       data-active={isActive ? "true" : "false"}
                       data-nd-tab={item.id}
+                      title={item.tooltip}
                       onClick={() => handleFocusMultiTab(item.id)}
                     >
                       <span className="ks-nd-dot" style={{ background: item.dot }} />
-                      <span>#{item.id}</span>
+                      <span className="ks-nd-tab-label">{item.summary}</span>
                       <button
                         type="button"
                         className="ks-nd-tab-remove"
-                        aria-label={tf("card.removeSelectedTip", { id: `#${item.id}` })}
+                        aria-label={tf("card.removeSelectedTip", { id: item.summary })}
                         title={tf("card.removeSelectedTip", { id: `#${item.id}` })}
                         onClick={(ev) => handleRemoveMultiTab(ev, item.id)}
                       >
@@ -904,7 +955,14 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                   type="button"
                   className="ks-nd-id-btn"
                   data-nd-copy-id={focusedModel.idLabel}
-                  title={t("card.copyIdTip")}
+                  title={
+                    formatNodeIdHoverTooltip(focusedModel.cleanId, {
+                      includeContent: false,
+                      includePurpose: true,
+                      includeCopyHint: true,
+                      preferredBranchId: focusedModel.branchId,
+                    }) || t("card.copyIdTip")
+                  }
                   onClick={() => handleCopyNodeId(focusedModel.idLabel)}
                 >
                   <span>{focusedModel.idLabel}</span>

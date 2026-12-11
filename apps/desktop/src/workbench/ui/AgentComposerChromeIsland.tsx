@@ -14,7 +14,7 @@ import { contextChipIconName } from "../agent/agentContext.ts";
 import { activateAgentContextItem, removeAgentContextKey } from "../agent/agentFeedActions.ts";
 import { toggleAgentContextExpanded } from "../agent/agentRender.ts";
 import { agentStore } from "../agent/agentStore.ts";
-import { findSnapNode } from "../core/dom.ts";
+import { findSnapNode, formatNodeIdHoverTooltip } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -47,12 +47,16 @@ function AgentContextBarIsland() {
         const statusCls = node ? ` st-${node.status}` : "";
         const origin = item.pinned ? "pinned" : "followed";
         const newCls = isNew ? " is-new" : "";
+        const chipTitle =
+          item.kind === "node"
+            ? formatNodeIdHoverTooltip(item.value, { includeContent: true, includePurpose: true })
+            : item.value;
         return (
           <span
             key={item.key}
             className={`ap-ctx-chip kind-${item.kind}${statusCls} ${origin}${newCls}`}
             data-ctx-key={item.key}
-            title={item.kind === "node" && node ? node.content : item.value}
+            title={chipTitle}
             onClick={() => activateAgentContextItem(item)}
           >
             {item.kind === "entity" ? (() => {
@@ -184,6 +188,11 @@ function AgentComposerPopoverIsland() {
             type="button"
             className={`ap-pop-item ${idx === popover.activeIndex ? "active" : ""}`}
             data-pop-idx={idx}
+            title={
+              it.key.startsWith("m-node:")
+                ? formatNodeIdHoverTooltip(it.key.slice(7), { includeContent: true, includePurpose: true })
+                : undefined
+            }
             onMouseDown={(ev) => {
               ev.preventDefault();
               it.apply();

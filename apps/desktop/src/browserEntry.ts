@@ -211,7 +211,9 @@ export {
   formatMutationHumanSummary,
   formatNodeHumanBadge,
   formatNodeHumanSummary,
+  formatNodeIdHoverTooltip,
   formatNodeStatusHumanLabel,
+  resolveNodeDisplayMeta,
   type MutationOperationKind,
   type MutationOperationMeta,
 } from "./workbench/core/dom.ts";

@@ -1,6 +1,6 @@
 // Agent context items, intents, slash lookup and feed bookkeeping.
 import { Icons } from "../../icons.ts";
-import { cleanNodeIdOf } from "../core/dom.ts";
+import { cleanNodeIdOf, formatNodeHumanSummary } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
@@ -52,7 +52,7 @@ export function computeAgentContextItems(): AgentContextItem[] {
       key: `node:${cleanId}`,
       kind: "node",
       value: cleanId,
-      label: `#${cleanId}`,
+      label: formatNodeHumanSummary(cleanId, 14),
       removable: true,
     });
   }

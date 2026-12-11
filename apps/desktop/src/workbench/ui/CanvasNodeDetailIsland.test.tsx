@@ -250,10 +250,23 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     const peek = document.getElementById("ks-node-hover-peek")!;
     const anchor = { left: 200, top: 200, right: 320, bottom: 260, cx: 260, cy: 230 };
 
-    // Multi-select renders compact tabs in the inspector header
+    // Multi-select renders compact humanized summary tabs (not bare `#id`) with rich hover explanation
     const tabs = inspector.querySelectorAll("[data-nd-tab]");
     expect(tabs.length).toBe(2);
     expect(tabs[0]?.getAttribute("data-active")).toBe("true");
+    expect(tabs[0]?.textContent).not.toContain("#d-301");
+    expect(tabs[0]?.textContent).toContain("Adopt adap");
+    expect(tabs[0]?.getAttribute("title")).toContain("#d-301");
+    expect(tabs[0]?.getAttribute("title")).toContain("Launch Review");
+
+    // Top-right `#id` copy button provides a full anchor explanation on hover
+    const idCopyBtn = inspector.querySelector<HTMLButtonElement>('[data-nd-copy-id="#d-301"]')!;
+    expect(idCopyBtn.getAttribute("title")).toContain("#d-301");
+    expect(idCopyBtn.getAttribute("title")).toContain("Launch Review");
+    expect(idCopyBtn.getAttribute("title")).toContain("launch-review.md:L18");
+
+    // Location label surfaces readable document title alongside filename:line
+    expect(inspector.textContent).toContain("Launch Review · launch-review.md:L18");
 
     // Hovering the SAME node currently inspected does not show a duplicate peek card
     act(() => {
@@ -290,6 +303,61 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     // Clicking close button clears selection and dismisses the inspector
     fireEvent.click(document.getElementById("ks-node-inspector-close-btn")!);
     expect(inspector.getAttribute("data-open")).toBe("false");
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+  }
+});
+
+test("Node detail inspector surfaces direct-record provenance when @source is absent and marks dangling peer links clearly", () => {
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  try {
+    mountStageDom({ stageMode: "canvas", drawerState: "closed", canvasWidth: 1120 });
+    const snap = buildFixtureSnapshot();
+    // Remove @source from c-201, add an agent mutation channel, and add a dangling edge to ghost-99
+    const targetNode = snap.scene.nodes.find((n) => n.node_id === "c-201")!;
+    targetNode.sources = [];
+    snap.overview.recent_mutations = [
+      {
+        mutation_id: "mut-c201",
+        case_id: "launch-review",
+        file_path: "cases/launch-review.md",
+        source_channel: "agent",
+        summary: "Upserted #c-201 into launch-review",
+        created_at: "2026-09-06T08:05:00Z",
+        previous_markdown: "",
+        undone: false,
+      },
+    ];
+    snap.scene.edges.push({
+      source_id: "c-201",
+      target_id: "ghost-99",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "depends_on",
+    });
+
+    wb.SNAP = snap;
+    wb.currentLang = "zh";
+    hudStore.getState().setSnapshot(snap);
+    hudStore.getState().setLang("zh");
+    syncNodeDetailSelection({ selectedNodeIds: ["c-201"], focusedNodeId: "c-201" });
+
+    render(<CanvasNodeDetailIsland />);
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+
+    const originHint = inspector.querySelector('[data-nd-origin-hint="true"]');
+    expect(originHint).not.toBeNull();
+    expect(originHint?.textContent).toContain("内置 AI 助理");
+    expect(originHint?.textContent).toContain("直接记录于脉络文档");
+
+    const missingRow = inspector.querySelector<HTMLButtonElement>('[data-nd-rel-peer="ghost-99"]')!;
+    expect(missingRow.getAttribute("data-missing")).toBe("true");
+    expect(missingRow.disabled).toBe(true);
+    expect(missingRow.textContent).toContain("未找到关联节点 (#ghost-99)");
+    expect(missingRow.getAttribute("title")).toContain("断链引用");
   } finally {
     wb.SNAP = prevSnap;
     wb.currentLang = prevLang;

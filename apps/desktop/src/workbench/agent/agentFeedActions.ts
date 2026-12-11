@@ -1,7 +1,13 @@
 // Agent feed, context bar and activity click/input handlers.
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateCanvasView, listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
-import { cleanNodeIdOf, escapeHtml, getAgentComposerInput, showToast } from "../core/dom.ts";
+import {
+  cleanNodeIdOf,
+  escapeHtml,
+  formatNodeHumanSummary,
+  getAgentComposerInput,
+  showToast,
+} from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
@@ -413,13 +419,13 @@ export async function discussAgentActivityMutation(mutationId: string): Promise<
   const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === mutationId);
   if (!m) return;
   setAgentSubView("chat");
-  const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
+  const nodeMatch = m.summary.match(/#([a-z0-9_-]+)/i);
   if (nodeMatch) {
     wb.agentPinnedContext.push({
       key: `node:${nodeMatch[1]}`,
       kind: "node",
       value: nodeMatch[1],
-      label: `#${nodeMatch[1]}`,
+      label: formatNodeHumanSummary(nodeMatch[1], 14),
       removable: true,
       pinned: true,
     });

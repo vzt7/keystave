@@ -4,7 +4,7 @@ import { resolveNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
 import { showToast } from "../../core/dom.ts";
 import { hooks } from "../../core/hooks.ts";
-import { t } from "../../core/i18n.ts";
+import { t, tf } from "../../core/i18n.ts";
 import { callIpc } from "../../core/ipc.ts";
 import { openActionConfirmModal } from "../../core/modals.ts";
 import { wb } from "../../core/state.ts";
@@ -60,7 +60,9 @@ export interface NodeCardRelation {
   peerBranchId: string;
   peerCaseId: string | null;
   peerLineNumber: number | null;
-  /** Peer content, or `#<id>` when the peer is not in the scene. */
+  /** True when the peer ID does not match any node in the scene (dangling link). */
+  peerMissing?: boolean;
+  /** Peer content, or localized missing-node label when the peer is not in the scene. */
   peerSnippet: string;
 }
 
@@ -128,8 +130,11 @@ function toCardRelations(
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
     const peer =
-      index.nodeByKey.get(`${peerId}::${branchId}`) ?? index.nodeByKey.get(`${peerId}::main`);
+      index.nodeByKey.get(`${peerId}::${branchId}`) ??
+      index.nodeByKey.get(`${peerId}::main`) ??
+      index.nodes.find((n) => cleanNodeId(n.node_id) === peerId);
     const polarity = (e.polarity || "").trim().toLowerCase();
+    const peerMissing = !peer;
     out.push({
       direction,
       relation,
@@ -139,7 +144,10 @@ function toCardRelations(
       peerBranchId: peer ? normalizeBranch(peer.branch_id) : branchId,
       peerCaseId: peer?.case_id ?? null,
       peerLineNumber: peer?.line_number ?? null,
-      peerSnippet: (peer && stripInlineSourceTokens(peer.content)) || `#${peerId}`,
+      peerMissing,
+      peerSnippet: peer
+        ? stripInlineSourceTokens(peer.content) || `#${peerId}`
+        : tf("card.missingPeer", { id: `#${peerId}` }),
     });
   }
   return out;
@@ -345,7 +353,10 @@ export interface NodeDetailCardModel {
   badges: DetailCardBadge[];
   whatIf: CardWhatIfAction;
   pluginActions: CardPluginAction[];
+  docTitle?: string | null;
   locationLabel: string | null;
+  /** Calm provenance explanation shown when the node has no explicit `@source` citations. */
+  originHint?: string | null;
 }
 
 export interface NodeDetailCardModelInput {
@@ -357,6 +368,8 @@ export interface NodeDetailCardModelInput {
   pivotBranches: ReadonlyArray<WhatIfBranchDetail>;
   activeSimBranchId: string | null;
   fileRelPath: string | null;
+  docTitle?: string | null;
+  originChannel?: string | null;
   isHistoricalScrub?: boolean;
   sources?: LinkedSourceChipSpec[];
   branchBadge?: DetailCardBranchBadge | null;
@@ -495,6 +508,43 @@ export function resolveStructuredInspectorActions(params: {
   return actions;
 }
 
+function resolveOriginHint(
+  hasSources: boolean,
+  originChannel: string | null | undefined,
+): string | null {
+  if (hasSources) return null;
+  const ch = (originChannel ?? "").trim();
+  const chLower = ch.toLowerCase();
+  let channelNote = "";
+  if (chLower.startsWith("mcp:")) {
+    channelNote = tf("card.sourceChannelMcp", { client: ch.slice(4) || "MCP" });
+  } else if (chLower === "agent" || chLower === "agent-assistant" || chLower === "gui-cmd-k") {
+    channelNote = t("card.sourceChannelAgent");
+  } else if (chLower === "editor-cm6") {
+    channelNote = t("card.sourceChannelEditor");
+  } else if (chLower.startsWith("gui-")) {
+    channelNote = t("card.sourceChannelManual");
+  }
+  const base = t("card.sourceDirectCase");
+  return channelNote ? `${channelNote} · ${base}` : base;
+}
+
+function buildLocationLabel(
+  fileRelPath: string | null,
+  docTitle: string | null | undefined,
+  lineNumber: number,
+): string | null {
+  if (!fileRelPath) return null;
+  const base = fileBaseName(fileRelPath);
+  const stem = base.replace(/\.(md|markdown|txt)$/i, "");
+  const cleanTitle = (docTitle ?? "").trim();
+  const filePart = `${base}:L${lineNumber}`;
+  if (cleanTitle && cleanTitle !== base && cleanTitle !== stem) {
+    return `${cleanTitle} · ${filePart}`;
+  }
+  return `${base} · L${lineNumber}`;
+}
+
 export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeDetailCardModel {
   const { node } = input;
   const cleanId = cleanNodeId(node.node_id);
@@ -507,6 +557,8 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
   const customActions = (input.pluginActions ?? []).filter(
     (a) => !staleActions.some((s) => s.key === a.key),
   );
+  const resolvedSources = input.sources ?? resolveNodeLinkedSources(node);
+  const cleanDocTitle = (input.docTitle ?? "").trim() || null;
   return {
     cleanId,
     idLabel: `#${cleanId}`,
@@ -523,7 +575,7 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
     isContentMuted: input.effectiveStatus === "falsified",
     entities: collectNodeCardEntities(input.entityRibbons, cleanId),
     relations: collectNodeCardRelations(input.scene, cleanId, branchId),
-    sources: input.sources ?? resolveNodeLinkedSources(node),
+    sources: resolvedSources,
     branchBadge: input.branchBadge ?? null,
     pivotCount: branchId === "main" ? input.pivotBranches.length : 0,
     badges: input.badges ?? [],
@@ -534,6 +586,8 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
       activeSimBranchId: input.activeSimBranchId,
     }),
     pluginActions: [...staleActions, ...customActions],
-    locationLabel: input.fileRelPath ? `${fileBaseName(input.fileRelPath)} · L${node.line_number}` : null,
+    docTitle: cleanDocTitle,
+    locationLabel: buildLocationLabel(input.fileRelPath, cleanDocTitle, node.line_number),
+    originHint: resolveOriginHint(resolvedSources.length > 0, input.originChannel),
   };
 }

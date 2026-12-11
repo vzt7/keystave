@@ -3,7 +3,14 @@ import { COMPOSER_MAX_PX, composerShouldExpand, composerTargetHeight } from "./a
 import { renderEntityAvatarHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
-import { cleanNodeIdOf, escapeHtml, fileBaseName, getAgentComposerInput } from "../core/dom.ts";
+import {
+  cleanNodeIdOf,
+  escapeHtml,
+  fileBaseName,
+  formatDocHumanTitle,
+  formatNodeHumanSummary,
+  getAgentComposerInput,
+} from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
@@ -276,14 +283,17 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
     if (seen.has(id) || n.branch_id !== "main") continue;
     seen.add(id);
     if (!q || id.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)) {
+      const summary = formatNodeHumanSummary(id, 18);
+      const chipLabel = formatNodeHumanSummary(id, 14);
+      const docTitle = formatDocHumanTitle(n.case_id);
       out.push({
         key: `m-node:${id}`,
         icon: Icons.hash,
         iconName: "hash",
-        label: `#${id}`,
-        desc: n.content,
+        label: summary,
+        desc: docTitle ? `#${id} · ${docTitle}` : `#${id}`,
         apply: () =>
-          pin({ key: `node:${id}`, kind: "node", value: id, label: `#${id}`, removable: true, pinned: true }),
+          pin({ key: `node:${id}`, kind: "node", value: id, label: chipLabel, removable: true, pinned: true }),
       });
     }
   }

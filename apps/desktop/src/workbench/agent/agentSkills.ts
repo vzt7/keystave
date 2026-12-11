@@ -1,7 +1,15 @@
 // Agent skills and actions: quick skills, Q&A, what-if, principles, external follow.
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
-import { cleanNodeIdOf, escapeHtml, fileBaseName, findSnapNode, showToast } from "../core/dom.ts";
+import {
+  cleanNodeIdOf,
+  escapeHtml,
+  fileBaseName,
+  findSnapNode,
+  formatDocHumanTitle,
+  formatNodeHumanSummary,
+  showToast,
+} from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult, probeAgentEnvironment } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -76,19 +84,74 @@ export function setAgentSubView(view: AgentPanelSubView) {
   syncAgentSubviewSlider();
 }
 
-/** Camera-safe focus: keeps the panel open and the node visible left of the dragged drawer width. */
+function formatLocateNodeChipLabel(nodeId: string): string {
+  const cleanId = cleanNodeIdOf(nodeId);
+  const summary = formatNodeHumanSummary(cleanId, 14);
+  if (summary && !summary.startsWith("#")) {
+    return tf("agent.locateNode", { label: summary });
+  }
+  return tf("agent.locateNodeFallback", { id: `#${cleanId}` });
+}
+
+/** Camera-safe focus: keeps the panel open, resolves branch/time-slice mismatch, and notifies on missing IDs. */
 export function focusNodeFromAgent(nodeId: string) {
   const cleanId = cleanNodeIdOf(nodeId);
+  if (!cleanId) return;
+  const snap = wb.SNAP;
+  const allMatches = (snap?.scene.nodes ?? []).filter((n) => cleanNodeIdOf(n.node_id) === cleanId);
   const nodeObj = findSnapNode(cleanId);
+  if (snap && !nodeObj) {
+    showToast(tf("node.missingInProject", { id: `#${cleanId}` }), "NODE");
+    return;
+  }
+
   if (wb.activeStageMode === "preview") {
     expandRightDrawer({ exitPreviewToCanvas: true });
   }
-  wb.focusedNodeId = cleanId;
-  revealOnCanvas({ kind: "node", nodeId: cleanId }, { motionEnergy: 0.85 });
-  if (nodeObj) {
-    void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false);
+
+  const nodeBranch = nodeObj?.branch_id || "main";
+  const activeBranch = snap?.active_branch_id || "main";
+  const hasVisibleBranchMatch = allMatches.some(
+    (n) => (n.branch_id || "main") === activeBranch || (n.branch_id || "main") === "main",
+  );
+  const needsBranchSwitch =
+    Boolean(snap && nodeObj) &&
+    nodeBranch !== activeBranch &&
+    nodeBranch !== "main" &&
+    !wb.showAllWhatIfBranches &&
+    !hasVisibleBranchMatch;
+
+  const slice = snap?.scrubber_timestamp;
+  const nodeDay = (nodeObj?.event_time || nodeObj?.recorded_at || "").slice(0, 10);
+  const needsSliceReset = Boolean(
+    slice && nodeDay && nodeDay !== "1970-01-01" && nodeDay > slice.slice(0, 10),
+  );
+
+  const finishFocus = () => {
+    wb.focusedNodeId = cleanId;
+    revealOnCanvas({ kind: "node", nodeId: cleanId, branchId: nodeBranch }, { motionEnergy: 0.85 });
+    if (nodeObj) {
+      void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false);
+    }
+    renderAgentContextBar();
+  };
+
+  if (needsBranchSwitch || needsSliceReset) {
+    void (async () => {
+      if (needsBranchSwitch) {
+        await callIpc("set_active_branch", { branch_id: nodeBranch, compare_with_main: true });
+        showToast(tf("node.locatedOtherBranch", { branch: nodeBranch }), "BRANCH");
+      }
+      if (needsSliceReset) {
+        await callIpc("set_scrubber_timestamp", { timestamp: null });
+        showToast(t("node.locatedClearedSlice"), "TIMELINE");
+      }
+      finishFocus();
+    })();
+    return;
   }
-  renderAgentContextBar();
+
+  finishFocus();
 }
 
 function getPrincipleCandidates(): AgentPrincipleDraft["candidates"] {
@@ -194,11 +257,12 @@ function buildAgentMessageFromPiResult(
     .map((target) => (target.startsWith("what-if/") ? target : fileBaseName(target)))
     .join(", ");
 
+  const writtenLabels = writtenNodeIds.map((id) => formatNodeHumanSummary(id, 12));
   const traceSummary = writeDet
     ? tf("agent.traceWrite", {
         id:
-          writtenNodeIds.length > 0
-            ? writtenNodeIds.map((id) => `#${id}`).join(", ")
+          writtenLabels.length > 0
+            ? writtenLabels.slice(0, 2).join("、") + (writtenLabels.length > 2 ? ` +${writtenLabels.length - 2}` : "")
             : targetSummary,
       })
     : tf("agent.traceSummary", {
@@ -381,13 +445,13 @@ export async function runSourceExtractionViaAgent(opts?: {
   const followUps: AgentActionChip[] = [
     ...writtenNodeIds.slice(0, 4).map((nid) => ({
       kind: "focus_node" as const,
-      label: wb.currentLang === "zh" ? `在画布定位 #${nid}` : `Locate #${nid}`,
+      label: formatLocateNodeChipLabel(nid),
       value: nid,
       accent: "indigo" as const,
     })),
     ...writtenCaseFiles.slice(0, 3).map((fp) => ({
       kind: "open_doc" as const,
-      label: wb.currentLang === "zh" ? `查看 ${fileBaseName(fp)}` : `Open ${fileBaseName(fp)}`,
+      label: wb.currentLang === "zh" ? `查看 ${formatDocHumanTitle(fp) || fileBaseName(fp)}` : `Open ${formatDocHumanTitle(fp) || fileBaseName(fp)}`,
       value: fp,
     })),
     {
@@ -403,9 +467,11 @@ export async function runSourceExtractionViaAgent(opts?: {
     const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
     wb.focusedNodeId = lastId;
     revealOnCanvas({ kind: "node", nodeId: lastId });
-    const targetNames = writtenCaseFiles.map((f) => fileBaseName(f)).join(", ");
+    const targetNames = writtenCaseFiles.map((f) => formatDocHumanTitle(f) || fileBaseName(f)).join(", ");
+    const firstSummary = formatNodeHumanSummary(writtenNodeIds[0]!, 14);
+    const countSuffix = writtenNodeIds.length > 1 ? ` +${writtenNodeIds.length - 1}` : "";
     showToast(
-      `#${writtenNodeIds.join(", #")} ← ${fileBaseName(sourceFile.rel_path)}${targetNames ? ` (${targetNames})` : ""}`,
+      `${firstSummary}${countSuffix} ← ${fileBaseName(sourceFile.rel_path)}${targetNames ? ` (${targetNames})` : ""}`,
       "EXTRACT",
     );
   }
@@ -948,7 +1014,7 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
       ? [
           {
             kind: "focus_node" as const,
-            label: wb.currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
+            label: formatLocateNodeChipLabel(newNodeId),
             value: newNodeId,
             accent: "gold" as const,
           },
@@ -960,7 +1026,10 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
       value: filePath,
     },
   ]);
-  if (writeDet) showToast(`${newNodeId ? `#${newNodeId} → ` : ""}${fileBaseName(filePath)}`, "WEAVE");
+  if (writeDet) {
+    const summaryLabel = newNodeId ? `${formatNodeHumanSummary(newNodeId, 14)} → ` : "";
+    showToast(`${summaryLabel}${formatDocHumanTitle(filePath) || fileBaseName(filePath)}`, "WEAVE");
+  }
 }
 
 export function syncFollowSettingSelect() {

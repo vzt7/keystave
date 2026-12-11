@@ -7632,7 +7632,8 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.equal(rel.downstream.length, 3);
   assert.equal(rel.falsifiedBy?.peerId, "f-009");
   const ghost = collectNodeCardRelations(scene, "d-401", "main", 10).downstream.find((r) => r.peerId === "ghost-1");
-  assert.equal(ghost?.peerSnippet, "#ghost-1");
+  assert.equal(ghost?.peerMissing, true);
+  assert.ok(ghost?.peerSnippet.includes("#ghost-1"));
   assert.equal(ghost?.peerLineNumber, null);
   assert.equal(collectNodeCardRelations(scene, "d-401", "what-if/alt", 3).downstreamTotal, 1);
 
@@ -13352,4 +13353,57 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   assert.match(bottomDockCss, /\.tl-more-item:hover\s*\{[^}]*background:\s*#181820;/);
   assert.match(drawerEditorCss, /\.cm-ks-autocomplete-menu\s*\{[^}]*background:\s*#0d0d12;/);
   assert.match(drawerEditorCss, /\.cm-ks-ac-item:hover\s*\{[^}]*background:\s*#181820;/);
+});
+
+test("Humanized node references: linkifyAgentRefs shows clean summary without prefix text, puts explanation on hover, skips code blocks, and degrades missing IDs", async () => {
+  const { formatNodeIdHoverTooltip } = await import("./index.ts");
+  const { linkifyAgentRefs } = await import("./workbench/agent/agentRender.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  try {
+    wb.currentLang = "zh";
+    wb.SNAP = {
+      active_project_id: "proj-human-ref",
+      active_branch_id: "main",
+      projects: [{ project_id: "proj-human-ref", name: "Demo", mode: "adr_architect", case_count: 1 }],
+      vault_files: [{ id: "01-rca", rel_path: "cases/01-rca.md", title: "线上排障复盘", kind: "case" }],
+      scene: {
+        nodes: [
+          {
+            node_id: "#n-k8m2x",
+            branch_id: "main",
+            case_id: "01-rca",
+            kind: "根因",
+            class: "claim",
+            status: "stale",
+            content: "连接池耗尽导致上游请求雪崩",
+            line_number: 14,
+            sources: ['sources/inc-01.md#L10-L22 "事故日志"'],
+          },
+        ],
+        edges: [],
+      },
+    } as any;
+
+    const tip = formatNodeIdHoverTooltip("#n-k8m2x", { includeContent: true, includePurpose: true });
+    assert.ok(tip.includes("#n-k8m2x"), "hover tooltip retains anchor id");
+    assert.ok(tip.includes("根因") && tip.includes("推断"), "hover tooltip explains resolved kind & semantic class even for legacy #n-xxx IDs");
+    assert.ok(tip.includes("线上排障复盘") && tip.includes("01-rca.md:L14"), "hover tooltip reveals definition document and line");
+    assert.ok(tip.includes("sources/inc-01.md#L10-L22"), "hover tooltip lists @source provenance");
+
+    const html = linkifyAgentRefs(
+      "<p>参考 <code>#n-k8m2x</code> 与 <strong>#n-k8m2x</strong>，以及缺失 <code>#n-missing</code></p><pre><code>#n-k8m2x</code></pre>",
+    );
+    // Inline button displays clean summary without prepending kind/prefix words or raw `#n-k8m2x`
+    assert.ok(html.includes('data-ref-node="n-k8m2x"'), "keeps clean node id on data attribute");
+    assert.ok(html.includes('<span class="ap-ref-text">连接池耗尽导致上游请求雪崩</span>'), "shows clean human summary inline");
+    assert.ok(!html.includes('<span class="ap-ref-text">根因'), "does not inline verbose type prefix inside chip");
+    assert.ok(html.includes('title="#n-k8m2x'), "embeds full hover explanation in title");
+    assert.ok(html.includes('class="ap-ref ref-node is-missing" data-ref-node="n-missing"'), "degrades unknown node ID cleanly");
+    assert.ok(html.includes("<pre><code>#n-k8m2x</code></pre>"), "never rewrites node tokens inside fenced code blocks");
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+  }
 });

@@ -1,7 +1,7 @@
 // 2D node cards: compact rest cards that expand into the shared peek / inspect detail card.
 import type { CanvasNodeDecoratorResult } from "../../../plugins/pluginContracts.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
-import { formatNodeStatusHumanLabel } from "../../core/dom.ts";
+import { formatNodeIdHoverTooltip, formatNodeStatusHumanLabel } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
@@ -289,6 +289,8 @@ export function drawWorkflowNodeCards2D(
           previewW: CARD_W - 22,
           allowBadgeHits: item.isSelectable && cardLodAlphas.fullAlpha > 0.5,
           whatIfHits: nextWhatIfChipHitBoxes,
+          emitIdTooltip: item.isSelectable && (isHovered || isFocused),
+          tooltipHits: nextCardTooltipHitBoxes,
           lodAlphas: cardLodAlphas,
           projectId: snap.active_project_id,
           activeEntitySpotlightName: scene.activeEntitySpotlightName,
@@ -359,6 +361,8 @@ export function drawWorkflowNodeCards2D(
         previewW: CARD_W - 22,
         allowBadgeHits: item.isSelectable && smoothExpand <= 0.45 && cardLodAlphas.fullAlpha > 0.5,
         whatIfHits: nextWhatIfChipHitBoxes,
+        emitIdTooltip: item.isSelectable && smoothExpand <= 0.45 && (isHovered || isFocused),
+        tooltipHits: nextCardTooltipHitBoxes,
         lodAlphas: cardLodAlphas,
         isEmphasized,
         isHighlightedEntity: item.isHighlightedEntity,
@@ -462,7 +466,7 @@ function drawRestCardContent2D(
     /** Full outer width of the clipped card container so the header band stays flush edge-to-edge. */
     cardOuterW: number;
     /** The theme's `ink.*` text colors. */
-    ink: Pick<CanvasThemeTokens, "ink.primary" | "ink.body" | "ink.muted">;
+    ink: Pick<CanvasThemeTokens, "ink.primary" | "ink.body" | "ink.muted" | "ink.faint">;
     isOtherDoc: boolean;
     pivotBranches: WhatIfBranchDetail[];
     decorators: CanvasNodeDecoratorResult[];
@@ -472,6 +476,8 @@ function drawRestCardContent2D(
     originY: number;
     allowBadgeHits: boolean;
     whatIfHits: WorldWhatIfChipHitBox[];
+    emitIdTooltip?: boolean;
+    tooltipHits?: WorldCardTooltipHitBox[];
     lodAlphas: LodDetailAlphas;
     isEmphasized: boolean;
     isHighlightedEntity: boolean;
@@ -535,30 +541,78 @@ function drawRestCardContent2D(
 
   ctx.save();
   ctx.globalAlpha *= lodAlphas.reducedAlpha;
-  ctx.fillStyle = isOtherDoc ? "#71717A" : opts.ink["ink.primary"];
-  ctx.font = `600 10.8px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(`#${cleanId}`, x + 20, y + 16);
-
-  const idTextW = ctx.measureText(`#${cleanId}`).width;
-  ctx.fillStyle = isOtherDoc
-    ? "#52525B"
-    : nodeBranchToken.isWhatIf
-      ? nodeBranchToken.textHex
-      : opts.ink["ink.body"];
-  ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
   const resolvedType2d =
     wb.currentLang === "zh" ? item.meta.resolvedTypeZh : item.meta.resolvedTypeEn;
-  ctx.fillText(resolvedType2d, x + 26 + idTextW, y + 16);
+  const headerMaxW = Math.max(48, w - (item.meta.dateLabel ? 70 : 30));
+  ctx.fillStyle = isOtherDoc
+    ? "#71717A"
+    : nodeBranchToken.isWhatIf
+      ? nodeBranchToken.textHex
+      : opts.ink["ink.primary"];
+  ctx.font = `600 10.6px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const fittedType = truncateTextToWidth(ctx, resolvedType2d, headerMaxW);
+  ctx.fillText(fittedType, x + 20, y + 15.8);
+  const typeTextW = ctx.measureText(fittedType).width;
+
+  const idAvailW = headerMaxW - typeTextW - 5;
+  if (idAvailW > 16) {
+    ctx.save();
+    ctx.globalAlpha *= 0.68;
+    ctx.fillStyle = isOtherDoc ? "#52525B" : opts.ink["ink.faint"];
+    ctx.font = `500 9.0px "JetBrains Mono", "SF Mono", monospace`;
+    const fittedId = truncateTextToWidth(ctx, `#${cleanId}`, idAvailW);
+    ctx.fillText(fittedId, x + 25 + typeTextW, y + 15.8);
+    const idTextW = ctx.measureText(fittedId).width;
+    ctx.restore();
+
+    if (opts.emitIdTooltip && opts.tooltipHits && !isOtherDoc) {
+      const tipText = formatNodeIdHoverTooltip(cleanId, {
+        includeContent: false,
+        includePurpose: true,
+        preferredBranchId: item.node.branch_id,
+      });
+      if (tipText) {
+        opts.tooltipHits.push({
+          key: `card-id-tip-2d::${cleanId}::${item.node.branch_id}`,
+          node_id: cleanId,
+          text: tipText,
+          wx: originX + (x + 23 + typeTextW) * localScale,
+          wy: originY + (y + 3) * localScale,
+          ww: Math.max(18, idTextW + 6) * localScale,
+          wh: 16 * localScale,
+        });
+      }
+    }
+  }
 
   const dateLabel = item.meta.dateLabel;
   if (dateLabel && lodAlphas.fullAlpha > 0.01) {
     ctx.save();
     ctx.globalAlpha *= lodAlphas.fullAlpha;
     ctx.fillStyle = opts.ink["ink.muted"];
+    ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
     const dw = ctx.measureText(dateLabel).width;
     ctx.fillText(dateLabel, x + w - dw - 9, y + 16);
     ctx.restore();
   }
+  ctx.restore();
+
+  // Body Text: 1-line summary at Reduced LOD, expanding to 2-line preview at Full LOD
+  ctx.save();
+  ctx.globalAlpha *=
+    lodAlphas.fullAlpha > 0.01
+      ? Math.max(lodAlphas.fullAlpha, lodAlphas.reducedAlpha * 0.9)
+      : lodAlphas.reducedAlpha * 0.9;
+  ctx.fillStyle =
+    isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : opts.ink["ink.primary"];
+  ctx.font = `450 11.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const maxBodyLines = lodAlphas.fullAlpha > 0.01 ? 2 : 1;
+  wrapCjkTextCached(ctx, item.node.content, opts.previewW, maxBodyLines).forEach((ln, idx) => {
+    const ly = y + 36.5 + idx * 14.0;
+    if (ly < y + h - 18) {
+      ctx.fillText(ln, x + 12, ly);
+    }
+  });
   ctx.restore();
 
   if (lodAlphas.fullAlpha <= 0.01) {
@@ -567,17 +621,6 @@ function drawRestCardContent2D(
 
   ctx.save();
   ctx.globalAlpha *= lodAlphas.fullAlpha;
-
-  // Body Text: 2-line preview with balanced vertical margins
-  ctx.fillStyle =
-    isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : opts.ink["ink.primary"];
-  ctx.font = `450 11.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  wrapCjkTextCached(ctx, item.node.content, opts.previewW, 2).forEach((ln, idx) => {
-    const ly = y + 36.5 + idx * 14.0;
-    if (ly < y + h - 18) {
-      ctx.fillText(ln, x + 12, ly);
-    }
-  });
 
   for (const dec of opts.decorators) {
     const badgeText = dec.badgeText ?? dec.badge?.text;

@@ -2,10 +2,10 @@
 import type { CanvasNodeDecoratorResult } from "../../../plugins/pluginContracts.ts";
 import { nextPowerOfTwoCapacity, sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
-import { formatNodeStatusHumanLabel } from "../../core/dom.ts";
+import { formatNodeIdHoverTooltip, formatNodeStatusHumanLabel } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
-import type { WorldWhatIfChipHitBox } from "../canvasTypes.ts";
+import type { WorldCardTooltipHitBox, WorldWhatIfChipHitBox } from "../canvasTypes.ts";
 import { resolveNodeClassBadgeStyle, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import type { LodDetailAlphas } from "../lod.ts";
@@ -431,7 +431,8 @@ export class CanvasGlSdfBoxPass {
 
 export const sharedCanvasCardPass2D = new CanvasGlSdfBoxPass();
 
-const MONO_FONT_ID = `600 10.8px "JetBrains Mono", "SF Mono", monospace`;
+const SANS_FONT_TYPE = `600 10.6px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+const MONO_FONT_ID_FAINT = `500 9.0px "JetBrains Mono", "SF Mono", monospace`;
 const MONO_FONT_TYPE = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
 const MONO_FONT_FOOTER = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
 const MONO_FONT_SRC = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
@@ -472,12 +473,15 @@ export interface RestCardGlRenderInput {
   headerFillHex: string;
   cornerRadius: number;
   borderAlpha: number;
-  ink: Pick<CanvasThemeTokens, "ink.primary" | "ink.body" | "ink.muted">;
+  ink: Pick<CanvasThemeTokens, "ink.primary" | "ink.body" | "ink.muted"> &
+    Partial<Pick<CanvasThemeTokens, "ink.faint">>;
   pivotBranches: WhatIfBranchDetail[];
   decorators: CanvasNodeDecoratorResult[];
   previewW: number;
   allowBadgeHits: boolean;
   whatIfHits: WorldWhatIfChipHitBox[];
+  emitIdTooltip?: boolean;
+  tooltipHits?: WorldCardTooltipHitBox[];
   lodAlphas: LodDetailAlphas;
 }
 
@@ -520,6 +524,8 @@ export function enqueueRestNodeCardGl2D(
     previewW,
     allowBadgeHits,
     whatIfHits,
+    emitIdTooltip,
+    tooltipHits,
     lodAlphas,
   } = input;
 
@@ -700,40 +706,70 @@ export function enqueueRestNodeCardGl2D(
     return;
   }
 
-  // 6. Reduced-LOD Header Labels (`#cleanId` + `resolvedType` packed in RG8 tile, plus `dateLabel`)
+  // 6. Reduced-LOD Header Labels (`resolvedType` primary + faint `#cleanId` secondary packed in one RG8 tile, plus `dateLabel`)
   const reducedAlpha = baseAlpha * lodAlphas.reducedAlpha;
-  const idLabel = `#${cleanId}`;
-  measureCtx.font = MONO_FONT_ID;
-  const idTextW = measureCtx.measureText(idLabel).width;
   const resolvedType2d = wb.currentLang === "zh" ? meta.resolvedTypeZh : meta.resolvedTypeEn;
+  const idLabel = `#${cleanId}`;
+  measureCtx.font = SANS_FONT_TYPE;
+  const typeTextW = measureCtx.measureText(resolvedType2d).width;
+  measureCtx.font = MONO_FONT_ID_FAINT;
+  const idTextW = measureCtx.measureText(idLabel).width;
+  const headerMaxW = Math.max(48, w - (meta.dateLabel ? 70 : 30));
   const typeColor = isOtherDoc
-    ? "#52525B"
+    ? "#71717A"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.textHex
-      : ink["ink.body"];
+      : ink["ink.primary"];
+  const idColor = isOtherDoc ? "#52525B" : (ink["ink.faint"] ?? ink["ink.muted"]);
+  const showIdInHeader = typeTextW + 5 + 16 < headerMaxW;
   const hdrLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
-    text: idLabel,
-    font: MONO_FONT_ID,
-    fontSizePx: 10.8,
-    maxWidth: Math.max(48, w - 32),
+    text: resolvedType2d,
+    font: SANS_FONT_TYPE,
+    fontSizePx: 10.6,
+    maxWidth: headerMaxW,
     maxLines: 1,
     bucket,
-    secondaryText: resolvedType2d,
-    secondaryFont: MONO_FONT_TYPE,
-    secondaryOffsetX: 1 + 6 + idTextW,
-    secondaryOffsetY: 10.8,
+    ...(showIdInHeader
+      ? {
+          secondaryText: idLabel,
+          secondaryFont: MONO_FONT_ID_FAINT,
+          secondaryOffsetX: 1 + 5 + typeTextW,
+          secondaryOffsetY: 10.6,
+        }
+      : {}),
   });
   sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
     x: x + 20 - 1,
-    y: y + 16 - 10.8,
+    y: y + 15.8 - 10.6,
     w: hdrLookup.logicalW,
     h: hdrLookup.logicalH,
     lookup: hdrLookup,
-    primaryColor: isOtherDoc ? "#71717A" : ink["ink.primary"],
+    primaryColor: typeColor,
     primaryAlpha: reducedAlpha,
-    secondaryColor: typeColor,
-    secondaryAlpha: reducedAlpha,
+    secondaryColor: idColor,
+    secondaryAlpha: reducedAlpha * 0.68,
   });
+
+  if (emitIdTooltip && tooltipHits && !isOtherDoc && showIdInHeader) {
+    const tipText = formatNodeIdHoverTooltip(cleanId, {
+      includeContent: false,
+      includePurpose: true,
+      preferredBranchId: node.branch_id,
+    });
+    if (tipText) {
+      const idStartX = x + 20 + typeTextW + 3;
+      const clampedW = Math.max(18, Math.min(idTextW + 6, x + 20 + headerMaxW - idStartX + 4));
+      tooltipHits.push({
+        key: `card-id-tip-2d::${cleanId}::${node.branch_id}`,
+        node_id: cleanId,
+        text: tipText,
+        wx: idStartX,
+        wy: y + 3,
+        ww: clampedW,
+        wh: 16,
+      });
+    }
+  }
 
   if (meta.dateLabel && lodAlphas.fullAlpha > 0.01) {
     measureCtx.font = MONO_FONT_TYPE;
@@ -757,13 +793,12 @@ export function enqueueRestNodeCardGl2D(
     });
   }
 
-  if (lodAlphas.fullAlpha <= 0.01) {
-    return;
-  }
-
-  // 7. Full-LOD Body Text (2-line preview with balanced vertical margins), Decorator Badges & Footer
+  // 7. Body Text: 1-line readable summary at Reduced LOD, expanding to 2-line preview at Full LOD
   const fullAlpha = baseAlpha * lodAlphas.fullAlpha;
-  const maxBodyLines = 36.5 + 14.0 < h - 18 ? 2 : 1;
+  const maxBodyLines =
+    lodAlphas.fullAlpha > 0.01 ? (36.5 + 14.0 < h - 18 ? 2 : 1) : 1;
+  const bodyAlpha =
+    lodAlphas.fullAlpha > 0.01 ? Math.max(fullAlpha, reducedAlpha * 0.9) : reducedAlpha * 0.9;
   const bodyLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
     text: node.content,
     font: SANS_FONT_PREVIEW,
@@ -780,8 +815,12 @@ export function enqueueRestNodeCardGl2D(
     h: bodyLookup.logicalH,
     lookup: bodyLookup,
     primaryColor: isOtherDoc || effectiveStatus === "falsified" ? "#71717A" : ink["ink.primary"],
-    primaryAlpha: fullAlpha,
+    primaryAlpha: bodyAlpha,
   });
+
+  if (lodAlphas.fullAlpha <= 0.01) {
+    return;
+  }
 
   for (let i = 0; i < decorators.length; i++) {
     const dec = decorators[i]!;

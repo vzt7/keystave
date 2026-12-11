@@ -7,6 +7,8 @@ import {
   escapeHtml,
   fileBaseName,
   findSnapNode,
+  formatNodeHumanSummary,
+  formatNodeIdHoverTooltip,
   getAgentComposerInput,
   nowTimeHHMMSS,
 } from "../core/dom.ts";
@@ -173,7 +175,11 @@ export function renderContextChipHtml(it: AgentContextItem, extraClass = "", rem
           "ks-entity-avatar-chip",
         )
       : contextChipIcon(it.kind);
-  return `<span class="ap-ctx-chip kind-${it.kind}${statusCls} ${origin}${extraClass}" data-ctx-key="${escapeHtml(it.key)}" title="${escapeHtml(it.kind === "node" && node ? node.content : it.value)}">
+  const chipTitle =
+    it.kind === "node"
+      ? formatNodeIdHoverTooltip(it.value, { includeContent: true, includePurpose: true })
+      : it.value;
+  return `<span class="ap-ctx-chip kind-${it.kind}${statusCls} ${origin}${extraClass}" data-ctx-key="${escapeHtml(it.key)}" title="${escapeHtml(chipTitle)}">
         ${leading}
         <span class="ap-ctx-chip-text">${escapeHtml(it.label)}</span>
         ${removable ? `<button type="button" class="ap-ctx-remove" data-ctx-remove="${escapeHtml(it.key)}" aria-label="remove">${Icons.close}</button>` : ""}
@@ -253,12 +259,27 @@ function unescapeHtmlEntities(raw: string): string {
     .replace(/&#39;|&#x27;/g, "'");
 }
 
-export function linkifyAgentRefs(html: string): string {
-  return html
-    .replace(/<code>#([a-zA-Z0-9_-]+)<\/code>/g, (_m, id: string) => {
-      const node = findSnapNode(id);
-      const st = node ? ` st-${node.status}` : "";
-      return `<button type="button" class="ap-ref ref-node${st}" data-ref-node="${escapeHtml(id)}">#${escapeHtml(id)}</button>`;
+function renderNodeRefButton(rawId: string): string {
+  const cleanId = cleanNodeIdOf(rawId);
+  const node = findSnapNode(cleanId);
+  const st = node ? ` st-${node.status}` : " is-missing";
+  const label = node ? formatNodeHumanSummary(cleanId, 16) : `#${cleanId}`;
+  const tip = formatNodeIdHoverTooltip(cleanId, {
+    includeContent: true,
+    includePurpose: true,
+  });
+  return `<button type="button" class="ap-ref ref-node${st}" data-ref-node="${escapeHtml(cleanId)}" title="${escapeHtml(tip)}"><span class="ap-ref-text">${escapeHtml(label)}</span></button>`;
+}
+
+function linkifyAgentRefsSegment(segment: string): string {
+  return segment
+    .replace(/<code>#([a-zA-Z0-9](?:[a-zA-Z0-9_-]*[a-zA-Z0-9])?)<\/code>/g, (_m, id: string) =>
+      renderNodeRefButton(id),
+    )
+    .replace(/<strong>#([a-zA-Z0-9](?:[a-zA-Z0-9_-]*[a-zA-Z0-9])?)<\/strong>/g, (full, id: string) => {
+      // Only linkify bold `#id` when it looks like a node ID (contains `-`) or matches a scene node.
+      if (!id.includes("-") && !findSnapNode(id)) return full;
+      return renderNodeRefButton(id);
     })
     .replace(
       /<code>@(\d{4}-\d{2}-\d{2})<\/code>/g,
@@ -291,6 +312,14 @@ export function linkifyAgentRefs(html: string): string {
         return `<button type="button" class="ap-ref ref-entity" data-ref-entity="${escapeHtml(cleanEntity)}">${avatarHtml}<span>@${escapeHtml(cleanEntity)}</span></button>`;
       },
     );
+}
+
+export function linkifyAgentRefs(html: string): string {
+  // Never rewrite tokens inside fenced `<pre>...</pre>` code blocks.
+  const parts = html.split(/(<pre\b[\s\S]*?<\/pre>)/gi);
+  return parts
+    .map((part, idx) => (idx % 2 === 1 ? part : linkifyAgentRefsSegment(part)))
+    .join("");
 }
 
 function chipIcon(c: AgentActionChip): string {
@@ -389,7 +418,9 @@ function renderAgentResultCard(msg: AgentChatMessage): string {
     const sources = d.candidates
       .map((c) => {
         const on = d.sources.includes(c.id);
-        return `<button type="button" class="ap-source-chip st-${escapeHtml(c.status)} ${on ? "on" : ""}" data-card-action="toggle-source" data-msg-id="${mid}" data-source-id="${escapeHtml(c.id)}" title="${escapeHtml(c.label)}">${on ? Icons.check : Icons.hash}<span>${escapeHtml(c.id)}</span></button>`;
+        const summary = formatNodeHumanSummary(c.id, 14);
+        const tip = formatNodeIdHoverTooltip(c.id, { includeContent: true, includePurpose: true }) || c.label;
+        return `<button type="button" class="ap-source-chip st-${escapeHtml(c.status)} ${on ? "on" : ""}" data-card-action="toggle-source" data-msg-id="${mid}" data-source-id="${escapeHtml(c.id)}" title="${escapeHtml(tip)}">${on ? Icons.check : Icons.hash}<span>${escapeHtml(summary)}</span></button>`;
       })
       .join("");
     return `<div class="ap-card tone-${card.tone}">
@@ -507,9 +538,15 @@ function renderAgentEmptyState(): string {
   }
   suggestions.push({ icon: Icons.activity, label: t("agent.suggestSummary"), run: "skill:audit_project" });
   if (pivot) {
+    const pivotSummary = formatNodeHumanSummary(pivot.node_id, 14);
+    const pivotLabel = pivotSummary.startsWith("#")
+      ? pivotSummary
+      : wb.currentLang === "zh"
+        ? `「${pivotSummary}」`
+        : `"${pivotSummary}"`;
     suggestions.push({
       icon: Icons.gitBranch,
-      label: tf("agent.suggestWhatIf", { id: `#${cleanNodeIdOf(pivot.node_id)}` }),
+      label: tf("agent.suggestWhatIf", { id: pivotLabel }),
       run: "skill:propose_what_if",
     });
   }

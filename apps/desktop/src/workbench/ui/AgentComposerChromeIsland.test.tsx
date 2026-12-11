@@ -106,7 +106,10 @@ describe("AgentComposerChromeIsland", () => {
     });
     const ctxBar = document.getElementById("agent-context-bar")!;
     expect(ctxBar.classList.contains("empty")).toBe(false);
-    expect(ctxBar.querySelector('[data-ctx-key="node:f-1"]')?.textContent).toContain("#f-1");
+    const nodeChip = ctxBar.querySelector('[data-ctx-key="node:f-1"]')!;
+    expect(nodeChip.textContent).toContain("Observed laten…");
+    expect(nodeChip.getAttribute("title")).toContain("#f-1");
+    expect(nodeChip.getAttribute("title")).toContain("Case One");
 
     // Removing the followed chip dismisses it and empties the context bar
     act(() => {

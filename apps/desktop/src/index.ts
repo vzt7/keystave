@@ -100,6 +100,8 @@ export {
   classifyMutationOperation,
   formatNodeHumanSummary,
   formatNodeHumanBadge,
+  formatNodeIdHoverTooltip,
+  resolveNodeDisplayMeta,
   formatDocHumanTitle,
   formatNodeStatusHumanLabel,
   formatMutationHumanSummary,

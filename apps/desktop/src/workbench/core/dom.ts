@@ -6,8 +6,15 @@ import {
   type ShowToastOptions,
   type ToastTone,
 } from "../../lib/toast.ts";
+import {
+  DEFAULT_CLASS_LABELS,
+  isNodeClass,
+  resolveKindFromModeSchema,
+  resolveNodeKindLabel,
+} from "../../modeCatalog.ts";
+import { resolveI18nText } from "./i18n.ts";
 import { wb } from "./state.ts";
-import type { NodeSpatialLayout, OpenTargetId } from "./types.ts";
+import type { LangCode, NodeClass, NodeSpatialLayout, OpenTargetId } from "./types.ts";
 import { type DesktopOsPlatform, resolveDesktopOsPlatform } from "./windowChrome.ts";
 
 export function resolveFileManagerIconName(platform?: DesktopOsPlatform): keyof typeof Icons {
@@ -192,9 +199,213 @@ export function cleanNodeIdOf(id: string): string {
   return id.replace(/^#/, "");
 }
 
-export function findSnapNode(id: string): NodeSpatialLayout | undefined {
+function stripInlineSourceRefs(raw: string): string {
+  return raw
+    .replace(/@source:\s*sources\/[^\s,;)]+(?:\s+"[^"]*")?/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function findSnapNode(
+  id: string,
+  preferredBranchId?: string | null,
+): NodeSpatialLayout | undefined {
   const clean = cleanNodeIdOf(id);
-  return wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
+  const nodes = wb.SNAP?.scene?.nodes;
+  if (!clean || !Array.isArray(nodes) || nodes.length === 0) return undefined;
+  const matches = nodes.filter((n) => cleanNodeIdOf(n.node_id) === clean);
+  if (matches.length === 0) return undefined;
+  if (preferredBranchId) {
+    const exact = matches.find((n) => (n.branch_id || "main") === preferredBranchId);
+    if (exact) return exact;
+  }
+  const activeBranch = wb.SNAP?.active_branch_id || "main";
+  if (activeBranch !== "main") {
+    const activeHit = matches.find((n) => (n.branch_id || "main") === activeBranch);
+    if (activeHit) return activeHit;
+  }
+  return matches.find((n) => (n.branch_id || "main") === "main") ?? matches[0];
+}
+
+export interface NodeDisplayMeta {
+  exists: boolean;
+  cleanId: string;
+  idLabel: string;
+  summary: string;
+  fullContent: string;
+  typeLabel: string;
+  classLabel: string;
+  nodeClass: NodeClass;
+  docTitle: string;
+  docRelPath: string | null;
+  lineNumber: number | null;
+  branchId: string;
+  status: string;
+  sources: string[];
+  node?: NodeSpatialLayout;
+}
+
+/**
+ * Resolves unified human-readable display metadata for a node ID from `wb.SNAP`, preferring
+ * `preferredBranchId`, then the active branch, then `main`, then any branch.
+ */
+export function resolveNodeDisplayMeta(
+  nodeId: string,
+  opts?: {
+    maxChars?: number;
+    lang?: LangCode;
+    preferredBranchId?: string | null;
+  },
+): NodeDisplayMeta {
+  const cleanId = cleanNodeIdOf((nodeId ?? "").trim());
+  const idLabel = cleanId ? `#${cleanId}` : "";
+  const lang = opts?.lang ?? wb.currentLang;
+  const maxChars = opts?.maxChars ?? 16;
+  const node = cleanId ? findSnapNode(cleanId, opts?.preferredBranchId) : undefined;
+  if (!node) {
+    return {
+      exists: false,
+      cleanId,
+      idLabel,
+      summary: idLabel,
+      fullContent: "",
+      typeLabel: "",
+      classLabel: "",
+      nodeClass: "unclassified",
+      docTitle: "",
+      docRelPath: null,
+      lineNumber: null,
+      branchId: "main",
+      status: "",
+      sources: [],
+    };
+  }
+
+  const fullContent = stripInlineSourceRefs(node.content ?? "");
+  const summary = !fullContent
+    ? idLabel
+    : fullContent.length <= maxChars
+      ? fullContent
+      : `${fullContent.slice(0, Math.max(4, maxChars))}…`;
+
+  const activeProj = wb.SNAP?.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id);
+  const schemaOrMode = wb.SNAP?.active_mode_schema ?? activeProj?.mode ?? "decision_os";
+  const resolvedKind = resolveKindFromModeSchema(node.kind || node.class || "", schemaOrMode);
+  const nodeClass: NodeClass = isNodeClass(node.class) ? node.class : resolvedKind.class;
+  const typeLabel =
+    resolveNodeKindLabel(node.kind || nodeClass, schemaOrMode, lang) ||
+    DEFAULT_CLASS_LABELS[nodeClass][lang];
+  const classLabel = DEFAULT_CLASS_LABELS[nodeClass][lang];
+
+  const files = wb.SNAP?.vault_files ?? [];
+  const matchedFile =
+    files.find((f) => f.id === node.case_id) ??
+    files.find((f) => f.rel_path === `cases/${node.case_id}.md`) ??
+    files.find((f) => f.rel_path === `principles/${node.case_id}.md`);
+  const docRelPath =
+    matchedFile?.rel_path ??
+    (node.case_id
+      ? node.tier === "principle"
+        ? `principles/${node.case_id}.md`
+        : `cases/${node.case_id}.md`
+      : null);
+  const docTitle =
+    matchedFile?.title?.trim() || (docRelPath ? formatDocHumanTitle(docRelPath) : node.case_id);
+  const sources = Array.isArray(node.sources)
+    ? node.sources.map((s) => s.trim()).filter(Boolean)
+    : [];
+
+  return {
+    exists: true,
+    cleanId,
+    idLabel,
+    summary,
+    fullContent,
+    typeLabel,
+    classLabel,
+    nodeClass,
+    docTitle,
+    docRelPath,
+    lineNumber: node.line_number || null,
+    branchId: node.branch_id || "main",
+    status: node.status || "active",
+    sources,
+    node,
+  };
+}
+
+/**
+ * Formats a concise, human-readable hover explanation for a `#id` anchor or node reference chip:
+ * explains what the anchor represents (semantic type & class), where it lives (doc title & line),
+ * its full content (when requested), `@source` provenance, and an optional click-to-copy hint.
+ */
+export function formatNodeIdHoverTooltip(
+  nodeId: string,
+  opts?: {
+    lang?: LangCode;
+    includeCopyHint?: boolean;
+    includeContent?: boolean;
+    includePurpose?: boolean;
+    preferredBranchId?: string | null;
+  },
+): string {
+  const lang = opts?.lang ?? wb.currentLang;
+  const meta = resolveNodeDisplayMeta(nodeId, {
+    lang,
+    preferredBranchId: opts?.preferredBranchId,
+  });
+  if (!meta.cleanId) return "";
+  if (!meta.exists) {
+    const tmpl = resolveI18nText(lang, "node.missingInProject") ?? "Node {id} not found";
+    return tmpl.replace("{id}", meta.idLabel);
+  }
+
+  const anchorLabel = resolveI18nText(lang, "node.anchorLabel") ?? "Node anchor";
+  const typeSummary =
+    meta.typeLabel && meta.classLabel && meta.typeLabel.toLowerCase() !== meta.classLabel.toLowerCase()
+      ? `${meta.typeLabel} · ${meta.classLabel}`
+      : meta.typeLabel || meta.classLabel;
+
+  const filePart = meta.docRelPath
+    ? `${fileBaseName(meta.docRelPath)}${meta.lineNumber ? `:L${meta.lineNumber}` : ""}`
+    : "";
+  const locationPart =
+    meta.docTitle && filePart && meta.docTitle !== fileBaseName(meta.docRelPath ?? "")
+      ? `${meta.docTitle} (${filePart})`
+      : meta.docTitle || filePart;
+
+  const headerParts = [
+    meta.idLabel,
+    typeSummary ? `${anchorLabel}（${typeSummary}）` : anchorLabel,
+  ];
+  if (lang === "en") {
+    headerParts[1] = typeSummary ? `${anchorLabel} (${typeSummary})` : anchorLabel;
+  }
+  if (locationPart) headerParts.push(locationPart);
+  if (meta.branchId && meta.branchId !== "main") headerParts.push(meta.branchId);
+
+  const lines: string[] = [headerParts.join(" · ")];
+  if (opts?.includeContent !== false && meta.fullContent) {
+    lines.push(meta.fullContent);
+  }
+  if (meta.sources.length > 0) {
+    const srcShort = meta.sources
+      .slice(0, 2)
+      .map((s) => s.replace(/^(?:-\s*)?@(?:source|引用|来源):\s*/i, "").trim())
+      .join(" · ");
+    lines.push(lang === "zh" ? `来源：${srcShort}` : `Source: ${srcShort}`);
+  }
+  const footParts: string[] = [];
+  if (opts?.includePurpose) {
+    footParts.push(resolveI18nText(lang, "node.anchorPurpose") ?? "Used for references & causal links");
+  }
+  if (opts?.includeCopyHint) {
+    footParts.push(resolveI18nText(lang, "node.clickToCopy") ?? "Click to copy");
+  }
+  if (footParts.length > 0) {
+    lines.push(footParts.join(" · "));
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -205,7 +416,7 @@ export function formatNodeHumanSummary(nodeId: string, maxChars = 18): string {
   const clean = cleanNodeIdOf(nodeId);
   if (!clean) return "";
   const node = findSnapNode(clean);
-  const raw = node?.content?.replace(/\s+/g, " ").trim() ?? "";
+  const raw = stripInlineSourceRefs(node?.content ?? "");
   if (!raw) return `#${clean}`;
   if (raw.length <= maxChars) return raw;
   return `${raw.slice(0, Math.max(4, maxChars))}…`;
@@ -219,7 +430,7 @@ export function formatNodeHumanBadge(nodeId: string, maxChars = 16): string {
   const clean = cleanNodeIdOf(nodeId);
   if (!clean) return "";
   const node = findSnapNode(clean);
-  const raw = node?.content?.replace(/\s+/g, " ").trim() ?? "";
+  const raw = stripInlineSourceRefs(node?.content ?? "");
   if (!raw) return `#${clean}`;
   const snippet = raw.length <= maxChars ? raw : `${raw.slice(0, Math.max(4, maxChars))}…`;
   return `「${snippet}」· #${clean}`;

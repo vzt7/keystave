@@ -477,7 +477,10 @@ function textRow(
 /** The row's sentence with `#id` before the peer's text, for tooltips. */
 function formatFullRelationText(rel: NodeCardRelation): string {
   const { before, after } = formatCardRelationPhrase(rel.relation, rel.direction);
-  const peer = rel.peerSnippet === `#${rel.peerId}` ? `#${rel.peerId}` : `#${rel.peerId} ${rel.peerSnippet}`;
+  const peer =
+    rel.peerMissing || rel.peerSnippet.includes(`#${rel.peerId}`)
+      ? rel.peerSnippet
+      : `#${rel.peerId} ${rel.peerSnippet}`;
   return [before, peer, after].filter(Boolean).join(" ");
 }
 

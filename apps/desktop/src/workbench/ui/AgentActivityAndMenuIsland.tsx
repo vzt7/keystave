@@ -26,7 +26,11 @@ import {
   setAgentSubView,
 } from "../agent/agentSkills.ts";
 import { agentStore } from "../agent/agentStore.ts";
-import { fileBaseName } from "../core/dom.ts";
+import {
+  fileBaseName,
+  formatDocHumanTitle,
+  formatMutationHumanSummary,
+} from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -182,11 +186,13 @@ export function AgentActivityAndMenuIsland({
                 ) : (
                   recentMuts.slice(0, 12).map((m) => {
                     const isExt = m.source_channel.startsWith("mcp:");
-                    const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
+                    const nodeMatch = m.summary.match(/#([a-z0-9_-]+)/i);
                     const focusNode = nodeMatch ? nodeMatch[1] : "";
                     const source = isExt
                       ? m.source_channel.replace(/^mcp:/, "")
                       : t("agent.sourceLocal");
+                    const humanSummary = formatMutationHumanSummary(m.summary, lang) || m.summary;
+                    const docLabel = formatDocHumanTitle(m.file_path) || fileBaseName(m.file_path);
                     return (
                       <li
                         key={m.mutation_id}
@@ -197,12 +203,16 @@ export function AgentActivityAndMenuIsland({
                             <Icon name={isExt ? "plug" : "edit"} />
                             <span>{source}</span>
                           </span>
-                          <span className="ap-activity-file">{fileBaseName(m.file_path)}</span>
+                          <span className="ap-activity-file" title={m.file_path}>
+                            {docLabel}
+                          </span>
                           <span className="ap-activity-time">
                             {m.created_at.slice(11, 19) || "LIVE"}
                           </span>
                         </div>
-                        <div className="ap-activity-summary">{m.summary}</div>
+                        <div className="ap-activity-summary" title={m.summary}>
+                          {humanSummary}
+                        </div>
                         <div className="ap-activity-actions">
                           {focusNode ? (
                             <button

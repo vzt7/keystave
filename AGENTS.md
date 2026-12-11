@@ -28,7 +28,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 15. `what-if/*` branches persist incrementally in `<project_dir>/.keystave/what-if/<slug>.md` (`parent: main`) and replay into SQLite without overwriting mainline `.md` files ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
 
 ### UI
-16. No `window.prompt`, `window.confirm` or `window.alert`: use Base UI `Dialog` (`.ks-modal-backdrop` / `.ks-modal-card` in `#ks-react-portal`).
+16. No `window.prompt`, `window.confirm` or `window.alert`: use Base UI `Dialog` ([`dialog.tsx`](apps/desktop/src/components/ui/dialog.tsx) in `#ks-react-portal`; `.ks-modal-backdrop` / `.ks-modal-card` remain only for legacy/plugin fallback).
 17. No emoji in UI chrome; icons are `1.5px–1.8px` monochrome SVG strokes.
 18. No left-border highlights or left-edge indicator bars: chips, badges, pills, cards and active items have uniform 4-sided `1px` borders and `4.5px–5px` circular status dots ([DESIGN.md](DESIGN.md)).
 19. No CSS gradients in `#aeon-scrubber-dock` ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
@@ -53,13 +53,13 @@ Find the first row whose paths match the files you will change and read that doc
 | `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads}.rs`, `workbench/core/{ipc,ipcContracts}.ts` | [`docs/standards/ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md) |
 | `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, `crates/keystave-core/src/canvas_theme/`, `crates/keystave-core/assets/{modes,canvas-themes}/`, `src/modeCatalog.ts`, `workbench/project/{projectModes,builtinModes.generated}.ts`, `workbench/canvas/theme/builtinThemes.generated.ts` | [`docs/standards/schemas-and-modes.md`](docs/standards/schemas-and-modes.md) |
 | `crates/keystave-core/` (rest), `scripts/seed-mock-data.py`, `tests/datasets/` | [`docs/arch/storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md) |
-| `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `apps/desktop/src-tauri/examples/agent_ipc_stdio.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.ts`, `tests/agentic-e2e/` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
-| `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `workbench/tray/` | [`docs/arch/system-and-host.md`](docs/arch/system-and-host.md) (command tables: [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)) |
-| `src/sdf/nodeForms.ts`, `workbench/canvas/{edgeStyling,edgeBundling,edgeBundleBadges,captionDecorations3d,canvasLegendModel}.ts`, `workbench/{hudRoot.tsx,ui/}`, `workbench/core/{hudStore,dialogStore,pluginModalStore,islands}.ts`, `src/styles/react-islands.css` | [`docs/standards/frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) |
-| `workbench/canvas/`, `workbench/canvasView/`, `workbench/layout/`, `workbench/toolbar/`, `workbench/settings/theme*.ts`, `src/{sdf,sdfStudioRenderer.ts,cameraRig3d.ts,meshes3d.ts,canvasStyleTypes.ts}`, `scripts/gen-stress-project.py` | [`docs/modules/canvas-engine.md`](docs/modules/canvas-engine.md) |
+| `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `apps/desktop/src-tauri/examples/agent_ipc_stdio.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.{ts,tsx}`, `tests/agentic-e2e/` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
+| `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `workbench/tray/`, `scripts/{check-version,build-updater-manifest}.py` | [`docs/arch/system-and-host.md`](docs/arch/system-and-host.md) (command tables: [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)) |
+| `src/sdf/nodeForms.ts`, `workbench/canvas/{edgeStyling,edgeBundling,edgeBundleBadges,captionDecorations3d,canvasLegendModel}.ts`, `workbench/hudRoot.tsx`, `workbench/hudRoot.test.tsx`, `workbench/islandGuards.test.tsx`, `workbench/ui/`, `workbench/core/{hudStore.ts,hudStore.test.tsx,dialogStore.ts,pluginModalStore.ts,islands.ts}`, `src/styles/react-islands.css` | [`docs/standards/frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) |
+| `workbench/canvas/`, `workbench/canvasView/`, `workbench/layout/`, `workbench/toolbar/` (except `customSelect.ts`), `workbench/settings/theme*.ts`, `src/{sdf,sdfStudioRenderer.ts,cameraRig3d.ts,meshes3d.ts,canvasStyleTypes.ts}`, `scripts/gen-stress-project.py` | [`docs/modules/canvas-engine.md`](docs/modules/canvas-engine.md) |
 | `src/plugins/`, `src/pluginSystem.ts`, `workbench/pluginHostBootstrap.ts`, `workbench/settings/pluginManager.ts` | [`docs/modules/plugin-kernel.md`](docs/modules/plugin-kernel.md) |
 | `workbench/dock/`, `src/diffAndWhatIf.ts` | [`docs/modules/timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) |
-| `src/styles/`, `src/components/ui/`, `src/components/icon.tsx`, `src/shadcnPrimitives.ts`, `src/icons.ts` | [`DESIGN.md`](DESIGN.md) |
+| `src/styles/`, `src/components/ui/`, `src/components/icon.tsx`, `src/shadcnPrimitives.ts`, `src/icons.ts`, `src/lib/menuHoverPill.ts`, `workbench/toolbar/customSelect.ts` | [`DESIGN.md`](DESIGN.md) |
 | everything else in `apps/desktop/src/` (`src/lib/`, `workbench/{core,sidebar,drawer,editor,overview,project,settings}/`, `codemirrorKeystavePlugin.ts`, `frontmatterParser.ts`, `workspaceSync.ts`, `globalInput.ts`, `language.ts`) and `apps/desktop/index.html` | [`docs/modules/workbench-and-editor.md`](docs/modules/workbench-and-editor.md) |
 
 | Task without a single path | Doc |
@@ -88,6 +88,8 @@ Local working plans under `docs/plans/` are gitignored and never committed; fini
 
 ```bash
 python3 scripts/check-docs.py
+python3 scripts/check-version.py
+python3 scripts/build-updater-manifest.py --self-test
 python3 scripts/seed-mock-data.py --verify-manifest
 
 # Frontend (build first if apps/desktop/src/ or index.html changed)
@@ -105,7 +107,7 @@ pnpm --filter @keystave/desktop run test:agentic
 
 | Gate | Entry file | Holds |
 | :--- | :--- | :--- |
-| **Docs** | [`scripts/check-docs.py`](scripts/check-docs.py) | §3.1 |
+| **Docs & Release Hygiene** | [`scripts/check-docs.py`](scripts/check-docs.py), [`scripts/check-version.py`](scripts/check-version.py), [`scripts/build-updater-manifest.py`](scripts/build-updater-manifest.py) | §3.1; single-source SemVer in root `Cargo.toml` (versionless JSON manifests); updater manifest builder self-test |
 | **Datasets Corpus** | [`datasets_corpus.rs`](crates/keystave-core/tests/datasets_corpus.rs) | Every fixture in `tests/datasets/manifest.json`: lossless round-trip, `keystave rebuild` determinism, bi-temporal slice, cross-case `stale` cascade & undo |
 | **M1 Storage & Recall** | [`m1_acceptance.rs`](crates/keystave-core/tests/m1_acceptance.rs) | Byte-exact `.md` round-trip after `upsert` + `undo`; single-file sync `<5ms`; 1,000-node recall `<3ms`; deterministic `keystave rebuild` |
 | **MCP E2E** | [`mcp_e2e.rs`](crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](crates/ks/tests/agentic_mcp_e2e.rs) | `keystave mcp` over stdio (and `POST /api/mcp` in `mcp_http.rs`) for every tool, multi-turn discovery, `confirm_writes` elicitation & cross-project recall |

@@ -1581,36 +1581,6 @@
   .ap-quick-status[data-state="error"] {
     color: #f43f5e;
   }
-  .ap-launchpad-rules-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-    padding-top: 10px;
-    border-top: 1px solid #1c1c23;
-  }
-  .ap-launchpad-rules-label {
-    font-size: 13.5px;
-    color: #9696a3;
-  }
-  .ap-launchpad-rules-btns {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .ap-rule-write-btn {
-    font-size: 13.5px;
-    padding: 5px 10px;
-    font-family: var(--font-mono);
-  }
-  .ap-rule-write-btn[data-installed="true"] {
-    border-color: #30303d;
-    color: #f4f4f8;
-  }
-  .ap-rule-write-btn[data-confirm-active="true"] {
-    background: #242320;
-    border-color: #363430;
-    color: #faf9f5;
-  }
   .ap-launchpad-card-foot {
     margin-top: auto;
     padding-top: 6px;
@@ -1930,22 +1900,6 @@
   }
   .ap-hijack-mcp-cmd::-webkit-scrollbar {
     display: none;
-  }
-  /* Multi-line variant for the external-agent rules block: copy button stays at the top. */
-  .ap-hijack-cmd-row-block {
-    align-items: flex-start;
-  }
-  .ap-hijack-rules-code {
-    display: block;
-    height: auto;
-    max-height: 220px;
-    padding: 10px 12px;
-    overflow-y: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    line-height: 1.64;
-    font-size: var(--fs-sm);
-    scrollbar-width: thin;
   }
   .ap-hijack-prompt-pre {
     margin: 0;

@@ -46,7 +46,7 @@ import {
   setAgentSubView,
 } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
-import { buildMcpClientSnippet, resolveMcpCopyText, resolveMcpWorkspaceVaultPath } from "../tray/trayModel.ts";
+import { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath } from "../tray/trayModel.ts";
 
 export { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath };
 
@@ -257,14 +257,13 @@ export function initAgentPanelInteractions() {
     if (isReactOwned(btn)) return;
     btn.onclick = async () => {
       const kind = btn.dataset.copyMcp ?? "prompt";
-      const snippet = resolveMcpCopyText(kind, wb.SNAP);
+      const snippet = buildMcpClientSnippet(kind);
       try {
         await navigator.clipboard?.writeText(snippet);
       } catch {
         // Clipboard may be unavailable in headless environments
       }
-      if (kind === "rules") showToast(t("agent.copiedRules"), "RULES");
-      else showToast(kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"), kind === "prompt" ? "PROMPT" : "MCP");
+      showToast(kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"), kind === "prompt" ? "PROMPT" : "MCP");
     };
   });
 }

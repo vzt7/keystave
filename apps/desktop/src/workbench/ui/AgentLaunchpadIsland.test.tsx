@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { closeProjectRulesConfirmPopover } from "../agent/agentSkills.ts";
+import { closeAgentQuickConfirmPopover } from "../agent/agentSkills.ts";
 import { bumpAgentLaunchpadRev, resetAgentStoreForTest } from "../agent/agentStore.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
@@ -56,7 +56,6 @@ function makeSnap(): RuntimeSnapshot {
     system_tray: {
       mcp_call_count: 3,
       last_mcp_agent: "mcp:claude-code",
-      mcp_agent_rules: "<!-- keystave:rules:begin -->\n## Rules\n<!-- keystave:rules:end -->",
     },
   } as unknown as RuntimeSnapshot;
 }
@@ -66,7 +65,7 @@ beforeEach(() => {
   wb.currentLang = "zh";
   hudStore.getState().setLang("zh");
   resetAgentStoreForTest();
-  closeProjectRulesConfirmPopover("close");
+  closeAgentQuickConfirmPopover("close");
   wb.agentEnvProbe = {
     keystave_cli_installed: true,
     external_clients: [],
@@ -80,16 +79,6 @@ beforeEach(() => {
       },
     ],
     env_keys: [],
-    project_rule_files: [
-      { target: "agents_md", rel_path: "AGENTS.md", exists: false, has_keystave_rules: false },
-      { target: "claude_md", rel_path: "CLAUDE.md", exists: true, has_keystave_rules: true },
-      {
-        target: "cursor_rule",
-        rel_path: ".cursor/rules/keystave.mdc",
-        exists: false,
-        has_keystave_rules: false,
-      },
-    ],
   };
 
   document.body.innerHTML = `
@@ -118,11 +107,11 @@ afterEach(() => {
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   wb.SNAP = prevSnap;
   wb.agentEnvProbe = prevProbe;
-  closeProjectRulesConfirmPopover("close");
+  closeAgentQuickConfirmPopover("close");
   resetAgentStoreForTest();
 });
 
-test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates rule writes behind #project-rules-confirm-popover", async () => {
+test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates local model activation behind #agent-quick-confirm-popover", async () => {
   wb.SNAP = makeSnap();
   hudStore.getState().setSnapshot(wb.SNAP);
 
@@ -130,9 +119,8 @@ test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates rul
 
   expect(document.getElementById("agent-launchpad-mcp-status")?.classList.contains("is-connected")).toBe(true);
   expect(document.getElementById("agent-launchpad-local-detect")?.hidden).toBe(false);
-  expect(
-    document.querySelector('[data-write-project-rules="claude_md"]')?.getAttribute("data-installed"),
-  ).toBe("true");
+  expect(document.querySelector('[data-tool-tab="rules"]')).toBeNull();
+  expect(document.getElementById("agent-launchpad-rules-bar")).toBeNull();
 
   // Switch MCP tool tab to DSH and verify panel activates
   const dshTab = document.querySelector<HTMLButtonElement>('[data-tool-tab="dsh"]')!;
@@ -142,23 +130,26 @@ test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates rul
     document.querySelector('[data-tool-panel="dsh"]')?.classList.contains("active"),
   ).toBe(true);
 
-  // Clicking AGENTS.md rule button opens #project-rules-confirm-popover in #ks-react-portal
-  const agentsRuleBtn = document.querySelector<HTMLButtonElement>(
-    '[data-write-project-rules="agents_md"]',
-  )!;
-  fireEvent.click(agentsRuleBtn);
-  const pop = document.querySelector("#ks-react-portal #project-rules-confirm-popover");
+  // Clicking local Ollama enable button opens #agent-quick-confirm-popover in #ks-react-portal
+  const localEnableBtn = document.querySelector<HTMLButtonElement>('[data-quick-local-enable="true"]')!;
+  fireEvent.click(localEnableBtn);
+  const pop = document.querySelector("#ks-react-portal #agent-quick-confirm-popover");
   expect(pop).not.toBeNull();
   expect(pop?.getAttribute("data-confirm-open")).toBe("true");
 
-  // Confirming dispatches write_project_agent_rules and closes popover
-  fireEvent.click(pop!.querySelector('[data-rules-popover-action="confirm"]')!);
+  // Confirming dispatches configure_byok_provider for local runtime and closes popover
+  fireEvent.click(pop!.querySelector('[data-quick-confirm-action="confirm"]')!);
   await waitFor(() =>
     expect(
-      calls.some((c) => c.command === "write_project_agent_rules" && c.payload.target === "agents_md"),
+      calls.some(
+        (c) =>
+          c.command === "configure_byok_provider" &&
+          c.payload.provider === "openai-compatible" &&
+          c.payload.model === "qwen2.5:14b",
+      ),
     ).toBe(true),
   );
-  expect(document.getElementById("project-rules-confirm-popover")).toBeNull();
+  expect(document.getElementById("agent-quick-confirm-popover")).toBeNull();
 
   // Switching quick provider updates preset URL and enables built-in BYOK
   fireEvent.click(document.querySelector<HTMLButtonElement>('[data-quick-provider="openai"]')!);

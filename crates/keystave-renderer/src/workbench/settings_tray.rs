@@ -1,7 +1,6 @@
 use std::fs;
 
 use anyhow::Result;
-use keystave_core::agent_rules::{render_agent_rules, RulesFormat};
 use keystave_core::{write_mcp_tray_config_in_home, RouterSection, Vault};
 
 use super::helpers::same_path;
@@ -271,15 +270,6 @@ impl WorkbenchController {
             })
             .unwrap_or_default();
         let is_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
-        let rules_project = if self.mcp_project_scope == "all" {
-            if self.active_project_id.is_empty() {
-                "default"
-            } else {
-                &self.active_project_id
-            }
-        } else {
-            &self.mcp_project_scope
-        };
         let stdio_cmd = if vault_path_str.is_empty() {
             "keystave-desktop-tauri --mcp".to_string()
         } else {
@@ -302,7 +292,6 @@ impl WorkbenchController {
             mcp_call_count: self.mcp_call_count,
             last_mcp_tool: self.last_mcp_tool.clone(),
             last_mcp_agent: self.last_mcp_agent.clone(),
-            mcp_agent_rules: render_agent_rules(rules_project, RulesFormat::Markdown),
         }
     }
 

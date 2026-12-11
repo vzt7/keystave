@@ -35,7 +35,7 @@
 `<HudRoot>` (`mountHudRoot()` in [`hudRoot.tsx`](../../apps/desktop/src/workbench/hudRoot.tsx)) mounts synchronously via `flushSync` into hidden `#ks-react-root` before legacy panel wiring (`data-hud-mounted="true"`):
 
 - **Overlay portal (`#ks-react-portal`, `hudPortalContainer()` in `src/lib/portal.ts`, `--z-react-portal: 700`, `isolation: isolate`)**:
-  - Hosts `<Toaster>`, `<PluginModalHost>` (`pluginModalStore.ts`), `#ks-open-target-portal` (`<OpenTargetMenuIsland>`, `openTargetsStore.ts`), `#ks-tree-context-menu`, `#source-extract-confirm-popover`, `#project-rules-confirm-popover`, and `#agent-conversation-menu`.
+  - Hosts `<Toaster>`, `<PluginModalHost>` (`pluginModalStore.ts`), `#ks-open-target-portal` (`<OpenTargetMenuIsland>`, `openTargetsStore.ts`), `#ks-tree-context-menu`, `#source-extract-confirm-popover`, `#agent-quick-confirm-popover`, and `#agent-conversation-menu`.
   - Hosts `<SettingsDialog>` (inline-composing `<SettingsCanvasThemeIsland>`, `<SettingsModeLibraryIsland>`, `<SettingsAppUpdateIsland>`, `<SettingsMcpIsland>`, `<SettingsByokIsland>`, `<SettingsPluginsIsland>`) and all Base UI business dialogs (`<CreateDocDialog>`, `<CreateWhatIfDialog>`, `<WhatIfStepDialog>`, `<CreateProjectDialog>`, `<RelocateProjectDialog>`, `<NodeInspectorDialog>`, `<EntityAvatarPickerDialog>`, `<ActionConfirmDialog>`, coordinated by `dialogStore.ts`). Zero modals remain in `index.html`.
 - **Panel & fullscreen islands (`[data-react-island]`)**:
   - Left sidebar: `<SidebarDocsIsland>`, `<SidebarEntitiesIsland>` (also portals `#ks-entity-filter-pill` / `canvas-entity-filter`), `<SidebarMutationsIsland>` (`sidebarStore.ts`).

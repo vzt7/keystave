@@ -10,11 +10,10 @@ import {
 } from "../agent/agentOnboardingModel.ts";
 import { renderAgentPanel } from "../agent/agentRender.ts";
 import {
-  closeProjectRulesConfirmPopover,
-  confirmProjectRulesConfirmPopover,
+  closeAgentQuickConfirmPopover,
+  confirmAgentQuickConfirmPopover,
   copyExternalMcpOnboardPrompt,
   requestEnableLocalModelWithPopover,
-  requestWriteProjectRulesWithPopover,
   setAgentSubView,
 } from "../agent/agentSkills.ts";
 import { agentStore } from "../agent/agentStore.ts";
@@ -24,19 +23,18 @@ import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { syncByokEnableToggleUi, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
-import { resolveMcpCopyText } from "../tray/trayModel.ts";
+import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 interface ToolTabSpec {
-  kind: "prompt" | "rules" | "claude_code" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
+  kind: "prompt" | "claude_code" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
   tabLabelKey?: string;
   tabLabelStatic?: string;
   panelTitleKey?: string;
   panelTitleStatic?: string;
   hintKey: string;
   copyLabelKey: string;
-  isBlockCode?: boolean;
 }
 
 const TOOL_TABS: ToolTabSpec[] = [
@@ -46,14 +44,6 @@ const TOOL_TABS: ToolTabSpec[] = [
     panelTitleKey: "agent.toolPromptTitle",
     hintKey: "agent.toolPromptHint",
     copyLabelKey: "agent.copyPrompt",
-  },
-  {
-    kind: "rules",
-    tabLabelKey: "agent.toolRules",
-    panelTitleKey: "agent.toolRules",
-    hintKey: "agent.toolRulesHint",
-    copyLabelKey: "agent.copyRules",
-    isBlockCode: true,
   },
   {
     kind: "claude_code",
@@ -99,12 +89,6 @@ const TOOL_TABS: ToolTabSpec[] = [
   },
 ];
 
-const RULE_WRITE_TARGETS: Array<{ target: "agents_md" | "claude_md" | "cursor_rule"; label: string }> = [
-  { target: "agents_md", label: "AGENTS.md" },
-  { target: "claude_md", label: "CLAUDE.md" },
-  { target: "cursor_rule", label: "Cursor Rule" },
-];
-
 function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: string } {
   if (prov === "openai") {
     return { baseUrl: "https://api.openai.com/v1", model: "gpt-4.1" };
@@ -115,53 +99,25 @@ function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: st
   return { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" };
 }
 
-function ProjectRulesConfirmPopoverPortal() {
-  const storeSnap = useHudStore((s) => s.snapshot);
+function AgentQuickConfirmPopoverPortal() {
   useHudStore((s) => s.lang);
-  const pop = useStore(agentStore, (s) => s.projectRulesConfirm);
-  const snap = storeSnap ?? wb.SNAP;
+  const pop = useStore(agentStore, (s) => s.agentQuickConfirm);
 
   const portalTarget =
     typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
   if (!portalTarget || !pop.isOpen || !pop.payload) return null;
 
   const payload = pop.payload;
-  let titleText = "";
-  let badgeText = "";
-  let targetCode = "";
-  let descText = "";
-  let submitText = "";
-
-  if (payload.kind === "write_project_rules") {
-    const projName =
-      snap?.projects?.find((p) => p.project_id === snap.active_project_id)?.name || "";
-    titleText = payload.hasRules
-      ? t("agent.rulesConfirmUpdateTitle")
-      : t("agent.rulesConfirmTitle");
-    badgeText = payload.hasRules
-      ? t("agent.rulesConfirmRefreshBadge")
-      : payload.exists
-        ? t("agent.rulesConfirmAppendBadge")
-        : t("agent.rulesConfirmCreateBadge");
-    targetCode = projName ? `${projName}/${payload.relPath}` : payload.relPath;
-    descText = payload.hasRules
-      ? t("agent.rulesConfirmRefreshDesc")
-      : payload.exists
-        ? t("agent.rulesConfirmAppendDesc")
-        : t("agent.rulesConfirmCreateDesc");
-    submitText = t("agent.rulesConfirmSubmit");
-  } else {
-    titleText = t("agent.localConfirmTitle");
-    badgeText = t("agent.localConfirmBadge");
-    targetCode = `${payload.runtimeLabel} · ${payload.model}`;
-    descText = t("agent.localConfirmDesc");
-    submitText = t("agent.localConfirmSubmit");
-  }
+  const titleText = t("agent.localConfirmTitle");
+  const badgeText = t("agent.localConfirmBadge");
+  const targetCode = `${payload.runtimeLabel} · ${payload.model}`;
+  const descText = t("agent.localConfirmDesc");
+  const submitText = t("agent.localConfirmSubmit");
 
   return createPortal(
     <div
-      className={`source-extract-confirm-popover project-rules-confirm-popover open${pop.openAbove ? " is-above" : ""}`}
-      id="project-rules-confirm-popover"
+      className={`source-extract-confirm-popover open${pop.openAbove ? " is-above" : ""}`}
+      id="agent-quick-confirm-popover"
       role="dialog"
       aria-modal="false"
       data-confirm-open="true"
@@ -181,10 +137,10 @@ function ProjectRulesConfirmPopoverPortal() {
         <button
           type="button"
           className="source-extract-confirm-btn"
-          data-rules-popover-action="cancel"
+          data-quick-confirm-action="cancel"
           onClick={(ev) => {
             ev.stopPropagation();
-            closeProjectRulesConfirmPopover("cancel");
+            closeAgentQuickConfirmPopover("cancel");
           }}
         >
           {t("modal.cancelBtn")}
@@ -192,10 +148,10 @@ function ProjectRulesConfirmPopoverPortal() {
         <button
           type="button"
           className="source-extract-confirm-btn is-primary"
-          data-rules-popover-action="confirm"
+          data-quick-confirm-action="confirm"
           onClick={(ev) => {
             ev.stopPropagation();
-            confirmProjectRulesConfirmPopover();
+            confirmAgentQuickConfirmPopover();
           }}
         >
           {submitText}
@@ -214,7 +170,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   const storeSnap = useHudStore((s) => s.snapshot);
   const hudLang = useHudStore((s) => s.lang);
   useStore(agentStore, (s) => s.launchpadRev);
-  const rulesConfirm = useStore(agentStore, (s) => s.projectRulesConfirm);
+  const quickConfirm = useStore(agentStore, (s) => s.agentQuickConfirm);
 
   const [quickProvider, setQuickProvider] = useState<PiProviderKind>("openai-compatible");
   const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:11434/v1");
@@ -311,27 +267,23 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   };
 
   const handleCopySnippet = async (kind: ToolTabSpec["kind"]) => {
-    const snippet = resolveMcpCopyText(kind, snap);
+    const snippet = buildMcpClientSnippet(kind);
     try {
       await navigator.clipboard?.writeText(snippet);
     } catch {
       // Clipboard may be unavailable in headless environments
     }
-    if (kind === "rules") {
-      showToast(t("agent.copiedRules"), "RULES");
-    } else {
-      showToast(
-        kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"),
-        kind === "prompt" ? "PROMPT" : "MCP",
-      );
-    }
+    showToast(
+      kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"),
+      kind === "prompt" ? "PROMPT" : "MCP",
+    );
   };
 
   const targetEl =
     container ??
     (typeof document !== "undefined" ? document.getElementById("agent-byok-hijack-view") : null);
 
-  // Derived project chip, MCP status, local runtime detection, and rule file statuses
+  // Derived project chip, MCP status, and local runtime detection
   const projectChipText = (() => {
     if (!snap || snap.has_active_project === false) return "";
     const onboard = resolveProjectOnboardingState(snap);
@@ -349,9 +301,6 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
     : t("agent.launchpadMcpTag");
 
   const localRuntime = pickBestLocalRuntime(probe);
-  const ruleStatusMap = new Map(
-    (probe?.project_rule_files ?? []).map((r) => [r.target, r]),
-  );
 
   return (
     <>
@@ -406,8 +355,8 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                           data-local-model={localRuntime.model}
                           aria-haspopup="dialog"
                           aria-expanded={
-                            rulesConfirm.isOpen &&
-                            rulesConfirm.actionKey ===
+                            quickConfirm.isOpen &&
+                            quickConfirm.actionKey ===
                               `local:${localRuntime.baseUrl}::${localRuntime.model}`
                               ? "true"
                               : "false"
@@ -608,7 +557,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                   <div className="ap-hijack-panels" id="agent-hijack-tool-panels">
                     {TOOL_TABS.map((tab) => {
                       const isActive = activeToolTab === tab.kind;
-                      const snippet = resolveMcpCopyText(tab.kind, snap);
+                      const snippet = buildMcpClientSnippet(tab.kind);
                       return (
                         <div
                           key={tab.kind}
@@ -624,11 +573,9 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                             </span>
                             <span className="ap-hijack-panel-hint">{t(tab.hintKey)}</span>
                           </div>
-                          <div
-                            className={`ap-hijack-cmd-row${tab.isBlockCode ? " ap-hijack-cmd-row-block" : ""}`}
-                          >
+                          <div className="ap-hijack-cmd-row">
                             <code
-                              className={`ap-hijack-mcp-cmd${tab.isBlockCode ? " ap-hijack-rules-code" : ""}`}
+                              className="ap-hijack-mcp-cmd"
                               id={tab.kind === "prompt" ? "ap-hijack-prompt-snippet" : undefined}
                             >
                               {snippet}
@@ -649,44 +596,6 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                         </div>
                       );
                     })}
-                  </div>
-
-                  <div className="ap-launchpad-rules-bar" id="agent-launchpad-rules-bar">
-                    <span className="ap-launchpad-rules-label">
-                      {t("agent.writeRulesLabel")}
-                    </span>
-                    <div className="ap-launchpad-rules-btns">
-                      {RULE_WRITE_TARGETS.map((item) => {
-                        const status = ruleStatusMap.get(item.target);
-                        const installed = Boolean(status?.has_keystave_rules);
-                        const isExpanded =
-                          rulesConfirm.isOpen &&
-                          rulesConfirm.actionKey === `rules:${item.target}`;
-                        return (
-                          <button
-                            key={item.target}
-                            type="button"
-                            className="ks-btn ap-rule-write-btn"
-                            data-write-project-rules={item.target}
-                            data-installed={installed ? "true" : "false"}
-                            data-confirm-active={isExpanded ? "true" : undefined}
-                            aria-haspopup="dialog"
-                            aria-expanded={isExpanded ? "true" : "false"}
-                            title={
-                              status
-                                ? `${status.rel_path}${installed ? ` (${t("agent.writeRulesInstalled")})` : ""}`
-                                : item.target
-                            }
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              requestWriteProjectRulesWithPopover(ev.currentTarget, item.target);
-                            }}
-                          >
-                            <span>{installed ? `${item.label} ✓` : item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
                   </div>
 
                   <div className="ap-launchpad-card-foot">
@@ -720,7 +629,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
           )
         : null}
 
-      <ProjectRulesConfirmPopoverPortal />
+      <AgentQuickConfirmPopoverPortal />
     </>
   );
 }

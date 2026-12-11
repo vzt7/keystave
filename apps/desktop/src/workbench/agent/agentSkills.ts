@@ -25,15 +25,14 @@ import { extractionSourceLabel } from "./agentConversationModel.ts";
 import { startAgentConversation } from "./agentConversations.ts";
 import {
   type AgentQuickConfirmPayload,
+  type AgentQuickConfirmPopoverState,
   buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
   buildExternalMcpOnboardPrompt,
   buildModeDesignSkillPrompt,
   buildModeKickoffInterviewPrompt,
-  type ProjectRulesConfirmPopoverState,
   resolveProjectOnboardingState,
-  resolveProjectRuleTargetRelPath,
-  stepProjectRulesConfirmPopoverState,
+  stepAgentQuickConfirmPopoverState,
 } from "./agentOnboardingModel.ts";
 import {
   askAgentConfirmation,
@@ -48,7 +47,7 @@ import {
   syncAgentUnreadBadge,
 } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { setProjectRulesConfirmView } from "./agentStore.ts";
+import { setAgentQuickConfirmView } from "./agentStore.ts";
 import { distilledPrincipleId } from "./agentWriteModel.ts";
 import type {
   AgentActionChip,
@@ -428,42 +427,27 @@ export async function refreshAgentEnvironmentProbe(): Promise<void> {
   renderAgentLaunchpadDynamicUi();
 }
 
-export async function writeProjectAgentRulesFromUi(target: string): Promise<void> {
-  if (!wb.SNAP || wb.SNAP.has_active_project === false) return;
-  const { error, result } = await callIpcResult("write_project_agent_rules", { target });
-  if (error) {
-    showToast(error, "RULES");
-    return;
-  }
-  const relPath =
-    result && typeof result === "object" && "rel_path" in result
-      ? String((result as { rel_path?: unknown }).rel_path ?? target)
-      : target;
-  showToast(tf("agent.writeRulesSuccess", { path: relPath }), "RULES");
-  await refreshAgentEnvironmentProbe();
-}
-
-let projectRulesConfirmPopoverState: ProjectRulesConfirmPopoverState = {
+let agentQuickConfirmPopoverState: AgentQuickConfirmPopoverState = {
   isOpen: false,
   actionKey: null,
   payload: null,
 };
-let activeRulesConfirmTriggerEl: HTMLElement | null = null;
-let pendingRulesConfirmCallback: (() => Promise<void> | void) | null = null;
+let activeQuickConfirmTriggerEl: HTMLElement | null = null;
+let pendingQuickConfirmCallback: (() => Promise<void> | void) | null = null;
 
-export function isProjectRulesConfirmPopoverOpen(): boolean {
-  return projectRulesConfirmPopoverState.isOpen;
+export function isAgentQuickConfirmPopoverOpen(): boolean {
+  return agentQuickConfirmPopoverState.isOpen;
 }
 
-export function closeProjectRulesConfirmPopover(
+export function closeAgentQuickConfirmPopover(
   reason: "close" | "confirm" | "cancel" = "close",
 ): void {
-  projectRulesConfirmPopoverState = stepProjectRulesConfirmPopoverState(
-    projectRulesConfirmPopoverState,
+  agentQuickConfirmPopoverState = stepAgentQuickConfirmPopoverState(
+    agentQuickConfirmPopoverState,
     { type: reason },
   );
-  pendingRulesConfirmCallback = null;
-  setProjectRulesConfirmView({
+  pendingQuickConfirmCallback = null;
+  setAgentQuickConfirmView({
     isOpen: false,
     actionKey: null,
     payload: null,
@@ -472,16 +456,16 @@ export function closeProjectRulesConfirmPopover(
     openAbove: false,
   });
   if (typeof document === "undefined") return;
-  if (activeRulesConfirmTriggerEl) {
-    activeRulesConfirmTriggerEl.removeAttribute("data-confirm-active");
-    activeRulesConfirmTriggerEl.setAttribute("aria-expanded", "false");
-    activeRulesConfirmTriggerEl = null;
+  if (activeQuickConfirmTriggerEl) {
+    activeQuickConfirmTriggerEl.removeAttribute("data-confirm-active");
+    activeQuickConfirmTriggerEl.setAttribute("aria-expanded", "false");
+    activeQuickConfirmTriggerEl = null;
   }
 }
 
-export function confirmProjectRulesConfirmPopover(): void {
-  const fn = pendingRulesConfirmCallback;
-  closeProjectRulesConfirmPopover("confirm");
+export function confirmAgentQuickConfirmPopover(): void {
+  const fn = pendingQuickConfirmCallback;
+  closeAgentQuickConfirmPopover("confirm");
   if (fn) {
     void fn();
   }
@@ -493,14 +477,14 @@ function openQuickConfirmPopoverDom(
   payload: AgentQuickConfirmPayload,
   onConfirm: () => Promise<void> | void,
 ): void {
-  if (activeRulesConfirmTriggerEl && activeRulesConfirmTriggerEl !== triggerEl) {
-    activeRulesConfirmTriggerEl.removeAttribute("data-confirm-active");
-    activeRulesConfirmTriggerEl.setAttribute("aria-expanded", "false");
+  if (activeQuickConfirmTriggerEl && activeQuickConfirmTriggerEl !== triggerEl) {
+    activeQuickConfirmTriggerEl.removeAttribute("data-confirm-active");
+    activeQuickConfirmTriggerEl.setAttribute("aria-expanded", "false");
   }
-  activeRulesConfirmTriggerEl = triggerEl;
+  activeQuickConfirmTriggerEl = triggerEl;
   triggerEl.setAttribute("data-confirm-active", "true");
   triggerEl.setAttribute("aria-expanded", "true");
-  pendingRulesConfirmCallback = onConfirm;
+  pendingQuickConfirmCallback = onConfirm;
 
   const rect = triggerEl.getBoundingClientRect();
   const popW = 316;
@@ -515,7 +499,7 @@ function openQuickConfirmPopoverDom(
       : Math.max(44, Math.min(winH - approxH - 12, rect.bottom + 6)),
   );
 
-  setProjectRulesConfirmView({
+  setAgentQuickConfirmView({
     isOpen: true,
     actionKey,
     payload,
@@ -523,41 +507,6 @@ function openQuickConfirmPopoverDom(
     topPx,
     openAbove,
   });
-}
-
-export function requestWriteProjectRulesWithPopover(
-  triggerEl: HTMLElement,
-  rawTarget: string,
-): void {
-  if (!wb.SNAP || wb.SNAP.has_active_project === false) return;
-  const resolved = resolveProjectRuleTargetRelPath(rawTarget);
-  if (!resolved) return;
-  const probeHit = wb.agentEnvProbe?.project_rule_files.find(
-    (r) => r.target === resolved.target,
-  );
-  const payload: AgentQuickConfirmPayload = {
-    kind: "write_project_rules",
-    target: resolved.target,
-    relPath: resolved.relPath,
-    exists: Boolean(probeHit?.exists),
-    hasRules: Boolean(probeHit?.has_keystave_rules),
-  };
-  const actionKey = `rules:${resolved.target}`;
-  projectRulesConfirmPopoverState = stepProjectRulesConfirmPopoverState(
-    projectRulesConfirmPopoverState,
-    {
-      type: "toggle",
-      actionKey,
-      payload,
-    },
-  );
-  if (!projectRulesConfirmPopoverState.isOpen) {
-    closeProjectRulesConfirmPopover("close");
-    return;
-  }
-  openQuickConfirmPopoverDom(triggerEl, actionKey, payload, () =>
-    writeProjectAgentRulesFromUi(resolved.target),
-  );
 }
 
 export function requestEnableLocalModelWithPopover(
@@ -572,16 +521,16 @@ export function requestEnableLocalModelWithPopover(
     model: params.model,
   };
   const actionKey = `local:${params.baseUrl}::${params.model}`;
-  projectRulesConfirmPopoverState = stepProjectRulesConfirmPopoverState(
-    projectRulesConfirmPopoverState,
+  agentQuickConfirmPopoverState = stepAgentQuickConfirmPopoverState(
+    agentQuickConfirmPopoverState,
     {
       type: "toggle",
       actionKey,
       payload,
     },
   );
-  if (!projectRulesConfirmPopoverState.isOpen) {
-    closeProjectRulesConfirmPopover("close");
+  if (!agentQuickConfirmPopoverState.isOpen) {
+    closeAgentQuickConfirmPopover("close");
     return;
   }
   openQuickConfirmPopoverDom(triggerEl, actionKey, payload, onConfirm);

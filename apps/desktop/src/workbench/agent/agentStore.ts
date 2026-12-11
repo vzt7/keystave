@@ -5,7 +5,7 @@ import type { ConversationMenuItem } from "./agentConversationModel.ts";
 import type { AgentQuickConfirmPayload } from "./agentOnboardingModel.ts";
 import type { AgentContextItem } from "./agentTypes.ts";
 
-export interface ProjectRulesConfirmView {
+export interface AgentQuickConfirmView {
   isOpen: boolean;
   actionKey: string | null;
   payload: AgentQuickConfirmPayload | null;
@@ -45,7 +45,7 @@ export interface AgentComposerPopoverView {
 
 export interface AgentStoreState {
   launchpadRev: number;
-  projectRulesConfirm: ProjectRulesConfirmView;
+  agentQuickConfirm: AgentQuickConfirmView;
   activityRev: number;
   conversationMenu: AgentConversationMenuView;
   modelSwitcherOpen: boolean;
@@ -55,7 +55,7 @@ export interface AgentStoreState {
   composerPopover: AgentComposerPopoverView;
 }
 
-const initialProjectRulesConfirm: ProjectRulesConfirmView = {
+const initialAgentQuickConfirm: AgentQuickConfirmView = {
   isOpen: false,
   actionKey: null,
   payload: null,
@@ -95,7 +95,7 @@ const initialComposerPopover: AgentComposerPopoverView = {
 
 const initialState: AgentStoreState = {
   launchpadRev: 0,
-  projectRulesConfirm: { ...initialProjectRulesConfirm },
+  agentQuickConfirm: { ...initialAgentQuickConfirm },
   activityRev: 0,
   conversationMenu: { ...initialConversationMenu },
   modelSwitcherOpen: false,
@@ -111,8 +111,8 @@ export function bumpAgentLaunchpadRev(): void {
   agentStore.setState((s) => ({ launchpadRev: s.launchpadRev + 1 }));
 }
 
-export function setProjectRulesConfirmView(view: ProjectRulesConfirmView): void {
-  agentStore.setState({ projectRulesConfirm: view });
+export function setAgentQuickConfirmView(view: AgentQuickConfirmView): void {
+  agentStore.setState({ agentQuickConfirm: view });
 }
 
 export function bumpAgentActivityRev(): void {
@@ -161,7 +161,7 @@ export function setAgentComposerPopoverView(
 export function resetAgentStoreForTest(): void {
   agentStore.setState({
     launchpadRev: 0,
-    projectRulesConfirm: { ...initialProjectRulesConfirm },
+    agentQuickConfirm: { ...initialAgentQuickConfirm },
     activityRev: 0,
     conversationMenu: { ...initialConversationMenu },
     modelSwitcherOpen: false,

@@ -65,16 +65,6 @@ impl WorkbenchController {
             .map(|m| m.name.clone())
             .unwrap_or_else(|| folder_name.to_string());
 
-        let existing_agent_rule_files = if is_dir {
-            ["AGENTS.md", "CLAUDE.md", ".cursor/rules/keystave.mdc"]
-                .into_iter()
-                .filter(|rel| resolved.join(rel).is_file())
-                .map(str::to_string)
-                .collect()
-        } else {
-            Vec::new()
-        };
-
         Ok(ProjectDirectoryInspection {
             path: resolved_str,
             exists,
@@ -84,7 +74,6 @@ impl WorkbenchController {
             existing_source_count,
             suggested_name,
             existing_meta,
-            existing_agent_rule_files,
         })
     }
 

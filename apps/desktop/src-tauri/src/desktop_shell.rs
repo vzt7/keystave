@@ -907,21 +907,12 @@ async fn byok_catalog_models(provider: String, base_url: String) -> Result<Catal
 }
 
 /// Probes local model servers (Ollama / LM Studio), env API key presence (booleans only),
-/// external agent CLI installation, and active project rule files for the Agent Setup Launchpad.
+/// and external agent CLI installation for the Agent Setup Launchpad.
 #[tauri::command]
-async fn probe_agent_environment(
-    state: State<'_, ShellState>,
-) -> Result<AgentEnvironmentProbe, String> {
-    let project_root = state
-        .bridge
-        .with_controller(|wb| Ok(wb.active_project_root().map(PathBuf::from)))
-        .ok()
-        .flatten();
-    tauri::async_runtime::spawn_blocking(move || {
-        byok_proxy::probe_agent_environment(project_root.as_deref())
-    })
-    .await
-    .map_err(|e| e.to_string())
+async fn probe_agent_environment() -> Result<AgentEnvironmentProbe, String> {
+    tauri::async_runtime::spawn_blocking(byok_proxy::probe_agent_environment)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Checks for a signed desktop update (`check_remote = false` returns `current_version` and any
@@ -1594,9 +1585,9 @@ mod tests {
         assert!(
             env_probe.local_runtimes.iter().any(|r| r.id == "ollama")
                 && env_probe
-                    .project_rule_files
+                    .external_clients
                     .iter()
-                    .any(|f| f.rel_path == "AGENTS.md"),
+                    .any(|c| c.id == "claude_code"),
             "unexpected probe: {env_probe:?}"
         );
 

@@ -84,8 +84,6 @@ import {
   buildMcpSelfCheckRpc,
   summarizeMcpSelfCheck,
   isLightweightMcpMode,
-  MCP_RULES_CLI_FALLBACK,
-  resolveMcpCopyText,
   resolveMcpWorkspaceVaultPath,
 } from "./workbench/tray/trayModel.ts";
 import { KEYSTAVE_VAULT_PROMPT } from "./workbench/agent/agentInteractions.ts";
@@ -278,9 +276,9 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
     "utf8",
   );
-  assert.equal(html.includes('id="project-rules-confirm-popover"'), false);
+  assert.equal(html.includes('id="agent-quick-confirm-popover"'), false);
   assert.ok(agentLaunchpadMarkup.includes('className="ap-quick-provider-slider"'));
-  assert.ok(agentLaunchpadMarkup.includes('id="project-rules-confirm-popover"'));
+  assert.ok(agentLaunchpadMarkup.includes('id="agent-quick-confirm-popover"'));
   assert.equal(html.includes('class="ap-rule-dot"'), false, "no green rule dots");
   assert.equal(agentLaunchpadMarkup.includes("ap-rule-dot"), false, "no green rule dots");
   assert.equal(html.includes('class="ap-launchpad-dot'), false, "no launchpad header dots");
@@ -344,9 +342,6 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     'id="agent-quick-enable-btn"',
     'id="agent-copy-onboard-prompt-btn"',
     'id="agent-hijack-open-byok-btn"',
-    'target: "agents_md"',
-    'target: "claude_md"',
-    'target: "cursor_rule"',
     'kind: "prompt"',
     'kind: "claude_code"',
     'kind: "cursor"',
@@ -8374,35 +8369,29 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-code-wrap {\n    position: relative;\n    border-radius: 8px;\n    background: #060608;\n    border: none;"));
 });
 
-test("External-agent project rules come from the host snapshot and sit next to the MCP snippets", () => {
-  // The host renders the rules (keystave_core::agent_rules); the HUD never keeps its own copy.
-  const rules = "<!-- keystave:rules:begin -->\n## Keystave\n<!-- keystave:rules:end -->\n";
-  assert.equal(resolveMcpCopyText("rules", { system_tray: { mcp_agent_rules: rules } } as never), rules);
-  // Without a host (browser preview) the copy is the CLI that writes the same block.
-  assert.equal(resolveMcpCopyText("rules", null), MCP_RULES_CLI_FALLBACK);
-  assert.equal(resolveMcpCopyText("rules", { system_tray: { mcp_agent_rules: "  " } } as never), MCP_RULES_CLI_FALLBACK);
-  assert.ok(MCP_RULES_CLI_FALLBACK.startsWith("keystave rules --write "));
-  // Every other kind is still the client snippet.
-  assert.equal(resolveMcpCopyText("claude_code", null), buildMcpClientSnippet("claude_code"));
-  assert.equal(resolveMcpCopyText("prompt", null), buildMcpClientSnippet("prompt"));
-
-  // Settings › MCP (React Island) and the Launchpad (React Island) both offer the rules, each with one copy target.
+test("External-agent onboarding is MCP-only without AGENTS.md/CLAUDE.md rules injection", () => {
   const settingsMcpMarkup = readFileSync(
     new URL("./workbench/ui/SettingsMcpIsland.tsx", import.meta.url),
     "utf8",
   );
-  const launchpadRulesMarkup = readFileSync(
+  const launchpadMarkup = readFileSync(
     new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
     "utf8",
   );
+  const activityMarkup = readFileSync(
+    new URL("./workbench/ui/AgentActivityAndMenuIsland.tsx", import.meta.url),
+    "utf8",
+  );
   assert.equal(INDEX_HTML.includes('data-tool-tab="rules"'), false);
-  assert.ok(launchpadRulesMarkup.includes('kind: "rules"'));
-  assert.ok(launchpadRulesMarkup.includes("data-copy-mcp={tab.kind}"));
-  assert.ok(settingsMcpMarkup.includes('kind: "rules"'));
-  assert.ok(launchpadRulesMarkup.includes("ap-hijack-rules-code"));
-  assert.ok(settingsMcpMarkup.includes("ks-mcp-code ks-mcp-code-block"));
-  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-rules-code {"));
-  assert.ok(WORKBENCH_CSS.includes(".ks-mcp-code-block {"));
+  assert.equal(launchpadMarkup.includes('kind: "rules"'), false);
+  assert.equal(launchpadMarkup.includes("data-write-project-rules"), false);
+  assert.equal(launchpadMarkup.includes("AGENTS.md"), false);
+  assert.equal(launchpadMarkup.includes("CLAUDE.md"), false);
+  assert.equal(settingsMcpMarkup.includes('kind: "rules"'), false);
+  assert.equal(activityMarkup.includes("data-act-write-rules"), false);
+  assert.equal(activityMarkup.includes("AGENTS.md"), false);
+  assert.ok(launchpadMarkup.includes("data-copy-mcp={tab.kind}"));
+  assert.ok(settingsMcpMarkup.includes("data-copy-mcp={row.kind}"));
 });
 
 test("Sidebar local directory filter pills and zero-indent flat file list (Option C)", async () => {
@@ -11867,7 +11856,7 @@ test("WORKBENCH_IPC_COMMANDS stays in exact 1:1 parity with Rust dispatch_ipc_in
     if (m) rustCommands.push(m[1]);
   }
 
-  assert.equal(rustCommands.length, 60, "expected all 60 Rust IPC commands");
+  assert.equal(rustCommands.length, 59, "expected all 59 Rust IPC commands");
   assert.equal(new Set(rustCommands).size, rustCommands.length, "Rust IPC commands must be unique");
   assert.equal(
     new Set(WORKBENCH_IPC_COMMANDS).size,
@@ -12086,9 +12075,9 @@ test("first-run guided Agent setup fullscreen page contracts hold across island 
     "utf8",
   );
   assert.ok(
-    launchpadForOnboarding.includes('kind: "rules"') &&
+    launchpadForOnboarding.includes('kind: "prompt"') &&
       launchpadForOnboarding.includes("data-copy-mcp={tab.kind}"),
-    "onboarding overlay must not alter the Launchpad's rules copy trigger",
+    "onboarding overlay must not alter the Launchpad's MCP copy trigger",
   );
   const onboardingCss = readFileSync(new URL("./styles/onboarding.css", import.meta.url), "utf8");
   assert.ok(onboardingCss.includes(".ks-onb-aside"));

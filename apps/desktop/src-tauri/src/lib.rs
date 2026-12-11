@@ -810,13 +810,6 @@ impl TauriHostBridge {
                 )?;
                 Ok(res)
             }
-            "write_project_agent_rules" => {
-                let p: ipc_payloads::WriteProjectAgentRulesPayload =
-                    ipc_payloads::parse_payload(command, payload)?;
-                let target = ipc_payloads::require_str(&p.target, "target")?;
-                let res = wb.write_project_agent_rules(target)?;
-                Ok(res)
-            }
             "dispatch_builtin_mcp_rpc" => {
                 let raw_payload = payload.clone();
                 let p: ipc_payloads::DispatchBuiltinMcpRpcPayload =
@@ -1220,7 +1213,7 @@ mod tests {
             .contains("#d-401"));
 
         // Write a fresh unextracted source note and verify both `keystave_overview` (`source_inventory`)
-        // and `keystave_list_sources` report it, and `write_project_agent_rules` writes AGENTS.md / CLAUDE.md / Cursor rules.
+        // and `keystave_list_sources` report it.
         std::fs::write(
             tmp.path().join("imported-notes.md"),
             "# Imported Notes\nRaw project context\n",
@@ -1247,36 +1240,6 @@ mod tests {
                 .unwrap_or(0)
                 >= 1,
             "{ov_res}"
-        );
-
-        let rules_res = bridge
-            .dispatch_ipc_command(
-                "write_project_agent_rules",
-                json!({ "target": "agents_md" }),
-            )
-            .expect("write AGENTS.md");
-        assert_eq!(rules_res["result"]["rel_path"], "AGENTS.md");
-        assert_eq!(rules_res["result"]["created"], true);
-        let agents_md = std::fs::read_to_string(tmp.path().join("AGENTS.md")).unwrap();
-        assert!(agents_md.contains("<!-- keystave:rules:begin -->"));
-        assert!(agents_md.contains("keystave_list_sources"));
-
-        let cursor_res = bridge
-            .dispatch_ipc_command(
-                "write_project_agent_rules",
-                json!({ "target": "cursor_rule" }),
-            )
-            .expect("write cursor rule");
-        assert_eq!(
-            cursor_res["result"]["rel_path"],
-            ".cursor/rules/keystave.mdc"
-        );
-        assert!(tmp.path().join(".cursor/rules/keystave.mdc").is_file());
-        assert!(
-            bridge
-                .dispatch_ipc_command("write_project_agent_rules", json!({ "target": "../evil" }))
-                .is_err(),
-            "non-whitelisted rules target must be rejected"
         );
 
         // `keystave_edit_document` is restricted to `sources/*`; structured `cases/*` and

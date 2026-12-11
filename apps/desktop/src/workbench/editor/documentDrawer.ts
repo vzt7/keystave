@@ -51,7 +51,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   ".proj-doc-card-slot",
   ".cm-ks-autocomplete-menu",
   "#source-extract-confirm-popover",
-  "#project-rules-confirm-popover",
+  "#agent-quick-confirm-popover",
   "#agent-conversation-menu",
 ].join(", ");
 

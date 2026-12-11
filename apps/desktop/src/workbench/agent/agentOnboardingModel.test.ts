@@ -8,8 +8,7 @@ import {
   buildModeKickoffInterviewPrompt,
   pickBestLocalRuntime,
   resolveProjectOnboardingState,
-  resolveProjectRuleTargetRelPath,
-  stepProjectRulesConfirmPopoverState,
+  stepAgentQuickConfirmPopoverState,
 } from "./agentOnboardingModel.ts";
 
 test("resolveProjectOnboardingState classifies imported sources, empty kickoff, and populated projects", () => {
@@ -239,7 +238,6 @@ test("pickBestLocalRuntime picks the first reachable local server with models", 
     env_keys: [],
     keystave_cli_installed: true,
     external_clients: [],
-    project_rule_files: [],
   });
   assert.deepEqual(picked, {
     runtimeId: "lmstudio",
@@ -250,58 +248,46 @@ test("pickBestLocalRuntime picks the first reachable local server with models", 
   });
 });
 
-test("stepProjectRulesConfirmPopoverState gates 1-click project rules and local model activation behind explicit confirmation", () => {
-  assert.deepEqual(resolveProjectRuleTargetRelPath("agents_md"), {
-    target: "agents_md",
-    relPath: "AGENTS.md",
-  });
-  assert.deepEqual(resolveProjectRuleTargetRelPath("cursor_rule"), {
-    target: "cursor_rule",
-    relPath: ".cursor/rules/keystave.mdc",
-  });
-  assert.equal(resolveProjectRuleTargetRelPath("../evil"), null);
-
-  let state = stepProjectRulesConfirmPopoverState(
+test("stepAgentQuickConfirmPopoverState gates 1-click local model activation behind explicit confirmation", () => {
+  let state = stepAgentQuickConfirmPopoverState(
     { isOpen: false, actionKey: null, payload: null },
     {
       type: "toggle",
-      actionKey: "rules:agents_md",
+      actionKey: "local:http://127.0.0.1:11434/v1::qwen2.5:14b",
       payload: {
-        kind: "write_project_rules",
-        target: "agents_md",
-        relPath: "AGENTS.md",
-        exists: true,
-        hasRules: false,
+        kind: "enable_local_model",
+        runtimeLabel: "Ollama",
+        baseUrl: "http://127.0.0.1:11434/v1",
+        model: "qwen2.5:14b",
       },
     },
   );
   assert.equal(state.isOpen, true);
-  assert.equal(state.actionKey, "rules:agents_md");
-  assert.equal(state.payload?.kind, "write_project_rules");
+  assert.equal(state.actionKey, "local:http://127.0.0.1:11434/v1::qwen2.5:14b");
+  assert.equal(state.payload?.kind, "enable_local_model");
 
-  // Re-clicking the same trigger toggles closed; clicking a different rule switches target in place.
-  const toggledClosed = stepProjectRulesConfirmPopoverState(state, {
+  // Re-clicking the same trigger toggles closed; clicking a different runtime switches target in place.
+  const toggledClosed = stepAgentQuickConfirmPopoverState(state, {
     type: "toggle",
-    actionKey: "rules:agents_md",
+    actionKey: "local:http://127.0.0.1:11434/v1::qwen2.5:14b",
     payload: state.payload!,
   });
   assert.equal(toggledClosed.isOpen, false);
 
-  state = stepProjectRulesConfirmPopoverState(state, {
+  state = stepAgentQuickConfirmPopoverState(state, {
     type: "toggle",
-    actionKey: "rules:claude_md",
+    actionKey: "local:http://127.0.0.1:1234/v1::qwen2.5-14b-instruct",
     payload: {
-      kind: "write_project_rules",
-      target: "claude_md",
-      relPath: "CLAUDE.md",
-      exists: false,
-      hasRules: false,
+      kind: "enable_local_model",
+      runtimeLabel: "LM Studio",
+      baseUrl: "http://127.0.0.1:1234/v1",
+      model: "qwen2.5-14b-instruct",
     },
   });
   assert.equal(state.isOpen, true);
-  assert.equal(state.actionKey, "rules:claude_md");
+  assert.equal(state.actionKey, "local:http://127.0.0.1:1234/v1::qwen2.5-14b-instruct");
 
-  state = stepProjectRulesConfirmPopoverState(state, { type: "confirm" });
+  state = stepAgentQuickConfirmPopoverState(state, { type: "confirm" });
   assert.equal(state.isOpen, false);
 });
 

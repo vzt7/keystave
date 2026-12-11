@@ -32,8 +32,8 @@ ROOT = Path(__file__).resolve().parent.parent
 UNROUTED_PREFIXES = ("docs/plans/",)
 ROOT_DOCS = ("AGENTS.md", "README.md", "DESIGN.md", "tests/datasets/README.md")
 
-# Backticked names that are not repository files: vault files, build outputs, files in other
-# repositories (an agent's CLAUDE.md) and in third-party packages.
+# Backticked names that are not repository files: vault files, build outputs, and files in
+# third-party packages.
 VAULT_PREFIXES = (".keystave/", "cases/", "sources/", "principles/", "modes/", "themes/", "~/")
 NON_REPO_FILES = frozenset(
     {
@@ -45,7 +45,6 @@ NON_REPO_FILES = frozenset(
         "workbench-bundle.js",
         "workbench-bundle.css",
         "canvas-compute-worker.js",
-        "CLAUDE.md",
         "models.generated.js",
         "latest.json",
     }
@@ -314,7 +313,6 @@ EXTERNAL_NAMES = frozenset(
         "openWorldHint",
         "max_tokens",
         "max_completion_tokens",
-        "alwaysApply",
         "webkitdirectory",
         "release_date",
         "tool_call",

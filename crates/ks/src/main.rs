@@ -1,5 +1,4 @@
 pub mod mcp;
-mod rules;
 
 use std::path::PathBuf;
 
@@ -55,21 +54,6 @@ enum Commands {
         /// Output findings as JSON
         #[arg(long)]
         json: bool,
-        /// Optional path to the Keystave Workspace Vault (defaults to active Keystave workspace)
-        #[arg(long)]
-        vault: Option<PathBuf>,
-    },
-    /// Print the rules that tell external agents when to use Keystave, or keep them up to date in a rules file
-    Rules {
-        /// Project the rules point agents at (defaults to the pinned MCP scope, else the active project)
-        #[arg(long)]
-        project: Option<String>,
-        /// Output format
-        #[arg(long, value_enum, default_value_t = rules::RulesFormatArg::Markdown)]
-        format: rules::RulesFormatArg,
-        /// Insert or refresh the marked block in this file (AGENTS.md, CLAUDE.md, .cursor/rules/keystave.mdc) instead of printing it
-        #[arg(long, value_name = "FILE")]
-        write: Option<PathBuf>,
         /// Optional path to the Keystave Workspace Vault (defaults to active Keystave workspace)
         #[arg(long)]
         vault: Option<PathBuf>,
@@ -165,15 +149,6 @@ fn main() -> Result<()> {
                     );
                 }
             }
-        }
-        Commands::Rules {
-            project,
-            format,
-            write,
-            vault,
-        } => {
-            let vault_path = require_vault_path(vault.as_deref())?;
-            rules::run(&vault_path, project.as_deref(), format, write.as_deref())?;
         }
     }
 

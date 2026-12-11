@@ -146,7 +146,6 @@ let mockProbe: AgentEnvironmentProbe = {
   env_keys: [],
   keystave_cli_installed: true,
   external_clients: [],
-  project_rule_files: [],
 };
 
 beforeEach(() => {
@@ -167,7 +166,6 @@ beforeEach(() => {
       { id: "claude_code", label: "Claude Code", installed: true },
       { id: "cursor", label: "Cursor", installed: false },
     ],
-    project_rule_files: [],
   };
   document.body.replaceChildren();
   const rootEl = document.createElement("div");
@@ -368,7 +366,6 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
       env_keys: [],
       keystave_cli_installed: true,
       external_clients: [{ id: "claude_code", label: "Claude Code", installed: true }],
-      project_rule_files: [],
     }),
   ).toBe("both");
   expect(
@@ -380,7 +377,6 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
         { id: "claude_code", label: "Claude Code", installed: false },
         { id: "cursor", label: "Cursor", installed: true },
       ],
-      project_rule_files: [],
     }),
   ).toBe("cursor");
 

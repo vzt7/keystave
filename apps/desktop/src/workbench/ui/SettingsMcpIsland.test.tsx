@@ -46,7 +46,6 @@ function makeSnapshot(): RuntimeSnapshot {
       mcp_call_count: 0,
       last_mcp_tool: null,
       last_mcp_agent: null,
-      mcp_agent_rules: "<!-- keystave:rules:begin -->\n## Rules\n<!-- keystave:rules:end -->",
     },
     overview: {
       total_cases: 2,
@@ -112,7 +111,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-test("SettingsMcpIsland renders 8 MCP copy rows, live rules snippet, and enters lightweight mode", async () => {
+test("SettingsMcpIsland renders 7 MCP copy rows without project rules and enters lightweight mode", async () => {
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -120,16 +119,17 @@ test("SettingsMcpIsland renders 8 MCP copy rows, live rules snippet, and enters 
   });
 
   const copyBtns = paneEl.querySelectorAll("[data-copy-mcp]");
-  expect(copyBtns.length).toBe(8);
+  expect(copyBtns.length).toBe(7);
+  expect(paneEl.querySelector('[data-copy-mcp="rules"]')).toBeNull();
 
-  // Rules block renders snapshot mcp_agent_rules and copies it cleanly
-  const rulesBtn = paneEl.querySelector<HTMLButtonElement>('[data-copy-mcp="rules"]')!;
-  expect(rulesBtn.closest(".ks-mcp-row")?.querySelector("code")?.textContent).toContain("## Rules");
-  fireEvent.click(rulesBtn);
+  // Client snippet renders cleanly and copies to clipboard
+  const claudeBtn = paneEl.querySelector<HTMLButtonElement>('[data-copy-mcp="claude_code"]')!;
+  expect(claudeBtn.closest(".ks-mcp-row")?.querySelector("code")?.textContent).toBe(
+    "claude mcp add keystave -- keystave mcp",
+  );
+  fireEvent.click(claudeBtn);
   await waitFor(() => {
-    expect(writeText).toHaveBeenCalledWith(
-      "<!-- keystave:rules:begin -->\n## Rules\n<!-- keystave:rules:end -->",
-    );
+    expect(writeText).toHaveBeenCalledWith("claude mcp add keystave -- keystave mcp");
   });
 
   // Enter lightweight mode dispatches IPC

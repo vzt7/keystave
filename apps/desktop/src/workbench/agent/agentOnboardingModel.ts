@@ -269,30 +269,20 @@ export function buildExternalMcpOnboardPrompt(input: {
   return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan for my confirmation before calling keystave_upsert with @source citations.`;
 }
 
-export type ProjectRulesTargetId = "agents_md" | "claude_md" | "cursor_rule";
+export interface AgentQuickConfirmPayload {
+  kind: "enable_local_model";
+  runtimeLabel: string;
+  baseUrl: string;
+  model: string;
+}
 
-export type AgentQuickConfirmPayload =
-  | {
-      kind: "write_project_rules";
-      target: ProjectRulesTargetId;
-      relPath: string;
-      exists: boolean;
-      hasRules: boolean;
-    }
-  | {
-      kind: "enable_local_model";
-      runtimeLabel: string;
-      baseUrl: string;
-      model: string;
-    };
-
-export interface ProjectRulesConfirmPopoverState {
+export interface AgentQuickConfirmPopoverState {
   isOpen: boolean;
   actionKey: string | null;
   payload: AgentQuickConfirmPayload | null;
 }
 
-export type ProjectRulesConfirmPopoverAction =
+export type AgentQuickConfirmPopoverAction =
   | {
       type: "toggle" | "open";
       actionKey: string;
@@ -302,26 +292,10 @@ export type ProjectRulesConfirmPopoverAction =
       type: "close" | "confirm" | "cancel";
     };
 
-export function resolveProjectRuleTargetRelPath(target: string): {
-  target: ProjectRulesTargetId;
-  relPath: string;
-} | null {
-  switch (target.trim()) {
-    case "agents_md":
-      return { target: "agents_md", relPath: "AGENTS.md" };
-    case "claude_md":
-      return { target: "claude_md", relPath: "CLAUDE.md" };
-    case "cursor_rule":
-      return { target: "cursor_rule", relPath: ".cursor/rules/keystave.mdc" };
-    default:
-      return null;
-  }
-}
-
-export function stepProjectRulesConfirmPopoverState(
-  prev: ProjectRulesConfirmPopoverState,
-  action: ProjectRulesConfirmPopoverAction,
-): ProjectRulesConfirmPopoverState {
+export function stepAgentQuickConfirmPopoverState(
+  prev: AgentQuickConfirmPopoverState,
+  action: AgentQuickConfirmPopoverAction,
+): AgentQuickConfirmPopoverState {
   if (action.type !== "toggle" && action.type !== "open") {
     return {
       ...prev,

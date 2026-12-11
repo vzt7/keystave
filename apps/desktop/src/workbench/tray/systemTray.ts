@@ -11,23 +11,23 @@ import { bumpAgentLaunchpadRev } from "../agent/agentStore.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import {
+  buildMcpClientSnippet,
   buildMcpSelfCheckRpc,
   isLightweightMcpMode,
-  resolveMcpCopyText,
   stepSystemTrayRuntimeState,
   summarizeMcpSelfCheck,
 } from "./trayModel.ts";
 import { bumpTraySettingsRevision } from "./traySettingsStore.ts";
 
 export function syncMcpConnectionSnippetsDom(
-  snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
+  _snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
 ) {
   bumpAgentLaunchpadRev();
   const hijackView = document.getElementById("agent-byok-hijack-view");
   if (hijackView && isReactOwned(hijackView)) return;
-  const kinds = ["prompt", "rules", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
+  const kinds = ["prompt", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
   for (const kind of kinds) {
-    const snippet = resolveMcpCopyText(kind, snap);
+    const snippet = buildMcpClientSnippet(kind);
     const hijackCode = document.querySelector<HTMLElement>(
       `#agent-byok-hijack-view [data-tool-panel="${kind}"] .ap-hijack-mcp-cmd`,
     );

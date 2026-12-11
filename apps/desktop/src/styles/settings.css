@@ -1420,17 +1420,6 @@
     color: #e4e4ec;
     border-color: #282834;
   }
-  /* Multi-line variant for the external-agent rules block. */
-  .ks-mcp-code-block {
-    display: block;
-    max-height: 132px;
-    overflow-y: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    line-height: 1.5;
-    font-size: 11px;
-    scrollbar-width: thin;
-  }
 
   /* ── Desktop In-App Updater (`workbench/settings/appUpdater.ts`) ── */
   #ribbon-settings-btn {

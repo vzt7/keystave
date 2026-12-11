@@ -15,17 +15,16 @@ import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { closeSettingsModal } from "../settings/settingsModal.ts";
 import { syncSystemTrayAndLightweightUi } from "../tray/systemTray.ts";
-import { resolveMcpCopyText, stepSystemTrayRuntimeState } from "../tray/trayModel.ts";
+import { buildMcpClientSnippet, stepSystemTrayRuntimeState } from "../tray/trayModel.ts";
 import { bumpTraySettingsRevision, traySettingsStore } from "../tray/traySettingsStore.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 interface McpClientRowSpec {
-  kind: "prompt" | "rules" | "claude_code" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
+  kind: "prompt" | "claude_code" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
   name?: string;
   nameKey?: string;
   hintKey: string;
   copyLabelKey: string;
-  isBlockCode?: boolean;
 }
 
 const MCP_CLIENT_ROWS: readonly McpClientRowSpec[] = [
@@ -34,13 +33,6 @@ const MCP_CLIENT_ROWS: readonly McpClientRowSpec[] = [
     name: "Prompt",
     hintKey: "settings.mcpHintPrompt",
     copyLabelKey: "agent.copyPrompt",
-  },
-  {
-    kind: "rules",
-    nameKey: "settings.mcpRulesName",
-    hintKey: "settings.mcpHintRules",
-    copyLabelKey: "agent.copyRules",
-    isBlockCode: true,
   },
   {
     kind: "claude_code",
@@ -213,20 +205,16 @@ export function SettingsMcpIsland({
   };
 
   const handleCopyMcp = async (kind: McpClientRowSpec["kind"]) => {
-    const snippet = resolveMcpCopyText(kind, snap);
+    const snippet = buildMcpClientSnippet(kind);
     try {
       await navigator.clipboard?.writeText(snippet);
     } catch {
       // Clipboard may be unavailable in headless environments
     }
-    if (kind === "rules") {
-      showToast(t("agent.copiedRules"), "RULES");
-    } else {
-      showToast(
-        kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"),
-        kind === "prompt" ? "PROMPT" : "MCP",
-      );
-    }
+    showToast(
+      kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"),
+      kind === "prompt" ? "PROMPT" : "MCP",
+    );
   };
 
   const content = (
@@ -338,7 +326,7 @@ export function SettingsMcpIsland({
 
         <div className="ks-mcp-grid">
           {MCP_CLIENT_ROWS.map((row) => {
-            const isWide = row.kind === "prompt" || row.kind === "rules";
+            const isWide = row.kind === "prompt";
             return (
               <div
                 key={row.kind}
@@ -363,12 +351,12 @@ export function SettingsMcpIsland({
                   </span>
                 </div>
                 <code
-                  className={row.isBlockCode ? "ks-mcp-code ks-mcp-code-block" : "ks-mcp-code"}
+                  className="ks-mcp-code"
                   onClick={() => {
                     void handleCopyMcp(row.kind);
                   }}
                 >
-                  {resolveMcpCopyText(row.kind, snap)}
+                  {buildMcpClientSnippet(row.kind)}
                 </code>
               </div>
             );

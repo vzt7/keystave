@@ -514,12 +514,6 @@ pub(crate) struct AgentToolCallPayload {
 }
 
 #[derive(Debug, Default, Deserialize)]
-pub(crate) struct WriteProjectAgentRulesPayload {
-    #[serde(default)]
-    pub target: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
 pub(crate) struct DispatchBuiltinMcpRpcPayload {
     #[serde(default)]
     pub agent_name: Option<String>,

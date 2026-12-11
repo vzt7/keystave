@@ -35,7 +35,6 @@ import {
   executeWhatIfBranch,
   focusNodeFromAgent,
   openCanvasLensFromAgent,
-  requestWriteProjectRulesWithPopover,
   runAgentQuickSkill,
   runModeKickoffInterview,
   runOnboardingExecuteConfirmed,
@@ -446,13 +445,6 @@ export async function onAgentActivityClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
   if (target.closest("[data-act-copy-onboard]")) {
     await copyExternalMcpOnboardPrompt();
-    return;
-  }
-  const writeRuleBtn = target.closest<HTMLElement>("[data-act-write-rules]");
-  if (writeRuleBtn) {
-    ev.stopPropagation();
-    const ruleTarget = writeRuleBtn.dataset.actWriteRules ?? "";
-    if (ruleTarget) requestWriteProjectRulesWithPopover(writeRuleBtn, ruleTarget);
     return;
   }
   if (target.closest("#agent-activity-follow-btn")) {

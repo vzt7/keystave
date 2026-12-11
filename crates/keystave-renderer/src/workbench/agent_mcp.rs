@@ -2,9 +2,6 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use keystave_core::agent_rules::{
-    render_agent_rules, upsert_agent_rules, RulesFormat, RULES_BEGIN_MARKER,
-};
 use keystave_core::{
     dispatch_tool_call_with_channel, handle_rpc_value_with_options, is_initialized_vault_dir,
     mcp_tool_definitions, read_registered_projects_in_home, resolve_vault_project_id_from_root,
@@ -225,53 +222,6 @@ impl WorkbenchController {
             "replacements": if replace_all { matches } else { 1 },
             "old_text": clip(old_text),
             "new_text": clip(new_text),
-        }))
-    }
-
-    /// Writes or refreshes the marked Keystave external-agent rules block (`<!-- keystave:rules:begin -->`)
-    /// inside a whitelisted rules file of the active project (`AGENTS.md`, `CLAUDE.md`, or
-    /// `.cursor/rules/keystave.mdc`). User-triggered via UI only; never exposed as an agent tool.
-    pub fn write_project_agent_rules(&mut self, target: &str) -> Result<Value> {
-        let (rel_path, format) = match target.trim() {
-            "agents_md" => ("AGENTS.md", RulesFormat::Markdown),
-            "claude_md" => ("CLAUDE.md", RulesFormat::Markdown),
-            "cursor_rule" => (".cursor/rules/keystave.mdc", RulesFormat::Cursor),
-            other => bail!("Unsupported agent rules target: {other}"),
-        };
-        let root = self.require_vault()?.root().to_path_buf();
-        let project_id = if self.active_project_id.trim().is_empty() {
-            resolve_vault_project_id_from_root(&root)
-        } else {
-            self.active_project_id.clone()
-        };
-        let abs_path = root.join(rel_path);
-        let existed = abs_path.is_file();
-        let existing = existed.then(|| fs::read_to_string(&abs_path)).transpose()?;
-        let had_rules_before = existing
-            .as_deref()
-            .is_some_and(|s| s.contains(RULES_BEGIN_MARKER));
-        let rendered = render_agent_rules(&project_id, format);
-        let next_content = upsert_agent_rules(existing.as_deref(), &rendered)?;
-        if let Some(parent) = abs_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let changed = existing.as_deref() != Some(next_content.as_str());
-        if changed {
-            fs::write(&abs_path, next_content.as_bytes())?;
-            self.revisions.files += 1;
-            self.revisions.tray += 1;
-        }
-        let snapshot = self.snapshot_state()?;
-        Ok(json!({
-            "snapshot": snapshot,
-            "result": {
-                "target": target.trim(),
-                "rel_path": rel_path,
-                "project_id": project_id,
-                "created": !existed,
-                "updated": changed,
-                "already_installed": had_rules_before && !changed,
-            }
         }))
     }
 

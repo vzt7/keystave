@@ -34,7 +34,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 19. No CSS gradients in `#aeon-scrubber-dock` ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
 20. The left sidebar keeps three separate full-height panels (`docs`, `entities`, `mutations`) switched by `#ks-ribbon` ([workbench-and-editor.md](docs/modules/workbench-and-editor.md)).
 21. The top bar switches `Canvas | Chat` (`#stage-toggle-canvas`, `#stage-toggle-agent` default); in canvas mode the right drawer (`#drawer-view-seg`: `助理 | 文档`) stays a real-width flex sibling with `temporary` and `pinned` modes and fixed dismissal rules; the editor gutter stays opaque and flush left ([workbench-and-editor.md](docs/modules/workbench-and-editor.md)).
-22. While BYOK is unconfigured, the assistant view keeps `data-byok-ready="false"` and renders the flat dual-track Agent Launchpad (`data-byok-hijack-view="dual-agent-launchpad"`: inline Built-in Agent quick-setup alongside External MCP + popover-confirmed `#project-rules-confirm-popover` rules injection); once active, post-import onboarding guides users through read-only scan → confirmation → extraction ([assistant.md](docs/modules/assistant.md)).
+22. While BYOK is unconfigured, the assistant view keeps `data-byok-ready="false"` and renders the flat dual-track Agent Launchpad (`data-byok-hijack-view="dual-agent-launchpad"`: inline Built-in Agent quick-setup with popover-confirmed `#agent-quick-confirm-popover` local model activation alongside External MCP client snippets); once active, post-import onboarding guides users through read-only scan → confirmation → extraction ([assistant.md](docs/modules/assistant.md)).
 
 ---
 

@@ -7,8 +7,8 @@ import {
 } from "./agent/agentPanel.ts";
 import { renderAgentContextBar } from "./agent/agentRender.ts";
 import {
-  closeProjectRulesConfirmPopover,
-  isProjectRulesConfirmPopoverOpen,
+  closeAgentQuickConfirmPopover,
+  isAgentQuickConfirmPopoverOpen,
 } from "./agent/agentSkills.ts";
 import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { popJumpReturnPoint } from "./canvas/canvasNavigation.ts";
@@ -82,13 +82,11 @@ export function wireOutsideClickDismissal(): void {
         closeSourceExtractConfirmPopover("close");
       }
     }
-    if (isProjectRulesConfirmPopoverOpen()) {
-      const popEl = document.getElementById("project-rules-confirm-popover");
-      const clickedRuleTrigger = target?.closest(
-        "[data-write-project-rules], [data-act-write-rules], [data-quick-local-enable]",
-      );
-      if (target && !eventTargetsElement(ev, popEl) && !clickedRuleTrigger) {
-        closeProjectRulesConfirmPopover("close");
+    if (isAgentQuickConfirmPopoverOpen()) {
+      const popEl = document.getElementById("agent-quick-confirm-popover");
+      const clickedQuickTrigger = target?.closest("[data-quick-local-enable]");
+      if (target && !eventTargetsElement(ev, popEl) && !clickedQuickTrigger) {
+        closeAgentQuickConfirmPopover("close");
       }
     }
     if (wb.whatIfConfirmPopoverState.isOpen) {
@@ -238,8 +236,8 @@ export function wireGlobalShortcuts(): void {
         closeSourceExtractConfirmPopover("close");
         return;
       }
-      if (isProjectRulesConfirmPopoverOpen()) {
-        closeProjectRulesConfirmPopover("close");
+      if (isAgentQuickConfirmPopoverOpen()) {
+        closeAgentQuickConfirmPopover("close");
         return;
       }
       if (wb.whatIfConfirmPopoverState.isOpen) {

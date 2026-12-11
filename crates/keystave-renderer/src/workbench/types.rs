@@ -58,8 +58,6 @@ pub struct ProjectDirectoryInspection {
     pub existing_source_count: usize,
     pub suggested_name: String,
     pub existing_meta: Option<ProjectSummary>,
-    #[serde(default)]
-    pub existing_agent_rule_files: Vec<String>,
 }
 
 /// Redacted view of a `[router]` section for the HUD snapshot: the API key itself never leaves
@@ -197,10 +195,6 @@ pub struct SystemTrayStatusSnapshot {
     pub mcp_call_count: usize,
     pub last_mcp_tool: Option<String>,
     pub last_mcp_agent: Option<String>,
-    /// The rules block external agents follow (`keystave rules`), for the project MCP reaches by
-    /// default: the pinned scope, else the active project.
-    #[serde(default)]
-    pub mcp_agent_rules: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

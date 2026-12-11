@@ -40,7 +40,7 @@ Choose any existing notes folder or create a new directory. Keystave mounts it z
 Enable either path—or both—in **First-Run Setup**, **Chat**, or **Settings**:
 
 - **Built-in Agent**: Activate detected Ollama / LM Studio in one click, or pick `OpenAI-Compat`, `OpenAI`, or `Anthropic` and paste your API key (saved locally in `~/.keystave/config.toml`).
-- **External Agent (MCP)**: Copy the config snippet for your client, inject project rules (`AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/keystave.mdc`), and follow live writes in **Activity**.
+- **External Agent (MCP)**: Copy the config snippet for your client and follow live writes in **Activity**.
 
 ### 3. Build & Maintain Your Graph
 
@@ -95,8 +95,6 @@ keystave rebuild --vault ./my-vault                                # Rebuild loc
 keystave undo --vault ./my-vault                                   # Revert the latest write
 keystave mcp --vault ./my-vault                                    # Serve MCP over stdio
 keystave lint --vault ./my-vault                                   # Run schema & edge lint
-keystave rules --write AGENTS.md                                   # Inject or refresh agent rules (or CLAUDE.md)
-keystave rules --format cursor --write .cursor/rules/keystave.mdc  # Inject or refresh Cursor rules
 ```
 
 Without `--vault`, commands resolve `$KEYSTAVE_VAULT`, then `./.keystave/`, then the active project in `~/.keystave/projects.json`.

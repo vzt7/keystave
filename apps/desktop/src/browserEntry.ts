@@ -18,7 +18,7 @@ import {
   wireFirstRunOnboarding,
 } from "./workbench/agent/firstRunOnboarding.ts";
 import {
-  closeProjectRulesConfirmPopover,
+  closeAgentQuickConfirmPopover,
   runSourceExtractionViaAgent,
 } from "./workbench/agent/agentSkills.ts";
 import { closeTimelineMoreMenu } from "./workbench/dock/timeline.ts";
@@ -709,7 +709,7 @@ installWorkbenchHooks({
     closeTimelineMoreMenu();
     closeWhatIfConfirmPopover("dismiss");
     closeSourceExtractConfirmPopover("close");
-    closeProjectRulesConfirmPopover("close");
+    closeAgentQuickConfirmPopover("close");
   },
 });
 

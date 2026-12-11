@@ -60,7 +60,6 @@ export const WORKBENCH_IPC_COMMANDS = [
   "set_mcp_permission",
   "set_agent_permission",
   "agent_tool_call",
-  "write_project_agent_rules",
   "dispatch_builtin_mcp_rpc",
   "snapshot_state",
   "snapshot_revisions",
@@ -227,9 +226,6 @@ export interface WorkbenchIpcPayloadMap {
     level: "read_only" | "confirm_writes" | "confirm_risky" | "autonomous" | (string & {});
   };
   agent_tool_call: { tool: string; arguments?: Record<string, unknown> };
-  write_project_agent_rules: {
-    target: "agents_md" | "claude_md" | "cursor_rule" | (string & {});
-  };
   dispatch_builtin_mcp_rpc:
     | { agent_name?: string; rpc: Record<string, unknown> }
     | (Record<string, unknown> & { jsonrpc: string; method: string });

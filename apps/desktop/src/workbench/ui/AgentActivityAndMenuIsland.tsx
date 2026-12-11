@@ -23,7 +23,6 @@ import { resolveProjectOnboardingState } from "../agent/agentOnboardingModel.ts"
 import {
   copyExternalMcpOnboardPrompt,
   focusNodeFromAgent,
-  requestWriteProjectRulesWithPopover,
   setAgentSubView,
 } from "../agent/agentSkills.ts";
 import { agentStore } from "../agent/agentStore.ts";
@@ -68,7 +67,6 @@ export function AgentActivityAndMenuIsland({
   const convMenu = useStore(agentStore, (s) => s.conversationMenu);
   const modelSwitcherOpen = useStore(agentStore, (s) => s.modelSwitcherOpen);
   useStore(agentStore, (s) => s.modelSwitcherRev);
-  const rulesConfirm = useStore(agentStore, (s) => s.projectRulesConfirm);
 
   const [convSearchQuery, setConvSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -172,24 +170,6 @@ export function AgentActivityAndMenuIsland({
                       >
                         <Icon name="sparkles" />
                         <span>{t("agent.copyOnboardPrompt")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="ap-mini-btn"
-                        data-act-write-rules="agents_md"
-                        aria-haspopup="dialog"
-                        aria-expanded={
-                          rulesConfirm.isOpen && rulesConfirm.actionKey === "rules:agents_md"
-                            ? "true"
-                            : "false"
-                        }
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          requestWriteProjectRulesWithPopover(ev.currentTarget, "agents_md");
-                        }}
-                      >
-                        <Icon name="fileText" />
-                        <span>AGENTS.md</span>
                       </button>
                     </span>
                   </>

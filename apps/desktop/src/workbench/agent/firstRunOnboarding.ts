@@ -18,7 +18,7 @@ import {
   type ByokProbeStatus,
 } from "../settings/byokModel.ts";
 import { normalizePiProvider, syncByokSettingsAndRuntimeUi } from "../settings/byokSettings.ts";
-import { buildMcpSelfCheckRpc, resolveMcpCopyText, summarizeMcpSelfCheck } from "../tray/trayModel.ts";
+import { buildMcpClientSnippet, buildMcpSelfCheckRpc, summarizeMcpSelfCheck } from "../tray/trayModel.ts";
 import { pickBestLocalRuntime } from "./agentOnboardingModel.ts";
 import { renderAgentPanel } from "./agentRender.ts";
 import {
@@ -629,7 +629,7 @@ export async function saveMcpAndAdvance(): Promise<void> {
 
 export async function copyOnboardingMcpSnippet(): Promise<void> {
   const client = firstRunOnboardingStore.getState().mcpClient;
-  const snippet = resolveMcpCopyText(client, wb.SNAP);
+  const snippet = buildMcpClientSnippet(client);
   try {
     await navigator.clipboard?.writeText(snippet);
   } catch {

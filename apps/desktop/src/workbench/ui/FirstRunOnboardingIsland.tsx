@@ -44,7 +44,7 @@ import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
-import { resolveMcpCopyText } from "../tray/trayModel.ts";
+import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 const PRESET_BUTTONS: ReadonlyArray<{ id: OnboardingPresetId; label: string }> = [
@@ -1276,7 +1276,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       </button>
                     </div>
                     <code className="ks-onb-code-snippet" id="onboarding-mcp-code">
-                      {resolveMcpCopyText(s.mcpClient, snap)}
+                      {buildMcpClientSnippet(s.mcpClient)}
                     </code>
                   </div>
 

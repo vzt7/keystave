@@ -1,7 +1,7 @@
 # Host IPC & MCP Protocol Contracts
 
 - **Owns**: `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads}.rs`, `apps/desktop/src/workbench/core/{ipc,ipcContracts}.ts` (plus command tables implemented in `apps/desktop/src-tauri/src/{desktop_shell,lib}.rs`)
-- **Tests**: [`mcp_e2e.rs`](../../crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs), [`rules_cli.rs`](../../crates/ks/tests/rules_cli.rs), [`mcp_protocol.rs`](../../crates/keystave-core/tests/mcp_protocol.rs), [`agent_rules_snapshot.rs`](../../crates/keystave-renderer/tests/agent_rules_snapshot.rs), `mcp_http.rs` & `lib.rs` tests, [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
+- **Tests**: [`mcp_e2e.rs`](../../crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs), [`lint_cli.rs`](../../crates/ks/tests/lint_cli.rs), [`mcp_protocol.rs`](../../crates/keystave-core/tests/mcp_protocol.rs), `mcp_http.rs` & `lib.rs` tests, [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
 - **Related**: host security boundary & tray lifecycle: [`system-and-host.md`](../arch/system-and-host.md); vault storage & bi-temporal rules: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); built-in assistant tool risk gate: [`assistant.md`](../modules/assistant.md)
 
 ---
@@ -29,7 +29,7 @@ Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/deskt
 | `byok_list_models` | `{ draft: { scope: 'global' \| 'project', provider, base_url, api_key? } }` | Probes `GET <base_url>/models` (Anthropic: `/v1/models`) for the form; attaches stored key via `WorkbenchController::draft_router_config` only when `provider` and `base_url` match saved config (20 s timeout). |
 | `byok_test_connection` | `{ draft, model: string }` | Sends a tiny probe turn (`max_tokens` 8; OpenAI `max_completion_tokens` 16) and returns `{ ok, status, latency_ms, message }`. |
 | `byok_catalog_models` | `{ provider, baseUrl }` | Fetches `https://models.dev/api.json` (6 h in-memory cache, keyless) and matches provider models; loopback endpoints return empty so local models come from `byok_list_models`. |
-| `probe_agent_environment` | `{}` | Fast host probe for the Agent Setup Launchpad: loopback Ollama / LM Studio model lists, boolean-only env API key presence (never secret values), installed external MCP client CLIs on `PATH`, and active project rule file flags (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/keystave.mdc`). |
+| `probe_agent_environment` | `{}` | Fast host probe for the Agent Setup Launchpad: loopback Ollama / LM Studio model lists, boolean-only env API key presence (never secret values), and installed external MCP client CLIs on `PATH`. |
 | `app_update_check` | `{ checkRemote?: boolean }` | Returns `AppUpdateStatus`; queries signed HTTPS `latest.json` when `checkRemote != false` and caches any newer `Update` in `UpdaterSlot`. |
 | `app_update_install` | `{ onEvent: Channel }` | Verifies Minisign signature and installs cached `Update`, streaming `UpdateInstallEvent` (`progress`, `downloaded`, `installed`) and setting `allow_exit`. |
 | `app_restart` | `{}` | Sets `allow_exit` and calls `app.request_restart()`. |
@@ -50,7 +50,7 @@ All `rel_path` values use logical prefixes relative to the active project (`sour
 | `snapshot_revisions` | `{}` | Checks external project switches, runs 30 s safety `sync_all()` + `.keystave/themes/` fingerprint check, and returns `WorkbenchRevisions`. |
 | `snapshot_state` | `{}` | Returns full `WorkbenchHudSnapshot` (`revisions`, `has_active_project`, `read_only_newer_format`, `active_project_root`, `active_mode_schema`, `projects`, `vault_files`, `source_dirs`, scene `nodes`/`edges`, scrubber state, `canvas_theme_catalog`). |
 | `switch_project` | `{ project_id: string }` | Switches active project in `~/.keystave/projects.json` and opens its first document. |
-| `inspect_project_directory` | `{ path: string }` | Read-only folder inspection (`exists`, `is_dir`, `has_keystave_dir`, `existing_source_count`, `suggested_name`, `already_registered_project_id`, `existing_agent_rule_files`). |
+| `inspect_project_directory` | `{ path: string }` | Read-only folder inspection (`exists`, `is_dir`, `has_keystave_dir`, `existing_source_count`, `suggested_name`, `already_registered_project_id`). |
 | `open_or_init_project_directory` | `{ path: string, name?: string, mode?: string, description?: string }` | Mounts existing `<path>/.keystave/` or initializes `.keystave/` in place (`ModeSchema::require_known`, `generate_unique_project_id`, starter `.keystave/cases/01-kickoff.md` only if zero existing sources), registers, and switches. |
 | `relocate_project_directory` | `{ project_id: string, new_path: string }` | Updates a `path_missing` project's path in `~/.keystave/projects.json` while preserving `project_id`, and switches to it. |
 | `remove_project_from_registry` | `{ project_id: string }` | Removes `project_id` from `~/.keystave/projects.json` without deleting disk files; switches to next valid project or empty-workspace state. |
@@ -104,7 +104,6 @@ All `rel_path` values use logical prefixes relative to the active project (`sour
 | `rebuild_active_vault_index` | `{}` | Cold-rebuilds `.keystave/graph.sqlite` from `.md` files. |
 | `set_camera_orbit` | `{ yaw?: number, pitch?: number }` | Stores 3D orbit angles in host `SceneView` (slim reply when `knownRevisions` match). |
 | `agent_tool_call` | `{ tool: string, arguments: object }` | Executes host-side assistant tools (`keystave_recall`, `keystave_overview`, `keystave_list_sources`, `keystave_upsert`, `keystave_invalidate`, `keystave_read_document` ≤ 200 KB, `keystave_edit_document` undoable exact replace strictly on `sources/*`) under channel `agent`. |
-| `write_project_agent_rules` | `{ target: 'agents_md' \| 'claude_md' \| 'cursor_rule' }` | UI-triggered helper (never an agent tool) that writes or refreshes the marked Keystave rules block (`keystave_core::agent_rules::upsert_agent_rules`) into the active project's `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/keystave.mdc`. |
 | `dispatch_builtin_mcp_rpc` | `{ agent_name?: string, rpc: JsonRpcRequest }` | Runs an MCP `2026-07-28` JSON-RPC call via `keystave_core::handle_rpc_value_with_options`, updates tray telemetry, and returns `{ snapshot, rpc_response }`. |
 | `undo_last_mutation` | `{ mutation_id?: string }` | Restores `files_snapshot_json` multi-file snapshots (or `previous_markdown` and `what_if_snapshot_json`) from `mutation_log`. |
 
@@ -138,11 +137,11 @@ Protocol revision **`2026-07-28`**: every request is stateless and carries `io.m
 
 ---
 
-## 5. MCP Write Permission, Agent Rules & `keystave` CLI
+## 5. MCP Write Permission, Server Instructions & `keystave` CLI
 
 - **Write permission (`[mcp] permission` in `~/.keystave/config.toml`)**:
   - `allow_writes` *(default)*: writes execute immediately.
   - `confirm_writes` ([`mcp_confirm.rs`](../../crates/keystave-core/src/mcp_confirm.rs)): write calls return `resultType: "input_required"` with `inputRequests.keystave_confirm` (`elicitation/create`, boolean `confirm`) and a 5-minute blake3-MAC `requestState` bound to tool + arguments. Retrying with `inputResponses.keystave_confirm` (`action: "accept"`, `confirm: true`) + matching `requestState` executes the write; declines return `isError`, tampered states return `-32602`, and clients lacking `elicitation` receive `-32021`.
   - `read_only`: writes return `isError`.
-- **Agent usage rules ([`agent_rules.rs`](../../crates/keystave-core/src/agent_rules.rs))**: served in `server/discover.instructions` (`mcp_server_instructions()`), mirrored into `system_tray.mcp_agent_rules`, and written idempotently between `<!-- keystave:rules:begin -->` / `<!-- keystave:rules:end -->` by `keystave rules [--project <id>] [--format markdown|cursor] [--write <file>]` (`cursor` prepends `alwaysApply: true`). Contract: recall before touching recorded topics; `keystave_upsert` settled decisions/root causes; `keystave_invalidate` only with user agreement after upserting evidence; `keystave_branch_what_if` for options; pass `project_id` with `switch_project: false`.
-- **CLI ([`crates/ks/src/main.rs`](../../crates/ks/src/main.rs))**: `keystave init [path]`, `status [--vault]`, `rebuild [--vault]`, `undo [--vault]`, `mcp [--vault]`, `lint [--json] [--vault]` (non-blocking schema/edge lint from active mode rules), `rules [...]`. Vault resolution (`try_resolve_default_workspace_vault_path`): `--vault` → `$KEYSTAVE_VAULT` → current/ancestor dir where `is_initialized_vault_dir` holds (ignoring `~/.keystave`) → active valid project in `~/.keystave/projects.json` (`register_project_in_home` / `record_default_workspace_vault_path`).
+- **MCP server instructions ([`agent_rules.rs`](../../crates/keystave-core/src/agent_rules.rs))**: delivered directly over MCP in `server/discover.instructions` (`mcp_server_instructions()`), with no repository rule-file injection. Contract: recall before touching recorded topics; `keystave_upsert` settled decisions/root causes; `keystave_invalidate` only with user agreement after upserting evidence; `keystave_branch_what_if` for options; pass `project_id` with `switch_project: false`.
+- **CLI ([`crates/ks/src/main.rs`](../../crates/ks/src/main.rs))**: `keystave init [path]`, `status [--vault]`, `rebuild [--vault]`, `undo [--vault]`, `mcp [--vault]`, `lint [--json] [--vault]` (non-blocking schema/edge lint from active mode rules). Vault resolution (`try_resolve_default_workspace_vault_path`): `--vault` → `$KEYSTAVE_VAULT` → current/ancestor dir where `is_initialized_vault_dir` holds (ignoring `~/.keystave`) → active valid project in `~/.keystave/projects.json` (`register_project_in_home` / `record_default_workspace_vault_path`).

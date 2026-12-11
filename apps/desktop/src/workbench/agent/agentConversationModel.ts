@@ -12,6 +12,10 @@ export interface ConversationMenuItem {
   label: string;
   updatedAtMs: number;
   active: boolean;
+  /** True while this conversation is actively answering in the background or foreground. */
+  busy?: boolean;
+  /** True while this conversation is paused on a pending tool confirmation. */
+  needsConfirm?: boolean;
 }
 
 export type RelativeTime =
@@ -43,6 +47,10 @@ export function buildConversationMenuItems(
   rows: ConversationRow[],
   activeId: string,
   untitled: string,
+  opts?: {
+    busyIds?: ReadonlySet<string>;
+    pendingConfirmIds?: ReadonlySet<string>;
+  },
 ): ConversationMenuItem[] {
   const seen = new Set<string>();
   return rows
@@ -52,6 +60,8 @@ export function buildConversationMenuItems(
       label: r.title.trim() || untitled,
       updatedAtMs: r.updatedAtMs,
       active: r.id === activeId,
+      ...(opts?.busyIds?.has(r.id) ? { busy: true } : {}),
+      ...(opts?.pendingConfirmIds?.has(r.id) ? { needsConfirm: true } : {}),
     }));
 }
 

@@ -35,6 +35,16 @@ test("menu rows mark the open conversation, name untitled ones and drop duplicat
     false,
     "a new empty conversation is not listed",
   );
+  assert.deepEqual(
+    buildConversationMenuItems(rows, "default", "未命名对话", {
+      busyIds: new Set(["c-2"]),
+      pendingConfirmIds: new Set(["c-2"]),
+    }),
+    [
+      { id: "c-2", label: "提炼 · notes.md#L1", updatedAtMs: 2, active: false, busy: true, needsConfirm: true },
+      { id: "default", label: "未命名对话", updatedAtMs: 1, active: true },
+    ],
+  );
 });
 
 test("an extraction's conversation is named after the source and the selected lines", () => {

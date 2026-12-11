@@ -1,6 +1,21 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { closeAgentConversationMenu } from "../agent/agentConversations.ts";
+import {
+  closeAgentConversationMenu,
+  startAgentConversation,
+  switchAgentConversation,
+} from "../agent/agentConversations.ts";
+import {
+  agentSessionFeedKey,
+  answerAgentConfirmation,
+  askAgentConfirmation,
+  patchStreamingAgentMessage,
+  pushAgentMessage,
+  replaceAgentMessage,
+  resetAgentSessionFeedsForTest,
+  syncAgentProjectScope,
+} from "../agent/agentRender.ts";
+import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import {
   resetAgentStoreForTest,
   setAgentConversationMenuState,
@@ -84,10 +99,15 @@ beforeEach(() => {
   wb.autoFollowExternalAgent = true;
   hudStore.getState().setLang("zh");
   resetAgentStoreForTest();
+  resetAgentSessionFeedsForTest();
   closeAgentConversationMenu();
   closeActionConfirmModal();
 
   document.body.innerHTML = `
+    <div id="agent-conversation-bar">
+      <button type="button" class="ap-conv-switcher" id="agent-conversations-btn"><span id="agent-conversation-title">新对话</span></button>
+    </div>
+    <div id="agent-chat-feed"></div>
     <div class="ap-activity" id="agent-activity-view" data-react-island="agent-activity"></div>
     <div class="ap-model-switcher-popover" id="agent-model-switcher-popover" data-react-island="agent-model-switcher"></div>
     <div id="ks-react-portal"></div>
@@ -117,6 +137,7 @@ afterEach(() => {
   closeAgentConversationMenu();
   closeActionConfirmModal();
   resetAgentStoreForTest();
+  resetAgentSessionFeedsForTest();
 });
 
 test("AgentActivityAndMenuIsland renders activity mutations, conversation search/2-click delete, and model switcher", async () => {
@@ -132,7 +153,7 @@ test("AgentActivityAndMenuIsland renders activity mutations, conversation search
   fireEvent.click(document.querySelector('[data-act-undo="mut-ext-1"]')!);
   expect(dialogStore.getState().actionConfirm.isOpen).toBe(true);
 
-  // 2. Conversation menu portals into #ks-react-portal, filters by search, and arms 2-click delete
+  // 2. Conversation menu portals into #ks-react-portal, shows busy/confirm indicators, filters by search, and arms 2-click delete
   act(() => {
     setAgentConversationMenuState({
       open: true,
@@ -140,7 +161,8 @@ test("AgentActivityAndMenuIsland renders activity mutations, conversation search
       topPx: 80,
       items: [
         { id: "c-1", label: "Latency Analysis", updatedAtMs: Date.now(), active: true },
-        { id: "c-2", label: "Pricing Strategy", updatedAtMs: Date.now() - 60_000, active: false },
+        { id: "c-2", label: "Pricing Strategy", updatedAtMs: Date.now() - 60_000, active: false, busy: true },
+        { id: "c-3", label: "Schema Audit", updatedAtMs: Date.now() - 120_000, active: false, busy: true, needsConfirm: true },
       ],
       pendingDeleteId: null,
     });
@@ -148,7 +170,11 @@ test("AgentActivityAndMenuIsland renders activity mutations, conversation search
 
   const menuEl = document.querySelector("#ks-react-portal #agent-conversation-menu");
   expect(menuEl).not.toBeNull();
-  expect(menuEl?.querySelectorAll(".ap-conv-item").length).toBe(2);
+  expect(menuEl?.querySelectorAll(".ap-conv-item").length).toBe(3);
+  expect(menuEl?.querySelector('[data-conv-id="c-2"]')?.getAttribute("data-conv-busy")).toBe("true");
+  expect(menuEl?.querySelector('[data-conv-id="c-2"] .ap-conv-time')?.textContent).toBe("正在回答");
+  expect(menuEl?.querySelector('[data-conv-id="c-3"]')?.getAttribute("data-conv-confirm")).toBe("true");
+  expect(menuEl?.querySelector('[data-conv-id="c-3"] .ap-conv-time')?.textContent).toBe("待确认");
 
   fireEvent.change(document.getElementById("agent-conversation-search")!, {
     target: { value: "Pricing" },
@@ -173,4 +199,55 @@ test("AgentActivityAndMenuIsland renders activity mutations, conversation search
     ).toBe(true),
   );
   expect(switcherEl.classList.contains("open")).toBe(false);
+});
+
+test("background streaming deltas, confirmations, and final replies stay isolated to their owning conversation feed", async () => {
+  wb.SNAP = makeSnap();
+  wb.agentChatHistory = [];
+  hudStore.getState().setSnapshot(wb.SNAP);
+  syncAgentProjectScope();
+
+  const convA = piAgentRuntime.getActiveConversationId("proj-act", "main");
+  const keyA = agentSessionFeedKey("proj-act", "main", convA);
+  pushAgentMessage({ id: "u-a", role: "user", htmlBody: "<p>问题 A</p>" }, keyA);
+  pushAgentMessage({ id: "m-a", role: "agent", htmlBody: "", markdownBody: "", streaming: true }, keyA);
+
+  // Switch to a brand-new conversation B while A is still streaming.
+  expect(startAgentConversation("对话 B")).toBe(true);
+  const convB = piAgentRuntime.getActiveConversationId("proj-act", "main");
+  const keyB = agentSessionFeedKey("proj-act", "main", convB);
+  expect(convB).not.toBe(convA);
+  expect(wb.agentChatHistory.length).toBe(0);
+
+  pushAgentMessage({ id: "u-b", role: "user", htmlBody: "<p>问题 B</p>" }, keyB);
+  pushAgentMessage({ id: "m-b", role: "agent", htmlBody: "", markdownBody: "B 正在流式输出", streaming: true }, keyB);
+
+  // Background updates & confirmation on A do not leak into B's visible feed.
+  patchStreamingAgentMessage("m-a", { markdownBody: "A 后台流式片段" }, keyA);
+  const confirmPromise = askAgentConfirmation(
+    "m-a",
+    { risk: "write", title: "写入节点", detail: "+ [fact] test" },
+    keyA,
+  );
+  expect(document.getElementById("agent-conversations-btn")?.getAttribute("data-bg-confirm")).toBe("true");
+  expect(wb.agentChatHistory.some((m) => m.id === "m-a")).toBe(false);
+  expect(wb.agentChatHistory.find((m) => m.id === "m-b")?.markdownBody).toBe("B 正在流式输出");
+
+  // Switch back to A: the live streaming text and pending approval card are preserved intact.
+  await switchAgentConversation(convA);
+  const msgA = wb.agentChatHistory.find((m) => m.id === "m-a");
+  expect(msgA?.markdownBody).toBe("A 后台流式片段");
+  expect(msgA?.confirmations?.length).toBe(1);
+  expect(msgA?.confirmations?.[0].state).toBe("pending");
+
+  // Approve A's card and finalize A; B stays completely untouched when switching back to B.
+  const confirmId = msgA!.confirmations![0].id;
+  answerAgentConfirmation("m-a", confirmId, true);
+  expect(await confirmPromise).toBe(true);
+  expect(document.getElementById("agent-conversations-btn")?.getAttribute("data-bg-confirm")).toBe("false");
+
+  replaceAgentMessage("m-a", { role: "agent", htmlBody: "", markdownBody: "A 最终回答", streaming: false }, keyA);
+  await switchAgentConversation(convB);
+  expect(wb.agentChatHistory.find((m) => m.id === "m-b")?.markdownBody).toBe("B 正在流式输出");
+  expect(wb.agentChatHistory.some((m) => m.id === "m-a")).toBe(false);
 });

@@ -332,13 +332,30 @@ export function AgentActivityAndMenuIsland({
                 ) : (
                   filteredConvs.map((item) => {
                     const isDeleteArmed = convMenu.pendingDeleteId === item.id;
+                    const itemClasses = [
+                      "ap-conv-item",
+                      item.active ? "active" : "",
+                      item.busy ? "is-busy" : "",
+                      item.needsConfirm ? "is-confirm" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
+                    const statusLabel = item.needsConfirm
+                      ? t("agent.conversationNeedsConfirm")
+                      : item.busy
+                        ? t("agent.streaming")
+                        : item.active
+                          ? t("agent.conversationCurrent")
+                          : formatConversationTimeLabel(relativeTime(item.updatedAtMs, nowMs));
                     return (
                       <div
                         key={item.id}
-                        className={`ap-conv-item${item.active ? " active" : ""}`}
+                        className={itemClasses}
                         role="menuitem"
                         tabIndex={0}
                         data-conv-id={item.id}
+                        data-conv-busy={item.busy ? "true" : "false"}
+                        data-conv-confirm={item.needsConfirm ? "true" : "false"}
                         title={item.label}
                         onClick={(ev) => {
                           ev.stopPropagation();
@@ -370,20 +387,18 @@ export function AgentActivityAndMenuIsland({
                       >
                         <span className="ap-conv-dot" aria-hidden="true" />
                         <span className="ap-conv-title">{item.label}</span>
-                        <span className="ap-conv-time">
-                          {item.active
-                            ? t("agent.conversationCurrent")
-                            : formatConversationTimeLabel(relativeTime(item.updatedAtMs, nowMs))}
-                        </span>
+                        <span className="ap-conv-time">{statusLabel}</span>
                         <button
                           type="button"
                           className="ap-conv-delete"
                           data-conv-delete={item.id}
                           data-confirm={isDeleteArmed ? "true" : "false"}
                           title={t(
-                            isDeleteArmed
-                              ? "agent.conversationDeleteConfirm"
-                              : "agent.conversationDelete",
+                            item.busy
+                              ? "agent.conversationBusy"
+                              : isDeleteArmed
+                                ? "agent.conversationDeleteConfirm"
+                                : "agent.conversationDelete",
                           )}
                           aria-label={t("agent.conversationDelete")}
                           onClick={(ev) => {

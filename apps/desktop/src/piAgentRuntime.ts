@@ -215,7 +215,17 @@ interface SessionRef {
   conversationId: string;
 }
 
-const sessionKeyOf = (ref: SessionRef) => `${ref.projectId}::${ref.branchId}::${ref.conversationId}`;
+interface RunningTurnState {
+  lang: "zh" | "en";
+  intentOverride: "auto" | "ask" | "weave";
+  confirm?: PiConfirmHandler;
+  ref: SessionRef;
+  initialUserText: string;
+  modelId: string;
+  streamingStarted: boolean;
+}
+
+export const sessionKeyOf = (ref: SessionRef) => `${ref.projectId}::${ref.branchId}::${ref.conversationId}`;
 const branchKeyOf = (projectId: string, branchId: string) => `${projectId}::${branchId || "main"}`;
 
 /** A short id the host accepts as a conversation file name (`[A-Za-z0-9_-]{1,64}`). */
@@ -450,14 +460,17 @@ function replayableMessages(messages: any[] | undefined): any[] {
  *    Bi-Temporal Causal planner when no provider is configured.
  */
 export class KeystavePiAgentRuntime {
-  public readonly agent: Agent;
   private readonly adapter: KeystavePiHostAdapter;
   private endpointConfig: PiEndpointConfig = {
     provider: "embedded-pi",
     baseUrl: "http://127.0.0.1:11434/v1",
     modelId: "pi-bitemporal-local",
   };
-  /** Each session's transcript in this run, keyed `project::branch::conversation`. */
+  /** One isolated `Agent` instance per active/used session, keyed `project::branch::conversation`. */
+  private sessionAgents = new Map<string, Agent>();
+  /** Per-session running-turn options so concurrent turns never clobber each other. */
+  private runningTurns = new Map<string, RunningTurnState>();
+  /** Each session's last committed transcript in this run, keyed `project::branch::conversation`. */
   private branchSessionTree = new Map<string, AgentMessage[]>();
   private sessionRefs = new Map<string, SessionRef>();
   /** The open conversation of each `project::branch`; a branch never opened uses the default. */
@@ -472,10 +485,12 @@ export class KeystavePiAgentRuntime {
   private sessionLoads = new Map<string, Promise<void>>();
   /** Sessions used in this run; a late restore never overwrites them. */
   private promptedSessionKeys = new Set<string>();
+  /** Runtime-wide subscribers forwarded from every session's `Agent`. */
+  private externalListeners = new Set<(event: AgentEvent, signal: AbortSignal) => void | Promise<void>>();
+  /** Notified whenever any session starts or finishes a turn. */
+  private busyListeners = new Set<() => void>();
   private permission: AgentPermissionLevel = DEFAULT_PERMISSION;
-  /** The running turn's way to ask the user; none means a gated call is refused. */
-  private activeConfirm?: PiConfirmHandler;
-  private activeSessionKey = sessionKeyOf({ projectId: "default", branchId: "main", conversationId: DEFAULT_CONVERSATION_ID });
+  private activeSessionKey: string;
   private lang: "zh" | "en" = "zh";
   private forceIntentOverride: "auto" | "ask" | "weave" = "auto";
   private dynamicPluginTools: DynamicPluginToolSpec[] = [];
@@ -485,9 +500,27 @@ export class KeystavePiAgentRuntime {
 
   constructor(adapter: KeystavePiHostAdapter) {
     this.adapter = adapter;
-    const tools = this.buildKeystaveTools();
+    const defaultRef: SessionRef = {
+      projectId: "default",
+      branchId: "main",
+      conversationId: DEFAULT_CONVERSATION_ID,
+    };
+    this.activeSessionKey = sessionKeyOf(defaultRef);
+    this.sessionRefs.set(this.activeSessionKey, defaultRef);
+    this.getOrCreateSessionAgent(this.activeSessionKey);
+  }
 
-    this.agent = new Agent({
+  /** The `Agent` owning the currently open conversation. */
+  public get agent(): Agent {
+    return this.getOrCreateSessionAgent(this.activeSessionKey);
+  }
+
+  private getOrCreateSessionAgent(sessionKey: string, initialMessages?: AgentMessage[]): Agent {
+    const existing = this.sessionAgents.get(sessionKey);
+    if (existing) return existing;
+    const tools = this.buildSessionTools(sessionKey);
+    const seedMessages = initialMessages ?? this.branchSessionTree.get(sessionKey) ?? [];
+    const created = new Agent({
       initialState: {
         systemPrompt: KEYSTAVE_SYSTEM_PROMPT,
         model: {
@@ -504,13 +537,84 @@ export class KeystavePiAgentRuntime {
         },
         thinkingLevel: "off",
         tools,
-        messages: [],
+        messages: seedMessages.slice(),
       },
       toolExecution: "sequential",
-      transformContext: (messages, signal) => this.fitContext(messages, signal),
-      beforeToolCall: (ctx, signal) => this.gateToolCall(ctx, signal),
-      streamFn: (model, context, options) => this.streamResponse(model, context, options),
+      transformContext: (messages, signal) => this.fitContext(sessionKey, messages, signal),
+      beforeToolCall: (ctx, signal) =>
+        this.gateToolCall(ctx, signal, this.runningTurns.get(sessionKey)?.confirm),
+      streamFn: (model, context, options) => this.streamResponse(sessionKey, model, context, options),
     });
+    created.subscribe((event, signal) => {
+      if (this.externalListeners.size === 0) return;
+      const pending: Array<Promise<void>> = [];
+      for (const listener of this.externalListeners) {
+        const res = listener(event, signal);
+        if (res && typeof (res as Promise<void>).then === "function") {
+          pending.push(res as Promise<void>);
+        }
+      }
+      return pending.length > 0 ? Promise.all(pending).then(() => undefined) : undefined;
+    });
+    this.sessionAgents.set(sessionKey, created);
+    return created;
+  }
+
+  private notifyBusyChange() {
+    for (const listener of this.busyListeners) {
+      try {
+        listener();
+      } catch {
+        // Listener errors never break turn lifecycle
+      }
+    }
+  }
+
+  /** Subscribes to start/finish transitions of any conversation turn across the runtime. */
+  public onBusyChange(listener: () => void): () => void {
+    this.busyListeners.add(listener);
+    return () => this.busyListeners.delete(listener);
+  }
+
+  private sessionVaultContext(sessionKey: string): PiRuntimeVaultContext {
+    const live = this.adapter.getVaultContext();
+    const ref = this.sessionRefs.get(sessionKey);
+    if (!ref) return live;
+    if (ref.projectId === "default" && live.project_id !== "default") {
+      return live;
+    }
+    if (live.project_id === ref.projectId) {
+      return { ...live, active_branch_id: ref.branchId };
+    }
+    return {
+      ...live,
+      project_id: ref.projectId,
+      active_branch_id: ref.branchId,
+      nodes: [],
+      edges: [],
+    };
+  }
+
+  private assertHostProjectMatch(sessionKey: string, operation: string) {
+    const ref = this.sessionRefs.get(sessionKey);
+    if (!ref || ref.projectId === "default") return;
+    const liveProjectId = this.adapter.getVaultContext().project_id;
+    if (liveProjectId && liveProjectId !== ref.projectId) {
+      throw new Error(
+        `Active project switched from '${ref.projectId}' to '${liveProjectId}'; cannot run ${operation} for project '${ref.projectId}'.`,
+      );
+    }
+  }
+
+  private assertHostBranchMatch(sessionKey: string, operation: string) {
+    const ref = this.sessionRefs.get(sessionKey);
+    if (!ref || ref.projectId === "default") return;
+    const liveBranch = this.adapter.getVaultContext().active_branch_id || "main";
+    if (liveBranch !== ref.branchId) {
+      throw new Error(
+        `Active branch switched from '${ref.branchId}' to '${liveBranch}'; switch back to '${ref.branchId}' to run ${operation}.`,
+      );
+    }
   }
 
   public setLanguage(lang: "zh" | "en") {
@@ -542,7 +646,7 @@ export class KeystavePiAgentRuntime {
   private async gateToolCall(
     ctx: { toolCall: { id: string; name: string }; args: unknown },
     signal?: AbortSignal,
-    confirm: PiConfirmHandler | undefined = this.activeConfirm,
+    confirm: PiConfirmHandler | undefined = this.runningTurns.get(this.activeSessionKey)?.confirm,
   ): Promise<{ block: true; reason: string } | undefined> {
     const args = (ctx.args && typeof ctx.args === "object" ? ctx.args : {}) as Record<string, unknown>;
     const risk = classifyToolCall(
@@ -634,12 +738,54 @@ export class KeystavePiAgentRuntime {
     return { ok: true, text, details: res.details };
   }
 
+  private buildMappedPluginTools(): AgentTool<any, any>[] {
+    return this.dynamicPluginTools.map((spec) => ({
+      name: spec.name,
+      label: `Plugin Tool: ${spec.name}`,
+      description: spec.description || `Keystave plugin tool ${spec.name}`,
+      parameters: (spec.parameters ?? DynamicPluginToolParamsSchema) as any,
+      execute: async (
+        _toolCallId: string,
+        rawParams: unknown,
+      ): Promise<AgentToolResult<any>> => {
+        const safeParams =
+          rawParams && typeof rawParams === "object"
+            ? (rawParams as Record<string, unknown>)
+            : {};
+        const nodeId = typeof safeParams.node_id === "string" ? safeParams.node_id : "";
+        const query = typeof safeParams.query === "string" ? safeParams.query : "";
+        const out = await spec.execute(safeParams);
+        const outText = String(out ?? "");
+        const details = {
+          kind: "plugin_tool",
+          toolName: spec.name,
+          traceDetail: nodeId
+            ? `node=#${cleanId(nodeId)}`
+            : query
+              ? `query=${query.slice(0, 24)}`
+              : `plugin=${spec.name}`,
+          traceResult: `plugin tool executed`,
+          outputHtml: outText,
+        };
+        return {
+          content: [{ type: "text", text: outText }],
+          details,
+        };
+      },
+    }));
+  }
+
+  private buildSessionTools(sessionKey: string): AgentTool<any, any>[] {
+    return [...this.buildKeystaveTools(sessionKey), ...this.buildMappedPluginTools()];
+  }
+
   /**
-   * Synchronizes dynamic plugin-registered `agent.tool` extensions into the `@earendil-works/pi-agent-core`
-   * tool registry so both external LLM tool-calling and embedded Pi planning can invoke plugin tools.
+   * Synchronizes dynamic plugin-registered `agent.tool` extensions into every session's
+   * `@earendil-works/pi-agent-core` tool registry so both external LLM tool-calling and embedded
+   * Pi planning can invoke plugin tools.
    */
   public setDynamicPluginTools(specs: DynamicPluginToolSpec[]) {
-    const builtinTools = this.buildKeystaveTools();
+    const builtinTools = this.buildKeystaveTools(this.activeSessionKey);
     const builtinNames = new Set<string>([
       ...BUILTIN_AGENT_TOOL_NAMES,
       ...builtinTools.map((t) => t.name),
@@ -647,46 +793,15 @@ export class KeystavePiAgentRuntime {
     const acceptedSpecs = specs.filter((s) => s.name && !builtinNames.has(s.name));
     this.dynamicPluginTools = acceptedSpecs.slice();
     this.pluginToolRisks.clear();
-    const mappedPluginTools: AgentTool<any, any>[] = acceptedSpecs.map((spec) => {
+    for (const spec of acceptedSpecs) {
       if (spec.risk) {
         this.pluginToolRisks.set(spec.name, spec.risk);
       }
-      return {
-        name: spec.name,
-        label: `Plugin Tool: ${spec.name}`,
-        description: spec.description || `Keystave plugin tool ${spec.name}`,
-        parameters: (spec.parameters ?? DynamicPluginToolParamsSchema) as any,
-        execute: async (
-          _toolCallId: string,
-          rawParams: unknown,
-        ): Promise<AgentToolResult<any>> => {
-          const safeParams =
-            rawParams && typeof rawParams === "object"
-              ? (rawParams as Record<string, unknown>)
-              : {};
-          const nodeId = typeof safeParams.node_id === "string" ? safeParams.node_id : "";
-          const query = typeof safeParams.query === "string" ? safeParams.query : "";
-          const out = await spec.execute(safeParams);
-          const outText = String(out ?? "");
-          const details = {
-            kind: "plugin_tool",
-            toolName: spec.name,
-            traceDetail: nodeId
-              ? `node=#${cleanId(nodeId)}`
-              : query
-                ? `query=${query.slice(0, 24)}`
-                : `plugin=${spec.name}`,
-            traceResult: `plugin tool executed`,
-            outputHtml: outText,
-          };
-          return {
-            content: [{ type: "text", text: outText }],
-            details,
-          };
-        },
-      };
-    });
-    this.agent.state.tools = [...builtinTools, ...mappedPluginTools];
+    }
+    const mappedPluginTools = this.buildMappedPluginTools();
+    for (const [key, sessionAgent] of this.sessionAgents) {
+      sessionAgent.state.tools = [...this.buildKeystaveTools(key), ...mappedPluginTools];
+    }
   }
 
   public getRegisteredToolNames(): string[] {
@@ -707,19 +822,37 @@ export class KeystavePiAgentRuntime {
     return { key, ref };
   }
 
-  /** Makes `key` the session the agent talks in, keeping the one it leaves in the tree. */
-  private activateSession(key: string, messages: AgentMessage[]) {
-    this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
-    this.branchSessionTree.set(key, messages);
+  private getSessionMessages(key: string): AgentMessage[] {
+    return this.sessionAgents.get(key)?.state.messages ?? this.branchSessionTree.get(key) ?? [];
+  }
+
+  /** Committed messages safe to fork from (excludes an in-flight streaming turn). */
+  private getCommittedMessages(key: string): AgentMessage[] | undefined {
+    if (this.isSessionBusyKey(key)) {
+      return this.branchSessionTree.get(key);
+    }
+    return this.sessionAgents.get(key)?.state.messages ?? this.branchSessionTree.get(key);
+  }
+
+  /** Makes `key` the active session without disturbing any other session running in the background. */
+  private activateSession(key: string, initialMessages?: AgentMessage[]) {
+    const outgoing = this.sessionAgents.get(this.activeSessionKey);
+    if (outgoing && !this.isSessionBusyKey(this.activeSessionKey)) {
+      this.branchSessionTree.set(this.activeSessionKey, outgoing.state.messages.slice());
+    }
+    if (initialMessages && !this.sessionAgents.has(key)) {
+      this.branchSessionTree.set(key, initialMessages.slice());
+    }
     this.activeSessionKey = key;
-    this.agent.state.messages = messages.slice();
+    this.getOrCreateSessionAgent(key, initialMessages);
   }
 
   /**
-   * Synchronizes the active `pi-agent-core` transcript with `(project_id, branch_id)` and that
+   * Synchronizes the active `pi-agent-core` session with `(project_id, branch_id)` and that
    * branch's open conversation. When switching to a `what-if/*` branch for the first time, forks
    * main's open conversation so counterfactual reasoning inherits prior context without
-   * polluting `main`.
+   * polluting `main`. Any turn already running on the previous session keeps running in its own
+   * isolated `Agent`.
    */
   public syncSessionBranch(projectId: string, branchId: string): {
     sessionKey: string;
@@ -728,24 +861,21 @@ export class KeystavePiAgentRuntime {
     messageCount: number;
   } {
     const { key: nextKey, ref } = this.sessionFor(projectId, branchId);
-    // A running turn keeps its transcript; the next prompt syncs to the then-active branch.
-    if (nextKey === this.activeSessionKey || this.isBusy()) {
+    if (nextKey === this.activeSessionKey) {
       return {
         sessionKey: this.activeSessionKey,
-        conversationId: this.sessionRefs.get(this.activeSessionKey)?.conversationId ?? ref.conversationId,
+        conversationId: ref.conversationId,
         forkedFromMain: false,
-        messageCount: this.agent.state.messages.length,
+        messageCount: this.getSessionMessages(this.activeSessionKey).length,
       };
     }
 
-    // Save current branch transcript snapshot
-    this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
-
     let forkedFromMain = false;
-    let targetMessages = this.branchSessionTree.get(nextKey);
-    if (!targetMessages) {
+    const existingAgent = this.sessionAgents.get(nextKey);
+    let targetMessages = existingAgent ? undefined : this.branchSessionTree.get(nextKey);
+    if (!existingAgent && !targetMessages) {
       const mainKey = this.sessionFor(projectId, "main").key;
-      const mainMessages = this.branchSessionTree.get(mainKey);
+      const mainMessages = this.getCommittedMessages(mainKey);
       if (ref.branchId !== "main" && mainMessages && mainMessages.length > 0) {
         targetMessages = mainMessages.slice();
         forkedFromMain = true;
@@ -759,7 +889,7 @@ export class KeystavePiAgentRuntime {
       sessionKey: nextKey,
       conversationId: ref.conversationId,
       forkedFromMain,
-      messageCount: this.agent.state.messages.length,
+      messageCount: this.getSessionMessages(nextKey).length,
     };
   }
 
@@ -769,8 +899,26 @@ export class KeystavePiAgentRuntime {
    */
   public getActiveConversationTitle(projectId: string, branchId: string): string {
     const { key } = this.sessionFor(projectId, branchId);
-    const messages = (key === this.activeSessionKey ? this.agent.state.messages : this.branchSessionTree.get(key)) ?? [];
-    return this.conversationTitles.get(key) ?? this.listedTitles.get(key) ?? firstUserText(messages);
+    const messages = this.getSessionMessages(key);
+    return (
+      this.conversationTitles.get(key) ||
+      this.listedTitles.get(key) ||
+      firstUserText(messages) ||
+      this.runningTurns.get(key)?.initialUserText ||
+      ""
+    );
+  }
+
+  /** Title of a specific session key (used for background confirmation notifications). */
+  public getSessionTitleByKey(sessionKey: string): string {
+    const messages = this.getSessionMessages(sessionKey);
+    return (
+      this.conversationTitles.get(sessionKey) ||
+      this.listedTitles.get(sessionKey) ||
+      firstUserText(messages) ||
+      this.runningTurns.get(sessionKey)?.initialUserText ||
+      ""
+    );
   }
 
   /** The open conversation of `(projectId, branchId)`. */
@@ -778,12 +926,17 @@ export class KeystavePiAgentRuntime {
     return this.activeConversations.get(branchKeyOf(projectId, branchId)) ?? DEFAULT_CONVERSATION_ID;
   }
 
+  /** The currently active session key (`project::branch::conversation`). */
+  public getActiveSessionKey(): string {
+    return this.activeSessionKey;
+  }
+
   /**
    * Opens a new, empty conversation on `(projectId, branchId)` and makes it the one the next
-   * prompt goes to. It reaches the host with its first turn. Refused while a turn runs.
+   * prompt goes to. Any turn already running in another conversation keeps running in the
+   * background.
    */
   public startConversation(projectId: string, branchId: string, title?: string): string {
-    if (this.isBusy()) throw new Error("the assistant is still replying");
     const conversationId = newConversationId();
     this.activeConversations.set(branchKeyOf(projectId, branchId), conversationId);
     const { key } = this.sessionFor(projectId, branchId, conversationId);
@@ -796,21 +949,22 @@ export class KeystavePiAgentRuntime {
 
   /**
    * Opens a saved (or this run's) conversation of `(projectId, branchId)` and returns its
-   * messages without system messages. Refused while a turn runs.
+   * messages without system messages. Safe to call while another conversation is streaming in
+   * the background.
    */
   public async switchConversation(projectId: string, branchId: string, conversationId: string): Promise<AgentMessage[]> {
-    if (this.isBusy()) throw new Error("the assistant is still replying");
     this.activeConversations.set(branchKeyOf(projectId, branchId), conversationId);
     const { key } = this.sessionFor(projectId, branchId, conversationId);
     if (key !== this.activeSessionKey) {
-      this.activateSession(key, this.branchSessionTree.get(key) ?? this.systemBaseline());
+      this.activateSession(key, this.sessionAgents.has(key) ? undefined : (this.branchSessionTree.get(key) ?? this.systemBaseline()));
     }
     return this.restoreSession(projectId, branchId, conversationId);
   }
 
   /**
    * The conversations of `(projectId, branchId)`, newest first: the host's listing plus any of
-   * this run's that hold messages but are not saved yet (or when there is no store).
+   * this run's that hold messages or are currently answering (not saved yet, or when there is no
+   * store).
    */
   public async listConversations(projectId: string, branchId: string): Promise<PiConversationSummary[]> {
     const branch = branchId || "main";
@@ -824,11 +978,15 @@ export class KeystavePiAgentRuntime {
     const live: PiConversationSummary[] = [];
     for (const [key, ref] of this.sessionRefs) {
       if (ref.projectId !== projectId || ref.branchId !== branch || known.has(ref.conversationId)) continue;
-      const messages = (key === this.activeSessionKey ? this.agent.state.messages : this.branchSessionTree.get(key)) ?? [];
-      if (!messages.some((m) => m.role !== "system")) continue;
+      const messages = this.getSessionMessages(key);
+      if (!messages.some((m) => m.role !== "system") && !this.isSessionBusyKey(key)) continue;
       live.push({
         id: ref.conversationId,
-        title: this.conversationTitles.get(key) ?? firstUserText(messages),
+        title:
+          this.conversationTitles.get(key) ||
+          firstUserText(messages) ||
+          this.runningTurns.get(key)?.initialUserText ||
+          "",
         updatedAtMs: Date.now(),
       });
     }
@@ -844,18 +1002,20 @@ export class KeystavePiAgentRuntime {
 
   /**
    * Deletes a conversation of `(projectId, branchId)`. Deleting the open one leaves a new, empty
-   * conversation open. Refused while a turn runs.
+   * conversation open. Refused only while that specific conversation is actively replying.
    */
   public async deleteConversation(projectId: string, branchId: string, conversationId: string): Promise<void> {
-    if (this.isBusy()) throw new Error("the assistant is still replying");
     const { key } = this.sessionFor(projectId, branchId, conversationId);
+    if (this.isSessionBusyKey(key)) throw new Error("the assistant is still replying");
     await this.adapter.sessionStore?.remove?.(projectId, branchId || "main", conversationId);
     const wasActive = key === this.activeSessionKey;
+    this.sessionAgents.delete(key);
     this.branchSessionTree.delete(key);
     this.compactions.delete(key);
     this.conversationTitles.delete(key);
     this.listedTitles.delete(key);
     this.sessionRefs.delete(key);
+    this.sessionLoads.delete(key);
     // A later restore must not bring the deleted transcript back.
     this.promptedSessionKeys.add(key);
     if (wasActive) {
@@ -864,9 +1024,9 @@ export class KeystavePiAgentRuntime {
       const next = this.sessionFor(projectId, branchId, fresh).key;
       const baseline = this.systemBaseline();
       this.promptedSessionKeys.add(next);
-      this.branchSessionTree.set(next, baseline);
       this.activeSessionKey = next;
-      this.agent.state.messages = baseline.slice();
+      const freshAgent = this.getOrCreateSessionAgent(next, baseline);
+      this.branchSessionTree.set(next, freshAgent.state.messages.slice());
     }
   }
 
@@ -877,11 +1037,14 @@ export class KeystavePiAgentRuntime {
    */
   public async openLatestConversation(projectId: string, branchId: string): Promise<AgentMessage[]> {
     const branchKey = branchKeyOf(projectId, branchId);
-    if (!this.activeConversations.has(branchKey) && !this.isBusy()) {
+    const { key: defaultKey } = this.sessionFor(projectId, branchId);
+    if (!this.activeConversations.has(branchKey) && !this.isSessionBusyKey(defaultKey)) {
       const [latest] = await this.listConversations(projectId, branchId);
-      const { key } = this.sessionFor(projectId, branchId);
-      const untouched = !this.promptedSessionKeys.has(key) && !this.activeConversations.has(branchKey);
-      if (latest && untouched && !this.isBusy()) {
+      const untouched =
+        !this.promptedSessionKeys.has(defaultKey) &&
+        !this.activeConversations.has(branchKey) &&
+        !this.isSessionBusyKey(defaultKey);
+      if (latest && untouched) {
         return this.switchConversation(projectId, branchId, latest.id);
       }
     }
@@ -889,11 +1052,14 @@ export class KeystavePiAgentRuntime {
   }
 
   public resetCurrentBranchSession() {
-    this.agent.reset();
-    this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
-    this.compactions.delete(this.activeSessionKey);
-    this.promptedSessionKeys.add(this.activeSessionKey);
-    this.persistSession(this.activeSessionKey);
+    const key = this.activeSessionKey;
+    if (this.isSessionBusyKey(key)) throw new Error("the assistant is still replying");
+    const sessionAgent = this.getOrCreateSessionAgent(key);
+    sessionAgent.reset();
+    this.branchSessionTree.set(key, sessionAgent.state.messages.slice());
+    this.compactions.delete(key);
+    this.promptedSessionKeys.add(key);
+    this.persistSession(key);
   }
 
   /**
@@ -913,7 +1079,7 @@ export class KeystavePiAgentRuntime {
       }
       await load;
     }
-    const current = key === this.activeSessionKey ? this.agent.state.messages : (this.branchSessionTree.get(key) ?? []);
+    const current = this.getSessionMessages(key);
     return current.filter((m) => m.role !== "system");
   }
 
@@ -924,10 +1090,15 @@ export class KeystavePiAgentRuntime {
     } catch {
       // The adapter already reported it; carry on without the saved transcript.
     }
-    if (stored.length === 0 || this.promptedSessionKeys.has(key)) return;
-    const messages = [...this.systemBaseline(), ...stored];
+    const existingAgent = this.sessionAgents.get(key);
+    const streaming = Boolean(existingAgent?.state.isStreaming || this.runningTurns.get(key)?.streamingStarted);
+    if (stored.length === 0 || this.promptedSessionKeys.has(key) || streaming) return;
+    const baseline = existingAgent ? this.systemBaseline(existingAgent) : this.systemBaseline();
+    const messages = [...baseline, ...stored];
     this.branchSessionTree.set(key, messages);
-    if (key === this.activeSessionKey && !this.isBusy()) this.agent.state.messages = messages.slice();
+    if (existingAgent && !existingAgent.state.isStreaming && !this.runningTurns.get(key)?.streamingStarted) {
+      existingAgent.state.messages = messages.slice();
+    }
   }
 
   private persistSession(key: string) {
@@ -953,7 +1124,7 @@ export class KeystavePiAgentRuntime {
    * tool results, then swaps everything before a user turn for a summary (cached per session and
    * extended incrementally). The stored transcript is never changed, only the request.
    */
-  private async fitContext(messages: AgentMessage[], signal?: AbortSignal): Promise<AgentMessage[]> {
+  private async fitContext(sessionKey: string, messages: AgentMessage[], signal?: AbortSignal): Promise<AgentMessage[]> {
     const { budget, keepRecent } = contextBudget(this.contextWindow());
     if (estimateMessagesTokens(messages as any[]) <= budget) return messages;
     const trimmed = truncateOldToolResults(messages as any[]);
@@ -967,21 +1138,26 @@ export class KeystavePiAgentRuntime {
       const index = trimmed.findIndex((m) => m.role !== "system" && seen++ === count);
       return index < 0 ? trimmed.length : index;
     };
-    const key = this.activeSessionKey;
-    const cached = this.compactions.get(key);
+    const cached = this.compactions.get(sessionKey);
     if (cached && cached.covered >= nonSystemBefore(cut)) {
       // The cached summary already covers this far (or further): cut where it ends.
       return applySummary(trimmed, startOfNonSystem(cached.covered), cached.summary) as AgentMessage[];
     }
     const from = cached ? startOfNonSystem(cached.covered) : 0;
-    const summary = await this.requestSummary(cached?.summary, renderTranscriptForSummary(trimmed.slice(from, cut)), signal);
-    if (summary) this.compactions.set(key, { covered: nonSystemBefore(cut), summary });
+    const summary = await this.requestSummary(
+      sessionKey,
+      cached?.summary,
+      renderTranscriptForSummary(trimmed.slice(from, cut)),
+      signal,
+    );
+    if (summary) this.compactions.set(sessionKey, { covered: nonSystemBefore(cut), summary });
     else if (cached) cut = startOfNonSystem(cached.covered);
     return applySummary(trimmed, cut, summary ?? cached?.summary ?? null) as AgentMessage[];
   }
 
   /** One tool-less request to the configured provider; null when there is none or it fails. */
   private async requestSummary(
+    sessionKey: string,
     previous: string | undefined,
     transcript: string,
     signal?: AbortSignal,
@@ -991,8 +1167,9 @@ export class KeystavePiAgentRuntime {
     const stream = new AssistantMessageEventStream();
     const content = previous ? `Earlier summary:\n${previous}\n\nConversation since then:\n${transcript}` : transcript;
     await this.streamFromProvider(
+      sessionKey,
       api,
-      this.agent.state.model,
+      this.getOrCreateSessionAgent(sessionKey).state.model,
       { systemPrompt: SUMMARY_PROMPT, tools: [], messages: [{ role: "user", content }] },
       signal,
       stream,
@@ -1011,8 +1188,9 @@ export class KeystavePiAgentRuntime {
    * The leading system message (prompt + current tool declarations). A transcript without it would
    * reach the model with no prompt, so every fresh branch session starts from it.
    */
-  private systemBaseline(): AgentMessage[] {
-    const baseline = getCurrentSystemMessage(this.agent.state.messages);
+  private systemBaseline(agent?: Agent): AgentMessage[] {
+    const source = agent ?? this.sessionAgents.get(this.activeSessionKey) ?? this.sessionAgents.values().next().value;
+    const baseline = source ? getCurrentSystemMessage(source.state.messages) : undefined;
     return baseline ? [baseline] : [];
   }
 
@@ -1021,17 +1199,62 @@ export class KeystavePiAgentRuntime {
   }
 
   public subscribe(listener: (event: AgentEvent, signal: AbortSignal) => void | Promise<void>): () => void {
-    return this.agent.subscribe(listener);
+    this.externalListeners.add(listener);
+    return () => this.externalListeners.delete(listener);
   }
 
-  /** True while a prompt is running; `runPrompt` must not be called again until it settles. */
+  /** True while the given session key has a turn running. */
+  public isSessionBusyKey(sessionKey: string): boolean {
+    return this.runningTurns.has(sessionKey) || Boolean(this.sessionAgents.get(sessionKey)?.state.isStreaming);
+  }
+
+  /** True while `(projectId, branchId, conversationId)` has a turn running. */
+  public isSessionBusy(projectId: string, branchId: string, conversationId?: string): boolean {
+    const { key } = this.sessionFor(projectId, branchId, conversationId);
+    return this.isSessionBusyKey(key);
+  }
+
+  /** True while the currently open conversation has a turn running. */
   public isBusy(): boolean {
-    return this.agent.state.isStreaming;
+    return this.isSessionBusyKey(this.activeSessionKey);
+  }
+
+  /** True while any conversation across any project/branch has a turn running. */
+  public hasAnyRunningSession(): boolean {
+    if (this.runningTurns.size > 0) return true;
+    for (const sessionAgent of this.sessionAgents.values()) {
+      if (sessionAgent.state.isStreaming) return true;
+    }
+    return false;
+  }
+
+  /** All session keys currently executing a turn. */
+  public getBusySessionKeys(): string[] {
+    const keys = new Set<string>(this.runningTurns.keys());
+    for (const [key, sessionAgent] of this.sessionAgents) {
+      if (sessionAgent.state.isStreaming) keys.add(key);
+    }
+    return [...keys];
+  }
+
+  /** Conversation ids currently answering on `(projectId, branchId)`. */
+  public getBusyConversationIds(projectId: string, branchId: string): Set<string> {
+    const branch = branchId || "main";
+    const ids = new Set<string>();
+    for (const key of this.getBusySessionKeys()) {
+      const ref = this.sessionRefs.get(key);
+      if (ref && ref.projectId === projectId && ref.branchId === branch) {
+        ids.add(ref.conversationId);
+      }
+    }
+    return ids;
   }
 
   /**
-   * Runs a user prompt through `@earendil-works/pi-agent-core`'s `Agent.prompt()` loop,
-   * collecting tool execution traces, structured tool details, and the final assistant markdown.
+   * Runs a user prompt through `@earendil-works/pi-agent-core`'s `Agent.prompt()` loop on the
+   * target conversation's isolated `Agent`, collecting tool execution traces, structured tool
+   * details, and the final assistant markdown. Multiple distinct conversations can run
+   * concurrently; overlapping turns on the same conversation are refused.
    */
   public async runPrompt(
     userText: string,
@@ -1043,23 +1266,54 @@ export class KeystavePiAgentRuntime {
           onStreamingDelta?: PiStreamingDeltaListener;
           /** Asks the user about a gated tool call during this turn. */
           confirmToolCall?: PiConfirmHandler;
+          /** Explicit target session; defaults to the active conversation of the live branch. */
+          session?: { projectId: string; branchId: string; conversationId?: string };
         },
   ): Promise<PiTurnResult> {
+    const opts = typeof optionsOrCallback === "object" && optionsOrCallback !== null ? optionsOrCallback : undefined;
     const onStreamingDelta =
-      typeof optionsOrCallback === "function"
-        ? optionsOrCallback
-        : optionsOrCallback?.onStreamingDelta;
-    this.activeConfirm = typeof optionsOrCallback === "object" ? optionsOrCallback?.confirmToolCall : undefined;
-    if (typeof optionsOrCallback === "object" && optionsOrCallback !== null) {
-      if (optionsOrCallback.lang) this.lang = optionsOrCallback.lang;
-      if (optionsOrCallback.intentOverride) this.forceIntentOverride = optionsOrCallback.intentOverride;
+      typeof optionsOrCallback === "function" ? optionsOrCallback : opts?.onStreamingDelta;
+    const turnLang = opts?.lang ?? this.lang;
+    const turnIntent = opts?.intentOverride ?? this.forceIntentOverride;
+    if (opts?.lang) this.lang = opts.lang;
+    if (opts?.intentOverride) this.forceIntentOverride = opts.intentOverride;
+
+    let turnKey: string;
+    let turnRef: SessionRef;
+    if (opts?.session) {
+      const resolved = this.sessionFor(
+        opts.session.projectId,
+        opts.session.branchId || "main",
+        opts.session.conversationId,
+      );
+      turnKey = resolved.key;
+      turnRef = resolved.ref;
+    } else {
+      const ctx = this.adapter.getVaultContext();
+      this.syncSessionBranch(ctx.project_id, ctx.active_branch_id);
+      const resolved = this.sessionFor(ctx.project_id, ctx.active_branch_id);
+      turnKey = resolved.key;
+      turnRef = resolved.ref;
     }
 
-    const ctx = this.adapter.getVaultContext();
-    this.syncSessionBranch(ctx.project_id, ctx.active_branch_id);
-    await this.restoreSession(ctx.project_id, ctx.active_branch_id);
-    this.promptedSessionKeys.add(this.activeSessionKey);
+    if (this.isSessionBusyKey(turnKey)) {
+      throw new Error("the assistant is still replying");
+    }
 
+    const turnModelId = this.endpointConfig.modelId;
+    const turnState: RunningTurnState = {
+      lang: turnLang,
+      intentOverride: turnIntent,
+      confirm: opts?.confirmToolCall,
+      ref: turnRef,
+      initialUserText: userText.replace(/\s+/g, " ").trim(),
+      modelId: turnModelId,
+      streamingStarted: false,
+    };
+    this.runningTurns.set(turnKey, turnState);
+    this.notifyBusyChange();
+
+    const sessionAgent = this.getOrCreateSessionAgent(turnKey);
     const runStartMs = performance.now();
     const traces: PiToolTraceEntry[] = [];
     const toolDetails: Array<{ toolName: string; details: any }> = [];
@@ -1068,80 +1322,86 @@ export class KeystavePiAgentRuntime {
     let latestThinkingText = "";
     let latestErrorMessage = "";
     let latestProviderUsed: string = this.endpointConfig.provider;
-    let latestModelUsed: string = this.endpointConfig.modelId;
-
-    const unsubscribe = this.agent.subscribe((event: AgentEvent) => {
-      if (event.type === "tool_execution_start") {
-        toolStartMap.set(event.toolCallId, {
-          startMs: performance.now(),
-          args: event.args,
-        });
-      } else if (event.type === "tool_execution_end") {
-        const started = toolStartMap.get(event.toolCallId);
-        const durationMs = Math.max(
-          1,
-          Math.round(performance.now() - (started?.startMs ?? runStartMs)),
-        );
-        const detailsObj = event.result?.details ?? {};
-        const detailStr =
-          typeof detailsObj.traceDetail === "string"
-            ? detailsObj.traceDetail
-            : JSON.stringify(started?.args ?? {});
-        const resultStr =
-          typeof detailsObj.traceResult === "string"
-            ? detailsObj.traceResult
-            : event.result?.content?.[0]?.text ?? "ok";
-
-        traces.push({
-          toolCallId: event.toolCallId,
-          tool: event.toolName,
-          detail: detailStr,
-          result: resultStr,
-          durationMs,
-          detailsPayload: detailsObj,
-        });
-        toolDetails.push({
-          toolName: event.toolName,
-          details: detailsObj,
-        });
-        onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
-      } else if (event.type === "message_update" || event.type === "message_end") {
-        const msg = event.message as any;
-        if (msg?.role === "assistant" && Array.isArray(msg.content)) {
-          if (typeof msg.provider === "string") latestProviderUsed = msg.provider;
-          if (typeof msg.model === "string") latestModelUsed = msg.model;
-          const thinkingBlocks = msg.content
-            .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
-            .map((b: any) => b.thinking)
-            .join("\n");
-          if (thinkingBlocks) {
-            latestThinkingText = thinkingBlocks;
-          }
-          const textBlocks = msg.content
-            .filter((b: any) => b.type === "text" && typeof b.text === "string")
-            .map((b: any) => b.text)
-            .join("");
-          if (textBlocks) {
-            latestAssistantMarkdown = textBlocks;
-          }
-          if (event.type === "message_end" && (msg.stopReason === "error" || msg.stopReason === "aborted")) {
-            latestErrorMessage = msg.errorMessage || msg.stopReason;
-          }
-          if (textBlocks || thinkingBlocks) {
-            onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
-          }
-        }
-      }
-    });
+    let latestModelUsed: string = turnModelId;
+    let unsubscribe = () => {};
 
     try {
-      await this.agent.prompt(userText);
-      await this.agent.waitForIdle();
+      await this.restoreSession(turnRef.projectId, turnRef.branchId, turnRef.conversationId);
+      turnState.streamingStarted = true;
+      this.promptedSessionKeys.add(turnKey);
+
+      unsubscribe = sessionAgent.subscribe((event: AgentEvent) => {
+        if (event.type === "tool_execution_start") {
+          toolStartMap.set(event.toolCallId, {
+            startMs: performance.now(),
+            args: event.args,
+          });
+        } else if (event.type === "tool_execution_end") {
+          const started = toolStartMap.get(event.toolCallId);
+          const durationMs = Math.max(
+            1,
+            Math.round(performance.now() - (started?.startMs ?? runStartMs)),
+          );
+          const detailsObj = event.result?.details ?? {};
+          const detailStr =
+            typeof detailsObj.traceDetail === "string"
+              ? detailsObj.traceDetail
+              : JSON.stringify(started?.args ?? {});
+          const resultStr =
+            typeof detailsObj.traceResult === "string"
+              ? detailsObj.traceResult
+              : event.result?.content?.[0]?.text ?? "ok";
+
+          traces.push({
+            toolCallId: event.toolCallId,
+            tool: event.toolName,
+            detail: detailStr,
+            result: resultStr,
+            durationMs,
+            detailsPayload: detailsObj,
+          });
+          toolDetails.push({
+            toolName: event.toolName,
+            details: detailsObj,
+          });
+          onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
+        } else if (event.type === "message_update" || event.type === "message_end") {
+          const msg = event.message as any;
+          if (msg?.role === "assistant" && Array.isArray(msg.content)) {
+            if (typeof msg.provider === "string") latestProviderUsed = msg.provider;
+            if (typeof msg.model === "string") latestModelUsed = msg.model;
+            const thinkingBlocks = msg.content
+              .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
+              .map((b: any) => b.thinking)
+              .join("\n");
+            if (thinkingBlocks) {
+              latestThinkingText = thinkingBlocks;
+            }
+            const textBlocks = msg.content
+              .filter((b: any) => b.type === "text" && typeof b.text === "string")
+              .map((b: any) => b.text)
+              .join("");
+            if (textBlocks) {
+              latestAssistantMarkdown = textBlocks;
+            }
+            if (event.type === "message_end" && (msg.stopReason === "error" || msg.stopReason === "aborted")) {
+              latestErrorMessage = msg.errorMessage || msg.stopReason;
+            }
+            if (textBlocks || thinkingBlocks) {
+              onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
+            }
+          }
+        }
+      });
+
+      await sessionAgent.prompt(userText);
+      await sessionAgent.waitForIdle();
     } finally {
       unsubscribe();
-      this.activeConfirm = undefined;
-      this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
-      this.persistSession(this.activeSessionKey);
+      this.runningTurns.delete(turnKey);
+      this.branchSessionTree.set(turnKey, sessionAgent.state.messages.slice());
+      this.persistSession(turnKey);
+      this.notifyBusyChange();
     }
 
     const totalDurationMs = Math.max(1, Math.round(performance.now() - runStartMs));
@@ -1152,8 +1412,8 @@ export class KeystavePiAgentRuntime {
       traces,
       totalDurationMs,
       toolDetails,
-      sessionBranchKey: this.activeSessionKey,
-      messageCount: this.agent.state.messages.length,
+      sessionBranchKey: turnKey,
+      messageCount: sessionAgent.state.messages.length,
       providerUsed: latestProviderUsed,
       modelUsed: latestModelUsed,
       errorMessage: latestErrorMessage || undefined,
@@ -1162,7 +1422,7 @@ export class KeystavePiAgentRuntime {
 
   // ── 5 TypeBox-Validated Keystave Bi-Temporal Tools ──
 
-  private buildKeystaveTools(): AgentTool<any, any>[] {
+  private buildKeystaveTools(sessionKey: string): AgentTool<any, any>[] {
     const recallTool: AgentTool<typeof RecallParamsSchema, any> = {
       name: "keystave_recall",
       label: "Keystave Bi-Temporal Context Recall",
@@ -1173,8 +1433,8 @@ export class KeystavePiAgentRuntime {
         _toolCallId: string,
         params: Static<typeof RecallParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
-        if (this.adapter.callTool) return hostRecall(this.hostDeps(), params);
-        const vctx = this.adapter.getVaultContext();
+        if (this.adapter.callTool) return hostRecall(this.hostDeps(sessionKey), params);
+        const vctx = this.sessionVaultContext(sessionKey);
         const seedId = params.seed_node_id ? cleanId(params.seed_node_id) : vctx.focused_node_id;
         const entityFilter = params.entity?.replace(/^@/, "") || vctx.highlighted_entity;
         const asOfTime = params.as_of_time || vctx.scrubber_timestamp;
@@ -1236,14 +1496,16 @@ export class KeystavePiAgentRuntime {
         _toolCallId: string,
         params: Static<typeof UpsertParamsSchema>,
       ): Promise<AgentToolResult<any>> => {
-        const onWhatIf = (this.adapter.getVaultContext().active_branch_id || "main") !== "main";
+        const onWhatIf = (this.sessionVaultContext(sessionKey).active_branch_id || "main") !== "main";
         if (params.nodes?.length || (onWhatIf && this.adapter.upsertWhatIfNode)) {
           const nodes = params.nodes?.length
             ? params.nodes
             : [{ kind: "claim", content: String(params.raw_text ?? "") }];
-          return hostUpsert(this.hostDeps(), { ...params, nodes });
+          return hostUpsert(this.hostDeps(sessionKey), { ...params, nodes });
         }
         if (!params.raw_text) throw new Error("Pass nodes, or raw_text for a plain-language note.");
+        this.assertHostProjectMatch(sessionKey, "keystave_upsert");
+        this.assertHostBranchMatch(sessionKey, "keystave_upsert");
         const res = await this.adapter.executeUpsert(params.raw_text, params.case_id);
         const nodeId = res.node_id ? cleanId(res.node_id) : undefined;
         const details = {
@@ -1281,9 +1543,11 @@ export class KeystavePiAgentRuntime {
       ): Promise<AgentToolResult<any>> => {
         if (params.apply) {
           if (!this.adapter.callTool) throw new Error("Falsifying needs the desktop host.");
-          return hostInvalidate(this.hostDeps(), params);
+          this.assertHostProjectMatch(sessionKey, "keystave_invalidate");
+          this.assertHostBranchMatch(sessionKey, "keystave_invalidate");
+          return hostInvalidate(this.hostDeps(sessionKey), params);
         }
-        const vctx = this.adapter.getVaultContext();
+        const vctx = this.sessionVaultContext(sessionKey);
         const falsified = vctx.nodes.filter((n) => n.status === "falsified");
         const stale = vctx.nodes.filter((n) => n.status === "stale");
         const negEdges = vctx.edges.filter(
@@ -1329,6 +1593,7 @@ export class KeystavePiAgentRuntime {
       ): Promise<AgentToolResult<any>> => {
         const cleanSlug = params.branch_slug.replace(/^what-if\//, "");
         if (params.auto_execute && this.adapter.executeWhatIfBranch) {
+          this.assertHostProjectMatch(sessionKey, "keystave_branch_what_if");
           await this.adapter.executeWhatIfBranch({
             branch_slug: cleanSlug,
             pivot_node_id: params.pivot_node_id,
@@ -1336,7 +1601,6 @@ export class KeystavePiAgentRuntime {
             hypothesis: params.hypothesis,
             decision_content: params.decision_content,
           });
-          // The session moves to the new branch at the next prompt, never mid-turn.
         }
         const details = {
           kind: "what_if_proposal",
@@ -1374,6 +1638,7 @@ export class KeystavePiAgentRuntime {
         let committed = false;
         let committedId: string | null = null;
         if (params.commit_immediately && this.adapter.executeDistillPrinciple) {
+          this.assertHostProjectMatch(sessionKey, "keystave_distill_principle");
           const res = await this.adapter.executeDistillPrinciple({
             title: params.title,
             content: params.content,
@@ -1407,30 +1672,52 @@ export class KeystavePiAgentRuntime {
       },
     };
 
-    const hostTools = this.adapter.callTool ? buildHostDocumentTools(this.hostDeps()) : [];
+    const hostTools = this.adapter.callTool ? buildHostDocumentTools(this.hostDeps(sessionKey)) : [];
     const { navigate, runCommand } = this.adapter;
     const userActionTools =
       navigate && runCommand
         ? buildUserActionTools({
-            navigate,
-            runCommand,
-            activeBranch: () => this.adapter.getVaultContext().active_branch_id || "main",
+            navigate: async (action, value) => {
+              this.assertHostProjectMatch(sessionKey, `navigate:${action}`);
+              if (action === "switch_branch" && sessionKey !== this.activeSessionKey) {
+                throw new Error(
+                  "Background conversation cannot switch the active branch while another conversation is open.",
+                );
+              }
+              await navigate(action, value);
+            },
+            runCommand: async (command, payload) => {
+              this.assertHostProjectMatch(sessionKey, command);
+              await runCommand(command, payload);
+            },
+            activeBranch: () => this.sessionVaultContext(sessionKey).active_branch_id || "main",
           })
         : [];
     return [recallTool, upsertTool, invalidateTool, whatIfTool, distillTool, ...hostTools, ...userActionTools];
   }
 
-  private hostDeps(): HostToolDeps {
+  private hostDeps(sessionKey: string): HostToolDeps {
     return {
-      callTool: this.adapter.callTool!,
-      upsertWhatIfNode: this.adapter.upsertWhatIfNode,
-      getVaultContext: () => this.adapter.getVaultContext(),
+      callTool: async (tool, args) => {
+        this.assertHostProjectMatch(sessionKey, tool);
+        if (tool === "keystave_edit_document") {
+          this.assertHostBranchMatch(sessionKey, tool);
+        }
+        return this.adapter.callTool!(tool, args);
+      },
+      upsertWhatIfNode: this.adapter.upsertWhatIfNode
+        ? async (step) => {
+            this.assertHostProjectMatch(sessionKey, "upsert_what_if_node");
+            await this.adapter.upsertWhatIfNode!(step);
+          }
+        : undefined,
+      getVaultContext: () => this.sessionVaultContext(sessionKey),
     };
   }
 
   // ── Pi Stream Function: Live Ollama/OpenAI/Anthropic Tool Calling + Embedded Bi-Temporal Engine ──
 
-  private streamResponse(model: any, transcript: any, options: any): AssistantMessageEventStream {
+  private streamResponse(sessionKey: string, model: any, transcript: any, options: any): AssistantMessageEventStream {
     const stream = new AssistantMessageEventStream();
     const api = this.resolveProviderApi();
     const context = toProviderContext(transcript);
@@ -1439,13 +1726,13 @@ export class KeystavePiAgentRuntime {
       if (api) {
         const withCanvas = {
           ...context,
-          systemPrompt: `${context.systemPrompt}\n\n${describeCanvasContext(this.adapter.getVaultContext())}\n${describePermission(this.permission)}`,
+          systemPrompt: `${context.systemPrompt}\n\n${describeCanvasContext(this.sessionVaultContext(sessionKey))}\n${describePermission(this.permission)}`,
         };
-        await this.streamFromProvider(api, model, withCanvas, options?.signal, stream);
+        await this.streamFromProvider(sessionKey, api, model, withCanvas, options?.signal, stream);
         return;
       }
       try {
-        await this.runEmbeddedBiTemporalStream(model, context, stream);
+        await this.runEmbeddedBiTemporalStream(sessionKey, model, context, stream);
       } catch (err) {
         const errorMsg: any = {
           role: "assistant",
@@ -1486,23 +1773,27 @@ export class KeystavePiAgentRuntime {
    * aborts (the relay then drops the connection), or at the host relay's limits.
    */
   private async streamFromProvider(
+    sessionKey: string,
     api: PiLlmApi,
     model: any,
     context: any,
     signal: AbortSignal | undefined,
     stream: AssistantMessageEventStream,
   ): Promise<void> {
+    const modelId = this.runningTurns.get(sessionKey)?.modelId || this.endpointConfig.modelId;
     const builder = new AssistantStreamBuilder(stream, {
       api: model?.api ?? "keystave-pi",
       provider: this.endpointConfig.provider,
-      model: this.endpointConfig.modelId,
+      model: modelId,
     });
     let attempt = 1;
     // Only a failure before anything streamed is retried: a repeat would duplicate shown output.
     builder.retryEarlyFailure = (message) =>
       attempt <= this.retryDelaysMs.length && isTransientProviderError(message);
     const body =
-      api === "anthropic_messages" ? this.buildAnthropicRequest(context) : this.buildOpenAiChatRequest(context);
+      api === "anthropic_messages"
+        ? this.buildAnthropicRequest(context, modelId)
+        : this.buildOpenAiChatRequest(context, modelId);
     for (; ; attempt++) {
       await this.sendProviderRequest(api, body, builder, signal);
       if (builder.takeHeldFailure() === null) return;
@@ -1546,7 +1837,7 @@ export class KeystavePiAgentRuntime {
     }
   }
 
-  private buildOpenAiChatRequest(context: any): Record<string, unknown> {
+  private buildOpenAiChatRequest(context: any, modelId = this.endpointConfig.modelId): Record<string, unknown> {
     const tools =
       Array.isArray(context.tools) && context.tools.length > 0
         ? context.tools.map((t: any) => ({
@@ -1613,10 +1904,10 @@ export class KeystavePiAgentRuntime {
       }
     }
 
-    return { model: this.endpointConfig.modelId, messages, tools, stream: true };
+    return { model: modelId, messages, tools, stream: true };
   }
 
-  private buildAnthropicRequest(context: any): Record<string, unknown> {
+  private buildAnthropicRequest(context: any, modelId = this.endpointConfig.modelId): Record<string, unknown> {
     const tools =
       Array.isArray(context.tools) && context.tools.length > 0
         ? context.tools.map((t: any) => ({
@@ -1665,7 +1956,7 @@ export class KeystavePiAgentRuntime {
     }
 
     return {
-      model: this.endpointConfig.modelId,
+      model: modelId,
       max_tokens: 4096,
       system: context.systemPrompt,
       messages,
@@ -1679,10 +1970,15 @@ export class KeystavePiAgentRuntime {
    * Tool Call -> Tool Execution -> Tool Result -> Assistant Synthesis loop.
    */
   private async runEmbeddedBiTemporalStream(
+    sessionKey: string,
     model: any,
     context: any,
     stream: AssistantMessageEventStream,
   ): Promise<void> {
+    const turn = this.runningTurns.get(sessionKey);
+    const turnLang = turn?.lang ?? this.lang;
+    const turnIntent = turn?.intentOverride ?? this.forceIntentOverride;
+    const turnModelId = turn?.modelId || this.endpointConfig.modelId || "pi-bitemporal-local";
     const messages: any[] = context.messages ?? [];
     const lastMsg = messages[messages.length - 1];
 
@@ -1695,13 +1991,13 @@ export class KeystavePiAgentRuntime {
             ? lastMsg.content.map((c: any) => c.text ?? "").join(" ")
             : "";
 
-      const plannedToolCalls = this.planToolCallsForUserPrompt(userText.trim());
+      const plannedToolCalls = this.planToolCallsForUserPrompt(sessionKey, userText.trim(), turnLang, turnIntent);
       const toolCallMsg: any = {
         role: "assistant",
         content: plannedToolCalls,
         api: model?.api ?? "keystave-pi",
         provider: "embedded-pi",
-        model: this.endpointConfig.modelId || "pi-bitemporal-local",
+        model: turnModelId,
         usage: EMPTY_USAGE,
         stopReason: "toolUse",
         timestamp: Date.now(),
@@ -1744,14 +2040,14 @@ export class KeystavePiAgentRuntime {
       }
     }
 
-    const vctx = this.adapter.getVaultContext();
+    const vctx = this.sessionVaultContext(sessionKey);
     const toolNames = toolResultMsgs.map((m) => m.toolName || "keystave_recall").join(" → ");
     const thinkingSummary =
-      this.lang === "en"
+      turnLang === "en"
         ? `Bi-Temporal Graph Recall & Causal Planning [${vctx.project_id} / ${vctx.active_branch_id}] | Tools: ${toolNames} | Scanned ${vctx.nodes.length} causal nodes & ${vctx.edges.length} polarized edges.`
         : `双时态图谱检索与因果规划 [${vctx.project_id} / ${vctx.active_branch_id}] | 工具链: ${toolNames} | 穿透扫描 ${vctx.nodes.length} 个因果节点与 ${vctx.edges.length} 条极性边。`;
 
-    const synthesizedText = this.synthesizeGroundedMarkdown(userText.trim(), toolResultMsgs);
+    const synthesizedText = this.synthesizeGroundedMarkdown(sessionKey, userText.trim(), toolResultMsgs, turnLang);
     const finalMsg: any = {
       role: "assistant",
       content: [
@@ -1760,7 +2056,7 @@ export class KeystavePiAgentRuntime {
       ],
       api: model?.api ?? "keystave-pi",
       provider: "embedded-pi",
-      model: this.endpointConfig.modelId || "pi-bitemporal-local",
+      model: turnModelId,
       usage: EMPTY_USAGE,
       stopReason: "stop",
       timestamp: Date.now(),
@@ -1784,8 +2080,13 @@ export class KeystavePiAgentRuntime {
     stream.end(finalMsg);
   }
 
-  private planToolCallsForUserPrompt(rawText: string): ToolCall[] {
-    const vctx = this.adapter.getVaultContext();
+  private planToolCallsForUserPrompt(
+    sessionKey: string,
+    rawText: string,
+    turnLang: "zh" | "en",
+    turnIntent: "auto" | "ask" | "weave",
+  ): ToolCall[] {
+    const vctx = this.sessionVaultContext(sessionKey);
     const lower = rawText.toLowerCase();
     const callId = () => `pi-tc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -1806,8 +2107,8 @@ export class KeystavePiAgentRuntime {
 
     const shouldWeave =
       isExplicitWeave ||
-      (this.forceIntentOverride === "weave" && !rawText.startsWith("/")) ||
-      (this.forceIntentOverride === "auto" &&
+      (turnIntent === "weave" && !rawText.startsWith("/")) ||
+      (turnIntent === "auto" &&
         !rawText.startsWith("/") &&
         !looksLikeQuestion &&
         hasTemporalOrCausalMarker);
@@ -1872,7 +2173,7 @@ export class KeystavePiAgentRuntime {
       const decisions = vctx.nodes.filter((n) => n.class === "decision");
       const pivot = focusNode ?? staleNodes[0] ?? decisions[0] ?? vctx.nodes[0];
       const pivotId = pivot ? `#${cleanId(pivot.node_id)}` : "";
-      const isZh = this.lang === "zh";
+      const isZh = turnLang === "zh";
       const pid = vctx.project_id;
       const slug =
         pid === "three-body-crisis"
@@ -1958,7 +2259,7 @@ export class KeystavePiAgentRuntime {
       if (sources.length === 0 && vctx.nodes[0]) {
         sources.push(cleanId(vctx.nodes[0].node_id));
       }
-      const isZh = this.lang === "zh";
+      const isZh = turnLang === "zh";
       const pid = vctx.project_id;
       const draftTitle =
         pid === "three-body-crisis"
@@ -2044,9 +2345,14 @@ export class KeystavePiAgentRuntime {
     ];
   }
 
-  private synthesizeGroundedMarkdown(userText: string, toolResultMsgs: any[]): string {
-    const vctx = this.adapter.getVaultContext();
-    const isZh = this.lang === "zh";
+  private synthesizeGroundedMarkdown(
+    sessionKey: string,
+    userText: string,
+    toolResultMsgs: any[],
+    turnLang: "zh" | "en",
+  ): string {
+    const vctx = this.sessionVaultContext(sessionKey);
+    const isZh = turnLang === "zh";
     const lower = userText.toLowerCase();
 
     // Check if a dynamic plugin tool ran

@@ -11,6 +11,7 @@ import {
   formatNodeIdHoverTooltip,
   getAgentComposerInput,
   nowTimeHHMMSS,
+  showToast,
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
@@ -52,38 +53,107 @@ import {
 
 let agentLoadedProjectId = "";
 let agentLoadedBranchId = "main";
-/** This run's feed of each conversation of the loaded project (cards and follow-ups included). */
-const branchFeeds = new Map<string, AgentChatMessage[]>();
-const feedKey = (branchId: string, conversationId: string) => `${branchId}::${conversationId}`;
+/** This run's live feed of each conversation across projects/branches, keyed `project::branch::conversation`. */
+const sessionFeeds = new Map<string, AgentChatMessage[]>();
+
+export const agentSessionFeedKey = (projectId: string, branchId: string, conversationId: string) =>
+  `${projectId}::${branchId || "main"}::${conversationId}`;
+
+export function getActiveAgentSessionKey(): string {
+  const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
+  const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
+  const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId);
+  return agentSessionFeedKey(projectId, branchId, conversationId);
+}
+
+function ensureSessionFeedBinding(key: string): AgentChatMessage[] {
+  if (key === getActiveAgentSessionKey()) {
+    sessionFeeds.set(key, wb.agentChatHistory);
+    return wb.agentChatHistory;
+  }
+  let feed = sessionFeeds.get(key);
+  if (!feed) {
+    feed = [];
+    sessionFeeds.set(key, feed);
+  }
+  return feed;
+}
 
 type TranscriptMessages = Parameters<typeof buildFeedFromTranscript>[0];
 
 /** Keeps the open conversation's feed for when the user comes back to it in this run. */
 export function stashAgentConversationFeed() {
+  if (!agentLoadedProjectId) return;
   const conversation = piAgentRuntime.getActiveConversationId(agentLoadedProjectId, agentLoadedBranchId);
-  branchFeeds.set(feedKey(agentLoadedBranchId, conversation), wb.agentChatHistory);
+  sessionFeeds.set(agentSessionFeedKey(agentLoadedProjectId, agentLoadedBranchId, conversation), wb.agentChatHistory);
 }
 
-/** Shows a conversation just opened: this run's feed of it, else one rebuilt from its transcript. */
+/** Binds a brand-new empty feed to `conversationId` and displays it. */
+export function openFreshAgentConversationFeed(conversationId: string) {
+  const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
+  const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
+  const fresh: AgentChatMessage[] = [];
+  sessionFeeds.set(agentSessionFeedKey(projectId, branchId, conversationId), fresh);
+  wb.agentChatHistory = fresh;
+  bumpAgentFeed();
+  renderAgentChatFeed(true);
+}
+
+/** Shows a conversation just opened: this run's live feed of it, else one rebuilt from its transcript. */
 export function showAgentConversationFeed(conversationId: string, transcript: unknown[]) {
-  const earlier = branchFeeds.get(feedKey(agentLoadedBranchId, conversationId));
-  wb.agentChatHistory = earlier ?? buildFeedFromTranscript(transcript as TranscriptMessages);
+  const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
+  const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
+  const key = agentSessionFeedKey(projectId, branchId, conversationId);
+  const earlier = sessionFeeds.get(key);
+  const reuseLive =
+    earlier && (earlier.length > 0 || piAgentRuntime.isSessionBusy(projectId, branchId, conversationId));
+  const nextFeed = reuseLive ? earlier : buildFeedFromTranscript(transcript as TranscriptMessages);
+  sessionFeeds.set(key, nextFeed);
+  wb.agentChatHistory = nextFeed;
   bumpAgentFeed();
   renderAgentChatFeed(true);
 }
 
 export function forgetAgentConversationFeed(conversationId: string) {
-  branchFeeds.delete(feedKey(agentLoadedBranchId, conversationId));
+  const projectId = agentLoadedProjectId || wb.SNAP?.active_project_id || "default";
+  const branchId = agentLoadedBranchId || wb.SNAP?.active_branch_id || "main";
+  sessionFeeds.delete(agentSessionFeedKey(projectId, branchId, conversationId));
 }
 
-export function pushAgentMessage(msg: Omit<AgentChatMessage, "id" | "timestamp"> & { id?: string }) {
-  wb.agentChatHistory.push({
+export function findAgentMessageInSession(
+  sessionKey: string,
+  id: string | undefined,
+): AgentChatMessage | undefined {
+  if (!id) return undefined;
+  const feed = sessionKey === getActiveAgentSessionKey() ? wb.agentChatHistory : sessionFeeds.get(sessionKey);
+  return feed?.find((m) => m.id === id);
+}
+
+export function pushAgentMessage(
+  msg: Omit<AgentChatMessage, "id" | "timestamp"> & { id?: string },
+  targetSessionKey?: string,
+) {
+  const activeKey = getActiveAgentSessionKey();
+  const key = targetSessionKey ?? activeKey;
+  const feed = ensureSessionFeedBinding(key);
+  feed.push({
     id: msg.id ?? `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     timestamp: nowTimeHHMMSS(),
     ...msg,
   } as AgentChatMessage);
-  bumpAgentFeed();
-  renderAgentChatFeed(true);
+  if (!targetSessionKey || key === activeKey) {
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+  }
+}
+
+export function resetAgentSessionFeedsForTest() {
+  agentLoadedProjectId = "";
+  agentLoadedBranchId = "main";
+  sessionFeeds.clear();
+  pendingConfirms.clear();
+  pendingStreamPatches.clear();
+  conversationBarSignature = "";
 }
 
 export function syncAgentUnreadBadge() {
@@ -100,43 +170,62 @@ export function syncAgentProjectScope() {
   if (!wb.SNAP) return;
   const activeBranch = wb.SNAP.active_branch_id || "main";
   if (agentLoadedProjectId !== wb.SNAP.active_project_id) {
+    // Preserve the previous project's live feed so background turns finish into it intact.
+    stashAgentConversationFeed();
     agentLoadedProjectId = wb.SNAP.active_project_id;
     agentLoadedBranchId = activeBranch;
-    wb.agentChatHistory = [];
     wb.agentPinnedContext = [];
     wb.agentDismissedContext.clear();
     wb.agentLockedNodeId = null;
-    branchFeeds.clear();
-    piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
+    const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
+    const key = agentSessionFeedKey(wb.SNAP.active_project_id, activeBranch, session.conversationId);
+    const existing = sessionFeeds.get(key);
+    if (existing) {
+      wb.agentChatHistory = existing;
+    } else {
+      const fresh: AgentChatMessage[] = [];
+      sessionFeeds.set(key, fresh);
+      wb.agentChatHistory = fresh;
+    }
     bumpAgentFeed();
-    void restoreAgentFeed(wb.SNAP.active_project_id, activeBranch);
+    if (!existing || existing.length === 0) {
+      void restoreAgentFeed(wb.SNAP.active_project_id, activeBranch);
+    }
   } else if (agentLoadedBranchId !== activeBranch) {
-    // A running turn finishes in its own branch's feed; the switch lands right after it.
-    if (piAgentRuntime.isBusy()) return;
     const from = agentLoadedBranchId;
     stashAgentConversationFeed();
     agentLoadedBranchId = activeBranch;
     const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     const notice = branchSwitchNotice(from, activeBranch, session.forkedFromMain);
-    const earlier = branchFeeds.get(feedKey(activeBranch, session.conversationId));
-    wb.agentChatHistory = [...(earlier ?? []), notice];
+    const key = agentSessionFeedKey(wb.SNAP.active_project_id, activeBranch, session.conversationId);
+    const earlier = sessionFeeds.get(key);
+    const nextFeed = [...(earlier ?? []), notice];
+    sessionFeeds.set(key, nextFeed);
+    wb.agentChatHistory = nextFeed;
     bumpAgentFeed();
-    if (!earlier) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, notice.id);
+    if (!earlier) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, session.conversationId, notice.id);
   }
 }
 
 /** A branch first opened in this run shows its conversation (saved, or forked from main) above the notice. */
-async function restoreBranchFeed(projectId: string, branchId: string, noticeId: string) {
-  const transcript = await piAgentRuntime.restoreSession(projectId, branchId);
-  const untouched = wb.agentChatHistory.length === 1 && wb.agentChatHistory[0].id === noticeId;
-  if (agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId || !untouched) return;
-  if (transcript.length === 0) return;
-  wb.agentChatHistory = [
-    ...buildFeedFromTranscript(transcript as TranscriptMessages),
-    ...wb.agentChatHistory,
-  ];
-  bumpAgentFeed();
-  renderAgentChatFeed(true);
+async function restoreBranchFeed(
+  projectId: string,
+  branchId: string,
+  conversationId: string,
+  noticeId: string,
+) {
+  const transcript = await piAgentRuntime.restoreSession(projectId, branchId, conversationId);
+  const key = agentSessionFeedKey(projectId, branchId, conversationId);
+  const targetFeed = sessionFeeds.get(key);
+  const untouched = targetFeed && targetFeed.length === 1 && targetFeed[0].id === noticeId;
+  if (!untouched || transcript.length === 0) return;
+  const merged = [...buildFeedFromTranscript(transcript as TranscriptMessages), ...targetFeed];
+  sessionFeeds.set(key, merged);
+  if (getActiveAgentSessionKey() === key) {
+    wb.agentChatHistory = merged;
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+  }
 }
 
 /**
@@ -145,8 +234,14 @@ async function restoreBranchFeed(projectId: string, branchId: string, noticeId: 
  */
 async function restoreAgentFeed(projectId: string, branchId: string) {
   const transcript = await piAgentRuntime.openLatestConversation(projectId, branchId);
-  if (agentLoadedProjectId !== projectId || wb.agentChatHistory.length > 0 || transcript.length === 0) return;
-  wb.agentChatHistory = buildFeedFromTranscript(transcript as TranscriptMessages);
+  if (agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId) return;
+  const convId = piAgentRuntime.getActiveConversationId(projectId, branchId);
+  const key = agentSessionFeedKey(projectId, branchId, convId);
+  const existing = sessionFeeds.get(key);
+  if ((existing && existing.length > 0) || wb.agentChatHistory.length > 0 || transcript.length === 0) return;
+  const restored = buildFeedFromTranscript(transcript as TranscriptMessages);
+  sessionFeeds.set(key, restored);
+  wb.agentChatHistory = restored;
   bumpAgentFeed();
   renderAgentChatFeed(true);
 }
@@ -595,15 +690,26 @@ let lastRenderedFeed: { firstId: string | undefined; length: number } = { firstI
 
 /** Names the open conversation in `#agent-conversation-bar` (`agent.newConversation` until it has a title). */
 export function renderAgentConversationBar() {
+  if (typeof document === "undefined") return;
   const titleEl = document.getElementById("agent-conversation-title");
   if (!titleEl || !wb.SNAP) return;
   const branch = wb.SNAP.active_branch_id || "main";
   const title = piAgentRuntime.getActiveConversationTitle(wb.SNAP.active_project_id, branch) || t("agent.newConversation");
-  const sig = `${wb.currentLang}|${title}`;
+  const activeKey = getActiveAgentSessionKey();
+  const bgBusyCount = piAgentRuntime.getBusySessionKeys().filter((k) => k !== activeKey).length;
+  const bgConfirmCount = getBackgroundPendingConfirmCount(activeKey);
+  const sig = `${wb.currentLang}|${title}|${bgBusyCount}|${bgConfirmCount}`;
   if (sig === conversationBarSignature) return;
   conversationBarSignature = sig;
   titleEl.textContent = title;
-  titleEl.closest("button")?.setAttribute("title", `${t("agent.conversations")}: ${title}`);
+  const btn = titleEl.closest("button");
+  if (btn) {
+    const suffix =
+      bgBusyCount > 0 ? ` (${tf("agent.backgroundRunning", { n: bgBusyCount })})` : "";
+    btn.setAttribute("title", `${t("agent.conversations")}: ${title}${suffix}`);
+    btn.setAttribute("data-bg-busy", bgBusyCount > 0 ? "true" : "false");
+    btn.setAttribute("data-bg-confirm", bgConfirmCount > 0 ? "true" : "false");
+  }
 }
 
 export function renderAgentChatFeed(force = false) {
@@ -784,35 +890,95 @@ function renderConfirmCard(msgId: string, card: AgentConfirmCard): string {
     </div>`;
 }
 
-const pendingConfirms = new Map<string, (approved: boolean) => void>();
+interface PendingConfirmEntry {
+  resolve: (approved: boolean) => void;
+  sessionKey: string;
+  messageId: string;
+}
 
-/** Shows an approval card in the streaming message and resolves with the user's decision. */
+const pendingConfirms = new Map<string, PendingConfirmEntry>();
+const confirmStateListeners = new Set<() => void>();
+
+export function onAgentConfirmStateChange(listener: () => void): () => void {
+  confirmStateListeners.add(listener);
+  return () => confirmStateListeners.delete(listener);
+}
+
+function notifyConfirmStateChange() {
+  renderAgentConversationBar();
+  for (const listener of confirmStateListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function getPendingConfirmationConversationIds(projectId: string, branchId: string): Set<string> {
+  const prefix = `${projectId}::${branchId || "main"}::`;
+  const ids = new Set<string>();
+  for (const entry of pendingConfirms.values()) {
+    if (entry.sessionKey.startsWith(prefix)) {
+      ids.add(entry.sessionKey.slice(prefix.length));
+    }
+  }
+  return ids;
+}
+
+function getBackgroundPendingConfirmCount(activeKey: string): number {
+  const sessions = new Set<string>();
+  for (const entry of pendingConfirms.values()) {
+    if (entry.sessionKey !== activeKey) sessions.add(entry.sessionKey);
+  }
+  return sessions.size;
+}
+
+/** Shows an approval card in the streaming message (even if running in the background) and resolves with the user's decision. */
 export function askAgentConfirmation(
   messageId: string,
   card: Omit<AgentConfirmCard, "id" | "state">,
+  targetSessionKey?: string,
 ): Promise<boolean> {
-  const msg = wb.agentChatHistory.find((m) => m.id === messageId);
+  const activeKey = getActiveAgentSessionKey();
+  const key = targetSessionKey ?? activeKey;
+  const msg = findAgentMessageInSession(key, messageId);
   if (!msg) return Promise.resolve(false);
   const id = `confirm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  patchStreamingAgentMessage(messageId, {
-    confirmations: [...(msg.confirmations ?? []), { ...card, id, state: "pending" }],
+  patchStreamingAgentMessage(
+    messageId,
+    { confirmations: [...(msg.confirmations ?? []), { ...card, id, state: "pending" }] },
+    key,
+  );
+  if (key !== activeKey) {
+    const title = piAgentRuntime.getSessionTitleByKey(key) || t("agent.conversationUntitled");
+    showToast(tf("agent.backgroundConfirmNeeded", { title }), "AGENT");
+  }
+  return new Promise((resolve) => {
+    pendingConfirms.set(id, { resolve, sessionKey: key, messageId });
+    notifyConfirmStateChange();
   });
-  return new Promise((resolve) => pendingConfirms.set(id, resolve));
 }
 
 export function answerAgentConfirmation(messageId: string, confirmId: string, approved: boolean) {
-  const resolve = pendingConfirms.get(confirmId);
-  if (!resolve) return;
+  const entry = pendingConfirms.get(confirmId);
+  if (!entry) return;
   pendingConfirms.delete(confirmId);
-  const msg = wb.agentChatHistory.find((m) => m.id === messageId);
+  const targetMsgId = entry.messageId || messageId;
+  const msg = findAgentMessageInSession(entry.sessionKey, targetMsgId);
   if (msg) {
-    patchStreamingAgentMessage(messageId, {
-      confirmations: (msg.confirmations ?? []).map((c) =>
-        c.id === confirmId ? { ...c, state: approved ? "allowed" : "denied" } : c,
-      ),
-    });
+    patchStreamingAgentMessage(
+      targetMsgId,
+      {
+        confirmations: (msg.confirmations ?? []).map((c) =>
+          c.id === confirmId ? { ...c, state: approved ? "allowed" : "denied" } : c,
+        ),
+      },
+      entry.sessionKey,
+    );
   }
-  resolve(approved);
+  notifyConfirmStateChange();
+  entry.resolve(approved);
 }
 
 // ── Streaming: patch the live message in place, at most once per frame ──
@@ -820,13 +986,25 @@ export function answerAgentConfirmation(messageId: string, confirmId: string, ap
 const pendingStreamPatches = new Set<string>();
 let streamPatchFrame = 0;
 
-/** Updates a streaming message and redraws only its element on the next animation frame. */
-export function patchStreamingAgentMessage(id: string, patch: Partial<AgentChatMessage>) {
-  const idx = wb.agentChatHistory.findIndex((m) => m.id === id);
+/** Updates a streaming message in its owning session, and redraws its DOM element when visible. */
+export function patchStreamingAgentMessage(
+  id: string,
+  patch: Partial<AgentChatMessage>,
+  targetSessionKey?: string,
+) {
+  const activeKey = getActiveAgentSessionKey();
+  const key = targetSessionKey ?? activeKey;
+  const feed = key === activeKey ? ensureSessionFeedBinding(key) : sessionFeeds.get(key);
+  if (!feed) return;
+  const idx = feed.findIndex((m) => m.id === id);
   if (idx < 0) return;
-  wb.agentChatHistory[idx] = { ...wb.agentChatHistory[idx], ...patch };
-  pendingStreamPatches.add(id);
-  if (!streamPatchFrame) streamPatchFrame = requestAnimationFrame(flushStreamPatches);
+  feed[idx] = { ...feed[idx], ...patch };
+  if (key === activeKey) {
+    pendingStreamPatches.add(id);
+    if (!streamPatchFrame && typeof requestAnimationFrame === "function") {
+      streamPatchFrame = requestAnimationFrame(flushStreamPatches);
+    }
+  }
 }
 
 function flushStreamPatches() {
@@ -855,16 +1033,30 @@ function flushStreamPatches() {
   hydrateAgentModeDraftCards(feedEl);
 }
 
-/** Swaps a message (a finished stream) in place; false when it is gone (the project changed). */
-export function replaceAgentMessage(id: string, msg: Omit<AgentChatMessage, "id" | "timestamp">): boolean {
-  const idx = wb.agentChatHistory.findIndex((m) => m.id === id);
+/** Swaps a message (a finished stream) in place inside its owning session; redraws only if visible. */
+export function replaceAgentMessage(
+  id: string,
+  msg: Omit<AgentChatMessage, "id" | "timestamp">,
+  targetSessionKey?: string,
+): boolean {
+  const activeKey = getActiveAgentSessionKey();
+  const key = targetSessionKey ?? activeKey;
+  const feed = key === activeKey ? ensureSessionFeedBinding(key) : sessionFeeds.get(key);
+  if (!feed) return false;
+  const idx = feed.findIndex((m) => m.id === id);
   if (idx < 0) return false;
-  pendingStreamPatches.delete(id);
-  wb.agentChatHistory[idx] = { ...msg, id, timestamp: wb.agentChatHistory[idx].timestamp };
-  bumpAgentFeed();
-  renderAgentChatFeed(true);
+  feed[idx] = { ...msg, id, timestamp: feed[idx].timestamp };
+  if (key === activeKey) {
+    pendingStreamPatches.delete(id);
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+  }
   return true;
 }
+
+piAgentRuntime.onBusyChange(() => {
+  renderAgentConversationBar();
+});
 
 // ── Activity (External MCP Writes) — rendered by `<AgentActivityAndMenuIsland />` ──
 

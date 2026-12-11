@@ -184,7 +184,7 @@ test("with a host the agent gets document tools, and invalidate only writes when
   );
 });
 
-test("a branch switch during a running turn waits for the next prompt", async () => {
+test("a branch switch during a running turn isolates the active branch while the running turn finishes in its own session", async () => {
   let switchedTo = "";
   const runtime = runtimeOn({});
   runtime.setDynamicPluginTools([
@@ -197,9 +197,11 @@ test("a branch switch during a running turn waits for the next prompt", async ()
       },
     },
   ]);
-  await runtime.runPrompt("run switch_probe now");
-  assert.equal(switchedTo, "p::main::default", "the running turn keeps its session");
-  assert.equal(runtime.syncSessionBranch("p", "what-if/x").sessionKey, "p::what-if/x::default");
+  const res = await runtime.runPrompt("run switch_probe now");
+  assert.equal(switchedTo, "p::what-if/x::default", "branch switch activates the target session immediately");
+  assert.equal(res.sessionBranchKey, "p::main::default", "the running turn stays isolated to its own session");
+  assert.equal(runtime.getActiveSessionKey(), "p::what-if/x::default");
+  assert.equal((await runtime.restoreSession("p", "what-if/x")).length, 0, "the target branch stays unpolluted");
 });
 
 test("hasLlmProvider tells a configured model from the embedded planner", () => {

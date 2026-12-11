@@ -662,21 +662,163 @@ test("deleting the open conversation removes it and leaves a new empty one open"
   assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /要删的问题/);
 });
 
-test("conversations cannot change while a turn is running", async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const runtime = runtimeWith(async (_api, _body, onData) => {
-    await gate;
-    onData(JSON.stringify(delta({ content: "好" })));
+test("conversations can start, switch, and answer concurrently in the background without cross-contamination", async () => {
+  let releaseSlow!: () => void;
+  const slowGate = new Promise<void>((resolve) => (releaseSlow = resolve));
+  const seenModels = new Map<string, string>();
+  const store = memoryStore();
+  const runtime = runtimeWithStore(async (_api, body: any, onData) => {
+    const text = JSON.stringify(body.messages);
+    if (text.includes("慢问题")) {
+      seenModels.set("slow", String(body.model));
+      onData(JSON.stringify(delta({ content: "慢答前半" })));
+      await slowGate;
+      onData(JSON.stringify(delta({ content: "·后半" })));
+      onData(JSON.stringify(delta({}, "stop")));
+      return { status: 200, body: null };
+    }
+    seenModels.set("fast", String(body.model));
+    onData(JSON.stringify(delta({ content: "快答完成" })));
     onData(JSON.stringify(delta({}, "stop")));
     return { status: 200, body: null };
-  });
-  const running = runtime.runPrompt("慢问题");
+  }, store);
+
+  runtime.setEndpointConfig({ modelId: "model-slow" });
+  const runningSlow = runtime.runPrompt("慢问题");
   await settle();
-  assert.throws(() => runtime.startConversation("p", "main"), /still replying/);
-  await assert.rejects(runtime.switchConversation("p", "main", "default"), /still replying/);
-  release();
-  await running;
+
+  assert.equal(runtime.isBusy(), true, "active slow conversation reports busy");
+  assert.equal(runtime.isSessionBusy("p", "main", "default"), true);
+  assert.equal(runtime.hasAnyRunningSession(), true);
+  assert.deepEqual([...runtime.getBusyConversationIds("p", "main")], ["default"]);
+
+  // Overlapping prompt or deleting the same busy conversation is still rejected.
+  await assert.rejects(runtime.runPrompt("同一对话重复发"), /still replying/);
+  await assert.rejects(runtime.deleteConversation("p", "main", "default"), /still replying/);
+
+  // Switching to a brand-new conversation while the first runs in the background succeeds immediately.
+  const fastId = runtime.startConversation("p", "main", "并发快聊");
+  assert.equal(runtime.getActiveConversationId("p", "main"), fastId);
+  assert.equal(runtime.isBusy(), false, "the new active conversation is idle");
+  assert.equal(runtime.hasAnyRunningSession(), true, "background conversation is still running");
+
+  // Unsaved running background conversation stays listed so the user can return to it.
+  const listedMidRun = await runtime.listConversations("p", "main");
+  assert.ok(listedMidRun.some((c) => c.id === "default"), "running background conversation remains listed");
+
+  // Switching model for the new conversation leaves the in-flight conversation unaffected.
+  runtime.setEndpointConfig({ modelId: "model-fast" });
+  const fastResult = await runtime.runPrompt("快问题");
+  await settle();
+  assert.equal(fastResult.assistantMarkdown, "快答完成");
+  assert.equal(fastResult.sessionBranchKey, `p::main::${fastId}`);
+  assert.equal(seenModels.get("fast"), "model-fast");
+
+  // Switching back to the still-running conversation resumes observing its busy state.
+  await runtime.switchConversation("p", "main", "default");
+  assert.equal(runtime.isBusy(), true);
+
+  // Deleting an idle conversation while another streams is allowed.
+  await runtime.deleteConversation("p", "main", fastId);
+  assert.equal(store.files.has(`p::main::${fastId}`), false);
+
+  releaseSlow();
+  const slowResult = await runningSlow;
+  await settle();
+  assert.equal(slowResult.assistantMarkdown, "慢答前半·后半");
+  assert.equal(slowResult.sessionBranchKey, "p::main::default");
+  assert.equal(seenModels.get("slow"), "model-slow");
+  assert.equal(runtime.isBusy(), false);
+  assert.equal(runtime.hasAnyRunningSession(), false);
+
+  const savedSlow = JSON.stringify(store.files.get("p::main::default"));
+  assert.match(savedSlow, /慢问题[\s\S]*慢答前半·后半/);
+  assert.doesNotMatch(savedSlow, /快问题|快答完成/);
+});
+
+test("background tool confirmations stay bound to their owning session and cross-project writes are refused", async () => {
+  let activeProject = "p1";
+  const hostCalls: Array<{ project: string; tool: string }> = [];
+  let resolveConfirm!: (ok: boolean) => void;
+  let confirmRequested = false;
+
+  const runtime = new KeystavePiAgentRuntime({
+    relayLlmStream: async (_api, body: any, onData) => {
+      const text = JSON.stringify(body.messages);
+      if (text.includes("需要确认") && !text.includes("tool_call_id")) {
+        onData(
+          JSON.stringify(
+            delta({
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_confirm_1",
+                  type: "function",
+                  function: {
+                    name: "keystave_edit_document",
+                    arguments: JSON.stringify({ path: "sources/a.md", old_text: "a", new_text: "b" }),
+                  },
+                },
+              ],
+            }),
+          ),
+        );
+        onData(JSON.stringify(delta({}, "tool_calls")));
+        return { status: 200, body: null };
+      }
+      onData(JSON.stringify(delta({ content: text.includes("需要确认") ? "确认后完成" : "第二对话完成" })));
+      onData(JSON.stringify(delta({}, "stop")));
+      return { status: 200, body: null };
+    },
+    callTool: async (tool) => {
+      hostCalls.push({ project: activeProject, tool });
+      return { ok: true };
+    },
+    getVaultContext: () => ({
+      project_id: activeProject,
+      project_name: activeProject,
+      project_mode: "decision_os",
+      active_file_path: "sources/a.md",
+      active_branch_id: "main",
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      focused_node_id: null,
+      pinned_node_ids: [],
+      nodes: [],
+      edges: [],
+    }),
+    executeUpsert: async () => ({ node_id: null, kind: null, file_path: "", markdown_line: "" }),
+  });
+  runtime.setPermissionLevel("confirm_writes");
+  runtime.setEndpointConfig({
+    provider: "openai",
+    baseUrl: "https://llm.example/v1",
+    modelId: "gpt-test",
+    apiKeySet: true,
+  });
+
+  const turnA = runtime.runPrompt("需要确认", {
+    confirmToolCall: () => {
+      confirmRequested = true;
+      return new Promise<boolean>((resolve) => {
+        resolveConfirm = resolve;
+      });
+    },
+  });
+  await settle();
+  assert.equal(confirmRequested, true, "turn A paused on its own confirmation");
+
+  // Start and complete turn B on another conversation while turn A waits for approval.
+  runtime.startConversation("p1", "main", "并行对话");
+  const turnB = await runtime.runPrompt("无关问题");
+  assert.equal(turnB.assistantMarkdown, "第二对话完成");
+
+  // Switching to another project before approving turn A prevents writing into p2.
+  activeProject = "p2";
+  resolveConfirm(true);
+  const resA = await turnA;
+  assert.equal(resA.assistantMarkdown, "确认后完成");
+  assert.deepEqual(hostCalls, [], "background tool call must not write into switched project p2");
 });
 
 test("a what-if branch forks main's open conversation", async () => {

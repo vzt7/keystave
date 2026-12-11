@@ -43,7 +43,9 @@ import {
   stepAgentQuickConfirmPopoverState,
 } from "./agentOnboardingModel.ts";
 import {
+  agentSessionFeedKey,
   askAgentConfirmation,
+  findAgentMessageInSession,
   patchStreamingAgentMessage,
   pushAgentMessage,
   renderAgentActivity,
@@ -175,55 +177,84 @@ const toAgentToolTrace = (tr: PiTurn["traces"][number]): AgentToolTrace => ({
 });
 
 /**
- * Runs one pi turn behind a live placeholder message: the reply, thinking and tool traces fill
- * in as they stream. Pass the result to `finishStreamingAgentTurn`. Returns null when the turn
- * could not start (one is already running) or threw; the placeholder then shows why.
+ * Runs one pi turn behind a live placeholder message bound to the conversation active when the
+ * turn started. Switching to another conversation lets this turn finish in the background and
+ * keeps its deltas, approvals, and final card isolated to its own session feed.
  */
 async function runStreamingAgentTurn(
   prompt: string,
   options: { lang: "zh" | "en"; intentOverride: "ask" | "weave" },
-): Promise<{ piResult: PiTurn; messageId: string } | null> {
-  if (piAgentRuntime.isBusy()) {
-    pushAgentMessage({ role: "agent", htmlBody: `<p class="ap-error">${escapeHtml(t("agent.busy"))}</p>` });
+): Promise<{ piResult: PiTurn; messageId: string; sessionKey: string } | null> {
+  syncAgentProjectScope();
+  const projectId = wb.SNAP?.active_project_id ?? "default";
+  const branchId = wb.SNAP?.active_branch_id || "main";
+  const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId);
+  const sessionKey = agentSessionFeedKey(projectId, branchId, conversationId);
+
+  if (piAgentRuntime.isSessionBusy(projectId, branchId, conversationId)) {
+    pushAgentMessage(
+      { role: "agent", htmlBody: `<p class="ap-error">${escapeHtml(t("agent.busy"))}</p>` },
+      sessionKey,
+    );
     return null;
   }
   const messageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  pushAgentMessage({ id: messageId, role: "agent", htmlBody: "", markdownBody: "", streaming: true });
+  pushAgentMessage(
+    { id: messageId, role: "agent", htmlBody: "", markdownBody: "", streaming: true },
+    sessionKey,
+  );
   try {
     const piResult = await piAgentRuntime.runPrompt(prompt, {
       ...options,
+      session: { projectId, branchId, conversationId },
       onStreamingDelta: (markdown, traces, thinking) =>
-        patchStreamingAgentMessage(messageId, {
-          markdownBody: markdown,
-          thinkingText: thinking || undefined,
-          trace: traces.map(toAgentToolTrace),
-        }),
+        patchStreamingAgentMessage(
+          messageId,
+          {
+            markdownBody: markdown,
+            thinkingText: thinking || undefined,
+            trace: traces.map(toAgentToolTrace),
+          },
+          sessionKey,
+        ),
       confirmToolCall: (request) =>
-        askAgentConfirmation(messageId, {
-          risk: request.risk === "danger" ? "danger" : "write",
-          ...summarizeToolCall(request.tool, request.args, wb.SNAP?.active_branch_id || "main"),
-        }),
+        askAgentConfirmation(
+          messageId,
+          {
+            risk: request.risk === "danger" ? "danger" : "write",
+            ...summarizeToolCall(request.tool, request.args, branchId),
+          },
+          sessionKey,
+        ),
     });
-    return { piResult, messageId };
+    return { piResult, messageId, sessionKey };
   } catch (err) {
-    replaceAgentMessage(messageId, {
-      role: "agent",
-      htmlBody: "",
-      errorText: err instanceof Error ? err.message : String(err),
-    });
+    replaceAgentMessage(
+      messageId,
+      {
+        role: "agent",
+        htmlBody: "",
+        errorText: err instanceof Error ? err.message : String(err),
+      },
+      sessionKey,
+    );
     return null;
   }
 }
 
 function finishStreamingAgentTurn(
-  turn: { piResult: PiTurn; messageId: string },
+  turn: { piResult: PiTurn; messageId: string; sessionKey: string },
   followUps: AgentActionChip[] = [],
 ) {
-  const live = wb.agentChatHistory.find((m) => m.id === turn.messageId);
-  replaceAgentMessage(turn.messageId, {
-    ...buildAgentMessageFromPiResult(turn.piResult, followUps),
-    confirmations: live?.confirmations,
-  });
+  const live = findAgentMessageInSession(turn.sessionKey, turn.messageId);
+  replaceAgentMessage(
+    turn.messageId,
+    {
+      ...buildAgentMessageFromPiResult(turn.piResult, followUps),
+      confirmations: live?.confirmations,
+    },
+    turn.sessionKey,
+  );
 }
 
 function buildAgentMessageFromPiResult(
@@ -402,8 +433,9 @@ export async function runSourceExtractionViaAgent(opts?: {
     lang: wb.currentLang,
   });
 
-  // Each extraction is its own conversation, named after the passage it reads; the one open
-  // before stays in the conversation menu. While a turn runs nothing starts (a toast says why).
+  // Each extraction is its own conversation, named after the passage it reads; any running
+  // conversation before stays active in the background and remains selectable from the menu.
+  const startProjectId = wb.SNAP.active_project_id;
   const title = tf("agent.extractConversationTitle", {
     source: extractionSourceLabel(sourceFile.rel_path, opts?.rawExcerpt ? opts?.lineRange : undefined),
   });
@@ -464,9 +496,11 @@ export async function runSourceExtractionViaAgent(opts?: {
   finishStreamingAgentTurn(turn, followUps);
 
   if (writtenNodeIds.length > 0) {
-    const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
-    wb.focusedNodeId = lastId;
-    revealOnCanvas({ kind: "node", nodeId: lastId });
+    if (wb.SNAP?.active_project_id === startProjectId) {
+      const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
+      wb.focusedNodeId = lastId;
+      revealOnCanvas({ kind: "node", nodeId: lastId });
+    }
     const targetNames = writtenCaseFiles.map((f) => formatDocHumanTitle(f) || fileBaseName(f)).join(", ");
     const firstSummary = formatNodeHumanSummary(writtenNodeIds[0]!, 14);
     const countSuffix = writtenNodeIds.length > 1 ? ` +${writtenNodeIds.length - 1}` : "";
@@ -931,6 +965,7 @@ export async function answerAgentQuestion(question: string) {
   }
 
   const zh = wb.currentLang === "zh";
+  const activeFilePath = wb.SNAP.active_file_path;
   const turn = await runStreamingAgentTurn(question, {
     lang: wb.currentLang,
     intentOverride: "ask",
@@ -940,7 +975,7 @@ export async function answerAgentQuestion(question: string) {
   finishStreamingAgentTurn(turn, [
     {
       kind: "exec_weave",
-      label: zh ? `织入 ${fileBaseName(wb.SNAP.active_file_path)}` : `Weave into ${fileBaseName(wb.SNAP.active_file_path)}`,
+      label: zh ? `织入 ${fileBaseName(activeFilePath)}` : `Weave into ${fileBaseName(activeFilePath)}`,
       value: question,
       accent: "gold",
     },
@@ -1030,6 +1065,7 @@ export async function executeDistillPrincipleWrite(title: string, content: strin
 
 export async function executeSemanticWeaveToMarkdown(rawText: string) {
   if (!rawText.trim() || !wb.SNAP) return;
+  const fallbackFilePath = wb.SNAP.active_file_path;
   const turn = await runStreamingAgentTurn(rawText.trim(), {
     lang: wb.currentLang,
     intentOverride: "weave",
@@ -1037,7 +1073,7 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
   if (!turn) return;
   const writeDet = turn.piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
   const newNodeId: string | undefined = writeDet?.nodeId || undefined;
-  const filePath = writeDet?.filePath ?? wb.SNAP.active_file_path;
+  const filePath = writeDet?.filePath ?? fallbackFilePath;
 
   finishStreamingAgentTurn(turn, [
     ...(newNodeId

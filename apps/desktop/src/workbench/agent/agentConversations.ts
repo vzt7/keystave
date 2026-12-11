@@ -3,11 +3,12 @@
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
-import { bumpAgentFeed } from "./agentContext.ts";
 import { buildConversationMenuItems, type ConversationMenuItem } from "./agentConversationModel.ts";
 import {
   forgetAgentConversationFeed,
-  renderAgentChatFeed,
+  getPendingConfirmationConversationIds,
+  onAgentConfirmStateChange,
+  openFreshAgentConversationFeed,
   showAgentConversationFeed,
   stashAgentConversationFeed,
   syncAgentProjectScope,
@@ -30,46 +31,43 @@ function scope(): { projectId: string; branchId: string } | null {
   return { projectId: wb.SNAP.active_project_id, branchId: wb.SNAP.active_branch_id || "main" };
 }
 
-/** False (with a toast) while a turn runs: its conversation must stay open until it ends. */
-function canChangeConversation(): boolean {
-  if (!piAgentRuntime.isBusy()) return true;
-  showToast(t("agent.conversationBusy"), "AGENT");
-  return false;
-}
-
 /**
- * Opens a new, empty conversation on the active branch (the one before stays in the menu).
- * `title` names it, e.g. after the source an extraction reads. False while a turn runs.
+ * Opens a new, empty conversation on the active branch (any running conversation keeps answering
+ * in the background and remains selectable from the menu).
+ * `title` names it, e.g. after the source an extraction reads.
  */
 export function startAgentConversation(title?: string): boolean {
   const s = scope();
-  if (!s || !canChangeConversation()) return false;
+  if (!s) return false;
   syncAgentProjectScope();
   stashAgentConversationFeed();
-  piAgentRuntime.startConversation(s.projectId, s.branchId, title);
-  wb.agentChatHistory = [];
+  const id = piAgentRuntime.startConversation(s.projectId, s.branchId, title);
   wb.agentPinnedContext = [];
   wb.agentDismissedContext.clear();
-  bumpAgentFeed();
-  renderAgentChatFeed(true);
+  openFreshAgentConversationFeed(id);
   closeAgentConversationMenu();
   return true;
 }
 
 export async function switchAgentConversation(conversationId: string): Promise<void> {
   const s = scope();
-  if (!s || !canChangeConversation()) return;
+  if (!s) return;
   syncAgentProjectScope();
   closeAgentConversationMenu();
   if (piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === conversationId) return;
   stashAgentConversationFeed();
   const transcript = await piAgentRuntime.switchConversation(s.projectId, s.branchId, conversationId);
+  if (piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) !== conversationId) return;
   showAgentConversationFeed(conversationId, transcript);
 }
 
 export async function deleteAgentConversation(conversationId: string): Promise<void> {
   const s = scope();
-  if (!s || !canChangeConversation()) return;
+  if (!s) return;
+  if (piAgentRuntime.isSessionBusy(s.projectId, s.branchId, conversationId)) {
+    showToast(t("agent.conversationBusy"), "AGENT");
+    return;
+  }
   const wasActive = piAgentRuntime.getActiveConversationId(s.projectId, s.branchId) === conversationId;
   try {
     await piAgentRuntime.deleteConversation(s.projectId, s.branchId, conversationId);
@@ -82,9 +80,7 @@ export async function deleteAgentConversation(conversationId: string): Promise<v
   }
   forgetAgentConversationFeed(conversationId);
   if (wasActive) {
-    wb.agentChatHistory = [];
-    bumpAgentFeed();
-    renderAgentChatFeed(true);
+    openFreshAgentConversationFeed(piAgentRuntime.getActiveConversationId(s.projectId, s.branchId));
   }
   await renderAgentConversationMenu();
 }
@@ -154,11 +150,22 @@ export async function renderAgentConversationMenu(): Promise<void> {
   const rows = await piAgentRuntime.listConversations(s.projectId, s.branchId);
   if (token !== menuRenderToken) return;
   const activeId = piAgentRuntime.getActiveConversationId(s.projectId, s.branchId);
+  const busyIds = piAgentRuntime.getBusyConversationIds(s.projectId, s.branchId);
+  const pendingConfirmIds = getPendingConfirmationConversationIds(s.projectId, s.branchId);
   const items: ConversationMenuItem[] = buildConversationMenuItems(
     rows,
     activeId,
     t("agent.conversationUntitled"),
+    { busyIds, pendingConfirmIds },
   );
   clearAgentConversationPendingDelete();
   setAgentConversationMenuState({ items });
 }
+
+const refreshOpenConversationMenu = () => {
+  if (isAgentConversationMenuOpen()) {
+    void renderAgentConversationMenu();
+  }
+};
+piAgentRuntime.onBusyChange(refreshOpenConversationMenu);
+onAgentConfirmStateChange(refreshOpenConversationMenu);

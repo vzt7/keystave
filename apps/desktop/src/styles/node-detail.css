@@ -193,7 +193,7 @@
   bottom: 82px;
   width: min(668px, calc(100% - 24px));
   max-width: calc(100% - 24px);
-  max-height: min(244px, calc(100% - 144px));
+  max-height: min(268px, calc(100% - 144px));
   transform: translate3d(-50%, 14px, 0) scale(0.985);
 }
 .ks-workspace[data-sidebar-state="pinned"] .ks-nd-inspector[data-dock-mode="bottom"] {
@@ -203,7 +203,7 @@
 }
 .ks-graph-pane[data-bottom-dock-open="true"] .ks-nd-inspector[data-dock-mode="bottom"] {
   bottom: 150px;
-  max-height: min(218px, calc(100% - 210px));
+  max-height: min(236px, calc(100% - 210px));
 }
 .ks-nd-inspector[data-dock-mode="bottom"][data-open="true"] {
   transform: translate3d(-50%, 0, 0) scale(1);
@@ -409,27 +409,24 @@
   gap: 12px;
 }
 
-/* Bottom mode: dual-column split body for compact panoramic reading */
+/* Bottom mode: equal dual-column split body above the shared pinned action footer */
 .ks-nd-bottom-grid {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   overflow: hidden;
 }
 .ks-nd-bottom-col {
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 13px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 9px;
 }
 .ks-nd-bottom-col-left {
   border-right: 1px solid rgba(250, 249, 245, 0.06);
-}
-.ks-nd-bottom-col-right {
-  justify-content: space-between;
 }
 
 .ks-nd-body {
@@ -635,13 +632,6 @@
   background: rgba(9, 9, 13, 0.72);
   flex-shrink: 0;
 }
-.ks-nd-actions-inline {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(250, 249, 245, 0.06);
-}
 .ks-nd-action-btn {
   display: inline-flex;
   align-items: center;
@@ -673,6 +663,10 @@
 
 .ks-nd-inspector[data-narrow="true"] .ks-nd-bottom-grid {
   grid-template-columns: minmax(0, 1fr);
+  overflow-y: auto;
+}
+.ks-nd-inspector[data-narrow="true"] .ks-nd-bottom-col {
+  overflow-y: visible;
 }
 .ks-nd-inspector[data-narrow="true"] .ks-nd-bottom-col-left {
   border-right: 0;

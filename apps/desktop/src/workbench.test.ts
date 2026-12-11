@@ -13055,6 +13055,14 @@ test("Adaptive A1 node hover-intent store, smart avoidance placement, and DOM/CS
     const pointerDragSrc = readFileSync(new URL("./workbench/canvas/interaction/pointerDrag.ts", import.meta.url), "utf8");
     assert.doesNotMatch(nodeDetailCss, /border-left\s*:/i, "node-detail.css uses zero left-border highlights");
     assert.doesNotMatch(nodeDetailCss, /gradient\(/i, "node-detail.css uses zero CSS gradients");
+    assert.ok(
+      nodeDetailCss.includes("grid-template-columns: repeat(2, minmax(0, 1fr));"),
+      "bottom-docked dual-column inspector splits left and right columns 50/50",
+    );
+    assert.ok(
+      !nodeDetailCss.includes(".ks-nd-actions-inline"),
+      "bottom-docked inspector does not render a divider-split inline actions block in the right column",
+    );
     assert.ok(nodeDetailCss.includes("z-index: 25;"), "detail host stays below zoom HUD, help popover & dock");
     assert.ok(sidebarCss.includes('.ks-workspace[data-sidebar-resizing="true"] .ks-nd-inspector'));
     assert.ok(drawerSrc.includes('"#ks-canvas-node-detail-host"'));

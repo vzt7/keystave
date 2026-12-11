@@ -175,7 +175,14 @@ test("Adaptive A1 inspector docks right when drawer is closed and yields to bott
       await Promise.resolve();
     });
     expect(inspector.getAttribute("data-dock-mode")).toBe("bottom");
-    expect(inspector.querySelector(".ks-nd-bottom-grid")).not.toBeNull();
+    const bottomGrid = inspector.querySelector(".ks-nd-bottom-grid");
+    expect(bottomGrid).not.toBeNull();
+    // Bottom mode keeps actions in the shared full-width footer rather than a divider-split right column
+    expect(inspector.querySelector(".ks-nd-bottom-col-right .ks-nd-actions-inline")).toBeNull();
+    expect(inspector.querySelector(".ks-nd-bottom-col-right .ks-nd-action-btn")).toBeNull();
+    const bottomFooterActions = inspector.querySelector(".ks-nd-swap > .ks-nd-actions");
+    expect(bottomFooterActions).not.toBeNull();
+    expect(bottomFooterActions?.querySelectorAll(".ks-nd-action-btn").length).toBeGreaterThan(0);
 
     // Hovering a peer near the lower canvas clears above the open bottom inspector instead of overlapping it
     act(() => {

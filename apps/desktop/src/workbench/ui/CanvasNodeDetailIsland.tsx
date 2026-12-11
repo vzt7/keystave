@@ -396,7 +396,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
   const baseBottomInset = metrics.bottomDockOpen ? 152 : 84;
   const bottomInspectorClearance =
     inspectorOpen && dockMode === "bottom"
-      ? (inspectorRef.current?.offsetHeight || 244) + 14
+      ? (inspectorRef.current?.offsetHeight || 268) + 14
       : 0;
 
   const peekPlacement =
@@ -927,28 +927,24 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
               key={`${focusedModel.cleanId}::${focusedModel.branchId}::${dockMode}`}
             >
               {dockMode === "right" ? (
-                <>
-                  <div className="ks-nd-scroll">
-                    <div
-                      className="ks-nd-body"
-                      data-muted={focusedModel.isContentMuted ? "true" : "false"}
-                    >
-                      {focusedModel.content}
-                    </div>
-
-                    <div className="ks-nd-section">
-                      <div className="ks-nd-section-title">{t("card.sectionCausal")}</div>
-                      {renderRelationsContent(focusedModel)}
-                    </div>
-
-                    <div className="ks-nd-section">
-                      <div className="ks-nd-section-title">{t("card.sectionContext")}</div>
-                      {renderContextMeta(focusedModel, false)}
-                    </div>
+                <div className="ks-nd-scroll">
+                  <div
+                    className="ks-nd-body"
+                    data-muted={focusedModel.isContentMuted ? "true" : "false"}
+                  >
+                    {focusedModel.content}
                   </div>
 
-                  <div className="ks-nd-actions">{renderActions(focusedModel, focusedAccent)}</div>
-                </>
+                  <div className="ks-nd-section">
+                    <div className="ks-nd-section-title">{t("card.sectionCausal")}</div>
+                    {renderRelationsContent(focusedModel)}
+                  </div>
+
+                  <div className="ks-nd-section">
+                    <div className="ks-nd-section-title">{t("card.sectionContext")}</div>
+                    {renderContextMeta(focusedModel, false)}
+                  </div>
+                </div>
               ) : (
                 <div className="ks-nd-bottom-grid">
                   <div className="ks-nd-bottom-col ks-nd-bottom-col-left">
@@ -972,7 +968,10 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                             title={t("card.openInDocTip")}
                             onClick={() => handleOpenInDoc(focusedModel)}
                           >
-                            <span>· {focusedModel.locationLabel}</span>
+                            <span>
+                              {focusedModel.dateLabel ? "· " : ""}
+                              {focusedModel.locationLabel}
+                            </span>
                           </button>
                         ) : null}
                       </div>
@@ -983,12 +982,11 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                       <div className="ks-nd-section-title">{t("card.sectionCausal")}</div>
                       {renderRelationsContent(focusedModel)}
                     </div>
-                    <div className="ks-nd-actions-inline">
-                      {renderActions(focusedModel, focusedAccent)}
-                    </div>
                   </div>
                 </div>
               )}
+
+              <div className="ks-nd-actions">{renderActions(focusedModel, focusedAccent)}</div>
             </div>
           </>
         ) : null}

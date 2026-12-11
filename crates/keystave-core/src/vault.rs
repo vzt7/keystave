@@ -78,12 +78,8 @@ impl Vault {
             }
         }
         let mode_id = self.active_mode_id();
-        if ModeSchema::load_from_vault(&self.root, &mode_id)
+        ModeSchema::load_from_vault(&self.root, &mode_id)
             .is_ok_and(|schema| schema.read_only_newer_schema)
-        {
-            return true;
-        }
-        false
     }
 
     pub(super) fn check_writable(&self) -> Result<()> {

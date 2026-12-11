@@ -127,13 +127,13 @@ export interface AgentSlashCommand {
 }
 
 export const AGENT_SLASH_COMMANDS: AgentSlashCommand[] = [
-  { id: "onboard", aliases: ["梳理", "onboard", "digest"], skill: "onboard_project", icon: Icons.sparkles, iconName: "sparkles" },
+  { id: "onboard", aliases: ["梳理", "onboard", "digest"], skill: "onboard_project", icon: Icons.extractNodes, iconName: "extractNodes" },
   { id: "mode", aliases: ["场景", "mode", "词汇"], skill: "mode_design", icon: Icons.layers, iconName: "layers" },
   { id: "summary", aliases: ["总结", "summary", "audit"], skill: "audit_project", icon: Icons.activity, iconName: "activity" },
   { id: "stale", aliases: ["诊断", "stale", "diagnose"], skill: "inspect_stale", icon: Icons.search, iconName: "search" },
   { id: "entity", aliases: ["实体", "entity", "trace"], skill: "trace_entities", icon: Icons.users, iconName: "users" },
   { id: "whatif", aliases: ["推演", "whatif", "what-if"], skill: "propose_what_if", icon: Icons.gitBranch, iconName: "gitBranch" },
   { id: "distill", aliases: ["沉淀", "distill", "principle"], skill: "distill_principle", icon: Icons.scale, iconName: "scale" },
-  { id: "extract", aliases: ["提炼", "extract", "source"], skill: "extract_source", icon: Icons.paperclip, iconName: "paperclip" },
+  { id: "extract", aliases: ["提炼", "extract", "source"], skill: "extract_source", icon: Icons.extractNodes, iconName: "extractNodes" },
   { id: "weave", aliases: ["织入", "weave"], skill: "weave", icon: Icons.edit, iconName: "edit" },
 ];

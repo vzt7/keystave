@@ -423,7 +423,7 @@ export function openExplorerTierContextMenu(
     const pendingPaths = collectPendingExtractSourcePaths(wb.SNAP);
     if (pendingPaths.length > 0) {
       entries.push({
-        iconName: "sparkles",
+        iconName: "extractNodes",
         label: tf("tree.ctxBatchExtract", { n: pendingPaths.length }),
         onSelect: () => {
           toggleSourceExtractConfirmPopover({
@@ -566,7 +566,7 @@ export function openExplorerDocumentContextMenu(
       : null;
     entries.push(
       {
-        iconName: "sparkles",
+        iconName: "extractNodes",
         label: t("tree.ctxExtractToCase"),
         onSelect: () => {
           toggleSourceExtractConfirmPopover({

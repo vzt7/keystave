@@ -172,7 +172,7 @@ test("SidebarMutationsIsland renders local change date-time and MingCute operati
 
     const extCard = mutList.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-ext-3"]');
     expect(extCard?.getAttribute("data-mut-op")).toBe("extract");
-    expect(extCard?.querySelector('.mut-op-icon svg[data-mgc="mgc_sparkles_2_line"]')).not.toBeNull();
+    expect(extCard?.querySelector('.mut-op-icon svg[data-mgc="mgc_distill_line"]')).not.toBeNull();
     expect(extCard?.querySelector(".mut-op-icon")?.getAttribute("title")).toBe("来源提炼");
 
     act(() => {

@@ -704,37 +704,6 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         <span className="tree-subfolder-right">
                           {row.withSourceQuickActions ? (
                             <span className="tree-subfolder-actions">
-                              {row.pendingExtractPaths.length > 0 ? (
-                                <button
-                                  type="button"
-                                  id="sidebar-batch-extract-btn"
-                                  className={`tree-inline-action-btn${isTierBatchOpen ? " active" : ""}`}
-                                  data-tree-quick="batch-extract"
-                                  data-pending-count={row.pendingExtractPaths.length}
-                                  aria-haspopup="dialog"
-                                  aria-expanded={isTierBatchOpen ? "true" : "false"}
-                                  title={tf("tree.batchExtractTitle", {
-                                    n: row.pendingExtractPaths.length,
-                                  })}
-                                  aria-label={tf("tree.batchExtractTitle", {
-                                    n: row.pendingExtractPaths.length,
-                                  })}
-                                  onMouseEnter={() => hideSidebarHoverTooltip()}
-                                  onClick={(ev) => {
-                                    ev.preventDefault();
-                                    ev.stopPropagation();
-                                    hideSidebarHoverTooltip();
-                                    closeTreeContextMenu();
-                                    toggleSourceExtractConfirmPopover({
-                                      mode: "batch",
-                                      batchPaths: row.pendingExtractPaths,
-                                      anchorEl: ev.currentTarget,
-                                    });
-                                  }}
-                                >
-                                  <Icon name="sparkles" />
-                                </button>
-                              ) : null}
                               <button
                                 type="button"
                                 className="tree-inline-action-btn"
@@ -764,6 +733,42 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                                 <Icon name="folderPlus" />
                               </button>
                             </span>
+                          ) : null}
+                          {row.withSourceQuickActions && row.pendingExtractPaths.length > 0 ? (
+                            <button
+                              type="button"
+                              id="sidebar-batch-extract-btn"
+                              className={`tree-batch-extract-btn${isTierBatchOpen ? " active" : ""}`}
+                              data-tree-quick="batch-extract"
+                              data-pending-count={row.pendingExtractPaths.length}
+                              aria-haspopup="dialog"
+                              aria-expanded={isTierBatchOpen ? "true" : "false"}
+                              title={tf("tree.batchExtractTitle", {
+                                n: row.pendingExtractPaths.length,
+                              })}
+                              aria-label={tf("tree.batchExtractTitle", {
+                                n: row.pendingExtractPaths.length,
+                              })}
+                              onMouseEnter={() => hideSidebarHoverTooltip()}
+                              onClick={(ev) => {
+                                ev.preventDefault();
+                                ev.stopPropagation();
+                                hideSidebarHoverTooltip();
+                                closeTreeContextMenu();
+                                toggleSourceExtractConfirmPopover({
+                                  mode: "batch",
+                                  batchPaths: row.pendingExtractPaths,
+                                  anchorEl: ev.currentTarget,
+                                });
+                              }}
+                            >
+                              <Icon name="extractNodes" />
+                              <span>
+                                {tf("tree.batchExtractBtn", {
+                                  n: row.pendingExtractPaths.length,
+                                })}
+                              </span>
+                            </button>
                           ) : null}
                           <span className="tree-group-count">{row.count}</span>
                         </span>
@@ -941,7 +946,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                               });
                             }}
                           >
-                            <Icon name="sparkles" />
+                            <Icon name="extractNodes" />
                             <span>{t("tree.extractRowBtn")}</span>
                           </button>
                         </span>

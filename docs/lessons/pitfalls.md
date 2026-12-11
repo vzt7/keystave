@@ -52,7 +52,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-46 | HUD | Dragging timeline, canvas or sliders selects page text |
 | PIT-47 | HUD | Clicking inside a popover or droplist closes its parent dock |
 | PIT-48 | assistant | Long LLM turns fail with "relay request '...' is already streaming" |
-| PIT-49 | HUD | Popovers or confirm cards render in mismatched warm brown, or sidebar actions use tinted chips |
+| PIT-49 | HUD | Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons |
 
 ## Build and HUD shell
 
@@ -126,9 +126,9 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Rule**: Reconcile open menu items in place (`TimelineOverlaysIsland.tsx`), re-layout the timeline ruler only on closed → open (`applyBottomDockOpenState`), and check `eventTargetsElement(ev, container)` (`ev.composedPath()` before `contains`) in document outside-click handlers ([timeline-and-what-if.md](../modules/timeline-and-what-if.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `timelineTransport.test.tsx` PIT-47 test.
 
-### [PIT-49] Popovers or confirm cards render in mismatched warm brown, or sidebar actions use tinted chips
-- **Cause**: `tokens.css` kept legacy warm-brown shadcn tokens (`--popover: #1c1b19`, `--border: #262522`, `--muted: #141413`, `--ring: #363430`) even after dialogs and menus standardized on cool Editorial Obsidian (`#0d0d12` / `#1f1f27` / `#23232c`), and dead `.ai-convert-confirm-popover` CSS was repeatedly copied into newer popovers (`.source-extract-confirm-popover`, `#agent-quick-confirm-popover`, `.whatif-confirm-popover`, `.timeline-hover-popover`, `.ks-system-tray-popover`); meanwhile sidebar buttons occasionally added tinted fills/borders violating `DESIGN.md`.
-- **Rule**: Style every floating popover and confirm card exclusively with `tokens.css` cool tokens (`--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--surface-control`, `--shadow-popover`) or Base UI `PopoverContent`; keep sidebar row/folder quick actions borderless, transparent, and monochrome at rest, revealing cool `#181820` elevation only on hover/active ([DESIGN.md](../../DESIGN.md)).
+### [PIT-49] Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons
+- **Cause**: `tokens.css` kept legacy warm-brown shadcn tokens (`--popover: #1c1b19`, `--border: #262522`, `--muted: #141413`, `--ring: #363430`) even after dialogs and menus standardized on cool Editorial Obsidian (`#0d0d12` / `#1f1f27` / `#23232c`), and dead `.ai-convert-confirm-popover` CSS was repeatedly copied into newer popovers (`.source-extract-confirm-popover`, `#agent-quick-confirm-popover`, `.whatif-confirm-popover`, `.timeline-hover-popover`, `.ks-system-tray-popover`); meanwhile extraction actions used generic `sparkles` stars and warm-brown row boxes.
+- **Rule**: Style every floating popover and confirm card exclusively with `tokens.css` cool tokens (`--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--surface-control`, `--shadow-popover`) or Base UI `PopoverContent`; use the dedicated `extractNodes` (`mgc_distill_line`) icon across all extraction triggers, keep single-file `.tree-extract-action-btn` borderless and monochrome at rest, and keep the always-visible `sources/` batch button (`.tree-batch-extract-btn`) in `sources/` tier indigo ([DESIGN.md](../../DESIGN.md)).
 - **Guard**: `workbench.test.ts` "Unified cool Editorial Obsidian floating popovers and neutral sidebar triggers (PIT-49)".
 
 ## Drawer and editor

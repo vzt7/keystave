@@ -623,7 +623,7 @@ function renderAgentEmptyState(): string {
   }
   if (onboard.unextractedSources > 0) {
     suggestions.push({
-      icon: Icons.sparkles,
+      icon: Icons.extractNodes,
       label: tf("agent.onboardUnextractedSuggest", { n: onboard.unextractedSources }),
       run: "skill:onboard_project",
     });

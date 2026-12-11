@@ -10569,7 +10569,7 @@ test("classifyMutationOperation identifies every mutation kind and formatMutatio
     {
       input: { mutation_id: "mut-5", source_channel: "source-distiller", summary: "Upserted 1 node(s) into 2025-w" },
       expectedKind: "extract",
-      expectedMgc: "mgc_sparkles_2_line",
+      expectedMgc: "mgc_distill_line",
     },
     {
       input: { mutation_id: "mut-6", source_channel: "what-if:promote", summary: "promote what-if/escrow (强制托管) -> 2025-w.md" },
@@ -13481,10 +13481,17 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   // 3. Dead warm-brown `.ai-convert-confirm-popover` template stays removed so it cannot be copy-pasted again
   assert.equal(modalsCss.includes(".ai-convert-confirm-popover"), false, "dead legacy .ai-convert-confirm-popover CSS is removed");
 
-  // 4. Sidebar extraction triggers stay monochrome & borderless at rest (DESIGN.md: no tinted chip fills/borders)
+  // 4. Sidebar row extract trigger stays monochrome & borderless at rest, `sources/` batch button uses semantic indigo,
+  // and all extraction surfaces use the dedicated `extractNodes` (`mgc_distill_line`) glyph rather than cliché `sparkles`.
   const rowExtractRule = extractRule(sidebarCss, /\.tree-extract-action-btn\s*\{([^}]+)\}/, ".tree-extract-action-btn");
   assert.match(rowExtractRule, /background:\s*transparent;/);
   assert.match(rowExtractRule, /border:\s*1px solid transparent;/);
   assert.doesNotMatch(rowExtractRule, /#1d1c1a|#32302c|rgba\(129,\s*140,\s*248/i);
-  assert.equal(sidebarCss.includes(".tree-batch-extract-btn"), false, "sources/ batch trigger reuses monochrome .tree-inline-action-btn without a tinted chip");
+  const batchExtractRule = extractRule(sidebarCss, /\.tree-batch-extract-btn\s*\{([^}]+)\}/, ".tree-batch-extract-btn");
+  assert.match(batchExtractRule, /color:\s*#a5b4fc;/);
+  const sidebarDocsTsx = readFileSync(new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url), "utf8");
+  const sidebarExplorerTs = readFileSync(new URL("./workbench/sidebar/sidebarExplorer.ts", import.meta.url), "utf8");
+  assert.equal(sidebarDocsTsx.includes('name="sparkles"'), false, "SidebarDocsIsland uses extractNodes instead of sparkles");
+  assert.ok(sidebarDocsTsx.includes('name="extractNodes"'), "SidebarDocsIsland renders extractNodes icon");
+  assert.equal(sidebarExplorerTs.includes('iconName: "sparkles"'), false, "sidebarExplorer context menu uses extractNodes instead of sparkles");
 });

@@ -520,7 +520,7 @@ const MUTATION_OPERATION_DEFS: Record<
   invalidate: { icon: Icons.octagonAlert, iconName: "octagonAlert", zh: "证伪节点", en: "Invalidate Node" },
   revalidate: { icon: Icons.check, iconName: "check", zh: "复核确认", en: "Revalidate Node" },
   distill: { icon: Icons.scale, iconName: "scale", zh: "沉淀原则", en: "Distill Principle" },
-  extract: { icon: Icons.sparkles, iconName: "sparkles", zh: "来源提炼", en: "Extract Source" },
+  extract: { icon: Icons.extractNodes, iconName: "extractNodes", zh: "来源提炼", en: "Extract Source" },
   promote: { icon: Icons.gitBranch, iconName: "gitBranch", zh: "合入推演", en: "Promote Branch" },
   discard: { icon: Icons.close, iconName: "close", zh: "放弃推演", en: "Discard Branch" },
 };

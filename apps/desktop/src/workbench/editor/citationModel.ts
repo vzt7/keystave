@@ -37,8 +37,8 @@ export function parseSourceCitationSpec(raw: string): {
   const endLine = m[3] ? Number(m[3]) : startLine;
   const rangeSuffix = startLine
     ? endLine && endLine !== startLine
-      ? ` · L${startLine}-${endLine}`
-      : ` · L${startLine}`
+      ? ` (L${startLine}-${endLine})`
+      : ` (L${startLine})`
     : "";
   const label = m[4] ? `${m[4]}${rangeSuffix}` : `${fileBaseName(relPath)}${rangeSuffix}`;
   return { relPath, startLine, endLine, label };

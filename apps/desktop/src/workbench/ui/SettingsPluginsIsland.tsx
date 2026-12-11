@@ -117,7 +117,7 @@ export function SettingsPluginsIsland({
           const isBuiltin = record.trustTier === "builtin";
           const name = resolveLocalizedText(def.name, lang);
           const desc = resolveLocalizedText(def.description, lang);
-          const authorText = def.author ? ` · ${def.author}` : "";
+          const authorText = def.author ? ` (${def.author})` : "";
           const verText = def.version ? `v${def.version}` : "";
           const canRetry = record.state === "circuit-broken" || record.state === "error";
           const hasError = Boolean(record.error);
@@ -248,14 +248,14 @@ export function SettingsPluginsIsland({
               ) : isDormant ? (
                 <div className="ks-plugin-card-standby" data-plugin-dormant={def.id}>
                   {zh
-                    ? "已启用 · 按需延迟加载（将在首次触发对应命令/工具时激活）"
-                    : "Enabled · On-demand lazy activation (activates on first matching trigger)"}
+                    ? "已启用，按需延迟加载（将在首次触发对应命令或工具时激活）"
+                    : "Enabled — on-demand lazy activation (activates on first matching trigger)"}
                 </div>
               ) : isStandby ? (
                 <div className="ks-plugin-card-standby" data-plugin-standby={def.id}>
                   {zh
-                    ? "已启用 · 等待依赖插件激活后自动挂载"
-                    : "Enabled · Activates once its dependencies are active"}
+                    ? "已启用，等待依赖插件激活后自动挂载"
+                    : "Enabled — activates once its dependencies are active"}
                 </div>
               ) : null}
 

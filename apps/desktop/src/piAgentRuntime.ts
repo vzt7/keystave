@@ -1152,7 +1152,7 @@ export class KeystavePiAgentRuntime {
         const details = {
           kind: "recall",
           traceDetail: traceParts.join(" "),
-          traceResult: `${matchedNodes.length} nodes · ${principles.length} principles`,
+          traceResult: `${matchedNodes.length} nodes, ${principles.length} principles`,
           matchedCount: matchedNodes.length,
           principleCount: principles.length,
           staleCount: staleNodes.length,
@@ -1201,8 +1201,8 @@ export class KeystavePiAgentRuntime {
         const nodeId = res.node_id ? cleanId(res.node_id) : undefined;
         const details = {
           kind: "write_diff",
-          traceDetail: nodeId ? `${res.file_path} · #${nodeId}` : res.file_path,
-          traceResult: `1 node woven · SQLite WAL synced`,
+          traceDetail: nodeId ? `${res.file_path} (#${nodeId})` : res.file_path,
+          traceResult: `1 node woven, SQLite WAL synced`,
           nodeId,
           nodeKind: res.kind ?? undefined,
           filePath: res.file_path,
@@ -1246,8 +1246,8 @@ export class KeystavePiAgentRuntime {
         const details = {
           kind: "invalidate_audit",
           traceDetail: params.target_node_id
-            ? `target=#${cleanId(params.target_node_id)} ·polarity=negative`
-            : `polarity=negative · cascade=downstream`,
+            ? `target=#${cleanId(params.target_node_id)}, polarity=negative`
+            : `polarity=negative, cascade=downstream`,
           traceResult: `${falsified.length} falsified → ${stale.length} stale`,
           falsifiedIds: falsified.map((n) => cleanId(n.node_id)),
           staleIds: stale.map((n) => cleanId(n.node_id)),
@@ -1701,8 +1701,8 @@ export class KeystavePiAgentRuntime {
     const toolNames = toolResultMsgs.map((m) => m.toolName || "keystave_recall").join(" → ");
     const thinkingSummary =
       this.lang === "en"
-        ? `Bi-Temporal Graph Recall & Causal Planning [${vctx.project_id} · ${vctx.active_branch_id}] | Tools: ${toolNames} | Scanned ${vctx.nodes.length} causal nodes & ${vctx.edges.length} polarized edges.`
-        : `双时态图谱检索与因果规划 [${vctx.project_id} · ${vctx.active_branch_id}] | 工具链: ${toolNames} | 穿透扫描 ${vctx.nodes.length} 个因果节点与 ${vctx.edges.length} 条极性边。`;
+        ? `Bi-Temporal Graph Recall & Causal Planning [${vctx.project_id} / ${vctx.active_branch_id}] | Tools: ${toolNames} | Scanned ${vctx.nodes.length} causal nodes & ${vctx.edges.length} polarized edges.`
+        : `双时态图谱检索与因果规划 [${vctx.project_id} / ${vctx.active_branch_id}] | 工具链: ${toolNames} | 穿透扫描 ${vctx.nodes.length} 个因果节点与 ${vctx.edges.length} 条极性边。`;
 
     const synthesizedText = this.synthesizeGroundedMarkdown(userText.trim(), toolResultMsgs);
     const finalMsg: any = {
@@ -2089,8 +2089,8 @@ export class KeystavePiAgentRuntime {
         .slice(0, 6)
         .map(([ent, info]) =>
           isZh
-            ? `<li><strong>@${ent}</strong> · ${info.cases.size} 份案卷 · ${info.count} 个节点 ${info.nodes.join(" ")}</li>`
-            : `<li><strong>@${ent}</strong> · ${info.cases.size} docs · ${info.count} nodes ${info.nodes.join(" ")}</li>`,
+            ? `<li><strong>@${ent}</strong>：${info.cases.size} 份案卷，${info.count} 个节点 ${info.nodes.join(" ")}</li>`
+            : `<li><strong>@${ent}</strong>: ${info.cases.size} docs, ${info.count} nodes ${info.nodes.join(" ")}</li>`,
         )
         .join("");
       return isZh
@@ -2147,7 +2147,7 @@ export class KeystavePiAgentRuntime {
     const rows = picked
       .map(
         (n) =>
-          `<li><code>#${cleanId(n.node_id)}</code> ${n.kind} · ${n.status}${n.event_time ? ` · <code>@${n.event_time}</code>` : ""} — ${n.content}</li>`,
+          `<li><code>#${cleanId(n.node_id)}</code> [${n.kind}] (${n.status}${n.event_time ? `, <code>@${n.event_time}</code>` : ""}) — ${n.content}</li>`,
       )
       .join("");
 

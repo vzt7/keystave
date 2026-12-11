@@ -1001,7 +1001,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         card.entities.length > 0
           ? `${card.entities.join("\0")}\u0001${cleanHighlightedEntity}\u0001${avatarVersion}`
           : "";
-      const srcText = card.sourceCount > 0 ? `@SRC · ${card.sourceCount}` : "";
+      const srcText = card.sourceCount > 0 ? `@SRC ${card.sourceCount}` : "";
       const prevShowFoot = cardDom.lastChipsKey !== "" || cardDom.lastSrcText !== "";
       const showFoot = chipsKey !== "" || srcText !== "";
       if (prevShowFoot !== showFoot) {

@@ -125,7 +125,7 @@ export async function checkForAppUpdate(options?: { manual?: boolean }): Promise
       }),
     );
     if (manual) {
-      showToast(`${t("updater.checkFailedToast")}: ${msg}`, "UPDATE · ERROR");
+      showToast(`${t("updater.checkFailedToast")}: ${msg}`, "UPDATE ERROR");
     }
   }
 }
@@ -160,7 +160,7 @@ export async function installPendingAppUpdate(): Promise<void> {
     commitUpdateState(next);
     showToast(
       tf("updater.installedReadyToast", { version: formatVersionTag(next.targetVersion) }),
-      "UPDATE · READY",
+      "UPDATE READY",
     );
   } catch (err) {
     const msg = sanitizeUpdaterErrorMessage(err);
@@ -170,7 +170,7 @@ export async function installPendingAppUpdate(): Promise<void> {
         message: msg,
       }),
     );
-    showToast(`${t("updater.installFailedToast")}: ${msg}`, "UPDATE · ERROR");
+    showToast(`${t("updater.installFailedToast")}: ${msg}`, "UPDATE ERROR");
   }
 }
 

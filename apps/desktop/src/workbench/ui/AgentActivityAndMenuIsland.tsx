@@ -121,7 +121,7 @@ export function AgentActivityAndMenuIsland({
         : t("agent.launchpadMcpTag");
     const extraInfo =
       onboard.unextractedSources > 0
-        ? ` · ${tf("agent.onboardImportedBadge", { n: onboard.unextractedSources })}`
+        ? `${hudLang === "zh" ? "；" : "; "}${tf("agent.onboardImportedBadge", { n: onboard.unextractedSources })}`
         : "";
     return statusText + extraInfo;
   })();

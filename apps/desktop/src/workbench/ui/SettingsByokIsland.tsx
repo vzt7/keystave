@@ -164,7 +164,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
   const extraCount =
     Array.isArray(eff.models) && eff.models.length > 1 ? ` (+${eff.models.length - 1})` : "";
   const effRouteSummary = isByokConfigured
-    ? `${friendlyEffProvider} · ${eff.model}${extraCount}`
+    ? `${friendlyEffProvider} / ${eff.model}${extraCount}`
     : zh
       ? "内置模型未开启"
       : "Built-in Model Off";
@@ -196,10 +196,10 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
       : "No Key Set";
 
   const gModelsCount = Array.isArray(globalCfg.models) ? globalCfg.models.length : 1;
-  const globalTabSummary = `${formatFriendlyProviderName(globalCfg.provider, lang)} · ${globalCfg.model} (${gModelsCount})`;
+  const globalTabSummary = `${formatFriendlyProviderName(globalCfg.provider, lang)} / ${globalCfg.model} (${gModelsCount})`;
   const projTabSummary = isProj
-    ? `${formatFriendlyProviderName(projCfg.provider, lang)} · ${projCfg.model}`
-    : `${formatFriendlyProviderName(globalCfg.provider, lang)} · ${globalCfg.model}`;
+    ? `${formatFriendlyProviderName(projCfg.provider, lang)} / ${projCfg.model}`
+    : `${formatFriendlyProviderName(globalCfg.provider, lang)} / ${globalCfg.model}`;
 
   const editorScopeTitle = isGlobalTab
     ? zh
@@ -890,7 +890,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                     option.reasoning ? (zh ? "推理" : "Reasoning") : "",
                   ]
                     .filter(Boolean)
-                    .join(" · ");
+                    .join(zh ? "，" : ", ");
                   return (
                     <button
                       key={`${isCustomFirst ? "custom:" : ""}${option.id}`}

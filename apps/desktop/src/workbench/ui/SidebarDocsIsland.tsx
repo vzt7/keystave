@@ -760,7 +760,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                           }
                           onMouseEnter={(ev) => {
                             showSidebarHoverTooltip(ev.currentTarget, {
-                              badge: `${typeLabel} · ${item.nodeId}`,
+                              badge: `${typeLabel} (${item.nodeId})`,
                               rightMeta: dateLabel,
                               title: summaryText,
                               subMeta: `${item.docTitle} (${item.docRelPath})`,

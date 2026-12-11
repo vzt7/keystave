@@ -263,10 +263,11 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     const idCopyBtn = inspector.querySelector<HTMLButtonElement>('[data-nd-copy-id="#d-301"]')!;
     expect(idCopyBtn.getAttribute("title")).toContain("#d-301");
     expect(idCopyBtn.getAttribute("title")).toContain("Launch Review");
-    expect(idCopyBtn.getAttribute("title")).toContain("launch-review.md:L18");
+    expect(idCopyBtn.getAttribute("title")).toContain("launch-review.md, line 18");
+    expect(idCopyBtn.getAttribute("title")).not.toContain("·");
 
     // Location label surfaces readable document title alongside filename:line
-    expect(inspector.textContent).toContain("Launch Review · launch-review.md:L18");
+    expect(inspector.textContent).toContain("Launch Review (launch-review.md:L18)");
 
     // Hovering the SAME node currently inspected does not show a duplicate peek card
     act(() => {
@@ -351,7 +352,8 @@ test("Node detail inspector surfaces direct-record provenance when @source is ab
     const originHint = inspector.querySelector('[data-nd-origin-hint="true"]');
     expect(originHint).not.toBeNull();
     expect(originHint?.textContent).toContain("内置 AI 助理");
-    expect(originHint?.textContent).toContain("直接记录于脉络文档");
+    expect(originHint?.textContent).toContain("暂无外部原文引用");
+    expect(originHint?.textContent).not.toContain("·");
 
     const missingRow = inspector.querySelector<HTMLButtonElement>('[data-nd-rel-peer="ghost-99"]')!;
     expect(missingRow.getAttribute("data-missing")).toBe("true");

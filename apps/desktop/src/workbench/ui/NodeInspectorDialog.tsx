@@ -221,7 +221,7 @@ export function NodeInspectorDialog() {
       if (!nid || nid === origNodeId || seen.has(nid)) continue;
       seen.add(nid);
       const snippet = n.content.length > 36 ? `${n.content.slice(0, 36)}…` : n.content;
-      opts.push({ value: nid, label: `#${nid} · ${snippet}` });
+      opts.push({ value: nid, label: `${snippet} (#${nid})` });
     }
     return opts;
   }, [snap, branchId, origNodeId]);
@@ -302,7 +302,7 @@ export function NodeInspectorDialog() {
     return () => cancelAnimationFrame(raf);
   }, [dialog.open, dialog.seq]);
 
-  const scopeLabel = branchId === "main" ? `cases/${caseId}.md` : `${branchId} · ${caseId}`;
+  const scopeLabel = branchId === "main" ? `cases/${caseId}.md` : `${branchId} / ${caseId}`;
   const selectedKindLabel =
     kindOptions.find((o) => o.value === kind)?.label ?? `[${kind}]`;
   const selectedMaturityLabel = t(
@@ -344,9 +344,9 @@ export function NodeInspectorDialog() {
       tone: "danger",
       title: t("confirm.deleteStructuredNodeTitle"),
       description: t("confirm.deleteStructuredNodeDesc"),
-      targetBadge: `#${nodeId} · ${
+      targetBadge: `#${nodeId} (${
         targetBranchId === "main" ? `cases/${targetCaseId}.md` : targetBranchId
-      }`,
+      })`,
       confirmLabel: t("inspector.deleteBtn"),
       onConfirm: async () => {
         await callIpc("delete_structured_node", {
@@ -691,7 +691,7 @@ export function NodeInspectorDialog() {
                   const peer = (snap?.scene.nodes ?? []).find(
                     (n) => cleanId(n.node_id) === edge.targetId,
                   );
-                  const preview = peer ? ` · ${peer.content.slice(0, 18)}` : "";
+                  const preview = peer ? ` (${peer.content.slice(0, 18)})` : "";
                   const isNegative =
                     edge.relation === "falsifies" || edge.relation === "supersedes";
                   return (

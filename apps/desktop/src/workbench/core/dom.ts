@@ -363,28 +363,42 @@ export function formatNodeIdHoverTooltip(
   const anchorLabel = resolveI18nText(lang, "node.anchorLabel") ?? "Node anchor";
   const typeSummary =
     meta.typeLabel && meta.classLabel && meta.typeLabel.toLowerCase() !== meta.classLabel.toLowerCase()
-      ? `${meta.typeLabel} · ${meta.classLabel}`
+      ? lang === "zh"
+        ? `${meta.typeLabel}，${meta.classLabel}类`
+        : `${meta.typeLabel}, ${meta.classLabel}`
       : meta.typeLabel || meta.classLabel;
 
-  const filePart = meta.docRelPath
-    ? `${fileBaseName(meta.docRelPath)}${meta.lineNumber ? `:L${meta.lineNumber}` : ""}`
+  const baseFile = meta.docRelPath ? fileBaseName(meta.docRelPath) : "";
+  const filePart = baseFile
+    ? meta.lineNumber
+      ? lang === "zh"
+        ? `${baseFile} 第 ${meta.lineNumber} 行`
+        : `${baseFile}, line ${meta.lineNumber}`
+      : baseFile
     : "";
   const locationPart =
-    meta.docTitle && filePart && meta.docTitle !== fileBaseName(meta.docRelPath ?? "")
-      ? `${meta.docTitle} (${filePart})`
+    meta.docTitle && filePart && meta.docTitle !== baseFile
+      ? lang === "zh"
+        ? `${meta.docTitle}（${filePart}）`
+        : `${meta.docTitle} (${filePart})`
       : meta.docTitle || filePart;
 
-  const headerParts = [
-    meta.idLabel,
-    typeSummary ? `${anchorLabel}（${typeSummary}）` : anchorLabel,
-  ];
-  if (lang === "en") {
-    headerParts[1] = typeSummary ? `${anchorLabel} (${typeSummary})` : anchorLabel;
-  }
-  if (locationPart) headerParts.push(locationPart);
-  if (meta.branchId && meta.branchId !== "main") headerParts.push(meta.branchId);
+  const branchSuffix =
+    meta.branchId && meta.branchId !== "main"
+      ? lang === "zh"
+        ? `（分支 ${meta.branchId}）`
+        : ` (branch ${meta.branchId})`
+      : "";
 
-  const lines: string[] = [headerParts.join(" · ")];
+  const firstLine =
+    lang === "zh"
+      ? `${anchorLabel} ${meta.idLabel}${typeSummary ? `（${typeSummary}）` : ""}${branchSuffix}`
+      : `${anchorLabel} ${meta.idLabel}${typeSummary ? ` (${typeSummary})` : ""}${branchSuffix}`;
+
+  const lines: string[] = [firstLine];
+  if (locationPart) {
+    lines.push(lang === "zh" ? `位置：${locationPart}` : `Location: ${locationPart}`);
+  }
   if (opts?.includeContent !== false && meta.fullContent) {
     lines.push(meta.fullContent);
   }
@@ -392,18 +406,18 @@ export function formatNodeIdHoverTooltip(
     const srcShort = meta.sources
       .slice(0, 2)
       .map((s) => s.replace(/^(?:-\s*)?@(?:source|引用|来源):\s*/i, "").trim())
-      .join(" · ");
+      .join(lang === "zh" ? "、" : ", ");
     lines.push(lang === "zh" ? `来源：${srcShort}` : `Source: ${srcShort}`);
   }
   const footParts: string[] = [];
   if (opts?.includePurpose) {
-    footParts.push(resolveI18nText(lang, "node.anchorPurpose") ?? "Used for references & causal links");
+    footParts.push(resolveI18nText(lang, "node.anchorPurpose") ?? "Used for references and causal links");
   }
   if (opts?.includeCopyHint) {
     footParts.push(resolveI18nText(lang, "node.clickToCopy") ?? "Click to copy");
   }
   if (footParts.length > 0) {
-    lines.push(footParts.join(" · "));
+    lines.push(footParts.join(lang === "zh" ? "，" : ". "));
   }
   return lines.join("\n");
 }
@@ -424,7 +438,7 @@ export function formatNodeHumanSummary(nodeId: string, maxChars = 18): string {
 
 /**
  * Formats a node reference with its human-readable content snippet primary and `#id` secondary
- * (`「<节点摘要>」· #id`), so users never have to memorize opaque IDs.
+ * (`「<节点摘要>」(#id)`), so users never have to memorize opaque IDs.
  */
 export function formatNodeHumanBadge(nodeId: string, maxChars = 16): string {
   const clean = cleanNodeIdOf(nodeId);
@@ -433,7 +447,7 @@ export function formatNodeHumanBadge(nodeId: string, maxChars = 16): string {
   const raw = stripInlineSourceRefs(node?.content ?? "");
   if (!raw) return `#${clean}`;
   const snippet = raw.length <= maxChars ? raw : `${raw.slice(0, Math.max(4, maxChars))}…`;
-  return `「${snippet}」· #${clean}`;
+  return `「${snippet}」(#${clean})`;
 }
 
 /**
@@ -612,7 +626,7 @@ export function formatMutationHumanSummary(
   if (lang === "zh") {
     text = text
       .replace(/^Upsert node\s+/i, "写入节点 ")
-      .replace(/^Upserted\s+(\d+)\s+node\(s\)\s+into\s+/i, "写入 $1 个节点 · ")
+      .replace(/^Upserted\s+(\d+)\s+node\(s\)\s+into\s+/i, "写入 $1 个节点至 ")
       .replace(/^Upserted\s+/i, "写入节点 ")
       .replace(/^Invalidate node\s+/i, "证伪节点 ")
       .replace(

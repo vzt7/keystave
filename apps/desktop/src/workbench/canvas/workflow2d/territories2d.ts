@@ -348,7 +348,7 @@ export function drawWorkflowTerritories2D(
       let rightMetaW = 0;
       if (terrLod.fullAlpha > 0.01) {
         const rightMetaText =
-          hdrW > 430 ? `${bnd.info.rel_path} · ${bnd.nodeCount}` : `${bnd.nodeCount}N`;
+          hdrW > 430 ? `${bnd.info.rel_path} (${bnd.nodeCount})` : `${bnd.nodeCount}N`;
         ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
         rightMetaW = ctx.measureText(rightMetaText).width;
         ctx.save();
@@ -537,11 +537,11 @@ export function drawWorkflowTerritories2D(
         ctx.fillStyle = isOtherDoc ? "#64748B" : isLaneHovered ? "#FFFFFF" : wiToken.textHex;
         ctx.fillText(laneBadgeLabel, laneHdrX + 16.5, laneHdrY + 15);
 
-        // 2) Right Metadata (`#<pivot> · <N>N` or `<N>N`)
+        // 2) Right Metadata (`#<pivot> (<N>N)` or `<N>N`)
         const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "");
         const laneRightMeta =
           pivotClean && laneHdrW > 300
-            ? `#${pivotClean} · ${laneBnd.count}N`
+            ? `#${pivotClean} (${laneBnd.count}N)`
             : `${laneBnd.count}N`;
         ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
         const laneRightMetaW = ctx.measureText(laneRightMeta).width;

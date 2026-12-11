@@ -129,7 +129,7 @@ export async function hostRecall(
   return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
     kind: "recall",
     traceDetail: trace.join(" ") || "vault",
-    traceResult: `${nodes} nodes · ${principles} principles`,
+    traceResult: `${nodes} nodes, ${principles} principles`,
     recalledCount: nodes,
     principlesRecalled: principles,
   });
@@ -257,7 +257,7 @@ export async function hostUpsert(
         (dropped.length ? ` A sandbox step keeps one edge; extra edges of ${dropped.join(", ")} were not added.` : ""),
       {
         kind: "write_diff",
-        traceDetail: `${branch} · ${ids}`,
+        traceDetail: `${branch} (${ids})`,
         traceResult: `${nodes.length} sandbox step(s)`,
         nodeId: nodes[0].id,
         nodeIds: nodes.map((n) => n.id),
@@ -279,8 +279,8 @@ export async function hostUpsert(
   const ids = nodes.map((n) => `#${n.id}`).join(", ");
   return textResult(`Wrote ${ids} into ${filePath}.`, {
     kind: "write_diff",
-    traceDetail: `${filePath} · ${ids}`,
-    traceResult: `${nodes.length} node(s) woven · undoable`,
+    traceDetail: `${filePath} (${ids})`,
+    traceResult: `${nodes.length} node(s) woven (undoable)`,
     nodeId: nodes[0].id,
     nodeIds: nodes.map((n) => n.id),
     nodeKind: nodes[0].kind,
@@ -314,7 +314,7 @@ export async function hostInvalidate(
   const branch = view.active_branch_id || "main";
   return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
     kind: "write_diff",
-    traceDetail: `#${target} → falsified${isWhatIf(branch) ? ` · ${branch}` : ""}`,
+    traceDetail: `#${target} → falsified${isWhatIf(branch) ? ` (${branch})` : ""}`,
     traceResult: `${stale.length} downstream stale`,
     nodeId: target,
     filePath: isWhatIf(branch) ? branch : `cases/${caseId}.md`,
@@ -382,7 +382,7 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
       return textResult(`Edited ${params.path} (${replaced} replacement${replaced === 1 ? "" : "s"}).`, {
         kind: "write_diff",
         traceDetail: params.path,
-        traceResult: `${replaced} replacement(s) · undoable`,
+        traceResult: `${replaced} replacement(s) (undoable)`,
         filePath: params.path,
         mutationId: result?.mutation_id,
         diffCode: `- ${clipLine(params.old_text)}\n+ ${clipLine(params.new_text)}`,
@@ -403,7 +403,7 @@ export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[
       return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
         kind: "overview",
         traceDetail: params?.include_findings ? "project + lint" : "project",
-        traceResult: `${Array.isArray(result?.cases) ? result.cases.length : 0} cases${unextracted > 0 ? ` · ${unextracted} sources` : ""}`,
+        traceResult: `${Array.isArray(result?.cases) ? result.cases.length : 0} cases${unextracted > 0 ? `, ${unextracted} sources` : ""}`,
       });
     },
   };

@@ -188,7 +188,7 @@ export function scanKeystaveLineTokens(
     {
       regex: /\(falsified(?:\s+@([0-9]{4}-[0-9]{2}-[0-9]{2}))?\)/g,
       kind: "status_falsified",
-      formatLabel: (m) => (m[1] ? `FALSIFIED · ${m[1].slice(5)}` : "FALSIFIED"),
+      formatLabel: (m) => (m[1] ? `FALSIFIED ${m[1].slice(5)}` : "FALSIFIED"),
     },
     {
       regex: /\(stale\)/g,
@@ -201,7 +201,7 @@ export function scanKeystaveLineTokens(
       kind: "source_ref",
       formatLabel: (m) => {
         const shortTarget = m[1].replace(/^sources\//, "");
-        return m[2] ? `SOURCE · ${m[2]} (${shortTarget})` : `SOURCE · ${shortTarget}`;
+        return m[2] ? `SOURCE: ${m[2]} (${shortTarget})` : `SOURCE: ${shortTarget}`;
       },
       getSubkind: (m) => (m[2] ? `${m[1]} "${m[2]}"` : m[1]),
     },
@@ -554,12 +554,12 @@ const EDGE_RELATION_COMPLETIONS: ReadonlyArray<{
   detailZh: string;
   detailEn: string;
 }> = [
-  { rel: "<- causes: #", label: "<- causes:", detailZh: "正向因果 · 导致", detailEn: "Positive · Causes" },
-  { rel: "<- supports: #", label: "<- supports:", detailZh: "正向支撑 · 印证", detailEn: "Positive · Supports" },
-  { rel: "<- depends_on: #", label: "<- depends_on:", detailZh: "正向依赖 · 前提", detailEn: "Positive · Depends on" },
-  { rel: "-> links: #", label: "-> links:", detailZh: "正向关联 · 延伸", detailEn: "Positive · Links" },
-  { rel: "! falsifies: #", label: "! falsifies:", detailZh: "反向证伪 · 推翻", detailEn: "Negative · Falsifies" },
-  { rel: "! supersedes: #", label: "! supersedes:", detailZh: "反向迭代 · 取代", detailEn: "Negative · Supersedes" },
+  { rel: "<- causes: #", label: "<- causes:", detailZh: "正向因果（导致）", detailEn: "Positive: Causes" },
+  { rel: "<- supports: #", label: "<- supports:", detailZh: "正向支撑（印证）", detailEn: "Positive: Supports" },
+  { rel: "<- depends_on: #", label: "<- depends_on:", detailZh: "正向依赖（前提）", detailEn: "Positive: Depends on" },
+  { rel: "-> links: #", label: "-> links:", detailZh: "正向关联（延伸）", detailEn: "Positive: Links" },
+  { rel: "! falsifies: #", label: "! falsifies:", detailZh: "反向证伪（推翻）", detailEn: "Negative: Falsifies" },
+  { rel: "! supersedes: #", label: "! supersedes:", detailZh: "反向迭代（取代）", detailEn: "Negative: Supersedes" },
 ];
 
 export function resolveKeystaveEditorCompletions(
@@ -664,7 +664,7 @@ export function resolveKeystaveEditorCompletions(
       {
         kind: "entity_or_date",
         label: `@${today}`,
-        detail: lang === "en" ? "Today · @time" : "今日日期 · @time",
+        detail: lang === "en" ? "Today (@time)" : "今日日期 (@time)",
         insertText: `@${today} `,
         replaceFromOffset,
       },
@@ -685,7 +685,7 @@ export function resolveKeystaveEditorCompletions(
       candidates.push({
         kind: "entity_or_date",
         label: formatted,
-        detail: lang === "en" ? "Entity · @entity" : "实体锚点 · @entity",
+        detail: lang === "en" ? "Entity (@entity)" : "实体锚点 (@entity)",
         insertText: `${formatted} `,
         replaceFromOffset,
         entityName: cleanEnt,

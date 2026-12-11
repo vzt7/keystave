@@ -19,7 +19,7 @@ import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
 import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
 
-const LEGACY_JUMP_BADGE_RE = /^「(.+)」\s*·\s*#[A-Za-z0-9._:-]+$/;
+const LEGACY_JUMP_BADGE_RE = /^「(.+)」\s*(?:·\s*#[A-Za-z0-9._:-]+|\(#[A-Za-z0-9._:-]+\))$/;
 
 interface JumpReturnPillRefs {
   backBtn: HTMLButtonElement;

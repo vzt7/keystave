@@ -679,7 +679,7 @@ export function buildSidebarExplorerRows(
         ? sourceExtraction.tooltipText.zh
         : sourceExtraction.tooltipText.en
       : "";
-    const statsText = sourceExtraction ? tipSubMeta : tipChips.join(" · ");
+    const statsText = sourceExtraction ? tipSubMeta : tipChips.join(lang === "zh" ? "，" : ", ");
     const countTierClass = sourceExtraction
       ? sourceExtraction.badgeClass
       : f.kind === "principle"

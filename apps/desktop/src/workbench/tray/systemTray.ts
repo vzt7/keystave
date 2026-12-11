@@ -185,7 +185,7 @@ export function syncSystemTrayAndLightweightUi() {
 
   const lastCallCode = document.getElementById("tray-last-mcp-call-code");
   if (lastCallCode) {
-    lastCallCode.textContent = `${lastAgent} · ${lastTool}`;
+    lastCallCode.textContent = `${lastAgent} / ${lastTool}`;
   }
 
   const lwHud = document.getElementById("ks-lightweight-mcp-hud");
@@ -224,9 +224,9 @@ export async function checkBuiltinMcpConnection(): Promise<void> {
   });
   const outcome = summarizeMcpSelfCheck(result, error);
   if (outcome.ok) {
-    showToast(t("tray.mcpCheckOkToast").replace("{count}", String(outcome.toolCount)), "MCP · OK");
+    showToast(t("tray.mcpCheckOkToast").replace("{count}", String(outcome.toolCount)), "MCP OK");
   } else {
-    showToast(`${t("tray.mcpCheckFailedToast")}: ${outcome.message}`, "MCP · ERROR");
+    showToast(`${t("tray.mcpCheckFailedToast")}: ${outcome.message}`, "MCP ERROR");
   }
 }
 
@@ -318,10 +318,10 @@ export function initSystemTrayAndLightweightInteractions() {
     await callIpc("set_mcp_project_scope", { scope: cleanScope });
     syncSystemTrayAndLightweightUi();
     if (cleanScope === "all") {
-      showToast(t("tray.scopeAll"), "MCP · SCOPE");
+      showToast(t("tray.scopeAll"), "MCP SCOPE");
     } else {
       const proj = wb.SNAP?.projects.find((p) => p.project_id === cleanScope);
-      showToast(proj?.name ?? cleanScope, "MCP · PINNED");
+      showToast(proj?.name ?? cleanScope, "MCP PINNED");
     }
   };
 

@@ -78,8 +78,8 @@ export function describeByokConnectionTest(
       state: "ok",
       text:
         lang === "zh"
-          ? `连接成功 · ${model} · ${result.latency_ms} ms`
-          : `Connected · ${model} · ${result.latency_ms} ms`,
+          ? `连接成功：${model}（${result.latency_ms} ms）`
+          : `Connected: ${model} (${result.latency_ms} ms)`,
     };
   }
   const detail = result.message ? `: ${result.message}` : "";

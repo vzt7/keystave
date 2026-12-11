@@ -42,7 +42,7 @@ export function renderPiToolTraceBlockHtml(
       <summary>
         ${Icons.activity}
         <span class="ap-trace-tools">${escapeHtml(opts.traceSummary ?? "")}</span>
-        <span class="pi-provider-trace-tag">${escapeHtml(providerBadge)} · ${escapeHtml(modelBadge)}</span>
+        <span class="pi-provider-trace-tag">${escapeHtml(providerBadge)} / ${escapeHtml(modelBadge)}</span>
         <span class="ap-trace-ms">${opts.traceMs ?? 1}ms</span>
       </summary>
       <ul>${traces

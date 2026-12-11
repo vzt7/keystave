@@ -409,8 +409,8 @@ export function ProjectOverviewIsland({ container }: { container?: HTMLElement |
                       <span className="proj-doc-node-text">
                         {card.isSource
                           ? lang === "zh"
-                            ? "Markdown 文档 · 可随时提炼为画布节点"
-                            : "Markdown document · Extractable to canvas"
+                            ? "Markdown 文档，可随时提炼为画布节点"
+                            : "Markdown document, extractable to canvas"
                           : lang === "zh"
                             ? "暂无节点"
                             : "No nodes yet"}

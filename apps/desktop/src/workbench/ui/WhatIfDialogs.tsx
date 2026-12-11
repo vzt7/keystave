@@ -68,7 +68,7 @@ export function CreateWhatIfDialog() {
         const shortText = n.content.length > 42 ? `${n.content.slice(0, 42)}…` : n.content;
         return {
           value: `#${cid}`,
-          label: `#${cid} · ${shortText}`,
+          label: `${shortText} (#${cid})`,
         };
       }),
     [mainNodes],
@@ -369,12 +369,12 @@ export function WhatIfStepDialog() {
       .map((n) => {
         const cid = n.node_id.replace(/^#/, "");
         const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
-        return { value: `#${cid}`, label: `${stepPrefix} #${cid} · ${shortText}` };
+        return { value: `#${cid}`, label: `${stepPrefix} ${shortText} (#${cid})` };
       });
     const mainOpts = mainCandidates.map((n) => {
       const cid = n.node_id.replace(/^#/, "");
       const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
-      return { value: `#${cid}`, label: `${mainPrefix} #${cid} · ${shortText}` };
+      return { value: `#${cid}`, label: `${mainPrefix} ${shortText} (#${cid})` };
     });
 
     return {

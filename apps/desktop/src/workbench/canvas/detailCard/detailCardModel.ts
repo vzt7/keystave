@@ -385,7 +385,7 @@ export function resolveStaleReviewActions(params: {
 }): CardPluginAction[] {
   const { cleanId, caseId, branchId } = params;
   const snippet = stripInlineSourceTokens(params.content ?? "").slice(0, 72);
-  const targetBadge = `#${cleanId} · cases/${caseId}.md`;
+  const targetBadge = `#${cleanId} (cases/${caseId}.md)`;
   return [
     {
       key: "revalidate-stale",
@@ -526,7 +526,10 @@ function resolveOriginHint(
     channelNote = t("card.sourceChannelManual");
   }
   const base = t("card.sourceDirectCase");
-  return channelNote ? `${channelNote} · ${base}` : base;
+  if (!channelNote) return base;
+  return wb.currentLang === "zh"
+    ? `${channelNote}，暂无外部原文引用`
+    : `${channelNote}; no external source linked`;
 }
 
 function buildLocationLabel(
@@ -540,9 +543,9 @@ function buildLocationLabel(
   const cleanTitle = (docTitle ?? "").trim();
   const filePart = `${base}:L${lineNumber}`;
   if (cleanTitle && cleanTitle !== base && cleanTitle !== stem) {
-    return `${cleanTitle} · ${filePart}`;
+    return `${cleanTitle} (${filePart})`;
   }
-  return `${base} · L${lineNumber}`;
+  return filePart;
 }
 
 export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeDetailCardModel {

@@ -47,8 +47,8 @@ export function buildAgentNoteSource(input: AgentNoteSourceInput): {
 } {
   const title =
     input.lang === "zh"
-      ? `助理对话记录 · ${input.topic.slice(0, 18)}`
-      : `Agent Discussion · ${input.topic.slice(0, 22)}`;
+      ? `助理对话记录：${input.topic.slice(0, 18)}`
+      : `Agent Discussion: ${input.topic.slice(0, 22)}`;
   const content = `## 讨论摘录 (${input.today})\n\n- **议题**：${input.topic}\n- **要点记录**：${input.reply.slice(0, 320)}\n`;
   return {
     source_id: `${input.today}-agent-note-${input.stamp}`,

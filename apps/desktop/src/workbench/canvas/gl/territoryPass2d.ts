@@ -199,7 +199,7 @@ export function enqueueTerritoryGl2D(
 
     let rightMetaW = 0;
     if (terrLod.fullAlpha > 0.01) {
-      const rightMetaText = hdrW > 430 ? `${info.rel_path} · ${nodeCount}` : `${nodeCount}N`;
+      const rightMetaText = hdrW > 430 ? `${info.rel_path} (${nodeCount})` : `${nodeCount}N`;
       measureCtx.font = TERR_FONT_META;
       rightMetaW = measureCtx.measureText(rightMetaText).width;
       const metaLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
@@ -398,7 +398,7 @@ export function enqueueTerritoryGl2D(
 
     const pivotClean = lane.pivotNodeId?.replace(/^#/, "");
     const laneRightMeta =
-      pivotClean && laneHdrW > 300 ? `#${pivotClean} · ${lane.count}N` : `${lane.count}N`;
+      pivotClean && laneHdrW > 300 ? `#${pivotClean} (${lane.count}N)` : `${lane.count}N`;
     measureCtx.font = TERR_FONT_META;
     const laneRightMetaW = measureCtx.measureText(laneRightMeta).width;
     const laneMetaLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {

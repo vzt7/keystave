@@ -561,7 +561,9 @@ export function applyScrubberIndex(
 
   if (announceToast) {
     showToast(
-      pt?.date ? `${t("timeline.slicePrefix")}${pt.date} · ${pt.summary}` : t("timeline.liveHead"),
+      pt?.date
+        ? `${t("timeline.slicePrefix")}${pt.date}${pt.summary ? ` (${pt.summary})` : ""}`
+        : t("timeline.liveHead"),
       "TIMELINE",
     );
   }

@@ -605,7 +605,7 @@ test("EditorTokenRuleExtension colorHex propagates into scanKeystaveLineTokens a
   );
 
   const tokens = scanKeystaveLineTokens("- [decision] #node-beta @risk(critical) Revert pricing", 0);
-  const customTok = tokens.find((t) => t.label === "RISK · CRITICAL");
+  const customTok = tokens.find((t) => t.label === "RISK CRITICAL");
   assert.ok(customTok, "Must match @risk(critical) custom plugin token");
   assert.strictEqual(customTok?.colorHex, "#F59E0B", "Custom token must carry colorHex from plugin rule");
 
@@ -2406,7 +2406,7 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   );
   const firstRiskItem = capturedGroups[0].items[0];
   assert.ok(
-    firstRiskItem.subtitle?.includes("·"),
+    firstRiskItem.subtitle?.includes("（") || firstRiskItem.subtitle?.includes("("),
     "Sidebar risk item subtitle must include diagnostic reason + blast radius + citation status",
   );
 
@@ -2588,7 +2588,7 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   const betaNode = snap.scene!.nodes.find((n) => n.node_id === "#node-beta")!;
   const decBadges = host.evaluateNodeDecorators(betaNode);
   assert.ok(
-    decBadges.some((b) => b.badgeText?.startsWith("FALSIFIED ·")),
+    decBadges.some((b) => b.badgeText?.startsWith("FALSIFIED ")),
     "Canvas node decorator must show filter-specific FALSIFIED badge when falsified filter is active",
   );
 
@@ -2601,7 +2601,7 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   );
   const unvBadges = host.evaluateNodeDecorators(betaNode);
   assert.ok(
-    unvBadges.some((b) => b.badgeText?.startsWith("NO @SRC ·")),
+    unvBadges.some((b) => b.badgeText?.startsWith("NO @SRC ")),
     "Canvas node decorator must show NO @SRC badge when unverified filter is active",
   );
 

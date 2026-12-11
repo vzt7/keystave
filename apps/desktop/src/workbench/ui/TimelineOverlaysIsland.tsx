@@ -52,8 +52,8 @@ export function TimelineOverlaysIsland({
     hoverPoint && !isAllLive && hoverPoint.nodeIds.length > 6 ? hoverPoint.nodeIds.length - 6 : 0;
   const hoverCountMeta = hoverPoint
     ? zh
-      ? `事实 ${hoverPoint.factCount} · 推演 ${hoverPoint.noteCount} · 决策 ${hoverPoint.decisionCount}${hoverPoint.falsifiedCount > 0 ? ` · 已失效 ${hoverPoint.falsifiedCount}` : ""}`
-      : `${hoverPoint.factCount} Facts · ${hoverPoint.noteCount} Notes · ${hoverPoint.decisionCount} Decisions${hoverPoint.falsifiedCount > 0 ? ` · ${hoverPoint.falsifiedCount} Invalidated` : ""}`
+      ? `事实 ${hoverPoint.factCount}，推演 ${hoverPoint.noteCount}，决策 ${hoverPoint.decisionCount}${hoverPoint.falsifiedCount > 0 ? `，已失效 ${hoverPoint.falsifiedCount}` : ""}`
+      : `${hoverPoint.factCount} Facts, ${hoverPoint.noteCount} Notes, ${hoverPoint.decisionCount} Decisions${hoverPoint.falsifiedCount > 0 ? `, ${hoverPoint.falsifiedCount} Invalidated` : ""}`
     : "";
 
   const denseNeighbors = (() => {

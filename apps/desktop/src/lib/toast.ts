@@ -34,13 +34,13 @@ export function resolveToastTone(badge?: string, explicitType?: ToastTone): Toas
   if (explicitType) return explicitType;
   const norm = (badge ?? "").trim().toUpperCase();
   if (!norm) return "default";
-  if (norm === "ERROR" || norm.endsWith("· ERROR") || norm.includes("FAIL")) {
+  if (norm === "ERROR" || norm.endsWith(" ERROR") || norm.endsWith("· ERROR") || norm.includes("FAIL")) {
     return "error";
   }
-  if (norm === "WARN" || norm === "WARNING" || norm.endsWith("· WARN")) {
+  if (norm === "WARN" || norm === "WARNING" || norm.endsWith(" WARN") || norm.endsWith("· WARN")) {
     return "warning";
   }
-  if (norm === "OK" || norm.endsWith("· OK") || norm === "PROMOTED" || norm === "SYNC") {
+  if (norm === "OK" || norm.endsWith(" OK") || norm.endsWith("· OK") || norm === "PROMOTED" || norm === "SYNC") {
     return "success";
   }
   return "default";

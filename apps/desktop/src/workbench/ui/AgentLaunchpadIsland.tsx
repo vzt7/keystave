@@ -110,7 +110,7 @@ function AgentQuickConfirmPopoverPortal() {
   const payload = pop.payload;
   const titleText = t("agent.localConfirmTitle");
   const badgeText = t("agent.localConfirmBadge");
-  const targetCode = `${payload.runtimeLabel} · ${payload.model}`;
+  const targetCode = `${payload.runtimeLabel} / ${payload.model}`;
   const descText = t("agent.localConfirmDesc");
   const submitText = t("agent.localConfirmSubmit");
 

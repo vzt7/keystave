@@ -69,7 +69,7 @@ export function SettingsAppUpdateIsland({
 
   const detailTitle = updateState.targetVersion
     ? updateState.pubDate
-      ? `Keystave ${targetTag} · ${updateState.pubDate}`
+      ? `Keystave ${targetTag} (${updateState.pubDate})`
       : `Keystave ${targetTag}`
     : t("updater.checkErrorTitle");
 

@@ -42,13 +42,13 @@ const NavigateParamsSchema = Type.Object({
   ),
   value: Type.String({
     description:
-      "open_document: cases/<id>.md · focus_node: #node-id · set_time_slice: YYYY-MM-DD or LIVE · highlight_entity: @name · switch_branch: main or what-if/<slug> · set_view: 2d, 3d, or a view id listed in <keystave_context>",
+      "open_document: cases/<id>.md; focus_node: #node-id; set_time_slice: YYYY-MM-DD or LIVE; highlight_entity: @name; switch_branch: main or what-if/<slug>; set_view: 2d, 3d, or a view id listed in <keystave_context>",
   }),
 });
 
 const CreateDocumentParamsSchema = Type.Object({
   kind: Type.Union([Type.Literal("case"), Type.Literal("source")], {
-    description: "case: a structured causal case (cases/) · source: a free-form note (sources/)",
+    description: "case: a structured causal case (cases/); source: a free-form note (sources/)",
   }),
   id: Type.String({ description: "File slug, e.g. 2026-07-supplier-review" }),
   title: Type.String({ description: "Document title" }),
@@ -63,7 +63,7 @@ const ExtractSourceParamsSchema = Type.Object({
 const ManageWhatIfParamsSchema = Type.Object({
   action: Type.Union([Type.Literal("delete_step"), Type.Literal("promote"), Type.Literal("discard")], {
     description:
-      "delete_step: remove one sandbox step · promote: write the branch into the mainline documents · discard: delete the branch",
+      "delete_step: remove one sandbox step; promote: write the branch into the mainline documents; discard: delete the branch",
   }),
   branch_id: Type.Optional(Type.String({ description: "what-if/<slug>; defaults to the active branch" })),
   node_id: Type.Optional(Type.String({ description: "delete_step: the step's #id" })),

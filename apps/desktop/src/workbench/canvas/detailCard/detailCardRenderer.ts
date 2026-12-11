@@ -279,7 +279,7 @@ export function drawNodeDetailCardContent(
     });
   };
 
-  // Header: status dot, type · status · plugin badges | branch badge + date (peek) / id (inspect)
+  // Header: status dot, type, status, plugin badges | branch badge + date (peek) / id (inspect)
   const { header } = layout;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = opts.accent;
@@ -347,7 +347,7 @@ export function drawNodeDetailCardContent(
       hits.tooltips.push({
         key: `tip::peek-meta-avatars::${model.cleanId}`,
         node_id: model.cleanId,
-        text: model.entities.join(" · "),
+        text: model.entities.join(", "),
         ...toWorld(first.x - 2, first.y - 2, last.x + last.size - first.x + 4, first.size + 4),
       });
     }

@@ -813,12 +813,12 @@ export function evaluateSourceExtractionStatus(
       badgeClass: "is-source-unextracted",
       badgeText: { zh: "待提炼", en: "Unextracted" },
       tooltipText: {
-        zh: "项目文档 · 尚未提炼为画布节点（打开后可选中段落或整篇提炼）",
-        en: "Document · Not yet extracted into canvas nodes",
+        zh: "项目文档，尚未提炼为画布节点（打开后可选中段落或整篇提炼）",
+        en: "Project document, not yet extracted into canvas nodes",
       },
       bannerText: {
-        zh: "尚未提炼为节点 · 可选中段落或点击右侧按钮提炼至脉络卷宗",
-        en: "Not extracted yet · Select text or click Extract to create nodes",
+        zh: "尚未提炼为节点，可选中段落或点击右侧按钮提炼至脉络卷宗",
+        en: "Not extracted yet; select text or click Extract to create nodes",
       },
     };
   }
@@ -845,14 +845,14 @@ export function evaluateSourceExtractionStatus(
       citedCount,
       citedCaseIds,
       badgeClass: "is-source-updated",
-      badgeText: { zh: `有更新 · @${citedCount}`, en: `Updated · @${citedCount}` },
+      badgeText: { zh: `有更新 @${citedCount}`, en: `Updated @${citedCount}` },
       tooltipText: {
-        zh: `文档已更新（待同步提炼）· 已被脉络卷宗引用 ${citedCount} 处`,
-        en: `Document updated since last extraction · Cited by ${citedCount} nodes`,
+        zh: `文档已更新（待同步提炼），已被脉络卷宗引用 ${citedCount} 处`,
+        en: `Document updated since last extraction (cited by ${citedCount} nodes)`,
       },
       bannerText: {
-        zh: `文档内容已更新 · 建议继续提炼同步至脉络卷宗（已引用 ${citedCount} 处）`,
-        en: `Updated since last extraction · Re-extract to sync (${citedCount} citations)`,
+        zh: `文档内容已更新，建议继续提炼同步至脉络卷宗（已引用 ${citedCount} 处）`,
+        en: `Updated since last extraction — re-extract to sync (${citedCount} citations)`,
       },
     };
   }
@@ -862,10 +862,10 @@ export function evaluateSourceExtractionStatus(
     citedCount,
     citedCaseIds,
     badgeClass: "is-source-ref",
-    badgeText: { zh: `已提炼 · ${citedCount}`, en: `@${citedCount}` },
+    badgeText: { zh: `已提炼 ${citedCount}`, en: `@${citedCount}` },
     tooltipText: {
-      zh: `已提炼为画布节点 · 被脉络卷宗引用 ${citedCount} 处`,
-      en: `Document · Cited by ${citedCount} nodes`,
+      zh: `已提炼为画布节点，被脉络卷宗引用 ${citedCount} 处`,
+      en: `Project document, cited by ${citedCount} nodes`,
     },
     bannerText: {
       zh: `已提炼 ${citedCount} 处节点至画布脉络`,

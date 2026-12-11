@@ -298,7 +298,7 @@ function layoutHeaderLeft(
 ): DetailCardTextRun[] {
   const startX = PAD_X + 11;
   const avail = rightEdge - GAP - startX;
-  const statusText = `· ${model.statusLabel}`;
+  const statusText = model.statusLabel;
   const statusFont = DETAIL_CARD_FONTS.headerMeta;
   const statusColor = detailCardToneColor(model.statusTone);
   const statusW = Math.min(measure(statusText, statusFont), avail * 0.6);
@@ -306,7 +306,7 @@ function layoutHeaderLeft(
     badge: b,
     w: measure(b.text, DETAIL_CARD_FONTS.badge) + BADGE_PAD_X * 2,
   }));
-  let typeAvail = avail - statusW - 5;
+  let typeAvail = avail - statusW - 8;
   while (badges.length > 0 && typeAvail - badges.reduce((s, b) => s + b.w + GAP, 0) < 40) {
     badges.pop();
   }
@@ -318,7 +318,7 @@ function layoutHeaderLeft(
   if (typeText) {
     const typeTip = typeText !== model.typeLabel ? model.typeLabel : undefined;
     runs.push(run(typeText, x, HEADER_CENTER_Y, DETAIL_CARD_FONTS.headerType, DETAIL_CARD_COLORS.ink, measure, undefined, typeTip));
-    x += runs[0].width + 5;
+    x += runs[0].width + 8;
   }
   const fittedStatus = fitTextToWidth(statusText, Math.max(0, rightEdge - GAP - x), statusFont, measure);
   if (fittedStatus) {
@@ -394,7 +394,7 @@ function layoutPeekMeta(
   const entityAvatars: DetailCardPeekEntityAvatar[] = [];
   let left: DetailCardTextRun | null = null;
   if (model.entities.length > 0) {
-    const fullEntities = model.entities.join(" · ");
+    const fullEntities = model.entities.join(", ");
     const availW = right - PAD_X;
     const avatarSz = 14;
     const avatarStep = 16;
@@ -686,7 +686,7 @@ function layoutEntityChipsRow(
       cursorY += ENTITY_CHIP_H + ENTITY_CHIP_GAP_Y;
     }
     const clampedX = Math.min(cursorX, maxRight - overflowW);
-    const overflowTip = remaining.map((e) => `@${e}`).join(" · ");
+    const overflowTip = remaining.map((e) => `@${e}`).join(" ");
     entityOverflow = {
       x: clampedX,
       y: cursorY,
@@ -744,12 +744,12 @@ function layoutContextSection(
     timeParts.push(`${t("card.timeRecorded")} ${model.recordedLabel}`);
   }
   if (timeParts.length > 0) {
-    rows.push(textRow(`time::${model.cleanId}`, top, "time", timeParts.join(" · "), DETAIL_CARD_COLORS.body, measure));
+    rows.push(textRow(`time::${model.cleanId}`, top, "time", timeParts.join(", "), DETAIL_CARD_COLORS.body, measure));
     top += ROW_H;
   }
   if (model.invalidatedLabel) {
     const by = model.relations.falsifiedBy;
-    const text = `${t("card.timeFalsified")} ${model.invalidatedLabel}${by ? ` · ${by.peerSnippet}` : ""}`;
+    const text = `${t("card.timeFalsified")} ${model.invalidatedLabel}${by ? ` (${by.peerSnippet})` : ""}`;
     rows.push(textRow(`falsified::${model.cleanId}`, top, "falsified", text, DETAIL_CARD_COLORS.danger, measure));
     top += ROW_H;
   }

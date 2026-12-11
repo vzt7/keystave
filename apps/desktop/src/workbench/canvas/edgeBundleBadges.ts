@@ -586,13 +586,13 @@ export function formatEdgeBundleTooltip(params: {
   }
   const tmpl =
     parts.length > 0
-      ? (dict["edgeBundle.tooltip"] ?? "{docA} ⇄ {docB} · {count} ({relations})")
-      : (dict["edgeBundle.tooltipSimple"] ?? "{docA} ⇄ {docB} · {count}");
+      ? (dict["edgeBundle.tooltip"] ?? "{docA} ⇄ {docB}, {count} ({relations})")
+      : (dict["edgeBundle.tooltipSimple"] ?? "{docA} ⇄ {docB}, {count}");
   return tmpl
     .replace("{docA}", params.docA)
     .replace("{docB}", params.docB)
     .replace("{count}", String(params.count))
-    .replace("{relations}", parts.join(" · "));
+    .replace("{relations}", parts.join(params.lang === "zh" ? "、" : ", "));
 }
 
 /** Formats the toast shown when clicking a cross-document edge bundle badge to focus its endpoints. */
@@ -605,7 +605,7 @@ export function formatEdgeBundleFocusToast(params: {
 }): string {
   const dict = params.lang === "en" ? I18N_EN : I18N_ZH;
   const tmpl =
-    dict["edgeBundle.focusToast"] ?? "{docA} ⇄ {docB} · {edges} · {nodes}";
+    dict["edgeBundle.focusToast"] ?? "{docA} ⇄ {docB}: {edges}, {nodes}";
   return tmpl
     .replace("{docA}", params.docA)
     .replace("{docB}", params.docB)

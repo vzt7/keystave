@@ -58,7 +58,7 @@ export function formatPerfHudReportHtml(report: FrameProfilerReport): string {
         <span data-slot="badge-dot" style="width:5px;height:5px;border-radius:9999px;background:${dotColor};display:inline-block;"></span>
         <span>CANVAS PERF</span>
       </div>
-      <span style="color:#e2e8f0;font-weight:600;">${report.fps.toFixed(1)} FPS · n=${report.sampleCount}</span>
+      <span style="color:#e2e8f0;font-weight:600;">${report.fps.toFixed(1)} FPS (n=${report.sampleCount})</span>
     </div>
     <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:3px;">
       <span style="color:rgba(226,232,240,0.68);">frame (p50/p95/p99)</span>
@@ -66,11 +66,11 @@ export function formatPerfHudReportHtml(report: FrameProfilerReport): string {
     </div>
     <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:3px;">
       <span style="color:rgba(226,232,240,0.68);">nodes / edges</span>
-      <span>${report.visibleNodes}/${report.totalNodes} · ${report.visibleEdges}/${report.totalEdges}</span>
+      <span>${report.visibleNodes}/${report.totalNodes} / ${report.visibleEdges}/${report.totalEdges}</span>
     </div>
     <div style="display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);">
       <span style="color:rgba(226,232,240,0.68);">longtasks / heap</span>
-      <span>${report.longTaskCount} (${report.longTaskMaxMs.toFixed(0)}ms) · ${heapLabel}</span>
+      <span>${report.longTaskCount} (${report.longTaskMaxMs.toFixed(0)}ms) / ${heapLabel}</span>
     </div>
     <div style="display:flex;flex-direction:column;gap:2px;">
       ${phaseRows}

@@ -444,7 +444,7 @@ export function setLayoutSpacingPreset(
     syncUnifiedToolbarDropdownUi();
     refreshAllCustomSelects();
     if (announce) {
-      showToast(`${t("layout.spacingHeader")} · ${t(SPACING_I18N_KEY_MAP[safePreset])}`, "SPACING");
+      showToast(`${t("layout.spacingHeader")}: ${t(SPACING_I18N_KEY_MAP[safePreset])}`, "SPACING");
     }
   }
   return { changed, activePreset: safePreset };

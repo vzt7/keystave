@@ -2544,7 +2544,7 @@ describe("3D captions through the atlas (T2.5)", () => {
         1340,
         rig,
         "counterfactual-lane",
-        "· #n-1 · 2",
+        "#n-1 (2)",
       );
       const wiToken = getWhatIfBranchVisualToken("what-if/test-lane");
       drawMinimalSwimlaneCaption3D(
@@ -2646,7 +2646,7 @@ describe("3D captions through the atlas (T2.5)", () => {
         1220,
         rearRig,
         "rear-swimlane",
-        "· 2",
+        "2",
       );
       assert.ok(rearLane.tx > 0);
       const lcx = rearLane.originX + rearLane.tx * (rearLane.pillW * 0.4) + rearLane.bx * 13;
@@ -2723,7 +2723,7 @@ describe("3D captions through the atlas (T2.5)", () => {
       assert.ok(volLayout.depthScale >= 0.80 && volLayout.depthScale <= 1.15);
       assert.equal(volLayout.tierBadgeLabel, kind === "principle" ? "PRINCIPLE" : "CASE");
       assert.ok(volLayout.tierBadgeW > 20, "volumetric crown plaque should measure compact tier badge");
-      assert.equal(volLayout.badgeText, "· 9 +2");
+      assert.equal(volLayout.badgeText, "9 +2");
       assert.ok(
         Math.abs(volLayout.plaqueCenterX - pCrown.x) < 1e-3,
         "plaque must center horizontally on 3D cluster centroid",

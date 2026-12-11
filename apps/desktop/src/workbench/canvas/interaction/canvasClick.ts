@@ -176,10 +176,10 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
           const count = wb.selectedNodeIds.size;
           showToast(
             count > 1
-              ? `${count} NODES · #${Array.from(wb.selectedNodeIds).join(", #")}`
+              ? `${count} NODES: #${Array.from(wb.selectedNodeIds).join(", #")}`
               : isShiftClick
-                ? `#${b.node_id} · L${b.line_number} · PINNED`
-                : `#${b.node_id} · L${b.line_number}`,
+                ? `#${b.node_id} (L${b.line_number}, PINNED)`
+                : `#${b.node_id} (L${b.line_number})`,
             count > 1 ? "MULTI" : "NODE",
           );
         }

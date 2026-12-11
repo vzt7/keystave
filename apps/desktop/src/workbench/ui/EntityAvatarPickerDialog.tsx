@@ -141,10 +141,12 @@ export function EntityAvatarPickerDialog() {
                     aria-hidden="true"
                   />
                   <span>
-                    {draftStyleLabel} ·{" "}
+                    {draftStyleLabel}
+                    {lang === "zh" ? "（" : " ("}
                     {resolvedDraft.isCustom
                       ? t("entities.avatarCustomBadge")
                       : t("entities.avatarAutoBadge")}
+                    {lang === "zh" ? "）" : ")"}
                   </span>
                 </div>
               </div>

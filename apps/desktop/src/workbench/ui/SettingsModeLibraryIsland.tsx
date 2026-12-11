@@ -90,7 +90,7 @@ export function SettingsModeLibraryIsland({
   if (s.lastValidation) {
     if (!s.lastValidation.valid) {
       statusState = "error";
-      statusText = s.lastValidation.errors.join(" · ");
+      statusText = s.lastValidation.errors.join(lang === "zh" ? "；" : "; ");
     } else {
       const resolved = s.lastValidation.resolved;
       const clsCount = resolved
@@ -110,7 +110,7 @@ export function SettingsModeLibraryIsland({
         parts.push(s.lastValidation.warnings[0]!);
       }
       statusState = "ok";
-      statusText = parts.join(" · ");
+      statusText = parts.join(lang === "zh" ? "；" : "; ");
     }
   }
 
@@ -119,7 +119,7 @@ export function SettingsModeLibraryIsland({
       <div className="ks-settings-group-bar" id="mode-library-action-bar">
         <div className="ks-theme-action-info">
           <span className="ks-settings-group-title">{t("settings.groupModeLibrary")}</span>
-          <span className="ks-theme-action-sep" aria-hidden="true">·</span>
+          <span className="ks-theme-action-sep" aria-hidden="true">/</span>
           <span className="ks-theme-action-name" id="mode-current-name">
             {currentModeName}
           </span>

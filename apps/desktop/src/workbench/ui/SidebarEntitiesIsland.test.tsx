@@ -141,7 +141,7 @@ test("SidebarEntitiesIsland renders strict-XML DiceBear Gaze avatars, toggles hi
   const elenaCardBefore = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
   expect(elenaCardBefore).not.toBeNull();
   expect(elenaCardBefore.dataset.refCount).toBe("2");
-  expect(elenaCardBefore.querySelector(".entity-chip-sub")?.textContent).toBe("2 篇文档 · 1 有效 · 1 已失效");
+  expect(elenaCardBefore.querySelector(".entity-chip-sub")?.textContent).toBe("2 篇文档，1 有效，1 已失效");
   const avatarImg = elenaCardBefore.querySelector<HTMLImageElement>("img.ks-entity-avatar-svg");
   expectValidSvgDataUri(avatarImg?.getAttribute("src"));
 
@@ -337,7 +337,7 @@ test("SidebarEntitiesIsland counts entity_ribbons nodes whose leading @entity wa
 
   const elenaCard = document.querySelector<HTMLElement>('.entity-chip[data-entity="Elena"]')!;
   expect(elenaCard.dataset.refCount).toBe("2");
-  expect(elenaCard.textContent).toContain("2 篇文档 · 1 有效 · 1 已失效");
+  expect(elenaCard.textContent).toContain("2 篇文档，1 有效，1 已失效");
 });
 
 test("SidebarEntitiesIsland syncs floating #ks-entity-filter-pill and #ribbon-entity-filter-dot across tabs", async () => {

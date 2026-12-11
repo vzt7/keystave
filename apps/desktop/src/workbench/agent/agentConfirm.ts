@@ -21,7 +21,7 @@ function humanNodeTarget(raw: unknown): { label: string; detail: string } {
   const meta = resolveNodeDisplayMeta(ref, { maxChars: 16 });
   if (!meta.exists) return { label: ref, detail: "" };
   const label = wb.currentLang === "zh" ? `「${meta.summary}」` : `"${meta.summary}"`;
-  const detail = meta.fullContent ? `${meta.idLabel} · ${meta.fullContent}` : meta.idLabel;
+  const detail = meta.fullContent ? `${meta.idLabel} ${meta.fullContent}` : meta.idLabel;
   return { label, detail: clip(detail) };
 }
 

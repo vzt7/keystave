@@ -149,7 +149,7 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
         ? `优先围绕以下 ${picked.length} 篇已勾选文档进行盘点：${picked.map((p) => `\`${p}\``).join("、")}。`
         : `当前项目「${input.projectName}」共有 ${input.totalSources} 篇原始文档（\`sources/\`）。请先调用 \`keystave_overview\` 与 \`keystave_list_sources\`（\`unextracted_only: true\`），并挑选最具代表性的核心文档用 \`keystave_read_document\` 阅读。`;
     return [
-      `【阶段 1 · 只读扫描与梳理计划】${scopeLine}`,
+      `【阶段 1：只读扫描与梳理计划】${scopeLine}`,
       `注意：本阶段严格只读，**不要**调用 \`keystave_upsert\`、\`keystave_create_document\` 或 \`keystave_edit_document\` 写入任何文件。`,
       `请输出一份清晰的「项目梳理计划」，包含：`,
       `1. 建议拆分的脉络主题（拟创建的 \`cases/<slug>.md\` 清单及各自覆盖范围）；`,
@@ -164,7 +164,7 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
       ? `Focus on these ${picked.length} selected source document(s): ${picked.map((p) => `\`${p}\``).join(", ")}.`
       : `Project "${input.projectName}" has ${input.totalSources} source document(s) under \`sources/\`. First call \`keystave_overview\` and \`keystave_list_sources\` (\`unextracted_only: true\`), then read the most representative notes with \`keystave_read_document\`.`;
   return [
-    `[Phase 1 · Read-Only Scan & Extraction Plan] ${scopeLine}`,
+    `[Phase 1: Read-Only Scan & Extraction Plan] ${scopeLine}`,
     `Important: stay strictly read-only in this turn—do NOT call \`keystave_upsert\`, \`keystave_create_document\`, or \`keystave_edit_document\` yet.`,
     `Present a clear Extraction Plan containing:`,
     `1. Proposed causal case topics (\`cases/<slug>.md\` files and scope);`,

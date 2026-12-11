@@ -308,8 +308,8 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
                   const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
                   const caseSet = new Set(refNodes.map((n) => n.case_id));
                   const subText = zh
-                    ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
-                    : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
+                    ? `${Math.max(1, caseSet.size)} 篇文档，${activeCnt} 有效${falsifiedCnt > 0 ? `，${falsifiedCnt} 已失效` : ""}`
+                    : `${Math.max(1, caseSet.size)} Docs, ${activeCnt} Active${falsifiedCnt > 0 ? `, ${falsifiedCnt} Falsified` : ""}`;
                   const cleanEntity = normalizeEntitySeed(name);
                   const avatarOverride = projectAvatars?.[cleanEntity] ?? null;
                   const avatarChoice = resolveEntityAvatarChoice(name, avatarOverride);
@@ -342,8 +342,8 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
                           rightMeta: zh ? `${refCount} 节点` : `${refCount} Nodes`,
                           title: `@${name}`,
                           subMeta: zh
-                            ? `悬停预览聚光灯 · 点击锁定并聚焦 @${name}`
-                            : `Hover to preview spotlight · Click to lock & frame @${name}`,
+                            ? `悬停预览聚光灯，点击锁定并聚焦 @${name}`
+                            : `Hover to preview spotlight, click to lock & frame @${name}`,
                         });
                       }}
                       onMouseLeave={() => {

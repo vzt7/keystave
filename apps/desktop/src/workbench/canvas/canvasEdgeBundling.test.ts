@@ -560,7 +560,7 @@ describe("edge pill centering, borderless styling & localization", () => {
         relationCounts: hitBoxes[0]!.relationCounts,
         lang: "zh",
       }),
-      "需求分析 ⇄ 架构方案 · 3 条连线（2 导致 · 1 关联）",
+      "需求分析 ⇄ 架构方案，共 3 条连线（2 导致、1 关联）",
     );
     assert.equal(
       formatEdgeBundleTooltip({
@@ -570,7 +570,7 @@ describe("edge pill centering, borderless styling & localization", () => {
         relationCounts: hitBoxes[0]!.relationCounts,
         lang: "en",
       }),
-      "Spec ⇄ Design · 3 edges (2 causes · 1 links)",
+      "Spec ⇄ Design, 3 edges (2 causes, 1 links)",
     );
     assert.equal(
       formatEdgeBundleFocusToast({
@@ -580,7 +580,7 @@ describe("edge pill centering, borderless styling & localization", () => {
         nodeCount: 5,
         lang: "zh",
       }),
-      "需求分析 ⇄ 架构方案 · 3 条连线 · 5 个节点",
+      "需求分析 ⇄ 架构方案：3 条连线，涉及 5 个节点",
     );
 
     const hoveredProfile = evaluateCanvasEdgeHighlightProfile({

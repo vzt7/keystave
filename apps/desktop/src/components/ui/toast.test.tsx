@@ -26,18 +26,20 @@ afterEach(() => {
 
 test("resolveToastTone and buildToastAddOptions derive semantic tones and timeouts from HUD badges", () => {
   expect(resolveToastTone("KEYSTAVE")).toBe("default");
+  expect(resolveToastTone("MCP ERROR")).toBe("error");
   expect(resolveToastTone("MCP · ERROR")).toBe("error");
   expect(resolveToastTone("ERROR")).toBe("error");
+  expect(resolveToastTone("MCP OK")).toBe("success");
   expect(resolveToastTone("MCP · OK")).toBe("success");
   expect(resolveToastTone("PROMOTED")).toBe("success");
   expect(resolveToastTone("SYNC")).toBe("success");
   expect(resolveToastTone("AGENT", "warning")).toBe("warning");
 
-  const errOpts = buildToastAddOptions("Connection refused", "MCP · ERROR");
+  const errOpts = buildToastAddOptions("Connection refused", "MCP ERROR");
   expect(errOpts.type).toBe("error");
   expect(errOpts.priority).toBe("high");
   expect(errOpts.timeout).toBe(4200);
-  expect(errOpts.data?.badge).toBe("MCP · ERROR");
+  expect(errOpts.data?.badge).toBe("MCP ERROR");
 
   const okOpts = buildToastAddOptions("Saved file", "SYNC", { id: "doc-sync" });
   expect(okOpts.id).toBe("doc-sync");
@@ -54,7 +56,7 @@ test("Toaster portals into #ks-react-portal at bottom-right, renders badge + sem
   expect(viewport?.className).toContain("bottom-[46px]");
 
   act(() => {
-    showToast("Built-in MCP check failed: timeout", "MCP · ERROR", {
+    showToast("Built-in MCP check failed: timeout", "MCP ERROR", {
       id: "mcp-status",
       description: "Verify config.toml token",
     });
@@ -71,18 +73,18 @@ test("Toaster portals into #ks-react-portal at bottom-right, renders badge + sem
   );
 
   const badge = portal.querySelector<HTMLElement>('[data-slot="toast-badge"]');
-  expect(badge?.textContent).toBe("MCP · ERROR");
+  expect(badge?.textContent).toBe("MCP ERROR");
   expect(badge?.getAttribute("data-tone")).toBe("error");
   expect(badge?.querySelector('[data-slot="toast-dot"]')).not.toBeNull();
   expect(portal.querySelector('[data-slot="toast-close"] [data-slot="icon"] svg')).not.toBeNull();
 
   // Upserting with the same `id` updates the toast in place instead of stacking a duplicate.
   act(() => {
-    showToast("Built-in MCP answered · 12 tools", "MCP · OK", { id: "mcp-status" });
+    showToast("Built-in MCP answered with 12 tools", "MCP OK", { id: "mcp-status" });
   });
   expect(portal.querySelectorAll('[data-slot="toast"]')).toHaveLength(1);
   expect(portal.querySelector('[data-slot="toast-title"]')?.textContent).toBe(
-    "Built-in MCP answered · 12 tools",
+    "Built-in MCP answered with 12 tools",
   );
   expect(portal.querySelector('[data-slot="toast-badge"]')?.getAttribute("data-tone")).toBe("success");
 

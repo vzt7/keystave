@@ -231,7 +231,7 @@ export async function probeOffscreenCanvasWorkerSupport(): Promise<OffscreenCanv
       ? `worker(webgl2=${workerPayload.hasWorkerWebGL2}, transferredWebgl2=${workerPayload.hasTransferredCanvasWebGL2}, rAF=${workerPayload.hasWorkerRequestAnimationFrame}/${workerPayload.workerRafFired}, maxTex=${workerPayload.workerMaxTextureSize})`
       : "worker(unavailable)",
     `canMoveRenderLoop=${canMoveRenderLoopToWorker}`,
-  ].join(" · ");
+  ].join("; ");
 
   return {
     mainThread,

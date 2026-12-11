@@ -562,7 +562,7 @@ export function computeTerritoryCaptionLayout3D(
     : "";
   let tierTextW = tierBadgeLabel ? tierBadgeLabel.length * 5.5 : 0;
   const extraCountBadge = options?.extraCountBadge?.trim() ?? "";
-  const badgeText = extraCountBadge ? `· ${nodeCount} ${extraCountBadge}` : `· ${nodeCount}`;
+  const badgeText = extraCountBadge ? `${nodeCount} ${extraCountBadge}` : `${nodeCount}`;
   let badgeW = Math.max(18, badgeText.length * 6.2);
 
   if (ctx) {
@@ -879,7 +879,7 @@ export function drawMinimalTerritoryCaption3D(
     fullAlpha > 0.01
       ? layout.badgeText
       : layout.extraCountBadge
-        ? `· ${layout.extraCountBadge}`
+        ? layout.extraCountBadge
         : undefined;
   const secondaryBadgeAlpha =
     fullAlpha > 0.01

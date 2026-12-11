@@ -119,7 +119,7 @@ export async function switchComposerActiveModel(chosenModelRaw: string): Promise
     wb.currentLang === "zh"
       ? `已切换当前模型为 ${chosenModel}`
       : `Switched active model to ${chosenModel}`,
-    "BYOK · MODEL",
+    "BYOK MODEL",
   );
 }
 
@@ -461,7 +461,7 @@ export async function saveByokSettings(): Promise<void> {
       api_key,
     });
     syncByokSettingsAndRuntimeUi(true);
-    showToast(t("settings.byokSavedGlobal"), "BYOK · GLOBAL");
+    showToast(t("settings.byokSavedGlobal"), "BYOK GLOBAL");
     return;
   }
 
@@ -491,7 +491,7 @@ export async function saveByokSettings(): Promise<void> {
   syncByokSettingsAndRuntimeUi(true);
   showToast(
     t(enableCustom ? "settings.byokSavedProject" : "settings.byokSavedInherit"),
-    enableCustom ? "BYOK · PROJECT" : "BYOK · INHERIT",
+    enableCustom ? "BYOK PROJECT" : "BYOK INHERIT",
   );
 }
 

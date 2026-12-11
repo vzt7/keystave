@@ -807,8 +807,8 @@ export function drawSandboxTerritoryCaptions3D(
         const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
         const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "") || "";
         const laneBadgeText = pivotClean
-          ? `· #${pivotClean} · ${laneBnd.count}`
-          : `· ${laneBnd.count}`;
+          ? `#${pivotClean} (${laneBnd.count})`
+          : `${laneBnd.count}`;
         const laneCaptionLayout = computeSwimlaneCaptionLayout3D(
           ctx,
           lx0,

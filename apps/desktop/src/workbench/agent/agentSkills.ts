@@ -955,7 +955,7 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
     },
   });
   msg.card.done = true;
-  msg.card.meta = `${branchId} · ${t("agent.created")}`;
+  msg.card.meta = `${branchId} (${t("agent.created")})`;
   bumpAgentFeed();
   renderAgentChatFeed(true);
   showToast(branchId, "WHAT-IF");

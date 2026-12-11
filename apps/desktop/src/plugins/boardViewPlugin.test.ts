@@ -426,7 +426,7 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     const d1El = col1Cards[2];
     assert.equal(d1El.dataset.status, "stale");
     assert.equal(d1El.querySelectorAll(".ks-board-chip").length, 3, "caps inline entity chips at 3");
-    assert.equal(d1El.querySelector(".ks-board-src")?.textContent, "@SRC · 2");
+    assert.equal(d1El.querySelector(".ks-board-src")?.textContent, "@SRC 2");
 
     const n1El = col1Cards[1];
     assert.equal(n1El.dataset.status, "falsified");

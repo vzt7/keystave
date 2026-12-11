@@ -2267,11 +2267,7 @@
     font-family: var(--font-sans);
     font-size: 11px;
     color: #686876;
-  }
-  .ks-plugin-tier-badge::before {
-    content: "·";
-    margin-right: 6px;
-    color: #3c3c48;
+    margin-left: 2px;
   }
   .ks-plugin-card-actions {
     display: flex;
@@ -2343,7 +2339,7 @@
     color: #545460;
   }
   .ks-plugin-slot-pill + .ks-plugin-slot-pill::before {
-    content: "·";
+    content: "/";
     margin-right: 5px;
     color: #363642;
   }

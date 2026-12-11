@@ -157,10 +157,10 @@ export function SettingsMcpIsland({
     await callIpc("set_mcp_project_scope", { scope: cleanScope });
     syncSystemTrayAndLightweightUi();
     if (cleanScope === "all") {
-      showToast(t("tray.scopeAll"), "MCP · SCOPE");
+      showToast(t("tray.scopeAll"), "MCP SCOPE");
     } else {
       const proj = snap?.projects.find((p) => p.project_id === cleanScope);
-      showToast(proj?.name ?? cleanScope, "MCP · PINNED");
+      showToast(proj?.name ?? cleanScope, "MCP PINNED");
     }
   };
 

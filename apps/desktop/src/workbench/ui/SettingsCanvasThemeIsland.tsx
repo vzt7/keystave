@@ -229,7 +229,7 @@ export function SettingsCanvasThemeIsland({
       <div className="ks-settings-group-bar" id="canvas-theme-action-bar">
         <div className="ks-theme-action-info">
           <span className="ks-settings-group-title">{t("settings.groupCanvasTheme")}</span>
-          <span className="ks-theme-action-sep" aria-hidden="true">·</span>
+          <span className="ks-theme-action-sep" aria-hidden="true">/</span>
           <span className="ks-theme-action-name" id="theme-current-name">
             {getCanvasThemeLabel(active.id)}
           </span>

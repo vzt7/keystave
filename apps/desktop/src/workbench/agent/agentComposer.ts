@@ -291,7 +291,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
         icon: Icons.hash,
         iconName: "hash",
         label: summary,
-        desc: docTitle ? `#${id} · ${docTitle}` : `#${id}`,
+        desc: docTitle ? `#${id} (${docTitle})` : `#${id}`,
         apply: () =>
           pin({ key: `node:${id}`, kind: "node", value: id, label: chipLabel, removable: true, pinned: true }),
       });

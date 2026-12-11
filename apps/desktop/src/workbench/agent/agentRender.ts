@@ -248,7 +248,7 @@ export function renderAgentIntentHint() {
   }
 }
 
-// ── Message Rendering (Trace · Linked Body · Result Card · Follow-Ups) ──
+// ── Message Rendering (Trace, Linked Body, Result Card, Follow-Ups) ──
 
 function unescapeHtmlEntities(raw: string): string {
   return raw
@@ -603,7 +603,7 @@ export function renderAgentConversationBar() {
   if (sig === conversationBarSignature) return;
   conversationBarSignature = sig;
   titleEl.textContent = title;
-  titleEl.closest("button")?.setAttribute("title", `${t("agent.conversations")} · ${title}`);
+  titleEl.closest("button")?.setAttribute("title", `${t("agent.conversations")}: ${title}`);
 }
 
 export function renderAgentChatFeed(force = false) {
@@ -668,7 +668,7 @@ function renderModeDraftCardPreviewText(
   if (!validation) return;
   if (!validation.valid) {
     previewEl.setAttribute("data-state", "error");
-    previewEl.textContent = validation.errors.join(" · ");
+    previewEl.textContent = validation.errors.join(wb.currentLang === "zh" ? "；" : "; ");
     return;
   }
   const resolved = validation.resolved;
@@ -686,7 +686,7 @@ function renderModeDraftCardPreviewText(
     );
   }
   previewEl.setAttribute("data-state", "ok");
-  previewEl.textContent = parts.join(" · ");
+  previewEl.textContent = parts.join(wb.currentLang === "zh" ? "；" : "; ");
 }
 
 function hydrateAgentModeDraftCards(feedEl: HTMLElement): void {

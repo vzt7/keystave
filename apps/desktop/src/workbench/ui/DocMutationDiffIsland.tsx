@@ -54,8 +54,8 @@ export function DocMutationDiffIsland({ container }: DocMutationDiffIslandProps 
       docTitle && docTitle !== diffView.filePath ? `${docTitle} (${pathLabel})` : pathLabel;
     const formattedTime = formatMutationDateTime(diffView.createdAt);
     return formattedTime
-      ? `${fileLabel} · ${diffView.channel} · ${formattedTime}`
-      : `${fileLabel} · ${diffView.channel}`;
+      ? `${fileLabel} / ${diffView.channel} (${formattedTime})`
+      : `${fileLabel} / ${diffView.channel}`;
   })();
 
   return createPortal(

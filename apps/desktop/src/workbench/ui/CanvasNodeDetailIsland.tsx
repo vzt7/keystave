@@ -669,7 +669,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 <span className="ks-nd-meta-icon" aria-hidden="true">
                   <Icon name="clock" />
                 </span>
-                <span className="ks-nd-mono">{timeParts.join(" · ")}</span>
+                <span className="ks-nd-mono">{timeParts.join(wb.currentLang === "zh" ? "，" : ", ")}</span>
               </div>
             ) : null}
             {model.invalidatedLabel ? (
@@ -680,7 +680,9 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 <span>
                   {t("card.timeFalsified")} {model.invalidatedLabel}
                   {model.relations.falsifiedBy
-                    ? ` · ${model.relations.falsifiedBy.peerSnippet}`
+                    ? wb.currentLang === "zh"
+                      ? `（${model.relations.falsifiedBy.peerSnippet}）`
+                      : ` (${model.relations.falsifiedBy.peerSnippet})`
                     : ""}
                 </span>
               </div>
@@ -805,7 +807,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 <span className="ks-nd-dot" style={{ background: peekDetail.accentHex }} />
                 <span className="ks-nd-type">{peekModel.typeLabel}</span>
                 <span className="ks-nd-status" data-tone={peekModel.statusTone}>
-                  · {peekModel.statusLabel}
+                  {peekModel.statusLabel}
                 </span>
                 {peekModel.badges.slice(0, 1).map((b) => (
                   <span
@@ -848,7 +850,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                   ))}
                   {peekModel.entities.length > 0 ? (
                     <span className="ks-nd-peek-entity-names">
-                      {peekModel.entities.slice(0, 2).join(" · ")}
+                      {peekModel.entities.slice(0, 2).join(wb.currentLang === "zh" ? "、" : ", ")}
                       {peekModel.entities.length > 2 ? ` +${peekModel.entities.length - 2}` : ""}
                     </span>
                   ) : null}
@@ -927,7 +929,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 <span className="ks-nd-dot" style={{ background: focusedAccent }} />
                 <span className="ks-nd-type">{focusedModel.typeLabel}</span>
                 <span className="ks-nd-status" data-tone={focusedModel.statusTone}>
-                  · {focusedModel.statusLabel}
+                  {focusedModel.statusLabel}
                 </span>
                 {focusedModel.branchBadge ? (
                   <span
@@ -1026,10 +1028,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                             title={t("card.openInDocTip")}
                             onClick={() => handleOpenInDoc(focusedModel)}
                           >
-                            <span>
-                              {focusedModel.dateLabel ? "· " : ""}
-                              {focusedModel.locationLabel}
-                            </span>
+                            <span>{focusedModel.locationLabel}</span>
                           </button>
                         ) : null}
                       </div>

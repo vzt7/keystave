@@ -80,7 +80,7 @@ export async function confirmWhatIfPopoverAction(): Promise<void> {
         pivotNodeId: branchDetail?.pivot_node_id,
       },
     });
-    showToast(`${toastBranchName} · ${t("whatif.promotedToast")}`, "PROMOTED");
+    showToast(`${toastBranchName}：${t("whatif.promotedToast")}`, "PROMOTED");
     return;
   }
 
@@ -101,7 +101,7 @@ export async function confirmWhatIfPopoverAction(): Promise<void> {
       },
     });
   }
-  showToast(`${toastBranchName} · ${t("whatif.discardedToast")}`, "DISCARDED");
+  showToast(`${toastBranchName}：${t("whatif.discardedToast")}`, "DISCARDED");
 }
 
 export async function switchToMainlineWhatIfView(): Promise<void> {
@@ -292,7 +292,7 @@ export function promoteActiveSandboxBranch(
       });
       wb.showAllWhatIfBranches = false;
       renderWhatIfBottomDock(true);
-      showToast(`${friendlyName} · ${t("whatif.promotedToast")}`, "PROMOTED");
+      showToast(`${friendlyName}：${t("whatif.promotedToast")}`, "PROMOTED");
     },
   });
 }
@@ -321,7 +321,7 @@ export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string
     tone: "danger",
     title: t("confirm.deleteWhatIfNodeTitle"),
     description: t("confirm.deleteWhatIfNodeDesc"),
-    targetBadge: `#${cleanId} · ${branchId}`,
+    targetBadge: `#${cleanId} (${branchId})`,
     targetDetail: formatNodeHumanSummary(`#${cleanId}`, 64),
     confirmLabel: t("confirm.deleteWhatIfNodeConfirmBtn"),
     onConfirm: async () => {
@@ -330,7 +330,7 @@ export function confirmDeleteWhatIfSandboxNode(branchId: string, cleanId: string
         node_id: cleanId,
       });
       renderWhatIfBottomDock(true);
-      showToast(`#${cleanId} · ${t("whatif.stepDeletedToast")}`, "WHAT-IF");
+      showToast(`#${cleanId} ${t("whatif.stepDeletedToast")}`, "WHAT-IF");
     },
   });
 }

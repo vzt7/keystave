@@ -55,7 +55,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
     : "cases/getting-started.md";
   const tabFilenameText = snap
     ? docHumanTitle
-      ? `${docHumanTitle} · ${activePath}`
+      ? `${docHumanTitle} (${activePath})`
       : fullScopedPath
     : "cases/getting-started.md";
 
@@ -326,7 +326,7 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                             className="smb-source-chip"
                             data-source-raw={c.raw}
                             data-source-node={c.nodeId}
-                            title={`#${c.nodeId} · ${c.spec.relPath}`}
+                            title={`#${c.nodeId} (${c.spec.relPath})`}
                             onClick={(ev) => {
                               ev.stopPropagation();
                               void openSourceCitation(c.raw, c.nodeId);

@@ -312,7 +312,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
       : s.copiedMcpClient
         ? `${tf("onboarding.summaryMcpConfigured", {
             client: clientDisplayLabel(s.copiedMcpClient, lang),
-          })} · ${mcpPermLabel}`
+          })}${lang === "zh" ? `（${mcpPermLabel}）` : ` (${mcpPermLabel})`}`
         : tf("onboarding.summaryMcpStandby", { perm: mcpPermLabel });
 
   const hasActiveProject = snap?.has_active_project === true;

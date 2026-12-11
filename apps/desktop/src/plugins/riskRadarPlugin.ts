@@ -170,7 +170,7 @@ export function resolveRiskRadarNodeDecoration(
   }
   if (item.downstreamIds.length >= hubMinDownstream) {
     return {
-      badgeText: `HUB · ${item.downstreamIds.length}E`,
+      badgeText: `HUB ${item.downstreamIds.length}E`,
       colorHex: RISK_NEUTRAL_HEX,
       ringPulse: false,
       tooltip: item.reasons[0],
@@ -334,8 +334,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             spotlightIds: Array.from(spotSet),
             accentHex: "#F59E0B",
             pillTone: "warning",
-            titleZh: "聚光 · Stale 受牵连链",
-            titleEn: "Spotlight · Stale Cascade",
+            titleZh: "聚光：Stale 受牵连链",
+            titleEn: "Spotlight: Stale Cascade",
           };
         }
         if (mode === "falsified") {
@@ -351,8 +351,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             spotlightIds: Array.from(spotSet),
             accentHex: "#F43F5E",
             pillTone: "danger",
-            titleZh: "聚光 · 已证伪及冲击域",
-            titleEn: "Spotlight · Falsified & Blast",
+            titleZh: "聚光：已证伪及冲击域",
+            titleEn: "Spotlight: Falsified & Blast",
           };
         }
         if (mode === "unverified") {
@@ -362,8 +362,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             spotlightIds: matched.map((a) => a.cleanId),
             accentHex: "#38BDF8",
             pillTone: "info",
-            titleZh: "聚光 · 缺 @source 决策",
-            titleEn: "Spotlight · Unverified Decisions",
+            titleZh: "聚光：缺 @source 决策",
+            titleEn: "Spotlight: Unverified Decisions",
           };
         }
         // mode === "hubs"
@@ -378,8 +378,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           spotlightIds: Array.from(hubSpotSet),
           accentHex: "#A855F7",
           pillTone: "warning",
-          titleZh: "聚光 · 核心高扇出枢纽",
-          titleEn: "Spotlight · Bottleneck Hubs",
+          titleZh: "聚光：核心高扇出枢纽",
+          titleEn: "Spotlight: Bottleneck Hubs",
         };
       };
 
@@ -481,13 +481,13 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               (lang === "zh" ? "存在潜在因果脆弱性" : "Potential causal fragility");
             const metaSuffix =
               lang === "zh"
-                ? `波及 ${item.downstreamIds.length} · ${item.hasSourceCitation ? "已引证" : "缺 @source"}`
-                : `Blast ${item.downstreamIds.length} · ${item.hasSourceCitation ? "Cited" : "No @source"}`;
+                ? `波及 ${item.downstreamIds.length}，${item.hasSourceCitation ? "已引证" : "缺 @source"}`
+                : `Blast ${item.downstreamIds.length}, ${item.hasSourceCitation ? "Cited" : "No @source"}`;
 
             const spec: SidebarListItemSpec = {
               id: item.cleanId,
-              title: `#${item.cleanId} · ${item.node.content}`,
-              subtitle: `${primaryReason} · ${metaSuffix}`,
+              title: `${item.node.content} (#${item.cleanId})`,
+              subtitle: lang === "zh" ? `${primaryReason}（${metaSuffix}）` : `${primaryReason} (${metaSuffix})`,
               badgeText: `RISK ${item.riskScore}`,
               statusDot:
                 item.level === "critical"
@@ -746,8 +746,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             <div class="ks-plugin-section-head-row">
               <span class="ks-plugin-section-title">${
                 lang === "zh"
-                  ? "全图高风险因果链路排行 · 点击条目就地展开详情"
-                  : "Causal Risk Ranking · Click item to expand details inline"
+                  ? "全图高风险因果链路排行（点击条目就地展开详情）"
+                  : "Causal Risk Ranking (click item to expand details inline)"
               }</span>
               <span class="ks-plugin-section-count">${filteredList.length}</span>
             </div>
@@ -819,7 +819,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                                         ? "缺失 @source"
                                         : "Missing"
                                   }</span>
-                                  <span class="ks-plugin-metric-pill">${escapePluginHtml(item.node.case_id)} · L${item.node.line_number}</span>
+                                  <span class="ks-plugin-metric-pill">${escapePluginHtml(item.node.case_id)}:L${item.node.line_number}</span>
                                 </div>
                                 ${downstreamPillsHtml}
                                 <div class="ks-plugin-audit-cta-row">
@@ -850,7 +850,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                                 <span>#${escapePluginHtml(item.cleanId)}</span>
                                 <span class="ks-plugin-rank-layer-tag" data-status="${escapePluginHtml(item.node.status)}">${escapePluginHtml(statusLabel)}</span>
                               </span>
-                              <span class="ks-plugin-rank-badge" data-level="${item.level}">RISK ${item.riskScore} · ${item.downstreamIds.length}E</span>
+                              <span class="ks-plugin-rank-badge" data-level="${item.level}">RISK ${item.riskScore} / ${item.downstreamIds.length}E</span>
                             </div>
                             <div class="ks-plugin-rank-desc">${escapePluginHtml(item.node.content)}</div>
                             ${
@@ -1033,28 +1033,28 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           // Filter-specific spotlight badges when a Bottom Dock Risk Spotlight filter is active
           if (activeRiskFilter === "stale") {
             if (item.node.status === "stale") {
-              return riskRing(`STALE · ${item.riskScore}`, RISK_STATUS_HEX.stale, item);
+              return riskRing(`STALE ${item.riskScore}`, RISK_STATUS_HEX.stale, item);
             }
             return null;
           }
           if (activeRiskFilter === "falsified") {
             if (item.node.status === "falsified") {
-              return riskRing(`FALSIFIED · ${item.riskScore}`, RISK_STATUS_HEX.falsified, item);
+              return riskRing(`FALSIFIED ${item.riskScore}`, RISK_STATUS_HEX.falsified, item);
             }
             if (item.node.status === "stale" || item.level === "critical") {
-              return riskRing(`IMPACT · ${item.riskScore}`, riskStatusTone(item), item);
+              return riskRing(`IMPACT ${item.riskScore}`, riskStatusTone(item), item);
             }
             return null;
           }
           if (activeRiskFilter === "unverified") {
             if (!item.hasSourceCitation && item.riskScore >= 38) {
-              return riskRing(`NO @SRC · ${item.riskScore}`, RISK_NEUTRAL_HEX, item);
+              return riskRing(`NO @SRC ${item.riskScore}`, RISK_NEUTRAL_HEX, item);
             }
             return null;
           }
           if (activeRiskFilter === "hubs") {
             if (item.downstreamIds.length >= hubMin) {
-              return riskRing(`HUB · ${item.downstreamIds.length}E`, RISK_NEUTRAL_HEX, item);
+              return riskRing(`HUB ${item.downstreamIds.length}E`, RISK_NEUTRAL_HEX, item);
             }
             return null;
           }
@@ -1131,7 +1131,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         regex: /@risk\((high|medium|low|critical)\)/gi,
         kind: "status_stale",
         colorHex: "#F59E0B",
-        formatLabel: (m) => `RISK · ${m[1].toUpperCase()}`,
+        formatLabel: (m) => `RISK ${m[1].toUpperCase()}`,
       });
 
       // 8. Document Header Action (`ext.risk-radar.doc-action`)
@@ -1318,7 +1318,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                 ]
               : flagged.map(
                   (a) =>
-                    `- **#${a.cleanId}** (\`${a.level.toUpperCase()} · ${a.riskScore}\`, case \`${a.node.case_id}\`): ${a.reasons.join("; ") || "-"} (${a.downstreamIds.length} downstream)`,
+                    `- **#${a.cleanId}** (\`${a.level.toUpperCase()} ${a.riskScore}\`, case \`${a.node.case_id}\`): ${a.reasons.join("; ") || "-"} (${a.downstreamIds.length} downstream)`,
                 );
           return {
             filename: `${projectId}-risk-audit.md`,

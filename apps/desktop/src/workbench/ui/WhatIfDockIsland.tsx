@@ -214,7 +214,7 @@ export function WhatIfDockIsland({
                   activeFiltered.simulatedStaleCount > 0) ? (
                   <span className="tl-metric-pill restored-active">
                     {t("whatif.sandboxImpactFalsified")}{" "}
-                    <strong>{activeFiltered.simulatedFalsifiedCount}</strong> ·{" "}
+                    <strong>{activeFiltered.simulatedFalsifiedCount}</strong> /{" "}
                     {t("whatif.sandboxImpactStale")}{" "}
                     <strong>{activeFiltered.simulatedStaleCount}</strong>
                   </span>
@@ -312,8 +312,8 @@ export function WhatIfDockIsland({
                         : `「${pivotSummary}」`;
                       const friendlyTitle = formatWhatIfFriendlyName(d.branch_id, d.title);
                       const pivotMeta = zh
-                        ? `自 ${pivotDisplay} 分叉 · ${d.node_count} 项`
-                        : `From ${pivotDisplay} · ${d.node_count}`;
+                        ? `自 ${pivotDisplay} 分叉，共 ${d.node_count} 项`
+                        : `From ${pivotDisplay} (${d.node_count})`;
                       const pivotTooltip = `${pivotMeta} (${cleanPivot})`;
                       const bodyText = d.hypothesis || d.title || friendlyTitle;
                       const baselineChanged = Boolean(d.baseline_changed);

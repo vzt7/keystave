@@ -984,7 +984,7 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   assert.equal(parsed.relPath, "sources/2026-06-17-w-meeting.md");
   assert.equal(parsed.startLine, 6);
   assert.equal(parsed.endLine, 10);
-  assert.equal(parsed.label, "6月17日晚间语音通话随记 · L6-10");
+  assert.equal(parsed.label, "6月17日晚间语音通话随记 (L6-10)");
 
   // 3. Workbench HUD keeps `#new-source-btn` solely in `SidebarDocsIsland.tsx` and `#create-doc-modal` solely in `CreateDocDialog.tsx` (PIT-02)
   const html = INDEX_HTML;
@@ -1060,7 +1060,7 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   assert.equal(describeByokModelList(["a"], "z", "en").state, "warn");
   assert.deepEqual(
     describeByokConnectionTest({ ok: true, status: 200, latency_ms: 312, message: "" }, "gpt-4.1", "en"),
-    { state: "ok", text: "Connected · gpt-4.1 · 312 ms" },
+    { state: "ok", text: "Connected: gpt-4.1 (312 ms)" },
   );
   assert.deepEqual(
     describeByokConnectionTest({ ok: false, status: 401, latency_ms: 80, message: "bad key" }, "m", "zh"),
@@ -1956,7 +1956,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(linkedSources[0].relPath, "sources/2026-06-26-due-diligence-raw.md");
   assert.equal(linkedSources[0].startLine, 6);
   assert.equal(linkedSources[0].endLine, 9);
-  assert.equal(linkedSources[0].label, "第三方资信穿透核查底稿 · L6-9");
+  assert.equal(linkedSources[0].label, "第三方资信穿透核查底稿 (L6-9)");
   assert.equal(linkedSources[1].relPath, "sources/2026-06-17-w-meeting.md");
 
   // (d) Dragging cursor immediately resolves to `"grabbing"` on drag start and during drag
@@ -3662,7 +3662,7 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.ok(html.includes("展示当前全部进展与结论"));
   // The mainline mode pill and summary copy are rendered at runtime from I18N (`whatif.modeMain` / `whatif.mainSummary`).
   const { I18N } = await import("./browserEntry.ts");
-  assert.equal(I18N.zh["whatif.modeMain"], "主线内容 · 实时保存");
+  assert.equal(I18N.zh["whatif.modeMain"], "主线内容（实时保存）");
   assert.equal(I18N.zh["whatif.mainSummary"], "当前处于主线视图，可随时对比或新建平行方案");
   assert.equal(html.includes("现实主线"), false);
   assert.ok(html.includes('id="bottom-dock-panel-whatif"'));
@@ -5644,7 +5644,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario 
     relPath: "sources/interviews/2026/alpha.markdown",
     startLine: 12,
     endLine: 28,
-    label: "Alpha CTO · L12-28",
+    label: "Alpha CTO (L12-28)",
   });
   const txtCitationTokens = scanKeystaveLineTokens(
     '  - @source: sources/interviews/beta.txt#L3-L9 "Raw Log"',
@@ -7681,7 +7681,7 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.equal(model.typeLabel, resolveChineseNodeTypeLabel("decision", "decision_os"));
   assert.equal(model.dateLabel, "2026-01-12");
   assert.equal(model.invalidatedLabel, "2026-02-03");
-  assert.equal(model.locationLabel, "2026-q1-pricing-reset.md · L23");
+  assert.equal(model.locationLabel, "2026-q1-pricing-reset.md:L23");
   assert.deepEqual(model.entities, ["林悦", "周航"]);
   assert.equal(model.whatIf?.action, "create-branch");
 
@@ -8485,7 +8485,7 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
   );
   assert.equal(ext.state, "extracted");
   assert.equal(ext.badgeClass, "is-source-ref");
-  assert.equal(ext.badgeText.zh, "已提炼 · 1");
+  assert.equal(ext.badgeText.zh, "已提炼 1");
 
   // 3) Updated after extraction (source file mutated after latest citing case mutation)
   const updated = evaluateSourceExtractionStatus(
@@ -8499,7 +8499,7 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
   );
   assert.equal(updated.state, "updated_pending");
   assert.equal(updated.badgeClass, "is-source-updated");
-  assert.equal(updated.badgeText.zh, "有更新 · @1");
+  assert.equal(updated.badgeText.zh, "有更新 @1");
 });
 
 test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronological time bands, and sidebar Chronicle Stream", async () => {
@@ -9439,7 +9439,7 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
     linePrefix: "  - <- cau",
     lang: "en",
   });
-  assert.equal(enEdges[0].detail, "Positive · Causes");
+  assert.equal(enEdges[0].detail, "Positive: Causes");
 
   const enAt = resolveKeystaveEditorCompletions({
     linePrefix: "- [fact] #f-102 @",
@@ -9447,8 +9447,8 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
     today: "2026-11-09",
     lang: "en",
   });
-  assert.equal(enAt[0].detail, "Today · @time");
-  assert.equal(enAt[1].detail, "Entity · @entity");
+  assert.equal(enAt[0].detail, "Today (@time)");
+  assert.equal(enAt[1].detail, "Entity (@entity)");
 });
 
 test("Default 2.5D per-project config persistence, semantic class colors, human-readable labels, and jump return history", async () => {
@@ -9610,7 +9610,7 @@ test("Default 2.5D per-project config persistence, semantic class colors, human-
 
   // 3. Human-readable formatters replace opaque `#id` / English log strings with natural titles & snippets
   assert.equal(formatNodeHumanSummary("#f-101", 10), "上游重试风暴导致连接…");
-  assert.equal(formatNodeHumanBadge("#f-101", 10), "「上游重试风暴导致连接…」· #f-101");
+  assert.equal(formatNodeHumanBadge("#f-101", 10), "「上游重试风暴导致连接…」(#f-101)");
   assert.equal(formatDocHumanTitle("cases/01-gateway-outage.md"), "API 网关连接池耗尽复盘");
   assert.equal(formatNodeStatusHumanLabel("active", "zh"), "有效");
   assert.equal(formatNodeStatusHumanLabel("stale", "zh"), "待复核");
@@ -10592,7 +10592,7 @@ test("classifyMutationOperation identifies every mutation kind and formatMutatio
 
   assert.equal(
     formatMutationHumanSummary("Upserted 2 node(s) into 2025-w", "zh"),
-    "写入 2 个节点 · 2025-w",
+    "写入 2 个节点至 2025-w",
   );
   assert.equal(
     formatMutationHumanSummary("Invalidated #missing-1 (@2026-11-12) with 2 stale downstream node(s)", "zh"),
@@ -13389,8 +13389,9 @@ test("Humanized node references: linkifyAgentRefs shows clean summary without pr
     const tip = formatNodeIdHoverTooltip("#n-k8m2x", { includeContent: true, includePurpose: true });
     assert.ok(tip.includes("#n-k8m2x"), "hover tooltip retains anchor id");
     assert.ok(tip.includes("根因") && tip.includes("推断"), "hover tooltip explains resolved kind & semantic class even for legacy #n-xxx IDs");
-    assert.ok(tip.includes("线上排障复盘") && tip.includes("01-rca.md:L14"), "hover tooltip reveals definition document and line");
+    assert.ok(tip.includes("线上排障复盘") && tip.includes("01-rca.md 第 14 行"), "hover tooltip reveals definition document and line");
     assert.ok(tip.includes("sources/inc-01.md#L10-L22"), "hover tooltip lists @source provenance");
+    assert.ok(!tip.includes("·"), "hover tooltip uses natural punctuation rather than middle dots");
 
     const html = linkifyAgentRefs(
       "<p>参考 <code>#n-k8m2x</code> 与 <strong>#n-k8m2x</strong>，以及缺失 <code>#n-missing</code></p><pre><code>#n-k8m2x</code></pre>",
@@ -13399,9 +13400,17 @@ test("Humanized node references: linkifyAgentRefs shows clean summary without pr
     assert.ok(html.includes('data-ref-node="n-k8m2x"'), "keeps clean node id on data attribute");
     assert.ok(html.includes('<span class="ap-ref-text">连接池耗尽导致上游请求雪崩</span>'), "shows clean human summary inline");
     assert.ok(!html.includes('<span class="ap-ref-text">根因'), "does not inline verbose type prefix inside chip");
-    assert.ok(html.includes('title="#n-k8m2x'), "embeds full hover explanation in title");
+    assert.ok(html.includes('title="节点锚点 #n-k8m2x'), "embeds full hover explanation in title");
     assert.ok(html.includes('class="ap-ref ref-node is-missing" data-ref-node="n-missing"'), "degrades unknown node ID cleanly");
     assert.ok(html.includes("<pre><code>#n-k8m2x</code></pre>"), "never rewrites node tokens inside fenced code blocks");
+
+    // Guard: zero middle-dot (`·`) separators across all localized UI dictionaries and shell HTML
+    const { I18N } = await import("./browserEntry.ts");
+    const zhDots = Object.entries(I18N.zh).filter(([, v]) => v.includes("·")).map(([k]) => k);
+    const enDots = Object.entries(I18N.en).filter(([, v]) => v.includes("·")).map(([k]) => k);
+    assert.deepEqual(zhDots, [], "I18N.zh must not use middle-dot separators");
+    assert.deepEqual(enDots, [], "I18N.en must not use middle-dot separators");
+    assert.equal(INDEX_HTML.includes("·"), false, "index.html must not use middle-dot separators");
   } finally {
     wb.SNAP = prevSnap;
     wb.currentLang = prevLang;

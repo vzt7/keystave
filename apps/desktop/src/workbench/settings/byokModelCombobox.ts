@@ -67,10 +67,10 @@ export function resolveByokComboboxData(params: {
 export function formatByokComboboxSourceLabel(options: readonly ByokModelOption[], lang: LangCode): string {
   const zh = lang === "zh";
   const source = options[0]?.source;
-  if (source === "provider") return zh ? `服务商接口 · ${options.length} 个模型` : `Provider · ${options.length} models`;
+  if (source === "provider") return zh ? `服务商接口（${options.length} 个模型）` : `Provider (${options.length} models)`;
   if (source === "models.dev") {
     const name = wb.byokCatalog?.providerName ?? "";
-    return `models.dev · ${name}${name ? " · " : ""}${options.length}`;
+    return name ? `models.dev / ${name} (${options.length})` : `models.dev (${options.length})`;
   }
   return zh ? "内置常用模型" : "Bundled catalog";
 }

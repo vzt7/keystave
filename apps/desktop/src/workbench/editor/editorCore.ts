@@ -40,7 +40,7 @@ export async function saveMarkdownNow(relPath: string, fullMarkdownContent: stri
   wb.lastLoadedFullContent = fullMarkdownContent;
   await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
   const elapsed = (performance.now() - t0).toFixed(1);
-  setSaveStatus(`${t("top.synced")} · ${elapsed}ms`, "synced");
+  setSaveStatus(`${t("top.synced")} (${elapsed}ms)`, "synced");
 }
 
 let saveSpinStopTimer: ReturnType<typeof setTimeout> | null = null;

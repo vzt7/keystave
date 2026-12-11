@@ -343,6 +343,7 @@ The right drawer has square corners (`border-radius: 0`) in both stage modes. Te
 ### Wordmark and app icon
 
 - The `KEYSTAVE` wordmark is Optima Bold outlines converted to SVG paths (`viewBox="0 0 501.5 73.3"`, `brandWordmark` in [`icons.ts`](apps/desktop/src/icons.ts)), shown in `#brand-logo` (`data-brand-wordmark="optima-flared-humanist"`) at 11.5px height in `#faf9f5` through `currentColor`. Exports: [`keystave-wordmark-dark.svg`](assets/brand/keystave-wordmark-dark.svg) (`#FAF9F5`) and [`keystave-wordmark-light.svg`](assets/brand/keystave-wordmark-light.svg) (`#141413`).
+- The repository README hero banner ([`keystave-banner.svg`](assets/brand/keystave-banner.svg), `1200×184`) is a fixed Editorial Obsidian (`#08080A` / `1px #1F1F27` / `8px` radius) pure-vector SVG combining a left-side organic halftone wave ribbon (feathered cleanly away from all edges), the exact Optima Bold `KEYSTAVE` wordmark path, and an outlined single-line JetBrains Mono tagline (zero external font or raster dependency).
 - The app, Dock and tray icons use a stacked two-line `KEY / STAVE` wordmark ([`key-stave-stacked.svg`](apps/desktop/src-tauri/icons/Keystave.icon/Assets/key-stave-stacked.svg)) in the Icon Composer document [`Keystave.icon`](apps/desktop/src-tauri/icons/Keystave.icon). [`build-macos-icon.py`](scripts/build-macos-icon.py) builds every platform icon in `src-tauri/icons/` and the tray mask and window icon in `brand_icon_bitmaps.rs`; how the host applies them is in [`system-and-host.md`](docs/arch/system-and-host.md).
 
 ### Icons

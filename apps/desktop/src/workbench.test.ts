@@ -6140,12 +6140,19 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
     path.resolve(repoRoot, "assets/brand/keystave-wordmark-light.svg"),
     "utf8",
   );
+  const bannerSvg = fs.readFileSync(
+    path.resolve(repoRoot, "assets/brand/keystave-banner.svg"),
+    "utf8",
+  );
   assert.ok(darkWordmarkSvg.includes('fill="#FAF9F5"'));
   assert.ok(lightWordmarkSvg.includes('fill="#141413"'));
+  assert.ok(bannerSvg.includes('viewBox="0 0 1200 184"'));
+  assert.ok(bannerSvg.includes('fill="#08080A"'));
 
   const pathMatch = darkWordmarkSvg.match(/<path d="([^"]+)"/);
   assert.ok(pathMatch && pathMatch[1].length > 5000, "Optima Bold KEYSTAVE vector path exists");
   assert.ok(lightWordmarkSvg.includes(pathMatch[1]), "Light wordmark shares exact vector path");
+  assert.ok(bannerSvg.includes(pathMatch[1]), "README banner shares exact vector path");
   assert.ok(indexHtml.includes(pathMatch[1]), "index.html embeds exact vector path");
 
   const tauriConf = JSON.parse(

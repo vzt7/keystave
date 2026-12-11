@@ -1419,11 +1419,11 @@
     display: inline-flex;
     flex-wrap: nowrap;
     align-items: center;
-    background: #060608;
-    border: 1px solid #1c1c23;
-    border-radius: 7px;
-    padding: 2px;
-    gap: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    gap: 2px;
     flex: 0 1 auto;
     min-width: 0;
     max-width: 100%;
@@ -1440,15 +1440,15 @@
   }
   .drawer-seg-slider {
     position: absolute;
-    top: 2px;
-    bottom: 2px;
+    top: 0;
+    bottom: 0;
     left: 0;
-    width: var(--seg-slider-w, calc(50% - 2px));
-    transform: translate3d(var(--seg-slider-x, 2px), 0, 0);
+    width: var(--seg-slider-w, calc(50% - 1px));
+    transform: translate3d(var(--seg-slider-x, 0px), 0, 0);
     border-radius: 5px;
     background: #181820;
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-sizing: border-box;
     transition:
       transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
       width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1465,7 +1465,9 @@
     align-items: center;
     justify-content: center;
     gap: 5px;
-    padding: 3.5px 11px;
+    height: 26px;
+    padding: 0 10px;
+    box-sizing: border-box;
     border-radius: 5px;
     border: 1px solid transparent;
     background: transparent;
@@ -1473,14 +1475,15 @@
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
     font-weight: 500;
+    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
     flex: 0 0 auto;
     flex-shrink: 0;
-    transition: color 0.18s ease;
+    transition: background 0.16s ease, color 0.18s ease;
   }
   .drawer-seg-btn:hover:not(.active) {
-    background: transparent;
+    background: var(--bg-hover);
     color: var(--text-secondary);
   }
   .drawer-seg-btn.active {
@@ -1537,23 +1540,24 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    background: #060608;
-    border: 1px solid #1c1c23;
-    border-radius: 6px;
-    padding: 2px;
-    gap: 0;
-    margin-right: 3px;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    gap: 2px;
+    margin-right: 0;
   }
   .ap-subview-slider {
     position: absolute;
-    top: 2px;
-    bottom: 2px;
+    top: 0;
+    bottom: 0;
     left: 0;
-    width: var(--subview-slider-w, calc(50% - 2px));
-    transform: translate3d(var(--subview-slider-x, 2px), 0, 0);
-    border-radius: 4.5px;
+    width: var(--subview-slider-w, calc(50% - 1px));
+    transform: translate3d(var(--subview-slider-x, 0px), 0, 0);
+    border-radius: 5px;
     background: #181820;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-sizing: border-box;
     transition:
       transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
       width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1568,21 +1572,25 @@
     z-index: 1;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    padding: 3px 9px;
-    border-radius: 4.5px;
+    height: 26px;
+    padding: 0 9px;
+    box-sizing: border-box;
+    border-radius: 5px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-muted);
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
     font-weight: 500;
+    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
-    transition: color 0.16s ease;
+    transition: background 0.16s ease, color 0.16s ease;
   }
   .ap-subview-seg > button:hover:not(.active) {
-    background: transparent;
+    background: var(--bg-hover);
     color: var(--text-secondary);
   }
   .ap-subview-seg > button.active {

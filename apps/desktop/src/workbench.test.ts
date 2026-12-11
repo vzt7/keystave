@@ -13407,3 +13407,21 @@ test("Humanized node references: linkifyAgentRefs shows clean summary without pr
     wb.currentLang = prevLang;
   }
 });
+
+test("Topbar and right-drawer header tabs keep breathing room and avoid double-border crowding", () => {
+  const topbarCss = readFileSync(new URL("./styles/topbar.css", import.meta.url), "utf8");
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+
+  // Topbar primary stage switch: compact 28px recessed track (#060608) + borderless #181820 slider + 22px buttons
+  assert.match(topbarCss, /\.stage-mode-segmented\s*\{[^}]*background:\s*#060608;[^}]*border:\s*1px solid var\(--border-hairline\);/);
+  assert.match(topbarCss, /\.stage-seg-slider\s*\{[^}]*background:\s*#181820;[^}]*border:\s*none;/);
+  assert.match(topbarCss, /\.stage-seg-btn\s*\{[^}]*height:\s*22px;[^}]*line-height:\s*1;/);
+
+  // Right drawer header tabs (#drawer-view-seg & #agent-subview-seg): frameless 26px strip tabs matching .pane-tab-bar
+  assert.match(drawerEditorCss, /\.drawer-view-seg\s*\{[^}]*background:\s*transparent;[^}]*border:\s*none;[^}]*padding:\s*0;/);
+  assert.match(drawerEditorCss, /\.drawer-seg-slider\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*background:\s*#181820;/);
+  assert.match(drawerEditorCss, /\.drawer-seg-btn\s*\{[^}]*height:\s*26px;[^}]*line-height:\s*1;/);
+  assert.match(drawerEditorCss, /\.ap-subview-seg\s*\{[^}]*background:\s*transparent;[^}]*border:\s*none;[^}]*padding:\s*0;/);
+  assert.match(drawerEditorCss, /\.ap-subview-slider\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*background:\s*#181820;/);
+  assert.match(drawerEditorCss, /\.ap-subview-seg\s*>\s*button\s*\{[^}]*height:\s*26px;[^}]*line-height:\s*1;/);
+});

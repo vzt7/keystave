@@ -13482,18 +13482,22 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   assert.equal(modalsCss.includes(".ai-convert-confirm-popover"), false, "dead legacy .ai-convert-confirm-popover CSS is removed");
 
   // 4. Sidebar extraction triggers (`sources/` batch & row hover) share the standard Lucide `workflow`
-  // (`mgc_workflow_line`) icon at crisp 10.5px scale and unified indigo hover lift without warm-brown hexes.
+  // (`mgc_workflow_line`) icon at 10.5px, stay borderless, and use a restrained indigo hover tint.
   const rowExtractRule = extractRule(sidebarCss, /\.tree-extract-action-btn\s*\{([^}]+)\}/, ".tree-extract-action-btn");
-  assert.match(rowExtractRule, /color:\s*#a5b4fc;/);
+  assert.match(rowExtractRule, /border:\s*none;/);
+  assert.match(rowExtractRule, /color:\s*#9aa7f5;/);
   assert.doesNotMatch(rowExtractRule, /#1d1c1a|#32302c/i);
   const rowExtractHover = extractRule(sidebarCss, /\.tree-extract-action-btn:hover\s*\{([^}]+)\}/, ".tree-extract-action-btn:hover");
-  assert.match(rowExtractHover, /color:\s*#ffffff;/);
-  assert.match(rowExtractHover, /rgba\(129,\s*140,\s*248,\s*0\.28\)/);
+  assert.match(rowExtractHover, /color:\s*#c7d2fe;/);
+  assert.match(rowExtractHover, /rgba\(129,\s*140,\s*248,\s*0\.16\)/);
+  assert.doesNotMatch(rowExtractHover, /box-shadow|#ffffff/i);
   const batchExtractRule = extractRule(sidebarCss, /\.tree-batch-extract-btn\s*\{([^}]+)\}/, ".tree-batch-extract-btn");
-  assert.match(batchExtractRule, /color:\s*#a5b4fc;/);
+  assert.match(batchExtractRule, /border:\s*none;/);
+  assert.match(batchExtractRule, /color:\s*#9aa7f5;/);
   assert.match(batchExtractRule, /margin-right:\s*5px;/);
   const batchExtractHover = extractRule(sidebarCss, /\.tree-batch-extract-btn:hover\s*\{([^}]+)\}/, ".tree-batch-extract-btn:hover");
-  assert.match(batchExtractHover, /color:\s*#ffffff;/);
+  assert.match(batchExtractHover, /color:\s*#c7d2fe;/);
+  assert.doesNotMatch(batchExtractHover, /box-shadow|#ffffff/i);
   const sidebarDocsTsx = readFileSync(new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url), "utf8");
   const sidebarExplorerTs = readFileSync(new URL("./workbench/sidebar/sidebarExplorer.ts", import.meta.url), "utf8");
   assert.equal(sidebarDocsTsx.includes('name="sparkles"'), false, "SidebarDocsIsland uses extractNodes instead of sparkles");

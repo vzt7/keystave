@@ -9,6 +9,7 @@ import {
   agentSessionFeedKey,
   answerAgentConfirmation,
   askAgentConfirmation,
+  flushStreamPatchesForTest,
   patchStreamingAgentMessage,
   pushAgentMessage,
   renderAgentChatFeed,
@@ -420,4 +421,94 @@ test("streaming and trace rendering omit internal embedded-pi fallback labels an
     piAgentRuntime.runPrompt = origRunPrompt;
     piAgentRuntime.setEndpointConfig(prevEndpoint);
   }
+});
+
+test("streaming patches update thinking/body in place while preserving DOM identity and disclosure open state", () => {
+  const snap = makeSnap();
+  wb.SNAP = snap;
+  wb.currentLang = "zh";
+  hudStore.getState().setLang("zh");
+  hudStore.getState().setSnapshot(snap);
+
+  render(<AgentActivityAndMenuIsland />);
+  syncAgentProjectScope();
+  const feedEl = document.getElementById("agent-chat-feed")!;
+  const sessionKey = agentSessionFeedKey(
+    "proj-act",
+    "main",
+    piAgentRuntime.getActiveConversationId("proj-act", "main"),
+  );
+
+  pushAgentMessage(
+    {
+      id: "m-inplace",
+      role: "agent",
+      htmlBody: "",
+      markdownBody: "",
+      streaming: true,
+    },
+    sessionKey,
+  );
+  renderAgentChatFeed(true);
+
+  const msgEl = feedEl.querySelector<HTMLElement>('pi-assistant-message[data-msg-id="m-inplace"]')!;
+  const bodyEl = msgEl.querySelector<HTMLElement>(".ap-body")!;
+  const streamEl = bodyEl.querySelector<HTMLElement>(".ap-streaming")!;
+  expect(msgEl).not.toBeNull();
+  expect(streamEl).not.toBeNull();
+
+  // Thinking deltas mount <pi-thinking-block> in place without replacing msgEl / bodyEl / streamEl
+  patchStreamingAgentMessage("m-inplace", { thinkingText: "第一步" }, sessionKey);
+  flushStreamPatchesForTest();
+
+  const thinkingBlock = msgEl.querySelector<HTMLElement>("pi-thinking-block")!;
+  const thinkingDetails = thinkingBlock.querySelector<HTMLDetailsElement>(".ap-thinking")!;
+  expect(thinkingBlock.getAttribute("data-thinking-active")).toBe("true");
+  expect(thinkingBlock.querySelector(".ap-thinking-label")?.textContent).toBe("思考中…");
+  expect(thinkingBlock.textContent).not.toContain("双时态因果推理链");
+
+  // User opens the thinking disclosure while thinking is still streaming
+  thinkingDetails.open = true;
+
+  patchStreamingAgentMessage("m-inplace", { thinkingText: "第一步\n第二步" }, sessionKey);
+  flushStreamPatchesForTest();
+
+  expect(feedEl.querySelector('pi-assistant-message[data-msg-id="m-inplace"]')).toBe(msgEl);
+  expect(msgEl.querySelector("pi-thinking-block")).toBe(thinkingBlock);
+  expect(msgEl.querySelector(".ap-thinking")).toBe(thinkingDetails);
+  expect(msgEl.querySelector(".ap-body")).toBe(bodyEl);
+  expect(bodyEl.querySelector(".ap-streaming")).toBe(streamEl);
+  expect(thinkingDetails.open).toBe(true);
+  expect(thinkingBlock.querySelector(".ap-thinking-body")?.textContent).toBe("第一步\n第二步");
+
+  // First markdown text delta switches label to completed "思考过程" while keeping DOM nodes intact
+  patchStreamingAgentMessage("m-inplace", { markdownBody: "结论如下" }, sessionKey);
+  flushStreamPatchesForTest();
+
+  expect(feedEl.querySelector('pi-assistant-message[data-msg-id="m-inplace"]')).toBe(msgEl);
+  expect(msgEl.querySelector("pi-thinking-block")).toBe(thinkingBlock);
+  expect(bodyEl.querySelector(".ap-streaming")).toBe(streamEl);
+  expect(thinkingDetails.open).toBe(true);
+  expect(thinkingBlock.hasAttribute("data-thinking-active")).toBe(false);
+  expect(thinkingBlock.querySelector(".ap-thinking-label")?.textContent).toBe("思考过程");
+  expect(bodyEl.querySelector(".ap-body-content")?.textContent).toContain("结论如下");
+
+  // Finishing via replaceAgentMessage removes streaming dots and preserves open thinking disclosure
+  replaceAgentMessage(
+    "m-inplace",
+    {
+      role: "agent",
+      htmlBody: "",
+      markdownBody: "结论如下（已完成）",
+      thinkingText: "第一步\n第二步",
+      streaming: false,
+    },
+    sessionKey,
+  );
+
+  const finalMsgEl = feedEl.querySelector<HTMLElement>('pi-assistant-message[data-msg-id="m-inplace"]')!;
+  const finalThinking = finalMsgEl.querySelector<HTMLDetailsElement>(".ap-thinking")!;
+  expect(finalThinking.open).toBe(true);
+  expect(finalMsgEl.querySelector(".ap-streaming")).toBeNull();
+  expect(finalMsgEl.querySelector(".ap-thinking-label")?.textContent).toBe("思考过程");
 });

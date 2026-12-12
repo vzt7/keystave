@@ -709,6 +709,20 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
   const esc = (s: string) => s;
   const thinkingHtml = renderPiThinkingBlockHtml(diagTurn.thinkingText, "zh", esc);
   assert.ok(thinkingHtml.includes("<pi-thinking-block"));
+  assert.ok(thinkingHtml.includes("思考过程"));
+  assert.ok(!thinkingHtml.includes("双时态因果推理链"));
+  const activeThinkingHtml = renderPiThinkingBlockHtml(diagTurn.thinkingText, "zh", esc, {
+    thinkingActive: true,
+  });
+  assert.ok(activeThinkingHtml.includes("思考中…"));
+  assert.ok(activeThinkingHtml.includes('data-thinking-active="true"'));
+  const enThinkingHtml = renderPiThinkingBlockHtml(diagTurn.thinkingText, "en", esc);
+  assert.ok(enThinkingHtml.includes("Thinking"));
+  assert.ok(!enThinkingHtml.includes("Bi-Temporal Causal Reasoning"));
+  const enActiveThinkingHtml = renderPiThinkingBlockHtml(diagTurn.thinkingText, "en", esc, {
+    thinkingActive: true,
+  });
+  assert.ok(enActiveThinkingHtml.includes("Thinking…"));
   const traceHtml = renderPiToolTraceBlockHtml(
     {
       traces: diagTurn.traces,

@@ -406,6 +406,16 @@
   .ap-thinking-body {
     white-space: pre-wrap;
   }
+  .ap-thinking-chevron {
+    display: inline-flex;
+    align-items: center;
+    opacity: 0.72;
+    transform: rotate(-90deg);
+    transition: transform 0.16s ease;
+  }
+  .ap-thinking[open] > summary .ap-thinking-chevron {
+    transform: rotate(0deg);
+  }
   .ap-trace-tools {
     flex: 1;
     min-width: 0;
@@ -434,6 +444,15 @@
     gap: 8px;
     min-width: 0;
     word-break: break-word;
+  }
+  .ap-body-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ap-body-content:empty {
+    display: none;
   }
   .ap-body p {
     margin: 0;

@@ -2,6 +2,7 @@
 import { extractEntityNameFromToken, renderEntityAvatarImgHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import {
+  formatPiThinkingLabel,
   renderPiThinkingBlockHtml,
   renderPiToolTraceBlockHtml,
   sanitizeVisibleModelLabel,
@@ -841,6 +842,14 @@ function hydrateAgentModeDraftCards(feedEl: HTMLElement): void {
   });
 }
 
+function isMessageThinkingActive(msg: AgentChatMessage): boolean {
+  return Boolean(msg.streaming && !(msg.markdownBody && msg.markdownBody.trim()));
+}
+
+function renderStreamingDotsHtml(): string {
+  return `<span class="ap-streaming" role="status" aria-label="${escapeHtml(t("agent.streaming"))}"><i></i><i></i><i></i></span>`;
+}
+
 function renderAgentMessageHtml(msg: AgentChatMessage): string {
   if (msg.kind === "notice") {
     return `<div class="ap-msg ap-notice" role="status" data-msg-id="${escapeHtml(msg.id)}">${Icons.gitBranch}<span>${msg.htmlBody}</span></div>`;
@@ -851,7 +860,9 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
       : "";
     return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message">${ctx}<div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
   }
-  const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml);
+  const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml, {
+    thinkingActive: isMessageThinkingActive(msg),
+  });
   const traceHtml = renderPiToolTraceBlockHtml(
     {
       traces: msg.trace,
@@ -877,13 +888,15 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
       </pi-assistant-message>`;
 }
 
-function renderAgentBodyHtml(msg: AgentChatMessage): string {
+function renderAgentBodyContentHtml(msg: AgentChatMessage): string {
   const body = msg.markdownBody !== undefined ? renderAgentMarkdown(msg.markdownBody) : msg.htmlBody;
-  const pending = msg.streaming
-    ? `<span class="ap-streaming" role="status" aria-label="${escapeHtml(t("agent.streaming"))}"><i></i><i></i><i></i></span>`
-    : "";
+  return linkifyAgentRefs(body);
+}
+
+function renderAgentBodyHtml(msg: AgentChatMessage): string {
+  const pending = msg.streaming ? renderStreamingDotsHtml() : "";
   const error = msg.errorText ? `<p class="ap-error">${escapeHtml(msg.errorText)}</p>` : "";
-  return `${linkifyAgentRefs(body)}${pending}${error}`;
+  return `<div class="ap-body-content">${renderAgentBodyContentHtml(msg)}</div>${pending}${error}`;
 }
 
 function renderConfirmCard(msgId: string, card: AgentConfirmCard): string {
@@ -1000,6 +1013,169 @@ export function answerAgentConfirmation(messageId: string, confirmId: string, ap
 const pendingStreamPatches = new Set<string>();
 let streamPatchFrame = 0;
 
+const patchedTraceHtmlCache = new WeakMap<Element, string>();
+const patchedBodyKeyCache = new WeakMap<Element, string>();
+const patchedConfirmHtmlCache = new WeakMap<Element, string>();
+
+function findDirectChild(
+  parent: Element,
+  match: (child: HTMLElement) => boolean,
+): HTMLElement | undefined {
+  for (let i = 0; i < parent.children.length; i += 1) {
+    const child = parent.children[i] as HTMLElement | undefined;
+    if (child && match(child)) return child;
+  }
+  return undefined;
+}
+
+function syncElementAttr(el: HTMLElement, name: string, value: string | null): void {
+  const prev = el.getAttribute(name);
+  if (value === null) {
+    if (prev !== null) el.removeAttribute(name);
+  } else if (prev !== value) {
+    el.setAttribute(name, value);
+  }
+}
+
+function parseFragmentNodes(html: string): DocumentFragment {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  return tpl.content;
+}
+
+function parseFragmentElement(html: string): HTMLElement | null {
+  return parseFragmentNodes(html).firstElementChild as HTMLElement | null;
+}
+
+function patchAssistantMessageElementInPlace(el: HTMLElement, msg: AgentChatMessage): void {
+  const providerAttr = sanitizeVisibleProviderLabel(msg.providerUsed) || null;
+  const modelAttr = sanitizeVisibleModelLabel(msg.modelUsed) || null;
+  syncElementAttr(el, "data-pi-provider", providerAttr);
+  syncElementAttr(el, "data-pi-model", modelAttr);
+  syncElementAttr(el, "data-streaming", msg.streaming ? "true" : null);
+
+  const thinkingEl = findDirectChild(el, (c) => c.tagName.toLowerCase() === "pi-thinking-block");
+  const traceEl = findDirectChild(el, (c) => c.tagName.toLowerCase() === "pi-tool-message");
+  let bodyEl = findDirectChild(el, (c) => c.classList.contains("ap-body"));
+
+  // 1. Thinking slot (preserving <details> open state and node identity)
+  const hasThinking = Boolean(msg.thinkingText && msg.thinkingText.trim());
+  const thinkingActive = isMessageThinkingActive(msg);
+  if (!hasThinking) {
+    thinkingEl?.remove();
+  } else if (thinkingEl) {
+    syncElementAttr(thinkingEl, "data-thinking-active", thinkingActive ? "true" : null);
+    const nextLabel = formatPiThinkingLabel(wb.currentLang, thinkingActive);
+    const labelEl = thinkingEl.querySelector<HTMLElement>(".ap-thinking-label");
+    if (labelEl && labelEl.textContent !== nextLabel) {
+      labelEl.textContent = nextLabel;
+    }
+    const thinkingBodyEl = thinkingEl.querySelector<HTMLElement>(".ap-thinking-body");
+    if (thinkingBodyEl && thinkingBodyEl.textContent !== msg.thinkingText) {
+      thinkingBodyEl.textContent = msg.thinkingText ?? "";
+    }
+  } else {
+    const nextThinking = parseFragmentElement(
+      renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml, { thinkingActive }),
+    );
+    if (nextThinking) {
+      el.insertBefore(nextThinking, traceEl ?? bodyEl ?? null);
+    }
+  }
+
+  // 2. Tool trace slot
+  const traceHtml = renderPiToolTraceBlockHtml(
+    {
+      traces: msg.trace,
+      traceSummary: msg.traceSummary,
+      traceMs: msg.traceMs,
+      providerUsed: msg.providerUsed,
+      modelUsed: msg.modelUsed,
+    },
+    escapeHtml,
+  );
+  if (!traceHtml) {
+    traceEl?.remove();
+  } else if (!traceEl || patchedTraceHtmlCache.get(traceEl) !== traceHtml) {
+    const wasOpen = traceEl?.querySelector("details")?.open ?? false;
+    const nextTrace = parseFragmentElement(traceHtml);
+    if (nextTrace) {
+      const nextDetails = nextTrace.querySelector("details");
+      if (nextDetails) nextDetails.open = wasOpen;
+      if (traceEl) {
+        traceEl.replaceWith(nextTrace);
+      } else {
+        el.insertBefore(nextTrace, bodyEl ?? null);
+      }
+      patchedTraceHtmlCache.set(nextTrace, traceHtml);
+    }
+  }
+
+  // 3. Body slot (keeping .ap-streaming pulse and .ap-body wrapper untouched)
+  if (!bodyEl) {
+    bodyEl = document.createElement("div");
+    bodyEl.className = "ap-body";
+    el.appendChild(bodyEl);
+  }
+  let contentEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-body-content"));
+  if (!contentEl) {
+    contentEl = document.createElement("div");
+    contentEl.className = "ap-body-content";
+    bodyEl.insertBefore(contentEl, bodyEl.firstChild);
+  }
+  const bodyInputKey = `${wb.currentLang}|${msg.markdownBody ?? ""}||${msg.htmlBody}`;
+  if (patchedBodyKeyCache.get(contentEl) !== bodyInputKey) {
+    const nextBodyHtml = renderAgentBodyContentHtml(msg);
+    if (contentEl.innerHTML !== nextBodyHtml) {
+      contentEl.innerHTML = nextBodyHtml;
+    }
+    patchedBodyKeyCache.set(contentEl, bodyInputKey);
+  }
+  const streamEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-streaming"));
+  if (msg.streaming) {
+    if (!streamEl) {
+      const nextStream = parseFragmentElement(renderStreamingDotsHtml());
+      if (nextStream) {
+        contentEl.insertAdjacentElement("afterend", nextStream);
+      }
+    }
+  } else {
+    streamEl?.remove();
+  }
+  const errEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-error"));
+  if (msg.errorText) {
+    if (errEl) {
+      if (errEl.textContent !== msg.errorText) errEl.textContent = msg.errorText;
+    } else {
+      const nextErr = document.createElement("p");
+      nextErr.className = "ap-error";
+      nextErr.textContent = msg.errorText;
+      bodyEl.appendChild(nextErr);
+    }
+  } else {
+    errEl?.remove();
+  }
+
+  // 4. Confirmations slot
+  const confirmsHtml = (msg.confirmations ?? []).map((c) => renderConfirmCard(msg.id, c)).join("");
+  const prevConfirmHtml = patchedConfirmHtmlCache.get(el);
+  if (prevConfirmHtml === undefined || prevConfirmHtml !== confirmsHtml) {
+    if (
+      prevConfirmHtml !== undefined ||
+      confirmsHtml ||
+      findDirectChild(el, (c) => c.classList.contains("ap-confirm"))
+    ) {
+      for (const child of Array.from(el.children)) {
+        if (child.classList.contains("ap-confirm")) child.remove();
+      }
+      if (confirmsHtml) {
+        bodyEl.after(parseFragmentNodes(confirmsHtml));
+      }
+    }
+    patchedConfirmHtmlCache.set(el, confirmsHtml);
+  }
+}
+
 /** Updates a streaming message in its owning session, and redraws its DOM element when visible. */
 export function patchStreamingAgentMessage(
   id: string,
@@ -1028,23 +1204,28 @@ function flushStreamPatches() {
   pendingStreamPatches.clear();
   if (!feedEl) return;
   const pinnedToBottom = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 48;
+  let anyNonStreaming = false;
   for (const id of ids) {
     const msg = wb.agentChatHistory.find((m) => m.id === id);
-    const el = feedEl.querySelector(`pi-assistant-message[data-msg-id="${CSS.escape(id)}"]`);
+    const el = feedEl.querySelector<HTMLElement>(`pi-assistant-message[data-msg-id="${CSS.escape(id)}"]`);
     if (!msg || !el) continue;
-    const tpl = document.createElement("template");
-    tpl.innerHTML = renderAgentMessageHtml(msg);
-    const next = tpl.content.firstElementChild;
-    if (!next) continue;
-    // Keep the thinking / trace disclosures as the user left them.
-    const wasOpen = [...el.querySelectorAll("details")].map((d) => d.open);
-    next.querySelectorAll("details").forEach((d, i) => {
-      if (i < wasOpen.length) d.open = wasOpen[i];
-    });
-    el.replaceWith(next);
+    patchAssistantMessageElementInPlace(el, msg);
+    if (!msg.streaming) {
+      anyNonStreaming = true;
+    }
   }
   if (pinnedToBottom) feedEl.scrollTop = feedEl.scrollHeight;
-  hydrateAgentModeDraftCards(feedEl);
+  if (anyNonStreaming) {
+    hydrateAgentModeDraftCards(feedEl);
+  }
+}
+
+/** Flushes pending `patchStreamingAgentMessage` DOM updates synchronously (for deterministic tests). */
+export function flushStreamPatchesForTest(): void {
+  if (streamPatchFrame && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(streamPatchFrame);
+  }
+  flushStreamPatches();
 }
 
 /** Swaps a message (a finished stream) in place inside its owning session; redraws only if visible. */
@@ -1062,8 +1243,23 @@ export function replaceAgentMessage(
   feed[idx] = { ...msg, id, timestamp: feed[idx].timestamp };
   if (key === activeKey) {
     pendingStreamPatches.delete(id);
+    const feedEl = typeof document !== "undefined" ? document.getElementById("agent-chat-feed") : null;
+    const prevEl = feedEl?.querySelector<HTMLElement>(
+      `pi-assistant-message[data-msg-id="${CSS.escape(id)}"]`,
+    );
+    const thinkingOpen = prevEl?.querySelector<HTMLDetailsElement>(".ap-thinking")?.open ?? false;
+    const traceOpen = prevEl?.querySelector<HTMLDetailsElement>(".ap-trace")?.open ?? false;
     bumpAgentFeed();
     renderAgentChatFeed(true);
+    if (feedEl && (thinkingOpen || traceOpen)) {
+      const nextEl = feedEl.querySelector<HTMLElement>(
+        `pi-assistant-message[data-msg-id="${CSS.escape(id)}"]`,
+      );
+      const nextThinking = nextEl?.querySelector<HTMLDetailsElement>(".ap-thinking");
+      if (nextThinking && thinkingOpen) nextThinking.open = true;
+      const nextTrace = nextEl?.querySelector<HTMLDetailsElement>(".ap-trace");
+      if (nextTrace && traceOpen) nextTrace.open = true;
+    }
   }
   return true;
 }

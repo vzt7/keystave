@@ -1,6 +1,14 @@
 import { Icons } from "./icons.ts";
 import type { PiToolTraceEntry } from "./piAgentRuntime.ts";
 
+/** Returns the localized collapsible label for `<pi-thinking-block>`. */
+export function formatPiThinkingLabel(lang: "zh" | "en", thinkingActive = false): string {
+  if (thinkingActive) {
+    return lang === "en" ? "Thinking…" : "思考中…";
+  }
+  return lang === "en" ? "Thinking" : "思考过程";
+}
+
 /**
  * Renders a collapsible `<pi-thinking-block>` following `@earendil-works/pi-web-ui`'s `ThinkingBlock` pattern.
  */
@@ -8,12 +16,14 @@ export function renderPiThinkingBlockHtml(
   thinkingText: string | undefined,
   lang: "zh" | "en",
   escapeHtml: (raw: string) => string,
+  opts?: { thinkingActive?: boolean },
 ): string {
   if (!thinkingText || !thinkingText.trim()) return "";
-  const label = lang === "en" ? "Bi-Temporal Causal Reasoning" : "双时态因果推理链";
-  return `<pi-thinking-block class="pi-thinking-block" data-pi-component="thinking-block">
+  const thinkingActive = Boolean(opts?.thinkingActive);
+  const label = formatPiThinkingLabel(lang, thinkingActive);
+  return `<pi-thinking-block class="pi-thinking-block" data-pi-component="thinking-block"${thinkingActive ? ' data-thinking-active="true"' : ""}>
     <details class="ap-thinking">
-      <summary>${Icons.clock}<span>${escapeHtml(label)}</span></summary>
+      <summary>${Icons.sparkles}<span class="ap-thinking-label">${escapeHtml(label)}</span><span class="ap-thinking-chevron">${Icons.chevronDown}</span></summary>
       <div class="ap-thinking-body">${escapeHtml(thinkingText)}</div>
     </details>
   </pi-thinking-block>`;

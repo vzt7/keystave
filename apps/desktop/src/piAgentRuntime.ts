@@ -223,6 +223,7 @@ interface RunningTurnState {
   initialUserText: string;
   modelId: string;
   streamingStarted: boolean;
+  aborted?: boolean;
 }
 
 export const sessionKeyOf = (ref: SessionRef) => `${ref.projectId}::${ref.branchId}::${ref.conversationId}`;
@@ -281,7 +282,9 @@ export interface PiTurnResult {
   messageCount: number;
   providerUsed?: string;
   modelUsed?: string;
-  /** Set when the provider request failed or was aborted; `assistantMarkdown` then holds any partial reply. */
+  /** True when the turn was stopped by the user; `assistantMarkdown` holds any partial reply. */
+  aborted?: boolean;
+  /** Set when the provider request failed; `assistantMarkdown` then holds any partial reply. */
   errorMessage?: string;
 }
 
@@ -1219,6 +1222,27 @@ export class KeystavePiAgentRuntime {
     return this.isSessionBusyKey(this.activeSessionKey);
   }
 
+  private abortSessionKey(sessionKey: string): boolean {
+    if (!this.isSessionBusyKey(sessionKey)) return false;
+    const running = this.runningTurns.get(sessionKey);
+    if (running) {
+      running.aborted = true;
+    }
+    this.sessionAgents.get(sessionKey)?.abort();
+    return true;
+  }
+
+  /** Aborts the active in-flight turn for `(projectId, branchId, conversationId)`, if one is running. */
+  public abortSession(projectId: string, branchId: string, conversationId?: string): boolean {
+    const { key } = this.sessionFor(projectId, branchId, conversationId);
+    return this.abortSessionKey(key);
+  }
+
+  /** Aborts the active in-flight turn in the currently open conversation, if one is running. */
+  public abortActiveSession(): boolean {
+    return this.abortSessionKey(this.activeSessionKey);
+  }
+
   /** True while any conversation across any project/branch has a turn running. */
   public hasAnyRunningSession(): boolean {
     if (this.runningTurns.size > 0) return true;
@@ -1321,81 +1345,93 @@ export class KeystavePiAgentRuntime {
     let latestAssistantMarkdown = "";
     let latestThinkingText = "";
     let latestErrorMessage = "";
+    let turnAborted = false;
     let latestProviderUsed: string = this.endpointConfig.provider;
     let latestModelUsed: string = turnModelId;
     let unsubscribe = () => {};
 
     try {
       await this.restoreSession(turnRef.projectId, turnRef.branchId, turnRef.conversationId);
-      turnState.streamingStarted = true;
-      this.promptedSessionKeys.add(turnKey);
+      if (turnState.aborted) {
+        turnAborted = true;
+      } else {
+        turnState.streamingStarted = true;
+        this.promptedSessionKeys.add(turnKey);
 
-      unsubscribe = sessionAgent.subscribe((event: AgentEvent) => {
-        if (event.type === "tool_execution_start") {
-          toolStartMap.set(event.toolCallId, {
-            startMs: performance.now(),
-            args: event.args,
-          });
-        } else if (event.type === "tool_execution_end") {
-          const started = toolStartMap.get(event.toolCallId);
-          const durationMs = Math.max(
-            1,
-            Math.round(performance.now() - (started?.startMs ?? runStartMs)),
-          );
-          const detailsObj = event.result?.details ?? {};
-          const detailStr =
-            typeof detailsObj.traceDetail === "string"
-              ? detailsObj.traceDetail
-              : JSON.stringify(started?.args ?? {});
-          const resultStr =
-            typeof detailsObj.traceResult === "string"
-              ? detailsObj.traceResult
-              : event.result?.content?.[0]?.text ?? "ok";
+        unsubscribe = sessionAgent.subscribe((event: AgentEvent) => {
+          if (event.type === "tool_execution_start") {
+            toolStartMap.set(event.toolCallId, {
+              startMs: performance.now(),
+              args: event.args,
+            });
+          } else if (event.type === "tool_execution_end") {
+            const started = toolStartMap.get(event.toolCallId);
+            const durationMs = Math.max(
+              1,
+              Math.round(performance.now() - (started?.startMs ?? runStartMs)),
+            );
+            const detailsObj = event.result?.details ?? {};
+            const detailStr =
+              typeof detailsObj.traceDetail === "string"
+                ? detailsObj.traceDetail
+                : JSON.stringify(started?.args ?? {});
+            const resultStr =
+              typeof detailsObj.traceResult === "string"
+                ? detailsObj.traceResult
+                : event.result?.content?.[0]?.text ?? "ok";
 
-          traces.push({
-            toolCallId: event.toolCallId,
-            tool: event.toolName,
-            detail: detailStr,
-            result: resultStr,
-            durationMs,
-            detailsPayload: detailsObj,
-          });
-          toolDetails.push({
-            toolName: event.toolName,
-            details: detailsObj,
-          });
-          onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
-        } else if (event.type === "message_update" || event.type === "message_end") {
-          const msg = event.message as any;
-          if (msg?.role === "assistant" && Array.isArray(msg.content)) {
-            if (typeof msg.provider === "string") latestProviderUsed = msg.provider;
-            if (typeof msg.model === "string") latestModelUsed = msg.model;
-            const thinkingBlocks = msg.content
-              .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
-              .map((b: any) => b.thinking)
-              .join("\n");
-            if (thinkingBlocks) {
-              latestThinkingText = thinkingBlocks;
-            }
-            const textBlocks = msg.content
-              .filter((b: any) => b.type === "text" && typeof b.text === "string")
-              .map((b: any) => b.text)
-              .join("");
-            if (textBlocks) {
-              latestAssistantMarkdown = textBlocks;
-            }
-            if (event.type === "message_end" && (msg.stopReason === "error" || msg.stopReason === "aborted")) {
-              latestErrorMessage = msg.errorMessage || msg.stopReason;
-            }
-            if (textBlocks || thinkingBlocks) {
-              onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
+            traces.push({
+              toolCallId: event.toolCallId,
+              tool: event.toolName,
+              detail: detailStr,
+              result: resultStr,
+              durationMs,
+              detailsPayload: detailsObj,
+            });
+            toolDetails.push({
+              toolName: event.toolName,
+              details: detailsObj,
+            });
+            onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
+          } else if (event.type === "message_update" || event.type === "message_end") {
+            const msg = event.message as any;
+            if (msg?.role === "assistant" && Array.isArray(msg.content)) {
+              if (typeof msg.provider === "string") latestProviderUsed = msg.provider;
+              if (typeof msg.model === "string") latestModelUsed = msg.model;
+              const thinkingBlocks = msg.content
+                .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
+                .map((b: any) => b.thinking)
+                .join("\n");
+              if (thinkingBlocks) {
+                latestThinkingText = thinkingBlocks;
+              }
+              const textBlocks = msg.content
+                .filter((b: any) => b.type === "text" && typeof b.text === "string")
+                .map((b: any) => b.text)
+                .join("");
+              if (textBlocks) {
+                latestAssistantMarkdown = textBlocks;
+              }
+              if (event.type === "message_end") {
+                if (msg.stopReason === "aborted") {
+                  turnAborted = true;
+                } else if (msg.stopReason === "error") {
+                  latestErrorMessage = msg.errorMessage || msg.stopReason;
+                }
+              }
+              if (textBlocks || thinkingBlocks) {
+                onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
+              }
             }
           }
-        }
-      });
+        });
 
-      await sessionAgent.prompt(userText);
-      await sessionAgent.waitForIdle();
+        await sessionAgent.prompt(userText);
+        await sessionAgent.waitForIdle();
+        if (turnState.aborted) {
+          turnAborted = true;
+        }
+      }
     } finally {
       unsubscribe();
       this.runningTurns.delete(turnKey);
@@ -1416,7 +1452,8 @@ export class KeystavePiAgentRuntime {
       messageCount: sessionAgent.state.messages.length,
       providerUsed: latestProviderUsed,
       modelUsed: latestModelUsed,
-      errorMessage: latestErrorMessage || undefined,
+      aborted: turnAborted || undefined,
+      errorMessage: turnAborted ? undefined : latestErrorMessage || undefined,
     };
   }
 
@@ -1729,6 +1766,22 @@ export class KeystavePiAgentRuntime {
           systemPrompt: `${context.systemPrompt}\n\n${describeCanvasContext(this.sessionVaultContext(sessionKey))}\n${describePermission(this.permission)}`,
         };
         await this.streamFromProvider(sessionKey, api, model, withCanvas, options?.signal, stream);
+        return;
+      }
+      if (options?.signal?.aborted) {
+        const abortedMsg: any = {
+          role: "assistant",
+          content: [{ type: "text", text: "" }],
+          api: model?.api ?? "keystave-pi",
+          provider: model?.provider ?? "keystave",
+          model: model?.id ?? "pi-bitemporal-local",
+          usage: EMPTY_USAGE,
+          stopReason: "aborted",
+          errorMessage: "Aborted",
+          timestamp: Date.now(),
+        };
+        stream.push({ type: "error", reason: "aborted", error: abortedMsg });
+        stream.end(abortedMsg);
         return;
       }
       try {

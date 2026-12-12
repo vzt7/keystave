@@ -47,6 +47,7 @@ import {
 import {
   agentSessionFeedKey,
   askAgentConfirmation,
+  cancelPendingConfirmationsForSession,
   findAgentMessageInSession,
   patchStreamingAgentMessage,
   pushAgentMessage,
@@ -177,6 +178,21 @@ const toAgentToolTrace = (tr: PiTurn["traces"][number]): AgentToolTrace => ({
   detail: tr.detail,
   result: tr.result,
 });
+
+/** Cancels pending tool confirmations and aborts the active conversation's in-flight turn. */
+export function abortActiveAgentTurn(): boolean {
+  if (!wb.SNAP) return false;
+  syncAgentProjectScope();
+  const projectId = wb.SNAP.active_project_id;
+  const branchId = wb.SNAP.active_branch_id || "main";
+  const conversationId = piAgentRuntime.getActiveConversationId(projectId, branchId);
+  const sessionKey = agentSessionFeedKey(projectId, branchId, conversationId);
+  if (!piAgentRuntime.isSessionBusy(projectId, branchId, conversationId)) {
+    return false;
+  }
+  cancelPendingConfirmationsForSession(sessionKey);
+  return piAgentRuntime.abortSession(projectId, branchId, conversationId);
+}
 
 /**
  * Runs one pi turn behind a live placeholder message bound to the conversation active when the
@@ -387,9 +403,10 @@ function buildAgentMessageFromPiResult(
     traceMs: Math.max(1, piResult.totalDurationMs),
     htmlBody: "",
     markdownBody: piResult.assistantMarkdown,
+    aborted: piResult.aborted || undefined,
     errorText: piResult.errorMessage,
     card,
-    followUps,
+    followUps: piResult.aborted ? [] : followUps,
   };
 }
 

@@ -99,6 +99,8 @@ export const I18N_EN: Record<string, string> = {
   "agent.mentionBtn": "Mention",
   "agent.modelLocal": "Built-in Model Off",
   "agent.send": "Send",
+  "agent.stopGenerating": "Stop generating",
+  "agent.stopped": "Stopped",
   "agent.popSlash": "Commands",
   "agent.popMention": "Add to context",
   "agent.mentionEntity": "Entity",

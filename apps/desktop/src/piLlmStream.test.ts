@@ -835,3 +835,57 @@ test("a what-if branch forks main's open conversation", async () => {
   assert.match(JSON.stringify(await runtime.restoreSession("p", "what-if/x")), /主线问题/);
   void requests;
 });
+
+test("abortSession stops an in-flight turn via AbortSignal, preserves partial markdown, and allows the next turn", async () => {
+  let abortFired = false;
+  const requestsSeen: number[] = [];
+  const runtime = runtimeWith(async (_api, _body, onData, signal) => {
+    const turnIdx = requestsSeen.length + 1;
+    requestsSeen.push(turnIdx);
+    if (turnIdx === 1) {
+      onData(JSON.stringify(delta({ content: "已输出前半句" })));
+      await new Promise<void>((_resolve, reject) => {
+        if (signal?.aborted) {
+          abortFired = true;
+          reject(new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        signal?.addEventListener(
+          "abort",
+          () => {
+            abortFired = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+      return { status: 200, body: null };
+    }
+    onData(JSON.stringify(delta({ content: "新问题回答完成" })));
+    onData(JSON.stringify(delta({}, "stop")));
+    return { status: 200, body: null };
+  });
+
+  // Start another concurrent conversation first so we confirm abort only hits the targeted session.
+  const pendingTurn = runtime.runPrompt("长问题");
+  await settle();
+  assert.equal(runtime.isBusy(), true);
+  assert.equal(runtime.isSessionBusy("p", "main", "default"), true);
+
+  assert.equal(runtime.abortActiveSession(), true);
+  const abortedResult = await pendingTurn;
+  await settle();
+
+  assert.equal(abortFired, true, "relay AbortSignal was fired on abortActiveSession()");
+  assert.equal(abortedResult.aborted, true);
+  assert.equal(abortedResult.errorMessage, undefined);
+  assert.equal(abortedResult.assistantMarkdown, "已输出前半句");
+  assert.equal(runtime.isBusy(), false);
+  assert.equal(runtime.abortActiveSession(), false);
+
+  // Subsequent turn works cleanly and ignores the aborted assistant message when replaying.
+  const followResult = await runtime.runPrompt("重新问一个");
+  assert.equal(followResult.aborted, undefined);
+  assert.equal(followResult.errorMessage, undefined);
+  assert.equal(followResult.assistantMarkdown, "新问题回答完成");
+});

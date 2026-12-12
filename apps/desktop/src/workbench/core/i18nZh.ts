@@ -80,6 +80,8 @@ export const I18N_ZH: Record<string, string> = {
   "agent.mentionBtn": "引用",
   "agent.modelLocal": "未开启内置模型",
   "agent.send": "发送",
+  "agent.stopGenerating": "停止回答",
+  "agent.stopped": "已停止回答",
   "agent.popSlash": "命令",
   "agent.popMention": "引用到上下文",
   "agent.mentionEntity": "关联对象",

@@ -734,6 +734,10 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
     esc,
   );
   assert.ok(traceHtml.includes("<pi-tool-message"));
+  assert.ok(traceHtml.includes('class="ap-trace-chevron"'));
+  assert.ok(traceHtml.includes('<ul class="ap-trace-body">'));
+  assert.ok(traceHtml.includes('<li class="ap-trace-row">'));
+  assert.ok(traceHtml.includes('<code class="ap-trace-tool"'));
   assert.ok(!traceHtml.includes("embedded-pi"));
   assert.ok(!traceHtml.includes("pi-bitemporal-local"));
   assert.ok(!traceHtml.includes("pi-provider-trace-tag"));
@@ -775,6 +779,12 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
   assert.ok(modelOnlyTraceHtml.includes('<span class="pi-provider-trace-tag">qwen2.5:14b</span>'));
   assert.ok(!modelOnlyTraceHtml.includes("embedded-pi"));
   assert.ok(!modelOnlyTraceHtml.includes(" / "));
+
+  assert.match(WORKBENCH_CSS, /\.ap-trace-tools\s*\{[^}]*flex:\s*0 1 auto;/);
+  assert.match(WORKBENCH_CSS, /ul\.ap-trace-body\s*\{[^}]*list-style:\s*none;/);
+  assert.match(WORKBENCH_CSS, /\.ap-trace-row\s*\{[^}]*display:\s*grid;/);
+  assert.match(WORKBENCH_CSS, /\.ap-send-btn\.is-stop\s*\{[^}]*border:\s*1px solid/);
+  assert.match(WORKBENCH_CSS, /\.ap-body \.ap-stopped\s*\{/);
 });
 
 test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening, 360° yaw orbit, and round-trip ground unprojection", async () => {

@@ -28,6 +28,7 @@ import {
 } from "./agentContext.ts";
 import {
   answerAgentConfirmation,
+  isActiveAgentSessionBusy,
   pushAgentMessage,
   renderAgentActivity,
   renderAgentChatFeed,
@@ -350,6 +351,10 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     return;
   }
   if (kind === "exec_weave") {
+    if (isActiveAgentSessionBusy()) {
+      showToast(t("agent.busy"), "AGENT");
+      return;
+    }
     await executeSemanticWeaveToMarkdown(val);
     return;
   }
@@ -396,10 +401,18 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     return;
   }
   if (kind === "confirm_onboard_execute") {
+    if (isActiveAgentSessionBusy()) {
+      showToast(t("agent.busy"), "AGENT");
+      return;
+    }
     await runOnboardingExecuteConfirmed();
     return;
   }
   if (kind === "run_skill") {
+    if (isActiveAgentSessionBusy()) {
+      showToast(t("agent.busy"), "AGENT");
+      return;
+    }
     await runAgentQuickSkill(val);
     return;
   }

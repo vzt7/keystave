@@ -38,10 +38,16 @@ import {
   onAgentFeedInput,
   toggleAgentFollowCanvas,
 } from "./agentFeedActions.ts";
-import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./agentRender.ts";
+import {
+  isActiveAgentSessionBusy,
+  renderAgentActivity,
+  renderAgentIntentHint,
+  renderAgentPanel,
+} from "./agentRender.ts";
 import { wireAgentAreaFocusTracking } from "./agentPanel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
+  abortActiveAgentTurn,
   refreshAgentEnvironmentProbe,
   setAgentSubView,
 } from "./agentSkills.ts";
@@ -225,6 +231,10 @@ export function initAgentPanelInteractions() {
     onAgentComposerInput();
   });
   document.getElementById("agent-send-btn")?.addEventListener("click", () => {
+    if (isActiveAgentSessionBusy()) {
+      abortActiveAgentTurn();
+      return;
+    }
     const inp = getAgentComposerInput();
     if (!inp || inp.disabled || !inp.value.trim()) return;
     const text = inp.value;

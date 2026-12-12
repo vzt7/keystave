@@ -84,11 +84,12 @@ export function renderPiToolTraceBlockHtml(
         <span class="ap-trace-tools">${escapeHtml(traceSummary)}</span>
         ${providerTagHtml}
         ${durationHtml}
+        <span class="ap-trace-chevron" aria-hidden="true">${Icons.chevronDown}</span>
       </summary>
-      <ul>${traces
+      <ul class="ap-trace-body">${traces
         .map(
           (tr) =>
-            `<li><code>${escapeHtml(tr.tool)}</code><span class="ap-trace-detail">${escapeHtml(tr.detail)}</span><span class="ap-trace-result">${escapeHtml(tr.result)}</span></li>`,
+            `<li class="ap-trace-row"><code class="ap-trace-tool" title="${escapeHtml(tr.tool)}">${escapeHtml(tr.tool)}</code><span class="ap-trace-detail">${escapeHtml(tr.detail)}</span><span class="ap-trace-result">${escapeHtml(tr.result)}</span></li>`,
         )
         .join("")}</ul>
     </details>

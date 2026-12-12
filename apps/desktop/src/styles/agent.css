@@ -389,6 +389,10 @@
   .ap-trace > summary::-webkit-details-marker {
     display: none;
   }
+  .ap-thinking > summary > svg,
+  .ap-trace > summary > svg {
+    flex-shrink: 0;
+  }
   .ap-thinking > summary:hover,
   .ap-trace > summary:hover {
     color: #d4d4df;
@@ -406,32 +410,93 @@
   .ap-thinking-body {
     white-space: pre-wrap;
   }
-  .ap-thinking-chevron {
+  .ap-thinking-chevron,
+  .ap-trace-chevron {
     display: inline-flex;
     align-items: center;
     opacity: 0.72;
+    flex-shrink: 0;
     transform: rotate(-90deg);
     transition: transform 0.16s ease;
   }
-  .ap-thinking[open] > summary .ap-thinking-chevron {
+  .ap-thinking[open] > summary .ap-thinking-chevron,
+  .ap-trace[open] > summary .ap-trace-chevron {
     transform: rotate(0deg);
   }
   .ap-trace-tools {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .pi-provider-trace-tag {
-    color: #9696a3;
+    color: #848492;
     font-size: var(--fs-xs);
     white-space: nowrap;
     flex-shrink: 0;
   }
   .ap-trace-ms {
     color: #5c5c68;
+    font-variant-numeric: tabular-nums;
     flex-shrink: 0;
+  }
+  ul.ap-trace-body {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    padding: 6px 10px;
+  }
+  .ap-trace-row {
+    display: grid;
+    grid-template-columns: minmax(112px, 164px) minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 2px;
+    align-items: baseline;
+    padding: 5px 0;
+  }
+  .ap-trace-row:first-child {
+    padding-top: 2px;
+  }
+  .ap-trace-row:last-child {
+    padding-bottom: 2px;
+  }
+  .ap-trace-row + .ap-trace-row {
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .ap-trace-tool {
+    grid-column: 1;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: #d4d4df;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .ap-trace-detail {
+    grid-column: 2;
+    font-size: var(--fs-xs);
+    color: #9696a3;
+    overflow-wrap: anywhere;
+    line-height: 1.48;
+    min-width: 0;
+  }
+  .ap-trace-result {
+    grid-column: 2;
+    font-size: var(--fs-xs);
+    color: #70707c;
+    overflow-wrap: anywhere;
+    line-height: 1.48;
+    min-width: 0;
+  }
+  .ap-trace-result::before {
+    content: "→ ";
+    color: #5c5c68;
+  }
+  .ap-trace-detail:empty,
+  .ap-trace-result:empty {
+    display: none;
   }
 
   /* Body text and inline reference chips (.ap-ref) */
@@ -1421,6 +1486,16 @@
   .ap-send-btn:active {
     transform: scale(0.96);
   }
+  .ap-send-btn.is-stop {
+    background: #1a1a22;
+    color: #f4f4f8;
+    border: 1px solid #363646;
+  }
+  .ap-send-btn.is-stop:hover {
+    background: #252530;
+    border-color: #525266;
+    color: #ffffff;
+  }
 
   /* ── BYOK-off state: dimmed tab and an MCP-first onboarding page (#agent-byok-hijack-view) ── */
   .drawer-seg-btn[data-right-view-btn="agent"][data-byok-ready="false"] {
@@ -1998,6 +2073,10 @@
   }
   .ap-body .ap-error {
     color: #fb7185;
+  }
+  .ap-body .ap-stopped {
+    font-size: var(--fs-sm);
+    color: #70707c;
   }
 
   /* Conversation bar at the top of the agent panel: the open conversation (opens the menu) + new. */

@@ -10,12 +10,18 @@ import {
   formatDocHumanTitle,
   formatNodeHumanSummary,
   getAgentComposerInput,
+  showToast,
 } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
 import { computeAgentContextItems, detectAgentIntent, findSlashCommand, slashToken } from "./agentContext.ts";
-import { pushAgentMessage, renderAgentContextBar, renderAgentIntentHint } from "./agentRender.ts";
+import {
+  isActiveAgentSessionBusy,
+  pushAgentMessage,
+  renderAgentContextBar,
+  renderAgentIntentHint,
+} from "./agentRender.ts";
 import {
   answerAgentQuestion,
   executeSemanticWeaveToMarkdown,
@@ -369,6 +375,10 @@ export function onAgentComposerKeydown(ev: KeyboardEvent) {
   }
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
     ev.preventDefault();
+    if (isActiveAgentSessionBusy()) {
+      showToast(t("agent.busy"), "AGENT");
+      return;
+    }
     const input = getAgentComposerInput();
     if (!input) return;
     const text = input.value;
@@ -385,6 +395,10 @@ export function onAgentComposerKeydown(ev: KeyboardEvent) {
 export async function submitAgentPrompt(rawText: string, override: AgentIntent | null = null) {
   const trimmed = rawText.trim();
   if (!trimmed || !wb.SNAP) return;
+  if (isActiveAgentSessionBusy()) {
+    showToast(t("agent.busy"), "AGENT");
+    return;
+  }
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   pushAgentMessage({

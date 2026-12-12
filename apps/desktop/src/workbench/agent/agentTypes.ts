@@ -83,6 +83,8 @@ export interface AgentChatMessage {
   markdownBody?: string;
   /** The reply is still streaming in. */
   streaming?: boolean;
+  /** The user stopped this turn before it finished. */
+  aborted?: boolean;
   /** Why the turn failed or stopped, shown under any partial reply. */
   errorText?: string;
   /** Approvals asked during the turn (pending ones carry allow / decline buttons). */

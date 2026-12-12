@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { onAgentComposerKeydown, submitAgentPrompt } from "../agent/agentComposer.ts";
 import {
   closeAgentConversationMenu,
   startAgentConversation,
@@ -15,10 +16,11 @@ import {
   renderAgentChatFeed,
   replaceAgentMessage,
   resetAgentSessionFeedsForTest,
+  syncAgentComposerSendButton,
   syncAgentProjectScope,
 } from "../agent/agentRender.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
-import { runBatchSourceExtractionViaAgent } from "../agent/agentSkills.ts";
+import { abortActiveAgentTurn, runBatchSourceExtractionViaAgent } from "../agent/agentSkills.ts";
 import {
   resetAgentStoreForTest,
   setAgentConversationMenuState,
@@ -511,4 +513,112 @@ test("streaming patches update thinking/body in place while preserving DOM ident
   expect(finalThinking.open).toBe(true);
   expect(finalMsgEl.querySelector(".ap-streaming")).toBeNull();
   expect(finalMsgEl.querySelector(".ap-thinking-label")?.textContent).toBe("思考过程");
+});
+
+test("busy session turns send button into stop, guards duplicate Enter/submit, and aborts pending confirm cleanly", async () => {
+  const snap = makeSnap();
+  wb.SNAP = snap;
+  wb.currentLang = "zh";
+  hudStore.getState().setLang("zh");
+  hudStore.getState().setSnapshot(snap);
+
+  document.body.innerHTML += `
+    <div id="agent-panel-view" data-byok-ready="true">
+      <textarea id="agent-composer-input" rows="1"></textarea>
+      <button type="button" class="ap-send-btn" id="agent-send-btn" title="Enter"></button>
+    </div>
+  `;
+
+  syncAgentProjectScope();
+  const activeConvId = piAgentRuntime.getActiveConversationId("proj-act", "main");
+  const sessionKey = agentSessionFeedKey("proj-act", "main", activeConvId);
+  const sendBtn = document.getElementById("agent-send-btn") as HTMLButtonElement;
+  const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+
+  const origIsSessionBusy = piAgentRuntime.isSessionBusy.bind(piAgentRuntime);
+  const origAbortSession = piAgentRuntime.abortSession.bind(piAgentRuntime);
+  const busySessions = new Set<string>([`${"proj-act"}::main::${activeConvId}`]);
+  const abortedCalls: string[] = [];
+
+  piAgentRuntime.isSessionBusy = (projectId: string, branchId: string, conversationId?: string) =>
+    busySessions.has(`${projectId}::${branchId || "main"}::${conversationId ?? "default"}`);
+  piAgentRuntime.abortSession = (projectId: string, branchId: string, conversationId?: string) => {
+    const key = `${projectId}::${branchId || "main"}::${conversationId ?? "default"}`;
+    abortedCalls.push(key);
+    return busySessions.has(key);
+  };
+
+  try {
+    pushAgentMessage(
+      {
+        id: "m-busy",
+        role: "agent",
+        htmlBody: "",
+        markdownBody: "部分回答内容",
+        streaming: true,
+      },
+      sessionKey,
+    );
+    const confirmPromise = askAgentConfirmation(
+      "m-busy",
+      { risk: "write", title: "写入节点", detail: "- [note] test" },
+      sessionKey,
+    );
+    syncAgentComposerSendButton();
+
+    expect(sendBtn.dataset.mode).toBe("stop");
+    expect(sendBtn.classList.contains("is-stop")).toBe(true);
+    expect(sendBtn.disabled).toBe(false);
+    expect(sendBtn.title).toBe("停止回答");
+
+    // Duplicate Enter and submitAgentPrompt keep the user draft and do not push an orphan user message.
+    input.value = "还没发出去的草稿";
+    const beforeCount = wb.agentChatHistory.length;
+    const enterEv = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    onAgentComposerKeydown(enterEv);
+    expect(enterEv.defaultPrevented).toBe(true);
+    expect(input.value).toBe("还没发出去的草稿");
+    await submitAgentPrompt("另一条重复消息");
+    expect(wb.agentChatHistory.length).toBe(beforeCount);
+
+    // Switching to another idle conversation flips the button back to Send mode.
+    startAgentConversation("另一个空闲对话");
+    syncAgentComposerSendButton();
+    expect(sendBtn.dataset.mode).toBe("send");
+    expect(sendBtn.classList.contains("is-stop")).toBe(false);
+
+    // Switching back restores Stop mode and abortActiveAgentTurn denies pending confirmation + calls abortSession.
+    await switchAgentConversation(activeConvId);
+    syncAgentComposerSendButton();
+    expect(sendBtn.dataset.mode).toBe("stop");
+
+    expect(abortActiveAgentTurn()).toBe(true);
+    expect(abortedCalls).toEqual([sessionKey]);
+    expect(await confirmPromise).toBe(false);
+
+    busySessions.delete(sessionKey);
+    replaceAgentMessage(
+      "m-busy",
+      {
+        role: "agent",
+        htmlBody: "",
+        markdownBody: "部分回答内容",
+        streaming: false,
+        aborted: true,
+        followUps: [],
+      },
+      sessionKey,
+    );
+    syncAgentComposerSendButton();
+    expect(sendBtn.dataset.mode).toBe("send");
+    expect(sendBtn.classList.contains("is-stop")).toBe(false);
+
+    const finalEl = document.querySelector<HTMLElement>('pi-assistant-message[data-msg-id="m-busy"]');
+    expect(finalEl?.querySelector(".ap-stopped")?.textContent).toBe("已停止回答");
+    expect(finalEl?.querySelector(".ap-error")).toBeNull();
+    expect(finalEl?.querySelector(".ap-followups")).toBeNull();
+  } finally {
+    piAgentRuntime.isSessionBusy = origIsSessionBusy;
+    piAgentRuntime.abortSession = origAbortSession;
+  }
 });

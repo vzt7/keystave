@@ -167,7 +167,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   }
   const sendBtn = document.getElementById("agent-send-btn") as HTMLButtonElement | null;
   if (sendBtn) {
-    sendBtn.disabled = !isByokConfigured;
+    sendBtn.disabled = !isByokConfigured && sendBtn.dataset.mode !== "stop";
   }
 
   const pillLabel = document.getElementById("agent-model-pill-label");

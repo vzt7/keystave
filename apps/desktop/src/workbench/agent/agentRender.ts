@@ -160,6 +160,7 @@ export function resetAgentSessionFeedsForTest() {
   pendingConfirms.clear();
   pendingStreamPatches.clear();
   conversationBarSignature = "";
+  sendBtnSignature = "";
 }
 
 export function syncAgentUnreadBadge() {
@@ -696,11 +697,47 @@ function renderAgentEmptyState(): string {
 }
 
 let conversationBarSignature = "";
+let sendBtnSignature = "";
 /** What the feed showed at its last full render, to tell a re-render from new content. */
 let lastRenderedFeed: { firstId: string | undefined; length: number } = { firstId: undefined, length: 0 };
 
+/** True while the currently visible conversation has an active in-flight agent turn. */
+export function isActiveAgentSessionBusy(): boolean {
+  if (!wb.SNAP) return false;
+  const branchId = wb.SNAP.active_branch_id || "main";
+  const convId = piAgentRuntime.getActiveConversationId(wb.SNAP.active_project_id, branchId);
+  return piAgentRuntime.isSessionBusy(wb.SNAP.active_project_id, branchId, convId);
+}
+
+/** Syncs `#agent-send-btn` between Send (idle) and Stop (active conversation generating). */
+export function syncAgentComposerSendButton(): void {
+  if (typeof document === "undefined") return;
+  const btn = document.getElementById("agent-send-btn") as HTMLButtonElement | null;
+  if (!btn) return;
+  const busy = isActiveAgentSessionBusy();
+  const byokOff = document.getElementById("agent-panel-view")?.getAttribute("data-byok-ready") === "false";
+  const nextMode = busy ? "stop" : "send";
+  const sig = `${nextMode}|${byokOff ? "off" : "on"}|${wb.currentLang}`;
+  if (sig === sendBtnSignature && btn.dataset.mode === nextMode) return;
+  sendBtnSignature = sig;
+  btn.dataset.mode = nextMode;
+  btn.classList.toggle("is-stop", busy);
+  if (busy) {
+    btn.disabled = false;
+    btn.innerHTML = Icons.stop;
+    btn.title = t("agent.stopGenerating");
+    btn.setAttribute("aria-label", t("agent.stopGenerating"));
+  } else {
+    btn.disabled = byokOff;
+    btn.innerHTML = Icons.send;
+    btn.title = "Enter";
+    btn.setAttribute("aria-label", t("agent.send"));
+  }
+}
+
 /** Names the open conversation in `#agent-conversation-bar` (`agent.newConversation` until it has a title). */
 export function renderAgentConversationBar() {
+  syncAgentComposerSendButton();
   if (typeof document === "undefined") return;
   const titleEl = document.getElementById("agent-conversation-title");
   if (!titleEl || !wb.SNAP) return;
@@ -895,8 +932,9 @@ function renderAgentBodyContentHtml(msg: AgentChatMessage): string {
 
 function renderAgentBodyHtml(msg: AgentChatMessage): string {
   const pending = msg.streaming ? renderStreamingDotsHtml() : "";
+  const stopped = !msg.streaming && msg.aborted ? `<p class="ap-stopped">${escapeHtml(t("agent.stopped"))}</p>` : "";
   const error = msg.errorText ? `<p class="ap-error">${escapeHtml(msg.errorText)}</p>` : "";
-  return `<div class="ap-body-content">${renderAgentBodyContentHtml(msg)}</div>${pending}${error}`;
+  return `<div class="ap-body-content">${renderAgentBodyContentHtml(msg)}</div>${pending}${stopped}${error}`;
 }
 
 function renderConfirmCard(msgId: string, card: AgentConfirmCard): string {
@@ -1006,6 +1044,15 @@ export function answerAgentConfirmation(messageId: string, confirmId: string, ap
   }
   notifyConfirmStateChange();
   entry.resolve(approved);
+}
+
+/** Denies any pending confirmation cards belonging to `sessionKey` (used when aborting a turn). */
+export function cancelPendingConfirmationsForSession(sessionKey: string): void {
+  for (const [confirmId, entry] of [...pendingConfirms.entries()]) {
+    if (entry.sessionKey === sessionKey) {
+      answerAgentConfirmation(entry.messageId, confirmId, false);
+    }
+  }
 }
 
 // ── Streaming: patch the live message in place, at most once per frame ──
@@ -1142,6 +1189,20 @@ function patchAssistantMessageElementInPlace(el: HTMLElement, msg: AgentChatMess
   } else {
     streamEl?.remove();
   }
+  const stoppedEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-stopped"));
+  if (!msg.streaming && msg.aborted) {
+    const stoppedText = t("agent.stopped");
+    if (stoppedEl) {
+      if (stoppedEl.textContent !== stoppedText) stoppedEl.textContent = stoppedText;
+    } else {
+      const nextStopped = document.createElement("p");
+      nextStopped.className = "ap-stopped";
+      nextStopped.textContent = stoppedText;
+      bodyEl.appendChild(nextStopped);
+    }
+  } else {
+    stoppedEl?.remove();
+  }
   const errEl = findDirectChild(bodyEl, (c) => c.classList.contains("ap-error"));
   if (msg.errorText) {
     if (errEl) {
@@ -1266,6 +1327,7 @@ export function replaceAgentMessage(
 
 piAgentRuntime.onBusyChange(() => {
   renderAgentConversationBar();
+  syncAgentComposerSendButton();
 });
 
 // ── Activity (External MCP Writes) — rendered by `<AgentActivityAndMenuIsland />` ──
@@ -1282,6 +1344,7 @@ export function renderAgentLaunchpadDynamicUi() {
 export function renderAgentPanel() {
   renderAgentContextBar();
   renderAgentChatFeed();
+  syncAgentComposerSendButton();
   renderAgentActivity();
   renderAgentIntentHint();
   renderAgentLaunchpadDynamicUi();

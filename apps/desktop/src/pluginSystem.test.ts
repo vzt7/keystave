@@ -179,7 +179,7 @@ function createMockEnvironment(snap: WorkbenchSnapshot): PluginHostEnvironment {
     setLayoutAlgorithm: () => {},
     openFile: async () => {},
     scrollToNode: () => {},
-    openCopilotWithPrompt: () => {},
+    openAgentWithPrompt: () => {},
     showToast: () => {},
     activateSidebarTab: () => {},
     activateBottomDockTab: () => {},

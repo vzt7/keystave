@@ -514,7 +514,7 @@ test("plugin ctx.ui bottom-dock API opens, switches tabs, holds open against hov
     setLayoutAlgorithm: () => {},
     openFile: async () => {},
     scrollToNode: () => {},
-    openCopilotWithPrompt: () => {},
+    openAgentWithPrompt: () => {},
     showToast: () => {},
     activateSidebarTab: () => {},
     activateBottomDockTab: (tabId, expandLayer2) => {

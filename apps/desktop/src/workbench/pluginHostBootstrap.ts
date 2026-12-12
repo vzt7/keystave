@@ -311,7 +311,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       void saveMarkdownNow(wb.SNAP.active_file_path, nextFull);
       return true;
     },
-    openCopilotWithPrompt: (prompt) => {
+    openAgentWithPrompt: (prompt) => {
       setRightPanelView("agent");
       expandRightDrawer({ view: "agent" });
       const inp = getAgentComposerInput();

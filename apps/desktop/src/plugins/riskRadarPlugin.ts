@@ -833,7 +833,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                                   </button>
                                   <button type="button" class="ks-btn" data-audit-ask-ai="${escapePluginHtml(item.cleanId)}">
                                     <span class="ks-icon">${Icons.sparkles}</span>
-                                    <span>${lang === "zh" ? "AI 修复建议" : "Ask AI Copilot"}</span>
+                                    <span>${lang === "zh" ? "AI 修复建议" : "Ask Agent"}</span>
                                   </button>
                                 </div>
                               </div>
@@ -933,7 +933,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               e.stopPropagation();
               const targetId = btn.dataset.auditAskAi;
               if (!targetId) return;
-              ctx.agent.openCopilotWithPrompt(`/risk #${targetId}`);
+              ctx.agent.openAgentWithPrompt(`/risk #${targetId}`);
             });
           });
 
@@ -1145,7 +1145,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         },
       });
 
-      // 10. AI Copilot `/risk` Slash Command, `audit_causal_risk` Tool & Global Command
+      // 10. Agent `/risk` Slash Command, `audit_causal_risk` Tool & Global Command
       const runRiskAuditReport = (args: string, snap: WorkbenchSnapshot): string => {
         const lang = ctx.getLang();
         const assessments = evalRisks(snap, lang);

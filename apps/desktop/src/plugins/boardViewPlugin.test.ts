@@ -92,7 +92,7 @@ function createHostEnv(): PluginHostEnvironment {
     setLayoutAlgorithm() {},
     openFile: async () => {},
     scrollToNode() {},
-    openCopilotWithPrompt() {},
+    openAgentWithPrompt() {},
     showToast() {},
     activateSidebarTab() {},
     activateBottomDockTab() {},

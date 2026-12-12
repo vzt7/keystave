@@ -19,7 +19,7 @@ Mount any local notes folder in place and let your AI agent organize facts, reas
 - **Zero-Copy Import**: Point Keystave at any local folder or Git repo—your original files stay untouched as `sources/`, while the Agent extracts structured causal nodes into `.keystave/cases/` with `@source` line citations after your approval.
 - **Non-Destructive Invalidation & Time Travel**: When a premise fails, mark it `falsified` to flag downstream dependents `stale` without overwriting history. Scrub the timeline to inspect what was known on any past date, with full undo.
 - **Parallel What-If Sandbox**: Fork any decision into an isolated `what-if/*` branch without touching mainline Markdown, then promote or discard with one click.
-- **2D / 2.5D / 3D Canvas & Plain Markdown**: Switch **Canvas | Chat** or **Copilot | Doc** anytime to inspect causal chains across 4 semantic layouts (with 3D forms), 7 domain modes, 5 themes, and a Document Board—or edit the Markdown directly.
+- **2D / 2.5D / 3D Canvas & Plain Markdown**: Switch **Canvas | Chat** or **Agent | Doc** anytime to inspect causal chains across 4 semantic layouts (with 3D forms), 7 domain modes, 5 themes, and a Document Board—or edit the Markdown directly.
 
 ---
 
@@ -50,7 +50,7 @@ Enable either path—or both—in **First-Run Setup**, **Chat**, or **Settings**
 
 ### 4. Inspect Anytime
 
-Switch **Canvas | Chat**, toggle **Copilot | Doc**, or click any `#node-id`, `@YYYY-MM-DD`, `what-if/<slug>`, or file chip in a reply to jump straight to the spatial canvas or Markdown editor.
+Switch **Canvas | Chat**, toggle **Agent | Doc**, or click any `#node-id`, `@YYYY-MM-DD`, `what-if/<slug>`, or file chip in a reply to jump straight to the spatial canvas or Markdown editor.
 
 ---
 

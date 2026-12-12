@@ -69,7 +69,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 ### [PIT-02] HUD tests pass against markup the app does not serve
 - **Cause**: A copy of the HUD markup used as a test fixture drifts from the page the window loads, so green tests prove nothing.
 - **Rule**: Each piece of markup has one source, `index.html` or a migrated panel's React component, and tests assert that source. Snapshot-derived attributes come from pure functions the runtime and tests both call (`byokModel.ts`, `trayModel.ts`) ([frontend-and-canvas.md](../standards/frontend-and-canvas.md)).
-- **Guard**: `workbench.test.ts` asserts `INDEX_HTML` and calls the pure functions ("MCP-first Hijack View dims AI Copilot …", "Built-in Headless MCP Server, …").
+- **Guard**: `workbench.test.ts` asserts `INDEX_HTML` and calls the pure functions ("MCP-first Hijack View dims Built-in Agent …", "Built-in Headless MCP Server, …").
 
 ### [PIT-03] Dropdown menus clipped inside the top bar
 - **Cause**: `.ks-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping absolutely positioned child menus.

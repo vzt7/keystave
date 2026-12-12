@@ -726,7 +726,7 @@ export interface EditorBridge {
 }
 
 export interface AgentBridge {
-  openCopilotWithPrompt(prompt: string): void;
+  openAgentWithPrompt(prompt: string): void;
 }
 
 export interface PluginOpenModalOptions {
@@ -945,7 +945,7 @@ export interface PluginHostEnvironment {
   scrollToNode: (nodeId: string) => void;
   replaceActiveFileBody?: (newBodyOrFullMarkdown: string) => boolean;
   insertTextAtCursor?: (text: string) => boolean;
-  openCopilotWithPrompt: (prompt: string) => void;
+  openAgentWithPrompt: (prompt: string) => void;
   showToast: (message: string, badge?: string) => void;
   activateSidebarTab: (tabId: string) => void;
   activateBottomDockTab: (tabId: string, expandLayer2?: boolean) => void;

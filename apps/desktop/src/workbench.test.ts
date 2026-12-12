@@ -1067,10 +1067,10 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   assert.equal(html.includes('id="new-doc-linked-case"'), false);
 });
 
-test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct config.toml api_key, multi-model list, and models.dev / Magpie catalog unlock it", async () => {
+test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direct config.toml api_key, multi-model list, and models.dev / Magpie catalog unlock it", async () => {
   const { getCatalogModelsForProvider } = await import("./index.ts");
 
-  // 1. Unconfigured BYOK keeps AI Copilot dimmed (`data-byok-ready="false"`) and shows hijack view
+  // 1. Unconfigured BYOK keeps Built-in Agent dimmed (`data-byok-ready="false"`) and shows hijack view
   assert.equal(isByokReady({ byok_configured: false, effective_config: { enabled: false } }), false);
   assert.equal(isByokReady({ effective_config: { enabled: false } }), false);
   assert.ok(INDEX_HTML.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
@@ -11418,7 +11418,7 @@ test("canvas.view host markup, CSS rules, droplist rows, and toolbar view switch
       setLayoutAlgorithm() {},
       openFile: async () => {},
       scrollToNode() {},
-      openCopilotWithPrompt() {},
+      openAgentWithPrompt() {},
       showToast() {},
       activateSidebarTab() {},
       activateBottomDockTab() {},

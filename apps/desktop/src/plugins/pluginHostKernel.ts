@@ -883,7 +883,7 @@ export class KeystavePluginHost {
     };
 
     const agent: AgentBridge = {
-      openCopilotWithPrompt: fromEnv("agent.openCopilotWithPrompt", "openCopilotWithPrompt"),
+      openAgentWithPrompt: fromEnv("agent.openAgentWithPrompt", "openAgentWithPrompt"),
     };
 
     const ui: UiPrimitiveFactory = {

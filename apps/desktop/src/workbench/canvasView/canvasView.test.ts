@@ -451,7 +451,7 @@ describe("canvas view host bridges, tokens, reveal linkages, and assistant set_v
         setLayoutAlgorithm() {},
         openFile: async () => {},
         scrollToNode() {},
-        openCopilotWithPrompt() {},
+        openAgentWithPrompt() {},
         showToast() {},
         activateSidebarTab() {},
         activateBottomDockTab() {},

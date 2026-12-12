@@ -2320,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "keystave-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "keystave-desktop-tauri"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "keystave-core",
@@ -2364,7 +2364,7 @@ dependencies = [
 
 [[package]]
 name = "keystave-renderer"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "ks"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",

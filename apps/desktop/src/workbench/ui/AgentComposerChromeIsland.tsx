@@ -2,6 +2,7 @@
 // 1. `#agent-context-bar` (`data-react-island="agent-context-bar"`)
 // 2. `#agent-intent-hint` (`data-react-island="agent-intent-hint"`)
 // 3. `#agent-composer-popover` (`data-react-island="agent-composer-popover"`)
+import { useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -10,6 +11,7 @@ import {
   renderEntityAvatarDataUri,
   resolveEntityAvatarChoice,
 } from "../../entityAvatar.ts";
+import { computePopoverScrollTop } from "../agent/agentComposerModel.ts";
 import { contextChipIconName } from "../agent/agentContext.ts";
 import { activateAgentContextItem, removeAgentContextKey } from "../agent/agentFeedActions.ts";
 import { toggleAgentContextExpanded } from "../agent/agentRender.ts";
@@ -169,6 +171,49 @@ function AgentComposerPopoverIsland() {
 
   const container =
     typeof document !== "undefined" ? document.getElementById("agent-composer-popover") : null;
+
+  useLayoutEffect(() => {
+    if (!popover.mode || !container) return;
+    const activeItem = container.querySelector<HTMLElement>(
+      `[data-pop-idx="${popover.activeIndex}"]`,
+    );
+    if (!activeItem) {
+      container.scrollTop = 0;
+      return;
+    }
+
+    const containerRect = container.getBoundingClientRect();
+    const itemRect = activeItem.getBoundingClientRect();
+    const itemHeight = itemRect.height || activeItem.offsetHeight;
+    if (container.clientHeight > 0 && itemHeight > 0) {
+      const itemTop =
+        itemRect.height > 0 && containerRect.height > 0
+          ? container.scrollTop + (itemRect.top - (containerRect.top + container.clientTop))
+          : activeItem.offsetTop;
+      const cs =
+        typeof getComputedStyle === "function" ? getComputedStyle(container) : null;
+      const parsedTop = cs ? Number.parseFloat(cs.paddingTop) : Number.NaN;
+      const parsedBottom = cs ? Number.parseFloat(cs.paddingBottom) : Number.NaN;
+      const paddingTopPx = Number.isFinite(parsedTop) ? parsedTop : 4;
+      const paddingBottomPx = Number.isFinite(parsedBottom) ? parsedBottom : 4;
+      const nextScrollTop = computePopoverScrollTop({
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        itemTop,
+        itemHeight,
+        isFirst: popover.activeIndex === 0,
+        paddingTopPx,
+        paddingBottomPx,
+      });
+      if (nextScrollTop !== container.scrollTop) {
+        container.scrollTop = nextScrollTop;
+      }
+      return;
+    }
+
+    activeItem.scrollIntoView?.({ block: "nearest" });
+  }, [popover.mode, popover.activeIndex, popover.rev, container]);
+
   if (!container) return null;
 
   if (!popover.mode) {

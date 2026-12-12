@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { closeAgentPopover, onAgentComposerInput } from "../agent/agentComposer.ts";
+import { closeAgentPopover, onAgentComposerInput, onAgentComposerKeydown } from "../agent/agentComposer.ts";
 import { renderAgentContextBar, renderAgentIntentHint } from "../agent/agentRender.ts";
 import { resetAgentStoreForTest } from "../agent/agentStore.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -190,5 +190,280 @@ describe("AgentComposerChromeIsland", () => {
     });
     expect(hint.classList.contains("intent-weave")).toBe(true);
     expect(hint.textContent).toContain("case-1.md");
+  });
+
+  it("keeps / slash command tokens in English under zh UI while keeping descriptions localized", () => {
+    render(<AgentComposerChromeIsland />);
+
+    const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+    const popover = document.getElementById("agent-composer-popover")!;
+
+    input.value = "/";
+    input.selectionStart = 1;
+    act(() => {
+      onAgentComposerInput();
+    });
+
+    const items = Array.from(popover.querySelectorAll<HTMLButtonElement>(".ap-pop-item"));
+    const labels = items.map((el) => el.querySelector(".ap-pop-label")?.textContent);
+    expect(labels).toEqual([
+      "/onboard",
+      "/mode",
+      "/summary",
+      "/stale",
+      "/entity",
+      "/whatif",
+      "/distill",
+      "/extract",
+      "/weave",
+    ]);
+
+    const weaveItem = items.find((el) => el.querySelector(".ap-pop-label")?.textContent === "/weave");
+    expect(weaveItem?.querySelector(".ap-pop-desc")?.textContent).toBe("将一段内容整理写入当前文档");
+
+    // Alias filtering still matches Chinese aliases while emitting the English token
+    input.value = "/织";
+    input.selectionStart = input.value.length;
+    act(() => {
+      onAgentComposerInput();
+    });
+    const filteredLabels = Array.from(popover.querySelectorAll(".ap-pop-label")).map(
+      (el) => el.textContent,
+    );
+    expect(filteredLabels).toEqual(["/weave"]);
+
+    act(() => {
+      fireEvent.mouseDown(popover.querySelector<HTMLButtonElement>(".ap-pop-item")!);
+    });
+    expect(input.value).toBe("/weave ");
+  });
+
+  it("keeps the keyboard-selected item visible inside / and @ popovers across ArrowDown, ArrowUp, and wraparound", () => {
+    wb.SNAP = {
+      ...makeSnapshot(),
+      entity_names: ["Alice", "Bob", "Carol", "Dave"],
+      vault_files: [
+        { id: "case-1", rel_path: "cases/case-1.md", title: "Case One", kind: "case" },
+        { id: "case-2", rel_path: "cases/case-2.md", title: "Case Two", kind: "case" },
+        { id: "src-1", rel_path: "sources/notes.md", title: "Notes", kind: "source" },
+      ],
+      scene: {
+        nodes: [
+          {
+            node_id: "#f-1",
+            case_id: "case-1",
+            branch_id: "main",
+            node_type: "fact",
+            status: "active",
+            content: "Observed latency spike",
+            line_number: 1,
+            layer: 1,
+            x: 0,
+            y: 0,
+            z: 0,
+          },
+          {
+            node_id: "#d-1",
+            case_id: "case-1",
+            branch_id: "main",
+            node_type: "decision",
+            status: "active",
+            content: "Enable read quorum",
+            line_number: 2,
+            layer: 2,
+            x: 0,
+            y: 0,
+            z: 0,
+          },
+          {
+            node_id: "#o-1",
+            case_id: "case-2",
+            branch_id: "main",
+            node_type: "outcome",
+            status: "active",
+            content: "Tail p99 recovered",
+            line_number: 1,
+            layer: 3,
+            x: 0,
+            y: 0,
+            z: 0,
+          },
+        ],
+        edges: [],
+        entity_ribbons: [],
+      },
+    } as unknown as RuntimeSnapshot;
+    hudStore.getState().setSnapshot(wb.SNAP);
+
+    render(<AgentComposerChromeIsland />);
+
+    const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+    const popover = document.getElementById("agent-composer-popover")!;
+
+    const VIEWPORT_HEIGHT = 120;
+    const HEADER_OFFSET = 30;
+    const ROW_HEIGHT = 34;
+    const ROW_STEP = 35;
+
+    popover.style.paddingTop = "4px";
+    popover.style.paddingBottom = "4px";
+    Object.defineProperty(popover, "clientHeight", { configurable: true, get: () => VIEWPORT_HEIGHT });
+    Object.defineProperty(popover, "clientTop", { configurable: true, get: () => 1 });
+
+    const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function mockPopoverRect(this: HTMLElement) {
+      if (this === popover) {
+        return {
+          top: 100,
+          bottom: 100 + VIEWPORT_HEIGHT + 2,
+          left: 0,
+          right: 300,
+          width: 300,
+          height: VIEWPORT_HEIGHT + 2,
+          x: 0,
+          y: 100,
+          toJSON() {
+            return {};
+          },
+        } as DOMRect;
+      }
+      if (this.classList?.contains("ap-pop-item")) {
+        const idx = Number(this.dataset.popIdx ?? 0);
+        const itemTop = HEADER_OFFSET + idx * ROW_STEP;
+        const viewportTop = 101 + itemTop - popover.scrollTop;
+        return {
+          top: viewportTop,
+          bottom: viewportTop + ROW_HEIGHT,
+          left: 4,
+          right: 296,
+          width: 292,
+          height: ROW_HEIGHT,
+          x: 4,
+          y: viewportTop,
+          toJSON() {
+            return {};
+          },
+        } as DOMRect;
+      }
+      return origGetBoundingClientRect.call(this);
+    };
+
+    const assertActiveInViewport = (expectedIdx: number) => {
+      const active = popover.querySelector<HTMLElement>(".ap-pop-item.active");
+      expect(active?.dataset.popIdx).toBe(String(expectedIdx));
+      const itemTop = HEADER_OFFSET + expectedIdx * ROW_STEP;
+      const itemBottom = itemTop + ROW_HEIGHT;
+      expect(itemTop).toBeGreaterThanOrEqual(popover.scrollTop);
+      expect(itemBottom).toBeLessThanOrEqual(popover.scrollTop + VIEWPORT_HEIGHT);
+    };
+
+    const pressKey = (key: "ArrowDown" | "ArrowUp") => {
+      act(() => {
+        onAgentComposerKeydown(
+          new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+        );
+      });
+    };
+
+    try {
+      // Verify / slash droplist (9 items)
+      input.value = "/";
+      input.selectionStart = 1;
+      act(() => {
+        onAgentComposerInput();
+      });
+      const slashCount = popover.querySelectorAll(".ap-pop-item").length;
+      expect(slashCount).toBe(9);
+      expect(popover.scrollTop).toBe(0);
+      assertActiveInViewport(0);
+
+      for (let i = 1; i < slashCount; i++) {
+        pressKey("ArrowDown");
+        assertActiveInViewport(i);
+      }
+      expect(popover.scrollTop).toBeGreaterThan(0);
+
+      // Wrap bottom -> top resets to 0
+      pressKey("ArrowDown");
+      expect(popover.scrollTop).toBe(0);
+      assertActiveInViewport(0);
+
+      // Wrap top -> bottom scrolls to show last item, then walk all the way up
+      for (let i = slashCount - 1; i >= 0; i--) {
+        pressKey("ArrowUp");
+        assertActiveInViewport(i);
+      }
+      expect(popover.scrollTop).toBe(0);
+
+      // Verify @ mention droplist (8 items)
+      input.value = "@";
+      input.selectionStart = 1;
+      act(() => {
+        onAgentComposerInput();
+      });
+      const mentionCount = popover.querySelectorAll(".ap-pop-item").length;
+      expect(mentionCount).toBe(8);
+      expect(popover.scrollTop).toBe(0);
+      assertActiveInViewport(0);
+
+      for (let i = 1; i < mentionCount; i++) {
+        pressKey("ArrowDown");
+        assertActiveInViewport(i);
+      }
+      expect(popover.scrollTop).toBeGreaterThan(0);
+
+      pressKey("ArrowDown");
+      expect(popover.scrollTop).toBe(0);
+      assertActiveInViewport(0);
+
+      for (let i = mentionCount - 1; i >= 0; i--) {
+        pressKey("ArrowUp");
+        assertActiveInViewport(i);
+      }
+      expect(popover.scrollTop).toBe(0);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect;
+    }
+  });
+
+  it("falls back to scrollIntoView({ block: 'nearest' }) when popover layout metrics are zero", () => {
+    render(<AgentComposerChromeIsland />);
+
+    const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+    const calls: Array<{ idx: string | undefined; arg: ScrollIntoViewOptions | boolean | undefined }> = [];
+    const hadOwnScrollIntoView = Object.prototype.hasOwnProperty.call(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function mockScrollIntoView(
+      this: HTMLElement,
+      arg?: ScrollIntoViewOptions | boolean,
+    ) {
+      calls.push({ idx: this.dataset?.popIdx, arg });
+    };
+
+    try {
+      input.value = "/";
+      input.selectionStart = 1;
+      act(() => {
+        onAgentComposerInput();
+      });
+      act(() => {
+        onAgentComposerKeydown(
+          new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+        );
+      });
+      expect(calls).toEqual([
+        { idx: "0", arg: { block: "nearest" } },
+        { idx: "1", arg: { block: "nearest" } },
+      ]);
+    } finally {
+      if (hadOwnScrollIntoView) {
+        HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+      } else {
+        delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      }
+    }
   });
 });

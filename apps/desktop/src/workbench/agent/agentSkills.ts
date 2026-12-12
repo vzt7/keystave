@@ -896,11 +896,11 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
   const zh = wb.currentLang === "zh";
 
   const skillPromptMap: Record<string, string> = {
-    audit_project: "/总结",
-    inspect_stale: "/诊断",
-    trace_entities: "/实体",
-    propose_what_if: "/推演",
-    distill_principle: "/沉淀",
+    audit_project: "/summary",
+    inspect_stale: "/stale",
+    trace_entities: "/entity",
+    propose_what_if: "/whatif",
+    distill_principle: "/distill",
   };
   const prompt = skillPromptMap[skillId] ?? `/${skillId}`;
   const turn = await runStreamingAgentTurn(prompt, {

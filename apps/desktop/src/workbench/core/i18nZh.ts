@@ -157,7 +157,7 @@ export const I18N_ZH: Record<string, string> = {
   "agent.draftWrite": "保存到原则库",
   "agent.draftEmpty": "原则正文不能为空",
   "agent.unknownCommand": "没有这个命令，可以试试：",
-  "agent.weaveNeedsText": "请在 /织入 后面写上要记录的内容。",
+  "agent.weaveNeedsText": "请在 /weave 后面写上要记录的内容。",
   "agent.activityEmpty": "暂无写入记录。外部 AI 工具通过 MCP 写入后会显示在这里。",
   "agent.activityFocus": "定位",
   "agent.activityDiscuss": "讨论",

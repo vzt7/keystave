@@ -22,6 +22,60 @@ export function composerTargetHeight(contentPx: number, expanded: boolean): numb
   return Math.min(COMPOSER_MAX_PX, Math.max(floor, content));
 }
 
+export interface PopoverScrollTargetInput {
+  scrollTop: number;
+  clientHeight: number;
+  itemTop: number;
+  itemHeight: number;
+  isFirst?: boolean;
+  paddingTopPx?: number;
+  paddingBottomPx?: number;
+}
+
+/**
+ * Computes the next `scrollTop` so the active popover item sits comfortably inside the scrollable
+ * viewport (accounting for container vertical padding and never pushing an oversized item's top
+ * above view). Selecting the first item always resets to `0` so the popover header stays visible.
+ */
+export function computePopoverScrollTop(input: PopoverScrollTargetInput): number {
+  const currentScrollTop = Number.isFinite(input.scrollTop) ? Math.max(0, input.scrollTop) : 0;
+  if (
+    !Number.isFinite(input.clientHeight) ||
+    !Number.isFinite(input.itemTop) ||
+    !Number.isFinite(input.itemHeight) ||
+    input.clientHeight <= 0 ||
+    input.itemHeight <= 0
+  ) {
+    return currentScrollTop;
+  }
+  if (input.isFirst) {
+    return 0;
+  }
+
+  const maxPad = Math.floor(input.clientHeight / 4);
+  const rawPadTop = Number.isFinite(input.paddingTopPx) ? (input.paddingTopPx as number) : 4;
+  const rawPadBottom = Number.isFinite(input.paddingBottomPx)
+    ? (input.paddingBottomPx as number)
+    : 4;
+  const padTop = Math.min(maxPad, Math.max(0, rawPadTop));
+  const padBottom = Math.min(maxPad, Math.max(0, rawPadBottom));
+
+  const itemBottom = input.itemTop + input.itemHeight;
+  const visibleTop = currentScrollTop + padTop;
+  const visibleBottom = currentScrollTop + input.clientHeight - padBottom;
+
+  if (input.itemTop < visibleTop) {
+    return Math.max(0, input.itemTop - padTop);
+  }
+  if (itemBottom > visibleBottom) {
+    return Math.max(
+      0,
+      Math.min(input.itemTop - padTop, itemBottom - input.clientHeight + padBottom),
+    );
+  }
+  return currentScrollTop;
+}
+
 export type AgentQuickFocusAction = "focus" | "slash";
 
 /**

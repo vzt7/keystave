@@ -7,6 +7,7 @@ import {
   classifyAgentQuickFocusKey,
   composerShouldExpand,
   composerTargetHeight,
+  computePopoverScrollTop,
 } from "./agentComposerModel.ts";
 
 test("the composer opens up to about three lines on focus and folds back to one on blur", () => {
@@ -57,4 +58,95 @@ test("classifyAgentQuickFocusKey handles plain Enter and / without hijacking inp
     "never hijack editable inputs",
   );
   assert.equal(classifyAgentQuickFocusKey({ ...base, key: "a" }), null);
+});
+
+test("computePopoverScrollTop keeps active item inside the viewport across downward, upward, wrap, oversized, and degenerate cases", () => {
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: 0,
+      clientHeight: 120,
+      itemTop: 100,
+      itemHeight: 34,
+    }),
+    18,
+    "scrolls down just enough to reveal an item overflowing the bottom edge",
+  );
+
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: 18,
+      clientHeight: 120,
+      itemTop: 65,
+      itemHeight: 34,
+    }),
+    18,
+    "keeps scrollTop steady when item is already within the padded viewport",
+  );
+
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: 96,
+      clientHeight: 120,
+      itemTop: 65,
+      itemHeight: 34,
+    }),
+    61,
+    "scrolls up to reveal an item above the padded top edge",
+  );
+
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: 180,
+      clientHeight: 120,
+      itemTop: 30,
+      itemHeight: 34,
+      isFirst: true,
+    }),
+    0,
+    "selecting the first item resets to 0 so the header stays visible",
+  );
+
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: 0,
+      clientHeight: 120,
+      itemTop: 310,
+      itemHeight: 34,
+    }),
+    228,
+    "wrapping from top to bottom jumps cleanly to show the last item",
+  );
+
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: 0,
+      clientHeight: 120,
+      itemTop: 100,
+      itemHeight: 150,
+    }),
+    96,
+    "oversized item aligns its top edge instead of pushing its top above the scrollport",
+  );
+
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: 25,
+      clientHeight: 0,
+      itemTop: 100,
+      itemHeight: 34,
+    }),
+    25,
+    "zero clientHeight leaves scrollTop unchanged",
+  );
+
+  assert.equal(
+    computePopoverScrollTop({
+      scrollTop: Number.NaN,
+      clientHeight: 120,
+      itemTop: Number.NaN,
+      itemHeight: 34,
+    }),
+    0,
+    "non-finite inputs clamp cleanly to 0",
+  );
 });

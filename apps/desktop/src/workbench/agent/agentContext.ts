@@ -138,5 +138,5 @@ export function findSlashCommand(token: string): AgentSlashCommand | undefined {
 }
 
 export function slashToken(cmd: AgentSlashCommand): string {
-  return wb.currentLang === "zh" ? cmd.aliases[0] : cmd.aliases[1];
+  return cmd.id;
 }

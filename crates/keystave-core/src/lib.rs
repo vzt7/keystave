@@ -78,8 +78,10 @@ pub use mode::{
 };
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{
-    scan_source_tree, AgentSection, McpSection, ModeChangePreview, RebuildStats, RouterSection,
+    scan_source_tree, validate_api_key_env_name, AgentSection, McpSection, ModeChangePreview,
+    RebuildStats, RouterSection, SecretMigrationOutcome, SecretStorageBackend, SecretStorageStatus,
     SourceTreeScan, UndoResponse, UpsertCaseRequest, UpsertCaseResponse, UpsertPrincipleInput,
     Vault, VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS, DEFAULT_AGENT_PERMISSION,
+    ENCRYPTED_SECRETS_FILE, FALLBACK_SECRETS_FILE,
 };
 pub use watcher::{is_vault_document, is_vault_document_in_root, VaultWatcher};

@@ -1,5 +1,100 @@
 // Pure BYOK HUD state derived from the snapshot, shared by the settings UI and the tests.
-import type { ByokCatalogModel, LangCode } from "../core/types.ts";
+import type { ByokCatalogModel, LangCode, SecretStorageStatus } from "../core/types.ts";
+
+export type ByokApiKeyMode = "key" | "env";
+
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+/** Validates an environment variable name for `api_key_env` (empty clears it; rejects raw keys). */
+export function isValidByokEnvVarName(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.length === 0 || ENV_VAR_NAME_RE.test(trimmed);
+}
+
+/** Suggested standard env variable name for a provider preset. */
+export function defaultEnvVarForProvider(provider: string): string {
+  return provider.trim().toLowerCase() === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+}
+
+export interface SecretStorageLabel {
+  text: string;
+  encrypted: boolean;
+  envOnly: boolean;
+  tooltip: string;
+}
+
+/** Formats how BYOK secrets are protected on this host for the settings footer badge. */
+export function formatSecretStorageLabel(
+  status: SecretStorageStatus | null | undefined,
+  apiKeyMode: ByokApiKeyMode,
+  apiKeyEnv: string,
+  lang: LangCode,
+): SecretStorageLabel {
+  const zh = lang === "zh";
+  if (apiKeyMode === "env" && apiKeyEnv.trim()) {
+    return {
+      text: zh ? "仅引用环境变量（不落盘密钥）" : "Env var only (no secret on disk)",
+      encrypted: true,
+      envOnly: true,
+      tooltip: zh
+        ? `运行时从宿主环境变量 $${apiKeyEnv.trim()} 读取密钥，不会写入磁盘`
+        : `Reads secret at runtime from host env $${apiKeyEnv.trim()}; nothing written to disk`,
+    };
+  }
+  if (!status) {
+    return {
+      text: zh ? "仅保存在本机" : "Stored locally",
+      encrypted: false,
+      envOnly: false,
+      tooltip: zh ? "密钥仅保存在本机宿主进程中" : "Secrets stay host-side on this machine",
+    };
+  }
+  switch (status.backend) {
+    case "macos_keychain":
+      return {
+        text: zh ? "macOS 钥匙串加密存储 (AES-256-GCM)" : "Encrypted via macOS Keychain (AES-256-GCM)",
+        encrypted: true,
+        envOnly: false,
+        tooltip: zh
+          ? "主密钥由 macOS 钥匙串托管，凭据经 AES-256-GCM 加密保存在 ~/.keystave/secrets.enc"
+          : "Master key stored in macOS Keychain; credentials AES-256-GCM encrypted in ~/.keystave/secrets.enc",
+      };
+    case "windows_dpapi":
+      return {
+        text: zh ? "Windows DPAPI 加密存储 (AES-256-GCM)" : "Encrypted via Windows DPAPI (AES-256-GCM)",
+        encrypted: true,
+        envOnly: false,
+        tooltip: zh
+          ? "主密钥由当前 Windows 账户 DPAPI 保护，凭据经 AES-256-GCM 加密保存在 ~/.keystave/secrets.enc"
+          : "Master key protected by Windows DPAPI; credentials AES-256-GCM encrypted in ~/.keystave/secrets.enc",
+      };
+    case "linux_secret_service":
+      return {
+        text: zh ? "Secret Service 加密存储 (AES-256-GCM)" : "Encrypted via Secret Service (AES-256-GCM)",
+        encrypted: true,
+        envOnly: false,
+        tooltip: zh
+          ? "主密钥由系统 Secret Service 托管，凭据经 AES-256-GCM 加密保存在 ~/.keystave/secrets.enc"
+          : "Master key stored in Linux Secret Service; credentials AES-256-GCM encrypted in ~/.keystave/secrets.enc",
+      };
+    case "file_0600":
+    default: {
+      const reason = status.fallback_reason?.trim();
+      return {
+        text: zh ? "本机独立凭据文件 (0600)" : "Local restricted credentials file (0600)",
+        encrypted: false,
+        envOnly: false,
+        tooltip: reason
+          ? zh
+            ? `与 config.toml 隔离存放在 ~/.keystave/secrets.toml（0600 仅当前用户可读）：${reason}`
+            : `Stored separately from config.toml in owner-only 0600 ~/.keystave/secrets.toml (${reason})`
+          : zh
+            ? "与 config.toml 隔离存放在 ~/.keystave/secrets.toml（0600 仅当前用户可读）"
+            : "Stored separately from config.toml in owner-only 0600 ~/.keystave/secrets.toml",
+      };
+    }
+  }
+}
 
 /** The snapshot fields BYOK readiness depends on (runtime and IPC-client snapshots both fit). */
 export interface ByokReadinessInput {

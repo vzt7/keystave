@@ -219,3 +219,47 @@ test("SettingsByokIsland toggles project scope inherit vs custom and updates age
   const permCall = calls.find((c) => c.command === "set_agent_permission");
   expect(permCall?.payload).toMatchObject({ level: "read_only" });
 });
+
+test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as env names, and displays secret storage status", async () => {
+  wb.SNAP = makeSnapshot({
+    byok: {
+      ...makeSnapshot().byok!,
+      secret_storage: {
+        backend: "macos_keychain",
+        encrypted: true,
+        store_file: "secrets.enc",
+      },
+    },
+  });
+  syncByokSettingsAndRuntimeUi(true);
+
+  render(<SettingsByokIsland />);
+
+  // Encrypted OS keychain status is surfaced in the settings footer.
+  const statusEl = document.getElementById("byok-secret-storage-status")!;
+  expect(statusEl.getAttribute("data-encrypted")).toBe("true");
+  expect(statusEl.getAttribute("data-storage-backend")).toBe("macos_keychain");
+  expect(statusEl.textContent).toContain("AES-256-GCM");
+
+  // Switch to Environment Variable mode -> footer switches to env-only no-secret-on-disk indicator.
+  fireEvent.click(document.querySelector('[data-byok-key-mode="env"]')!);
+  const envInput = document.getElementById("settings-byok-keyenv-input") as HTMLInputElement;
+  expect(envInput.type).toBe("text");
+  expect(envInput.value).toBe("OPENAI_API_KEY");
+  expect(document.getElementById("byok-secret-storage-status")?.getAttribute("data-storage-backend")).toBe("env");
+
+  // Pasting a raw `sk-...` key into the env var field is blocked client-side before IPC.
+  fireEvent.change(envInput, { target: { value: "sk-raw-secret-mistake" } });
+  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
+  expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
+
+  // Entering a valid env var name dispatches `api_key_env` with no `api_key`.
+  fireEvent.change(envInput, { target: { value: "MY_CUSTOM_OPENAI_KEY" } });
+  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
+  });
+  const saveCall = calls.find((c) => c.command === "configure_byok_provider");
+  expect(saveCall?.payload.api_key).toBeUndefined();
+  expect(saveCall?.payload.api_key_env).toBe("MY_CUSTOM_OPENAI_KEY");
+});

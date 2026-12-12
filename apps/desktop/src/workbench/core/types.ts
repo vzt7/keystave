@@ -105,6 +105,19 @@ export interface ByokCatalogModel {
   release_date?: string;
 }
 
+export type SecretStorageBackend =
+  | "macos_keychain"
+  | "windows_dpapi"
+  | "linux_secret_service"
+  | "file_0600";
+
+export interface SecretStorageStatus {
+  backend: SecretStorageBackend;
+  encrypted: boolean;
+  store_file: string;
+  fallback_reason?: string | null;
+}
+
 export interface RouterSectionSnapshot {
   enabled?: boolean;
   provider: string;
@@ -159,6 +172,7 @@ export interface RuntimeSnapshot {
     project_config: RouterSectionSnapshot;
     effective_config: RouterSectionSnapshot;
     api_key_env_present: boolean;
+    secret_storage?: SecretStorageStatus;
   };
   overview: {
     active_mode?: string;

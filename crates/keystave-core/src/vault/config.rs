@@ -8,6 +8,7 @@ use crate::format_versions::PROJECT_CONFIG_SCHEMA;
 use crate::templates;
 
 use super::paths::{ensure_private_dir, write_private_file_atomic};
+use super::secrets::{self, SecretMigrationOutcome, SecretStorageStatus};
 use super::Vault;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,7 +19,9 @@ pub struct VaultConfigFile {
     pub vault: VaultSection,
     #[serde(default)]
     pub router: RouterSection,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    /// Legacy plaintext map accepted on read for automatic migration to the encrypted secret store;
+    /// never serialized back to `config.toml`.
+    #[serde(default, skip_serializing)]
     pub project_api_keys: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "McpSection::is_empty")]
     pub mcp: McpSection,
@@ -68,7 +71,9 @@ fn default_agent_permission() -> String {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpSection {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Legacy plaintext token accepted on read for automatic migration to the encrypted secret
+    /// store; never serialized back to `config.toml`.
+    #[serde(default, skip_serializing)]
     pub http_token: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub permission: String,
@@ -76,7 +81,7 @@ pub struct McpSection {
 
 impl McpSection {
     pub fn is_empty(&self) -> bool {
-        self.http_token.trim().is_empty() && self.permission.trim().is_empty()
+        self.permission.trim().is_empty()
     }
 
     pub fn permission_level(&self) -> &'static str {
@@ -118,7 +123,9 @@ pub struct RouterSection {
     pub models: Vec<String>,
     #[serde(default = "default_base_url")]
     pub base_url: String,
-    #[serde(default)]
+    /// Hydrated in memory from the encrypted secret store (or read from legacy `config.toml`);
+    /// never serialized back to `config.toml`.
+    #[serde(default, skip_serializing)]
     pub api_key: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key_env: String,
@@ -215,12 +222,17 @@ impl Vault {
 
     pub fn read_router_config_from_ks_dir(ks_dir: &Path) -> RouterSection {
         let config_path = ks_dir.join("config.toml");
-        if let Ok(raw) = fs::read_to_string(&config_path) {
-            if let Ok(parsed) = toml::from_str::<VaultConfigFile>(&raw) {
-                return parsed.router;
+        let mut router = fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
+            .map(|parsed| parsed.router)
+            .unwrap_or_default();
+        if let Ok(Some(bundle)) = secrets::read_secret_bundle_in_ks_dir(ks_dir) {
+            if let Some(ref key) = bundle.global_api_key {
+                router.api_key = key.clone();
             }
         }
-        RouterSection::default()
+        router
     }
 
     pub fn write_router_config_to_root(
@@ -236,33 +248,35 @@ impl Vault {
         vault_section: &VaultSection,
         router: &RouterSection,
     ) -> Result<()> {
+        // Migrate any legacy plaintext secrets in `config.toml` before rewriting it.
+        secrets::migrate_legacy_secrets_in_ks_dir(ks_dir)?;
+        // Only write to the dedicated secret store when a key is supplied or a store already
+        // exists in `ks_dir` (keeps `<project_dir>/.keystave/` free of secret store files).
+        if !router.api_key.trim().is_empty() || secrets::secret_store_exists_in_ks_dir(ks_dir) {
+            secrets::update_secret_bundle_in_ks_dir(ks_dir, |bundle| {
+                bundle.set_global_api_key(&router.api_key);
+            })?;
+        }
         let config_path = ks_dir.join("config.toml");
         let existing = fs::read_to_string(&config_path)
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
-        let (schema, vault, project_api_keys, mcp, agent) = match existing {
-            Some(cfg) => (
-                cfg.schema,
-                cfg.vault,
-                cfg.project_api_keys,
-                cfg.mcp,
-                cfg.agent,
-            ),
+        let (schema, vault, mcp, agent) = match existing {
+            Some(cfg) => (cfg.schema, cfg.vault, cfg.mcp, cfg.agent),
             None => (
                 PROJECT_CONFIG_SCHEMA,
                 vault_section.clone(),
-                std::collections::BTreeMap::new(),
                 McpSection::default(),
                 AgentSection::default(),
             ),
         };
-        Self::write_config_file_in_ks_dir(
+        Self::write_sanitized_config_file_in_ks_dir(
             ks_dir,
             &VaultConfigFile {
                 schema,
                 vault,
                 router: router.clone(),
-                project_api_keys,
+                project_api_keys: std::collections::BTreeMap::new(),
                 mcp,
                 agent,
             },
@@ -273,6 +287,14 @@ impl Vault {
         let pid = project_id.trim();
         if pid.is_empty() {
             return None;
+        }
+        if let Ok(Some(bundle)) = secrets::read_secret_bundle_in_ks_dir(ks_dir) {
+            if let Some(key) = bundle.project_api_keys.get(pid) {
+                let trimmed = key.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
         }
         let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
         let cfg = toml::from_str::<VaultConfigFile>(&raw).ok()?;
@@ -289,15 +311,16 @@ impl Vault {
         if pid.is_empty() {
             return Ok(());
         }
-        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
-        let trimmed_key = api_key.trim();
-        if trimmed_key.is_empty() {
-            cfg.project_api_keys.remove(pid);
-        } else {
-            cfg.project_api_keys
-                .insert(pid.to_string(), trimmed_key.to_string());
+        if api_key.trim().is_empty() && !secrets::secret_store_exists_in_ks_dir(ks_dir) {
+            let outcome = secrets::migrate_legacy_secrets_in_ks_dir(ks_dir)?;
+            if !outcome.migrated {
+                return Ok(());
+            }
         }
-        Self::write_config_file_in_ks_dir(ks_dir, &cfg)
+        secrets::update_secret_bundle_in_ks_dir(ks_dir, |bundle| {
+            bundle.set_project_api_key(pid, api_key);
+        })?;
+        Ok(())
     }
 
     pub fn read_mcp_http_token_from_root(root: &Path) -> Option<String> {
@@ -305,6 +328,14 @@ impl Vault {
     }
 
     pub fn read_mcp_http_token_from_ks_dir(ks_dir: &Path) -> Option<String> {
+        if let Ok(Some(bundle)) = secrets::read_secret_bundle_in_ks_dir(ks_dir) {
+            if let Some(ref token) = bundle.mcp_http_token {
+                let trimmed = token.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
         let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
         let token = toml::from_str::<VaultConfigFile>(&raw).ok()?.mcp.http_token;
         let token = token.trim();
@@ -316,9 +347,27 @@ impl Vault {
     }
 
     pub fn write_mcp_http_token_to_ks_dir(ks_dir: &Path, token: &str) -> Result<()> {
-        let mut cfg = Self::read_config_for_update_in_ks_dir(ks_dir)?;
-        cfg.mcp.http_token = token.trim().to_string();
-        Self::write_config_file_in_ks_dir(ks_dir, &cfg)
+        secrets::update_secret_bundle_in_ks_dir(ks_dir, |bundle| {
+            bundle.set_mcp_http_token(token);
+        })?;
+        Ok(())
+    }
+
+    /// Migrates any legacy plaintext secrets in `<ks_dir>/config.toml` into the dedicated secret
+    /// store (`secrets.enc`, or `0600` `secrets.toml` when no OS keyring is available) and scrubs
+    /// them from `config.toml`.
+    pub fn migrate_legacy_secrets_in_ks_dir(ks_dir: &Path) -> Result<SecretMigrationOutcome> {
+        secrets::migrate_legacy_secrets_in_ks_dir(ks_dir)
+    }
+
+    /// Returns a non-secret status summary of how credentials are protected for `ks_dir`.
+    pub fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageStatus {
+        secrets::secret_storage_status_in_ks_dir(ks_dir)
+    }
+
+    /// Returns the path to the active secret store file (`secrets.enc` or fallback `secrets.toml`).
+    pub fn secret_store_path_in_ks_dir(ks_dir: &Path) -> std::path::PathBuf {
+        secrets::secret_store_path_in_ks_dir(ks_dir)
     }
 
     pub fn read_mcp_permission_from_root(root: &Path) -> &'static str {
@@ -423,6 +472,16 @@ impl Vault {
     }
 
     fn write_config_file_in_ks_dir(ks_dir: &Path, cfg: &VaultConfigFile) -> Result<()> {
+        // Ensure any unmigrated legacy plaintext secrets in `config.toml` are safely moved to the
+        // secret store before rewriting `config.toml` without secret fields.
+        secrets::migrate_legacy_secrets_in_ks_dir(ks_dir)?;
+        Self::write_sanitized_config_file_in_ks_dir(ks_dir, cfg)
+    }
+
+    pub(super) fn write_sanitized_config_file_in_ks_dir(
+        ks_dir: &Path,
+        cfg: &VaultConfigFile,
+    ) -> Result<()> {
         if crate::mcp::resolve_keystave_home_dir().is_some_and(|home| home == ks_dir) {
             ensure_private_dir(ks_dir)?;
         } else {

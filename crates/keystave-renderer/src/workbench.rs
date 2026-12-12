@@ -83,6 +83,7 @@ impl WorkbenchController {
         width: u32,
         height: u32,
     ) -> Result<Self> {
+        let _ = Vault::migrate_legacy_secrets_in_ks_dir(&home_dir);
         let active_project_id = if let Some(ref vault) = initial_vault {
             match register_project_in_home(&home_dir, vault.root()) {
                 Ok(summary) => summary.project_id,

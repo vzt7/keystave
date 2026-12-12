@@ -75,7 +75,9 @@ import {
   describeByokModelList,
   filterByokModelOptions,
   formatContextWindow,
+  formatSecretStorageLabel,
   isByokReady,
+  isValidByokEnvVarName,
   reconcileByokModelsWithRemote,
   resolveByokApiKeyPlaceholder,
 } from "./workbench/settings/byokModel.ts";
@@ -1095,6 +1097,48 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
     "Saved ••••toml (leave empty to keep)",
   );
   assert.equal(resolveByokApiKeyPlaceholder({ api_key_set: false }, "zh", "default"), "default");
+
+  // 2b. Env-var validation and secret storage status labels
+  assert.equal(isValidByokEnvVarName(""), true);
+  assert.equal(isValidByokEnvVarName("OPENAI_API_KEY"), true);
+  assert.equal(isValidByokEnvVarName("sk-123456"), false);
+  assert.equal(isValidByokEnvVarName("BAD=NAME"), false);
+  assert.equal(
+    formatSecretStorageLabel(
+      { backend: "macos_keychain", encrypted: true, store_file: "secrets.enc" },
+      "key",
+      "",
+      "en",
+    ).encrypted,
+    true,
+  );
+  assert.equal(
+    formatSecretStorageLabel(
+      { backend: "windows_dpapi", encrypted: true, store_file: "secrets.enc" },
+      "key",
+      "",
+      "zh",
+    ).text.includes("Windows DPAPI"),
+    true,
+  );
+  assert.equal(
+    formatSecretStorageLabel(
+      { backend: "file_0600", encrypted: false, store_file: "secrets.toml", fallback_reason: "headless" },
+      "key",
+      "",
+      "en",
+    ).encrypted,
+    false,
+  );
+  assert.equal(
+    formatSecretStorageLabel(
+      { backend: "file_0600", encrypted: false, store_file: "secrets.toml" },
+      "env",
+      "OPENAI_API_KEY",
+      "en",
+    ).envOnly,
+    true,
+  );
 
   // Fetch-models / test-connection controls live in SettingsByokIsland.tsx (PIT-02).
   const byokIslandSource = readFileSync(

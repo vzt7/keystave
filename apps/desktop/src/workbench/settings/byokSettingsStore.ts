@@ -2,8 +2,14 @@
 // Ephemeral `apiKey` lives only in memory while editing and is cleared on save, scope switch, or modal close.
 import { createStore } from "zustand/vanilla";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
-import type { ByokProjectPolicyId, ByokScopeViewId, LangCode, RouterSectionSnapshot } from "../core/types.ts";
-import type { ByokProbeStatus } from "./byokModel.ts";
+import type {
+  ByokProjectPolicyId,
+  ByokScopeViewId,
+  LangCode,
+  RouterSectionSnapshot,
+  SecretStorageStatus,
+} from "../core/types.ts";
+import type { ByokApiKeyMode, ByokProbeStatus } from "./byokModel.ts";
 
 export function normalizePiProvider(raw: string | undefined): PiProviderKind {
   if (raw === "anthropic") return "anthropic";
@@ -37,8 +43,11 @@ export interface ByokSettingsUiState {
   enabled: boolean;
   provider: PiProviderKind;
   baseUrl: string;
+  apiKeyMode: ByokApiKeyMode;
   apiKey: string;
+  apiKeyEnv: string;
   apiKeyPlaceholder: string;
+  secretStorage: SecretStorageStatus | null;
   models: string[];
   activeModel: string;
   modelInput: string;
@@ -66,8 +75,11 @@ function initialByokSettingsState(): ByokSettingsUiState {
     enabled: false,
     provider: "openai-compatible",
     baseUrl: "http://127.0.0.1:11434/v1",
+    apiKeyMode: "key",
     apiKey: "",
+    apiKeyEnv: "",
     apiKeyPlaceholder: "输入 sk-... 密钥，本地免密服务可留空",
+    secretStorage: null,
     models: ["qwen2.5:14b"],
     activeModel: "qwen2.5:14b",
     modelInput: "qwen2.5:14b",

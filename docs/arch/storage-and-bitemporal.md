@@ -13,14 +13,15 @@ Keystave uses a **colocated folder model** (`One Project = One Explicit User Dir
 ├── projects.json                    # Registered projects (`ProjectRegistryEntry`: project_id, path, name, mode, description)
 ├── tray-config.json                 # `mcp_project_scope`, `active_project_id`, tray display settings (Unix 0600)
 ├── plugins.json                     # Global plugin enable flags, declarative settings & scoped KV (`PluginPersistenceStore` via `plugin_storage.rs`)
-├── config.toml                      # Global & per-project BYOK keys (`[project_api_keys]`), `[mcp] http_token` & permission, `[agent] permission`, `[vault] default_theme` (Unix 0600)
+├── config.toml                      # Non-secret global preferences: `[router]` routing & `api_key_env`, `[mcp] permission`, `[agent] permission`, `[vault] default_theme` (Unix 0600)
+├── secrets.enc                      # AES-256-GCM encrypted host secrets (global/per-project BYOK keys & MCP HTTP bearer token; master key in macOS Keychain / Windows DPAPI / Linux Secret Service; falls back to `0600` `secrets.toml` when no OS keyring is available; legacy plaintext in `config.toml` auto-migrates via `Vault::migrate_legacy_secrets_in_ks_dir`)
 ├── modes/*.yml                      # Global user mode library (`docs/standards/schemas-and-modes.md` §2.1)
 └── themes/*.yml                     # Global custom canvas themes (`docs/standards/schemas-and-modes.md` §3)
 
 <project_dir>/                       # Explicit user project folder (any local directory, Obsidian vault, or Git repo)
 ├── <any nested folder>/*.{md,markdown,txt}   # Tier 1 (`sources/`): free-form notes & transcripts in place (zero copy)
 └── .keystave/                       # Project-local Keystave metadata & causal layer
-    ├── .gitignore                   # Managed `# >>> keystave managed` block (`KEYSTAVE_DIR_GITIGNORE`, preserves user lines): ignores `graph.sqlite` (+ WAL/SHM), `*.lock`, `config.toml`, `agent-sessions/`, `plugin-state.json`; cases, principles, what-if, modes, themes and `project.json` stay committable
+    ├── .gitignore                   # Managed `# >>> keystave managed` block (`KEYSTAVE_DIR_GITIGNORE`, preserves user lines): ignores `graph.sqlite` (+ WAL/SHM), `*.lock`, `config.toml`, `secrets.enc`, `secrets.toml`, `agent-sessions/`, `plugin-state.json`; cases, principles, what-if, modes, themes and `project.json` stay committable
     ├── project.json                 # `ProjectSummary` (`project_id`, `name`, `mode`, `description`, `keystave: { format, written_by }`)
     ├── config.toml                  # Non-secret per-project BYOK routing overrides (`provider`, `model`, `models`, `base_url`)
     ├── graph.sqlite                 # Derived SQLite WAL + FTS5 cache + `what-if/*` sandboxes + `mutation_log` (rebuildable)

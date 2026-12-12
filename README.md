@@ -39,7 +39,7 @@ Choose any existing notes folder or create a new directory. Keystave mounts it z
 
 Enable either path—or both—in **First-Run Setup**, **Chat**, or **Settings**:
 
-- **Built-in Agent**: Activate detected Ollama / LM Studio in one click, or pick `OpenAI-Compat`, `OpenAI`, or `Anthropic` and paste your API key (saved locally in `~/.keystave/config.toml`).
+- **Built-in Agent**: Activate detected Ollama / LM Studio in one click, or pick `OpenAI-Compat`, `OpenAI`, or `Anthropic` and either reference an environment variable (`api_key_env`) or paste your API key (encrypted locally in `~/.keystave/secrets.enc` via OS Keychain / Windows DPAPI / Linux Secret Service, with `0600` `secrets.toml` fallback in headless environments).
 - **External Agent (MCP)**: Copy the config snippet for your client and follow live writes in **Activity**.
 
 ### 3. Build & Maintain Your Graph

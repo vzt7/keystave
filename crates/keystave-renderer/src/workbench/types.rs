@@ -1,7 +1,7 @@
 pub use keystave_core::ProjectSummary;
 use keystave_core::{
-    CanvasThemeCatalog, ModeSchema, OverviewResponse, RouterSection, SceneLayout, StructurerRouter,
-    UndoResponse, UpsertCaseResponse, ViewportDimension,
+    CanvasThemeCatalog, ModeSchema, OverviewResponse, RouterSection, SceneLayout,
+    SecretStorageStatus, StructurerRouter, UndoResponse, UpsertCaseResponse, ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -120,6 +120,7 @@ pub struct ByokConfigSnapshot {
     pub effective_config: ByokRouterView,
     pub byok_configured: bool,
     pub api_key_env_present: bool,
+    pub secret_storage: SecretStorageStatus,
 }
 
 /// Wire protocol a provider id speaks. The settings UI sends `openai-compatible` for every

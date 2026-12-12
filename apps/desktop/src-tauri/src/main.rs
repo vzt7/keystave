@@ -141,10 +141,12 @@ fn main() -> Result<()> {
         } else {
             "workbench"
         };
+        let secret_status = keystave_core::Vault::secret_storage_status_in_ks_dir(&home_dir);
         println!(
-            "[keystave] {mode_label} mcp: {} (bearer token: [mcp] http_token in {}, project: {})",
+            "[keystave] {mode_label} mcp: {} (bearer token: {} [{}], project: {})",
             mcp_server.endpoint(),
-            mcp_http::config_file_path_in_ks_dir(&home_dir).display(),
+            mcp_http::secret_store_path_in_ks_dir(&home_dir).display(),
+            secret_status.backend.as_str(),
             active_vault_display
         );
     }

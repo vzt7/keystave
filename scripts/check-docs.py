@@ -38,6 +38,8 @@ VAULT_PREFIXES = (".keystave/", "cases/", "sources/", "principles/", "modes/", "
 NON_REPO_FILES = frozenset(
     {
         "config.toml",
+        "secrets.enc",
+        "secrets.toml",
         "project.json",
         "projects.json",
         "tray-config.json",

@@ -847,6 +847,9 @@ struct ByokDraft {
     base_url: String,
     /// A key typed into the form; absent keeps the stored key while the endpoint is unchanged.
     api_key: Option<String>,
+    /// Optional environment variable name (e.g. `OPENAI_API_KEY`) to resolve on the host.
+    #[serde(default)]
+    api_key_env: Option<String>,
 }
 
 fn run_with_draft<T: Send + 'static>(
@@ -858,12 +861,13 @@ fn run_with_draft<T: Send + 'static>(
     async move {
         tauri::async_runtime::spawn_blocking(move || {
             let config = bridge.with_controller(|wb| {
-                Ok(wb.draft_router_config(
+                wb.draft_router_config(
                     &draft.scope,
                     &draft.provider,
                     &draft.base_url,
                     draft.api_key.as_deref(),
-                ))
+                    draft.api_key_env.as_deref(),
+                )
             })?;
             task(&config)
         })

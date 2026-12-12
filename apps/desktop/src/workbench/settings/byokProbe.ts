@@ -24,6 +24,7 @@ interface ByokDraft {
   provider: PiProviderKind;
   base_url: string;
   api_key?: string;
+  api_key_env?: string;
 }
 
 /** What `byok_catalog_models` answers. */
@@ -44,7 +45,8 @@ function readByokDraft(): ByokDraft {
   const s = byokSettingsStore.getState();
   const provider = normalizePiProvider(s.provider);
   const baseUrl = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const apiKey = s.apiKey.trim();
+  const apiKey = s.apiKeyMode === "key" ? s.apiKey.trim() : "";
+  const apiKeyEnv = s.apiKeyMode === "env" ? s.apiKeyEnv.trim() : "";
   const isProjScope = s.scopeTab === "project" && s.projectPolicy === "custom";
   return {
     scope: isProjScope ? "project" : "global",
@@ -52,6 +54,7 @@ function readByokDraft(): ByokDraft {
     base_url: baseUrl,
     // Empty lets the host reuse the stored key, but only for the endpoint it was saved for.
     api_key: apiKey || undefined,
+    api_key_env: apiKeyEnv || undefined,
   };
 }
 

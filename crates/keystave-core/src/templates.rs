@@ -5,6 +5,8 @@ graph.sqlite-shm
 graph.sqlite-wal
 *.lock
 config.toml
+secrets.enc
+secrets.toml
 tray-config.json
 projects.json
 agent-sessions/
@@ -29,7 +31,6 @@ provider = "ollama"
 model = "qwen2.5:14b"
 models = ["qwen2.5:14b", "qwen2.5:7b"]
 base_url = "http://127.0.0.1:11434/v1"
-api_key = ""
 "#;
 
 /// The principles file `Vault::init` writes: the set's frontmatter and title, no principle yet.

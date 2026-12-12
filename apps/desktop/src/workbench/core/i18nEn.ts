@@ -690,6 +690,8 @@ export const I18N_EN: Record<string, string> = {
   "settings.byokTestBtn": "Test Connection",
   "settings.byokBaseUrl": "Base URL",
   "settings.byokApiKeyLabel": "API Key",
+  "settings.byokKeyModeDirect": "Key",
+  "settings.byokKeyModeEnv": "Env Var",
   "settings.byokDirectKeyLabel": "API Key",
   "settings.byokKeyEnv": "API Key",
   "settings.byokSessionKey": "API Key",

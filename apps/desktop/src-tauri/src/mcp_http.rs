@@ -5,8 +5,8 @@
 //! * `Host` must be a loopback name on the bound port, which defeats DNS rebinding;
 //! * any `Origin` header is rejected, because browsers attach one to every cross-site request
 //!   while MCP clients do not;
-//! * `Authorization: Bearer <token>` must match `[mcp] http_token` in the vault's
-//!   gitignored `.keystave/config.toml` (next to the BYOK keys).
+//! * `Authorization: Bearer <token>` must match the MCP HTTP token stored in the host-local
+//!   encrypted secret store (`~/.keystave/secrets.enc`, or `0600` `secrets.toml` fallback).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -24,16 +24,23 @@ pub const DEFAULT_MCP_HTTP_PORT: u16 = 4319;
 pub const MCP_HTTP_PATH: &str = "/api/mcp";
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
-/// Reads `[mcp] http_token` from the vault's gitignored `.keystave/config.toml`, creating it on
-/// first use.
+/// Reads the MCP HTTP bearer token from `<vault_root>/.keystave`'s dedicated secret store
+/// (migrating legacy `config.toml` if present), creating it on first use.
 #[cfg(test)]
 pub fn load_or_create_access_token(vault_root: &Path) -> Result<String> {
     load_or_create_access_token_in_ks_dir(&vault_root.join(".keystave"))
 }
 
-/// Reads `[mcp] http_token` from `<ks_dir>/config.toml` (typically `~/.keystave/config.toml`),
-/// creating it on first use.
+/// Reads the MCP HTTP bearer token from `<ks_dir>`'s dedicated secret store
+/// (`~/.keystave/secrets.enc`, or `0600` `secrets.toml` fallback), migrating any legacy plaintext
+/// `[mcp] http_token` in `config.toml` or creating a fresh token on first use.
 pub fn load_or_create_access_token_in_ks_dir(ks_dir: &Path) -> Result<String> {
+    Vault::migrate_legacy_secrets_in_ks_dir(ks_dir).with_context(|| {
+        format!(
+            "migrating legacy secrets in {}",
+            config_file_path_in_ks_dir(ks_dir).display()
+        )
+    })?;
     if let Some(token) = Vault::read_mcp_http_token_from_ks_dir(ks_dir) {
         return Ok(token);
     }
@@ -44,8 +51,8 @@ pub fn load_or_create_access_token_in_ks_dir(ks_dir: &Path) -> Result<String> {
     );
     Vault::write_mcp_http_token_to_ks_dir(ks_dir, &token).with_context(|| {
         format!(
-            "storing [mcp] http_token in {}",
-            config_file_path_in_ks_dir(ks_dir).display()
+            "storing MCP HTTP bearer token in {}",
+            secret_store_path_in_ks_dir(ks_dir).display()
         )
     })?;
     Ok(token)
@@ -58,6 +65,10 @@ pub fn config_file_path(vault_root: &Path) -> PathBuf {
 
 pub fn config_file_path_in_ks_dir(ks_dir: &Path) -> PathBuf {
     ks_dir.join("config.toml")
+}
+
+pub fn secret_store_path_in_ks_dir(ks_dir: &Path) -> PathBuf {
+    Vault::secret_store_path_in_ks_dir(ks_dir)
 }
 
 pub fn bind_loopback_listener(preferred_port: u16) -> Result<(TcpListener, u16)> {
@@ -440,16 +451,17 @@ mod tests {
     }
 
     #[test]
-    fn access_token_lives_in_config_toml_and_survives_router_writes() {
+    fn access_token_lives_in_secret_store_and_survives_router_writes() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let first = load_or_create_access_token(tmp.path()).expect("token");
         let second = load_or_create_access_token(tmp.path()).expect("token again");
         assert_eq!(first, second);
         assert!(first.starts_with("ks_") && first.len() == 67);
-        let raw = std::fs::read_to_string(config_file_path(tmp.path())).expect("config");
-        assert!(raw.contains("[mcp]") && raw.contains(&first), "{raw}");
+        let store_path = secret_store_path_in_ks_dir(&tmp.path().join(".keystave"));
+        assert!(store_path.is_file(), "secret store file must exist");
 
-        // Saving BYOK settings rewrites config.toml; the token must survive it.
+        // Saving BYOK settings rewrites config.toml; neither the token nor the BYOK key may
+        // appear in config.toml, and both must survive in the dedicated secret store.
         Vault::write_router_config_to_root(
             tmp.path(),
             &VaultSection::default(),
@@ -459,9 +471,22 @@ mod tests {
             },
         )
         .expect("router write");
+        let raw_cfg = std::fs::read_to_string(config_file_path(tmp.path())).expect("config");
+        assert!(
+            !raw_cfg.contains(&first),
+            "token leaked into config.toml:\n{raw_cfg}"
+        );
+        assert!(
+            !raw_cfg.contains("sk-test"),
+            "api_key leaked into config.toml:\n{raw_cfg}"
+        );
         assert_eq!(
             Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
             Some(first.as_str())
+        );
+        assert_eq!(
+            Vault::read_router_config_from_root(tmp.path()).api_key,
+            "sk-test"
         );
     }
 

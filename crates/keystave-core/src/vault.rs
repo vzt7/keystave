@@ -11,6 +11,7 @@ mod lifecycle;
 mod modes;
 mod mutations;
 mod paths;
+mod secrets;
 mod sources;
 mod sync;
 mod types;
@@ -25,6 +26,10 @@ pub use config::{
 };
 pub use paths::scan_source_tree;
 pub(crate) use paths::{ensure_private_dir, write_private_file_atomic};
+pub use secrets::{
+    validate_api_key_env_name, SecretMigrationOutcome, SecretStorageBackend, SecretStorageStatus,
+    ENCRYPTED_SECRETS_FILE, FALLBACK_SECRETS_FILE,
+};
 pub use types::{
     ModeChangePreview, RebuildStats, SourceTreeScan, UndoResponse, UpsertCaseRequest,
     UpsertCaseResponse, UpsertPrincipleInput,

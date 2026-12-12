@@ -723,6 +723,7 @@ impl TauriHostBridge {
                     models,
                     base_url,
                     p.api_key.as_deref(),
+                    p.api_key_env.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -1917,6 +1918,11 @@ mod tests {
             "openai-compatible"
         );
         assert_eq!(r18["byok"]["effective_config"]["model"], "gpt-4o-mini");
+        assert_eq!(
+            r18["byok"]["effective_config"]["api_key_env"],
+            "OPENAI_API_KEY"
+        );
+        assert!(r18["byok"]["secret_storage"]["store_file"].is_string());
 
         // Switching to another project inherits the Global BYOK config automatically
         let r19 = bridge
@@ -1945,7 +1951,15 @@ mod tests {
             r20["byok"]["effective_config"]["model"],
             "claude-3-7-sonnet-latest"
         );
+        assert_eq!(
+            r20["byok"]["effective_config"]["api_key_env"],
+            "ANTHROPIC_API_KEY"
+        );
         assert_eq!(r20["byok"]["global_config"]["model"], "gpt-4o-mini");
+        assert_eq!(
+            r20["byok"]["global_config"]["api_key_env"],
+            "OPENAI_API_KEY"
+        );
 
         // Switching back to `proj-2025-venture` still uses the Global BYOK config (`gpt-4o-mini`)
         let r21 = bridge

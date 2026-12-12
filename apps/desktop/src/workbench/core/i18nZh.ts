@@ -689,6 +689,8 @@ export const I18N_ZH: Record<string, string> = {
   "settings.byokTestBtn": "测试连接",
   "settings.byokBaseUrl": "接口地址",
   "settings.byokApiKeyLabel": "API Key",
+  "settings.byokKeyModeDirect": "密钥",
+  "settings.byokKeyModeEnv": "环境变量",
   "settings.byokDirectKeyLabel": "API Key",
   "settings.byokKeyEnv": "API Key",
   "settings.byokSessionKey": "API Key",

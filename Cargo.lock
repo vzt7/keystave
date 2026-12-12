@@ -2323,13 +2323,16 @@ name = "keystave-core"
 version = "0.1.1"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "blake3",
  "chrono",
  "ignore",
  "keystave-core",
  "notify",
  "regex",
+ "ring",
  "rusqlite",
+ "security-framework",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -2337,6 +2340,8 @@ dependencies = [
  "thiserror 1.0.69",
  "toml 0.8.2",
  "uuid",
+ "windows-sys 0.59.0",
+ "zeroize",
 ]
 
 [[package]]

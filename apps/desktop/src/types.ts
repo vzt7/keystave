@@ -161,6 +161,19 @@ export interface ByokRouterConfig {
   override_global?: boolean;
 }
 
+export type SecretStorageBackend =
+  | "macos_keychain"
+  | "windows_dpapi"
+  | "linux_secret_service"
+  | "file_0600";
+
+export interface SecretStorageStatus {
+  backend: SecretStorageBackend;
+  encrypted: boolean;
+  store_file: string;
+  fallback_reason?: string | null;
+}
+
 export interface ByokConfigSnapshot {
   global_config: ByokRouterConfig;
   project_override_enabled: boolean;
@@ -168,6 +181,7 @@ export interface ByokConfigSnapshot {
   effective_config: ByokRouterConfig;
   byok_configured?: boolean;
   api_key_env_present: boolean;
+  secret_storage?: SecretStorageStatus;
 }
 
 export type AppRuntimeMode = "workbench" | "headless_mcp";

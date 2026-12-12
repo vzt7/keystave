@@ -10,7 +10,11 @@ import {
 } from "#components/ui/select";
 import { hudPortalContainer } from "#lib/portal";
 import { t } from "../core/i18n.ts";
-import { formatContextWindow } from "../settings/byokModel.ts";
+import {
+  defaultEnvVarForProvider,
+  formatContextWindow,
+  formatSecretStorageLabel,
+} from "../settings/byokModel.ts";
 import {
   BYOK_COMBOBOX_PORTAL_ID,
   closeByokModelCombobox,
@@ -21,6 +25,7 @@ import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts"
 import {
   addByokModel,
   commitByokApiKey,
+  commitByokApiKeyEnv,
   commitByokBaseUrl,
   copyGlobalByokToProjectForm,
   formatFriendlyProviderName,
@@ -33,6 +38,8 @@ import {
   selectByokScopeTab,
   setAgentPermissionLevel,
   setByokApiKey,
+  setByokApiKeyEnv,
+  setByokApiKeyMode,
   setByokBaseUrl,
   setByokModelInput,
   toggleByokEnabled,
@@ -186,14 +193,19 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
         : "Active";
 
   const hasStoredApiKey = Boolean(eff.api_key_set);
+  const hasEnvApiKey = Boolean(!hasStoredApiKey && eff.api_key_env?.trim());
   const hasKey = hasStoredApiKey || state.apiKeyEnvPresent;
   const envStatusText = hasStoredApiKey
     ? zh
       ? "已填写密钥"
       : "Key Configured"
-    : zh
-      ? "未填写密钥"
-      : "No Key Set";
+    : hasEnvApiKey
+      ? zh
+        ? `环境变量 $${eff.api_key_env}`
+        : `Env $${eff.api_key_env}`
+      : zh
+        ? "未填写密钥"
+        : "No Key Set";
 
   const gModelsCount = Array.isArray(globalCfg.models) ? globalCfg.models.length : 1;
   const globalTabSummary = `${formatFriendlyProviderName(globalCfg.provider, lang)} / ${globalCfg.model} (${gModelsCount})`;
@@ -209,8 +221,15 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
       ? `当前项目专属设置（仅对 ${state.activeProjectLabel} 生效）`
       : `Custom Settings for Project (${state.activeProjectLabel})`;
 
+  const storageLabel = formatSecretStorageLabel(
+    state.secretStorage,
+    state.apiKeyMode,
+    state.apiKeyEnv,
+    lang,
+  );
+  const secretStoreFile = state.secretStorage?.store_file || "secrets.enc";
   const targetFileCode = isGlobalTab
-    ? ".keystave/config.toml"
+    ? `~/.keystave/${secretStoreFile}`
     : `${state.activeProjectLabel}/.keystave/config.toml`;
 
   const saveLabelText = isGlobalTab
@@ -237,9 +256,19 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
     ? zh
       ? "已配置密钥"
       : "API Key Set"
-    : zh
-      ? "未填写（本地免密服务可留空）"
-      : "Empty (Local / Keyless)";
+    : globalCfg.api_key_env?.trim()
+      ? zh
+        ? `环境变量 $${globalCfg.api_key_env.trim()}${globalCfg.api_key_available ? "（已生效）" : "（未设置）"}`
+        : `Env $${globalCfg.api_key_env.trim()} (${globalCfg.api_key_available ? "set" : "unset"})`
+      : zh
+        ? "未填写（本地免密服务可留空）"
+        : "Empty (Local / Keyless)";
+
+  const activeScopeCfg = isGlobalTab ? globalCfg : projCfg;
+  const envMatchesSaved =
+    state.apiKeyMode === "env" &&
+    Boolean(state.apiKeyEnv.trim()) &&
+    state.apiKeyEnv.trim() === (activeScopeCfg.api_key_env || "").trim();
 
   const displayModels = state.models.length > 0 ? state.models : [state.activeModel || "qwen2.5:14b"];
   const activeModel = displayModels.includes(state.activeModel)
@@ -568,19 +597,79 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
             />
           </div>
           <div className="ks-byok-field">
-            <span className="ks-byok-field-label">{t("settings.byokApiKeyLabel")}</span>
-            <input
-              type="password"
-              id="settings-byok-apikey-input"
-              placeholder={state.apiKeyPlaceholder}
-              autoComplete="off"
-              value={state.apiKey}
-              onChange={(ev) => setByokApiKey(ev.target.value)}
-              onBlur={() => {
-                if (state.apiKey.trim()) commitByokApiKey();
-              }}
-            />
-            <input type="hidden" id="settings-byok-keyenv-input" value="" />
+            <div className="ks-byok-field-head">
+              <span className="ks-byok-field-label">{t("settings.byokApiKeyLabel")}</span>
+              <div
+                className="ks-byok-key-mode-switch"
+                id="byok-key-mode-switch"
+                role="tablist"
+                aria-label={zh ? "密钥来源" : "API Key Source"}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={state.apiKeyMode === "key" ? "true" : "false"}
+                  data-byok-key-mode="key"
+                  className={`ks-byok-key-mode-btn${state.apiKeyMode === "key" ? " active" : ""}`}
+                  onClick={() => setByokApiKeyMode("key")}
+                >
+                  {t("settings.byokKeyModeDirect")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={state.apiKeyMode === "env" ? "true" : "false"}
+                  data-byok-key-mode="env"
+                  className={`ks-byok-key-mode-btn${state.apiKeyMode === "env" ? " active" : ""}`}
+                  onClick={() => setByokApiKeyMode("env")}
+                >
+                  {t("settings.byokKeyModeEnv")}
+                </button>
+              </div>
+            </div>
+            {state.apiKeyMode === "key" ? (
+              <>
+                <input
+                  type="password"
+                  id="settings-byok-apikey-input"
+                  placeholder={state.apiKeyPlaceholder}
+                  autoComplete="off"
+                  value={state.apiKey}
+                  onChange={(ev) => setByokApiKey(ev.target.value)}
+                  onBlur={() => {
+                    if (state.apiKey.trim()) commitByokApiKey();
+                  }}
+                />
+                <input type="hidden" id="settings-byok-keyenv-input" value="" />
+              </>
+            ) : (
+              <>
+                <input
+                  type="text"
+                  id="settings-byok-keyenv-input"
+                  placeholder={defaultEnvVarForProvider(state.provider)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={state.apiKeyEnv}
+                  onChange={(ev) => setByokApiKeyEnv(ev.target.value)}
+                  onBlur={() => commitByokApiKeyEnv()}
+                />
+                {envMatchesSaved ? (
+                  <span
+                    className={`ks-byok-field-sub ks-byok-env-hint${activeScopeCfg.api_key_available ? " is-ready" : ""}`}
+                    id="byok-keyenv-status-hint"
+                  >
+                    {activeScopeCfg.api_key_available
+                      ? zh
+                        ? `已检测到环境变量 $${activeScopeCfg.api_key_env}`
+                        : `Detected $${activeScopeCfg.api_key_env} in host environment`
+                      : zh
+                        ? `当前进程未设置 $${activeScopeCfg.api_key_env}`
+                        : `$${activeScopeCfg.api_key_env} is not set in host environment`}
+                  </span>
+                ) : null}
+              </>
+            )}
           </div>
           <div className="ks-byok-field span-2">
             <div className="ks-byok-field-head">
@@ -842,8 +931,34 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
 
       {/* 5. Action Footer */}
       <div className="ks-byok-foot">
-        <span className="ks-byok-target-path">
-          <span>{t("settings.byokTargetFile")}</span>
+        <span
+          className={`ks-byok-target-path${storageLabel.encrypted ? " is-encrypted" : ""}`}
+          title={storageLabel.tooltip}
+        >
+          <svg
+            className="ks-svg-icon ks-byok-storage-icon"
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+          <span
+            id="byok-secret-storage-status"
+            data-encrypted={storageLabel.encrypted ? "true" : "false"}
+            data-storage-backend={
+              storageLabel.envOnly ? "env" : (state.secretStorage?.backend ?? "local")
+            }
+          >
+            {storageLabel.text}
+          </span>
           <code id="byok-target-file-code" className="ks-sr-only">
             {targetFileCode}
           </code>

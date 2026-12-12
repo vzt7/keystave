@@ -38,6 +38,9 @@ pub enum KeystaveError {
 
     #[error("Invalid input: {0}")]
     InvalidInput(String),
+
+    #[error("Secret store error: {0}")]
+    SecretStore(String),
 }
 
 pub type Result<T> = std::result::Result<T, KeystaveError>;

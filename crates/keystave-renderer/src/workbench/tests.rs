@@ -97,23 +97,61 @@ fn draft_config_only_reuses_the_stored_key_for_its_endpoint() {
         vec!["gpt-4.1".into()],
         "https://api.openai.com/v1",
         Some("sk-stored"),
+        None,
     )
     .expect("configure");
 
-    let same = wb.draft_router_config("global", "openai", "https://api.openai.com/v1", None);
+    let same = wb
+        .draft_router_config("global", "openai", "https://api.openai.com/v1", None, None)
+        .expect("draft same");
     assert_eq!(same.api_key, "sk-stored");
-    let blank = wb.draft_router_config("global", "openai", "https://api.openai.com/v1", Some(" "));
+    let blank = wb
+        .draft_router_config(
+            "global",
+            "openai",
+            "https://api.openai.com/v1",
+            Some(" "),
+            None,
+        )
+        .expect("draft blank");
     assert_eq!(blank.api_key, "sk-stored");
-    let moved = wb.draft_router_config("global", "openai", "https://evil.example/v1", None);
+    let moved = wb
+        .draft_router_config("global", "openai", "https://evil.example/v1", None, None)
+        .expect("draft moved");
     assert_eq!(moved.api_key, "");
-    let typed = wb.draft_router_config(
-        "global",
-        "anthropic",
-        "https://api.anthropic.com",
-        Some("sk-typed"),
-    );
+    let typed = wb
+        .draft_router_config(
+            "global",
+            "anthropic",
+            "https://api.anthropic.com",
+            Some("sk-typed"),
+            None,
+        )
+        .expect("draft typed");
     assert_eq!(typed.api_key, "sk-typed");
     assert_eq!(typed.provider, "anthropic");
+
+    // Explicit env var in draft clears the stored key and rejects raw secret strings.
+    let via_env = wb
+        .draft_router_config(
+            "global",
+            "openai",
+            "https://api.openai.com/v1",
+            None,
+            Some("OPENAI_API_KEY"),
+        )
+        .expect("draft env");
+    assert_eq!(via_env.api_key, "");
+    assert_eq!(via_env.api_key_env, "OPENAI_API_KEY");
+    assert!(wb
+        .draft_router_config(
+            "global",
+            "openai",
+            "https://api.openai.com/v1",
+            None,
+            Some("sk-not-an-env-var"),
+        )
+        .is_err());
 }
 
 #[test]
@@ -130,6 +168,7 @@ fn snapshot_never_serializes_the_secret() {
         vec![],
         "https://api.openai.com/v1",
         Some("sk-top-secret-1234"),
+        None,
     )
     .expect("configure");
     let snap = serde_json::to_string(&wb.snapshot_state().expect("snapshot")).expect("json");
@@ -146,10 +185,31 @@ fn snapshot_never_serializes_the_secret() {
         vec![],
         "https://api.openai.com/v1",
         None,
+        None,
     )
     .expect("reconfigure");
     assert_eq!(wb.effective_router_config().api_key, "sk-top-secret-1234");
     assert!(wb.resolve_byok_snapshot().effective_config.api_key_set);
+
+    // Switching to an environment variable clears the stored secret on disk.
+    wb.configure_byok_provider(
+        "global",
+        false,
+        true,
+        "openai",
+        "gpt-other",
+        vec![],
+        "https://api.openai.com/v1",
+        None,
+        Some("PATH"),
+    )
+    .expect("switch to env var");
+    assert_eq!(wb.effective_router_config().api_key, "");
+    assert_eq!(wb.effective_router_config().api_key_env, "PATH");
+    let byok = wb.resolve_byok_snapshot();
+    assert!(!byok.effective_config.api_key_set);
+    assert_eq!(byok.effective_config.api_key_env, "PATH");
+    assert!(byok.effective_config.api_key_available);
 }
 
 #[test]
@@ -290,9 +350,16 @@ fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
         vec!["gpt-4.1".into()],
         "https://api.openai.com/v1",
         Some("sk-global-secret-9999"),
+        None,
     )
     .expect("configure global");
 
+    let home_cfg_after_global =
+        fs::read_to_string(ks_home.join("config.toml")).expect("read home config");
+    assert!(
+        !home_cfg_after_global.contains("sk-global-secret-9999"),
+        "global BYOK key must never be written in plaintext into ~/.keystave/config.toml"
+    );
     let proj_cfg_after_global =
         fs::read_to_string(proj_dir.join(".keystave/config.toml")).expect("read proj config");
     assert!(
@@ -313,21 +380,47 @@ fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
         vec!["claude-sonnet-4-20250514".into()],
         "https://api.anthropic.com",
         Some("sk-proj-secret-7777"),
+        None,
     )
     .expect("configure project override");
 
+    let home_cfg_after_override =
+        fs::read_to_string(ks_home.join("config.toml")).expect("read home config");
+    assert!(
+        !home_cfg_after_override.contains("sk-proj-secret-7777"),
+        "per-project BYOK key must never be written in plaintext into ~/.keystave/config.toml"
+    );
     let proj_cfg_after_override =
         fs::read_to_string(proj_dir.join(".keystave/config.toml")).expect("read proj config");
     assert!(
         !proj_cfg_after_override.contains("sk-proj-secret-7777"),
         "per-project BYOK key must never be written into <project_dir>/.keystave/config.toml"
     );
+    assert!(
+        !proj_dir.join(".keystave/secrets.enc").exists()
+            && !proj_dir.join(".keystave/secrets.toml").exists(),
+        "project .keystave/ must never host a secret store file"
+    );
     assert!(proj_cfg_after_override.contains("claude-sonnet-4-20250514"));
     assert_eq!(wb.effective_router_config().api_key, "sk-proj-secret-7777");
     assert_eq!(
-        wb.draft_router_config("project", "anthropic", "https://api.anthropic.com", None)
-            .api_key,
+        wb.draft_router_config(
+            "project",
+            "anthropic",
+            "https://api.anthropic.com",
+            None,
+            None
+        )
+        .expect("draft project")
+        .api_key,
         "sk-proj-secret-7777"
+    );
+
+    let secret_store_path = Vault::secret_store_path_in_ks_dir(&ks_home);
+    assert!(
+        secret_store_path.is_file(),
+        "dedicated secret store must exist in ks_home: {}",
+        secret_store_path.display()
     );
 
     #[cfg(unix)]
@@ -347,6 +440,12 @@ fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
                 & 0o777;
             assert_eq!(fmode, 0o600, "{name} must be owner-only 0600");
         }
+        let secret_mode = fs::metadata(&secret_store_path)
+            .expect("secret store meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(secret_mode, 0o600, "secret store must be owner-only 0600");
         let proj_cfg_mode = fs::metadata(proj_dir.join(".keystave/config.toml"))
             .expect("proj cfg meta")
             .permissions()
@@ -357,4 +456,65 @@ fn byok_keys_stay_in_private_home_config_and_never_touch_project_config() {
             "project config.toml must also be 0600"
         );
     }
+}
+
+#[test]
+fn workbench_startup_auto_migrates_legacy_plaintext_config_secrets() {
+    let ws = tempfile::tempdir().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    fs::create_dir_all(&ks_home).expect("mkdir home");
+    fs::write(
+        ks_home.join("config.toml"),
+        r#"schema = 1
+
+[vault]
+default_mode = "decision_os"
+default_theme = "studio"
+default_camera = "2.5d"
+
+[router]
+enabled = true
+provider = "openai"
+model = "gpt-4.1"
+models = ["gpt-4.1"]
+base_url = "https://api.openai.com/v1"
+api_key = "sk-legacy-startup-4242"
+
+[project_api_keys]
+demo-proj = "sk-legacy-proj-8484"
+
+[mcp]
+http_token = "ks_legacy_startup_token"
+permission = "confirm_writes"
+"#,
+    )
+    .expect("seed legacy config");
+
+    let wb = WorkbenchController::new_with_home(ks_home.clone(), None, 320, 240)
+        .expect("controller startup");
+
+    // Plaintext secrets are scrubbed from config.toml on startup.
+    let cleaned = fs::read_to_string(ks_home.join("config.toml")).expect("read cleaned config");
+    assert!(!cleaned.contains("sk-legacy-startup-4242"), "{cleaned}");
+    assert!(!cleaned.contains("sk-legacy-proj-8484"), "{cleaned}");
+    assert!(!cleaned.contains("ks_legacy_startup_token"), "{cleaned}");
+    assert!(cleaned.contains("permission = \"confirm_writes\""));
+
+    // All three migrated secrets remain readable via the controller & vault APIs.
+    assert_eq!(
+        wb.effective_router_config().api_key,
+        "sk-legacy-startup-4242"
+    );
+    assert_eq!(
+        Vault::read_project_api_key_from_ks_dir(&ks_home, "demo-proj").as_deref(),
+        Some("sk-legacy-proj-8484")
+    );
+    assert_eq!(
+        Vault::read_mcp_http_token_from_ks_dir(&ks_home).as_deref(),
+        Some("ks_legacy_startup_token")
+    );
+    let snap = wb.resolve_byok_snapshot();
+    assert!(snap.effective_config.api_key_set);
+    assert_eq!(snap.effective_config.api_key_hint, "••••4242");
+    assert!(!snap.secret_storage.store_file.is_empty());
 }

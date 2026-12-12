@@ -44,15 +44,25 @@ mod config_write_tests {
     fn default_theme_write_keeps_the_other_sections() {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         Vault::write_mcp_http_token_to_root(tmp.path(), "tok-123").expect("write token");
+        Vault::write_mcp_permission_to_root(tmp.path(), "confirm_writes").expect("write perm");
 
         Vault::write_default_theme_to_root(tmp.path(), "oasis").expect("write theme");
 
         let raw = fs::read_to_string(tmp.path().join(".keystave").join("config.toml"))
             .expect("read config");
+        assert!(
+            !raw.contains("tok-123"),
+            "MCP bearer token must never be serialized into config.toml:\n{raw}"
+        );
         let cfg: VaultConfigFile = toml::from_str(&raw).expect("parse config");
         assert_eq!(cfg.vault.default_theme, "oasis");
         assert_eq!(cfg.vault.default_mode, default_mode_id());
-        assert_eq!(cfg.mcp.http_token, "tok-123");
+        assert_eq!(cfg.mcp.permission, "confirm_writes");
+        assert_eq!(
+            Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
+            Some("tok-123"),
+            "MCP bearer token survives in the dedicated secret store"
+        );
     }
 
     #[test]

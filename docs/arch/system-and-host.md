@@ -31,8 +31,8 @@ Keystave separates domain truth, headless workbench state, native OS integration
 
 - **No TCP for UI or IPC.** The webview loads embedded `frontendDist` from `tauri://localhost` and reaches the host exclusively through `invoke` of commands declared in [`build.rs`](../../apps/desktop/src-tauri/build.rs) (the app ACL), granted solely to the `main` window by [`capabilities/main-window.json`](../../apps/desktop/src-tauri/capabilities/main-window.json) ([PIT-25](../lessons/pitfalls.md)). Other windows and remote origins are denied.
 - **Strict CSP.** [`tauri.conf.json`](../../apps/desktop/src-tauri/tauri.conf.json) enforces `script-src 'self'` and IPC-only `connect-src`, forbidding inline `on*=` handlers, `eval`, and `new Function` ([PIT-24](../lessons/pitfalls.md)).
-- **Single loopback listener.** `POST /api/mcp` is the only TCP listener in the desktop process, guarded by loopback `Host` validation, no `Origin` header, and a bearer token in `0600` `~/.keystave/config.toml` ([`ipc-and-mcp-contracts.md` §3](../standards/ipc-and-mcp-contracts.md#3-mcp-transports-and-http-access-control)).
-- **Host-confined secrets.** BYOK API keys and `[mcp] http_token` live only in `0600` `~/.keystave/config.toml` and never enter project directories, snapshots, or webview storage.
+- **Single loopback listener.** `POST /api/mcp` is the only TCP listener in the desktop process, guarded by loopback `Host` validation, no `Origin` header, and a bearer token stored in `~/.keystave/secrets.enc` (or `0600` `~/.keystave/secrets.toml` fallback) ([`ipc-and-mcp-contracts.md` §3](../standards/ipc-and-mcp-contracts.md#3-mcp-transports-and-http-access-control)).
+- **Host-confined secrets.** BYOK API keys and the MCP HTTP bearer token live exclusively in the encrypted secret store (`~/.keystave/secrets.enc`, AES-256-GCM with OS-managed master key via macOS Keychain / Windows DPAPI / Linux Secret Service, or explicit `0600` `~/.keystave/secrets.toml` fallback when no OS keyring is available) or via host `api_key_env`; they are never written to `config.toml`, project directories, snapshots, or webview storage.
 
 ## 4. System Tray & Lightweight Background Mode
 

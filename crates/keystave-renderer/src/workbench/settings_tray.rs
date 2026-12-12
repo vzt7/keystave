@@ -1,7 +1,9 @@
 use std::fs;
 
 use anyhow::Result;
-use keystave_core::{write_mcp_tray_config_in_home, RouterSection, Vault};
+use keystave_core::{
+    validate_api_key_env_name, write_mcp_tray_config_in_home, RouterSection, Vault,
+};
 
 use super::helpers::same_path;
 use super::types::{
@@ -47,7 +49,8 @@ impl WorkbenchController {
     }
 
     /// The `[router]` section the unsaved settings form describes, for listing models and testing
-    /// the connection. A typed key wins; otherwise the stored key of `scope` (and its
+    /// the connection. A typed key wins; an explicit `api_key_env` resolves from the host
+    /// environment without reusing any stored key; otherwise the stored key of `scope` (and its
     /// `api_key_env`) comes along only while the endpoint is unchanged (see `retained_api_key`).
     pub fn draft_router_config(
         &self,
@@ -55,7 +58,8 @@ impl WorkbenchController {
         provider: &str,
         base_url: &str,
         api_key: Option<&str>,
-    ) -> RouterSection {
+        api_key_env: Option<&str>,
+    ) -> Result<RouterSection> {
         let distinct_project = self
             .vault
             .as_ref()
@@ -64,21 +68,26 @@ impl WorkbenchController {
             ("project", Some(vault)) => self.hydrated_project_router(vault),
             _ => Vault::read_router_config_from_ks_dir(&self.home_dir),
         };
-        let api_key = api_key.filter(|key| !key.trim().is_empty());
+        let typed_key = api_key.map(str::trim).filter(|key| !key.is_empty());
+        let validated_env = api_key_env.map(validate_api_key_env_name).transpose()?;
         let same_endpoint = provider_protocol(&existing.provider) == provider_protocol(provider)
             && existing.base_url.trim() == base_url.trim();
-        RouterSection {
+        let (resolved_key, resolved_env) = resolve_key_and_env(
+            &existing,
+            provider,
+            base_url,
+            typed_key,
+            validated_env.as_deref(),
+            same_endpoint,
+        );
+        Ok(RouterSection {
             enabled: true,
             provider: provider.trim().to_string(),
             base_url: base_url.trim().to_string(),
-            api_key: retained_api_key(&existing, provider, base_url, api_key),
-            api_key_env: if api_key.is_none() && same_endpoint {
-                existing.api_key_env.clone()
-            } else {
-                String::new()
-            },
+            api_key: resolved_key,
+            api_key_env: resolved_env,
             ..RouterSection::default()
-        }
+        })
     }
 
     /// Returns `(global, project, project_override_enabled, effective)` router sections.
@@ -135,11 +144,14 @@ impl WorkbenchController {
             effective_config: ByokRouterView::from(&effective_config),
             byok_configured,
             api_key_env_present,
+            secret_storage: Vault::secret_storage_status_in_ks_dir(&self.home_dir),
         }
     }
 
     /// IPC 18: Updates Global App-Level BYOK `[router]` config in `home_dir/config.toml` or
-    /// optional Per-Project Override in `<project_dir>/.keystave/config.toml`.
+    /// optional Per-Project Override in `<project_dir>/.keystave/config.toml`, keeping all API keys
+    /// exclusively in the dedicated encrypted secret store under `home_dir` (or referenced via
+    /// `api_key_env` without writing any secret to disk).
     #[allow(clippy::too_many_arguments)]
     pub fn configure_byok_provider(
         &mut self,
@@ -151,6 +163,7 @@ impl WorkbenchController {
         models: Vec<String>,
         base_url: &str,
         api_key: Option<&str>,
+        api_key_env: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
         let clean_provider = if provider.trim().is_empty() {
             "ollama".to_string()
@@ -179,6 +192,8 @@ impl WorkbenchController {
         } else {
             base_url.trim().to_string()
         };
+        let typed_key = api_key.map(str::trim).filter(|k| !k.is_empty());
+        let validated_env = api_key_env.map(validate_api_key_env_name).transpose()?;
 
         let is_distinct_project = self
             .vault
@@ -190,15 +205,17 @@ impl WorkbenchController {
                 let vault = self.require_vault()?;
                 self.hydrated_project_router(vault)
             };
-            let clean_key = retained_api_key(&existing_proj, &clean_provider, &clean_url, api_key);
             let same_endpoint = provider_protocol(&existing_proj.provider)
                 == provider_protocol(&clean_provider)
                 && existing_proj.base_url.trim() == clean_url.as_str();
-            let retained_env = if api_key.is_none() && same_endpoint {
-                existing_proj.api_key_env.clone()
-            } else {
-                String::new()
-            };
+            let (clean_key, clean_env) = resolve_key_and_env(
+                &existing_proj,
+                &clean_provider,
+                &clean_url,
+                typed_key,
+                validated_env.as_deref(),
+                same_endpoint,
+            );
             Vault::write_project_api_key_to_ks_dir(
                 &self.home_dir,
                 &self.active_project_id,
@@ -210,26 +227,27 @@ impl WorkbenchController {
                 model: clean_model,
                 models: clean_models,
                 base_url: clean_url,
-                // Secrets live exclusively in `0600` `home_dir/config.toml` (`[project_api_keys]`),
-                // never in `<project_dir>/.keystave/config.toml`.
+                // Secrets live exclusively in `home_dir`'s dedicated secret store (`secrets.enc`
+                // or `0600` `secrets.toml`), never in `<project_dir>/.keystave/config.toml`.
                 api_key: String::new(),
-                api_key_env: retained_env,
+                api_key_env: clean_env,
                 override_global,
             };
             let vault = self.require_vault_mut()?;
             vault.set_router_config(proj_router)?;
         } else {
             let existing_global = Vault::read_router_config_from_ks_dir(&self.home_dir);
-            let clean_key =
-                retained_api_key(&existing_global, &clean_provider, &clean_url, api_key);
             let same_endpoint = provider_protocol(&existing_global.provider)
                 == provider_protocol(&clean_provider)
                 && existing_global.base_url.trim() == clean_url.as_str();
-            let retained_env = if api_key.is_none() && same_endpoint {
-                existing_global.api_key_env.clone()
-            } else {
-                String::new()
-            };
+            let (clean_key, clean_env) = resolve_key_and_env(
+                &existing_global,
+                &clean_provider,
+                &clean_url,
+                typed_key,
+                validated_env.as_deref(),
+                same_endpoint,
+            );
             let global_router = RouterSection {
                 enabled,
                 provider: clean_provider,
@@ -237,7 +255,7 @@ impl WorkbenchController {
                 models: clean_models,
                 base_url: clean_url,
                 api_key: clean_key,
-                api_key_env: retained_env,
+                api_key_env: clean_env,
                 override_global: false,
             };
             let vault_section = self
@@ -400,5 +418,33 @@ impl WorkbenchController {
             self.http_port = port;
             self.revisions.tray += 1;
         }
+    }
+}
+
+fn resolve_key_and_env(
+    existing: &RouterSection,
+    provider: &str,
+    base_url: &str,
+    typed_key: Option<&str>,
+    validated_env: Option<&str>,
+    same_endpoint: bool,
+) -> (String, String) {
+    if let Some(key) = typed_key {
+        return (key.to_string(), String::new());
+    }
+    match validated_env {
+        Some(env_name) if !env_name.is_empty() => (String::new(), env_name.to_string()),
+        Some(_) => (
+            retained_api_key(existing, provider, base_url, None),
+            String::new(),
+        ),
+        None => (
+            retained_api_key(existing, provider, base_url, None),
+            if same_endpoint {
+                existing.api_key_env.clone()
+            } else {
+                String::new()
+            },
+        ),
     }
 }

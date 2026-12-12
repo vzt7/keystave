@@ -1091,6 +1091,44 @@
     font-size: 11.5px;
     color: #9696a3;
   }
+  .ks-byok-key-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--surface-well);
+    border: 1px solid var(--border-well);
+  }
+  .ks-byok-key-mode-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #8b8b99;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    padding: 2px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  }
+  .ks-byok-key-mode-btn:hover {
+    color: #d4d4df;
+  }
+  .ks-byok-key-mode-btn.active {
+    background: var(--surface-popover);
+    border-color: var(--border-popover);
+    color: #f4f4f8;
+  }
+  .ks-byok-env-hint {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .ks-byok-env-hint.is-ready {
+    color: #34d399;
+  }
   .ks-byok-field > input {
     width: 100%;
     background: #060608;
@@ -1351,7 +1389,14 @@
     gap: 6px;
     font-family: var(--font-sans);
     font-size: 11.5px;
-    color: #6c6c7a;
+    color: #7c7c8c;
+  }
+  .ks-byok-target-path.is-encrypted {
+    color: #a6a6b8;
+  }
+  .ks-byok-storage-icon {
+    flex-shrink: 0;
+    opacity: 0.85;
   }
   .ks-mcp-grid {
     display: grid;

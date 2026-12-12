@@ -461,7 +461,6 @@ pub(crate) struct ConfigureByokProviderPayload {
     #[serde(default)]
     pub api_key: Option<String>,
     #[serde(default)]
-    #[allow(dead_code)]
     pub api_key_env: Option<String>,
 }
 

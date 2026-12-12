@@ -9,7 +9,13 @@ import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, RouterSectionSnapshot } from "../core/types.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
-import { isByokReady, resolveByokApiKeyPlaceholder } from "./byokModel.ts";
+import {
+  defaultEnvVarForProvider,
+  isByokReady,
+  isValidByokEnvVarName,
+  resolveByokApiKeyPlaceholder,
+  type ByokApiKeyMode,
+} from "./byokModel.ts";
 import { closeByokModelCombobox } from "./byokModelCombobox.ts";
 import { refreshByokModels } from "./byokProbe.ts";
 import { byokSettingsStore, normalizePiProvider } from "./byokSettingsStore.ts";
@@ -60,11 +66,16 @@ export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
   wb.editingByokModels = rawModels;
   wb.editingActiveModel = primaryModel;
 
+  const savedEnv = (cfg.api_key_env || "").trim();
+  const apiKeyMode: ByokApiKeyMode = !cfg.api_key_set && savedEnv ? "env" : "key";
+
   byokSettingsStore.setState({
     enabled: wb.editingByokEnabled,
     provider: prov,
     baseUrl: cfg.base_url || "http://127.0.0.1:11434/v1",
+    apiKeyMode,
     apiKey: "",
+    apiKeyEnv: savedEnv,
     apiKeyPlaceholder: resolveByokApiKeyPlaceholder(cfg, wb.currentLang, defaultApiKeyPlaceholder(wb.currentLang)),
     models: rawModels,
     activeModel: primaryModel,
@@ -203,6 +214,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
     byokReady: isByokConfigured,
     projectOverrideEnabled: isProj,
     apiKeyEnvPresent: Boolean(byok.api_key_env_present),
+    secretStorage: byok.secret_storage ?? null,
     effectiveConfig: eff,
     globalConfig: globalCfg,
     projectConfig: projCfg,
@@ -211,7 +223,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const gModelsSig = Array.isArray(globalCfg.models) ? globalCfg.models.join(",") : globalCfg.model;
   const pModelsSig = Array.isArray(projCfg.models) ? projCfg.models.join(",") : projCfg.model;
-  const sig = `${wb.SNAP.active_project_id}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${globalCfg.api_key_hint ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${projCfg.api_key_hint ?? ""}`;
+  const sig = `${wb.SNAP.active_project_id}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${globalCfg.api_key_hint ?? ""}|${globalCfg.api_key_env ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${projCfg.api_key_hint ?? ""}|${projCfg.api_key_env ?? ""}`;
   if (!forceForm && sig === lastByokFormSignature) {
     // Still refresh placeholder language if language changed without changing backend snapshot.
     const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;
@@ -254,7 +266,18 @@ export async function toggleByokEnabled(): Promise<void> {
   });
 
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const api_key = s.apiKey.trim() || undefined;
+  const isEnvMode = s.apiKeyMode === "env";
+  const api_key = !isEnvMode ? s.apiKey.trim() || undefined : undefined;
+  const api_key_env = isEnvMode ? s.apiKeyEnv.trim() : "";
+  if (isEnvMode && !isValidByokEnvVarName(api_key_env)) {
+    showToast(
+      wb.currentLang === "zh"
+        ? "环境变量名无效（例如 OPENAI_API_KEY），请勿粘贴明文密钥"
+        : "Invalid env var name (e.g. OPENAI_API_KEY); do not paste a raw secret",
+      "BYOK",
+    );
+    return;
+  }
   const isProjScope = s.scopeTab === "project" && s.projectPolicy === "custom";
   await callIpc("configure_byok_provider", {
     scope: isProjScope ? "project" : "global",
@@ -265,6 +288,7 @@ export async function toggleByokEnabled(): Promise<void> {
     models: nextModels,
     base_url,
     api_key,
+    api_key_env,
   });
   syncByokSettingsAndRuntimeUi(true);
   showToast(
@@ -372,12 +396,33 @@ export function commitByokBaseUrl(): void {
   void refreshByokModels();
 }
 
+export function setByokApiKeyMode(mode: ByokApiKeyMode): void {
+  const s = byokSettingsStore.getState();
+  if (mode === "env") {
+    const suggested = s.apiKeyEnv.trim() || defaultEnvVarForProvider(s.provider);
+    byokSettingsStore.setState({ apiKeyMode: "env", apiKey: "", apiKeyEnv: suggested });
+  } else {
+    byokSettingsStore.setState({ apiKeyMode: "key" });
+  }
+}
+
 export function setByokApiKey(apiKey: string): void {
   byokSettingsStore.setState({ apiKey });
 }
 
 export function commitByokApiKey(): void {
   void refreshByokModels();
+}
+
+export function setByokApiKeyEnv(apiKeyEnv: string): void {
+  byokSettingsStore.setState({ apiKeyEnv });
+}
+
+export function commitByokApiKeyEnv(): void {
+  const envName = byokSettingsStore.getState().apiKeyEnv.trim();
+  if (envName && isValidByokEnvVarName(envName)) {
+    void refreshByokModels();
+  }
 }
 
 export function setByokModelInput(modelInput: string): void {
@@ -438,8 +483,20 @@ export async function saveByokSettings(): Promise<void> {
   wb.editingByokModels = nextModels;
   wb.editingActiveModel = typedModel;
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
+  const isEnvMode = s.apiKeyMode === "env";
   // Empty keeps the stored key (the host drops it if provider / base URL changed).
-  const api_key = s.apiKey.trim() || undefined;
+  const api_key = !isEnvMode ? s.apiKey.trim() || undefined : undefined;
+  const api_key_env = isEnvMode ? s.apiKeyEnv.trim() : "";
+
+  if (isEnvMode && !isValidByokEnvVarName(api_key_env)) {
+    showToast(
+      wb.currentLang === "zh"
+        ? "环境变量名无效（例如 OPENAI_API_KEY），请勿粘贴明文密钥"
+        : "Invalid env var name (e.g. OPENAI_API_KEY); do not paste a raw secret",
+      "BYOK",
+    );
+    return;
+  }
 
   if (s.scopeTab === "global") {
     wb.editingByokEnabled = true;
@@ -449,6 +506,7 @@ export async function saveByokSettings(): Promise<void> {
       activeModel: typedModel,
       modelInput: typedModel,
       apiKey: "",
+      apiKeyEnv: api_key_env,
     });
     await callIpc("configure_byok_provider", {
       scope: "global",
@@ -459,6 +517,7 @@ export async function saveByokSettings(): Promise<void> {
       models: nextModels,
       base_url,
       api_key,
+      api_key_env,
     });
     syncByokSettingsAndRuntimeUi(true);
     showToast(t("settings.byokSavedGlobal"), "BYOK GLOBAL");
@@ -474,6 +533,7 @@ export async function saveByokSettings(): Promise<void> {
       activeModel: typedModel,
       modelInput: typedModel,
       apiKey: "",
+      apiKeyEnv: api_key_env,
     });
   } else {
     byokSettingsStore.setState({ apiKey: "" });
@@ -487,6 +547,7 @@ export async function saveByokSettings(): Promise<void> {
     models: nextModels,
     base_url,
     api_key,
+    api_key_env,
   });
   syncByokSettingsAndRuntimeUi(true);
   showToast(

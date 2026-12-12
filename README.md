@@ -117,4 +117,9 @@ cargo build --release -p ks # Build standalone keystave CLI
 
 ## License
 
-[AGPL-3.0-only](LICENSE)
+Keystave is dual-licensed:
+
+- **Open Source**: [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](LICENSE) — free to use, modify, and self-host under AGPL-3.0-only. Your local Markdown notes and data remain 100% yours.
+- **Commercial License**: For closed-source integration, proprietary redistribution, or enterprise deployments without AGPL-3.0-only obligations, contact [vzt7.zed@gmail.com](mailto:vzt7.zed@gmail.com).
+
+The **Keystave** name, logo, and brand assets are trademarks of the author and are not covered by the open-source code license.

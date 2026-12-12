@@ -268,7 +268,7 @@ impl WorkbenchController {
                 override_global,
             };
             let vault = self.require_vault_mut()?;
-            vault.set_router_config(proj_router)?;
+            vault.set_project_router_override(proj_router)?;
         } else {
             let existing_global = Vault::try_read_router_config_from_ks_dir(&self.home_dir)?;
             let same_endpoint = provider_protocol(&existing_global.provider)

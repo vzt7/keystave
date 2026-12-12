@@ -518,3 +518,54 @@ permission = "confirm_writes"
     assert_eq!(snap.effective_config.api_key_hint, "••••4242");
     assert!(!snap.secret_storage.store_file.is_empty());
 }
+
+#[test]
+fn project_override_scrubs_any_legacy_project_api_key_without_creating_project_secret_store() {
+    let ws = tempfile::tempdir().expect("tempdir");
+    let ks_home = ws.path().join("ks-home");
+    let proj_dir = ws.path().join("legacy-proj");
+    fs::create_dir_all(proj_dir.join(".keystave")).expect("mkdir proj");
+
+    let mut wb = WorkbenchController::new_with_home(ks_home.clone(), None, 320, 240)
+        .expect("empty workbench");
+    wb.open_or_init_project_directory(&proj_dir, Some("Legacy Proj"), Some("universal_core"), None)
+        .expect("init proj");
+
+    // Seed a legacy plaintext `api_key` directly inside `<project_dir>/.keystave/config.toml`.
+    let proj_cfg_path = proj_dir.join(".keystave/config.toml");
+    let seeded = fs::read_to_string(&proj_cfg_path).expect("read proj cfg")
+        + "api_key = \"sk-legacy-project-leak\"\n";
+    fs::write(&proj_cfg_path, seeded).expect("seed legacy project api_key");
+
+    // Reopen so the vault loads the legacy project config, then save a project override.
+    let mut wb2 = WorkbenchController::new_with_home(
+        ks_home.clone(),
+        Some(Vault::open(&proj_dir).expect("reopen")),
+        320,
+        240,
+    )
+    .expect("reopen controller");
+    wb2.configure_byok_provider(
+        "project",
+        true,
+        true,
+        "openai",
+        "gpt-4.1",
+        vec!["gpt-4.1".into()],
+        "https://api.openai.com/v1",
+        Some("sk-clean-project-key"),
+        None,
+    )
+    .expect("configure project override");
+
+    // Project directory must contain ZERO secrets and ZERO secret store files.
+    let proj_cfg_after = fs::read_to_string(&proj_cfg_path).expect("read cleaned proj cfg");
+    assert!(!proj_cfg_after.contains("sk-legacy-project-leak"));
+    assert!(!proj_cfg_after.contains("sk-clean-project-key"));
+    assert!(!proj_dir.join(".keystave/secrets.enc").exists());
+    assert!(!proj_dir.join(".keystave/secrets.toml").exists());
+    assert_eq!(
+        wb2.effective_router_config().api_key,
+        "sk-clean-project-key"
+    );
+}

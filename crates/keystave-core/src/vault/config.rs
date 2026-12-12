@@ -216,6 +216,38 @@ impl Vault {
         Self::write_router_config_to_root(&self.root, &self.config.vault, &router)
     }
 
+    /// Writes a non-secret per-project `[router]` override to `<project_dir>/.keystave/config.toml`
+    /// without ever creating or writing a secret store inside the project directory.
+    pub fn set_project_router_override(&mut self, mut router: RouterSection) -> Result<()> {
+        router.api_key.clear();
+        self.config.router = router.clone();
+        let ks_dir = self.root.join(".keystave");
+        let config_path = ks_dir.join("config.toml");
+        let existing = fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
+        let (schema, vault, mcp, agent) = match existing {
+            Some(cfg) => (cfg.schema, cfg.vault, cfg.mcp, cfg.agent),
+            None => (
+                PROJECT_CONFIG_SCHEMA,
+                self.config.vault.clone(),
+                McpSection::default(),
+                AgentSection::default(),
+            ),
+        };
+        Self::write_sanitized_config_file_in_ks_dir(
+            &ks_dir,
+            &VaultConfigFile {
+                schema,
+                vault,
+                router,
+                project_api_keys: std::collections::BTreeMap::new(),
+                mcp,
+                agent,
+            },
+        )
+    }
+
     pub fn read_router_config_from_root(root: &Path) -> RouterSection {
         Self::read_router_config_from_ks_dir(&root.join(".keystave"))
     }
@@ -525,9 +557,10 @@ impl Vault {
     }
 
     pub fn write_default_mode_to_root(root: &Path, mode_id: &str) -> Result<()> {
-        let mut cfg = Self::read_config_for_update_in_ks_dir(&root.join(".keystave"))?;
+        let ks_dir = root.join(".keystave");
+        let mut cfg = Self::read_config_for_update_in_ks_dir(&ks_dir)?;
         cfg.vault.default_mode = mode_id.trim().to_string();
-        Self::write_config_file_in_ks_dir(&root.join(".keystave"), &cfg)
+        Self::write_sanitized_config_file_in_ks_dir(&ks_dir, &cfg)
     }
 
     fn read_config_for_update_in_ks_dir(ks_dir: &Path) -> Result<VaultConfigFile> {

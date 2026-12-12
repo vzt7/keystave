@@ -594,7 +594,9 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
 
         <div className="ks-byok-grid">
           <div className="ks-byok-field">
-            <span className="ks-byok-field-label">{t("settings.byokBaseUrl")}</span>
+            <div className="ks-byok-field-head">
+              <span className="ks-byok-field-label">{t("settings.byokBaseUrl")}</span>
+            </div>
             <input
               type="text"
               id="settings-byok-baseurl-input"

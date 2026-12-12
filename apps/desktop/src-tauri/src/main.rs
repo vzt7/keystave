@@ -130,7 +130,19 @@ fn main() -> Result<()> {
 
     let (listener, port) = mcp_http::bind_loopback_listener(cli.port)?;
     bridge.set_http_port(port)?;
-    let token = mcp_http::load_or_create_access_token_in_ks_dir(&home_dir)?;
+    let (token, ephemeral_token) = match mcp_http::load_or_create_access_token_in_ks_dir(&home_dir)
+    {
+        Ok(token) => (token, false),
+        Err(err) if cli.headless_http => return Err(err),
+        Err(err) => {
+            // Never prevent the desktop workbench from opening when the OS keyring is locked or
+            // denied; keep `secrets.enc` untouched and use an in-memory session bearer token.
+            eprintln!(
+                "[keystave] warning: secret store unavailable for MCP HTTP token ({err:#}); using ephemeral in-memory bearer token for this session"
+            );
+            (mcp_http::generate_ephemeral_access_token(), true)
+        }
+    };
     let mcp_server = mcp_http::McpHttpServer::new(Arc::clone(&bridge), token, port);
 
     if !cli.quiet_banner {
@@ -141,14 +153,22 @@ fn main() -> Result<()> {
         } else {
             "workbench"
         };
-        let secret_status = keystave_core::Vault::secret_storage_status_in_ks_dir(&home_dir);
-        println!(
-            "[keystave] {mode_label} mcp: {} (bearer token: {} [{}], project: {})",
-            mcp_server.endpoint(),
-            mcp_http::secret_store_path_in_ks_dir(&home_dir).display(),
-            secret_status.backend.as_str(),
-            active_vault_display
-        );
+        if ephemeral_token {
+            println!(
+                "[keystave] {mode_label} mcp: {} (bearer token: ephemeral in-memory; secret store locked/unreadable, project: {})",
+                mcp_server.endpoint(),
+                active_vault_display
+            );
+        } else {
+            let secret_status = keystave_core::Vault::secret_storage_status_in_ks_dir(&home_dir);
+            println!(
+                "[keystave] {mode_label} mcp: {} (bearer token: {} [{}], project: {})",
+                mcp_server.endpoint(),
+                mcp_http::secret_store_path_in_ks_dir(&home_dir).display(),
+                secret_status.backend.as_str(),
+                active_vault_display
+            );
+        }
     }
 
     if cli.headless_http {

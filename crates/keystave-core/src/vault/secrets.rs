@@ -288,6 +288,11 @@ pub(crate) trait MasterKeyProvider: Send + Sync {
         key_id: &str,
         wrapped_key: Option<&[u8]>,
     ) -> MasterKeyResult<MasterKeyBytes>;
+    /// Drops any process-cached master key for `key_id` so a subsequent read retries the backing
+    /// OS keyring (returns `true` if a cached entry was evicted).
+    fn invalidate_cached_key(&self, _key_id: &str) -> bool {
+        false
+    }
 }
 
 /// Validates an environment variable name referenced by `[router] api_key_env`.
@@ -640,6 +645,14 @@ impl MasterKeyProvider for MacosKeychainProvider {
             ))),
         }
     }
+
+    fn invalidate_cached_key(&self, key_id: &str) -> bool {
+        master_key_cache()
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(key_id))
+            .is_some()
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -832,6 +845,63 @@ impl LinuxSecretServiceProvider {
         find_executable_in_path("secret-tool")
     }
 
+    const SECRET_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    fn wait_child_with_timeout(
+        mut child: std::process::Child,
+        action: &str,
+    ) -> std::result::Result<(std::process::ExitStatus, Zeroizing<Vec<u8>>, Vec<u8>), MasterKeyError>
+    {
+        use std::io::Read;
+        let stdout_handle = child.stdout.take().map(|mut s| {
+            std::thread::spawn(move || {
+                let mut buf = Zeroizing::new(Vec::new());
+                let _ = s.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let stderr_handle = child.stderr.take().map(|mut s| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = s.read_to_end(&mut buf);
+                buf
+            })
+        });
+
+        let deadline = std::time::Instant::now() + Self::SECRET_TOOL_TIMEOUT;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(MasterKeyError::Unavailable(format!(
+                            "secret-tool {action} timed out after {}s (keyring may be locked)",
+                            Self::SECRET_TOOL_TIMEOUT.as_secs()
+                        )));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(MasterKeyError::Unavailable(format!(
+                        "secret-tool {action} wait failed: {e}"
+                    )));
+                }
+            }
+        };
+
+        let stdout = stdout_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_else(|| Zeroizing::new(Vec::new()));
+        let stderr = stderr_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        Ok((status, stdout, stderr))
+    }
+
     fn lookup(key_id: &str) -> std::result::Result<Option<Zeroizing<[u8; 32]>>, MasterKeyError> {
         if let Ok(cache) = master_key_cache().lock() {
             if let Some(hit) = cache.get(key_id) {
@@ -844,7 +914,7 @@ impl LinuxSecretServiceProvider {
             ));
         }
         let account = Self::account_for(key_id);
-        let out = std::process::Command::new("secret-tool")
+        let child = std::process::Command::new("secret-tool")
             .args([
                 "lookup",
                 "application",
@@ -855,16 +925,25 @@ impl LinuxSecretServiceProvider {
                 &account,
             ])
             .stdin(std::process::Stdio::null())
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .map_err(|e| {
                 MasterKeyError::Unavailable(format!("failed to launch secret-tool: {e}"))
             })?;
 
-        if out.status.success() {
-            let text = String::from_utf8(out.stdout).map_err(|_| {
-                MasterKeyError::Failed("secret-tool returned non-UTF-8 output".into())
-            })?;
-            let decoded = Zeroizing::new(BASE64.decode(text.trim()).map_err(|e| {
+        let (status, stdout, stderr) = Self::wait_child_with_timeout(child, "lookup")?;
+
+        if status.success() {
+            let text = Zeroizing::new(
+                std::str::from_utf8(&stdout)
+                    .map_err(|_| {
+                        MasterKeyError::Failed("secret-tool returned non-UTF-8 output".into())
+                    })?
+                    .trim()
+                    .to_string(),
+            );
+            let decoded = Zeroizing::new(BASE64.decode(text.as_str()).map_err(|e| {
                 MasterKeyError::Failed(format!("secret-tool master key is not valid base64: {e}"))
             })?);
             if decoded.len() != 32 {
@@ -879,12 +958,12 @@ impl LinuxSecretServiceProvider {
                 cache.insert(key_id.to_string(), arr.clone());
             }
             Ok(Some(arr))
-        } else if out.stdout.is_empty() && out.stderr.is_empty() {
+        } else if stdout.is_empty() && stderr.is_empty() {
             Ok(None)
         } else {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let err_str = String::from_utf8_lossy(&stderr).trim().to_string();
             Err(MasterKeyError::Unavailable(format!(
-                "secret-tool lookup failed: {stderr}"
+                "secret-tool lookup failed: {err_str}"
             )))
         }
     }
@@ -923,13 +1002,11 @@ impl LinuxSecretServiceProvider {
                 MasterKeyError::Unavailable(format!("failed writing key to secret-tool: {e}"))
             })?;
         }
-        let out = child
-            .wait_with_output()
-            .map_err(|e| MasterKeyError::Unavailable(format!("secret-tool wait failed: {e}")))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let (status, _stdout, stderr) = Self::wait_child_with_timeout(child, "store")?;
+        if !status.success() {
+            let err_str = String::from_utf8_lossy(&stderr).trim().to_string();
             return Err(MasterKeyError::Unavailable(format!(
-                "secret-tool store failed: {stderr}"
+                "secret-tool store failed: {err_str}"
             )));
         }
         if let Ok(mut cache) = master_key_cache().lock() {
@@ -973,6 +1050,14 @@ impl MasterKeyProvider for LinuxSecretServiceProvider {
                 "Linux Secret Service master key 'master-key:{key_id}' not found"
             ))),
         }
+    }
+
+    fn invalidate_cached_key(&self, key_id: &str) -> bool {
+        master_key_cache()
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(key_id))
+            .is_some()
     }
 }
 
@@ -1271,7 +1356,22 @@ fn read_encrypted_file_with_provider(
     let master_key = provider
         .resolve_key_for_read(&envelope.key_id, wrapped_bytes.as_deref())
         .map_err(MasterKeyError::into_keystave_error)?;
-    open_bundle(&envelope, &master_key)
+    match open_bundle(&envelope, &master_key) {
+        Ok(bundle) => Ok(bundle),
+        Err(first_err) => {
+            // If the master key was rotated externally while cached in-process, evict the stale
+            // cached key and retry once against the OS keyring.
+            if provider.invalidate_cached_key(&envelope.key_id) {
+                let refreshed = provider
+                    .resolve_key_for_read(&envelope.key_id, wrapped_bytes.as_deref())
+                    .map_err(MasterKeyError::into_keystave_error)?;
+                if *refreshed != *master_key {
+                    return open_bundle(&envelope, &refreshed);
+                }
+            }
+            Err(first_err)
+        }
+    }
 }
 
 fn commit_sealed_envelope(
@@ -2192,5 +2292,109 @@ permission = "confirm_writes"
             passive_ok.global_api_key.as_deref(),
             Some("sk-passive-test")
         );
+    }
+
+    #[test]
+    fn external_master_key_rotation_evicts_stale_cached_key_and_recovers() {
+        struct RotatingCacheProvider {
+            cached: Mutex<HashMap<String, MasterKeyBytes>>,
+            backing: Mutex<HashMap<String, MasterKeyBytes>>,
+        }
+
+        impl MasterKeyProvider for RotatingCacheProvider {
+            fn backend(&self) -> SecretStorageBackend {
+                SecretStorageBackend::MacosKeychain
+            }
+
+            fn acquire_key_for_write(&self, key_id: &str) -> MasterKeyResult<AcquiredMasterKey> {
+                let mut back = self.backing.lock().unwrap();
+                let key = if let Some(k) = back.get(key_id) {
+                    k.clone()
+                } else {
+                    let k = generate_random_key()?;
+                    back.insert(key_id.to_string(), k.clone());
+                    k
+                };
+                self.cached
+                    .lock()
+                    .unwrap()
+                    .insert(key_id.to_string(), key.clone());
+                Ok((key, None))
+            }
+
+            fn resolve_key_for_read(
+                &self,
+                key_id: &str,
+                _wrapped_key: Option<&[u8]>,
+            ) -> MasterKeyResult<MasterKeyBytes> {
+                if let Some(hit) = self.cached.lock().unwrap().get(key_id) {
+                    return Ok(hit.clone());
+                }
+                let key = self
+                    .backing
+                    .lock()
+                    .unwrap()
+                    .get(key_id)
+                    .cloned()
+                    .ok_or_else(|| MasterKeyError::NotFound("missing".into()))?;
+                self.cached
+                    .lock()
+                    .unwrap()
+                    .insert(key_id.to_string(), key.clone());
+                Ok(key)
+            }
+
+            fn invalidate_cached_key(&self, key_id: &str) -> bool {
+                self.cached.lock().unwrap().remove(key_id).is_some()
+            }
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ks_dir = tmp.path().join("ks-rotate");
+        let provider = RotatingCacheProvider {
+            cached: Mutex::new(HashMap::new()),
+            backing: Mutex::new(HashMap::new()),
+        };
+
+        let mut b1 = SecretBundle::default();
+        b1.set_global_api_key("sk-before-rotation");
+        write_secret_bundle_with_provider(
+            &ks_dir,
+            &b1,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+            false,
+        )
+        .expect("write v1");
+
+        // Simulate another process rotating both the OS keyring entry and `secrets.enc` while
+        // `provider.cached` still holds the old master key!
+        let key_id = compute_key_id(&ks_dir);
+        let new_key = generate_random_key().unwrap();
+        provider
+            .backing
+            .lock()
+            .unwrap()
+            .insert(key_id.clone(), new_key.clone());
+        let mut b2 = SecretBundle::default();
+        b2.set_global_api_key("sk-after-rotation");
+        commit_sealed_envelope(
+            &ks_dir,
+            &b2,
+            SecretStorageBackend::MacosKeychain,
+            &key_id,
+            &new_key,
+            None,
+        )
+        .expect("external rotate write");
+
+        let loaded = read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+        )
+        .expect("read must evict stale cache and recover")
+        .expect("bundle");
+        assert_eq!(loaded.global_api_key.as_deref(), Some("sk-after-rotation"));
     }
 }

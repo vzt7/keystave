@@ -273,6 +273,7 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
       `${r.scene}:${r.files}:${r.mutations}:${r.config}:${r.tray}`,
       modeSig,
       `${snap.agent_permission ?? ""}:${snap.mcp_permission ?? ""}`,
+      `${snap.byok?.secret_storage?.backend ?? ""}:${snap.byok?.secret_storage?.error ?? ""}`,
       hasProjFlag,
       snap.active_project_id ?? "",
       snap.active_project_root ?? "",

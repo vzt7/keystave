@@ -31,6 +31,15 @@ pub fn load_or_create_access_token(vault_root: &Path) -> Result<String> {
     load_or_create_access_token_in_ks_dir(&vault_root.join(".keystave"))
 }
 
+/// Generates a fresh high-entropy `ks_<64hex>` bearer token without touching disk.
+pub fn generate_ephemeral_access_token() -> String {
+    format!(
+        "ks_{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
 /// Reads the MCP HTTP bearer token from `<ks_dir>`'s dedicated secret store
 /// (`~/.keystave/secrets.enc`, or `0600` `secrets.toml` fallback), migrating any legacy plaintext
 /// `[mcp] http_token` in `config.toml` or creating a fresh token on first use.
@@ -49,11 +58,7 @@ pub fn load_or_create_access_token_in_ks_dir(ks_dir: &Path) -> Result<String> {
     })? {
         return Ok(token);
     }
-    let token = format!(
-        "ks_{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
+    let token = generate_ephemeral_access_token();
     Vault::write_mcp_http_token_to_ks_dir(ks_dir, &token).with_context(|| {
         format!(
             "storing MCP HTTP bearer token in {}",

@@ -9198,6 +9198,21 @@ test("composer: no divider above it, the feed fades out instead; the conversatio
     WORKBENCH_CSS,
     /\.ap-composer::before \{[^}]*bottom: calc\(100% - 1px\);[^}]*height: 25px;[^}]*linear-gradient\(to top, var\(--bg-drawer\) 2px, transparent\);[^}]*pointer-events: none;/,
   );
+  assert.doesNotMatch(
+    WORKBENCH_CSS,
+    /\.ap-composer::before \{[^}]*z-index:/,
+    "fade stays at auto z-index so it does not paint over the input box top border",
+  );
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ap-composer-box \{[^}]*position:\s*relative;/,
+    "input box sits above the composer top fade in paint order",
+  );
+  assert.doesNotMatch(
+    WORKBENCH_CSS,
+    /\.ap-composer-box \{[^}]*z-index:/,
+    "input box creates no stacking context that traps nested popovers",
+  );
   assert.match(WORKBENCH_CSS, /\.ap-conv-bar \{[^}]*padding: 6px 14px 6px 16px;/);
   assert.match(
     WORKBENCH_CSS,

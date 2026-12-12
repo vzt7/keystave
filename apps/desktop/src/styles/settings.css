@@ -1394,6 +1394,9 @@
   .ks-byok-target-path.is-encrypted {
     color: #a6a6b8;
   }
+  .ks-byok-target-path.is-error {
+    color: #fb7185;
+  }
   .ks-byok-storage-icon {
     flex-shrink: 0;
     opacity: 0.85;

@@ -221,15 +221,23 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
       ? `当前项目专属设置（仅对 ${state.activeProjectLabel} 生效）`
       : `Custom Settings for Project (${state.activeProjectLabel})`;
 
+  const footerKeyMode = showInheritCard
+    ? !globalCfg.api_key_set && globalCfg.api_key_env?.trim()
+      ? "env"
+      : "key"
+    : state.apiKeyMode;
+  const footerKeyEnv = showInheritCard ? (globalCfg.api_key_env || "") : state.apiKeyEnv;
   const storageLabel = formatSecretStorageLabel(
     state.secretStorage,
-    state.apiKeyMode,
-    state.apiKeyEnv,
+    footerKeyMode,
+    footerKeyEnv,
     lang,
   );
   const secretStoreFile = state.secretStorage?.store_file || "secrets.enc";
   const targetFileCode = isGlobalTab
-    ? `~/.keystave/${secretStoreFile}`
+    ? footerKeyMode === "env"
+      ? "~/.keystave/config.toml"
+      : `~/.keystave/${secretStoreFile}`
     : `${state.activeProjectLabel}/.keystave/config.toml`;
 
   const saveLabelText = isGlobalTab
@@ -932,7 +940,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
       {/* 5. Action Footer */}
       <div className="ks-byok-foot">
         <span
-          className={`ks-byok-target-path${storageLabel.encrypted ? " is-encrypted" : ""}`}
+          className={`ks-byok-target-path${storageLabel.hasError ? " is-error" : storageLabel.encrypted ? " is-encrypted" : ""}`}
           title={storageLabel.tooltip}
         >
           <svg

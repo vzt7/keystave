@@ -1139,6 +1139,20 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
     ).envOnly,
     true,
   );
+  assert.equal(
+    formatSecretStorageLabel(
+      {
+        backend: "macos_keychain",
+        encrypted: true,
+        store_file: "secrets.enc",
+        error: "macOS Keychain is locked",
+      },
+      "key",
+      "",
+      "en",
+    ).hasError,
+    true,
+  );
 
   // Fetch-models / test-connection controls live in SettingsByokIsland.tsx (PIT-02).
   const byokIslandSource = readFileSync(

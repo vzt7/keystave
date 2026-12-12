@@ -252,10 +252,25 @@ export function resetByokSyncStateForTest(): void {
 export async function toggleByokEnabled(): Promise<void> {
   const s = byokSettingsStore.getState();
   const nextEnabled = !s.enabled;
-  wb.editingByokEnabled = nextEnabled;
   const provider = normalizePiProvider(s.provider);
   const model = s.modelInput.trim() || s.activeModel || "qwen2.5:14b";
   const nextModels = s.models.includes(model) ? [...s.models] : [model, ...s.models];
+  const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
+  const isEnvMode = s.apiKeyMode === "env";
+  const api_key = !isEnvMode ? s.apiKey.trim() || undefined : undefined;
+  const api_key_env = isEnvMode ? s.apiKeyEnv.trim() : "";
+
+  if (isEnvMode && (!api_key_env || !isValidByokEnvVarName(api_key_env))) {
+    showToast(
+      wb.currentLang === "zh"
+        ? "请输入有效的环境变量名（例如 OPENAI_API_KEY），请勿留空或粘贴明文密钥"
+        : "Enter a valid env var name (e.g. OPENAI_API_KEY); do not leave empty or paste a raw secret",
+      "BYOK",
+    );
+    return;
+  }
+
+  wb.editingByokEnabled = nextEnabled;
   wb.editingByokModels = nextModels;
   wb.editingActiveModel = model;
   byokSettingsStore.setState({
@@ -265,19 +280,6 @@ export async function toggleByokEnabled(): Promise<void> {
     modelInput: model,
   });
 
-  const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const isEnvMode = s.apiKeyMode === "env";
-  const api_key = !isEnvMode ? s.apiKey.trim() || undefined : undefined;
-  const api_key_env = isEnvMode ? s.apiKeyEnv.trim() : "";
-  if (isEnvMode && !isValidByokEnvVarName(api_key_env)) {
-    showToast(
-      wb.currentLang === "zh"
-        ? "环境变量名无效（例如 OPENAI_API_KEY），请勿粘贴明文密钥"
-        : "Invalid env var name (e.g. OPENAI_API_KEY); do not paste a raw secret",
-      "BYOK",
-    );
-    return;
-  }
   const isProjScope = s.scopeTab === "project" && s.projectPolicy === "custom";
   await callIpc("configure_byok_provider", {
     scope: isProjScope ? "project" : "global",
@@ -378,9 +380,17 @@ export function selectByokProviderPreset(provRaw: string): void {
   const activeModel = nextModels[0];
   wb.editingByokModels = nextModels;
   wb.editingActiveModel = activeModel;
+  const cur = byokSettingsStore.getState();
+  const curEnv = cur.apiKeyEnv.trim();
+  const nextEnv =
+    cur.apiKeyMode === "env" &&
+    (!curEnv || curEnv === "OPENAI_API_KEY" || curEnv === "ANTHROPIC_API_KEY")
+      ? defaultEnvVarForProvider(prov)
+      : cur.apiKeyEnv;
   byokSettingsStore.setState({
     provider: prov,
     baseUrl: nextBaseUrl,
+    apiKeyEnv: nextEnv,
     models: nextModels,
     activeModel,
     modelInput: activeModel,
@@ -483,16 +493,17 @@ export async function saveByokSettings(): Promise<void> {
   wb.editingByokModels = nextModels;
   wb.editingActiveModel = typedModel;
   const base_url = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const isEnvMode = s.apiKeyMode === "env";
+  const isEditingForm = s.scopeTab === "global" || s.projectPolicy === "custom";
+  const isEnvMode = isEditingForm && s.apiKeyMode === "env";
   // Empty keeps the stored key (the host drops it if provider / base URL changed).
   const api_key = !isEnvMode ? s.apiKey.trim() || undefined : undefined;
   const api_key_env = isEnvMode ? s.apiKeyEnv.trim() : "";
 
-  if (isEnvMode && !isValidByokEnvVarName(api_key_env)) {
+  if (isEnvMode && (!api_key_env || !isValidByokEnvVarName(api_key_env))) {
     showToast(
       wb.currentLang === "zh"
-        ? "环境变量名无效（例如 OPENAI_API_KEY），请勿粘贴明文密钥"
-        : "Invalid env var name (e.g. OPENAI_API_KEY); do not paste a raw secret",
+        ? "请输入有效的环境变量名（例如 OPENAI_API_KEY），请勿留空或粘贴明文密钥"
+        : "Enter a valid env var name (e.g. OPENAI_API_KEY); do not leave empty or paste a raw secret",
       "BYOK",
     );
     return;

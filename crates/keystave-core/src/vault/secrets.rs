@@ -84,6 +84,10 @@ pub struct SecretStorageStatus {
     pub store_file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_reason: Option<String>,
+    /// Populated when an existing secret store could not be unlocked or parsed (e.g. locked OS
+    /// keyring or corrupted `secrets.enc`), so the UI can warn without silently overwriting keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Result of migrating legacy plaintext secrets out of `config.toml`.
@@ -319,6 +323,16 @@ fn fallback_reason_cache() -> &'static Mutex<HashMap<PathBuf, String>> {
     REASONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn last_error_cache() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static ERRORS: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    ERRORS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn secret_store_io_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn record_fallback_reason(ks_dir: &Path, reason: String) {
     if let Ok(mut map) = fallback_reason_cache().lock() {
         map.insert(canonical_or_logical_path(ks_dir), reason);
@@ -333,6 +347,25 @@ fn clear_fallback_reason(ks_dir: &Path) {
 
 fn read_fallback_reason(ks_dir: &Path) -> Option<String> {
     fallback_reason_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&canonical_or_logical_path(ks_dir)).cloned())
+}
+
+fn record_last_error(ks_dir: &Path, err: &KeystaveError) {
+    if let Ok(mut map) = last_error_cache().lock() {
+        map.insert(canonical_or_logical_path(ks_dir), err.to_string());
+    }
+}
+
+fn clear_last_error(ks_dir: &Path) {
+    if let Ok(mut map) = last_error_cache().lock() {
+        map.remove(&canonical_or_logical_path(ks_dir));
+    }
+}
+
+fn read_last_error(ks_dir: &Path) -> Option<String> {
+    last_error_cache()
         .lock()
         .ok()
         .and_then(|map| map.get(&canonical_or_logical_path(ks_dir)).cloned())
@@ -594,12 +627,16 @@ impl WindowsDpapiProvider {
             CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
         };
 
+        let in_len = u32::try_from(plaintext.len())
+            .map_err(|_| MasterKeyError::Failed("DPAPI plaintext exceeds u32 length".into()))?;
+        let entropy_len = u32::try_from(entropy.len())
+            .map_err(|_| MasterKeyError::Failed("DPAPI entropy exceeds u32 length".into()))?;
         let in_blob = CRYPT_INTEGER_BLOB {
-            cbData: plaintext.len() as u32,
+            cbData: in_len,
             pbData: plaintext.as_ptr().cast_mut(),
         };
         let entropy_blob = CRYPT_INTEGER_BLOB {
-            cbData: entropy.len() as u32,
+            cbData: entropy_len,
             pbData: entropy.as_ptr().cast_mut(),
         };
         let mut out_blob = CRYPT_INTEGER_BLOB {
@@ -652,12 +689,16 @@ impl WindowsDpapiProvider {
             CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
         };
 
+        let in_len = u32::try_from(ciphertext.len())
+            .map_err(|_| MasterKeyError::Failed("DPAPI ciphertext exceeds u32 length".into()))?;
+        let entropy_len = u32::try_from(entropy.len())
+            .map_err(|_| MasterKeyError::Failed("DPAPI entropy exceeds u32 length".into()))?;
         let in_blob = CRYPT_INTEGER_BLOB {
-            cbData: ciphertext.len() as u32,
+            cbData: in_len,
             pbData: ciphertext.as_ptr().cast_mut(),
         };
         let entropy_blob = CRYPT_INTEGER_BLOB {
-            cbData: entropy.len() as u32,
+            cbData: entropy_len,
             pbData: entropy.as_ptr().cast_mut(),
         };
         let mut out_blob = CRYPT_INTEGER_BLOB {
@@ -1040,18 +1081,27 @@ pub(crate) fn secret_store_path_in_ks_dir(ks_dir: &Path) -> PathBuf {
 /// Returns a non-secret status summary of how credentials are stored (or will be stored on first
 /// write) for `ks_dir`. Safe to call inside `snapshot_state()` without invoking blocking OS dialogs.
 pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageStatus {
+    let error = read_last_error(ks_dir);
     let enc_path = encrypted_secrets_path(ks_dir);
     if enc_path.is_file() {
-        let backend = fs::read_to_string(&enc_path)
+        let parsed_env = fs::read_to_string(&enc_path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<EncryptedSecretsEnvelope>(&raw).ok())
+            .and_then(|raw| serde_json::from_str::<EncryptedSecretsEnvelope>(&raw).ok());
+        let backend = parsed_env
+            .as_ref()
             .map(|env| env.backend)
             .unwrap_or_else(native_encrypted_backend);
+        let env_error = error.or_else(|| {
+            parsed_env
+                .is_none()
+                .then(|| "secrets.enc could not be parsed".to_string())
+        });
         return SecretStorageStatus {
             backend,
             encrypted: backend.is_encrypted(),
             store_file: ENCRYPTED_SECRETS_FILE.to_string(),
             fallback_reason: None,
+            error: env_error,
         };
     }
 
@@ -1072,6 +1122,7 @@ pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageSta
             encrypted: false,
             store_file: FALLBACK_SECRETS_FILE.to_string(),
             fallback_reason: reason,
+            error,
         };
     }
 
@@ -1083,23 +1134,16 @@ pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageSta
             encrypted: false,
             store_file: FALLBACK_SECRETS_FILE.to_string(),
             fallback_reason: Some("KEYSTAVE_SECRET_STORE=file".to_string()),
+            error,
         },
-        SecretStorePolicy::EphemeralEncrypted => {
+        SecretStorePolicy::EphemeralEncrypted | SecretStorePolicy::OsKeyring => {
             let backend = native_encrypted_backend();
             SecretStorageStatus {
                 backend,
                 encrypted: backend.is_encrypted(),
                 store_file: backend.store_file().to_string(),
                 fallback_reason: None,
-            }
-        }
-        SecretStorePolicy::OsKeyring => {
-            let backend = native_encrypted_backend();
-            SecretStorageStatus {
-                backend,
-                encrypted: backend.is_encrypted(),
-                store_file: backend.store_file().to_string(),
-                fallback_reason: None,
+                error,
             }
         }
         SecretStorePolicy::Auto => {
@@ -1109,6 +1153,7 @@ pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageSta
                     encrypted: false,
                     store_file: FALLBACK_SECRETS_FILE.to_string(),
                     fallback_reason: Some("ephemeral temp directory".to_string()),
+                    error,
                 };
             }
             if let Some(reason) = read_fallback_reason(ks_dir) {
@@ -1117,6 +1162,7 @@ pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageSta
                     encrypted: false,
                     store_file: FALLBACK_SECRETS_FILE.to_string(),
                     fallback_reason: Some(reason),
+                    error,
                 };
             }
             #[cfg(target_os = "linux")]
@@ -1130,6 +1176,7 @@ pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageSta
                             "Linux Secret Service unavailable; using owner-only 0600 credentials file"
                                 .to_string(),
                         ),
+                        error,
                     };
                 }
             }
@@ -1139,6 +1186,7 @@ pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageSta
                 encrypted: backend.is_encrypted(),
                 store_file: backend.store_file().to_string(),
                 fallback_reason: None,
+                error,
             }
         }
     }
@@ -1161,7 +1209,9 @@ fn write_fallback_file(ks_dir: &Path, bundle: &SecretBundle) -> Result<()> {
          # Kept separate from config.toml.\n\
          {body}"
     );
-    write_private_file_atomic(&fallback_secrets_path(ks_dir), content.as_bytes())
+    write_private_file_atomic(&fallback_secrets_path(ks_dir), content.as_bytes())?;
+    clear_last_error(ks_dir);
+    Ok(())
 }
 
 fn read_encrypted_file_with_provider(
@@ -1171,6 +1221,13 @@ fn read_encrypted_file_with_provider(
     let raw = fs::read_to_string(path)?;
     let envelope: EncryptedSecretsEnvelope = serde_json::from_str(&raw)
         .map_err(|e| KeystaveError::SecretStore(format!("corrupted secrets.enc envelope: {e}")))?;
+    if envelope.backend != provider.backend() {
+        return Err(KeystaveError::SecretStore(format!(
+            "secrets.enc was encrypted by '{}' and cannot be decrypted by '{}' on this host",
+            envelope.backend.as_str(),
+            provider.backend().as_str()
+        )));
+    }
     let wrapped_bytes = match envelope.wrapped_key.as_deref() {
         Some(b64) => Some(BASE64.decode(b64.trim()).map_err(|e| {
             KeystaveError::SecretStore(format!("invalid wrapped_key base64 in secrets.enc: {e}"))
@@ -1183,65 +1240,103 @@ fn read_encrypted_file_with_provider(
     open_bundle(&envelope, &master_key)
 }
 
-fn write_encrypted_file_with_provider(
+fn commit_sealed_envelope(
     ks_dir: &Path,
     bundle: &SecretBundle,
-    provider: &dyn MasterKeyProvider,
-) -> std::result::Result<SecretStorageBackend, KeystaveError> {
-    ensure_private_dir(ks_dir)?;
-    let key_id = compute_key_id(ks_dir);
-    let (master_key, wrapped_key) = provider
-        .acquire_key_for_write(&key_id)
-        .map_err(MasterKeyError::into_keystave_error)?;
-    let envelope = seal_bundle(
-        bundle,
-        provider.backend(),
-        &key_id,
-        &master_key,
-        wrapped_key.as_deref(),
-    )?;
+    backend: SecretStorageBackend,
+    key_id: &str,
+    master_key: &[u8; 32],
+    wrapped_key: Option<&[u8]>,
+) -> Result<SecretStorageBackend> {
+    let envelope = seal_bundle(bundle, backend, key_id, master_key, wrapped_key)?;
     // Verify decrypt round-trip in memory before committing to disk.
-    let _ = open_bundle(&envelope, &master_key)?;
+    let _ = open_bundle(&envelope, master_key)?;
     let serialized = serde_json::to_string_pretty(&envelope)?;
     write_private_file_atomic(
         &encrypted_secrets_path(ks_dir),
         format!("{serialized}\n").as_bytes(),
     )?;
     clear_fallback_reason(ks_dir);
+    clear_last_error(ks_dir);
     // Clean up any legacy fallback secrets.toml once encrypted storage is safely committed.
     let fb = fallback_secrets_path(ks_dir);
     if fb.is_file() {
         let _ = fs::remove_file(&fb);
     }
-    Ok(provider.backend())
+    Ok(backend)
+}
+
+fn write_encrypted_file_with_provider(
+    ks_dir: &Path,
+    bundle: &SecretBundle,
+    provider: &dyn MasterKeyProvider,
+) -> Result<SecretStorageBackend> {
+    ensure_private_dir(ks_dir)?;
+    let key_id = compute_key_id(ks_dir);
+    let (master_key, wrapped_key) = provider
+        .acquire_key_for_write(&key_id)
+        .map_err(MasterKeyError::into_keystave_error)?;
+    commit_sealed_envelope(
+        ks_dir,
+        bundle,
+        provider.backend(),
+        &key_id,
+        &master_key,
+        wrapped_key.as_deref(),
+    )
 }
 
 pub(crate) fn read_secret_bundle_in_ks_dir(ks_dir: &Path) -> Result<Option<SecretBundle>> {
     let policy = SecretStorePolicy::from_env();
     let provider = active_provider_for_policy(policy);
-    read_secret_bundle_with_provider(ks_dir, provider)
+    read_secret_bundle_with_provider(ks_dir, policy, provider)
 }
 
 fn read_secret_bundle_with_provider(
     ks_dir: &Path,
+    policy: SecretStorePolicy,
     provider: Option<&dyn MasterKeyProvider>,
 ) -> Result<Option<SecretBundle>> {
     let enc_path = encrypted_secrets_path(ks_dir);
     if enc_path.is_file() {
+        if policy == SecretStorePolicy::File0600 && provider.is_none() {
+            let err = KeystaveError::SecretStore(
+                "secrets.enc exists, but KEYSTAVE_SECRET_STORE=file disables OS keyring access"
+                    .into(),
+            );
+            record_last_error(ks_dir, &err);
+            return Err(err);
+        }
         let p: &dyn MasterKeyProvider = match provider {
             Some(p) => p,
-            None => native_provider().ok_or_else(|| {
-                KeystaveError::SecretStore(
-                    "secrets.enc exists but no OS keyring provider is available".into(),
-                )
-            })?,
+            None => match native_provider() {
+                Some(p) => p,
+                None => {
+                    let err = KeystaveError::SecretStore(
+                        "secrets.enc exists but no OS keyring provider is available".into(),
+                    );
+                    record_last_error(ks_dir, &err);
+                    return Err(err);
+                }
+            },
         };
-        return read_encrypted_file_with_provider(&enc_path, p).map(Some);
+        let res = read_encrypted_file_with_provider(&enc_path, p).map(Some);
+        match &res {
+            Ok(_) => clear_last_error(ks_dir),
+            Err(err) => record_last_error(ks_dir, err),
+        }
+        return res;
     }
     let fb_path = fallback_secrets_path(ks_dir);
     if fb_path.is_file() {
-        return read_fallback_file(&fb_path).map(Some);
+        let res = read_fallback_file(&fb_path).map(Some);
+        match &res {
+            Ok(_) => clear_last_error(ks_dir),
+            Err(err) => record_last_error(ks_dir, err),
+        }
+        return res;
     }
+    clear_last_error(ks_dir);
     Ok(None)
 }
 
@@ -1256,17 +1351,34 @@ fn write_secret_bundle_with_provider(
     let enc_exists = enc_path.is_file();
 
     // Anti-downgrade guard: once encrypted storage is active for this directory, never silently
-    // downgrade to plaintext `secrets.toml`.
+    // downgrade to plaintext `secrets.toml` or bypass an explicit `file` policy.
     if enc_exists {
+        if policy == SecretStorePolicy::File0600 && provider.is_none() {
+            let err = KeystaveError::SecretStore(
+                "refusing to downgrade existing secrets.enc to plaintext secrets.toml while KEYSTAVE_SECRET_STORE=file is set".into(),
+            );
+            record_last_error(ks_dir, &err);
+            return Err(err);
+        }
         let p: &dyn MasterKeyProvider = match provider {
             Some(p) => p,
-            None => native_provider().ok_or_else(|| {
-                KeystaveError::SecretStore(
-                    "refusing to downgrade existing secrets.enc to plaintext secrets.toml".into(),
-                )
-            })?,
+            None => match native_provider() {
+                Some(p) => p,
+                None => {
+                    let err = KeystaveError::SecretStore(
+                        "refusing to downgrade existing secrets.enc to plaintext secrets.toml"
+                            .into(),
+                    );
+                    record_last_error(ks_dir, &err);
+                    return Err(err);
+                }
+            },
         };
-        return write_encrypted_file_with_provider(ks_dir, bundle, p);
+        let res = write_encrypted_file_with_provider(ks_dir, bundle, p);
+        if let Err(ref err) = res {
+            record_last_error(ks_dir, err);
+        }
+        return res;
     }
 
     if policy == SecretStorePolicy::File0600
@@ -1281,37 +1393,39 @@ fn write_secret_bundle_with_provider(
         let key_id = compute_key_id(ks_dir);
         match p.acquire_key_for_write(&key_id) {
             Ok((master_key, wrapped_key)) => {
-                let envelope = seal_bundle(
+                let res = commit_sealed_envelope(
+                    ks_dir,
                     bundle,
                     p.backend(),
                     &key_id,
                     &master_key,
                     wrapped_key.as_deref(),
-                )?;
-                let _ = open_bundle(&envelope, &master_key)?;
-                let serialized = serde_json::to_string_pretty(&envelope)?;
-                write_private_file_atomic(&enc_path, format!("{serialized}\n").as_bytes())?;
-                clear_fallback_reason(ks_dir);
-                let fb = fallback_secrets_path(ks_dir);
-                if fb.is_file() {
-                    let _ = fs::remove_file(&fb);
+                );
+                if let Err(ref err) = res {
+                    record_last_error(ks_dir, err);
                 }
-                return Ok(p.backend());
+                return res;
             }
             Err(MasterKeyError::Unavailable(reason)) if policy == SecretStorePolicy::Auto => {
                 record_fallback_reason(ks_dir, reason);
                 write_fallback_file(ks_dir, bundle)?;
                 return Ok(SecretStorageBackend::File0600);
             }
-            Err(err) => return Err(err.into_keystave_error()),
+            Err(err) => {
+                let ke = err.into_keystave_error();
+                record_last_error(ks_dir, &ke);
+                return Err(ke);
+            }
         }
     }
 
     if policy == SecretStorePolicy::OsKeyring {
-        return Err(KeystaveError::SecretStore(
+        let err = KeystaveError::SecretStore(
             "KEYSTAVE_SECRET_STORE=os_keyring requested, but no OS keyring provider is available"
                 .into(),
-        ));
+        );
+        record_last_error(ks_dir, &err);
+        return Err(err);
     }
 
     write_fallback_file(ks_dir, bundle)?;
@@ -1350,7 +1464,8 @@ fn migrate_legacy_secrets_with_provider(
         });
     }
 
-    let mut bundle = read_secret_bundle_with_provider(ks_dir, provider)?.unwrap_or_default();
+    let mut bundle =
+        read_secret_bundle_with_provider(ks_dir, policy, provider)?.unwrap_or_default();
     if bundle.global_api_key.is_none() && has_legacy_global {
         bundle.set_global_api_key(&parsed.router.api_key);
     }
@@ -1369,7 +1484,7 @@ fn migrate_legacy_secrets_with_provider(
     let backend =
         write_secret_bundle_with_provider(ks_dir, &bundle, policy, provider, allow_temp_dir_skip)?;
     // 2. Verify readability before scrubbing legacy plaintext from config.toml.
-    let _ = read_secret_bundle_with_provider(ks_dir, provider)?;
+    let _ = read_secret_bundle_with_provider(ks_dir, policy, provider)?;
     // 3. Rewrite config.toml (secret fields carry `skip_serializing`, so plaintext is scrubbed).
     Vault::write_sanitized_config_file_in_ks_dir(ks_dir, &parsed)?;
 
@@ -1380,6 +1495,9 @@ fn migrate_legacy_secrets_with_provider(
 }
 
 pub(crate) fn migrate_legacy_secrets_in_ks_dir(ks_dir: &Path) -> Result<SecretMigrationOutcome> {
+    let _guard = secret_store_io_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let policy = SecretStorePolicy::from_env();
     let provider = active_provider_for_policy(policy);
     migrate_legacy_secrets_with_provider(ks_dir, policy, provider, true)
@@ -1389,6 +1507,9 @@ pub(crate) fn update_secret_bundle_in_ks_dir(
     ks_dir: &Path,
     mutate: impl FnOnce(&mut SecretBundle),
 ) -> Result<SecretStorageBackend> {
+    let _guard = secret_store_io_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let policy = SecretStorePolicy::from_env();
     let provider = active_provider_for_policy(policy);
     update_secret_bundle_with_provider(ks_dir, policy, provider, true, mutate)
@@ -1404,7 +1525,8 @@ fn update_secret_bundle_with_provider(
     // Preserve & migrate any legacy plaintext secrets in config.toml (also refuses to bypass an
     // unparseable config.toml).
     migrate_legacy_secrets_with_provider(ks_dir, policy, provider, allow_temp_dir_skip)?;
-    let mut bundle = read_secret_bundle_with_provider(ks_dir, provider)?.unwrap_or_default();
+    let mut bundle =
+        read_secret_bundle_with_provider(ks_dir, policy, provider)?.unwrap_or_default();
     mutate(&mut bundle);
     write_secret_bundle_with_provider(ks_dir, &bundle, policy, provider, allow_temp_dir_skip)
 }
@@ -1543,9 +1665,13 @@ mod tests {
         assert!(!raw_first.contains("sk-proj-secret-2222"));
         assert!(!raw_first.contains("ks_token_3333"));
 
-        let loaded = read_secret_bundle_with_provider(&ks_dir, Some(&provider))
-            .expect("read encrypted")
-            .expect("bundle present");
+        let loaded = read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+        )
+        .expect("read encrypted")
+        .expect("bundle present");
         assert_eq!(loaded, bundle);
 
         // Second write must generate a fresh nonce and distinct ciphertext.
@@ -1567,7 +1693,12 @@ mod tests {
         let mut tampered = env2.clone();
         tampered.key_id = "deadbeefcafebabe".to_string();
         fs::write(&enc_path, serde_json::to_string_pretty(&tampered).unwrap()).unwrap();
-        assert!(read_secret_bundle_with_provider(&ks_dir, Some(&provider)).is_err());
+        assert!(read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider)
+        )
+        .is_err());
 
         // Tampering with ciphertext bytes must fail authentication.
         let mut ct = BASE64.decode(&env2.ciphertext).unwrap();
@@ -1579,12 +1710,36 @@ mod tests {
             serde_json::to_string_pretty(&tampered_ct).unwrap(),
         )
         .unwrap();
-        assert!(read_secret_bundle_with_provider(&ks_dir, Some(&provider)).is_err());
+        assert!(read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider)
+        )
+        .is_err());
 
-        // Wrong master key must fail authentication.
+        // Wrong master key must fail authentication and record status.error until next success.
         fs::write(&enc_path, serde_json::to_string_pretty(&env2).unwrap()).unwrap();
         let other_provider = MockKeyringProvider::new(SecretStorageBackend::MacosKeychain);
-        assert!(read_secret_bundle_with_provider(&ks_dir, Some(&other_provider)).is_err());
+        assert!(read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&other_provider)
+        )
+        .is_err());
+        assert!(
+            secret_storage_status_in_ks_dir(&ks_dir).error.is_some(),
+            "failed decrypt must surface error in SecretStorageStatus"
+        );
+        // Successful read clears the recorded error.
+        let recovered = read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+        )
+        .expect("recover read")
+        .expect("bundle");
+        assert_eq!(recovered, bundle);
+        assert!(secret_storage_status_in_ks_dir(&ks_dir).error.is_none());
     }
 
     #[test]
@@ -1612,15 +1767,46 @@ mod tests {
                 .unwrap();
         assert!(env.wrapped_key.is_some());
 
-        let loaded = read_secret_bundle_with_provider(&ks_dir, Some(&user_a))
-            .expect("read user a")
-            .expect("some");
+        let loaded =
+            read_secret_bundle_with_provider(&ks_dir, SecretStorePolicy::OsKeyring, Some(&user_a))
+                .expect("read user a")
+                .expect("some");
         assert_eq!(loaded.global_api_key.as_deref(), Some("sk-win-dpapi-9999"));
 
         assert!(
-            read_secret_bundle_with_provider(&ks_dir, Some(&user_b)).is_err(),
+            read_secret_bundle_with_provider(&ks_dir, SecretStorePolicy::OsKeyring, Some(&user_b))
+                .is_err(),
             "another user's KEK must not decrypt DPAPI-wrapped envelope"
         );
+
+        // Cross-OS backend mismatch must report an explicit error instead of generic key-not-found.
+        let mac_provider = MockKeyringProvider::new(SecretStorageBackend::MacosKeychain);
+        let err = read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&mac_provider),
+        )
+        .expect_err("cross-OS mismatch must fail")
+        .to_string();
+        assert!(
+            err.contains("windows_dpapi") && err.contains("macos_keychain"),
+            "unexpected error: {err}"
+        );
+
+        // Explicit `File0600` policy must refuse to read or downgrade an existing `secrets.enc`
+        // without touching any native OS keyring provider.
+        assert!(
+            read_secret_bundle_with_provider(&ks_dir, SecretStorePolicy::File0600, None).is_err()
+        );
+        assert!(write_secret_bundle_with_provider(
+            &ks_dir,
+            &bundle,
+            SecretStorePolicy::File0600,
+            None,
+            false,
+        )
+        .is_err());
+        assert!(!fallback_secrets_path(&ks_dir).exists());
     }
 
     #[test]
@@ -1747,9 +1933,13 @@ permission = "confirm_writes"
         assert!(cleaned.contains("model = \"gpt-4.1\""));
 
         // Encrypted store holds all three migrated secrets.
-        let loaded = read_secret_bundle_with_provider(&ks_dir, Some(&provider))
-            .unwrap()
-            .unwrap();
+        let loaded = read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             loaded.global_api_key.as_deref(),
             Some("sk-legacy-global-1234")

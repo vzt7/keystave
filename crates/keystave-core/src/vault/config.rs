@@ -221,18 +221,31 @@ impl Vault {
     }
 
     pub fn read_router_config_from_ks_dir(ks_dir: &Path) -> RouterSection {
+        match Self::try_read_router_config_from_ks_dir(ks_dir) {
+            Ok(router) => router,
+            Err(_) => fs::read_to_string(ks_dir.join("config.toml"))
+                .ok()
+                .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
+                .map(|parsed| parsed.router)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Fallible variant of [`Self::read_router_config_from_ks_dir`] that propagates secret-store
+    /// unlock or decryption failures instead of silently returning an empty `api_key`.
+    pub fn try_read_router_config_from_ks_dir(ks_dir: &Path) -> Result<RouterSection> {
         let config_path = ks_dir.join("config.toml");
         let mut router = fs::read_to_string(&config_path)
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
             .map(|parsed| parsed.router)
             .unwrap_or_default();
-        if let Ok(Some(bundle)) = secrets::read_secret_bundle_in_ks_dir(ks_dir) {
+        if let Some(bundle) = secrets::read_secret_bundle_in_ks_dir(ks_dir)? {
             if let Some(ref key) = bundle.global_api_key {
                 router.api_key = key.clone();
             }
         }
-        router
+        Ok(router)
     }
 
     pub fn write_router_config_to_root(
@@ -284,22 +297,37 @@ impl Vault {
     }
 
     pub fn read_project_api_key_from_ks_dir(ks_dir: &Path, project_id: &str) -> Option<String> {
+        Self::try_read_project_api_key_from_ks_dir(ks_dir, project_id)
+            .ok()
+            .flatten()
+    }
+
+    /// Fallible variant of [`Self::read_project_api_key_from_ks_dir`] that propagates secret-store
+    /// unlock or decryption failures instead of silently returning `None`.
+    pub fn try_read_project_api_key_from_ks_dir(
+        ks_dir: &Path,
+        project_id: &str,
+    ) -> Result<Option<String>> {
         let pid = project_id.trim();
         if pid.is_empty() {
-            return None;
+            return Ok(None);
         }
-        if let Ok(Some(bundle)) = secrets::read_secret_bundle_in_ks_dir(ks_dir) {
+        if let Some(bundle) = secrets::read_secret_bundle_in_ks_dir(ks_dir)? {
             if let Some(key) = bundle.project_api_keys.get(pid) {
                 let trimmed = key.trim();
                 if !trimmed.is_empty() {
-                    return Some(trimmed.to_string());
+                    return Ok(Some(trimmed.to_string()));
                 }
             }
         }
-        let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
-        let cfg = toml::from_str::<VaultConfigFile>(&raw).ok()?;
-        let key = cfg.project_api_keys.get(pid)?.trim();
-        (!key.is_empty()).then(|| key.to_string())
+        let legacy = fs::read_to_string(ks_dir.join("config.toml"))
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
+            .and_then(|cfg| {
+                let key = cfg.project_api_keys.get(pid)?.trim();
+                (!key.is_empty()).then(|| key.to_string())
+            });
+        Ok(legacy)
     }
 
     pub fn write_project_api_key_to_ks_dir(
@@ -328,18 +356,30 @@ impl Vault {
     }
 
     pub fn read_mcp_http_token_from_ks_dir(ks_dir: &Path) -> Option<String> {
-        if let Ok(Some(bundle)) = secrets::read_secret_bundle_in_ks_dir(ks_dir) {
+        Self::try_read_mcp_http_token_from_ks_dir(ks_dir)
+            .ok()
+            .flatten()
+    }
+
+    /// Fallible variant of [`Self::read_mcp_http_token_from_ks_dir`] that propagates secret-store
+    /// unlock or decryption failures so callers never mint a fresh token over an unreadable store.
+    pub fn try_read_mcp_http_token_from_ks_dir(ks_dir: &Path) -> Result<Option<String>> {
+        if let Some(bundle) = secrets::read_secret_bundle_in_ks_dir(ks_dir)? {
             if let Some(ref token) = bundle.mcp_http_token {
                 let trimmed = token.trim();
                 if !trimmed.is_empty() {
-                    return Some(trimmed.to_string());
+                    return Ok(Some(trimmed.to_string()));
                 }
             }
         }
-        let raw = fs::read_to_string(ks_dir.join("config.toml")).ok()?;
-        let token = toml::from_str::<VaultConfigFile>(&raw).ok()?.mcp.http_token;
-        let token = token.trim();
-        (!token.is_empty()).then(|| token.to_string())
+        let legacy = fs::read_to_string(ks_dir.join("config.toml"))
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
+            .and_then(|cfg| {
+                let token = cfg.mcp.http_token.trim();
+                (!token.is_empty()).then(|| token.to_string())
+            });
+        Ok(legacy)
     }
 
     pub fn write_mcp_http_token_to_root(root: &Path, token: &str) -> Result<()> {

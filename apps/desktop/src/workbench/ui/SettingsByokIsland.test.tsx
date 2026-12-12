@@ -248,6 +248,16 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(envInput.value).toBe("OPENAI_API_KEY");
   expect(document.getElementById("byok-secret-storage-status")?.getAttribute("data-storage-backend")).toBe("env");
 
+  // Switching provider preset to Anthropic in env mode updates untouched default env var name.
+  fireEvent.click(document.querySelector('[data-provider-preset="anthropic"]')!);
+  expect(envInput.value).toBe("ANTHROPIC_API_KEY");
+
+  // Empty env var blocks save & enable toggle without mutating `enabled`.
+  fireEvent.change(envInput, { target: { value: "   " } });
+  fireEvent.click(document.getElementById("byok-enabled-toggle-btn")!);
+  expect(byokSettingsStore.getState().enabled).toBe(false);
+  expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
+
   // Pasting a raw `sk-...` key into the env var field is blocked client-side before IPC.
   fireEvent.change(envInput, { target: { value: "sk-raw-secret-mistake" } });
   fireEvent.click(document.getElementById("settings-byok-save-btn")!);

@@ -48,6 +48,16 @@ impl WorkbenchController {
         cfg
     }
 
+    fn try_hydrated_project_router(&self, vault: &Vault) -> Result<RouterSection> {
+        let mut cfg = vault.config().router.clone();
+        if let Some(stored_key) =
+            Vault::try_read_project_api_key_from_ks_dir(&self.home_dir, &self.active_project_id)?
+        {
+            cfg.api_key = stored_key;
+        }
+        Ok(cfg)
+    }
+
     /// The `[router]` section the unsaved settings form describes, for listing models and testing
     /// the connection. A typed key wins; an explicit `api_key_env` resolves from the host
     /// environment without reusing any stored key; otherwise the stored key of `scope` (and its
@@ -65,8 +75,8 @@ impl WorkbenchController {
             .as_ref()
             .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
         let existing = match (scope, distinct_project) {
-            ("project", Some(vault)) => self.hydrated_project_router(vault),
-            _ => Vault::read_router_config_from_ks_dir(&self.home_dir),
+            ("project", Some(vault)) => self.try_hydrated_project_router(vault)?,
+            _ => Vault::try_read_router_config_from_ks_dir(&self.home_dir)?,
         };
         let typed_key = api_key.map(str::trim).filter(|key| !key.is_empty());
         let validated_env = api_key_env.map(validate_api_key_env_name).transpose()?;
@@ -203,7 +213,7 @@ impl WorkbenchController {
         if scope == "project" && is_distinct_project {
             let existing_proj = {
                 let vault = self.require_vault()?;
-                self.hydrated_project_router(vault)
+                self.try_hydrated_project_router(vault)?
             };
             let same_endpoint = provider_protocol(&existing_proj.provider)
                 == provider_protocol(&clean_provider)
@@ -236,7 +246,7 @@ impl WorkbenchController {
             let vault = self.require_vault_mut()?;
             vault.set_router_config(proj_router)?;
         } else {
-            let existing_global = Vault::read_router_config_from_ks_dir(&self.home_dir);
+            let existing_global = Vault::try_read_router_config_from_ks_dir(&self.home_dir)?;
             let same_endpoint = provider_protocol(&existing_global.provider)
                 == provider_protocol(&clean_provider)
                 && existing_global.base_url.trim() == clean_url.as_str();

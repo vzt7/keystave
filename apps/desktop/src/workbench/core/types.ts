@@ -116,6 +116,7 @@ export interface SecretStorageStatus {
   encrypted: boolean;
   store_file: string;
   fallback_reason?: string | null;
+  error?: string | null;
 }
 
 export interface RouterSectionSnapshot {

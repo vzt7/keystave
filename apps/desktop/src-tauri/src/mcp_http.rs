@@ -41,7 +41,12 @@ pub fn load_or_create_access_token_in_ks_dir(ks_dir: &Path) -> Result<String> {
             config_file_path_in_ks_dir(ks_dir).display()
         )
     })?;
-    if let Some(token) = Vault::read_mcp_http_token_from_ks_dir(ks_dir) {
+    if let Some(token) = Vault::try_read_mcp_http_token_from_ks_dir(ks_dir).with_context(|| {
+        format!(
+            "reading MCP HTTP bearer token from {}",
+            secret_store_path_in_ks_dir(ks_dir).display()
+        )
+    })? {
         return Ok(token);
     }
     let token = format!(
@@ -500,6 +505,20 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).expect("read"),
             "[router\nbroken"
+        );
+    }
+
+    #[test]
+    fn unreadable_secret_store_is_never_overwritten_with_new_token() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ks_dir = tmp.path().join(".keystave");
+        std::fs::create_dir_all(&ks_dir).expect("mkdir");
+        let enc_path = ks_dir.join(keystave_core::ENCRYPTED_SECRETS_FILE);
+        std::fs::write(&enc_path, "{corrupt envelope").expect("write");
+        assert!(load_or_create_access_token(tmp.path()).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&enc_path).expect("read"),
+            "{corrupt envelope"
         );
     }
 

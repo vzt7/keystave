@@ -1,0 +1,31 @@
+Keystave
+Copyright (c) 2026 vzt7 <vzt7.zed@gmail.com>
+
+This project is dual-licensed under the GNU Affero General Public License v3.0
+only (AGPL-3.0-only) and a commercial license. See LICENSE and README.md for
+details. The "Keystave" name, logo, and brand assets under assets/brand/ and
+apps/desktop/src-tauri/icons/ are trademarks of the author and are not covered
+by the open-source code license.
+
+================================================================================
+Third-Party Notices
+================================================================================
+
+MingCute Icon System
+  Source:  https://www.mingcute.com/
+  License: Apache License 2.0
+  Usage:   Inline monochrome 24x24 SVG icon paths in apps/desktop/src/icons.ts
+           and apps/desktop/index.html.
+
+DiceBear (@dicebear/core, @dicebear/styles)
+  Source:  https://github.com/dicebear/dicebear
+  License: MIT License (Copyright (c) 2026 Florian Koerner) for core library
+           and tooling; CC0 1.0 Universal (Public Domain) for all bundled
+           avatar styles used by Keystave (gaze, lorelei-neutral,
+           notionists-neutral, planets, rings, shapes, thumbs, voxel-bot).
+
+Other Third-Party Dependencies
+  Keystave builds on open-source Rust crates (listed in Cargo.toml and
+  Cargo.lock) and JavaScript/TypeScript packages (listed in
+  apps/desktop/package.json and pnpm-lock.yaml). Each dependency remains
+  governed by its respective open-source license.

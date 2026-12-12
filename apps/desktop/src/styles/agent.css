@@ -357,6 +357,7 @@
   }
   .ap-bubble p {
     margin: 0;
+    white-space: pre-wrap;
   }
   pi-user-message,
   pi-assistant-message,

@@ -16,6 +16,7 @@ import {
   syncAgentProjectScope,
 } from "../agent/agentRender.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
+import { runBatchSourceExtractionViaAgent } from "../agent/agentSkills.ts";
 import {
   resetAgentStoreForTest,
   setAgentConversationMenuState,
@@ -250,4 +251,55 @@ test("background streaming deltas, confirmations, and final replies stay isolate
   await switchAgentConversation(convB);
   expect(wb.agentChatHistory.find((m) => m.id === "m-b")?.markdownBody).toBe("B 正在流式输出");
   expect(wb.agentChatHistory.some((m) => m.id === "m-a")).toBe(false);
+});
+
+test("runBatchSourceExtractionViaAgent echoes verbatim pending-batch prompt and avoids flooding pinned context", async () => {
+  wb.SNAP = makeSnap();
+  wb.agentChatHistory = [];
+  wb.agentPinnedContext = [];
+  hudStore.getState().setSnapshot(wb.SNAP);
+  syncAgentProjectScope();
+
+  const origHasProvider = piAgentRuntime.hasLlmProvider.bind(piAgentRuntime);
+  const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
+  let sentPrompt = "";
+  piAgentRuntime.hasLlmProvider = () => true;
+  piAgentRuntime.runPrompt = async (prompt: string) => {
+    sentPrompt = prompt;
+    return {
+      userText: prompt,
+      assistantMarkdown: "已生成 17 篇待提炼文档的分主题梳理计划，请确认是否开始写入。",
+      thinkingText: "",
+      traces: [],
+      toolDetails: [],
+      providerUsed: "openai",
+      modelUsed: "gpt-4.1",
+      totalDurationMs: 12,
+      sessionBranchKey: "proj-act::main",
+      messageCount: 2,
+    };
+  };
+
+  try {
+    const pendingPaths = Array.from(
+      { length: 17 },
+      (_, i) => `sources/note-${String(i + 1).padStart(2, "0")}.md`,
+    );
+    await runBatchSourceExtractionViaAgent({ sourcePaths: pendingPaths });
+
+    expect(wb.agentPinnedContext.length).toBe(0);
+    const userMsg = wb.agentChatHistory.find((m) => m.role === "user");
+    expect(userMsg).toBeDefined();
+    expect(sentPrompt).toContain("17 篇待提炼或已更新文档");
+    expect(sentPrompt).toContain("keystave_overview");
+    expect(sentPrompt).toContain("已有 `cases/*.md`");
+    expect(sentPrompt).not.toContain("已勾选");
+    expect(userMsg?.htmlBody).not.toContain("仅梳理已选");
+    expect(userMsg?.htmlBody).toContain("17 篇待提炼或已更新文档");
+    expect(userMsg?.htmlBody).toContain("sources/note-01.md");
+    expect(userMsg?.htmlBody).toContain("sources/note-17.md");
+  } finally {
+    piAgentRuntime.hasLlmProvider = origHasProvider;
+    piAgentRuntime.runPrompt = origRunPrompt;
+  }
 });

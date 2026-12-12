@@ -277,6 +277,7 @@ export async function copyBatchSourceExtractMcpPrompt(batchPaths: readonly strin
     projectName: onboard.projectName,
     unextractedCount: picked.length || onboard.unextractedSources || onboard.totalSources,
     selectedSources: picked,
+    scopeKind: "pending_batch",
     lang: wb.currentLang,
   });
   try {

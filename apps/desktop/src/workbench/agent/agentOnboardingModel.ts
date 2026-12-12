@@ -130,10 +130,30 @@ export function pickBestLocalRuntime(
   return null;
 }
 
+export type ScanPlanScopeKind = "all" | "selected" | "pending_batch";
+
+const SCAN_PLAN_INLINE_PATH_LIMIT = 24;
+
+function formatInlineSourceList(paths: readonly string[], lang: LangCode): string {
+  const shown = paths.slice(0, SCAN_PLAN_INLINE_PATH_LIMIT).map((p) => `\`${p}\``);
+  const overflow = paths.length - shown.length;
+  if (lang === "zh") {
+    const joined = shown.join("、");
+    return overflow > 0
+      ? `${joined} 等共 ${paths.length} 篇（完整清单请调用 \`keystave_list_sources\` 获取）`
+      : joined;
+  }
+  const joined = shown.join(", ");
+  return overflow > 0
+    ? `${joined}, and ${overflow} more (${paths.length} total; call \`keystave_list_sources\` for the full list)`
+    : joined;
+}
+
 export interface ColdStartScanPlanInput {
   projectName: string;
   totalSources: number;
   selectedSources?: readonly string[];
+  scopeKind?: ScanPlanScopeKind;
   lang: LangCode;
 }
 
@@ -143,16 +163,57 @@ export interface ColdStartScanPlanInput {
  */
 export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): string {
   const picked = (input.selectedSources ?? []).map((s) => s.trim()).filter(Boolean);
+  const scopeKind: ScanPlanScopeKind =
+    input.scopeKind ?? (picked.length > 0 ? "selected" : "all");
+
+  if (scopeKind === "pending_batch") {
+    const count = picked.length || input.totalSources;
+    if (input.lang === "zh") {
+      const listLine =
+        picked.length > 0
+          ? formatInlineSourceList(picked, "zh")
+          : `请调用 \`keystave_list_sources\`（\`unextracted_only: true\`）获取待提炼文档清单。`;
+      return [
+        `请对项目「${input.projectName}」中 ${count} 篇待提炼或已更新文档执行只读扫描，先生成分主题梳理计划（暂不写入任何文件）：`,
+        listLine,
+        ``,
+        `请先调用 \`keystave_overview\` 了解当前项目已有的 \`cases/*.md\` 脉络结构，再用 \`keystave_read_document\` 阅读相关文档，并输出梳理计划：`,
+        `1. 主题归属与拆分方案（哪些要点归入已有 \`cases/*.md\`，哪些新议题需新建 \`cases/<slug>.md\`）；`,
+        `2. 计划优先提炼的 \`sources/\` 文档清单与覆盖范围；`,
+        `3. 识别出的关键对象（\`@实体\`）、核心决策或待验证假设；`,
+        `4. 预计写入的节点数量与主要因果关联方向。`,
+        ``,
+        `注意：本阶段严格只读，不要调用 \`keystave_upsert\`、\`keystave_create_document\` 或 \`keystave_edit_document\`，待我确认后再执行写入。`,
+      ].join("\n");
+    }
+    const listLine =
+      picked.length > 0
+        ? formatInlineSourceList(picked, "en")
+        : `Call \`keystave_list_sources\` (\`unextracted_only: true\`) to retrieve the pending source list.`;
+    return [
+      `Run a read-only scan of the ${count} pending or updated source document(s) in project "${input.projectName}" and propose a topic-grouped extraction plan (do NOT write any files yet):`,
+      listLine,
+      ``,
+      `First call \`keystave_overview\` to inspect existing \`cases/*.md\` files, then read the relevant notes with \`keystave_read_document\`, and present an Extraction Plan covering:`,
+      `1. Topic routing (which points belong in existing \`cases/*.md\` vs. new \`cases/<slug>.md\` files to create);`,
+      `2. The \`sources/\` files to digest in this batch and their scope;`,
+      `3. Key \`@entities\`, decisions, and open hypotheses discovered;`,
+      `4. Estimated nodes and causal links to write.`,
+      ``,
+      `Important: stay strictly read-only in this turn—do NOT call \`keystave_upsert\`, \`keystave_create_document\`, or \`keystave_edit_document\` until I confirm the plan.`,
+    ].join("\n");
+  }
+
   if (input.lang === "zh") {
     const scopeLine =
-      picked.length > 0
-        ? `优先围绕以下 ${picked.length} 篇已勾选文档进行盘点：${picked.map((p) => `\`${p}\``).join("、")}。`
+      scopeKind === "selected" && picked.length > 0
+        ? `优先围绕以下 ${picked.length} 篇已勾选文档进行盘点：${formatInlineSourceList(picked, "zh")}。请先调用 \`keystave_overview\` 了解现有 \`cases/*.md\` 结构，并用 \`keystave_read_document\` 阅读上述文档。`
         : `当前项目「${input.projectName}」共有 ${input.totalSources} 篇原始文档（\`sources/\`）。请先调用 \`keystave_overview\` 与 \`keystave_list_sources\`（\`unextracted_only: true\`），并挑选最具代表性的核心文档用 \`keystave_read_document\` 阅读。`;
     return [
       `【阶段 1：只读扫描与梳理计划】${scopeLine}`,
       `注意：本阶段严格只读，**不要**调用 \`keystave_upsert\`、\`keystave_create_document\` 或 \`keystave_edit_document\` 写入任何文件。`,
       `请输出一份清晰的「项目梳理计划」，包含：`,
-      `1. 建议拆分的脉络主题（拟创建的 \`cases/<slug>.md\` 清单及各自覆盖范围）；`,
+      `1. 主题归属与拆分方案（归入已有 \`cases/*.md\` 或拟新建的 \`cases/<slug>.md\` 清单及各自覆盖范围）；`,
       `2. 首批计划提炼的 \`sources/\` 文档清单；`,
       `3. 识别出的关键对象（\`@实体\`）与核心决策/待验证问题；`,
       `4. 预计写入的节点数量与主要因果关联方向。`,
@@ -160,14 +221,14 @@ export function buildColdStartScanPlanPrompt(input: ColdStartScanPlanInput): str
     ].join("\n");
   }
   const scopeLine =
-    picked.length > 0
-      ? `Focus on these ${picked.length} selected source document(s): ${picked.map((p) => `\`${p}\``).join(", ")}.`
+    scopeKind === "selected" && picked.length > 0
+      ? `Focus on these ${picked.length} selected source document(s): ${formatInlineSourceList(picked, "en")}. First call \`keystave_overview\` to inspect existing \`cases/*.md\` files, then read these notes with \`keystave_read_document\`.`
       : `Project "${input.projectName}" has ${input.totalSources} source document(s) under \`sources/\`. First call \`keystave_overview\` and \`keystave_list_sources\` (\`unextracted_only: true\`), then read the most representative notes with \`keystave_read_document\`.`;
   return [
     `[Phase 1: Read-Only Scan & Extraction Plan] ${scopeLine}`,
     `Important: stay strictly read-only in this turn—do NOT call \`keystave_upsert\`, \`keystave_create_document\`, or \`keystave_edit_document\` yet.`,
     `Present a clear Extraction Plan containing:`,
-    `1. Proposed causal case topics (\`cases/<slug>.md\` files and scope);`,
+    `1. Proposed causal case topics (routing into existing \`cases/*.md\` or new \`cases/<slug>.md\` files and scope);`,
     `2. The first batch of \`sources/\` files to digest;`,
     `3. Key \`@entities\`, decisions, and open questions discovered;`,
     `4. Estimated nodes and causal links to write.`,
@@ -251,22 +312,29 @@ export function buildExternalMcpOnboardPrompt(input: {
   projectName: string;
   unextractedCount: number;
   selectedSources?: readonly string[];
+  scopeKind?: ScanPlanScopeKind;
   lang: LangCode;
 }): string {
   const target = input.projectId ? `project_id: "${input.projectId}"` : "the active Keystave project";
   const picked = (input.selectedSources ?? []).map((s) => s.trim()).filter(Boolean);
+  const scopeKind: ScanPlanScopeKind =
+    input.scopeKind ?? (picked.length > 0 ? "selected" : "all");
   if (input.lang === "zh") {
     const scope =
       picked.length > 0
-        ? `重点读取 ${picked.join(", ")}`
+        ? scopeKind === "pending_batch"
+          ? `重点读取这 ${picked.length} 篇待提炼或已更新文档（${formatInlineSourceList(picked, "zh")}）`
+          : `重点读取 ${formatInlineSourceList(picked, "zh")}`
         : `调用 keystave_list_sources(unextracted_only: true) 扫描未提炼的 ${input.unextractedCount} 篇原始文档，并用 keystave_read_document 阅读核心内容`;
-    return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 梳理计划」，等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
+    return `请通过 Keystave MCP（${target}）先调用 keystave_overview，再${scope}。本阶段请先只读分析并向我展示「分主题 cases/ 梳理计划」（说明归入已有 cases/*.md 或新建 cases/<slug>.md 的安排），等我确认后再调用 keystave_upsert 写入结构化节点与 @source 溯源引用。`;
   }
   const scope =
     picked.length > 0
-      ? `read ${picked.join(", ")}`
+      ? scopeKind === "pending_batch"
+        ? `read these ${picked.length} pending or updated note(s) (${formatInlineSourceList(picked, "en")})`
+        : `read ${formatInlineSourceList(picked, "en")}`
       : `call keystave_list_sources(unextracted_only: true) to inspect the ${input.unextractedCount} unextracted note(s) and read key files via keystave_read_document`;
-  return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan for my confirmation before calling keystave_upsert with @source citations.`;
+  return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan (routing into existing cases/*.md or creating new ones) for my confirmation before calling keystave_upsert with @source citations.`;
 }
 
 export interface AgentQuickConfirmPayload {

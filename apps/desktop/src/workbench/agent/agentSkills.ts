@@ -34,6 +34,7 @@ import { startAgentConversation } from "./agentConversations.ts";
 import {
   type AgentQuickConfirmPayload,
   type AgentQuickConfirmPopoverState,
+  type ScanPlanScopeKind,
   buildColdStartExecutePrompt,
   buildColdStartScanPlanPrompt,
   buildExternalMcpOnboardPrompt,
@@ -654,46 +655,63 @@ export async function copyExternalMcpOnboardPrompt(): Promise<void> {
   showToast(t("agent.copiedOnboardPrompt"), "MCP");
 }
 
+export interface RunOnboardingScanPlanOptions {
+  echoUser?: boolean | "prompt";
+  scopeKind?: ScanPlanScopeKind;
+  pinContext?: boolean;
+}
+
 /**
- * Phase 1 of post-import onboarding: strictly read-only scan of imported `sources/` that produces
- * a topic-grouped extraction plan and awaits explicit user confirmation before writing.
+ * Phase 1 of post-import onboarding / batch source scan: strictly read-only scan of `sources/`
+ * that produces a topic-grouped extraction plan and awaits explicit user confirmation before writing.
  */
 export async function runOnboardingScanPlan(
   selectedSources?: string[],
-  opts?: { echoUser?: boolean },
+  opts?: RunOnboardingScanPlanOptions,
 ): Promise<void> {
   if (!wb.SNAP) return;
   syncAgentProjectScope();
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
   const onboard = resolveProjectOnboardingState(wb.SNAP);
   const picked = (selectedSources ?? []).filter(Boolean);
+  const scopeKind: ScanPlanScopeKind =
+    opts?.scopeKind ?? (picked.length > 0 ? "selected" : "all");
   const prompt = buildColdStartScanPlanPrompt({
     projectName: onboard.projectName,
     totalSources: onboard.unextractedSources || onboard.totalSources,
     selectedSources: picked,
+    scopeKind,
     lang: wb.currentLang,
   });
 
-  for (const relPath of picked) {
-    const key = `doc:${relPath}`;
-    if (!wb.agentPinnedContext.some((p) => p.key === key)) {
-      wb.agentPinnedContext.push({
-        key,
-        kind: "doc",
-        value: relPath,
-        label: fileBaseName(relPath),
-        removable: true,
-        pinned: true,
-      });
+  const shouldPinContext = opts?.pinContext ?? scopeKind === "selected";
+  if (shouldPinContext) {
+    for (const relPath of picked) {
+      const key = `doc:${relPath}`;
+      if (!wb.agentPinnedContext.some((p) => p.key === key)) {
+        wb.agentPinnedContext.push({
+          key,
+          kind: "doc",
+          value: relPath,
+          label: fileBaseName(relPath),
+          removable: true,
+          pinned: true,
+        });
+      }
     }
+    if (picked.length > 0) renderAgentContextBar(true);
   }
-  if (picked.length > 0) renderAgentContextBar(true);
 
-  if (opts?.echoUser !== false) {
+  if (opts?.echoUser === "prompt") {
+    pushAgentMessage({
+      role: "user",
+      htmlBody: `<p>${escapeHtml(prompt)}</p>`,
+    });
+  } else if (opts?.echoUser !== false) {
     pushAgentMessage({
       role: "user",
       htmlBody: `<p>${escapeHtml(
-        picked.length > 0
+        scopeKind === "selected" && picked.length > 0
           ? tf("agent.onboardScanSelectedBtn", { n: picked.length })
           : t("agent.onboardScanPlanBtn"),
       )}</p>`,
@@ -743,7 +761,11 @@ export async function runBatchSourceExtractionViaAgent(opts?: {
   const title = tf("agent.batchExtractConversationTitle", { n: picked.length });
   if (!startAgentConversation(title)) return;
 
-  await runOnboardingScanPlan(picked, { echoUser: true });
+  await runOnboardingScanPlan(picked, {
+    scopeKind: "pending_batch",
+    echoUser: "prompt",
+    pinContext: false,
+  });
 }
 
 /** Phase 2 of post-import onboarding: executes the user-confirmed extraction plan. */

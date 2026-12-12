@@ -13503,4 +13503,7 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   assert.equal(sidebarDocsTsx.includes('name="sparkles"'), false, "SidebarDocsIsland uses extractNodes instead of sparkles");
   assert.ok(sidebarDocsTsx.includes('name="extractNodes"'), "SidebarDocsIsland renders extractNodes icon");
   assert.equal(sidebarExplorerTs.includes('iconName: "sparkles"'), false, "sidebarExplorer context menu uses extractNodes instead of sparkles");
+  const agentCss = readFileSync(new URL("./styles/agent.css", import.meta.url), "utf8");
+  const userBubbleParaRule = extractRule(agentCss, /\.ap-bubble p\s*\{([^}]+)\}/, ".ap-bubble p");
+  assert.match(userBubbleParaRule, /white-space:\s*pre-wrap;/);
 });

@@ -201,7 +201,40 @@ test("two-phase onboarding prompts forbid writes in Phase 1 and require confirma
     lang: "en",
   });
   assert.ok(planSelectedEn.includes("sources/rfc-01.md"));
+  assert.ok(planSelectedEn.includes("keystave_overview"));
+  assert.ok(planSelectedEn.includes("keystave_read_document"));
   assert.ok(planSelectedEn.includes("do NOT call"));
+
+  const batchPaths = Array.from({ length: 17 }, (_, i) => `sources/note-${String(i + 1).padStart(2, "0")}.md`);
+  const planBatchZh = buildColdStartScanPlanPrompt({
+    projectName: "架构复盘",
+    totalSources: 20,
+    selectedSources: batchPaths,
+    scopeKind: "pending_batch",
+    lang: "zh",
+  });
+  assert.ok(planBatchZh.includes("17 篇待提炼或已更新文档"));
+  assert.equal(planBatchZh.includes("已勾选"), false, "pending_batch prompt must not claim user manually selected notes");
+  assert.ok(planBatchZh.includes("`sources/note-01.md`"));
+  assert.ok(planBatchZh.includes("`sources/note-17.md`"));
+  assert.ok(planBatchZh.includes("keystave_overview"));
+  assert.ok(planBatchZh.includes("已有 `cases/*.md`"));
+  assert.ok(planBatchZh.includes("不要调用 `keystave_upsert`"));
+
+  const largeBatchEn = Array.from({ length: 30 }, (_, i) => `sources/doc-${i + 1}.md`);
+  const planBatchEn = buildColdStartScanPlanPrompt({
+    projectName: "Arch",
+    totalSources: 30,
+    selectedSources: largeBatchEn,
+    scopeKind: "pending_batch",
+    lang: "en",
+  });
+  assert.ok(planBatchEn.includes("30 pending or updated source document(s)"));
+  assert.equal(planBatchEn.includes("selected source document"), false);
+  assert.ok(planBatchEn.includes("`sources/doc-24.md`"));
+  assert.equal(planBatchEn.includes("`sources/doc-25.md`"), false, "inline path list caps at 24 entries");
+  assert.ok(planBatchEn.includes("and 6 more (30 total; call `keystave_list_sources`"));
+  assert.ok(planBatchEn.includes("existing `cases/*.md`"));
 
   const execZh = buildColdStartExecutePrompt("zh");
   assert.ok(execZh.includes("已确认"));
@@ -220,6 +253,17 @@ test("two-phase onboarding prompts forbid writes in Phase 1 and require confirma
   assert.ok(mcpPrompt.includes('project_id: "proj-1"'));
   assert.ok(mcpPrompt.includes("keystave_list_sources"));
   assert.ok(mcpPrompt.includes("confirmation"));
+
+  const mcpBatchZh = buildExternalMcpOnboardPrompt({
+    projectId: "proj-1",
+    projectName: "Demo",
+    unextractedCount: 3,
+    selectedSources: ["sources/a.md", "sources/b.md"],
+    scopeKind: "pending_batch",
+    lang: "zh",
+  });
+  assert.ok(mcpBatchZh.includes("2 篇待提炼或已更新文档"));
+  assert.ok(mcpBatchZh.includes("已有 cases/*.md"));
 });
 
 test("pickBestLocalRuntime picks the first reachable local server with models", () => {

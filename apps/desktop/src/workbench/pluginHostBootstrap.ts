@@ -9,8 +9,10 @@ import {
   type PluginPersistenceBackend,
   resolveLocalizedText,
 } from "../pluginSystem.ts";
-import { onAgentComposerInput } from "./agent/agentComposer.ts";
+import { prefillAgentComposer } from "./agent/agentComposer.ts";
+import { isAgentByokExplicitlyDisabled } from "./agent/agentContext.ts";
 import { piAgentRuntime } from "./agent/agentRuntime.ts";
+import { setAgentSubView } from "./agent/agentSkills.ts";
 import type { RightPanelView } from "./agent/agentTypes.ts";
 import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { handleCanvasViewUnregistered, syncCanvasViewsWithHost } from "./canvasView/viewHost.ts";
@@ -20,9 +22,10 @@ import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import { syncCanvasSelectionState } from "./canvas/selection.ts";
 import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
-import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
+import { cleanNodeIdOf, showToast } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
 import { hudStore } from "./core/hudStore.ts";
+import { t } from "./core/i18n.ts";
 import {
   callIpc,
   isNativeTauriWindow,
@@ -312,14 +315,13 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       return true;
     },
     openAgentWithPrompt: (prompt) => {
-      setRightPanelView("agent");
       expandRightDrawer({ view: "agent" });
-      const inp = getAgentComposerInput();
-      if (inp) {
-        inp.value = prompt;
-        inp.focus();
-        onAgentComposerInput();
+      setAgentSubView("chat");
+      if (isAgentByokExplicitlyDisabled()) {
+        showToast(t("agent.requiresByokToast"), "AGENT");
+        return;
       }
+      prefillAgentComposer(prompt);
     },
     openModal: (options) => {
       if (typeof document === "undefined") return false;

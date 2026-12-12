@@ -4437,3 +4437,97 @@ test("Phase C.3: declarative activationEvents park plugins in dormant and activa
   assert.strictEqual(host.getPlugin("ext.post-fire")?.state, "active");
   assert.ok(activations.includes("ext.post-fire"));
 });
+
+test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quarantines disposed contexts", async () => {
+  const snap = createMockSnapshot();
+  const openedPrompts: string[] = [];
+  const env: PluginHostEnvironment = {
+    ...createMockEnvironment(snap),
+    openAgentWithPrompt: (prompt: string) => {
+      openedPrompts.push(prompt);
+    },
+  };
+  const host = new KeystavePluginHost(env);
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
+
+  const rightEntry = host.slots.map("rightDrawer.tab").get("risk-radar");
+  assert.ok(rightEntry, "Risk radar right drawer tab must be registered");
+
+  let renderedHtml = "";
+  let askClickHandler: ((e: { stopPropagation: () => void }) => void) | null = null;
+  const mockContainer = {
+    dataset: {} as Record<string, string>,
+    set innerHTML(val: string) {
+      renderedHtml = val;
+    },
+    get innerHTML() {
+      return renderedHtml;
+    },
+    querySelector: () => null,
+    querySelectorAll(sel: string) {
+      if (sel === "[data-audit-ask-ai]") {
+        return [
+          {
+            dataset: { auditAskAi: "node-alpha" },
+            addEventListener(_ev: string, fn: (e: { stopPropagation: () => void }) => void) {
+              askClickHandler = fn;
+            },
+          },
+        ];
+      }
+      return [];
+    },
+  } as unknown as HTMLElement;
+
+  rightEntry.ext.renderView!(mockContainer, snap, "en");
+  assert.ok(renderedHtml.includes("Ask Agent"), "English Risk Radar CTA must read Ask Agent");
+  assert.ok(askClickHandler, "Risk Radar must wire click handler on [data-audit-ask-ai]");
+
+  let stopped = false;
+  (askClickHandler as (e: { stopPropagation: () => void }) => void)({
+    stopPropagation: () => {
+      stopped = true;
+    },
+  });
+  assert.strictEqual(stopped, true);
+  assert.deepStrictEqual(openedPrompts, ["/risk #node-alpha"]);
+
+  // Disposed-context quarantine blocks late calls to ctx.agent.openAgentWithPrompt
+  let capturedAgent: { openAgentWithPrompt(prompt: string): void } | null = null;
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.agent-bridge-quarantine",
+        name: "Agent Bridge Quarantine Test",
+        version: "1.0.0",
+        description: "Verifies AgentBridge quarantine after deactivation",
+        slots: [],
+      },
+      activate(ctx) {
+        capturedAgent = ctx.agent;
+      },
+    }),
+    { forceEnable: true },
+  );
+
+  assert.ok(capturedAgent);
+  (capturedAgent as { openAgentWithPrompt(prompt: string): void }).openAgentWithPrompt("/active");
+  assert.deepStrictEqual(openedPrompts, ["/risk #node-alpha", "/active"]);
+
+  await host.setPluginEnabled("ext.agent-bridge-quarantine", false);
+  assert.throws(
+    () => {
+      (capturedAgent as { openAgentWithPrompt(prompt: string): void }).openAgentWithPrompt(
+        "/zombie",
+      );
+    },
+    /\[Context Disposed\].*agent\.openAgentWithPrompt/,
+    "Disposed plugin context must throw [Context Disposed] for agent.openAgentWithPrompt",
+  );
+  assert.deepStrictEqual(
+    openedPrompts,
+    ["/risk #node-alpha", "/active"],
+    "Disposed plugin context must not invoke env.openAgentWithPrompt",
+  );
+});
+

@@ -5,6 +5,7 @@ import {
   type ZoomDampingSpringState,
 } from "../../cameraRig3d.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
+import { getEntityAvatarStoreVersion } from "../sidebar/entityAvatarStore.ts";
 import { hasActiveCausalWave } from "./causalWave.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
@@ -15,7 +16,7 @@ import {
   isThemeCrossDissolveActive,
   sharedCanvasTransitionPass,
 } from "./gl/transitionPass.ts";
-import { CanvasIdleFrameController } from "./idleThrottle.ts";
+import { CanvasIdleFrameController, subscribeCanvasWake } from "./idleThrottle.ts";
 import { syncCanvasHoverTooltip } from "./interaction/pointerHover.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { hasActiveNodeTemporalTransitions } from "./nodeTemporal.ts";
@@ -75,6 +76,9 @@ export function startCanvasFrameLoop(
 ) {
   let animTick = 0;
   let lastFrameTimeMs = 0;
+  let rafId: number | null = null;
+  let inRenderFrame = false;
+  let wokenDuringFrame = false;
   const idleController = new CanvasIdleFrameController();
   observeCanvasBoundingRect(canvas);
 
@@ -91,6 +95,7 @@ export function startCanvasFrameLoop(
       snap?.scrubber_timestamp ?? "",
       snap?.highlighted_entity ?? "",
       snap?.active_file_path ?? "",
+      getEntityAvatarStoreVersion(),
       wb.activeViewMode,
       wb.activeViewPreset,
       wb.activeLayoutAlgo,
@@ -117,83 +122,120 @@ export function startCanvasFrameLoop(
     ].join("|");
   }
 
+  const scheduleNextFrame = () => {
+    if (inRenderFrame) {
+      wokenDuringFrame = true;
+      return;
+    }
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(renderFrame);
+  };
+
+  const finishFrame = (keepRunning: boolean) => {
+    inRenderFrame = false;
+    if (keepRunning || wokenDuringFrame) {
+      wokenDuringFrame = false;
+      scheduleNextFrame();
+    }
+  };
+
+  subscribeCanvasWake(() => {
+    scheduleNextFrame();
+  });
+
   function renderFrame(nowMs = performance.now()) {
-    if (
-      wb.systemTrayUiState.runtimeMode === "headless_mcp" ||
-      wb.activeCanvasViewId !== "builtin"
-    ) {
+    rafId = null;
+    inRenderFrame = true;
+    wokenDuringFrame = false;
+    let keepRunning = false;
+    try {
+      if (
+        wb.systemTrayUiState.runtimeMode === "headless_mcp" ||
+        wb.activeCanvasViewId !== "builtin"
+      ) {
+        lastFrameTimeMs = 0;
+        return;
+      }
+      const dt =
+        lastFrameTimeMs > 0
+          ? Math.max(0.004, Math.min(0.033, (nowMs - lastFrameTimeMs) * 0.001))
+          : 1 / 60;
       lastFrameTimeMs = nowMs;
-      requestAnimationFrame(renderFrame);
-      return;
-    }
-    const dt =
-      lastFrameTimeMs > 0
-        ? Math.max(0.004, Math.min(0.033, (nowMs - lastFrameTimeMs) * 0.001))
-        : 1 / 60;
-    lastFrameTimeMs = nowMs;
 
-    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    const rect = getCachedCanvasBoundingRect(canvas);
-    const isHiddenOrCollapsed =
-      (typeof document !== "undefined" && document.hidden) ||
-      rect.width < 2 ||
-      rect.height < 2;
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      const rect = getCachedCanvasBoundingRect(canvas);
+      const isHiddenOrCollapsed =
+        (typeof document !== "undefined" && document.hidden) ||
+        rect.width < 2 ||
+        rect.height < 2;
 
-    const panPending =
-      Math.abs(wb.targetPanX - wb.panX) > 0.05 ||
-      Math.abs(wb.targetPanY - wb.panY) > 0.05 ||
-      Math.abs(wb.panVelX) > 0.05 ||
-      Math.abs(wb.panVelY) > 0.05;
-    const zoomPending =
-      Math.abs(wb.targetZoom - wb.zoom) > 1e-4 || Math.abs(wb.logZoomVelocity) > 1e-4;
-    const orbitPending =
-      Math.abs(wb.targetCameraYaw - wb.cameraYaw) > 1e-4 ||
-      Math.abs(wb.targetCameraPitch - wb.cameraPitch) > 1e-4;
-    const volTargetCheck = isVolumetric3DSceneActive() ? 1.0 : 0.0;
-    const volPending =
-      Math.abs(volTargetCheck - wb.volumetric3DMix) > 1e-4 ||
-      Math.abs(wb.targetSandboxLookAtZ - wb.activeSandboxLookAtZ) > 1e-4 ||
-      Math.abs(wb.targetSandboxSceneReach3D - wb.activeSandboxSceneReach3D) > 0.5;
-    const isAnyDragActive =
-      pointer.isDragging ||
-      pointer.isOrbitDragging ||
-      Boolean(pointer.draggingNode) ||
-      Boolean(pointer.draggingTerritory) ||
-      Boolean(pointer.draggingSwimlane);
-    const waveNowSec = nowMs * 0.001;
-    const perfProfilerActive = isFrameProfilerEnabled();
+      const panPending =
+        Math.abs(wb.targetPanX - wb.panX) > 0.05 ||
+        Math.abs(wb.targetPanY - wb.panY) > 0.05 ||
+        Math.abs(wb.panVelX) > 0.05 ||
+        Math.abs(wb.panVelY) > 0.05;
+      const zoomPending =
+        Math.abs(wb.targetZoom - wb.zoom) > 1e-4 || Math.abs(wb.logZoomVelocity) > 1e-4;
+      const orbitPending =
+        Math.abs(wb.targetCameraYaw - wb.cameraYaw) > 1e-4 ||
+        Math.abs(wb.targetCameraPitch - wb.cameraPitch) > 1e-4;
+      const volTargetCheck = isVolumetric3DSceneActive() ? 1.0 : 0.0;
+      const volPending =
+        Math.abs(volTargetCheck - wb.volumetric3DMix) > 1e-4 ||
+        Math.abs(wb.targetSandboxLookAtZ - wb.activeSandboxLookAtZ) > 1e-4 ||
+        Math.abs(wb.targetSandboxSceneReach3D - wb.activeSandboxSceneReach3D) > 0.5;
+      const isAnyDragActive =
+        pointer.isDragging ||
+        pointer.isOrbitDragging ||
+        Boolean(pointer.draggingNode) ||
+        Boolean(pointer.draggingTerritory) ||
+        Boolean(pointer.draggingSwimlane);
+      const waveNowSec = nowMs * 0.001;
+      const perfProfilerActive = isFrameProfilerEnabled();
 
-    const isInteractingOrAnimating =
-      isAnyDragActive ||
-      panPending ||
-      zoomPending ||
-      orbitPending ||
-      volPending ||
-      wb.cameraMotionEnergy > 0 ||
-      wb.hasPendingLayoutLerp ||
-      wb.cameraTimelineLeadSec > 0 ||
-      wb.viewDimTransitionState.isTransitioning ||
-      wb.timelinePlaying ||
-      wb.pendingScrubberTimestamp !== undefined ||
-      hasActiveCausalWave(waveNowSec) ||
-      hasActiveNodeTemporalTransitions(wb.nodeTemporalStateMap);
+      const isInteractingOrAnimating =
+        isAnyDragActive ||
+        panPending ||
+        zoomPending ||
+        orbitPending ||
+        volPending ||
+        wb.cameraMotionEnergy > 0 ||
+        wb.hasPendingLayoutLerp ||
+        wb.cameraTimelineLeadSec > 0 ||
+        wb.viewDimTransitionState.isTransitioning ||
+        wb.themeTransitionMix < 0.999 ||
+        wb.drawerTransitionHoldUntilMs > nowMs ||
+        wb.timelinePlaying ||
+        wb.pendingScrubberTimestamp !== undefined ||
+        hasActiveCausalWave(waveNowSec) ||
+        hasActiveNodeTemporalTransitions(wb.nodeTemporalStateMap);
 
-    const elapsedAnimDt = idleController.getElapsedSinceLastRenderSec(nowMs, dt);
-    const cadence = idleController.evaluate({
-      nowMs,
-      stateDigest: buildCanvasIdleStateDigest(rect.width, rect.height, dpr),
-      isHiddenOrCollapsed,
-      isInteractingOrAnimating,
-      forceFullRate: perfProfilerActive,
-    });
-    if (!cadence.shouldRender) {
-      requestAnimationFrame(renderFrame);
-      return;
-    }
+      const hasAmbientAnimation =
+        pointer.isPointerOnCanvas &&
+        (wb.hoveredNodeId !== null ||
+          wb.hoveredEdgeBundleKey !== null ||
+          wb.hoveredTerritoryHeaderId !== null);
 
-    // Advance animTick by real elapsed wall time (<=120ms) so liquid pulses stay true-speed at 15fps ambient
-    animTick += cadence.mode === "ambient" ? elapsedAnimDt : dt;
-    beginFrame(nowMs);
+      const elapsedAnimDt = idleController.getElapsedSinceLastRenderSec(nowMs, dt);
+      const cadence = idleController.evaluate({
+        nowMs,
+        stateDigest: buildCanvasIdleStateDigest(rect.width, rect.height, dpr),
+        isHiddenOrCollapsed,
+        isInteractingOrAnimating,
+        hasAmbientAnimation,
+        forceFullRate: perfProfilerActive,
+      });
+      if (!cadence.shouldRender) {
+        if (!cadence.shouldScheduleNextFrame) {
+          lastFrameTimeMs = 0;
+        }
+        keepRunning = cadence.shouldScheduleNextFrame;
+        return;
+      }
+
+      // Advance animTick by real elapsed wall time (<=120ms) so liquid pulses stay true-speed at 15fps ambient
+      animTick += cadence.mode === "ambient" ? elapsedAnimDt : dt;
+      beginFrame(nowMs);
 
     const glRuntime = getActiveCanvasGlRuntime();
     if (glRuntime) {
@@ -575,13 +617,17 @@ export function startCanvasFrameLoop(
     } else {
       renderModeLayerToCtx(ctx!, wb.activeViewMode, wb.panX, wb.panY, wb.zoom, wb.activeSandboxCameraRig);
     }
-    if (pointer.isPointerOnCanvas && (wb.hoveredNodeId !== null || wb.hoveredCardTooltipKey !== null)) {
-      syncCanvasHoverTooltip(canvas!, pointer, rect);
+      if (pointer.isPointerOnCanvas && (wb.hoveredNodeId !== null || wb.hoveredCardTooltipKey !== null)) {
+        syncCanvasHoverTooltip(canvas!, pointer, rect);
+      }
+      endFrame();
+      tickPerfHudIfMounted(nowMs);
+      keepRunning =
+        cadence.shouldScheduleNextFrame || wb.hasPendingLayoutLerp || frameTheme.mix < 0.999;
+    } finally {
+      finishFrame(keepRunning);
     }
-    endFrame();
-    tickPerfHudIfMounted(nowMs);
-    requestAnimationFrame(renderFrame);
   }
 
-  requestAnimationFrame(renderFrame);
+  scheduleNextFrame();
 }

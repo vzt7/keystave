@@ -1,4 +1,5 @@
 // Left sidebar: tab panels, width, pinned/hover state and ribbon interactions.
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { hideSidebarHoverTooltip } from "../core/dom.ts";
 import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_STORAGE_KEY } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
@@ -155,8 +156,9 @@ export function loadSidebarStateFromStorage() {
 export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
   const prevTab = wb.activeSidebarTab;
   wb.activeSidebarTab = tab;
-  if (tab !== "entities") {
+  if (tab !== "entities" && wb.hoveredEntityName !== null) {
     wb.hoveredEntityName = null;
+    wakeCanvasFrameLoop();
   }
   const sidebarEl = document.getElementById("ks-sidebar");
   if (sidebarEl) {
@@ -224,7 +226,10 @@ export function setSidebarHoverState(hovered: boolean) {
     workspaceEl.setAttribute("data-sidebar-hover", hovered ? "true" : "false");
   }
   if (!hovered) {
-    wb.hoveredEntityName = null;
+    if (wb.hoveredEntityName !== null) {
+      wb.hoveredEntityName = null;
+      wakeCanvasFrameLoop();
+    }
     hideSidebarHoverTooltip();
   }
 }

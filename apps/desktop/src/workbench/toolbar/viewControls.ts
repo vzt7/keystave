@@ -51,6 +51,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
     wb.SNAP.active_theme_id = themeId;
     hudStore.getState().patchSnapshot({ active_theme_id: themeId });
   }
+  wakeCanvasFrameLoop();
   saveCanvasViewportStateToStorage();
   if (typeof document !== "undefined") {
     const graphPane = document.getElementById("ks-graph-pane");

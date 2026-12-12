@@ -1,5 +1,6 @@
 // Lightweight per-frame phase profiler with a 600-frame typed-array ring buffer.
 // Off by default; when disabled, every entry point is an inline boolean check and a no-op.
+import { wakeCanvasFrameLoop } from "../idleThrottle.ts";
 
 export type FramePerfPhase =
   | "prepare"
@@ -125,6 +126,7 @@ export function setFrameProfilerEnabled(enabled: boolean): void {
   lastFrameBeginMs = 0;
   if (enabled) {
     ensureLongTaskObserver();
+    wakeCanvasFrameLoop();
   }
 }
 

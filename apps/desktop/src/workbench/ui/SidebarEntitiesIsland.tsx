@@ -11,6 +11,7 @@ import {
 } from "../../entityAvatar.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { prewarmSingleEntityAvatar } from "../canvas/entityAvatarBitmapCache.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import {
   hideSidebarHoverTooltip,
@@ -84,7 +85,10 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
 
   useEffect(() => {
     return () => {
-      wb.hoveredEntityName = null;
+      if (wb.hoveredEntityName !== null) {
+        wb.hoveredEntityName = null;
+        wakeCanvasFrameLoop();
+      }
     };
   }, []);
 
@@ -150,7 +154,10 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
 
   const handleToggleEntity = (name: string) => {
     hideSidebarHoverTooltip();
-    wb.hoveredEntityName = null;
+    if (wb.hoveredEntityName !== null) {
+      wb.hoveredEntityName = null;
+      wakeCanvasFrameLoop();
+    }
     const next = highlightedEntity === name ? null : name;
     setOptimisticHighlightedEntity(next);
     void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
@@ -164,14 +171,20 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
   const handleOpenAvatarPicker = (ev: React.MouseEvent, name: string) => {
     ev.stopPropagation();
     hideSidebarHoverTooltip();
-    wb.hoveredEntityName = null;
+    if (wb.hoveredEntityName !== null) {
+      wb.hoveredEntityName = null;
+      wakeCanvasFrameLoop();
+    }
     dialogStore.getState().openEntityAvatarPicker(name, snap?.active_project_id ?? "");
   };
 
   const handleClearEntityFilter = (ev: React.MouseEvent<HTMLButtonElement>) => {
     ev.stopPropagation();
     hideSidebarHoverTooltip();
-    wb.hoveredEntityName = null;
+    if (wb.hoveredEntityName !== null) {
+      wb.hoveredEntityName = null;
+      wakeCanvasFrameLoop();
+    }
     setOptimisticHighlightedEntity(null);
     void callIpc("highlight_entity_thread", { entity_name: null });
     showToast("All Entities", "ENTITY");
@@ -294,10 +307,16 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
                 onScroll={() => {
                   markSidebarScrolling();
                   closeTreeContextMenu();
-                  wb.hoveredEntityName = null;
+                  if (wb.hoveredEntityName !== null) {
+                    wb.hoveredEntityName = null;
+                    wakeCanvasFrameLoop();
+                  }
                 }}
                 onMouseLeave={() => {
-                  wb.hoveredEntityName = null;
+                  if (wb.hoveredEntityName !== null) {
+                    wb.hoveredEntityName = null;
+                    wakeCanvasFrameLoop();
+                  }
                 }}
               >
                 {entityNames.map((name) => {
@@ -335,6 +354,7 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
                       onMouseEnter={(ev) => {
                         if (wb.activeStageMode === "canvas") {
                           wb.hoveredEntityName = name;
+                          wakeCanvasFrameLoop();
                           prewarmSingleEntityAvatar(snap?.active_project_id, name);
                         }
                         showSidebarHoverTooltip(ev.currentTarget, {
@@ -349,6 +369,7 @@ export function SidebarEntitiesIsland({ container, pillContainer }: SidebarEntit
                       onMouseLeave={() => {
                         if (wb.hoveredEntityName === name) {
                           wb.hoveredEntityName = null;
+                          wakeCanvasFrameLoop();
                         }
                         hideSidebarHoverTooltip();
                       }}

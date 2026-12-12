@@ -1,6 +1,7 @@
 // Right drawer shell: open/close/hover state, toggle button, persisted state, stage mode
 // and drawer view switching.
 import type { RightPanelView } from "../agent/agentTypes.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
@@ -150,6 +151,7 @@ export function applyRightDrawerState(
   if (prevDrawerState !== wb.canvasDrawerState && wb.activeStageMode === "canvas") {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     wb.drawerTransitionHoldUntilMs = Math.max(wb.drawerTransitionHoldUntilMs, now + 260);
+    wakeCanvasFrameLoop(now);
   }
   if (typeof document !== "undefined") {
     const editorPane = document.getElementById("ks-editor-pane");
@@ -196,8 +198,11 @@ export function expandRightDrawer(options: RightDrawerExpandOptions = {}): Right
     setStageMode("canvas");
   }
   if (wb.activeStageMode === "canvas" || options.mode) {
-    return applyRightDrawerState("expand_from_other", options.persist ?? true, options.mode);
+    const state = applyRightDrawerState("expand_from_other", options.persist ?? true, options.mode);
+    wakeCanvasFrameLoop();
+    return state;
   }
+  wakeCanvasFrameLoop();
   return wb.rightDrawerState;
 }
 
@@ -216,6 +221,7 @@ export function closeRightDrawer(
   if (prevOpen && !nextState.isOpen) {
     wb.pluginHost?.notifyTabLifecycle("rightDrawer.tab", wb.rightPanelView, "close");
   }
+  wakeCanvasFrameLoop();
   return nextState;
 }
 
@@ -280,6 +286,7 @@ export function setStageMode(mode: "canvas" | "preview") {
   }
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
+  wakeCanvasFrameLoop();
 
   if (typeof requestAnimationFrame === "function") {
     if (mode === "preview") {

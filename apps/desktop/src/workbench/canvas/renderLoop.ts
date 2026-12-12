@@ -64,10 +64,17 @@ export function startDioramaAndBoardLoop() {
   const wakeOnInput = () => wakeCanvasFrameLoop();
   canvas.addEventListener("pointermove", wakeOnInput, { passive: true });
   canvas.addEventListener("pointerdown", wakeOnInput, { passive: true });
+  canvas.addEventListener("pointerleave", wakeOnInput, { passive: true });
   canvas.addEventListener("wheel", wakeOnInput, { passive: true });
   if (typeof window !== "undefined") {
     window.addEventListener("keydown", wakeOnInput, { passive: true });
     window.addEventListener("resize", wakeOnInput, { passive: true });
+    window.addEventListener("focus", wakeOnInput, { passive: true });
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) wakeCanvasFrameLoop();
+    });
   }
   wireCanvasMouseDown(canvas, syncCanvasCursor, pointer);
   wireCanvasMouseMove(canvas, syncCanvasCursor, pointer);

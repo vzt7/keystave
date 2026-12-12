@@ -1,14 +1,14 @@
 // Adaptive idle frame-rate controller for the spatial canvas loop (Phase 3).
 //
 // Keeps the canvas locked at full 60fps during any camera motion, drag, hover, transition, timeline
-// playback, causal ripple wave, or within 1.2s of user activity/state changes. Once completely settled,
-// gracefully drops to a calm ~15fps ambient cadence (cutting GPU/battery load ~75% while preserving
-// real-time liquid-fiber pulse motion), and suspends GPU work completely when hidden or collapsed.
+// playback, causal ripple wave, or within 1.2s of user activity/state changes. Once settled, runs
+// calm ~15fps ambient frames only while hovering an item with flowing pulses; otherwise stops the
+// requestAnimationFrame loop completely (`idle` / `hidden`, 0% CPU/GPU) and wakes at 0ms latency.
 
 export const IDLE_SETTLE_GRACE_MS = 1200;
 export const IDLE_AMBIENT_INTERVAL_MS = 66;
 
-export type CanvasCadenceMode = "active" | "ambient" | "hidden";
+export type CanvasCadenceMode = "active" | "ambient" | "idle" | "hidden";
 
 export interface CanvasFrameCadenceInput {
   nowMs: number;
@@ -18,25 +18,43 @@ export interface CanvasFrameCadenceInput {
   isHiddenOrCollapsed: boolean;
   isInteractingOrAnimating: boolean;
   stateDigestChanged: boolean;
+  hasAmbientAnimation?: boolean;
   forceFullRate?: boolean;
 }
 
 export interface CanvasFrameCadenceDecision {
   shouldRender: boolean;
+  shouldScheduleNextFrame: boolean;
   mode: CanvasCadenceMode;
   nextActivityMs: number;
 }
 
 let globalLastWakeMs = 0;
+const wakeListeners = new Set<(nowMs: number) => void>();
 
 function defaultNowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+/** Subscribes to `wakeCanvasFrameLoop()` notifications (returns an unsubscribe callback). */
+export function subscribeCanvasWake(listener: (nowMs: number) => void): () => void {
+  wakeListeners.add(listener);
+  return () => {
+    wakeListeners.delete(listener);
+  };
 }
 
 /** Wakes the canvas frame loop back to full 60fps on the next rAF tick (zero-latency). */
 export function wakeCanvasFrameLoop(nowMs = defaultNowMs()): void {
   if (nowMs > globalLastWakeMs) {
     globalLastWakeMs = nowMs;
+  }
+  for (const listener of wakeListeners) {
+    try {
+      listener(nowMs);
+    } catch {
+      // Ignore wake listener errors
+    }
   }
 }
 
@@ -46,6 +64,7 @@ export function getGlobalCanvasWakeMs(): number {
 
 export function resetGlobalCanvasWakeForTest(): void {
   globalLastWakeMs = 0;
+  wakeListeners.clear();
 }
 
 /** Pure cadence decision function used by `CanvasIdleFrameController` and unit tests. */
@@ -60,6 +79,7 @@ export function evaluateCanvasFrameCadence(
     isHiddenOrCollapsed,
     isInteractingOrAnimating,
     stateDigestChanged,
+    hasAmbientAnimation = false,
     forceFullRate = false,
   } = input;
 
@@ -68,6 +88,7 @@ export function evaluateCanvasFrameCadence(
   if (isHiddenOrCollapsed) {
     return {
       shouldRender: false,
+      shouldScheduleNextFrame: false,
       mode: "hidden",
       nextActivityMs: effectiveActivityMs,
     };
@@ -76,6 +97,7 @@ export function evaluateCanvasFrameCadence(
   if (!hasRenderedFirstFrame || forceFullRate || isInteractingOrAnimating || stateDigestChanged) {
     return {
       shouldRender: true,
+      shouldScheduleNextFrame: true,
       mode: "active",
       nextActivityMs: nowMs,
     };
@@ -84,7 +106,17 @@ export function evaluateCanvasFrameCadence(
   if (nowMs - effectiveActivityMs < IDLE_SETTLE_GRACE_MS) {
     return {
       shouldRender: true,
+      shouldScheduleNextFrame: true,
       mode: "active",
+      nextActivityMs: effectiveActivityMs,
+    };
+  }
+
+  if (!hasAmbientAnimation) {
+    return {
+      shouldRender: false,
+      shouldScheduleNextFrame: false,
+      mode: "idle",
       nextActivityMs: effectiveActivityMs,
     };
   }
@@ -93,6 +125,7 @@ export function evaluateCanvasFrameCadence(
   if (elapsedSinceRender >= IDLE_AMBIENT_INTERVAL_MS) {
     return {
       shouldRender: true,
+      shouldScheduleNextFrame: true,
       mode: "ambient",
       nextActivityMs: effectiveActivityMs,
     };
@@ -100,6 +133,7 @@ export function evaluateCanvasFrameCadence(
 
   return {
     shouldRender: false,
+    shouldScheduleNextFrame: true,
     mode: "ambient",
     nextActivityMs: effectiveActivityMs,
   };
@@ -140,6 +174,7 @@ export class CanvasIdleFrameController {
     stateDigest: string;
     isHiddenOrCollapsed: boolean;
     isInteractingOrAnimating: boolean;
+    hasAmbientAnimation?: boolean;
     forceFullRate?: boolean;
   }): CanvasFrameCadenceDecision {
     const mergedActivityMs = Math.max(this.lastActivityMs, globalLastWakeMs);
@@ -152,6 +187,7 @@ export class CanvasIdleFrameController {
       isHiddenOrCollapsed: params.isHiddenOrCollapsed,
       isInteractingOrAnimating: params.isInteractingOrAnimating,
       stateDigestChanged,
+      hasAmbientAnimation: params.hasAmbientAnimation,
       forceFullRate: params.forceFullRate,
     });
 

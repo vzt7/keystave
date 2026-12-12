@@ -31,6 +31,7 @@ import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm
 import { NODE_CLASS_COLORS, statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { resolveEdgeRelationStyle } from "../canvas/edgeStyling.ts";
 import { clearRenderedCanvasHitBoxes } from "../canvas/frameLoop.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, hideCanvasHoverTooltip, showToast } from "../core/dom.ts";
@@ -310,6 +311,9 @@ export function notifyCanvasViewHostChange(options?: { skipGraphHash?: boolean }
     isNotifying ||
     activeChangeListeners.size === 0
   ) {
+    if (wb.activeCanvasViewId === "builtin") {
+      wakeCanvasFrameLoop();
+    }
     return;
   }
 
@@ -677,6 +681,7 @@ export function activateBuiltinCanvasView(
   syncCanvasViewDomVisibility("builtin", false);
   syncToolbarIfDocument();
   scheduleInactiveViewDimensionPrewarm();
+  wakeCanvasFrameLoop();
 }
 
 export function activateCanvasView(
@@ -914,6 +919,7 @@ export function resetCanvasViewHostForTest(): void {
   wb.lastRestoredCanvasViewProjectId = null;
   wb.persistedProjectCanvasViewMap.clear();
   setActiveCanvasViewHandle(null);
+  wakeCanvasFrameLoop();
 }
 
 installWorkbenchHooks({ syncCanvasViewState: notifyCanvasViewHostChange });

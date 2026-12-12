@@ -11,6 +11,7 @@ import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import { computeProjectSpatialLayout, computeTargetNodeOffsetInTerritory } from "../layout/projectLayout.ts";
 import { isNodeKnownAsOf } from "./asOfTime.ts";
 import { getCustomNodePosKey } from "./customPositions.ts";
+import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { collectCustom3DNodePositions, measureLayoutSceneReach3D } from "./sandboxProjection.ts";
 
 export interface WorldBoundsBox {
@@ -113,6 +114,13 @@ function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanv
   wb.canvasRectNeedsSync = false;
   const r = readCanvasBoundsRect(canvas);
   if (!r) return;
+  const changed =
+    cachedCanvasRect.left !== r.left ||
+    cachedCanvasRect.top !== r.top ||
+    cachedCanvasRect.right !== r.right ||
+    cachedCanvasRect.bottom !== r.bottom ||
+    cachedCanvasRect.width !== r.width ||
+    cachedCanvasRect.height !== r.height;
   cachedCanvasRect.left = r.left;
   cachedCanvasRect.top = r.top;
   cachedCanvasRect.right = r.right;
@@ -127,6 +135,9 @@ function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanv
       cachedStageWidth = sr.width;
     }
   }
+  if (changed) {
+    wakeCanvasFrameLoop();
+  }
 }
 
 /**
@@ -136,6 +147,7 @@ function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanv
  */
 export function refreshCachedCanvasRectNow(): void {
   refreshCachedCanvasRect(observedCanvasEl);
+  wakeCanvasFrameLoop();
 }
 
 /**
@@ -151,6 +163,7 @@ export function notifyCanvasDrawerTransitionStart(durationMs = 260): void {
   if (cachedStageWidth <= 0 && observedCanvasEl) {
     refreshCachedCanvasRect(observedCanvasEl);
   }
+  wakeCanvasFrameLoop(now);
 }
 
 function bindEditorPaneTransitionEndListener(): void {
@@ -163,6 +176,7 @@ function bindEditorPaneTransitionEndListener(): void {
     if (!prop || prop === "width" || prop === "flex-basis") {
       wb.drawerTransitionHoldUntilMs = 0;
       refreshCachedCanvasRect(observedCanvasEl);
+      wakeCanvasFrameLoop();
     }
   });
 }
@@ -209,6 +223,7 @@ export function observeCanvasBoundingRect(canvas: HTMLCanvasElement): void {
       () => {
         wb.drawerTransitionHoldUntilMs = 0;
         refreshCachedCanvasRect(observedCanvasEl);
+        wakeCanvasFrameLoop();
       },
       { passive: true },
     );

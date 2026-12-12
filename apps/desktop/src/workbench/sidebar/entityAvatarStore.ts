@@ -7,6 +7,7 @@ import {
   normalizeEntityAvatarSelection,
   normalizeEntitySeed,
 } from "../../entityAvatar.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 
 export const ENTITY_AVATAR_STORAGE_KEY = "keystave_entity_avatars_v1";
 const DEFAULT_PROJECT_BUCKET = "__default__";
@@ -138,6 +139,7 @@ export function setEntityAvatarSelection(
 
   entityAvatarStore.setState((prev) => ({ byProject: nextAll, version: prev.version + 1 }));
   persistEntityAvatars(nextAll, storage);
+  wakeCanvasFrameLoop();
   return effective;
 }
 

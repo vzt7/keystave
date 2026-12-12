@@ -105,6 +105,7 @@ import {
   IDLE_AMBIENT_INTERVAL_MS,
   IDLE_SETTLE_GRACE_MS,
   resetGlobalCanvasWakeForTest,
+  subscribeCanvasWake,
   wakeCanvasFrameLoop,
 } from "./idleThrottle.ts";
 import {
@@ -4369,6 +4370,7 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
     let drawOpCount = 0;
 
     try {
+      resetGlobalCanvasWakeForTest();
       (globalThis as any).ResizeObserver = undefined;
       (globalThis as any).requestAnimationFrame = (cb: (nowMs?: number) => void) => {
         scheduledRaf = cb;
@@ -4417,24 +4419,30 @@ describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routi
       ) as unknown as CanvasRenderingContext2D;
 
       startCanvasFrameLoop(canvas, ctx, { hoveredNodeId: null } as any);
-      assert.ok(scheduledRaf, "frame loop schedules rAF");
-      for (const t of [16, 32, 48]) {
-        const next = scheduledRaf!;
-        scheduledRaf = null;
-        next(t);
-      }
+      const first = scheduledRaf as ((nowMs?: number) => void) | null;
+      assert.ok(first, "frame loop schedules rAF");
+      scheduledRaf = null;
+      first(16);
+      assert.equal(
+        scheduledRaf,
+        null,
+        "suspended built-in loop stops scheduling rAF while non-builtin view is active",
+      );
 
       assert.equal(drawOpCount, 0, "suspended built-in loop performs 0 draw ops");
       assert.equal(wb.renderedNodeHitBoxes.length, 0, "suspended loop emits 0 hit boxes");
       assert.equal(prewarmInactiveViewDimension(), null, "inactive view prewarm skips when suspended");
 
-      // Returning to built-in keeps the user's exact viewport without any refit
+      // Returning to built-in wakes rAF and keeps the user's exact viewport without any refit
       wb.activeCanvasViewId = "builtin";
+      wakeCanvasFrameLoop(32);
+      assert.ok(scheduledRaf, "waking on return to built-in view reschedules rAF");
       assert.equal(wb.panX, -210);
       assert.equal(wb.panY, 145);
       assert.equal(wb.zoom, 1.35);
       assert.ok(prewarmInactiveViewDimension() !== null);
     } finally {
+      resetGlobalCanvasWakeForTest();
       setHeadlessTestSnapshot(null);
       wb.renderedNodeHitBoxes.length = 0;
       wb.activeCanvasViewId = prevViewId;
@@ -4919,22 +4927,26 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
     assert.ok((restored.statusFlash ?? 0) > 0.7);
   });
 
-  it("throttles idle canvas frames to calm ambient cadence, suspends when hidden, and wakes at 0ms latency", () => {
+  it("stops idle/hidden rAF completely, runs ambient only on hover pulse, and wakes at 0ms latency", () => {
     resetGlobalCanvasWakeForTest();
+    let wakeCalls = 0;
+    const unsubscribe = subscribeCanvasWake(() => {
+      wakeCalls += 1;
+    });
     try {
       // Pure cadence check
-      assert.equal(
-        evaluateCanvasFrameCadence({
-          nowMs: 100,
-          lastActivityMs: 0,
-          lastRenderedMs: 0,
-          hasRenderedFirstFrame: false,
-          isHiddenOrCollapsed: true,
-          isInteractingOrAnimating: true,
-          stateDigestChanged: true,
-        }).mode,
-        "hidden",
-      );
+      const hiddenDecision = evaluateCanvasFrameCadence({
+        nowMs: 100,
+        lastActivityMs: 0,
+        lastRenderedMs: 0,
+        hasRenderedFirstFrame: false,
+        isHiddenOrCollapsed: true,
+        isInteractingOrAnimating: true,
+        stateDigestChanged: true,
+      });
+      assert.equal(hiddenDecision.mode, "hidden");
+      assert.equal(hiddenDecision.shouldRender, false);
+      assert.equal(hiddenDecision.shouldScheduleNextFrame, false);
 
       const ctrl = new CanvasIdleFrameController();
       // Frame 0 always renders actively
@@ -4945,6 +4957,7 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
         isInteractingOrAnimating: false,
       });
       assert.equal(f0.shouldRender, true);
+      assert.equal(f0.shouldScheduleNextFrame, true);
       assert.equal(f0.mode, "active");
 
       // Within settle grace period -> active 60fps
@@ -4955,27 +4968,44 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
         isInteractingOrAnimating: false,
       });
       assert.equal(f1.shouldRender, true);
+      assert.equal(f1.shouldScheduleNextFrame, true);
       assert.equal(f1.mode, "active");
 
-      // Past settle grace period -> ambient cadence skips intermediate 16ms ticks
+      // Past settle grace period with no hover pulse -> idle stops rAF completely
       const settledBase = 1000 + IDLE_SETTLE_GRACE_MS + 10;
+      const fIdle = ctrl.evaluate({
+        nowMs: settledBase,
+        stateDigest: "v1",
+        isHiddenOrCollapsed: false,
+        isInteractingOrAnimating: false,
+        hasAmbientAnimation: false,
+      });
+      assert.equal(fIdle.mode, "idle");
+      assert.equal(fIdle.shouldRender, false);
+      assert.equal(fIdle.shouldScheduleNextFrame, false);
+
+      // Past settle grace period with active hover pulse -> ambient 15fps cadence
       const fSkip = ctrl.evaluate({
         nowMs: settledBase,
         stateDigest: "v1",
         isHiddenOrCollapsed: false,
         isInteractingOrAnimating: false,
+        hasAmbientAnimation: true,
       });
       assert.equal(fSkip.mode, "ambient");
       assert.equal(fSkip.shouldRender, true, "first ambient tick after >66ms renders");
+      assert.equal(fSkip.shouldScheduleNextFrame, true);
 
       const fSkip2 = ctrl.evaluate({
         nowMs: settledBase + 16,
         stateDigest: "v1",
         isHiddenOrCollapsed: false,
         isInteractingOrAnimating: false,
+        hasAmbientAnimation: true,
       });
       assert.equal(fSkip2.mode, "ambient");
       assert.equal(fSkip2.shouldRender, false, "16ms after ambient render is skipped");
+      assert.equal(fSkip2.shouldScheduleNextFrame, true);
       assert.ok(ctrl.getSkippedFrames() >= 1);
 
       const fAmbientTick = ctrl.evaluate({
@@ -4983,12 +5013,15 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
         stateDigest: "v1",
         isHiddenOrCollapsed: false,
         isInteractingOrAnimating: false,
+        hasAmbientAnimation: true,
       });
       assert.equal(fAmbientTick.mode, "ambient");
       assert.equal(fAmbientTick.shouldRender, true, "renders once ambient interval elapses");
+      assert.equal(fAmbientTick.shouldScheduleNextFrame, true);
 
-      // Global wake snaps back to active 60fps immediately
+      // Global wake notifies subscribers and snaps back to active 60fps immediately
       wakeCanvasFrameLoop(settledBase + IDLE_AMBIENT_INTERVAL_MS + 18);
+      assert.equal(wakeCalls, 1);
       const fWake = ctrl.evaluate({
         nowMs: settledBase + IDLE_AMBIENT_INTERVAL_MS + 18,
         stateDigest: "v1",
@@ -4997,8 +5030,9 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
       });
       assert.equal(fWake.mode, "active");
       assert.equal(fWake.shouldRender, true);
+      assert.equal(fWake.shouldScheduleNextFrame, true);
 
-      // Hidden/collapsed suspends rendering completely
+      // Hidden/collapsed suspends rendering and stops scheduling rAF completely
       const fHidden = ctrl.evaluate({
         nowMs: settledBase + IDLE_AMBIENT_INTERVAL_MS + 34,
         stateDigest: "v1",
@@ -5007,7 +5041,9 @@ describe("Phase 3 architectural plinths, causal wave, status cleave, extrusion, 
       });
       assert.equal(fHidden.mode, "hidden");
       assert.equal(fHidden.shouldRender, false);
+      assert.equal(fHidden.shouldScheduleNextFrame, false);
     } finally {
+      unsubscribe();
       resetGlobalCanvasWakeForTest();
     }
   });

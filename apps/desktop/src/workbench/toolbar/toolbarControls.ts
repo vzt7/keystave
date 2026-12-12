@@ -2,6 +2,7 @@ import { setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateCanvasView, restoreCanvasViewForProject } from "../canvasView/viewHost.ts";
 import { hasCustomDraggedPositionsForActiveLayout } from "../canvas/customPositions.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
 import { toggleCanvasDocScope } from "../core/hudModels.ts";
@@ -194,6 +195,7 @@ export function wireCanvasDocScopeToggle(): void {
       wb.hoveredNodeId = null;
       wb.hoveredTerritoryId = null;
     }
+    wakeCanvasFrameLoop();
     syncWorkspaceUi();
     revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.38 });
     showToast(

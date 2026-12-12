@@ -3,6 +3,7 @@ import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
@@ -385,6 +386,7 @@ function scheduleScrubberTimestampIpc(targetDate: string | null): void {
   if (wb.SNAP) {
     wb.SNAP.scrubber_timestamp = targetDate;
   }
+  wakeCanvasFrameLoop();
   if (scrubberIpcInFlight) {
     queuedScrubberDate = targetDate;
     return;
@@ -1320,6 +1322,7 @@ export function toggleTimelinePlayback() {
   }
   if (wb.timelinePoints.length <= 1) return;
   wb.timelinePlaying = true;
+  wakeCanvasFrameLoop();
   updatePlayButtonUi();
 
   const curIdx = getCurrentScrubberIndex();

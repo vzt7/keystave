@@ -10,6 +10,7 @@ import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import { dayOf, isNodeKnownAsOf, statusAsOf } from "./asOfTime.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
+import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { resolveEntitySpotlightNodeIds } from "./nodeRenderModel.ts";
 import {
   collectDeterministicSceneWorldGeometry,
@@ -71,6 +72,7 @@ export function restoreOrFitProjectCanvasViewport(
   wb.panX = wb.targetPanX;
   wb.panY = wb.targetPanY;
   wb.zoom = wb.targetZoom;
+  wakeCanvasFrameLoop();
   return saveCanvasViewportStateToStorage(projectId);
 }
 
@@ -175,6 +177,7 @@ function applyCameraBoundsFocus(
   }
 
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
+  wakeCanvasFrameLoop();
   if (typeof document !== "undefined") {
     const zoomLabel = document.getElementById("canvas-zoom-label");
     if (zoomLabel) zoomLabel.textContent = `${Math.round(wb.targetZoom * 100)}%`;

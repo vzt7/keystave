@@ -21,6 +21,7 @@ import {
 import { resetNodeDetailStore } from "./canvas/detailCard/nodeDetailStore.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
+import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import {
   applyCanvasThemeCatalog,
   getCanvasThemeDiagnostics,
@@ -277,6 +278,7 @@ export function syncWorkspaceUi() {
   wb.pluginHost?.syncDynamicDomSlots();
   wb.pluginHost?.refreshActiveDynamicPanels();
   hooks.syncCanvasViewState();
+  wakeCanvasFrameLoop();
 }
 
 function syncAgentWorkbenchUi() {
@@ -330,4 +332,5 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
   wb.pluginHost?.emitGraphChange(data);
   hooks.syncCanvasViewState();
   scheduleInactiveViewDimensionPrewarm();
+  wakeCanvasFrameLoop();
 }

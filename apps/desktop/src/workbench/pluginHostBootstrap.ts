@@ -16,6 +16,7 @@ import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { handleCanvasViewUnregistered, syncCanvasViewsWithHost } from "./canvasView/viewHost.ts";
 import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
+import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
 import { syncCanvasSelectionState } from "./canvas/selection.ts";
 import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
@@ -398,6 +399,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         ) {
           wb.activeLayoutAlgo = wb.pendingPersistedPluginLayoutAlgo;
           wb.pendingPersistedPluginLayoutAlgo = null;
+          wakeCanvasFrameLoop();
         } else if (
           !isBuiltinLayoutAlgo(wb.activeLayoutAlgo) &&
           !wb.pluginHost.slots.map("canvas.layout").has(wb.activeLayoutAlgo)

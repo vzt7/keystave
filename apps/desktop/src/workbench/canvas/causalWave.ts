@@ -3,6 +3,7 @@
 // When the user selects or focuses a node, launches a brief multi-hop optical wave along its
 // downstream causal edges (and a soft 1-hop upstream echo) so cause-to-effect flow is felt
 // physically across sculptures and liquid-fiber wires without changing constant particle velocity (PIT-26).
+import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 
 export interface CausalWaveEdgeRef {
   source_id: string;
@@ -74,6 +75,7 @@ export function triggerCausalSelectionWave(
       strength: 0.75,
     });
     activeWaveExpiresAtSec = nowSec + CAUSAL_WAVE_NODE_DURATION_SEC;
+    wakeCanvasFrameLoop();
     return;
   }
 
@@ -160,6 +162,7 @@ export function triggerCausalSelectionWave(
   }
 
   activeWaveExpiresAtSec = maxEndSec;
+  wakeCanvasFrameLoop();
 }
 
 /** O(1) check whether a causal selection ripple is currently animating. Automatically prunes when expired. */

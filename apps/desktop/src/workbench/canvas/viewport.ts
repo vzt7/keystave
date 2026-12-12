@@ -12,6 +12,7 @@ import {
 } from "../core/types.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
+import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { liveSandboxSceneReach3D } from "./sandboxProjection.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "./viewDimension.ts";
@@ -181,6 +182,7 @@ export function applyPersistedCanvasViewportState(
     }
     syncUnifiedToolbarDropdownUi();
   }
+  wakeCanvasFrameLoop();
   return getCurrentSettledCanvasViewportState();
 }
 

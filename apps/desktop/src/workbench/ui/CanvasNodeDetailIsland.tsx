@@ -36,6 +36,7 @@ import {
   type AdaptiveInspectorDockMode,
 } from "../canvas/detailCard/nodeDetailStore.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import {
   setSingleCanvasNodeSelection,
   syncCanvasSelectionState,
@@ -498,7 +499,10 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
   const handleToggleEntityChip = (entityName: string) => {
     const clean = extractEntityNameFromToken(entityName);
     if (!clean) return;
-    wb.hoveredEntityName = null;
+    if (wb.hoveredEntityName !== null) {
+      wb.hoveredEntityName = null;
+      wakeCanvasFrameLoop();
+    }
     const next = cleanHighlightedEntity === clean ? null : clean;
     setOptimisticHighlightedEntity(next);
     void callIpc("highlight_entity_thread", { entity_name: next });

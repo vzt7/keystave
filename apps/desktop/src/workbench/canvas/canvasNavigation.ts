@@ -17,6 +17,7 @@ import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
 import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
+import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
 
 const LEGACY_JUMP_BADGE_RE = /^「(.+)」\s*(?:·\s*#[A-Za-z0-9._:-]+|\(#[A-Za-z0-9._:-]+\))$/;
@@ -90,6 +91,7 @@ export async function popJumpReturnPoint() {
   wb.targetZoom = entry.zoom;
   if (wb.activeCanvasViewId === "builtin") {
     wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
+    wakeCanvasFrameLoop();
   }
 
   if (entry.fileRelPath && wb.SNAP && entry.fileRelPath !== wb.SNAP.active_file_path) {

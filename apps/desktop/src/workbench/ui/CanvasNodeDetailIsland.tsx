@@ -7,7 +7,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { Icon } from "#components/icon";
+import { Icon, type IconName } from "#components/icon";
+import { Icons } from "../../icons.ts";
 import {
   extractEntityNameFromToken,
   normalizeEntitySeed,
@@ -234,6 +235,7 @@ function buildResolvedDetailData(
         key: chip.key,
         label: chip.ctaText?.trim() ? chip.ctaText : chip.label,
         accentHex: chip.accentHex,
+        icon: chip.icon,
         tooltip: chip.ctaText?.trim() && chip.ctaText !== chip.label ? chip.label : undefined,
         onActivate: () => chip.onClick(node),
       })),
@@ -715,6 +717,16 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     );
   };
 
+  const resolveActionIcon = (act: NodeDetailCardModel["pluginActions"][number]): IconName => {
+    if (act.icon && act.icon in Icons) return act.icon;
+    if (act.key === "revalidate-stale") return "check";
+    if (act.key === "cascade-invalidate") return "octagonAlert";
+    if (act.key === "edit-node") return "edit";
+    if (act.key === "promote-principle") return "scale";
+    if (act.key.startsWith("risk-chip::")) return "shieldAlert";
+    return "sparkles";
+  };
+
   const renderActions = (model: NodeDetailCardModel, accentHex: string) => {
     const whatIfAccent = getWhatIfBranchVisualToken(model.whatIf.branchId).accentHex;
     return (
@@ -725,7 +737,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           data-nd-action="what-if"
           onClick={() => handleWhatIfAction(model.whatIf, model.cleanId)}
         >
-          <span className="ks-nd-action-dot" style={{ background: whatIfAccent }} />
+          <Icon name="gitBranch" className="ks-nd-action-icon" style={{ color: whatIfAccent }} />
           <span>{model.whatIf.label}</span>
         </button>
         {model.pluginActions.map((act) => (
@@ -739,9 +751,10 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
               void act.onActivate();
             }}
           >
-            <span
-              className="ks-nd-action-dot"
-              style={{ background: act.accentHex || accentHex }}
+            <Icon
+              name={resolveActionIcon(act)}
+              className="ks-nd-action-icon"
+              style={{ color: act.accentHex || accentHex }}
             />
             <span>{act.label}</span>
           </button>
@@ -753,7 +766,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           title={t("card.openInDocTip")}
           onClick={() => handleOpenInDoc(model)}
         >
-          <span className="ks-nd-action-dot" style={{ background: "#818cf8" }} />
+          <Icon name="fileText" className="ks-nd-action-icon" style={{ color: "#818cf8" }} />
           <span>{t("card.openInDoc")}</span>
         </button>
       </>

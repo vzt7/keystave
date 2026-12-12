@@ -13147,6 +13147,10 @@ test("Adaptive A1 node hover-intent store, smart avoidance placement, and DOM/CS
       !nodeDetailCss.includes(".ks-nd-actions-inline"),
       "bottom-docked inspector does not render a divider-split inline actions block in the right column",
     );
+    assert.ok(
+      nodeDetailCss.includes(".ks-nd-action-icon") && !nodeDetailCss.includes(".ks-nd-action-dot"),
+      "detail inspector action buttons use tinted MingCute icons instead of color dots",
+    );
     assert.match(
       nodeDetailCss,
       /\.ks-nd-header-left\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow:\s*hidden;/,

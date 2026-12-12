@@ -1,6 +1,7 @@
 // Node detail card data model (pure): tier rules, causal neighbours, entities, what-if action
 // and the human-readable labels the peek / inspect card shows.
 import { resolveNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
+import type { IconName } from "../../../icons.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
 import { showToast } from "../../core/dom.ts";
 import { hooks } from "../../core/hooks.ts";
@@ -327,6 +328,7 @@ export interface CardPluginAction {
   key: string;
   label: string;
   accentHex: string;
+  icon?: IconName;
   tooltip?: string;
   onActivate: () => void | Promise<void>;
 }
@@ -391,6 +393,7 @@ export function resolveStaleReviewActions(params: {
       key: "revalidate-stale",
       label: t("card.revalidateStale"),
       accentHex: "#10b981",
+      icon: "check",
       tooltip: t("card.revalidateTooltip"),
       onActivate: () => {
         openActionConfirmModal({
@@ -422,6 +425,7 @@ export function resolveStaleReviewActions(params: {
       key: "cascade-invalidate",
       label: t("card.cascadeInvalidate"),
       accentHex: "#f43f5e",
+      icon: "octagonAlert",
       tooltip: t("card.invalidateTooltip"),
       onActivate: () => {
         openActionConfirmModal({
@@ -467,6 +471,7 @@ export function resolveStructuredInspectorActions(params: {
       key: "edit-node",
       label: t("inspector.editNodeBtn"),
       accentHex: "#38bdf8",
+      icon: "edit",
       tooltip: t("inspector.editNodeTooltip"),
       onActivate: () => {
         hooks.openNodeInspector({
@@ -484,6 +489,7 @@ export function resolveStructuredInspectorActions(params: {
       key: "promote-principle",
       label: t("inspector.promotePrincipleBtn"),
       accentHex: "#f59e0b",
+      icon: "scale",
       tooltip: t("inspector.promotePrincipleTooltip"),
       onActivate: () => {
         openActionConfirmModal({

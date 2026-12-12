@@ -291,10 +291,25 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     expect(inspector.getAttribute("data-open")).toBe("true");
     releaseHoverPeekGestureSuppression();
 
-    // Clicking the second multi-select tab switches focus smoothly to #o-405 (stale node shows review actions)
+    // Clicking the second multi-select tab switches focus smoothly to #o-405 (stale node shows review actions with tinted MingCute icons)
     fireEvent.click(tabs[1]!);
     expect(inspector.getAttribute("data-node-id")).toBe("o-405");
-    expect(inspector.querySelector('[data-nd-action="revalidate-stale"]')).not.toBeNull();
+    expect(inspector.querySelector(".ks-nd-action-dot")).toBeNull();
+    const revalidateBtn = inspector.querySelector('[data-nd-action="revalidate-stale"]')!;
+    expect(revalidateBtn).not.toBeNull();
+    expect(revalidateBtn.querySelector('.ks-nd-action-icon svg[data-mgc="mgc_check_line"]')).not.toBeNull();
+    expect(
+      inspector.querySelector('[data-nd-action="cascade-invalidate"] .ks-nd-action-icon svg[data-mgc="mgc_alert_octagon_line"]'),
+    ).not.toBeNull();
+    expect(
+      inspector.querySelector('[data-nd-action="what-if"] .ks-nd-action-icon svg[data-mgc="mgc_git_branch_line"]'),
+    ).not.toBeNull();
+    expect(
+      inspector.querySelector('[data-nd-action="edit-node"] .ks-nd-action-icon svg[data-mgc="mgc_edit_2_line"]'),
+    ).not.toBeNull();
+    expect(
+      inspector.querySelector('[data-nd-action="open-doc"] .ks-nd-action-icon svg[data-mgc="mgc_document_2_line"]'),
+    ).not.toBeNull();
 
     // Clicking an @entity chip shifts the right inspector below #ks-entity-filter-pill
     const aliceChip = inspector.querySelector<HTMLButtonElement>('[data-nd-entity="Alice"]')!;

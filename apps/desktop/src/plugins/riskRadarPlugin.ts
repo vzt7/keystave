@@ -1080,6 +1080,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                 ? `下游影响半径 ${item.downstreamIds.length} 项`
                 : `Blast radius: ${item.downstreamIds.length} nodes`),
             ctaText: lang === "zh" ? "风险审计 ↗" : "Audit ↗",
+            icon: "shieldAlert",
             accentHex:
               item.level === "critical"
                 ? "#F43F5E"

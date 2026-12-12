@@ -376,6 +376,8 @@ export interface CanvasCardActionChipResult {
   label: string;
   ctaText: string;
   accentHex: string;
+  /** Optional MingCute icon key from `Icons` shown in the DOM detail inspector action bar. */
+  icon?: IconName;
   onClick: (node: NodeSpatialLayout) => void;
 }
 

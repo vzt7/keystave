@@ -723,7 +723,7 @@
 .ks-nd-action-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 26px;
   padding: 0 9px;
   border-radius: 6px;
@@ -739,7 +739,7 @@
   white-space: nowrap;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.ks-nd-action-btn > span:not(.ks-nd-action-dot) {
+.ks-nd-action-btn > span:not(.ks-nd-action-icon) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -749,11 +749,16 @@
   border-color: rgba(250, 249, 245, 0.34);
   color: #faf9f5;
 }
-.ks-nd-action-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+.ks-nd-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  line-height: 1;
+}
+.ks-nd-action-icon svg {
+  width: 12.5px;
+  height: 12.5px;
 }
 
 .ks-nd-inspector[data-narrow="true"] .ks-nd-bottom-grid {

@@ -59,6 +59,13 @@ function AgentContextBarIsland() {
             className={`ap-ctx-chip kind-${item.kind}${statusCls} ${origin}${newCls}`}
             data-ctx-key={item.key}
             title={chipTitle}
+            data-ks-tooltip={chipTitle}
+            data-ks-tooltip-mode={item.kind === "node" || item.kind === "doc" ? "always" : "overflow"}
+            data-ks-tooltip-mono={
+              item.kind === "doc" || item.kind === "branch" || item.kind === "slice"
+                ? "true"
+                : undefined
+            }
             onClick={() => activateAgentContextItem(item)}
           >
             {item.kind === "entity" ? (() => {

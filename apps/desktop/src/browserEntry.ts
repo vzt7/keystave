@@ -41,6 +41,7 @@ import {
   notifyCanvasViewHostChange,
 } from "./workbench/canvasView/viewHost.ts";
 import { hooks, installWorkbenchHooks } from "./workbench/core/hooks.ts";
+import { wireHudTooltips } from "./workbench/core/hudTooltip.ts";
 import {
   callIpc,
   listenHostRevisionsChanged,
@@ -812,6 +813,7 @@ function wireHudControls(): void {
   setActiveBottomDockTab(wb.activeBottomDockTab);
   wireTimelineControls();
   wireGlobalShortcuts();
+  wireHudTooltips();
   initCanvasPerfHudAndScenarios();
 }
 

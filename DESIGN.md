@@ -326,7 +326,7 @@ Labels sit 6px above inputs; dialog footers stay unboxed and right-aligned. Dens
 | Menu | `0 20px 52px rgba(0,0,0,0.85)` + `inset 0 1px 0 rgba(255,255,255,0.05)`; portal adds `0 4px 12px rgba(0,0,0,0.55)` | Toolbar droplists, select portal |
 | Dialog | Backdrop `rgba(3,3,5,0.82)` + `blur(14px)`; card `0 36px 84px rgba(0,0,0,0.88), 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.05)` | `.ks-modal-backdrop > .ks-modal-card` |
 
-Z-index stack: canvas node detail host 25, zoom HUD 26, bottom dock 30, floating HUD pills 44, toolbar 65, dialogs 100, toolbar droplists 110, select portal 650, autocomplete menu 680, `#ks-react-portal` (`--z-react-portal`) 700.
+Z-index stack: canvas node detail host 25, zoom HUD 26, bottom dock 30, floating HUD pills 44, toolbar 65, dialogs 100, toolbar droplists 110, select portal 650, autocomplete menu 680, `#ks-react-portal` (`--z-react-portal`) 700, `#ks-hud-tooltip` 750.
 
 ## Shapes
 
@@ -372,7 +372,8 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 - **Settings chips & gallery cards**: `.ks-blueprint-chip`, `.ks-ui-badge`, `.ks-model-chip` (`#0e0e13` fill, `#22222b` border, 6px radius, `4px 9px`, mono 11.5px; model chip borders turn `#30303d` on hover/active with an emerald dot). `.ks-theme-card` and `.ks-mode-lib-card` share the cool `#060608` / `#1e1e26` base with `#14141a` / `#4a4a5a` active/selected states; `.ks-mode-lib-source-pill` and `.ks-theme-mode-badge` use 4px radius.
 - **Avatar picker tiles** (`.ks-avatar-tile`): cool low-contrast `#0d0d11` + `rgba(255, 255, 255, 0.055)` rest state inside the `#060608` grid, stepping to `#15151d` / `#30303d` on hover and `#181822` / `rgba(250, 249, 245, 0.72)` when `.active`.
 - **Assistant chips** (context chips, refs, follow-ups, source chips, model pill): transparent with a 1px `#1c1c23` / `#22222b` border, 5–6px radius.
-- **Inline icon-and-text flow**: wrappable chips, inline references, provenance badges/links, and inline metadata rows (`.ap-ref`, `.ap-source-chip`, `.ap-notice`, `.smb-source-chip`, `.smb-link-chip`, `.smb-badge`, `.source-return-btn`, `.ks-nd-location-btn`, `.ks-nd-meta-line`, `.ks-nd-origin-hint`, `.ks-plugin-kpi-label`, `.ks-plugin-reason-row`, `.ks-onb-env-chip`, `.ks-onb-pillar`, `.ks-onb-status-line`) use `inline-block`/`block` with `text-align: left` and inline `margin-right` icons/dots instead of two-column `inline-flex`/`flex`, so wrapped lines continue directly beneath the leading icon.
+- **Single-line ellipsis chips & instant tooltip**: short-identifier chips and links (`.ap-ref`, `.ap-source-chip`, `.ap-ctx-chip`, `.ap-followup`, `.smb-source-chip`, `.smb-link-chip`, `.source-return-btn`, `.ks-nd-location-btn`, `.ks-onb-env-chip`, `.ks-plugin-kpi-label`) stay single-line `inline-flex` with `white-space: nowrap`, inner `text-overflow: ellipsis`, and `#ks-hud-tooltip` (`data-ks-tooltip`, `data-ks-tooltip-mode`, `data-ks-tooltip-mono`) on hover/focus.
+- **Multi-line inline status & metadata rows**: full-sentence or multi-line items (`.ap-notice`, `.smb-badge`, `.ks-nd-meta-line`, `.ks-nd-origin-hint`, `.ks-plugin-reason-row`, `.ks-onb-pillar`, `.ks-onb-status-line`) use `block`/`inline-block` with inline `margin-right` icons/dots so wrapped lines continue beneath the leading icon.
 
 ### Buttons
 

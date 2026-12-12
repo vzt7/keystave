@@ -693,6 +693,9 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 className="ks-nd-location-btn"
                 data-nd-open-doc="true"
                 title={t("card.openInDocTip")}
+                data-ks-tooltip={`${model.locationLabel}\n${t("card.openInDocTip")}`}
+                data-ks-tooltip-mode="always"
+                data-ks-tooltip-mono="true"
                 onClick={() => handleOpenInDoc(model)}
               >
                 <Icon name="fileText" />
@@ -1026,6 +1029,9 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                             className="ks-nd-location-btn"
                             data-nd-open-doc="true"
                             title={t("card.openInDocTip")}
+                            data-ks-tooltip={`${focusedModel.locationLabel}\n${t("card.openInDocTip")}`}
+                            data-ks-tooltip-mode="always"
+                            data-ks-tooltip-mono="true"
                             onClick={() => handleOpenInDoc(focusedModel)}
                           >
                             <span>{focusedModel.locationLabel}</span>

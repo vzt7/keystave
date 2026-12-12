@@ -13566,7 +13566,7 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   assert.match(userBubbleParaRule, /white-space:\s*pre-wrap;/);
 });
 
-test("Wrappable icon-and-text chips, refs, badges, and inline rows flow inline instead of two-column flex", () => {
+test("Single-line ellipsis chips expose instant obsidian tooltips while multi-line status rows flow inline", async () => {
   const extractRule = (css: string, selector: RegExp, label: string): string => {
     const m = css.match(selector);
     assert.ok(m?.[1], `${label} rule must exist`);
@@ -13578,71 +13578,109 @@ test("Wrappable icon-and-text chips, refs, badges, and inline rows flow inline i
   const nodeDetailCss = readFileSync(new URL("./styles/node-detail.css", import.meta.url), "utf8");
   const modalsCss = readFileSync(new URL("./styles/modals-and-plugins.css", import.meta.url), "utf8");
   const onboardingCss = readFileSync(new URL("./styles/onboarding.css", import.meta.url), "utf8");
+  const overviewCss = readFileSync(new URL("./styles/overview-and-hud.css", import.meta.url), "utf8");
 
-  const inlineBlockButtons: Array<[string, string, RegExp]> = [
+  // Group A: short-identifier chips/links stay strictly single-line with nowrap & ellipsis.
+  const singleLineChips: Array<[string, string, RegExp]> = [
     [".ap-ref", agentCss, /\.ap-ref\s*\{([^}]+)\}/],
     [".ap-source-chip", agentCss, /\.ap-source-chip\s*\{([^}]+)\}/],
     [".source-return-btn, .smb-return-btn", drawerEditorCss, /\.source-return-btn,\s*\.smb-return-btn\s*\{([^}]+)\}/],
     [".smb-link-chip, .smb-source-chip", drawerEditorCss, /\.smb-link-chip,\s*\.smb-source-chip\s*\{([^}]+)\}/],
     [".ks-nd-location-btn", nodeDetailCss, /(?:^|\n)\s*\.ks-nd-location-btn\s*\{([^}]+)\}/],
-  ];
-  for (const [label, css, re] of inlineBlockButtons) {
-    const body = extractRule(css, re, label);
-    assert.match(body, /display:\s*inline-block;/, `${label} flows as inline-block`);
-    assert.match(body, /text-align:\s*left;/, `${label} overrides button center alignment`);
-    assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
-  }
-
-  const inlineBlockNonButtons: Array<[string, string, RegExp]> = [
-    [".smb-badge", drawerEditorCss, /\.smb-badge\s*\{([^}]+)\}/],
     [".ks-plugin-kpi-label", modalsCss, /\.ks-plugin-kpi-label\s*\{([^}]+)\}/],
     [".ks-onb-env-chip", onboardingCss, /\.ks-onb-env-chip\s*\{([^}]+)\}/],
-    [".ks-onb-status-line", onboardingCss, /\.ks-onb-status-line\s*\{([^}]+)\}/],
   ];
-  for (const [label, css, re] of inlineBlockNonButtons) {
+  for (const [label, css, re] of singleLineChips) {
     const body = extractRule(css, re, label);
-    assert.match(body, /display:\s*inline-block;/, `${label} flows as inline-block`);
-    assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
+    assert.match(body, /display:\s*inline-flex;/, `${label} stays inline-flex`);
+    assert.match(body, /white-space:\s*nowrap;/, `${label} forbids wrapping`);
+  }
+  const apRefRule = extractRule(agentCss, /\.ap-ref\s*\{([^}]+)\}/, ".ap-ref");
+  assert.match(apRefRule, /vertical-align:\s*middle;/, ".ap-ref aligns cleanly in prose");
+
+  const ellipsisTargets: Array<[string, string, RegExp]> = [
+    [".ap-ref-text", agentCss, /\.ap-ref-text\s*\{([^}]+)\}/],
+    [".ap-source-chip > span", agentCss, /\.ap-source-chip\s*>\s*span\s*\{([^}]+)\}/],
+    [".smb-link-chip / .smb-source-chip label", drawerEditorCss, /\.smb-link-chip\s*>\s*span:not\(\[data-slot="icon"\]\),\s*\.smb-source-chip\s*>\s*\.smb-chip-label\s*\{([^}]+)\}/],
+    [".ks-nd-location-btn label", nodeDetailCss, /\.ks-nd-location-btn\s*>\s*span:not\(\[data-slot="icon"\]\)\s*\{([^}]+)\}/],
+    [".ks-plugin-kpi-label text", modalsCss, /\.ks-plugin-kpi-label\s*>\s*span:not\(\.ks-icon\)\s*\{([^}]+)\}/],
+    [".ks-onb-env-chip > span", onboardingCss, /\.ks-onb-env-chip\s*>\s*span\s*\{([^}]+)\}/],
+  ];
+  for (const [label, css, re] of ellipsisTargets) {
+    const body = extractRule(css, re, label);
+    assert.match(body, /text-overflow:\s*ellipsis;/, `${label} truncates with ellipsis`);
+    assert.match(body, /white-space:\s*nowrap;/, `${label} stays single-line`);
   }
 
-  const blockRows: Array<[string, string, RegExp]> = [
+  // Group B: full-sentence/status rows flow inline so wrapped lines sit beneath the leading icon/dot.
+  const multiLineBlockRows: Array<[string, string, RegExp]> = [
     [".ap-notice", agentCss, /\.ap-notice\s*\{([^}]+)\}/],
     [".ks-nd-origin-hint", nodeDetailCss, /\.ks-nd-origin-hint\s*\{([^}]+)\}/],
     [".ks-nd-meta-line", nodeDetailCss, /\.ks-nd-meta-line\s*\{([^}]+)\}/],
     [".ks-plugin-reason-row", modalsCss, /\.ks-plugin-reason-row\s*\{([^}]+)\}/],
     [".ks-onb-pillar", onboardingCss, /\.ks-onb-pillar\s*\{([^}]+)\}/],
   ];
-  for (const [label, css, re] of blockRows) {
+  for (const [label, css, re] of multiLineBlockRows) {
     const body = extractRule(css, re, label);
     assert.match(body, /display:\s*block;/, `${label} flows as block`);
     assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
   }
-
-  const dotIndicators: Array<[string, string, RegExp]> = [
-    [".ap-ref.ref-node::before", agentCss, /\.ap-ref\.ref-node::before\s*\{([^}]+)\}/],
-    [".smb-ext-dot", drawerEditorCss, /\.smb-ext-dot\s*\{([^}]+)\}/],
-    [".ks-onb-status-line::before", onboardingCss, /\.ks-onb-status-line::before\s*\{([^}]+)\}/],
+  const multiLineInlineBlock: Array<[string, string, RegExp]> = [
+    [".smb-badge", drawerEditorCss, /\.smb-badge\s*\{([^}]+)\}/],
+    [".ks-onb-status-line", onboardingCss, /\.ks-onb-status-line\s*\{([^}]+)\}/],
   ];
-  for (const [label, css, re] of dotIndicators) {
+  for (const [label, css, re] of multiLineInlineBlock) {
     const body = extractRule(css, re, label);
-    assert.match(body, /display:\s*inline-block;/, `${label} stays visible with explicit inline-block`);
-    assert.match(body, /margin-right:/, `${label} carries inline spacing`);
+    assert.match(body, /display:\s*inline-block;/, `${label} flows as inline-block`);
+    assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
   }
+  assert.match(extractRule(drawerEditorCss, /\.smb-ext-dot\s*\{([^}]+)\}/, ".smb-ext-dot"), /display:\s*inline-block;/);
+  assert.match(extractRule(onboardingCss, /\.ks-onb-status-line::before\s*\{([^}]+)\}/, ".ks-onb-status-line::before"), /display:\s*inline-block;/);
 
-  const inlineIcons: Array<[string, string, RegExp]> = [
-    [".ap-notice > svg", agentCss, /\.ap-notice\s*>\s*svg\s*\{([^}]+)\}/],
-    [".ap-ref > svg", agentCss, /\.ap-ref\s*>\s*svg\s*\{([^}]+)\}/],
-    [".ap-ref.ref-entity > .ks-entity-avatar", agentCss, /\.ap-ref\.ref-entity\s*>\s*\.ks-entity-avatar\s*\{([^}]+)\}/],
-    [".ap-source-chip > svg", agentCss, /\.ap-source-chip\s*>\s*svg\s*\{([^}]+)\}/],
-    [".smb-badge > [data-slot=\"icon\"]", drawerEditorCss, /\.smb-badge\s*>\s*\[data-slot="icon"\]\s*\{([^}]+)\}/],
-    [".ks-nd-meta-icon", nodeDetailCss, /\.ks-nd-meta-icon\s*\{([^}]+)\}/],
-    [".ks-plugin-kpi-label .ks-icon", modalsCss, /\.ks-plugin-kpi-label\s+\.ks-icon\s*\{([^}]+)\}/],
-  ];
-  for (const [label, css, re] of inlineIcons) {
-    const body = extractRule(css, re, label);
-    assert.match(body, /margin-right:/, `${label} spaces inline next to text`);
+  // Instant HUD tooltip host & obsidian styling.
+  assert.ok(INDEX_HTML.includes('id="ks-hud-tooltip"'), "index.html mounts #ks-hud-tooltip");
+  const hudTipRule = extractRule(overviewCss, /\.ks-hud-tooltip\s*\{([^}]+)\}/, ".ks-hud-tooltip");
+  assert.match(hudTipRule, /background:\s*var\(--surface-popover\);/);
+  assert.match(hudTipRule, /border:\s*1px solid var\(--border-popover\);/);
+  assert.match(hudTipRule, /box-shadow:\s*var\(--shadow-popover\);/);
+
+  // linkifyAgentRefs wraps every .ap-ref variant text in .ap-ref-text and sets data-ks-tooltip attributes.
+  const { linkifyAgentRefs } = await import("./workbench/agent/agentRender.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+  const prevSnap = wb.SNAP;
+  try {
+    wb.SNAP = {
+      active_project_id: "proj-tip",
+      active_branch_id: "main",
+      projects: [{ project_id: "proj-tip", name: "Demo", mode: "adr_architect", case_count: 1 }],
+      vault_files: [{ id: "01-case", rel_path: "cases/01-case.md", title: "Case", kind: "case" }],
+      scene: {
+        nodes: [
+          {
+            node_id: "#f-1",
+            branch_id: "main",
+            case_id: "01-case",
+            kind: "evidence",
+            class: "evidence",
+            status: "active",
+            content: "立项前提假说（形成于穿透核查之前）",
+            line_number: 10,
+            sources: [],
+          },
+        ],
+        edges: [],
+      },
+    } as any;
+    const html = linkifyAgentRefs(
+      "<p><code>#f-1</code> <code>sources/2025-q3-bridge-loan.md</code> <code>what-if/alt</code> <code>@2025-09-01</code> <strong>@Alice</strong></p>",
+    );
+    assert.ok(html.includes('data-ref-node="f-1"') && html.includes('data-ks-tooltip-mode="always"'));
+    assert.ok(html.includes('data-ref-doc="sources/2025-q3-bridge-loan.md"') && html.includes('data-ks-tooltip="sources/2025-q3-bridge-loan.md"'));
+    assert.ok(html.includes('data-ref-branch="what-if/alt"') && html.includes('<span class="ap-ref-text">what-if/alt</span>'));
+    assert.ok(html.includes('data-ref-date="2025-09-01"') && html.includes('<span class="ap-ref-text">2025-09-01</span>'));
+    assert.ok(html.includes('data-ref-entity="Alice"') && html.includes('<span class="ap-ref-text">@Alice</span>'));
+    assert.equal((html.match(/class="ap-ref-text"/g) ?? []).length, 5);
+  } finally {
+    wb.SNAP = prevSnap;
   }
-
-  const refNodeText = extractRule(agentCss, /\.ap-ref\.ref-node\s+\.ap-ref-text\s*\{([^}]+)\}/, ".ap-ref.ref-node .ap-ref-text");
-  assert.match(refNodeText, /display:\s*inline;/);
 });

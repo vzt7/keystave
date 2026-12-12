@@ -689,10 +689,12 @@
 }
 
 .ks-onb-env-chip {
-  display: inline-block;
-  line-height: 1.45;
-  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
   padding: 2px 7px;
   border-radius: 4px;
   border: 1px solid #22222b;
@@ -703,10 +705,11 @@
   animation: ksOnbChipIn var(--onb-motion-fast) var(--ease-spring) both;
 }
 
-.ks-onb-env-chip > .ks-onb-env-dot {
-  display: inline-block;
-  margin-right: 5px;
-  vertical-align: 0.14em;
+.ks-onb-env-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .ks-onb-env-dot {

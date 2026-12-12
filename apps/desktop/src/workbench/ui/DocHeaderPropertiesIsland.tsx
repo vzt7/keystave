@@ -236,6 +236,9 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                         className="source-return-btn"
                         id="source-return-case-btn"
                         title={sourceBanner.crumb.caseRelPath}
+                        data-ks-tooltip={sourceBanner.crumb.caseRelPath}
+                        data-ks-tooltip-mode="always"
+                        data-ks-tooltip-mono="true"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           void returnFromSourceBreadcrumb();
@@ -284,6 +287,9 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                             data-source-raw={c.raw}
                             data-source-node={c.nodeId}
                             title={`#${c.nodeId} (${c.spec.relPath})`}
+                            data-ks-tooltip={`#${c.nodeId} (${c.spec.relPath})`}
+                            data-ks-tooltip-mode="always"
+                            data-ks-tooltip-mono="true"
                             onClick={(ev) => {
                               ev.stopPropagation();
                               void openSourceCitation(c.raw, c.nodeId);
@@ -303,6 +309,8 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                         type="button"
                         className="smb-link-chip"
                         id="doc-add-node-btn"
+                        data-ks-tooltip={t("inspector.addNodeBtn")}
+                        data-ks-tooltip-mode="overflow"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           hooks.openNodeInspector({
@@ -323,6 +331,8 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                         type="button"
                         className="smb-link-chip"
                         id="doc-edit-node-btn"
+                        data-ks-tooltip={`${t("inspector.editNodeBtn")} #${cleanNodeIdOf(provenanceBanner.focusedNode.node_id)}`}
+                        data-ks-tooltip-mode="overflow"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           const fn = provenanceBanner.focusedNode;

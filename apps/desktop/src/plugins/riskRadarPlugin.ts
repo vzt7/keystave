@@ -730,15 +730,15 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           <div class="ks-plugin-drawer-wrap">
             <div class="ks-plugin-kpi-row">
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "critical" ? "active" : ""}" data-audit-kpi-filter="critical">
-                <span class="ks-plugin-kpi-label"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="danger">${critCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "warning" ? "active" : ""}" data-audit-kpi-filter="warning">
-                <span class="ks-plugin-kpi-label"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="warning">${warnCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "all" ? "active" : ""}" data-audit-kpi-filter="all">
-                <span class="ks-plugin-kpi-label"><span class="ks-icon">${Icons.gauge}</span><span>${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}" data-ks-tooltip-mode="overflow"><span class="ks-icon">${Icons.gauge}</span><span>${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}</span></span>
                 <span class="ks-plugin-kpi-val">${allSorted.length}</span>
               </button>
             </div>

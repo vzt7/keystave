@@ -593,9 +593,15 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 <>
                   <span>{t("onboarding.envDetectedPrefix")}</span>
                   {envChips.map((label) => (
-                    <span key={label} className="ks-onb-env-chip">
+                    <span
+                      key={label}
+                      className="ks-onb-env-chip"
+                      data-ks-tooltip={label}
+                      data-ks-tooltip-mode="overflow"
+                      data-ks-tooltip-mono="true"
+                    >
                       <i className="ks-onb-env-dot" aria-hidden="true" />
-                      {label}
+                      <span>{label}</span>
                     </span>
                   ))}
                 </>

@@ -631,11 +631,12 @@
 }
 .ks-nd-meta-line > .ks-nd-mono + .ks-nd-location-btn {
   margin-left: 2px;
+  vertical-align: middle;
 }
 .ks-nd-location-btn {
-  display: inline-block;
-  line-height: 1.45;
-  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 2px 5px;
   margin-left: -5px;
   border-radius: 4px;
@@ -646,11 +647,15 @@
   color: #8f8d87;
   cursor: pointer;
   max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease;
 }
-.ks-nd-location-btn > [data-slot="icon"] {
-  margin-right: 5px;
-  vertical-align: -2.5px;
+.ks-nd-location-btn > span:not([data-slot="icon"]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .ks-nd-location-btn:hover {
   background: rgba(250, 249, 245, 0.06);

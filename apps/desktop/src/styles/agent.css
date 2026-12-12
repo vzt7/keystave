@@ -594,9 +594,12 @@
     }
   }
   .ap-ref {
-    display: inline-block;
-    text-align: left;
-    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: min(260px, 100%);
+    min-width: 0;
+    white-space: nowrap;
     padding: 0 6.5px;
     margin: 0 1px;
     border-radius: 5px;
@@ -608,27 +611,30 @@
     font-weight: 500;
     line-height: 1.62;
     cursor: pointer;
-    vertical-align: baseline;
+    vertical-align: middle;
     transition: border-color 0.12s ease, background 0.12s ease;
+  }
+  .ap-body :is(th, td) .ap-ref {
+    max-width: 220px;
   }
   .ap-ref:hover {
     border-color: #30303d;
     background: #16161e;
   }
+  .ap-ref-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
   .ap-ref > svg {
-    display: inline-block;
     width: 11px;
     height: 11px;
-    margin-right: 4px;
-    vertical-align: -1.5px;
+    flex-shrink: 0;
     color: #9696a3;
   }
   .ap-ref.ref-node {
     font-family: var(--font-sans);
-    max-width: min(240px, 100%);
-  }
-  .ap-ref.ref-node .ap-ref-text {
-    display: inline;
   }
   .ap-ref.ref-node.is-missing {
     font-family: var(--font-mono);
@@ -638,13 +644,11 @@
   }
   .ap-ref.ref-node::before {
     content: "";
-    display: inline-block;
     width: 4.5px;
     height: 4.5px;
-    margin-right: 5px;
-    vertical-align: 0.18em;
     border-radius: 50%;
     background: #9696a3;
+    flex-shrink: 0;
   }
   .ap-ref.ref-node.is-missing::before {
     background: #626270;
@@ -670,10 +674,7 @@
   .ap-ref.ref-entity {
     color: #d4d4df;
     padding-left: 3.5px;
-  }
-  .ap-ref.ref-entity > .ks-entity-avatar {
-    margin-right: 4px;
-    vertical-align: -2.5px;
+    gap: 4px;
   }
 
   /* Result cards: the only bordered box in a response. */
@@ -848,10 +849,12 @@
     gap: 5px;
   }
   .ap-source-chip {
-    display: inline-block;
-    line-height: 1.45;
-    text-align: left;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     max-width: 100%;
+    min-width: 0;
+    white-space: nowrap;
     padding: 3px 8px;
     border-radius: 5px;
     border: 1px solid #22222b;
@@ -863,11 +866,15 @@
     transition: border-color 0.12s ease, color 0.12s ease;
   }
   .ap-source-chip > svg {
-    display: inline-block;
     width: 11px;
     height: 11px;
-    margin-right: 4px;
-    vertical-align: -1.5px;
+    flex-shrink: 0;
+  }
+  .ap-source-chip > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
   }
   .ap-source-chip:hover {
     border-color: #30303d;

@@ -50,7 +50,6 @@ import {
 } from "./agentStore.ts";
 import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 import {
-  AGENT_SLASH_COMMANDS,
   type AgentActionChip,
   type AgentChatMessage,
   type AgentConfirmCard,
@@ -454,16 +453,6 @@ function chipIcon(c: AgentActionChip): string {
       return Icons.layers;
     case "confirm_onboard_execute":
       return Icons.check;
-    case "exec_weave":
-      return Icons.edit;
-    case "save_to_source":
-      return Icons.sourceNote;
-    case "run_skill": {
-      const cmd = AGENT_SLASH_COMMANDS.find((s) => s.skill === c.value);
-      return cmd?.icon ?? Icons.sparkles;
-    }
-    case "open_activity":
-      return Icons.plug;
     default:
       return Icons.sparkles;
   }
@@ -472,7 +461,7 @@ function chipIcon(c: AgentActionChip): string {
 export function renderChipButtons(chips: AgentActionChip[] | undefined, cls = "ap-followup"): string {
   if (!chips || chips.length === 0) return "";
   return chips
-    .slice(0, 3)
+    .slice(0, 2)
     .map(
       (c) =>
         `<button type="button" class="${cls}${c.accent ? ` accent-${c.accent}` : ""}" data-chip-kind="${escapeHtml(c.kind)}" data-chip-val="${escapeHtml(c.value)}" data-chip-extra="${escapeHtml(c.extra ?? "")}" data-ks-tooltip="${escapeHtml(c.label)}" data-ks-tooltip-mode="overflow">${chipIcon(c)}<span>${escapeHtml(c.label)}</span></button>`,

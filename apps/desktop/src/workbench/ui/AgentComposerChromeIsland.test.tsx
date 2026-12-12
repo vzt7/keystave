@@ -208,21 +208,17 @@ describe("AgentComposerChromeIsland", () => {
     const labels = items.map((el) => el.querySelector(".ap-pop-label")?.textContent);
     expect(labels).toEqual([
       "/onboard",
-      "/mode",
-      "/summary",
-      "/stale",
-      "/entity",
+      "/extract",
       "/whatif",
       "/distill",
-      "/extract",
-      "/weave",
+      "/mode",
     ]);
 
-    const weaveItem = items.find((el) => el.querySelector(".ap-pop-label")?.textContent === "/weave");
-    expect(weaveItem?.querySelector(".ap-pop-desc")?.textContent).toBe("将一段内容整理写入当前文档");
+    const whatifItem = items.find((el) => el.querySelector(".ap-pop-label")?.textContent === "/whatif");
+    expect(whatifItem?.querySelector(".ap-pop-desc")?.textContent).toBe("基于假设生成平行推演方案草案（可选填假设）");
 
     // Alias filtering still matches Chinese aliases while emitting the English token
-    input.value = "/织";
+    input.value = "/推";
     input.selectionStart = input.value.length;
     act(() => {
       onAgentComposerInput();
@@ -230,12 +226,12 @@ describe("AgentComposerChromeIsland", () => {
     const filteredLabels = Array.from(popover.querySelectorAll(".ap-pop-label")).map(
       (el) => el.textContent,
     );
-    expect(filteredLabels).toEqual(["/weave"]);
+    expect(filteredLabels).toEqual(["/whatif"]);
 
     act(() => {
       fireEvent.mouseDown(popover.querySelector<HTMLButtonElement>(".ap-pop-item")!);
     });
-    expect(input.value).toBe("/weave ");
+    expect(input.value).toBe("/whatif ");
   });
 
   it("keeps the keyboard-selected item visible inside / and @ popovers across ArrowDown, ArrowUp, and wraparound", () => {
@@ -366,14 +362,14 @@ describe("AgentComposerChromeIsland", () => {
     };
 
     try {
-      // Verify / slash droplist (9 items)
+      // Verify / slash droplist (5 items)
       input.value = "/";
       input.selectionStart = 1;
       act(() => {
         onAgentComposerInput();
       });
       const slashCount = popover.querySelectorAll(".ap-pop-item").length;
-      expect(slashCount).toBe(9);
+      expect(slashCount).toBe(5);
       expect(popover.scrollTop).toBe(0);
       assertActiveInViewport(0);
 

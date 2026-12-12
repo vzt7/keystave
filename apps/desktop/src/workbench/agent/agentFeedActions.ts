@@ -38,7 +38,6 @@ import {
 import {
   copyExternalMcpOnboardPrompt,
   executeDistillPrincipleWrite,
-  executeSemanticWeaveToMarkdown,
   executeWhatIfBranch,
   focusNodeFromAgent,
   openCanvasLensFromAgent,
@@ -54,8 +53,6 @@ import {
   type AgentActionChip,
   type AgentContextItem,
 } from "./agentTypes.ts";
-import { buildAgentNoteSource } from "./agentWriteModel.ts";
-import { localDateString } from "../../lib/localDate.ts";
 import { applyViewPreset } from "../toolbar/viewControls.ts";
 
 /** The composer's follow-canvas button: canvas selection becomes context, or the current node stays. */
@@ -350,52 +347,6 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     if (vf && vf.kind !== "source") revealOnCanvas({ kind: "territory", caseId: vf.id });
     return;
   }
-  if (kind === "exec_weave") {
-    if (isActiveAgentSessionBusy()) {
-      showToast(t("agent.busy"), "AGENT");
-      return;
-    }
-    await executeSemanticWeaveToMarkdown(val);
-    return;
-  }
-  if (kind === "save_to_source") {
-    if (!wb.SNAP) return;
-    const openCase = wb.SNAP.vault_files.find(
-      (f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case",
-    );
-    const lastAgentMsg = [...wb.agentChatHistory].reverse().find((m) => m.role === "agent" && m.kind !== "notice");
-    const plainReply = lastAgentMsg
-      ? (lastAgentMsg.markdownBody ?? lastAgentMsg.htmlBody).replace(/<[^>]+>/g, "").trim()
-      : val;
-    const note = buildAgentNoteSource({
-      topic: val,
-      reply: plainReply,
-      lang: wb.currentLang,
-      today: localDateString(),
-      stamp: Date.now().toString(36).slice(-4),
-      openCaseId: openCase?.id,
-    });
-    await callIpc("create_source_file", note);
-    const slug = note.source_id;
-    const relPath = `sources/${slug}.md`;
-    pushAgentMessage({
-      role: "agent",
-      htmlBody:
-        wb.currentLang === "zh"
-          ? `<p>已将本次探讨保存至文档 <code>${escapeHtml(relPath)}</code>。可随时继续补充，并将核心结论提炼为画布节点。</p>`
-          : `<p>Saved this discussion to document <code>${escapeHtml(relPath)}</code>.</p>`,
-      followUps: [
-        {
-          kind: "open_doc",
-          label: wb.currentLang === "zh" ? `打开 ${slug}.md` : `Open ${slug}.md`,
-          value: relPath,
-          accent: "indigo",
-        },
-      ],
-    });
-    showToast(`${t("source.savedToast")} ${relPath}`, "SOURCE");
-    return;
-  }
   if (kind === "open_canvas") {
     openCanvasLensFromAgent();
     return;
@@ -406,18 +357,6 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
       return;
     }
     await runOnboardingExecuteConfirmed();
-    return;
-  }
-  if (kind === "run_skill") {
-    if (isActiveAgentSessionBusy()) {
-      showToast(t("agent.busy"), "AGENT");
-      return;
-    }
-    await runAgentQuickSkill(val);
-    return;
-  }
-  if (kind === "open_activity") {
-    setAgentSubView("activity");
   }
 }
 

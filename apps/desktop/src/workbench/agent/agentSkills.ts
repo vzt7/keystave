@@ -41,6 +41,7 @@ import {
   buildExternalMcpOnboardPrompt,
   buildModeDesignSkillPrompt,
   buildModeKickoffInterviewPrompt,
+  buildQuickSkillPrompt,
   resolveProjectOnboardingState,
   stepAgentQuickConfirmPopoverState,
 } from "./agentOnboardingModel.ts";
@@ -286,19 +287,17 @@ function finishStreamingAgentTurn(
   );
 }
 
-function buildAgentMessageFromPiResult(
-  piResult: PiTurn,
-  followUps: AgentActionChip[] = [],
-): Omit<AgentChatMessage, "id" | "timestamp"> {
-  const traces: AgentToolTrace[] = piResult.traces.map(toAgentToolTrace);
-  const recallDet = piResult.toolDetails.find((d) => d.details?.kind === "recall")?.details;
-  const writeDets = piResult.toolDetails
+interface WriteSummary {
+  writeDets: any[];
+  writtenNodeIds: string[];
+  writtenTargets: string[];
+  writtenCaseFiles: string[];
+}
+
+function extractWriteSummary(toolDetails: PiTurn["toolDetails"]): WriteSummary {
+  const writeDets = toolDetails
     .filter((d) => d.details?.kind === "write_diff")
     .map((d) => d.details);
-  const writeDet = writeDets[0];
-  const whatIfDet = piResult.toolDetails.find((d) => d.details?.kind === "what_if_proposal")?.details;
-  const distillDet = piResult.toolDetails.find((d) => d.details?.kind === "principle_draft")?.details;
-
   const writtenNodeIds = Array.from(
     new Set(
       writeDets.flatMap((w) =>
@@ -313,6 +312,54 @@ function buildAgentMessageFromPiResult(
   const writtenTargets = Array.from(
     new Set(writeDets.map((w) => String(w?.filePath ?? "")).filter(Boolean)),
   );
+  const writtenCaseFiles = writtenTargets.filter((fp) => fp.startsWith("cases/"));
+  return { writeDets, writtenNodeIds, writtenTargets, writtenCaseFiles };
+}
+
+/** Builds up to 2 post-write jump chips (canvas focus/overview + case/doc open), returning `[]` when nothing was written. */
+function buildWriteFollowUps(summary: WriteSummary): AgentActionChip[] {
+  if (summary.writeDets.length === 0) return [];
+  const chips: AgentActionChip[] = [];
+  if (summary.writtenNodeIds.length === 1) {
+    const nid = summary.writtenNodeIds[0]!;
+    chips.push({
+      kind: "focus_node",
+      label: formatLocateNodeChipLabel(nid),
+      value: nid,
+      accent: "gold",
+    });
+  } else if (summary.writtenNodeIds.length > 1) {
+    chips.push({
+      kind: "open_canvas",
+      label: t("agent.onboardViewCanvasBtn"),
+      value: "fit",
+      accent: "gold",
+    });
+  }
+  const targetDoc =
+    summary.writtenCaseFiles[0] ??
+    summary.writtenTargets.find((fp) => !fp.startsWith("what-if/"));
+  if (targetDoc) {
+    const title = formatDocHumanTitle(targetDoc) || fileBaseName(targetDoc);
+    chips.push({
+      kind: "open_doc",
+      label: wb.currentLang === "zh" ? `查看 ${title}` : `Open ${title}`,
+      value: targetDoc,
+    });
+  }
+  return chips.slice(0, 2);
+}
+
+function buildAgentMessageFromPiResult(
+  piResult: PiTurn,
+  followUps: AgentActionChip[] = [],
+): Omit<AgentChatMessage, "id" | "timestamp"> {
+  const traces: AgentToolTrace[] = piResult.traces.map(toAgentToolTrace);
+  const recallDet = piResult.toolDetails.find((d) => d.details?.kind === "recall")?.details;
+  const { writeDets, writtenNodeIds, writtenTargets } = extractWriteSummary(piResult.toolDetails);
+  const writeDet = writeDets[0];
+  const whatIfDet = piResult.toolDetails.find((d) => d.details?.kind === "what_if_proposal")?.details;
+  const distillDet = piResult.toolDetails.find((d) => d.details?.kind === "principle_draft")?.details;
   const targetSummary = writtenTargets
     .map((target) => (target.startsWith("what-if/") ? target : fileBaseName(target)))
     .join(", ");
@@ -482,48 +529,10 @@ export async function runSourceExtractionViaAgent(opts?: {
   });
   if (!turn) return;
 
-  const writeDets = turn.piResult.toolDetails
-    .filter((d) => d.details?.kind === "write_diff")
-    .map((d) => d.details);
-  const writtenNodeIds = Array.from(
-    new Set(
-      writeDets.flatMap((w) =>
-        Array.isArray(w?.nodeIds)
-          ? w.nodeIds.map(String)
-          : w?.nodeId
-            ? [String(w.nodeId)]
-            : [],
-      ),
-    ),
-  );
-  const writtenCaseFiles = Array.from(
-    new Set(
-      writeDets
-        .map((w) => String(w?.filePath ?? ""))
-        .filter((fp) => fp.startsWith("cases/")),
-    ),
-  );
+  const writeSummary = extractWriteSummary(turn.piResult.toolDetails);
+  const { writtenNodeIds, writtenCaseFiles } = writeSummary;
 
-  const followUps: AgentActionChip[] = [
-    ...writtenNodeIds.slice(0, 4).map((nid) => ({
-      kind: "focus_node" as const,
-      label: formatLocateNodeChipLabel(nid),
-      value: nid,
-      accent: "indigo" as const,
-    })),
-    ...writtenCaseFiles.slice(0, 3).map((fp) => ({
-      kind: "open_doc" as const,
-      label: wb.currentLang === "zh" ? `查看 ${formatDocHumanTitle(fp) || fileBaseName(fp)}` : `Open ${formatDocHumanTitle(fp) || fileBaseName(fp)}`,
-      value: fp,
-    })),
-    {
-      kind: "open_doc",
-      label: wb.currentLang === "zh" ? "查看原文档" : "Open source document",
-      value: sourceFile.rel_path,
-    },
-  ];
-
-  finishStreamingAgentTurn(turn, followUps);
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
 
   if (writtenNodeIds.length > 0) {
     if (wb.SNAP?.active_project_id === startProjectId) {
@@ -813,36 +822,9 @@ export async function runOnboardingExecuteConfirmed(): Promise<void> {
   });
   if (!turn) return;
 
-  const writeDets = turn.piResult.toolDetails
-    .filter((d) => d.details?.kind === "write_diff")
-    .map((d) => d.details);
-  const writtenNodeIds = Array.from(
-    new Set(
-      writeDets.flatMap((w) =>
-        Array.isArray(w?.nodeIds)
-          ? w.nodeIds.map(String)
-          : w?.nodeId
-            ? [String(w.nodeId)]
-            : [],
-      ),
-    ),
-  );
+  const writeSummary = extractWriteSummary(turn.piResult.toolDetails);
   wb.selectedOnboardingSources.clear();
-  const followUps: AgentActionChip[] = [
-    {
-      kind: "open_canvas",
-      label: t("agent.onboardViewCanvasBtn"),
-      value: "fit",
-      accent: "gold",
-    },
-    ...writtenNodeIds.slice(0, 2).map((nid) => ({
-      kind: "focus_node" as const,
-      label: wb.currentLang === "zh" ? `在画布定位 #${nid}` : `Locate #${nid}`,
-      value: nid,
-      accent: "indigo" as const,
-    })),
-  ];
-  finishStreamingAgentTurn(turn, followUps);
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
 }
 
 /** Conversational 3-question kickoff for newly created empty projects (confirms before writing). */
@@ -909,17 +891,11 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
 
   const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
   const falsifiedNodes = mainNodes.filter((n) => n.status === "falsified");
-  const staleNodes = mainNodes.filter((n) => n.status === "stale");
   const zh = wb.currentLang === "zh";
 
-  const skillPromptMap: Record<string, string> = {
-    audit_project: "/summary",
-    inspect_stale: "/stale",
-    trace_entities: "/entity",
-    propose_what_if: "/whatif",
-    distill_principle: "/distill",
-  };
-  const prompt = skillPromptMap[skillId] ?? `/${skillId}`;
+  const targetArg =
+    skillId === "trace_entities" ? userRequest?.trim() || wb.SNAP.entity_names[0] : userRequest;
+  const prompt = buildQuickSkillPrompt(skillId, wb.currentLang, targetArg);
   const turn = await runStreamingAgentTurn(prompt, {
     lang: wb.currentLang,
     intentOverride: "ask",
@@ -927,57 +903,13 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
   if (!turn) return;
 
   const followUps: AgentActionChip[] = [];
-  if (skillId === "audit_project") {
-    if (staleNodes.length > 0) {
-      followUps.push({
-        kind: "run_skill",
-        label: zh ? "诊断待复核原因" : "Diagnose stale nodes",
-        value: "inspect_stale",
-        accent: "gold",
-      });
-    }
+  if (skillId === "inspect_stale" && falsifiedNodes[0]?.event_time) {
     followUps.push({
-      kind: "run_skill",
-      label: zh ? "推演 What-If" : "Simulate What-If",
-      value: "propose_what_if",
+      kind: "scrub_time",
+      label: zh ? `回溯到证伪前 ${falsifiedNodes[0].event_time}` : `Rewind to ${falsifiedNodes[0].event_time}`,
+      value: falsifiedNodes[0].event_time,
+      accent: "indigo",
     });
-    if (falsifiedNodes.length > 0) {
-      followUps.push({
-        kind: "run_skill",
-        label: zh ? "沉淀原则" : "Distill principle",
-        value: "distill_principle",
-        accent: "emerald",
-      });
-    }
-  } else if (skillId === "inspect_stale") {
-    if (falsifiedNodes[0]?.event_time) {
-      followUps.push({
-        kind: "scrub_time",
-        label: zh ? `回溯到证伪前 ${falsifiedNodes[0].event_time}` : `Rewind to ${falsifiedNodes[0].event_time}`,
-        value: falsifiedNodes[0].event_time,
-        accent: "indigo",
-      });
-    }
-    followUps.push({
-      kind: "run_skill",
-      label: zh ? "推演 What-If" : "Simulate What-If",
-      value: "propose_what_if",
-    });
-    followUps.push({
-      kind: "run_skill",
-      label: zh ? "沉淀原则" : "Distill principle",
-      value: "distill_principle",
-      accent: "emerald",
-    });
-  } else if (skillId === "trace_entities") {
-    for (const ent of wb.SNAP.entity_names.slice(0, 3)) {
-      followUps.push({
-        kind: "highlight_entity",
-        label: zh ? `追踪 @${ent}` : `Trace @${ent}`,
-        value: ent,
-        accent: "indigo",
-      });
-    }
   }
 
   finishStreamingAgentTurn(turn, followUps);
@@ -1015,29 +947,13 @@ export async function answerAgentQuestion(question: string) {
     return;
   }
 
-  const zh = wb.currentLang === "zh";
-  const activeFilePath = wb.SNAP.active_file_path;
   const turn = await runStreamingAgentTurn(question, {
     lang: wb.currentLang,
     intentOverride: "ask",
   });
   if (!turn) return;
 
-  finishStreamingAgentTurn(turn, [
-    {
-      kind: "exec_weave",
-      label: zh ? `织入 ${fileBaseName(activeFilePath)}` : `Weave into ${fileBaseName(activeFilePath)}`,
-      value: question,
-      accent: "gold",
-    },
-    {
-      kind: "save_to_source",
-      label: t("agent.saveToSource"),
-      value: question,
-      accent: "indigo",
-    },
-    { kind: "run_skill", label: zh ? "诊断待复核" : "Diagnose stale", value: "inspect_stale" },
-  ]);
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(extractWriteSummary(turn.piResult.toolDetails)));
 }
 
 export async function executeWhatIfBranch(msg: AgentChatMessage) {
@@ -1122,27 +1038,12 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
     intentOverride: "weave",
   });
   if (!turn) return;
-  const writeDet = turn.piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
+  const writeSummary = extractWriteSummary(turn.piResult.toolDetails);
+  const writeDet = writeSummary.writeDets[0];
   const newNodeId: string | undefined = writeDet?.nodeId || undefined;
   const filePath = writeDet?.filePath ?? fallbackFilePath;
 
-  finishStreamingAgentTurn(turn, [
-    ...(newNodeId
-      ? [
-          {
-            kind: "focus_node" as const,
-            label: formatLocateNodeChipLabel(newNodeId),
-            value: newNodeId,
-            accent: "gold" as const,
-          },
-        ]
-      : []),
-    {
-      kind: "open_doc",
-      label: wb.currentLang === "zh" ? "查看文档" : "Open doc",
-      value: filePath,
-    },
-  ]);
+  finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
   if (writeDet) {
     const summaryLabel = newNodeId ? `${formatNodeHumanSummary(newNodeId, 14)} → ` : "";
     showToast(`${summaryLabel}${formatDocHumanTitle(filePath) || fileBaseName(filePath)}`, "WEAVE");

@@ -9037,7 +9037,6 @@ test("HUD dates follow the local calendar, not UTC (PIT-35)", async (t) => {
   });
   for (const [file, pattern] of [
     ["workbench/ui/CreateDocDialog.tsx", /localDateString\(\)/],
-    ["workbench/agent/agentFeedActions.ts", /today: localDateString\(\)/],
   ] as const) {
     assert.match(readFileSync(new URL(`./${file}`, import.meta.url), "utf8"), pattern, file);
   }

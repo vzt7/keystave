@@ -20,7 +20,7 @@ import {
   syncAgentProjectScope,
 } from "../agent/agentRender.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
-import { abortActiveAgentTurn, runBatchSourceExtractionViaAgent } from "../agent/agentSkills.ts";
+import { abortActiveAgentTurn, answerAgentQuestion, runBatchSourceExtractionViaAgent } from "../agent/agentSkills.ts";
 import {
   resetAgentStoreForTest,
   setAgentConversationMenuState,
@@ -620,5 +620,66 @@ test("busy session turns send button into stop, guards duplicate Enter/submit, a
   } finally {
     piAgentRuntime.isSessionBusy = origIsSessionBusy;
     piAgentRuntime.abortSession = origAbortSession;
+  }
+});
+
+test("converged follow-up chips: pure Q&A and unknown slash commands emit zero chips, while writes emit at most two", async () => {
+  const snap = makeSnap();
+  wb.SNAP = snap;
+  wb.currentLang = "zh";
+  hudStore.getState().setLang("zh");
+  hudStore.getState().setSnapshot(snap);
+  syncAgentProjectScope();
+
+  const origHasProvider = piAgentRuntime.hasLlmProvider.bind(piAgentRuntime);
+  const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
+  let nextToolDetails: Array<{ toolName: string; details: any }> = [];
+
+  piAgentRuntime.hasLlmProvider = () => true;
+  piAgentRuntime.runPrompt = async (prompt: string) => ({
+    userText: prompt,
+    assistantMarkdown: "整理完成。",
+    traces: [],
+    toolDetails: nextToolDetails,
+    providerUsed: "openai",
+    modelUsed: "gpt-4.1",
+    totalDurationMs: 18,
+    sessionBranchKey: "proj-act::main",
+    messageCount: 2,
+  });
+
+  try {
+    // 1. Pure Q&A without write tool details emits 0 follow-up chips.
+    nextToolDetails = [];
+    await answerAgentQuestion("这两个结论为什么矛盾？");
+    const qaMsg = wb.agentChatHistory.at(-1)!;
+    expect(qaMsg.followUps ?? []).toEqual([]);
+    const qaEl = document.querySelector<HTMLElement>(`pi-assistant-message[data-msg-id="${qaMsg.id}"]`);
+    expect(qaEl?.querySelector(".ap-followups")).toBeNull();
+
+    // 2. A turn that actually wrote nodes emits at most 2 jump chips (focus/canvas + written case doc).
+    nextToolDetails = [
+      {
+        toolName: "keystave_upsert",
+        details: { kind: "write_diff", nodeId: "f-9", filePath: "cases/c1.md", mutationId: "m-9" },
+      },
+    ];
+    await answerAgentQuestion("补记一条关键证据");
+    const writeMsg = wb.agentChatHistory.at(-1)!;
+    expect(writeMsg.followUps?.map((c) => c.kind)).toEqual(["focus_node", "open_doc"]);
+    const writeEl = document.querySelector<HTMLElement>(`pi-assistant-message[data-msg-id="${writeMsg.id}"]`);
+    expect(writeEl?.querySelectorAll(".ap-followup").length).toBe(2);
+
+    // 3. Removed legacy slash commands report unknown command in plain text with 0 follow-up chips.
+    await submitAgentPrompt("/summary");
+    const unknownMsg = wb.agentChatHistory.at(-1)!;
+    expect(unknownMsg.followUps).toBeUndefined();
+    expect(unknownMsg.htmlBody).toContain("/onboard");
+    expect(unknownMsg.htmlBody).toContain("/whatif");
+    const unknownEl = document.querySelector<HTMLElement>(`pi-assistant-message[data-msg-id="${unknownMsg.id}"]`);
+    expect(unknownEl?.querySelector(".ap-followups")).toBeNull();
+  } finally {
+    piAgentRuntime.hasLlmProvider = origHasProvider;
+    piAgentRuntime.runPrompt = origRunPrompt;
   }
 });

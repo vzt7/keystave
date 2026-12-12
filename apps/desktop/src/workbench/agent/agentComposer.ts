@@ -112,7 +112,7 @@ export function onAgentComposerInput() {
   const caret = input.selectionStart ?? value.length;
   const beforeCaret = value.slice(0, caret);
 
-  if (/^\/[^\s]*$/.test(beforeCaret)) {
+  if (/^\/(?:(?:tool|cmd)(?:\s+[^\s]*)?|[^\s]*)$/.test(beforeCaret)) {
     openAgentPopover("slash", beforeCaret.slice(1));
     return;
   }
@@ -125,7 +125,7 @@ export function onAgentComposerInput() {
 }
 
 export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
-  const q = query.toLowerCase();
+  const q = query.trimStart().toLowerCase();
   const builtins: AgentPopoverItem[] = AGENT_SLASH_COMMANDS.filter(
     (c) => !q || c.aliases.some((a) => a.toLowerCase().startsWith(q)),
   ).map((c) => ({
@@ -137,7 +137,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
     apply: () => {
       const input = getAgentComposerInput();
       if (!input) return;
-      if (c.id === "weave") {
+      if (c.takesArg) {
         input.value = `/${slashToken(c)} `;
         input.focus();
         onAgentComposerInput();
@@ -181,65 +181,71 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         });
       }
     }
-    for (const [toolName, entry] of wb.pluginHost.slots.map("agent.tool").entries()) {
-      const cleanTool = toolName.replace(/^\//, "");
-      if (seenSlashKeys.has(cleanTool.toLowerCase())) continue;
-      const desc =
-        typeof entry.ext.description === "object"
-          ? (wb.currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
-          : entry.ext.description;
-      const label = `/tool ${cleanTool}`;
-      if (
-        !q ||
-        cleanTool.toLowerCase().includes(q) ||
-        "tool".startsWith(q) ||
-        desc.toLowerCase().includes(q)
-      ) {
-        pluginItems.push({
-          key: `slash:tool:${cleanTool}`,
-          icon: Icons.zap,
-          iconName: "zap",
-          label,
-          desc,
-          apply: () => {
-            const input = getAgentComposerInput();
-            if (!input) return;
-            input.value = `${label} `;
-            input.focus();
-            onAgentComposerInput();
-            closeAgentPopover();
-          },
-        });
+    const toolMatch = q.match(/^(?:to|too)$|^tool(?:\s+(.*))?$/);
+    if (toolMatch) {
+      const toolQuery = (toolMatch[1] ?? "").trim();
+      for (const [toolName, entry] of wb.pluginHost.slots.map("agent.tool").entries()) {
+        const cleanTool = toolName.replace(/^\//, "");
+        if (seenSlashKeys.has(cleanTool.toLowerCase())) continue;
+        const desc =
+          typeof entry.ext.description === "object"
+            ? (wb.currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
+            : entry.ext.description;
+        const label = `/tool ${cleanTool}`;
+        if (
+          !toolQuery ||
+          cleanTool.toLowerCase().includes(toolQuery) ||
+          desc.toLowerCase().includes(toolQuery)
+        ) {
+          pluginItems.push({
+            key: `slash:tool:${cleanTool}`,
+            icon: Icons.zap,
+            iconName: "zap",
+            label,
+            desc,
+            apply: () => {
+              const input = getAgentComposerInput();
+              if (!input) return;
+              input.value = `${label} `;
+              input.focus();
+              onAgentComposerInput();
+              closeAgentPopover();
+            },
+          });
+        }
       }
     }
-    for (const [cmdId, entry] of wb.pluginHost.slots.map("command").entries()) {
-      const title =
-        typeof entry.ext.title === "object"
-          ? (wb.currentLang === "zh" ? entry.ext.title.zh : entry.ext.title.en)
-          : entry.ext.title;
-      const label = `/cmd ${cmdId}`;
-      if (
-        !q ||
-        cmdId.toLowerCase().includes(q) ||
-        "cmd".startsWith(q) ||
-        title.toLowerCase().includes(q)
-      ) {
-        pluginItems.push({
-          key: `slash:command:${cmdId}`,
-          icon: Icons.sparkles,
-          iconName: "sparkles",
-          label,
-          desc: entry.ext.shortcut ? `${title} (${entry.ext.shortcut})` : title,
-          apply: () => {
-            const input = getAgentComposerInput();
-            if (input) {
-              input.value = "";
-              onAgentComposerInput();
-            }
-            closeAgentPopover();
-            void submitAgentPrompt(label);
-          },
-        });
+    const cmdMatch = q.match(/^cm$|^cmd(?:\s+(.*))?$/);
+    if (cmdMatch) {
+      const cmdQuery = (cmdMatch[1] ?? "").trim();
+      for (const [cmdId, entry] of wb.pluginHost.slots.map("command").entries()) {
+        const title =
+          typeof entry.ext.title === "object"
+            ? (wb.currentLang === "zh" ? entry.ext.title.zh : entry.ext.title.en)
+            : entry.ext.title;
+        const label = `/cmd ${cmdId}`;
+        if (
+          !cmdQuery ||
+          cmdId.toLowerCase().includes(cmdQuery) ||
+          title.toLowerCase().includes(cmdQuery)
+        ) {
+          pluginItems.push({
+            key: `slash:command:${cmdId}`,
+            icon: Icons.sparkles,
+            iconName: "sparkles",
+            label,
+            desc: entry.ext.shortcut ? `${title} (${entry.ext.shortcut})` : title,
+            apply: () => {
+              const input = getAgentComposerInput();
+              if (input) {
+                input.value = "";
+                onAgentComposerInput();
+              }
+              closeAgentPopover();
+              void submitAgentPrompt(label);
+            },
+          });
+        }
       }
     }
   }
@@ -484,23 +490,11 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
 
     const cmd = findSlashCommand(token);
     if (!cmd) {
+      const validList = AGENT_SLASH_COMMANDS.map((c) => `<code>/${escapeHtml(slashToken(c))}</code>`).join(" ");
       pushAgentMessage({
         role: "agent",
-        htmlBody: `<p>${escapeHtml(t("agent.unknownCommand"))}</p>`,
-        followUps: AGENT_SLASH_COMMANDS.slice(0, 3).map((c) => ({
-          kind: "run_skill",
-          label: `/${slashToken(c)}`,
-          value: c.skill,
-        })),
+        htmlBody: `<p>${escapeHtml(t("agent.unknownCommand"))} ${validList}</p>`,
       });
-      return;
-    }
-    if (cmd.skill === "weave") {
-      if (!remainder) {
-        pushAgentMessage({ role: "agent", htmlBody: `<p>${escapeHtml(t("agent.weaveNeedsText"))}</p>` });
-        return;
-      }
-      await executeSemanticWeaveToMarkdown(remainder);
       return;
     }
     await runAgentQuickSkill(cmd.skill, remainder);

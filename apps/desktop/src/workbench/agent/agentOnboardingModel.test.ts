@@ -6,6 +6,7 @@ import {
   buildExternalMcpOnboardPrompt,
   buildModeDesignSkillPrompt,
   buildModeKickoffInterviewPrompt,
+  buildQuickSkillPrompt,
   pickBestLocalRuntime,
   resolveProjectOnboardingState,
   stepAgentQuickConfirmPopoverState,
@@ -348,5 +349,28 @@ test("buildModeDesignSkillPrompt forbids built-in IDs and shows concrete kinds Y
     assert.ok(p.includes("kinds:"), lang);
     assert.ok(p.includes("{ class: evidence"), lang);
     assert.ok(p.includes("{ class: decision"), lang);
+  }
+});
+
+test("buildQuickSkillPrompt builds structured grounded prompts with optional arguments", () => {
+  for (const lang of ["zh", "en"] as const) {
+    const whatIfArg = buildQuickSkillPrompt("propose_what_if", lang, "改为分期托管");
+    assert.ok(whatIfArg.includes("keystave_branch_what_if") && whatIfArg.includes("改为分期托管"), lang);
+    const whatIfBlank = buildQuickSkillPrompt("propose_what_if", lang);
+    assert.ok(whatIfBlank.includes("keystave_recall") && whatIfBlank.includes("keystave_branch_what_if"), lang);
+
+    const distillArg = buildQuickSkillPrompt("distill_principle", lang, "资金共管");
+    assert.ok(distillArg.includes("keystave_distill_principle") && distillArg.includes("资金共管"), lang);
+    const distillBlank = buildQuickSkillPrompt("distill_principle", lang);
+    assert.ok(distillBlank.includes("keystave_distill_principle"), lang);
+
+    const audit = buildQuickSkillPrompt("audit_project", lang);
+    assert.ok(audit.includes("keystave_overview") && audit.includes("keystave_recall"), lang);
+
+    const stale = buildQuickSkillPrompt("inspect_stale", lang);
+    assert.ok(stale.includes("keystave_invalidate"), lang);
+
+    const entity = buildQuickSkillPrompt("trace_entities", lang, "@Alice");
+    assert.ok(entity.includes("@Alice") && !entity.includes("@@Alice"), lang);
   }
 });

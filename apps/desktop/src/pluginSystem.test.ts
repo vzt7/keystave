@@ -1471,11 +1471,27 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
       "getLayoutDisplayLabel must return localized plugin layout label in English",
     );
 
-    // 3. Verify buildSlashPopoverItems discovers `agent.tool` entries (and deduplicates `audit_causal_risk` which has `/risk` slash command, while exposing `helix_Cluster_Audit` as `/tool helix_Cluster_Audit`)
-    const slashItems = buildSlashPopoverItems("helix");
+    // 3. Default `/` menu shows first-class plugin slashCommands (e.g. `/risk`) and hides `/tool` & `/cmd` until prefixed
+    const defaultSlashItems = buildSlashPopoverItems("");
     assert.ok(
-      slashItems.some((item) => item.label === "/tool helix_Cluster_Audit" && item.desc.includes("Helix causal cluster")),
-      "buildSlashPopoverItems must include plugin agent.tool entries for `/` autocomplete discovery",
+      defaultSlashItems.some((item) => item.label === "/risk"),
+      "buildSlashPopoverItems(\"\") must keep first-class plugin agent.slashCommand entries",
+    );
+    assert.ok(
+      !defaultSlashItems.some((item) => item.label.startsWith("/tool ") || item.label.startsWith("/cmd ")),
+      "buildSlashPopoverItems(\"\") must hide verbose /tool and /cmd entries by default",
+    );
+
+    const toolSlashItems = buildSlashPopoverItems("tool helix");
+    assert.ok(
+      toolSlashItems.some((item) => item.label === "/tool helix_Cluster_Audit" && item.desc.includes("Helix causal cluster")),
+      "buildSlashPopoverItems(\"tool ...\") must expand plugin agent.tool entries",
+    );
+
+    const cmdSlashItems = buildSlashPopoverItems("cmd");
+    assert.ok(
+      cmdSlashItems.some((item) => item.label.startsWith("/cmd ")),
+      "buildSlashPopoverItems(\"cmd\") must expand plugin command entries",
     );
 
     await host.setPluginEnabled("ext.round4-suite", false);

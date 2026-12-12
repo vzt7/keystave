@@ -450,3 +450,56 @@ export function buildModeDesignSkillPrompt(input: {
     .filter(Boolean)
     .join("\n");
 }
+
+/** Structured prompt builder for workflow slash commands (`/whatif`, `/distill`) and empty-state quick skills. */
+export function buildQuickSkillPrompt(skillId: string, lang: LangCode, userRequest?: string): string {
+  const arg = userRequest?.trim() ?? "";
+  if (skillId === "propose_what_if") {
+    if (lang === "zh") {
+      return arg
+        ? `请基于假设「${arg}」发起一条平行分支推演（What-If）：先调用 keystave_recall 检索最相关的决策或待复核节点作为分叉支点，再调用 keystave_branch_what_if（auto_execute: false）生成供我确认的平行分支提案卡；保持主线文档只读，不要直接创建分支或改动主线。`
+        : `请从当前焦点节点、关键决策或待复核链路出发，提出一条最有价值的平行推演（What-If）假设：先调用 keystave_recall 定位分叉支点与关联上下文，再调用 keystave_branch_what_if（auto_execute: false）生成平行分支提案卡供我确认，不要改动主线文档。`;
+    }
+    return arg
+      ? `Propose a counterfactual What-If branch for the hypothesis "${arg}": first call keystave_recall to ground the best pivot node and context, then call keystave_branch_what_if (auto_execute: false) to present a branch proposal card for confirmation without modifying mainline documents.`
+      : `Inspect the current focus, key decisions, or stale chain via keystave_recall, choose the highest-leverage pivot node, and call keystave_branch_what_if (auto_execute: false) to propose a What-If branch card for confirmation without modifying mainline documents.`;
+  }
+  if (skillId === "distill_principle") {
+    if (lang === "zh") {
+      return arg
+        ? `请围绕主题「${arg}」沉淀一条可复用的经验原则：先调用 keystave_recall 检索相关的已证伪教训、待复核节点与关键决策作为来源节点，再调用 keystave_distill_principle（commit_immediately: false）生成原则草案卡（distill principle）供我编辑和确认保存。`
+        : `请从当前项目已证伪节点、待复核教训与关键决策中提炼一条可复用的经验原则：先调用 keystave_recall 确认支撑该原则的来源节点，再调用 keystave_distill_principle（commit_immediately: false）生成原则草案卡（distill principle）供我编辑和确认保存。`;
+    }
+    return arg
+      ? `Distill a reusable principle on "${arg}": first call keystave_recall to gather supporting falsified lessons, stale nodes, and key decisions, then call keystave_distill_principle (commit_immediately: false) to render an editable principle draft card for confirmation.`
+      : `Review falsified lessons, stale nodes, and key decisions via keystave_recall, then call keystave_distill_principle (commit_immediately: false) to render a reusable principle draft card with derived_from node links for confirmation.`;
+  }
+  if (skillId === "inspect_stale") {
+    if (lang === "zh") {
+      return arg
+        ? `请重点排查与「${arg}」相关的待复核（stale）与已证伪（falsified）因果链路：先调用 keystave_recall 和只读的 keystave_invalidate（apply: false），说明根因节点、波及范围与建议修复动作。`
+        : `请诊断当前项目中的待复核（stale）与已证伪（falsified）节点：调用 keystave_recall 和只读的 keystave_invalidate（apply: false），梳理是哪条证据或假设失效引起的下游待复核链路，并给出可行的后续修复建议。`;
+    }
+    return arg
+      ? `Diagnose stale and falsified causal chains related to "${arg}" using keystave_recall and read-only keystave_invalidate (apply: false), explaining the root cause, downstream impact, and recommended next steps.`
+      : `Diagnose stale and falsified nodes in the active project using keystave_recall and read-only keystave_invalidate (apply: false), explaining the root cause and downstream impact.`;
+  }
+  if (skillId === "trace_entities") {
+    const cleanTarget = arg.replace(/^@/, "");
+    if (lang === "zh") {
+      return cleanTarget
+        ? `请围绕实体 @${cleanTarget} 调用 keystave_recall，梳理其在各文档、时间里程碑与关键决策中的完整关联脉络，并分析潜在风险或矛盾点。`
+        : `请调用 keystave_recall 梳理当前项目中主要 @实体 在各文档与关键决策间的关联轨迹，并标出存在冲突或待复核的关键节点。`;
+    }
+    return cleanTarget
+      ? `Call keystave_recall to trace @${cleanTarget} across documents, timeline milestones, and key decisions, highlighting tensions or stale dependencies.`
+      : `Call keystave_recall to trace the project's key @entities across documents and decisions, highlighting conflicts or stale nodes.`;
+  }
+  if (skillId === "audit_project") {
+    if (lang === "zh") {
+      return `请调用 keystave_overview 与 keystave_recall，总结当前项目的核心决策脉络、关键假设与风险点（包括已证伪与待复核节点，以及尚未提炼的来源文档）。`;
+    }
+    return `Call keystave_overview and keystave_recall to summarize the project's core decision storyline, key assumptions, falsified/stale risks, and any unextracted source notes.`;
+  }
+  return arg || `/${skillId}`;
+}

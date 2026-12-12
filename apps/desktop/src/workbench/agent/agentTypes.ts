@@ -9,7 +9,7 @@ import { Icons } from "../../icons.ts";
 // - One composer: intent is detected automatically (ask vs. weave), with a non-blocking hint the user can flip.
 // - Slash commands replace the old skill buttons; context chips (auto-following canvas selection) replace
 //   the old context sidebar and map 1:1 to `keystave_recall` parameters.
-// - Agent messages = collapsible tool trace + linked body + result card + ≤3 follow-ups.
+// - Agent messages = collapsible tool trace + linked body + result card + ≤2 follow-ups.
 // - External MCP writes go to the "Activity" sub-view (never interrupt the chat); MCP config lives in Settings.
 
 export type RightPanelView = "doc" | "agent" | (string & {});
@@ -24,11 +24,7 @@ export interface AgentActionChip {
     | "highlight_entity"
     | "open_doc"
     | "open_canvas"
-    | "exec_weave"
-    | "run_skill"
-    | "confirm_onboard_execute"
-    | "open_activity"
-    | "save_to_source";
+    | "confirm_onboard_execute";
   label: string;
   value: string;
   extra?: string;
@@ -121,21 +117,18 @@ export interface AgentPopoverItem {
 }
 
 export interface AgentSlashCommand {
-  id: "onboard" | "summary" | "stale" | "entity" | "whatif" | "distill" | "weave" | "extract" | "mode";
+  id: "onboard" | "extract" | "whatif" | "distill" | "mode";
   aliases: string[];
   skill: string;
   icon: string;
   iconName: keyof typeof Icons;
+  takesArg?: boolean;
 }
 
 export const AGENT_SLASH_COMMANDS: AgentSlashCommand[] = [
   { id: "onboard", aliases: ["onboard", "digest", "梳理"], skill: "onboard_project", icon: Icons.extractNodes, iconName: "extractNodes" },
-  { id: "mode", aliases: ["mode", "场景", "词汇"], skill: "mode_design", icon: Icons.layers, iconName: "layers" },
-  { id: "summary", aliases: ["summary", "audit", "总结"], skill: "audit_project", icon: Icons.activity, iconName: "activity" },
-  { id: "stale", aliases: ["stale", "diagnose", "诊断"], skill: "inspect_stale", icon: Icons.search, iconName: "search" },
-  { id: "entity", aliases: ["entity", "trace", "实体"], skill: "trace_entities", icon: Icons.users, iconName: "users" },
-  { id: "whatif", aliases: ["whatif", "what-if", "推演"], skill: "propose_what_if", icon: Icons.gitBranch, iconName: "gitBranch" },
-  { id: "distill", aliases: ["distill", "principle", "沉淀"], skill: "distill_principle", icon: Icons.scale, iconName: "scale" },
   { id: "extract", aliases: ["extract", "source", "提炼"], skill: "extract_source", icon: Icons.extractNodes, iconName: "extractNodes" },
-  { id: "weave", aliases: ["weave", "织入"], skill: "weave", icon: Icons.edit, iconName: "edit" },
+  { id: "whatif", aliases: ["whatif", "what-if", "推演"], skill: "propose_what_if", icon: Icons.gitBranch, iconName: "gitBranch", takesArg: true },
+  { id: "distill", aliases: ["distill", "principle", "沉淀"], skill: "distill_principle", icon: Icons.scale, iconName: "scale", takesArg: true },
+  { id: "mode", aliases: ["mode", "场景", "词汇"], skill: "mode_design", icon: Icons.layers, iconName: "layers" },
 ];

@@ -78,7 +78,7 @@ beforeEach(() => {
         models: ["qwen2.5:14b"],
       },
     ],
-    env_keys: [],
+    env_keys: [{ provider: "openai", env_var: "OPENAI_API_KEY", present: true }],
   };
 
   document.body.innerHTML = `
@@ -151,7 +151,7 @@ test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates loc
   );
   expect(document.getElementById("agent-quick-confirm-popover")).toBeNull();
 
-  // Switching quick provider updates preset URL and enables built-in BYOK
+  // Switching quick provider updates preset URL and enables built-in BYOK using detected env var when key is blank
   fireEvent.click(document.querySelector<HTMLButtonElement>('[data-quick-provider="openai"]')!);
   expect((document.getElementById("agent-quick-baseurl-input") as HTMLInputElement).value).toBe(
     "https://api.openai.com/v1",
@@ -159,7 +159,13 @@ test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates loc
   fireEvent.click(document.getElementById("agent-quick-enable-btn")!);
   await waitFor(() =>
     expect(
-      calls.some((c) => c.command === "configure_byok_provider" && c.payload.provider === "openai"),
+      calls.some(
+        (c) =>
+          c.command === "configure_byok_provider" &&
+          c.payload.provider === "openai" &&
+          c.payload.api_key === undefined &&
+          c.payload.api_key_env === "OPENAI_API_KEY",
+      ),
     ).toBe(true),
   );
   act(() => bumpAgentLaunchpadRev());

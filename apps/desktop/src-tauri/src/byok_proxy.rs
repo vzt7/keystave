@@ -1,8 +1,9 @@
 //! Host-side BYOK LLM relay.
 //!
-//! The webview builds a provider-shaped request body; the host attaches the stored API key and
-//! posts it to the endpoint from `.keystave/config.toml`. The key never reaches the webview, and
-//! the target URL is never taken from the webview, so the relay cannot be aimed elsewhere.
+//! The webview builds a provider-shaped request body; the host attaches the stored API key from
+//! the host secret store (`~/.keystave/secrets.enc` or `api_key_env`) and posts it to the endpoint
+//! from `config.toml`. The key never reaches the webview, and the target URL is never taken from
+//! the webview, so the relay cannot be aimed elsewhere.
 //! Replies stream back one SSE `data:` payload at a time ([`relay_stream`]); an error response or
 //! a provider that ignores `stream: true` comes back as one body instead.
 //!

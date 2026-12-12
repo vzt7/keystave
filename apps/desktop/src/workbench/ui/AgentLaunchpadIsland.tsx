@@ -255,6 +255,10 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   }) => {
     const cleanModel = params.model.trim() || "qwen2.5:14b";
     const cleanUrl = params.baseUrl.trim() || "http://127.0.0.1:11434/v1";
+    const cleanKey = params.apiKey?.trim() || undefined;
+    const detectedEnvVar = !cleanKey
+      ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === params.provider && k.present)?.env_var
+      : undefined;
     setQuickStatus({ text: t("agent.quickEnabling") });
     const { error } = await callIpcResult("configure_byok_provider", {
       scope: "global",
@@ -264,7 +268,8 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
       model: cleanModel,
       models: [cleanModel],
       base_url: cleanUrl,
-      api_key: params.apiKey?.trim() || undefined,
+      api_key: cleanKey,
+      api_key_env: detectedEnvVar,
     });
     if (error) {
       setQuickStatus({ state: "error", text: error });

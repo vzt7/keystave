@@ -444,6 +444,10 @@ export async function fetchModelsForOnboarding(): Promise<void> {
     return;
   }
 
+  const detectedEnvVar =
+    !apiKey
+      ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
+      : undefined;
   firstRunOnboardingStore.setState({
     byokStatus: { state: "pending", text: t("onboarding.fetchingModels") },
   });
@@ -453,7 +457,8 @@ export async function fetchModelsForOnboarding(): Promise<void> {
         scope: "global",
         provider: s.provider,
         base_url: baseUrl,
-        api_key: apiKey,
+        api_key: apiKey || undefined,
+        api_key_env: detectedEnvVar,
       },
     })) as string[];
     const fetchedModels = Array.isArray(models) ? models : [];
@@ -504,6 +509,9 @@ export async function testConnectionForOnboarding(): Promise<void> {
     return;
   }
 
+  const detectedEnvVar = !apiKey
+    ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
+    : undefined;
   firstRunOnboardingStore.setState({
     byokStatus: { state: "pending", text: tf("onboarding.testingConnection", { model }) },
   });
@@ -514,6 +522,7 @@ export async function testConnectionForOnboarding(): Promise<void> {
         provider: s.provider,
         base_url: baseUrl,
         api_key: apiKey || undefined,
+        api_key_env: detectedEnvVar,
       },
       model,
     })) as ByokConnectionTestResult;
@@ -561,6 +570,9 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
   });
 
   try {
+    const detectedEnvVar = !apiKey
+      ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
+      : undefined;
     const models = Array.from(new Set([model, ...s.fetchedModels.slice(0, 6)]));
     const byokRes = await callIpcResult("configure_byok_provider", {
       scope: "global",
@@ -571,6 +583,7 @@ export async function saveBuiltinAndAdvance(): Promise<void> {
       models,
       base_url: baseUrl,
       api_key: apiKey || undefined,
+      api_key_env: detectedEnvVar,
     });
     if (byokRes.error) {
       firstRunOnboardingStore.setState({ byokStatus: { state: "error", text: byokRes.error } });

@@ -133,6 +133,12 @@ impl Drop for SecretBundle {
 }
 
 impl SecretBundle {
+    pub fn is_empty(&self) -> bool {
+        self.global_api_key.is_none()
+            && self.project_api_keys.is_empty()
+            && self.mcp_http_token.is_none()
+    }
+
     pub fn set_global_api_key(&mut self, api_key: &str) {
         let trimmed = api_key.trim();
         if trimmed.is_empty() {
@@ -303,9 +309,11 @@ pub fn validate_api_key_env_name(raw: &str) -> Result<String> {
         .iter()
         .all(|b| b.is_ascii_alphanumeric() || *b == b'_');
     if !valid_first || !valid_rest {
-        return Err(KeystaveError::InvalidInput(format!(
-            "invalid api_key_env '{trimmed}': expected an environment variable name such as OPENAI_API_KEY"
-        )));
+        // Never echo the rejected input verbatim: users occasionally paste raw `sk-...` keys here.
+        return Err(KeystaveError::InvalidInput(
+            "invalid api_key_env: expected an environment variable name such as OPENAI_API_KEY (do not paste a raw API key)"
+                .to_string(),
+        ));
     }
     Ok(trimmed.to_string())
 }
@@ -1220,7 +1228,7 @@ pub(crate) fn secret_storage_status_in_ks_dir(ks_dir: &Path) -> SecretStorageSta
 // ── Core Read / Write / Migration ────────────────────────────────────────────
 
 fn read_fallback_file(path: &Path) -> Result<SecretBundle> {
-    let raw = fs::read_to_string(path)?;
+    let raw = Zeroizing::new(fs::read_to_string(path)?);
     let parsed: FallbackSecretsFile = toml::from_str(&raw)?;
     Ok(SecretBundle::from(parsed))
 }
@@ -1228,12 +1236,13 @@ fn read_fallback_file(path: &Path) -> Result<SecretBundle> {
 fn write_fallback_file(ks_dir: &Path, bundle: &SecretBundle) -> Result<()> {
     ensure_private_dir(ks_dir)?;
     let file = FallbackSecretsFile::from(bundle);
-    let body = toml::to_string_pretty(&file)?;
-    let content = format!(
+    let body = Zeroizing::new(toml::to_string_pretty(&file)?);
+    let content = Zeroizing::new(format!(
         "# Keystave local credentials fallback (owner-only 0600).\n\
          # Kept separate from config.toml.\n\
-         {body}"
-    );
+         {}",
+        body.as_str()
+    ));
     write_private_file_atomic(&fallback_secrets_path(ks_dir), content.as_bytes())?;
     clear_last_error(ks_dir);
     Ok(())
@@ -1572,7 +1581,19 @@ fn update_secret_bundle_with_provider(
     migrate_legacy_secrets_with_provider(ks_dir, policy, provider, allow_temp_dir_skip)?;
     let mut bundle =
         read_secret_bundle_with_provider(ks_dir, policy, provider)?.unwrap_or_default();
+    let before = bundle.clone();
     mutate(&mut bundle);
+    // Avoid redundant re-encryption/writes when nothing changed and encrypted storage is already
+    // on disk (or when no secrets exist at all yet). Still proceed when only `secrets.toml` exists
+    // so a newly-available OS keyring can upgrade it to `secrets.enc`.
+    if bundle == before {
+        if encrypted_secrets_path(ks_dir).is_file() {
+            return Ok(secret_storage_status_in_ks_dir(ks_dir).backend);
+        }
+        if bundle.is_empty() && !secret_store_exists_in_ks_dir(ks_dir) {
+            return Ok(secret_storage_status_in_ks_dir(ks_dir).backend);
+        }
+    }
     write_secret_bundle_with_provider(ks_dir, &bundle, policy, provider, allow_temp_dir_skip)
 }
 
@@ -2022,7 +2043,13 @@ permission = "confirm_writes"
         );
         assert_eq!(validate_api_key_env_name("_CUSTOM_2").unwrap(), "_CUSTOM_2");
 
-        assert!(validate_api_key_env_name("sk-123456").is_err());
+        let raw_key_err = validate_api_key_env_name("sk-123456-super-secret")
+            .expect_err("raw key must be rejected")
+            .to_string();
+        assert!(
+            !raw_key_err.contains("sk-123456-super-secret"),
+            "error message must never echo a raw secret pasted into api_key_env: {raw_key_err}"
+        );
         assert!(validate_api_key_env_name("123_BAD").is_err());
         assert!(validate_api_key_env_name("FOO=BAR").is_err());
         assert!(validate_api_key_env_name("FOO BAR").is_err());

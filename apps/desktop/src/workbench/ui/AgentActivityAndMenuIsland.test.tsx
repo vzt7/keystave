@@ -11,6 +11,7 @@ import {
   askAgentConfirmation,
   patchStreamingAgentMessage,
   pushAgentMessage,
+  renderAgentChatFeed,
   replaceAgentMessage,
   resetAgentSessionFeedsForTest,
   syncAgentProjectScope,
@@ -301,5 +302,122 @@ test("runBatchSourceExtractionViaAgent echoes verbatim pending-batch prompt and 
   } finally {
     piAgentRuntime.hasLlmProvider = origHasProvider;
     piAgentRuntime.runPrompt = origRunPrompt;
+  }
+});
+
+test("streaming and trace rendering omit internal embedded-pi fallback labels and premature durations", async () => {
+  wb.SNAP = makeSnap();
+  wb.agentChatHistory = [];
+  hudStore.getState().setSnapshot(wb.SNAP);
+  syncAgentProjectScope();
+
+  const feedEl = document.getElementById("agent-chat-feed")!;
+  const sessionKey = agentSessionFeedKey("proj-act", "main", piAgentRuntime.getActiveConversationId("proj-act", "main"));
+
+  // 1. Streaming turn with configured provider/model and finished tool trace (no traceMs/traceSummary yet)
+  pushAgentMessage(
+    {
+      id: "m-stream-real",
+      role: "agent",
+      htmlBody: "",
+      markdownBody: "正在梳理证据链…",
+      thinkingText: "先检查已有节点",
+      streaming: true,
+      providerUsed: "openai",
+      modelUsed: "gpt-4.1",
+      trace: [{ tool: "keystave_recall", detail: "{}", result: "ok" }],
+    },
+    sessionKey,
+  );
+  renderAgentChatFeed(true);
+
+  const realEl = feedEl.querySelector<HTMLElement>('pi-assistant-message[data-msg-id="m-stream-real"]');
+  expect(realEl?.getAttribute("data-pi-provider")).toBe("openai");
+  expect(realEl?.getAttribute("data-pi-model")).toBe("gpt-4.1");
+  expect(realEl?.querySelector(".pi-provider-trace-tag")?.textContent).toBe("openai / gpt-4.1");
+  expect(realEl?.querySelector(".ap-trace-tools")?.textContent).toBe("keystave_recall");
+  expect(realEl?.querySelector(".ap-trace-ms")).toBeNull();
+  expect(feedEl.innerHTML).not.toContain("embedded-pi");
+  expect(feedEl.innerHTML).not.toContain("pi-bitemporal-local");
+
+  // 2. Streaming/restored message with missing or internal fallback values omits provider/model chrome
+  wb.agentChatHistory = [];
+  pushAgentMessage(
+    {
+      id: "m-stream-missing",
+      role: "agent",
+      htmlBody: "",
+      markdownBody: "正在检索…",
+      streaming: true,
+      trace: [{ tool: "keystave_recall", detail: "{}", result: "ok" }],
+    },
+    sessionKey,
+  );
+  pushAgentMessage(
+    {
+      id: "m-stream-internal",
+      role: "agent",
+      htmlBody: "",
+      markdownBody: "本地回退结果",
+      streaming: false,
+      providerUsed: "embedded-pi",
+      modelUsed: "pi-bitemporal-local",
+      trace: [{ tool: "keystave_recall", detail: "{}", result: "ok" }],
+    },
+    sessionKey,
+  );
+  renderAgentChatFeed(true);
+
+  for (const id of ["m-stream-missing", "m-stream-internal"]) {
+    const el = feedEl.querySelector<HTMLElement>(`pi-assistant-message[data-msg-id="${id}"]`);
+    expect(el?.hasAttribute("data-pi-provider")).toBe(false);
+    expect(el?.hasAttribute("data-pi-model")).toBe(false);
+    expect(el?.querySelector(".pi-provider-trace-tag")).toBeNull();
+  }
+  expect(feedEl.innerHTML).not.toContain("embedded-pi");
+  expect(feedEl.innerHTML).not.toContain("pi-bitemporal-local");
+
+  // 3. runStreamingAgentTurn seeds the active endpoint's provider/model onto its live placeholder
+  const prevEndpoint = piAgentRuntime.getEndpointConfig();
+  const origHasProvider = piAgentRuntime.hasLlmProvider.bind(piAgentRuntime);
+  const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
+  let placeholderDuringStream: { providerUsed?: string; modelUsed?: string } | undefined;
+  piAgentRuntime.setEndpointConfig({
+    provider: "anthropic",
+    modelId: "claude-3-7-sonnet-latest",
+    baseUrl: "https://api.anthropic.com",
+    apiKeySet: true,
+  });
+  piAgentRuntime.hasLlmProvider = () => true;
+  piAgentRuntime.runPrompt = async (prompt: string) => {
+    const pending = wb.agentChatHistory.find((m) => m.role === "agent" && m.streaming);
+    placeholderDuringStream = {
+      providerUsed: pending?.providerUsed,
+      modelUsed: pending?.modelUsed,
+    };
+    return {
+      userText: prompt,
+      assistantMarkdown: "完成梳理。",
+      thinkingText: "",
+      traces: [],
+      toolDetails: [],
+      providerUsed: "anthropic",
+      modelUsed: "claude-3-7-sonnet-latest",
+      totalDurationMs: 24,
+      sessionBranchKey: "proj-act::main",
+      messageCount: 2,
+    };
+  };
+
+  try {
+    await runBatchSourceExtractionViaAgent({ sourcePaths: ["sources/note-01.md"] });
+    expect(placeholderDuringStream).toEqual({
+      providerUsed: "anthropic",
+      modelUsed: "claude-3-7-sonnet-latest",
+    });
+  } finally {
+    piAgentRuntime.hasLlmProvider = origHasProvider;
+    piAgentRuntime.runPrompt = origRunPrompt;
+    piAgentRuntime.setEndpointConfig(prevEndpoint);
   }
 });

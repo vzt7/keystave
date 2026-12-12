@@ -1,4 +1,5 @@
 // Agent skills and actions: quick skills, Q&A, what-if, principles, external follow.
+import { sanitizeVisibleModelLabel, sanitizeVisibleProviderLabel } from "../../piWebUiComponents.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
 import {
@@ -200,8 +201,19 @@ async function runStreamingAgentTurn(
     return null;
   }
   const messageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const activeEndpoint = piAgentRuntime.hasLlmProvider() ? piAgentRuntime.getEndpointConfig() : null;
+  const initialProvider = sanitizeVisibleProviderLabel(activeEndpoint?.provider) || undefined;
+  const initialModel = sanitizeVisibleModelLabel(activeEndpoint?.modelId) || undefined;
   pushAgentMessage(
-    { id: messageId, role: "agent", htmlBody: "", markdownBody: "", streaming: true },
+    {
+      id: messageId,
+      role: "agent",
+      htmlBody: "",
+      markdownBody: "",
+      streaming: true,
+      providerUsed: initialProvider,
+      modelUsed: initialModel,
+    },
     sessionKey,
   );
   try {

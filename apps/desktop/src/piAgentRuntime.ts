@@ -2367,8 +2367,8 @@ export class KeystavePiAgentRuntime {
       const d = writeMsg.details;
       const label = String(d.nodeKind ?? d.nodeType ?? "node").toUpperCase();
       return isZh
-        ? `<p>已通过 <code>pi-agent-core</code> 调用 <code>keystave_upsert</code> 将输入结构化为 <b>${label}</b> 节点 <code>#${d.nodeId}</code>，写入 <code>${d.filePath}</code> 并同步至 SQLite。</p>`
-        : `<p>Structured input via <code>pi-agent-core</code> → <code>keystave_upsert</code> as <b>${label}</b> node <code>#${d.nodeId}</code> in <code>${d.filePath}</code>.</p>`;
+        ? `<p>已调用 <code>keystave_upsert</code> 将输入结构化为 <b>${label}</b> 节点 <code>#${d.nodeId}</code>，写入 <code>${d.filePath}</code> 并同步至 SQLite。</p>`
+        : `<p>Structured input via <code>keystave_upsert</code> as <b>${label}</b> node <code>#${d.nodeId}</code> in <code>${d.filePath}</code>.</p>`;
     }
 
     // Check if `keystave_invalidate` audit ran
@@ -2404,8 +2404,8 @@ export class KeystavePiAgentRuntime {
     if (whatIfMsg?.details) {
       const d = whatIfMsg.details;
       return isZh
-        ? `<p>以 <code>${d.pivotNodeId}</code> 为分叉锚点构建反事实世界线 <code>what-if/${d.branchSlug}</code>（沙盒隔离推演，同时自动分叉当前 <code>pi</code> 会话树，不修改 <code>main</code> 主干）：</p>`
-        : `<p>Counterfactual worldline <code>what-if/${d.branchSlug}</code> anchored at <code>${d.pivotNodeId}</code> (isolated in SQLite sandbox + forked <code>pi</code> session tree):</p>`;
+        ? `<p>以 <code>${d.pivotNodeId}</code> 为分叉锚点构建反事实世界线 <code>what-if/${d.branchSlug}</code>（沙盒隔离推演，同时自动分叉当前会话树，不修改 <code>main</code> 主干）：</p>`
+        : `<p>Counterfactual worldline <code>what-if/${d.branchSlug}</code> anchored at <code>${d.pivotNodeId}</code> (isolated in SQLite sandbox + forked conversation tree):</p>`;
     }
 
     // Check if `keystave_distill_principle` ran

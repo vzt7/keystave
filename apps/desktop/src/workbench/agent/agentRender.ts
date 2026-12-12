@@ -1,7 +1,12 @@
 // Agent panel rendering: context bar, chat feed, result cards, activity.
 import { extractEntityNameFromToken, renderEntityAvatarImgHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
-import { renderPiThinkingBlockHtml, renderPiToolTraceBlockHtml } from "../../piWebUiComponents.ts";
+import {
+  renderPiThinkingBlockHtml,
+  renderPiToolTraceBlockHtml,
+  sanitizeVisibleModelLabel,
+  sanitizeVisibleProviderLabel,
+} from "../../piWebUiComponents.ts";
 import {
   cleanNodeIdOf,
   escapeHtml,
@@ -853,7 +858,11 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
     escapeHtml,
   );
   const followHtml = renderChipButtons(msg.followUps);
-  return `<pi-assistant-message class="ap-msg ap-agent" data-pi-component="assistant-message" data-msg-id="${escapeHtml(msg.id)}" data-pi-provider="${escapeHtml(msg.providerUsed ?? "embedded-pi")}" data-pi-model="${escapeHtml(msg.modelUsed ?? "pi-bitemporal-local")}"${msg.streaming ? ' data-streaming="true"' : ""}>
+  const providerAttr = sanitizeVisibleProviderLabel(msg.providerUsed);
+  const modelAttr = sanitizeVisibleModelLabel(msg.modelUsed);
+  const providerDataAttr = providerAttr ? ` data-pi-provider="${escapeHtml(providerAttr)}"` : "";
+  const modelDataAttr = modelAttr ? ` data-pi-model="${escapeHtml(modelAttr)}"` : "";
+  return `<pi-assistant-message class="ap-msg ap-agent" data-pi-component="assistant-message" data-msg-id="${escapeHtml(msg.id)}"${providerDataAttr}${modelDataAttr}${msg.streaming ? ' data-streaming="true"' : ""}>
         ${thinkingHtml}
         ${traceHtml}
         <div class="ap-body">${renderAgentBodyHtml(msg)}</div>

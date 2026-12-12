@@ -19,6 +19,24 @@ export function renderPiThinkingBlockHtml(
   </pi-thinking-block>`;
 }
 
+const HIDDEN_INTERNAL_PROVIDERS: ReadonlySet<string> = new Set(["embedded-pi"]);
+const HIDDEN_INTERNAL_MODELS: ReadonlySet<string> = new Set(["pi-bitemporal-local"]);
+
+function sanitizeVisibleLabel(raw: string | undefined, hidden: ReadonlySet<string>): string {
+  const trimmed = raw?.trim() ?? "";
+  return !trimmed || hidden.has(trimmed) ? "" : trimmed;
+}
+
+/** Strips internal fallback provider identifiers so implementation details never reach the UI. */
+export function sanitizeVisibleProviderLabel(provider?: string): string {
+  return sanitizeVisibleLabel(provider, HIDDEN_INTERNAL_PROVIDERS);
+}
+
+/** Strips internal fallback model identifiers so implementation details never reach the UI. */
+export function sanitizeVisibleModelLabel(model?: string): string {
+  return sanitizeVisibleLabel(model, HIDDEN_INTERNAL_MODELS);
+}
+
 /**
  * Renders `<pi-tool-message>` trace foldout and provider telemetry header for an assistant turn.
  */
@@ -34,16 +52,28 @@ export function renderPiToolTraceBlockHtml(
 ): string {
   const traces = opts.traces ?? [];
   if (traces.length === 0) return "";
-  const providerBadge = opts.providerUsed || "embedded-pi";
-  const modelBadge = opts.modelUsed || "pi-bitemporal-local";
+  const traceSummary = opts.traceSummary?.trim() || traces.map((tr) => tr.tool).join(" → ");
+  const providerTagText = [
+    sanitizeVisibleProviderLabel(opts.providerUsed),
+    sanitizeVisibleModelLabel(opts.modelUsed),
+  ]
+    .filter(Boolean)
+    .join(" / ");
+  const providerTagHtml = providerTagText
+    ? `<span class="pi-provider-trace-tag">${escapeHtml(providerTagText)}</span>`
+    : "";
+  const durationHtml =
+    typeof opts.traceMs === "number" && Number.isFinite(opts.traceMs) && opts.traceMs > 0
+      ? `<span class="ap-trace-ms">${Math.round(opts.traceMs)}ms</span>`
+      : "";
 
   return `<pi-tool-message class="pi-tool-message" data-pi-component="tool-message">
     <details class="ap-trace">
       <summary>
         ${Icons.activity}
-        <span class="ap-trace-tools">${escapeHtml(opts.traceSummary ?? "")}</span>
-        <span class="pi-provider-trace-tag">${escapeHtml(providerBadge)} / ${escapeHtml(modelBadge)}</span>
-        <span class="ap-trace-ms">${opts.traceMs ?? 1}ms</span>
+        <span class="ap-trace-tools">${escapeHtml(traceSummary)}</span>
+        ${providerTagHtml}
+        ${durationHtml}
       </summary>
       <ul>${traces
         .map(

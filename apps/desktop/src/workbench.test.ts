@@ -676,6 +676,7 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
   const whatIfTurn = await runtime.runPrompt("/推演", { lang: "zh", intentOverride: "ask" });
   assert.ok(whatIfTurn.traces.some((tr) => tr.tool === "keystave_branch_what_if"));
   assert.ok(whatIfTurn.toolDetails.some((d) => d.details?.kind === "what_if_proposal"));
+  assert.ok(!whatIfTurn.assistantMarkdown.includes("<code>pi</code>"));
 
   // 3. Fork session to `what-if/escrow-milestone-audit` and weave a new node (`/织入`)
   activeBranch = "what-if/escrow-milestone-audit";
@@ -691,6 +692,7 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
   assert.equal(upsertedLines.length, 1);
   assert.equal(weaveTurn.traces[0].tool, "keystave_upsert");
   assert.ok(weaveTurn.assistantMarkdown.includes("<code>#d-409</code>"));
+  assert.ok(!weaveTurn.assistantMarkdown.includes("pi-agent-core"));
 
   // 4. Verify BYOK endpoint switching (global vs project override) & pi-web-ui component rendering
   runtime.setEndpointConfig({
@@ -718,6 +720,47 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
     esc,
   );
   assert.ok(traceHtml.includes("<pi-tool-message"));
+  assert.ok(!traceHtml.includes("embedded-pi"));
+  assert.ok(!traceHtml.includes("pi-bitemporal-local"));
+  assert.ok(!traceHtml.includes("pi-provider-trace-tag"));
+
+  const streamingTraceHtml = renderPiToolTraceBlockHtml(
+    {
+      traces: diagTurn.traces,
+    },
+    esc,
+  );
+  assert.ok(streamingTraceHtml.includes("keystave_recall → keystave_invalidate"));
+  assert.ok(!streamingTraceHtml.includes("embedded-pi"));
+  assert.ok(!streamingTraceHtml.includes("pi-bitemporal-local"));
+  assert.ok(!streamingTraceHtml.includes("pi-provider-trace-tag"));
+  assert.ok(!streamingTraceHtml.includes("ap-trace-ms"));
+  assert.ok(!streamingTraceHtml.includes("1ms"));
+
+  const realByokTraceHtml = renderPiToolTraceBlockHtml(
+    {
+      traces: diagTurn.traces,
+      traceSummary: "召回 4 个节点",
+      traceMs: 420,
+      providerUsed: "anthropic",
+      modelUsed: "claude-3-7-sonnet-latest",
+    },
+    esc,
+  );
+  assert.ok(realByokTraceHtml.includes("anthropic / claude-3-7-sonnet-latest"));
+  assert.ok(realByokTraceHtml.includes("420ms"));
+
+  const modelOnlyTraceHtml = renderPiToolTraceBlockHtml(
+    {
+      traces: diagTurn.traces,
+      providerUsed: "embedded-pi",
+      modelUsed: "qwen2.5:14b",
+    },
+    esc,
+  );
+  assert.ok(modelOnlyTraceHtml.includes('<span class="pi-provider-trace-tag">qwen2.5:14b</span>'));
+  assert.ok(!modelOnlyTraceHtml.includes("embedded-pi"));
+  assert.ok(!modelOnlyTraceHtml.includes(" / "));
 });
 
 test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening, 360° yaw orbit, and round-trip ground unprojection", async () => {

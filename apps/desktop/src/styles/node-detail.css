@@ -545,12 +545,10 @@
   font-style: italic;
 }
 .ks-nd-origin-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: block;
   font-size: 11px;
   color: #7c7a74;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 .ks-nd-empty-hint {
   font-size: 11.5px;
@@ -612,11 +610,10 @@
   gap: 4px;
 }
 .ks-nd-meta-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: block;
   font-size: 11.5px;
   color: #a09d96;
+  line-height: 1.45;
   min-width: 0;
 }
 .ks-nd-meta-line[data-tone="danger"] {
@@ -626,15 +623,19 @@
   color: #70707c;
   display: inline-flex;
   align-items: center;
-  flex-shrink: 0;
+  margin-right: 6px;
+  vertical-align: -2.5px;
 }
 .ks-nd-meta-line[data-tone="danger"] .ks-nd-meta-icon {
   color: #fb7185;
 }
+.ks-nd-meta-line > .ks-nd-mono + .ks-nd-location-btn {
+  margin-left: 2px;
+}
 .ks-nd-location-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: inline-block;
+  line-height: 1.45;
+  text-align: left;
   padding: 2px 5px;
   margin-left: -5px;
   border-radius: 4px;
@@ -646,6 +647,10 @@
   cursor: pointer;
   max-width: 100%;
   transition: background-color 120ms ease, color 120ms ease;
+}
+.ks-nd-location-btn > [data-slot="icon"] {
+  margin-right: 5px;
+  vertical-align: -2.5px;
 }
 .ks-nd-location-btn:hover {
   background: rgba(250, 249, 245, 0.06);

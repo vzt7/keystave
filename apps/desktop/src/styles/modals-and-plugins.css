@@ -1822,9 +1822,9 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
   .ks-plugin-kpi-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+    display: inline-block;
+    line-height: 1.45;
+    text-align: left;
     font-size: var(--fs-2xs);
     color: var(--text-muted);
   }
@@ -1832,6 +1832,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    margin-right: 5px;
+    vertical-align: -2px;
     color: var(--text-secondary);
   }
   .ks-plugin-kpi-label .ks-icon[data-tone="danger"] {
@@ -1920,11 +1922,14 @@
     gap: 4px;
   }
   .ks-plugin-reason-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+    display: block;
+    line-height: 1.45;
     font-size: var(--fs-xs);
     color: var(--text-secondary);
+  }
+  .ks-plugin-reason-row > .ks-plugin-status-dot {
+    margin-right: 6px;
+    vertical-align: 0.14em;
   }
   .ks-plugin-audit-metrics {
     display: flex;

@@ -372,6 +372,7 @@ Every chip, tag, status badge, AST pill and count follows one rule: a uniform 1p
 - **Settings chips & gallery cards**: `.ks-blueprint-chip`, `.ks-ui-badge`, `.ks-model-chip` (`#0e0e13` fill, `#22222b` border, 6px radius, `4px 9px`, mono 11.5px; model chip borders turn `#30303d` on hover/active with an emerald dot). `.ks-theme-card` and `.ks-mode-lib-card` share the cool `#060608` / `#1e1e26` base with `#14141a` / `#4a4a5a` active/selected states; `.ks-mode-lib-source-pill` and `.ks-theme-mode-badge` use 4px radius.
 - **Avatar picker tiles** (`.ks-avatar-tile`): cool low-contrast `#0d0d11` + `rgba(255, 255, 255, 0.055)` rest state inside the `#060608` grid, stepping to `#15151d` / `#30303d` on hover and `#181822` / `rgba(250, 249, 245, 0.72)` when `.active`.
 - **Assistant chips** (context chips, refs, follow-ups, source chips, model pill): transparent with a 1px `#1c1c23` / `#22222b` border, 5–6px radius.
+- **Inline icon-and-text flow**: wrappable chips, inline references, provenance badges/links, and inline metadata rows (`.ap-ref`, `.ap-source-chip`, `.ap-notice`, `.smb-source-chip`, `.smb-link-chip`, `.smb-badge`, `.source-return-btn`, `.ks-nd-location-btn`, `.ks-nd-meta-line`, `.ks-nd-origin-hint`, `.ks-plugin-kpi-label`, `.ks-plugin-reason-row`, `.ks-onb-env-chip`, `.ks-onb-pillar`, `.ks-onb-status-line`) use `inline-block`/`block` with `text-align: left` and inline `margin-right` icons/dots instead of two-column `inline-flex`/`flex`, so wrapped lines continue directly beneath the leading icon.
 
 ### Buttons
 

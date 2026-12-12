@@ -950,9 +950,10 @@
   }
   .source-return-btn,
   .smb-return-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+    display: inline-block;
+    line-height: 1.5;
+    text-align: left;
+    max-width: 100%;
     padding: 2.5px 7px;
     border-radius: 4px;
     background: transparent;
@@ -964,6 +965,11 @@
     cursor: pointer;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
+  .source-return-btn > [data-slot="icon"],
+  .smb-return-btn > [data-slot="icon"] {
+    margin-right: 5px;
+    vertical-align: -2px;
+  }
   .source-return-btn:hover,
   .smb-return-btn:hover {
     background: var(--bg-hover);
@@ -971,20 +977,27 @@
     color: var(--text-primary);
   }
   .smb-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+    display: inline-block;
+    line-height: 1.5;
+    text-align: left;
+    max-width: 100%;
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 500;
   }
+  .smb-badge > [data-slot="icon"] {
+    margin-right: 5px;
+    vertical-align: -2.5px;
+  }
   .smb-ext-dot {
+    display: inline-block;
     width: 5px;
     height: 5px;
+    margin-right: 5px;
+    vertical-align: 0.14em;
     border-radius: 50%;
     background: rgba(161, 161, 170, 0.48);
-    flex-shrink: 0;
   }
   .smb-badge[data-extraction-state="extracted"] .smb-ext-dot {
     background: #818cf8;
@@ -1099,9 +1112,9 @@
   }
   .smb-link-chip,
   .smb-source-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+    display: inline-block;
+    line-height: 1.5;
+    text-align: left;
     padding: 2.5px 7px;
     border-radius: 4px;
     background: transparent;
@@ -1112,6 +1125,14 @@
     cursor: pointer;
     max-width: 100%;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .smb-link-chip > [data-slot="icon"],
+  .smb-source-chip > [data-slot="icon"] {
+    margin-right: 5px;
+    vertical-align: -2px;
+  }
+  .smb-source-chip > .smb-chip-node {
+    margin-right: 5px;
   }
   .smb-link-chip:hover,
   .smb-source-chip:hover {

@@ -13550,3 +13550,84 @@ test("Unified cool Editorial Obsidian floating popovers and neutral sidebar trig
   const userBubbleParaRule = extractRule(agentCss, /\.ap-bubble p\s*\{([^}]+)\}/, ".ap-bubble p");
   assert.match(userBubbleParaRule, /white-space:\s*pre-wrap;/);
 });
+
+test("Wrappable icon-and-text chips, refs, badges, and inline rows flow inline instead of two-column flex", () => {
+  const extractRule = (css: string, selector: RegExp, label: string): string => {
+    const m = css.match(selector);
+    assert.ok(m?.[1], `${label} rule must exist`);
+    return m[1];
+  };
+
+  const agentCss = readFileSync(new URL("./styles/agent.css", import.meta.url), "utf8");
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  const nodeDetailCss = readFileSync(new URL("./styles/node-detail.css", import.meta.url), "utf8");
+  const modalsCss = readFileSync(new URL("./styles/modals-and-plugins.css", import.meta.url), "utf8");
+  const onboardingCss = readFileSync(new URL("./styles/onboarding.css", import.meta.url), "utf8");
+
+  const inlineBlockButtons: Array<[string, string, RegExp]> = [
+    [".ap-ref", agentCss, /\.ap-ref\s*\{([^}]+)\}/],
+    [".ap-source-chip", agentCss, /\.ap-source-chip\s*\{([^}]+)\}/],
+    [".source-return-btn, .smb-return-btn", drawerEditorCss, /\.source-return-btn,\s*\.smb-return-btn\s*\{([^}]+)\}/],
+    [".smb-link-chip, .smb-source-chip", drawerEditorCss, /\.smb-link-chip,\s*\.smb-source-chip\s*\{([^}]+)\}/],
+    [".ks-nd-location-btn", nodeDetailCss, /(?:^|\n)\s*\.ks-nd-location-btn\s*\{([^}]+)\}/],
+  ];
+  for (const [label, css, re] of inlineBlockButtons) {
+    const body = extractRule(css, re, label);
+    assert.match(body, /display:\s*inline-block;/, `${label} flows as inline-block`);
+    assert.match(body, /text-align:\s*left;/, `${label} overrides button center alignment`);
+    assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
+  }
+
+  const inlineBlockNonButtons: Array<[string, string, RegExp]> = [
+    [".smb-badge", drawerEditorCss, /\.smb-badge\s*\{([^}]+)\}/],
+    [".ks-plugin-kpi-label", modalsCss, /\.ks-plugin-kpi-label\s*\{([^}]+)\}/],
+    [".ks-onb-env-chip", onboardingCss, /\.ks-onb-env-chip\s*\{([^}]+)\}/],
+    [".ks-onb-status-line", onboardingCss, /\.ks-onb-status-line\s*\{([^}]+)\}/],
+  ];
+  for (const [label, css, re] of inlineBlockNonButtons) {
+    const body = extractRule(css, re, label);
+    assert.match(body, /display:\s*inline-block;/, `${label} flows as inline-block`);
+    assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
+  }
+
+  const blockRows: Array<[string, string, RegExp]> = [
+    [".ap-notice", agentCss, /\.ap-notice\s*\{([^}]+)\}/],
+    [".ks-nd-origin-hint", nodeDetailCss, /\.ks-nd-origin-hint\s*\{([^}]+)\}/],
+    [".ks-nd-meta-line", nodeDetailCss, /\.ks-nd-meta-line\s*\{([^}]+)\}/],
+    [".ks-plugin-reason-row", modalsCss, /\.ks-plugin-reason-row\s*\{([^}]+)\}/],
+    [".ks-onb-pillar", onboardingCss, /\.ks-onb-pillar\s*\{([^}]+)\}/],
+  ];
+  for (const [label, css, re] of blockRows) {
+    const body = extractRule(css, re, label);
+    assert.match(body, /display:\s*block;/, `${label} flows as block`);
+    assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
+  }
+
+  const dotIndicators: Array<[string, string, RegExp]> = [
+    [".ap-ref.ref-node::before", agentCss, /\.ap-ref\.ref-node::before\s*\{([^}]+)\}/],
+    [".smb-ext-dot", drawerEditorCss, /\.smb-ext-dot\s*\{([^}]+)\}/],
+    [".ks-onb-status-line::before", onboardingCss, /\.ks-onb-status-line::before\s*\{([^}]+)\}/],
+  ];
+  for (const [label, css, re] of dotIndicators) {
+    const body = extractRule(css, re, label);
+    assert.match(body, /display:\s*inline-block;/, `${label} stays visible with explicit inline-block`);
+    assert.match(body, /margin-right:/, `${label} carries inline spacing`);
+  }
+
+  const inlineIcons: Array<[string, string, RegExp]> = [
+    [".ap-notice > svg", agentCss, /\.ap-notice\s*>\s*svg\s*\{([^}]+)\}/],
+    [".ap-ref > svg", agentCss, /\.ap-ref\s*>\s*svg\s*\{([^}]+)\}/],
+    [".ap-ref.ref-entity > .ks-entity-avatar", agentCss, /\.ap-ref\.ref-entity\s*>\s*\.ks-entity-avatar\s*\{([^}]+)\}/],
+    [".ap-source-chip > svg", agentCss, /\.ap-source-chip\s*>\s*svg\s*\{([^}]+)\}/],
+    [".smb-badge > [data-slot=\"icon\"]", drawerEditorCss, /\.smb-badge\s*>\s*\[data-slot="icon"\]\s*\{([^}]+)\}/],
+    [".ks-nd-meta-icon", nodeDetailCss, /\.ks-nd-meta-icon\s*\{([^}]+)\}/],
+    [".ks-plugin-kpi-label .ks-icon", modalsCss, /\.ks-plugin-kpi-label\s+\.ks-icon\s*\{([^}]+)\}/],
+  ];
+  for (const [label, css, re] of inlineIcons) {
+    const body = extractRule(css, re, label);
+    assert.match(body, /margin-right:/, `${label} spaces inline next to text`);
+  }
+
+  const refNodeText = extractRule(agentCss, /\.ap-ref\.ref-node\s+\.ap-ref-text\s*\{([^}]+)\}/, ".ap-ref.ref-node .ap-ref-text");
+  assert.match(refNodeText, /display:\s*inline;/);
+});

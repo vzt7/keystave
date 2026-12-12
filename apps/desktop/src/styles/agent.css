@@ -1014,6 +1014,22 @@
   .ap-followup.accent-emerald > svg { color: #34d399; }
   .ap-followup.accent-indigo > svg { color: #a5b4fc; }
   .ap-followup.accent-rose > svg { color: #fb7185; }
+  .ap-followup.is-done,
+  .ap-followup:disabled {
+    opacity: 0.55;
+    cursor: default;
+    border-color: #1d1d24;
+    color: #7c7c88;
+  }
+  .ap-followup.is-done:hover,
+  .ap-followup:disabled:hover {
+    background: transparent;
+    border-color: #1d1d24;
+    color: #7c7c88;
+  }
+  #agent-quick-confirm-popover[data-confirm-tone="write"] .source-extract-confirm-dot {
+    background: #10b981;
+  }
 
   /* ── Activity Subview (#agent-activity-view) ── */
   .ap-activity {

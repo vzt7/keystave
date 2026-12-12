@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeAgentPopover, onAgentComposerInput, onAgentComposerKeydown } from "../agent/agentComposer.ts";
+import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { renderAgentContextBar, renderAgentIntentHint } from "../agent/agentRender.ts";
 import { resetAgentStoreForTest } from "../agent/agentStore.ts";
 import { hudStore } from "../core/hudStore.ts";
@@ -460,6 +461,52 @@ describe("AgentComposerChromeIsland", () => {
       } else {
         delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
       }
+    }
+  });
+
+  it("prefills all built-in / slash commands with a trailing space without running a prompt", async () => {
+    render(<AgentComposerChromeIsland />);
+    const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+    const popover = document.getElementById("agent-composer-popover")!;
+
+    const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
+    let runPromptCalls = 0;
+    piAgentRuntime.runPrompt = async () => {
+      runPromptCalls++;
+      return {
+        userText: "",
+        assistantMarkdown: "",
+        traces: [],
+        toolDetails: [],
+        providerUsed: "openai",
+        modelUsed: "gpt-4.1",
+        totalDurationMs: 1,
+        sessionBranchKey: "proj-1::main",
+        messageCount: 1,
+      };
+    };
+
+    try {
+      for (const expectedToken of ["/onboard", "/extract", "/whatif", "/distill", "/mode"]) {
+        input.value = "/";
+        input.selectionStart = 1;
+        act(() => {
+          onAgentComposerInput();
+        });
+        const items = Array.from(popover.querySelectorAll<HTMLButtonElement>(".ap-pop-item"));
+        const btn = items.find(
+          (el) => el.querySelector(".ap-pop-label")?.textContent === expectedToken,
+        );
+        expect(btn).toBeDefined();
+        act(() => {
+          fireEvent.mouseDown(btn!);
+        });
+        expect(input.value).toBe(`${expectedToken} `);
+        expect(popover.classList.contains("open")).toBe(false);
+      }
+      expect(runPromptCalls).toBe(0);
+    } finally {
+      piAgentRuntime.runPrompt = origRunPrompt;
     }
   });
 });

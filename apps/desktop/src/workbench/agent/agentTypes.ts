@@ -29,6 +29,7 @@ export interface AgentActionChip {
   value: string;
   extra?: string;
   accent?: "gold" | "emerald" | "indigo" | "rose";
+  done?: boolean;
 }
 
 export interface AgentToolTrace {

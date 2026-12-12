@@ -12,10 +12,21 @@ import {
   getAgentComposerInput,
   showToast,
 } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
+import {
+  resolveActiveSourceExtractionSelection,
+  toggleSourceExtractConfirmPopover,
+} from "../editor/sourceCitations.ts";
 import { getEntityAvatarSelection } from "../sidebar/entityAvatarStore.ts";
-import { computeAgentContextItems, detectAgentIntent, findSlashCommand, slashToken } from "./agentContext.ts";
+import { evaluateSourceExtractionStatus } from "../sidebar/fileTreeModel.ts";
+import {
+  computeAgentContextItems,
+  detectAgentIntent,
+  findSlashCommand,
+  isAgentByokExplicitlyDisabled,
+  slashToken,
+} from "./agentContext.ts";
 import {
   isActiveAgentSessionBusy,
   pushAgentMessage,
@@ -124,6 +135,27 @@ export function onAgentComposerInput() {
   closeAgentPopover();
 }
 
+export function prefillAgentComposer(
+  rawText: string,
+  opts: { intentOverride?: AgentIntent | null; closePopover?: boolean } = {},
+): boolean {
+  const input = getAgentComposerInput();
+  if (!input || input.disabled) return false;
+  if (opts.intentOverride !== undefined) {
+    wb.agentIntentOverride = opts.intentOverride;
+  }
+  input.value = rawText;
+  input.focus({ preventScroll: true });
+  const end = input.value.length;
+  input.setSelectionRange(end, end);
+  onAgentComposerInput();
+  if (opts.closePopover !== false) {
+    closeAgentPopover();
+  }
+  autosizeAgentComposer(input, true);
+  return true;
+}
+
 export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
   const q = query.trimStart().toLowerCase();
   const builtins: AgentPopoverItem[] = AGENT_SLASH_COMMANDS.filter(
@@ -135,19 +167,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
     label: `/${slashToken(c)}`,
     desc: t(`agent.cmd.${c.id}.desc`),
     apply: () => {
-      const input = getAgentComposerInput();
-      if (!input) return;
-      if (c.takesArg) {
-        input.value = `/${slashToken(c)} `;
-        input.focus();
-        onAgentComposerInput();
-        closeAgentPopover();
-        return;
-      }
-      input.value = "";
-      closeAgentPopover();
-      onAgentComposerInput();
-      void submitAgentPrompt(`/${slashToken(c)}`);
+      prefillAgentComposer(`/${slashToken(c)} `);
     },
   }));
 
@@ -171,12 +191,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
           label: `/${cleanKey}`,
           desc,
           apply: () => {
-            const input = getAgentComposerInput();
-            if (!input) return;
-            input.value = `/${cleanKey} `;
-            input.focus();
-            onAgentComposerInput();
-            closeAgentPopover();
+            prefillAgentComposer(`/${cleanKey} `);
           },
         });
       }
@@ -204,12 +219,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
             label,
             desc,
             apply: () => {
-              const input = getAgentComposerInput();
-              if (!input) return;
-              input.value = `${label} `;
-              input.focus();
-              onAgentComposerInput();
-              closeAgentPopover();
+              prefillAgentComposer(`${label} `);
             },
           });
         }
@@ -236,13 +246,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
             label,
             desc: entry.ext.shortcut ? `${title} (${entry.ext.shortcut})` : title,
             apply: () => {
-              const input = getAgentComposerInput();
-              if (input) {
-                input.value = "";
-                onAgentComposerInput();
-              }
-              closeAgentPopover();
-              void submitAgentPrompt(label);
+              prefillAgentComposer(`${label} `);
             },
           });
         }
@@ -398,6 +402,84 @@ export function onAgentComposerKeydown(ev: KeyboardEvent) {
   }
 }
 
+function openExtractConfirmFromSlashCommand(remainder: string): void {
+  const snap = wb.SNAP;
+  if (!snap) return;
+  const sourceFiles = snap.vault_files.filter(
+    (f) => f.kind === "source" || f.rel_path.startsWith("sources/"),
+  );
+
+  let sourcePath: string | undefined;
+  let rawExcerpt: string | undefined;
+  let lineRange: string | undefined;
+
+  const cleanArg = remainder.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+  if (cleanArg) {
+    const normalized = cleanArg.replace(/\\/g, "/");
+    const matched = sourceFiles.find(
+      (f) =>
+        f.rel_path === normalized ||
+        f.rel_path === `sources/${normalized}` ||
+        f.rel_path === `sources/${normalized}.md` ||
+        fileBaseName(f.rel_path) === normalized ||
+        f.id === normalized,
+    );
+    if (matched) {
+      sourcePath = matched.rel_path;
+    } else if (normalized.startsWith("sources/")) {
+      sourcePath = normalized;
+    } else {
+      showToast(tf("agent.extractTargetNotFound", { target: cleanArg }), "EXTRACT");
+      return;
+    }
+  } else if (snap.active_file_path.startsWith("sources/")) {
+    const sel = resolveActiveSourceExtractionSelection();
+    sourcePath = sel.sourcePath;
+    rawExcerpt = sel.rawExcerpt;
+    lineRange = sel.lineRange;
+  } else {
+    const pinnedSource = wb.agentPinnedContext.find(
+      (c) => c.kind === "doc" && c.value.startsWith("sources/"),
+    );
+    sourcePath = pinnedSource?.value ?? sourceFiles[0]?.rel_path;
+  }
+
+  if (!sourcePath) {
+    pushAgentMessage({
+      role: "agent",
+      htmlBody:
+        wb.currentLang === "zh"
+          ? `<p>当前项目尚无文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 新建文档</b> 创建。</p>`
+          : `<p>No document found in <code>sources/*.md</code> yet.</p>`,
+    });
+    return;
+  }
+
+  const matchedFile = sourceFiles.find((f) => f.rel_path === sourcePath);
+  const sourceId = matchedFile?.id ?? sourcePath.replace(/^sources\//, "").replace(/\.md$/, "");
+  const extractionState = evaluateSourceExtractionStatus(
+    sourcePath,
+    sourceId,
+    snap.scene.nodes,
+    snap.overview.recent_mutations,
+  ).state;
+
+  const anchorEl =
+    typeof document !== "undefined"
+      ? (document.getElementById("agent-send-btn") ?? getAgentComposerInput())
+      : null;
+
+  toggleSourceExtractConfirmPopover({
+    mode: "single",
+    sourcePath,
+    rawExcerpt,
+    lineRange,
+    extractionState,
+    anchorEl,
+    forceOpen: true,
+  });
+}
+
 export async function submitAgentPrompt(rawText: string, override: AgentIntent | null = null) {
   const trimmed = rawText.trim();
   if (!trimmed || !wb.SNAP) return;
@@ -407,11 +489,13 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
   }
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
-  pushAgentMessage({
-    role: "user",
-    htmlBody: `<p>${escapeHtml(trimmed)}</p>`,
-    context: computeAgentContextItems().map((it) => ({ ...it })),
-  });
+  const pushUserBubble = () => {
+    pushAgentMessage({
+      role: "user",
+      htmlBody: `<p>${escapeHtml(trimmed)}</p>`,
+      context: computeAgentContextItems().map((it) => ({ ...it })),
+    });
+  };
 
   if (trimmed.startsWith("/")) {
     const [tokenWithSlash, ...rest] = trimmed.split(/\s+/);
@@ -422,6 +506,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
     if (wb.pluginHost) {
       const slashRes = await wb.pluginHost.executeSlashCommand(token, remainder);
       if (slashRes.executed) {
+        pushUserBubble();
         if (slashRes.error) {
           pushAgentMessage({
             role: "agent",
@@ -444,6 +529,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
           query: toolArg,
         });
         if (toolResult.executed) {
+          pushUserBubble();
           pushAgentMessage({
             role: "agent",
             htmlBody: toolResult.error
@@ -458,6 +544,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
           query: remainder,
         });
         if (toolResult.executed) {
+          pushUserBubble();
           pushAgentMessage({
             role: "agent",
             htmlBody: toolResult.error
@@ -469,6 +556,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
       } else if (token === "cmd" && remainder) {
         const ok = wb.pluginHost.executeCommand(remainder);
         if (ok) {
+          pushUserBubble();
           pushAgentMessage({
             role: "agent",
             htmlBody: `<div class="plugin-agent-response">Executed command: <code>${escapeHtml(remainder)}</code></div>`,
@@ -479,6 +567,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
         const cmdId = tokenWithSlash.slice(1);
         const ok = wb.pluginHost.executeCommand(cmdId);
         if (ok) {
+          pushUserBubble();
           pushAgentMessage({
             role: "agent",
             htmlBody: `<div class="plugin-agent-response">Executed command: <code>${escapeHtml(cmdId)}</code></div>`,
@@ -490,6 +579,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
 
     const cmd = findSlashCommand(token);
     if (!cmd) {
+      pushUserBubble();
       const validList = AGENT_SLASH_COMMANDS.map((c) => `<code>/${escapeHtml(slashToken(c))}</code>`).join(" ");
       pushAgentMessage({
         role: "agent",
@@ -497,10 +587,24 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
       });
       return;
     }
+    if (cmd.skill === "extract_source") {
+      openExtractConfirmFromSlashCommand(remainder);
+      return;
+    }
+    if (isAgentByokExplicitlyDisabled()) {
+      showToast(t("agent.requiresByokToast"), "AGENT");
+      return;
+    }
+    pushUserBubble();
     await runAgentQuickSkill(cmd.skill, remainder);
     return;
   }
 
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return;
+  }
+  pushUserBubble();
   const intent = override ?? (detectAgentIntent(trimmed) as AgentIntent);
   if (intent === "weave") {
     await executeSemanticWeaveToMarkdown(trimmed);

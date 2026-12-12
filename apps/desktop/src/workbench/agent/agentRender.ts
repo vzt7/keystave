@@ -458,14 +458,28 @@ function chipIcon(c: AgentActionChip): string {
   }
 }
 
-export function renderChipButtons(chips: AgentActionChip[] | undefined, cls = "ap-followup"): string {
+export function renderChipButtons(
+  chips: AgentActionChip[] | undefined,
+  cls = "ap-followup",
+  msgId = "",
+): string {
   if (!chips || chips.length === 0) return "";
+  const msgIdAttr = msgId ? ` data-msg-id="${escapeHtml(msgId)}"` : "";
   return chips
     .slice(0, 2)
-    .map(
-      (c) =>
-        `<button type="button" class="${cls}${c.accent ? ` accent-${c.accent}` : ""}" data-chip-kind="${escapeHtml(c.kind)}" data-chip-val="${escapeHtml(c.value)}" data-chip-extra="${escapeHtml(c.extra ?? "")}" data-ks-tooltip="${escapeHtml(c.label)}" data-ks-tooltip-mode="overflow">${chipIcon(c)}<span>${escapeHtml(c.label)}</span></button>`,
-    )
+    .map((c) => {
+      const labelText =
+        c.done && c.kind === "confirm_onboard_execute"
+          ? t("agent.onboardExecutedChip")
+          : c.label;
+      const doneCls = c.done ? " is-done" : "";
+      const doneAttrs = c.done
+        ? ' disabled aria-disabled="true" data-chip-done="true"'
+        : c.kind === "confirm_onboard_execute"
+          ? ' aria-haspopup="dialog"'
+          : "";
+      return `<button type="button" class="${cls}${c.accent ? ` accent-${c.accent}` : ""}${doneCls}" data-chip-kind="${escapeHtml(c.kind)}" data-chip-val="${escapeHtml(c.value)}" data-chip-extra="${escapeHtml(c.extra ?? "")}"${msgIdAttr}${doneAttrs} data-ks-tooltip="${escapeHtml(labelText)}" data-ks-tooltip-mode="overflow">${chipIcon(c)}<span>${escapeHtml(labelText)}</span></button>`;
+    })
     .join("");
 }
 
@@ -565,11 +579,11 @@ function renderAgentEmptyState(): string {
       .join("");
     const primaryAction =
       selectedCount > 0
-        ? `<button type="button" class="ks-modal-submit-btn" data-onboard="scan_selected">${escapeHtml(tf("agent.onboardScanSelectedBtn", { n: selectedCount }))}</button>`
-        : `<button type="button" class="ks-modal-submit-btn" data-onboard="scan_plan">${escapeHtml(t("agent.onboardScanPlanBtn"))}</button>`;
+        ? `<button type="button" class="ks-modal-submit-btn" data-onboard="scan_selected" aria-haspopup="dialog">${escapeHtml(tf("agent.onboardScanSelectedBtn", { n: selectedCount }))}</button>`
+        : `<button type="button" class="ks-modal-submit-btn" data-onboard="scan_plan" aria-haspopup="dialog">${escapeHtml(t("agent.onboardScanPlanBtn"))}</button>`;
     const secondaryScanAll =
       selectedCount > 0
-        ? `<button type="button" class="ks-btn" data-onboard="scan_plan">${escapeHtml(t("agent.onboardScanPlanBtn"))}</button>`
+        ? `<button type="button" class="ks-btn" data-onboard="scan_plan" aria-haspopup="dialog">${escapeHtml(t("agent.onboardScanPlanBtn"))}</button>`
         : "";
     return `<div class="ap-empty">
       <div class="ap-onboard-card" data-onboard-kind="imported_sources">
@@ -602,7 +616,7 @@ function renderAgentEmptyState(): string {
         <div class="ap-onboard-title">${escapeHtml(tf("agent.onboardEmptyTitle", { name: onboard.projectName }))}</div>
         <p class="ap-onboard-desc">${escapeHtml(t("agent.onboardEmptyDesc"))}</p>
         <div class="ap-onboard-actions">
-          <button type="button" class="ks-modal-submit-btn" data-onboard="kickoff">${escapeHtml(t("agent.onboardKickoffBtn"))}</button>
+          <button type="button" class="ks-modal-submit-btn" data-onboard="kickoff" aria-haspopup="dialog">${escapeHtml(t("agent.onboardKickoffBtn"))}</button>
           <button type="button" class="ks-btn" data-onboard="direct_chat">${escapeHtml(t("agent.onboardDirectChatBtn"))}</button>
         </div>
       </div>
@@ -613,7 +627,7 @@ function renderAgentEmptyState(): string {
     </div>`;
   }
 
-  const suggestions: Array<{ icon: string; label: string; run: string }> = [];
+  const suggestions: Array<{ icon: string; label: string; run: string; arg?: string }> = [];
   const unclassifiedTotal = (ov.unclassified_kinds ?? []).reduce((acc, u) => acc + u.count, 0);
   if (unclassifiedTotal >= 3) {
     suggestions.push({
@@ -644,6 +658,7 @@ function renderAgentEmptyState(): string {
       icon: Icons.gitBranch,
       label: tf("agent.suggestWhatIf", { id: pivotLabel }),
       run: "skill:propose_what_if",
+      arg: `#${cleanNodeIdOf(pivot.node_id)}`,
     });
   }
   if (unclassifiedTotal < 3) {
@@ -660,6 +675,7 @@ function renderAgentEmptyState(): string {
       icon: Icons.users,
       label: tf("agent.suggestEntity", { e: wb.SNAP.entity_names[0] }),
       run: "skill:trace_entities",
+      arg: wb.SNAP.entity_names[0],
     });
   }
 
@@ -677,7 +693,7 @@ function renderAgentEmptyState(): string {
         .slice(0, 5)
         .map(
           (s) =>
-            `<button type="button" class="ap-suggest" data-suggest="${escapeHtml(s.run)}">${s.icon}<span>${escapeHtml(s.label)}</span></button>`,
+            `<button type="button" class="ap-suggest" data-suggest="${escapeHtml(s.run)}"${s.arg ? ` data-suggest-arg="${escapeHtml(s.arg)}"` : ""}>${s.icon}<span>${escapeHtml(s.label)}</span></button>`,
         )
         .join("")}
     </div>
@@ -899,7 +915,7 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
     },
     escapeHtml,
   );
-  const followHtml = renderChipButtons(msg.followUps);
+  const followHtml = renderChipButtons(msg.followUps, "ap-followup", msg.id);
   const providerAttr = sanitizeVisibleProviderLabel(msg.providerUsed);
   const modelAttr = sanitizeVisibleModelLabel(msg.modelUsed);
   const providerDataAttr = providerAttr ? ` data-pi-provider="${escapeHtml(providerAttr)}"` : "";

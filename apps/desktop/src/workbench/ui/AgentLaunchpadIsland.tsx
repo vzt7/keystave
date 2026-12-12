@@ -99,7 +99,7 @@ function defaultPresetValues(prov: PiProviderKind): { baseUrl: string; model: st
   return { baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" };
 }
 
-function AgentQuickConfirmPopoverPortal() {
+export function AgentQuickConfirmPopoverPortal() {
   useHudStore((s) => s.lang);
   const pop = useStore(agentStore, (s) => s.agentQuickConfirm);
 
@@ -108,11 +108,20 @@ function AgentQuickConfirmPopoverPortal() {
   if (!portalTarget || !pop.isOpen || !pop.payload) return null;
 
   const payload = pop.payload;
-  const titleText = t("agent.localConfirmTitle");
-  const badgeText = t("agent.localConfirmBadge");
-  const targetCode = `${payload.runtimeLabel} / ${payload.model}`;
-  const descText = t("agent.localConfirmDesc");
-  const submitText = t("agent.localConfirmSubmit");
+  const confirmTone =
+    payload.kind === "confirm_agent_turn" ? (payload.tone ?? "default") : "default";
+  const titleText =
+    payload.kind === "enable_local_model" ? t("agent.localConfirmTitle") : payload.title;
+  const badgeText =
+    payload.kind === "enable_local_model" ? t("agent.localConfirmBadge") : payload.badge;
+  const targetCode =
+    payload.kind === "enable_local_model"
+      ? `${payload.runtimeLabel} / ${payload.model}`
+      : payload.targetCode;
+  const descText =
+    payload.kind === "enable_local_model" ? t("agent.localConfirmDesc") : payload.description;
+  const submitText =
+    payload.kind === "enable_local_model" ? t("agent.localConfirmSubmit") : payload.submitLabel;
 
   return createPortal(
     <div
@@ -121,10 +130,13 @@ function AgentQuickConfirmPopoverPortal() {
       role="dialog"
       aria-modal="false"
       data-confirm-open="true"
+      data-confirm-kind={payload.kind}
+      data-confirm-tone={confirmTone}
       style={{ left: `${pop.leftPx}px`, top: `${pop.topPx}px`, right: "auto" }}
     >
       <div className="source-extract-confirm-top">
         <div className="source-extract-confirm-head">
+          <span className="source-extract-confirm-dot" aria-hidden="true" />
           <span className="source-extract-confirm-title">{titleText}</span>
         </div>
         <span className="source-extract-confirm-badge">{badgeText}</span>

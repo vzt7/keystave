@@ -18,30 +18,34 @@ import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../doc
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
 import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
-import { submitAgentPrompt } from "./agentComposer.ts";
+import { prefillAgentComposer } from "./agentComposer.ts";
 import {
   bumpAgentFeed,
   computeAgentContextItems,
   ensureCanvasStageForAgentAction,
   findAgentMessage,
-  slashToken,
+  isAgentByokExplicitlyDisabled,
 } from "./agentContext.ts";
 import {
   answerAgentConfirmation,
   isActiveAgentSessionBusy,
-  pushAgentMessage,
   renderAgentActivity,
   renderAgentChatFeed,
   renderAgentContextBar,
   toggleAgentContextExpanded,
 } from "./agentRender.ts";
 import {
+  buildSuggestPrefillDraft,
+  resolveProjectOnboardingState,
+} from "./agentOnboardingModel.ts";
+import {
+  closeAgentQuickConfirmPopover,
   copyExternalMcpOnboardPrompt,
   executeDistillPrincipleWrite,
   executeWhatIfBranch,
   focusNodeFromAgent,
   openCanvasLensFromAgent,
-  runAgentQuickSkill,
+  requestAgentTurnWithPopover,
   runModeKickoffInterview,
   runOnboardingExecuteConfirmed,
   runOnboardingScanPlan,
@@ -49,7 +53,6 @@ import {
   syncFollowSettingSelect,
 } from "./agentSkills.ts";
 import {
-  AGENT_SLASH_COMMANDS,
   type AgentActionChip,
   type AgentContextItem,
 } from "./agentTypes.ts";
@@ -119,6 +122,7 @@ export async function onAgentFeedClick(ev: MouseEvent) {
   if (sourceToggle) {
     const relPath = sourceToggle.dataset.onboardSource ?? "";
     if (relPath) {
+      closeAgentQuickConfirmPopover("close");
       if (sourceToggle.checked) wb.selectedOnboardingSources.add(relPath);
       else wb.selectedOnboardingSources.delete(relPath);
       renderAgentChatFeed(true);
@@ -129,14 +133,63 @@ export async function onAgentFeedClick(ev: MouseEvent) {
   const onboardBtn = target.closest<HTMLElement>("[data-onboard]");
   if (onboardBtn) {
     const actionKind = onboardBtn.dataset.onboard ?? "";
-    if (actionKind === "scan_plan") {
-      await runOnboardingScanPlan([]);
-    } else if (actionKind === "scan_selected") {
-      await runOnboardingScanPlan([...wb.selectedOnboardingSources]);
-    } else if (actionKind === "kickoff") {
-      await runModeKickoffInterview();
-    } else if (actionKind === "direct_chat") {
+    if (actionKind === "direct_chat") {
       getAgentComposerInput()?.focus();
+      return;
+    }
+    if (!wb.SNAP) return;
+    if (isAgentByokExplicitlyDisabled()) {
+      showToast(t("agent.requiresByokToast"), "AGENT");
+      return;
+    }
+    if (isActiveAgentSessionBusy()) {
+      showToast(t("agent.busy"), "AGENT");
+      return;
+    }
+    if (actionKind === "scan_plan" || actionKind === "scan_selected") {
+      const selected = actionKind === "scan_selected" ? [...wb.selectedOnboardingSources] : [];
+      const onboard = resolveProjectOnboardingState(wb.SNAP);
+      const targetCount =
+        actionKind === "scan_selected"
+          ? selected.length
+          : onboard.unextractedSources || onboard.totalSources;
+      const actionKey =
+        actionKind === "scan_selected"
+          ? `onboard:scan_selected:${[...selected].sort().join(",")}`
+          : "onboard:scan_plan";
+      requestAgentTurnWithPopover(
+        onboardBtn,
+        actionKey,
+        {
+          kind: "confirm_agent_turn",
+          title: t("agent.onboardConfirmScanTitle"),
+          badge: t("agent.confirmBadgeReadOnly"),
+          targetCode:
+            actionKind === "scan_selected"
+              ? tf("agent.onboardConfirmScanSelectedTarget", { n: targetCount })
+              : tf("agent.onboardConfirmScanAllTarget", { n: targetCount }),
+          description: t("agent.onboardConfirmScanDesc"),
+          submitLabel: t("agent.onboardConfirmSendBtn"),
+          tone: "default",
+        },
+        () => runOnboardingScanPlan(selected),
+      );
+    } else if (actionKind === "kickoff") {
+      const onboard = resolveProjectOnboardingState(wb.SNAP);
+      requestAgentTurnWithPopover(
+        onboardBtn,
+        `onboard:kickoff:${onboard.projectId}`,
+        {
+          kind: "confirm_agent_turn",
+          title: t("agent.onboardConfirmKickoffTitle"),
+          badge: t("agent.confirmBadgeReadOnly"),
+          targetCode: `${onboard.projectName} (${onboard.projectMode})`,
+          description: t("agent.onboardConfirmKickoffDesc"),
+          submitLabel: t("agent.onboardConfirmSendBtn"),
+          tone: "default",
+        },
+        () => runModeKickoffInterview(),
+      );
     }
     return;
   }
@@ -145,14 +198,20 @@ export async function onAgentFeedClick(ev: MouseEvent) {
   if (suggest) {
     const run = suggest.dataset.suggest ?? "";
     if (run.startsWith("skill:")) {
-      const skill = run.slice(6);
-      if (skill === "onboard_project") {
-        await runOnboardingScanPlan([...wb.selectedOnboardingSources]);
+      if (isAgentByokExplicitlyDisabled()) {
+        showToast(t("agent.requiresByokToast"), "AGENT");
         return;
       }
-      const cmd = AGENT_SLASH_COMMANDS.find((c) => c.skill === skill);
-      pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(suggest.textContent?.trim() ?? (cmd ? `/${slashToken(cmd)}` : skill))}</p>` });
-      await runAgentQuickSkill(skill);
+      const skill = run.slice(6);
+      const draft = buildSuggestPrefillDraft(skill, wb.currentLang, {
+        label: suggest.textContent?.trim(),
+        arg: suggest.dataset.suggestArg,
+      });
+      if (draft) {
+        prefillAgentComposer(draft, {
+          intentOverride: draft.startsWith("/") ? null : "ask",
+        });
+      }
     }
     return;
   }
@@ -169,10 +228,14 @@ export async function onAgentFeedClick(ev: MouseEvent) {
 
   const chip = target.closest<HTMLElement>("[data-chip-kind]");
   if (chip) {
+    if (chip.hasAttribute("disabled") || chip.dataset.chipDone === "true") {
+      return;
+    }
     await executeAgentActionChip(
       chip.dataset.chipKind as AgentActionChip["kind"],
       chip.dataset.chipVal ?? "",
       chip.dataset.chipExtra ?? "",
+      { triggerEl: chip, msgId: chip.dataset.msgId },
     );
     return;
   }
@@ -299,7 +362,12 @@ export async function navigateForAgent(action: string, value: string) {
   throw new Error(`Unknown navigation: ${action}`);
 }
 
-async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string, _extra: string) {
+async function executeAgentActionChip(
+  kind: AgentActionChip["kind"],
+  val: string,
+  _extra: string,
+  opts?: { triggerEl?: HTMLElement; msgId?: string },
+) {
   if (kind === "focus_node") {
     focusNodeFromAgent(val);
     return;
@@ -352,11 +420,61 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     return;
   }
   if (kind === "confirm_onboard_execute") {
+    if (!wb.SNAP) return;
+    if (isAgentByokExplicitlyDisabled()) {
+      showToast(t("agent.requiresByokToast"), "AGENT");
+      return;
+    }
     if (isActiveAgentSessionBusy()) {
       showToast(t("agent.busy"), "AGENT");
       return;
     }
-    await runOnboardingExecuteConfirmed();
+    const msg = findAgentMessage(opts?.msgId);
+    const targetChip = msg?.followUps?.find((c) => c.kind === "confirm_onboard_execute");
+    if (targetChip?.done) return;
+
+    const triggerEl = opts?.triggerEl;
+    if (!triggerEl) {
+      await runOnboardingExecuteConfirmed();
+      return;
+    }
+    const onboard = resolveProjectOnboardingState(wb.SNAP);
+    const msgKey = opts?.msgId || "active";
+    requestAgentTurnWithPopover(
+      triggerEl,
+      `onboard:execute:${msgKey}`,
+      {
+        kind: "confirm_agent_turn",
+        title: t("agent.onboardConfirmExecTitle"),
+        badge: t("agent.confirmBadgeWrite"),
+        targetCode: tf("agent.onboardConfirmExecTarget", { name: onboard.projectName }),
+        description: t("agent.onboardConfirmExecDesc"),
+        submitLabel: t("agent.onboardConfirmExecSubmit"),
+        tone: "write",
+      },
+      async () => {
+        if (isAgentByokExplicitlyDisabled()) {
+          showToast(t("agent.requiresByokToast"), "AGENT");
+          return;
+        }
+        if (isActiveAgentSessionBusy()) {
+          showToast(t("agent.busy"), "AGENT");
+          return;
+        }
+        if (targetChip?.done) return;
+        if (targetChip) {
+          targetChip.done = true;
+          bumpAgentFeed();
+          renderAgentChatFeed(true);
+        }
+        const started = await runOnboardingExecuteConfirmed();
+        if (!started && targetChip) {
+          targetChip.done = false;
+          bumpAgentFeed();
+          renderAgentChatFeed(true);
+        }
+      },
+    );
   }
 }
 
@@ -370,23 +488,34 @@ export async function discussAgentActivityMutation(mutationId: string): Promise<
   if (!wb.SNAP) return;
   const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === mutationId);
   if (!m) return;
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    setAgentSubView("chat");
+    return;
+  }
   setAgentSubView("chat");
   const nodeMatch = m.summary.match(/#([a-z0-9_-]+)/i);
   if (nodeMatch) {
-    wb.agentPinnedContext.push({
-      key: `node:${nodeMatch[1]}`,
-      kind: "node",
-      value: nodeMatch[1],
-      label: formatNodeHumanSummary(nodeMatch[1], 14),
-      removable: true,
-      pinned: true,
-    });
+    const nodeId = nodeMatch[1];
+    const ctxKey = `node:${nodeId}`;
+    wb.agentDismissedContext.delete(ctxKey);
+    if (!wb.agentPinnedContext.some((item) => item.key === ctxKey)) {
+      wb.agentPinnedContext.push({
+        key: ctxKey,
+        kind: "node",
+        value: nodeId,
+        label: formatNodeHumanSummary(nodeId, 14),
+        removable: true,
+        pinned: true,
+      });
+    }
     renderAgentContextBar(true);
   }
-  await submitAgentPrompt(
-    wb.currentLang === "zh" ? `解释这次写入的影响：${m.summary}` : `Explain the impact of this write: ${m.summary}`,
-    "ask",
-  );
+  const prompt =
+    wb.currentLang === "zh"
+      ? `解释这次写入的影响：${m.summary}`
+      : `Explain the impact of this write: ${m.summary}`;
+  prefillAgentComposer(prompt, { intentOverride: "ask" });
 }
 
 export function undoAgentActivityMutation(mutationId: string): void {

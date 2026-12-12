@@ -6,6 +6,7 @@ import {
   startAgentConversation,
   switchAgentConversation,
 } from "../agent/agentConversations.ts";
+import { onAgentFeedClick } from "../agent/agentFeedActions.ts";
 import {
   agentSessionFeedKey,
   answerAgentConfirmation,
@@ -20,7 +21,15 @@ import {
   syncAgentProjectScope,
 } from "../agent/agentRender.ts";
 import { piAgentRuntime } from "../agent/agentRuntime.ts";
-import { abortActiveAgentTurn, answerAgentQuestion, runBatchSourceExtractionViaAgent } from "../agent/agentSkills.ts";
+import {
+  abortActiveAgentTurn,
+  answerAgentQuestion,
+  closeAgentQuickConfirmPopover,
+  runBatchSourceExtractionViaAgent,
+  runModeKickoffInterview,
+  runOnboardingExecuteConfirmed,
+  runOnboardingScanPlan,
+} from "../agent/agentSkills.ts";
 import {
   resetAgentStoreForTest,
   setAgentConversationMenuState,
@@ -31,7 +40,10 @@ import { hudStore } from "../core/hudStore.ts";
 import { closeActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { closeSourceExtractConfirmPopover } from "../editor/sourceCitations.ts";
 import { AgentActivityAndMenuIsland } from "./AgentActivityAndMenuIsland.tsx";
+import { AgentQuickConfirmPopoverPortal } from "./AgentLaunchpadIsland.tsx";
+import { SidebarDocsIsland } from "./SidebarDocsIsland.tsx";
 
 interface RecordedIpc {
   command: string;
@@ -106,7 +118,13 @@ beforeEach(() => {
   resetAgentStoreForTest();
   resetAgentSessionFeedsForTest();
   closeAgentConversationMenu();
+  closeAgentQuickConfirmPopover("close");
+  closeSourceExtractConfirmPopover("close");
   closeActionConfirmModal();
+  wb.agentPinnedContext = [];
+  wb.agentDismissedContext = new Set();
+  wb.selectedOnboardingSources = new Set();
+  wb.agentSubView = "chat";
 
   document.body.innerHTML = `
     <div id="agent-conversation-bar">
@@ -140,7 +158,13 @@ afterEach(() => {
   wb.SNAP = prevSnap;
   wb.autoFollowExternalAgent = prevAutoFollow;
   closeAgentConversationMenu();
+  closeAgentQuickConfirmPopover("close");
+  closeSourceExtractConfirmPopover("close");
   closeActionConfirmModal();
+  wb.agentPinnedContext = [];
+  wb.agentDismissedContext = new Set();
+  wb.selectedOnboardingSources = new Set();
+  wb.agentSubView = "chat";
   resetAgentStoreForTest();
   resetAgentSessionFeedsForTest();
 });
@@ -678,6 +702,282 @@ test("converged follow-up chips: pure Q&A and unknown slash commands emit zero c
     expect(unknownMsg.htmlBody).toContain("/whatif");
     const unknownEl = document.querySelector<HTMLElement>(`pi-assistant-message[data-msg-id="${unknownMsg.id}"]`);
     expect(unknownEl?.querySelector(".ap-followups")).toBeNull();
+  } finally {
+    piAgentRuntime.hasLlmProvider = origHasProvider;
+    piAgentRuntime.runPrompt = origRunPrompt;
+  }
+});
+
+test("activity Discuss and empty-state suggest chips prefill composer without firing turns, and block when BYOK is off", async () => {
+  const baseSnap = makeSnap();
+  const snap = {
+    ...baseSnap,
+    entity_names: ["Alice"],
+    scene: {
+      nodes: [
+        {
+          node_id: "#f-1",
+          case_id: "c1",
+          branch_id: "main",
+          kind: "fact",
+          class: "evidence",
+          status: "active",
+          content: "Baseline evidence",
+          line_number: 1,
+        },
+        {
+          node_id: "#d-7",
+          case_id: "c1",
+          branch_id: "main",
+          kind: "decision",
+          class: "decision",
+          status: "active",
+          content: "Adopt canary rollout",
+          line_number: 2,
+        },
+      ],
+      edges: [],
+    },
+    overview: {
+      ...baseSnap.overview,
+      active_nodes: 2,
+      stale_nodes: 0,
+      falsified_nodes: 0,
+    },
+  } as unknown as RuntimeSnapshot;
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  syncAgentProjectScope();
+
+  document.body.innerHTML = `
+    <div id="agent-panel-view" data-agent-subview="activity" data-byok-ready="true">
+      <div id="agent-chat-feed"></div>
+      <div class="ap-activity" id="agent-activity-view" data-react-island="agent-activity"></div>
+      <div class="ap-composer">
+        <div class="ap-composer-box">
+          <div class="ap-context-bar empty" id="agent-context-bar"></div>
+          <textarea id="agent-composer-input" rows="1"></textarea>
+          <span class="ap-intent-hint intent-ask" id="agent-intent-hint"></span>
+        </div>
+      </div>
+    </div>
+    <div id="ks-react-portal"></div>
+  `;
+
+  render(<AgentActivityAndMenuIsland />);
+
+  const origHasProvider = piAgentRuntime.hasLlmProvider.bind(piAgentRuntime);
+  const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
+  let runPromptCalls = 0;
+  piAgentRuntime.hasLlmProvider = () => true;
+  piAgentRuntime.runPrompt = async (prompt: string) => {
+    runPromptCalls++;
+    return {
+      userText: prompt,
+      assistantMarkdown: "ok",
+      traces: [],
+      toolDetails: [],
+      providerUsed: "openai",
+      modelUsed: "gpt-4.1",
+      totalDurationMs: 1,
+      sessionBranchKey: "proj-act::main",
+      messageCount: 1,
+    };
+  };
+
+  try {
+    // 1. Clicking Discuss in Activity switches to chat, deduplicate-pins #d-7, and prefills without running
+    const discussBtn = document.querySelector<HTMLButtonElement>('[data-act-discuss="mut-ext-1"]')!;
+    fireEvent.click(discussBtn);
+    await waitFor(() => {
+      const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+      expect(input.value).toContain("解释这次写入的影响");
+    });
+    expect(wb.agentSubView).toBe("chat");
+    expect(wb.agentPinnedContext.filter((c) => c.key === "node:d-7").length).toBe(1);
+    fireEvent.click(discussBtn);
+    expect(wb.agentPinnedContext.filter((c) => c.key === "node:d-7").length).toBe(1);
+    expect(runPromptCalls).toBe(0);
+    expect(wb.agentChatHistory.length).toBe(0);
+
+    // 2. Empty-state suggestion chips prefill composer without running
+    const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+    input.value = "";
+    wb.agentChatHistory = [];
+    renderAgentChatFeed(true);
+    const feedEl = document.getElementById("agent-chat-feed")!;
+    const summaryChip = feedEl.querySelector<HTMLButtonElement>('[data-suggest="skill:audit_project"]')!;
+    expect(summaryChip).not.toBeNull();
+    await onAgentFeedClick({ target: summaryChip } as unknown as MouseEvent);
+    expect(input.value).toContain("总结当前项目的核心决策脉络");
+    expect(runPromptCalls).toBe(0);
+    expect(wb.agentChatHistory.length).toBe(0);
+
+    // 3. When BYOK is explicitly disabled, Discuss and suggest chips are blocked cleanly
+    const offSnap = {
+      ...snap,
+      byok: { ...snap.byok!, byok_configured: false, effective_config: { ...snap.byok!.effective_config, enabled: false } },
+    } as unknown as RuntimeSnapshot;
+    wb.SNAP = offSnap;
+    hudStore.getState().setSnapshot(offSnap);
+    wb.agentPinnedContext = [];
+    input.value = "";
+    fireEvent.click(discussBtn);
+    expect(wb.agentSubView).toBe("chat");
+    expect(wb.agentPinnedContext.length).toBe(0);
+    expect(input.value).toBe("");
+    await onAgentFeedClick({ target: summaryChip } as unknown as MouseEvent);
+    expect(input.value).toBe("");
+    expect(runPromptCalls).toBe(0);
+  } finally {
+    piAgentRuntime.hasLlmProvider = origHasProvider;
+    piAgentRuntime.runPrompt = origRunPrompt;
+  }
+});
+
+test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm-popover, enforce one-shot done, and /extract opens #source-extract-confirm-popover without orphan bubbles", async () => {
+  const importedSnap = {
+    ...makeSnap(),
+    active_file_path: "sources/alpha.md",
+    vault_files: [
+      { id: "alpha", rel_path: "sources/alpha.md", title: "Alpha", kind: "source" },
+      { id: "beta", rel_path: "sources/beta.md", title: "Beta", kind: "source" },
+    ],
+    overview: {
+      total_cases: 0,
+      active_nodes: 0,
+      falsified_nodes: 0,
+      stale_nodes: 0,
+      total_edges: 0,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [],
+      source_inventory: {
+        total_sources: 2,
+        extracted_sources: 0,
+        unextracted_sources: 2,
+        recent_unextracted: [
+          { rel_path: "sources/alpha.md", title: "Alpha", size_bytes: 100, modified_at_ms: 10, extracted: false, citation_count: 0 },
+          { rel_path: "sources/beta.md", title: "Beta", size_bytes: 100, modified_at_ms: 10, extracted: false, citation_count: 0 },
+        ],
+      },
+    },
+  } as unknown as RuntimeSnapshot;
+
+  wb.SNAP = importedSnap;
+  hudStore.getState().setSnapshot(importedSnap);
+  syncAgentProjectScope();
+
+  document.body.innerHTML = `
+    <section id="sidebar-panel-docs"></section>
+    <div id="agent-panel-view" data-agent-subview="chat" data-byok-ready="true">
+      <div id="agent-chat-feed"></div>
+      <div class="ap-composer">
+        <div class="ap-composer-box">
+          <textarea id="agent-composer-input" rows="1"></textarea>
+          <button type="button" id="agent-send-btn"></button>
+        </div>
+      </div>
+    </div>
+    <div id="ks-react-portal"></div>
+  `;
+
+  render(
+    <>
+      <AgentQuickConfirmPopoverPortal />
+      <SidebarDocsIsland />
+    </>,
+  );
+  wb.agentChatHistory = [];
+  renderAgentChatFeed(true);
+
+  const origHasProvider = piAgentRuntime.hasLlmProvider.bind(piAgentRuntime);
+  const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
+  const prompts: string[] = [];
+  piAgentRuntime.hasLlmProvider = () => true;
+  piAgentRuntime.runPrompt = async (prompt: string) => {
+    prompts.push(prompt);
+    return {
+      userText: prompt,
+      assistantMarkdown: "计划已生成。",
+      traces: [],
+      toolDetails: [],
+      providerUsed: "openai",
+      modelUsed: "gpt-4.1",
+      totalDurationMs: 10,
+      sessionBranchKey: "proj-act::main",
+      messageCount: 2,
+    };
+  };
+
+  try {
+    const feedEl = document.getElementById("agent-chat-feed")!;
+    // 1. Clicking [data-onboard="scan_plan"] opens #agent-quick-confirm-popover without firing runPrompt
+    const scanBtn = feedEl.querySelector<HTMLButtonElement>('[data-onboard="scan_plan"]')!;
+    await onAgentFeedClick({ target: scanBtn } as unknown as MouseEvent);
+    const scanPop = document.querySelector("#ks-react-portal #agent-quick-confirm-popover");
+    expect(scanPop).not.toBeNull();
+    expect(scanPop?.getAttribute("data-confirm-kind")).toBe("confirm_agent_turn");
+    expect(prompts.length).toBe(0);
+
+    // 2. Confirming runs Phase-1 scan and emits confirm_onboard_execute follow-up chip
+    fireEvent.click(scanPop!.querySelector('[data-quick-confirm-action="confirm"]')!);
+    await waitFor(() => expect(prompts.length).toBe(1));
+    expect(prompts[0]).toContain("阶段 1");
+
+    // 3. Clicking confirm_onboard_execute opens popover, confirms Phase 2, and marks chip done
+    const execChip = feedEl.querySelector<HTMLButtonElement>('[data-chip-kind="confirm_onboard_execute"]')!;
+    expect(execChip).not.toBeNull();
+    await onAgentFeedClick({ target: execChip } as unknown as MouseEvent);
+    const execPop = document.querySelector("#ks-react-portal #agent-quick-confirm-popover");
+    expect(execPop).not.toBeNull();
+    expect(execPop?.getAttribute("data-confirm-tone")).toBe("write");
+    expect(prompts.length).toBe(1);
+
+    fireEvent.click(execPop!.querySelector('[data-quick-confirm-action="confirm"]')!);
+    await waitFor(() => expect(prompts.length).toBe(2));
+    const doneChip = feedEl.querySelector<HTMLButtonElement>('[data-chip-kind="confirm_onboard_execute"]')!;
+    expect(doneChip.disabled).toBe(true);
+    expect(doneChip.getAttribute("data-chip-done")).toBe("true");
+    expect(doneChip.classList.contains("is-done")).toBe(true);
+
+    // Re-clicking the done chip neither opens a popover nor sends a third prompt
+    await onAgentFeedClick({ target: doneChip } as unknown as MouseEvent);
+    expect(document.getElementById("agent-quick-confirm-popover")).toBeNull();
+    expect(prompts.length).toBe(2);
+
+    // 4. Submitting /extract opens #source-extract-confirm-popover without pushing an orphan user bubble
+    const historyLenBeforeExtract = wb.agentChatHistory.length;
+    await submitAgentPrompt("/extract");
+    expect(wb.agentChatHistory.length).toBe(historyLenBeforeExtract);
+    const extractPop = document.querySelector("#ks-react-portal #source-extract-confirm-popover");
+    expect(extractPop).not.toBeNull();
+    expect(extractPop?.textContent).toContain("sources/alpha.md");
+    expect(prompts.length).toBe(2);
+
+    // 5. Direct runner guards block busy sessions and BYOK-disabled snapshots without orphan user bubbles
+    const origBusy = piAgentRuntime.isSessionBusy.bind(piAgentRuntime);
+    piAgentRuntime.isSessionBusy = () => true;
+    try {
+      const lenWhileBusy = wb.agentChatHistory.length;
+      expect(await runOnboardingScanPlan([])).toBe(false);
+      expect(await runOnboardingExecuteConfirmed()).toBe(false);
+      expect(await runModeKickoffInterview()).toBe(false);
+      expect(wb.agentChatHistory.length).toBe(lenWhileBusy);
+    } finally {
+      piAgentRuntime.isSessionBusy = origBusy;
+    }
+
+    const disabledSnap = {
+      ...importedSnap,
+      byok: { ...importedSnap.byok!, byok_configured: false, effective_config: { ...importedSnap.byok!.effective_config, enabled: false } },
+    } as unknown as RuntimeSnapshot;
+    wb.SNAP = disabledSnap;
+    const lenWhileOff = wb.agentChatHistory.length;
+    expect(await runOnboardingScanPlan([])).toBe(false);
+    expect(await runOnboardingExecuteConfirmed()).toBe(false);
+    expect(await runModeKickoffInterview()).toBe(false);
+    expect(wb.agentChatHistory.length).toBe(lenWhileOff);
   } finally {
     piAgentRuntime.hasLlmProvider = origHasProvider;
     piAgentRuntime.runPrompt = origRunPrompt;

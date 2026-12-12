@@ -48,6 +48,8 @@ import { wireAgentAreaFocusTracking } from "./agentPanel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
   abortActiveAgentTurn,
+  closeAgentQuickConfirmPopover,
+  isAgentQuickConfirmPopoverOpen,
   refreshAgentEnvironmentProbe,
   setAgentSubView,
 } from "./agentSkills.ts";
@@ -164,6 +166,15 @@ export function initAgentPanelInteractions() {
     feed.addEventListener("input", (ev) => onAgentFeedInput(ev));
     feed.addEventListener("mouseover", (ev) => onAgentFeedHover(ev, true));
     feed.addEventListener("mouseout", (ev) => onAgentFeedHover(ev, false));
+    feed.addEventListener(
+      "scroll",
+      () => {
+        if (isAgentQuickConfirmPopoverOpen()) {
+          closeAgentQuickConfirmPopover("close");
+        }
+      },
+      { passive: true },
+    );
   }
   const activityEl = document.getElementById("agent-activity-view");
   if (activityEl && !isReactOwned(activityEl)) {

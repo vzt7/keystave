@@ -7,6 +7,7 @@ import {
   buildModeDesignSkillPrompt,
   buildModeKickoffInterviewPrompt,
   buildQuickSkillPrompt,
+  buildSuggestPrefillDraft,
   pickBestLocalRuntime,
   resolveProjectOnboardingState,
   stepAgentQuickConfirmPopoverState,
@@ -373,4 +374,43 @@ test("buildQuickSkillPrompt builds structured grounded prompts with optional arg
     const entity = buildQuickSkillPrompt("trace_entities", lang, "@Alice");
     assert.ok(entity.includes("@Alice") && !entity.includes("@@Alice"), lang);
   }
+});
+
+test("buildSuggestPrefillDraft prefills all 7 empty-state skills without triggering turns", () => {
+  assert.equal(buildSuggestPrefillDraft("mode_design", "zh"), "/mode ");
+  assert.equal(buildSuggestPrefillDraft("onboard_project", "en"), "/onboard ");
+  assert.equal(buildSuggestPrefillDraft("propose_what_if", "zh", { arg: "#d-1" }), "/whatif #d-1 ");
+  assert.equal(buildSuggestPrefillDraft("propose_what_if", "en"), "/whatif ");
+  assert.equal(buildSuggestPrefillDraft("distill_principle", "zh"), "/distill ");
+  assert.ok(buildSuggestPrefillDraft("inspect_stale", "zh").includes("stale"));
+  assert.ok(buildSuggestPrefillDraft("inspect_stale", "en").includes("Diagnose stale"));
+  assert.ok(buildSuggestPrefillDraft("audit_project", "zh").includes("核心决策脉络"));
+  assert.ok(buildSuggestPrefillDraft("audit_project", "en").includes("core decision storyline"));
+  assert.ok(buildSuggestPrefillDraft("trace_entities", "zh", { arg: "@Alice" }).includes("@Alice"));
+  assert.ok(!buildSuggestPrefillDraft("trace_entities", "zh", { arg: "@Alice" }).includes("@@Alice"));
+  assert.ok(buildSuggestPrefillDraft("trace_entities", "en").includes("@entities"));
+  assert.equal(buildSuggestPrefillDraft("unknown_skill", "zh", { label: "Fallback" }), "Fallback");
+});
+
+test("stepAgentQuickConfirmPopoverState handles confirm_agent_turn payloads", () => {
+  const opened = stepAgentQuickConfirmPopoverState(
+    { isOpen: false, actionKey: null, payload: null },
+    {
+      type: "toggle",
+      actionKey: "onboard:scan_plan",
+      payload: {
+        kind: "confirm_agent_turn",
+        title: "确认生成只读梳理计划？",
+        badge: "只读对话",
+        targetCode: "全部待梳理文档（3 篇）",
+        description: "desc",
+        submitLabel: "确认发送",
+        tone: "default",
+      },
+    },
+  );
+  assert.equal(opened.isOpen, true);
+  assert.equal(opened.payload?.kind, "confirm_agent_turn");
+  const closed = stepAgentQuickConfirmPopoverState(opened, { type: "cancel" });
+  assert.equal(closed.isOpen, false);
 });

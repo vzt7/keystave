@@ -337,12 +337,22 @@ export function buildExternalMcpOnboardPrompt(input: {
   return `Using Keystave MCP (${target}), call keystave_overview, then ${scope}. Stay read-only first and present a topic-grouped cases/ extraction plan (routing into existing cases/*.md or creating new ones) for my confirmation before calling keystave_upsert with @source citations.`;
 }
 
-export interface AgentQuickConfirmPayload {
-  kind: "enable_local_model";
-  runtimeLabel: string;
-  baseUrl: string;
-  model: string;
-}
+export type AgentQuickConfirmPayload =
+  | {
+      kind: "enable_local_model";
+      runtimeLabel: string;
+      baseUrl: string;
+      model: string;
+    }
+  | {
+      kind: "confirm_agent_turn";
+      title: string;
+      badge: string;
+      targetCode: string;
+      description: string;
+      submitLabel: string;
+      tone?: "default" | "write";
+    };
 
 export interface AgentQuickConfirmPopoverState {
   isOpen: boolean;
@@ -502,4 +512,47 @@ export function buildQuickSkillPrompt(skillId: string, lang: LangCode, userReque
     return `Call keystave_overview and keystave_recall to summarize the project's core decision storyline, key assumptions, falsified/stale risks, and any unextracted source notes.`;
   }
   return arg || `/${skillId}`;
+}
+
+/**
+ * Builds the composer draft text when clicking an empty-state suggestion chip so the user can
+ * review or refine the prompt before pressing Enter / Send (no unconfirmed LLM turn on click).
+ */
+export function buildSuggestPrefillDraft(
+  skillId: string,
+  lang: LangCode,
+  opts?: { label?: string; arg?: string },
+): string {
+  const arg = opts?.arg?.trim() ?? "";
+  switch (skillId) {
+    case "mode_design":
+      return "/mode ";
+    case "onboard_project":
+      return "/onboard ";
+    case "propose_what_if":
+      return arg ? `/whatif ${arg} ` : "/whatif ";
+    case "distill_principle":
+      return "/distill ";
+    case "inspect_stale":
+      return lang === "zh"
+        ? "请诊断当前项目中的待复核（stale）与已证伪（falsified）因果链路，说明根因与建议动作。"
+        : "Diagnose stale and falsified causal chains in this project, explaining root causes and next steps.";
+    case "audit_project":
+      return lang === "zh"
+        ? "请总结当前项目的核心决策脉络、关键假设与主要风险点。"
+        : "Summarize this project's core decision storyline, key assumptions, and main risks.";
+    case "trace_entities": {
+      const ent = arg.replace(/^@/, "").trim();
+      if (ent) {
+        return lang === "zh"
+          ? `请梳理实体 @${ent} 在各文档与关键决策中的完整关联脉络。`
+          : `Trace entity @${ent} across documents, timeline milestones, and key decisions.`;
+      }
+      return lang === "zh"
+        ? "请梳理当前项目中主要 @实体 在各文档与决策中的关联脉络。"
+        : "Trace the project's key @entities across documents and decisions.";
+    }
+    default:
+      return opts?.label?.trim() || "";
+  }
 }

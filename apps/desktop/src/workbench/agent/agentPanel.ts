@@ -69,6 +69,14 @@ function isBlockingOverlayOpen(): boolean {
   if (modelSwitcherEl?.classList.contains("open")) {
     return true;
   }
+  const quickConfirmEl = document.getElementById("agent-quick-confirm-popover");
+  if (quickConfirmEl?.getAttribute("data-confirm-open") === "true") {
+    return true;
+  }
+  const extractConfirmEl = document.getElementById("source-extract-confirm-popover");
+  if (extractConfirmEl?.getAttribute("data-confirm-open") === "true") {
+    return true;
+  }
   return false;
 }
 

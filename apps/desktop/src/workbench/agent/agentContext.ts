@@ -4,6 +4,7 @@ import { cleanNodeIdOf, formatNodeHumanSummary } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { isByokReady } from "../settings/byokModel.ts";
 import {
   AGENT_SLASH_COMMANDS,
   type AgentChatMessage,
@@ -11,6 +12,20 @@ import {
   type AgentIntent,
   type AgentSlashCommand,
 } from "./agentTypes.ts";
+
+/**
+ * Returns `true` only when the current snapshot explicitly carries BYOK state and reports it as
+ * disabled/unconfigured. Snapshots without a `byok` section (such as minimal unit-test fixtures)
+ * return `false` so non-BYOK unit tests stay decoupled.
+ */
+export function isAgentByokExplicitlyDisabled(snap = wb.SNAP): boolean {
+  const byok = snap?.byok;
+  if (!byok) return false;
+  if (byok.byok_configured === undefined && byok.effective_config === undefined) {
+    return false;
+  }
+  return !isByokReady(byok);
+}
 
 export function bumpAgentFeed() {
   wb.agentFeedVersion++;

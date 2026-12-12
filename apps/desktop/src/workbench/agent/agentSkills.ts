@@ -28,7 +28,12 @@ import {
 import { setSaveStatus } from "../editor/editorCore.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { bumpTraySettingsRevision } from "../tray/traySettingsStore.ts";
-import { bumpAgentFeed, ensureCanvasStageForAgentAction, isAgentPanelVisible } from "./agentContext.ts";
+import {
+  bumpAgentFeed,
+  ensureCanvasStageForAgentAction,
+  isAgentByokExplicitlyDisabled,
+  isAgentPanelVisible,
+} from "./agentContext.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
 import { extractionSourceLabel } from "./agentConversationModel.ts";
 import { startAgentConversation } from "./agentConversations.ts";
@@ -50,6 +55,7 @@ import {
   askAgentConfirmation,
   cancelPendingConfirmationsForSession,
   findAgentMessageInSession,
+  isActiveAgentSessionBusy,
   patchStreamingAgentMessage,
   pushAgentMessage,
   renderAgentActivity,
@@ -572,7 +578,7 @@ let agentQuickConfirmPopoverState: AgentQuickConfirmPopoverState = {
   payload: null,
 };
 let activeQuickConfirmTriggerEl: HTMLElement | null = null;
-let pendingQuickConfirmCallback: (() => Promise<void> | void) | null = null;
+let pendingQuickConfirmCallback: (() => Promise<unknown> | unknown) | null = null;
 
 export function isAgentQuickConfirmPopoverOpen(): boolean {
   return agentQuickConfirmPopoverState.isOpen;
@@ -614,7 +620,7 @@ function openQuickConfirmPopoverDom(
   triggerEl: HTMLElement,
   actionKey: string,
   payload: AgentQuickConfirmPayload,
-  onConfirm: () => Promise<void> | void,
+  onConfirm: () => Promise<unknown> | unknown,
 ): void {
   if (activeQuickConfirmTriggerEl && activeQuickConfirmTriggerEl !== triggerEl) {
     activeQuickConfirmTriggerEl.removeAttribute("data-confirm-active");
@@ -675,6 +681,27 @@ export function requestEnableLocalModelWithPopover(
   openQuickConfirmPopoverDom(triggerEl, actionKey, payload, onConfirm);
 }
 
+export function requestAgentTurnWithPopover(
+  triggerEl: HTMLElement,
+  actionKey: string,
+  payload: Extract<AgentQuickConfirmPayload, { kind: "confirm_agent_turn" }>,
+  onConfirm: () => Promise<unknown> | unknown,
+): void {
+  agentQuickConfirmPopoverState = stepAgentQuickConfirmPopoverState(
+    agentQuickConfirmPopoverState,
+    {
+      type: "toggle",
+      actionKey,
+      payload,
+    },
+  );
+  if (!agentQuickConfirmPopoverState.isOpen) {
+    closeAgentQuickConfirmPopover("close");
+    return;
+  }
+  openQuickConfirmPopoverDom(triggerEl, actionKey, payload, onConfirm);
+}
+
 export async function copyExternalMcpOnboardPrompt(): Promise<void> {
   if (!wb.SNAP) return;
   const onboard = resolveProjectOnboardingState(wb.SNAP);
@@ -706,9 +733,17 @@ export interface RunOnboardingScanPlanOptions {
 export async function runOnboardingScanPlan(
   selectedSources?: string[],
   opts?: RunOnboardingScanPlanOptions,
-): Promise<void> {
-  if (!wb.SNAP) return;
+): Promise<boolean> {
+  if (!wb.SNAP) return false;
   syncAgentProjectScope();
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return false;
+  }
+  if (isActiveAgentSessionBusy()) {
+    showToast(t("agent.busy"), "AGENT");
+    return false;
+  }
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
   const onboard = resolveProjectOnboardingState(wb.SNAP);
   const picked = (selectedSources ?? []).filter(Boolean);
@@ -760,7 +795,7 @@ export async function runOnboardingScanPlan(
     lang: wb.currentLang,
     intentOverride: "ask",
   });
-  if (!turn) return;
+  if (!turn) return true;
 
   finishStreamingAgentTurn(turn, [
     {
@@ -770,6 +805,7 @@ export async function runOnboardingScanPlan(
       accent: "emerald",
     },
   ]);
+  return true;
 }
 
 /** Batch source extraction triggered from the left sidebar `sources/` header. */
@@ -807,9 +843,17 @@ export async function runBatchSourceExtractionViaAgent(opts?: {
 }
 
 /** Phase 2 of post-import onboarding: executes the user-confirmed extraction plan. */
-export async function runOnboardingExecuteConfirmed(): Promise<void> {
-  if (!wb.SNAP) return;
+export async function runOnboardingExecuteConfirmed(): Promise<boolean> {
+  if (!wb.SNAP) return false;
   syncAgentProjectScope();
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return false;
+  }
+  if (isActiveAgentSessionBusy()) {
+    showToast(t("agent.busy"), "AGENT");
+    return false;
+  }
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
   const prompt = buildColdStartExecutePrompt(wb.currentLang);
   pushAgentMessage({
@@ -820,17 +864,26 @@ export async function runOnboardingExecuteConfirmed(): Promise<void> {
     lang: wb.currentLang,
     intentOverride: "weave",
   });
-  if (!turn) return;
+  if (!turn) return true;
 
   const writeSummary = extractWriteSummary(turn.piResult.toolDetails);
   wb.selectedOnboardingSources.clear();
   finishStreamingAgentTurn(turn, buildWriteFollowUps(writeSummary));
+  return true;
 }
 
 /** Conversational 3-question kickoff for newly created empty projects (confirms before writing). */
-export async function runModeKickoffInterview(): Promise<void> {
-  if (!wb.SNAP) return;
+export async function runModeKickoffInterview(): Promise<boolean> {
+  if (!wb.SNAP) return false;
   syncAgentProjectScope();
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return false;
+  }
+  if (isActiveAgentSessionBusy()) {
+    showToast(t("agent.busy"), "AGENT");
+    return false;
+  }
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
   const onboard = resolveProjectOnboardingState(wb.SNAP);
   const prompt = buildModeKickoffInterviewPrompt(
@@ -846,8 +899,9 @@ export async function runModeKickoffInterview(): Promise<void> {
     lang: wb.currentLang,
     intentOverride: "ask",
   });
-  if (!turn) return;
+  if (!turn) return true;
   finishStreamingAgentTurn(turn, []);
+  return true;
 }
 
 export function openCanvasLensFromAgent() {
@@ -859,7 +913,6 @@ export function openCanvasLensFromAgent() {
 export async function runAgentQuickSkill(skillId: string, userRequest?: string) {
   if (!wb.SNAP) return;
   syncAgentProjectScope();
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   if (skillId === "onboard_project") {
     await runOnboardingScanPlan([...wb.selectedOnboardingSources], { echoUser: false });
@@ -870,6 +923,16 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
     await runSourceExtractionViaAgent();
     return;
   }
+
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return;
+  }
+  if (isActiveAgentSessionBusy()) {
+    showToast(t("agent.busy"), "AGENT");
+    return;
+  }
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   if (skillId === "mode_design") {
     const activeProj = wb.SNAP.projects.find((p) => p.project_id === wb.SNAP?.active_project_id);
@@ -917,6 +980,11 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
 
 export async function answerAgentQuestion(question: string) {
   if (!wb.SNAP) return;
+  syncAgentProjectScope();
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return;
+  }
   const lower = question.toLowerCase();
   // Keyword shortcuts serve only the embedded planner, which cannot read free text; a configured
   // model gets the user's own words (a shortcut would replace them with a bare slash command).
@@ -1032,6 +1100,11 @@ export async function executeDistillPrincipleWrite(title: string, content: strin
 
 export async function executeSemanticWeaveToMarkdown(rawText: string) {
   if (!rawText.trim() || !wb.SNAP) return;
+  syncAgentProjectScope();
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    return;
+  }
   const fallbackFilePath = wb.SNAP.active_file_path;
   const turn = await runStreamingAgentTurn(rawText.trim(), {
     lang: wb.currentLang,

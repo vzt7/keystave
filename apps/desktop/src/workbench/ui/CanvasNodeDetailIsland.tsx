@@ -29,6 +29,7 @@ import {
   CANVAS_NODE_DETAIL_HOST_ID,
   HOVER_PEEK_CARD_WIDTH,
   HOVER_PEEK_EST_HEIGHT,
+  NODE_INSPECTOR_NARROW_CANVAS_WIDTH,
   NODE_INSPECTOR_RIGHT_WIDTH,
   computeHoverPeekPlacement,
   nodeDetailStore,
@@ -406,10 +407,12 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     [peekNode, snap, lang],
   );
 
+  const effectiveCanvasWidth = Math.max(0, metrics.canvasWidth - metrics.sidebarPinnedWidth);
   const dockMode: AdaptiveInspectorDockMode = resolveAdaptiveInspectorDockMode({
-    canvasWidth: metrics.canvasWidth,
+    canvasWidth: effectiveCanvasWidth,
     rightDrawerExpanded: metrics.rightDrawerExpanded,
   });
+  const isNarrowBottom = effectiveCanvasWidth < NODE_INSPECTOR_NARROW_CANVAS_WIDTH;
   const inspectorOpen = Boolean(focusedDetail);
   const peekVisible = Boolean(peekDetail && detailState.peekAnchor);
 
@@ -423,7 +426,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
   const baseBottomInset = metrics.bottomDockOpen ? 152 : 84;
   const bottomInspectorClearance =
     inspectorOpen && dockMode === "bottom"
-      ? (inspectorRef.current?.offsetHeight || 268) + 14
+      ? (inspectorRef.current?.offsetHeight || (isNarrowBottom ? 320 : 268)) + 14
       : 0;
 
   const peekPlacement =
@@ -889,7 +892,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
         className="ks-nd-inspector"
         data-open={inspectorOpen ? "true" : "false"}
         data-dock-mode={dockMode}
-        data-narrow={metrics.canvasWidth < 560 ? "true" : "false"}
+        data-narrow={isNarrowBottom ? "true" : "false"}
         data-below-entity-pill={cleanHighlightedEntity ? "true" : "false"}
         data-node-id={focusedModel?.cleanId ?? ""}
         aria-hidden={!inspectorOpen}

@@ -366,3 +366,55 @@ test("Node detail inspector surfaces direct-record provenance when @source is ab
     hudStore.getState().setLang(prevLang);
   }
 });
+
+test("Pinned sidebar width is subtracted when resolving bottom dock and narrow single-column stacking", async () => {
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  try {
+    const workspace = document.createElement("div");
+    workspace.className = "ks-workspace";
+    workspace.setAttribute("data-sidebar-state", "pinned");
+    workspace.style.setProperty("--sidebar-width", "248px");
+    document.body.append(workspace);
+
+    const { stage, pane } = mountStageDom({
+      stageMode: "canvas",
+      drawerState: "closed",
+      canvasWidth: 960,
+    });
+    workspace.append(stage);
+
+    const snap = buildFixtureSnapshot();
+    wb.SNAP = snap;
+    wb.currentLang = "zh";
+    hudStore.getState().setSnapshot(snap);
+    hudStore.getState().setLang("zh");
+    syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+
+    render(<CanvasNodeDetailIsland />);
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+
+    // 960 - 248 = 712 (< 820) yields to bottom dual-column mode instead of crowding the pinned sidebar
+    expect(inspector.getAttribute("data-dock-mode")).toBe("bottom");
+    expect(inspector.getAttribute("data-narrow")).toBe("false");
+
+    // 720 - 248 = 472 (< 560) flips to stacked narrow mode even though raw canvas width >= 560
+    await act(async () => {
+      pane.dataset.testCanvasWidth = "720";
+      await Promise.resolve();
+    });
+    expect(inspector.getAttribute("data-dock-mode")).toBe("bottom");
+    expect(inspector.getAttribute("data-narrow")).toBe("true");
+
+    // Unpinning the sidebar restores usable width (720 >= 560) back to two-column bottom mode
+    await act(async () => {
+      workspace.setAttribute("data-sidebar-state", "closed");
+      await Promise.resolve();
+    });
+    expect(inspector.getAttribute("data-narrow")).toBe("false");
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+  }
+});

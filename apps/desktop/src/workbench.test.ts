@@ -13147,6 +13147,21 @@ test("Adaptive A1 node hover-intent store, smart avoidance placement, and DOM/CS
       !nodeDetailCss.includes(".ks-nd-actions-inline"),
       "bottom-docked inspector does not render a divider-split inline actions block in the right column",
     );
+    assert.match(
+      nodeDetailCss,
+      /\.ks-nd-header-left\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow:\s*hidden;/,
+      "header left badges wrap and clip cleanly instead of overlapping #id/close on narrow widths",
+    );
+    assert.match(
+      nodeDetailCss,
+      /\.ks-nd-inspector\[data-narrow="true"\]\s+\.ks-nd-bottom-grid\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/,
+      "narrow bottom inspector stacks sections in a vertical flex scroller instead of a collapsing grid",
+    );
+    assert.match(
+      nodeDetailCss,
+      /\.ks-nd-inspector\[data-narrow="true"\]\s+\.ks-nd-bottom-col\s*\{[^}]*flex:\s*0 0 auto;[^}]*min-height:\s*auto;/,
+      "narrow stacked columns keep intrinsic height so upper content never overlaps lower sections",
+    );
     assert.ok(nodeDetailCss.includes("z-index: 25;"), "detail host stays below zoom HUD, help popover & dock");
     assert.ok(sidebarCss.includes('.ks-workspace[data-sidebar-resizing="true"] .ks-nd-inspector'));
     assert.ok(drawerSrc.includes('"#ks-canvas-node-detail-host"'));

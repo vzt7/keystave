@@ -38,14 +38,25 @@ impl WorkbenchController {
         self.resolve_router_sections().3
     }
 
-    fn hydrated_project_router(&self, vault: &Vault) -> RouterSection {
-        let mut cfg = vault.config().router.clone();
-        if let Some(stored_key) =
-            Vault::read_project_api_key_from_ks_dir(&self.home_dir, &self.active_project_id)
-        {
-            cfg.api_key = stored_key;
+    /// Fallible variant of [`Self::effective_router_config`] for explicit host-side LLM requests:
+    /// retries the OS keyring interactively and surfaces secret-store unlock/decryption errors
+    /// directly instead of sending an unauthenticated request.
+    pub fn try_effective_router_config(&self) -> Result<RouterSection> {
+        let distinct_project = self
+            .vault
+            .as_ref()
+            .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
+        if let Some(vault) = distinct_project {
+            if vault.config().router.override_global {
+                let mut proj = self.try_hydrated_project_router(vault)?;
+                proj.models = proj.normalized_models();
+                return Ok(proj);
+            }
         }
-        cfg
+        let mut global = Vault::try_read_router_config_from_ks_dir(&self.home_dir)?;
+        global.override_global = false;
+        global.models = global.normalized_models();
+        Ok(global)
     }
 
     fn try_hydrated_project_router(&self, vault: &Vault) -> Result<RouterSection> {
@@ -100,18 +111,31 @@ impl WorkbenchController {
         })
     }
 
-    /// Returns `(global, project, project_override_enabled, effective)` router sections.
+    /// Returns `(global, project, project_override_enabled, effective)` router sections using at
+    /// most one passive secret-store read (safe for background `snapshot_state()` polling).
     fn resolve_router_sections(&self) -> (RouterSection, RouterSection, bool, RouterSection) {
-        let mut global_config = Vault::read_router_config_from_ks_dir(&self.home_dir);
-        global_config.override_global = false;
-        global_config.models = global_config.normalized_models();
-
         let distinct_project = self
             .vault
             .as_ref()
             .filter(|v| !same_path(&self.home_dir, &v.root().join(".keystave")));
+        let project_id = if distinct_project.is_some() {
+            self.active_project_id.as_str()
+        } else {
+            ""
+        };
+        let (mut global_config, stored_project_key) =
+            Vault::read_router_and_project_key_passive_in_ks_dir(&self.home_dir, project_id);
+        global_config.override_global = false;
+        global_config.models = global_config.normalized_models();
+
         let mut project_config = match distinct_project {
-            Some(vault) => self.hydrated_project_router(vault),
+            Some(vault) => {
+                let mut cfg = vault.config().router.clone();
+                if let Some(key) = stored_project_key {
+                    cfg.api_key = key;
+                }
+                cfg
+            }
             None => {
                 let mut cfg = global_config.clone();
                 cfg.override_global = false;

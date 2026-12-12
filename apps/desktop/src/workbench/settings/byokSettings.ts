@@ -4,7 +4,7 @@ import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { agentStore, bumpAgentModelSwitcherRev, setAgentModelSwitcherOpen } from "../agent/agentStore.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc, callIpcResult } from "../core/ipc.ts";
+import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, RouterSectionSnapshot } from "../core/types.ts";
 import { activeProjectDisplayLabel } from "../editor/createDocModel.ts";
@@ -115,7 +115,7 @@ export async function switchComposerActiveModel(chosenModelRaw: string): Promise
   if (!chosenModel || !wb.SNAP?.byok) return;
   const isProj = wb.SNAP.byok.project_override_enabled;
   const eff = wb.SNAP.byok.effective_config;
-  await callIpc("configure_byok_provider", {
+  const { error } = await callIpcResult("configure_byok_provider", {
     scope: isProj ? "project" : "global",
     enabled: true,
     override_global: isProj,
@@ -126,6 +126,10 @@ export async function switchComposerActiveModel(chosenModelRaw: string): Promise
     api_key_env: eff.api_key_env,
   });
   syncByokSettingsAndRuntimeUi(true);
+  if (error) {
+    showToast(error, "BYOK MODEL");
+    return;
+  }
   showToast(
     wb.currentLang === "zh"
       ? `已切换当前模型为 ${chosenModel}`
@@ -281,7 +285,7 @@ export async function toggleByokEnabled(): Promise<void> {
   });
 
   const isProjScope = s.scopeTab === "project" && s.projectPolicy === "custom";
-  await callIpc("configure_byok_provider", {
+  const { error } = await callIpcResult("configure_byok_provider", {
     scope: isProjScope ? "project" : "global",
     enabled: nextEnabled,
     override_global: isProjScope,
@@ -293,6 +297,10 @@ export async function toggleByokEnabled(): Promise<void> {
     api_key_env,
   });
   syncByokSettingsAndRuntimeUi(true);
+  if (error) {
+    showToast(error, "BYOK");
+    return;
+  }
   showToast(
     nextEnabled
       ? wb.currentLang === "zh"
@@ -519,7 +527,7 @@ export async function saveByokSettings(): Promise<void> {
       apiKey: "",
       apiKeyEnv: api_key_env,
     });
-    await callIpc("configure_byok_provider", {
+    const { error } = await callIpcResult("configure_byok_provider", {
       scope: "global",
       enabled: true,
       override_global: false,
@@ -531,6 +539,10 @@ export async function saveByokSettings(): Promise<void> {
       api_key_env,
     });
     syncByokSettingsAndRuntimeUi(true);
+    if (error) {
+      showToast(error, "BYOK GLOBAL");
+      return;
+    }
     showToast(t("settings.byokSavedGlobal"), "BYOK GLOBAL");
     return;
   }
@@ -549,7 +561,7 @@ export async function saveByokSettings(): Promise<void> {
   } else {
     byokSettingsStore.setState({ apiKey: "" });
   }
-  await callIpc("configure_byok_provider", {
+  const { error } = await callIpcResult("configure_byok_provider", {
     scope: "project",
     enabled: enableCustom ? true : Boolean(wb.SNAP?.byok?.global_config.enabled),
     override_global: enableCustom,
@@ -561,6 +573,10 @@ export async function saveByokSettings(): Promise<void> {
     api_key_env,
   });
   syncByokSettingsAndRuntimeUi(true);
+  if (error) {
+    showToast(error, enableCustom ? "BYOK PROJECT" : "BYOK INHERIT");
+    return;
+  }
   showToast(
     t(enableCustom ? "settings.byokSavedProject" : "settings.byokSavedInherit"),
     enableCustom ? "BYOK PROJECT" : "BYOK INHERIT",

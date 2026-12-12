@@ -12,6 +12,7 @@ import {
   describeByokConnectionTest,
   describeByokHostError,
   describeByokModelList,
+  isValidByokEnvVarName,
   reconcileByokModelsWithRemote,
   type ByokConnectionTestResult,
   type ByokProbeStatus,
@@ -41,20 +42,25 @@ const MIN_BUSY_MS = 450;
 let probeSeq = 0;
 let catalogSeq = 0;
 
-function readByokDraft(): ByokDraft {
+function readByokDraft(): { draft: ByokDraft; invalidEnv: boolean } {
   const s = byokSettingsStore.getState();
   const provider = normalizePiProvider(s.provider);
   const baseUrl = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const apiKey = s.apiKeyMode === "key" ? s.apiKey.trim() : "";
-  const apiKeyEnv = s.apiKeyMode === "env" ? s.apiKeyEnv.trim() : "";
+  const isEnvMode = s.apiKeyMode === "env";
+  const apiKey = !isEnvMode ? s.apiKey.trim() : "";
+  const apiKeyEnv = isEnvMode ? s.apiKeyEnv.trim() : "";
+  const invalidEnv = isEnvMode && (!apiKeyEnv || !isValidByokEnvVarName(apiKeyEnv));
   const isProjScope = s.scopeTab === "project" && s.projectPolicy === "custom";
   return {
-    scope: isProjScope ? "project" : "global",
-    provider,
-    base_url: baseUrl,
-    // Empty lets the host reuse the stored key, but only for the endpoint it was saved for.
-    api_key: apiKey || undefined,
-    api_key_env: apiKeyEnv || undefined,
+    invalidEnv,
+    draft: {
+      scope: isProjScope ? "project" : "global",
+      provider,
+      base_url: baseUrl,
+      // Empty lets the host reuse the stored key (for key mode) while clearing stale `api_key_env`.
+      api_key: apiKey || undefined,
+      api_key_env: isEnvMode ? apiKeyEnv : "",
+    },
   };
 }
 
@@ -119,9 +125,20 @@ async function refreshByokCatalog(draft: ByokDraft, auto: boolean): Promise<void
 
 /** Fetches the endpoint's model list (and the models.dev catalog) for the model picker. */
 export async function refreshByokModels(options: RefreshByokModelsOptions = {}): Promise<void> {
-  const draft = readByokDraft();
+  const { draft, invalidEnv } = readByokDraft();
   const manual = Boolean(options.explicit);
   void refreshByokCatalog(draft, Boolean(options.auto));
+  if (invalidEnv) {
+    if (manual) {
+      reportFailure(
+        wb.currentLang === "zh"
+          ? "请输入有效的环境变量名（例如 OPENAI_API_KEY）"
+          : "Enter a valid env var name (e.g. OPENAI_API_KEY)",
+        true,
+      );
+    }
+    return;
+  }
   const key = byokDraftKey(draft.scope, draft.provider, draft.base_url);
   if (options.auto && wb.byokRemoteModels?.key === key) return;
   const invoke = getTauriInvoke();
@@ -166,7 +183,16 @@ export async function refreshByokModels(options: RefreshByokModelsOptions = {}):
 
 /** Sends a one-line turn to the active model and reports the result in the status line. */
 export async function testByokConnection(): Promise<void> {
-  const draft = readByokDraft();
+  const { draft, invalidEnv } = readByokDraft();
+  if (invalidEnv) {
+    reportFailure(
+      wb.currentLang === "zh"
+        ? "请输入有效的环境变量名（例如 OPENAI_API_KEY）"
+        : "Enter a valid env var name (e.g. OPENAI_API_KEY)",
+      true,
+    );
+    return;
+  }
   const s = byokSettingsStore.getState();
   const model = s.modelInput.trim() || s.activeModel;
   const invoke = getTauriInvoke();

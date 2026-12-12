@@ -220,15 +220,47 @@ impl Vault {
         Self::read_router_config_from_ks_dir(&root.join(".keystave"))
     }
 
-    pub fn read_router_config_from_ks_dir(ks_dir: &Path) -> RouterSection {
-        match Self::try_read_router_config_from_ks_dir(ks_dir) {
-            Ok(router) => router,
-            Err(_) => fs::read_to_string(ks_dir.join("config.toml"))
-                .ok()
-                .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
-                .map(|parsed| parsed.router)
-                .unwrap_or_default(),
+    /// Reads both the global `[router]` section and an optional project API key from `ks_dir`
+    /// with at most one passive secret-store read (never re-prompting a denied/locked OS keyring
+    /// during background snapshot polls).
+    pub fn read_router_and_project_key_passive_in_ks_dir(
+        ks_dir: &Path,
+        project_id: &str,
+    ) -> (RouterSection, Option<String>) {
+        let parsed = fs::read_to_string(ks_dir.join("config.toml"))
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
+        let mut router = parsed
+            .as_ref()
+            .map(|cfg| cfg.router.clone())
+            .unwrap_or_default();
+        let pid = project_id.trim();
+        let mut project_key = if pid.is_empty() {
+            None
+        } else {
+            parsed.as_ref().and_then(|cfg| {
+                let k = cfg.project_api_keys.get(pid)?.trim();
+                (!k.is_empty()).then(|| k.to_string())
+            })
+        };
+        if let Ok(Some(bundle)) = secrets::read_secret_bundle_in_ks_dir_passive(ks_dir) {
+            if let Some(ref key) = bundle.global_api_key {
+                router.api_key = key.clone();
+            }
+            if !pid.is_empty() {
+                if let Some(k) = bundle.project_api_keys.get(pid) {
+                    let trimmed = k.trim();
+                    if !trimmed.is_empty() {
+                        project_key = Some(trimmed.to_string());
+                    }
+                }
+            }
         }
+        (router, project_key)
+    }
+
+    pub fn read_router_config_from_ks_dir(ks_dir: &Path) -> RouterSection {
+        Self::read_router_and_project_key_passive_in_ks_dir(ks_dir, "").0
     }
 
     /// Fallible variant of [`Self::read_router_config_from_ks_dir`] that propagates secret-store

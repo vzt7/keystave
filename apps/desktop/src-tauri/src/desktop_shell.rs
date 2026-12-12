@@ -469,7 +469,7 @@ fn byok_proxy_stream(
             finished: false,
         };
         let result = bridge
-            .with_controller(|wb| Ok(wb.effective_router_config()))
+            .with_controller(|wb| wb.try_effective_router_config())
             .and_then(|config| {
                 byok_proxy::relay_stream(&config, api, &body, &cancelled, |data| {
                     guard.send_data(data)

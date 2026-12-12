@@ -328,6 +328,15 @@ fn last_error_cache() -> &'static Mutex<HashMap<PathBuf, String>> {
     ERRORS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Tracks directories where an OS keyring / secret-store read recently failed (e.g. user clicked
+/// "Deny" on macOS Keychain or keyring is locked) so background `snapshot_state()` polls never
+/// trigger repeated OS authorization dialogs. Explicit user actions (`try_read_*`, writes) bypass
+/// this cache and retry the OS keyring directly.
+fn passive_block_cache() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static BLOCKED: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    BLOCKED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn secret_store_io_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -353,15 +362,31 @@ fn read_fallback_reason(ks_dir: &Path) -> Option<String> {
 }
 
 fn record_last_error(ks_dir: &Path, err: &KeystaveError) {
+    let key = canonical_or_logical_path(ks_dir);
+    let msg = err.to_string();
     if let Ok(mut map) = last_error_cache().lock() {
-        map.insert(canonical_or_logical_path(ks_dir), err.to_string());
+        map.insert(key.clone(), msg.clone());
+    }
+    if let Ok(mut blocked) = passive_block_cache().lock() {
+        blocked.insert(key, msg);
     }
 }
 
 fn clear_last_error(ks_dir: &Path) {
+    let key = canonical_or_logical_path(ks_dir);
     if let Ok(mut map) = last_error_cache().lock() {
-        map.remove(&canonical_or_logical_path(ks_dir));
+        map.remove(&key);
     }
+    if let Ok(mut blocked) = passive_block_cache().lock() {
+        blocked.remove(&key);
+    }
+}
+
+fn read_passive_block(ks_dir: &Path) -> Option<String> {
+    passive_block_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&canonical_or_logical_path(ks_dir)).cloned())
 }
 
 fn read_last_error(ks_dir: &Path) -> Option<String> {
@@ -1292,6 +1317,26 @@ pub(crate) fn read_secret_bundle_in_ks_dir(ks_dir: &Path) -> Result<Option<Secre
     read_secret_bundle_with_provider(ks_dir, policy, provider)
 }
 
+/// Passive secret-bundle read for background `snapshot_state()` polls: if an earlier OS keyring
+/// read for `ks_dir` failed (e.g. locked keychain or denied permission), returns the cached error
+/// immediately without re-prompting the user. Explicit operations use [`read_secret_bundle_in_ks_dir`].
+pub(crate) fn read_secret_bundle_in_ks_dir_passive(ks_dir: &Path) -> Result<Option<SecretBundle>> {
+    let policy = SecretStorePolicy::from_env();
+    let provider = active_provider_for_policy(policy);
+    read_secret_bundle_passive_with_provider(ks_dir, policy, provider)
+}
+
+fn read_secret_bundle_passive_with_provider(
+    ks_dir: &Path,
+    policy: SecretStorePolicy,
+    provider: Option<&dyn MasterKeyProvider>,
+) -> Result<Option<SecretBundle>> {
+    if let Some(cached) = read_passive_block(ks_dir) {
+        return Err(KeystaveError::SecretStore(cached));
+    }
+    read_secret_bundle_with_provider(ks_dir, policy, provider)
+}
+
 fn read_secret_bundle_with_provider(
     ks_dir: &Path,
     policy: SecretStorePolicy,
@@ -2017,6 +2062,108 @@ permission = "confirm_writes"
         assert_eq!(
             fs::read_to_string(&fb_path).unwrap(),
             "[project_api_keys\nbroken"
+        );
+    }
+
+    #[test]
+    fn passive_read_avoids_repeated_keyring_prompts_until_interactive_retry_succeeds() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct CountingProvider {
+            inner: MockKeyringProvider,
+            locked: AtomicBool,
+            read_calls: AtomicUsize,
+        }
+
+        impl MasterKeyProvider for CountingProvider {
+            fn backend(&self) -> SecretStorageBackend {
+                self.inner.backend()
+            }
+
+            fn acquire_key_for_write(&self, key_id: &str) -> MasterKeyResult<AcquiredMasterKey> {
+                self.inner.acquire_key_for_write(key_id)
+            }
+
+            fn resolve_key_for_read(
+                &self,
+                key_id: &str,
+                wrapped_key: Option<&[u8]>,
+            ) -> MasterKeyResult<MasterKeyBytes> {
+                self.read_calls.fetch_add(1, Ordering::SeqCst);
+                if self.locked.load(Ordering::SeqCst) {
+                    return Err(MasterKeyError::Unavailable("user denied keychain".into()));
+                }
+                self.inner.resolve_key_for_read(key_id, wrapped_key)
+            }
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ks_dir = tmp.path().join("ks-passive");
+        let provider = CountingProvider {
+            inner: MockKeyringProvider::new(SecretStorageBackend::MacosKeychain),
+            locked: AtomicBool::new(false),
+            read_calls: AtomicUsize::new(0),
+        };
+        let mut bundle = SecretBundle::default();
+        bundle.set_global_api_key("sk-passive-test");
+        write_secret_bundle_with_provider(
+            &ks_dir,
+            &bundle,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+            false,
+        )
+        .expect("write");
+
+        // Lock the keyring: first passive read hits provider once, then subsequent passive reads
+        // short-circuit without re-prompting.
+        provider.locked.store(true, Ordering::SeqCst);
+        assert!(read_secret_bundle_passive_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+        )
+        .is_err());
+        assert_eq!(provider.read_calls.load(Ordering::SeqCst), 1);
+
+        for _ in 0..5 {
+            assert!(read_secret_bundle_passive_with_provider(
+                &ks_dir,
+                SecretStorePolicy::OsKeyring,
+                Some(&provider),
+            )
+            .is_err());
+        }
+        assert_eq!(
+            provider.read_calls.load(Ordering::SeqCst),
+            1,
+            "passive polls must not re-prompt OS keyring after denial"
+        );
+
+        // Unlock and perform an explicit interactive read: retries provider and unblocks passive reads.
+        provider.locked.store(false, Ordering::SeqCst);
+        let recovered = read_secret_bundle_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+        )
+        .expect("interactive retry")
+        .expect("bundle");
+        assert_eq!(recovered.global_api_key.as_deref(), Some("sk-passive-test"));
+        assert_eq!(provider.read_calls.load(Ordering::SeqCst), 2);
+        assert!(secret_storage_status_in_ks_dir(&ks_dir).error.is_none());
+
+        // Passive reads now work again.
+        let passive_ok = read_secret_bundle_passive_with_provider(
+            &ks_dir,
+            SecretStorePolicy::OsKeyring,
+            Some(&provider),
+        )
+        .expect("passive recovered")
+        .expect("bundle");
+        assert_eq!(
+            passive_ok.global_api_key.as_deref(),
+            Some("sk-passive-test")
         );
     }
 }

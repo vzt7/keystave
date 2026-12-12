@@ -273,3 +273,34 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(saveCall?.payload.api_key).toBeUndefined();
   expect(saveCall?.payload.api_key_env).toBe("MY_CUSTOM_OPENAI_KEY");
 });
+
+test("SettingsByokIsland reverts optimistic enabled state when host configure_byok_provider returns a secret-store error", async () => {
+  (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "dispatch_ipc") {
+          const command = String(args.command ?? "");
+          const payload = (args.payload ?? {}) as Record<string, unknown>;
+          calls.push({ command, payload });
+          return {
+            snapshot_omitted: true,
+            result: null,
+            error: "Secret store error: macOS Keychain is locked",
+          };
+        }
+        return null;
+      },
+    },
+  };
+
+  render(<SettingsByokIsland />);
+  expect(byokSettingsStore.getState().enabled).toBe(false);
+
+  fireEvent.click(document.getElementById("byok-enabled-toggle-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
+  });
+  await waitFor(() => {
+    expect(byokSettingsStore.getState().enabled).toBe(false);
+  });
+});

@@ -278,6 +278,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
     Boolean(state.apiKeyEnv.trim()) &&
     state.apiKeyEnv.trim() === (activeScopeCfg.api_key_env || "").trim();
 
+  const masterToggleEnabled = showInheritCard ? Boolean(globalCfg.enabled) : state.enabled;
   const displayModels = state.models.length > 0 ? state.models : [state.activeModel || "qwen2.5:14b"];
   const activeModel = displayModels.includes(state.activeModel)
     ? state.activeModel
@@ -324,15 +325,15 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           </span>
           <button
             type="button"
-            className={`ks-byok-enable-toggle-btn${state.enabled ? " active is-enabled" : ""}`}
+            className={`ks-byok-enable-toggle-btn${masterToggleEnabled ? " active is-enabled" : ""}`}
             id="byok-enabled-toggle-btn"
             onClick={() => void toggleByokEnabled()}
           >
             <span
               id="byok-enabled-toggle-label"
-              data-i18n={state.enabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff"}
+              data-i18n={masterToggleEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff"}
             >
-              {t(state.enabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff")}
+              {t(masterToggleEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff")}
             </span>
           </button>
         </div>

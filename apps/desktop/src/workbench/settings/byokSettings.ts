@@ -256,6 +256,48 @@ export function resetByokSyncStateForTest(): void {
 export async function toggleByokEnabled(): Promise<void> {
   const s = byokSettingsStore.getState();
   const nextEnabled = !s.enabled;
+  const isProjCustom = s.scopeTab === "project" && s.projectPolicy === "custom";
+  const isProjInherit = s.scopeTab === "project" && s.projectPolicy === "inherit";
+
+  if (isProjInherit) {
+    // Toggling the master switch while viewing Project › Inherit toggles the Global Default
+    // config without clobbering Global parameters with the unused project draft form.
+    const g = wb.SNAP?.byok?.global_config ?? s.globalConfig;
+    const nextGlobalEnabled = !Boolean(g.enabled);
+    const gModels =
+      Array.isArray(g.models) && g.models.length > 0 ? [...g.models] : [g.model || "qwen2.5:14b"];
+    const gPrimary = (g.model || gModels[0] || "qwen2.5:14b").trim();
+    wb.editingByokEnabled = nextGlobalEnabled;
+    byokSettingsStore.setState({ enabled: nextGlobalEnabled });
+    const { error } = await callIpcResult("configure_byok_provider", {
+      scope: "global",
+      enabled: nextGlobalEnabled,
+      override_global: false,
+      provider: normalizePiProvider(g.provider),
+      model: gPrimary,
+      models: gModels,
+      base_url: g.base_url || "http://127.0.0.1:11434/v1",
+      api_key: undefined,
+      api_key_env: g.api_key_env ?? "",
+    });
+    syncByokSettingsAndRuntimeUi(true);
+    if (error) {
+      showToast(error, "BYOK");
+      return;
+    }
+    showToast(
+      nextGlobalEnabled
+        ? wb.currentLang === "zh"
+          ? "已启用内置 Agent，可以直接开始对话"
+          : "Built-in Agent enabled; Chat is ready"
+        : wb.currentLang === "zh"
+          ? "已关闭内置 Agent，返回 Agent 接入启动台"
+          : "Built-in Agent disabled; showing Agent setup launchpad",
+      "BYOK",
+    );
+    return;
+  }
+
   const provider = normalizePiProvider(s.provider);
   const model = s.modelInput.trim() || s.activeModel || "qwen2.5:14b";
   const nextModels = s.models.includes(model) ? [...s.models] : [model, ...s.models];
@@ -284,11 +326,10 @@ export async function toggleByokEnabled(): Promise<void> {
     modelInput: model,
   });
 
-  const isProjScope = s.scopeTab === "project" && s.projectPolicy === "custom";
   const { error } = await callIpcResult("configure_byok_provider", {
-    scope: isProjScope ? "project" : "global",
+    scope: isProjCustom ? "project" : "global",
     enabled: nextEnabled,
-    override_global: isProjScope,
+    override_global: isProjCustom,
     provider,
     model,
     models: nextModels,

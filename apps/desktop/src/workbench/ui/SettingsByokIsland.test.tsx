@@ -304,3 +304,55 @@ test("SettingsByokIsland reverts optimistic enabled state when host configure_by
     expect(byokSettingsStore.getState().enabled).toBe(false);
   });
 });
+
+test("SettingsByokIsland master toggle on Project Inherit preserves Global api_key_env instead of clobbering with project draft", async () => {
+  const base = makeSnapshot();
+  wb.SNAP = makeSnapshot({
+    byok: {
+      ...base.byok!,
+      byok_configured: true,
+      project_override_enabled: false,
+      global_config: {
+        enabled: true,
+        provider: "openai",
+        model: "gpt-4.1",
+        models: ["gpt-4.1"],
+        base_url: "https://api.openai.com/v1",
+        api_key_env: "OPENAI_API_KEY",
+        api_key_set: false,
+        api_key_available: true,
+      },
+      effective_config: {
+        enabled: true,
+        provider: "openai",
+        model: "gpt-4.1",
+        models: ["gpt-4.1"],
+        base_url: "https://api.openai.com/v1",
+        api_key_env: "OPENAI_API_KEY",
+        api_key_set: false,
+        api_key_available: true,
+      },
+    },
+  });
+  syncByokSettingsAndRuntimeUi(true);
+
+  render(<SettingsByokIsland />);
+  // Switch to Project tab (defaults to Inherit) and click the master toggle.
+  fireEvent.click(document.querySelector('[data-byok-scope-tab="project"]')!);
+  expect(document.getElementById("byok-secret-storage-status")?.getAttribute("data-storage-backend")).toBe("env");
+
+  fireEvent.click(document.getElementById("byok-enabled-toggle-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
+  });
+  const toggleCall = calls.find((c) => c.command === "configure_byok_provider");
+  expect(toggleCall?.payload).toMatchObject({
+    scope: "global",
+    enabled: false,
+    provider: "openai",
+    model: "gpt-4.1",
+    base_url: "https://api.openai.com/v1",
+    api_key_env: "OPENAI_API_KEY",
+  });
+  expect(toggleCall?.payload.api_key).toBeUndefined();
+});

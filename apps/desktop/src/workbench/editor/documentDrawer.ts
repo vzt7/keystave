@@ -53,6 +53,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   "#source-extract-confirm-popover",
   "#agent-quick-confirm-popover",
   "#agent-conversation-menu",
+  "#ks-hud-tooltip",
 ].join(", ");
 
 // ── Item 1: Real-Width Content Container Drawer & Persistent Top-Right Toggle Interactions ──
@@ -104,7 +105,11 @@ export function initPureDocumentDrawerInteractions() {
     editorPane.addEventListener("mouseenter", () => {
       clearRightDrawerHoverCloseTimer();
     });
-    editorPane.addEventListener("mouseleave", () => {
+    editorPane.addEventListener("mouseleave", (ev) => {
+      const related = ev.relatedTarget;
+      if (related instanceof Element && related.closest("#ks-hud-tooltip")) {
+        return;
+      }
       scheduleRightDrawerHoverClose();
     });
 

@@ -24,7 +24,10 @@ import {
 } from "./workbench/agent/agentSkills.ts";
 import { closeTimelineMoreMenu } from "./workbench/dock/timeline.ts";
 import { closeWhatIfConfirmPopover } from "./workbench/dock/whatIfDock.ts";
-import { closeSourceExtractConfirmPopover } from "./workbench/editor/sourceCitations.ts";
+import {
+  closeSourceExtractConfirmPopover,
+  openSourceCitation,
+} from "./workbench/editor/sourceCitations.ts";
 import { closeOpenTargetMenu } from "./workbench/project/projectExport.ts";
 import { closeTreeContextMenu } from "./workbench/sidebar/sidebarExplorer.ts";
 import { closeActiveCustomSelect } from "./workbench/toolbar/customSelect.ts";
@@ -36,6 +39,7 @@ import {
   loadCanvasViewportStateFromStorage,
   saveCanvasViewportStateToStorage,
 } from "./workbench/canvas/viewport.ts";
+import { revealOnCanvas } from "./workbench/canvasView/reveal.ts";
 import {
   loadPersistedCanvasViewsFromStorage,
   notifyCanvasViewHostChange,
@@ -57,10 +61,14 @@ import { wireWhatIfDockControls } from "./workbench/dock/whatIfControls.ts";
 import { wireMutationDiffControls } from "./workbench/drawer/drawerControls.ts";
 import { wireWindowChrome } from "./workbench/core/windowChrome.ts";
 import { syncCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
-import { loadRightDrawerStateFromStorage } from "./workbench/drawer/rightDrawer.ts";
+import {
+  expandRightDrawer,
+  loadRightDrawerStateFromStorage,
+} from "./workbench/drawer/rightDrawer.ts";
 import { initCodeMirrorEditor } from "./workbench/editor/codeMirrorSetup.ts";
 import { wireCreateDocModal } from "./workbench/editor/createDocModal.ts";
 import { initPureDocumentDrawerInteractions } from "./workbench/editor/documentDrawer.ts";
+import { jumpToEditorLine } from "./workbench/editor/editorCore.ts";
 import { openNodeInspectorModal } from "./workbench/editor/nodeInspectorModal.ts";
 import { wireGlobalShortcuts, wireOutsideClickDismissal } from "./workbench/globalInput.ts";
 import { applyLanguage } from "./workbench/language.ts";
@@ -813,7 +821,25 @@ function wireHudControls(): void {
   setActiveBottomDockTab(wb.activeBottomDockTab);
   wireTimelineControls();
   wireGlobalShortcuts();
-  wireHudTooltips();
+  wireHudTooltips({
+    onAction: async (action) => {
+      if (action.kind === "open_source") {
+        await openSourceCitation(action.rawRef, action.originNodeId);
+        return;
+      }
+      if (action.kind === "open_doc") {
+        await callIpc("open_markdown_file", { rel_path: action.relPath });
+        expandRightDrawer({ view: "doc" });
+        if (action.lineNumber && action.lineNumber > 0) {
+          jumpToEditorLine(action.lineNumber, action.nodeId, true);
+        }
+        const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === action.relPath);
+        if (vf && vf.kind !== "source") {
+          revealOnCanvas({ kind: "territory", caseId: vf.id });
+        }
+      }
+    },
+  });
   initCanvasPerfHudAndScenarios();
 }
 

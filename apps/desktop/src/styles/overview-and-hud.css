@@ -911,6 +911,24 @@
     visibility: visible;
     transform: translate3d(0, 0, 0) scale(1);
   }
+  .ks-hud-tooltip.visible[data-interactive="true"] {
+    pointer-events: auto;
+  }
+  .ks-hud-tooltip.visible[data-interactive="true"][data-placement="above"]::after,
+  .ks-hud-tooltip.visible[data-interactive="true"][data-placement="below"]::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 10px;
+    background: transparent;
+  }
+  .ks-hud-tooltip.visible[data-interactive="true"][data-placement="above"]::after {
+    top: 100%;
+  }
+  .ks-hud-tooltip.visible[data-interactive="true"][data-placement="below"]::after {
+    bottom: 100%;
+  }
   .ks-ht-head {
     display: flex;
     align-items: center;
@@ -1032,6 +1050,55 @@
     font-size: 11px;
     line-height: 1.4;
     color: #9696a3;
+  }
+  .ks-ht-meta-row.is-link {
+    width: calc(100% + 12px);
+    margin: 0 -6px;
+    padding: 3px 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background 110ms ease-out,
+      border-color 110ms ease-out,
+      color 110ms ease-out;
+  }
+  .ks-ht-meta-row.is-link:hover,
+  .ks-ht-meta-row.is-link:focus-visible {
+    background: #181822;
+    border-color: rgba(255, 255, 255, 0.1);
+    color: #f4f4f8;
+    outline: none;
+  }
+  .ks-ht-meta-row.is-link:hover .ks-ht-meta-icon,
+  .ks-ht-meta-row.is-link:focus-visible .ks-ht-meta-icon,
+  .ks-ht-meta-row.is-link:hover .ks-ht-meta-text[data-mono="true"],
+  .ks-ht-meta-row.is-link:focus-visible .ks-ht-meta-text[data-mono="true"] {
+    color: #e4e4ec;
+  }
+  .ks-ht-meta-row.is-link:hover .ks-ht-meta-arrow,
+  .ks-ht-meta-row.is-link:focus-visible .ks-ht-meta-arrow {
+    color: #c4c4d0;
+    transform: rotate(-90deg) translateY(1px);
+  }
+  .ks-ht-meta-arrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-left: auto;
+    color: #6b6b78;
+    transform: rotate(-90deg);
+    transition:
+      color 110ms ease-out,
+      transform 110ms ease-out;
+  }
+  .ks-ht-meta-arrow > svg {
+    width: 11px;
+    height: 11px;
   }
   .ks-ht-meta-icon {
     display: inline-flex;

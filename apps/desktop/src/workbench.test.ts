@@ -13663,6 +13663,27 @@ test("Single-line ellipsis chips expose instant obsidian tooltips while multi-li
   const hudTipSection = overviewCss.slice(overviewCss.indexOf("/* ── Instant Editorial Obsidian HUD Tooltip"));
   assert.doesNotMatch(hudTipSection, /border-left\s*:/i, "HUD tooltip never uses left-border highlights");
   assert.doesNotMatch(hudTipSection, /gradient\(/i, "HUD tooltip never uses CSS gradients");
+  assert.match(
+    overviewCss,
+    /\.ks-hud-tooltip\.visible\[data-interactive="true"\]\s*\{[^}]*pointer-events:\s*auto;/,
+    "interactive HUD tooltip enables pointer-events",
+  );
+  assert.match(
+    overviewCss,
+    /\.ks-hud-tooltip\.visible\[data-interactive="true"\]\[data-placement="above"\]::after,\s*\.ks-hud-tooltip\.visible\[data-interactive="true"\]\[data-placement="below"\]::after/,
+    "interactive HUD tooltip bridges hover gap",
+  );
+  assert.match(
+    overviewCss,
+    /\.ks-ht-meta-row\.is-link\s*\{[^}]*cursor:\s*pointer;/,
+    "clickable tooltip meta row has pointer cursor",
+  );
+  assert.ok(overviewCss.includes(".ks-ht-meta-arrow"), "clickable tooltip row includes trailing chevron");
+  const drawerSource = readFileSync(new URL("./workbench/editor/documentDrawer.ts", import.meta.url), "utf8");
+  assert.ok(
+    drawerSource.includes('"#ks-hud-tooltip"') && drawerSource.includes('closest("#ks-hud-tooltip")'),
+    "temporary right drawer exempts #ks-hud-tooltip on mousedown and hover mouseleave",
+  );
 
   // linkifyAgentRefs wraps every .ap-ref variant text in .ap-ref-text and sets data-ks-tooltip attributes.
   const { linkifyAgentRefs } = await import("./workbench/agent/agentRender.ts");

@@ -10,8 +10,31 @@ import {
 import { wb } from "./state.ts";
 
 export const HUD_TOOLTIP_ID = "ks-hud-tooltip";
+export const HUD_TOOLTIP_HIDE_DELAY_MS = 160;
 
 export type HudTooltipMode = "always" | "overflow";
+
+export type HudTooltipAction =
+  | {
+      kind: "open_doc";
+      relPath: string;
+      lineNumber?: number;
+      nodeId?: string;
+    }
+  | {
+      kind: "open_source";
+      rawRef: string;
+      originNodeId?: string;
+    }
+  | {
+      kind: "trigger_anchor";
+    };
+
+export interface WireHudTooltipsOptions {
+  root?: Document | HTMLElement;
+  hideDelayMs?: number;
+  onAction?: (action: HudTooltipAction) => void | Promise<void>;
+}
 
 export type HudTooltipTone =
   | "active"
@@ -33,6 +56,7 @@ export interface HudTooltipMetaRow {
   text: string;
   secondary?: string;
   mono?: boolean;
+  action?: HudTooltipAction;
 }
 
 export type HudTooltipModel =
@@ -176,6 +200,7 @@ export function resolveHudTooltipModel(anchor: HTMLElement): HudTooltipModel | n
           ? { label: meta.branchId, tone: "branch" as const }
           : undefined;
 
+    const cleanNodeId = cleanNodeIdOf(rawNodeId);
     const metaRows: HudTooltipMetaRow[] = [];
     if (meta.docRelPath || meta.docTitle) {
       const isSourceDoc = meta.docRelPath?.startsWith("sources/") ?? false;
@@ -188,6 +213,14 @@ export function resolveHudTooltipModel(anchor: HTMLElement): HudTooltipModel | n
         icon: isSourceDoc ? "sourceNote" : "fileText",
         text: primary,
         secondary: sec && sec !== primary ? sec : undefined,
+        action: meta.docRelPath
+          ? {
+              kind: "open_doc",
+              relPath: meta.docRelPath,
+              lineNumber: meta.lineNumber && meta.lineNumber > 0 ? meta.lineNumber : undefined,
+              nodeId: cleanNodeId || undefined,
+            }
+          : undefined,
       });
     }
     if (meta.sources.length > 0) {
@@ -198,6 +231,13 @@ export function resolveHudTooltipModel(anchor: HTMLElement): HudTooltipModel | n
         text: firstSrc,
         secondary: extraCount,
         mono: true,
+        action: firstSrc
+          ? {
+              kind: "open_source",
+              rawRef: firstSrc,
+              originNodeId: cleanNodeId || undefined,
+            }
+          : undefined,
       });
     }
 
@@ -228,7 +268,18 @@ export function resolveHudTooltipModel(anchor: HTMLElement): HudTooltipModel | n
       badge: { label: lang === "zh" ? "来源引用" : "Source Citation", tone: "source" },
       right: sourceNode ? { text: `#${sourceNode}`, mono: true } : undefined,
       title,
-      meta: [{ icon: "paperclip", text: specPath, mono: true }],
+      meta: [
+        {
+          icon: "paperclip",
+          text: specPath,
+          mono: true,
+          action: {
+            kind: "open_source",
+            rawRef: sourceRaw,
+            originNodeId: sourceNode || undefined,
+          },
+        },
+      ],
     };
   }
 
@@ -245,32 +296,53 @@ export function resolveHudTooltipModel(anchor: HTMLElement): HudTooltipModel | n
       layout: "card",
       badge: { label: tier.label, tone: tier.tone },
       right: hint ? { text: hint, mono: false } : undefined,
-      meta: [{ icon: tier.icon, text: loc, mono: true }],
+      meta: [
+        {
+          icon: tier.icon,
+          text: loc,
+          mono: true,
+          action: { kind: "trigger_anchor" },
+        },
+      ],
     };
   }
 
   // 4. Document refs & return-to-case links
   const rawDocPath =
-    anchor.getAttribute("data-ref-doc") ??
-    (ctxKey.startsWith("doc:") ? ctxKey.slice(4) : "") ??
+    anchor.getAttribute("data-ref-doc") ||
+    (ctxKey.startsWith("doc:") ? ctxKey.slice(4) : "") ||
     (anchor.classList.contains("source-return-btn") || anchor.classList.contains("smb-return-btn")
       ? rawText
       : "");
   if (rawDocPath) {
     const tier = resolveDocTierMeta(rawDocPath, lang);
-    const slashIdx = rawDocPath.lastIndexOf("/");
-    const dirPrefix = slashIdx >= 0 ? rawDocPath.slice(0, slashIdx + 1) : "";
-    const base = fileBaseName(rawDocPath);
+    const lineMatch = rawDocPath.match(/^([^#]+)#L(\d+)(?:-L?\d+)?$/);
+    const docRelPath = lineMatch ? lineMatch[1] : rawDocPath;
+    const docLine = lineMatch ? Number(lineMatch[2]) : undefined;
+    const slashIdx = docRelPath.lastIndexOf("/");
+    const dirPrefix = slashIdx >= 0 ? docRelPath.slice(0, slashIdx + 1) : "";
+    const base = fileBaseName(docRelPath);
     const stem = base.replace(/\.(md|markdown|txt)$/i, "");
-    const humanTitle = formatDocHumanTitle(rawDocPath);
+    const humanTitle = formatDocHumanTitle(docRelPath);
     const title =
-      humanTitle && humanTitle !== stem && humanTitle !== rawDocPath ? humanTitle : undefined;
+      humanTitle && humanTitle !== stem && humanTitle !== docRelPath ? humanTitle : undefined;
     return {
       layout: "card",
       badge: { label: tier.label, tone: tier.tone },
       right: dirPrefix ? { text: dirPrefix, mono: true } : undefined,
       title,
-      meta: [{ icon: tier.icon, text: rawDocPath, mono: true }],
+      meta: [
+        {
+          icon: tier.icon,
+          text: rawDocPath,
+          mono: true,
+          action: {
+            kind: "open_doc",
+            relPath: docRelPath,
+            lineNumber: docLine && docLine > 0 ? docLine : undefined,
+          },
+        },
+      ],
     };
   }
 
@@ -302,12 +374,13 @@ export function resolveHudTooltipModel(anchor: HTMLElement): HudTooltipModel | n
   return { layout: "compact", text: rawText, mono };
 }
 
-export function renderHudTooltipContent(tipEl: HTMLElement, model: HudTooltipModel): void {
+export function renderHudTooltipContent(tipEl: HTMLElement, model: HudTooltipModel): HudTooltipAction[] {
   const doc = tipEl.ownerDocument ?? document;
   tipEl.setAttribute("data-layout", model.layout);
   tipEl.setAttribute("data-mono", model.mono ? "true" : "false");
 
   if (model.layout === "compact") {
+    tipEl.setAttribute("data-interactive", "false");
     const wrap = doc.createElement("div");
     wrap.className = "ks-ht-compact";
 
@@ -333,10 +406,11 @@ export function renderHudTooltipContent(tipEl: HTMLElement, model: HudTooltipMod
     wrap.appendChild(textSpan);
 
     tipEl.replaceChildren(wrap);
-    return;
+    return [];
   }
 
   const nodes: HTMLElement[] = [];
+  const actions: HudTooltipAction[] = [];
 
   if (model.badge || model.status || model.right) {
     const head = doc.createElement("div");
@@ -389,8 +463,19 @@ export function renderHudTooltipContent(tipEl: HTMLElement, model: HudTooltipMod
     const foot = doc.createElement("div");
     foot.className = "ks-ht-foot";
     for (const row of model.meta) {
-      const rowEl = doc.createElement("div");
-      rowEl.className = "ks-ht-meta-row";
+      const action = row.action;
+      let rowEl: HTMLElement;
+      if (action) {
+        const btn = doc.createElement("button");
+        btn.type = "button";
+        btn.className = "ks-ht-meta-row is-link";
+        btn.setAttribute("data-ht-action-idx", String(actions.length));
+        actions.push(action);
+        rowEl = btn;
+      } else {
+        rowEl = doc.createElement("div");
+        rowEl.className = "ks-ht-meta-row";
+      }
       if (row.icon) {
         const iconSpan = doc.createElement("span");
         iconSpan.className = "ks-ht-meta-icon";
@@ -409,16 +494,34 @@ export function renderHudTooltipContent(tipEl: HTMLElement, model: HudTooltipMod
         secSpan.textContent = row.secondary;
         rowEl.appendChild(secSpan);
       }
+      if (action) {
+        const arrowSpan = doc.createElement("span");
+        arrowSpan.className = "ks-ht-meta-arrow";
+        arrowSpan.setAttribute("aria-hidden", "true");
+        arrowSpan.innerHTML = Icons.chevronDown;
+        rowEl.appendChild(arrowSpan);
+      }
       foot.appendChild(rowEl);
     }
     nodes.push(foot);
   }
 
+  tipEl.setAttribute("data-interactive", actions.length > 0 ? "true" : "false");
   tipEl.replaceChildren(...nodes);
+  return actions;
 }
 
 let activeAnchor: HTMLElement | null = null;
 const wiredRoots = new WeakSet<Document | HTMLElement>();
+const pendingHideTimers = new WeakMap<Document, ReturnType<typeof setTimeout>>();
+
+function cancelHudTooltipHideTimer(doc: Document): void {
+  const timer = pendingHideTimers.get(doc);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    pendingHideTimers.delete(doc);
+  }
+}
 
 function restoreNativeTitle(el: HTMLElement): void {
   if (el.dataset.ksStashedTitle !== undefined) {
@@ -435,6 +538,9 @@ function stashNativeTitle(el: HTMLElement): void {
 }
 
 export function hideHudTooltip(doc: Document = document): void {
+  if (typeof doc !== "undefined") {
+    cancelHudTooltipHideTimer(doc);
+  }
   if (activeAnchor) {
     restoreNativeTitle(activeAnchor);
     activeAnchor = null;
@@ -443,22 +549,54 @@ export function hideHudTooltip(doc: Document = document): void {
   const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
   if (tipEl) {
     tipEl.classList.remove("visible");
+    tipEl.setAttribute("data-interactive", "false");
     tipEl.setAttribute("aria-hidden", "true");
   }
 }
 
-export function wireHudTooltips(root: Document | HTMLElement = document): () => void {
+export function wireHudTooltips(
+  rootOrOptions: Document | HTMLElement | WireHudTooltipsOptions = document,
+): () => void {
+  const options: WireHudTooltipsOptions =
+    rootOrOptions instanceof Node ? { root: rootOrOptions } : rootOrOptions;
+  const root = options.root ?? document;
+  const hideDelayMs = Math.max(0, options.hideDelayMs ?? HUD_TOOLTIP_HIDE_DELAY_MS);
+  const onAction = options.onAction;
+
   if (typeof document === "undefined" || wiredRoots.has(root)) {
     return () => {};
   }
   wiredRoots.add(root);
   const doc = root instanceof Document ? root : root.ownerDocument ?? document;
   const win = doc.defaultView;
+  let currentActions: HudTooltipAction[] = [];
+
+  const isInteractiveTipVisible = (tipEl: HTMLElement | null): boolean =>
+    Boolean(tipEl?.classList.contains("visible") && tipEl.getAttribute("data-interactive") === "true");
+
+  const hideNow = (): void => {
+    currentActions = [];
+    hideHudTooltip(doc);
+  };
+
+  const scheduleHide = (): void => {
+    cancelHudTooltipHideTimer(doc);
+    if (hideDelayMs === 0) {
+      hideNow();
+      return;
+    }
+    const timer = setTimeout(() => {
+      pendingHideTimers.delete(doc);
+      hideNow();
+    }, hideDelayMs);
+    pendingHideTimers.set(doc, timer);
+  };
 
   const showForAnchor = (anchor: HTMLElement): void => {
+    cancelHudTooltipHideTimer(doc);
     const model = resolveHudTooltipModel(anchor);
     if (!model) {
-      hideHudTooltip(doc);
+      hideNow();
       return;
     }
 
@@ -471,7 +609,7 @@ export function wireHudTooltips(root: Document | HTMLElement = document): () => 
     activeAnchor = anchor;
     stashNativeTitle(anchor);
 
-    renderHudTooltipContent(tipEl, model);
+    currentActions = renderHudTooltipContent(tipEl, model);
     tipEl.setAttribute("aria-hidden", "false");
 
     const rect = anchor.getBoundingClientRect();
@@ -498,15 +636,26 @@ export function wireHudTooltips(root: Document | HTMLElement = document): () => 
 
   const onMouseOver = (ev: Event): void => {
     const mouseEv = ev as MouseEvent;
-    const anchor =
-      mouseEv.target instanceof Element
-        ? mouseEv.target.closest<HTMLElement>("[data-ks-tooltip]")
-        : null;
-    if (!anchor) {
-      if (activeAnchor) hideHudTooltip(doc);
+    const targetEl = mouseEv.target instanceof Element ? mouseEv.target : null;
+    const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
+    if (targetEl && tipEl && tipEl.contains(targetEl) && isInteractiveTipVisible(tipEl)) {
+      cancelHudTooltipHideTimer(doc);
       return;
     }
-    const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
+    const anchor = targetEl?.closest<HTMLElement>("[data-ks-tooltip]") ?? null;
+    if (!anchor) {
+      if (activeAnchor) {
+        if (isInteractiveTipVisible(tipEl) && hideDelayMs > 0) {
+          if (!pendingHideTimers.has(doc)) {
+            scheduleHide();
+          }
+        } else {
+          hideNow();
+        }
+      }
+      return;
+    }
+    cancelHudTooltipHideTimer(doc);
     if (anchor !== activeAnchor || !tipEl?.classList.contains("visible")) {
       showForAnchor(anchor);
     }
@@ -517,18 +666,33 @@ export function wireHudTooltips(root: Document | HTMLElement = document): () => 
     const mouseEv = ev as MouseEvent;
     const related = mouseEv.relatedTarget;
     if (related instanceof Node && activeAnchor.contains(related)) {
+      cancelHudTooltipHideTimer(doc);
+      return;
+    }
+    const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
+    if (related instanceof Node && tipEl?.contains(related)) {
+      cancelHudTooltipHideTimer(doc);
       return;
     }
     const nextAnchor =
       related instanceof Element ? related.closest<HTMLElement>("[data-ks-tooltip]") : null;
     if (!nextAnchor) {
-      hideHudTooltip(doc);
+      if (isInteractiveTipVisible(tipEl)) {
+        scheduleHide();
+      } else {
+        hideNow();
+      }
     }
   };
 
   const onFocusIn = (ev: Event): void => {
-    const anchor =
-      ev.target instanceof Element ? ev.target.closest<HTMLElement>("[data-ks-tooltip]") : null;
+    const targetEl = ev.target instanceof Element ? ev.target : null;
+    const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
+    if (targetEl && tipEl && tipEl.contains(targetEl) && activeAnchor) {
+      cancelHudTooltipHideTimer(doc);
+      return;
+    }
+    const anchor = targetEl?.closest<HTMLElement>("[data-ks-tooltip]") ?? null;
     if (anchor) {
       showForAnchor(anchor);
     }
@@ -537,28 +701,68 @@ export function wireHudTooltips(root: Document | HTMLElement = document): () => 
   const onFocusOut = (ev: Event): void => {
     if (!activeAnchor) return;
     const focusEv = ev as FocusEvent;
-    if (focusEv.relatedTarget instanceof Node && activeAnchor.contains(focusEv.relatedTarget)) {
+    const related = focusEv.relatedTarget;
+    if (related instanceof Node && activeAnchor.contains(related)) {
+      cancelHudTooltipHideTimer(doc);
       return;
     }
-    hideHudTooltip(doc);
+    const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
+    if (related instanceof Node && tipEl?.contains(related)) {
+      cancelHudTooltipHideTimer(doc);
+      return;
+    }
+    if (isInteractiveTipVisible(tipEl)) {
+      scheduleHide();
+    } else {
+      hideNow();
+    }
   };
 
   const onScroll = (): void => {
-    hideHudTooltip(doc);
+    hideNow();
   };
 
-  const onMouseDown = (): void => {
-    hideHudTooltip(doc);
+  const onMouseDown = (ev: Event): void => {
+    const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
+    if (tipEl && ev.target instanceof Node && tipEl.contains(ev.target)) {
+      return;
+    }
+    hideNow();
+  };
+
+  const onClick = (ev: Event): void => {
+    const targetEl = ev.target instanceof Element ? ev.target : null;
+    const tipEl = doc.getElementById(HUD_TOOLTIP_ID);
+    if (!targetEl || !tipEl || !tipEl.contains(targetEl)) return;
+    const linkEl = targetEl.closest<HTMLElement>("[data-ht-action-idx]");
+    if (!linkEl) return;
+    const rawIdx = linkEl.getAttribute("data-ht-action-idx");
+    const idx = rawIdx === null ? Number.NaN : Number(rawIdx);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= currentActions.length) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const action = currentActions[idx];
+    const originAnchor = activeAnchor;
+    hideNow();
+    if (action.kind === "trigger_anchor") {
+      originAnchor?.click();
+      return;
+    }
+    if (onAction) {
+      void Promise.resolve(onAction(action)).catch((err) => {
+        console.error("HUD tooltip action failed:", err);
+      });
+    }
   };
 
   const onKeyDown = (ev: Event): void => {
     if ((ev as KeyboardEvent).key === "Escape") {
-      hideHudTooltip(doc);
+      hideNow();
     }
   };
 
   const onWindowBlur = (): void => {
-    hideHudTooltip(doc);
+    hideNow();
   };
 
   root.addEventListener("mouseover", onMouseOver);
@@ -567,6 +771,7 @@ export function wireHudTooltips(root: Document | HTMLElement = document): () => 
   root.addEventListener("focusout", onFocusOut);
   root.addEventListener("scroll", onScroll, { capture: true, passive: true });
   root.addEventListener("mousedown", onMouseDown);
+  root.addEventListener("click", onClick);
   root.addEventListener("keydown", onKeyDown);
   win?.addEventListener("blur", onWindowBlur);
 
@@ -577,9 +782,10 @@ export function wireHudTooltips(root: Document | HTMLElement = document): () => 
     root.removeEventListener("focusout", onFocusOut);
     root.removeEventListener("scroll", onScroll, true);
     root.removeEventListener("mousedown", onMouseDown);
+    root.removeEventListener("click", onClick);
     root.removeEventListener("keydown", onKeyDown);
     win?.removeEventListener("blur", onWindowBlur);
     wiredRoots.delete(root);
-    hideHudTooltip(doc);
+    hideNow();
   };
 }

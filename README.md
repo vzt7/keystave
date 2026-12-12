@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/keystave-banner.svg" alt="KEYSTAVE — Agent-first local causal memory workbench" width="100%" />
+  <img src="assets/brand/keystave-banner.svg" alt="KEYSTAVE — Agent-first personal causal memory" width="100%" />
 </p>
 
 <p align="center">

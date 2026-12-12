@@ -33,8 +33,8 @@
     "copyright": "Copyright © 2026 vzt7",
     "homepage": "https://keystave.app",
     "license": "AGPL-3.0-only",
-    "shortDescription": "Local-first causal memory and spatial timeline workbench",
-    "longDescription": "Keystave is a local-first causal memory and 2D/3D spatial timeline workbench for humans and AI agents, keeping notes, decisions, and reasoning in plain local Markdown files with native MCP support.",
+    "shortDescription": "Agent-first personal causal memory",
+    "longDescription": "Keystave is an agent-first personal causal memory app with a 2D/3D spatial timeline, keeping your notes, decisions, and reasoning in plain local Markdown files with built-in chat and native MCP support.",
     "category": "Productivity",
     "icon": [
       "icons/32x32.png",

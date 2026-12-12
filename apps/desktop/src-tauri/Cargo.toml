@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Local-first causal memory and 2D/3D spatial timeline workbench for humans and AI agents"
+description = "Agent-first personal causal memory desktop app with 2D/3D spatial timeline and native MCP support"
 
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }

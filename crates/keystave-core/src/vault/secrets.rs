@@ -820,11 +820,80 @@ impl MasterKeyProvider for WindowsDpapiProvider {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+struct SecretToolOutput {
+    status: std::process::ExitStatus,
+    stdout: Zeroizing<Vec<u8>>,
+    stderr: Vec<u8>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn wait_child_with_timeout(
+    mut child: std::process::Child,
+    timeout: std::time::Duration,
+    action: &str,
+) -> MasterKeyResult<SecretToolOutput> {
+    use std::io::Read;
+    let stdout_handle = child.stdout.take().map(|mut s| {
+        std::thread::spawn(move || {
+            let mut buf = Zeroizing::new(Vec::new());
+            let _ = s.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut s| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(MasterKeyError::Unavailable(format!(
+                        "secret-tool {action} timed out after {}ms (keyring may be locked)",
+                        timeout.as_millis()
+                    )));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(MasterKeyError::Unavailable(format!(
+                    "secret-tool {action} wait failed: {e}"
+                )));
+            }
+        }
+    };
+
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_else(|| Zeroizing::new(Vec::new()));
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    Ok(SecretToolOutput {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 #[cfg(target_os = "linux")]
 struct LinuxSecretServiceProvider;
 
 #[cfg(target_os = "linux")]
 impl LinuxSecretServiceProvider {
+    const SECRET_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
     fn account_for(key_id: &str) -> String {
         format!("master-key:{key_id}")
     }
@@ -845,64 +914,7 @@ impl LinuxSecretServiceProvider {
         find_executable_in_path("secret-tool")
     }
 
-    const SECRET_TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-    fn wait_child_with_timeout(
-        mut child: std::process::Child,
-        action: &str,
-    ) -> std::result::Result<(std::process::ExitStatus, Zeroizing<Vec<u8>>, Vec<u8>), MasterKeyError>
-    {
-        use std::io::Read;
-        let stdout_handle = child.stdout.take().map(|mut s| {
-            std::thread::spawn(move || {
-                let mut buf = Zeroizing::new(Vec::new());
-                let _ = s.read_to_end(&mut buf);
-                buf
-            })
-        });
-        let stderr_handle = child.stderr.take().map(|mut s| {
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                let _ = s.read_to_end(&mut buf);
-                buf
-            })
-        });
-
-        let deadline = std::time::Instant::now() + Self::SECRET_TOOL_TIMEOUT;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if std::time::Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(MasterKeyError::Unavailable(format!(
-                            "secret-tool {action} timed out after {}s (keyring may be locked)",
-                            Self::SECRET_TOOL_TIMEOUT.as_secs()
-                        )));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(25));
-                }
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(MasterKeyError::Unavailable(format!(
-                        "secret-tool {action} wait failed: {e}"
-                    )));
-                }
-            }
-        };
-
-        let stdout = stdout_handle
-            .and_then(|h| h.join().ok())
-            .unwrap_or_else(|| Zeroizing::new(Vec::new()));
-        let stderr = stderr_handle
-            .and_then(|h| h.join().ok())
-            .unwrap_or_default();
-        Ok((status, stdout, stderr))
-    }
-
-    fn lookup(key_id: &str) -> std::result::Result<Option<Zeroizing<[u8; 32]>>, MasterKeyError> {
+    fn lookup(key_id: &str) -> MasterKeyResult<Option<MasterKeyBytes>> {
         if let Ok(cache) = master_key_cache().lock() {
             if let Some(hit) = cache.get(key_id) {
                 return Ok(Some(hit.clone()));
@@ -932,7 +944,11 @@ impl LinuxSecretServiceProvider {
                 MasterKeyError::Unavailable(format!("failed to launch secret-tool: {e}"))
             })?;
 
-        let (status, stdout, stderr) = Self::wait_child_with_timeout(child, "lookup")?;
+        let SecretToolOutput {
+            status,
+            stdout,
+            stderr,
+        } = wait_child_with_timeout(child, Self::SECRET_TOOL_TIMEOUT, "lookup")?;
 
         if status.success() {
             let text = Zeroizing::new(
@@ -968,7 +984,7 @@ impl LinuxSecretServiceProvider {
         }
     }
 
-    fn store(key_id: &str, key: &Zeroizing<[u8; 32]>) -> std::result::Result<(), MasterKeyError> {
+    fn store(key_id: &str, key: &MasterKeyBytes) -> MasterKeyResult<()> {
         use std::io::Write;
         if !Self::session_available() {
             return Err(MasterKeyError::Unavailable(
@@ -998,11 +1014,17 @@ impl LinuxSecretServiceProvider {
 
         let encoded = Zeroizing::new(BASE64.encode(**key));
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(encoded.as_bytes()).map_err(|e| {
-                MasterKeyError::Unavailable(format!("failed writing key to secret-tool: {e}"))
-            })?;
+            if let Err(e) = stdin.write_all(encoded.as_bytes()) {
+                drop(stdin);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(MasterKeyError::Unavailable(format!(
+                    "failed writing key to secret-tool: {e}"
+                )));
+            }
         }
-        let (status, _stdout, stderr) = Self::wait_child_with_timeout(child, "store")?;
+        let SecretToolOutput { status, stderr, .. } =
+            wait_child_with_timeout(child, Self::SECRET_TOOL_TIMEOUT, "store")?;
         if !status.success() {
             let err_str = String::from_utf8_lossy(&stderr).trim().to_string();
             return Err(MasterKeyError::Unavailable(format!(
@@ -2396,5 +2418,35 @@ permission = "confirm_writes"
         .expect("read must evict stale cache and recover")
         .expect("bundle");
         assert_eq!(loaded.global_api_key.as_deref(), Some("sk-after-rotation"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_child_with_timeout_captures_output_and_kills_stalled_processes() {
+        let ok_child = std::process::Command::new("sh")
+            .args(["-c", "printf 'hello-secret'"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn ok");
+        let out = wait_child_with_timeout(ok_child, std::time::Duration::from_secs(2), "lookup")
+            .expect("ok child");
+        assert!(out.status.success());
+        assert_eq!(out.stdout.as_slice(), b"hello-secret");
+        assert!(out.stderr.is_empty());
+
+        let slow_child = std::process::Command::new("sh")
+            .args(["-c", "sleep 10"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn slow");
+        let err =
+            wait_child_with_timeout(slow_child, std::time::Duration::from_millis(80), "lookup")
+                .err()
+                .expect("slow child must time out");
+        assert!(matches!(err, MasterKeyError::Unavailable(_)));
     }
 }

@@ -13637,12 +13637,18 @@ test("Single-line ellipsis chips expose instant obsidian tooltips while multi-li
   assert.match(extractRule(drawerEditorCss, /\.smb-ext-dot\s*\{([^}]+)\}/, ".smb-ext-dot"), /display:\s*inline-block;/);
   assert.match(extractRule(onboardingCss, /\.ks-onb-status-line::before\s*\{([^}]+)\}/, ".ks-onb-status-line::before"), /display:\s*inline-block;/);
 
-  // Instant HUD tooltip host & obsidian styling.
+  // Instant HUD tooltip host & structured obsidian card styling.
   assert.ok(INDEX_HTML.includes('id="ks-hud-tooltip"'), "index.html mounts #ks-hud-tooltip");
   const hudTipRule = extractRule(overviewCss, /\.ks-hud-tooltip\s*\{([^}]+)\}/, ".ks-hud-tooltip");
   assert.match(hudTipRule, /background:\s*var\(--surface-popover\);/);
   assert.match(hudTipRule, /border:\s*1px solid var\(--border-popover\);/);
   assert.match(hudTipRule, /box-shadow:\s*var\(--shadow-popover\);/);
+  assert.match(overviewCss, /\.ks-hud-tooltip\[data-layout="card"\]\s*\{[^}]*padding:\s*9px 11px;/);
+  assert.match(overviewCss, /\.ks-ht-badge\s*\{[^}]*border:\s*1px solid #23232c;/);
+  assert.match(overviewCss, /\.ks-ht-foot\s*\{[^}]*border-top:\s*1px solid #1c1c23;/);
+  const hudTipSection = overviewCss.slice(overviewCss.indexOf("/* ── Instant Editorial Obsidian HUD Tooltip"));
+  assert.doesNotMatch(hudTipSection, /border-left\s*:/i, "HUD tooltip never uses left-border highlights");
+  assert.doesNotMatch(hudTipSection, /gradient\(/i, "HUD tooltip never uses CSS gradients");
 
   // linkifyAgentRefs wraps every .ap-ref variant text in .ap-ref-text and sets data-ks-tooltip attributes.
   const { linkifyAgentRefs } = await import("./workbench/agent/agentRender.ts");

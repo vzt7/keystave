@@ -861,6 +861,7 @@
 .ks-onb-panel-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: clamp(28px, 4.6vh, 48px) clamp(32px, 4.4vw, 64px);
   display: flex;
@@ -1992,9 +1993,12 @@
 
 .ks-onb-ready-aura {
   position: absolute;
-  inset: -16px -24px;
-  width: calc(100% + 48px);
-  height: calc(100% + 32px);
+  left: 86px;
+  top: 50%;
+  width: 380px;
+  height: 240px;
+  transform: translate(-50%, -50%);
+  overflow: visible;
   pointer-events: none;
 }
 

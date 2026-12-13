@@ -29,15 +29,18 @@ export function OnboardingReadyHero({ targets }: OnboardingReadyHeroProps) {
       data-connected-count={targets.length}
       aria-hidden="true"
     >
-      <svg className="ks-onb-ready-aura" viewBox="0 0 280 96" fill="none" aria-hidden="true">
+      <svg className="ks-onb-ready-aura" viewBox="0 0 380 240" fill="none" aria-hidden="true">
         <defs>
-          <radialGradient id={auraId} cx="45%" cy="50%" r="48%">
-            <stop offset="0%" stopColor="#10b981" stopOpacity="0.2" />
-            <stop offset="65%" stopColor="#10b981" stopOpacity="0.04" />
-            <stop offset="100%" stopColor="#08080a" stopOpacity="0" />
+          <radialGradient id={auraId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#34d399" stopOpacity="0.15" />
+            <stop offset="22%" stopColor="#10b981" stopOpacity="0.105" />
+            <stop offset="45%" stopColor="#10b981" stopOpacity="0.052" />
+            <stop offset="68%" stopColor="#10b981" stopOpacity="0.018" />
+            <stop offset="86%" stopColor="#10b981" stopOpacity="0.004" />
+            <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
           </radialGradient>
         </defs>
-        <ellipse cx="126" cy="48" rx="110" ry="38" fill={`url(#${auraId})`} />
+        <ellipse cx="190" cy="120" rx="188" ry="118" fill={`url(#${auraId})`} />
       </svg>
 
       <span className="ks-onb-ready-brand-tile">

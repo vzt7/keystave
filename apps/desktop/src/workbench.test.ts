@@ -168,7 +168,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes("ks-left-sidebar"));
   assert.ok(html.includes("ks-graph-pane"));
 
-  // 1. Unified 2-Tab Stage Toggle (Canvas | Chat (default)), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
+  // 1. Unified 2-Tab Stage Toggle (Canvas | Chat (default)), brand logo placeholder `Keystave`, persistent top-right drawer toggle button, & real-width Content Container drawer
   assert.ok(html.includes('id="brand-logo"'));
   assert.ok(html.includes("Keystave"));
   assert.ok(html.includes('data-active-stage-tab="agent"'));
@@ -182,14 +182,10 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     "Stage tabs must be ordered: 画布 | 对话",
   );
   assert.equal(html.includes('id="open-cmdk-btn"'), false);
-  assert.ok(html.includes('id="save-status-badge"'));
-  assert.ok(html.includes('id="save-status-text"'));
-  assert.ok(html.includes('data-sync-state="synced"'));
-  assert.ok(html.includes("save-status-icon"));
-  assert.ok(html.includes('data-mgc="mgc_refresh_2_line"'));
+  assert.equal(html.includes('id="save-status-badge"'), false, "Top bar sync status badge is removed");
+  assert.equal(html.includes('id="save-status-text"'), false);
   assert.ok(html.includes('data-topbar-layout="in-flow-grid-centered"'));
   assert.ok(html.includes("topbar-center"));
-  assert.ok(html.indexOf('id="save-status-badge"') < html.indexOf('id="stage-mode-segmented"'));
   assert.ok(html.includes('data-mgc="mgc_cube_line"'));
   assert.ok(html.includes('data-mgc="mgc_document_2_line"'));
   assert.ok(html.includes('id="toggle-right-drawer-btn"'));
@@ -4206,7 +4202,15 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
 
   // Ensure narrow scenario-specific or internal system terms are not in user-facing zh copy
   const allZhCopy = Object.values(I18N.zh).join("\n");
-  for (const forbidden of ["现实主线", "反事实", "双时态", "项目案卷", "主干 .md"]) {
+  for (const forbidden of [
+    "现实主线",
+    "反事实",
+    "双时态",
+    "项目案卷",
+    "主干 .md",
+    "如果当初",
+    "如果当时",
+  ]) {
     assert.equal(
       allZhCopy.includes(forbidden),
       false,
@@ -12473,6 +12477,9 @@ test("Entity avatar follow-through: detail card peek/inspect chips, CM6 completi
     locationLabel: "c-ent.md · L12",
     branchBadge: null,
     pivotCount: 0,
+    pivotBranches: [],
+    activeSimBranchId: null,
+    activeSimBranchTitle: null,
     badges: [],
     content: "Entity heavy node for layout verification.",
     isContentMuted: false,
@@ -14385,4 +14392,48 @@ test("Top stage tab switch transitions #ks-editor-pane width from current positi
   assert.match(sharedDrawerBody, /width:\s*100%;/);
   assert.match(sharedDrawerBody, /min-width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);/);
   assert.match(sharedDrawerBody, /max-width:\s*none;/);
+});
+
+test("agent empty state uses a centered 680px reading column and single-column hairline rows on wide screens", () => {
+  const agentCss = readFileSync(new URL("./styles/agent.css", import.meta.url), "utf8");
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  const agentRenderSrc = readFileSync(new URL("./workbench/agent/agentRender.ts", import.meta.url), "utf8");
+
+  const emptyRule = agentCss.match(/\.ap-empty\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(emptyRule, /margin:\s*auto;/);
+  assert.match(emptyRule, /width:\s*100%;/);
+  assert.match(emptyRule, /max-width:\s*680px;/);
+
+  assert.match(agentCss, /\.ap-empty-head\s*\{/);
+
+  const suggestIconRule = agentCss.match(/\.ap-suggest > svg\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(suggestIconRule, /width:\s*14px;/);
+  assert.match(suggestIconRule, /height:\s*14px;/);
+
+  const onboardCardRule = agentCss.match(/\.ap-onboard-card\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.doesNotMatch(onboardCardRule, /max-width:/);
+
+  assert.doesNotMatch(
+    drawerEditorCss,
+    /\.ap-suggest-list\s*\{[^}]*(?:display:\s*grid|auto-fit)/,
+    "preview mode must not split hairline suggestion rows into a multi-column grid",
+  );
+
+  const populatedSection = agentRenderSrc.slice(agentRenderSrc.indexOf('return `<div class="ap-empty">\n    <div class="ap-empty-head">'));
+  assert.ok(populatedSection.includes('class="ap-empty-head"'));
+  assert.match(agentRenderSrc, /class="ap-suggest"[^>]*data-ks-tooltip-mode="overflow"/);
+});
+
+test("deriveAsciiWhatIfSlug allocates unique scenario-N slugs for non-ASCII titles and deduplicates ASCII slugs", async () => {
+  const { deriveAsciiWhatIfSlug } = await import("./diffAndWhatIf.ts");
+  assert.equal(deriveAsciiWhatIfSlug("供应商延期压测", ["main"]), "scenario-1");
+  assert.equal(
+    deriveAsciiWhatIfSlug("备选方案", ["main", "what-if/scenario-1"]),
+    "scenario-2",
+  );
+  assert.equal(deriveAsciiWhatIfSlug("Escrow Guard!", ["main"]), "escrow-guard");
+  assert.equal(
+    deriveAsciiWhatIfSlug("Escrow Guard!", ["main", "what-if/escrow-guard"]),
+    "escrow-guard-2",
+  );
 });

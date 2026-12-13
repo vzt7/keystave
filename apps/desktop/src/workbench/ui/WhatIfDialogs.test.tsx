@@ -169,10 +169,12 @@ test("CreateWhatIfDialog preselects pivot, updates live slug preview, and dispat
   const call = calls.find((c) => c.command === "create_what_if_branch");
   expect(call?.payload).toEqual({
     branch_slug: "escrow-guard",
+    case_id: "c1",
     pivot_node_id: "#n-1",
-    title: "escrow-guard",
+    title: "Cap phase-1 release at 15%",
     hypothesis: "Cap phase-1 release at 15%",
     decision_content: "Freeze phase-2 if KPI misses",
+    initial_relation: "causes",
   });
   expect(isModalOpen()).toBe(false);
 });
@@ -216,4 +218,116 @@ test("WhatIfStepDialog supports appending and editing counterfactual steps via u
     relation: "falsifies",
   });
   expect(isModalOpen()).toBe(false);
+});
+
+test("CreateWhatIfDialog derives unique ASCII scenario slug from Chinese title, omits blank decision, and sets falsifies relation + pivot case_id", async () => {
+  const multiSnap = {
+    ...makeSnapshot(false),
+    active_file_path: "cases/c1.md",
+    vault_files: [
+      { id: "c1", kind: "case", rel_path: "cases/c1.md", title: "Pricing Case" },
+      { id: "c2", kind: "case", rel_path: "cases/c2.md", title: "Supply Chain Case" },
+    ],
+    overview: {
+      branches: ["main", "what-if/scenario-1"],
+      what_if_details: [
+        {
+          branch_id: "what-if/scenario-1",
+          case_id: "c1",
+          title: "已有推演一",
+          pivot_node_id: "#n-1",
+          node_count: 1,
+        },
+      ],
+      recent_mutations: [],
+    },
+    scene: {
+      nodes: [
+        ...makeSnapshot(false).scene.nodes,
+        {
+          node_id: "#s-20",
+          branch_id: "main",
+          case_id: "c2",
+          kind: "fact",
+          class: "fact",
+          status: "active",
+          content: "Primary chip supplier lead time extends 4 weeks",
+          line_number: 6,
+          pos_2d: { x: 20, y: 20, z: 0 },
+          pos_2_5d: { x: 20, y: 20, z: 0 },
+          pos_3d: { x: 20, y: 20, z: 0 },
+        },
+      ],
+      edges: [],
+    },
+  } as unknown as RuntimeSnapshot;
+
+  wb.SNAP = multiSnap;
+  hudStore.getState().setSnapshot(multiSnap);
+
+  act(() => {
+    openCreateWhatIfModal("#s-20");
+  });
+
+  // Pure-Chinese title auto-allocates scenario-2 because scenario-1 already exists
+  fireEvent.change(document.getElementById("whatif-title-input") as HTMLInputElement, {
+    target: { value: "供应商延期压测" },
+  });
+  expect(document.getElementById("whatif-branch-preview")?.textContent).toBe("what-if/scenario-2");
+
+  // Filter pivot search input stays functional
+  const searchInput = document.getElementById("whatif-pivot-search") as HTMLInputElement;
+  expect(searchInput).not.toBeNull();
+  fireEvent.change(searchInput, { target: { value: "Supply Chain" } });
+
+  // Switch starting relation mode to falsifies & leave decision blank
+  fireEvent.click(document.querySelector('[data-whatif-rel-mode="falsifies"]')!);
+  fireEvent.change(document.getElementById("whatif-hypothesis-input") as HTMLInputElement, {
+    target: { value: "假设交期承诺失效" },
+  });
+  fireEvent.submit(document.getElementById("create-whatif-form") as HTMLFormElement);
+
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "create_what_if_branch")).toBe(true);
+  });
+  const call = calls.find((c) => c.command === "create_what_if_branch")!;
+  expect(call.payload).toEqual({
+    branch_slug: "scenario-2",
+    case_id: "c2",
+    pivot_node_id: "#s-20",
+    title: "供应商延期压测",
+    hypothesis: "假设交期承诺失效",
+    initial_relation: "falsifies",
+  });
+  expect("decision_content" in call.payload).toBe(false);
+});
+
+test("WhatIfStepDialog starts new steps with empty content and reads mode kinds from active_mode_schema", () => {
+  const base = makeSnapshot(true);
+  const modeSnap = {
+    ...base,
+    active_mode_id: "custom_mode",
+    active_mode_schema: {
+      id: "custom_mode",
+      label: { zh: "自定义", en: "Custom" },
+      kinds: {
+        milestone: { class: "outcome", label: { zh: "关键里程碑", en: "Milestone" } },
+      },
+    },
+  } as unknown as RuntimeSnapshot;
+
+  wb.SNAP = modeSnap;
+  hudStore.getState().setSnapshot(modeSnap);
+
+  act(() => {
+    openWhatIfStepModal({ branchId: "what-if/alt-pricing", defaultTargetNodeId: "#n-1" });
+  });
+
+  const textarea = document.getElementById("whatif-step-content-input") as HTMLTextAreaElement;
+  expect(textarea.value).toBe("");
+  expect(textarea.placeholder.length).toBeGreaterThan(0);
+
+  // Open kind selector dropdown and check custom domain mode kind appears
+  fireEvent.click(document.getElementById("whatif-step-type-select")!);
+  expect(document.body.textContent).toContain("milestone");
 });

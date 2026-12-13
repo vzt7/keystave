@@ -141,7 +141,7 @@ export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[
     name: "keystave_manage_what_if",
     label: "Manage a what-if branch",
     description:
-      "Deletes a sandbox step, promotes a branch into the mainline documents, or discards a branch. Deleting and discarding cannot be undone; the user is asked first unless their settings say otherwise.",
+      "Deletes a sandbox step, promotes a branch into the mainline documents, or discards a branch. Deleting a step cannot be undone, while promoting and discarding can be undone from Mutation History; the user is asked first unless their settings say otherwise.",
     parameters: ManageWhatIfParamsSchema,
     execute: async (_id, params) => {
       const active = deps.activeBranch();

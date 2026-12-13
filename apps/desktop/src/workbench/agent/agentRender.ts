@@ -594,7 +594,7 @@ function renderAgentEmptyState(): string {
         </div>
       </div>
       <div class="ap-suggest-list">
-        <button type="button" class="ap-suggest" data-suggest="skill:mode_design">${Icons.layers}<span>${escapeHtml(t("agent.suggestCustomMode"))}</span></button>
+        <button type="button" class="ap-suggest" data-suggest="skill:mode_design" data-ks-tooltip="${escapeHtml(t("agent.suggestCustomMode"))}" data-ks-tooltip-mode="overflow">${Icons.layers}<span>${escapeHtml(t("agent.suggestCustomMode"))}</span></button>
       </div>
       <div class="ap-empty-tip">${escapeHtml(t("agent.emptyTip"))}</div>
     </div>`;
@@ -612,7 +612,7 @@ function renderAgentEmptyState(): string {
         </div>
       </div>
       <div class="ap-suggest-list">
-        <button type="button" class="ap-suggest" data-suggest="skill:mode_design">${Icons.layers}<span>${escapeHtml(t("agent.suggestCustomMode"))}</span></button>
+        <button type="button" class="ap-suggest" data-suggest="skill:mode_design" data-ks-tooltip="${escapeHtml(t("agent.suggestCustomMode"))}" data-ks-tooltip-mode="overflow">${Icons.layers}<span>${escapeHtml(t("agent.suggestCustomMode"))}</span></button>
       </div>
       <div class="ap-empty-tip">${escapeHtml(t("agent.emptyTip"))}</div>
     </div>`;
@@ -671,20 +671,22 @@ function renderAgentEmptyState(): string {
   }
 
   return `<div class="ap-empty">
-    <div class="ap-empty-title">${escapeHtml(t("agent.emptyTitle"))}</div>
-    <div class="ap-empty-sub">${escapeHtml(onboard.projectName)}</div>
-    <div class="ap-empty-stats">
-      <span><b>${wb.SNAP.vault_files.length}</b>${escapeHtml(t("ov.docs"))}</span>
-      <span class="st-active"><b>${ov.active_nodes}</b>${escapeHtml(t("ov.active"))}</span>
-      <span class="st-stale"><b>${ov.stale_nodes}</b>${escapeHtml(t("ov.stale"))}</span>
-      <span class="st-falsified"><b>${ov.falsified_nodes}</b>${escapeHtml(t("ov.falsified"))}</span>
+    <div class="ap-empty-head">
+      <div class="ap-empty-title">${escapeHtml(t("agent.emptyTitle"))}</div>
+      <div class="ap-empty-sub">${escapeHtml(onboard.projectName)}</div>
+      <div class="ap-empty-stats">
+        <span><b>${wb.SNAP.vault_files.length}</b>${escapeHtml(t("ov.docs"))}</span>
+        <span class="st-active"><b>${ov.active_nodes}</b>${escapeHtml(t("ov.active"))}</span>
+        <span class="st-stale"><b>${ov.stale_nodes}</b>${escapeHtml(t("ov.stale"))}</span>
+        <span class="st-falsified"><b>${ov.falsified_nodes}</b>${escapeHtml(t("ov.falsified"))}</span>
+      </div>
     </div>
     <div class="ap-suggest-list">
       ${suggestions
         .slice(0, 5)
         .map(
           (s) =>
-            `<button type="button" class="ap-suggest" data-suggest="${escapeHtml(s.run)}"${s.arg ? ` data-suggest-arg="${escapeHtml(s.arg)}"` : ""}>${s.icon}<span>${escapeHtml(s.label)}</span></button>`,
+            `<button type="button" class="ap-suggest" data-suggest="${escapeHtml(s.run)}"${s.arg ? ` data-suggest-arg="${escapeHtml(s.arg)}"` : ""} data-ks-tooltip="${escapeHtml(s.label)}" data-ks-tooltip-mode="overflow">${s.icon}<span>${escapeHtml(s.label)}</span></button>`,
         )
         .join("")}
     </div>

@@ -80,7 +80,8 @@ fn an_undated_what_if_step_is_dated_today() {
         Some("#d-401".to_string()),
         "Date check",
         "A sandbox step without a date",
-        "Pivot decision",
+        Some("Pivot decision"),
+        None,
     )
     .expect("branch");
     wb.upsert_what_if_node(
@@ -118,7 +119,8 @@ fn a_new_what_if_branch_seeds_steps_dated_today() {
         Some("#d-401".to_string()),
         "Seed dates",
         "What if we had waited",
-        "Sign later",
+        Some("Sign later"),
+        None,
     )
     .expect("branch");
 

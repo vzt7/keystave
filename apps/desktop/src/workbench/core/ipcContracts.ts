@@ -151,6 +151,7 @@ export interface WorkbenchIpcPayloadMap {
     title?: string;
     hypothesis?: string;
     decision_content?: string;
+    initial_relation?: "causes" | "falsifies" | "supersedes";
   };
   promote_what_if_branch: { branch_id?: string; branch_slug?: string; case_id?: string };
   discard_what_if_branch: { branch_id?: string; branch_slug?: string };

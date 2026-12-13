@@ -79,6 +79,8 @@ export function activateAgentContextItem(item: AgentContextItem): void {
     setRightPanelView("doc");
   } else if (item.kind === "entity") {
     void executeAgentActionChip("highlight_entity", item.value, "");
+  } else if (item.kind === "branch") {
+    void executeAgentActionChip("switch_branch", item.value, "");
   }
 }
 

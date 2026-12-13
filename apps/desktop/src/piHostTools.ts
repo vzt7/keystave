@@ -4,7 +4,7 @@
 // call over MCP, against the active project, and the assistant can read a project document and
 // edit it by exact-text replacement. Every write lands in `mutation_log`, so the feed's write card
 // can undo it. Branch rules: on a what-if branch documents are read-only and new or edited steps
-// go to `upsert_what_if_node` (SQLite only); the host refuses mainline writes there as well.
+// go to `upsert_what_if_node` (persisted in `.keystave/what-if/<slug>.md`); the host refuses mainline writes there as well.
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type, type Static } from "typebox";
 import { resolveNodeIdPrefix } from "./modeCatalog.ts";
@@ -253,7 +253,7 @@ export async function hostUpsert(
     }
     const ids = nodes.map((n) => `#${n.id}`).join(", ");
     return textResult(
-      `Wrote ${ids} into the ${branch} sandbox (SQLite only; main documents unchanged).` +
+      `Wrote ${ids} into the ${branch} sandbox (persisted in .keystave/what-if/*.md; mainline documents unchanged).` +
         (dropped.length ? ` A sandbox step keeps one edge; extra edges of ${dropped.join(", ")} were not added.` : ""),
       {
         kind: "write_diff",

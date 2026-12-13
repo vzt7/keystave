@@ -763,6 +763,36 @@
   border-color: rgba(250, 249, 245, 0.34);
   color: #faf9f5;
 }
+.ks-nd-action-btn[data-active="true"] {
+  border-color: rgba(168, 85, 247, 0.56);
+  background: rgba(168, 85, 247, 0.14);
+  color: #f3e8ff;
+}
+.ks-nd-wi-branches {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.ks-nd-wi-strip-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #8f8d87;
+  letter-spacing: 0.01em;
+}
+.ks-nd-wi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ks-nd-wi-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
 .ks-nd-action-icon {
   display: inline-flex;
   align-items: center;

@@ -195,6 +195,12 @@ function buildResolvedDetailData(
       ? snap.active_branch_id
       : null;
   const allWhatIfDetails = getResolvedWhatIfDetails();
+  const activeSimDetail = activeSimBranchId
+    ? allWhatIfDetails.find((d) => d.branch_id === activeSimBranchId)
+    : undefined;
+  const activeSimBranchTitle = activeSimBranchId
+    ? formatWhatIfFriendlyName(activeSimBranchId, activeSimDetail?.title)
+    : null;
   const pivotBranches =
     branchId === "main"
       ? allWhatIfDetails.filter((d) => cleanNodeId(d.pivot_node_id) === cleanId)
@@ -210,6 +216,7 @@ function buildResolvedDetailData(
     entityRibbons: snap.scene.entity_ribbons,
     pivotBranches,
     activeSimBranchId,
+    activeSimBranchTitle,
     fileRelPath: caseFileMeta.relPath,
     docTitle: caseFileMeta.title,
     originChannel: resolveNodeOriginChannel(snap, cleanId, node.case_id, caseFileMeta.relPath),
@@ -252,29 +259,15 @@ function buildResolvedDetailData(
   return { model, accentHex, effectiveStatus };
 }
 
-function handleWhatIfAction(whatIf: CardWhatIfAction, nodeId: string): void {
-  if (whatIf.action === "append-step") {
-    setActiveBottomDockTab("what-if");
-    applyBottomDockOpenState("click_inside");
-    openWhatIfStepModal({
-      branchId: whatIf.branchId,
-      defaultTargetNodeId: nodeId,
-    });
-    return;
-  }
-  if (whatIf.action === "create-branch") {
-    setActiveBottomDockTab("what-if");
-    applyBottomDockOpenState("click_inside");
-    openCreateWhatIfModal(nodeId);
-    return;
-  }
+function switchCanvasWhatIfBranch(branchId: string, nodeId: string): void {
   setActiveBottomDockTab("what-if");
   applyBottomDockOpenState("click_inside");
   const nextBranch =
-    !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === whatIf.branchId
+    !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === branchId
       ? "main"
-      : whatIf.branchId;
+      : branchId;
   wb.showAllWhatIfBranches = false;
+  const matched = getResolvedWhatIfDetails().find((d) => d.branch_id === nextBranch);
   void callIpc("set_active_branch", {
     branch_id: nextBranch,
     compare_with_main: true,
@@ -291,9 +284,28 @@ function handleWhatIfAction(whatIf: CardWhatIfAction, nodeId: string): void {
   showToast(
     nextBranch === "main"
       ? t("whatif.mainBranch")
-      : `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(nextBranch)}`,
+      : `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(nextBranch, matched?.title)}`,
     "WHAT-IF",
   );
+}
+
+function handleWhatIfAction(whatIf: CardWhatIfAction, nodeId: string): void {
+  if (whatIf.action === "append-step") {
+    setActiveBottomDockTab("what-if");
+    applyBottomDockOpenState("click_inside");
+    openWhatIfStepModal({
+      branchId: whatIf.branchId,
+      defaultTargetNodeId: nodeId,
+    });
+    return;
+  }
+  if (whatIf.action === "create-branch") {
+    setActiveBottomDockTab("what-if");
+    applyBottomDockOpenState("click_inside");
+    openCreateWhatIfModal(nodeId);
+    return;
+  }
+  switchCanvasWhatIfBranch(whatIf.branchId, nodeId);
 }
 
 export interface CanvasNodeDetailIslandProps {
@@ -726,19 +738,92 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     return "sparkles";
   };
 
-  const renderActions = (model: NodeDetailCardModel, accentHex: string) => {
+  const renderWhatIfActions = (model: NodeDetailCardModel) => {
     const whatIfAccent = getWhatIfBranchVisualToken(model.whatIf.branchId).accentHex;
+    const isMain = model.branchId === "main";
+    if (isMain && model.pivotBranches.length >= 2) {
+      return (
+        <div className="ks-nd-wi-branches">
+          <span className="ks-nd-wi-strip-label">{t("card.whatIfSectionTitle")}</span>
+          <div className="ks-nd-wi-chips">
+            {model.pivotBranches.map((b, idx) => {
+              const tok = getWhatIfBranchVisualToken(b.branchId);
+              return (
+                <button
+                  key={b.branchId}
+                  type="button"
+                  className="ks-nd-action-btn ks-nd-wi-chip"
+                  data-nd-action={idx === 0 ? "what-if" : undefined}
+                  data-nd-whatif-branch={b.branchId}
+                  data-active={b.isActive ? "true" : "false"}
+                  onClick={() => switchCanvasWhatIfBranch(b.branchId, model.cleanId)}
+                >
+                  <span
+                    className="ks-nd-wi-dot"
+                    style={{ backgroundColor: tok.accentHex }}
+                  />
+                  <span>{b.title}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="ks-nd-action-btn ks-nd-wi-create"
+              data-nd-action="what-if-create"
+              onClick={() => openCreateWhatIfModal(model.cleanId)}
+            >
+              <Icon name="plus" className="ks-nd-action-icon" style={{ color: "#38bdf8" }} />
+              <span>{t("card.whatIfCreateAnother")}</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const singlePivot = isMain && model.pivotBranches.length === 1 ? model.pivotBranches[0] : null;
+    const showSecondaryCreate =
+      isMain && (model.pivotBranches.length === 1 || Boolean(model.activeSimBranchId));
+
     return (
       <>
         <button
           type="button"
           className="ks-nd-action-btn"
           data-nd-action="what-if"
+          data-active={singlePivot?.isActive ? "true" : undefined}
           onClick={() => handleWhatIfAction(model.whatIf, model.cleanId)}
         >
-          <Icon name="gitBranch" className="ks-nd-action-icon" style={{ color: whatIfAccent }} />
+          {singlePivot ? (
+            <span
+              className="ks-nd-wi-dot"
+              style={{
+                backgroundColor: getWhatIfBranchVisualToken(singlePivot.branchId).accentHex,
+              }}
+            />
+          ) : (
+            <Icon name="gitBranch" className="ks-nd-action-icon" style={{ color: whatIfAccent }} />
+          )}
           <span>{model.whatIf.label}</span>
         </button>
+        {showSecondaryCreate ? (
+          <button
+            type="button"
+            className="ks-nd-action-btn ks-nd-wi-create"
+            data-nd-action="what-if-create"
+            onClick={() => openCreateWhatIfModal(model.cleanId)}
+          >
+            <Icon name="plus" className="ks-nd-action-icon" style={{ color: "#38bdf8" }} />
+            <span>{t("card.whatIfCreateAnother")}</span>
+          </button>
+        ) : null}
+      </>
+    );
+  };
+
+  const renderActions = (model: NodeDetailCardModel, accentHex: string) => {
+    return (
+      <>
+        {renderWhatIfActions(model)}
         {model.pluginActions.map((act) => (
           <button
             key={act.key}

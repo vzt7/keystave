@@ -18,7 +18,6 @@ import {
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
-import { setSaveStatus } from "../editor/editorCore.ts";
 import { computeAgentContextItems, ensureCanvasStageForAgentAction } from "./agentContext.ts";
 import { createTauriRelayLlmStream } from "./agentRelay.ts";
 import { addedNodeIds, distilledPrincipleId } from "./agentWriteModel.ts";
@@ -148,13 +147,11 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
     };
   },
   executeUpsert: async (rawText: string, caseId?: string) => {
-    setSaveStatus(t("top.syncing"), "syncing");
     const knownIds = new Set((wb.SNAP?.scene.nodes ?? []).map((n) => n.node_id.replace(/^#/, "")));
     const snap = await callIpc("submit_cmd_k_dump", {
       raw_text: rawText.trim(),
       ...(caseId?.trim() ? { case_id: caseId.trim() } : {}),
     });
-    setSaveStatus(t("top.synced"), "synced");
     const latestMut = snap.overview.recent_mutations[0];
     // The host's summary names no node, so the new node is the one the scene did not have before.
     const newNodeId = addedNodeIds(knownIds, snap.scene.nodes).at(-1) ?? null;
@@ -170,16 +167,20 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   },
   executeWhatIfBranch: async (params) => {
     const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
-    const branchId = `what-if/${cleanSlug}`;
+    const fallbackBranchId = `what-if/${cleanSlug}`;
     ensureCanvasStageForAgentAction();
     wb.showAllWhatIfBranches = false;
-    await callIpc("create_what_if_branch", {
+    const nextSnap = await callIpc("create_what_if_branch", {
       branch_slug: cleanSlug,
       pivot_node_id: params.pivot_node_id,
       title: params.title || cleanSlug,
       hypothesis: params.hypothesis,
       decision_content: params.decision_content,
     });
+    const branchId =
+      nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
+        ? nextSnap.active_branch_id
+        : fallbackBranchId;
     setActiveBottomDockTab("what-if");
     applyBottomDockOpenState("click_inside");
     renderWhatIfBottomDock(true);

@@ -7,6 +7,7 @@ import {
   filterAndOverlayCounterfactualScene,
   resolveCounterfactualStepRelation,
 } from "../../diffAndWhatIf.ts";
+import { prefillAgentComposer } from "../agent/agentComposer.ts";
 import { formatNodeHumanSummary } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
@@ -34,6 +35,7 @@ import {
   getResolvedWhatIfDetails,
   getWhatIfBranchVisualToken,
 } from "../dock/whatIfModel.ts";
+import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 export interface WhatIfDockIslandProps {
@@ -268,7 +270,7 @@ export function WhatIfDockIsland({
                   className="tl-transport-btn whatif-new-btn"
                   id="whatif-new-branch-btn"
                   data-whatif-action="open-create-modal"
-                  title={zh ? "从指定节点新建假设推演方案" : "Create a counterfactual branch"}
+                  title={zh ? "从指定节点新建假设推演方案" : "Create a What-If scenario branch"}
                   onClick={(ev) => {
                     ev.stopPropagation();
                     openCreateWhatIfModal();
@@ -282,24 +284,38 @@ export function WhatIfDockIsland({
               <div className="whatif-branches-well" id="whatif-branches-well">
                 <div className="whatif-branches-track" id="whatif-branches-track">
                   {details.length === 0 ? (
-                    <div
-                      className="whatif-branch-card"
-                      data-whatif-open-create="true"
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        openCreateWhatIfModal(wb.focusedNodeId ?? undefined);
-                      }}
-                    >
-                      <div className="whatif-card-top">
-                        <div className="whatif-card-title-row">
-                          <span className="whatif-card-dot" />
-                          <span className="whatif-card-name">{t("whatif.newBranch")}</span>
-                        </div>
-                        <span className="whatif-card-pivot-tag">
-                          {zh ? "安全试算" : "SAFE TRIAL"}
-                        </span>
+                    <div className="whatif-empty-state" data-whatif-empty="true">
+                      <div className="whatif-empty-copy">{t("whatif.emptyHint")}</div>
+                      <div className="whatif-empty-actions">
+                        <button
+                          type="button"
+                          className="whatif-empty-btn is-primary"
+                          data-whatif-open-create="true"
+                          disabled={readOnlyBlocked}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            openCreateWhatIfModal(wb.focusedNodeId ?? undefined);
+                          }}
+                        >
+                          <Icon name="gitBranch" />
+                          <span>{t("whatif.emptyCreateBtn")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="whatif-empty-btn is-ai"
+                          data-whatif-ask-ai="true"
+                          disabled={readOnlyBlocked}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            const focused = (wb.focusedNodeId ?? "").trim().replace(/^#/, "");
+                            expandRightDrawer({ view: "agent" });
+                            prefillAgentComposer(focused ? `/whatif #${focused} ` : "/whatif ");
+                          }}
+                        >
+                          <Icon name="sparkles" />
+                          <span>{t("whatif.emptyAskAiBtn")}</span>
+                        </button>
                       </div>
-                      <div className="whatif-card-hypo">{t("modal.whatifHint")}</div>
                     </div>
                   ) : (
                     details.map((d) => {
@@ -469,7 +485,7 @@ export function WhatIfDockIsland({
             const descText = isPromote
               ? zh
                 ? `将把 ${popDetail.node_count} 个推演节点合入主线文档，后续可在左侧「变更历史」一键撤销并恢复该推演分支。`
-                : `Merges ${popDetail.node_count} counterfactual nodes into mainline Markdown. Undoable anytime from Mutation History.`
+                : `Merges ${popDetail.node_count} What-If nodes into mainline Markdown. Undoable anytime from Mutation History.`
               : zh
                 ? "将移除该沙盒推演分支（不修改主线文档），后续可在左侧「变更历史」一键撤销恢复。"
                 : "Removes this sandbox branch without touching mainline docs. Undoable anytime from Mutation History.";
@@ -678,6 +694,7 @@ export function WhatIfDockIsland({
                           type="button"
                           className="wi-sb-mini-btn"
                           data-wi-edit-node={cid}
+                          disabled={readOnlyBlocked}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             openWhatIfStepModal({ branchId: activeBranch, editNodeId: cid });
@@ -690,6 +707,7 @@ export function WhatIfDockIsland({
                             type="button"
                             className="wi-sb-mini-btn danger"
                             data-wi-delete-node={cid}
+                            disabled={readOnlyBlocked}
                             onClick={(ev) => {
                               ev.stopPropagation();
                               confirmDeleteWhatIfSandboxNode(activeBranch, cid);

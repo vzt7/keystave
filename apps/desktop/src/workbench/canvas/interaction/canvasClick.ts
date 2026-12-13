@@ -77,10 +77,29 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
       } else {
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
-        const nextBranch =
-          !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === hitWhatIf.branch_id
-            ? "main"
-            : hitWhatIf.branch_id;
+        const cleanPivot = hitWhatIf.node_id.replace(/^#/, "");
+        const attachedBranches = getResolvedWhatIfDetails().filter(
+          (d) => d.pivot_node_id.replace(/^#/, "") === cleanPivot,
+        );
+        const currentBranch = wb.SNAP?.active_branch_id ?? "main";
+        let nextBranch: string;
+        if (attachedBranches.length > 1) {
+          const currentIdx = !wb.showAllWhatIfBranches
+            ? attachedBranches.findIndex((b) => b.branch_id === currentBranch)
+            : -1;
+          nextBranch =
+            currentIdx >= 0
+              ? (attachedBranches[currentIdx + 1]?.branch_id ?? "main")
+              : attachedBranches[0].branch_id;
+        } else {
+          nextBranch =
+            !wb.showAllWhatIfBranches && currentBranch === hitWhatIf.branch_id
+              ? "main"
+              : hitWhatIf.branch_id;
+        }
+        const nextDetail =
+          attachedBranches.find((d) => d.branch_id === nextBranch) ??
+          getResolvedWhatIfDetails().find((d) => d.branch_id === nextBranch);
         wb.showAllWhatIfBranches = false;
         void callIpc("set_active_branch", {
           branch_id: nextBranch,
@@ -96,7 +115,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
         showToast(
           nextBranch === "main"
             ? t("whatif.mainBranch")
-            : `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(nextBranch)}`,
+            : `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(nextBranch, nextDetail?.title)}`,
           "WHAT-IF",
         );
       }
@@ -222,31 +241,40 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
       e.stopPropagation();
       setActiveBottomDockTab("what-if");
       applyBottomDockOpenState("click_inside");
-      const nextBranch =
-        !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === clickedSwimlaneHeader.branch_id
-          ? "main"
-          : clickedSwimlaneHeader.branch_id;
-      const swimlanePivot = getResolvedWhatIfDetails().find(
+      const targetDetail = getResolvedWhatIfDetails().find(
         (d) => d.branch_id === clickedSwimlaneHeader.branch_id,
-      )?.pivot_node_id;
-      wb.showAllWhatIfBranches = false;
-      void callIpc("set_active_branch", {
-        branch_id: nextBranch,
-        compare_with_main: true,
-      }).then(() => {
-        renderWhatIfBottomDock(true);
-        focusWhatIfScenarioOnCanvas(
-          nextBranch === "main"
-            ? { kind: "main", pivotNodeId: swimlanePivot }
-            : { kind: "branch", branchId: nextBranch, pivotNodeId: swimlanePivot },
-        );
-      });
-      showToast(
-        nextBranch === "main"
-          ? t("whatif.mainBranch")
-          : `${t("whatif.branchSummaryPrefix")}${nextBranch}`,
-        "WHAT-IF",
       );
+      const swimlanePivot = targetDetail?.pivot_node_id;
+      const alreadyActive =
+        !wb.showAllWhatIfBranches &&
+        wb.SNAP?.active_branch_id === clickedSwimlaneHeader.branch_id;
+      if (alreadyActive) {
+        focusWhatIfScenarioOnCanvas({
+          kind: "branch",
+          branchId: clickedSwimlaneHeader.branch_id,
+          pivotNodeId: swimlanePivot,
+        });
+      } else {
+        wb.showAllWhatIfBranches = false;
+        void callIpc("set_active_branch", {
+          branch_id: clickedSwimlaneHeader.branch_id,
+          compare_with_main: true,
+        }).then(() => {
+          renderWhatIfBottomDock(true);
+          focusWhatIfScenarioOnCanvas({
+            kind: "branch",
+            branchId: clickedSwimlaneHeader.branch_id,
+            pivotNodeId: swimlanePivot,
+          });
+        });
+        showToast(
+          `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(
+            clickedSwimlaneHeader.branch_id,
+            targetDetail?.title,
+          )}`,
+          "WHAT-IF",
+        );
+      }
       return;
     }
 

@@ -123,7 +123,8 @@ fn mutating_paths_bump_their_domain_revisions() {
         None,
         "Hypothetical",
         "H1",
-        "D1",
+        Some("D1"),
+        None,
     )
     .expect("create_what_if_branch");
     let next = wb.snapshot_revisions().expect("revisions");

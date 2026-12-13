@@ -90,12 +90,18 @@ export function computeAgentContextItems(): AgentContextItem[] {
     });
   }
   if (wb.SNAP.active_branch_id && wb.SNAP.active_branch_id !== "main") {
+    const activeBranch = wb.SNAP.active_branch_id;
+    const branchDetail = wb.SNAP.overview?.what_if_details?.find(
+      (d) => d.branch_id === activeBranch,
+    );
+    const branchLabel =
+      branchDetail?.title?.trim() || activeBranch.replace(/^what-if\//i, "");
     items.push({
-      key: `branch:${wb.SNAP.active_branch_id}`,
+      key: `branch:${activeBranch}`,
       kind: "branch",
-      value: wb.SNAP.active_branch_id,
-      label: wb.SNAP.active_branch_id,
-      removable: true,
+      value: activeBranch,
+      label: branchLabel,
+      removable: false,
     });
   }
   for (const p of wb.agentPinnedContext) {

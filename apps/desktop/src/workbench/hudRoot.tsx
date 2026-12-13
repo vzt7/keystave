@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Toaster } from "#components/ui/toast";
 import { ActionConfirmDialog } from "./ui/ActionConfirmDialog.tsx";
+import { AgentBranchBarIsland } from "./ui/AgentBranchBarIsland.tsx";
 import { AgentComposerChromeIsland } from "./ui/AgentComposerChromeIsland.tsx";
 import { AgentLaunchpadIsland } from "./ui/AgentLaunchpadIsland.tsx";
 import { AgentMenusIsland } from "./ui/AgentMenusIsland.tsx";
@@ -46,6 +47,7 @@ export function HudRoot() {
       <DocHeaderPropertiesIsland />
       <AgentLaunchpadIsland />
       <AgentMenusIsland />
+      <AgentBranchBarIsland />
       <AgentComposerChromeIsland />
       <WorkspaceOverlaysIsland />
       <OpenTargetMenuIsland />

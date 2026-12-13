@@ -509,4 +509,40 @@ describe("AgentComposerChromeIsland", () => {
       piAgentRuntime.runPrompt = origRunPrompt;
     }
   });
+
+  it("renders active what-if branch context chip as non-removable with friendly title", () => {
+    const base = makeSnapshot();
+    const simSnap = {
+      ...base,
+      active_branch_id: "what-if/scenario-1",
+      overview: {
+        ...base.overview,
+        branches: ["main", "what-if/scenario-1"],
+        what_if_details: [
+          {
+            branch_id: "what-if/scenario-1",
+            case_id: "case-1",
+            pivot_node_id: "#f-1",
+            title: "分阶段共管方案",
+            hypothesis: "降低违约敞口",
+            node_count: 1,
+          },
+        ],
+      },
+    } as unknown as RuntimeSnapshot;
+
+    wb.SNAP = simSnap;
+    hudStore.getState().setSnapshot(simSnap);
+
+    render(<AgentComposerChromeIsland />);
+    act(() => {
+      renderAgentContextBar(true);
+    });
+
+    const ctxBar = document.getElementById("agent-context-bar")!;
+    const branchChip = ctxBar.querySelector('[data-ctx-key="branch:what-if/scenario-1"]');
+    expect(branchChip).not.toBeNull();
+    expect(branchChip?.textContent).toContain("分阶段共管方案");
+    expect(ctxBar.querySelector('[data-ctx-remove="branch:what-if/scenario-1"]')).toBeNull();
+  });
 });

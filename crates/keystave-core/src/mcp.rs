@@ -1632,7 +1632,7 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_branch_what_if",
             "title": "Create a what-if branch",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
-            "description": "Call when the user weighs two or more options, to explore one without changing mainline cases/*.md. Creates an isolated what-if/<slug> counterfactual branch persisted in .keystave/what-if/<slug>.md and replayed into SQLite from a pivot node.",
+            "description": "Call when the user wants to simulate future paths, stress-test an assumption, or compare options without changing mainline cases/*.md. Creates an isolated what-if/<slug> scenario branch persisted in .keystave/what-if/<slug>.md and replayed into SQLite from a pivot node.",
             "inputSchema": {
                 "type": "object",
                 "required": ["branch_id", "pivot_node_id", "case_id", "title"],

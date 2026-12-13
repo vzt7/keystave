@@ -25,7 +25,6 @@ import {
   buildSourceExtractionAgentPrompt,
   type SourceExtractionPromptInput,
 } from "../editor/citationModel.ts";
-import { setSaveStatus } from "../editor/editorCore.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import {
   bumpAgentFeed,
@@ -999,18 +998,20 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
   const b = msg.card?.branch;
   if (!b || !msg.card) return;
   const cleanSlug = b.slug.replace(/^what-if\//i, "");
-  const branchId = `what-if/${cleanSlug}`;
+  const fallbackBranchId = `what-if/${cleanSlug}`;
   ensureCanvasStageForAgentAction();
   wb.showAllWhatIfBranches = false;
-  setSaveStatus(t("top.syncing"), "syncing");
-  await callIpc("create_what_if_branch", {
+  const nextSnap = await callIpc("create_what_if_branch", {
     branch_slug: cleanSlug,
     pivot_node_id: b.pivot,
     title: cleanSlug,
     hypothesis: b.hypothesis,
     decision_content: b.decision,
   });
-  setSaveStatus(t("top.synced"), "synced");
+  const branchId =
+    nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
+      ? nextSnap.active_branch_id
+      : fallbackBranchId;
   if (wb.SNAP) {
     piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, branchId);
   }
@@ -1025,6 +1026,7 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
       pivotNodeId: b.pivot,
     },
   });
+  b.slug = branchId;
   msg.card.done = true;
   msg.card.meta = `${branchId} (${t("agent.created")})`;
   bumpAgentFeed();
@@ -1034,13 +1036,11 @@ export async function executeWhatIfBranch(msg: AgentChatMessage) {
 
 export async function executeDistillPrincipleWrite(title: string, content: string, linkedNodes: string[]) {
   if (!content.trim()) return;
-  setSaveStatus(t("top.syncing"), "syncing");
   const snap = await callIpc("distill_principle", {
     title: title.trim(),
     content: content.trim(),
     linked_nodes: linkedNodes,
   });
-  setSaveStatus(t("top.synced"), "synced");
 
   const latestMut = snap.overview.recent_mutations[0];
   const newPrinId = distilledPrincipleId(latestMut?.summary);

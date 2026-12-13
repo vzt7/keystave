@@ -213,3 +213,51 @@ test("WhatIfDockIsland enforces baseline_changed guard and renders #doc-whatif-s
   });
   expect(sandboxBar.hidden).toBe(true);
 });
+
+test("WhatIfDockIsland empty state provides manual create and prefill-only AI button without firing LLM turn", () => {
+  const emptySnap = {
+    ...makeSnapshot({ activeBranchId: "main" }),
+    overview: {
+      branches: ["main"],
+      what_if_details: [],
+      recent_mutations: [],
+    },
+  } as unknown as RuntimeSnapshot;
+
+  const composerInput = document.createElement("textarea");
+  composerInput.id = "agent-composer-input";
+  document.body.append(composerInput);
+
+  const prevFocused = wb.focusedNodeId;
+  const prevRightView = wb.rightPanelView;
+  try {
+    wb.focusedNodeId = "d-1";
+    applySnap(emptySnap);
+    render(<WhatIfDockIsland />);
+
+    const emptyBanner = document.querySelector<HTMLElement>('[data-whatif-empty="true"]');
+    expect(emptyBanner).not.toBeNull();
+    expect(document.querySelector('[data-whatif-open-create="true"]')).not.toBeNull();
+
+    const askAiBtn = document.querySelector<HTMLButtonElement>('[data-whatif-ask-ai="true"]')!;
+    fireEvent.click(askAiBtn);
+
+    expect(composerInput.value).toBe("/whatif #d-1 ");
+    expect(wb.rightPanelView).toBe("agent");
+    expect(calls.length).toBe(0);
+  } finally {
+    wb.focusedNodeId = prevFocused;
+    wb.rightPanelView = prevRightView;
+  }
+});
+
+test("WhatIfDockIsland disables sandbox bar edit and delete buttons when vault is read-only", () => {
+  applySnap(makeSnapshot({ activeBranchId: "what-if/escrow", readOnlyNewerFormat: true }));
+  render(<WhatIfDockIsland />);
+
+  const sandboxBar = document.getElementById("doc-whatif-sandbox-bar")!;
+  expect(sandboxBar.hidden).toBe(false);
+  expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-sb-action="add-step"]')?.disabled).toBe(true);
+  expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-edit-node="w-1"]')?.disabled).toBe(true);
+  expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-delete-node="w-1"]')?.disabled).toBe(true);
+});

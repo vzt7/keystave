@@ -58,7 +58,8 @@ fn a_what_if_branch_without_case_or_pivot_invents_neither() {
         None,
         "Blank",
         "Suppose we wait",
-        "Wait a month",
+        Some("Wait a month"),
+        None,
     )
     .expect("branch");
 

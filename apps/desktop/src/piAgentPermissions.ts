@@ -4,7 +4,7 @@
 //   read   - looks at the vault (recall, read a document, audit, a draft or proposal card)
 //   view   - changes what the workbench shows (open a document, focus a node, time slice, branch)
 //   write  - changes content in a way `mutation_log` can undo, or inside a what-if sandbox
-//   danger - cannot be undone or reaches beyond one change: discard a branch, delete a sandbox
+//   danger - deletes a sandbox step (cannot be undone) or mutates/discards/promotes branches or reverts recorded mutations (undoable in Mutation History): discard a branch, delete a sandbox
 //            step, promote a branch into mainline documents, revert a recorded change
 // The `[agent] permission` level (host `config.toml`, Settings › Models) maps each risk to
 // allow / confirm / block. This is a safety net for model-driven actions, not a security boundary

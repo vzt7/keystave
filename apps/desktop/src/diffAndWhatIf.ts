@@ -186,6 +186,45 @@ export function resolveMutationBeforeAfterMarkdown(
   };
 }
 
+export function deriveAsciiWhatIfSlug(
+  raw: string,
+  existingBranchIds: readonly string[] = [],
+  fallbackPrefix = "scenario",
+): string {
+  const taken = new Set(
+    existingBranchIds.map((b) => String(b ?? "").trim().toLowerCase()),
+  );
+  const stripped = String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^what-if\//i, "");
+  const ascii = stripped
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (ascii.length > 0) {
+    if (!taken.has(`what-if/${ascii}`)) {
+      return ascii;
+    }
+    let idx = 2;
+    while (true) {
+      const candidate = `${ascii}-${idx}`;
+      if (!taken.has(`what-if/${candidate}`)) {
+        return candidate;
+      }
+      idx += 1;
+    }
+  }
+  let idx = 1;
+  while (true) {
+    const candidate = `${fallbackPrefix}-${idx}`;
+    if (!taken.has(`what-if/${candidate}`)) {
+      return candidate;
+    }
+    idx += 1;
+  }
+}
+
 export interface SceneNodeBranchProbe {
   node_id: string;
   branch_id?: string;

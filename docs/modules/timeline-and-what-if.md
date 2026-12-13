@@ -1,10 +1,10 @@
 # Timeline & What-If Sandbox
 
 - **Entry points**: `apps/desktop/src/workbench/dock/`, [`apps/desktop/src/diffAndWhatIf.ts`](../../apps/desktop/src/diffAndWhatIf.ts)
-- **Tests**: [`timelineTransport.test.tsx`](../../apps/desktop/src/workbench/dock/timelineTransport.test.tsx), [`WhatIfDockIsland.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDockIsland.test.tsx), [`WhatIfDialogs.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDialogs.test.tsx), [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
+- **Tests**: [`timelineTransport.test.tsx`](../../apps/desktop/src/workbench/dock/timelineTransport.test.tsx), [`WhatIfDockIsland.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDockIsland.test.tsx), [`WhatIfDialogs.test.tsx`](../../apps/desktop/src/workbench/ui/WhatIfDialogs.test.tsx), [`AgentBranchBarIsland.test.tsx`](../../apps/desktop/src/workbench/ui/AgentBranchBarIsland.test.tsx), [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
 - **Related**: bi-temporal `as_of_time` & SQLite sandbox schema: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); IPC commands: [`ipc-and-mcp-contracts.md` §2](../standards/ipc-and-mcp-contracts.md#2-workbench-commands-dispatch_ipc); branch palette validation: [`schemas-and-modes.md` §3.3](../standards/schemas-and-modes.md#33-validation-rules--auto-branch-palettes); canvas pipeline & reveal routing: [`canvas-engine.md`](canvas-engine.md); drawer sandbox bar & mutation diff: [`workbench-and-editor.md`](workbench-and-editor.md); plugin `bottomDock.tab` & holds: [`plugin-kernel.md`](plugin-kernel.md)
 
-The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (historical `as_of_time` replay) and **What-If** (isolated counterfactual branches backed by `.keystave/what-if/*.md`)—plus counterfactual swimlane and temporal-morph encoding on the canvas.
+The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (historical `as_of_time` replay) and **What-If** (isolated scenario-simulation branches for testing assumptions, stress-testing failures, and exploring future alternatives backed by `.keystave/what-if/*.md`)—plus What-If swimlane and temporal-morph encoding on the canvas.
 
 ---
 
@@ -13,7 +13,7 @@ The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (hist
 1. **Zero CSS gradients** anywhere in `#aeon-scrubber-dock` (`data-timeline-gradients="none"`).
 2. **Never resizes the canvas.** Layer 1 (header summary row) stays fixed; Layer 2 (content drawer) floats upward over the canvas. Camera framing accounts for the open dock inset ([PIT-23](../lessons/pitfalls.md)).
 3. **Pure state machines.** Dock open/pin/hold transitions flow through `stepBottomDockOpenState` (`core/hudModels.ts`); branch view transitions flow through `stepWhatIfViewState` → `set_active_branch` → `revealOnCanvas({ kind: "whatIf" })`.
-4. **Mainline layout & Markdown invariance.** Mainline node positions solve before placing what-if swimlanes below, and counterfactual scene overlays clone nodes in memory without mutating `main` or `.md` files.
+4. **Mainline layout & Markdown invariance.** Mainline node positions solve before placing what-if swimlanes below, and scenario scene overlays clone nodes in memory without mutating `main` or `.md` files.
 5. **1:1 pointer-to-slot tick mapping ([PIT-18](../lessons/pitfalls.md)).** `#time-scrubber-input` stays `pointer-events: none` while pointer positions map directly onto slot indices and center the playhead over the kinetic track.
 
 ---
@@ -35,11 +35,13 @@ The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (hist
 
 ---
 
-## 4. What-If Dock & Counterfactual Canvas Encoding
+## 4. What-If Dock & Scenario Canvas Encoding
 
 - **Three exclusive branch modes (`whatIfModel.ts`, `<WhatIfDockIsland>`)**:
   1. **Mainline (`main`)**: mainline only; pivot nodes display `⑂ N` fork badges.
-  2. **Single branch (`what-if/<slug>`)**: overlays simulated `falsified`/`stale` cascades onto cloned mainline baselines and shows the drawer sandbox bar.
+  2. **Single branch (`what-if/<slug>`)**: overlays simulated `falsified`/`stale` cascades onto cloned mainline baselines and shows the drawer sandbox bar (edit/delete buttons respect `read_only_newer_format`).
   3. **Compare all (`main`, compare enabled)**: renders mainline alongside all branch swimlanes without baseline status overlay.
-- **Branch persistence & guardrails (`whatIfDock.ts`, `whatIfModals.ts`)**: Branches persist incrementally in `.keystave/what-if/<slug>.md` (`parent: main`) and support adding steps (`upsert_what_if_node`), promoting to mainline (`promote_what_if_branch`), or discarding (`discard_what_if_branch`) with confirmation and atomic multi-file `mutation_log` undo. If the mainline pivot node disappears, `baseline_changed` disables promotion while keeping inspection and discard available.
-- **Swimlanes & visual encoding**: Ordered branch swatches come from the active theme's branch palette (dashed borders/edges, `⑂` badges, fork-origin rings). Swimlanes stack horizontally below each territory's lowest mainline node, drag as a unit, and dim non-target nodes on focus while widening `file → project` scope when a branch spans documents ([PIT-23](../lessons/pitfalls.md)).
+- **Bottom dock & empty state (`bottom-dock.css`, `WhatIfDockIsland.tsx`)**: `#bottom-dock-panel-whatif` expands to `86px` (`72px` card well with visible horizontal scrollbar) for two-line hypothesis cards; when zero branches exist, `.whatif-empty-state` offers manual branch creation alongside a prefill-only AI composer trigger (`/whatif ...`, never firing a turn automatically).
+- **Dialog & slug ergonomics (`WhatIfDialogs.tsx`, `diffAndWhatIf.ts`)**: `<CreateWhatIfDialog>` separates friendly `title` from unique ASCII `scenario-N` slugs (`deriveAsciiWhatIfSlug`, preventing collisions across non-ASCII titles), adds pivot substring search with document prefixes across multi-case vaults (propagating the pivot's `case_id`), lets users choose `initial_relation` (`causes` / `falsifies` / `supersedes`), and omits optional `decision_content` when left blank. `<WhatIfStepDialog>` loads step types dynamically from `listModeCompletionKinds` and initializes new steps empty with placeholder hints.
+- **Branch persistence & guardrails (`whatIfDock.ts`, `whatIfModals.ts`, `what_if.rs`)**: Branches persist incrementally in `.keystave/what-if/<slug>.md` (`parent: main`)—including `Vault::invalidate` falsifications so simulated impacts survive `rebuild`—and support adding steps (`upsert_what_if_node`), promoting to mainline (`promote_what_if_branch`), or discarding (`discard_what_if_branch`) with confirmation and atomic multi-file `mutation_log` undo. If the mainline pivot node disappears, `baseline_changed` disables promotion while keeping inspection and discard available.
+- **Multi-branch pivots & swimlanes (`CanvasNodeDetailIsland.tsx`, `canvasClick.ts`)**: `⑂ N` pivot badges cycle across attached branches when `N > 1`, while the node detail inspector lists every attached branch chip alongside a `New What-If` action. Ordered branch swatches come from the active theme's branch palette (dashed borders/edges, `⑂` badges, fork-origin rings). Swimlanes stack horizontally below each territory's lowest mainline node, drag as a unit, re-focus on header click when already active without bouncing to `main`, and dim non-target nodes on focus while widening `file → project` scope when a branch spans documents ([PIT-23](../lessons/pitfalls.md)).

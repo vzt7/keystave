@@ -24,7 +24,8 @@ impl WorkbenchController {
         Ok(self.view.step(&self.current_scene, 0.0))
     }
 
-    /// IPC 14: Creates a counterfactual `what-if/<slug>` branch from the Agent Assistant and activates it on the canvas.
+    /// IPC 14: Creates a `what-if/<slug>` scenario branch and activates it on the canvas.
+    #[allow(clippy::too_many_arguments)]
     pub fn create_what_if_branch(
         &mut self,
         branch_slug: &str,
@@ -32,22 +33,65 @@ impl WorkbenchController {
         pivot_node_id: Option<String>,
         title: &str,
         hypothesis: &str,
-        decision_content: &str,
+        decision_content: Option<&str>,
+        initial_relation: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
-        let slug = sanitize_slug(branch_slug, "agent-counterfactual");
-        let branch_id = if slug.starts_with("what-if/") {
-            slug
-        } else {
-            format!("what-if/{slug}")
+        let raw_slug = branch_slug.trim().trim_start_matches("what-if/");
+        let ascii_candidate = sanitize_slug(raw_slug, "");
+        let title_candidate = sanitize_slug(title, "");
+        let existing_branches: HashSet<String> = {
+            let mut set: HashSet<String> = self
+                .current_scene
+                .nodes
+                .iter()
+                .map(|n| n.branch_id.clone())
+                .collect();
+            if let Some(ref vault) = self.vault {
+                if let Ok(ids) = vault.db().what_if_branch_ids() {
+                    set.extend(ids);
+                }
+            }
+            set
         };
+        let slug = if !ascii_candidate.is_empty() {
+            ascii_candidate
+        } else if !title_candidate.is_empty()
+            && !existing_branches.contains(&format!("what-if/{title_candidate}"))
+        {
+            title_candidate
+        } else {
+            let mut idx = 1usize;
+            loop {
+                let candidate = format!("scenario-{idx}");
+                if !existing_branches.contains(&format!("what-if/{candidate}")) {
+                    break candidate;
+                }
+                idx += 1;
+            }
+        };
+        let branch_id = format!("what-if/{slug}");
 
-        let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
+        let requested_pivot = pivot_node_id
+            .map(|p| p.trim().trim_start_matches('#').to_string())
+            .filter(|p| !p.is_empty());
+
+        let target_case = case_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                requested_pivot.as_ref().and_then(|piv| {
+                    self.current_scene
+                        .nodes
+                        .iter()
+                        .find(|n| n.branch_id == "main" && n.node_id.trim_start_matches('#') == piv)
+                        .map(|n| n.case_id.clone())
+                })
+            })
+            .unwrap_or_else(|| self.implicit_target_case());
 
         // The node the branch forks from: the caller's, else the case's first mainline node. A
         // case without nodes has no pivot, and the hypothesis then hangs off nothing.
-        let pivot: Option<String> = pivot_node_id
-            .map(|p| p.trim().trim_start_matches('#').to_string())
-            .filter(|p| !p.is_empty())
+        let pivot: Option<String> = requested_pivot
             .or_else(|| {
                 self.current_scene
                     .nodes
@@ -68,6 +112,58 @@ impl WorkbenchController {
         let note_id = format!("w-hyp-{:02}", suffix);
         let dec_id = format!("w-dec-{:02}", suffix);
 
+        let pivot_targets: Vec<String> = pivot.clone().into_iter().collect();
+        let (hyp_causes, hyp_falsifies, hyp_supersedes) = match initial_relation
+            .unwrap_or("causes")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "falsifies" => (Vec::new(), pivot_targets, Vec::new()),
+            "supersedes" => (Vec::new(), Vec::new(), pivot_targets),
+            _ => (pivot_targets, Vec::new(), Vec::new()),
+        };
+
+        let mut branch_nodes = vec![UpsertNodeInput {
+            id: note_id.clone(),
+            kind: "note".to_string(),
+            maturity: None,
+            event_time: Some(today.clone()),
+            entities: vec![],
+            is_folded: Some(false),
+            recorded_at: None,
+            invalidated_at: None,
+            content: hypothesis.to_string(),
+            causes: hyp_causes,
+            supports: vec![],
+            depends_on: vec![],
+            links: vec![],
+            falsifies: hyp_falsifies,
+            supersedes: hyp_supersedes,
+            sources: vec![],
+        }];
+
+        if let Some(dec_text) = decision_content.map(str::trim).filter(|s| !s.is_empty()) {
+            branch_nodes.push(UpsertNodeInput {
+                id: dec_id,
+                kind: "decision".to_string(),
+                maturity: None,
+                event_time: Some(today),
+                entities: vec![],
+                is_folded: Some(false),
+                recorded_at: None,
+                invalidated_at: None,
+                content: dec_text.to_string(),
+                causes: vec![format!("#{note_id}")],
+                supports: vec![],
+                depends_on: vec![],
+                links: vec![],
+                falsifies: vec![],
+                supersedes: vec![],
+                sources: vec![],
+            });
+        }
+
         let vault = self.require_vault_mut()?;
         let _ = vault.branch_what_if(&BranchWhatIfRequest {
             branch_id: branch_id.clone(),
@@ -76,44 +172,7 @@ impl WorkbenchController {
             case_id: target_case,
             title: title.to_string(),
             hypothesis: hypothesis.to_string(),
-            nodes: vec![
-                UpsertNodeInput {
-                    id: note_id.clone(),
-                    kind: "note".to_string(),
-                    maturity: None,
-                    event_time: Some(today.clone()),
-                    entities: vec![],
-                    is_folded: Some(false),
-                    recorded_at: None,
-                    invalidated_at: None,
-                    content: hypothesis.to_string(),
-                    causes: pivot.into_iter().collect(),
-                    supports: vec![],
-                    depends_on: vec![],
-                    links: vec![],
-                    falsifies: vec![],
-                    supersedes: vec![],
-                    sources: vec![],
-                },
-                UpsertNodeInput {
-                    id: dec_id,
-                    kind: "decision".to_string(),
-                    maturity: None,
-                    event_time: Some(today),
-                    entities: vec![],
-                    is_folded: Some(false),
-                    recorded_at: None,
-                    invalidated_at: None,
-                    content: decision_content.to_string(),
-                    causes: vec![format!("#{note_id}")],
-                    supports: vec![],
-                    depends_on: vec![],
-                    links: vec![],
-                    falsifies: vec![],
-                    supersedes: vec![],
-                    sources: vec![],
-                },
-            ],
+            nodes: branch_nodes,
         })?;
         let next_scene = vault.compute_layout(true, true)?;
 

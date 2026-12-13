@@ -391,6 +391,13 @@ impl Vault {
             self.db
                 .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
             let _ = self.sync_what_if_branches();
+        } else {
+            self.persist_what_if_invalidation(
+                &req.branch_id,
+                &res.target_node_id,
+                req.falsified_by_node_id.as_deref(),
+                &res.invalidated_at,
+            )?;
         }
 
         Ok(res)

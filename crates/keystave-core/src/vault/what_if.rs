@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::ast::{
     is_valid_node_id, normalize_node_id, parse_what_if_markdown, render_what_if_markdown, AstNode,
-    UpsertNodeInput, WhatIfFrontmatter,
+    EdgeRelation, InlineEdgeGroup, NodeStatus, UpsertNodeInput, WhatIfFrontmatter,
 };
 use crate::clock::{local_today, resolve_recorded_at};
 use crate::error::{KeystaveError, Result};
@@ -17,8 +17,29 @@ use crate::mode::NodeClass;
 use super::paths::atomic_write_string;
 use super::{UpsertCaseRequest, UpsertCaseResponse, Vault};
 
+fn attach_falsifies_edge(node: &mut AstNode, target_clean: &str) {
+    if let Some(group) = node
+        .edge_groups
+        .iter_mut()
+        .find(|eg| eg.relation == EdgeRelation::Falsifies)
+    {
+        if !group
+            .target_ids
+            .iter()
+            .any(|tid| normalize_node_id(tid) == target_clean)
+        {
+            group.target_ids.push(target_clean.to_string());
+        }
+    } else {
+        node.edge_groups.push(InlineEdgeGroup {
+            relation: EdgeRelation::Falsifies,
+            target_ids: vec![target_clean.to_string()],
+        });
+    }
+}
+
 impl Vault {
-    fn normalize_what_if_branch_and_path(
+    pub(super) fn normalize_what_if_branch_and_path(
         &self,
         raw_branch: &str,
     ) -> Result<(String, String, PathBuf)> {
@@ -465,6 +486,94 @@ impl Vault {
             fs::remove_file(&wi_abs_path)?;
         }
         let _ = self.db.forget_what_if_branch(&normalized_branch)?;
+        Ok(())
+    }
+
+    pub(super) fn persist_what_if_invalidation(
+        &mut self,
+        branch_id: &str,
+        target_node_id: &str,
+        falsified_by_node_id: Option<&str>,
+        invalidated_at: &str,
+    ) -> Result<()> {
+        let (_normalized_branch, _rel_path, abs_path) =
+            self.normalize_what_if_branch_and_path(branch_id)?;
+        if !abs_path.is_file() {
+            return Ok(());
+        }
+        let raw = fs::read_to_string(&abs_path)?;
+        let mut parsed = parse_what_if_markdown(&raw)?;
+        let target_clean = normalize_node_id(target_node_id);
+        if target_clean.is_empty() {
+            return Ok(());
+        }
+        let falsifier_clean = falsified_by_node_id
+            .map(normalize_node_id)
+            .filter(|s| !s.is_empty());
+
+        if let Some(target_idx) = parsed
+            .nodes
+            .iter()
+            .position(|n| normalize_node_id(&n.id) == target_clean)
+        {
+            parsed.nodes[target_idx].status = NodeStatus::Falsified;
+            parsed.nodes[target_idx].invalidated_at = Some(invalidated_at.to_string());
+            if let Some(ref fid) = falsifier_clean {
+                if let Some(f_idx) = parsed
+                    .nodes
+                    .iter()
+                    .position(|n| normalize_node_id(&n.id) == *fid)
+                {
+                    attach_falsifies_edge(&mut parsed.nodes[f_idx], &target_clean);
+                }
+            }
+        } else if let Some(f_idx) = falsifier_clean.as_ref().and_then(|fid| {
+            parsed
+                .nodes
+                .iter()
+                .position(|n| normalize_node_id(&n.id) == *fid)
+        }) {
+            attach_falsifies_edge(&mut parsed.nodes[f_idx], &target_clean);
+        } else {
+            let inv_id = format!("w-inv-{target_clean}");
+            if let Some(inv_idx) = parsed
+                .nodes
+                .iter()
+                .position(|n| normalize_node_id(&n.id) == inv_id)
+            {
+                attach_falsifies_edge(&mut parsed.nodes[inv_idx], &target_clean);
+            } else {
+                let mode_schema = self.active_mode_schema()?;
+                let resolved = mode_schema.resolve_kind("note");
+                let input = UpsertNodeInput {
+                    id: inv_id,
+                    kind: "note".to_string(),
+                    maturity: None,
+                    event_time: Some(invalidated_at.to_string()),
+                    entities: Vec::new(),
+                    is_folded: Some(false),
+                    recorded_at: resolve_recorded_at(None, None),
+                    invalidated_at: None,
+                    content: format!("模拟失效：#{target_clean}"),
+                    causes: Vec::new(),
+                    supports: Vec::new(),
+                    depends_on: Vec::new(),
+                    links: Vec::new(),
+                    falsifies: vec![format!("#{target_clean}")],
+                    supersedes: Vec::new(),
+                    sources: Vec::new(),
+                };
+                parsed
+                    .nodes
+                    .push(input.into_ast_node(resolved.maturity_default, None));
+            }
+        }
+
+        let rendered = render_what_if_markdown(&parsed.frontmatter, &parsed.nodes);
+        atomic_write_string(&abs_path, &rendered)?;
+        let reparsed = parse_what_if_markdown(&rendered)?;
+        let mode_schema = self.active_mode_schema()?;
+        self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
         Ok(())
     }
 }

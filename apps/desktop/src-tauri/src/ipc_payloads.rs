@@ -250,6 +250,8 @@ pub(crate) struct CreateWhatIfBranchPayload {
     pub hypothesis: Option<String>,
     #[serde(default)]
     pub decision_content: Option<String>,
+    #[serde(default)]
+    pub initial_relation: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]

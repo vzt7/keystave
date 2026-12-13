@@ -19,11 +19,13 @@ import {
 } from "#components/ui/select";
 import { Textarea } from "#components/ui/textarea";
 import {
+  deriveAsciiWhatIfSlug,
   filterAndOverlayCounterfactualScene,
   resolveCounterfactualStepRelation,
   resolveWhatIfFormPivot,
   type WhatIfStepRelationKind,
 } from "../../diffAndWhatIf.ts";
+import { listModeCompletionKinds } from "../../modeCatalog.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
@@ -40,15 +42,32 @@ import {
 import { useHudStore } from "./useHudStore.ts";
 
 function sanitizeWhatIfSlug(raw: string): string {
-  return (
-    raw
-      .trim()
-      .toLowerCase()
-      .replace(/^what-if\//i, "")
-      .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "counterfactual-1"
-  );
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^what-if\//i, "")
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
+
+const INITIAL_RELATION_MODES: Array<{
+  value: "causes" | "falsifies" | "supersedes";
+  labelKey: string;
+  hintKey: string;
+}> = [
+  { value: "causes", labelKey: "whatif.relModeCauses", hintKey: "whatif.relModeCausesHint" },
+  {
+    value: "falsifies",
+    labelKey: "whatif.relModeFalsifies",
+    hintKey: "whatif.relModeFalsifiesHint",
+  },
+  {
+    value: "supersedes",
+    labelKey: "whatif.relModeSupersedes",
+    hintKey: "whatif.relModeSupersedesHint",
+  },
+];
 
 export function CreateWhatIfDialog() {
   const dialog = useStore(dialogStore, (s) => s.createWhatIf);
@@ -56,30 +75,47 @@ export function CreateWhatIfDialog() {
   const lang = useHudStore((s) => s.lang);
   const snap = storeSnap ?? wb.SNAP;
 
+  const existingBranchIds = useMemo(() => snap?.overview?.branches ?? [], [snap]);
+
   const mainNodes = useMemo(
     () => (snap?.scene?.nodes ?? []).filter((n) => n.branch_id === "main"),
     [snap],
   );
 
-  const pivotOptions = useMemo(
-    () =>
-      mainNodes.map((n) => {
-        const cid = n.node_id.replace(/^#/, "");
-        const shortText = n.content.length > 42 ? `${n.content.slice(0, 42)}…` : n.content;
-        return {
-          value: `#${cid}`,
-          label: `${shortText} (#${cid})`,
-        };
-      }),
-    [mainNodes],
-  );
+  const pivotOptions = useMemo(() => {
+    const caseTitleById = new Map<string, string>();
+    for (const f of snap?.vault_files ?? []) {
+      if (f.kind === "case") {
+        caseTitleById.set(f.id, f.title || f.rel_path);
+      }
+    }
+    const distinctCaseIds = new Set(mainNodes.map((n) => n.case_id).filter(Boolean));
+    const showDocPrefix = distinctCaseIds.size > 1;
+    return mainNodes.map((n) => {
+      const cid = n.node_id.replace(/^#/, "");
+      const docTitle = caseTitleById.get(n.case_id) ?? n.case_id;
+      const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
+      return {
+        value: `#${cid}`,
+        caseId: n.case_id,
+        docTitle,
+        label: showDocPrefix ? `[${docTitle}] ${shortText} (#${cid})` : `${shortText} (#${cid})`,
+      };
+    });
+  }, [mainNodes, snap]);
 
   const [pivotNodeId, setPivotNodeId] = useState("");
-  const [slug, setSlug] = useState("plan-1");
+  const [pivotSearch, setPivotSearch] = useState("");
+  const [title, setTitle] = useState("");
+  const [slug, setSlug] = useState("scenario-1");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [initialRelation, setInitialRelation] = useState<"causes" | "falsifies" | "supersedes">(
+    "causes",
+  );
   const [hypothesis, setHypothesis] = useState("");
   const [decision, setDecision] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const hypothesisRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!dialog.open) return;
@@ -90,25 +126,52 @@ export function CreateWhatIfDialog() {
       wb.focusedNodeId,
       activeMain.map((n) => n.node_id),
     );
-    const nextIdx = (getResolvedWhatIfDetails().length || 0) + 1;
-    const defaultSlug = targetCleanPivot ? `plan-${targetCleanPivot}-${nextIdx}` : `plan-${nextIdx}`;
+    const autoSlug = deriveAsciiWhatIfSlug(
+      "",
+      activeSnap?.overview?.branches ?? [],
+      targetCleanPivot ? `plan-${targetCleanPivot}` : "scenario",
+    );
 
     setPivotNodeId(targetCleanPivot ? `#${targetCleanPivot}` : "");
-    setSlug(defaultSlug);
+    setPivotSearch("");
+    setTitle("");
+    setSlug(autoSlug);
+    setSlugTouched(false);
+    setInitialRelation("causes");
     setHypothesis("");
     setDecision("");
     setSubmitting(false);
 
     const raf = requestAnimationFrame(() => {
-      hypothesisRef.current?.focus();
-      hypothesisRef.current?.select();
+      titleRef.current?.focus();
     });
     return () => cancelAnimationFrame(raf);
   }, [dialog.open, dialog.seq]);
 
-  const selectedPivotLabel =
-    pivotOptions.find((opt) => opt.value === pivotNodeId)?.label ?? t("whatif.pivotPlaceholder");
-  const previewBranch = `what-if/${sanitizeWhatIfSlug(slug)}`;
+  const filteredPivotOptions = useMemo(() => {
+    const q = pivotSearch.trim().toLowerCase();
+    if (!q) return pivotOptions;
+    return pivotOptions.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        opt.value.toLowerCase().includes(q) ||
+        opt.docTitle.toLowerCase().includes(q),
+    );
+  }, [pivotOptions, pivotSearch]);
+
+  const selectedPivotOpt = pivotOptions.find((opt) => opt.value === pivotNodeId);
+  const selectedPivotLabel = selectedPivotOpt?.label ?? t("whatif.pivotPlaceholder");
+  const fallbackAutoSlug = useMemo(
+    () =>
+      deriveAsciiWhatIfSlug(
+        title.trim() || hypothesis.trim(),
+        existingBranchIds,
+        "scenario",
+      ),
+    [title, hypothesis, existingBranchIds],
+  );
+  const resolvedPreviewSlug = sanitizeWhatIfSlug(slug) || fallbackAutoSlug;
+  const previewBranch = `what-if/${resolvedPreviewSlug}`;
 
   const handleClose = () => {
     if (submitting) return;
@@ -118,12 +181,15 @@ export function CreateWhatIfDialog() {
   const handleSubmit = async (ev: React.FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     if (submitting) return;
-    const cleanSlug = sanitizeWhatIfSlug(slug);
     const trimmedPivot = pivotNodeId.trim();
     if (!trimmedPivot && pivotOptions.length > 0) {
       showToast(t("whatif.pivotRequired"), "WHAT-IF");
       return;
     }
+
+    const cleanSlug =
+      sanitizeWhatIfSlug(slug) ||
+      deriveAsciiWhatIfSlug(title.trim() || hypothesis.trim(), existingBranchIds, "scenario");
 
     const resolvedHypothesis =
       hypothesis.trim() ||
@@ -134,20 +200,28 @@ export function CreateWhatIfDialog() {
         : trimmedPivot
           ? `What-If hypothesis anchored on [${trimmedPivot}]`
           : "What-If hypothesis");
-    const resolvedDecision = decision.trim() || t("whatif.decisionFallback");
-    const createdBranchId = `what-if/${cleanSlug}`;
+    const resolvedTitle = title.trim() || resolvedHypothesis.slice(0, 48);
+    const trimmedDecision = decision.trim();
+    const fallbackBranchId = `what-if/${cleanSlug}`;
+    const submitPivotOpt = pivotOptions.find((opt) => opt.value === trimmedPivot);
 
     setSubmitting(true);
     try {
       dialogStore.getState().closeCreateWhatIf();
       wb.showAllWhatIfBranches = false;
-      await callIpc("create_what_if_branch", {
+      const nextSnap = await callIpc("create_what_if_branch", {
         branch_slug: cleanSlug,
+        ...(submitPivotOpt?.caseId ? { case_id: submitPivotOpt.caseId } : {}),
         ...(trimmedPivot ? { pivot_node_id: trimmedPivot } : {}),
-        title: cleanSlug,
+        title: resolvedTitle,
         hypothesis: resolvedHypothesis,
-        decision_content: resolvedDecision,
+        ...(trimmedDecision ? { decision_content: trimmedDecision } : {}),
+        initial_relation: initialRelation,
       });
+      const createdBranchId =
+        nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
+          ? nextSnap.active_branch_id
+          : fallbackBranchId;
       setActiveBottomDockTab("what-if");
       applyBottomDockOpenState("click_inside");
       renderWhatIfBottomDock(true);
@@ -159,7 +233,7 @@ export function CreateWhatIfDialog() {
           pivotNodeId: trimmedPivot,
         },
       });
-      showToast(`${t("whatif.createdToast")}: ${createdBranchId}`, "WHAT-IF");
+      showToast(`${t("whatif.createdToast")}: ${resolvedTitle}`, "WHAT-IF");
     } finally {
       setSubmitting(false);
     }
@@ -179,7 +253,7 @@ export function CreateWhatIfDialog() {
       >
         <form
           id="create-whatif-form"
-          className="flex flex-col gap-4"
+          className="flex flex-col gap-3.5"
           onSubmit={(ev) => {
             void handleSubmit(ev);
           }}
@@ -191,6 +265,16 @@ export function CreateWhatIfDialog() {
 
           <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             <span>{t("whatif.pivotLabel")}</span>
+            {pivotOptions.length > 0 ? (
+              <Input
+                id="whatif-pivot-search"
+                type="text"
+                value={pivotSearch}
+                onChange={(ev) => setPivotSearch(ev.target.value)}
+                placeholder={t("whatif.pivotSearchPlaceholder")}
+                className="h-7 text-xs"
+              />
+            ) : null}
             <Select
               value={pivotNodeId}
               onValueChange={(next) => setPivotNodeId(typeof next === "string" ? next : "")}
@@ -202,7 +286,7 @@ export function CreateWhatIfDialog() {
                 {pivotOptions.length > 0 ? (
                   <SelectItem value="">{t("whatif.pivotPlaceholder")}</SelectItem>
                 ) : null}
-                {pivotOptions.map((opt) => (
+                {filteredPivotOptions.map((opt) => (
                   <SelectItem key={opt.value} value={opt.value}>
                     {opt.label}
                   </SelectItem>
@@ -212,44 +296,74 @@ export function CreateWhatIfDialog() {
           </div>
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-            <span className="flex items-center justify-between gap-2">
-              <span>{t("whatif.slugLabel")}</span>
-              <span
-                id="whatif-branch-preview"
-                className="max-w-[65%] truncate rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground"
-              >
-                {previewBranch}
-              </span>
-            </span>
-            <div className="flex h-8 w-full items-center overflow-hidden rounded-lg border border-border bg-input focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50">
-              <span className="shrink-0 border-r border-border bg-muted/60 px-2 font-mono text-xs text-muted-foreground">
-                what-if/
-              </span>
-              <input
-                id="whatif-slug-input"
-                type="text"
-                className="h-full min-w-0 flex-1 bg-transparent px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground"
-                placeholder="escrow-guard"
-                value={slug}
-                onChange={(ev) => setSlug(ev.target.value)}
-                required
-              />
-            </div>
+            <span>{t("whatif.titleLabel")}</span>
+            <Input
+              ref={titleRef}
+              id="whatif-title-input"
+              type="text"
+              value={title}
+              onChange={(ev) => {
+                const nextTitle = ev.target.value;
+                setTitle(nextTitle);
+                if (!slugTouched) {
+                  setSlug(
+                    deriveAsciiWhatIfSlug(
+                      nextTitle.trim() || hypothesis.trim(),
+                      existingBranchIds,
+                      "scenario",
+                    ),
+                  );
+                }
+              }}
+              placeholder={t("whatif.titlePlaceholder")}
+            />
           </label>
+
+          <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+            <span>{t("whatif.relationModeLabel")}</span>
+            <div id="whatif-relation-mode" className="grid grid-cols-3 gap-1.5">
+              {INITIAL_RELATION_MODES.map((mode) => {
+                const active = initialRelation === mode.value;
+                return (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    data-whatif-rel-mode={mode.value}
+                    aria-pressed={active}
+                    onClick={() => setInitialRelation(mode.value)}
+                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-ring bg-muted text-foreground"
+                        : "border-border bg-muted/30 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {t(mode.labelKey)}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="font-mono text-[11px] font-normal text-muted-foreground">
+              {t(
+                INITIAL_RELATION_MODES.find((m) => m.value === initialRelation)?.hintKey ??
+                  "whatif.relModeCausesHint",
+              )}
+            </span>
+          </div>
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             <span>{t("whatif.hypothesisLabel")}</span>
             <Input
-              ref={hypothesisRef}
               id="whatif-hypothesis-input"
               type="text"
               value={hypothesis}
-              onChange={(ev) => setHypothesis(ev.target.value)}
-              placeholder={
-                lang === "zh"
-                  ? "例如：在签署合作意向书时要求设立三方共管账户与分期止损红线"
-                  : "e.g. Require an escrow guard before releasing phase-1 funds"
-              }
+              onChange={(ev) => {
+                const nextHyp = ev.target.value;
+                setHypothesis(nextHyp);
+                if (!slugTouched && !title.trim()) {
+                  setSlug(deriveAsciiWhatIfSlug(nextHyp, existingBranchIds, "scenario"));
+                }
+              }}
+              placeholder={t("whatif.hypothesisPlaceholder")}
               required
             />
           </label>
@@ -261,12 +375,36 @@ export function CreateWhatIfDialog() {
               rows={2}
               value={decision}
               onChange={(ev) => setDecision(ev.target.value)}
-              placeholder={
-                lang === "zh"
-                  ? "例如：首期仅释放 15% 资金，违约敞口降低 85% 且随时可无损熔断"
-                  : "e.g. Release 15% upfront and cap downside exposure"
-              }
+              placeholder={t("whatif.decisionPlaceholder")}
             />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+            <span className="flex items-center justify-between gap-2">
+              <span>{t("whatif.slugLabel")}</span>
+              <span
+                id="whatif-branch-preview"
+                className="max-w-[65%] truncate rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground"
+              >
+                {previewBranch}
+              </span>
+            </span>
+            <div className="flex h-7 w-full items-center overflow-hidden rounded-md border border-border bg-input/70 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50">
+              <span className="shrink-0 border-r border-border bg-muted/60 px-2 font-mono text-[11px] text-muted-foreground">
+                what-if/
+              </span>
+              <input
+                id="whatif-slug-input"
+                type="text"
+                className="h-full min-w-0 flex-1 bg-transparent px-2 font-mono text-[11px] text-foreground outline-none placeholder:text-muted-foreground"
+                placeholder="scenario-1"
+                value={slug}
+                onChange={(ev) => {
+                  setSlugTouched(true);
+                  setSlug(ev.target.value);
+                }}
+              />
+            </div>
           </label>
 
           <DialogFooter>
@@ -295,13 +433,6 @@ const RELATION_OPTIONS: Array<{ value: WhatIfStepRelationKind; labelKey: string 
   { value: "depends_on", labelKey: "whatif.relDependsOn" },
   { value: "falsifies", labelKey: "whatif.relFalsifies" },
   { value: "supersedes", labelKey: "whatif.relSupersedes" },
-];
-
-const STEP_TYPE_OPTIONS: Array<{ value: string; labelKey: string }> = [
-  { value: "decision", labelKey: "whatif.typeDecision" },
-  { value: "outcome", labelKey: "whatif.typeOutcome" },
-  { value: "note", labelKey: "whatif.typeNote" },
-  { value: "fact", labelKey: "whatif.typeFact" },
 ];
 
 export function WhatIfStepDialog() {
@@ -388,6 +519,21 @@ export function WhatIfStepDialog() {
     };
   }, [dialog.open, dialog.seq, snap, branchId, cleanEditId, dialog.defaultTargetNodeId, lang]);
 
+  const activeModeId =
+    snap?.projects?.find((p) => p.project_id === snap.active_project_id)?.mode ?? "decision_os";
+  const stepTypeOptions = useMemo(() => {
+    const kinds = listModeCompletionKinds(snap?.active_mode_schema ?? activeModeId);
+    const base = kinds.map((item) => ({
+      value: item.tag,
+      label: `${lang === "zh" ? item.zhLabel : item.enLabel} [${item.tag}]`,
+    }));
+    const editKind = contextData.editingNode?.kind?.trim();
+    if (editKind && !base.some((o) => o.value === editKind)) {
+      return [{ value: editKind, label: editKind }, ...base];
+    }
+    return base;
+  }, [snap?.active_mode_schema, activeModeId, lang, contextData.editingNode?.kind]);
+
   const [targetNodeId, setTargetNodeId] = useState("");
   const [relation, setRelation] = useState<WhatIfStepRelationKind>("causes");
   const [nodeKind, setNodeKind] = useState("outcome");
@@ -400,19 +546,18 @@ export function WhatIfStepDialog() {
     const { editingNode, existingRel, preferredTarget } = contextData;
     setTargetNodeId(preferredTarget ? `#${preferredTarget}` : "");
     setRelation(dialog.defaultRelation ?? existingRel?.relation ?? "causes");
-    setNodeKind(editingNode?.kind ?? "outcome");
-    setContent(
-      editingNode
-        ? editingNode.content
-        : lang === "zh"
-          ? `基于 #${preferredTarget} 的后续推演：评估替代路径的收益与风险边界`
-          : `Downstream counterfactual step from #${preferredTarget}`,
-    );
+    const defaultKind = stepTypeOptions.some((o) => o.value === "outcome")
+      ? "outcome"
+      : stepTypeOptions[0]?.value ?? "outcome";
+    setNodeKind(editingNode?.kind ?? defaultKind);
+    setContent(editingNode ? editingNode.content : "");
     setSubmitting(false);
 
     const raf = requestAnimationFrame(() => {
       contentRef.current?.focus();
-      contentRef.current?.select();
+      if (editingNode) {
+        contentRef.current?.select();
+      }
     });
     return () => cancelAnimationFrame(raf);
   }, [dialog.open, dialog.seq]);
@@ -423,9 +568,10 @@ export function WhatIfStepDialog() {
   const selectedRelationLabel = t(
     RELATION_OPTIONS.find((o) => o.value === relation)?.labelKey ?? "whatif.relCauses",
   );
-  const selectedTypeLabel = t(
-    STEP_TYPE_OPTIONS.find((o) => o.value === nodeKind)?.labelKey ?? "whatif.typeOutcome",
-  );
+  const selectedTypeLabel =
+    stepTypeOptions.find((o) => o.value === nodeKind)?.label ??
+    nodeKind ??
+    t("whatif.typeOutcome");
 
   const handleClose = () => {
     if (submitting) return;
@@ -451,7 +597,7 @@ export function WhatIfStepDialog() {
       (resolvedTarget
         ? lang === "zh"
           ? `基于 ${resolvedTarget} 的后续推演节点`
-          : `Counterfactual step derived from ${resolvedTarget}`
+          : `Follow-up simulation step from ${resolvedTarget}`
         : t("whatif.stepFallback"));
 
     setSubmitting(true);
@@ -577,9 +723,9 @@ export function WhatIfStepDialog() {
                 <SelectValue>{() => selectedTypeLabel}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {STEP_TYPE_OPTIONS.map((opt) => (
+                {stepTypeOptions.map((opt) => (
                   <SelectItem key={opt.value} value={opt.value}>
-                    {t(opt.labelKey)}
+                    {opt.label}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -594,11 +740,7 @@ export function WhatIfStepDialog() {
               rows={3}
               value={content}
               onChange={(ev) => setContent(ev.target.value)}
-              placeholder={
-                lang === "zh"
-                  ? "例如：触发共管账户熔断机制，冻结二期打款并启动备选供应商切换"
-                  : "e.g. Trigger escrow stop-loss and switch to secondary vendor"
-              }
+              placeholder={t("whatif.stepContentPlaceholder")}
               required
             />
           </label>

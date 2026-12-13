@@ -695,3 +695,194 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
         "expected d-auto-03 with recorded date:\n{offline_md}"
     );
 }
+
+#[test]
+fn test_what_if_invalidation_persists_in_markdown_and_survives_rebuild() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init(tmp.path()).unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "wi-inv-case".to_string(),
+                case_meta: None,
+                section_heading: Some("Baseline".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "a".to_string(),
+                        kind: "fact".to_string(),
+                        maturity: None,
+                        event_time: Some("2026-10-01".to_string()),
+                        entities: vec![],
+                        is_folded: Some(false),
+                        recorded_at: Some("2026-10-01".to_string()),
+                        invalidated_at: None,
+                        content: "Core assumption holds".to_string(),
+                        causes: vec![],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![],
+                    },
+                    UpsertNodeInput {
+                        id: "b".to_string(),
+                        kind: "decision".to_string(),
+                        maturity: None,
+                        event_time: Some("2026-10-02".to_string()),
+                        entities: vec![],
+                        is_folded: Some(false),
+                        recorded_at: Some("2026-10-02".to_string()),
+                        invalidated_at: None,
+                        content: "Proceed with rollout".to_string(),
+                        causes: vec!["#a".to_string()],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![],
+                    },
+                    UpsertNodeInput {
+                        id: "c".to_string(),
+                        kind: "outcome".to_string(),
+                        maturity: None,
+                        event_time: Some("2026-10-03".to_string()),
+                        entities: vec![],
+                        is_folded: Some(false),
+                        recorded_at: Some("2026-10-03".to_string()),
+                        invalidated_at: None,
+                        content: "Target SLA met".to_string(),
+                        causes: vec!["#b".to_string()],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![],
+                    },
+                ],
+                promote_node_ids: vec![],
+                principles_file: None,
+                principles: vec![],
+                branch_id: "main".to_string(),
+                allow_replace_edges: false,
+            },
+            "test",
+        )
+        .unwrap();
+
+    vault
+        .branch_what_if(&BranchWhatIfRequest {
+            branch_id: "what-if/stress-a".to_string(),
+            parent_branch_id: "main".to_string(),
+            pivot_node_id: "#a".to_string(),
+            case_id: "wi-inv-case".to_string(),
+            title: "Stress Test A".to_string(),
+            hypothesis: "What if assumption A fails?".to_string(),
+            nodes: vec![UpsertNodeInput {
+                id: "w-alt".to_string(),
+                kind: "note".to_string(),
+                maturity: None,
+                event_time: Some("2026-10-20".to_string()),
+                entities: vec![],
+                is_folded: Some(false),
+                recorded_at: None,
+                invalidated_at: None,
+                content: "Simulated disruption hits A".to_string(),
+                causes: vec!["#a".to_string()],
+                supports: vec![],
+                depends_on: vec![],
+                links: vec![],
+                falsifies: vec![],
+                supersedes: vec![],
+                sources: vec![],
+            }],
+        })
+        .unwrap();
+
+    vault
+        .invalidate(
+            &InvalidateRequest {
+                case_id: "wi-inv-case".to_string(),
+                branch_id: "what-if/stress-a".to_string(),
+                target_node_id: "#a".to_string(),
+                falsified_by_node_id: Some("#w-alt".to_string()),
+                invalidated_at: Some("2026-10-20".to_string()),
+            },
+            "gui",
+        )
+        .unwrap();
+
+    let wi_md = fs::read_to_string(tmp.path().join(".keystave/what-if/stress-a.md")).unwrap();
+    assert!(
+        wi_md.contains("falsifies: #a"),
+        "expected what-if markdown to persist falsifies edge:\n{wi_md}"
+    );
+
+    drop(vault);
+    let mut reopened = Vault::open(tmp.path()).unwrap();
+    reopened.rebuild().unwrap();
+
+    let sim_recall = reopened
+        .recall(&RecallRequest {
+            case_ids: vec!["wi-inv-case".to_string()],
+            branch_id: "what-if/stress-a".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        sim_recall
+            .nodes
+            .iter()
+            .find(|n| n.id == "a")
+            .unwrap()
+            .status,
+        "falsified"
+    );
+    assert_eq!(
+        sim_recall
+            .nodes
+            .iter()
+            .find(|n| n.id == "b")
+            .unwrap()
+            .status,
+        "stale"
+    );
+    assert_eq!(
+        sim_recall
+            .nodes
+            .iter()
+            .find(|n| n.id == "c")
+            .unwrap()
+            .status,
+        "stale"
+    );
+
+    let main_recall = reopened
+        .recall(&RecallRequest {
+            case_ids: vec!["wi-inv-case".to_string()],
+            branch_id: "main".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        main_recall
+            .nodes
+            .iter()
+            .find(|n| n.id == "a")
+            .unwrap()
+            .status,
+        "active"
+    );
+    assert_eq!(
+        main_recall
+            .nodes
+            .iter()
+            .find(|n| n.id == "b")
+            .unwrap()
+            .status,
+        "active"
+    );
+}

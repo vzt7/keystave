@@ -263,13 +263,21 @@ export interface CardWhatIfAction {
   key: string;
 }
 
+export interface DetailCardPivotBranch {
+  branchId: string;
+  title: string;
+  nodeCount: number;
+  isActive: boolean;
+}
+
 export function resolveCardWhatIfAction(params: {
   cleanId: string;
   nodeBranchId: string;
   pivotBranches: ReadonlyArray<WhatIfBranchDetail>;
   activeSimBranchId: string | null;
+  activeSimBranchTitle?: string | null;
 }): CardWhatIfAction {
-  const { cleanId, pivotBranches, activeSimBranchId } = params;
+  const { cleanId, pivotBranches, activeSimBranchId, activeSimBranchTitle } = params;
   const nodeBranch = normalizeBranch(params.nodeBranchId);
   const isNodeOnWhatIf = nodeBranch !== "main";
   const canAppendToActiveSim = !isNodeOnWhatIf && Boolean(activeSimBranchId) && pivotBranches.length === 0;
@@ -288,9 +296,15 @@ export function resolveCardWhatIfAction(params: {
         : "create-branch";
   const label =
     action === "append-step"
-      ? t("card.whatIfStep")
+      ? !isNodeOnWhatIf && canAppendToActiveSim && activeSimBranchId
+        ? tf("card.whatIfAppendTo", {
+            branch: activeSimBranchTitle?.trim() || activeSimBranchId.replace(/^what-if\//, ""),
+          })
+        : t("card.whatIfStep")
       : action === "switch-branch"
-        ? t("card.whatIfSwitch")
+        ? activeSimBranchId && pivotBranches[0]?.branch_id === activeSimBranchId
+          ? t("card.whatIfReturnMain")
+          : t("card.whatIfSwitch")
         : t("card.whatIfCreate");
   return { action, branchId, label, key: `whatif::${cleanId}::${branchId}` };
 }
@@ -404,6 +418,9 @@ export interface NodeDetailCardModel {
   sources: LinkedSourceChipSpec[];
   branchBadge: DetailCardBranchBadge | null;
   pivotCount: number;
+  pivotBranches: DetailCardPivotBranch[];
+  activeSimBranchId: string | null;
+  activeSimBranchTitle: string | null;
   badges: DetailCardBadge[];
   whatIf: CardWhatIfAction;
   pluginActions: CardPluginAction[];
@@ -421,6 +438,7 @@ export interface NodeDetailCardModelInput {
   entityRibbons?: EntityRibbonMap;
   pivotBranches: ReadonlyArray<WhatIfBranchDetail>;
   activeSimBranchId: string | null;
+  activeSimBranchTitle?: string | null;
   fileRelPath: string | null;
   docTitle?: string | null;
   originChannel?: string | null;
@@ -620,6 +638,18 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
   );
   const resolvedSources = input.sources ?? resolveNodeLinkedSources(node);
   const cleanDocTitle = (input.docTitle ?? "").trim() || null;
+  const resolvedActiveSimTitle =
+    input.activeSimBranchTitle?.trim() ||
+    (input.activeSimBranchId ? input.activeSimBranchId.replace(/^what-if\//, "") : null);
+  const pivotBranches: DetailCardPivotBranch[] =
+    branchId === "main"
+      ? input.pivotBranches.map((d) => ({
+          branchId: d.branch_id,
+          title: d.title?.trim() || d.branch_id.replace(/^what-if\//, ""),
+          nodeCount: d.node_count ?? 0,
+          isActive: Boolean(input.activeSimBranchId && input.activeSimBranchId === d.branch_id),
+        }))
+      : [];
   return {
     cleanId,
     idLabel: `#${cleanId}`,
@@ -639,12 +669,16 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
     sources: resolvedSources,
     branchBadge: input.branchBadge ?? null,
     pivotCount: branchId === "main" ? input.pivotBranches.length : 0,
+    pivotBranches,
+    activeSimBranchId: input.activeSimBranchId ?? null,
+    activeSimBranchTitle: resolvedActiveSimTitle,
     badges: input.badges ?? [],
     whatIf: resolveCardWhatIfAction({
       cleanId,
       nodeBranchId: branchId,
       pivotBranches: input.pivotBranches,
       activeSimBranchId: input.activeSimBranchId,
+      activeSimBranchTitle: resolvedActiveSimTitle,
     }),
     pluginActions: [...staleActions, ...customActions],
     docTitle: cleanDocTitle,

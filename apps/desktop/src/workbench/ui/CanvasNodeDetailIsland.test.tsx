@@ -475,3 +475,57 @@ test("Floating Inspector and Hover Peek remain active on ext.board-view plugin c
     hudStore.getState().setLang(prevLang);
   }
 });
+
+test("Inspector lists all attached pivot branches as individual chips alongside a New What-If action", () => {
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  try {
+    mountStageDom({ stageMode: "canvas", drawerState: "closed", canvasWidth: 1120 });
+    const base = buildFixtureSnapshot();
+    const multiPivotSnap = {
+      ...base,
+      overview: {
+        ...base.overview,
+        branches: ["main", "what-if/scenario-1", "what-if/scenario-2"],
+        what_if_details: [
+          {
+            branch_id: "what-if/scenario-1",
+            case_id: "launch-review",
+            pivot_node_id: "#d-301",
+            title: "保守稳妥版",
+            hypothesis: "分阶段发布",
+            node_count: 2,
+          },
+          {
+            branch_id: "what-if/scenario-2",
+            case_id: "launch-review",
+            pivot_node_id: "#d-301",
+            title: "激进加速版",
+            hypothesis: "全量灰度发布",
+            node_count: 1,
+          },
+        ],
+      },
+    } as unknown as RuntimeSnapshot;
+
+    wb.SNAP = multiPivotSnap;
+    wb.currentLang = "zh";
+    hudStore.getState().setSnapshot(multiPivotSnap);
+    hudStore.getState().setLang("zh");
+    syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+
+    render(<CanvasNodeDetailIsland />);
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+    const chips = inspector.querySelectorAll<HTMLElement>("[data-nd-whatif-branch]");
+    expect(chips.length).toBe(2);
+    expect(chips[0].dataset.ndWhatifBranch).toBe("what-if/scenario-1");
+    expect(chips[0].textContent).toContain("保守稳妥版");
+    expect(chips[1].dataset.ndWhatifBranch).toBe("what-if/scenario-2");
+    expect(chips[1].textContent).toContain("激进加速版");
+    expect(inspector.querySelector('[data-nd-action="what-if-create"]')).not.toBeNull();
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+  }
+});

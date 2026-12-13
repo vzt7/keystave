@@ -549,10 +549,24 @@ impl TauriHostBridge {
             "create_what_if_branch" => {
                 let p: ipc_payloads::CreateWhatIfBranchPayload =
                     ipc_payloads::parse_payload(command, payload)?;
-                let branch_slug = p.branch_slug.as_deref().unwrap_or("agent-plan");
-                let title = p.title.as_deref().unwrap_or("平行推演分支");
-                let hypothesis = p.hypothesis.as_deref().unwrap_or("反事实假设推演");
-                let decision_content = p.decision_content.as_deref().unwrap_or("平行分支行动结论");
+                let branch_slug = p.branch_slug.as_deref().unwrap_or("");
+                let title = p
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("平行推演方案");
+                let hypothesis = p
+                    .hypothesis
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("假设推演前提");
+                let decision_content = p
+                    .decision_content
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
                 let snap = wb.create_what_if_branch(
                     branch_slug,
                     p.case_id,
@@ -560,6 +574,7 @@ impl TauriHostBridge {
                     title,
                     hypothesis,
                     decision_content,
+                    p.initial_relation.as_deref(),
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -2938,6 +2953,148 @@ kinds:
                 .expect("nodes array")
                 .len(),
             node_count_before
+        );
+    }
+
+    #[test]
+    fn what_if_pure_chinese_titles_allocate_distinct_ascii_slugs() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        let snap1 = bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "方案一",
+                    "pivot_node_id": "#f-101",
+                    "title": "纯中文方案一",
+                    "hypothesis": "假设需求降速"
+                }),
+            )
+            .expect("first pure-Chinese what-if");
+        assert_eq!(snap1["active_branch_id"], "what-if/scenario-1");
+
+        let snap2 = bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "",
+                    "pivot_node_id": "#f-101",
+                    "title": "纯中文方案二",
+                    "hypothesis": "假设供应链延期"
+                }),
+            )
+            .expect("second pure-Chinese what-if");
+        assert_eq!(snap2["active_branch_id"], "what-if/scenario-2");
+
+        let details = snap2["overview"]["what_if_details"]
+            .as_array()
+            .expect("what_if_details");
+        let titles: Vec<&str> = details.iter().filter_map(|d| d["title"].as_str()).collect();
+        assert!(titles.contains(&"纯中文方案一"), "titles={titles:?}");
+        assert!(titles.contains(&"纯中文方案二"), "titles={titles:?}");
+    }
+
+    #[test]
+    fn what_if_cross_case_pivot_resolves_pivot_case_id_and_initial_relation() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        bridge
+            .dispatch_ipc_command(
+                "upsert_structured_node",
+                json!({
+                    "case_id": "case-secondary",
+                    "branch_id": "main",
+                    "node": {
+                        "id": "s-1",
+                        "kind": "fact",
+                        "event_time": "2026-10-01",
+                        "content": "Baseline assumption"
+                    }
+                }),
+            )
+            .expect("upsert s-1");
+        bridge
+            .dispatch_ipc_command(
+                "upsert_structured_node",
+                json!({
+                    "case_id": "case-secondary",
+                    "branch_id": "main",
+                    "node": {
+                        "id": "s-2",
+                        "kind": "outcome",
+                        "event_time": "2026-10-02",
+                        "content": "Downstream effect",
+                        "causes": ["#s-1"]
+                    }
+                }),
+            )
+            .expect("upsert s-2");
+        bridge
+            .dispatch_ipc_command(
+                "open_markdown_file",
+                json!({ "rel_path": "cases/2025-w-partnership.md" }),
+            )
+            .expect("focus primary case");
+
+        let snap = bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "test-s1",
+                    "pivot_node_id": "#s-1",
+                    "title": "Secondary Pivot Test",
+                    "hypothesis": "If #s-1 fails",
+                    "initial_relation": "falsifies"
+                }),
+            )
+            .expect("create cross-case falsifies branch");
+
+        assert_eq!(snap["active_branch_id"], "what-if/test-s1");
+        let details = snap["overview"]["what_if_details"]
+            .as_array()
+            .expect("what_if_details");
+        let created_detail = details
+            .iter()
+            .find(|d| d["branch_id"] == "what-if/test-s1")
+            .expect("created detail");
+        assert_eq!(created_detail["case_id"], "case-secondary");
+        assert_eq!(created_detail["node_count"], 1);
+
+        let nodes = snap["scene"]["nodes"].as_array().expect("nodes");
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n["branch_id"] == "what-if/test-s1" && n["node_id"] == "w-hyp-01"),
+            "expected w-hyp-01 node"
+        );
+        assert!(
+            !nodes
+                .iter()
+                .any(|n| n["branch_id"] == "what-if/test-s1" && n["node_id"] == "w-dec-01"),
+            "expected optional decision node to be omitted when decision_content is not provided"
+        );
+        assert_eq!(
+            nodes
+                .iter()
+                .find(|n| n["branch_id"] == "what-if/test-s1" && n["node_id"] == "s-1")
+                .and_then(|n| n["status"].as_str()),
+            Some("falsified")
+        );
+        assert_eq!(
+            nodes
+                .iter()
+                .find(|n| n["branch_id"] == "what-if/test-s1" && n["node_id"] == "s-2")
+                .and_then(|n| n["status"].as_str()),
+            Some("stale")
+        );
+        assert_eq!(
+            nodes
+                .iter()
+                .find(|n| n["branch_id"] == "main" && n["node_id"] == "s-1")
+                .and_then(|n| n["status"].as_str()),
+            Some("active")
         );
     }
 }

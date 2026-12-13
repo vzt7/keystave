@@ -471,7 +471,7 @@ export function buildQuickSkillPrompt(skillId: string, lang: LangCode, userReque
         : `请从当前焦点节点、关键决策或待复核链路出发，提出一条最有价值的平行推演（What-If）假设：先调用 keystave_recall 定位分叉支点与关联上下文，再调用 keystave_branch_what_if（auto_execute: false）生成平行分支提案卡供我确认，不要改动主线文档。`;
     }
     return arg
-      ? `Propose a counterfactual What-If branch for the hypothesis "${arg}": first call keystave_recall to ground the best pivot node and context, then call keystave_branch_what_if (auto_execute: false) to present a branch proposal card for confirmation without modifying mainline documents.`
+      ? `Propose a What-If scenario branch for the hypothesis "${arg}": first call keystave_recall to ground the best pivot node and context, then call keystave_branch_what_if (auto_execute: false) to present a branch proposal card for confirmation without modifying mainline documents.`
       : `Inspect the current focus, key decisions, or stale chain via keystave_recall, choose the highest-leverage pivot node, and call keystave_branch_what_if (auto_execute: false) to propose a What-If branch card for confirmation without modifying mainline documents.`;
   }
   if (skillId === "distill_principle") {

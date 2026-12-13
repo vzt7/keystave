@@ -171,7 +171,7 @@ test("on a what-if branch the block counts that branch with main and marks it a 
       ],
     }),
   );
-  assert.match(block, /Branch: what-if\/a \(counterfactual sandbox[^)]*read-only here\)/);
+  assert.match(block, /Branch: what-if\/a \(what-if scenario sandbox[^)]*read-only here\)/);
   assert.match(block, /Graph: 2 nodes/);
 });
 

@@ -242,13 +242,20 @@ export interface ScopeSwitcherDocSlice<
   matchedCount: number;
   hiddenCount: number;
   visibleDocs: T[];
+  /**
+   * Non-null only when not searching and the active document lies beyond `maxVisible`.
+   * Keeps `visibleDocs` in strict canonical vault order (never jumping on click) while
+   * still allowing large vaults (41+ docs) to surface the active doc in a static footer row.
+   */
+  activeDocOutsideWindow: T | null;
 }
 
 /**
  * Pure filter + cap for the scalable top-bar Document Scope switcher:
  * - Hides the search box when `docs.length < SCOPE_SWITCHER_SEARCH_THRESHOLD` (compact for small vaults).
- * - Pins the active document to the top when not searching so it stays immediately visible even in 100+ doc vaults.
- * - Caps rendered rows at `maxVisible` (default 40) and reports `hiddenCount` for a subtle filter hint.
+ * - Preserves strict canonical vault order on every switch (never reorders rows on selection).
+ * - Caps rendered rows at `maxVisible` (default 40), reports `hiddenCount`, and exposes
+ *   `activeDocOutsideWindow` when the focused doc falls past the initial window.
  */
 export function filterScopeSwitcherDocs<
   T extends { id: string; rel_path: string; title?: string; kind?: string },
@@ -262,34 +269,33 @@ export function filterScopeSwitcherDocs<
   const query = rawQuery.trim().toLowerCase();
   const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
 
-  let matched: T[];
-  if (tokens.length === 0) {
-    matched = docs.slice();
-    if (activeRelPath) {
-      const activeIdx = matched.findIndex((d) => d.rel_path === activeRelPath);
-      if (activeIdx > 0) {
-        const [activeDoc] = matched.splice(activeIdx, 1);
-        matched.unshift(activeDoc!);
-      }
-    }
-  } else {
-    matched = docs.filter((d) => {
-      const hay = `${d.title ?? ""} ${d.id} ${d.rel_path}`.toLowerCase();
-      for (const tok of tokens) {
-        if (!hay.includes(tok)) return false;
-      }
-      return true;
-    });
-  }
+  const matched: T[] =
+    tokens.length === 0
+      ? docs.slice()
+      : docs.filter((d) => {
+          const hay = `${d.title ?? ""} ${d.id} ${d.rel_path}`.toLowerCase();
+          for (const tok of tokens) {
+            if (!hay.includes(tok)) return false;
+          }
+          return true;
+        });
 
   const cap = Math.max(1, maxVisible);
   const visibleDocs = matched.length > cap ? matched.slice(0, cap) : matched;
+  let activeDocOutsideWindow: T | null = null;
+  if (tokens.length === 0 && activeRelPath && matched.length > cap) {
+    const activeIdx = matched.findIndex((d) => d.rel_path === activeRelPath);
+    if (activeIdx >= cap) {
+      activeDocOutsideWindow = matched[activeIdx] ?? null;
+    }
+  }
   return {
     showSearch,
     totalDocs: docs.length,
     matchedCount: matched.length,
     hiddenCount: Math.max(0, matched.length - visibleDocs.length),
     visibleDocs,
+    activeDocOutsideWindow,
   };
 }
 

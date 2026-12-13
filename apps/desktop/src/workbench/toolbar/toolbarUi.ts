@@ -68,7 +68,6 @@ function resolveCanvasThemeLabel(theme: CanvasThemeManifest): string {
 
 let renderedCustomThemeRowsKey = "";
 let renderedPluginViewRowsKey = "";
-let renderedScopeDocRowsKey = "";
 let scopeDocSearchQuery = "";
 
 export function getScopeDocSearchQuery(): string {
@@ -101,6 +100,10 @@ interface ScopeDocsSectionParts {
   searchInputEl: HTMLInputElement;
   searchClearBtn: HTMLButtonElement;
   scrollEl: HTMLElement;
+  activeOutsideEl: HTMLElement;
+  renderedRowsKey: string;
+  renderedContextKey: string;
+  renderedOutsideKey: string;
 }
 
 const scopeDocsSectionPartsMap = new WeakMap<HTMLElement, ScopeDocsSectionParts>();
@@ -179,7 +182,12 @@ function ensureScopeDocsSectionParts(container: HTMLElement): ScopeDocsSectionPa
   scrollEl.id = "scope-droplist-docs-scroll";
   scrollEl.className = "ks-scope-docs-scroll";
 
-  container.append(divider, headerRow, searchWrapEl, scrollEl);
+  const activeOutsideEl = document.createElement("div");
+  activeOutsideEl.id = "scope-droplist-active-outside";
+  activeOutsideEl.className = "ks-scope-doc-outside";
+  activeOutsideEl.hidden = true;
+
+  container.append(divider, headerRow, searchWrapEl, scrollEl, activeOutsideEl);
   const parts: ScopeDocsSectionParts = {
     headerTitleEl,
     headerCountEl,
@@ -187,9 +195,75 @@ function ensureScopeDocsSectionParts(container: HTMLElement): ScopeDocsSectionPa
     searchInputEl,
     searchClearBtn,
     scrollEl,
+    activeOutsideEl,
+    renderedRowsKey: "",
+    renderedContextKey: "",
+    renderedOutsideKey: "",
   };
   scopeDocsSectionPartsMap.set(container, parts);
   return parts;
+}
+
+function buildScopeDocRowElement(
+  doc: ReturnType<typeof resolveCurrentActiveCanvasDoc>["canvasDocs"][number],
+  count: number,
+  isCurrentDoc: boolean,
+  isActiveItem: boolean,
+): HTMLButtonElement {
+  const isPrinciple = doc.kind === "principle" || doc.rel_path.startsWith("principles/");
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = `ks-scope-doc-item${isActiveItem ? " active" : ""}`;
+  row.dataset.scopeDocPath = doc.rel_path;
+  row.dataset.scopeDocId = doc.id;
+  row.dataset.docKind = isPrinciple ? "principle" : "case";
+  if (isCurrentDoc) {
+    row.dataset.currentDoc = "true";
+  }
+  row.title = `${doc.title || doc.id} (${doc.rel_path})`;
+
+  const left = document.createElement("span");
+  left.className = "ks-scope-doc-left";
+  const dot = document.createElement("i");
+  dot.className = `ks-scope-doc-dot${isPrinciple ? " is-principle" : ""}`;
+  const titleSpan = document.createElement("span");
+  titleSpan.className = "ks-scope-doc-title";
+  titleSpan.textContent = doc.title?.trim() || doc.id;
+  left.append(dot, titleSpan);
+
+  const right = document.createElement("span");
+  right.className = "ks-scope-doc-right";
+  if (isPrinciple) {
+    const tierBadge = document.createElement("span");
+    tierBadge.className = "ks-scope-doc-tier";
+    tierBadge.textContent = t("canvas.scopePrincipleBadge");
+    right.appendChild(tierBadge);
+  }
+  const countTag = document.createElement("span");
+  countTag.className = "ks-scope-doc-count";
+  countTag.textContent = `${count}N`;
+  right.appendChild(countTag);
+
+  row.append(left, right);
+  return row;
+}
+
+function patchScopeDocRowActiveState(
+  container: HTMLElement,
+  activeRelPath: string,
+): void {
+  const rows = container.querySelectorAll<HTMLButtonElement>(".ks-scope-doc-item");
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const isCurrentDoc = row.dataset.scopeDocPath === activeRelPath;
+    const isActiveItem = wb.canvasScope === "file" && isCurrentDoc;
+    row.classList.toggle("active", isActiveItem);
+    if (isCurrentDoc) {
+      row.dataset.currentDoc = "true";
+    } else {
+      delete row.dataset.currentDoc;
+    }
+  }
 }
 
 function syncScopeDocSwitcherRows(
@@ -202,7 +276,14 @@ function syncScopeDocSwitcherRows(
 
   if (canvasDocs.length === 0) {
     sectionEl.hidden = true;
-    renderedScopeDocRowsKey = "";
+    const existing = scopeDocsSectionPartsMap.get(sectionEl);
+    if (existing) {
+      existing.renderedRowsKey = "";
+      existing.renderedContextKey = "";
+      existing.renderedOutsideKey = "";
+      existing.activeOutsideEl.hidden = true;
+      existing.activeOutsideEl.replaceChildren();
+    }
     return;
   }
   sectionEl.hidden = false;
@@ -225,92 +306,101 @@ function syncScopeDocSwitcherRows(
   }
   parts.searchClearBtn.hidden = scopeDocSearchQuery.length === 0;
 
+  const projectId = wb.SNAP?.active_project_id ?? "";
+  const normalizedQuery = scopeDocSearchQuery.trim().toLowerCase();
   const sceneNodes = wb.SNAP?.scene?.nodes ?? [];
   const sceneRev = wb.SNAP?.revisions?.scene ?? sceneNodes.length;
+
+  // Structural signature deliberately excludes `wb.canvasScope` and `activeRelPath` so clicking
+  // any visible doc patches `.active` / `data-current-doc` in place without reordering rows or
+  // resetting scroll position.
+  const contextSig = `${projectId}||${normalizedQuery}`;
   const rowsSig = [
-    wb.SNAP?.active_project_id ?? "",
+    projectId,
     lang,
-    wb.canvasScope,
-    activeRelPath,
-    scopeDocSearchQuery.trim().toLowerCase(),
+    normalizedQuery,
     String(sceneRev),
     slice.visibleDocs.map((d) => `${d.rel_path}:${d.title}:${d.kind}`).join("|"),
     String(slice.hiddenCount),
   ].join("||");
 
-  if (rowsSig === renderedScopeDocRowsKey) return;
-  renderedScopeDocRowsKey = rowsSig;
+  const outsideDoc = slice.activeDocOutsideWindow;
+  const outsideSig = outsideDoc
+    ? [projectId, lang, String(sceneRev), outsideDoc.rel_path, outsideDoc.title, outsideDoc.kind].join("||")
+    : "";
 
-  const nodeCountByCaseId = new Map<string, number>();
+  const needListRebuild = rowsSig !== parts.renderedRowsKey;
+  const needOutsideRebuild = outsideSig !== parts.renderedOutsideKey;
+
+  let nodeCountByCaseId: Map<string, number> | null = null;
   let principleNodeCount = 0;
-  for (let i = 0; i < sceneNodes.length; i++) {
-    const n = sceneNodes[i]!;
-    if (n.branch_id && n.branch_id !== "main") continue;
-    nodeCountByCaseId.set(n.case_id, (nodeCountByCaseId.get(n.case_id) ?? 0) + 1);
-    if (n.tier === "principle") {
-      principleNodeCount += 1;
+  const getDocNodeCount = (
+    doc: ReturnType<typeof resolveCurrentActiveCanvasDoc>["canvasDocs"][number],
+  ): number => {
+    if (!nodeCountByCaseId) {
+      nodeCountByCaseId = new Map<string, number>();
+      for (let i = 0; i < sceneNodes.length; i++) {
+        const n = sceneNodes[i]!;
+        if (n.branch_id && n.branch_id !== "main") continue;
+        nodeCountByCaseId.set(n.case_id, (nodeCountByCaseId.get(n.case_id) ?? 0) + 1);
+        if (n.tier === "principle") {
+          principleNodeCount += 1;
+        }
+      }
     }
-  }
+    const isPrinciple = doc.kind === "principle" || doc.rel_path.startsWith("principles/");
+    return nodeCountByCaseId.get(doc.id) ?? (isPrinciple ? principleNodeCount : 0);
+  };
 
-  const frag = document.createDocumentFragment();
-  if (slice.visibleDocs.length === 0) {
-    const emptyEl = document.createElement("div");
-    emptyEl.className = "ks-scope-docs-empty";
-    emptyEl.textContent = t("canvas.scopeSearchEmpty");
-    frag.appendChild(emptyEl);
+  if (needListRebuild) {
+    const preserveScroll = parts.renderedContextKey === contextSig;
+    const prevScrollTop = preserveScroll ? parts.scrollEl.scrollTop : 0;
+    parts.renderedRowsKey = rowsSig;
+    parts.renderedContextKey = contextSig;
+
+    const frag = document.createDocumentFragment();
+    if (slice.visibleDocs.length === 0) {
+      const emptyEl = document.createElement("div");
+      emptyEl.className = "ks-scope-docs-empty";
+      emptyEl.textContent = t("canvas.scopeSearchEmpty");
+      frag.appendChild(emptyEl);
+    } else {
+      for (const doc of slice.visibleDocs) {
+        const isCurrentDoc = doc.rel_path === activeRelPath;
+        const isActiveItem = wb.canvasScope === "file" && isCurrentDoc;
+        frag.appendChild(buildScopeDocRowElement(doc, getDocNodeCount(doc), isCurrentDoc, isActiveItem));
+      }
+
+      if (slice.hiddenCount > 0) {
+        const moreEl = document.createElement("div");
+        moreEl.className = "ks-scope-docs-more";
+        moreEl.textContent = tf("canvas.scopeMoreHint", { n: slice.hiddenCount });
+        frag.appendChild(moreEl);
+      }
+    }
+
+    parts.scrollEl.replaceChildren(frag);
+    parts.scrollEl.scrollTop = prevScrollTop;
   } else {
-    for (const doc of slice.visibleDocs) {
-      const isPrinciple = doc.kind === "principle" || doc.rel_path.startsWith("principles/");
-      const isCurrentDoc = doc.rel_path === activeRelPath;
-      const isActiveItem = wb.canvasScope === "file" && isCurrentDoc;
-      const count = nodeCountByCaseId.get(doc.id) ?? (isPrinciple ? principleNodeCount : 0);
-
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = `ks-scope-doc-item${isActiveItem ? " active" : ""}`;
-      row.dataset.scopeDocPath = doc.rel_path;
-      row.dataset.scopeDocId = doc.id;
-      row.dataset.docKind = isPrinciple ? "principle" : "case";
-      if (isCurrentDoc) {
-        row.dataset.currentDoc = "true";
-      }
-      row.title = `${doc.title || doc.id} (${doc.rel_path})`;
-
-      const left = document.createElement("span");
-      left.className = "ks-scope-doc-left";
-      const dot = document.createElement("i");
-      dot.className = `ks-scope-doc-dot${isPrinciple ? " is-principle" : ""}`;
-      const titleSpan = document.createElement("span");
-      titleSpan.className = "ks-scope-doc-title";
-      titleSpan.textContent = doc.title?.trim() || doc.id;
-      left.append(dot, titleSpan);
-
-      const right = document.createElement("span");
-      right.className = "ks-scope-doc-right";
-      if (isPrinciple) {
-        const tierBadge = document.createElement("span");
-        tierBadge.className = "ks-scope-doc-tier";
-        tierBadge.textContent = t("canvas.scopePrincipleBadge");
-        right.appendChild(tierBadge);
-      }
-      const countTag = document.createElement("span");
-      countTag.className = "ks-scope-doc-count";
-      countTag.textContent = `${count}N`;
-      right.appendChild(countTag);
-
-      row.append(left, right);
-      frag.appendChild(row);
-    }
-
-    if (slice.hiddenCount > 0) {
-      const moreEl = document.createElement("div");
-      moreEl.className = "ks-scope-docs-more";
-      moreEl.textContent = tf("canvas.scopeMoreHint", { n: slice.hiddenCount });
-      frag.appendChild(moreEl);
-    }
+    patchScopeDocRowActiveState(parts.scrollEl, activeRelPath);
   }
 
-  parts.scrollEl.replaceChildren(frag);
+  if (needOutsideRebuild) {
+    parts.renderedOutsideKey = outsideSig;
+    if (!outsideDoc) {
+      parts.activeOutsideEl.hidden = true;
+      parts.activeOutsideEl.replaceChildren();
+    } else {
+      const isCurrentDoc = outsideDoc.rel_path === activeRelPath;
+      const isActiveItem = wb.canvasScope === "file" && isCurrentDoc;
+      const row = buildScopeDocRowElement(outsideDoc, getDocNodeCount(outsideDoc), isCurrentDoc, isActiveItem);
+      row.dataset.scopeOutsideWindow = "true";
+      parts.activeOutsideEl.replaceChildren(row);
+      parts.activeOutsideEl.hidden = false;
+    }
+  } else if (outsideDoc) {
+    patchScopeDocRowActiveState(parts.activeOutsideEl, activeRelPath);
+  }
 }
 
 /**

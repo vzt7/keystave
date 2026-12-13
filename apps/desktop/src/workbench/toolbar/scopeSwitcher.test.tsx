@@ -257,13 +257,52 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(document.getElementById("scope-droplist-docs-section")?.hidden).toBe(true);
   });
 
-  it("scales cleanly for 65+ documents: hides search on small vaults, pins active doc & caps rendered rows at 40", () => {
-    // 3 canvas docs -> no search bar
+  it("keeps strict stable document order on switch (never jumps), preserves row DOM/scroll, and scales for 65+ docs", () => {
+    // 3 canvas docs -> no search bar, stable order when switching between Case A, Case B, and Principles
+    wb.canvasScope = "file";
     syncUnifiedToolbarDropdownUi();
     const searchWrapSmall = document.querySelector<HTMLElement>(".ks-scope-search-wrap");
     expect(searchWrapSmall?.hidden).toBe(true);
 
-    // 65 canvas docs -> search bar appears, active doc (#55) pinned first, capped at 40 + hint
+    const initialRows = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("#scope-droplist-docs-scroll .ks-scope-doc-item"),
+    );
+    expect(initialRows.map((r) => r.dataset.scopeDocPath)).toEqual([
+      "cases/case-a.md",
+      "cases/case-b.md",
+      "principles/core.md",
+    ]);
+    expect(initialRows[0]?.classList.contains("active")).toBe(true);
+
+    // Switch active doc to #2 and #3: order stays identical AND the existing button nodes are patched in-place
+    wb.SNAP = makeSnapshot({ active_file_path: "cases/case-b.md" });
+    syncUnifiedToolbarDropdownUi();
+    const afterSwitchRows = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("#scope-droplist-docs-scroll .ks-scope-doc-item"),
+    );
+    expect(afterSwitchRows.map((r) => r.dataset.scopeDocPath)).toEqual([
+      "cases/case-a.md",
+      "cases/case-b.md",
+      "principles/core.md",
+    ]);
+    expect(afterSwitchRows[1]).toBe(initialRows[1]); // in-place DOM reuse -> zero scroll/hover jump
+    expect(afterSwitchRows[0]?.classList.contains("active")).toBe(false);
+    expect(afterSwitchRows[1]?.classList.contains("active")).toBe(true);
+
+    wb.SNAP = makeSnapshot({ active_file_path: "principles/core.md" });
+    syncUnifiedToolbarDropdownUi();
+    const afterThirdRows = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("#scope-droplist-docs-scroll .ks-scope-doc-item"),
+    );
+    expect(afterThirdRows.map((r) => r.dataset.scopeDocPath)).toEqual([
+      "cases/case-a.md",
+      "cases/case-b.md",
+      "principles/core.md",
+    ]);
+    expect(afterThirdRows[2]?.classList.contains("active")).toBe(true);
+
+    // 65 canvas docs -> search bar appears, list stays in strict canonical order (doc-1..doc-40),
+    // and active doc beyond row 40 (#55) surfaces in the static bottom slot without reordering rows.
     const manyFiles = Array.from({ length: 65 }, (_, i) => ({
       id: `doc-${i + 1}`,
       rel_path: `cases/doc-${i + 1}.md`,
@@ -275,7 +314,9 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(manyFiles.length).toBeGreaterThanOrEqual(SCOPE_SWITCHER_SEARCH_THRESHOLD);
     expect(slice.visibleDocs.length).toBe(SCOPE_SWITCHER_MAX_VISIBLE);
     expect(slice.hiddenCount).toBe(25);
-    expect(slice.visibleDocs[0]?.rel_path).toBe("cases/doc-55.md");
+    expect(slice.visibleDocs[0]?.rel_path).toBe("cases/doc-1.md");
+    expect(slice.visibleDocs[39]?.rel_path).toBe("cases/doc-40.md");
+    expect(slice.activeDocOutsideWindow?.rel_path).toBe("cases/doc-55.md");
 
     wb.SNAP = makeSnapshot({
       active_file_path: "cases/doc-55.md",
@@ -288,8 +329,29 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(searchWrapLarge?.hidden).toBe(false);
     const rows = document.querySelectorAll("#scope-droplist-docs-scroll .ks-scope-doc-item");
     expect(rows.length).toBe(SCOPE_SWITCHER_MAX_VISIBLE);
-    expect(rows[0]?.getAttribute("data-scope-doc-path")).toBe("cases/doc-55.md");
+    expect(rows[0]?.getAttribute("data-scope-doc-path")).toBe("cases/doc-1.md");
     expect(document.querySelector(".ks-scope-docs-more")?.textContent).toContain("25");
+    const outsideWrap = document.getElementById("scope-droplist-active-outside");
+    expect(outsideWrap?.hidden).toBe(false);
+    const outsideBtn = outsideWrap?.querySelector<HTMLButtonElement>(".ks-scope-doc-item");
+    expect(outsideBtn?.dataset.scopeDocPath).toBe("cases/doc-55.md");
+    expect(outsideBtn?.classList.contains("active")).toBe(true);
+
+    // Switching back to an in-window doc (#10) preserves scroll position & hides the outside footer
+    const scrollEl = document.getElementById("scope-droplist-docs-scroll")!;
+    scrollEl.scrollTop = 120;
+    wb.SNAP = makeSnapshot({
+      active_file_path: "cases/doc-10.md",
+      vault_files: manyFiles,
+    });
+    syncUnifiedToolbarDropdownUi();
+    expect(scrollEl.scrollTop).toBe(120);
+    expect(document.getElementById("scope-droplist-active-outside")?.hidden).toBe(true);
+    expect(
+      document
+        .querySelectorAll("#scope-droplist-docs-scroll .ks-scope-doc-item")[9]
+        ?.classList.contains("active"),
+    ).toBe(true);
 
     // Typing a query filters right down to the target doc
     setScopeDocSearchQuery("doc-64");

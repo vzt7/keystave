@@ -432,6 +432,17 @@
     color: var(--text-faint);
     text-align: center;
   }
+  .ks-scope-doc-outside {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 2px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border-hairline);
+  }
+  .ks-scope-doc-outside[hidden] {
+    display: none;
+  }
   .ks-menu-hover-pill {
     position: absolute;
     left: 5px;

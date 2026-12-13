@@ -460,7 +460,7 @@
 }
 
 .ks-onb-step-btn.active .ks-onb-step-num {
-  color: #34d399;
+  color: #f59e0b;
 }
 
 .ks-onb-step-check {
@@ -515,7 +515,7 @@
 .ks-onb-progress-fill {
   position: absolute;
   inset: 0;
-  background: #10b981;
+  background: #f59e0b;
   transform-origin: left center;
   transform: scaleX(0.3333);
   transition:
@@ -570,7 +570,7 @@
   font-weight: 500;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: #34d399;
+  color: #f59e0b;
   transition: color 0.2s ease;
 }
 
@@ -654,7 +654,7 @@
 }
 
 [data-spec-row="mode"] .ks-onb-spec-icon {
-  color: #34d399;
+  color: #f59e0b;
 }
 
 .ks-onb-visual-stage[data-byok-ready="true"] [data-spec-row="builtin"] .ks-onb-spec-icon,
@@ -961,11 +961,11 @@
 .ks-onb-track-card.active .ks-onb-track-icon {
   background: #1d1d23;
   border-color: rgba(255, 255, 255, 0.095);
-  color: #34d399;
+  color: #f59e0b;
 }
 
 .ks-onb-track-card.active .ks-onb-track-icon svg {
-  filter: drop-shadow(0 0 5px rgba(52, 211, 153, 0.28));
+  filter: drop-shadow(0 0 5px rgba(245, 158, 11, 0.32));
 }
 
 .ks-onb-track-body {
@@ -1034,7 +1034,7 @@
 }
 
 .ks-onb-track-hint-icon.is-accent {
-  color: #34d399;
+  color: #f59e0b;
 }
 
 .ks-onb-track-radio {
@@ -1052,14 +1052,14 @@
 }
 
 .ks-onb-track-card.active .ks-onb-track-radio {
-  border-color: #34d399;
+  border-color: #f59e0b;
 }
 
 .ks-onb-track-radio-core {
   width: 6.5px;
   height: 6.5px;
   border-radius: 50%;
-  background: #34d399;
+  background: #f59e0b;
   transform: scale(0);
   transition: transform 0.2s var(--ease-spring);
 }
@@ -1137,7 +1137,7 @@
 }
 
 .ks-onb-subtab-btn.active .ks-onb-subtab-icon {
-  color: #34d399;
+  color: #f59e0b;
 }
 
 .ks-onb-subtab-icon.is-ready {
@@ -2021,7 +2021,7 @@
 }
 
 .ks-onb-summary-icon.is-accent {
-  color: #34d399;
+  color: #f59e0b;
 }
 
 .ks-onb-summary-title {

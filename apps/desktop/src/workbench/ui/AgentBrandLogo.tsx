@@ -254,7 +254,7 @@ function renderBrandSvg(clientId: string, uid: string): JSX.Element {
           />
           <path
             d="m7.5 9.5 3.1 2.5-3.1 2.5M12.5 14.5h4"
-            stroke="#34D399"
+            stroke="#F59E0B"
             strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"

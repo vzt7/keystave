@@ -13443,6 +13443,22 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
       !projectDialogsTsx.includes("ks-proj-mode-radio"),
     "CreateProjectDialog uses quiet monochrome check mark rather than form radio bullseye",
   );
+  const themeTabIcons = [
+    ...projectDialogsTsx.matchAll(
+      /\{\s*id:\s*"(?:universal|strategy|humanistic|creative)"[^}]*icon:\s*"([^"]+)"\s*\}/g,
+    ),
+  ].map((m) => m[1]);
+  assert.equal(themeTabIcons.length, 4, "CreateProjectDialog defines icons for all 4 theme tabs");
+  assert.equal(
+    new Set(themeTabIcons).size,
+    4,
+    "CreateProjectDialog theme tab icons must all be distinct",
+  );
+  assert.equal(
+    themeTabIcons.includes("locate") && themeTabIcons.includes("target"),
+    false,
+    "CreateProjectDialog must not pair identical locate and target icons across tabs",
+  );
   const modePanelInRule =
     modalsCss.match(/@keyframes ksProjModePanelIn\s*\{([\s\S]*?\n\s*\})/)?.[1] ?? "";
   assert.ok(

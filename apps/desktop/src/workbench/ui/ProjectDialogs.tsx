@@ -40,14 +40,14 @@ const THEME_TABS: ReadonlyArray<{
   labelKey: string;
   icon: IconName;
 }> = [
-  { id: "universal", labelKey: "mode.tabUniversal", icon: "locate" },
+  { id: "universal", labelKey: "mode.tabUniversal", icon: "networkHub" },
   { id: "strategy", labelKey: "mode.tabStrategy", icon: "target" },
   { id: "humanistic", labelKey: "mode.tabHumanistic", icon: "search" },
   { id: "creative", labelKey: "mode.tabCreative", icon: "fileText" },
 ];
 
 const MODE_ICON_MAP: Record<string, IconName> = {
-  universal_core: "locate",
+  universal_core: "networkHub",
   adr_architect: "layers",
   venture_decision: "scale",
   research_inquiry: "search",
@@ -501,7 +501,7 @@ export function CreateProjectDialog() {
                           <div className="ks-proj-mode-card-head">
                             <span className="ks-proj-mode-title-wrap">
                               <Icon
-                                name={MODE_ICON_MAP[item.modeId] ?? "locate"}
+                                name={MODE_ICON_MAP[item.modeId] ?? "networkHub"}
                                 className="ks-proj-mode-icon size-3.5"
                               />
                               <span title={titleText} className="ks-proj-mode-title">

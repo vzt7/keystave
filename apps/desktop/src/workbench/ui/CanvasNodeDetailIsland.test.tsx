@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   CANVAS_NODE_DETAIL_HOST_ID,
+  NODE_INSPECTOR_FRESH_REVEAL_MS,
   notifyCanvasNodePointerHover,
   notifyCanvasNodePointerLeave,
   releaseHoverPeekGestureSuppression,
@@ -532,7 +533,7 @@ test("Inspector lists all attached pivot branches as individual chips alongside 
   }
 });
 
-test("Floating inspector rests semi-transparent when open and reveals full opacity on hover", () => {
+test("Floating inspector animates in at full clarity before settling semi-transparent and wakes on hover", () => {
   const candidates = [
     resolve(process.cwd(), "src/styles/node-detail.css"),
     resolve(process.cwd(), "apps/desktop/src/styles/node-detail.css"),
@@ -549,9 +550,57 @@ test("Floating inspector rests semi-transparent when open and reveals full opaci
   const restOpacity = Number(restOpacityMatch![1]);
   expect(restOpacity).toBeGreaterThanOrEqual(0.4);
   expect(restOpacity).toBeLessThan(0.9);
+  expect(openMatch![1]).toContain("--ks-nd-inspector-settle-transition");
 
-  const hoverMatch =
-    /\.ks-nd-inspector\[data-open="true"\]:hover[\s\S]*?\{([^}]+)\}/.exec(nodeDetailCss);
-  expect(hoverMatch).not.toBeNull();
-  expect(hoverMatch![1]).toMatch(/opacity:\s*1\s*;/);
+  const activeRuleMatch =
+    /\.ks-nd-inspector\[data-open="true"\]\[data-fresh="true"\],\s*\.ks-nd-inspector\[data-open="true"\]:hover[\s\S]*?\{([^}]+)\}/.exec(
+      nodeDetailCss,
+    );
+  expect(activeRuleMatch).not.toBeNull();
+  expect(activeRuleMatch![1]).toMatch(/opacity:\s*1\s*;/);
+  expect(activeRuleMatch![1]).toContain("--ks-nd-inspector-transition");
+
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  vi.useFakeTimers();
+  try {
+    mountStageDom({ stageMode: "canvas", drawerState: "closed", canvasWidth: 1120 });
+    const snap = buildFixtureSnapshot();
+    wb.SNAP = snap;
+    wb.currentLang = "zh";
+    hudStore.getState().setSnapshot(snap);
+    hudStore.getState().setLang("zh");
+    syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+
+    render(<CanvasNodeDetailIsland />);
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+    expect(inspector.getAttribute("data-open")).toBe("true");
+    expect(inspector.getAttribute("data-fresh")).toBe("true");
+
+    act(() => {
+      vi.advanceTimersByTime(NODE_INSPECTOR_FRESH_REVEAL_MS);
+    });
+    expect(inspector.getAttribute("data-open")).toBe("true");
+    expect(inspector.getAttribute("data-fresh")).toBe("false");
+
+    // Selecting another node re-arms the full-opacity entrance reveal before fading down
+    act(() => {
+      syncNodeDetailSelection({ selectedNodeIds: ["o-405"], focusedNodeId: "o-405" });
+    });
+    expect(inspector.getAttribute("data-fresh")).toBe("true");
+    act(() => {
+      vi.advanceTimersByTime(NODE_INSPECTOR_FRESH_REVEAL_MS);
+    });
+    expect(inspector.getAttribute("data-fresh")).toBe("false");
+
+    // Closing dismisses cleanly and clears `data-fresh`
+    fireEvent.click(document.getElementById("ks-node-inspector-close-btn")!);
+    expect(inspector.getAttribute("data-open")).toBe("false");
+    expect(inspector.getAttribute("data-fresh")).toBe("false");
+  } finally {
+    vi.useRealTimers();
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+  }
 });

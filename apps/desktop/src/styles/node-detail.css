@@ -9,12 +9,24 @@
     visibility 130ms ease;
   --ks-nd-inspector-transition:
     transform 220ms var(--ease-spring),
-    opacity 180ms ease,
+    opacity 190ms cubic-bezier(0.22, 1, 0.36, 1),
     visibility 180ms ease,
     background-color 180ms ease,
     border-color 180ms ease,
     box-shadow 180ms ease,
     backdrop-filter 180ms ease,
+    top 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 220ms var(--ease-spring),
+    left 200ms var(--ease-spring),
+    max-width 200ms var(--ease-spring);
+  --ks-nd-inspector-settle-transition:
+    transform 220ms var(--ease-spring),
+    opacity 540ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 180ms ease,
+    background-color 540ms ease,
+    border-color 540ms ease,
+    box-shadow 540ms ease,
+    backdrop-filter 540ms ease,
     top 180ms cubic-bezier(0.22, 1, 0.36, 1),
     bottom 220ms var(--ease-spring),
     left 200ms var(--ease-spring),
@@ -25,6 +37,11 @@
   :root {
     --ks-nd-peek-transition: opacity 80ms ease, visibility 80ms ease;
     --ks-nd-inspector-transition:
+      opacity 80ms ease,
+      visibility 80ms ease,
+      background-color 80ms ease,
+      border-color 80ms ease;
+    --ks-nd-inspector-settle-transition:
       opacity 80ms ease,
       visibility 80ms ease,
       background-color 80ms ease,
@@ -171,7 +188,9 @@
   opacity: 0.66;
   visibility: visible;
   pointer-events: auto;
+  transition: var(--ks-nd-inspector-settle-transition);
 }
+.ks-nd-inspector[data-open="true"][data-fresh="true"],
 .ks-nd-inspector[data-open="true"]:hover,
 .ks-nd-inspector[data-open="true"]:has(:focus-visible) {
   opacity: 1;
@@ -183,6 +202,7 @@
     0 24px 58px rgba(0, 0, 0, 0.78),
     0 6px 20px rgba(0, 0, 0, 0.48),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: var(--ks-nd-inspector-transition);
 }
 
 /* Right-docked mode (right drawer closed & canvas >= 820px; hugs content cleanly and clears toolbar, entity pill & zoom HUD) */

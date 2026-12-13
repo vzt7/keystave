@@ -4,7 +4,7 @@
 // - Click Inspector: persistent Editorial Obsidian floating card that docks on the right when the
 //   right drawer is closed & canvas >= 820px, and smoothly yields to a centered dual-column bottom
 //   focus sheet whenever the right drawer expands or the canvas narrows.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon, type IconName } from "#components/icon";
@@ -30,6 +30,7 @@ import {
   CANVAS_NODE_DETAIL_HOST_ID,
   HOVER_PEEK_CARD_WIDTH,
   HOVER_PEEK_EST_HEIGHT,
+  NODE_INSPECTOR_FRESH_REVEAL_MS,
   NODE_INSPECTOR_NARROW_CANVAS_WIDTH,
   NODE_INSPECTOR_RIGHT_WIDTH,
   computeHoverPeekPlacement,
@@ -428,6 +429,21 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
   const isNarrowBottom = effectiveCanvasWidth < NODE_INSPECTOR_NARROW_CANVAS_WIDTH;
   const inspectorOpen = Boolean(focusedDetail);
   const peekVisible = Boolean(peekDetail && detailState.peekAnchor);
+
+  const focusedCleanId = focusedDetail?.model.cleanId ?? null;
+  const [inspectorFreshReveal, setInspectorFreshReveal] = useState(false);
+
+  useLayoutEffect(() => {
+    if (!inspectorOpen || !focusedCleanId) {
+      setInspectorFreshReveal(false);
+      return;
+    }
+    setInspectorFreshReveal(true);
+    const timer = setTimeout(() => {
+      setInspectorFreshReveal(false);
+    }, NODE_INSPECTOR_FRESH_REVEAL_MS);
+    return () => clearTimeout(timer);
+  }, [inspectorOpen, focusedCleanId]);
 
   const shouldSnapPeek = peekVisible && !wasPeekVisibleRef.current;
   useEffect(() => {
@@ -988,6 +1004,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
         id="ks-node-detail-inspector"
         className="ks-nd-inspector"
         data-open={inspectorOpen ? "true" : "false"}
+        data-fresh={inspectorFreshReveal ? "true" : "false"}
         data-dock-mode={dockMode}
         data-narrow={isNarrowBottom ? "true" : "false"}
         data-below-entity-pill={cleanHighlightedEntity ? "true" : "false"}

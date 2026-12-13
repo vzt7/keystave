@@ -20,6 +20,7 @@ export const NODE_INSPECTOR_TOP_OFFSET_PX = 48;
 export const NODE_INSPECTOR_TOP_WITH_ENTITY_PILL_PX = 86;
 export const NODE_INSPECTOR_BOTTOM_CLEARANCE_PX = 84;
 export const NODE_INSPECTOR_BOTTOM_DOCK_EXTRA_PX = 68;
+export const NODE_INSPECTOR_FRESH_REVEAL_MS = 1200;
 
 export const CANVAS_NODE_DETAIL_HOST_ID = "ks-canvas-node-detail-host";
 

@@ -41,7 +41,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 
 ## 2. Router
 
-`docs/` is organized into four dimensions (`arch/`, `standards/`, `modules/`, `lessons/`). Read **every** doc whose scope touches your change — cross-cutting work often spans multiple docs (for example, editing an assistant island in `workbench/ui/` touches both [`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) and [`assistant.md`](docs/modules/assistant.md); host secrets touch [`storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md), [`assistant.md`](docs/modules/assistant.md), and [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)). Exact per-file ownership lives in each doc's `Owns:` header (`src/` = `apps/desktop/src/`, `workbench/` = `apps/desktop/src/workbench/`).
+`docs/` is organized into four dimensions (`arch/`, `standards/`, `modules/`, `lessons/`). Read **every** doc whose scope touches your change — cross-cutting work often spans multiple docs (for example, editing an assistant island in `workbench/ui/` touches both [`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) and [`assistant.md`](docs/modules/assistant.md); host secrets touch [`storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md), [`assistant.md`](docs/modules/assistant.md), and [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)). Entry points and key test suites live at the top of each doc (`src/` = `apps/desktop/src/`, `workbench/` = `apps/desktop/src/workbench/`).
 
 | Doc | Scope (read & update when changing) | Primary areas |
 | :--- | :--- | :--- |

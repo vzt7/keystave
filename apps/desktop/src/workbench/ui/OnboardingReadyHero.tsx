@@ -1,12 +1,7 @@
-// Full-width causal topology canvas for Step 3 onboarding readiness.
-import { useId, type CSSProperties } from "react";
+// Full-width logo-only causal topology canvas for Step 3 onboarding readiness.
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "#components/icon";
-import { type LangCode } from "../core/types.ts";
-import {
-  ONBOARDING_MCP_CLIENTS,
-  type OnboardingMcpClientId,
-  type ReadyHeroTarget,
-} from "../agent/firstRunOnboardingModel.ts";
+import { type ReadyHeroTarget } from "../agent/firstRunOnboardingModel.ts";
 import { AgentBrandLogo } from "./AgentBrandLogo.tsx";
 
 const KEYSTAVE_KEY_PATH =
@@ -15,90 +10,72 @@ const KEYSTAVE_KEY_PATH =
 const KEYSTAVE_STAVE_PATH =
   "M265.98 572.79Q259.22 554.62 240.42 554.62Q230.70 554.62 224.57 560.33Q218.44 566.03 218.44 573.64Q218.44 581.45 223.20 586.42Q227.95 591.38 235.13 595.40Q242.32 599.41 250.56 603.11Q258.80 606.81 265.98 612.20Q273.16 617.58 277.92 625.30Q282.67 633.01 282.67 645.05Q282.67 655.62 278.66 664.38Q274.64 673.15 267.25 679.39Q259.85 685.62 249.61 688.89Q239.36 692.17 226.68 692.17Q215.27 692.17 206.29 689.74Q197.31 687.31 192.66 683.72Q194.78 676.32 196.26 670.20Q197.73 664.07 198.79 656.88L202.81 656.88Q203.65 661.53 205.98 665.65Q208.30 669.77 211.89 672.94Q215.48 676.11 220.55 677.91Q225.63 679.70 231.96 679.70Q244.64 679.70 250.66 673.36Q256.68 667.03 256.68 658.15Q256.68 650.12 252.04 645.05Q247.39 639.98 240.42 636.07Q233.44 632.16 225.20 628.47Q216.96 624.77 209.99 619.49Q203.02 614.20 198.37 606.49Q193.72 598.78 193.72 586.74Q193.72 575.75 197.63 567.30Q201.54 558.85 208.09 553.14Q214.64 547.44 223.20 544.48Q231.75 541.52 241.26 541.52Q252.67 541.52 261.23 544.27Q269.78 547.01 275.91 551.87Q274.01 556.73 272.64 561.28Q271.26 565.82 269.15 572.79L265.98 572.79ZM347.37 578.71Q347.37 572.58 347.26 567.51Q347.16 562.44 346.73 560.11Q343.56 560.11 338.92 560.33Q334.27 560.54 328.98 560.85Q323.70 561.17 318.21 561.70Q312.72 562.23 308.07 562.86Q308.49 560.54 308.81 558.21Q309.12 555.89 309.12 553.56Q309.12 551.24 308.81 548.92Q308.49 546.59 308.07 544.27Q315.25 544.48 321.06 544.69Q326.87 544.90 332.89 545.01Q338.92 545.11 345.99 545.22Q353.07 545.32 363.00 545.32Q372.93 545.32 380.01 545.22Q387.09 545.11 393.01 545.01Q398.92 544.90 404.52 544.69Q410.12 544.48 416.67 544.27Q416.25 546.59 415.93 548.92Q415.61 551.24 415.61 553.56Q415.61 555.89 415.93 558.21Q416.25 560.54 416.67 562.86Q412.44 562.23 407.16 561.70Q401.88 561.17 396.70 560.85Q391.53 560.54 386.88 560.33Q382.23 560.11 379.06 560.11Q378.85 561.17 378.74 563.07Q378.64 564.97 378.64 567.51L378.64 578.71L378.64 631.53Q378.64 649.07 379.06 662.69Q379.48 676.32 380.33 689.42Q376.74 689.00 372.51 689.00Q368.28 689.00 363.00 689.00Q357.72 689.00 353.49 689.00Q349.27 689.00 345.68 689.42Q346.52 676.32 346.94 662.69Q347.37 649.07 347.37 631.53L347.37 578.71ZM487.20 583.99Q481.71 596.67 476.85 609.03Q471.99 621.39 467.34 634.28L506.01 634.28Q501.36 621.39 496.82 609.03Q492.27 596.67 487.20 583.99ZM562.00 689.42Q556.93 689.00 552.38 689.00Q547.84 689.00 543.40 689.00Q538.97 689.00 534.42 689.00Q529.88 689.00 525.44 689.42Q522.06 679.07 518.47 668.29Q514.88 657.52 510.87 646.74Q504.10 646.53 497.34 646.43Q490.58 646.32 483.82 646.32Q478.33 646.32 472.83 646.43Q467.34 646.53 461.85 646.74Q457.62 657.52 454.03 668.29Q450.44 679.07 447.48 689.42Q444.94 689.00 442.51 689.00Q440.08 689.00 437.55 689.00Q435.01 689.00 432.48 689.00Q429.94 689.00 426.98 689.42Q429.52 683.93 433.75 674.21Q437.97 664.49 443.04 652.24Q448.11 639.98 453.92 625.93Q459.73 611.88 465.54 597.51Q471.36 583.14 476.95 569.20Q482.55 555.25 487.20 543.21Q489.31 543.63 491.22 543.95Q493.12 544.27 495.23 544.27Q497.34 544.27 499.25 543.95Q501.15 543.63 503.26 543.21Q510.02 561.17 517.73 581.67Q525.44 602.16 533.26 621.92Q541.08 641.67 548.48 659.42Q555.87 677.17 562.00 689.42ZM648.26 650.33Q659.25 623.50 669.60 596.35Q679.95 569.20 688.19 544.27Q693.48 545.32 697.49 545.32Q701.51 545.32 706.79 544.27Q701.51 556.73 694.11 574.27Q686.72 591.81 678.69 611.46Q670.66 631.11 662.84 651.39Q655.02 671.67 648.90 689.42Q644.67 689.00 639.60 689.00Q634.53 689.00 630.30 689.42Q627.13 680.97 622.59 668.93Q618.05 656.88 612.87 643.36Q607.69 629.84 601.99 615.68Q596.28 601.53 591.00 588.32Q585.72 575.12 581.07 563.71Q576.42 552.30 573.04 544.27Q577.90 544.69 582.66 545.01Q587.41 545.32 592.06 545.32Q596.71 545.32 601.36 545.01Q606.00 544.69 610.65 544.27Q614.24 556.10 618.79 569.20Q623.33 582.30 628.19 595.93Q633.05 609.56 638.23 623.29Q643.40 637.02 648.26 650.33ZM751.26 602.79Q751.26 585.26 750.84 571.63Q750.41 558.00 749.57 544.27Q759.08 544.48 768.37 544.90Q777.67 545.32 787.18 545.32Q802.81 545.32 814.96 545.01Q827.11 544.69 831.34 544.27Q830.49 547.65 830.49 553.14Q830.49 556.52 830.70 558.42Q830.91 560.33 831.34 562.65Q825.21 562.23 817.92 561.80Q810.63 561.38 803.76 560.96Q796.90 560.54 791.40 560.33Q785.91 560.11 783.58 560.11Q782.74 571.74 782.63 583.14Q782.53 594.55 782.53 606.18Q796.26 605.96 807.35 605.54Q818.45 605.12 830.49 604.48Q829.86 608.08 829.65 609.98Q829.43 611.88 829.43 613.99Q829.43 615.68 829.75 617.48Q830.07 619.27 830.49 622.66Q806.40 620.75 782.53 620.75Q782.53 627.52 782.42 634.28Q782.32 641.04 782.32 647.80Q782.32 661.53 782.95 674.21Q794.99 674.21 807.04 673.58Q819.08 672.94 831.34 671.46Q830.91 673.79 830.70 675.69Q830.49 677.59 830.49 680.97Q830.49 684.35 830.70 686.25Q830.91 688.15 831.34 689.42Q825.63 689.21 817.29 689.11Q808.94 689.00 794.36 689.00Q781.47 689.00 773.44 689.00Q765.63 689.00 760.87 689.00Q756.12 689.00 753.69 689.11Q751.26 689.21 749.57 689.42Q750.41 676.32 750.84 662.69Q751.26 649.07 751.26 631.53L751.26 602.79Z";
 
-const CLIENT_SPECS_BY_ID = new Map(ONBOARDING_MCP_CLIENTS.map((c) => [c.id, c]));
-
-const TARGET_CARD_HEIGHT = 36;
-const TARGET_CARD_GAP = 8;
-
 interface TopologyBranch {
   key: string;
   d: string;
-  length: number;
-  drawDelayMs: number;
+  ty: number;
+  fadeDelayMs: number;
   pulseDelayMs: number;
 }
 
-function computeTopologyGeometry(count: number): { svgHeight: number; branches: TopologyBranch[] } {
+function resolveRightStackMetrics(count: number): { tileSize: number; gap: number } {
+  if (count <= 1) return { tileSize: 56, gap: 0 };
+  if (count === 2) return { tileSize: 48, gap: 12 };
+  return { tileSize: 44, gap: 10 };
+}
+
+function computeTopologyGeometry(
+  count: number,
+  busWidth: number,
+): { svgHeight: number; midY: number; branches: TopologyBranch[] } {
   const n = Math.max(1, count);
+  const w = Math.max(80, busWidth);
+  const { tileSize, gap } = resolveRightStackMetrics(n);
+
   if (n === 1) {
     return {
-      svgHeight: 68,
+      svgHeight: 64,
+      midY: 32,
       branches: [
         {
           key: "branch-0",
-          d: "M 0 34 L 96 34",
-          length: 98,
-          drawDelayMs: 220,
-          pulseDelayMs: 520,
+          d: `M 2 32 L ${w - 2} 32`,
+          ty: 32,
+          fadeDelayMs: 180,
+          pulseDelayMs: 420,
         },
       ],
     };
   }
 
-  const svgHeight = n * TARGET_CARD_HEIGHT + (n - 1) * TARGET_CARD_GAP;
+  const svgHeight = n * tileSize + (n - 1) * gap;
   const midY = svgHeight / 2;
+  const c1x = Number((w * 0.45).toFixed(1));
+  const c2x = Number((w * 0.54).toFixed(1));
   const branches: TopologyBranch[] = [];
   for (let i = 0; i < n; i++) {
-    const ty = i * (TARGET_CARD_HEIGHT + TARGET_CARD_GAP) + TARGET_CARD_HEIGHT / 2;
+    const ty = i * (tileSize + gap) + tileSize / 2;
     const isStraight = Math.abs(ty - midY) < 0.5;
-    const d = isStraight ? `M 0 ${midY} L 96 ${ty}` : `M 0 ${midY} C 44 ${midY}, 48 ${ty}, 96 ${ty}`;
-    const length = isStraight ? 98 : Math.ceil(Math.hypot(96, ty - midY) + 32);
+    const d = isStraight
+      ? `M 2 ${midY} L ${w - 2} ${ty}`
+      : `M 2 ${midY} C ${c1x} ${midY}, ${c2x} ${ty}, ${w - 2} ${ty}`;
     branches.push({
       key: `branch-${i}`,
       d,
-      length,
-      drawDelayMs: 220 + i * 80,
-      pulseDelayMs: 520 + i * 120,
+      ty,
+      fadeDelayMs: 180 + i * 75,
+      pulseDelayMs: 420 + i * 120,
     });
   }
-  return { svgHeight, branches };
-}
-
-function resolveTargetDisplayLabel(
-  target: ReadyHeroTarget,
-  lang: LangCode,
-  builtinLabel: string,
-  mcpFallbackLabel: string,
-): string {
-  if (target.kind === "builtin") {
-    return builtinLabel;
-  }
-  if (target.id === "prompt") {
-    return mcpFallbackLabel;
-  }
-  const spec = CLIENT_SPECS_BY_ID.get(target.id as OnboardingMcpClientId);
-  if (spec) {
-    return lang === "zh" ? spec.labelZh : spec.labelEn;
-  }
-  return target.id;
+  return { svgHeight, midY, branches };
 }
 
 export interface OnboardingReadyHeroProps {
   targets: readonly ReadyHeroTarget[];
-  hubSubtitle: string;
-  builtinLabel: string;
-  mcpFallbackLabel: string;
-  lang: LangCode;
 }
 
-/** Step 3 full-width causal topology canvas linking Keystave's vault hub to connected Agent nodes. */
-export function OnboardingReadyHero({
-  targets,
-  hubSubtitle,
-  builtinLabel,
-  mcpFallbackLabel,
-  lang,
-}: OnboardingReadyHeroProps) {
+/** Step 3 full-width logo-only causal topology canvas with solid subtle-emerald links. */
+export function OnboardingReadyHero({ targets }: OnboardingReadyHeroProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const ksBgId = `${uid}-ks-bg`;
   const ksRimId = `${uid}-ks-rim`;
@@ -108,7 +85,26 @@ export function OnboardingReadyHero({
   const gridMaskId = `${uid}-grid-mask`;
   const pulseGradId = `${uid}-pulse-grad`;
 
-  const { svgHeight, branches } = computeTopologyGeometry(targets.length);
+  const busRef = useRef<HTMLDivElement | null>(null);
+  const [busWidth, setBusWidth] = useState(240);
+
+  useEffect(() => {
+    const el = busRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      const measured = Math.round(el.getBoundingClientRect().width);
+      if (measured > 40) {
+        setBusWidth(measured);
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const { svgHeight, midY, branches } = computeTopologyGeometry(targets.length, busWidth);
 
   return (
     <div
@@ -137,7 +133,7 @@ export function OnboardingReadyHero({
       <div className="ks-onb-ready-stage">
         <div className="ks-onb-ready-hub">
           <span className="ks-onb-ready-brand-tile">
-            <svg className="ks-onb-ready-brand-svg" width="44" height="44" viewBox="36 36 440 440" fill="none">
+            <svg className="ks-onb-ready-brand-svg" width="50" height="50" viewBox="36 36 440 440" fill="none">
               <defs>
                 <linearGradient id={ksBgId} x1="256" y1="50" x2="256" y2="462" gradientUnits="userSpaceOnUse">
                   <stop offset="0%" stopColor="#272623" />
@@ -161,94 +157,76 @@ export function OnboardingReadyHero({
               </g>
             </svg>
           </span>
-
-          <div className="ks-onb-ready-hub-meta">
-            <span className="ks-onb-ready-hub-title">Keystave</span>
-            <span className="ks-onb-ready-hub-sub">{hubSubtitle}</span>
-          </div>
         </div>
 
-        <div className="ks-onb-ready-bus">
+        <div className="ks-onb-ready-bus" ref={busRef}>
           <svg
             className="ks-onb-ready-bus-svg"
             width="100%"
             height={svgHeight}
-            viewBox={`0 0 96 ${svgHeight}`}
-            preserveAspectRatio="none"
+            viewBox={`0 0 ${busWidth} ${svgHeight}`}
             fill="none"
           >
             <defs>
-              <linearGradient id={pulseGradId} x1="0" y1="0" x2="96" y2="0" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#34d399" stopOpacity="0.35" />
+              <linearGradient id={pulseGradId} x1="0" y1="0" x2={busWidth} y2="0" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#10b981" stopOpacity="0.2" />
                 <stop offset="55%" stopColor="#6ee7b7" stopOpacity="0.95" />
-                <stop offset="100%" stopColor="#10b981" stopOpacity="0.85" />
+                <stop offset="100%" stopColor="#34d399" stopOpacity="0.85" />
               </linearGradient>
             </defs>
             {branches.map((branch) => (
               <g key={branch.key}>
                 <path
-                  d={branch.d}
-                  stroke="rgba(255, 255, 255, 0.1)"
-                  strokeWidth="1.15"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <path
                   className="ks-onb-ready-branch"
                   d={branch.d}
-                  stroke="rgba(52, 211, 153, 0.44)"
+                  stroke="rgba(52, 211, 153, 0.3)"
                   strokeWidth="1.25"
-                  vectorEffect="non-scaling-stroke"
-                  style={
-                    {
-                      "--ks-branch-len": String(branch.length),
-                      "--ks-branch-delay": `${branch.drawDelayMs}ms`,
-                    } as CSSProperties
-                  }
+                  strokeLinecap="round"
+                  style={{ "--ks-branch-delay": `${branch.fadeDelayMs}ms` } as CSSProperties}
                 />
                 <path
                   className="ks-onb-ready-pulse"
                   d={branch.d}
+                  pathLength={100}
                   stroke={`url(#${pulseGradId})`}
-                  strokeWidth="2"
+                  strokeWidth="1.9"
                   strokeLinecap="round"
-                  vectorEffect="non-scaling-stroke"
-                  style={
-                    {
-                      "--ks-branch-len": String(branch.length),
-                      "--ks-pulse-delay": `${branch.pulseDelayMs}ms`,
-                    } as CSSProperties
-                  }
+                  style={{ "--ks-pulse-delay": `${branch.pulseDelayMs}ms` } as CSSProperties}
+                />
+                <circle
+                  className="ks-onb-ready-port"
+                  cx={busWidth - 2}
+                  cy={branch.ty}
+                  r="2.1"
+                  fill="rgba(52, 211, 153, 0.55)"
                 />
               </g>
             ))}
+            <circle
+              className="ks-onb-ready-port"
+              cx="2"
+              cy={midY}
+              r="2.1"
+              fill="rgba(52, 211, 153, 0.55)"
+            />
           </svg>
         </div>
 
         <div className="ks-onb-ready-targets" data-target-count={targets.length}>
-          {targets.map((target, idx) => {
-            const label = resolveTargetDisplayLabel(target, lang, builtinLabel, mcpFallbackLabel);
-            return (
-              <div
-                key={`${target.kind}-${target.id}`}
-                className="ks-onb-ready-target-node"
-                data-ready-target={target.id}
-                style={{ "--ks-node-delay": `${340 + idx * 120}ms` } as CSSProperties}
-              >
-                <span className="ks-onb-ready-target-lead">
-                  {target.kind === "builtin" ? (
-                    <Icon name="robot" className="ks-onb-ready-builtin-icon" />
-                  ) : (
-                    <AgentBrandLogo clientId={target.id} className="ks-onb-ready-brand-logo" />
-                  )}
-                  <span className="ks-onb-ready-target-label">{label}</span>
-                </span>
-                <span
-                  className="ks-onb-ready-status-dot"
-                  style={{ "--ks-dot-delay": `${780 + idx * 140}ms` } as CSSProperties}
-                />
-              </div>
-            );
-          })}
+          {targets.map((target, idx) => (
+            <div
+              key={`${target.kind}-${target.id}`}
+              className="ks-onb-ready-target-tile"
+              data-ready-target={target.id}
+              style={{ "--ks-node-delay": `${280 + idx * 110}ms` } as CSSProperties}
+            >
+              {target.kind === "builtin" ? (
+                <Icon name="robot" className="ks-onb-ready-builtin-icon" />
+              ) : (
+                <AgentBrandLogo clientId={target.id} className="ks-onb-ready-brand-logo" />
+              )}
+            </div>
+          ))}
         </div>
       </div>
     </div>

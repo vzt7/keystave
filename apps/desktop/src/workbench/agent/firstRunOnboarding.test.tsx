@@ -966,20 +966,20 @@ test("Step 3 ready hero renders full-width causal topology canvas with genuinely
   const hero = document.querySelector<HTMLElement>(
     '.ks-onb-ready-hero[data-ready-hero="causal-topology-canvas"]',
   )!;
+  expect((hero.textContent ?? "").trim()).toBe("");
   expect(hero.querySelectorAll(".ks-onb-ready-brand-tile svg").length).toBe(1);
-  expect(hero.querySelector(".ks-onb-ready-hub-sub")?.textContent).toBe("本地知识图谱");
   expect(hero.querySelectorAll(".ks-onb-ready-grid pattern[id]").length).toBe(1);
-  expect(hero.querySelectorAll(".ks-onb-ready-branch").length).toBe(2);
+  const branches = [...hero.querySelectorAll<SVGPathElement>(".ks-onb-ready-branch")];
+  expect(branches.length).toBe(2);
+  for (const branch of branches) {
+    expect(branch.getAttribute("stroke-dasharray")).toBeNull();
+    expect(branch.getAttribute("stroke")).toContain("52, 211, 153");
+  }
   expect(hero.querySelectorAll(".ks-onb-ready-pulse").length).toBe(2);
-  expect(hero.querySelectorAll(".ks-onb-ready-status-dot").length).toBe(2);
   const targets = [...hero.querySelectorAll<HTMLElement>("[data-ready-target]")].map((el) =>
     el.getAttribute("data-ready-target"),
   );
   expect(targets).toEqual(["codex", "antigravity"]);
-  const targetLabels = [...hero.querySelectorAll<HTMLElement>(".ks-onb-ready-target-label")].map(
-    (el) => el.textContent,
-  );
-  expect(targetLabels).toEqual(["Codex", "Antigravity"]);
 
   const summaryText = byId("onboarding-summary-list").textContent ?? "";
   expect(summaryText).toContain("已检测到接入 Codex、Antigravity（允许写入）");

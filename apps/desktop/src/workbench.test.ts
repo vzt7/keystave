@@ -13474,6 +13474,19 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   assert.ok(settingsModeLibTsx.includes('className="ks-mode-lib-collapse"'));
   assert.ok(settingsPluginsTsx.includes('className="ks-plugin-slots-details"'));
 
+  const settingsCardRule = modalsCss.match(/\.ks-settings-card\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(
+    settingsCardRule.includes("clamp(") && settingsCardRule.includes("width:") && settingsCardRule.includes("height:"),
+    ".ks-settings-card uses fluid clamp() width and height for large screens",
+  );
+  const settingsRailRule = settingsCss.match(/\.ks-settings-rail\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(settingsRailRule.includes("clamp("), ".ks-settings-rail scales fluidly across screen widths");
+  const modeLibGridRule = settingsCss.match(/\.ks-mode-lib-grid\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.ok(
+    modeLibGridRule.includes("repeat(auto-fill, minmax(210px, 1fr))"),
+    ".ks-mode-lib-grid adapts column count across screen widths",
+  );
+
   const settingsRow = modalsCss.match(/\.ks-settings-row\s*\{([^}]+)\}/)?.[1] ?? "";
   assert.ok(!settingsRow.includes("border-bottom"), ".ks-settings-row drops bottom divider lines");
   const settingsGroupPlus = settingsCss.match(/\.ks-settings-group \+ \.ks-settings-group\s*\{([^}]+)\}/)?.[1] ?? "";

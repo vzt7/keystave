@@ -85,9 +85,9 @@
     transform: translateY(0) scale(1);
   }
   .ks-settings-card {
-    width: min(780px, 92vw);
-    height: min(620px, 84vh);
-    max-height: 84vh;
+    width: min(92vw, clamp(780px, 52vw, 1060px));
+    height: min(86vh, clamp(620px, 74vh, 860px));
+    max-height: 86vh;
     padding: 0;
     overflow: hidden;
     gap: 0;
@@ -215,7 +215,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 7.5px 10px;
+    padding: clamp(7.5px, 0.9vh, 10px) 10px;
     margin: 0 -10px;
     border-radius: 8px;
     background: transparent;

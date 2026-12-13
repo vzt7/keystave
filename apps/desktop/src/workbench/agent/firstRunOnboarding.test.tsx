@@ -840,6 +840,10 @@ test("all 15 agent brand logos render valid SVG geometry without Cherry Studio o
     expect(svg, `missing SVG for ${client.id}`).not.toBeNull();
     expect(svg!.querySelectorAll("path").length, `expected path geometry for ${client.id}`).toBeGreaterThan(0);
   }
+  const promptSvg = tabsRoot.querySelector('[data-agent-brand-logo="prompt"] svg')!;
+  expect(promptSvg.querySelector("rect")).toBeNull();
+  expect(promptSvg.querySelectorAll("path").length).toBe(3);
+  expect(promptSvg.querySelectorAll("linearGradient[id]").length).toBe(2);
 
   // Step 1 chips, Step 2 tabs, and Step 3 ready hero mount simultaneously; gradient/mask/filter IDs must never collide.
   // Installed-only tools (without `configured: true`) keep Step 3 on the single `prompt` fallback tile.

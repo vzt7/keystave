@@ -240,27 +240,56 @@ function renderBrandSvg(clientId: string, uid: string): JSX.Element {
         </svg>
       );
     case "prompt":
-    default:
+    default: {
+      const inkGradId = `ks-logo-prompt-ink-${uid}`;
+      const sparkGradId = `ks-logo-prompt-spark-${uid}`;
       return (
         <svg viewBox="0 0 24 24" fill="none">
-          <rect
-            x="2.75"
-            y="4"
-            width="18.5"
-            height="16"
-            rx="4.2"
-            stroke="#94A3B8"
-            strokeWidth="1.7"
-          />
+          <defs>
+            <linearGradient
+              id={inkGradId}
+              x1="3.5"
+              y1="6.5"
+              x2="9.75"
+              y2="20"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0" stopColor="#FAF9F5" />
+              <stop offset="1" stopColor="#DDDAD0" />
+            </linearGradient>
+            <linearGradient
+              id={sparkGradId}
+              x1="12.75"
+              y1="4.25"
+              x2="20.75"
+              y2="12.25"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0" stopColor="#FDE68A" />
+              <stop offset="0.52" stopColor="#F59E0B" />
+              <stop offset="1" stopColor="#D97706" />
+            </linearGradient>
+          </defs>
           <path
-            d="m7.5 9.5 3.1 2.5-3.1 2.5M12.5 14.5h4"
-            stroke="#F59E0B"
-            strokeWidth="1.8"
+            d="M3.5 7 9.75 13.25 3.5 19.5"
+            stroke={`url(#${inkGradId})`}
+            strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+          <path
+            d="M11.75 19.5h8.5"
+            stroke="#B7B3A9"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+          <path
+            fill={`url(#${sparkGradId})`}
+            d="M16.75 3.25C16.75 6.9 18.1 8.25 21.75 8.25 18.1 8.25 16.75 9.6 16.75 13.25 16.75 9.6 15.4 8.25 11.75 8.25 15.4 8.25 16.75 6.9 16.75 3.25Z"
+          />
         </svg>
       );
+    }
   }
 }
 

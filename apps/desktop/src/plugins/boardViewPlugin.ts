@@ -1838,6 +1838,27 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       resetBtn.setAttribute("data-board-empty-action", "reset-filters");
       resetBtn.textContent = lang === "zh" ? "重置筛选" : "Reset Filters";
       btns.push(resetBtn);
+    } else if (state.scope === "file" && projectIndex.allCards.length > 0) {
+      emptyTitleEl.textContent =
+        lang === "zh" ? "当前聚焦文档下暂无可展示节点" : "No nodes in the focused document";
+      emptyDescEl.textContent =
+        lang === "zh"
+          ? "可以在此文档新建节点，或切换回「全部文档」查看项目其他内容。"
+          : "Create a node in this document, or switch back to All Docs to view the full project.";
+      if (api.setScope) {
+        const showAllBtn = createEl("button", "ks-board-empty-btn primary");
+        (showAllBtn as HTMLButtonElement).type = "button";
+        showAllBtn.setAttribute("data-board-empty-action", "show-all-docs");
+        showAllBtn.textContent = lang === "zh" ? "查看全部文档" : "Show All Docs";
+        btns.push(showAllBtn);
+      }
+      if (projectIndex.hasCases && api.openNodeInspector) {
+        const createBtn = createEl("button", "ks-board-empty-btn");
+        (createBtn as HTMLButtonElement).type = "button";
+        createBtn.setAttribute("data-board-empty-action", "create-node");
+        createBtn.textContent = lang === "zh" ? "新建节点" : "New Node";
+        btns.push(createBtn);
+      }
     } else if (projectIndex.sourceFileCount > 0 && projectIndex.allCards.length === 0) {
       emptyTitleEl.textContent =
         lang === "zh"
@@ -2412,18 +2433,26 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       searchInputEl.value = "";
       sliceProjection = null;
       renderWindow();
+    } else if (act === "show-all-docs") {
+      api.setScope?.("project");
     } else if (act === "open-docs") {
       api.openSidebarDocs?.();
     } else if (act === "open-chat") {
       api.openAgentStage?.();
     } else if (act === "create-node") {
       const snap = api.getSnapshot();
+      const curState = api.getState();
+      const activeRel = curState.activeCanvasDocRelPath ?? curState.activeFilePath ?? "";
+      const activeCase = snap?.vault_files?.find(
+        (f) => f.kind === "case" && f.rel_path === activeRel,
+      )?.id;
       const firstCase = snap?.vault_files?.find((f) => f.kind === "case")?.id;
-      if (firstCase) {
+      const targetCase = activeCase || firstCase;
+      if (targetCase) {
         api.openNodeInspector?.({
           mode: "create",
-          caseId: firstCase,
-          branchId: api.getState().branchId || "main",
+          caseId: targetCase,
+          branchId: curState.branchId || "main",
         });
       }
     }
@@ -2810,21 +2839,25 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (addBtn) {
       ev.stopPropagation();
       const colEl = addBtn.closest?.(".ks-board-col") as HTMLElement | null;
+      if (colEl?.getAttribute("data-selectable") === "false") return;
       const colId = colEl?.getAttribute("data-col-id") ?? "";
-      const proj = ensureSliceProjection(api.getState());
+      const curState = api.getState();
+      const proj = ensureSliceProjection(curState);
       const col = proj.columns.find((c) => c.id === colId);
       const snap = api.getSnapshot();
+      const activeRel = curState.activeCanvasDocRelPath ?? curState.activeFilePath ?? "";
       const activeDocCase =
-        snap?.active_file_path?.startsWith("cases/")
-          ? snap.active_file_path.replace(/^cases\//, "").replace(/\.md$/, "")
-          : "";
+        snap?.vault_files?.find((f) => f.kind === "case" && f.rel_path === activeRel)?.id ??
+        (activeRel.startsWith("cases/")
+          ? activeRel.replace(/^cases\//, "").replace(/\.md$/, "")
+          : "");
       const firstCase = snap?.vault_files?.find((f) => f.kind === "case")?.id ?? "";
       const caseId = col?.createDefaultCaseId || activeDocCase || firstCase;
       if (caseId) {
         api.openNodeInspector?.({
           mode: "create",
           caseId,
-          branchId: api.getState().branchId || "main",
+          branchId: curState.branchId || "main",
           defaultKind: col?.createDefaultKind,
           defaultMaturity: col?.createDefaultMaturity,
         });
@@ -2837,6 +2870,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (jumpPill) {
       ev.stopPropagation();
       const colEl = jumpPill.closest?.(".ks-board-col") as HTMLElement | null;
+      if (colEl?.getAttribute("data-selectable") === "false") return;
       const colId = colEl?.getAttribute("data-col-id") ?? "";
       const targetStatus = jumpPill.getAttribute("data-jump-status");
       const proj = ensureSliceProjection(api.getState());
@@ -2845,8 +2879,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       if (col && colIdx !== undefined && targetStatus) {
         const matches: { rowIdx: number; card: BoardVisibleCard }[] = [];
         for (let r = 0; r < col.cards.length; r++) {
-          if (col.cards[r].effectiveStatus === targetStatus) {
-            matches.push({ rowIdx: r, card: col.cards[r] });
+          const card = col.cards[r]!;
+          if (
+            card.effectiveStatus === targetStatus &&
+            api.evaluateDocScope(card.node.case_id, card.docRelPath).isSelectable
+          ) {
+            matches.push({ rowIdx: r, card });
           }
         }
         if (matches.length > 0) {
@@ -2856,9 +2894,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           statusCycleCursorByCol.set(cursorKey, nextCursor);
           scrollLocationIntoView(colIdx, hit.rowIdx);
           triggerPulse(hit.card.cleanId, hit.card.key);
-          if (api.evaluateDocScope(hit.card.node.case_id, hit.card.docRelPath).isSelectable) {
-            api.select([hit.card.cleanId], { pinDetail: false });
-          }
+          api.select([hit.card.cleanId], { pinDetail: false });
         }
       }
       return;
@@ -2869,6 +2905,17 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (colHead) {
       const relPath = colHead.dataset.docRelPath;
       if (relPath) void api.openDocument(relPath);
+      return;
+    }
+
+    // Guard interactive sub-elements inside a non-selectable card/column
+    const ancestorCard = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
+    const ancestorCol = ancestorCard?.closest?.(".ks-board-col") as HTMLElement | null;
+    if (
+      ancestorCard &&
+      (ancestorCol?.getAttribute("data-selectable") === "false" ||
+        ancestorCard.getAttribute("data-selectable") === "false")
+    ) {
       return;
     }
 

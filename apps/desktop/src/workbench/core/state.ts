@@ -159,6 +159,8 @@ export class WorkbenchState {
   dimensionMorphFrame: { planNodePositions: DimensionMorphPlan["planNodePositions"]; mix: number } | null =
     null;
   canvasScope: CanvasDocScopeMode = "project";
+  /** Last active non-source canvas doc (`cases/` or `principles/`) so opening `sources/` preserves `"file"` scope anchor. */
+  lastActiveCanvasDocRelPath: string | null = null;
 
   bottomDockOpenState: BottomDockOpenState = {
     hoverOpen: false,
@@ -289,6 +291,7 @@ export class WorkbenchState {
     lineNumber: number;
     branchId: string;
     originViewId?: string;
+    canvasScope?: CanvasDocScopeMode;
     panX: number;
     panY: number;
     zoom: number;

@@ -192,3 +192,21 @@ test("the canvas context block lists active and available canvas views", () => {
   );
   assert.equal(safe.match(/<\/keystave_context>/g)?.length, 1);
 });
+
+test("the canvas context block reports canvas_scope and focused canvas document", () => {
+  const fileBlock = describeCanvasContext(
+    canvas({
+      canvas_scope: "file",
+      focused_canvas_doc: "cases/q3-arch.md",
+    }),
+  );
+  assert.match(fileBlock, /Scope: current document \(cases\/q3-arch\.md\)/);
+
+  const projBlock = describeCanvasContext(
+    canvas({
+      canvas_scope: "project",
+      focused_canvas_doc: "cases/q3-arch.md",
+    }),
+  );
+  assert.match(projBlock, /Scope: all documents/);
+});

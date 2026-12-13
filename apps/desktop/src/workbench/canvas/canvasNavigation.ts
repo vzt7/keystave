@@ -18,6 +18,7 @@ import { jumpToEditorLine } from "../editor/editorCore.ts";
 import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
 import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
+import { restoreCanvasScopeMode } from "./scopeSync.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
 
 const LEGACY_JUMP_BADGE_RE = /^「(.+)」\s*(?:·\s*#[A-Za-z0-9._:-]+|\(#[A-Za-z0-9._:-]+\))$/;
@@ -86,6 +87,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
     topForView.panX = wb.targetPanX;
     topForView.panY = wb.targetPanY;
     topForView.zoom = wb.targetZoom;
+    topForView.canvasScope = wb.canvasScope;
     renderJumpReturnBar();
     return;
   }
@@ -97,6 +99,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
     lineNumber: snapNode?.line_number ?? 1,
     branchId: wb.SNAP?.active_branch_id || "main",
     originViewId,
+    canvasScope: wb.canvasScope,
     panX: wb.targetPanX,
     panY: wb.targetPanY,
     zoom: wb.targetZoom,
@@ -131,6 +134,9 @@ export async function popJumpReturnPoint() {
   if (entry.fileRelPath && wb.SNAP && entry.fileRelPath !== wb.SNAP.active_file_path) {
     await callIpc("open_markdown_file", { rel_path: entry.fileRelPath });
   }
+  if (entry.canvasScope && entry.canvasScope !== wb.canvasScope) {
+    restoreCanvasScopeMode(entry.canvasScope);
+  }
   if (entry.nodeId) {
     setSingleCanvasNodeSelection(entry.nodeId, false);
     jumpToEditorLine(entry.lineNumber, entry.nodeId, false);
@@ -139,7 +145,7 @@ export async function popJumpReturnPoint() {
     if (entry.nodeId) {
       revealOnCanvas({ kind: "node", nodeId: entry.nodeId, branchId: entry.branchId });
     } else if (entry.caseId) {
-      revealOnCanvas({ kind: "territory", caseId: entry.caseId });
+      revealOnCanvas({ kind: "territory", caseId: entry.caseId, widenScope: false });
     }
   }
   hooks.syncCanvasViewState();

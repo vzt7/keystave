@@ -1,6 +1,8 @@
 // Nested `sources/` Explorer view model, context menu actions, inline creation/rename, OS Trash, and 3-way DnD.
 import { Icons } from "../../icons.ts";
 import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvas/canvasNavigation.ts";
+import { pruneOutOfScopeCanvasSelection } from "../canvas/selection.ts";
+import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import {
   escapeHtml,
@@ -527,11 +529,14 @@ export function openExplorerDocument(relPath: string, caseId: string, kind: stri
   if (relPath) {
     setOptimisticActiveFilePath(relPath);
     wb.sourceReturnBreadcrumb = null;
+    if (kind !== "source" && !relPath.startsWith("sources/")) {
+      wb.lastActiveCanvasDocRelPath = relPath;
+    }
     void callIpc("open_markdown_file", { rel_path: relPath });
     expandRightDrawer(kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {});
   }
   if (caseId && kind !== "source") {
-    revealOnCanvas({ kind: "territory", caseId });
+    revealOnCanvas({ kind: "territory", caseId, widenScope: false });
   }
 }
 
@@ -600,16 +605,25 @@ export function openExplorerDocumentContextMenu(
         label: t("tree.ctxFocusOnlyDoc"),
         onSelect: async () => {
           wb.canvasScope = "file";
+          wb.lastActiveCanvasDocRelPath = relPath;
           wb.hoveredNodeId = null;
           wb.hoveredTerritoryId = null;
+          wb.hoveredTerritoryHeaderId = null;
+          wb.hoveredEdgeBundleKey = null;
           wb.sourceReturnBreadcrumb = null;
           if (wb.SNAP?.active_file_path !== relPath) {
             setOptimisticActiveFilePath(relPath);
             await callIpc("open_markdown_file", { rel_path: relPath });
           }
+          pruneOutOfScopeCanvasSelection();
+          saveCanvasViewportStateToStorage();
           hooks.syncWorkspaceUi();
           const caseId = wb.SNAP?.vault_files.find((f) => f.rel_path === relPath)?.id;
-          revealOnCanvas(caseId ? { kind: "territory", caseId } : { kind: "fit", resetOrbit: false });
+          revealOnCanvas(
+            caseId
+              ? { kind: "territory", caseId, widenScope: false }
+              : { kind: "fit", resetOrbit: false },
+          );
           showToast(t("canvas.currentDoc"), "SCOPE");
         },
       },

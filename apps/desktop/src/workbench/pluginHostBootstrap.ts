@@ -19,9 +19,11 @@ import { handleCanvasViewUnregistered, syncCanvasViewsWithHost } from "./canvasV
 import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
+import { widenCanvasScopeToProject } from "./canvas/scopeSync.ts";
 import { syncCanvasSelectionState } from "./canvas/selection.ts";
 import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
+import { evaluateCurrentCanvasDocScope } from "./core/canvasScope.ts";
 import { cleanNodeIdOf, showToast } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
 import { hudStore } from "./core/hudStore.ts";
@@ -224,7 +226,18 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
     },
     setSpotlight: (nodeIds) => {
-      wb.pluginSpotlightSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
+      const cleanSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
+      wb.pluginSpotlightSet = cleanSet;
+      if (cleanSet && cleanSet.size > 0 && wb.canvasScope === "file" && wb.SNAP?.scene?.nodes) {
+        const hasCrossDocHit = wb.SNAP.scene.nodes.some(
+          (n) =>
+            cleanSet.has(cleanNodeIdOf(n.node_id)) &&
+            !evaluateCurrentCanvasDocScope(n.case_id, undefined, wb.SNAP!, "file").isSelectable,
+        );
+        if (hasCrossDocHit) {
+          widenCanvasScopeToProject({ notifyView: false });
+        }
+      }
       wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
       hooks.syncCanvasViewState();
     },

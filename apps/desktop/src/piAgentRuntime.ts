@@ -96,6 +96,8 @@ export interface PiRuntimeVaultContext {
   pinned_node_ids: string[];
   active_view?: string;
   available_views?: string[];
+  canvas_scope?: "project" | "file";
+  focused_canvas_doc?: string | null;
   nodes: PiRuntimeNodeSummary[];
   edges: PiRuntimeEdgeSummary[];
 }

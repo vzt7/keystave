@@ -656,7 +656,11 @@ export function projectBoardColumns(params: ProjectBoardColumnsParams): BoardSli
     params;
   const trimmedSearch = searchQuery.trim().toLowerCase();
   const modeId = typeof modeSchema === "string" ? modeSchema : (modeSchema?.id ?? "");
-  const sliceKey = `${structuralVersion}|${state.branchId}|${state.showAllWhatIfBranches ? 1 : 0}|${state.scrubberTimestamp ?? ""}|${groupBy}|${quickFilter}|${trimmedSearch}|${sortBy}|${state.lang}|${modeId}`;
+  const scopeKey =
+    state.scope === "file"
+      ? `file:${state.activeCanvasDocRelPath ?? state.activeFilePath ?? ""}`
+      : "project";
+  const sliceKey = `${structuralVersion}|${scopeKey}|${state.branchId}|${state.showAllWhatIfBranches ? 1 : 0}|${state.scrubberTimestamp ?? ""}|${groupBy}|${quickFilter}|${trimmedSearch}|${sortBy}|${state.lang}|${modeId}`;
 
   const scrubberDay = normalizeIsoDate(state.scrubberTimestamp);
   const searchTokens = trimmedSearch ? trimmedSearch.split(/\s+/).filter(Boolean) : [];
@@ -693,6 +697,12 @@ export function projectBoardColumns(params: ProjectBoardColumnsParams): BoardSli
   for (let i = 0; i < index.allCards.length; i++) {
     const card = index.allCards[i];
     if (!api.isNodeVisibleInActiveBranch(card.node) || !api.isNodeKnownAtCurrentTime(card.node)) {
+      continue;
+    }
+    if (
+      state.scope === "file" &&
+      !api.evaluateDocScope(card.node.case_id, card.docRelPath).isSelectable
+    ) {
       continue;
     }
     const effectiveStatus = api.getNodeStatusAtCurrentTime(card.node);

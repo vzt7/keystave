@@ -468,34 +468,51 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     wb.pluginSpotlightSet = null;
     notifyCanvasViewHostChange();
 
-    // 4. File scope dims non-active columns
+    // 4. File scope filters the board to only the active document's column & counts (Option A)
     wb.canvasScope = "file";
     notifyCanvasViewHostChange();
-    assert.equal(cols[0].getAttribute("data-dimmed"), "false");
-    assert.equal(cols[1].getAttribute("data-dimmed"), "true");
-    assert.equal(cols[2].getAttribute("data-dimmed"), "true");
+    const scopedCols = Array.from(viewport.querySelectorAll(".ks-board-col")) as HTMLElement[];
+    assert.deepEqual(
+      scopedCols.map((c) => c.dataset.caseId),
+      ["case-1"],
+      "file scope keeps only the active document column in Kanban",
+    );
+    const scopedAllCount = hostEl.querySelector('[data-board-filter="all"] .ks-board-filter-count')?.textContent;
+    assert.equal(scopedAllCount, "3", "quick-filter total counts only the active document's cards");
     wb.canvasScope = "project";
     notifyCanvasViewHostChange();
+    const restoredCols = Array.from(viewport.querySelectorAll(".ks-board-col")) as HTMLElement[];
+    assert.equal(restoredCols.length, 3, "returning to project scope restores all document columns");
 
     // 5. Highlighted entity marks matching cards and chips
     wb.SNAP!.highlighted_entity = "Bob";
     notifyCanvasViewHostChange();
-    assert.equal(d1El.getAttribute("data-entity-match"), "true");
-    assert.equal(col1Cards[0].getAttribute("data-entity-dim"), "true");
+    const refreshedCol1Cards = Array.from(
+      (viewport.querySelector('.ks-board-col[data-case-id="case-1"]') as HTMLElement).querySelectorAll(
+        ".ks-board-card",
+      ),
+    ) as HTMLElement[];
+    const refreshedD1El = refreshedCol1Cards[2]!;
+    assert.equal(refreshedD1El.getAttribute("data-entity-match"), "true");
+    assert.equal(refreshedCol1Cards[0]!.getAttribute("data-entity-dim"), "true");
     wb.SNAP!.highlighted_entity = null;
     notifyCanvasViewHostChange();
 
     // 6. Time slice scrubber hides future nodes and restores pre-invalidation status
     wb.pendingScrubberTimestamp = "2026-06-08";
     notifyCanvasViewHostChange();
-    const sliceCol1Cards = Array.from(cols[0].querySelectorAll(".ks-board-card")) as HTMLElement[];
+    const sliceCol1Cards = Array.from(
+      (viewport.querySelector('.ks-board-col[data-case-id="case-1"]') as HTMLElement).querySelectorAll(
+        ".ks-board-card",
+      ),
+    ) as HTMLElement[];
     assert.deepEqual(
       sliceCol1Cards.map((c) => c.dataset.nodeId),
       ["f1", "n1"],
       "d1 recorded 2026-06-10 is hidden at 2026-06-08",
     );
     assert.equal(
-      sliceCol1Cards[1].dataset.status,
+      sliceCol1Cards[1]!.dataset.status,
       "active",
       "n1 invalidated 2026-06-12 renders as active at 2026-06-08",
     );
@@ -505,7 +522,11 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     // 7. Switching to what-if branch reveals counterfactual card
     wb.SNAP!.active_branch_id = "what-if/alt";
     notifyCanvasViewHostChange();
-    const wiCol1Cards = Array.from(cols[0].querySelectorAll(".ks-board-card")) as HTMLElement[];
+    const wiCol1Cards = Array.from(
+      (viewport.querySelector('.ks-board-col[data-case-id="case-1"]') as HTMLElement).querySelectorAll(
+        ".ks-board-card",
+      ),
+    ) as HTMLElement[];
     assert.deepEqual(
       wiCol1Cards.map((c) => c.dataset.nodeId),
       ["f1", "n1", "d1", "w1"],
@@ -915,25 +936,21 @@ test("ext.board-view file scope blocks unselectable cards and lets modifier shor
     );
     const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
     const case1Col = viewport.querySelector('.ks-board-col[data-case-id="case-1"]') as HTMLElement;
-    const case2Col = viewport.querySelector('.ks-board-col[data-case-id="case-2"]') as HTMLElement;
+    const case2Col = viewport.querySelector('.ks-board-col[data-case-id="case-2"]') as HTMLElement | null;
+    assert.ok(case1Col, "active document column renders in file scope");
     assert.equal(case1Col.getAttribute("data-selectable"), "true");
-    assert.equal(case2Col.getAttribute("data-selectable"), "false");
+    assert.equal(case2Col, null, "non-active document columns are filtered out of Kanban in file scope");
+    assert.equal(
+      hostEl.querySelector('[data-board-filter="all"] .ks-board-filter-count')?.textContent,
+      "4",
+      "file-scope quick-filter counts only case-1's 4 cards (excluding case-2 and principles)",
+    );
 
-    const f2Card = case2Col.querySelector('.ks-board-card[data-node-id="f2"]') as HTMLElement;
-    f2Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
-    assert.deepEqual(selectedSpy, ["f1"], "clicking a dimmed non-active card must not change selection");
-    f2Card.dispatchEvent(new (win as any).MouseEvent("dblclick", { bubbles: true }));
-    assert.deepEqual(openedNodes, [], "double-clicking a dimmed card must not open node");
+    const case1Head = case1Col.querySelector(".ks-board-col-head") as HTMLElement;
+    case1Head.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.deepEqual(openedDocs, ["cases/case-1.md"], "active column header remains clickable in file scope");
 
-    hoveredSpy = "f1";
-    f2Card.dispatchEvent(new (win as any).MouseEvent("mouseover", { bubbles: true }));
-    assert.equal(hoveredSpy, null, "hovering a dimmed non-active card clears active hover instead of hovering it");
-
-    const case2Head = case2Col.querySelector(".ks-board-col-head") as HTMLElement;
-    case2Head.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
-    assert.deepEqual(openedDocs, ["cases/case-2.md"], "column header remains clickable in file scope");
-
-    // ArrowRight/ArrowLeft skip unselectable columns instead of entering case-2
+    // ArrowRight stays on case-1 since no other columns are shown in file scope
     viewport.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
     assert.deepEqual(selectedSpy, ["f1"]);
 

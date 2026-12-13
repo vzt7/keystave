@@ -128,7 +128,7 @@ export function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
     const target = rawTarget?.closest<HTMLElement>(itemSelector);
     if (target && menuEl.contains(target)) {
       glideMenuHoverPillToItem(menuEl, target);
-    } else if (rawTarget?.closest(".ks-droplist-angle-section")) {
+    } else if (rawTarget?.closest(".ks-droplist-angle-section, .ks-scope-docs-section")) {
       glideMenuHoverPillToItem(menuEl, null);
     }
   };

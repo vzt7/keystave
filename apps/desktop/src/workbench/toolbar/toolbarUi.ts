@@ -6,7 +6,9 @@ import {
   listCanvasThemes,
 } from "../canvas/theme/themeRegistry.ts";
 import type { CanvasThemeManifest } from "../canvas/theme/themeTypes.ts";
-import { t } from "../core/i18n.ts";
+import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
+import { filterScopeSwitcherDocs } from "../core/hudModels.ts";
+import { t, tf } from "../core/i18n.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import {
   isBuiltinLayoutAlgo,
@@ -66,6 +68,250 @@ function resolveCanvasThemeLabel(theme: CanvasThemeManifest): string {
 
 let renderedCustomThemeRowsKey = "";
 let renderedPluginViewRowsKey = "";
+let renderedScopeDocRowsKey = "";
+let scopeDocSearchQuery = "";
+
+export function getScopeDocSearchQuery(): string {
+  return scopeDocSearchQuery;
+}
+
+export function setScopeDocSearchQuery(nextQuery: string): void {
+  const clean = nextQuery ?? "";
+  if (scopeDocSearchQuery === clean) return;
+  scopeDocSearchQuery = clean;
+  syncUnifiedToolbarDropdownUi();
+}
+
+export function resetScopeDocSearchQuery(): void {
+  if (!scopeDocSearchQuery) return;
+  scopeDocSearchQuery = "";
+  if (typeof document !== "undefined") {
+    const inputEl = document.getElementById("scope-doc-search-input") as HTMLInputElement | null;
+    if (inputEl && inputEl.value !== "") {
+      inputEl.value = "";
+    }
+  }
+  syncUnifiedToolbarDropdownUi();
+}
+
+interface ScopeDocsSectionParts {
+  headerTitleEl: HTMLElement;
+  headerCountEl: HTMLElement;
+  searchWrapEl: HTMLElement;
+  searchInputEl: HTMLInputElement;
+  searchClearBtn: HTMLButtonElement;
+  scrollEl: HTMLElement;
+}
+
+const scopeDocsSectionPartsMap = new WeakMap<HTMLElement, ScopeDocsSectionParts>();
+
+function ensureScopeDocsSectionParts(container: HTMLElement): ScopeDocsSectionParts {
+  const existing = scopeDocsSectionPartsMap.get(container);
+  if (existing) return existing;
+
+  container.replaceChildren();
+
+  const divider = document.createElement("div");
+  divider.className = "ks-droplist-divider";
+
+  const headerRow = document.createElement("div");
+  headerRow.className = "ks-scope-docs-header";
+  const headerTitleEl = document.createElement("span");
+  headerTitleEl.className = "ks-scope-docs-header-title";
+  const headerCountEl = document.createElement("span");
+  headerCountEl.className = "ks-scope-docs-header-count";
+  headerRow.append(headerTitleEl, headerCountEl);
+
+  const searchWrapEl = document.createElement("div");
+  searchWrapEl.className = "ks-scope-search-wrap";
+  searchWrapEl.hidden = true;
+
+  const searchIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  searchIcon.setAttribute("class", "ks-svg-icon ks-scope-search-icon");
+  searchIcon.setAttribute("width", "11.5");
+  searchIcon.setAttribute("height", "11.5");
+  searchIcon.setAttribute("viewBox", "0 0 24 24");
+  searchIcon.setAttribute("fill", "none");
+  searchIcon.setAttribute("stroke", "currentColor");
+  searchIcon.setAttribute("stroke-width", "1.8");
+  searchIcon.setAttribute("stroke-linecap", "round");
+  searchIcon.setAttribute("stroke-linejoin", "round");
+  searchIcon.setAttribute("aria-hidden", "true");
+  const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  circle.setAttribute("cx", "11");
+  circle.setAttribute("cy", "11");
+  circle.setAttribute("r", "7");
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  line.setAttribute("d", "m20 20-3.5-3.5");
+  searchIcon.append(circle, line);
+
+  const searchInputEl = document.createElement("input");
+  searchInputEl.id = "scope-doc-search-input";
+  searchInputEl.type = "text";
+  searchInputEl.className = "ks-scope-search-input";
+  searchInputEl.autocomplete = "off";
+  searchInputEl.spellcheck = false;
+
+  const searchClearBtn = document.createElement("button");
+  searchClearBtn.type = "button";
+  searchClearBtn.id = "scope-doc-search-clear";
+  searchClearBtn.className = "ks-scope-search-clear";
+  searchClearBtn.hidden = true;
+  const closeSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  closeSvg.setAttribute("class", "ks-svg-icon");
+  closeSvg.setAttribute("width", "10");
+  closeSvg.setAttribute("height", "10");
+  closeSvg.setAttribute("viewBox", "0 0 24 24");
+  closeSvg.setAttribute("fill", "none");
+  closeSvg.setAttribute("stroke", "currentColor");
+  closeSvg.setAttribute("stroke-width", "2");
+  closeSvg.setAttribute("stroke-linecap", "round");
+  const p1 = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p1.setAttribute("d", "M18 6 6 18");
+  const p2 = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p2.setAttribute("d", "m6 6 12 12");
+  closeSvg.append(p1, p2);
+  searchClearBtn.appendChild(closeSvg);
+
+  searchWrapEl.append(searchIcon, searchInputEl, searchClearBtn);
+
+  const scrollEl = document.createElement("div");
+  scrollEl.id = "scope-droplist-docs-scroll";
+  scrollEl.className = "ks-scope-docs-scroll";
+
+  container.append(divider, headerRow, searchWrapEl, scrollEl);
+  const parts: ScopeDocsSectionParts = {
+    headerTitleEl,
+    headerCountEl,
+    searchWrapEl,
+    searchInputEl,
+    searchClearBtn,
+    scrollEl,
+  };
+  scopeDocsSectionPartsMap.set(container, parts);
+  return parts;
+}
+
+function syncScopeDocSwitcherRows(
+  menuEl: HTMLElement,
+  canvasDocs: ReturnType<typeof resolveCurrentActiveCanvasDoc>["canvasDocs"],
+  activeRelPath: string,
+): void {
+  const sectionEl = menuEl.querySelector<HTMLElement>("#scope-droplist-docs-section");
+  if (!sectionEl) return;
+
+  if (canvasDocs.length === 0) {
+    sectionEl.hidden = true;
+    renderedScopeDocRowsKey = "";
+    return;
+  }
+  sectionEl.hidden = false;
+
+  const parts = ensureScopeDocsSectionParts(sectionEl);
+  const lang = wb.currentLang === "en" ? "en" : "zh";
+  const slice = filterScopeSwitcherDocs(canvasDocs, scopeDocSearchQuery, activeRelPath);
+
+  parts.headerTitleEl.textContent = t("canvas.scopeDocsHeader");
+  parts.headerCountEl.textContent =
+    slice.matchedCount !== slice.totalDocs
+      ? `${slice.matchedCount}/${slice.totalDocs}`
+      : tf("canvas.scopeDocCountUnit", { n: slice.totalDocs });
+
+  parts.searchWrapEl.hidden = !slice.showSearch;
+  parts.searchInputEl.placeholder = t("canvas.scopeSearchPlaceholder");
+  parts.searchInputEl.setAttribute("aria-label", t("canvas.scopeSearchPlaceholder"));
+  if (parts.searchInputEl.value !== scopeDocSearchQuery) {
+    parts.searchInputEl.value = scopeDocSearchQuery;
+  }
+  parts.searchClearBtn.hidden = scopeDocSearchQuery.length === 0;
+
+  const sceneNodes = wb.SNAP?.scene?.nodes ?? [];
+  const sceneRev = wb.SNAP?.revisions?.scene ?? sceneNodes.length;
+  const rowsSig = [
+    wb.SNAP?.active_project_id ?? "",
+    lang,
+    wb.canvasScope,
+    activeRelPath,
+    scopeDocSearchQuery.trim().toLowerCase(),
+    String(sceneRev),
+    slice.visibleDocs.map((d) => `${d.rel_path}:${d.title}:${d.kind}`).join("|"),
+    String(slice.hiddenCount),
+  ].join("||");
+
+  if (rowsSig === renderedScopeDocRowsKey) return;
+  renderedScopeDocRowsKey = rowsSig;
+
+  const nodeCountByCaseId = new Map<string, number>();
+  let principleNodeCount = 0;
+  for (let i = 0; i < sceneNodes.length; i++) {
+    const n = sceneNodes[i]!;
+    if (n.branch_id && n.branch_id !== "main") continue;
+    nodeCountByCaseId.set(n.case_id, (nodeCountByCaseId.get(n.case_id) ?? 0) + 1);
+    if (n.tier === "principle") {
+      principleNodeCount += 1;
+    }
+  }
+
+  const frag = document.createDocumentFragment();
+  if (slice.visibleDocs.length === 0) {
+    const emptyEl = document.createElement("div");
+    emptyEl.className = "ks-scope-docs-empty";
+    emptyEl.textContent = t("canvas.scopeSearchEmpty");
+    frag.appendChild(emptyEl);
+  } else {
+    for (const doc of slice.visibleDocs) {
+      const isPrinciple = doc.kind === "principle" || doc.rel_path.startsWith("principles/");
+      const isCurrentDoc = doc.rel_path === activeRelPath;
+      const isActiveItem = wb.canvasScope === "file" && isCurrentDoc;
+      const count = nodeCountByCaseId.get(doc.id) ?? (isPrinciple ? principleNodeCount : 0);
+
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = `ks-scope-doc-item${isActiveItem ? " active" : ""}`;
+      row.dataset.scopeDocPath = doc.rel_path;
+      row.dataset.scopeDocId = doc.id;
+      row.dataset.docKind = isPrinciple ? "principle" : "case";
+      if (isCurrentDoc) {
+        row.dataset.currentDoc = "true";
+      }
+      row.title = `${doc.title || doc.id} (${doc.rel_path})`;
+
+      const left = document.createElement("span");
+      left.className = "ks-scope-doc-left";
+      const dot = document.createElement("i");
+      dot.className = `ks-scope-doc-dot${isPrinciple ? " is-principle" : ""}`;
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "ks-scope-doc-title";
+      titleSpan.textContent = doc.title?.trim() || doc.id;
+      left.append(dot, titleSpan);
+
+      const right = document.createElement("span");
+      right.className = "ks-scope-doc-right";
+      if (isPrinciple) {
+        const tierBadge = document.createElement("span");
+        tierBadge.className = "ks-scope-doc-tier";
+        tierBadge.textContent = t("canvas.scopePrincipleBadge");
+        right.appendChild(tierBadge);
+      }
+      const countTag = document.createElement("span");
+      countTag.className = "ks-scope-doc-count";
+      countTag.textContent = `${count}N`;
+      right.appendChild(countTag);
+
+      row.append(left, right);
+      frag.appendChild(row);
+    }
+
+    if (slice.hiddenCount > 0) {
+      const moreEl = document.createElement("div");
+      moreEl.className = "ks-scope-docs-more";
+      moreEl.textContent = tf("canvas.scopeMoreHint", { n: slice.hiddenCount });
+      frag.appendChild(moreEl);
+    }
+  }
+
+  parts.scrollEl.replaceChildren(frag);
+}
 
 /**
  * Rows for vault themes in `#theme-droplist-custom`, after the static built-in buttons in
@@ -168,29 +414,51 @@ export function syncUnifiedToolbarDropdownUi() {
     }
   };
 
-  // 0. Sync Document Scope Toggle Button & Droplist (`#scope-dropdown-wrap`)
+  // 0. Sync Document Scope Toggle Button & Scalable Document Switcher (`#scope-dropdown-wrap`)
+  const resolvedActiveDoc = resolveCurrentActiveCanvasDoc(wb.SNAP);
+  const canvasDocCount = resolvedActiveDoc.canvasDocs.length;
+  const activeDocTitle =
+    resolvedActiveDoc.activeEntry?.title?.trim() ||
+    resolvedActiveDoc.activeCaseId ||
+    t("canvas.currentDoc");
+  const allDocsTagText =
+    wb.currentLang === "en" && canvasDocCount === 1
+      ? "1 Doc"
+      : tf("canvas.scopeAllDocsTag", { n: canvasDocCount });
+  const fileScopeCountText = canvasDocCount > 0 ? `1/${canvasDocCount}` : "0";
+
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
     scopeToggleBtn.classList.toggle("active", wb.canvasScope === "file");
     scopeToggleBtn.setAttribute("data-canvas-scope", wb.canvasScope);
     const labelSpan = document.getElementById("scope-toggle-label");
     if (labelSpan) {
-      const i18nKey = wb.canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
-      labelSpan.setAttribute("data-i18n", i18nKey);
-      labelSpan.textContent = t(i18nKey);
+      if (wb.canvasScope === "file" && canvasDocCount > 0) {
+        labelSpan.removeAttribute("data-i18n");
+        labelSpan.textContent = activeDocTitle;
+      } else {
+        const i18nKey = wb.canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
+        labelSpan.setAttribute("data-i18n", i18nKey);
+        labelSpan.textContent = t(i18nKey);
+      }
     }
-    const totalDocs = wb.SNAP?.vault_files.length ?? 4;
     const countSpan = scopeToggleBtn.querySelector(".scope-doc-count");
     if (countSpan) {
-      countSpan.textContent = wb.canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
+      countSpan.textContent = wb.canvasScope === "file" ? fileScopeCountText : `${canvasDocCount}`;
+    }
+    if (wb.canvasScope === "file" && canvasDocCount > 0) {
+      const sep = wb.currentLang === "en" ? ": " : "：";
+      scopeToggleBtn.title = `${t("canvas.currentDoc")}${sep}${activeDocTitle} (${resolvedActiveDoc.activeRelPath}) · ${t("canvas.scopeToggleTip")}`;
+    } else {
+      scopeToggleBtn.title = t("canvas.scopeToggleTip");
     }
     const projOptTag = document.getElementById("scope-opt-project-tag");
     if (projOptTag) {
-      projOptTag.textContent = `${totalDocs} Docs`;
+      projOptTag.textContent = allDocsTagText;
     }
     const fileOptTag = document.getElementById("scope-opt-file-tag");
     if (fileOptTag) {
-      fileOptTag.textContent = `1/${totalDocs}`;
+      fileOptTag.textContent = fileScopeCountText;
     }
   }
   const scopeMenuEl = document.getElementById("scope-droplist-menu");
@@ -198,6 +466,11 @@ export function syncUnifiedToolbarDropdownUi() {
     scopeMenuEl.querySelectorAll<HTMLElement>("[data-scope-opt]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.scopeOpt === wb.canvasScope);
     });
+    syncScopeDocSwitcherRows(
+      scopeMenuEl,
+      resolvedActiveDoc.canvasDocs,
+      resolvedActiveDoc.activeRelPath,
+    );
     syncMenuHoverPillIfIdle(scopeMenuEl);
   }
 

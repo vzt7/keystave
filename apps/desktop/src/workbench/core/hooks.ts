@@ -24,6 +24,8 @@ export interface WorkbenchHooks {
   mountHudRoot(): void;
   /** Pushes latest workbench state (selection, hover, spotlight, scope, timeline, theme) to the active `canvas.view` host. */
   syncCanvasViewState(options?: { skipGraphHash?: boolean }): void;
+  /** Re-syncs the bottom timeline ruler & metrics when `canvasScope` changes without importing `dock/timeline.ts`. */
+  syncTimelineDock(): void;
   /** The assistant's `keystave_navigate` runs the feed's own navigation handlers through this. */
   runAgentNavigation(action: string, value: string): Promise<void>;
   /** Routes single-file source-to-node extraction into the streaming AI assistant. */
@@ -55,6 +57,7 @@ export const hooks: WorkbenchHooks = {
   renderAgentContextBar: () => {},
   mountHudRoot: () => {},
   syncCanvasViewState: () => {},
+  syncTimelineDock: () => {},
   runAgentNavigation: async () => {},
   extractSourceViaAgent: async () => {},
   extractBatchSourcesViaAgent: async () => {},

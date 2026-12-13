@@ -1,7 +1,7 @@
 // Camera framing: fit, reset, and focus on a territory, node, what-if scenario, timeline slice or entity.
 import { extractEntityNameFromToken } from "../../entityAvatar.ts";
+import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { dialogStore } from "../core/dialogStore.ts";
-import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
 import type { WhatIfFocusTarget } from "../../types.ts";
 import type { TimelineKeyframePoint } from "../core/types.ts";
@@ -20,6 +20,7 @@ import {
   unionWorldBounds,
   type WorldBoundsBox,
 } from "./sceneBounds.ts";
+import { widenCanvasScopeToProject } from "./scopeSync.ts";
 import { setSingleCanvasNodeSelection } from "./selection.ts";
 import {
   applyPersistedCanvasViewportState,
@@ -244,6 +245,7 @@ export function centerCameraOnTerritory(
   caseId: string,
   options?: {
     fitZoom?: boolean;
+    widenScope?: boolean;
     overrideViewportW?: number;
     overrideViewportH?: number;
     bottomDockOpen?: boolean;
@@ -270,6 +272,7 @@ export function centerCameraOnTerritory(
     aspectRatio: aspect,
   });
 
+  let matchedTerritoryInfo = geom?.territories.get(caseId)?.info ?? null;
   let targetBounds = geom?.territories.get(caseId)?.projectedBounds ?? null;
   if (!targetBounds && geom) {
     const cleanCaseId = caseId
@@ -283,7 +286,10 @@ export function centerCameraOnTerritory(
         entry.info.rel_path === `cases/${cleanCaseId}.md` ||
         entry.info.rel_path === `principles/${cleanCaseId}.md`,
     );
-    if (matched) targetBounds = matched.projectedBounds;
+    if (matched) {
+      matchedTerritoryInfo = matched.info;
+      targetBounds = matched.projectedBounds;
+    }
   }
   if (!targetBounds) {
     const fallbackBox = wb.renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
@@ -299,6 +305,20 @@ export function centerCameraOnTerritory(
     }
   }
   if (!targetBounds) return null;
+
+  if (
+    options?.widenScope !== false &&
+    wb.SNAP &&
+    wb.canvasScope === "file" &&
+    !evaluateCurrentCanvasDocScope(
+      matchedTerritoryInfo?.case_id ?? caseId,
+      matchedTerritoryInfo?.rel_path,
+      wb.SNAP,
+      wb.canvasScope,
+    ).isSelectable
+  ) {
+    widenCanvasScopeToProject({ persist: false });
+  }
 
   return applyCameraBoundsFocus(targetBounds, {
     fitZoom: options?.fitZoom !== false,
@@ -383,19 +403,10 @@ export function centerCameraOnNode(
     nodeEntry &&
     wb.SNAP &&
     wb.canvasScope === "file" &&
-    !evaluateCanvasDocScopeItem(
-      wb.canvasScope,
-      nodeEntry.node.case_id,
-      `cases/${nodeEntry.node.case_id}.md`,
-      wb.SNAP.active_file_path,
-      wb.SNAP.vault_files,
-      wb.sourceReturnBreadcrumb?.caseId,
-    ).isSelectable
+    !evaluateCurrentCanvasDocScope(nodeEntry.node.case_id, undefined, wb.SNAP, wb.canvasScope)
+      .isSelectable
   ) {
-    wb.canvasScope = "project";
-    if (typeof document !== "undefined") {
-      syncUnifiedToolbarDropdownUi();
-    }
+    widenCanvasScopeToProject({ persist: false });
   }
 
   return applyCameraBoundsFocus(targetBounds, {
@@ -489,20 +500,11 @@ export function focusWhatIfScenarioOnCanvas(
       wb.canvasScope === "file" &&
       focusEntries.some(
         (e) =>
-          !evaluateCanvasDocScopeItem(
-            wb.canvasScope,
-            e.node.case_id,
-            `cases/${e.node.case_id}.md`,
-            wb.SNAP!.active_file_path,
-            wb.SNAP!.vault_files,
-            wb.sourceReturnBreadcrumb?.caseId,
-          ).isSelectable,
+          !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+            .isSelectable,
       )
     ) {
-      wb.canvasScope = "project";
-      if (typeof document !== "undefined") {
-        syncUnifiedToolbarDropdownUi();
-      }
+      widenCanvasScopeToProject({ persist: false });
     }
 
     const selectionId = cleanPivot || branchEntries[0]?.cleanId || "";
@@ -583,20 +585,11 @@ export function focusWhatIfScenarioOnCanvas(
       wb.canvasScope === "file" &&
       focusEntries.some(
         (e) =>
-          !evaluateCanvasDocScopeItem(
-            wb.canvasScope,
-            e.node.case_id,
-            `cases/${e.node.case_id}.md`,
-            wb.SNAP!.active_file_path,
-            wb.SNAP!.vault_files,
-            wb.sourceReturnBreadcrumb?.caseId,
-          ).isSelectable,
+          !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+            .isSelectable,
       )
     ) {
-      wb.canvasScope = "project";
-      if (typeof document !== "undefined") {
-        syncUnifiedToolbarDropdownUi();
-      }
+      widenCanvasScopeToProject({ persist: false });
     }
 
     const rawUnion = unionWorldBounds(focusEntries.map((e) => e.projectedBounds));
@@ -704,21 +697,11 @@ export function focusEntityThreadOnCanvas(
     wb.canvasScope === "file" &&
     matched.some(
       (e) =>
-        !evaluateCanvasDocScopeItem(
-          wb.canvasScope,
-          e.node.case_id,
-          `cases/${e.node.case_id}.md`,
-          wb.SNAP!.active_file_path,
-          wb.SNAP!.vault_files,
-          wb.sourceReturnBreadcrumb?.caseId,
-        ).isSelectable,
+        !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+          .isSelectable,
     )
   ) {
-    wb.canvasScope = "project";
-    if (typeof document !== "undefined") {
-      document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", "project");
-      syncUnifiedToolbarDropdownUi();
-    }
+    widenCanvasScopeToProject({ persist: false });
   }
 
   if (matched.length === 1) {
@@ -796,21 +779,11 @@ export function focusNodeSetOnCanvas(
     wb.canvasScope === "file" &&
     matched.some(
       (e) =>
-        !evaluateCanvasDocScopeItem(
-          wb.canvasScope,
-          e.node.case_id,
-          `cases/${e.node.case_id}.md`,
-          wb.SNAP!.active_file_path,
-          wb.SNAP!.vault_files,
-          wb.sourceReturnBreadcrumb?.caseId,
-        ).isSelectable,
+        !evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, wb.canvasScope)
+          .isSelectable,
     )
   ) {
-    wb.canvasScope = "project";
-    if (typeof document !== "undefined") {
-      document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", "project");
-      syncUnifiedToolbarDropdownUi();
-    }
+    widenCanvasScopeToProject({ persist: false });
   }
 
   if (matched.length === 1) {
@@ -921,7 +894,14 @@ export function focusTimelineSliceOnCanvas(
     pt.nodeIds.filter((id) => id !== "ALL").map((id) => id.replace(/^#/, "")),
   );
   const targetDate = pt.date;
-  const knownAtTarget = geom.nodes.filter((e) => isNodeKnownAsOf(e.node, targetDate));
+  const scopedNodes =
+    wb.canvasScope === "file"
+      ? geom.nodes.filter(
+          (e) => evaluateCurrentCanvasDocScope(e.node.case_id, undefined, wb.SNAP!, "file").isSelectable,
+        )
+      : geom.nodes;
+  if (scopedNodes.length === 0) return null;
+  const knownAtTarget = scopedNodes.filter((e) => isNodeKnownAsOf(e.node, targetDate));
   // Only match slice nodes that are actually known on the canvas at `targetDate` (PIT-36: backfilled
   // nodes whose `recorded_at > event_time` stay hidden until their `recorded_at` day).
   const visibleSliceMatched = knownAtTarget.filter(
@@ -939,7 +919,7 @@ export function focusTimelineSliceOnCanvas(
     !options.isPlaybackRestart
   ) {
     const prevDate = options.prevDate;
-    const deltaChanged = geom.nodes.filter((e) => {
+    const deltaChanged = scopedNodes.filter((e) => {
       const wasVis = isNodeKnownAsOf(e.node, prevDate);
       const nowVis = isNodeKnownAsOf(e.node, targetDate);
       if (wasVis !== nowVis) return true;
@@ -990,26 +970,6 @@ export function focusTimelineSliceOnCanvas(
     );
     if (anyKnownInView) return null;
     matched = knownAtTarget;
-  }
-
-  if (
-    wb.canvasScope === "file" &&
-    matched.some(
-      (e) =>
-        !evaluateCanvasDocScopeItem(
-          wb.canvasScope,
-          e.node.case_id,
-          `cases/${e.node.case_id}.md`,
-          wb.SNAP!.active_file_path,
-          wb.SNAP!.vault_files,
-          wb.sourceReturnBreadcrumb?.caseId,
-        ).isSelectable,
-    )
-  ) {
-    wb.canvasScope = "project";
-    if (typeof document !== "undefined") {
-      syncUnifiedToolbarDropdownUi();
-    }
   }
 
   if (matched.length === 1) {

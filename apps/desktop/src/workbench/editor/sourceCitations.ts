@@ -7,6 +7,7 @@ import {
   resolveProjectOnboardingState,
 } from "../agent/agentOnboardingModel.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
+import { resolveCanvasDocVaultFile } from "../core/canvasScope.ts";
 import { cleanNodeIdOf, findSnapNode, showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
@@ -26,17 +27,27 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
   const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : wb.focusedNodeId;
   const currentNode = currentNodeId ? findSnapNode(currentNodeId) : undefined;
 
-  if (wb.SNAP.active_file_path.startsWith("cases/")) {
+  const activePath = wb.SNAP.active_file_path || "";
+  if (activePath.startsWith("cases/") || activePath.startsWith("principles/")) {
+    const matchedActive = wb.SNAP.vault_files.find((f) => f.rel_path === activePath);
     wb.sourceReturnBreadcrumb = {
-      caseRelPath: wb.SNAP.active_file_path,
-      caseId: wb.SNAP.active_file_path.replace(/^cases\//, "").replace(/\.md$/, ""),
+      caseRelPath: activePath,
+      caseId:
+        matchedActive?.id ??
+        activePath.replace(/^(cases|principles)\//, "").replace(/\.md$/, ""),
       nodeId: currentNodeId ?? "",
       lineNumber: currentNode?.line_number ?? 1,
     };
   } else if (currentNode) {
+    const resolvedDoc = resolveCanvasDocVaultFile(currentNode.case_id, wb.SNAP, currentNode.tier);
+    const fallbackRelPath =
+      resolvedDoc?.rel_path ??
+      (currentNode.tier === "principle"
+        ? `principles/${currentNode.case_id}.md`
+        : `cases/${currentNode.case_id}.md`);
     wb.sourceReturnBreadcrumb = {
-      caseRelPath: `cases/${currentNode.case_id}.md`,
-      caseId: currentNode.case_id,
+      caseRelPath: fallbackRelPath,
+      caseId: resolvedDoc?.id ?? currentNode.case_id,
       nodeId: cleanNodeIdOf(currentNode.node_id),
       lineNumber: currentNode.line_number,
     };
@@ -430,7 +441,7 @@ export async function returnFromSourceBreadcrumb(): Promise<void> {
     revealOnCanvas({ kind: "node", nodeId: crumb.nodeId });
     jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
   } else if (crumb.caseId) {
-    revealOnCanvas({ kind: "territory", caseId: crumb.caseId });
+    revealOnCanvas({ kind: "territory", caseId: crumb.caseId, widenScope: false });
   }
 }
 

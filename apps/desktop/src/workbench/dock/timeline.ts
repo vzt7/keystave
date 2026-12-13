@@ -4,8 +4,9 @@ import { dayOf, isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
+import { evaluateCurrentCanvasDocScope, resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
-import { hooks } from "../core/hooks.ts";
+import { hooks, installWorkbenchHooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -82,6 +83,7 @@ let cachedSceneNodesRef: readonly NodeSpatialLayout[] | null = null;
 let cachedSceneNodesLen = -1;
 let cachedSceneRevision: number | undefined = undefined;
 let cachedPointsLang = "";
+let cachedPointsScopeKey = "";
 
 // Render & scrubber deduplication state.
 let lastTimelineRulerSignature = "";
@@ -239,6 +241,12 @@ export function triggerSmoothTemporalSliceTransition(
 
   for (const n of wb.SNAP.scene.nodes) {
     if (!shouldShowNodeInBranchView(n.branch_id, activeBranchId, showAllBranches)) {
+      continue;
+    }
+    if (
+      wb.canvasScope === "file" &&
+      !evaluateCurrentCanvasDocScope(n.case_id, undefined, wb.SNAP, "file").isSelectable
+    ) {
       continue;
     }
     const cleanId = n.node_id.replace(/^#/, "");
@@ -904,11 +912,16 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
 function ensureTimelinePointsUpToDate(): void {
   const nodes = wb.SNAP?.scene?.nodes ?? [];
   const rev = wb.SNAP?.revisions?.scene;
+  const scopeKey =
+    wb.canvasScope === "file"
+      ? `file:${resolveCurrentActiveCanvasDoc(wb.SNAP).activeRelPath}`
+      : "project";
   if (
     nodes === cachedSceneNodesRef &&
     nodes.length === cachedSceneNodesLen &&
     rev === cachedSceneRevision &&
     wb.currentLang === cachedPointsLang &&
+    scopeKey === cachedPointsScopeKey &&
     wb.timelinePoints.length > 0
   ) {
     return;
@@ -917,7 +930,14 @@ function ensureTimelinePointsUpToDate(): void {
   cachedSceneNodesLen = nodes.length;
   cachedSceneRevision = rev;
   cachedPointsLang = wb.currentLang;
-  wb.timelinePoints = buildTimelinePoints(nodes, {
+  cachedPointsScopeKey = scopeKey;
+  const scopedNodes =
+    wb.canvasScope === "file"
+      ? nodes.filter(
+          (n) => evaluateCurrentCanvasDocScope(n.case_id, undefined, wb.SNAP, "file").isSelectable,
+        )
+      : nodes;
+  wb.timelinePoints = buildTimelinePoints(scopedNodes, {
     liveTick: t("timeline.liveTick"),
     liveSummary: t("timeline.liveSummary"),
   });
@@ -1340,3 +1360,9 @@ export function stopTimelinePlayback() {
   }
   updatePlayButtonUi();
 }
+
+installWorkbenchHooks({
+  syncTimelineDock: () => {
+    renderAeonTimelineRuler(wb.SNAP?.scrubber_timestamp ?? null);
+  },
+});

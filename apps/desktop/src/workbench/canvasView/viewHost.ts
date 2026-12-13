@@ -48,11 +48,15 @@ import { NODE_CLASS_COLORS, statusAccentColor } from "../canvas/drawPrimitives.t
 import { resolveEdgeRelationStyle } from "../canvas/edgeStyling.ts";
 import { clearRenderedCanvasHitBoxes } from "../canvas/frameLoop.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
+import { restoreCanvasScopeMode, widenCanvasScopeToProject } from "../canvas/scopeSync.ts";
 import { setSingleCanvasNodeSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
+import {
+  evaluateCurrentCanvasDocScope,
+  resolveCurrentActiveCanvasDoc,
+} from "../core/canvasScope.ts";
 import { cleanNodeIdOf, hideCanvasHoverTooltip, showToast } from "../core/dom.ts";
 import { hooks, installWorkbenchHooks } from "../core/hooks.ts";
-import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -283,6 +287,7 @@ export function buildCanvasViewTokens(themeId?: string): CanvasViewTokens {
 }
 
 export function buildCanvasViewState(): CanvasViewState {
+  const activeCanvasDoc = resolveCurrentActiveCanvasDoc(wb.SNAP);
   return {
     projectId: wb.SNAP?.active_project_id ?? null,
     branchId: wb.SNAP?.active_branch_id || "main",
@@ -291,6 +296,7 @@ export function buildCanvasViewState(): CanvasViewState {
     highlightedEntity: wb.SNAP?.highlighted_entity ?? null,
     scope: wb.canvasScope === "file" ? "file" : "project",
     activeFilePath: wb.SNAP?.active_file_path ?? "",
+    activeCanvasDocRelPath: activeCanvasDoc.activeRelPath || undefined,
     selectedNodeIds: Array.from(wb.selectedNodeIds),
     focusedNodeId: wb.focusedNodeId,
     hoveredNodeId: wb.hoveredNodeId ? cleanNodeIdOf(wb.hoveredNodeId) : null,
@@ -324,6 +330,7 @@ function captureChangeTrackingState(skipGraphHash = false): {
     state.highlightedEntity,
     state.scope,
     state.activeFilePath,
+    state.activeCanvasDocRelPath ?? "",
     state.selectedNodeIds,
     state.focusedNodeId,
     state.hoveredNodeId,
@@ -406,26 +413,13 @@ export function notifyCanvasViewHostChange(options?: { skipGraphHash?: boolean }
 // ── Workbench reveal linkages preserved across non-builtin views ──
 
 function widenDocScopeToProject(): void {
-  wb.canvasScope = "project";
-  if (typeof document !== "undefined") {
-    const graphPane = document.getElementById("ks-graph-pane");
-    graphPane?.setAttribute("data-canvas-scope", "project");
-    syncUnifiedToolbarDropdownUi();
-  }
+  widenCanvasScopeToProject({ notifyView: false });
 }
 
 function areAllNodesSelectableInFileScope(nodes: readonly { case_id: string }[]): boolean {
   if (!wb.SNAP || wb.canvasScope !== "file") return true;
   return nodes.every(
-    (node) =>
-      evaluateCanvasDocScopeItem(
-        wb.canvasScope,
-        node.case_id,
-        findVaultFileForCaseId(node.case_id)?.rel_path ?? `cases/${node.case_id}.md`,
-        wb.SNAP!.active_file_path,
-        wb.SNAP!.vault_files,
-        wb.sourceReturnBreadcrumb?.caseId,
-      ).isSelectable,
+    (node) => evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP!, "file").isSelectable,
   );
 }
 
@@ -447,6 +441,18 @@ function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
         cleanNodeIdOf(n.node_id) === cleanId && (!target.branchId || n.branch_id === target.branchId),
     );
     if (matched && !areAllNodesSelectableInFileScope([matched])) {
+      widenDocScopeToProject();
+    }
+    return;
+  }
+
+  if (target.kind === "territory") {
+    if (
+      target.widenScope !== false &&
+      wb.SNAP &&
+      wb.canvasScope === "file" &&
+      !evaluateCurrentCanvasDocScope(target.caseId, undefined, wb.SNAP, "file").isSelectable
+    ) {
       widenDocScopeToProject();
     }
     return;
@@ -512,16 +518,6 @@ function applyWorkbenchRevealSideEffects(target: CanvasRevealTarget): void {
       widenDocScopeToProject();
     }
     return;
-  }
-
-  if (target.kind === "timeSlice") {
-    const ids = target.point?.nodeIds;
-    if (!ids || ids.length === 0) return;
-    const idSet = new Set(ids.map(cleanNodeIdOf));
-    const matched = sceneNodes.filter((n) => idSet.has(cleanNodeIdOf(n.node_id)));
-    if (matched.length > 0 && !areAllNodesSelectableInFileScope(matched)) {
-      widenDocScopeToProject();
-    }
   }
 }
 
@@ -669,14 +665,7 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
     getNodeDecorators: (node) =>
       wb.pluginHost ? wb.pluginHost.evaluateNodeDecorators(node) : [],
     evaluateDocScope: (caseId, relPath) =>
-      evaluateCanvasDocScopeItem(
-        wb.canvasScope,
-        caseId,
-        relPath ?? findVaultFileForCaseId(caseId)?.rel_path,
-        wb.SNAP?.active_file_path ?? "",
-        wb.SNAP?.vault_files ?? [],
-        wb.sourceReturnBreadcrumb?.caseId,
-      ),
+      evaluateCurrentCanvasDocScope(caseId, relPath, wb.SNAP, wb.canvasScope),
     isNodeKnownAtCurrentTime: (node) =>
       isNodeKnownAsOf(node, wb.pendingScrubberTimestamp ?? wb.SNAP?.scrubber_timestamp ?? null),
     isNodeVisibleInActiveBranch: (node) =>
@@ -861,6 +850,10 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
         level: assessment.level,
         reasons: assessment.reasons,
       };
+    },
+    setScope: (nextScope) => {
+      restoreCanvasScopeMode(nextScope);
+      showToast(nextScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"), "SCOPE");
     },
   };
 

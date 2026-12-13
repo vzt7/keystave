@@ -23,7 +23,9 @@ function frameOnBuiltinCanvas(target: CanvasRevealTarget): CanvasCameraTarget | 
         ? centerCameraOnNode(target.nodeId)
         : centerCameraOnNode(target.nodeId, { branchId: target.branchId });
     case "territory":
-      return centerCameraOnTerritory(target.caseId);
+      return target.widenScope === undefined
+        ? centerCameraOnTerritory(target.caseId)
+        : centerCameraOnTerritory(target.caseId, { widenScope: target.widenScope });
     case "whatIf":
       return focusWhatIfScenarioOnCanvas(target.focus);
     case "entity":

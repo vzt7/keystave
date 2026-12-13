@@ -33,6 +33,8 @@ export interface CanvasContextInput {
   pinned_node_ids: string[];
   active_view?: string;
   available_views?: string[];
+  canvas_scope?: "project" | "file";
+  focused_canvas_doc?: string | null;
   nodes: CanvasNode[];
   edges: unknown[];
 }
@@ -89,6 +91,13 @@ export function describeCanvasContext(ctx: CanvasContextInput): string {
       ? `View: ${quoteVaultText(ctx.active_view || "3d")} (available: ${(availableViews ?? ["2d", "3d"]).map((v) => quoteVaultText(v)).join(", ")})`
       : "";
 
+  const scopeLine =
+    ctx.canvas_scope === "file"
+      ? `Scope: current document (${quoteVaultText(ctx.focused_canvas_doc || ctx.active_file_path)})`
+      : ctx.canvas_scope === "project"
+        ? "Scope: all documents"
+        : "";
+
   const lines = [
     `Project: ${quoteVaultText(ctx.project_name)} (${ctx.project_id}, mode ${ctx.project_mode})`,
     branch === "main"
@@ -96,6 +105,7 @@ export function describeCanvasContext(ctx: CanvasContextInput): string {
       : `Branch: ${branch} (what-if scenario sandbox: steps persist in .keystave/what-if/*.md and replay into SQLite; mainline documents are read-only here)`,
     `Time slice: ${ctx.scrubber_timestamp ?? "live"}`,
     `Active doc: ${ctx.active_file_path}`,
+    scopeLine,
     viewLine,
     ctx.highlighted_entity ? `Highlighted entity: @${quoteVaultText(ctx.highlighted_entity)}` : "",
     focused ? `Focused node: ${describeNode(focused)}` : "",

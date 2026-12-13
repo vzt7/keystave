@@ -22,10 +22,12 @@ import { resetNodeDetailStore } from "./canvas/detailCard/nodeDetailStore.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import { prewarmProjectEntityAvatars } from "./canvas/entityAvatarBitmapCache.ts";
 import { wakeCanvasFrameLoop } from "./canvas/idleThrottle.ts";
+import { pruneOutOfScopeCanvasSelection } from "./canvas/selection.ts";
 import {
   applyCanvasThemeCatalog,
   getCanvasThemeDiagnostics,
 } from "./canvas/theme/themeRegistry.ts";
+import { rememberActiveCanvasDocIfApplicable } from "./core/canvasScope.ts";
 import {
   escapeHtml,
   showToast,
@@ -167,17 +169,12 @@ export function syncWorkspaceUi() {
     }
   }
 
-  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: wb.activeLayoutAlgo });
-  syncUnifiedToolbarDropdownUi();
-  syncCanvasThemeSettings();
-  syncModeLibrarySettings();
-  refreshAllCustomSelects();
-
   const activeProjId = hasActiveProj ? wb.SNAP.active_project_id || "" : "";
   const activeFilePath = wb.SNAP.active_file_path || "";
   if (activeProjId !== lastTreeProjectId) {
     lastTreeProjectId = activeProjId;
     lastTreeAutoExpandedFilePath = activeFilePath;
+    wb.lastActiveCanvasDocRelPath = null;
     resetNodeDetailStore();
     syncSidebarTreeStateForProject(activeProjId);
   } else if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
@@ -193,6 +190,16 @@ export function syncWorkspaceUi() {
       saveSidebarStateToStorage();
     }
   }
+  rememberActiveCanvasDocIfApplicable(wb.SNAP);
+  if (wb.canvasScope === "file") {
+    pruneOutOfScopeCanvasSelection();
+  }
+
+  dialogStore.getState().syncSettingsCanvasPrefs({ layoutAlgo: wb.activeLayoutAlgo });
+  syncUnifiedToolbarDropdownUi();
+  syncCanvasThemeSettings();
+  syncModeLibrarySettings();
+  refreshAllCustomSelects();
   bumpSidebarDocsRev();
   bumpDocHeaderRev();
 
@@ -239,22 +246,6 @@ export function syncWorkspaceUi() {
   const graphPaneEl = document.getElementById("ks-graph-pane");
   if (graphPaneEl) {
     graphPaneEl.setAttribute("data-canvas-scope", wb.canvasScope);
-  }
-  const scopeToggleBtn = document.getElementById("scope-toggle-btn");
-  if (scopeToggleBtn) {
-    scopeToggleBtn.classList.toggle("active", wb.canvasScope === "file");
-    scopeToggleBtn.setAttribute("data-canvas-scope", wb.canvasScope);
-    const labelSpan = document.getElementById("scope-toggle-label");
-    if (labelSpan) {
-      const i18nKey = wb.canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
-      labelSpan.setAttribute("data-i18n", i18nKey);
-      labelSpan.textContent = t(i18nKey);
-    }
-    const countSpan = scopeToggleBtn.querySelector(".scope-doc-count");
-    if (countSpan) {
-      const totalDocs = wb.SNAP.vault_files.length;
-      countSpan.textContent = wb.canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
-    }
   }
 
   renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);

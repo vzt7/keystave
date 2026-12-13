@@ -2,7 +2,7 @@
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { isPrincipleTierNode } from "../../modeCatalog.ts";
-import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
+import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
@@ -785,13 +785,11 @@ export function computeSceneTargetWorldBounds(
     wb.canvasScope === "file"
       ? allEntries.filter(
           (entry) =>
-            evaluateCanvasDocScopeItem(
-              wb.canvasScope,
+            evaluateCurrentCanvasDocScope(
               entry.info.case_id,
               entry.info.rel_path,
-              wb.SNAP!.active_file_path,
-              wb.SNAP!.vault_files,
-              wb.sourceReturnBreadcrumb?.caseId,
+              wb.SNAP!,
+              wb.canvasScope,
             ).isSelectable,
         )
       : allEntries;

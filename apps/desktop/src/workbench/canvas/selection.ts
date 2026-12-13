@@ -1,8 +1,12 @@
 // Canvas node selection state machine and its sync into `wb`.
+import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { hooks } from "../core/hooks.ts";
 import { wb } from "../core/state.ts";
 import { triggerCausalSelectionWave } from "./causalWave.ts";
-import { syncNodeDetailSelection } from "./detailCard/nodeDetailStore.ts";
+import {
+  notifyCanvasNodePointerLeave,
+  syncNodeDetailSelection,
+} from "./detailCard/nodeDetailStore.ts";
 import { wakeCanvasFrameLoop } from "./idleThrottle.ts";
 
 export interface CanvasNodeSelectionState {
@@ -143,4 +147,86 @@ export function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = 
     pinnedDetailNodeIds: pinDetail ? [cleanId] : [],
     focusedNodeId: cleanId,
   });
+}
+
+/**
+ * Prunes any selected, pinned, focused, or hovered nodes/territories that fall outside the active
+ * document under `"file"` scope. Runs across both spatial canvas and plugin views (e.g. Kanban)
+ * so floating inspectors, multi-select bars, and agent context chips never linger on dimmed docs.
+ */
+export function pruneOutOfScopeCanvasSelection(): boolean {
+  if (wb.canvasScope !== "file" || !wb.SNAP?.scene?.nodes) return false;
+
+  const nodeByCleanId = new Map<string, { case_id: string; tier?: string }>();
+  for (const n of wb.SNAP.scene.nodes) {
+    const cleanId = n.node_id.replace(/^#/, "");
+    if (!nodeByCleanId.has(cleanId) || n.branch_id === "main") {
+      nodeByCleanId.set(cleanId, n);
+    }
+  }
+
+  const isNodeSelectable = (cleanId: string): boolean => {
+    const node = nodeByCleanId.get(cleanId);
+    if (!node) return true;
+    return evaluateCurrentCanvasDocScope(node.case_id, undefined, wb.SNAP, "file").isSelectable;
+  };
+
+  let prunedSelection = false;
+  const nextSelected: string[] = [];
+  for (const selId of wb.selectedNodeIds) {
+    const clean = selId.replace(/^#/, "");
+    if (isNodeSelectable(clean)) {
+      nextSelected.push(clean);
+    } else {
+      prunedSelection = true;
+    }
+  }
+  const nextPinned: string[] = [];
+  for (const pinId of wb.pinnedDetailNodeIds) {
+    const clean = pinId.replace(/^#/, "");
+    if (isNodeSelectable(clean)) {
+      nextPinned.push(clean);
+    } else {
+      prunedSelection = true;
+    }
+  }
+  let nextFocused = wb.focusedNodeId ? wb.focusedNodeId.replace(/^#/, "") : null;
+  if (nextFocused && !isNodeSelectable(nextFocused)) {
+    nextFocused = nextSelected.length > 0 ? nextSelected[nextSelected.length - 1]! : null;
+    prunedSelection = true;
+  }
+
+  if (wb.hoveredNodeId) {
+    const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
+    if (!isNodeSelectable(cleanHover)) {
+      wb.hoveredNodeId = null;
+      wb.pluginHost?.emitNodeHover(null);
+      notifyCanvasNodePointerLeave(true);
+    }
+  }
+  if (
+    wb.hoveredTerritoryId &&
+    !evaluateCurrentCanvasDocScope(wb.hoveredTerritoryId, undefined, wb.SNAP, "file").isSelectable
+  ) {
+    wb.hoveredTerritoryId = null;
+  }
+  if (
+    wb.hoveredTerritoryHeaderId &&
+    !evaluateCurrentCanvasDocScope(wb.hoveredTerritoryHeaderId, undefined, wb.SNAP, "file").isSelectable
+  ) {
+    wb.hoveredTerritoryHeaderId = null;
+  }
+  if (wb.hoveredEdgeBundleKey) {
+    wb.hoveredEdgeBundleKey = null;
+  }
+
+  if (prunedSelection) {
+    syncCanvasSelectionState({
+      selectedNodeIds: nextSelected,
+      pinnedDetailNodeIds: nextPinned,
+      focusedNodeId: nextFocused,
+    });
+    hooks.renderAgentContextBar();
+  }
+  return prunedSelection;
 }

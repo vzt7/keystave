@@ -53,6 +53,7 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "dimensionMorphPlan",
     "dimensionMorphFrame",
     "canvasScope",
+    "lastActiveCanvasDocRelPath",
     "activeLayoutAlgo",
     "activeEdgeIntensity",
     "activeTerritoryPadding",

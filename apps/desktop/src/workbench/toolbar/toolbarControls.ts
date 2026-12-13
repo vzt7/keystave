@@ -2,7 +2,9 @@ import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/r
 import { activateCanvasView, restoreCanvasViewForProject } from "../canvasView/viewHost.ts";
 import { hasCustomDraggedPositionsForActiveLayout } from "../canvas/customPositions.ts";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
+import { pruneOutOfScopeCanvasSelection } from "../canvas/selection.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
+import { resolveCurrentActiveCanvasDoc } from "../core/canvasScope.ts";
 import { showToast } from "../core/dom.ts";
 import { toggleCanvasDocScope } from "../core/hudModels.ts";
 import { t } from "../core/i18n.ts";
@@ -19,9 +21,14 @@ import {
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
 import { openRelocateProjectModal } from "../project/createProjectModal.ts";
+import { setOptimisticActiveFilePath } from "../sidebar/sidebarStore.ts";
 import { syncWorkspaceUi } from "../workspaceSync.ts";
 import { refreshAllCustomSelects } from "./customSelect.ts";
-import { getLayoutDisplayLabel } from "./toolbarUi.ts";
+import {
+  getLayoutDisplayLabel,
+  resetScopeDocSearchQuery,
+  setScopeDocSearchQuery,
+} from "./toolbarUi.ts";
 import {
   applyViewPreset,
   applyViewSpaceMode,
@@ -185,22 +192,78 @@ export function wireToolbarControls(): void {
   }
 }
 
+export function applyCanvasDocScope(nextScope: CanvasDocScopeMode): void {
+  wb.canvasScope = nextScope;
+  if (wb.canvasScope === "file") {
+    wb.hoveredNodeId = null;
+    wb.hoveredTerritoryId = null;
+    wb.hoveredTerritoryHeaderId = null;
+    wb.hoveredEdgeBundleKey = null;
+    pruneOutOfScopeCanvasSelection();
+  }
+  if (typeof document !== "undefined") {
+    document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", wb.canvasScope);
+  }
+  saveCanvasViewportStateToStorage();
+  wakeCanvasFrameLoop();
+  syncWorkspaceUi();
+  revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.38 });
+  const activeEntry = resolveCurrentActiveCanvasDoc(wb.SNAP).activeEntry;
+  const toastLabel =
+    wb.canvasScope === "file"
+      ? activeEntry?.title?.trim()
+        ? `${t("canvas.currentDoc")} · ${activeEntry.title.trim()}`
+        : t("canvas.currentDoc")
+      : t("canvas.allDocs");
+  showToast(toastLabel, "SCOPE");
+}
+
+export async function focusCanvasScopeDocument(relPath: string, caseId?: string): Promise<void> {
+  const cleanRel = relPath.trim();
+  if (!cleanRel) return;
+  const wrapEl = typeof document !== "undefined" ? document.getElementById("scope-dropdown-wrap") : null;
+  const searchInput =
+    typeof document !== "undefined"
+      ? (document.getElementById("scope-doc-search-input") as HTMLInputElement | null)
+      : null;
+  searchInput?.blur();
+  wrapEl?.classList.remove("search-focused");
+  resetScopeDocSearchQuery();
+
+  wb.canvasScope = "file";
+  wb.lastActiveCanvasDocRelPath = cleanRel;
+  wb.sourceReturnBreadcrumb = null;
+  wb.hoveredNodeId = null;
+  wb.hoveredTerritoryId = null;
+  wb.hoveredTerritoryHeaderId = null;
+  wb.hoveredEdgeBundleKey = null;
+
+  if (wb.SNAP?.active_file_path !== cleanRel) {
+    setOptimisticActiveFilePath(cleanRel);
+    await callIpc("open_markdown_file", { rel_path: cleanRel });
+  }
+  pruneOutOfScopeCanvasSelection();
+  if (typeof document !== "undefined") {
+    document.getElementById("ks-graph-pane")?.setAttribute("data-canvas-scope", "file");
+  }
+  saveCanvasViewportStateToStorage();
+  wakeCanvasFrameLoop();
+  syncWorkspaceUi();
+
+  const matchedDoc = wb.SNAP?.vault_files.find((f) => f.rel_path === cleanRel);
+  const targetCaseId = caseId || matchedDoc?.id;
+  revealOnCanvas(
+    targetCaseId
+      ? { kind: "territory", caseId: targetCaseId, widenScope: false }
+      : { kind: "fit", resetOrbit: false },
+    { motionEnergy: 0.42 },
+  );
+  const title = matchedDoc?.title?.trim() || targetCaseId || t("canvas.currentDoc");
+  showToast(`${t("canvas.currentDoc")} · ${title}`, "SCOPE");
+}
+
 export function wireCanvasDocScopeToggle(): void {
-  // Canvas Scope Toggle + Hover Droplist Select (`全部文档` ⇄ `当前文档`: dims & disables other documents in place)
-  const applyCanvasDocScope = (nextScope: CanvasDocScopeMode) => {
-    wb.canvasScope = nextScope;
-    if (wb.canvasScope === "file") {
-      wb.hoveredNodeId = null;
-      wb.hoveredTerritoryId = null;
-    }
-    wakeCanvasFrameLoop();
-    syncWorkspaceUi();
-    revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.38 });
-    showToast(
-      wb.canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
-      "SCOPE",
-    );
-  };
+  // Canvas Scope Toggle + Hover Droplist Select (`全部文档` ⇄ `当前文档` + scalable direct doc switcher)
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
     scopeToggleBtn.onclick = (ev) => {
@@ -219,6 +282,89 @@ export function wireCanvasDocScopeToggle(): void {
         }
       };
     });
+
+  const scopeWrapEl = document.getElementById("scope-dropdown-wrap");
+  const scopeMenuEl = document.getElementById("scope-droplist-menu");
+  if (scopeMenuEl) {
+    scopeMenuEl.addEventListener("click", (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest("#scope-doc-search-clear")) {
+        ev.stopPropagation();
+        resetScopeDocSearchQuery();
+        (document.getElementById("scope-doc-search-input") as HTMLInputElement | null)?.focus();
+        return;
+      }
+      if (target?.closest("#scope-doc-search-input")) {
+        ev.stopPropagation();
+        return;
+      }
+      const docBtn = target?.closest<HTMLElement>("[data-scope-doc-path]");
+      const relPath = docBtn?.getAttribute("data-scope-doc-path");
+      if (relPath) {
+        ev.stopPropagation();
+        const docId = docBtn?.getAttribute("data-scope-doc-id") ?? undefined;
+        void focusCanvasScopeDocument(relPath, docId);
+      }
+    });
+
+    scopeMenuEl.addEventListener("input", (ev) => {
+      const target = ev.target as HTMLInputElement | null;
+      if (target?.id === "scope-doc-search-input") {
+        setScopeDocSearchQuery(target.value);
+      }
+    });
+
+    scopeMenuEl.addEventListener("focusin", (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.id === "scope-doc-search-input") {
+        scopeWrapEl?.classList.add("search-focused");
+      }
+    });
+
+    scopeMenuEl.addEventListener("focusout", (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.id === "scope-doc-search-input") {
+        const related = (ev as FocusEvent).relatedTarget as Node | null;
+        if (!related || !scopeWrapEl?.contains(related)) {
+          scopeWrapEl?.classList.remove("search-focused");
+        }
+      }
+    });
+
+    scopeMenuEl.addEventListener("keydown", (ev) => {
+      const target = ev.target as HTMLInputElement | null;
+      if (target?.id !== "scope-doc-search-input") return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (target.value) {
+          resetScopeDocSearchQuery();
+        } else {
+          target.blur();
+          scopeWrapEl?.classList.remove("search-focused");
+        }
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const firstDoc = scopeMenuEl.querySelector<HTMLElement>("[data-scope-doc-path]");
+        const relPath = firstDoc?.getAttribute("data-scope-doc-path");
+        if (relPath) {
+          const docId = firstDoc?.getAttribute("data-scope-doc-id") ?? undefined;
+          void focusCanvasScopeDocument(relPath, docId);
+        }
+      }
+    });
+  }
+
+  if (scopeWrapEl) {
+    scopeWrapEl.addEventListener("mouseleave", () => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.id !== "scope-doc-search-input") {
+        scopeWrapEl.classList.remove("search-focused");
+        resetScopeDocSearchQuery();
+      }
+    });
+  }
 }
 
 export function wireCanvasControls(): void {

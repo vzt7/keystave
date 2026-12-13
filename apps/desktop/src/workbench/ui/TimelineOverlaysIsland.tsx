@@ -1,5 +1,8 @@
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
+import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
+import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { dockStore } from "../dock/dockStore.ts";
@@ -76,9 +79,30 @@ export function TimelineOverlaysIsland({
 
   const unitItems = t("timeline.unitItems");
   const unitSuffix = unitItems ? ` ${unitItems}` : "";
-  const visCount = snap?.latest_frame?.active_visible_nodes_at_scrubber ?? 0;
-  const restoredCount = snap?.latest_frame?.restored_falsified_nodes_at_scrubber ?? 0;
-  const falsifiedCount = snap?.overview?.falsified_nodes ?? 0;
+  let visCount = snap?.latest_frame?.active_visible_nodes_at_scrubber ?? 0;
+  let restoredCount = snap?.latest_frame?.restored_falsified_nodes_at_scrubber ?? 0;
+  let falsifiedCount = snap?.overview?.falsified_nodes ?? 0;
+  if (snap && wb.canvasScope === "file") {
+    const scrubDate =
+      wb.pendingScrubberTimestamp !== undefined
+        ? wb.pendingScrubberTimestamp
+        : (snap.scrubber_timestamp ?? null);
+    const activeBranch = snap.active_branch_id || "main";
+    const showAll = wb.showAllWhatIfBranches;
+    visCount = 0;
+    restoredCount = 0;
+    falsifiedCount = 0;
+    for (const n of snap.scene?.nodes ?? []) {
+      if (!shouldShowNodeInBranchView(n.branch_id, activeBranch, showAll)) continue;
+      if (!evaluateCurrentCanvasDocScope(n.case_id, undefined, snap, "file").isSelectable) continue;
+      if (n.status === "falsified") falsifiedCount += 1;
+      if (!isNodeKnownAsOf(n, scrubDate)) continue;
+      visCount += 1;
+      if (scrubDate !== null && n.status === "falsified" && statusAsOf(n, scrubDate) !== "falsified") {
+        restoredCount += 1;
+      }
+    }
+  }
 
   return (
     <>

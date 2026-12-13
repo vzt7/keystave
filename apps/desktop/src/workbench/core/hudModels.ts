@@ -93,39 +93,113 @@ export function stepBottomDockOpenState(
   };
 }
 
+export const SCOPE_SWITCHER_SEARCH_THRESHOLD = 7;
+export const SCOPE_SWITCHER_MAX_VISIBLE = 40;
+
 export function toggleCanvasDocScope(current: CanvasDocScopeMode): CanvasDocScopeMode {
   return current === "project" ? "file" : "project";
 }
 
+export function isCanvasDocVaultFile(file: { rel_path?: string; kind?: string } | null | undefined): boolean {
+  if (!file) return false;
+  if (file.kind === "source") return false;
+  const rel = (file.rel_path ?? "").trim();
+  if (rel.startsWith("sources/")) return false;
+  return true;
+}
+
+export function listCanvasDocVaultFiles<T extends { id: string; rel_path: string; kind?: string }>(
+  vaultFiles: readonly T[] | null | undefined,
+): T[] {
+  if (!vaultFiles || vaultFiles.length === 0) return [];
+  const cases: T[] = [];
+  const principles: T[] = [];
+  for (const f of vaultFiles) {
+    if (!isCanvasDocVaultFile(f)) continue;
+    if (f.kind === "principle" || f.rel_path.startsWith("principles/")) {
+      principles.push(f);
+    } else {
+      cases.push(f);
+    }
+  }
+  return [...cases, ...principles];
+}
+
 export function resolveActiveCanvasDocMatch(
   activeFilePath: string,
-  vaultFiles: Array<{ id: string; rel_path: string; kind?: string }>,
+  vaultFiles: readonly { id: string; rel_path: string; kind?: string }[],
   fallbackCaseId?: string | null,
+  lastActiveCanvasDocRelPath?: string | null,
 ): { activeRelPath: string; activeCaseId: string } {
   const cleanPath = (activeFilePath || "").trim();
+  const isSourcePath = cleanPath.startsWith("sources/");
   const stem = cleanPath
     .replace(/^cases\//, "")
     .replace(/^principles\//, "")
     .replace(/^sources\//, "")
     .replace(/\.md$/, "");
-  const directMatch = vaultFiles.find(
-    (f) => f.kind !== "source" && (f.rel_path === cleanPath || f.id === stem),
-  );
-  if (directMatch) {
-    return { activeRelPath: directMatch.rel_path, activeCaseId: directMatch.id };
+  const canvasDocs = listCanvasDocVaultFiles(vaultFiles);
+
+  if (cleanPath && !isSourcePath) {
+    const directMatch = canvasDocs.find(
+      (f) => f.rel_path === cleanPath || (Boolean(stem) && f.id === stem),
+    );
+    if (directMatch) {
+      return { activeRelPath: directMatch.rel_path, activeCaseId: directMatch.id };
+    }
   }
   if (fallbackCaseId) {
-    const fb = vaultFiles.find(
-      (f) => f.kind !== "source" && (f.id === fallbackCaseId || f.rel_path === fallbackCaseId),
+    const cleanFallback = fallbackCaseId.trim();
+    const fb = canvasDocs.find(
+      (f) => f.rel_path === cleanFallback || f.id === cleanFallback,
     );
     if (fb) {
       return { activeRelPath: fb.rel_path, activeCaseId: fb.id };
     }
   }
-  const firstCanvasDoc = vaultFiles.find((f) => f.kind !== "source");
+  if (lastActiveCanvasDocRelPath) {
+    const cleanLast = lastActiveCanvasDocRelPath.trim();
+    const lastMatch = canvasDocs.find(
+      (f) => f.rel_path === cleanLast || f.id === cleanLast,
+    );
+    if (lastMatch) {
+      return { activeRelPath: lastMatch.rel_path, activeCaseId: lastMatch.id };
+    }
+  }
+  const firstCanvasDoc = canvasDocs[0];
   return {
     activeRelPath: firstCanvasDoc?.rel_path ?? cleanPath,
     activeCaseId: firstCanvasDoc?.id ?? stem,
+  };
+}
+
+export function resolveActiveCanvasDocEntry<
+  T extends { id: string; rel_path: string; title?: string; kind?: string },
+>(
+  activeFilePath: string,
+  vaultFiles: readonly T[] | null | undefined,
+  fallbackCaseId?: string | null,
+  lastActiveCanvasDocRelPath?: string | null,
+): {
+  canvasDocs: T[];
+  activeRelPath: string;
+  activeCaseId: string;
+  activeEntry: T | null;
+} {
+  const canvasDocs = listCanvasDocVaultFiles(vaultFiles);
+  const { activeRelPath, activeCaseId } = resolveActiveCanvasDocMatch(
+    activeFilePath,
+    canvasDocs,
+    fallbackCaseId,
+    lastActiveCanvasDocRelPath,
+  );
+  const activeEntry =
+    canvasDocs.find((f) => f.rel_path === activeRelPath || f.id === activeCaseId) ?? null;
+  return {
+    canvasDocs,
+    activeRelPath,
+    activeCaseId,
+    activeEntry,
   };
 }
 
@@ -134,8 +208,9 @@ export function evaluateCanvasDocScopeItem(
   itemCaseId: string,
   itemRelPath: string | undefined,
   activeFilePath: string,
-  vaultFiles: Array<{ id: string; rel_path: string; kind?: string }>,
+  vaultFiles: readonly { id: string; rel_path: string; kind?: string }[],
   fallbackCaseId?: string | null,
+  lastActiveCanvasDocRelPath?: string | null,
 ): {
   isActiveDoc: boolean;
   isDimmedOtherDoc: boolean;
@@ -145,15 +220,76 @@ export function evaluateCanvasDocScopeItem(
     activeFilePath,
     vaultFiles,
     fallbackCaseId,
+    lastActiveCanvasDocRelPath,
   );
   const isActiveDoc =
-    (Boolean(itemRelPath) && itemRelPath === activeRelPath) || itemCaseId === activeCaseId;
+    (Boolean(itemRelPath) && itemRelPath === activeRelPath) ||
+    (Boolean(activeCaseId) && itemCaseId === activeCaseId);
   const isDimmedOtherDoc = scope === "file" && !isActiveDoc;
   const isSelectable = !isDimmedOtherDoc;
   return {
     isActiveDoc,
     isDimmedOtherDoc,
     isSelectable,
+  };
+}
+
+export interface ScopeSwitcherDocSlice<
+  T extends { id: string; rel_path: string; title?: string; kind?: string },
+> {
+  showSearch: boolean;
+  totalDocs: number;
+  matchedCount: number;
+  hiddenCount: number;
+  visibleDocs: T[];
+}
+
+/**
+ * Pure filter + cap for the scalable top-bar Document Scope switcher:
+ * - Hides the search box when `docs.length < SCOPE_SWITCHER_SEARCH_THRESHOLD` (compact for small vaults).
+ * - Pins the active document to the top when not searching so it stays immediately visible even in 100+ doc vaults.
+ * - Caps rendered rows at `maxVisible` (default 40) and reports `hiddenCount` for a subtle filter hint.
+ */
+export function filterScopeSwitcherDocs<
+  T extends { id: string; rel_path: string; title?: string; kind?: string },
+>(
+  docs: readonly T[],
+  rawQuery: string,
+  activeRelPath: string | null | undefined,
+  maxVisible = SCOPE_SWITCHER_MAX_VISIBLE,
+): ScopeSwitcherDocSlice<T> {
+  const showSearch = docs.length >= SCOPE_SWITCHER_SEARCH_THRESHOLD;
+  const query = rawQuery.trim().toLowerCase();
+  const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+
+  let matched: T[];
+  if (tokens.length === 0) {
+    matched = docs.slice();
+    if (activeRelPath) {
+      const activeIdx = matched.findIndex((d) => d.rel_path === activeRelPath);
+      if (activeIdx > 0) {
+        const [activeDoc] = matched.splice(activeIdx, 1);
+        matched.unshift(activeDoc!);
+      }
+    }
+  } else {
+    matched = docs.filter((d) => {
+      const hay = `${d.title ?? ""} ${d.id} ${d.rel_path}`.toLowerCase();
+      for (const tok of tokens) {
+        if (!hay.includes(tok)) return false;
+      }
+      return true;
+    });
+  }
+
+  const cap = Math.max(1, maxVisible);
+  const visibleDocs = matched.length > cap ? matched.slice(0, cap) : matched;
+  return {
+    showSearch,
+    totalDocs: docs.length,
+    matchedCount: matched.length,
+    hiddenCount: Math.max(0, matched.length - visibleDocs.length),
+    visibleDocs,
   };
 }
 

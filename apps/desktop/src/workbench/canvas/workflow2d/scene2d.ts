@@ -1,6 +1,7 @@
 // 2D workflow frame preparation: layout, scope dimming, selection and node placement.
 import type { NodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
-import { evaluateCanvasDocScopeItem } from "../../core/hudModels.ts";
+import { evaluateCurrentCanvasDocScope } from "../../core/canvasScope.ts";
+import { hooks } from "../../core/hooks.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
@@ -46,26 +47,12 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
 
   const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
     territoryScopeById.get(tinfo.case_id) ??
-    evaluateCanvasDocScopeItem(
-      wb.canvasScope,
-      tinfo.case_id,
-      tinfo.rel_path,
-      wb.SNAP!.active_file_path,
-      wb.SNAP!.vault_files,
-      wb.sourceReturnBreadcrumb?.caseId,
-    );
+    evaluateCurrentCanvasDocScope(tinfo.case_id, tinfo.rel_path, snap, wb.canvasScope);
 
   const isCaseSelectableInFileScope = (caseId: string): boolean => {
     const tinfo = territories.get(caseId);
     if (tinfo) return getTerritoryScope(tinfo).isSelectable;
-    return evaluateCanvasDocScopeItem(
-      wb.canvasScope,
-      caseId,
-      undefined,
-      snap.active_file_path,
-      snap.vault_files,
-      wb.sourceReturnBreadcrumb?.caseId,
-    ).isSelectable;
+    return evaluateCurrentCanvasDocScope(caseId, undefined, snap, wb.canvasScope).isSelectable;
   };
 
   if (wb.canvasScope === "file") {
@@ -93,6 +80,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
         selectedNodeIds: Array.from(wb.selectedNodeIds),
         focusedNodeId: wb.focusedNodeId,
       });
+      hooks.renderAgentContextBar();
     }
     if (wb.hoveredNodeId) {
       const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
@@ -113,6 +101,9 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
       if (hHdrTerr && !getTerritoryScope(hHdrTerr).isSelectable) {
         wb.hoveredTerritoryHeaderId = null;
       }
+    }
+    if (wb.hoveredEdgeBundleKey) {
+      wb.hoveredEdgeBundleKey = null;
     }
   }
 

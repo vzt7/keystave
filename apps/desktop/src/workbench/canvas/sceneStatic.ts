@@ -13,6 +13,7 @@ import {
   shouldShowNodeInBranchView,
 } from "../../diffAndWhatIf.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
+import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type {
@@ -248,6 +249,7 @@ export function computeSceneStaticKey(
   const pad = opts?.territoryPadding ?? wb.activeTerritoryPadding;
   const showAllWi = opts?.showAllWhatIf ?? wb.showAllWhatIfBranches;
   const breadcrumb = opts?.breadcrumbCaseId ?? wb.sourceReturnBreadcrumb?.caseId ?? "";
+  const lastCanvasAnchor = wb.lastActiveCanvasDocRelPath ?? "";
   const wiCount = snap.overview?.what_if_details?.length ?? 0;
   const branchCount = snap.overview?.branches?.length ?? 0;
   return [
@@ -260,6 +262,7 @@ export function computeSceneStaticKey(
     snap.active_file_path ?? "",
     scope,
     breadcrumb,
+    lastCanvasAnchor,
     algo,
     volumetricTag,
     pad,
@@ -293,14 +296,7 @@ function buildModeSceneStatic(
   for (const [tid, tinfo] of territories.entries()) {
     territoryScopeById.set(
       tid,
-      evaluateCanvasDocScopeItem(
-        wb.canvasScope,
-        tinfo.case_id,
-        tinfo.rel_path,
-        snap.active_file_path,
-        snap.vault_files,
-        wb.sourceReturnBreadcrumb?.caseId,
-      ),
+      evaluateCurrentCanvasDocScope(tinfo.case_id, tinfo.rel_path, snap, wb.canvasScope),
     );
   }
 

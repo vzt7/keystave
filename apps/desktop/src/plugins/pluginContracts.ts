@@ -392,7 +392,7 @@ export interface CanvasCardActionChipExtension {
 /** Something the workbench or host wants the active canvas view to bring into view. */
 export type CanvasRevealTarget =
   | { readonly kind: "node"; readonly nodeId: string; readonly branchId?: string }
-  | { readonly kind: "territory"; readonly caseId: string }
+  | { readonly kind: "territory"; readonly caseId: string; readonly widenScope?: boolean }
   | { readonly kind: "whatIf"; readonly focus: WhatIfFocusTarget }
   | { readonly kind: "entity"; readonly entity: string }
   | {
@@ -456,6 +456,8 @@ export interface CanvasViewState {
   readonly highlightedEntity: string | null;
   readonly scope: "project" | "file";
   readonly activeFilePath: string;
+  /** Effective non-source canvas document (`cases/` or `principles/`) anchored under `"file"` scope. */
+  readonly activeCanvasDocRelPath?: string;
   readonly selectedNodeIds: readonly string[];
   readonly focusedNodeId: string | null;
   readonly hoveredNodeId: string | null;
@@ -546,6 +548,8 @@ export interface CanvasViewApi {
   hoverPeek?(nodeId: string | null, branchId?: string, anchor?: CanvasViewHoverAnchor): void;
   suppressHoverPeek?(autoResumeMs?: number): void;
   getRiskAssessment?(nodeId: string): CanvasViewRiskSummary | null;
+  /** Switches the workbench document scope (`"project"` vs `"file"`), keeping toolbar, timeline, and persistence in sync. */
+  setScope?(scope: "project" | "file"): void;
 }
 
 /** Full-pane replacement view slot (`docs/modules/canvas-engine.md`). */

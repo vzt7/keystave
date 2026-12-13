@@ -1,0 +1,460 @@
+// Regression suite for the upgraded Document Scope switcher (`#scope-dropdown-wrap`) and
+// cross-feature `wb.canvasScope` ("project" vs "file") linkages across toolbar, Kanban,
+// spatial canvas hit-tests, camera focus, timeline, Risk Radar spotlight, jump return, and citations.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, cleanup } from "@testing-library/react";
+import {
+  filterScopeSwitcherDocs,
+  listCanvasDocVaultFiles,
+  resolveActiveCanvasDocMatch,
+  SCOPE_SWITCHER_MAX_VISIBLE,
+  SCOPE_SWITCHER_SEARCH_THRESHOLD,
+} from "../core/hudModels.ts";
+import { rememberActiveCanvasDocIfApplicable } from "../core/canvasScope.ts";
+import { wb } from "../core/state.ts";
+import type { RuntimeSnapshot } from "../core/types.ts";
+import { hudStore } from "../core/hudStore.ts";
+import { initKeystavePluginSystem } from "../pluginHostBootstrap.ts";
+import { hitTestEdgeBundleBadge } from "../canvas/interaction/canvasHitTests.ts";
+import { popJumpReturnPoint, pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
+import { pruneOutOfScopeCanvasSelection, syncCanvasSelectionState } from "../canvas/selection.ts";
+import { centerCameraOnTerritory, focusTimelineSliceOnCanvas } from "../canvas/cameraFocus.ts";
+import { loadCanvasViewportStateFromStorage } from "../canvas/viewport.ts";
+import { renderAeonTimelineRuler } from "../dock/timeline.ts";
+import { openSourceCitation } from "../editor/sourceCitations.ts";
+import {
+  resetScopeDocSearchQuery,
+  setScopeDocSearchQuery,
+  syncUnifiedToolbarDropdownUi,
+} from "./toolbarUi.ts";
+import { applyCanvasDocScope, focusCanvasScopeDocument, wireCanvasDocScopeToggle } from "./toolbarControls.ts";
+import { TimelineOverlaysIsland } from "../ui/TimelineOverlaysIsland.tsx";
+import { nodeDetailStore, resetNodeDetailStore } from "../canvas/detailCard/nodeDetailStore.ts";
+
+function makeNode(
+  id: string,
+  caseId: string,
+  opts: Partial<{
+    tier: string;
+    kind: string;
+    class: string;
+    status: string;
+    event_time: string;
+    recorded_at: string;
+    invalidated_at: string | null;
+    content: string;
+    x: number;
+    y: number;
+  }> = {},
+) {
+  return {
+    node_id: id,
+    branch_id: "main",
+    case_id: caseId,
+    tier: opts.tier ?? "case",
+    track: "main",
+    kind: opts.kind ?? "fact",
+    class: (opts.class ?? "evidence") as "evidence",
+    maturity: "working" as const,
+    rank: 0,
+    status: opts.status ?? "active",
+    mesh_shape: "cube",
+    event_time: opts.event_time ?? "2026-06-05",
+    recorded_at: opts.recorded_at ?? "2026-06-05T10:00:00Z",
+    invalidated_at: opts.invalidated_at ?? null,
+    content: opts.content ?? `Content for ${id}`,
+    line_number: 5,
+    sources: [],
+    pos_2d: { x: opts.x ?? 100, y: opts.y ?? 100, z: 0 },
+    pos_2_5d: { x: opts.x ?? 100, y: opts.y ?? 100, z: 0 },
+    pos_3d: { x: opts.x ?? 100, y: opts.y ?? 100, z: 0 },
+  };
+}
+
+function makeSnapshot(overrides: Partial<RuntimeSnapshot> = {}): RuntimeSnapshot {
+  return {
+    has_active_project: true,
+    active_project_id: "proj-scope-test",
+    active_project_root: "/tmp/proj-scope-test",
+    active_branch_id: "main",
+    active_file_path: "cases/case-a.md",
+    active_file_content: "---\nid: case-a\n---\n- [fact:#f-a1] Alpha",
+    active_theme_id: "studio",
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    entity_names: [],
+    projects: [
+      {
+        project_id: "proj-scope-test",
+        name: "Scope Test",
+        mode: "decision_os",
+        description: "",
+        case_count: 2,
+        node_count: 4,
+        edge_count: 0,
+      },
+    ],
+    vault_files: [
+      { id: "case-a", rel_path: "cases/case-a.md", title: "Alpha Case", kind: "case" },
+      { id: "case-b", rel_path: "cases/case-b.md", title: "Beta Case", kind: "case" },
+      { id: "core", rel_path: "principles/core.md", title: "Core Principles", kind: "principle" },
+      { id: "raw-1", rel_path: "sources/raw-1.md", title: "Raw Interview 1", kind: "source" },
+      { id: "raw-2", rel_path: "sources/raw-2.md", title: "Raw Interview 2", kind: "source" },
+    ],
+    source_dirs: [],
+    scene: {
+      nodes: [
+        makeNode("f-a1", "case-a", { event_time: "2026-06-05", recorded_at: "2026-06-05T10:00:00Z" }),
+        makeNode("f-a2", "case-a", {
+          status: "falsified",
+          event_time: "2026-06-06",
+          recorded_at: "2026-06-06T10:00:00Z",
+          invalidated_at: "2026-06-08T10:00:00Z",
+        }),
+        makeNode("f-b1", "case-b", { event_time: "2026-06-12", recorded_at: "2026-06-12T10:00:00Z", x: 900 }),
+        makeNode("p-1", "core", {
+          tier: "principle",
+          kind: "principle",
+          class: "principle",
+          event_time: "2026-06-15",
+          recorded_at: "2026-06-15T10:00:00Z",
+          x: 1600,
+        }),
+      ],
+      edges: [],
+      entity_ribbons: {},
+    },
+    overview: {
+      total_cases: 2,
+      total_nodes: 4,
+      active_nodes: 3,
+      stale_nodes: 0,
+      falsified_nodes: 1,
+      branches: ["main"],
+      what_if_details: [],
+      recent_mutations: [],
+    },
+    latest_frame: {
+      active_visible_nodes_at_scrubber: 4,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+    revisions: {
+      scene: 1,
+      files: 1,
+      overview: 1,
+    },
+    ...overrides,
+  } as unknown as RuntimeSnapshot;
+}
+
+function mountScopeToolbarDom() {
+  document.body.innerHTML = `
+    <div id="ks-graph-pane" data-canvas-scope="project">
+      <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap">
+        <button type="button" class="ks-toolbar-trigger-btn" id="scope-toggle-btn" data-canvas-scope="project">
+          <span class="ks-trigger-label" id="scope-toggle-label">全部文档</span>
+          <span class="scope-doc-count" id="scope-doc-count">0</span>
+        </button>
+        <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
+          <div class="ks-droplist-header">显示范围</div>
+          <button type="button" class="ks-droplist-item active" data-scope-opt="project">
+            <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span>全部文档</span></span>
+            <span class="ks-droplist-tag" id="scope-opt-project-tag">0</span>
+          </button>
+          <button type="button" class="ks-droplist-item" data-scope-opt="file">
+            <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span>当前文档</span></span>
+            <span class="ks-droplist-tag" id="scope-opt-file-tag">0</span>
+          </button>
+          <div class="ks-scope-docs-section" id="scope-droplist-docs-section" hidden></div>
+        </div>
+      </div>
+      <div id="aeon-scrubber-dock"><div class="aeon-dock-sheet"></div></div>
+      <div id="timeline-metrics-strip"></div>
+      <div id="aeon-timeline-ticks"></div>
+      <input id="time-scrubber-input" type="range" min="0" max="1" value="1" />
+    </div>
+  `;
+}
+
+describe("Document Scope Switcher & Cross-Feature Linkages", () => {
+  const prevSnap = wb.SNAP;
+  const prevScope = wb.canvasScope;
+  const prevLastDoc = wb.lastActiveCanvasDocRelPath;
+  const prevBreadcrumb = wb.sourceReturnBreadcrumb;
+  const prevJumpStack = wb.jumpReturnStack;
+  const prevViewId = wb.activeCanvasViewId;
+  const prevLang = wb.currentLang;
+
+  beforeEach(() => {
+    localStorage.clear();
+    wb.currentLang = "zh";
+    hudStore.getState().setLang("zh");
+    wb.SNAP = makeSnapshot();
+    hudStore.getState().setSnapshot(wb.SNAP);
+    wb.canvasScope = "project";
+    wb.lastActiveCanvasDocRelPath = null;
+    wb.sourceReturnBreadcrumb = null;
+    wb.jumpReturnStack = [];
+    wb.activeCanvasViewId = "builtin";
+    wb.selectedNodeIds.clear();
+    wb.pinnedDetailNodeIds.clear();
+    wb.focusedNodeId = null;
+    wb.hoveredNodeId = null;
+    wb.hoveredTerritoryId = null;
+    wb.hoveredTerritoryHeaderId = null;
+    wb.hoveredEdgeBundleKey = null;
+    wb.renderedEdgeBundleBadgeHitBoxes = [];
+    wb.persistedProjectViewportMap.clear();
+    resetNodeDetailStore();
+    resetScopeDocSearchQuery();
+    mountScopeToolbarDom();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    wb.SNAP = prevSnap;
+    wb.canvasScope = prevScope;
+    wb.lastActiveCanvasDocRelPath = prevLastDoc;
+    wb.sourceReturnBreadcrumb = prevBreadcrumb;
+    wb.jumpReturnStack = prevJumpStack;
+    wb.activeCanvasViewId = prevViewId;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+    resetScopeDocSearchQuery();
+    document.body.innerHTML = "";
+  });
+
+  it("counts only canvas docs (excludes sources/), localizes tags, and shows focused doc title in file scope", () => {
+    syncUnifiedToolbarDropdownUi();
+
+    expect(document.getElementById("scope-doc-count")?.textContent).toBe("3");
+    expect(document.getElementById("scope-opt-project-tag")?.textContent).toBe("3 篇");
+    expect(document.getElementById("scope-opt-file-tag")?.textContent).toBe("1/3");
+    expect(document.getElementById("scope-toggle-label")?.textContent).toBe("全部文档");
+
+    // Switching to file scope surfaces the active doc title & full path tooltip
+    wb.canvasScope = "file";
+    syncUnifiedToolbarDropdownUi();
+    expect(document.getElementById("scope-toggle-label")?.textContent).toBe("Alpha Case");
+    expect(document.getElementById("scope-doc-count")?.textContent).toBe("1/3");
+    expect(document.getElementById("scope-toggle-btn")?.title).toContain("cases/case-a.md");
+
+    // English localization uses "3 Docs" / "1 Doc"
+    wb.currentLang = "en";
+    hudStore.getState().setLang("en");
+    syncUnifiedToolbarDropdownUi();
+    expect(document.getElementById("scope-opt-project-tag")?.textContent).toBe("3 Docs");
+
+    // Zero canvas docs (only sources/) never renders "1/0"
+    wb.SNAP = makeSnapshot({
+      active_file_path: "sources/raw-1.md",
+      vault_files: [{ id: "raw-1", rel_path: "sources/raw-1.md", title: "Raw", kind: "source" }],
+    });
+    syncUnifiedToolbarDropdownUi();
+    expect(document.getElementById("scope-doc-count")?.textContent).toBe("0");
+    expect(document.getElementById("scope-opt-file-tag")?.textContent).toBe("0");
+    expect(document.getElementById("scope-droplist-docs-section")?.hidden).toBe(true);
+  });
+
+  it("scales cleanly for 65+ documents: hides search on small vaults, pins active doc & caps rendered rows at 40", () => {
+    // 3 canvas docs -> no search bar
+    syncUnifiedToolbarDropdownUi();
+    const searchWrapSmall = document.querySelector<HTMLElement>(".ks-scope-search-wrap");
+    expect(searchWrapSmall?.hidden).toBe(true);
+
+    // 65 canvas docs -> search bar appears, active doc (#55) pinned first, capped at 40 + hint
+    const manyFiles = Array.from({ length: 65 }, (_, i) => ({
+      id: `doc-${i + 1}`,
+      rel_path: `cases/doc-${i + 1}.md`,
+      title: `Case Study ${i + 1}`,
+      kind: "case",
+    }));
+    const slice = filterScopeSwitcherDocs(manyFiles, "", "cases/doc-55.md");
+    expect(slice.showSearch).toBe(true);
+    expect(manyFiles.length).toBeGreaterThanOrEqual(SCOPE_SWITCHER_SEARCH_THRESHOLD);
+    expect(slice.visibleDocs.length).toBe(SCOPE_SWITCHER_MAX_VISIBLE);
+    expect(slice.hiddenCount).toBe(25);
+    expect(slice.visibleDocs[0]?.rel_path).toBe("cases/doc-55.md");
+
+    wb.SNAP = makeSnapshot({
+      active_file_path: "cases/doc-55.md",
+      vault_files: manyFiles,
+    });
+    wb.canvasScope = "file";
+    syncUnifiedToolbarDropdownUi();
+
+    const searchWrapLarge = document.querySelector<HTMLElement>(".ks-scope-search-wrap");
+    expect(searchWrapLarge?.hidden).toBe(false);
+    const rows = document.querySelectorAll("#scope-droplist-docs-scroll .ks-scope-doc-item");
+    expect(rows.length).toBe(SCOPE_SWITCHER_MAX_VISIBLE);
+    expect(rows[0]?.getAttribute("data-scope-doc-path")).toBe("cases/doc-55.md");
+    expect(document.querySelector(".ks-scope-docs-more")?.textContent).toContain("25");
+
+    // Typing a query filters right down to the target doc
+    setScopeDocSearchQuery("doc-64");
+    const filteredRows = document.querySelectorAll("#scope-droplist-docs-scroll .ks-scope-doc-item");
+    expect(filteredRows.length).toBe(1);
+    expect(filteredRows[0]?.getAttribute("data-scope-doc-path")).toBe("cases/doc-64.md");
+  });
+
+  it("preserves lastActiveCanvasDocRelPath when opening a sources/ note instead of jumping to the 1st case", () => {
+    wb.SNAP = makeSnapshot({ active_file_path: "cases/case-b.md" });
+    rememberActiveCanvasDocIfApplicable(wb.SNAP);
+    expect(wb.lastActiveCanvasDocRelPath).toBe("cases/case-b.md");
+
+    // User opens a raw source note directly (no breadcrumb)
+    wb.SNAP = makeSnapshot({ active_file_path: "sources/raw-1.md" });
+    wb.sourceReturnBreadcrumb = null;
+    rememberActiveCanvasDocIfApplicable(wb.SNAP);
+
+    const matched = resolveActiveCanvasDocMatch(
+      wb.SNAP.active_file_path,
+      wb.SNAP.vault_files,
+      wb.sourceReturnBreadcrumb,
+      wb.lastActiveCanvasDocRelPath,
+    );
+    expect(matched.activeRelPath).toBe("cases/case-b.md");
+    expect(matched.activeCaseId).toBe("case-b");
+
+    // Even if a source note shares a filename stem with a case doc, it never collides by stem
+    const stemMatch = resolveActiveCanvasDocMatch(
+      "sources/case-a.md",
+      wb.SNAP.vault_files,
+      null,
+      "cases/case-b.md",
+    );
+    expect(stemMatch.activeRelPath).toBe("cases/case-b.md");
+  });
+
+  it("prunes cross-doc selection & Floating Inspector and persists canvasScope even when Kanban is active", async () => {
+    wb.activeCanvasViewId = "ext.board-view";
+    syncCanvasSelectionState({
+      selectedNodeIds: ["f-b1"],
+      pinnedDetailNodeIds: ["f-b1"],
+      focusedNodeId: "f-b1",
+    });
+    expect(nodeDetailStore.getState().selectedNodeIds).toEqual(["f-b1"]);
+
+    applyCanvasDocScope("file");
+
+    expect(wb.canvasScope).toBe("file");
+    expect(Array.from(wb.selectedNodeIds)).toEqual([]);
+    expect(wb.focusedNodeId).toBeNull();
+    expect(nodeDetailStore.getState().selectedNodeIds).toEqual([]);
+
+    const saved = loadCanvasViewportStateFromStorage("proj-scope-test");
+    expect(saved?.canvasScope).toBe("file");
+
+    // Direct doc focus helper wires cleanly on dropdown click
+    wireCanvasDocScopeToggle();
+    await focusCanvasScopeDocument("cases/case-a.md", "case-a");
+    expect(wb.lastActiveCanvasDocRelPath).toBe("cases/case-a.md");
+    expect(pruneOutOfScopeCanvasSelection()).toBe(false);
+  });
+
+  it("scopes timeline ruler points and metrics strip to the active doc in file scope and never widens scope during scrub", () => {
+    wb.canvasScope = "project";
+    renderAeonTimelineRuler(null);
+    expect(wb.timelinePoints.map((p) => p.date)).toEqual([
+      "2026-06-05",
+      "2026-06-06",
+      "2026-06-08",
+      "2026-06-12",
+      "2026-06-15",
+      null,
+    ]);
+
+    wb.canvasScope = "file";
+    renderAeonTimelineRuler(null);
+    expect(wb.timelinePoints.map((p) => p.date)).toEqual([
+      "2026-06-05",
+      "2026-06-06",
+      "2026-06-08",
+      null,
+    ]);
+
+    // Scrubbing camera follow on a date with another doc's node must NEVER destroy "file" scope
+    focusTimelineSliceOnCanvas(
+      {
+        date: "2026-06-12",
+        label: "06-12",
+        summary: "Beta",
+        factCount: 1,
+        noteCount: 0,
+        decisionCount: 0,
+        falsifiedCount: 0,
+        nodeIds: ["#f-b1"],
+      },
+      { persist: false },
+    );
+    expect(wb.canvasScope).toBe("file");
+
+    // TimelineOverlaysIsland metrics strip counts only active doc nodes in file scope (2 visible, 1 falsified)
+    act(() => {
+      render(<TimelineOverlaysIsland />);
+    });
+    const metricsText = document.getElementById("timeline-metrics-strip")?.textContent ?? "";
+    expect(metricsText).toContain("2");
+    expect(metricsText).toContain("1");
+  });
+
+  it("blocks dimmed cross-doc edge bundle badges, widens territory reveals when needed, and restores scope on jump return", async () => {
+    wb.canvasScope = "file";
+    wb.renderedEdgeBundleBadgeHitBoxes = [
+      {
+        key: "case-b::core",
+        caseA: "case-b",
+        caseB: "core",
+        count: 3,
+        relationCounts: [{ relation: "causes", count: 3 }],
+        endpointNodeIds: ["f-b1", "p-1"],
+        cx: 120,
+        cy: 120,
+        wx: 100,
+        wy: 100,
+        ww: 40,
+        wh: 20,
+        isDimmed: true,
+      },
+    ];
+    expect(hitTestEdgeBundleBadge(120, 120)).toBeNull();
+
+    // Jump return saves "file" scope before widening and restores it on pop
+    wb.focusedNodeId = "f-a1";
+    wb.selectedNodeIds.add("f-a1");
+    pushJumpReturnPoint("Alpha");
+    expect(wb.jumpReturnStack[0]?.canvasScope).toBe("file");
+
+    // Focusing another territory without `widenScope: false` auto-widens to "project"
+    centerCameraOnTerritory("case-b", { overrideViewportW: 1280, overrideViewportH: 800 });
+    expect(wb.canvasScope).toBe("project");
+
+    await popJumpReturnPoint();
+    expect(wb.canvasScope).toBe("file");
+
+    // Opening a @source citation from principles/core.md records a valid principles/ breadcrumb
+    wb.SNAP = makeSnapshot({ active_file_path: "principles/core.md" });
+    await openSourceCitation("@source:sources/raw-1.md", "p-1");
+    expect(wb.sourceReturnBreadcrumb?.caseRelPath).toBe("principles/core.md");
+    expect(wb.sourceReturnBreadcrumb?.caseId).toBe("core");
+    expect(listCanvasDocVaultFiles(wb.SNAP.vault_files).map((f) => f.id)).toEqual([
+      "case-a",
+      "case-b",
+      "core",
+    ]);
+
+    // Risk Radar / plugin spotlight targeting a cross-doc node auto-widens "file" -> "project"
+    const prevHost = wb.pluginHost;
+    try {
+      wb.SNAP = makeSnapshot({ active_file_path: "cases/case-a.md" });
+      wb.canvasScope = "file";
+      const host = initKeystavePluginSystem();
+      (host as unknown as { env: { setSpotlight(ids: readonly string[] | null): void } }).env.setSpotlight(["f-b1"]);
+      expect(wb.canvasScope).toBe("project");
+    } finally {
+      wb.pluginHost = prevHost;
+      wb.pluginSpotlightSet = null;
+    }
+  });
+});

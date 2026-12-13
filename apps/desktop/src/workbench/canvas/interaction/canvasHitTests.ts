@@ -328,6 +328,7 @@ export const hitTestEdgeBundleBadge = (
   const pad = 2 / Math.max(0.35, wb.zoom);
   for (let i = wb.renderedEdgeBundleBadgeHitBoxes.length - 1; i >= 0; i--) {
     const badge = wb.renderedEdgeBundleBadgeHitBoxes[i];
+    if (badge.isDimmed) continue;
     if (
       worldX >= badge.wx - pad &&
       worldX <= badge.wx + badge.ww + pad &&

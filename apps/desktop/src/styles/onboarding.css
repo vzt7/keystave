@@ -464,7 +464,7 @@
 }
 
 .ks-onb-step-check {
-  color: #34d399;
+  color: #c8c8d4;
 }
 
 .ks-onb-step-check svg {
@@ -518,9 +518,7 @@
   background: #f59e0b;
   transform-origin: left center;
   transform: scaleX(0.3333);
-  transition:
-    transform var(--onb-motion-slow) var(--ease-spring),
-    background-color 0.28s ease;
+  transition: transform var(--onb-motion-slow) var(--ease-spring);
 }
 
 .ks-onboarding-overlay[data-onboarding-step="configure"] .ks-onb-progress-fill {
@@ -529,7 +527,6 @@
 
 .ks-onboarding-overlay[data-onboarding-step="ready"] .ks-onb-progress-fill {
   transform: scaleX(1);
-  background: #10b981;
 }
 
 /* ── Quiet Narrow Rail + Single-Focus Main Stage ── */
@@ -571,11 +568,6 @@
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: #f59e0b;
-  transition: color 0.2s ease;
-}
-
-.ks-onboarding-overlay[data-onboarding-step="ready"] .ks-onb-kicker {
-  color: #34d399;
 }
 
 .ks-onb-aside-headline {
@@ -644,7 +636,7 @@
 }
 
 .ks-onb-spec-icon {
-  color: #686878;
+  color: #646474;
   transition: color 0.18s ease;
 }
 
@@ -653,14 +645,11 @@
   height: 12.5px;
 }
 
-[data-spec-row="mode"] .ks-onb-spec-icon {
-  color: #f59e0b;
-}
-
+[data-spec-row="mode"] .ks-onb-spec-icon,
 .ks-onb-visual-stage[data-byok-ready="true"] [data-spec-row="builtin"] .ks-onb-spec-icon,
 .ks-onb-visual-stage[data-mcp-ready="true"] [data-spec-row="mcp"] .ks-onb-spec-icon,
 .ks-onboarding-overlay[data-onboarding-step="ready"] [data-spec-row="vault"] .ks-onb-spec-icon {
-  color: #34d399;
+  color: #dcdce6;
 }
 
 .ks-onb-spec-val {
@@ -1029,12 +1018,14 @@
   height: 11.5px;
 }
 
-.ks-onb-track-hint-icon.is-ready {
-  color: #34d399;
+.ks-onb-track-hint-icon.is-ready,
+.ks-onb-track-hint-icon.is-accent {
+  color: #a4a4b4;
 }
 
-.ks-onb-track-hint-icon.is-accent {
-  color: #f59e0b;
+.ks-onb-track-card.active .ks-onb-track-hint-icon.is-ready,
+.ks-onb-track-card.active .ks-onb-track-hint-icon.is-accent {
+  color: #d0d0de;
 }
 
 .ks-onb-track-radio {
@@ -1136,12 +1127,12 @@
   height: 12.5px;
 }
 
-.ks-onb-subtab-btn.active .ks-onb-subtab-icon {
-  color: #f59e0b;
+.ks-onb-subtab-icon.is-ready {
+  color: #c8c8d4;
 }
 
-.ks-onb-subtab-icon.is-ready {
-  color: #34d399;
+.ks-onb-subtab-btn.active .ks-onb-subtab-icon {
+  color: #f59e0b;
 }
 
 .ks-onb-subpanel {
@@ -1202,7 +1193,7 @@
 }
 
 .ks-onb-local-icon {
-  color: #34d399;
+  color: #d4d4df;
 }
 
 .ks-onb-local-icon svg {
@@ -1301,7 +1292,11 @@
 }
 
 .ks-onb-preset-ready-icon {
-  color: #34d399;
+  color: #c4c4d2;
+}
+
+.ks-onb-preset-btn.active .ks-onb-preset-ready-icon {
+  color: #faf9f5;
 }
 
 .ks-onb-preset-ready-icon svg {
@@ -1507,7 +1502,7 @@
 }
 
 .ks-onb-field-hint[data-tone="ready"] {
-  color: #6ee7b7;
+  color: #c8c8d6;
 }
 
 .ks-onb-field-hint:empty {
@@ -1605,7 +1600,7 @@
 }
 
 .ks-onb-status-line[data-state="warn"]::before {
-  background: #f59e0b;
+  background: #fb923c;
 }
 
 .ks-onb-status-line[data-state="error"] {
@@ -1815,7 +1810,11 @@
 }
 
 .ks-onb-mcp-installed-icon {
-  color: #34d399;
+  color: #a8a8b8;
+}
+
+.ks-onb-mcp-tab.active .ks-onb-mcp-installed-icon {
+  color: #e4e4ec;
 }
 
 .ks-onb-mcp-installed-icon svg {
@@ -2016,7 +2015,7 @@
 }
 
 .ks-onb-summary-icon {
-  color: #787886;
+  color: #585866;
 }
 
 .ks-onb-summary-icon svg {
@@ -2024,12 +2023,9 @@
   height: 14px;
 }
 
-.ks-onb-summary-icon.is-ready {
-  color: #34d399;
-}
-
+.ks-onb-summary-icon.is-ready,
 .ks-onb-summary-icon.is-accent {
-  color: #f59e0b;
+  color: #dcdce6;
 }
 
 .ks-onb-summary-title {

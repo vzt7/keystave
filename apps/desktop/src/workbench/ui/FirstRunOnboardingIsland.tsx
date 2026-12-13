@@ -1458,16 +1458,23 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   <span className="ks-onb-ready-emblem" aria-hidden="true">
                     <svg
                       className="ks-svg-icon"
-                      width="20"
-                      height="20"
+                      width="22"
+                      height="22"
                       viewBox="0 0 24 24"
                       fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     >
-                      <path className="ks-onb-ready-check-path" d="M5 12.5 9.5 17 19 7.5" />
+                      <path
+                        className="ks-onb-ready-ring-path"
+                        d="M19.82 10.34A8 8 0 1 1 16.59 5.45"
+                        strokeWidth="1.5"
+                      />
+                      <path
+                        className="ks-onb-ready-check-path"
+                        d="M8.6 12.1 11.2 14.7 19.4 6.5"
+                        strokeWidth="1.85"
+                      />
                     </svg>
                   </span>
                   <h2 className="ks-onb-title">{t("onboarding.readyTitle")}</h2>

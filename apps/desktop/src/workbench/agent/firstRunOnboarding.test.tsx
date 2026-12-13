@@ -17,6 +17,7 @@ import {
 } from "./firstRunOnboarding.ts";
 import {
   FIRST_RUN_ONBOARDING_STORAGE_KEY,
+  ONBOARDING_MCP_CLIENTS,
   readFirstRunOnboardingState,
   resolveDefaultOnboardingMcpClient,
   resolveRecommendedOnboardingTrack,
@@ -790,4 +791,44 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
 
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="antigravity"]')!);
   expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
+});
+
+test("all 17 agent brand logos render valid SVG geometry with globally unique defs IDs", async () => {
+  wireFirstRunOnboarding();
+  mockProbe = {
+    ...mockProbe,
+    external_clients: ONBOARDING_MCP_CLIENTS.filter((c) => c.id !== "prompt").map((c) => ({
+      id: c.id,
+      label: c.labelEn,
+      installed: true,
+    })),
+  };
+
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  await vi.waitFor(() => {
+    expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
+    expect(byId("onboarding-env-strip").querySelectorAll("[data-agent-brand-logo]").length).toBe(10);
+  });
+
+  const tabsRoot = byId("onboarding-mcp-tabs");
+  for (const client of ONBOARDING_MCP_CLIENTS) {
+    const svg = tabsRoot.querySelector(`[data-agent-brand-logo="${client.id}"] svg`);
+    expect(svg, `missing SVG for ${client.id}`).not.toBeNull();
+    expect(svg!.querySelectorAll("path").length, `expected path geometry for ${client.id}`).toBeGreaterThan(0);
+  }
+
+  // Step 1 chips and Step 2 tabs mount simultaneously; gradient/mask IDs must never collide.
+  const allLogoSvgs = document.querySelectorAll("#ks-first-run-onboarding [data-agent-brand-logo] svg");
+  expect(allLogoSvgs.length).toBe(10 + ONBOARDING_MCP_CLIENTS.length);
+  const svgDefIds: string[] = [];
+  for (const svg of allLogoSvgs) {
+    for (const node of svg.querySelectorAll("mask[id], linearGradient[id], radialGradient[id]")) {
+      svgDefIds.push(node.id);
+    }
+  }
+  expect(svgDefIds.length).toBeGreaterThan(0);
+  expect(new Set(svgDefIds).size).toBe(svgDefIds.length);
 });

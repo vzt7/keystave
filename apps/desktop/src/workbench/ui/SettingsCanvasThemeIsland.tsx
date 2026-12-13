@@ -244,7 +244,7 @@ export function SettingsCanvasThemeIsland({
         <div className="ks-theme-action-btns">
           <button
             type="button"
-            className="ks-btn"
+            className="ks-btn ks-settings-ghost-btn"
             id="theme-action-reset-btn"
             hidden={!activeIsModifiedBuiltin}
             disabled={s.busy}
@@ -254,7 +254,7 @@ export function SettingsCanvasThemeIsland({
           </button>
           <button
             type="button"
-            className="ks-btn"
+            className="ks-btn ks-settings-ghost-btn"
             id="theme-action-edit-btn"
             onClick={handleToggleEdit}
           >
@@ -266,7 +266,7 @@ export function SettingsCanvasThemeIsland({
           </button>
           <button
             type="button"
-            className="ks-btn"
+            className="ks-btn ks-settings-ghost-btn"
             id="theme-action-new-btn"
             onClick={handleOpenNew}
           >
@@ -332,8 +332,8 @@ export function SettingsCanvasThemeIsland({
         >
           <span className="ks-theme-card-swatch ks-theme-card-swatch-new" aria-hidden="true">
             <svg
-              width="16"
-              height="16"
+              width="13"
+              height="13"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -369,7 +369,7 @@ export function SettingsCanvasThemeIsland({
             </span>
             <button
               type="button"
-              className="ks-btn ks-theme-reset-new-btn"
+              className="ks-btn ks-settings-ghost-btn ks-theme-reset-new-btn"
               id="theme-custom-new-btn"
               hidden={isCreate}
               onClick={handleOpenNew}

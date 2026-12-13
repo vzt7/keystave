@@ -1695,11 +1695,11 @@ export function createBoardViewExtensionPlugin(): KeystavePluginDefinition {
   return defineKeystavePlugin({
     manifest: {
       id: "ext.board-view",
-      name: { zh: "文档看板 (Board View)", en: "Document Board" },
+      name: { zh: "文档看板", en: "Document Board" },
       version: "1.0.0",
       description: {
-        zh: "只读文档看板视图：按文档分列、按文档书写顺序排列节点卡片，支持双向选中、时间轴、what-if 分支、文档范围与风险雷达联动。",
-        en: "Read-only document board view: groups cards per document column in Markdown writing order with full workbench, timeline, what-if, and Risk Radar linkage.",
+        zh: "按文档分列、按书写顺序展示节点卡片的只读看板，支持时间轴、分支与风险联动。",
+        en: "Read-only board grouping cards by document in Markdown order, linked with timeline, branches, and Risk Radar.",
       },
       author: "Keystave Official",
       trustTier: "official",

@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { resolveLocalizedText } from "../../pluginSystem.ts";
 import { showToast } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import {
@@ -117,7 +117,6 @@ export function SettingsPluginsIsland({
           const isBuiltin = record.trustTier === "builtin";
           const name = resolveLocalizedText(def.name, lang);
           const desc = resolveLocalizedText(def.description, lang);
-          const authorText = def.author ? ` (${def.author})` : "";
           const verText = def.version ? `v${def.version}` : "";
           const canRetry = record.state === "circuit-broken" || record.state === "error";
           const hasError = Boolean(record.error);
@@ -166,7 +165,6 @@ export function SettingsPluginsIsland({
                   <span className="ks-plugin-card-name plugin-name">{name}</span>
                   <span className="ks-plugin-card-id plugin-meta">
                     {verText}
-                    {authorText}
                   </span>
                   {isBuiltin ? (
                     <span className="ks-plugin-tier-badge plugin-type-badge builtin">
@@ -350,7 +348,7 @@ export function SettingsPluginsIsland({
                   })}
                   <button
                     type="button"
-                    className="ks-btn plugin-ctrl-btn"
+                    className="ks-btn ks-settings-ghost-btn plugin-ctrl-btn"
                     data-plugin-settings-reset={def.id}
                     title={
                       zh ? "恢复此插件默认参数" : "Reset plugin settings to defaults"
@@ -366,31 +364,54 @@ export function SettingsPluginsIsland({
               ) : null}
 
               {hasTags ? (
-                <div className="ks-plugin-card-slots plugin-slots-row">
-                  {deps.map((depId) => (
-                    <span
-                      key={`dep:${depId}`}
-                      className="ks-plugin-slot-pill plugin-dep-pill"
-                      data-plugin-dep={depId}
+                <details className="ks-plugin-slots-details">
+                  <summary className="ks-plugin-slots-summary">
+                    <span>
+                      {tf("settings.pluginCapabilities", {
+                        n: deps.length + activationEvents.length + slots.length,
+                      })}
+                    </span>
+                    <svg
+                      className="ks-svg-icon"
+                      width="11"
+                      height="11"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
                     >
-                      {zh ? "依赖" : "dep"}: {depId}
-                    </span>
-                  ))}
-                  {activationEvents.map((ev) => (
-                    <span
-                      key={`act:${ev}`}
-                      className="ks-plugin-slot-pill plugin-activation-pill"
-                      data-plugin-activation={ev}
-                    >
-                      {zh ? "按需" : "on-demand"}: {ev}
-                    </span>
-                  ))}
-                  {slots.map((s) => (
-                    <span key={`slot:${s}`} className="ks-plugin-slot-pill plugin-slot-pill">
-                      {s}
-                    </span>
-                  ))}
-                </div>
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </summary>
+                  <div className="ks-plugin-card-slots plugin-slots-row">
+                    {deps.map((depId) => (
+                      <span
+                        key={`dep:${depId}`}
+                        className="ks-plugin-slot-pill plugin-dep-pill"
+                        data-plugin-dep={depId}
+                      >
+                        {zh ? "依赖" : "dep"}: {depId}
+                      </span>
+                    ))}
+                    {activationEvents.map((ev) => (
+                      <span
+                        key={`act:${ev}`}
+                        className="ks-plugin-slot-pill plugin-activation-pill"
+                        data-plugin-activation={ev}
+                      >
+                        {zh ? "按需" : "on-demand"}: {ev}
+                      </span>
+                    ))}
+                    {slots.map((s) => (
+                      <span key={`slot:${s}`} className="ks-plugin-slot-pill plugin-slot-pill">
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                </details>
               ) : null}
             </div>
           );

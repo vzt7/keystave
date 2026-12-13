@@ -50,6 +50,7 @@ export function SettingsModeLibraryIsland({
   const lang = wb.currentLang === "en" ? "en" : hudLang === "en" ? "en" : "zh";
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const [uncDrafts, setUncDrafts] = useState<
     Record<string, { targetClass: NodeClass; aliasToKind: string }>
   >({});
@@ -69,15 +70,17 @@ export function SettingsModeLibraryIsland({
   const chosenEntry = s.entries.find((e) => e.id === effectiveSelectedId);
   const canDeleteSelected = Boolean(chosenEntry && chosenEntry.source === "user");
 
-  let currentModeName = activeId;
+  const isExpanded = expanded || s.editorOpen;
+
+  let currentModeLabel = activeId;
   if (activeEntry) {
-    currentModeName = `${localizedModeName(activeEntry, lang)} (${activeEntry.id})`;
+    currentModeLabel = localizedModeName(activeEntry, lang);
   } else if (activeMode) {
     const langName =
       lang === "en"
         ? activeMode.name?.en || activeMode.name?.zh
         : activeMode.name?.zh || activeMode.name?.en;
-    currentModeName = `${langName || activeId} (${activeId})`;
+    currentModeLabel = langName || activeId;
   }
   const currentSource = activeEntry?.source || "builtin";
 
@@ -121,7 +124,14 @@ export function SettingsModeLibraryIsland({
           <span className="ks-settings-group-title">{t("settings.groupModeLibrary")}</span>
           <span className="ks-theme-action-sep" aria-hidden="true">/</span>
           <span className="ks-theme-action-name" id="mode-current-name">
-            {currentModeName}
+            {currentModeLabel !== activeId ? (
+              <>
+                {currentModeLabel}
+                <code className="ks-mode-current-id">{activeId}</code>
+              </>
+            ) : (
+              activeId
+            )}
           </span>
           <span
             className="ks-theme-mode-badge"
@@ -134,64 +144,35 @@ export function SettingsModeLibraryIsland({
         <div className="ks-theme-action-btns">
           <button
             type="button"
-            className="ks-btn"
-            id="mode-save-current-btn"
-            onClick={() => startSaveCurrentModeDraft()}
-          >
-            <span>{t("modeLib.saveCurrentBtn")}</span>
-          </button>
-          <button
-            type="button"
-            className="ks-btn"
-            id="mode-new-draft-btn"
+            className="ks-btn ks-settings-ghost-btn ks-mode-lib-expand-btn"
+            id="mode-library-expand-btn"
+            aria-expanded={isExpanded ? "true" : "false"}
             onClick={() => {
-              startNewModeDraft();
-              requestAnimationFrame(() => textareaRef.current?.focus());
+              if (isExpanded) {
+                if (s.editorOpen) toggleModeYamlEditor();
+                setExpanded(false);
+              } else {
+                setExpanded(true);
+              }
             }}
           >
-            <span>{t("modeLib.newDraftBtn")}</span>
-          </button>
-          <button
-            type="button"
-            className="ks-btn"
-            id="mode-toggle-yaml-btn"
-            onClick={() => toggleModeYamlEditor()}
-          >
-            <span>{t("modeLib.toggleYamlBtn")}</span>
+            <span>{isExpanded ? t("modeLib.collapseBtn") : t("modeLib.manageBtn")}</span>
+            <svg
+              className="ks-svg-icon"
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
           </button>
         </div>
-      </div>
-
-      <div className="ks-mode-lib-grid" id="mode-library-list" role="listbox" aria-label="Mode Library">
-        {s.entries.map((entry) => {
-          const isActive = entry.id === activeId;
-          const isSelected = entry.id === effectiveSelectedId;
-          const src = entry.source || "builtin";
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              className={`ks-mode-lib-card${isActive ? " is-active" : ""}${
-                isSelected ? " is-selected" : ""
-              }`}
-              data-mode-lib-card={entry.id}
-              data-mode-source={src}
-              title={localizedModeDesc(entry, lang)}
-              onClick={() => selectModeLibraryEntry(entry.id)}
-            >
-              <div className="ks-mode-lib-card-top">
-                <span className="ks-mode-lib-card-name">{localizedModeName(entry, lang)}</span>
-                <span className="ks-mode-lib-source-pill" data-mode-source={src}>
-                  {modeSourceBadgeLabel(src)}
-                </span>
-              </div>
-              <div className="ks-mode-lib-card-meta">
-                <code>{entry.id}</code>
-                <span>{entry.kind_count} kinds</span>
-              </div>
-            </button>
-          );
-        })}
       </div>
 
       <div
@@ -286,56 +267,122 @@ export function SettingsModeLibraryIsland({
         </div>
       </div>
 
-      <div className="ks-mode-yaml-editor" id="mode-yaml-editor-panel" hidden={!s.editorOpen}>
-        <textarea
-          ref={textareaRef}
-          id="mode-yaml-textarea"
-          rows={8}
-          spellCheck={false}
-          placeholder={t("modeLib.yamlPlaceholder")}
-          value={s.yamlDraft}
-          onChange={(ev) => setModeYamlDraft(ev.target.value)}
-        />
-        <div className="ks-mode-yaml-foot">
-          <span
-            className="ks-mode-yaml-status"
-            id="mode-yaml-preview-status"
-            data-state={statusState}
-            role="status"
-            aria-live="polite"
-          >
-            {statusText}
-          </span>
-          <div className="ks-mode-yaml-actions">
+      <div className="ks-mode-lib-collapse" data-expanded={isExpanded ? "true" : "false"}>
+        <div className="ks-mode-lib-collapse-inner">
+          <div className="ks-mode-lib-toolbar">
             <button
               type="button"
-              className="ks-btn"
-              id="mode-yaml-delete-btn"
-              hidden={!canDeleteSelected}
-              onClick={() => requestDeleteSelectedMode()}
+              className="ks-btn ks-settings-ghost-btn"
+              id="mode-save-current-btn"
+              onClick={() => startSaveCurrentModeDraft()}
             >
-              <span>{t("modeLib.deleteBtn")}</span>
+              <span>{t("modeLib.saveCurrentBtn")}</span>
             </button>
             <button
               type="button"
-              className="ks-btn"
-              id="mode-yaml-save-library-btn"
+              className="ks-btn ks-settings-ghost-btn"
+              id="mode-new-draft-btn"
               onClick={() => {
-                void saveModeYamlToLibrary();
+                startNewModeDraft();
+                requestAnimationFrame(() => textareaRef.current?.focus());
               }}
             >
-              <span>{t("modeLib.saveLibBtn")}</span>
+              <span>{t("modeLib.newDraftBtn")}</span>
             </button>
             <button
               type="button"
-              className="ks-modal-submit-btn"
-              id="mode-yaml-apply-project-btn"
-              onClick={() => {
-                void applyModeDraftToProject();
-              }}
+              className="ks-btn ks-settings-ghost-btn"
+              id="mode-toggle-yaml-btn"
+              onClick={() => toggleModeYamlEditor()}
             >
-              <span>{t("modeLib.applyProjBtn")}</span>
+              <span>{t("modeLib.toggleYamlBtn")}</span>
             </button>
+          </div>
+
+          <div className="ks-mode-lib-grid" id="mode-library-list" role="listbox" aria-label="Mode Library">
+            {s.entries.map((entry) => {
+              const isActive = entry.id === activeId;
+              const isSelected = entry.id === effectiveSelectedId;
+              const src = entry.source || "builtin";
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`ks-mode-lib-card${isActive ? " is-active" : ""}${
+                    isSelected ? " is-selected" : ""
+                  }`}
+                  data-mode-lib-card={entry.id}
+                  data-mode-source={src}
+                  title={localizedModeDesc(entry, lang)}
+                  onClick={() => selectModeLibraryEntry(entry.id)}
+                >
+                  <div className="ks-mode-lib-card-top">
+                    <span className="ks-mode-lib-card-name">{localizedModeName(entry, lang)}</span>
+                    <span className="ks-mode-lib-source-pill" data-mode-source={src}>
+                      {modeSourceBadgeLabel(src)}
+                    </span>
+                  </div>
+                  <div className="ks-mode-lib-card-meta">
+                    <code>{entry.id}</code>
+                    <span>{entry.kind_count} kinds</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="ks-mode-yaml-editor" id="mode-yaml-editor-panel" hidden={!s.editorOpen}>
+            <textarea
+              ref={textareaRef}
+              id="mode-yaml-textarea"
+              rows={8}
+              spellCheck={false}
+              placeholder={t("modeLib.yamlPlaceholder")}
+              value={s.yamlDraft}
+              onChange={(ev) => setModeYamlDraft(ev.target.value)}
+            />
+            <div className="ks-mode-yaml-foot">
+              <span
+                className="ks-mode-yaml-status"
+                id="mode-yaml-preview-status"
+                data-state={statusState}
+                role="status"
+                aria-live="polite"
+              >
+                {statusText}
+              </span>
+              <div className="ks-mode-yaml-actions">
+                <button
+                  type="button"
+                  className="ks-btn ks-settings-ghost-btn"
+                  id="mode-yaml-delete-btn"
+                  hidden={!canDeleteSelected}
+                  onClick={() => requestDeleteSelectedMode()}
+                >
+                  <span>{t("modeLib.deleteBtn")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ks-btn"
+                  id="mode-yaml-save-library-btn"
+                  onClick={() => {
+                    void saveModeYamlToLibrary();
+                  }}
+                >
+                  <span>{t("modeLib.saveLibBtn")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ks-modal-submit-btn"
+                  id="mode-yaml-apply-project-btn"
+                  onClick={() => {
+                    void applyModeDraftToProject();
+                  }}
+                >
+                  <span>{t("modeLib.applyProjBtn")}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>

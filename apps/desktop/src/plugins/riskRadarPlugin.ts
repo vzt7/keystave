@@ -191,11 +191,11 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
   return defineKeystavePlugin({
     manifest: {
       id: "ext.risk-radar",
-      name: { zh: "因果风险雷达 (Risk Radar)", en: "Causal Risk Radar" },
+      name: { zh: "因果风险雷达", en: "Causal Risk Radar" },
       version: "1.3.0",
       description: {
-        zh: "全功能插件架构示范：自动扫描受牵连 (Stale)、已证伪 (Falsified)、无证据关键决策与单点脆弱枢纽，提供左侧风险列表、底部聚光灯控制台、右侧深度审计面板及画布徽章联动。",
-        en: "Full-featured plugin showcase: scans Stale cascades, Falsified roots, unverified decisions, and bottleneck hubs across Left Sidebar, Bottom Dock, Right Drawer, and 2D/3D Canvas.",
+        zh: "自动扫描受牵连、已证伪、缺乏依据的节点与脆弱枢纽，联动侧边栏、底栏与画布标记。",
+        en: "Scans stale cascades, falsified roots, ungrounded decisions, and bottleneck hubs across canvas and panels.",
       },
       author: "Keystave Official",
       trustTier: "official",

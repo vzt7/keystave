@@ -185,6 +185,15 @@ test("SettingsModeLibraryIsland loads modes, validates/applies YAML, classifies 
   expect(document.getElementById("mode-current-name")?.textContent).toContain("decision_os");
   expect(document.getElementById("mode-unclassified-strip")?.hidden).toBe(false);
 
+  // Mode library cards & YAML actions start collapsed and toggle cleanly via #mode-library-expand-btn
+  const collapseEl = groupEl.querySelector<HTMLElement>(".ks-mode-lib-collapse")!;
+  const expandBtn = document.getElementById("mode-library-expand-btn")!;
+  expect(collapseEl.getAttribute("data-expanded")).toBe("false");
+  fireEvent.click(expandBtn);
+  expect(collapseEl.getAttribute("data-expanded")).toBe("true");
+  fireEvent.click(expandBtn);
+  expect(collapseEl.getAttribute("data-expanded")).toBe("false");
+
   // Quick-classify unclassified tag `[痛点2]`
   const uncRow = groupEl.querySelector<HTMLElement>('[data-unc-kind="痛点2"]')!;
   fireEvent.change(uncRow.querySelector(".ks-mode-unc-class")!, { target: { value: "claim" } });
@@ -197,8 +206,9 @@ test("SettingsModeLibraryIsland loads modes, validates/applies YAML, classifies 
     target_class: "claim",
   });
 
-  // Select user mode -> opens YAML editor, validates, shows delete button
+  // Select user mode -> auto-expands container, opens YAML editor, validates, shows delete button
   fireEvent.click(groupEl.querySelector('[data-mode-lib-card="custom_ops"]')!);
+  expect(collapseEl.getAttribute("data-expanded")).toBe("true");
   expect(document.getElementById("mode-yaml-editor-panel")?.hidden).toBe(false);
   expect(document.getElementById("mode-yaml-delete-btn")?.hidden).toBe(false);
   await waitFor(() => {

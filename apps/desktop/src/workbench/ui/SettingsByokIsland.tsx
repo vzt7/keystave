@@ -349,23 +349,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           onClick={() => selectByokScopeTab("global")}
         >
           <span className="ks-byok-scope-tab-title">
-            <svg
-              className="ks-svg-icon"
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M3.6 9h16.8" />
-              <path d="M3.6 15h16.8" />
-              <path d="M12 3a14.5 14.5 0 0 0 0 18" />
-              <path d="M12 3a14.5 14.5 0 0 1 0 18" />
-            </svg>
             <span>{t("settings.byokScopeGlobal")}</span>
           </span>
           <span className="ks-byok-scope-tab-tag is-global">
@@ -383,19 +366,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           onClick={() => selectByokScopeTab("project")}
         >
           <span className="ks-byok-scope-tab-title">
-            <svg
-              className="ks-svg-icon"
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-            </svg>
             <span>{t("settings.byokScopeProject")}</span>
             <code id="byok-scope-project-id">{state.activeProjectLabel}</code>
           </span>
@@ -468,7 +438,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           </span>
           <button
             type="button"
-            className="ks-btn"
+            className="ks-btn ks-settings-ghost-btn"
             id="byok-jump-global-btn"
             onClick={() => jumpToGlobalByokScope()}
           >
@@ -525,7 +495,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           </span>
           <button
             type="button"
-            className="ks-btn"
+            className="ks-btn ks-settings-ghost-btn"
             id="byok-copy-from-global-btn"
             style={{ display: !isGlobalTab && state.projectPolicy === "custom" ? "inline-flex" : "none" }}
             onClick={() => copyGlobalByokToProjectForm()}
@@ -687,7 +657,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
               <span className="ks-byok-field-label">{t("settings.byokModel")}</span>
               <button
                 type="button"
-                className="ks-btn ks-byok-probe-btn"
+                className="ks-btn ks-settings-ghost-btn ks-byok-probe-btn"
                 id="byok-fetch-models-btn"
                 disabled={state.fetchingModels}
                 aria-busy={state.fetchingModels ? "true" : "false"}
@@ -875,7 +845,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
               </span>
               <button
                 type="button"
-                className="ks-btn ks-byok-probe-btn"
+                className="ks-btn ks-settings-ghost-btn ks-byok-probe-btn"
                 id="byok-test-connection-btn"
                 disabled={state.testingConnection}
                 aria-busy={state.testingConnection ? "true" : "false"}

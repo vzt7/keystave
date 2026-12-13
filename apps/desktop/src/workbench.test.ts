@@ -13454,12 +13454,25 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
     "CreateProjectDialog mode card keeps transparent inset shadow at rest to avoid shadow jumps (PIT-07)",
   );
 
-  // 3. SettingsDialog uses single-row centered-nav header, borderless hover rows, spatial group spacing, and 2-col MCP grid
+  // 3. SettingsDialog uses left-rail vertical nav, borderless hover rows, spatial group spacing, and single-client MCP tabs
+  const settingsModeLibTsx = readFileSync(
+    new URL("./workbench/ui/SettingsModeLibraryIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  const settingsPluginsTsx = readFileSync(
+    new URL("./workbench/ui/SettingsPluginsIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(settingsDialogTsx.includes('className="ks-settings-rail"'));
+  assert.ok(settingsDialogTsx.includes('className="ks-settings-nav-indicator"'));
   assert.ok(settingsDialogTsx.includes('className="ks-settings-header"'));
   assert.ok(settingsDialogTsx.includes('className="ks-app-zoom-stepper"'));
   assert.ok(!settingsUpdateTsx.includes("ks-modal-primary-btn"), "Updater uses real .ks-modal-submit-btn");
   assert.ok(settingsUpdateTsx.includes("ks-modal-submit-btn"));
+  assert.ok(settingsMcpTsx.includes('className="ks-mcp-client-tabs"'));
   assert.ok(settingsMcpTsx.includes('className="ks-mcp-grid"'));
+  assert.ok(settingsModeLibTsx.includes('className="ks-mode-lib-collapse"'));
+  assert.ok(settingsPluginsTsx.includes('className="ks-plugin-slots-details"'));
 
   const settingsRow = modalsCss.match(/\.ks-settings-row\s*\{([^}]+)\}/)?.[1] ?? "";
   assert.ok(!settingsRow.includes("border-bottom"), ".ks-settings-row drops bottom divider lines");
@@ -13485,13 +13498,13 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
     assert.ok(!src.includes("data-open:animate-in"), `${name} avoids premature CSS keyframe race before positioning`);
   }
 
-  // 5. About tab 5-column sliding header + updater routing
-  assert.ok(settingsCss.includes("repeat(5, minmax(78px, 1fr))"), "Settings nav track fits 5 tabs");
-  assert.ok(settingsCss.includes("calc((100% - 6px) / 5)"), "Settings nav slider width matches 5 tabs");
+  // 5. About tab vertical left-rail indicator + updater routing
+  assert.ok(settingsCss.includes(".ks-settings-rail"), "Settings uses vertical left rail");
+  assert.ok(settingsCss.includes(".ks-settings-nav-indicator"), "Settings left rail uses sliding indicator");
   assert.ok(
-    settingsCss.includes('#ks-settings-modal[data-active-settings-tab="about"] .ks-settings-nav-slider') &&
-      settingsCss.includes("translate3d(400%, 0, 0)"),
-    "Settings nav slider slides to 5th tab (about)",
+    settingsCss.includes('#ks-settings-modal[data-active-settings-tab="about"] .ks-settings-nav-indicator') &&
+      settingsCss.includes("translate3d(0, 144px, 0)"),
+    "Settings left-rail indicator slides vertically to 5th tab (about)",
   );
   const appUpdaterSrc = readFileSync(new URL("./workbench/settings/appUpdater.ts", import.meta.url), "utf8");
   const settingsControlsSrc = readFileSync(

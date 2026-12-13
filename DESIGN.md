@@ -62,7 +62,7 @@ Core traits:
 ### Buttons, dialogs & segmented controls
 
 - **Buttons**: One ivory primary CTA (`.ks-modal-submit-btn`) per dialog, ghost secondary, borderless `×` close (no boxed "Esc" button), borderless zoom readout (`#canvas-zoom-label`), and minimal top canvas HUD pills (`#ks-jump-return-pill`, `#ks-entity-filter-pill`).
-- **Dialogs**: Cool obsidian Base UI `Dialog` shell with unboxed footers, zero filler subtitles, and never native `alert`/`confirm`/`prompt`. Settings uses a single-row 5-tab sliding header and borderless hover-illuminated rows; Create Project pairs a clickable folder-inspection well with a 4-tab scenario grid.
+- **Dialogs**: Cool obsidian Base UI `Dialog` shell with unboxed footers, zero filler subtitles, and never native `alert`/`confirm`/`prompt`. Settings uses a compact left-rail navigation shell with a vertical sliding indicator, borderless hover-illuminated rows, ghost inline actions, compact horizontal theme swatches, progressive disclosure for Mode Library & plugin capabilities, and single-client MCP tabs; Create Project pairs a clickable folder-inspection well with a 4-tab scenario grid.
 - **Segmented controls**: Recessed wells with a `translate3d` sliding pill (tight docked chrome strips `#drawer-view-seg`, `#agent-subview-seg`, and `#bottom-dock-tabs` sit frameless so borders never crowd bar hairlines).
 
 ### Assistant panel

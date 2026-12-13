@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import {
@@ -84,12 +85,12 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
     return (
       <svg
         className="ks-svg-icon"
-        width="13"
-        height="13"
+        width="14"
+        height="14"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="1.65"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
@@ -110,12 +111,12 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
       <svg
         className="ks-svg-icon mgc-icon"
         data-mgc="mgc_plug_line"
-        width="13"
-        height="13"
+        width="14"
+        height="14"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="1.65"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
@@ -131,12 +132,12 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
       <svg
         className="ks-svg-icon mgc-icon"
         data-mgc="mgc_bot_line"
-        width="13"
-        height="13"
+        width="14"
+        height="14"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="1.65"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
@@ -153,12 +154,12 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
       <svg
         className="ks-svg-icon mgc-icon"
         data-mgc="mgc_sparkles_line"
-        width="13"
-        height="13"
+        width="14"
+        height="14"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="1.65"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
@@ -169,12 +170,12 @@ function TabIcon({ id }: { id: SettingsModalTabId }) {
   return (
     <svg
       className="ks-svg-icon"
-      width="13"
-      height="13"
+      width="14"
+      height="14"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.75"
+      strokeWidth="1.65"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -198,6 +199,14 @@ export function SettingsDialog() {
 
   const lang = hudLang ?? wb.currentLang;
   const activeTab = settings.activeTab;
+  const activeTabMeta = SETTINGS_TABS.find((tab) => tab.id === activeTab) ?? SETTINGS_TABS[0]!;
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   const pluginLayoutOptions: Array<{ value: LayoutAlgorithmId; label: string }> = wb.pluginHost
     ? Array.from(wb.pluginHost.slots.map("canvas.layout").values()).map(({ ext }) => ({
@@ -287,64 +296,68 @@ export function SettingsDialog() {
         data-byok-scope-view={byokScopeTab}
         className="ks-settings-card flex max-w-none flex-col rounded-[14px] border border-[#1f1f27] bg-[#0b0b0e] p-0 gap-0 shadow-[0_36px_84px_rgba(0,0,0,0.88),0_12px_32px_rgba(0,0,0,0.65)] sm:max-w-none"
       >
-        <div className="ks-settings-header" data-slot="dialog-header">
-          <div className="ks-settings-header-left">
-            <DialogTitle className="ks-modal-title">{t("settings.modalTitle")}</DialogTitle>
-            <DialogDescription className="ks-sr-only">
-              {t("settings.modalSubtitle")}
-            </DialogDescription>
-          </div>
-
-          {/* Unified Top-Level 5-Tab Segmented Navigation (通用 -> MCP -> 模型 -> 插件 -> 关于) */}
-          <div
-            className="ks-settings-nav"
-            data-slot="tabs-list"
-            role="tablist"
-            aria-label="Settings Categories"
-          >
-            <div className="ks-settings-nav-track">
-              <span className="ks-settings-nav-slider" aria-hidden="true" />
-              {SETTINGS_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.id ? "true" : "false"}
-                  className={`ks-settings-nav-btn${activeTab === tab.id ? " active" : ""}`}
-                  data-slot="tabs-trigger"
-                  data-settings-tab={tab.id}
-                  onClick={() => setActiveSettingsTab(tab.id)}
-                >
-                  <TabIcon id={tab.id} />
-                  <span>{t(tab.labelKey)}</span>
-                  {tab.id === "about" && showUpdateDot ? (
-                    <span
-                      className="ks-settings-nav-dot"
-                      id="settings-about-update-dot"
-                      data-update-tone={updatePhase === "installed" ? "installed" : "available"}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                </button>
-              ))}
+        <div className="ks-settings-shell">
+          <aside className="ks-settings-rail">
+            <div className="ks-settings-rail-head" data-slot="dialog-header">
+              <DialogTitle className="ks-settings-rail-title">{t("settings.modalTitle")}</DialogTitle>
+              <DialogDescription className="ks-sr-only">
+                {t("settings.modalSubtitle")}
+              </DialogDescription>
             </div>
-          </div>
 
-          <div className="ks-settings-header-right">
-            <button
-              type="button"
-              className="ks-modal-close-btn"
-              id="close-settings-modal-btn"
-              title="Close (Esc)"
-              aria-label="Close"
-              onClick={() => closeSettingsModal()}
+            {/* Unified Left-Rail 5-Tab Segmented Navigation (通用 -> MCP -> 模型 -> 插件 -> 关于) */}
+            <nav
+              className="ks-settings-nav"
+              data-slot="tabs-list"
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label="Settings Categories"
             >
-              <Icon name="close" className="size-3.5" />
-            </button>
-          </div>
-        </div>
+              <div className="ks-settings-nav-list">
+                <span className="ks-settings-nav-indicator" aria-hidden="true" />
+                {SETTINGS_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id ? "true" : "false"}
+                    className={`ks-settings-nav-btn${activeTab === tab.id ? " active" : ""}`}
+                    data-slot="tabs-trigger"
+                    data-settings-tab={tab.id}
+                    onClick={() => setActiveSettingsTab(tab.id)}
+                  >
+                    <TabIcon id={tab.id} />
+                    <span>{t(tab.labelKey)}</span>
+                    {tab.id === "about" && showUpdateDot ? (
+                      <span
+                        className="ks-settings-nav-dot"
+                        id="settings-about-update-dot"
+                        data-update-tone={updatePhase === "installed" ? "installed" : "available"}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            </nav>
+          </aside>
 
-        <div className="ks-settings-body">
+          <div className="ks-settings-main">
+            <div className="ks-settings-header">
+              <h2 className="ks-settings-pane-title">{t(activeTabMeta.labelKey)}</h2>
+              <button
+                type="button"
+                className="ks-modal-close-btn"
+                id="close-settings-modal-btn"
+                title="Close (Esc)"
+                aria-label="Close"
+                onClick={() => closeSettingsModal()}
+              >
+                <Icon name="close" className="size-3.5" />
+              </button>
+            </div>
+
+            <div className="ks-settings-body" ref={bodyRef}>
           {/* Pane 1: General Preferences (Appearance & Canvas Defaults) */}
           <div
             className="ks-settings-pane"
@@ -607,6 +620,8 @@ export function SettingsDialog() {
                 </div>
                 <span className="ks-about-meta-val">{t("settings.aboutDataModelValue")}</span>
               </div>
+            </div>
+          </div>
             </div>
           </div>
         </div>

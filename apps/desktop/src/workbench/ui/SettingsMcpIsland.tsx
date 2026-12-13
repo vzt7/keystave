@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
@@ -22,6 +23,7 @@ import { useHudStore } from "./useHudStore.ts";
 interface McpClientRowSpec {
   kind: "prompt" | "claude_code" | "cursor" | "dsh" | "opencode" | "codex" | "pi";
   name?: string;
+  shortName?: string;
   nameKey?: string;
   hintKey: string;
   copyLabelKey: string;
@@ -49,6 +51,7 @@ const MCP_CLIENT_ROWS: readonly McpClientRowSpec[] = [
   {
     kind: "dsh",
     name: "DSH (DeepSeek Harness)",
+    shortName: "DSH",
     hintKey: "settings.mcpHintDsh",
     copyLabelKey: "agent.copyCmd",
   },
@@ -96,7 +99,18 @@ export function SettingsMcpIsland({
   const storeSnap = useHudStore((s) => s.snapshot);
   useHudStore((s) => s.lang);
   useStore(traySettingsStore, (s) => s.revision);
+  const [activeClient, setActiveClient] = useState<McpClientRowSpec["kind"]>("prompt");
+  const [copiedKind, setCopiedKind] = useState<McpClientRowSpec["kind"] | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const snap = storeSnap ?? wb.SNAP;
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const targetEl = inline
     ? null
@@ -211,6 +225,14 @@ export function SettingsMcpIsland({
     } catch {
       // Clipboard may be unavailable in headless environments
     }
+    setCopiedKind(kind);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopiedKind((prev) => (prev === kind ? null : prev));
+    }, 1400);
     showToast(
       kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"),
       kind === "prompt" ? "PROMPT" : "MCP",
@@ -324,29 +346,57 @@ export function SettingsMcpIsland({
       <div className="ks-settings-group" id="settings-mcp-connect-group">
         <div className="ks-settings-group-title">{t("settings.mcpSection")}</div>
 
+        <div
+          className="ks-mcp-client-tabs"
+          role="tablist"
+          aria-label={t("settings.mcpSection")}
+        >
+          {MCP_CLIENT_ROWS.map((row) => {
+            const isSelected = activeClient === row.kind;
+            return (
+              <button
+                key={row.kind}
+                type="button"
+                role="tab"
+                aria-selected={isSelected ? "true" : "false"}
+                className={`ks-mcp-client-tab${isSelected ? " active" : ""}`}
+                data-mcp-client-tab={row.kind}
+                onClick={() => setActiveClient(row.kind)}
+              >
+                {row.shortName ?? (row.nameKey ? t(row.nameKey) : row.name)}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="ks-mcp-grid">
           {MCP_CLIENT_ROWS.map((row) => {
-            const isWide = row.kind === "prompt";
+            const isHidden = activeClient !== row.kind;
+            const isCopied = copiedKind === row.kind;
             return (
               <div
                 key={row.kind}
-                className={`ks-mcp-row${isWide ? " is-wide" : ""}`}
+                className="ks-mcp-row"
+                hidden={isHidden}
                 title={t(row.hintKey)}
               >
                 <div className="ks-mcp-row-head">
-                  <span className="ks-mcp-name">
-                    {row.nameKey ? t(row.nameKey) : row.name}
-                  </span>
+                  <div className="ks-mcp-row-meta">
+                    <span className="ks-mcp-name">
+                      {row.nameKey ? t(row.nameKey) : row.name}
+                    </span>
+                    <span className="ks-mcp-hint">{t(row.hintKey)}</span>
+                  </div>
                   <span className="ks-mcp-actions">
                     <button
                       type="button"
-                      className="ks-btn"
+                      className={`ks-btn ks-settings-ghost-btn${isCopied ? " is-copied" : ""}`}
                       data-copy-mcp={row.kind}
                       onClick={() => {
                         void handleCopyMcp(row.kind);
                       }}
                     >
-                      <span>{t(row.copyLabelKey)}</span>
+                      <span>{isCopied ? t("settings.mcpCopied") : t(row.copyLabelKey)}</span>
                     </button>
                   </span>
                 </div>

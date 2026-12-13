@@ -122,6 +122,16 @@ test("SettingsMcpIsland renders 7 MCP copy rows without project rules and enters
   expect(copyBtns.length).toBe(7);
   expect(paneEl.querySelector('[data-copy-mcp="rules"]')).toBeNull();
 
+  // Default visible client is Prompt; others remain hidden until selected via tab
+  const promptRow = paneEl.querySelector<HTMLElement>('[data-copy-mcp="prompt"]')?.closest(".ks-mcp-row") as HTMLElement;
+  const claudeRow = paneEl.querySelector<HTMLElement>('[data-copy-mcp="claude_code"]')?.closest(".ks-mcp-row") as HTMLElement;
+  expect(promptRow.hidden).toBe(false);
+  expect(claudeRow.hidden).toBe(true);
+
+  fireEvent.click(paneEl.querySelector('[data-mcp-client-tab="claude_code"]')!);
+  expect(promptRow.hidden).toBe(true);
+  expect(claudeRow.hidden).toBe(false);
+
   // Client snippet renders cleanly and copies to clipboard
   const claudeBtn = paneEl.querySelector<HTMLButtonElement>('[data-copy-mcp="claude_code"]')!;
   expect(claudeBtn.closest(".ks-mcp-row")?.querySelector("code")?.textContent).toBe(

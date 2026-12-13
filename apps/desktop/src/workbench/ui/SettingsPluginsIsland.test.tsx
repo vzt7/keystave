@@ -129,6 +129,10 @@ test("SettingsPluginsIsland renders builtin/official plugins, toggles, edits set
 
   expect(paneEl.querySelectorAll(".ks-plugin-card").length).toBe(2);
   expect(paneEl.querySelector(".is-builtin-locked")?.textContent).toBe("核心常驻");
+  const detailsEls = Array.from(paneEl.querySelectorAll<HTMLDetailsElement>(".ks-plugin-slots-details"));
+  expect(detailsEls.length).toBe(2);
+  expect(detailsEls.every((el) => el.open === false)).toBe(true);
+  expect(paneEl.querySelectorAll(".ks-plugin-slot-pill").length).toBeGreaterThan(0);
 
   // Edit numeric setting
   const numInput = paneEl.querySelector<HTMLInputElement>(

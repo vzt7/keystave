@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
+import { Icon } from "#components/icon";
 import { pickBestLocalRuntime } from "../agent/agentOnboardingModel.ts";
 import {
   applyOnboardingLocalRuntime,
@@ -8,6 +9,7 @@ import {
   applyOnboardingProviderProtocol,
   copyOnboardingMcpSnippet,
   dismissFirstRunOnboarding,
+  editOnboardingSection,
   fetchModelsForOnboarding,
   finishOnboardingEnterWorkbench,
   finishOnboardingOpenProject,
@@ -56,17 +58,17 @@ const PRESET_BUTTONS: ReadonlyArray<{ id: OnboardingPresetId; label: string }> =
   { id: "anthropic", label: "Anthropic" },
 ];
 
-const AGENT_PERMS: ReadonlyArray<{ id: string; labelKey: string }> = [
+const AGENT_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: boolean }> = [
   { id: "read_only", labelKey: "onboarding.permReadOnly" },
   { id: "confirm_writes", labelKey: "onboarding.permConfirmWrites" },
-  { id: "confirm_risky", labelKey: "onboarding.permConfirmRisky" },
+  { id: "confirm_risky", labelKey: "onboarding.permConfirmRisky", recommended: true },
   { id: "autonomous", labelKey: "onboarding.permAutonomous" },
 ];
 
-const MCP_PERMS: ReadonlyArray<{ id: string; labelKey: string }> = [
+const MCP_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: boolean }> = [
   { id: "read_only", labelKey: "settings.mcpPermReadOnly" },
   { id: "confirm_writes", labelKey: "settings.mcpPermConfirmWrites" },
-  { id: "allow_writes", labelKey: "settings.mcpPermAllowWrites" },
+  { id: "allow_writes", labelKey: "settings.mcpPermAllowWrites", recommended: true },
 ];
 
 function mcpHintKeyForClient(client: OnboardingMcpClientId): string {
@@ -344,7 +346,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
         selectOnboardingTrack(ONBOARDING_TRACK_ORDER[nextIdx]!);
         return;
       }
-      if (ev.key === "Enter" && !target?.closest?.("button")) {
+      if (ev.key === "Enter" && ((ev.metaKey || ev.ctrlKey) || !target?.closest?.("button"))) {
         ev.preventDefault();
         setOnboardingSubtab(s.track === "mcp" ? "mcp" : "builtin");
         transitionOnboardingStep("configure");
@@ -374,6 +376,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
       data-onboarding-dir={s.stepDirection}
       data-onboarding-step={s.step}
       data-onboarding-active-track={s.track}
+      data-onboarding-active-subtab={effectiveSubtab}
       hidden={!s.visible}
       role="region"
       aria-labelledby="onboarding-heading"
@@ -386,19 +389,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             data-brand-wordmark="optima-flared-humanist"
             aria-label="KEYSTAVE"
           >
-            <svg
-              className="ks-brand-wordmark-svg"
-              data-brand-wordmark="optima-flared-humanist"
-              viewBox="0 0 501.5 73.3"
-              height="11.5"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M16.6 39.9Q16.6 50.8 16.7 58.6Q16.8 66.4 17.4 71Q15.7 70.8 13.7 70.8Q11.7 70.8 9.2 70.8Q6.7 70.8 4.7 70.8Q2.7 70.8 1 71Q1.4 64.8 1.6 58.3Q1.8 51.9 1.8 43.6L1.8 30Q1.8 21.7 1.6 15.2Q1.4 8.8 1 2.3Q2.7 2.5 4.7 2.6Q6.7 2.8 9.2 2.8Q11.7 2.8 13.7 2.6Q15.7 2.5 17.4 2.3Q16.9 5.3 16.8 11.3Q16.6 17.3 16.6 24.6L16.6 34.2Q20 30.2 23.9 25.4Q27.8 20.7 31.4 16.2Q35 11.7 37.9 7.9Q40.8 4.2 42.1 2.3Q43.5 2.5 44.9 2.6Q46.3 2.8 47.7 2.8Q49.1 2.8 50.5 2.6Q52 2.5 53.7 2.3Q52 4 48.5 7.8Q45 11.6 41 16Q37.1 20.4 33.5 24.5Q29.9 28.7 27.9 31.1Q31.1 36 35 41.9Q38.9 47.8 42.8 53.4Q46.6 59.1 49.9 63.8Q53.2 68.6 55.2 71Q52.3 70.8 50 70.8Q47.7 70.8 45.5 70.8Q43.3 70.8 41.1 70.8Q39 70.8 36.8 71Q31.7 63.4 26.8 55.5Q21.9 47.7 16.8 39.9L16.6 39.9ZM74.4 30Q74.4 21.7 74.2 15.2Q74 8.8 73.6 2.3Q78.1 2.4 82.5 2.6Q86.9 2.8 91.4 2.8Q98.8 2.8 104.5 2.6Q110.3 2.5 112.3 2.3Q111.9 3.9 111.9 6.5Q111.9 8.1 112 9Q112.1 9.9 112.3 11Q109.4 10.8 105.9 10.6Q102.5 10.4 99.2 10.2Q96 10 93.4 9.9Q90.8 9.8 89.7 9.8Q89.3 15.3 89.2 20.7Q89.2 26.1 89.2 31.6Q95.7 31.5 100.9 31.3Q106.2 31.1 111.9 30.8Q111.6 32.5 111.5 33.4Q111.4 34.3 111.4 35.3Q111.4 36.1 111.5 36.9Q111.7 37.8 111.9 39.4Q100.5 38.5 89.2 38.5Q89.2 41.7 89.1 44.9Q89.1 48.1 89.1 51.3Q89.1 57.8 89.4 63.8Q95.1 63.8 100.8 63.5Q106.5 63.2 112.3 62.5Q112.1 63.6 112 64.5Q111.9 65.4 111.9 67Q111.9 68.6 112 69.5Q112.1 70.4 112.3 71Q109.6 70.9 105.6 70.8Q101.7 70.8 94.8 70.8Q88.7 70.8 84.9 70.8Q81.2 70.8 78.9 70.8Q76.7 70.8 75.5 70.8Q74.4 70.9 73.6 71Q74 64.8 74.2 58.3Q74.4 51.9 74.4 43.6L74.4 30ZM159.7 32.3Q161.7 29.4 163.7 25.7Q165.7 22.1 167.6 18.1Q169.5 14.1 171.3 10Q173.1 6 174.8 2.3Q175.9 2.5 177.1 2.6Q178.2 2.8 179.4 2.8Q180.6 2.8 181.8 2.6Q182.9 2.5 184.2 2.3Q182.5 5.1 179.9 9.6Q177.4 14.2 174.5 19.5Q171.6 24.8 168.6 30.3Q165.7 35.9 163.3 40.6Q163.3 43 163.2 45.4Q163.1 47.9 163.1 50.4Q163.1 55.5 163.2 60.5Q163.4 65.5 164.1 71Q162 70.8 159.8 70.8Q157.7 70.8 155.6 70.8Q153.5 70.8 151.3 70.8Q149.2 70.8 147.1 71Q147.3 66.4 147.8 61.6Q148.3 56.8 148.3 52Q148.3 49.7 148.2 47.3Q148.2 45 148.1 42.7Q145.6 37.7 142.3 31.5Q139.1 25.4 136 19.6Q133 13.8 130.4 9.1Q127.9 4.4 126.7 2.3Q129 2.5 131.2 2.6Q133.4 2.8 135.7 2.8Q138 2.8 140.1 2.6Q142.3 2.5 144.6 2.3Q146.3 6 148.4 10.5Q150.6 15 152.7 19.3Q154.8 23.6 156.6 27.1Q158.4 30.6 159.5 32.3L159.7 32.3ZM233 15.8Q229.8 7.2 220.9 7.2Q216.3 7.2 213.4 9.9Q210.5 12.6 210.5 16.2Q210.5 19.9 212.8 22.2Q215 24.6 218.4 26.5Q221.8 28.4 225.7 30.1Q229.6 31.9 233 34.4Q236.4 37 238.7 40.6Q240.9 44.3 240.9 50Q240.9 55 239 59.1Q237.1 63.3 233.6 66.2Q230.1 69.2 225.2 70.8Q220.4 72.3 214.4 72.3Q209 72.3 204.8 71.1Q200.5 70 198.3 68.3Q199.3 64.8 200 61.9Q200.7 59 201.2 55.6L203.1 55.6Q203.5 57.8 204.6 59.8Q205.7 61.7 207.4 63.2Q209.1 64.7 211.5 65.5Q213.9 66.4 216.9 66.4Q222.9 66.4 225.8 63.4Q228.6 60.4 228.6 56.2Q228.6 52.4 226.4 50Q224.2 47.6 220.9 45.8Q217.6 43.9 213.7 42.1Q209.8 40.4 206.5 37.9Q203.2 35.4 201 31.7Q198.8 28.1 198.8 22.4Q198.8 17.2 200.7 13.2Q202.5 9.2 205.6 6.5Q208.7 3.8 212.8 2.4Q216.8 1 221.3 1Q226.7 1 230.8 2.3Q234.8 3.6 237.7 5.9Q236.8 8.2 236.2 10.3Q235.5 12.5 234.5 15.8L233 15.8ZM275.8 18.6Q275.8 15.7 275.7 13.3Q275.7 10.9 275.5 9.8Q274 9.8 271.8 9.9Q269.6 10 267.1 10.1Q264.6 10.3 262 10.5Q259.4 10.8 257.2 11.1Q257.4 10 257.5 8.9Q257.7 7.8 257.7 6.7Q257.7 5.6 257.5 4.5Q257.4 3.4 257.2 2.3Q260.6 2.4 263.3 2.5Q266.1 2.6 268.9 2.6Q271.8 2.7 275.1 2.8Q278.5 2.8 283.2 2.8Q287.9 2.8 291.2 2.8Q294.6 2.7 297.4 2.6Q300.2 2.6 302.8 2.5Q305.5 2.4 308.6 2.3Q308.4 3.4 308.2 4.5Q308.1 5.6 308.1 6.7Q308.1 7.8 308.2 8.9Q308.4 10 308.6 11.1Q306.6 10.8 304.1 10.5Q301.6 10.3 299.1 10.1Q296.7 10 294.5 9.9Q292.3 9.8 290.8 9.8Q290.7 10.3 290.6 11.2Q290.6 12.1 290.6 13.3L290.6 18.6L290.6 43.6Q290.6 51.9 290.8 58.3Q291 64.8 291.4 71Q289.7 70.8 287.7 70.8Q285.7 70.8 283.2 70.8Q280.7 70.8 278.7 70.8Q276.7 70.8 275 71Q275.4 64.8 275.6 58.3Q275.8 51.9 275.8 43.6L275.8 18.6ZM339.9 21.1Q337.3 27.1 335 32.9Q332.7 38.8 330.5 44.9L348.8 44.9Q346.6 38.8 344.4 32.9Q342.3 27.1 339.9 21.1ZM375.3 71Q372.9 70.8 370.8 70.8Q368.6 70.8 366.5 70.8Q364.4 70.8 362.2 70.8Q360.1 70.8 358 71Q356.4 66.1 354.7 61Q353 55.9 351.1 50.8Q347.9 50.7 344.7 50.6Q341.5 50.6 338.3 50.6Q335.7 50.6 333.1 50.6Q330.5 50.7 327.9 50.8Q325.9 55.9 324.2 61Q322.5 66.1 321.1 71Q319.9 70.8 318.8 70.8Q317.6 70.8 316.4 70.8Q315.2 70.8 314 70.8Q312.8 70.8 311.4 71Q312.6 68.4 314.6 63.8Q316.6 59.2 319 53.4Q321.4 47.6 324.1 40.9Q326.9 34.3 329.6 27.5Q332.4 20.7 335.1 14.1Q337.7 7.5 339.9 1.8Q340.9 2 341.8 2.1Q342.7 2.3 343.7 2.3Q344.7 2.3 345.6 2.1Q346.5 2 347.5 1.8Q350.7 10.3 354.4 20Q358 29.7 361.7 39Q365.4 48.4 368.9 56.8Q372.4 65.2 375.3 71ZM415.6 52.5Q420.8 39.8 425.7 26.9Q430.6 14.1 434.5 2.3Q437 2.8 438.9 2.8Q440.8 2.8 443.3 2.3Q440.8 8.2 437.3 16.5Q433.8 24.8 430 34.1Q426.2 43.4 422.5 53Q418.8 62.6 415.9 71Q413.9 70.8 411.5 70.8Q409.1 70.8 407.1 71Q405.6 67 403.4 61.3Q401.3 55.6 398.8 49.2Q396.4 42.8 393.7 36.1Q391 29.4 388.5 23.1Q386 16.9 383.8 11.5Q381.6 6.1 380 2.3Q382.3 2.5 384.5 2.6Q386.8 2.8 389 2.8Q391.2 2.8 393.4 2.6Q395.6 2.5 397.8 2.3Q399.5 7.9 401.6 14.1Q403.8 20.3 406.1 26.7Q408.4 33.2 410.8 39.7Q413.3 46.2 415.6 52.5ZM462.6 30Q462.6 21.7 462.4 15.2Q462.2 8.8 461.8 2.3Q466.3 2.4 470.7 2.6Q475.1 2.8 479.6 2.8Q487 2.8 492.7 2.6Q498.5 2.5 500.5 2.3Q500.1 3.9 500.1 6.5Q500.1 8.1 500.2 9Q500.3 9.9 500.5 11Q497.6 10.8 494.1 10.6Q490.7 10.4 487.4 10.2Q484.2 10 481.6 9.9Q479 9.8 477.9 9.8Q477.5 15.3 477.4 20.7Q477.4 26.1 477.4 31.6Q483.9 31.5 489.1 31.3Q494.4 31.1 500.1 30.8Q499.8 32.5 499.7 33.4Q499.6 34.3 499.6 35.3Q499.6 36.1 499.8 36.9Q499.9 37.8 500.1 39.4Q488.7 38.5 477.4 38.5Q477.4 41.7 477.3 44.9Q477.3 48.1 477.3 51.3Q477.3 57.8 477.6 63.8Q483.3 63.8 489 63.5Q494.7 63.2 500.5 62.5Q500.3 63.6 500.2 64.5Q500.1 65.4 500.1 67Q500.1 68.6 500.2 69.5Q500.3 70.4 500.5 71Q497.8 70.9 493.8 70.8Q489.9 70.8 483 70.8Q476.9 70.8 473.1 70.8Q469.4 70.8 467.1 70.8Q464.9 70.8 463.7 70.8Q462.6 70.9 461.8 71Q462.2 64.8 462.4 58.3Q462.6 51.9 462.6 43.6L462.6 30Z"
-                fill="currentColor"
-              />
-            </svg>
+            <Icon name="brandWordmark" />
             <span className="ks-sr-only">Keystave</span>
           </span>
           <span className="ks-onb-brand-divider" aria-hidden="true" />
@@ -477,11 +468,11 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <defs>
               <pattern
                 id="ks-onb-dot-grid"
-                width="32"
-                height="32"
+                width="24"
+                height="24"
                 patternUnits="userSpaceOnUse"
               >
-                <circle cx="1.5" cy="1.5" r="0.9" fill="currentColor" />
+                <circle cx="1.2" cy="1.2" r="0.75" fill="currentColor" />
               </pattern>
             </defs>
             <rect width="100%" height="100%" fill="url(#ks-onb-dot-grid)" />
@@ -508,32 +499,17 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           >
             <div className="ks-onb-visual-caption-row">
               <span className="ks-onb-visual-caption">{t("onboarding.topoTitle")}</span>
-              <span className="ks-onb-topo-perm-pill" id="onboarding-topo-perm-meta">
-                {permTopoMeta}
+              <span className="ks-onb-topo-perm-pill">
+                <Icon name="shieldCheck" className="ks-onb-topo-perm-icon" />
+                <span id="onboarding-topo-perm-meta">{permTopoMeta}</span>
               </span>
             </div>
             <div className="ks-onb-topo-canvas">
-              <svg
-                className="ks-onb-topo-svg"
-                viewBox="0 0 420 176"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <path className="ks-onb-topo-base" d="M 164 44 C 232 44, 214 88, 280 88" />
-                <path
-                  className="ks-onb-topo-signal ks-onb-topo-signal-builtin"
-                  d="M 164 44 C 232 44, 214 88, 280 88"
-                />
-                <path className="ks-onb-topo-base" d="M 164 132 C 232 132, 214 88, 280 88" />
-                <path
-                  className="ks-onb-topo-signal ks-onb-topo-signal-mcp"
-                  d="M 164 132 C 232 132, 214 88, 280 88"
-                />
-              </svg>
               <div className="ks-onb-topo-col-left">
                 <div className="ks-onb-topo-node ks-onb-topo-node-builtin" data-topo-node="builtin">
                   <div className="ks-onb-topo-node-head">
                     <i className="ks-onb-topo-dot" aria-hidden="true" />
+                    <Icon name="robot" className="ks-onb-topo-node-icon" />
                     <span className="ks-onb-topo-node-title">
                       {t("onboarding.topoBuiltinNode")}
                     </span>
@@ -541,24 +517,61 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   <span className="ks-onb-topo-node-meta" id="onboarding-topo-builtin-meta">
                     {builtinTopoMeta}
                   </span>
+                  <i className="ks-onb-topo-port ks-onb-topo-port-out" aria-hidden="true" />
                 </div>
                 <div className="ks-onb-topo-node ks-onb-topo-node-mcp" data-topo-node="mcp">
                   <div className="ks-onb-topo-node-head">
                     <i className="ks-onb-topo-dot" aria-hidden="true" />
+                    <Icon name="plug" className="ks-onb-topo-node-icon" />
                     <span className="ks-onb-topo-node-title">{t("onboarding.topoMcpNode")}</span>
                   </div>
                   <span className="ks-onb-topo-node-meta" id="onboarding-topo-mcp-meta">
                     {clientDisplayLabel(s.mcpClient, lang)}
                   </span>
+                  <i className="ks-onb-topo-port ks-onb-topo-port-out" aria-hidden="true" />
                 </div>
               </div>
-              <div className="ks-onb-topo-spacer" aria-hidden="true" />
+              <div className="ks-onb-topo-connector" aria-hidden="true">
+                <svg
+                  className="ks-onb-topo-svg"
+                  viewBox="0 0 48 148"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    className="ks-onb-topo-base"
+                    vectorEffect="non-scaling-stroke"
+                    d="M 0 36 C 24 36, 24 74, 48 74"
+                  />
+                  <path
+                    className="ks-onb-topo-signal ks-onb-topo-signal-builtin"
+                    vectorEffect="non-scaling-stroke"
+                    d="M 0 36 C 24 36, 24 74, 48 74"
+                  />
+                  <path
+                    className="ks-onb-topo-base"
+                    vectorEffect="non-scaling-stroke"
+                    d="M 0 112 C 24 112, 24 74, 48 74"
+                  />
+                  <path
+                    className="ks-onb-topo-signal ks-onb-topo-signal-mcp"
+                    vectorEffect="non-scaling-stroke"
+                    d="M 0 112 C 24 112, 24 74, 48 74"
+                  />
+                </svg>
+              </div>
               <div className="ks-onb-topo-node ks-onb-topo-node-vault" data-topo-node="vault">
+                <i className="ks-onb-topo-port ks-onb-topo-port-in" aria-hidden="true" />
                 <div className="ks-onb-topo-node-head">
                   <i className="ks-onb-topo-dot" aria-hidden="true" />
+                  <Icon name="vault" className="ks-onb-topo-node-icon" />
                   <span className="ks-onb-topo-node-title">{t("onboarding.topoVaultNode")}</span>
                 </div>
-                <span className="ks-onb-topo-node-meta">~/.keystave/</span>
+                <span className="ks-onb-topo-node-meta">
+                  {hasActiveProject && activeProject?.name
+                    ? activeProject.name
+                    : t("onboarding.topoVaultSubFallback")}
+                </span>
                 <div className="ks-onb-vault-tiers" aria-hidden="true">
                   <span className="ks-onb-vault-tier-pill">
                     <i className="ks-onb-tier-dot ks-onb-tier-dot-cases" />
@@ -658,26 +671,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <span className="ks-onb-track-icon" aria-hidden="true">
-                      <svg
-                        className="ks-svg-icon mgc-icon"
-                        data-mgc="mgc_bot_line"
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.75"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <rect width="16" height="12" x="4" y="8" rx="3" />
-                        <path d="M12 4v4" />
-                        <path d="M9 4h6" />
-                        <circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none" />
-                        <circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none" />
-                        <path d="M2 14h2" />
-                        <path d="M20 14h2" />
-                      </svg>
+                      <Icon name="robot" />
                     </span>
                     <div className="ks-onb-track-body">
                       <div className="ks-onb-track-title-row">
@@ -689,7 +683,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           data-onboarding-recommended-badge="builtin"
                           hidden={s.recommendedTrack !== "builtin"}
                         >
-                          {t("onboarding.trackRecommended")}
+                          <i className="ks-onb-badge-dot" aria-hidden="true" />
+                          <span>{t("onboarding.trackRecommended")}</span>
                         </span>
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackBuiltinDesc")}</div>
@@ -718,23 +713,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <span className="ks-onb-track-icon" aria-hidden="true">
-                      <svg
-                        className="ks-svg-icon mgc-icon"
-                        data-mgc="mgc_plug_line"
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.75"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M9 3v5" />
-                        <path d="M15 3v5" />
-                        <path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z" />
-                        <path d="M12 18v3" />
-                      </svg>
+                      <Icon name="plug" />
                     </span>
                     <div className="ks-onb-track-body">
                       <div className="ks-onb-track-title-row">
@@ -744,7 +723,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           data-onboarding-recommended-badge="mcp"
                           hidden={s.recommendedTrack !== "mcp"}
                         >
-                          {t("onboarding.trackRecommended")}
+                          <i className="ks-onb-badge-dot" aria-hidden="true" />
+                          <span>{t("onboarding.trackRecommended")}</span>
                         </span>
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackMcpDesc")}</div>
@@ -773,22 +753,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <span className="ks-onb-track-icon" aria-hidden="true">
-                      <svg
-                        className="ks-svg-icon mgc-icon"
-                        data-mgc="mgc_layers_line"
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.75"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M12 3 2 8.5 12 14l10-5.5L12 3Z" />
-                        <path d="m2 13.5 10 5.5 10-5.5" />
-                        <path d="m2 17.5 10 5.5 10-5.5" />
-                      </svg>
+                      <Icon name="vault" />
                     </span>
                     <div className="ks-onb-track-body">
                       <div className="ks-onb-track-title-row">
@@ -798,7 +763,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           data-onboarding-recommended-badge="both"
                           hidden={s.recommendedTrack !== "both"}
                         >
-                          {t("onboarding.trackRecommended")}
+                          <i className="ks-onb-badge-dot" aria-hidden="true" />
+                          <span>{t("onboarding.trackRecommended")}</span>
                         </span>
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackBothDesc")}</div>
@@ -838,7 +804,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     transitionOnboardingStep("configure");
                   }}
                 >
-                  {t("onboarding.nextBtn")}
+                  <span>{t("onboarding.nextBtn")}</span>
+                  <Icon name="arrowRight" />
                 </button>
               </div>
             </div>
@@ -924,14 +891,17 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         id="onboarding-local-detect-bar"
                         hidden={!local}
                       >
-                        <span className="ks-onb-local-text" id="onboarding-local-detect-text">
-                          {local
-                            ? tf("onboarding.localDetected", {
-                                runtime: local.runtimeLabel,
-                                count: local.models.length,
-                                model: local.model,
-                              })
-                            : ""}
+                        <span className="ks-onb-local-info">
+                          <i className="ks-onb-local-dot" aria-hidden="true" />
+                          <span className="ks-onb-local-text" id="onboarding-local-detect-text">
+                            {local
+                              ? tf("onboarding.localDetected", {
+                                  runtime: local.runtimeLabel,
+                                  count: local.models.length,
+                                  model: local.model,
+                                })
+                              : ""}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -955,54 +925,93 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     role="group"
                     aria-label="Provider Presets"
                   >
-                    {PRESET_BUTTONS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        className={`ks-onb-preset-btn${
-                          s.selectedPreset === preset.id ? " active" : ""
-                        }`}
-                        data-onboarding-preset={preset.id}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          applyOnboardingPreset(preset.id);
-                        }}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
+                    {PRESET_BUTTONS.map((preset) => {
+                      const isLocalPreset = preset.id === "ollama" || preset.id === "lmstudio";
+                      const localReachable =
+                        isLocalPreset &&
+                        Boolean(
+                          probe?.local_runtimes?.some(
+                            (rt) => rt.id === preset.id && rt.reachable && rt.models.length > 0,
+                          ),
+                        );
+                      const envPresetReady =
+                        !isLocalPreset &&
+                        Boolean(
+                          probe?.env_keys?.some(
+                            (k) =>
+                              k.present &&
+                              (k.provider === preset.id ||
+                                k.env_var.toUpperCase().includes(preset.id.toUpperCase())),
+                          ),
+                        );
+                      const presetReady = localReachable || envPresetReady;
+                      const presetMetaText = localReachable
+                        ? t("onboarding.presetMetaDetected")
+                        : envPresetReady
+                          ? t("onboarding.presetMetaEnvReady")
+                          : isLocalPreset
+                            ? t("onboarding.presetMetaLocal")
+                            : t("onboarding.presetMetaCloud");
+
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`ks-onb-preset-btn${
+                            s.selectedPreset === preset.id ? " active" : ""
+                          }`}
+                          data-onboarding-preset={preset.id}
+                          data-preset-ready={presetReady ? "true" : "false"}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            applyOnboardingPreset(preset.id);
+                          }}
+                        >
+                          <span className="ks-onb-preset-head">
+                            <span className="ks-onb-preset-name">{preset.label}</span>
+                            {presetReady ? (
+                              <i className="ks-onb-preset-dot" aria-hidden="true" />
+                            ) : null}
+                          </span>
+                          <span className="ks-onb-preset-meta">{presetMetaText}</span>
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  <div
-                    className="ks-onb-provider-seg"
-                    id="onboarding-provider-seg"
-                    data-active-onb-provider={s.provider}
-                    role="tablist"
-                    aria-label="API Protocol"
-                  >
-                    <span className="ks-onb-provider-slider" aria-hidden="true" />
-                    {(
-                      [
-                        { id: "openai-compatible", labelKey: "settings.providerCompatTitle" },
-                        { id: "openai", labelKey: "settings.providerOpenaiTitle" },
-                        { id: "anthropic", labelKey: "settings.providerAnthropicTitle" },
-                      ] as const
-                    ).map((prot) => (
-                      <button
-                        key={prot.id}
-                        type="button"
-                        className={`ks-onb-provider-btn${s.provider === prot.id ? " active" : ""}`}
-                        role="tab"
-                        aria-selected={s.provider === prot.id ? "true" : "false"}
-                        data-onboarding-provider={prot.id}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          applyOnboardingProviderProtocol(normalizePiProvider(prot.id));
-                        }}
-                      >
-                        {t(prot.labelKey)}
-                      </button>
-                    ))}
+                  <div className="ks-onb-protocol-row">
+                    <div className="ks-onb-section-label">{t("onboarding.protocolLabel")}</div>
+                    <div
+                      className="ks-onb-provider-seg"
+                      id="onboarding-provider-seg"
+                      data-active-onb-provider={s.provider}
+                      role="tablist"
+                      aria-label="API Protocol"
+                    >
+                      <span className="ks-onb-provider-slider" aria-hidden="true" />
+                      {(
+                        [
+                          { id: "openai-compatible", labelKey: "settings.providerCompatTitle" },
+                          { id: "openai", labelKey: "settings.providerOpenaiTitle" },
+                          { id: "anthropic", labelKey: "settings.providerAnthropicTitle" },
+                        ] as const
+                      ).map((prot) => (
+                        <button
+                          key={prot.id}
+                          type="button"
+                          className={`ks-onb-provider-btn${s.provider === prot.id ? " active" : ""}`}
+                          role="tab"
+                          aria-selected={s.provider === prot.id ? "true" : "false"}
+                          data-onboarding-provider={prot.id}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            applyOnboardingProviderProtocol(normalizePiProvider(prot.id));
+                          }}
+                        >
+                          {t(prot.labelKey)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="ks-onb-form">
@@ -1044,45 +1053,17 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             }}
                           >
                             {!s.apiKeyVisible ? (
-                              <svg
-                                className="ks-svg-icon"
-                                id="onboarding-apikey-eye-show"
-                                width="14"
-                                height="14"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="1.75"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                aria-hidden="true"
-                              >
-                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-                                <circle cx="12" cy="12" r="3" />
-                              </svg>
+                              <Icon name="eye" id="onboarding-apikey-eye-show" />
                             ) : (
-                              <svg
-                                className="ks-svg-icon"
-                                id="onboarding-apikey-eye-hide"
-                                width="14"
-                                height="14"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="1.75"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                aria-hidden="true"
-                              >
-                                <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
-                                <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-                                <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-                                <path d="m2 2 20 20" />
-                              </svg>
+                              <Icon name="eyeOff" id="onboarding-apikey-eye-hide" />
                             )}
                           </button>
                         </div>
-                        <span className="ks-onb-field-hint" id="onboarding-apikey-hint">
+                        <span
+                          className="ks-onb-field-hint"
+                          id="onboarding-apikey-hint"
+                          data-tone={envKeyHit ? "ready" : "muted"}
+                        >
                           {apiKeyHintText}
                         </span>
                       </label>
@@ -1104,35 +1085,42 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           type="button"
                           className="ks-btn"
                           id="onboarding-fetch-models-btn"
+                          disabled={s.fetchingModels}
+                          aria-busy={s.fetchingModels ? "true" : "false"}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             void fetchModelsForOnboarding();
                           }}
                         >
-                          {t("onboarding.fetchModelsBtn")}
+                          <Icon name="sync" className={s.fetchingModels ? "ks-onb-spin" : undefined} />
+                          <span>{t("onboarding.fetchModelsBtn")}</span>
                         </button>
                       </div>
                     </label>
 
-                    <div
-                      className="ks-onb-fetched-models"
-                      id="onboarding-fetched-models-row"
-                      hidden={s.fetchedModels.length === 0}
-                    >
-                      {s.fetchedModels.slice(0, 12).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          className={`ks-onb-model-chip${m === s.model.trim() ? " active" : ""}`}
-                          data-onboarding-pick-model={m}
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            setOnboardingModel(m);
-                          }}
-                        >
-                          {m}
-                        </button>
-                      ))}
+                    <div className="ks-onb-fetched-models-wrap" hidden={s.fetchedModels.length === 0}>
+                      <div className="ks-onb-section-label">{t("onboarding.fetchedModelsLabel")}</div>
+                      <div
+                        className="ks-onb-fetched-models"
+                        id="onboarding-fetched-models-row"
+                        hidden={s.fetchedModels.length === 0}
+                      >
+                        {s.fetchedModels.slice(0, 12).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className={`ks-onb-model-chip${m === s.model.trim() ? " active" : ""}`}
+                            data-onboarding-pick-model={m}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setOnboardingModel(m);
+                            }}
+                          >
+                            <i className="ks-onb-model-chip-dot" aria-hidden="true" />
+                            <span>{m}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
@@ -1142,12 +1130,15 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         type="button"
                         className="ks-btn"
                         id="onboarding-test-connection-btn"
+                        disabled={s.testingConnection}
+                        aria-busy={s.testingConnection ? "true" : "false"}
                         onClick={(ev) => {
                           ev.stopPropagation();
                           void testConnectionForOnboarding();
                         }}
                       >
-                        {t("onboarding.testConnectionBtn")}
+                        <Icon name="zap" />
+                        <span>{t("onboarding.testConnectionBtn")}</span>
                       </button>
                       <button
                         type="button"
@@ -1172,7 +1163,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     </span>
                   </div>
 
-                  <div className="ks-onb-security-note">{t("onboarding.securityNote")}</div>
+                  <div className="ks-onb-security-note">
+                    <Icon name="shieldCheck" className="ks-onb-security-icon" />
+                    <span>{t("onboarding.securityNote")}</span>
+                  </div>
 
                   <div className="ks-onb-perm-section">
                     <div className="ks-onb-section-label">{t("onboarding.agentPermTitle")}</div>
@@ -1197,7 +1191,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                               setOnboardingAgentPermission(perm.id);
                             }}
                           >
-                            {t(perm.labelKey)}
+                            {perm.recommended ? (
+                              <i className="ks-onb-perm-rec-dot" aria-hidden="true" />
+                            ) : null}
+                            <span>{t(perm.labelKey)}</span>
                           </button>
                         );
                       })}
@@ -1223,6 +1220,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   >
                     {ONBOARDING_MCP_CLIENTS.map((client) => {
                       const isActive = s.mcpClient === client.id;
+                      const isInstalled = installedIds.has(client.id);
                       return (
                         <button
                           key={client.id}
@@ -1231,7 +1229,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           role="tab"
                           aria-selected={isActive ? "true" : "false"}
                           data-onboarding-mcp-client={client.id}
-                          data-cli-installed={installedIds.has(client.id) ? "true" : "false"}
+                          data-cli-installed={isInstalled ? "true" : "false"}
+                          title={isInstalled ? t("onboarding.mcpInstalledTip") : undefined}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             setOnboardingMcpClient(client.id);
@@ -1254,7 +1253,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       </span>
                       <button
                         type="button"
-                        className="ks-btn"
+                        className={`ks-btn${s.copyFlashing ? " is-copied" : ""}`}
                         id="onboarding-copy-mcp-btn"
                         data-onboarding-copy-mcp="true"
                         onClick={(ev) => {
@@ -1262,20 +1261,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           void copyOnboardingMcpSnippet();
                         }}
                       >
-                        <svg
-                          className="ks-svg-icon"
-                          width="12"
-                          height="12"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                        </svg>
+                        <Icon name={s.copyFlashing ? "check" : "copy"} />
                         <span id="onboarding-copy-mcp-label">
                           {s.copyFlashing ? t("onboarding.copiedLabel") : t("agent.copyCmd")}
                         </span>
@@ -1291,12 +1277,15 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       type="button"
                       className="ks-btn"
                       id="onboarding-mcp-selfcheck-btn"
+                      disabled={s.checkingMcp}
+                      aria-busy={s.checkingMcp ? "true" : "false"}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         void runMcpSelfCheck();
                       }}
                     >
-                      {t("onboarding.mcpSelfCheckBtn")}
+                      <Icon name="activity" />
+                      <span>{t("onboarding.mcpSelfCheckBtn")}</span>
                     </button>
                     <span
                       className="ks-onb-status-line"
@@ -1332,7 +1321,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                               setOnboardingMcpPermission(perm.id);
                             }}
                           >
-                            {t(perm.labelKey)}
+                            {perm.recommended ? (
+                              <i className="ks-onb-perm-rec-dot" aria-hidden="true" />
+                            ) : null}
+                            <span>{t(perm.labelKey)}</span>
                           </button>
                         );
                       })}
@@ -1359,7 +1351,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   }
                 }}
               >
-                {t("onboarding.backBtn")}
+                <Icon name="arrowLeft" />
+                <span>{t("onboarding.backBtn")}</span>
               </button>
               <span className="ks-onb-footer-note">
                 {t("onboarding.footerShortcutsConfigure")}
@@ -1391,6 +1384,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   }}
                 >
                   <span id="onboarding-step2-primary-label">{step2PrimaryLabel}</span>
+                  <Icon name="arrowRight" />
                 </button>
               </div>
             </div>
@@ -1421,7 +1415,15 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 </div>
 
                 <div className="ks-onb-summary-list ks-onb-stagger-2" id="onboarding-summary-list">
-                  <div className="ks-onb-summary-row">
+                  <button
+                    type="button"
+                    className="ks-onb-summary-row"
+                    data-onboarding-edit-section="builtin"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      editOnboardingSection("builtin");
+                    }}
+                  >
                     <div className="ks-onb-summary-left">
                       <i
                         className={`ks-onb-summary-dot ${byokReady ? "is-ready" : "is-skipped"}`}
@@ -1431,18 +1433,46 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         {t("onboarding.summaryBuiltinTitle")}
                       </span>
                     </div>
-                    <span className="ks-onb-summary-detail">{builtinSummaryDetail}</span>
-                  </div>
-                  <div className="ks-onb-summary-row">
+                    <div className="ks-onb-summary-right">
+                      <span className="ks-onb-summary-detail">{builtinSummaryDetail}</span>
+                      <span className="ks-onb-summary-edit">
+                        <span>{t("onboarding.summaryEditAction")}</span>
+                        <Icon name="arrowRight" />
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="ks-onb-summary-row"
+                    data-onboarding-edit-section="agent-perm"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      editOnboardingSection("builtin");
+                    }}
+                  >
                     <div className="ks-onb-summary-left">
                       <i className="ks-onb-summary-dot is-ready" aria-hidden="true" />
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryAgentPermTitle")}
                       </span>
                     </div>
-                    <span className="ks-onb-summary-detail">{permSummaryDetail}</span>
-                  </div>
-                  <div className="ks-onb-summary-row">
+                    <div className="ks-onb-summary-right">
+                      <span className="ks-onb-summary-detail">{permSummaryDetail}</span>
+                      <span className="ks-onb-summary-edit">
+                        <span>{t("onboarding.summaryEditAction")}</span>
+                        <Icon name="arrowRight" />
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="ks-onb-summary-row"
+                    data-onboarding-edit-section="mcp"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      editOnboardingSection("mcp");
+                    }}
+                  >
                     <div className="ks-onb-summary-left">
                       <i
                         className={`ks-onb-summary-dot ${
@@ -1454,12 +1484,22 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         {t("onboarding.summaryMcpTitle")}
                       </span>
                     </div>
-                    <span className="ks-onb-summary-detail">{mcpSummaryDetail}</span>
-                  </div>
+                    <div className="ks-onb-summary-right">
+                      <span className="ks-onb-summary-detail">{mcpSummaryDetail}</span>
+                      <span className="ks-onb-summary-edit">
+                        <span>{t("onboarding.summaryEditAction")}</span>
+                        <Icon name="arrowRight" />
+                      </span>
+                    </div>
+                  </button>
                 </div>
 
                 <div className="ks-onb-ready-hint ks-onb-stagger-3" id="onboarding-ready-project-hint">
-                  {readyProjectHint}
+                  <Icon
+                    name={hasActiveProject ? "chat" : "folderOpen"}
+                    className="ks-onb-ready-hint-icon"
+                  />
+                  <span>{readyProjectHint}</span>
                 </div>
               </div>
             </div>
@@ -1474,7 +1514,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   transitionOnboardingStep("configure");
                 }}
               >
-                {t("onboarding.backEditBtn")}
+                <Icon name="arrowLeft" />
+                <span>{t("onboarding.backEditBtn")}</span>
               </button>
               <span className="ks-onb-footer-note">{t("onboarding.reopenHint")}</span>
               <div className="ks-onb-footer-actions">
@@ -1492,6 +1533,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       ? t("onboarding.finishEnterChatBtn")
                       : t("onboarding.finishBtn")}
                   </span>
+                  {hasActiveProject ? <Icon name="arrowRight" /> : null}
                 </button>
                 <button
                   type="button"
@@ -1503,7 +1545,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     finishOnboardingOpenProject();
                   }}
                 >
-                  {t("onboarding.finishOpenProjectBtn")}
+                  <span>{t("onboarding.finishOpenProjectBtn")}</span>
+                  <Icon name="arrowRight" />
                 </button>
               </div>
             </div>

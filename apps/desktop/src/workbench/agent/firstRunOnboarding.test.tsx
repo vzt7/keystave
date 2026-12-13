@@ -603,3 +603,70 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
     level: "confirm_writes",
   });
 });
+
+test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3 ledger quick-edit", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+
+  wireFirstRunOnboarding();
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  await vi.waitFor(() => {
+    expect(
+      document
+        .querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')
+        ?.getAttribute("data-preset-ready"),
+    ).toBe("true");
+  });
+  expect(
+    document
+      .querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')
+      ?.getAttribute("data-preset-ready"),
+  ).toBe("false");
+
+  // Select single-track Built-in and advance with Cmd/Ctrl+Enter from Step 1.
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="builtin"]')!);
+  const overlay = byId("ks-first-run-onboarding");
+  fireEvent.keyDown(overlay, { key: "Enter", ctrlKey: true });
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+  expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("builtin");
+
+  // Save local Ollama -> jumps directly to Step 3 Ready summary.
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-preset="ollama"]')!);
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => {
+    expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
+  });
+
+  // Clicking the MCP ledger row in Step 3 jumps back to Step 2 MCP subtab and upgrades track to "both".
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-edit-section="mcp"]')!);
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+  expect(overlay.getAttribute("data-onboarding-dir")).toBe("backward");
+  expect(overlay.getAttribute("data-onboarding-active-track")).toBe("both");
+  expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("mcp");
+  expect(byId("onboarding-mcp-panel").hidden).toBe(false);
+
+  // Copy button toggles `.is-copied` flash state.
+  const copyBtn = byId("onboarding-copy-mcp-btn");
+  expect(copyBtn.classList.contains("is-copied")).toBe(false);
+  fireEvent.click(copyBtn);
+  await vi.waitFor(() => {
+    expect(copyBtn.classList.contains("is-copied")).toBe(true);
+  });
+
+  // Back via Step 2 -> ready -> edit builtin ledger row returns to builtin subtab.
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+  await vi.waitFor(() => {
+    expect(overlay.getAttribute("data-onboarding-step")).toBe("ready");
+  });
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-edit-section="builtin"]')!);
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+  expect(overlay.getAttribute("data-onboarding-dir")).toBe("backward");
+  expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("builtin");
+  expect(byId("onboarding-builtin-panel").hidden).toBe(false);
+});

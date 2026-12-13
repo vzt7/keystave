@@ -84,6 +84,9 @@ export interface FirstRunOnboardingStoreState {
   copyFlashing: boolean;
   probing: boolean;
   apiKeyVisible: boolean;
+  fetchingModels: boolean;
+  testingConnection: boolean;
+  checkingMcp: boolean;
   busy: boolean;
   renderTick: number;
 }
@@ -123,6 +126,9 @@ function createInitialState(): FirstRunOnboardingStoreState {
     copyFlashing: false,
     probing: false,
     apiKeyVisible: false,
+    fetchingModels: false,
+    testingConnection: false,
+    checkingMcp: false,
     busy: false,
     renderTick: 0,
   };
@@ -185,6 +191,19 @@ export function selectOnboardingTrack(
 
 export function setOnboardingSubtab(nextSubtab: OnboardingConfigureSubtab): void {
   firstRunOnboardingStore.setState({ subtab: nextSubtab });
+}
+
+/** Jumps back from Step 3 summary to edit a specific engine subtab, upgrading single-track selections if needed. */
+export function editOnboardingSection(targetSubtab: OnboardingConfigureSubtab): void {
+  const prev = firstRunOnboardingStore.getState();
+  const needsUpgrade =
+    (prev.track === "builtin" && targetSubtab === "mcp") ||
+    (prev.track === "mcp" && targetSubtab === "builtin");
+  firstRunOnboardingStore.setState({
+    ...(needsUpgrade ? { track: "both" as const, trackManuallyChosen: true } : {}),
+    subtab: targetSubtab,
+  });
+  transitionOnboardingStep("configure");
 }
 
 export function applyOnboardingPreset(presetId: OnboardingPresetId): void {
@@ -419,6 +438,7 @@ async function refreshProbeForOnboarding(): Promise<void> {
 
 export async function fetchModelsForOnboarding(): Promise<void> {
   const s = firstRunOnboardingStore.getState();
+  if (s.fetchingModels) return;
   const baseUrl = s.baseUrl.trim() || "http://127.0.0.1:11434/v1";
   const apiKey = s.apiKey.trim() || undefined;
   const currentModel = s.model.trim();
@@ -449,6 +469,7 @@ export async function fetchModelsForOnboarding(): Promise<void> {
       ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
       : undefined;
   firstRunOnboardingStore.setState({
+    fetchingModels: true,
     byokStatus: { state: "pending", text: t("onboarding.fetchingModels") },
   });
   try {
@@ -474,11 +495,14 @@ export async function fetchModelsForOnboarding(): Promise<void> {
     firstRunOnboardingStore.setState({
       byokStatus: { state: "error", text: describeByokHostError(msg, prefix, wb.currentLang) },
     });
+  } finally {
+    firstRunOnboardingStore.setState({ fetchingModels: false });
   }
 }
 
 export async function testConnectionForOnboarding(): Promise<void> {
   const s = firstRunOnboardingStore.getState();
+  if (s.testingConnection) return;
   const baseUrl = s.baseUrl.trim();
   const model = s.model.trim();
   const apiKey = s.apiKey.trim();
@@ -513,6 +537,7 @@ export async function testConnectionForOnboarding(): Promise<void> {
     ? wb.agentEnvProbe?.env_keys?.find((k) => k.provider === s.provider && k.present)?.env_var
     : undefined;
   firstRunOnboardingStore.setState({
+    testingConnection: true,
     byokStatus: { state: "pending", text: tf("onboarding.testingConnection", { model }) },
   });
   try {
@@ -535,6 +560,8 @@ export async function testConnectionForOnboarding(): Promise<void> {
     firstRunOnboardingStore.setState({
       byokStatus: { state: "error", text: describeByokHostError(msg, prefix, wb.currentLang) },
     });
+  } finally {
+    firstRunOnboardingStore.setState({ testingConnection: false });
   }
 }
 
@@ -658,6 +685,7 @@ export async function copyOnboardingMcpSnippet(): Promise<void> {
 }
 
 export async function runMcpSelfCheck(): Promise<void> {
+  if (firstRunOnboardingStore.getState().checkingMcp) return;
   if (!getTauriInvoke()) {
     firstRunOnboardingStore.setState({
       mcpStatus: { state: "warn", text: t("onboarding.desktopOnlyWarn") },
@@ -665,18 +693,23 @@ export async function runMcpSelfCheck(): Promise<void> {
     return;
   }
   firstRunOnboardingStore.setState({
+    checkingMcp: true,
     mcpStatus: { state: "pending", text: t("onboarding.mcpCheckPending") },
   });
-  const { error, result } = await callIpcResult("dispatch_builtin_mcp_rpc", {
-    agent_name: "mcp:onboarding-check",
-    rpc: buildMcpSelfCheckRpc(Date.now()),
-  });
-  const outcome = summarizeMcpSelfCheck(result, error);
-  firstRunOnboardingStore.setState({
-    mcpStatus: outcome.ok
-      ? { state: "ok", text: tf("onboarding.mcpCheckOk", { count: outcome.toolCount }) }
-      : { state: "error", text: tf("onboarding.mcpCheckFailed", { message: outcome.message }) },
-  });
+  try {
+    const { error, result } = await callIpcResult("dispatch_builtin_mcp_rpc", {
+      agent_name: "mcp:onboarding-check",
+      rpc: buildMcpSelfCheckRpc(Date.now()),
+    });
+    const outcome = summarizeMcpSelfCheck(result, error);
+    firstRunOnboardingStore.setState({
+      mcpStatus: outcome.ok
+        ? { state: "ok", text: tf("onboarding.mcpCheckOk", { count: outcome.toolCount }) }
+        : { state: "error", text: tf("onboarding.mcpCheckFailed", { message: outcome.message }) },
+    });
+  } finally {
+    firstRunOnboardingStore.setState({ checkingMcp: false });
+  }
 }
 
 /** Opens the first-run guided Agent setup fullscreen page (`#ks-first-run-onboarding`). */
@@ -690,6 +723,9 @@ export function openFirstRunOnboarding(opts?: OpenFirstRunOnboardingOptions): vo
     visible: true,
     closing: false,
     apiKeyVisible: false,
+    fetchingModels: false,
+    testingConnection: false,
+    checkingMcp: false,
   };
   if (opts?.resetToFirstStep !== false) {
     patch.step = "mode";
@@ -730,6 +766,9 @@ export function closeFirstRunOnboarding(
       closing: false,
       apiKey: "",
       apiKeyVisible: false,
+      fetchingModels: false,
+      testingConnection: false,
+      checkingMcp: false,
     });
     return;
   }
@@ -740,6 +779,9 @@ export function closeFirstRunOnboarding(
     closing: true,
     apiKey: "",
     apiKeyVisible: false,
+    fetchingModels: false,
+    testingConnection: false,
+    checkingMcp: false,
   });
   closeTimer = setTimeout(() => {
     closeTimer = null;

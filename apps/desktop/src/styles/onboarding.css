@@ -333,7 +333,14 @@
 }
 
 .ks-onb-spin svg {
+  width: 12.5px;
+  height: 12.5px;
   animation: var(--onb-spin-anim);
+}
+
+.ks-onb-btn-icon svg {
+  width: 12.5px;
+  height: 12.5px;
 }
 
 /* ── Minimal Topbar + Sliding Stepper ── */
@@ -432,6 +439,27 @@
   color: #b0b0be;
 }
 
+.ks-onb-step-num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: #565664;
+  transition: color 0.16s ease;
+}
+
+.ks-onb-step-btn.active .ks-onb-step-num {
+  color: #a5b4fc;
+}
+
+.ks-onb-step-check {
+  color: #34d399;
+}
+
+.ks-onb-step-check svg {
+  width: 11px;
+  height: 11px;
+}
+
 .ks-onb-topbar-right {
   display: flex;
   align-items: center;
@@ -475,7 +503,7 @@
 .ks-onb-progress-fill {
   position: absolute;
   inset: 0;
-  background: rgba(250, 249, 245, 0.72);
+  background: #818cf8;
   transform-origin: left center;
   transform: scaleX(0.3333);
   transition:
@@ -530,7 +558,12 @@
   font-weight: 500;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: #6c6c7a;
+  color: #9aa4f8;
+  transition: color 0.2s ease;
+}
+
+.ks-onboarding-overlay[data-onboarding-step="ready"] .ks-onb-kicker {
+  color: #34d399;
 }
 
 .ks-onb-aside-headline {
@@ -591,10 +624,31 @@
 .ks-onb-spec-key {
   display: inline-flex;
   align-items: center;
+  gap: 7px;
   font-size: 11.5px;
   color: #7a7a88;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.ks-onb-spec-icon {
+  color: #686878;
+  transition: color 0.18s ease;
+}
+
+.ks-onb-spec-icon svg {
+  width: 12.5px;
+  height: 12.5px;
+}
+
+[data-spec-row="mode"] .ks-onb-spec-icon {
+  color: #818cf8;
+}
+
+.ks-onb-visual-stage[data-byok-ready="true"] [data-spec-row="builtin"] .ks-onb-spec-icon,
+.ks-onb-visual-stage[data-mcp-ready="true"] [data-spec-row="mcp"] .ks-onb-spec-icon,
+.ks-onboarding-overlay[data-onboarding-step="ready"] [data-spec-row="vault"] .ks-onb-spec-icon {
+  color: #34d399;
 }
 
 .ks-onb-spec-val {
@@ -606,6 +660,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+[data-spec-row="mode"] .ks-onb-spec-val {
+  color: #c7d2fe;
 }
 
 /* ── Left Footer: Muted Trust Footnotes ── */
@@ -635,6 +693,7 @@
 .ks-onb-env-chip {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   max-width: 100%;
   min-width: 0;
   white-space: nowrap;
@@ -661,17 +720,42 @@
   min-width: 0;
 }
 
+.ks-onb-env-chip > span[data-slot="icon"] {
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.ks-onb-env-check {
+  color: #34d399;
+}
+
+.ks-onb-env-check svg {
+  width: 10.5px;
+  height: 10.5px;
+}
+
 .ks-onb-pillars {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
 .ks-onb-pillar {
   display: block;
   font-size: 11.5px;
-  color: #686876;
+  color: #70707e;
   line-height: 1.45;
+}
+
+.ks-onb-pillar-icon {
+  vertical-align: -2px;
+  margin-right: 7px;
+  color: #68687a;
+}
+
+.ks-onb-pillar-icon svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* ── Right Single-Focus Workspace Column ── */
@@ -788,8 +872,8 @@
 }
 
 .ks-onb-track-card.active {
-  background: #121218;
-  border-color: rgba(255, 255, 255, 0.24);
+  background: #12121a;
+  border-color: rgba(255, 255, 255, 0.22);
   color: #faf9f5;
 }
 
@@ -797,12 +881,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-top: 2px;
-  color: #6c6c7a;
+  width: 34px;
+  height: 34px;
+  margin-top: 1px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.025);
+  color: #828290;
   flex-shrink: 0;
-  transition: color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .ks-onb-track-icon svg {
@@ -811,11 +901,14 @@
 }
 
 .ks-onb-track-card:hover .ks-onb-track-icon {
-  color: #b0b0be;
+  border-color: rgba(255, 255, 255, 0.13);
+  color: #c8c8d4;
 }
 
 .ks-onb-track-card.active .ks-onb-track-icon {
-  color: #faf9f5;
+  background: rgba(129, 140, 248, 0.12);
+  border-color: rgba(129, 140, 248, 0.28);
+  color: #a5b4fc;
 }
 
 .ks-onb-track-body {
@@ -856,19 +949,35 @@
 }
 
 .ks-onb-track-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #6c6c7a;
+  color: #747484;
   line-height: 1.4;
   margin-top: 2px;
 }
 
 .ks-onb-track-card.active .ks-onb-track-hint {
-  color: #9696a3;
+  color: #9e9eac;
 }
 
 .ks-onb-track-hint:empty {
   display: none;
+}
+
+.ks-onb-track-hint-icon svg {
+  width: 11.5px;
+  height: 11.5px;
+}
+
+.ks-onb-track-hint-icon.is-ready {
+  color: #34d399;
+}
+
+.ks-onb-track-hint-icon.is-accent {
+  color: #a5b4fc;
 }
 
 .ks-onb-track-radio {
@@ -886,14 +995,14 @@
 }
 
 .ks-onb-track-card.active .ks-onb-track-radio {
-  border-color: #faf9f5;
+  border-color: #818cf8;
 }
 
 .ks-onb-track-radio-core {
   width: 5.5px;
   height: 5.5px;
   border-radius: 50%;
-  background: #faf9f5;
+  background: #a5b4fc;
   transform: scale(0);
   transition: transform 0.2s var(--ease-spring);
 }
@@ -965,6 +1074,19 @@
   font-weight: 600;
 }
 
+.ks-onb-subtab-icon svg {
+  width: 12.5px;
+  height: 12.5px;
+}
+
+.ks-onb-subtab-btn.active .ks-onb-subtab-icon {
+  color: #a5b4fc;
+}
+
+.ks-onb-subtab-icon.is-ready {
+  color: #34d399;
+}
+
 .ks-onb-subpanel {
   display: flex;
   flex-direction: column;
@@ -1018,7 +1140,17 @@
 .ks-onb-local-info {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   min-width: 0;
+}
+
+.ks-onb-local-icon {
+  color: #34d399;
+}
+
+.ks-onb-local-icon svg {
+  width: 13.5px;
+  height: 13.5px;
 }
 
 .ks-onb-local-text {
@@ -1027,9 +1159,21 @@
 }
 
 .ks-onb-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 500;
   color: #828290;
+}
+
+.ks-onb-section-icon {
+  color: #747486;
+}
+
+.ks-onb-section-icon svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* ── Sleek Single-Row Provider Preset Strip ── */
@@ -1071,6 +1215,15 @@
   border-color: rgba(255, 255, 255, 0.24);
   color: #faf9f5;
   font-weight: 600;
+}
+
+.ks-onb-preset-ready-icon {
+  color: #34d399;
+}
+
+.ks-onb-preset-ready-icon svg {
+  width: 11px;
+  height: 11px;
 }
 
 /* ── Base URL Label Row + Inline Compact Protocol Switcher ── */
@@ -1482,6 +1635,15 @@
   font-weight: 600;
 }
 
+.ks-onb-mcp-installed-icon {
+  color: #34d399;
+}
+
+.ks-onb-mcp-installed-icon svg {
+  width: 11px;
+  height: 11px;
+}
+
 .ks-onb-code-box {
   display: flex;
   flex-direction: column;
@@ -1552,9 +1714,9 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: transparent;
-  color: #10b981;
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  background: rgba(52, 211, 153, 0.08);
+  color: #34d399;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1606,7 +1768,25 @@
 .ks-onb-summary-left {
   display: flex;
   align-items: center;
+  gap: 9px;
   min-width: 0;
+}
+
+.ks-onb-summary-icon {
+  color: #787886;
+}
+
+.ks-onb-summary-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ks-onb-summary-icon.is-ready {
+  color: #34d399;
+}
+
+.ks-onb-summary-icon.is-accent {
+  color: #a5b4fc;
 }
 
 .ks-onb-summary-title {

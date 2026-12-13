@@ -214,6 +214,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
 
   const byokReady = Boolean(snap?.byok && isByokReady(snap.byok));
   const mcpReadyStage = s.mcpStatus.state === "ok" || s.copiedMcpClient !== null;
+  const mcpReadySummary = mcpReadyStage || s.track !== "builtin";
   const editorial = resolveAsideEditorialCopy(s.step, s.track, effectiveSubtab);
 
   const eff = snap?.byok?.effective_config;
@@ -403,6 +404,13 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   if (item.step !== s.step) transitionOnboardingStep(item.step);
                 }}
               >
+                {isDone ? (
+                  <Icon name="check" className="ks-onb-step-check" />
+                ) : (
+                  <span className="ks-onb-step-num" aria-hidden="true">
+                    {`0${idx + 1}`}
+                  </span>
+                )}
                 <span>{t(item.labelKey)}</span>
               </button>
             );
@@ -467,6 +475,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <div className="ks-onb-spec-list">
               <div className="ks-onb-spec-row" data-spec-row="mode">
                 <span className="ks-onb-spec-key">
+                  <Icon name="layers" className="ks-onb-spec-icon" />
                   <span>{t("onboarding.topoModeLabel")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-mode-meta">
@@ -475,6 +484,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
               </div>
               <div className="ks-onb-spec-row" data-spec-row="builtin" hidden={!showBuiltinSpec}>
                 <span className="ks-onb-spec-key">
+                  <Icon name="robot" className="ks-onb-spec-icon" />
                   <span>{t("onboarding.topoBuiltinNode")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-builtin-meta">
@@ -483,14 +493,25 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
               </div>
               <div className="ks-onb-spec-row" data-spec-row="mcp" hidden={!showMcpSpec}>
                 <span className="ks-onb-spec-key">
+                  <Icon name="plug" className="ks-onb-spec-icon" />
                   <span>{t("onboarding.topoMcpNode")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-mcp-meta">
                   {clientDisplayLabel(s.mcpClient, lang)}
                 </span>
               </div>
+              <div className="ks-onb-spec-row" data-spec-row="perm">
+                <span className="ks-onb-spec-key">
+                  <Icon name="shieldCheck" className="ks-onb-spec-icon" />
+                  <span>{t("onboarding.topoPermLabel")}</span>
+                </span>
+                <span className="ks-onb-spec-val" id="onboarding-topo-perm-meta">
+                  {permTopoMeta}
+                </span>
+              </div>
               <div className="ks-onb-spec-row" data-spec-row="vault">
                 <span className="ks-onb-spec-key">
+                  <Icon name="folder" className="ks-onb-spec-icon" />
                   <span>{t("onboarding.topoVaultNode")}</span>
                 </span>
                 <span className="ks-onb-spec-val">
@@ -499,26 +520,21 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     : t("onboarding.topoVaultSubFallback")}
                 </span>
               </div>
-              <div className="ks-onb-spec-row" data-spec-row="perm">
-                <span className="ks-onb-spec-key">
-                  <span>{t("onboarding.topoPermLabel")}</span>
-                </span>
-                <span className="ks-onb-spec-val" id="onboarding-topo-perm-meta">
-                  {permTopoMeta}
-                </span>
-              </div>
             </div>
           </div>
 
           <div className="ks-onb-aside-foot">
             <div className="ks-onb-pillars">
               <div className="ks-onb-pillar">
+                <Icon name="shieldCheck" className="ks-onb-pillar-icon" />
                 <span>{t("onboarding.pillarKeys")}</span>
               </div>
               <div className="ks-onb-pillar">
+                <Icon name="fileText" className="ks-onb-pillar-icon" />
                 <span>{t("onboarding.pillarMarkdown")}</span>
               </div>
               <div className="ks-onb-pillar">
+                <Icon name="undo" className="ks-onb-pillar-icon" />
                 <span>{t("onboarding.pillarUndo")}</span>
               </div>
             </div>
@@ -585,6 +601,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                                 data-ks-tooltip-mode="overflow"
                                 data-ks-tooltip-mono="true"
                               >
+                                <Icon name="check" className="ks-onb-env-check" />
                                 <span>{label}</span>
                               </span>
                             ))}
@@ -623,7 +640,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackBuiltinDesc")}</div>
                       <div className="ks-onb-track-hint" id="onboarding-track-builtin-hint">
-                        {builtinTrackHint}
+                        {builtinTrackHint ? (
+                          <>
+                            <Icon name="bolt" className="ks-onb-track-hint-icon is-ready" />
+                            <span>{builtinTrackHint}</span>
+                          </>
+                        ) : null}
                       </div>
                     </div>
                     <span className="ks-onb-track-radio" aria-hidden="true">
@@ -655,7 +677,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackBothDesc")}</div>
                       <div className="ks-onb-track-hint" id="onboarding-track-both-hint">
-                        {bothTrackHint}
+                        {bothTrackHint ? (
+                          <>
+                            <Icon name="sparkles" className="ks-onb-track-hint-icon is-accent" />
+                            <span>{bothTrackHint}</span>
+                          </>
+                        ) : null}
                       </div>
                     </div>
                     <span className="ks-onb-track-radio" aria-hidden="true">
@@ -688,7 +715,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           transitionOnboardingStep("configure");
                         }}
                       >
-                        {t("onboarding.nextBtn")}
+                        <span>{t("onboarding.nextBtn")}</span>
+                        <Icon name="arrowRight" className="ks-onb-btn-icon" />
                       </button>
                     </div>
                   </div>
@@ -733,6 +761,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       setOnboardingSubtab("builtin");
                     }}
                   >
+                    <Icon
+                      name="robot"
+                      className={`ks-onb-subtab-icon${byokReady ? " is-ready" : ""}`}
+                    />
                     <span>{t("onboarding.subtabBuiltin")}</span>
                   </button>
                   <button
@@ -746,6 +778,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       setOnboardingSubtab("mcp");
                     }}
                   >
+                    <Icon
+                      name="plug"
+                      className={`ks-onb-subtab-icon${mcpReadyStage ? " is-ready" : ""}`}
+                    />
                     <span>{t("onboarding.subtabMcp")}</span>
                   </button>
                 </div>
@@ -768,6 +804,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         hidden={!local}
                       >
                         <span className="ks-onb-local-info">
+                          <Icon name="bolt" className="ks-onb-local-icon" />
                           <span className="ks-onb-local-text" id="onboarding-local-detect-text">
                             {local
                               ? tf("onboarding.localDetected", {
@@ -835,6 +872,9 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             applyOnboardingPreset(preset.id);
                           }}
                         >
+                          {presetReady ? (
+                            <Icon name="check" className="ks-onb-preset-ready-icon" />
+                          ) : null}
                           <span className="ks-onb-preset-name">{preset.label}</span>
                         </button>
                       );
@@ -995,7 +1035,11 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           void testConnectionForOnboarding();
                         }}
                       >
-                        {t("onboarding.testConnectionBtn")}
+                        <Icon
+                          name={s.testingConnection ? "sync" : "bolt"}
+                          className={s.testingConnection ? "ks-onb-spin" : "ks-onb-btn-icon"}
+                        />
+                        <span>{t("onboarding.testConnectionBtn")}</span>
                       </button>
                       <button
                         type="button"
@@ -1021,7 +1065,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   </div>
 
                   <div className="ks-onb-perm-section">
-                    <div className="ks-onb-section-label">{t("onboarding.agentPermTitle")}</div>
+                    <div className="ks-onb-section-label">
+                      <Icon name="shieldCheck" className="ks-onb-section-icon" />
+                      <span>{t("onboarding.agentPermTitle")}</span>
+                    </div>
                     <div
                       className="ks-onb-perm-grid"
                       id="onboarding-agent-permission-row"
@@ -1085,11 +1132,16 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             setOnboardingMcpClient(client.id);
                           }}
                         >
-                          {client.id === "prompt"
-                            ? t("agent.toolPrompt")
-                            : lang === "zh"
-                              ? client.labelZh
-                              : client.labelEn}
+                          <span>
+                            {client.id === "prompt"
+                              ? t("agent.toolPrompt")
+                              : lang === "zh"
+                                ? client.labelZh
+                                : client.labelEn}
+                          </span>
+                          {isInstalled ? (
+                            <Icon name="check" className="ks-onb-mcp-installed-icon" />
+                          ) : null}
                         </button>
                       );
                     })}
@@ -1133,7 +1185,11 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         void runMcpSelfCheck();
                       }}
                     >
-                      {t("onboarding.mcpSelfCheckBtn")}
+                      <Icon
+                        name={s.checkingMcp ? "sync" : "shieldCheck"}
+                        className={s.checkingMcp ? "ks-onb-spin" : "ks-onb-btn-icon"}
+                      />
+                      <span>{t("onboarding.mcpSelfCheckBtn")}</span>
                     </button>
                     <span
                       className="ks-onb-status-line"
@@ -1147,7 +1203,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   </div>
 
                   <div className="ks-onb-perm-section">
-                    <div className="ks-onb-section-label">{t("onboarding.mcpPermTitle")}</div>
+                    <div className="ks-onb-section-label">
+                      <Icon name="shieldCheck" className="ks-onb-section-icon" />
+                      <span>{t("onboarding.mcpPermTitle")}</span>
+                    </div>
                     <div
                       className="ks-onb-perm-grid ks-onb-perm-grid-3"
                       id="onboarding-mcp-permission-row"
@@ -1195,7 +1254,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         }
                       }}
                     >
-                      {t("onboarding.backBtn")}
+                      <Icon name="arrowLeft" className="ks-onb-btn-icon" />
+                      <span>{t("onboarding.backBtn")}</span>
                     </button>
                     <div className="ks-onb-footer-actions">
                       <button
@@ -1224,6 +1284,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         }}
                       >
                         <span id="onboarding-step2-primary-label">{step2PrimaryLabel}</span>
+                        <Icon name="arrowRight" className="ks-onb-btn-icon" />
                       </button>
                     </div>
                   </div>
@@ -1267,6 +1328,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <div className="ks-onb-summary-left">
+                      <Icon
+                        name="robot"
+                        className={`ks-onb-summary-icon${byokReady ? " is-ready" : ""}`}
+                      />
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryBuiltinTitle")}
                       </span>
@@ -1286,6 +1351,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <div className="ks-onb-summary-left">
+                      <Icon name="shieldCheck" className="ks-onb-summary-icon is-accent" />
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryAgentPermTitle")}
                       </span>
@@ -1305,6 +1371,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <div className="ks-onb-summary-left">
+                      <Icon
+                        name="plug"
+                        className={`ks-onb-summary-icon${mcpReadySummary ? " is-ready" : ""}`}
+                      />
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryMcpTitle")}
                       </span>
@@ -1331,7 +1401,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         transitionOnboardingStep("configure");
                       }}
                     >
-                      {t("onboarding.backEditBtn")}
+                      <Icon name="arrowLeft" className="ks-onb-btn-icon" />
+                      <span>{t("onboarding.backEditBtn")}</span>
                     </button>
                     <div className="ks-onb-footer-actions">
                       <button
@@ -1348,6 +1419,9 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             ? t("onboarding.finishEnterChatBtn")
                             : t("onboarding.finishBtn")}
                         </span>
+                        {hasActiveProject ? (
+                          <Icon name="arrowRight" className="ks-onb-btn-icon" />
+                        ) : null}
                       </button>
                       <button
                         type="button"
@@ -1359,7 +1433,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           finishOnboardingOpenProject();
                         }}
                       >
-                        {t("onboarding.finishOpenProjectBtn")}
+                        <Icon name="folderOpen" className="ks-onb-btn-icon" />
+                        <span>{t("onboarding.finishOpenProjectBtn")}</span>
                       </button>
                     </div>
                   </div>

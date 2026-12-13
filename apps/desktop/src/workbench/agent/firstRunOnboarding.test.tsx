@@ -446,6 +446,9 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
       ".ks-onb-step-dot, .ks-onb-kicker-dot, .ks-onb-spec-dot, .ks-onb-env-dot, .ks-onb-pillar-dot, .ks-onb-subtab-dot, .ks-onb-local-dot, .ks-onb-preset-dot, .ks-onb-model-chip-dot, .ks-onb-perm-rec-dot, .ks-onb-summary-dot",
     ).length,
   ).toBe(0);
+  expect(document.querySelectorAll('.ks-onb-spec-icon[data-slot="icon"]').length).toBeGreaterThanOrEqual(5);
+  expect(document.querySelectorAll('.ks-onb-pillar-icon[data-slot="icon"]').length).toBe(3);
+  expect(envStrip.querySelectorAll('.ks-onb-env-check[data-slot="icon"]').length).toBe(1);
 
   // Skip via topbar skip button -> triggers exit dissolve immediately, then hides after 200ms.
   fireEvent.click(byId("onboarding-skip-btn"));

@@ -20,7 +20,7 @@ The bottom dock (`#aeon-scrubber-dock`) hosts two core tabs—**Timeline** (hist
 
 ## 2. Two-Layer Bottom Dock Lifecycle
 
-`bottomDock.ts` and `bottomDockControls.ts` coordinate `#bottom-dock-tabs` (`timeline`, `what-if`, plus plugin `bottomDock.tab` entries) across two layers:
+`bottomDock.ts` and `bottomDockControls.ts` coordinate `#bottom-dock-tabs` (`timeline`, `what-if`, plus plugin `bottomDock.tab` entries via `delegationBound` click delegation mirroring `#ks-ribbon`, so plugin tabs mounted before or after `wireBottomDock()` share one handler without duplicate toggle-collapse) across two layers:
 - **Hover peek vs pin**: Hovering the header peeks Layer 2 (suppressed immediately after explicit collapse until pointer leave); clicking inside, switching inactive tabs, interacting with canvas `⑂` badges/swimlanes, or creating a branch pins it open.
 - **Hold locks**: Layer 2 stays held open during active timeline playback, historical scrubbing (`scrubber_timestamp !== null`), an open timeline menu, or active plugin `ctx.ui.holdBottomDockOpen` tokens.
 - **Dismissal**: Outside clicks (`composedPath`, [PIT-47](../lessons/pitfalls.md)) close the dock unless playback or an outside-click lock is active; explicit collapse, repeat-clicking the active tab, or `Esc` always closes and clears pin. `<TimelineOverlaysIsland>` (`dockStore.ts`) reconciles menus and hover popovers in place so clicks never detach `ev.target`.

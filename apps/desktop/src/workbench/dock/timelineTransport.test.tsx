@@ -1,6 +1,10 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { defineKeystavePlugin, KeystavePluginHost } from "../../pluginSystem.ts";
+import {
+  createRiskRadarExtensionPlugin,
+  defineKeystavePlugin,
+  KeystavePluginHost,
+} from "../../pluginSystem.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -39,10 +43,12 @@ beforeEach(() => {
   wb.timelinePlaybackSpeed = 1.0;
   wb.timelineKeyframesOnly = false;
   wb.timelineFollowCamera = false;
+  wb.activeBottomDockTab = "timeline";
   wb.timelineMoreMenuOpen = false;
   wb.bottomDockPluginHeld = false;
   wb.bottomDockPluginOutsideLock = false;
   wb.suppressBottomDockHoverUntilLeave = false;
+  wb.pluginHost = null;
   wb.pendingScrubberTimestamp = undefined;
   wb.cameraTimelineLeadSec = 0;
   wb.cameraTimelineOmegaScale = 1.0;
@@ -217,6 +223,8 @@ afterEach(() => {
   clearBottomDockHoverCloseTimer();
   resetDockStoreForTest();
   wb.bottomDockPluginHeld = false;
+  wb.pluginHost = null;
+  wb.activeBottomDockTab = "timeline";
   vi.useRealTimers();
 });
 
@@ -636,4 +644,236 @@ test("TimelineOverlaysIsland renders #timeline-metrics-strip and #timeline-hover
     hideTimelineHoverPopover();
   });
   expect(hoverPop.hidden).toBe(true);
+});
+
+test("switching to boot-mounted Risk Spotlight (risk-radar) plugin tab keeps bottom dock open without instant collapse", async () => {
+  // Mirror browserEntry.ts mount order: reset to fresh DOM where `#bottom-dock-tabs` is not yet wired,
+  // mount `ext.risk-radar` via PluginHost first, then call `wireBottomDock()` and `setActiveBottomDockTab("timeline")`.
+  document.body.innerHTML = `
+    <main id="unified-main-stage" data-stage-mode="canvas">
+      <div id="ks-graph-pane" data-bottom-dock-open="true">
+        <canvas id="bitemporal-graph-canvas"></canvas>
+      </div>
+    </main>
+    <div id="aeon-scrubber-dock" data-dock-open="true" data-dock-pinned="true" data-active-dock-tab="timeline">
+      <div class="aeon-dock-sheet">
+        <div id="bottom-dock-header">
+          <div id="bottom-dock-tabs" role="tablist">
+            <span class="aeon-dock-tab-slider" aria-hidden="true"></span>
+            <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" data-bottom-dock-tab="timeline" aria-selected="true">时间轴</button>
+            <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" data-bottom-dock-tab="what-if" aria-selected="false">平行推演</button>
+          </div>
+          <div id="bottom-dock-summary" data-has-summary="true">
+            <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
+              <div class="timeline-metrics-strip" id="timeline-metrics-strip">2</div>
+            </div>
+            <div class="aeon-dock-summary-slot" id="bottom-dock-summary-whatif" data-bottom-dock-summary-for="what-if" hidden></div>
+          </div>
+          <button type="button" class="aeon-dock-collapse-btn" id="bottom-dock-toggle-btn" aria-expanded="true" aria-label="收起底部面板" title="收起底部面板">
+            <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+        </div>
+        <div id="bottom-dock-content-drawer">
+          <div class="aeon-dock-layer-content-inner">
+            <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" data-bottom-dock-panel="timeline"></div>
+            <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" data-bottom-dock-panel="what-if" hidden></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  let spotlightSet: Set<string> | null = null;
+  const host = new KeystavePluginHost({
+    getSnapshot: () => wb.SNAP!,
+    getLang: () => wb.currentLang,
+    getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
+    getHoveredNodeId: () => wb.hoveredNodeId,
+    getViewportState: () => ({
+      mode: "2d",
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      layoutAlgo: "dag_layered",
+      themeId: "cosmos",
+    }),
+    focusNode: () => {},
+    focusTerritory: () => {},
+    selectNodes: () => {},
+    pulseNodes: () => {},
+    setSpotlight: (ids) => {
+      spotlightSet = ids ? new Set(ids) : null;
+    },
+    getSpotlight: () => spotlightSet,
+    setViewportDimension: () => {},
+    setLayoutAlgorithm: () => {},
+    openFile: async () => {},
+    scrollToNode: () => {},
+    openAgentWithPrompt: () => {},
+    showToast: () => {},
+    activateSidebarTab: () => {},
+    activateBottomDockTab: (tabId, expandLayer2) => {
+      setActiveBottomDockTab(tabId);
+      if (expandLayer2) {
+        clearBottomDockHoverCloseTimer();
+        applyBottomDockOpenState("click_inside");
+      }
+    },
+    getBottomDockState: () => ({
+      isOpen: wb.bottomDockOpenState.isOpen,
+      pinned: wb.bottomDockOpenState.pinnedByClick,
+      heldOpen: isBottomDockHeldOpen(),
+      activeTabId: wb.activeBottomDockTab,
+    }),
+    setBottomDockOpen: (open, options) => {
+      if (options?.tabId) setActiveBottomDockTab(options.tabId);
+      clearBottomDockHoverCloseTimer();
+      if (open) {
+        applyBottomDockOpenState((options?.pin ?? true) ? "click_inside" : "open");
+      } else {
+        wb.suppressBottomDockHoverUntilLeave = true;
+        applyBottomDockOpenState("dismiss");
+      }
+    },
+    setBottomDockPluginHold: (held, options) => {
+      setBottomDockPluginHeld(held, Boolean(options?.lockOutsideClick));
+      if (held) {
+        clearBottomDockHoverCloseTimer();
+      } else if (options?.closeIfUnheld && !wb.bottomDockOpenState.pinnedByClick) {
+        applyBottomDockOpenState("click_outside");
+      }
+    },
+    activateRightDrawerTab: () => {},
+    onSlotsChanged: () => {
+      host.syncDynamicDomSlots();
+    },
+  });
+  wb.pluginHost = host;
+
+  try {
+    await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
+    host.syncDynamicDomSlots();
+
+    // Now bind bottom dock controls AFTER the plugin mounted `#bottom-dock-tab-risk-radar`
+    wireBottomDock();
+    setActiveBottomDockTab("timeline");
+
+    const dockEl = document.getElementById("aeon-scrubber-dock") as HTMLElement;
+    const summaryEl = document.getElementById("bottom-dock-summary") as HTMLElement;
+    const timelineTabBtn = document.getElementById("bottom-dock-tab-timeline") as HTMLButtonElement;
+    const riskTabBtn = document.getElementById("bottom-dock-tab-risk-radar") as HTMLButtonElement;
+    const riskPanel = document.getElementById("bottom-dock-panel-risk-radar") as HTMLElement;
+    expect(riskTabBtn).toBeTruthy();
+    expect(riskPanel).toBeTruthy();
+
+    // 1. Dock is open & pinned on `timeline`: clicking `风险聚光灯` switches tab and STAYS open & pinned
+    wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: true, isOpen: true };
+    applyBottomDockOpenState("click_inside");
+    dispatchRealMouseClick(riskTabBtn);
+    expect(wb.activeBottomDockTab).toBe("risk-radar");
+    expect(wb.bottomDockOpenState).toEqual({
+      hoverOpen: false,
+      pinnedByClick: true,
+      isOpen: true,
+    });
+    expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+    expect(dockEl.getAttribute("data-dock-pinned")).toBe("true");
+    expect(dockEl.getAttribute("data-active-dock-tab")).toBe("risk-radar");
+    expect(riskTabBtn.classList.contains("active")).toBe(true);
+    expect(riskPanel.hidden).toBe(false);
+    expect(riskPanel.classList.contains("active")).toBe(true);
+    expect(summaryEl.getAttribute("data-has-summary")).toBe("true");
+
+    // 2. Hover-expanded (unpinned) on `timeline`: clicking `风险聚光灯` switches and pins open
+    dispatchRealMouseClick(timelineTabBtn);
+    expect(wb.activeBottomDockTab).toBe("timeline");
+    applyBottomDockOpenState("dismiss");
+    expect(wb.bottomDockOpenState.isOpen).toBe(false);
+    applyBottomDockOpenState("hover_enter");
+    expect(wb.bottomDockOpenState).toEqual({
+      hoverOpen: true,
+      pinnedByClick: false,
+      isOpen: true,
+    });
+    dispatchRealMouseClick(riskTabBtn);
+    expect(wb.activeBottomDockTab).toBe("risk-radar");
+    expect(wb.bottomDockOpenState.isOpen).toBe(true);
+    expect(wb.bottomDockOpenState.pinnedByClick).toBe(true);
+    expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+
+    // 3. Collapsed on `timeline`: clicking `风险聚光灯` directly opens & pins it
+    dispatchRealMouseClick(timelineTabBtn);
+    applyBottomDockOpenState("dismiss");
+    expect(wb.bottomDockOpenState.isOpen).toBe(false);
+    dispatchRealMouseClick(riskTabBtn);
+    expect(wb.activeBottomDockTab).toBe("risk-radar");
+    expect(wb.bottomDockOpenState.isOpen).toBe(true);
+    expect(wb.bottomDockOpenState.pinnedByClick).toBe(true);
+    expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+
+    // 4. Clicking a filter inside `风险聚光灯` keeps dock open and summary visible
+    const unverifiedFilterBtn = riskPanel.querySelector<HTMLButtonElement>(
+      '[data-risk-dock-filter="unverified"]',
+    )!;
+    expect(unverifiedFilterBtn).toBeTruthy();
+    dispatchRealMouseClick(unverifiedFilterBtn);
+    expect(wb.bottomDockOpenState.isOpen).toBe(true);
+    expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+    expect(summaryEl.getAttribute("data-has-summary")).toBe("true");
+    expect(host.hasBottomDockHold("ext.risk-radar")).toBe(true);
+
+    // 5. Repeat-clicking active `风险聚光灯` collapses cleanly; clicking again re-expands & pins
+    dispatchRealMouseClick(riskTabBtn);
+    expect(wb.bottomDockOpenState.isOpen).toBe(false);
+    expect(dockEl.getAttribute("data-dock-open")).toBe("false");
+    dispatchRealMouseClick(riskTabBtn);
+    expect(wb.bottomDockOpenState.isOpen).toBe(true);
+    expect(wb.bottomDockOpenState.pinnedByClick).toBe(true);
+    expect(dockEl.getAttribute("data-dock-open")).toBe("true");
+
+    // 6. A plugin dock tab registered AFTER `wireBottomDock()` also works cleanly on single/repeat click
+    await host.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.late-dock-tab",
+          name: "Late Dock Tab",
+          version: "1.0.0",
+          description: "Registered after wireBottomDock",
+          slots: ["bottomDock.tab"],
+        },
+        activate(ctx) {
+          ctx.registerBottomDockTab({
+            id: "late-dock",
+            title: "Late Tab",
+            icon: "radar",
+            order: 40,
+            resolveSummary: () => ({
+              pillText: "Late Summary",
+              pillTone: "info",
+              summaryText: "",
+              metrics: ["1 item"],
+            }),
+            renderPanel: (container) => {
+              container.innerHTML = `<div id="late-dock-body">Late</div>`;
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+    host.syncDynamicDomSlots();
+
+    const lateTabBtn = document.getElementById("bottom-dock-tab-late-dock") as HTMLButtonElement;
+    expect(lateTabBtn).toBeTruthy();
+    dispatchRealMouseClick(lateTabBtn);
+    expect(wb.activeBottomDockTab).toBe("late-dock");
+    expect(wb.bottomDockOpenState.isOpen).toBe(true);
+    expect(wb.bottomDockOpenState.pinnedByClick).toBe(true);
+    expect(summaryEl.getAttribute("data-has-summary")).toBe("true");
+
+    dispatchRealMouseClick(lateTabBtn);
+    expect(wb.bottomDockOpenState.isOpen).toBe(false);
+  } finally {
+    wb.pluginHost = null;
+  }
 });

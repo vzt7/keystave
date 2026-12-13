@@ -189,9 +189,15 @@ export class PluginDomMounter {
             if (isVisible) {
               const summaryWrapEl = document.getElementById("bottom-dock-summary");
               if (summaryWrapEl) {
+                const hasSummaryContent = Boolean(
+                  sumData &&
+                    ((sumData.pillText ?? "").trim().length > 0 ||
+                      (sumData.summaryText ?? "").trim().length > 0 ||
+                      (sumData.metrics ?? []).some((m) => String(m ?? "").trim().length > 0)),
+                );
                 summaryWrapEl.setAttribute(
                   "data-has-summary",
-                  sumData && sumData.summaryText ? "true" : "false",
+                  hasSummaryContent ? "true" : "false",
                 );
               }
             }
@@ -713,6 +719,7 @@ export class PluginDomMounter {
         tabBtn.setAttribute("role", "tab");
         tabBtn.setAttribute("aria-selected", "false");
         tabBtn.addEventListener("click", (e) => {
+          if (tabsEl.dataset?.delegationBound === "true") return;
           e.stopPropagation();
           const dockEl = document.getElementById("aeon-scrubber-dock");
           const isAlreadyActive =

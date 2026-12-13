@@ -60,7 +60,8 @@ export function wireBottomDock(): void {
       toggleBottomDockFromHeader();
     });
   }
-  if (bottomDockTabsEl) {
+  if (bottomDockTabsEl && bottomDockTabsEl.dataset.delegationBound !== "true") {
+    bottomDockTabsEl.dataset.delegationBound = "true";
     bottomDockTabsEl.addEventListener(
       "wheel",
       (ev) => {
@@ -70,16 +71,16 @@ export function wireBottomDock(): void {
       },
       { passive: true },
     );
-    bottomDockTabsEl
-      .querySelectorAll<HTMLButtonElement>("[data-bottom-dock-tab]")
-      .forEach((tabBtn) => {
-        tabBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          const tabId = tabBtn.getAttribute("data-bottom-dock-tab") || "timeline";
-          clearBottomDockHoverCloseTimer();
-          handleBottomDockTabClick(tabId);
-        });
-      });
+    bottomDockTabsEl.addEventListener("click", (ev) => {
+      const tabBtn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+        "[data-bottom-dock-tab]",
+      );
+      if (!tabBtn || !bottomDockTabsEl.contains(tabBtn)) return;
+      ev.stopPropagation();
+      const tabId = tabBtn.getAttribute("data-bottom-dock-tab") || "timeline";
+      clearBottomDockHoverCloseTimer();
+      handleBottomDockTabClick(tabId);
+    });
     if (typeof ResizeObserver !== "undefined") {
       const dockTabsRo = new ResizeObserver(() => {
         syncBottomDockTabSlider(false);
@@ -97,6 +98,8 @@ export function wireBottomDock(): void {
         childList: true,
         subtree: true,
         characterData: true,
+        attributes: true,
+        attributeFilter: ["hidden"],
       });
     }
   }

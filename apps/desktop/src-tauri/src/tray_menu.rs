@@ -88,7 +88,7 @@ impl TrayMenuModel {
                 format!("Keystave 轻量模式（桌面已释放，MCP 调用 {mcp_calls} 次）")
             };
             let metrics_line =
-                format!("托管：{scope_display_label}，{active_cnt} 有效 / {stale_cnt} 待重验");
+                format!("托管：{scope_display_label}，{active_cnt} 有效 / {stale_cnt} 待复核");
             (mode_line, metrics_line)
         });
 
@@ -138,7 +138,7 @@ impl TrayMenuModel {
             primary_toggle_label: if desktop_mounted {
                 "切换为轻量模式 (释放桌面)"
             } else {
-                "唤起桌面工作台"
+                "唤起桌面窗口"
             },
             scope_submenu_label: format!("托管项目: {scope_display_label}"),
             scope_all_checked: mcp_project_scope == "all",
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn tray_model_reflects_scope_counts_and_mode() {
         let model = TrayMenuModel::from_snapshot(&sample_snapshot(), false);
-        assert_eq!(model.primary_toggle_label, "唤起桌面工作台");
+        assert_eq!(model.primary_toggle_label, "唤起桌面窗口");
         assert_eq!(model.scope_submenu_label, "托管项目: Beta (固定)");
         assert!(!model.scope_all_checked);
         assert_eq!(
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(model.title.as_deref(), Some("!1"));
         let (mode_line, metrics_line) = model.status_header.expect("status header enabled");
         assert!(mode_line.contains("轻量模式") && mode_line.contains("7 次"));
-        assert!(metrics_line.contains("1 有效 / 1 待重验"));
+        assert!(metrics_line.contains("1 有效 / 1 待复核"));
         assert!(model.tooltip.ends_with("http://127.0.0.1:4320/api/mcp"));
     }
 

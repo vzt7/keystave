@@ -193,6 +193,11 @@ test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates w
   expect(aboutPane?.hidden).toBe(false);
   expect(aboutPane?.contains(document.getElementById("settings-app-update-group"))).toBe(true);
   expect(aboutPane?.contains(document.getElementById("settings-open-onboarding-btn"))).toBe(true);
+  expect(aboutPane?.querySelector(".ks-about-tagline")?.textContent).toBe("Agent 优先的个人因果记忆");
+  expect(aboutPane?.textContent).toContain("~/.keystave/config.toml");
+  expect(aboutPane?.textContent).toContain("~/.keystave/secrets.enc");
+  expect(aboutPane?.textContent).not.toContain("配置与密钥");
+  expect(aboutPane?.textContent).not.toContain("Config & Keys");
 
   // Return to workspace tab and update Interface Zoom via stepper buttons, preset Select, and Reset button
   fireEvent.click(document.querySelector('[data-settings-tab="workspace"]')!);

@@ -81,14 +81,14 @@ export function evaluateSceneRiskAssessments(
       score += 55;
       reasons.push(
         lang === "zh"
-          ? "已证伪节点 (Falsified)，需核查下游依赖"
+          ? "已证伪节点，需核查下游依赖"
           : "Falsified node; verify downstream dependencies",
       );
     } else if (n.status === "stale") {
       score += 50;
       reasons.push(
         lang === "zh"
-          ? "受上游证伪波及 (Stale 待复核)"
+          ? "受上游证伪波及（待复核）"
           : "Impacted by upstream falsification (Stale)",
       );
     }
@@ -194,7 +194,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       name: { zh: "因果风险雷达", en: "Causal Risk Radar" },
       version: "1.3.0",
       description: {
-        zh: "自动扫描受牵连、已证伪、缺乏依据的节点与脆弱枢纽，联动侧边栏、底栏与画布标记。",
+        zh: "自动扫描待复核、已证伪、缺乏依据的节点与脆弱枢纽，联动侧边栏、底栏与画布标记。",
         en: "Scans stale cascades, falsified roots, ungrounded decisions, and bottleneck hubs across canvas and panels.",
       },
       author: "Keystave Official",
@@ -334,7 +334,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             spotlightIds: Array.from(spotSet),
             accentHex: "#F59E0B",
             pillTone: "warning",
-            titleZh: "聚光：Stale 受牵连链",
+            titleZh: "聚光：待复核链路",
             titleEn: "Spotlight: Stale Cascade",
           };
         }
@@ -455,7 +455,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               ctx.ui.showToast(
                 showOnlyHighRiskInSidebar
                   ? ctx.getLang() === "zh"
-                    ? "仅显示高危节点 (Critical)"
+                    ? "仅显示高危节点"
                     : "Showing critical risks only"
                   : ctx.getLang() === "zh"
                     ? "显示全部风险与枢纽节点"
@@ -520,7 +520,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             [
               {
                 id: "critical",
-                title: lang === "zh" ? "高危阻断与受牵连节点" : "Critical & Stale Nodes",
+                title: lang === "zh" ? "高危阻断与待复核节点" : "Critical & Stale Nodes",
                 items: criticalItems,
               },
               {
@@ -530,7 +530,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               },
             ],
             lang === "zh"
-              ? "当前图谱无高危或受牵连节点"
+              ? "当前图谱无高危或待复核节点"
               : "No critical or stale risk nodes detected",
           );
         },
@@ -602,7 +602,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             count: number;
           }> = [
             { id: "all", icon: Icons.radar, zh: "全部节点", en: "All Nodes", count: allRiskCount },
-            { id: "stale", icon: Icons.chainBroken, zh: "Stale 牵连链", en: "Stale Cascade", count: staleCount },
+            { id: "stale", icon: Icons.chainBroken, zh: "待复核链路", en: "Stale Cascade", count: staleCount },
             { id: "falsified", icon: Icons.octagonAlert, zh: "已证伪冲击域", en: "Falsified Blast", count: falsifiedCount },
             { id: "unverified", icon: Icons.fileWarning, zh: "缺 @source 决策", en: "Unverified", count: unverifiedCount },
             { id: "hubs", icon: Icons.networkHub, zh: "高扇出枢纽", en: "Bottleneck Hubs", count: hubsCount },
@@ -730,11 +730,11 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           <div class="ks-plugin-drawer-wrap">
             <div class="ks-plugin-kpi-row">
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "critical" ? "active" : ""}" data-audit-kpi-filter="critical">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "高危节点" : "Critical Nodes"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点" : "Critical Nodes"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="danger">${critCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "warning" ? "active" : ""}" data-audit-kpi-filter="warning">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="warning">${warnCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "all" ? "active" : ""}" data-audit-kpi-filter="all">
@@ -1164,7 +1164,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           .slice(0, 5);
         if (topRisks.length === 0) {
           return lang === "zh"
-            ? "当前项目所有因果节点状态健康，未检测到高危或 Stale 受牵连链路。"
+            ? "当前项目所有因果节点状态健康，未检测到高危或待复核链路。"
             : "All causal nodes in the active project are healthy.";
         }
         return (
@@ -1183,7 +1183,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       ctx.registerSlashCommand({
         command: "/risk",
         description: {
-          zh: "扫描当前项目因果脆弱度、受牵连 (Stale) 链路与缺证据决策",
+          zh: "扫描当前项目因果脆弱度、待复核链路与缺证据决策",
           en: "Audit causal fragility, stale cascades, and unverified decisions",
         },
         execute: (args, snap) => runRiskAuditReport(args, snap),
@@ -1192,7 +1192,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       ctx.registerAgentTool({
         name: "audit_causal_risk",
         description: {
-          zh: "扫描并返回当前活跃项目或指定节点的因果脆弱度、受牵连 (Stale) 节点与下游冲击域。",
+          zh: "扫描并返回当前活跃项目或指定节点的因果脆弱度、待复核节点与下游冲击域。",
           en: "Audits causal fragility, stale cascades, and downstream blast radius for the active project or a specific node.",
         },
         risk: "view",
@@ -1230,7 +1230,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         id: "ext.risk-radar.lint",
         title: { zh: "因果风险规则检查", en: "Causal Risk Lint Rules" },
         description: {
-          zh: "检测已被推翻、受牵连 (Stale) 或缺乏来源依据的因果节点",
+          zh: "检测已被推翻、待复核或缺乏来源依据的因果节点",
           en: "Flags falsified, stale, high-blast-radius, and ungrounded causal nodes",
         },
         evaluate: (snap, lang) => {
@@ -1283,7 +1283,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         id: "ext.risk-radar.audit-markdown",
         label: { zh: "因果风险审计报告 (.md)", en: "Causal Risk Audit (.md)" },
         description: {
-          zh: "导出当前分支的高危、受牵连与待核实节点 Markdown 审计报告",
+          zh: "导出当前分支的高危、待复核与待核实节点 Markdown 审计报告",
           en: "Export a Markdown audit of critical, stale, and ungrounded nodes",
         },
         format: "markdown",
@@ -1314,7 +1314,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             flagged.length === 0
               ? [
                   lang === "zh"
-                    ? "当前分支未发现高危或受牵连节点。"
+                    ? "当前分支未发现高危或待复核节点。"
                     : "No critical or warning risk nodes found on this branch.",
                 ]
               : flagged.map(

@@ -616,6 +616,14 @@ export function SettingsDialog() {
               </div>
               <div className="ks-settings-row">
                 <div className="ks-settings-label-col">
+                  <span className="ks-settings-title">{t("settings.aboutSecretsPathLabel")}</span>
+                </div>
+                <code className="ks-about-meta-val" title={t("settings.aboutSecretsPathTip")}>
+                  ~/.keystave/secrets.enc
+                </code>
+              </div>
+              <div className="ks-settings-row">
+                <div className="ks-settings-label-col">
                   <span className="ks-settings-title">{t("settings.aboutDataModelLabel")}</span>
                 </div>
                 <span className="ks-about-meta-val">{t("settings.aboutDataModelValue")}</span>

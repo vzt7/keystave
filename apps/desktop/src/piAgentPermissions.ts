@@ -6,7 +6,7 @@
 //   write  - changes content in a way `mutation_log` can undo, or inside a what-if sandbox
 //   danger - cannot be undone or reaches beyond one change: discard a branch, delete a sandbox
 //            step, promote a branch into mainline documents, revert a recorded change
-// The `[agent] permission` level (host `config.toml`, Settings › Built-in model) maps each risk to
+// The `[agent] permission` level (host `config.toml`, Settings › Models) maps each risk to
 // allow / confirm / block. This is a safety net for model-driven actions, not a security boundary
 // against the webview, which is the user's own interface.
 

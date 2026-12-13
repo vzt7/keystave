@@ -14082,3 +14082,56 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
     assert.ok(I18N.zh[key] && I18N.en[key], `${key} localized in both zh and en`);
   }
 });
+
+test("copy alignment: brand tagline, secret-store paths, inspector labels, and index.html tooltips stay synchronized", () => {
+  assert.equal(I18N.en["settings.aboutTagline"], "Agent-first personal causal memory");
+  assert.equal(I18N.zh["settings.aboutTagline"], "Agent 优先的个人因果记忆");
+
+  for (const [langCode, dict] of Object.entries(I18N)) {
+    const joined = Object.values(dict).join("\n");
+    for (const staleFragment of [
+      "0600 ~/.keystave/config.toml",
+      "法庭指标",
+      "court metrics",
+    ]) {
+      assert.equal(
+        joined.includes(staleFragment),
+        false,
+        `Expected I18N.${langCode} not to contain stale fragment "${staleFragment}"`,
+      );
+    }
+  }
+
+  for (const key of [
+    "inspector.kindLabel",
+    "inspector.maturityLabel",
+    "inspector.maturityDraft",
+    "inspector.maturityWorking",
+    "inspector.maturitySettled",
+    "inspector.foldedLabel",
+    "settings.trayBadgeStale",
+  ]) {
+    const zh = I18N.zh[key] ?? "";
+    assert.ok(zh.length > 0, `Expected non-empty I18N.zh["${key}"]`);
+    assert.ok(
+      !/[()（）]/.test(zh),
+      `I18N.zh["${key}"] must not contain bilingual parentheticals: ${zh}`,
+    );
+  }
+
+  for (const [elId, i18nKey] of [
+    ["new-project-btn", "top.newProjectTip"],
+    ["stage-toggle-canvas", "top.stageCanvas"],
+  ] as const) {
+    const match = INDEX_HTML.match(new RegExp(`<button[^>]*id="${elId}"[^>]*>`));
+    assert.ok(match, `Expected #${elId} in index.html`);
+    const tag = match[0]!;
+    assert.match(tag, new RegExp(`data-i18n-title="${i18nKey}"`));
+    const titleMatch = tag.match(/\stitle="([^"]*)"/);
+    assert.ok(titleMatch, `Expected title on #${elId}`);
+    assert.ok(
+      !/[()（）]/.test(titleMatch[1]!),
+      `#${elId} title must not contain bilingual parentheticals: ${titleMatch[1]}`,
+    );
+  }
+});

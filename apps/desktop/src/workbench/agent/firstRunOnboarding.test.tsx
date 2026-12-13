@@ -535,7 +535,7 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   fireEvent.click(byId("onboarding-lang-toggle-btn"));
   expect(wb.currentLang).toBe("en");
   expect(byId("onboarding-lang-toggle-btn").textContent).toBe("中文");
-  expect(byId("onboarding-aside-headline").textContent).toBe("Your local reasoning engine is armed");
+  expect(byId("onboarding-aside-headline").textContent).toBe("Your personal causal memory is ready");
 
   // Finish & open project button persists completed (without secrets) and closes immediately to open modal.
   fireEvent.click(byId("onboarding-finish-open-project-btn"));

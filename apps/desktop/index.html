@@ -121,11 +121,8 @@
                 </button>
               </div>
             </div>
-            <button type="button" class="ks-toolbar-trigger-btn" id="toggle-project-overview-btn" data-overview-open="false" data-overview-pinned="false" data-hover-expand="true" data-i18n-title="canvas.overviewToggleTip" title="悬浮展开项目总览，点击固定或收起">
-              <svg class="ks-svg-icon mgc-icon ks-trigger-icon-fallback" data-mgc="mgc_dashboard_2_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="16" x="3" y="4" rx="2.5"/><path d="M3 9.5h18"/><path d="M9.5 9.5V20"/></svg>
-              <span class="ks-trigger-label" data-i18n="canvas.overview">项目总览</span>
-            </button>
           </div>
+          <div class="pane-tab-context" id="pane-tab-context"></div>
           <div class="pane-tab-group">
             <!-- Item 1A: Unified Spatial Layout Button (4 orthogonal semantic layouts; auto-elevated in 3D space) -->
             <div class="ks-toolbar-dropdown" id="layout-dropdown-wrap" data-active-reclick="reset-positions">
@@ -237,9 +234,6 @@
             </div>
           </div>
         </div>
-
-        <!-- Collapsible Out-of-Flow Floating Project Panorama Overview Drawer -->
-        <div class="project-overview-drawer" id="project-overview-drawer" data-react-island="project-overview" data-overview-layout="floating-overlay" data-hover-auto-collapse="true" data-card-hover="in-place-visual-expand"></div>
 
         <!-- Floating Active Entity Filter HUD (top-right, mirrors #ks-jump-return-pill) -->
         <div class="ks-entity-filter-pill" id="ks-entity-filter-pill" data-react-island="canvas-entity-filter" hidden></div>

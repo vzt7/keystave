@@ -52,7 +52,6 @@ import {
   syncStageToggleButtons,
 } from "./drawer/rightDrawer.ts";
 import { jumpToEditorLine, saveMarkdownNow } from "./editor/editorCore.ts";
-import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
 import { setActiveSidebarTab, setSidebarPinnedState } from "./sidebar/leftSidebar.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
@@ -419,7 +418,6 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           syncDrawerViewSegSlider(false);
           syncBottomDockTabSlider(false);
           syncStageToggleButtons();
-          renderProjectOverviewDrawer(true);
           renderSettingsPluginsManager();
         }
         wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);

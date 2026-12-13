@@ -65,6 +65,15 @@
     flex-shrink: 0;
     white-space: nowrap;
   }
+  .pane-tab-context {
+    flex: 1 1 0%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    overflow: hidden;
+  }
   .scope-doc-count,
   .ks-trigger-badge {
     display: inline-flex;
@@ -146,13 +155,11 @@
     color: var(--text-primary);
     border-color: transparent;
   }
-  .ks-toolbar-trigger-btn[data-overview-open="true"],
   .pane-tab-bar .ks-plugin-toolbar-btn.active {
     background: #181820;
     color: #faf9f5;
     border-color: rgba(255, 255, 255, 0.14);
   }
-  .ks-toolbar-trigger-btn[data-overview-open="true"]:hover,
   .pane-tab-bar .ks-plugin-toolbar-btn.active:hover {
     background: #1d1d27;
     color: #faf9f5;
@@ -175,9 +182,6 @@
    * would overflow, it steps from `full` to `compact` (no trigger badges), `icons-right` (the right
    * group is icon-only) and `icons` (every trigger is icon-only). Hidden labels stay readable to
    * screen readers. */
-  .ks-trigger-icon-fallback {
-    display: none;
-  }
   .pane-tab-bar:is([data-toolbar-density="compact"], [data-toolbar-density="icons-right"], [data-toolbar-density="icons"]) .ks-trigger-badge {
     display: none;
   }
@@ -194,9 +198,6 @@
   .pane-tab-bar[data-toolbar-density="icons"] :is(.ks-toolbar-trigger-btn, .ks-plugin-toolbar-btn) {
     padding-left: 7px;
     padding-right: 7px;
-  }
-  .pane-tab-bar[data-toolbar-density="icons"] .ks-trigger-icon-fallback {
-    display: block;
   }
   .ks-toolbar-droplist {
     position: absolute;
@@ -428,7 +429,8 @@
   }
   #ks-graph-pane:not([data-canvas-view="builtin"]) #layout-dropdown-wrap,
   #ks-graph-pane:not([data-canvas-view="builtin"]) #canvas-zoom-hud,
-  #ks-graph-pane:not([data-canvas-view="builtin"]) #view-mode-angle-badge {
+  #ks-graph-pane:not([data-canvas-view="builtin"]) #view-mode-angle-badge,
+  #ks-graph-pane:not([data-canvas-view="builtin"]) #ks-perf-hud {
     display: none;
   }
   #bitemporal-graph-canvas {

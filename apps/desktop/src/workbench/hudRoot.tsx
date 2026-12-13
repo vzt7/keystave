@@ -21,7 +21,6 @@ import { NodeInspectorDialog } from "./ui/NodeInspectorDialog.tsx";
 import { OpenTargetMenuIsland } from "./ui/OpenTargetMenuIsland.tsx";
 import { PluginModalHost } from "./ui/PluginModalHost.tsx";
 import { CreateProjectDialog, RelocateProjectDialog } from "./ui/ProjectDialogs.tsx";
-import { ProjectOverviewIsland } from "./ui/ProjectOverviewIsland.tsx";
 import { SettingsDialog } from "./ui/SettingsDialog.tsx";
 import { SidebarDocsIsland } from "./ui/SidebarDocsIsland.tsx";
 import { SidebarEntitiesIsland } from "./ui/SidebarEntitiesIsland.tsx";
@@ -58,7 +57,6 @@ export function HudRoot() {
       <OpenTargetMenuIsland />
       <CanvasHelpPopoverIsland />
       <CanvasNodeDetailIsland />
-      <ProjectOverviewIsland />
       <FirstRunOnboardingIsland />
       <SettingsDialog />
       <CreateDocDialog />

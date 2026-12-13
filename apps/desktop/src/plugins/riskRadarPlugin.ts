@@ -206,7 +206,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         "editor.headerAction",
         "canvas.decorator",
         "canvas.cardChip",
-        "overview.kpi",
         "editor.tokenRule",
         "agent.slashCommand",
         "agent.tool",
@@ -1097,36 +1096,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         },
       });
 
-      // 6. Project Overview KPI Card (`ext.risk-radar.kpi`)
-      ctx.registerOverviewKpi({
-        id: "ext.risk-radar.kpi",
-        label: { zh: "图谱健康度", en: "Causal Health" },
-        evaluate: (snap, lang) => {
-          const assessments = Array.from(evalRisks(snap, lang).values());
-          const crit = assessments.filter((a) => a.level === "critical").length;
-          const healthPct =
-            assessments.length > 0
-              ? Math.max(0, Math.round(100 - (crit / assessments.length) * 100))
-              : 100;
-          return {
-            value: `${healthPct}%`,
-            subtext:
-              crit > 0
-                ? lang === "zh"
-                  ? `${crit} 项高危待复核`
-                  : `${crit} critical`
-                : lang === "zh"
-                  ? "因果链稳健"
-                  : "Healthy",
-            tone: crit > 0 ? "warning" : "active",
-            onClick: () => {
-              ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
-            },
-          };
-        },
-      });
-
-      // 7. Editor Inline Token Rule (`@risk(high|medium|low)`)
+      // 6. Editor Inline Token Rule (`@risk(high|medium|low)`)
       ctx.registerEditorTokenRule({
         id: "ext.risk-radar.token",
         regex: /@risk\((high|medium|low|critical)\)/gi,

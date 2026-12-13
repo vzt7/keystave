@@ -26,7 +26,6 @@ const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => strin
   "canvas.layout": (ext) => ext.id,
   "canvas.style": (ext) => `${ext.slot}:${ext.id}`,
   "canvas.toolbar": (ext) => ext.id,
-  "overview.kpi": (ext) => ext.id,
   "editor.tokenRule": (ext) => ext.id,
   "editor.headerAction": (ext) => ext.id,
   "agent.tool": (ext) => ext.name,

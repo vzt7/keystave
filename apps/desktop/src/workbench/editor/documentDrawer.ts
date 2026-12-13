@@ -50,7 +50,6 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   "#ks-entity-filter-pill",
   "#ks-canvas-node-detail-host",
   ".pane-tab-bar",
-  ".proj-doc-card-slot",
   ".cm-ks-autocomplete-menu",
   "#source-extract-confirm-popover",
   "#agent-quick-confirm-popover",

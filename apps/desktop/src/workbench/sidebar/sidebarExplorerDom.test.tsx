@@ -15,6 +15,7 @@ import {
   bindSidebarExternalFileDrop,
   closeTreeContextMenu,
   isTreeContextMenuOpen,
+  openExplorerDocumentContextMenu,
   startInlineTreeCreate,
 } from "./sidebarExplorer.ts";
 import { resetSidebarStoreForTest } from "./sidebarStore.ts";
@@ -30,6 +31,7 @@ const prevDocsViewMode = wb.activeSidebarDocsViewMode;
 const prevCollapsed = wb.collapsedSidebarFolders;
 const prevExpanded = wb.expandedSourceSubdirs;
 const prevInlineEdit = wb.treeInlineEdit;
+const prevCanvasScope = wb.canvasScope;
 const prevExtractHook = hooks.extractSourceViaAgent;
 const prevBatchExtractHook = hooks.extractBatchSourcesViaAgent;
 
@@ -108,6 +110,7 @@ beforeEach(() => {
   };
   wb.activeSidebarFolderFilter = "all";
   wb.activeSidebarDocsViewMode = "files";
+  wb.canvasScope = "project";
   wb.collapsedSidebarFolders = new Set();
   wb.expandedSourceSubdirs = new Set();
   wb.treeInlineEdit = null;
@@ -142,6 +145,7 @@ afterEach(() => {
   wb.collapsedSidebarFolders = prevCollapsed;
   wb.expandedSourceSubdirs = prevExpanded;
   wb.treeInlineEdit = prevInlineEdit;
+  wb.canvasScope = prevCanvasScope;
   hooks.extractSourceViaAgent = prevExtractHook;
   hooks.extractBatchSourcesViaAgent = prevBatchExtractHook;
   closeSourceExtractConfirmPopover("close");
@@ -248,7 +252,7 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
     "移到废纸篓…",
   ]);
 
-  // Right-clicking a case document exposes only Pin to Agent + Reveal in Finder (no Trash, no Open)
+  // Right-clicking a case document exposes Focus Only + Pin to Agent + Reveal in Finder (no Trash)
   const caseRow = listEl.querySelector<HTMLElement>(
     '.tree-item[data-rel-path="cases/01-kickoff.md"]',
   )!;
@@ -257,7 +261,7 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
   const caseMenuLabels = Array.from(
     caseMenuEl.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label"),
   ).map((el) => el.textContent);
-  expect(caseMenuLabels).toEqual(["发送到 AI 助理上下文", "在 Finder 中显示"]);
+  expect(caseMenuLabels).toEqual(["仅聚焦此卷宗", "发送到 AI 助理上下文", "在 Finder 中显示"]);
 
   // Right-clicking cases/ tier header exposes only Reveal in Finder (no disabled items, no leading divider)
   const casesFolderRow = listEl.querySelector<HTMLElement>(
@@ -693,4 +697,37 @@ test("bindSidebarExternalFileDrop ignores empty-path drag events and only highli
   dropListener!({ payload: { phase: "leave", paths: [], x: 0, y: 0 } });
   expect(sidebarEl.getAttribute("data-external-drop")).toBeNull();
   expect(sourcesRow.classList.contains("is-drop-target")).toBe(false);
+});
+
+test("case document context menu includes Focus Only This Doc action", async () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  document.body.innerHTML = `
+    <aside id="ks-sidebar">
+      <section class="sidebar-tab-panel sidebar-primary-docs" id="sidebar-panel-docs" data-tab-panel="docs" data-react-island="sidebar-docs"></section>
+    </aside>
+    <div id="ks-react-portal"></div>
+  `;
+  render(<SidebarDocsIsland />);
+
+  act(() => {
+    openExplorerDocumentContextMenu("cases/01-kickoff.md", "case", 100, 120);
+  });
+  expect(isTreeContextMenuOpen()).toBe(true);
+  const menu = document.getElementById("ks-tree-context-menu")!;
+  const labels = Array.from(menu.querySelectorAll(".ks-tree-ctx-label")).map((el) => el.textContent);
+  expect(labels).toContain("仅聚焦此卷宗");
+
+  const focusItem = Array.from(menu.querySelectorAll<HTMLButtonElement>(".ks-tree-ctx-item")).find(
+    (btn) => btn.textContent?.includes("仅聚焦此卷宗"),
+  );
+  expect(focusItem).toBeDefined();
+  fireEvent.click(focusItem!);
+  expect(wb.canvasScope).toBe("file");
+  await waitFor(() => {
+    expect(
+      calls.some(
+        (c) => c.command === "open_markdown_file" && c.payload.rel_path === "cases/01-kickoff.md",
+      ),
+    ).toBe(true);
+  });
 });

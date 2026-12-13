@@ -460,6 +460,23 @@ test("Floating Inspector and Hover Peek remain active on ext.board-view plugin c
     expect(inspector.getAttribute("data-dock-mode")).toBe("right");
     expect(inspector.getAttribute("data-node-id")).toBe("d-301");
 
+    // In non-builtin canvas views (e.g. Kanban), #ks-entity-filter-pill docks inside .pane-tab-bar
+    // rather than floating top-right, so data-below-entity-pill stays false. Multi-select marks data-multi-select.
+    act(() => {
+      wb.SNAP = { ...snap, highlighted_entity: "Alice" };
+      hudStore.getState().setSnapshot(wb.SNAP);
+      syncNodeDetailSelection({
+        selectedNodeIds: ["d-301", "c-201"],
+        focusedNodeId: "d-301",
+      });
+    });
+    expect(inspector.getAttribute("data-below-entity-pill")).toBe("false");
+    expect(inspector.getAttribute("data-multi-select")).toBe("true");
+
+    act(() => {
+      syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+    });
+
     act(() => {
       notifyCanvasNodePointerHover(
         "c-201",

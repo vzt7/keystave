@@ -96,15 +96,6 @@ type EnvMethodKey = {
     : never;
 }[keyof PluginHostEnvironment];
 
-type OverviewKpiResult = {
-  id: string;
-  label: string;
-  value: string;
-  subtext?: string;
-  tone: "default" | "active" | "warning" | "danger";
-  onClick?: () => void;
-};
-
 export type ResolvedLintFinding = LintRuleFinding & {
   id: string;
   ruleId: string;
@@ -1047,7 +1038,6 @@ export class KeystavePluginHost {
         return registration;
       },
       registerCanvasToolbarItem: (ext) => register("canvas.toolbar", ext),
-      registerOverviewKpi: (ext) => register("overview.kpi", ext),
       registerEditorTokenRule: (ext) => register("editor.tokenRule", ext),
       registerDocHeaderAction: (ext) => register("editor.headerAction", ext),
       registerAgentTool: (ext) => register("agent.tool", ext),
@@ -1204,33 +1194,6 @@ export class KeystavePluginHost {
       }
     }
     this.cardChipCache.set(cacheKey, results);
-    return results;
-  }
-
-  evaluateOverviewKpis(): OverviewKpiResult[] {
-    const snap = this.env.getSnapshot();
-    const lang = this.env.getLang();
-    const results: OverviewKpiResult[] = [];
-    for (const { pluginId, ext } of this.slots.entries("overview.kpi")) {
-      try {
-        const evaluated = ext.evaluate(snap, lang);
-        this.hookSucceeded(pluginId, "overview.kpi");
-        if (evaluated) {
-          results.push({
-            id: ext.id,
-            label: resolveLocalizedText(ext.label, lang),
-            value: evaluated.value,
-            subtext: evaluated.subtext,
-            tone: evaluated.tone ?? "default",
-            onClick: evaluated.onClick
-              ? this.isolate(pluginId, "overview.kpi", evaluated.onClick)
-              : undefined,
-          });
-        }
-      } catch (err) {
-        this.recordHookError(pluginId, "overview.kpi", err);
-      }
-    }
     return results;
   }
 

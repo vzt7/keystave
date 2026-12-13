@@ -72,7 +72,6 @@ import { jumpToEditorLine } from "./workbench/editor/editorCore.ts";
 import { openNodeInspectorModal } from "./workbench/editor/nodeInspectorModal.ts";
 import { wireGlobalShortcuts, wireOutsideClickDismissal } from "./workbench/globalInput.ts";
 import { applyLanguage } from "./workbench/language.ts";
-import { wireProjectOverviewToggle } from "./workbench/overview/overviewControls.ts";
 import { initKeystavePluginSystem } from "./workbench/pluginHostBootstrap.ts";
 import { openCreateProjectModal, wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
 import { wireProjectTopbarActions } from "./workbench/project/projectExport.ts";
@@ -161,6 +160,7 @@ export {
 export {
   clearJumpReturnStack,
   formatJumpReturnDisplayLabel,
+  hasJumpReturnForActiveView,
   jumpToNodeInProject,
   popJumpReturnPoint,
   pushJumpReturnPoint,
@@ -357,10 +357,8 @@ export {
   createInitialActionConfirmModalState,
   evaluateCanvasDocScopeItem,
   resolveActiveCanvasDocMatch,
-  resolveOverviewCardHoverPlacement,
   stepActionConfirmModalState,
   stepBottomDockOpenState,
-  stepProjectOverviewOpenState,
   toggleCanvasDocScope,
   type ActionConfirmModalAction,
   type ActionConfirmModalState,
@@ -368,9 +366,6 @@ export {
   type BottomDockOpenAction,
   type BottomDockOpenState,
   type BottomDockStepOptions,
-  type OverviewCardHoverPlacement,
-  type OverviewCardHoverPlacementInput,
-  type ProjectOverviewOpenState,
 } from "./workbench/core/hudModels.ts";
 export {
   closeActionConfirmModal,
@@ -801,7 +796,6 @@ function wireHudControls(): void {
   wireCreateProjectModal();
   wireProjectTopbarActions();
   wireCanvasDocScopeToggle();
-  wireProjectOverviewToggle();
   wireCanvasControls();
   wireCanvasToolbarFit();
   wireMutationDiffControls();

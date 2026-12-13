@@ -596,6 +596,24 @@ export function openExplorerDocumentContextMenu(
   } else {
     entries.push(
       {
+        iconName: "locate",
+        label: t("tree.ctxFocusOnlyDoc"),
+        onSelect: async () => {
+          wb.canvasScope = "file";
+          wb.hoveredNodeId = null;
+          wb.hoveredTerritoryId = null;
+          wb.sourceReturnBreadcrumb = null;
+          if (wb.SNAP?.active_file_path !== relPath) {
+            setOptimisticActiveFilePath(relPath);
+            await callIpc("open_markdown_file", { rel_path: relPath });
+          }
+          hooks.syncWorkspaceUi();
+          const caseId = wb.SNAP?.vault_files.find((f) => f.rel_path === relPath)?.id;
+          revealOnCanvas(caseId ? { kind: "territory", caseId } : { kind: "fit", resetOrbit: false });
+          showToast(t("canvas.currentDoc"), "SCOPE");
+        },
+      },
+      {
         iconName: "chat",
         label: t("tree.ctxPinToAgent"),
         onSelect: () => pinDocToAgentContext(relPath),

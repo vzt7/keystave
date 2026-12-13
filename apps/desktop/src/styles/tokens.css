@@ -78,7 +78,7 @@
         scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
       }
       *:hover,
-      :where(.ks-sidebar:hover, .project-overview-drawer:hover, .ks-editor-pane:hover) * {
+      :where(.ks-sidebar:hover, .ks-editor-pane:hover) * {
         scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
       }
     }
@@ -97,7 +97,7 @@
     border-radius: 999px;
   }
   *:hover::-webkit-scrollbar-thumb,
-  :where(.ks-sidebar:hover, .project-overview-drawer:hover, .ks-editor-pane:hover) *::-webkit-scrollbar-thumb {
+  :where(.ks-sidebar:hover, .ks-editor-pane:hover) *::-webkit-scrollbar-thumb {
     background: rgba(255, 255, 255, 0.16);
   }
   *::-webkit-scrollbar-thumb:hover,

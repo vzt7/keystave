@@ -166,8 +166,6 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "sidebarTreeStateByProject",
     "activeSidebarTreeProjectId",
     "treeInlineEdit",
-    "showProjectOverviewDrawer",
-    "overviewHoverCloseTimer",
     "bottomDockOpenState",
     "bottomDockPluginHeld",
     "bottomDockPluginOutsideLock",

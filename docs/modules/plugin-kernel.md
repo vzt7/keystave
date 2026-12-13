@@ -19,13 +19,13 @@ States: `disabled` → `dormant` / `standby` → `activating` → `active`, plus
 
 ---
 
-## 2. 19 Extension Slots & 7 Domain Bridges
+## 2. 18 Extension Slots & 7 Domain Bridges
 
 Plugins register disposables on `PluginContext` across 7 bridges (`ctx.vault`, `ctx.settings`, `ctx.canvas`, `ctx.editor`, `ctx.agent`, `ctx.ui`, `ctx.storage`):
 
 | Surface | Slot Kinds |
 | :--- | :--- |
-| **Sidebar & Overview** | `sidebar.tab`, `sidebar.headerAction`, `overview.kpi` |
+| **Sidebar** | `sidebar.tab`, `sidebar.headerAction` |
 | **Bottom Dock & Drawer** | `bottomDock.tab` (with ref-counted `holdBottomDockOpen`), `rightDrawer.tab`, `editor.headerAction` (writes restricted to writable `sources/*`) |
 | **Canvas** | `canvas.cardChip`, `canvas.decorator` (memoized per pass, [PIT-27](../lessons/pitfalls.md)), `canvas.view`, `canvas.layout`, `canvas.style`, `canvas.toolbar` |
 | **Editor & Assistant** | `editor.tokenRule`, `agent.slashCommand`, `agent.tool` (risk defaults to `write`; cannot shadow built-in tools), `command` |

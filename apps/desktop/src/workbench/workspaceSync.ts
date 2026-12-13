@@ -40,7 +40,6 @@ import { closeMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
 import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { syncEditorReadOnlyState } from "./editor/codeMirrorSetup.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
-import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { closeOpenTargetMenu, refreshAvailableOpenTargets } from "./project/projectExport.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
@@ -260,7 +259,6 @@ export function syncWorkspaceUi() {
 
   renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);
   renderWhatIfBottomDock();
-  renderProjectOverviewDrawer();
 
   // Close active diff view if its mutation is no longer in recent history (list renders in <SidebarMutationsIsland />)
   const recentMuts = wb.SNAP.overview.recent_mutations ?? [];

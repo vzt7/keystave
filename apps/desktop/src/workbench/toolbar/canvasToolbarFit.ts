@@ -26,10 +26,17 @@ export function fitCanvasToolbar(bar: HTMLElement): void {
   if (available <= 0) return;
   const gap = parseFloat(style.columnGap) || 0;
   const groups = Array.from(bar.querySelectorAll<HTMLElement>(":scope > .pane-tab-group"));
+  const contextEl = bar.querySelector<HTMLElement>(":scope > .pane-tab-context");
+  const visibleContextCount = contextEl
+    ? Array.from(contextEl.children).filter(
+        (child) => !(child as HTMLElement).hidden && child.getAttribute("hidden") === null,
+      ).length
+    : 0;
+  const contextBudget = visibleContextCount > 0 ? Math.min(220, visibleContextCount * 116) + gap : 0;
   const density = pickCanvasToolbarDensity(available, (candidate) => {
     bar.dataset.toolbarDensity = candidate;
     const contentWidth = groups.reduce((sum, group) => sum + group.getBoundingClientRect().width, 0);
-    return contentWidth + gap * Math.max(0, groups.length - 1);
+    return contentWidth + gap * Math.max(0, groups.length - 1) + contextBudget;
   });
   bar.dataset.toolbarDensity = density;
 }
@@ -53,5 +60,15 @@ export function wireCanvasToolbarFit(): void {
   bar.querySelectorAll<HTMLElement>(":scope > .pane-tab-group").forEach((group) => {
     observer.observe(group);
   });
+  const contextEl = bar.querySelector<HTMLElement>(":scope > .pane-tab-context");
+  if (contextEl && typeof MutationObserver !== "undefined") {
+    const mutObserver = new MutationObserver(scheduleFit);
+    mutObserver.observe(contextEl, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "data-open", "class"],
+    });
+  }
   void document.fonts?.ready.then(scheduleFit);
 }

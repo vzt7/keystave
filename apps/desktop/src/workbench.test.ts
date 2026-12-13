@@ -460,22 +460,22 @@ test("canvas toolbar drops badges, then labels, until it fits beside the sidebar
   assert.equal(pickCanvasToolbarDensity(220, measure), "icons");
   assert.equal(pickCanvasToolbarDensity(128, measure), "icons");
 
-  // 2. Markup hooks: the bar starts at full density, every trigger label can collapse, and the
-  //    text-only overview button carries an icon that only the icon-only density shows
+  // 2. Markup hooks: the bar starts at full density, every trigger label can collapse, and
+  //    #pane-tab-context sits between the groups for inline context pills in non-builtin views.
   const barHtml = INDEX_HTML.slice(
     INDEX_HTML.indexOf('<div class="pane-tab-bar"'),
-    INDEX_HTML.indexOf("<!-- Collapsible Out-of-Flow Floating Project Panorama Overview Drawer -->"),
+    INDEX_HTML.indexOf("<!-- Floating Active Entity Filter HUD"),
   );
   assert.ok(barHtml.startsWith('<div class="pane-tab-bar" data-toolbar-density="full">'));
   for (const id of ["scope-toggle-label", "layout-trigger-label", "view-mode-trigger-label", "theme-trigger-label"]) {
     assert.ok(barHtml.includes(`class="ks-trigger-label" id="${id}"`), `${id} collapses`);
   }
-  assert.ok(barHtml.includes('<span class="ks-trigger-label" data-i18n="canvas.overview">'));
-  assert.ok(barHtml.includes("ks-trigger-icon-fallback"));
+  assert.ok(barHtml.includes('<div class="pane-tab-context" id="pane-tab-context"></div>'));
+  assert.equal(INDEX_HTML.includes('id="toggle-project-overview-btn"'), false);
+  assert.equal(INDEX_HTML.includes('id="project-overview-drawer"'), false);
 
   // 3. CSS: each density step hides its pieces; labels stay readable to screen readers
   assert.ok(WORKBENCH_CSS.includes('.pane-tab-bar[data-toolbar-density="icons"] .ks-trigger-label'));
-  assert.ok(WORKBENCH_CSS.includes('.pane-tab-bar[data-toolbar-density="icons"] .ks-trigger-icon-fallback'));
   assert.equal(/\.ks-trigger-label\s*\{[^}]*display:\s*none/.test(WORKBENCH_CSS), false);
 });
 
@@ -1417,84 +1417,11 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     isSelectable: false,
   });
 
-  // 5. Project Overview (`#project-overview-drawer`) floats over the canvas, supports hover-open + auto-collapse on mouse-leave (plus click-pin), and cards expand visually in-place without layout shift
-  assert.ok(hudHtml.includes('id="toggle-project-overview-btn"'));
-  assert.ok(hudHtml.includes('data-hover-expand="true"'));
-  assert.ok(hudHtml.includes('data-overview-layout="floating-overlay"'));
-  assert.ok(hudHtml.includes('data-hover-auto-collapse="true"'));
-  assert.ok(hudHtml.includes('data-card-hover="in-place-visual-expand"'));
-  assert.equal(/class="[^"]*ks-trigger-chevron/.test(hudHtml), false);
-
-  const { stepProjectOverviewOpenState, resolveOverviewCardHoverPlacement } = await import(
-    "./index.ts"
-  );
-  let ovState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
-  ovState = stepProjectOverviewOpenState(ovState, "hover_enter");
-  assert.deepEqual(ovState, { hoverOpen: true, pinnedByClick: false, isOpen: true });
-
-  // Moving pointer out when not pinned automatically collapses the floating overview
-  ovState = stepProjectOverviewOpenState(ovState, "hover_leave_timeout");
-  assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
-
-  // Clicking pins the overview open so pointer leaving does not collapse it until clicked again or dismissed
-  ovState = stepProjectOverviewOpenState(ovState, "click_toggle");
-  assert.deepEqual(ovState, { hoverOpen: true, pinnedByClick: true, isOpen: true });
-  ovState = stepProjectOverviewOpenState(ovState, "hover_leave_timeout");
-  assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: true, isOpen: true });
-  ovState = stepProjectOverviewOpenState(ovState, "click_toggle");
-  assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
-
-  // Project Overview overflow protection:
-  // - Single-row grid reserves bottom padding for downward hover expansion inside `.project-overview-drawer`
-  assert.deepEqual(
-    resolveOverviewCardHoverPlacement({
-      slotTop: 4,
-      slotHeight: 94,
-      expandedHeight: 178,
-      gridScrollTop: 0,
-      gridClientHeight: 106,
-      isSingleRow: true,
-    }),
-    {
-      liftY: -3,
-      expandDirection: "down",
-      singleRowBottomReservePx: 92,
-    },
-  );
-  // - Multi-row grid top row expands downward (`liftY: -3`) when room exists below
-  assert.deepEqual(
-    resolveOverviewCardHoverPlacement({
-      slotTop: 4,
-      slotHeight: 94,
-      expandedHeight: 180,
-      gridScrollTop: 0,
-      gridClientHeight: 212,
-      isSingleRow: false,
-    }),
-    {
-      liftY: -3,
-      expandDirection: "down",
-      singleRowBottomReservePx: 0,
-    },
-  );
-  // - Multi-row grid bottom row (or bottom visible row when scrolled) shifts upward so expanded card never overflows `.proj-doc-grid` or `.project-overview-drawer`
-  const bottomRowPlacement = resolveOverviewCardHoverPlacement({
-    slotTop: 110,
-    slotHeight: 94,
-    expandedHeight: 180,
-    gridScrollTop: 0,
-    gridClientHeight: 212,
-    isSingleRow: false,
-  });
-  assert.equal(bottomRowPlacement.expandDirection, "up");
-  assert.equal(bottomRowPlacement.liftY, -86);
-  assert.ok(110 + bottomRowPlacement.liftY >= 4);
-  assert.ok(110 + bottomRowPlacement.liftY + 180 <= 212 - 8);
-  assert.ok(WORKBENCH_CSS.includes("max-height: calc(100% - 38px - 36px)"));
-  assert.ok(WORKBENCH_CSS.includes("var(--card-hover-lift-y, -3px)"));
-  // `.project-overview-drawer` uses zero horizontal/bottom padding (`padding: 14px 0 0 0`) and full-bleed `.proj-doc-grid` (`padding: 12px 16px 18px 16px; margin: 0`) so its scrollbar hugs the container edge
-  assert.ok(WORKBENCH_CSS.includes("padding: 14px 0 0 0;"));
-  assert.ok(WORKBENCH_CSS.includes("padding: 12px 16px 18px 16px;"));
+  // 5. Project Overview has been retired cleanly from markup & stylesheets; right-click "Focus Only This Doc"
+  //    in the docs explorer now covers document-scope isolation without duplicate floating chrome
+  assert.equal(hudHtml.includes('id="toggle-project-overview-btn"'), false);
+  assert.equal(hudHtml.includes('id="project-overview-drawer"'), false);
+  assert.equal(WORKBENCH_CSS.includes(".project-overview-drawer"), false);
   // Global unified 4px scrollbar in `tokens.css` (unlayered `*::-webkit-scrollbar*` + Firefox `@supports not selector(::-webkit-scrollbar)` fallback inside `@layer base`)
   assert.ok(WORKBENCH_CSS.includes("scrollbar-color: rgba(255, 255, 255, 0.08) transparent;"));
   assert.ok(WORKBENCH_CSS.includes("background: rgba(255, 255, 255, 0.07);"));
@@ -11405,6 +11332,7 @@ test("canvas.view host markup, CSS rules, droplist rows, and toolbar view switch
   assert.ok(INDEX_HTML.includes('data-canvas-view="builtin"'));
   assert.ok(WORKBENCH_CSS.includes(".ks-canvas-view-host[hidden]"));
   assert.ok(WORKBENCH_CSS.includes(".graph-canvas-wrap[hidden]"));
+  assert.ok(INDEX_HTML.includes('id="pane-tab-context"'));
   assert.ok(
     WORKBENCH_CSS.includes('#ks-graph-pane:not([data-canvas-view="builtin"]) #layout-dropdown-wrap'),
   );
@@ -11413,6 +11341,12 @@ test("canvas.view host markup, CSS rules, droplist rows, and toolbar view switch
   );
   assert.ok(
     WORKBENCH_CSS.includes('#ks-graph-pane:not([data-canvas-view="builtin"]) #view-mode-angle-badge'),
+  );
+  assert.ok(
+    WORKBENCH_CSS.includes('#ks-graph-pane:not([data-canvas-view="builtin"]) #ks-perf-hud'),
+  );
+  assert.ok(
+    WORKBENCH_CSS.includes(".pane-tab-context .ks-jump-return-pill"),
   );
 
   // Runtime droplist & switching test using lightweight fake DOM elements
@@ -11699,14 +11633,18 @@ test("canvas.view host markup, CSS rules, droplist rows, and toolbar view switch
   }
 });
 
-test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works in plugin views, and clears on project switch", async () => {
+test("Jump-return HUD scopes history per canvas view, docks inline in Kanban without spatial obstruction, and clears on project switch", async () => {
   const { Window } = await import("happy-dom");
   const {
+    activateBuiltinCanvasView,
+    activateCanvasView,
     clearJumpReturnStack,
     formatJumpReturnDisplayLabel,
+    hasJumpReturnForActiveView,
     popJumpReturnPoint,
     pushJumpReturnPoint,
     renderJumpReturnBar,
+    resetCanvasViewHostForTest,
     setHeadlessTestSnapshot,
   } = await import("./index.ts");
   const { applySnapshotToWorkspace } = await import("./workbench/workspaceSync.ts");
@@ -11722,6 +11660,7 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
   const prevSelected = new Set(wb.selectedNodeIds);
   const prevActiveViewId = wb.activeCanvasViewId;
   const prevViewHandle = getActiveCanvasViewHandle();
+  const prevPluginHost = wb.pluginHost;
   const prevLastViewportProj = wb.lastRestoredViewportProjectId;
   const prevLastViewProj = wb.lastRestoredCanvasViewProjectId;
   const prevMotionEnergy = wb.cameraMotionEnergy;
@@ -11731,8 +11670,17 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
   doc.body.innerHTML = `
     <div class="ks-workspace" id="ks-workspace" data-sidebar-state="pinned">
       <section class="ks-graph-pane" id="ks-graph-pane" data-canvas-view="builtin">
-        <div class="pane-tab-bar"></div>
-        <div class="graph-canvas-wrap"></div>
+        <div class="pane-tab-bar">
+          <div class="pane-tab-group"></div>
+          <div class="pane-tab-context" id="pane-tab-context"></div>
+          <div class="pane-tab-group"></div>
+        </div>
+        <div class="ks-entity-filter-pill" id="ks-entity-filter-pill"></div>
+        <div class="ks-canvas-node-detail-host" id="ks-canvas-node-detail-host"></div>
+        <div class="graph-canvas-wrap">
+          <button id="canvas-help-btn" class="canvas-help-btn active"></button>
+          <div class="canvas-help-popover open" id="canvas-help-popover"></div>
+        </div>
         <div class="ks-canvas-view-host" id="ks-canvas-view-host" hidden></div>
       </section>
     </div>
@@ -11876,21 +11824,105 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
     assert.equal(clearBtn.title, "Clear jump history");
     assert.equal(clearBtn.getAttribute("aria-label"), "Clear jump history");
 
-    // 5. Popping while a plugin view (`canvas.view`) is active reveals via CanvasViewHandle without
-    //    mutating built-in cameraMotionEnergy
+    // 5. Switching to a plugin canvas view (Kanban):
+    //    - hides spatial-canvas jump history (`originViewId: "builtin"`) instead of obstructing Kanban
+    //    - reparents `#ks-entity-filter-pill` into `#pane-tab-context` and dismisses `#canvas-help-popover`
+    //    - isolates new jump points pushed in Kanban into `#pane-tab-context` and pops via CanvasViewHandle
+    //    - returning to `"builtin"` restores `#ks-jump-return-pill` and `#ks-entity-filter-pill` onto `#ks-graph-pane`
     const forwardedTargets: unknown[] = [];
-    wb.activeCanvasViewId = "ext.board-view";
-    wb.cameraMotionEnergy = 0;
-    setActiveCanvasViewHandle({
-      reveal(target) {
-        forwardedTargets.push(target);
-        return null;
-      },
+    const viewHost = new KeystavePluginHost({
+      getSnapshot: () => wb.SNAP as any,
+      getLang: () => wb.currentLang,
+      getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
+      getHoveredNodeId: () => wb.hoveredNodeId,
+      getViewportState: () => ({
+        mode: "3d",
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        layoutAlgo: "dag_layered",
+        themeId: "Studio",
+      }),
+      focusNode() {},
+      focusTerritory() {},
+      selectNodes() {},
+      pulseNodes() {},
+      setSpotlight() {},
+      getSpotlight: () => null,
+      setViewportDimension() {},
+      setLayoutAlgorithm() {},
+      openFile: async () => {},
+      scrollToNode() {},
+      openAgentWithPrompt() {},
+      showToast() {},
+      activateSidebarTab() {},
+      activateBottomDockTab() {},
+      activateRightDrawerTab() {},
     });
+    await viewHost.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: "ext.board-view-jump-test",
+          name: "Board Test",
+          version: "1.0.0",
+          description: "Test view-scoped jump history",
+          slots: ["canvas.view"],
+        },
+        activate(ctx) {
+          ctx.registerCanvasView({
+            id: "ext.board-view",
+            label: "Board",
+            mount() {
+              return {
+                reveal(target) {
+                  forwardedTargets.push(target);
+                },
+                dispose() {},
+              };
+            },
+          });
+        },
+      }),
+      { forceEnable: true },
+    );
+    wb.pluginHost = viewHost;
+
+    assert.equal(hasJumpReturnForActiveView(), true);
+    assert.equal(activateCanvasView("ext.board-view", { persist: false, announce: false }), true);
+    assert.equal(hasJumpReturnForActiveView(), false);
+    assert.equal(pill.hidden, true);
+    assert.equal(pill.classList.contains("visible"), false);
+    assert.equal(await popJumpReturnPoint(), null);
+    assert.equal(wb.jumpReturnStack.length, 2, "builtin jump entries stay intact when switching back");
+
+    const entityPill = doc.getElementById("ks-entity-filter-pill")!;
+    assert.equal(entityPill.parentElement?.id, "pane-tab-context");
+    assert.equal(doc.getElementById("canvas-help-popover")?.classList.contains("open"), false);
+    assert.equal(doc.getElementById("canvas-help-btn")?.classList.contains("active"), false);
+
+    wb.focusedNodeId = "f-101";
+    wb.selectedNodeIds = new Set(["f-101"]);
+    pushJumpReturnPoint();
+    assert.equal(hasJumpReturnForActiveView(), true);
+    assert.equal(pill.parentElement?.id, "pane-tab-context");
+    assert.equal(pill.hidden, false);
+    assert.equal(depthEl.hidden, true, "depth counter counts only active view entries");
+
+    wb.cameraMotionEnergy = 0;
     const poppedInPlugin = await popJumpReturnPoint();
-    assert.equal(poppedInPlugin?.nodeId, "d-202");
+    assert.equal(poppedInPlugin?.nodeId, "f-101");
+    assert.equal(poppedInPlugin?.originViewId, "ext.board-view");
     assert.equal(wb.cameraMotionEnergy, 0);
-    assert.deepEqual(forwardedTargets, [{ kind: "node", nodeId: "d-202", branchId: "main" }]);
+    assert.deepEqual(forwardedTargets, [{ kind: "node", nodeId: "f-101", branchId: "main" }]);
+    assert.equal(pill.hidden, true);
+
+    activateBuiltinCanvasView({ persist: false });
+    assert.equal(entityPill.parentElement?.id, "ks-graph-pane");
+    assert.equal(entityPill.nextElementSibling?.id, "ks-canvas-node-detail-host");
+    assert.equal(pill.parentElement?.id, "ks-graph-pane");
+    assert.equal(pill.hidden, false);
+    assert.equal(depthEl.hidden, false);
+    assert.equal(depthEl.textContent, "2");
 
     // 6. Project switch via applySnapshotToWorkspace clears the old project's jump-return stack
     const switchedSnap = {
@@ -11926,6 +11958,8 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
       jumpCssSection.includes('.ks-workspace[data-sidebar-state="pinned"] .ks-jump-return-pill'),
     );
     assert.ok(jumpCssSection.includes("left: calc(var(--sidebar-width, 248px) + 12px);"));
+    assert.ok(jumpCssSection.includes(".pane-tab-context .ks-jump-return-pill"));
+    assert.ok(jumpCssSection.includes("position: static;"));
     assert.ok(!jumpCssSection.includes("999px"), "DESIGN.md bans 999px stadium pills");
     assert.ok(!jumpCssSection.includes("border-left"), "DESIGN.md bans border-left dividers/highlights");
     assert.ok(
@@ -11933,8 +11967,10 @@ test("Jump-return HUD simplifies markup/copy, aligns with pinned sidebar, works 
     );
     assert.ok(drawerSrc.includes('"#ks-jump-return-pill"'));
   } finally {
+    resetCanvasViewHostForTest();
     clearJumpReturnStack();
     setActiveCanvasViewHandle(prevViewHandle);
+    wb.pluginHost = prevPluginHost;
     wb.activeCanvasViewId = prevActiveViewId;
     wb.cameraMotionEnergy = prevMotionEnergy;
     wb.lastRestoredViewportProjectId = prevLastViewportProj;
@@ -12932,32 +12968,7 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
   assert.match(settingsSummary, /background:\s*transparent;/);
   assert.match(settingsSummary, /border:\s*none;/);
 
-  // 4. Overview drawer (.proj-kpi-box, .proj-doc-card, nested labels, Rest/Hover/Active separation & PIT-07)
-  const ovKpi = ruleBody(overviewCss, /\.proj-kpi-box\s*\{([^}]+)\}/, ".proj-kpi-box");
-  assert.match(ovKpi, /background:\s*#0d0d11;/);
-  assert.match(ovKpi, /border:\s*1px solid #1e1e26;/);
-  const ovCardRest = ruleBody(overviewCss, /\.proj-doc-card\s*\{([^}]+)\}/, ".proj-doc-card");
-  assert.match(ovCardRest, /background:\s*#0d0d11;/);
-  assert.match(ovCardRest, /border:\s*1px solid #1e1e26;/);
-  assert.match(ovCardRest, /inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\)/, "PIT-07 rest inset shadow");
-  const ovCardHover = ruleBody(
-    overviewCss,
-    /\.proj-doc-card-slot:hover \.proj-doc-card\s*\{([^}]+)\}/,
-    ".proj-doc-card-slot:hover .proj-doc-card",
-  );
-  assert.match(ovCardHover, /background:\s*#13131a;/);
-  assert.match(ovCardHover, /border-color:\s*#30303d;/);
-  const ovCardActive = ruleBody(overviewCss, /\.proj-doc-card\.active\s*\{([^}]+)\}/, ".proj-doc-card.active");
-  assert.match(ovCardActive, /background:\s*#181820;/);
-  assert.match(ovCardActive, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
-  const ovBadge = ruleBody(overviewCss, /\.proj-doc-kind-badge\s*\{([^}]+)\}/, ".proj-doc-kind-badge");
-  assert.match(ovBadge, /background:\s*transparent;/);
-  assert.match(ovBadge, /border:\s*none;/);
-  const ovNodeId = ruleBody(overviewCss, /\.proj-doc-node-id\s*\{([^}]+)\}/, ".proj-doc-node-id");
-  assert.match(ovNodeId, /background:\s*transparent;/);
-  assert.match(ovNodeId, /border:\s*none;/);
-
-  // 5. Plugin Risk Radar panels (dock risk card, filter count, audit card, rank item)
+  // 4. Plugin Risk Radar panels (dock risk card, filter count, audit card, rank item)
   const riskDockCard = ruleBody(
     modalsCss,
     /\.ks-risk-dock-node-card\s*\{([^}]+)\}/,

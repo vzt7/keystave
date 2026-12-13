@@ -11,7 +11,7 @@ import {
   isAgentQuickConfirmPopoverOpen,
 } from "./agent/agentSkills.ts";
 import { revealOnCanvas } from "./canvasView/reveal.ts";
-import { popJumpReturnPoint } from "./canvas/canvasNavigation.ts";
+import { hasJumpReturnForActiveView, popJumpReturnPoint } from "./canvas/canvasNavigation.ts";
 import {
   applyCanvasNodeSelection,
   getCurrentCanvasSelectionState,
@@ -42,7 +42,6 @@ import {
   isSourceExtractConfirmPopoverOpen,
   renderSourceAndProvenanceBar,
 } from "./editor/sourceCitations.ts";
-import { applyProjectOverviewState } from "./overview/projectOverview.ts";
 import {
   closeOpenTargetMenu,
   isOpenTargetMenuOpen,
@@ -495,7 +494,7 @@ export function wireGlobalShortcuts(): void {
       ev.altKey &&
       !mod &&
       ev.key === "ArrowLeft" &&
-      wb.jumpReturnStack.length > 0 &&
+      hasJumpReturnForActiveView() &&
       !(ev.target as HTMLElement | null)?.closest("input, textarea")
     ) {
       ev.preventDefault();
@@ -553,10 +552,6 @@ export function wireGlobalShortcuts(): void {
       }
       if (isTimelineMoreMenuOpen()) {
         closeTimelineMoreMenu();
-        return;
-      }
-      if (wb.showProjectOverviewDrawer) {
-        applyProjectOverviewState("dismiss");
         return;
       }
       if (wb.bottomDockOpenState.isOpen) {

@@ -38,6 +38,19 @@ export function formatJumpReturnDisplayLabel(rawLabel: string): string {
   return match ? match[1].trim() : trimmed;
 }
 
+function activeJumpViewId(): string {
+  return wb.activeCanvasViewId || "builtin";
+}
+
+function entryOriginViewId(entry: { originViewId?: string }): string {
+  return entry.originViewId || "builtin";
+}
+
+export function hasJumpReturnForActiveView(): boolean {
+  const activeViewId = activeJumpViewId();
+  return wb.jumpReturnStack.some((entry) => entryOriginViewId(entry) === activeViewId);
+}
+
 export function pushJumpReturnPoint(customLabel?: string) {
   const activeNodeId =
     wb.focusedNodeId ??
@@ -53,14 +66,26 @@ export function pushJumpReturnPoint(customLabel?: string) {
       .replace(/\.(md|markdown)$/i, "");
   if (!cleanNodeId && !fileRelPath) return;
 
+  const originViewId = activeJumpViewId();
   const label =
     customLabel?.trim() ||
     (cleanNodeId ? formatNodeHumanSummary(cleanNodeId, 16) : formatDocHumanTitle(fileRelPath));
-  const top = wb.jumpReturnStack[wb.jumpReturnStack.length - 1];
-  if (top && top.nodeId === cleanNodeId && top.fileRelPath === fileRelPath && top.label === label) {
-    top.panX = wb.targetPanX;
-    top.panY = wb.targetPanY;
-    top.zoom = wb.targetZoom;
+  let topForView: (typeof wb.jumpReturnStack)[number] | undefined;
+  for (let i = wb.jumpReturnStack.length - 1; i >= 0; i--) {
+    if (entryOriginViewId(wb.jumpReturnStack[i]!) === originViewId) {
+      topForView = wb.jumpReturnStack[i];
+      break;
+    }
+  }
+  if (
+    topForView &&
+    topForView.nodeId === cleanNodeId &&
+    topForView.fileRelPath === fileRelPath &&
+    topForView.label === label
+  ) {
+    topForView.panX = wb.targetPanX;
+    topForView.panY = wb.targetPanY;
+    topForView.zoom = wb.targetZoom;
     renderJumpReturnBar();
     return;
   }
@@ -71,6 +96,7 @@ export function pushJumpReturnPoint(customLabel?: string) {
     nodeId: cleanNodeId,
     lineNumber: snapNode?.line_number ?? 1,
     branchId: wb.SNAP?.active_branch_id || "main",
+    originViewId,
     panX: wb.targetPanX,
     panY: wb.targetPanY,
     zoom: wb.targetZoom,
@@ -82,14 +108,22 @@ export function pushJumpReturnPoint(customLabel?: string) {
 }
 
 export async function popJumpReturnPoint() {
-  const entry = wb.jumpReturnStack.pop() ?? null;
+  const activeViewId = activeJumpViewId();
+  let matchIdx = -1;
+  for (let i = wb.jumpReturnStack.length - 1; i >= 0; i--) {
+    if (entryOriginViewId(wb.jumpReturnStack[i]!) === activeViewId) {
+      matchIdx = i;
+      break;
+    }
+  }
+  const entry = matchIdx >= 0 ? (wb.jumpReturnStack.splice(matchIdx, 1)[0] ?? null) : null;
   renderJumpReturnBar();
   if (!entry) return null;
 
-  wb.targetPanX = entry.panX;
-  wb.targetPanY = entry.panY;
-  wb.targetZoom = entry.zoom;
   if (wb.activeCanvasViewId === "builtin") {
+    wb.targetPanX = entry.panX;
+    wb.targetPanY = entry.panY;
+    wb.targetZoom = entry.zoom;
     wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
     wakeCanvasFrameLoop();
   }
@@ -115,8 +149,15 @@ export async function popJumpReturnPoint() {
   return entry;
 }
 
-export function clearJumpReturnStack() {
-  wb.jumpReturnStack = [];
+export function clearJumpReturnStack(options?: { activeViewOnly?: boolean }) {
+  if (options?.activeViewOnly) {
+    const activeViewId = activeJumpViewId();
+    wb.jumpReturnStack = wb.jumpReturnStack.filter(
+      (entry) => entryOriginViewId(entry) !== activeViewId,
+    );
+  } else {
+    wb.jumpReturnStack = [];
+  }
   renderJumpReturnBar();
 }
 
@@ -135,15 +176,23 @@ function getOrCreateJumpReturnPillRefs(pillEl: HTMLElement): JumpReturnPillRefs 
 
 export function renderJumpReturnBar() {
   if (typeof document === "undefined") return;
+  const activeViewId = activeJumpViewId();
+  const contextHost =
+    activeViewId !== "builtin" ? document.getElementById("pane-tab-context") : null;
   const hostEl =
+    contextHost ??
     document.getElementById("ks-graph-pane") ??
     document.querySelector<HTMLElement>(".graph-canvas-wrap");
   if (!hostEl) return;
 
   let pillEl = document.getElementById("ks-jump-return-pill");
-  const top = wb.jumpReturnStack[wb.jumpReturnStack.length - 1];
+  const matching = wb.jumpReturnStack.filter((entry) => entryOriginViewId(entry) === activeViewId);
+  const top = matching[matching.length - 1];
   if (!top) {
     if (pillEl) {
+      if (pillEl.parentElement !== hostEl) {
+        hostEl.appendChild(pillEl);
+      }
       pillEl.hidden = true;
       pillEl.classList.remove("visible");
     }
@@ -188,7 +237,7 @@ export function renderJumpReturnBar() {
     });
     clearBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      clearJumpReturnStack();
+      clearJumpReturnStack({ activeViewOnly: true });
     });
 
     pillEl.append(backBtn, sepSpan, clearBtn);
@@ -210,9 +259,8 @@ export function renderJumpReturnBar() {
   const refs = getOrCreateJumpReturnPillRefs(pillEl);
   if (refs) {
     refs.textSpan.textContent = displayLabel;
-    refs.depthSpan.hidden = wb.jumpReturnStack.length <= 1;
-    refs.depthSpan.textContent =
-      wb.jumpReturnStack.length > 1 ? String(wb.jumpReturnStack.length) : "";
+    refs.depthSpan.hidden = matching.length <= 1;
+    refs.depthSpan.textContent = matching.length > 1 ? String(matching.length) : "";
     refs.backBtn.title = backTitle;
     refs.backBtn.setAttribute("aria-label", backTitle);
     refs.clearBtn.title = clearTitle;

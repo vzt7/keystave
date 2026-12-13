@@ -345,7 +345,7 @@ test("Snapshot-level memoization caches risk assessments, node degrees, decorato
   assert.notStrictEqual(nextPassDecorators, passResults[1], "A new pass must revalidate the snapshot signature");
 });
 
-test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar.headerAction, agent.tool, canvas.layout) evaluate end-to-end", async () => {
+test("All 4 extension slots (doc.headerAction, sidebar.headerAction, agent.tool, canvas.layout) evaluate end-to-end", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
@@ -353,13 +353,7 @@ test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar
     forceEnable: true,
   });
 
-  // 1. overview.kpi
-  const kpis = host.evaluateOverviewKpis();
-  assert.strictEqual(kpis.length, 1);
-  assert.strictEqual(kpis[0].id, "ext.risk-radar.kpi");
-  assert.strictEqual(kpis[0].value, "50%");
-
-  // 2. doc.headerAction & sidebar.headerAction
+  // 1. doc.headerAction & sidebar.headerAction
   assert.ok(
     host.slots.map("editor.headerAction").has("ext.risk-radar.doc-action"),
     "Risk Radar must register doc.headerAction",
@@ -2759,8 +2753,8 @@ test("Circuit breaker counts faults per hook, so successes in other hooks do not
         id: "ext.half-broken",
         name: "Half Broken",
         version: "1.0.0",
-        description: "Decorator always throws, KPI always succeeds",
-        slots: ["canvas.decorator", "overview.kpi"],
+        description: "Decorator always throws, CardChip always succeeds",
+        slots: ["canvas.decorator", "canvas.cardChip"],
       },
       activate(ctx) {
         ctx.registerCanvasDecorator({
@@ -2769,10 +2763,9 @@ test("Circuit breaker counts faults per hook, so successes in other hooks do not
             throw new Error("decorator boom");
           },
         });
-        ctx.registerOverviewKpi({
-          id: "ext.half-broken.kpi",
-          label: "KPI",
-          evaluate: () => ({ value: "1" }),
+        ctx.registerCardActionChip({
+          id: "ext.half-broken.chip",
+          evaluate: () => null,
         });
       },
     }),
@@ -2780,9 +2773,9 @@ test("Circuit breaker counts faults per hook, so successes in other hooks do not
 
   const nodes = snap.scene!.nodes;
   for (let i = 0; i < KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
-    // Distinct nodes miss the decorator cache, and the KPI succeeds in between
+    // Distinct nodes miss the decorator & chip caches, and the chip hook succeeds in between
     host.evaluateNodeDecorators({ ...nodes[0], node_id: `#n-${i}` });
-    host.evaluateOverviewKpis();
+    host.evaluateCardActionChips({ ...nodes[0], node_id: `#n-${i}` });
   }
   const rec = host.getPlugin("ext.half-broken");
   assert.strictEqual(rec?.state, "circuit-broken");

@@ -1007,7 +1007,10 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
         data-fresh={inspectorFreshReveal ? "true" : "false"}
         data-dock-mode={dockMode}
         data-narrow={isNarrowBottom ? "true" : "false"}
-        data-below-entity-pill={cleanHighlightedEntity ? "true" : "false"}
+        data-below-entity-pill={
+          cleanHighlightedEntity && metrics.activeCanvasViewId === "builtin" ? "true" : "false"
+        }
+        data-multi-select={multiSelectNodes.length > 1 ? "true" : "false"}
         data-node-id={focusedModel?.cleanId ?? ""}
         aria-hidden={!inspectorOpen}
         onMouseDown={stopCanvasEvent}

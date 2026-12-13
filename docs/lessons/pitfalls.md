@@ -87,7 +87,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-05] A path shown without its project, or IPC given a project-prefixed path
 - **Cause**: Each project is an isolated vault: a bare `cases/<slug>.md` is ambiguous to the user, while IPC resolves `rel_path` against the active project root.
-- **Rule**: Show documents under the active project's display label via `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), relPath)` (new-document path preview, `data-scoped-path`, tab tooltip, overview cards); pass IPC the bare `rel_path` (`data-rel-path`) ([workbench-and-editor.md](../modules/workbench-and-editor.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
+- **Rule**: Show documents under the active project's display label via `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), relPath)` (new-document path preview, `data-scoped-path`, tab tooltip); pass IPC the bare `rel_path` (`data-rel-path`) ([workbench-and-editor.md](../modules/workbench-and-editor.md), [storage-and-bitemporal.md](../arch/storage-and-bitemporal.md)).
 - **Guard**: `workbench.test.ts` "Sidebar local directory filter pills and zero-indent flat file list (Option C)".
 
 ### [PIT-07] A shadow jumps instead of fading

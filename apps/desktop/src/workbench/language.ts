@@ -14,7 +14,6 @@ import {
   syncRightDrawerToggleBtn,
 } from "./drawer/rightDrawer.ts";
 import { renderSourceAndProvenanceBar } from "./editor/sourceCitations.ts";
-import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncPluginAgentToolsToPiRuntime } from "./pluginHostBootstrap.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncAppUpdateSettingsDom } from "./settings/appUpdater.ts";
@@ -83,7 +82,6 @@ export function applyLanguage(lang: LangCode) {
   wb.pluginHost?.syncDynamicDomSlots();
   wb.pluginHost?.refreshActiveDynamicPanels(true);
   syncPluginAgentToolsToPiRuntime();
-  renderProjectOverviewDrawer(true);
   renderSettingsPluginsManager();
   refreshAllCustomSelects();
   syncDrawerViewSegSlider(false);

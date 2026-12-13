@@ -38,7 +38,11 @@ import {
   suppressHoverPeekForGesture,
 } from "../canvas/detailCard/nodeDetailStore.ts";
 import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
-import { findVaultFileForCaseId, pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
+import {
+  findVaultFileForCaseId,
+  pushJumpReturnPoint,
+  renderJumpReturnBar,
+} from "../canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
 import { NODE_CLASS_COLORS, statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { resolveEdgeRelationStyle } from "../canvas/edgeStyling.ts";
@@ -178,11 +182,33 @@ function syncCanvasViewDomVisibility(viewId: string, hideAllInHeadless = false):
     if (graphWrap) {
       graphWrap.hidden = viewId !== "builtin" || hideAllInHeadless;
     }
+    const contextHost = document.getElementById("pane-tab-context");
+    const entityPill = document.getElementById("ks-entity-filter-pill");
+    if (entityPill) {
+      if (viewId !== "builtin") {
+        if (contextHost && entityPill.parentElement !== contextHost) {
+          contextHost.appendChild(entityPill);
+        }
+      } else if (graphPane && entityPill.parentElement !== graphPane) {
+        const detailHost = document.getElementById("ks-canvas-node-detail-host");
+        if (detailHost && detailHost.parentElement === graphPane) {
+          graphPane.insertBefore(entityPill, detailHost);
+        } else {
+          graphPane.appendChild(entityPill);
+        }
+      }
+    }
+    if (viewId !== "builtin") {
+      document.getElementById("canvas-help-popover")?.classList.remove("open");
+      document.getElementById("canvas-help-btn")?.classList.remove("active");
+      hideCanvasHoverTooltip();
+    }
   }
   const hostEl = resolveViewHostElement();
   if (hostEl) {
     hostEl.hidden = viewId === "builtin" || hideAllInHeadless;
   }
+  renderJumpReturnBar();
 }
 
 function syncToolbarIfDocument(): void {

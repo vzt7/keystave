@@ -74,7 +74,7 @@ test("SettingsPluginsIsland renders builtin/official plugins, toggles, edits set
           name: { zh: "风险雷达", en: "Risk Radar" },
           description: { zh: "识别高风险断链", en: "Detect high-risk breaks" },
           version: "0.2.0",
-          slots: ["overview.kpi", "canvas.decorator"],
+          slots: ["canvas.decorator", "canvas.cardChip"],
           settingsSchema: [
             {
               key: "threshold",

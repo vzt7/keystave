@@ -36,7 +36,6 @@ export type PluginSlotKind =
   | "canvas.layout"
   | "canvas.style"
   | "canvas.toolbar"
-  | "overview.kpi"
   | "editor.tokenRule"
   | "editor.headerAction"
   | "agent.tool"
@@ -579,21 +578,7 @@ export interface CanvasToolbarItemExtension {
   onClick: () => void;
 }
 
-// ── 1.5 Overview KPI, Editor, Agent & Command Extensions ──
-
-export interface OverviewKpiExtension {
-  id: string;
-  label: string | { zh: string; en: string };
-  evaluate: (
-    snapshot: WorkbenchSnapshot,
-    lang: "zh" | "en",
-  ) => {
-    value: string;
-    subtext?: string;
-    tone?: "default" | "active" | "warning" | "danger";
-    onClick?: () => void;
-  };
-}
+// ── 1.5 Editor, Agent & Command Extensions ──
 
 export interface EditorTokenRuleExtension {
   id: string;
@@ -714,7 +699,6 @@ export interface PluginSlotTypeMap {
   "canvas.layout": CanvasLayoutExtension;
   "canvas.style": CanvasStyleModule;
   "canvas.toolbar": CanvasToolbarItemExtension;
-  "overview.kpi": OverviewKpiExtension;
   "editor.tokenRule": EditorTokenRuleExtension;
   "editor.headerAction": DocHeaderActionExtension;
   "agent.tool": AgentToolExtension;
@@ -914,7 +898,6 @@ export interface PluginContext {
    */
   registerCanvasStyle(ext: CanvasStyleModule): Disposable;
   registerCanvasToolbarItem(ext: CanvasToolbarItemExtension): Disposable;
-  registerOverviewKpi(ext: OverviewKpiExtension): Disposable;
   registerEditorTokenRule(ext: EditorTokenRuleExtension): Disposable;
   registerDocHeaderAction(ext: DocHeaderActionExtension): Disposable;
   registerAgentTool(ext: AgentToolExtension): Disposable;

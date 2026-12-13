@@ -159,8 +159,6 @@ export class WorkbenchState {
   dimensionMorphFrame: { planNodePositions: DimensionMorphPlan["planNodePositions"]; mix: number } | null =
     null;
   canvasScope: CanvasDocScopeMode = "project";
-  showProjectOverviewDrawer = false;
-  overviewHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
   bottomDockOpenState: BottomDockOpenState = {
     hoverOpen: false,
@@ -290,6 +288,7 @@ export class WorkbenchState {
     nodeId: string | null;
     lineNumber: number;
     branchId: string;
+    originViewId?: string;
     panX: number;
     panY: number;
     zoom: number;

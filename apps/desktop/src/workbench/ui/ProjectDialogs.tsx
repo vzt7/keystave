@@ -513,10 +513,14 @@ export function CreateProjectDialog() {
                                 <span title={entityText} className="ks-proj-mode-entity-pill">
                                   {entityText}
                                 </span>
-                                <span className="ks-proj-mode-radio" aria-hidden="true" />
+                                <span className="ks-proj-mode-check" aria-hidden="true">
+                                  <Icon name="check" className="size-3.5" />
+                                </span>
                               </span>
                             ) : (
-                              <span className="ks-proj-mode-radio" aria-hidden="true" />
+                              <span className="ks-proj-mode-check" aria-hidden="true">
+                                <Icon name="check" className="size-3.5" />
+                              </span>
                             )}
                           </div>
                           {!isSingleColumn ? (

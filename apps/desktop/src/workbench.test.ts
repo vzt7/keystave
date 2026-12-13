@@ -13438,6 +13438,17 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
       !projectDialogsTsx.includes("is-full-span"),
     "CreateProjectDialog remounts keyed single/two-column grids instead of toggling hidden cards with is-full-span (PIT-50)",
   );
+  assert.ok(
+    projectDialogsTsx.includes("ks-proj-mode-check") &&
+      !projectDialogsTsx.includes("ks-proj-mode-radio"),
+    "CreateProjectDialog uses quiet monochrome check mark rather than form radio bullseye",
+  );
+  const modePanelInRule =
+    modalsCss.match(/@keyframes ksProjModePanelIn\s*\{([\s\S]*?\n\s*\})/)?.[1] ?? "";
+  assert.ok(
+    modePanelInRule.length > 0 && !modePanelInRule.includes("translate3d"),
+    "ksProjModePanelIn settles in place without vertical translate3d bounce",
+  );
   const singleColGridRule =
     modalsCss.match(/\.ks-proj-mode-grid\[data-columns="1"\]\s*\{([^}]+)\}/)?.[1] ?? "";
   assert.match(singleColGridRule, /grid-template-columns:\s*minmax\(0,\s*1fr\);/);

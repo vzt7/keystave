@@ -440,7 +440,9 @@ export function openExplorerTierContextMenu(
   }
   for (const spec of specs) {
     if (spec.id === "reveal_in_finder") {
-      entries.push({ kind: "divider" });
+      if (entries.length > 0) {
+        entries.push({ kind: "divider" });
+      }
       entries.push({
         iconName: resolveFileManagerIconName(),
         label: t(spec.i18nKey),
@@ -538,23 +540,9 @@ export function openExplorerDocumentContextMenu(
   clientY: number,
 ): void {
   if (!relPath) return;
-  const entries: TreeContextMenuEntry[] = [
-    {
-      iconName: "fileText",
-      label: t("tree.ctxOpen"),
-      onSelect: async () => {
-        closeMutationDiffInDrawer();
-        wb.sourceReturnBreadcrumb = null;
-        await callIpc("open_markdown_file", { rel_path: relPath });
-        expandRightDrawer(
-          kind === "source" || wb.activeStageMode === "preview" ? { view: "doc" } : {},
-        );
-      },
-    },
-  ];
+  const entries: TreeContextMenuEntry[] = [];
 
   if (kind === "source") {
-    const parentSub = parentSourceSubdir(relPath);
     const matchedEntry = wb.SNAP?.vault_files.find((f) => f.rel_path === relPath);
     const extractionState = wb.SNAP
       ? evaluateSourceExtractionStatus(
@@ -586,38 +574,37 @@ export function openExplorerDocumentContextMenu(
       },
       { kind: "divider" },
       {
-        iconName: "plus",
-        label: t("tree.ctxNewSiblingNote"),
-        onSelect: () => openCreateDocumentDialog(parentSub),
-      },
-      {
         iconName: "edit",
         label: t("tree.ctxRename"),
         onSelect: () => startInlineTreeRename(relPath, false),
       },
+      {
+        iconName: resolveFileManagerIconName(),
+        label: t("tree.ctxRevealInFinder"),
+        onSelect: () => revealInFileManager(relPath),
+      },
+      { kind: "divider" },
+      {
+        iconName: "trash",
+        label: t("tree.ctxMoveToTrash"),
+        danger: true,
+        onSelect: () => confirmTrashVaultEntry(relPath, false, 0),
+      },
     );
   } else {
-    entries.push({
-      iconName: "chat",
-      label: t("tree.ctxPinToAgent"),
-      onSelect: () => pinDocToAgentContext(relPath),
-    });
+    entries.push(
+      {
+        iconName: "chat",
+        label: t("tree.ctxPinToAgent"),
+        onSelect: () => pinDocToAgentContext(relPath),
+      },
+      {
+        iconName: resolveFileManagerIconName(),
+        label: t("tree.ctxRevealInFinder"),
+        onSelect: () => revealInFileManager(relPath),
+      },
+    );
   }
-
-  entries.push(
-    {
-      iconName: resolveFileManagerIconName(),
-      label: t("tree.ctxRevealInFinder"),
-      onSelect: () => revealInFileManager(relPath),
-    },
-    { kind: "divider" },
-    {
-      iconName: "trash",
-      label: t("tree.ctxMoveToTrash"),
-      danger: true,
-      onSelect: () => confirmTrashVaultEntry(relPath, false, 0),
-    },
-  );
 
   openTreeContextMenuAt(clientX, clientY, entries);
 }

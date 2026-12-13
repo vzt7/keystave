@@ -332,18 +332,26 @@ export interface TierFolderContextMenuItemSpec {
 export function buildTierFolderContextMenuItems(
   tier: SidebarFolderTier,
 ): TierFolderContextMenuItemSpec[] {
-  const canMutateTree = tier === "sources";
+  if (tier === "sources") {
+    return [
+      {
+        id: "new_note",
+        i18nKey: "tree.ctxNewNote",
+        disabled: false,
+      },
+      {
+        id: "new_folder",
+        i18nKey: "tree.ctxNewFolder",
+        disabled: false,
+      },
+      {
+        id: "reveal_in_finder",
+        i18nKey: "tree.ctxRevealInFinder",
+        disabled: false,
+      },
+    ];
+  }
   return [
-    {
-      id: "new_note",
-      i18nKey: "tree.ctxNewNote",
-      disabled: !canMutateTree,
-    },
-    {
-      id: "new_folder",
-      i18nKey: "tree.ctxNewFolder",
-      disabled: !canMutateTree,
-    },
     {
       id: "reveal_in_finder",
       i18nKey: "tree.ctxRevealInFinder",

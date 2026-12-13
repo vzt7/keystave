@@ -227,7 +227,7 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
   fireEvent.click(casesPill);
   expect(listEl.querySelector('.tree-item[data-rel-path="sources/alpha.md"]')).not.toBeNull();
 
-  // 2. Right-clicking a source document portals `#ks-tree-context-menu` into `#ks-react-portal`
+  // 2. Right-clicking a source document portals `#ks-tree-context-menu` into `#ks-react-portal` with converged entries
   const alphaRow = listEl.querySelector<HTMLElement>(
     '.tree-item[data-rel-path="sources/alpha.md"]',
   )!;
@@ -236,7 +236,40 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
   const menuEl = document.querySelector("#ks-react-portal #ks-tree-context-menu");
   expect(menuEl).not.toBeNull();
   expect(menuEl?.getAttribute("data-open")).toBe("true");
-  expect(menuEl?.querySelectorAll(".ks-tree-ctx-item").length).toBeGreaterThanOrEqual(4);
+  const sourceMenuLabels = Array.from(
+    menuEl?.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label") ?? [],
+  ).map((el) => el.textContent);
+  expect(sourceMenuLabels).toEqual([
+    "AI 提炼为画布节点",
+    "发送到 AI 助理上下文",
+    "重命名",
+    "在 Finder 中显示",
+    "移到废纸篓…",
+  ]);
+
+  // Right-clicking a case document exposes only Pin to Agent + Reveal in Finder (no Trash, no Open)
+  const caseRow = listEl.querySelector<HTMLElement>(
+    '.tree-item[data-rel-path="cases/01-kickoff.md"]',
+  )!;
+  fireEvent.contextMenu(caseRow, { clientX: 120, clientY: 160 });
+  const caseMenuEl = document.querySelector("#ks-react-portal #ks-tree-context-menu")!;
+  const caseMenuLabels = Array.from(
+    caseMenuEl.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label"),
+  ).map((el) => el.textContent);
+  expect(caseMenuLabels).toEqual(["发送到 AI 助理上下文", "在 Finder 中显示"]);
+
+  // Right-clicking cases/ tier header exposes only Reveal in Finder (no disabled items, no leading divider)
+  const casesFolderRow = listEl.querySelector<HTMLElement>(
+    '.tree-folder-row[data-folder-tier="cases"]',
+  )!;
+  fireEvent.contextMenu(casesFolderRow, { clientX: 120, clientY: 160 });
+  const tierMenuEl = document.querySelector("#ks-react-portal #ks-tree-context-menu")!;
+  expect(tierMenuEl.querySelectorAll(".ks-tree-ctx-divider").length).toBe(0);
+  expect(tierMenuEl.querySelectorAll(".ks-tree-ctx-item.is-disabled").length).toBe(0);
+  const tierMenuLabels = Array.from(
+    tierMenuEl.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label"),
+  ).map((el) => el.textContent);
+  expect(tierMenuLabels).toEqual(["在 Finder 中显示"]);
 
   act(() => {
     closeTreeContextMenu();
@@ -310,12 +343,12 @@ test("SidebarDocsIsland unifies single-file, right-click, and batch extraction t
   expect(singleExtractCalls[0]?.sourcePath).toBe("sources/beta.md");
   expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
 
-  // 3. Right-click context menu `AI 提炼至脉络卷宗` also routes through the confirmation popover
+  // 3. Right-click context menu `AI 提炼为画布节点` also routes through the confirmation popover
   const alphaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/alpha.md"]')!;
   fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
   const ctxExtractBtn = Array.from(
     document.querySelectorAll<HTMLButtonElement>("#ks-tree-context-menu .ks-tree-ctx-item"),
-  ).find((btn) => btn.textContent?.includes("提炼"));
+  ).find((btn) => btn.textContent?.includes("AI 提炼为画布节点"));
   expect(ctxExtractBtn).toBeDefined();
   fireEvent.click(ctxExtractBtn!);
 

@@ -11258,7 +11258,7 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
     assert.equal(wb.expandedSourceSubdirs.size, 0);
     assert.deepEqual(Array.from(wb.collapsedSidebarFolders).sort(), ["cases", "principles", "sources"]);
 
-    // 4. Tier folder context menu parity: `cases/` and `principles/` expose the same menu items as `sources/` with mutating items disabled
+    // 4. Tier folder context menu: `sources/` exposes New Document / New Subfolder / Reveal, while `cases/` and `principles/` expose only Reveal (no permanently disabled items)
     assert.deepEqual(buildTierFolderContextMenuItems("sources"), [
       { id: "new_note", i18nKey: "tree.ctxNewNote", disabled: false },
       { id: "new_folder", i18nKey: "tree.ctxNewFolder", disabled: false },
@@ -11266,8 +11266,6 @@ test("sidebar explorer defaults to collapsed subfolders & system tiers, isolates
     ]);
     for (const systemTier of ["cases", "principles"] as const) {
       assert.deepEqual(buildTierFolderContextMenuItems(systemTier), [
-        { id: "new_note", i18nKey: "tree.ctxNewNote", disabled: true },
-        { id: "new_folder", i18nKey: "tree.ctxNewFolder", disabled: true },
         { id: "reveal_in_finder", i18nKey: "tree.ctxRevealInFinder", disabled: false },
       ]);
     }

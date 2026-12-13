@@ -258,7 +258,8 @@ type BoardIconKind =
   | "density"
   | "close"
   | "sort"
-  | "back";
+  | "back"
+  | "grip";
 
 function createBoardSvgIcon(realDoc: Document | null, kind: BoardIconKind, size = 12): HTMLElement {
   if (!realDoc || typeof realDoc.createElementNS !== "function") {
@@ -281,11 +282,15 @@ function createBoardSvgIcon(realDoc: Document | null, kind: BoardIconKind, size 
     p.setAttribute("d", d);
     svg.appendChild(p);
   };
-  const addCircle = (cx: string, cy: string, r: string) => {
+  const addCircle = (cx: string, cy: string, r: string, filled = false) => {
     const c = realDoc.createElementNS(SVG_NS, "circle");
     c.setAttribute("cx", cx);
     c.setAttribute("cy", cy);
     c.setAttribute("r", r);
+    if (filled) {
+      c.setAttribute("fill", "currentColor");
+      c.setAttribute("stroke", "none");
+    }
     svg.appendChild(c);
   };
   const addRect = (x: string, y: string, w: string, h: string, rx: string) => {
@@ -333,12 +338,50 @@ function createBoardSvgIcon(realDoc: Document | null, kind: BoardIconKind, size 
   } else if (kind === "back") {
     addPath("M19 12H5");
     addPath("m12 19-7-7 7-7");
+  } else if (kind === "grip") {
+    addCircle("9", "6", "1.2", true);
+    addCircle("15", "6", "1.2", true);
+    addCircle("9", "12", "1.2", true);
+    addCircle("15", "12", "1.2", true);
+    addCircle("9", "18", "1.2", true);
+    addCircle("15", "18", "1.2", true);
   } else {
     addPath("M18 6 6 18");
     addPath("m6 6 12 12");
   }
 
   return svg as unknown as HTMLElement;
+}
+
+function formatMaturityShortLabel(maturity: string | undefined, lang: "zh" | "en"): string {
+  if (maturity === "draft") return lang === "zh" ? "草案" : "Draft";
+  if (maturity === "settled") return lang === "zh" ? "已定稿" : "Settled";
+  return lang === "zh" ? "推演中" : "Working";
+}
+
+function formatDropColumnAction(
+  col: BoardVisibleColumn,
+  groupBy: BoardGroupBy,
+  lang: "zh" | "en",
+  hovered: boolean,
+): string {
+  if (groupBy === "maturity" && col.dropMaturity) {
+    const lbl = formatMaturityShortLabel(col.dropMaturity, lang);
+    return hovered
+      ? lang === "zh"
+        ? `松开以设为「${lbl}」`
+        : `Release → Mark ${lbl}`
+      : lang === "zh"
+        ? `拖入此处 → 设为「${lbl}」`
+        : `Drop → Mark ${lbl}`;
+  }
+  return hovered
+    ? lang === "zh"
+      ? `松开以改为「${col.title}」`
+      : `Release → Change to ${col.title}`
+    : lang === "zh"
+      ? `拖入此处 → 改为「${col.title}」`
+      : `Drop → Change to ${col.title}`;
 }
 
 interface BoardChipDom {
@@ -355,6 +398,7 @@ interface BoardChipDom {
 interface MountedCardDom {
   key: string;
   el: HTMLElement;
+  dragGripEl: HTMLElement;
   dotEl: HTMLElement;
   typeEl: HTMLElement;
   maturityEl: HTMLElement;
@@ -406,6 +450,7 @@ interface MountedCardDom {
   lastSelectableStr: string;
   lastDimmedStr: string;
   lastDraggableKey: string;
+  lastDragGripKey: string;
   lastDotColor: string;
   lastBranchBadgeKey: string;
   lastDecKey: string;
@@ -436,6 +481,9 @@ interface MountedColumnDom {
   falsifiedDotEl: HTMLElement;
   falsifiedCountEl: HTMLElement;
   addBtnEl: HTMLElement;
+  dropBannerEl: HTMLElement;
+  dropDotEl: HTMLElement;
+  dropTextEl: HTMLElement;
   scrollEl: HTMLElement;
   spacerEl: HTMLElement;
   cards: Map<string, MountedCardDom>;
@@ -511,6 +559,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   let pulsedNodeId: string | null = null;
   let pulsedCardKey: string | null = null;
   let pulseTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingDroppedNodeId: string | null = null;
+  let tabTransitionTimer: ReturnType<typeof setTimeout> | null = null;
+  let mountRafId: number | null = null;
 
   const scrollTopByColId = new Map<string, number>();
   const statusCycleCursorByCol = new Map<string, number>();
@@ -526,7 +577,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     caseId: string;
     branchId: string;
     sourceColId: string;
+    sourceLabel: string;
   } | null = null;
+  let lastHoveredDropColId: string | null = null;
   let isSpaceHeld = false;
   let panDragSession: { startX: number; startScrollLeft: number } | null = null;
 
@@ -539,6 +592,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   const groupSegEl = createEl("div", "ks-board-group-seg");
   groupSegEl.setAttribute("role", "tablist");
+  const segSliderEl = createEl("span", "ks-board-seg-slider");
+  segSliderEl.setAttribute("aria-hidden", "true");
+  groupSegEl.appendChild(segSliderEl);
   const groupBtns = new Map<BoardGroupBy, HTMLElement>();
   for (const opt of GROUP_OPTIONS) {
     const btn = createEl("button", "ks-board-seg-btn");
@@ -550,6 +606,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   }
 
   const filterBarEl = createEl("div", "ks-board-filter-chips");
+  const filterSliderEl = createEl("span", "ks-board-filter-slider");
+  filterSliderEl.setAttribute("aria-hidden", "true");
+  filterBarEl.appendChild(filterSliderEl);
   const filterSpecs: Array<{ id: BoardQuickFilter }> = [
     { id: "all" },
     { id: "stale" },
@@ -653,7 +712,15 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     selectionClearBtn,
   );
 
-  rootEl.append(toolbarEl, jumpRailEl, viewportEl, selectionBarEl);
+  // Floating drag guide pill (visible only while dragging a card)
+  const dragGuideEl = createEl("div", "ks-board-drag-guide");
+  dragGuideEl.hidden = true;
+  dragGuideEl.setAttribute("aria-live", "polite");
+  const dragGuideDotEl = createEl("span", "ks-board-drag-guide-dot");
+  const dragGuideTextEl = createEl("span", "ks-board-drag-guide-text");
+  dragGuideEl.append(dragGuideDotEl, dragGuideTextEl);
+
+  rootEl.append(toolbarEl, jumpRailEl, viewportEl, selectionBarEl, dragGuideEl);
 
   if (typeof (host as { replaceChildren?: (...n: HTMLElement[]) => void }).replaceChildren === "function") {
     host.replaceChildren(rootEl);
@@ -747,6 +814,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const el = createEl("article", "ks-board-card");
     const headEl = createEl("div", "ks-board-card-head");
     const metaLeftEl = createEl("div", "ks-board-card-meta-left");
+    const dragGripEl = createEl("span", "ks-board-drag-grip");
+    dragGripEl.hidden = true;
+    dragGripEl.setAttribute("aria-hidden", "true");
+    dragGripEl.appendChild(createBoardSvgIcon(realDoc, "grip", 11));
     const dotEl = createEl("span", "ks-board-dot");
     const typeEl = createEl("span", "ks-board-type");
     const maturityEl = createEl("span", "ks-board-maturity");
@@ -754,7 +825,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const docTagBtn = createEl("button", "ks-board-doc-tag");
     (docTagBtn as HTMLButtonElement).type = "button";
     docTagBtn.hidden = true;
-    metaLeftEl.append(dotEl, typeEl, maturityEl, docTagBtn);
+    metaLeftEl.append(dragGripEl, dotEl, typeEl, maturityEl, docTagBtn);
 
     const metaRightEl = createEl("div", "ks-board-card-meta-right");
 
@@ -836,6 +907,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     return {
       key,
       el,
+      dragGripEl,
       dotEl,
       typeEl,
       maturityEl,
@@ -887,6 +959,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       lastSelectableStr: "",
       lastDimmedStr: "",
       lastDraggableKey: "",
+      lastDragGripKey: "",
       lastDotColor: "",
       lastBranchBadgeKey: "",
       lastDecKey: "",
@@ -913,6 +986,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     causalAnchorId: string | null,
     causalNeighbors: ReadonlyMap<string, "upstream" | "downstream" | "falsifies"> | null,
     readOnlyVault: boolean,
+    canDragInCurrentSlice: boolean,
     restoreScrollTop?: number,
   ): boolean => {
     const cards = colData.cards;
@@ -1025,6 +1099,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
       const isDraggable =
         isDndGroup &&
+        canDragInCurrentSlice &&
         !isHistoricalScrub &&
         !readOnlyVault &&
         cardScope.isSelectable &&
@@ -1036,6 +1111,23 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.lastDraggableKey = dragKey;
         cardDom.el.draggable = isDraggable;
         cardDom.el.setAttribute("data-draggable", dragKey);
+      }
+      const dragGripKey = isDraggable ? `${groupBy}|${state.lang}` : "";
+      if (cardDom.lastDragGripKey !== dragGripKey) {
+        cardDom.lastDragGripKey = dragGripKey;
+        if (isDraggable) {
+          cardDom.dragGripEl.hidden = false;
+          cardDom.dragGripEl.title =
+            groupBy === "maturity"
+              ? state.lang === "zh"
+                ? "拖拽到其他列以调整成熟度"
+                : "Drag to another column to change maturity"
+              : state.lang === "zh"
+                ? "拖拽到其他列以修改节点类型"
+                : "Drag to another column to change node type";
+        } else {
+          cardDom.dragGripEl.hidden = true;
+        }
       }
 
       const isSelected = selectedSet.has(card.cleanId);
@@ -1423,6 +1515,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (pooled) {
       pooled.id = col.id;
       pooled.mounted = true;
+      pooled.el.removeAttribute("data-drop-state");
+      pooled.el.removeAttribute("data-drop-target");
+      pooled.dropBannerEl.hidden = true;
       return pooled;
     }
 
@@ -1464,11 +1559,18 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     countsEl.append(totalPillEl, stalePillBtn, falsifiedPillBtn, addBtnEl);
     headEl.append(titleBtnEl, countsEl);
 
+    const dropBannerEl = createEl("div", "ks-board-col-drop-banner");
+    dropBannerEl.hidden = true;
+    dropBannerEl.setAttribute("aria-hidden", "true");
+    const dropDotEl = createEl("span", "ks-board-col-drop-dot");
+    const dropTextEl = createEl("span", "ks-board-col-drop-text");
+    dropBannerEl.append(dropDotEl, dropTextEl);
+
     const scrollEl = createEl("div", "ks-board-col-scroll");
     const spacerEl = createEl("div", "ks-board-col-spacer");
     scrollEl.appendChild(spacerEl);
 
-    el.append(headEl, scrollEl);
+    el.append(headEl, dropBannerEl, scrollEl);
 
     const domRecord: MountedColumnDom = {
       id: col.id,
@@ -1487,6 +1589,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       falsifiedDotEl,
       falsifiedCountEl,
       addBtnEl,
+      dropBannerEl,
+      dropDotEl,
+      dropTextEl,
       scrollEl,
       spacerEl,
       cards: new Map(),
@@ -1525,6 +1630,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       const anchorId =
         curState.hoveredNodeId ?? curState.focusedNodeId ?? curState.selectedNodeIds[0] ?? null;
       const causalNeighbors = anchorId ? (projectIndex.causalNeighborsById.get(anchorId) ?? null) : null;
+      const canDragInColSlice =
+        (groupBy === "maturity" || groupBy === "flow") &&
+        curProj.columns.reduce((acc, c) => acc + (c.dropKind || c.dropMaturity ? 1 : 0), 0) >= 2;
       renderColumnCards(
         domRecord,
         curCol,
@@ -1537,10 +1645,30 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         anchorId,
         causalNeighbors,
         readOnlyVault,
+        canDragInColSlice,
       );
     });
 
     return domRecord;
+  };
+
+  const syncToolbarSliders = () => {
+    const activeGroupBtn = groupBtns.get(groupBy);
+    if (activeGroupBtn && activeGroupBtn.offsetWidth > 0) {
+      groupSegEl.style.setProperty("--board-seg-x", `${activeGroupBtn.offsetLeft}px`);
+      groupSegEl.style.setProperty("--board-seg-w", `${activeGroupBtn.offsetWidth}px`);
+      groupSegEl.setAttribute("data-slider-ready", "true");
+    }
+    const activeFilterRefs = filterBtns.get(quickFilter);
+    if (
+      activeFilterRefs &&
+      !activeFilterRefs.btn.hidden &&
+      activeFilterRefs.btn.offsetWidth > 0
+    ) {
+      filterBarEl.style.setProperty("--board-filter-x", `${activeFilterRefs.btn.offsetLeft}px`);
+      filterBarEl.style.setProperty("--board-filter-w", `${activeFilterRefs.btn.offsetWidth}px`);
+      filterBarEl.setAttribute("data-slider-ready", "true");
+    }
   };
 
   let lastJumpRailSig = "";
@@ -1655,6 +1783,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     } else {
       selectionBarEl.hidden = true;
     }
+
+    syncToolbarSliders();
   };
 
   const renderEmptyState = (state: CanvasViewState, colsLength: number) => {
@@ -1774,6 +1904,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const causalNeighbors = causalAnchorId
       ? (projectIndex.causalNeighborsById.get(causalAnchorId) ?? null)
       : null;
+
+    const canDragInCurrentSlice =
+      (groupBy === "maturity" || groupBy === "flow") &&
+      cols.reduce((acc, c) => acc + (c.dropKind || c.dropMaturity ? 1 : 0), 0) >= 2;
 
     for (let c = startCol; c < endCol; c++) {
       const col = cols[c];
@@ -1909,6 +2043,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         causalAnchorId,
         causalNeighbors,
         readOnlyVault,
+        canDragInCurrentSlice,
         isNewMount ? (scrollTopByColId.get(col.id) ?? 0) : undefined,
       );
 
@@ -1939,9 +2074,121 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardPool.push(cardDom);
       }
       unusedCol.cards.clear();
+      unusedCol.el.removeAttribute("data-drop-state");
+      unusedCol.el.removeAttribute("data-drop-target");
+      unusedCol.dropBannerEl.hidden = true;
       unusedCol.el.remove();
       columnPool.push(unusedCol);
     }
+
+    if (activeDragCard) {
+      syncDragVisualState(lastHoveredDropColId);
+    }
+  };
+
+  const syncDragVisualState = (hoveredColId: string | null) => {
+    lastHoveredDropColId = hoveredColId;
+    if (!activeDragCard) {
+      rootEl.removeAttribute("data-board-dragging");
+      dragGuideEl.hidden = true;
+      for (const colDom of mountedColumns.values()) {
+        colDom.el.removeAttribute("data-drop-state");
+        colDom.el.removeAttribute("data-drop-target");
+        colDom.dropBannerEl.hidden = true;
+      }
+      return;
+    }
+
+    const state = api.getState();
+    const lang = state.lang;
+    const proj = ensureSliceProjection(state);
+    rootEl.setAttribute("data-board-dragging", "true");
+    dragGuideEl.hidden = false;
+
+    const colById = new Map<string, BoardVisibleColumn>();
+    for (const col of proj.columns) {
+      colById.set(col.id, col);
+    }
+
+    for (const [colId, colDom] of mountedColumns.entries()) {
+      const col = colById.get(colId);
+      if (!col || colId === activeDragCard.sourceColId) {
+        colDom.el.setAttribute("data-drop-state", "source");
+        colDom.el.removeAttribute("data-drop-target");
+        colDom.dropBannerEl.hidden = true;
+        continue;
+      }
+      if (col.dropKind || col.dropMaturity) {
+        const isHovered = colId === hoveredColId;
+        colDom.el.setAttribute("data-drop-state", "eligible");
+        if (isHovered) {
+          colDom.el.setAttribute("data-drop-target", "true");
+        } else {
+          colDom.el.removeAttribute("data-drop-target");
+        }
+        colDom.dropBannerEl.hidden = false;
+        colDom.dropDotEl.style.background = colDom.lastTierColor || "#38bdf8";
+        colDom.dropTextEl.textContent = formatDropColumnAction(col, groupBy, lang, isHovered);
+      } else {
+        colDom.el.setAttribute("data-drop-state", "disabled");
+        colDom.el.removeAttribute("data-drop-target");
+        colDom.dropBannerEl.hidden = true;
+      }
+    }
+
+    const hoveredCol = hoveredColId ? colById.get(hoveredColId) : undefined;
+    if (hoveredCol && hoveredCol.id !== activeDragCard.sourceColId && (hoveredCol.dropKind || hoveredCol.dropMaturity)) {
+      const targetColor =
+        groupBy === "flow" && isNodeClass(hoveredCol.id)
+          ? (activeTokens.classes[hoveredCol.id as NodeClass] ?? "#38bdf8")
+          : hoveredCol.tierColorHint || "#38bdf8";
+      dragGuideDotEl.style.background = targetColor;
+      dragGuideEl.setAttribute("data-guide-tone", "ready");
+      if (groupBy === "maturity" && hoveredCol.dropMaturity) {
+        const shortTarget = formatMaturityShortLabel(hoveredCol.dropMaturity, lang);
+        dragGuideTextEl.textContent =
+          lang === "zh"
+            ? `松开将 #${activeDragCard.cleanId} 成熟度从「${activeDragCard.sourceLabel}」更新为「${shortTarget}」`
+            : `Release to update #${activeDragCard.cleanId} from ${activeDragCard.sourceLabel} to ${shortTarget}`;
+      } else {
+        dragGuideTextEl.textContent =
+          lang === "zh"
+            ? `松开将 #${activeDragCard.cleanId} 类型从「${activeDragCard.sourceLabel}」改为「${hoveredCol.title}」`
+            : `Release to change #${activeDragCard.cleanId} from ${activeDragCard.sourceLabel} to ${hoveredCol.title}`;
+      }
+      return;
+    }
+
+    if (hoveredCol && hoveredCol.id !== activeDragCard.sourceColId) {
+      dragGuideDotEl.style.background = "#f59e0b";
+      dragGuideEl.setAttribute("data-guide-tone", "blocked");
+      if (hoveredCol.kind === "principle" || hoveredCol.id === "principle") {
+        dragGuideTextEl.textContent =
+          lang === "zh"
+            ? "原则列不可直接拖入，请在节点详情中使用「提升为原则」"
+            : "Cannot drop into Principles · Use Promote to Principle in Node Inspector";
+      } else if (hoveredCol.id === "maturity:falsified") {
+        dragGuideTextEl.textContent =
+          lang === "zh"
+            ? "已证伪列不可直接拖入，请在节点详情中使用「证伪」"
+            : "Cannot drop into Falsified · Use Invalidate in Node Inspector";
+      } else {
+        dragGuideTextEl.textContent =
+          lang === "zh" ? "此列不支持直接拖放更改" : "This column cannot accept dropped cards";
+      }
+      return;
+    }
+
+    dragGuideDotEl.style.background = "#a1a1aa";
+    dragGuideEl.setAttribute("data-guide-tone", "idle");
+    dragGuideTextEl.textContent =
+      groupBy === "maturity"
+        ? lang === "zh"
+          ? `正在拖拽 #${activeDragCard.cleanId}（${activeDragCard.sourceLabel}），拖入高亮列以调整成熟度`
+          : `Dragging #${activeDragCard.cleanId} (${activeDragCard.sourceLabel}) · Drop into a highlighted column to update maturity`
+        : lang === "zh"
+          ? `正在拖拽 #${activeDragCard.cleanId}（${activeDragCard.sourceLabel}），拖入高亮列以修改节点类型`
+          : `Dragging #${activeDragCard.cleanId} (${activeDragCard.sourceLabel}) · Drop into a highlighted column to change node type`;
   };
 
   const scrollLocationIntoView = (colIdx: number, rowIdx?: number) => {
@@ -2009,8 +2256,26 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
   };
 
+  const triggerTrackTransition = (dir: "from-right" | "from-left" | "fade") => {
+    if (tabTransitionTimer !== null) {
+      clearTimeout(tabTransitionTimer);
+      tabTransitionTimer = null;
+    }
+    trackEl.removeAttribute("data-tab-transition");
+    void trackEl.offsetWidth;
+    trackEl.setAttribute("data-tab-transition", dir);
+    tabTransitionTimer = setTimeout(() => {
+      tabTransitionTimer = null;
+      if (!disposed) {
+        trackEl.removeAttribute("data-tab-transition");
+      }
+    }, 220);
+  };
+
   const setGroupByMode = (nextGroup: BoardGroupBy) => {
     if (groupBy === nextGroup) return;
+    const prevIdx = GROUP_OPTIONS.findIndex((o) => o.id === groupBy);
+    const nextIdx = GROUP_OPTIONS.findIndex((o) => o.id === nextGroup);
     groupBy = nextGroup;
     sliceProjection = null;
     scrollTopByColId.clear();
@@ -2018,6 +2283,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     viewportEl.scrollLeft = 0;
     persistBoardPrefs(api.getState().projectId);
     renderWindow();
+    triggerTrackTransition(nextIdx >= prevIdx ? "from-right" : "from-left");
   };
 
   // ── Command Strip & Floating Bar Event Listeners ──
@@ -2034,10 +2300,14 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (filterBtn) {
       const next = filterBtn.getAttribute("data-board-filter") as BoardQuickFilter | null;
       if (next) {
-        quickFilter = quickFilter === next && next !== "all" ? "all" : next;
-        sliceProjection = null;
-        viewportEl.scrollLeft = 0;
-        renderWindow();
+        const resolved = quickFilter === next && next !== "all" ? "all" : next;
+        if (resolved !== quickFilter) {
+          quickFilter = resolved;
+          sliceProjection = null;
+          viewportEl.scrollLeft = 0;
+          renderWindow();
+          triggerTrackTransition("fade");
+        }
       }
       return;
     }
@@ -2244,7 +2514,17 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       dragEv.preventDefault();
       return;
     }
-    activeDragCard = { cleanId, caseId, branchId, sourceColId };
+    const state = api.getState();
+    const proj = ensureSliceProjection(state);
+    const sourceCol = proj.columns.find((c) => c.id === sourceColId);
+    const sourceCard = sourceCol?.cards.find(
+      (c) => c.cleanId === cleanId && c.branchId === branchId,
+    );
+    const sourceLabel =
+      groupBy === "maturity"
+        ? formatMaturityShortLabel(sourceCard?.maturity ?? "working", state.lang)
+        : sourceCol?.title || "";
+    activeDragCard = { cleanId, caseId, branchId, sourceColId, sourceLabel };
     cardEl.setAttribute("data-dragging", "true");
     api.suppressHoverPeek?.(0);
     if (dragEv.dataTransfer) {
@@ -2255,6 +2535,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         // Ignore headless dataTransfer limits
       }
     }
+    syncDragVisualState(null);
   });
 
   viewportEl.addEventListener("dragover", (ev) => {
@@ -2262,20 +2543,31 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const dragEv = ev as DragEvent;
     const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
     const targetColId = colEl?.getAttribute("data-col-id") ?? "";
-    if (!colEl || !targetColId || targetColId === activeDragCard.sourceColId) return;
+    if (!colEl || !targetColId || targetColId === activeDragCard.sourceColId) {
+      syncDragVisualState(null);
+      return;
+    }
     const proj = ensureSliceProjection(api.getState());
     const col = proj.columns.find((c) => c.id === targetColId);
-    if (!col || (!col.dropMaturity && !col.dropKind)) return;
+    if (!col || (!col.dropMaturity && !col.dropKind)) {
+      syncDragVisualState(targetColId);
+      return;
+    }
     dragEv.preventDefault();
     if (dragEv.dataTransfer) dragEv.dataTransfer.dropEffect = "move";
-    clearAllDropTargets();
-    colEl.setAttribute("data-drop-target", "true");
+    syncDragVisualState(targetColId);
   });
 
   viewportEl.addEventListener("dragleave", (ev) => {
-    const colEl = (ev.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
-    if (colEl && !(ev as DragEvent).relatedTarget) {
+    const dragEv = ev as DragEvent;
+    const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
+    if (!colEl) return;
+    const rel = dragEv.relatedTarget as Node | null;
+    if (!rel || !colEl.contains?.(rel)) {
       colEl.removeAttribute("data-drop-target");
+      if (lastHoveredDropColId === colEl.getAttribute("data-col-id")) {
+        syncDragVisualState(null);
+      }
     }
   });
 
@@ -2284,21 +2576,31 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const dragEv = ev as DragEvent;
     const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
     const targetColId = colEl?.getAttribute("data-col-id") ?? "";
-    clearAllDropTargets();
-    if (!targetColId || targetColId === activeDragCard.sourceColId) return;
+    const moved = activeDragCard;
+    activeDragCard = null;
+    syncDragVisualState(null);
+    if (!targetColId || targetColId === moved.sourceColId) return;
     const proj = ensureSliceProjection(api.getState());
     const col = proj.columns.find((c) => c.id === targetColId);
     if (!col || (!col.dropMaturity && !col.dropKind)) return;
     dragEv.preventDefault();
-    const moved = activeDragCard;
-    activeDragCard = null;
-    void api.updateNodeField?.({
+    pendingDroppedNodeId = moved.cleanId;
+    const updatePromise = api.updateNodeField?.({
       caseId: moved.caseId,
       nodeId: moved.cleanId,
       branchId: moved.branchId,
       maturity: col.dropMaturity,
       kind: col.dropKind,
     });
+    if (updatePromise && typeof updatePromise.then === "function") {
+      void updatePromise.then((ok) => {
+        if (!ok && pendingDroppedNodeId === moved.cleanId) {
+          pendingDroppedNodeId = null;
+        }
+      });
+    } else {
+      pendingDroppedNodeId = null;
+    }
   });
 
   viewportEl.addEventListener("dragend", (ev) => {
@@ -2306,6 +2608,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     cardEl?.removeAttribute("data-dragging");
     clearAllDropTargets();
     activeDragCard = null;
+    syncDragVisualState(null);
     api.suppressHoverPeek?.(10);
   });
 
@@ -2726,10 +3029,29 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
     renderWindow();
     applyPendingFocusColumn();
+    if (event.graphChanged && pendingDroppedNodeId) {
+      const droppedId = pendingDroppedNodeId;
+      pendingDroppedNodeId = null;
+      const proj = ensureSliceProjection(api.getState());
+      const loc = proj.cardLocationById.get(droppedId);
+      if (loc) {
+        const card = proj.columns[loc.colIdx]?.cards[loc.rowIdx];
+        scrollLocationIntoView(loc.colIdx, loc.rowIdx);
+        triggerPulse(droppedId, card?.key);
+      }
+    }
   });
 
   renderWindow();
   applyPendingFocusColumn();
+  if (typeof requestAnimationFrame === "function") {
+    mountRafId = requestAnimationFrame(() => {
+      mountRafId = null;
+      if (!disposed) {
+        syncToolbarSliders();
+      }
+    });
+  }
 
   return {
     reveal(target) {
@@ -2867,9 +3189,20 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       disposed = true;
       pulsedNodeId = null;
       pulsedCardKey = null;
+      pendingDroppedNodeId = null;
+      activeDragCard = null;
+      lastHoveredDropColId = null;
       if (pulseTimer !== null) {
         clearTimeout(pulseTimer);
         pulseTimer = null;
+      }
+      if (tabTransitionTimer !== null) {
+        clearTimeout(tabTransitionTimer);
+        tabTransitionTimer = null;
+      }
+      if (mountRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(mountRafId);
+        mountRafId = null;
       }
       if (realDoc && typeof realDoc.removeEventListener === "function") {
         realDoc.removeEventListener("keydown", onDocKeyDown);

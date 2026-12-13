@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -30,6 +30,14 @@ import {
   syncOverviewGridLayoutAndSlotPlacements,
 } from "../overview/projectOverview.ts";
 import { useHudStore } from "./useHudStore.ts";
+
+const TIER_ORDER: readonly OverviewTierFilter[] = [
+  "all",
+  "case",
+  "principle",
+  "source",
+  "attention",
+];
 
 function resolveProjectModeLabel(rawProjMode: string): string {
   switch (rawProjMode) {
@@ -82,7 +90,24 @@ export function ProjectOverviewIsland({ container }: { container?: HTMLElement |
     (typeof document !== "undefined" ? document.getElementById("project-overview-drawer") : null);
 
   const gridRef = useRef<HTMLDivElement>(null);
+  const tierTabsRef = useRef<HTMLDivElement>(null);
   const singleRowHoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gridTransitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevTierFilterRef = useRef<OverviewTierFilter>(tierFilter);
+  const prevKpiFilterRef = useRef<OverviewKpiFilter>(kpiFilter);
+  const [gridTransition, setGridTransition] = useState<"from-right" | "from-left" | "fade" | null>(
+    null,
+  );
+
+  const syncTierTabSlider = useCallback(() => {
+    const tabsEl = tierTabsRef.current;
+    if (!tabsEl) return;
+    const activeBtn = tabsEl.querySelector<HTMLElement>(".proj-filter-tab.active");
+    if (!activeBtn || activeBtn.offsetWidth <= 0) return;
+    tabsEl.style.setProperty("--ov-tab-w", `${activeBtn.offsetWidth}px`);
+    tabsEl.style.setProperty("--ov-tab-x", `${activeBtn.offsetLeft}px`);
+    tabsEl.setAttribute("data-slider-ready", "true");
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -90,8 +115,39 @@ export function ProjectOverviewIsland({ container }: { container?: HTMLElement |
         clearTimeout(singleRowHoverLeaveTimerRef.current);
         singleRowHoverLeaveTimerRef.current = null;
       }
+      if (gridTransitionTimerRef.current) {
+        clearTimeout(gridTransitionTimerRef.current);
+        gridTransitionTimerRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    const prevTier = prevTierFilterRef.current;
+    const prevKpi = prevKpiFilterRef.current;
+    prevTierFilterRef.current = tierFilter;
+    prevKpiFilterRef.current = kpiFilter;
+    if (!openState.isOpen) return;
+
+    let nextTransition: "from-right" | "from-left" | "fade" | null = null;
+    if (tierFilter !== prevTier) {
+      const prevIdx = TIER_ORDER.indexOf(prevTier);
+      const nextIdx = TIER_ORDER.indexOf(tierFilter);
+      nextTransition = nextIdx >= prevIdx ? "from-right" : "from-left";
+    } else if (kpiFilter !== prevKpi) {
+      nextTransition = "fade";
+    }
+
+    if (!nextTransition) return;
+    setGridTransition(nextTransition);
+    if (gridTransitionTimerRef.current) {
+      clearTimeout(gridTransitionTimerRef.current);
+    }
+    gridTransitionTimerRef.current = setTimeout(() => {
+      gridTransitionTimerRef.current = null;
+      setGridTransition(null);
+    }, 210);
+  }, [tierFilter, kpiFilter, openState.isOpen]);
 
   const derived = useMemo(() => {
     if (!snap) return null;
@@ -303,16 +359,20 @@ export function ProjectOverviewIsland({ container }: { container?: HTMLElement |
   }, [snap, lang, canvasScope, tierFilter, kpiFilter, searchQuery, revision]);
 
   useLayoutEffect(() => {
+    syncTierTabSlider();
     if (!targetEl || !derived) return;
     syncOverviewGridLayoutAndSlotPlacements(targetEl);
     const gridEl = gridRef.current;
-    if (!gridEl || typeof ResizeObserver === "undefined") return;
+    const tabsEl = tierTabsRef.current;
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
       syncOverviewGridLayoutAndSlotPlacements(targetEl);
+      syncTierTabSlider();
     });
-    ro.observe(gridEl);
+    if (gridEl) ro.observe(gridEl);
+    if (tabsEl) ro.observe(tabsEl);
     return () => ro.disconnect();
-  }, [targetEl, derived, openState.isOpen]);
+  }, [targetEl, derived, openState.isOpen, tierFilter, lang, syncTierTabSlider]);
 
   if (!targetEl || !snap || !derived) return null;
 
@@ -630,7 +690,8 @@ export function ProjectOverviewIsland({ container }: { container?: HTMLElement |
       ) : null}
 
       <div className="proj-overview-controls">
-        <div className="proj-filter-tabs" role="tablist">
+        <div className="proj-filter-tabs" ref={tierTabsRef} role="tablist">
+          <span className="proj-filter-tab-slider" aria-hidden="true" />
           {tierTabs
             .filter((tab) => tab.show)
             .map((tab) => (
@@ -715,6 +776,7 @@ export function ProjectOverviewIsland({ container }: { container?: HTMLElement |
       <div
         ref={gridRef}
         className="proj-doc-grid"
+        data-grid-transition={gridTransition ?? undefined}
         onScroll={() => syncOverviewGridLayoutAndSlotPlacements(targetEl)}
       >
         {derived.cards.length === 0 ? (

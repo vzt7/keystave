@@ -6,6 +6,7 @@ import {
   extractEntityNameFromToken,
   renderEntityAvatarDataUri,
 } from "../../entityAvatar.ts";
+import { resolveNodeKindLabel } from "../../modeCatalog.ts";
 import {
   type CanvasNodeDecoratorResult,
   type CanvasRelationKind,
@@ -741,7 +742,40 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
         showToast(error, "WARN");
         return false;
       }
-      showToast(t("inspector.savedToast").replace("{id}", `#${cleanId}`), "SAVED");
+      const lang = wb.currentLang === "en" ? "en" : "zh";
+      const activeProj =
+        snap.projects?.find((p) => p.project_id === snap.active_project_id) ?? snap.projects?.[0];
+      const modeSchemaOrId = snap.active_mode_schema ?? activeProj?.mode ?? null;
+      if (nextKind !== target.kind) {
+        const kindLabel = resolveNodeKindLabel(nextKind, modeSchemaOrId, lang);
+        showToast(
+          lang === "zh"
+            ? `已将 #${cleanId} 类型改为「${kindLabel}」`
+            : `Changed #${cleanId} type to ${kindLabel}`,
+          "SAVED",
+        );
+      } else if (nextMaturity !== (target.maturity ?? "working")) {
+        const matLabel =
+          nextMaturity === "draft"
+            ? lang === "zh"
+              ? "草案"
+              : "Draft"
+            : nextMaturity === "settled"
+              ? lang === "zh"
+                ? "已定稿"
+                : "Settled"
+              : lang === "zh"
+                ? "推演中"
+                : "Working";
+        showToast(
+          lang === "zh"
+            ? `已将 #${cleanId} 成熟度更新为「${matLabel}」`
+            : `Marked #${cleanId} as ${matLabel}`,
+          "SAVED",
+        );
+      } else {
+        showToast(t("inspector.savedToast").replace("{id}", `#${cleanId}`), "SAVED");
+      }
       return true;
     },
     discussNodesWithAgent: (nodeIds) => {

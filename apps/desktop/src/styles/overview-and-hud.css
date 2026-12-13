@@ -242,6 +242,7 @@
     flex-shrink: 0;
   }
   .proj-filter-tabs {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -256,7 +257,31 @@
   .proj-filter-tabs::-webkit-scrollbar {
     display: none;
   }
+  .proj-filter-tab-slider {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 0;
+    width: var(--ov-tab-w, 0px);
+    transform: translate3d(var(--ov-tab-x, 2px), 0, 0);
+    border-radius: 5px;
+    background: #181820;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+    transition:
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.16s ease;
+  }
+  .proj-filter-tabs[data-slider-ready="true"] .proj-filter-tab-slider {
+    opacity: 1;
+  }
   .proj-filter-tab {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -271,16 +296,21 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    transition: color 0.16s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .proj-filter-tab:active {
+    transform: scale(0.97);
   }
   .proj-filter-tab:hover {
     color: var(--text-primary);
   }
   .proj-filter-tab.active {
-    background: #181820;
-    border-color: rgba(255, 255, 255, 0.12);
     color: #faf9f5;
     font-weight: 600;
+  }
+  .proj-filter-tabs:not([data-slider-ready="true"]) .proj-filter-tab.active {
+    background: #181820;
+    border-color: rgba(255, 255, 255, 0.12);
   }
   .proj-filter-tab-count {
     font-family: var(--font-mono);
@@ -424,6 +454,52 @@
     overflow-x: hidden;
     overscroll-behavior: contain;
     transition: padding-bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes projGridFromRight {
+    from {
+      opacity: 0.45;
+      transform: translate3d(8px, 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  @keyframes projGridFromLeft {
+    from {
+      opacity: 0.45;
+      transform: translate3d(-8px, 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  @keyframes projGridFade {
+    from {
+      opacity: 0.55;
+      transform: translate3d(0, 3px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  .proj-doc-grid[data-grid-transition="from-right"] {
+    animation: projGridFromRight 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .proj-doc-grid[data-grid-transition="from-left"] {
+    animation: projGridFromLeft 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .proj-doc-grid[data-grid-transition="fade"] {
+    animation: projGridFade 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #project-overview-drawer .proj-filter-tab-slider,
+    #project-overview-drawer .proj-doc-grid {
+      animation: none !important;
+      transition: none !important;
+    }
   }
   .proj-doc-grid[data-single-row="true"][data-single-row-hover="true"],
   .proj-doc-grid[data-single-row="true"]:has(.proj-doc-card-slot:hover) {

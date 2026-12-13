@@ -49,6 +49,7 @@
 }
 
 .ks-board-group-seg {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -59,7 +60,33 @@
   flex: 0 0 auto;
 }
 
+.ks-board-seg-slider {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  width: var(--board-seg-w, 0px);
+  transform: translate3d(var(--board-seg-x, 2px), 0, 0);
+  border-radius: 5px;
+  background: #181820;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease;
+}
+
+.ks-board-group-seg[data-slider-ready="true"] .ks-board-seg-slider {
+  opacity: 1;
+}
+
 .ks-board-seg-btn {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -74,7 +101,11 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: color 0.16s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ks-board-seg-btn:active {
+  transform: scale(0.97);
 }
 
 .ks-board-seg-btn:hover {
@@ -82,20 +113,50 @@
 }
 
 .ks-board-seg-btn.active {
-  background: #181820;
-  border-color: rgba(255, 255, 255, 0.12);
   color: #faf9f5;
   font-weight: 600;
 }
 
+.ks-board-group-seg:not([data-slider-ready="true"]) .ks-board-seg-btn.active {
+  background: #181820;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
 .ks-board-filter-chips {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
 }
 
+.ks-board-filter-slider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--board-filter-w, 0px);
+  transform: translate3d(var(--board-filter-x, 0px), 0, 0);
+  border-radius: 6px;
+  background: #181820;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.14s ease;
+}
+
+.ks-board-filter-chips[data-slider-ready="true"] .ks-board-filter-slider {
+  opacity: 1;
+}
+
 .ks-board-filter-chip {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -113,16 +174,19 @@
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
 }
 
-.ks-board-filter-chip:hover {
+.ks-board-filter-chip:hover:not(.active) {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.08);
   color: #faf9f5;
 }
 
 .ks-board-filter-chip.active {
+  color: #faf9f5;
+}
+
+.ks-board-filter-chips:not([data-slider-ready="true"]) .ks-board-filter-chip.active {
   background: #181820;
   border-color: rgba(255, 255, 255, 0.16);
-  color: #faf9f5;
 }
 
 .ks-board-filter-chip.is-zero:not(.active) {
@@ -330,6 +394,60 @@
   min-width: 100%;
 }
 
+@keyframes ksBoardSlideFromRight {
+  from {
+    opacity: 0.42;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ksBoardSlideFromLeft {
+  from {
+    opacity: 0.42;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ksBoardFadeIn {
+  from {
+    opacity: 0.56;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ksBoardBannerIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ks-board-track[data-tab-transition="from-right"] {
+  animation: ksBoardSlideFromRight 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ks-board-track[data-tab-transition="from-left"] {
+  animation: ksBoardSlideFromLeft 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ks-board-track[data-tab-transition="fade"] {
+  animation: ksBoardFadeIn 0.15s ease both;
+}
+
 .ks-board-empty {
   position: absolute;
   inset: 0;
@@ -416,9 +534,59 @@
   opacity: 0.34;
 }
 
+.ks-board-col[data-drop-state="eligible"] {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.ks-board-col[data-drop-state="disabled"] {
+  opacity: 0.42;
+}
+
 .ks-board-col[data-drop-target="true"] {
-  border-color: rgba(250, 249, 245, 0.42);
+  border-color: rgba(250, 249, 245, 0.52);
   border-style: dashed;
+  background: color-mix(in srgb, var(--ks-board-card-raised, #1c1b19) 84%, transparent);
+}
+
+.ks-board-col-drop-banner {
+  margin: 8px 8px 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ks-board-ink-body, #d4d2ca);
+  font-family: var(--font-sans, sans-serif);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  animation: ksBoardBannerIn 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ks-board-col[data-drop-target="true"] .ks-board-col-drop-banner {
+  border-color: rgba(250, 249, 245, 0.46);
+  background: rgba(250, 249, 245, 0.08);
+  color: #faf9f5;
+  font-weight: 600;
+}
+
+.ks-board-col-drop-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: #38bdf8;
+}
+
+.ks-board-col-drop-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ks-board-col[data-selectable="false"] .ks-board-card,
@@ -592,6 +760,35 @@
 
 .ks-board-card:not([data-branch-id="main"]) {
   border-style: dashed;
+}
+
+.ks-board-card[data-draggable="true"] {
+  cursor: grab;
+}
+
+.ks-board-card[data-draggable="true"]:active,
+.ks-board-card[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.ks-board-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 14px;
+  flex: 0 0 11px;
+  color: var(--ks-board-ink-faint, #6c6a64);
+  opacity: 0.36;
+  cursor: grab;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+
+.ks-board-card:hover .ks-board-drag-grip,
+.ks-board-card[data-hovered="true"] .ks-board-drag-grip,
+.ks-board-card:focus-within .ks-board-drag-grip {
+  opacity: 0.9;
+  color: var(--ks-board-ink-primary, #faf9f5);
 }
 
 .ks-board-card[data-dragging="true"] {
@@ -1016,4 +1213,69 @@
 .ks-board-sel-btn.ghost:hover {
   background: rgba(255, 255, 255, 0.06);
   color: #faf9f5;
+}
+
+/* ── 6. Floating Drag Guide Pill ── */
+.ks-board-drag-guide {
+  position: absolute;
+  left: 50%;
+  bottom: 50px;
+  transform: translate3d(-50%, 0, 0);
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--surface-popover, #121218);
+  border: 1px solid var(--border-popover, rgba(255, 255, 255, 0.16));
+  box-shadow: var(--shadow-popover, 0 18px 44px rgba(0, 0, 0, 0.78));
+  color: #e4e3dc;
+  font-family: var(--font-sans, sans-serif);
+  font-size: 12px;
+  font-weight: 500;
+  pointer-events: none;
+  animation: ksBoardBannerIn 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: bottom 0.2s var(--ease-spring), border-color 0.14s ease, color 0.14s ease;
+}
+
+.ks-graph-pane[data-bottom-dock-open="true"] .ks-board-drag-guide {
+  bottom: 118px;
+}
+
+.ks-board-drag-guide[data-guide-tone="ready"] {
+  border-color: rgba(250, 249, 245, 0.34);
+  color: #faf9f5;
+}
+
+.ks-board-drag-guide[data-guide-tone="blocked"] {
+  border-color: rgba(245, 158, 11, 0.36);
+  color: #fde68a;
+}
+
+.ks-board-drag-guide-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: #a1a1aa;
+}
+
+.ks-board-drag-guide-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #ks-graph-pane .ks-board-seg-slider,
+  #ks-graph-pane .ks-board-filter-slider,
+  #ks-graph-pane .ks-board-track,
+  #ks-graph-pane .ks-board-col-drop-banner,
+  #ks-graph-pane .ks-board-drag-guide {
+    animation: none !important;
+    transition: none !important;
+  }
 }

@@ -1309,6 +1309,9 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
   try {
     const rootEl = hostEl.querySelector(".ks-board-root") as HTMLElement;
     const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
+    const trackEl = hostEl.querySelector(".ks-board-track") as HTMLElement;
+    assert.ok(hostEl.querySelector(".ks-board-seg-slider"));
+    assert.ok(hostEl.querySelector(".ks-board-filter-slider"));
 
     // 1. Causal spotlight on hovering #n1 marks #f1 (falsifies), #d1 (downstream), and dims #f2
     const n1Card = viewport.querySelector('.ks-board-card[data-node-id="n1"]') as HTMLElement;
@@ -1362,6 +1365,12 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     (hostEl.querySelector('[data-board-group="triage"]') as HTMLElement).dispatchEvent(
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
+    assert.equal(trackEl.getAttribute("data-tab-transition"), "from-right");
+    assert.equal(
+      (viewport.querySelector('.ks-board-card[data-node-id="f1"] .ks-board-drag-grip') as HTMLElement).hidden,
+      true,
+      "Cards in non-DnD triage view should hide the drag grip",
+    );
     const triageColIds = Array.from(viewport.querySelectorAll<HTMLElement>(".ks-board-col")).map(
       (c) => c.getAttribute("data-col-id"),
     );
@@ -1379,6 +1388,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     (hostEl.querySelector('[data-board-filter="stale"]') as HTMLElement).dispatchEvent(
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
+    assert.equal(trackEl.getAttribute("data-tab-transition"), "fade");
     assert.equal(viewport.querySelectorAll(".ks-board-card").length, 1);
 
     const searchInput = hostEl.querySelector(".ks-board-search-input") as HTMLInputElement;
@@ -1391,23 +1401,53 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     );
     assert.equal(emptyBox.hidden, true);
 
-    // 5. Maturity lanes & safe drag-and-drop (active card draggable, stale/falsified non-draggable)
+    // 5. Maturity lanes & safe drag-and-drop (active card draggable + explicit grip/banners/guide, stale/falsified non-draggable)
     (hostEl.querySelector('[data-board-group="maturity"]') as HTMLElement).dispatchEvent(
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
+    assert.equal(trackEl.getAttribute("data-tab-transition"), "from-right");
     const workingCard = viewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
     const staleCardInMaturity = viewport.querySelector('.ks-board-card[data-node-id="d1"]') as HTMLElement;
     assert.equal(workingCard.getAttribute("data-draggable"), "true");
     assert.equal(staleCardInMaturity.getAttribute("data-draggable"), "false");
+    assert.equal((workingCard.querySelector(".ks-board-drag-grip") as HTMLElement).hidden, false);
+    assert.equal((staleCardInMaturity.querySelector(".ks-board-drag-grip") as HTMLElement).hidden, true);
 
+    const workingCol = viewport.querySelector('.ks-board-col[data-col-id="maturity:working"]') as HTMLElement;
     const settledCol = viewport.querySelector('.ks-board-col[data-col-id="maturity:settled"]') as HTMLElement;
+    const falsifiedCol = viewport.querySelector('.ks-board-col[data-col-id="maturity:falsified"]') as HTMLElement;
+    const dragGuideEl = hostEl.querySelector(".ks-board-drag-guide") as HTMLElement;
+    assert.equal(dragGuideEl.hidden, true);
+
     workingCard.dispatchEvent(new (win as any).Event("dragstart", { bubbles: true }));
+    assert.equal(rootEl.getAttribute("data-board-dragging"), "true");
+    assert.equal(dragGuideEl.hidden, false);
+    assert.equal(workingCol.getAttribute("data-drop-state"), "source");
+    assert.equal(settledCol.getAttribute("data-drop-state"), "eligible");
+    assert.equal((settledCol.querySelector(".ks-board-col-drop-banner") as HTMLElement).hidden, false);
+    assert.equal(falsifiedCol.getAttribute("data-drop-state"), "disabled");
+
+    falsifiedCol.dispatchEvent(new (win as any).Event("dragover", { bubbles: true, cancelable: true }));
+    assert.equal(dragGuideEl.getAttribute("data-guide-tone"), "blocked");
+    assert.ok(dragGuideEl.textContent?.includes("证伪"));
+
     settledCol.dispatchEvent(new (win as any).Event("dragover", { bubbles: true, cancelable: true }));
     assert.equal(settledCol.getAttribute("data-drop-target"), "true");
+    assert.equal(dragGuideEl.getAttribute("data-guide-tone"), "ready");
+    assert.ok(settledCol.querySelector(".ks-board-col-drop-banner")?.textContent?.includes("已定稿"));
+
     settledCol.dispatchEvent(new (win as any).Event("drop", { bubbles: true, cancelable: true }));
     assert.equal(fieldUpdates.length, 1);
     assert.equal(fieldUpdates[0].nodeId, "f1");
     assert.equal(fieldUpdates[0].maturity, "settled");
+    assert.equal(dragGuideEl.hidden, true);
+    assert.equal(rootEl.getAttribute("data-board-dragging"), null);
+
+    // Switch left to `flow` -> directional reverse transition (`from-left`)
+    (hostEl.querySelector('[data-board-group="flow"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    assert.equal(trackEl.getAttribute("data-tab-transition"), "from-left");
 
     // 6. Density toggle & sort cycle
     (hostEl.querySelector('[data-board-action="toggle-density"]') as HTMLElement).dispatchEvent(

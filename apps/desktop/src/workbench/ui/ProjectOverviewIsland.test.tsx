@@ -274,8 +274,12 @@ test("ProjectOverviewIsland supports KPI/tier/search filtering, clickable previe
   fireEvent.click(staleKpi);
   expect(drawerEl.querySelectorAll(".proj-doc-card").length).toBe(3);
 
-  // 2. Tier filter tab (`source`) + live search (`supplier`)
+  // 2. Tier filter tab slider + directional grid transition + tier (`source`) + live search (`supplier`)
+  expect(drawerEl.querySelector(".proj-filter-tabs .proj-filter-tab-slider")).not.toBeNull();
   fireEvent.click(drawerEl.querySelector<HTMLElement>('[data-overview-tier="source"]')!);
+  expect(drawerEl.querySelector(".proj-doc-grid")?.getAttribute("data-grid-transition")).toBe(
+    "from-right",
+  );
   expect(
     Array.from(drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card")).map(
       (el) => el.dataset.relPath,
@@ -283,6 +287,9 @@ test("ProjectOverviewIsland supports KPI/tier/search filtering, clickable previe
   ).toEqual(["sources/notes.md"]);
 
   fireEvent.click(drawerEl.querySelector<HTMLElement>('[data-overview-tier="all"]')!);
+  expect(drawerEl.querySelector(".proj-doc-grid")?.getAttribute("data-grid-transition")).toBe(
+    "from-left",
+  );
   const searchInput = drawerEl.querySelector<HTMLInputElement>(".proj-overview-search-input")!;
   fireEvent.change(searchInput, { target: { value: "single critical supplier" } });
   expect(

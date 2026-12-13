@@ -480,16 +480,43 @@ test("context menu highlights right-clicked target row and outside clicks only c
     fireEvent.click(el, { button: 0, bubbles: true, cancelable: true });
   };
 
-  // 1. Right-click highlights only the targeted row across doc -> doc -> tier -> subdir -> blank -> close
-  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  const dispatchFullRightClick = (el: Element, clientX = 120, clientY = 160) => {
+    fireEvent.pointerDown(el, { button: 2, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.mouseDown(el, { button: 2, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.contextMenu(el, { button: 2, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.pointerUp(el, { button: 2, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.mouseUp(el, { button: 2, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent(el, new MouseEvent("auxclick", { button: 2, clientX, clientY, bubbles: true, cancelable: true }));
+  };
+
+  const dispatchCtrlClickContextMenu = (el: Element, clientX = 120, clientY = 160) => {
+    fireEvent.pointerDown(el, { button: 0, ctrlKey: true, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.mouseDown(el, { button: 0, ctrlKey: true, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.contextMenu(el, { button: 0, ctrlKey: true, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.pointerUp(el, { button: 0, ctrlKey: true, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.mouseUp(el, { button: 0, ctrlKey: true, clientX, clientY, bubbles: true, cancelable: true });
+    fireEvent.click(el, { button: 0, ctrlKey: true, clientX, clientY, bubbles: true, cancelable: true });
+  };
+
+  // 1. Full macOS right-click (including trailing pointerup/mouseup/auxclick) keeps menu open & highlights target
+  dispatchFullRightClick(alphaRow, 120, 160);
+  expect(isTreeContextMenuOpen()).toBe(true);
   expect(alphaRow.classList.contains("is-context-target")).toBe(true);
   expect(alphaRow.getAttribute("data-context-target")).toBe("true");
   expect(betaRow.classList.contains("is-context-target")).toBe(false);
 
-  // Right-clicking another row directly moves both the menu and `.is-context-target` highlight
-  fireEvent.pointerDown(betaRow, { button: 2, bubbles: true, cancelable: true });
-  fireEvent.mouseDown(betaRow, { button: 2, bubbles: true, cancelable: true });
-  fireEvent.contextMenu(betaRow, { clientX: 120, clientY: 180 });
+  // Switching directly to another row via full right-click (and Ctrl+Click) keeps menu open & moves highlight
+  dispatchFullRightClick(betaRow, 120, 180);
+  expect(isTreeContextMenuOpen()).toBe(true);
+  expect(alphaRow.classList.contains("is-context-target")).toBe(false);
+  expect(betaRow.classList.contains("is-context-target")).toBe(true);
+
+  dispatchCtrlClickContextMenu(alphaRow, 120, 160);
+  expect(isTreeContextMenuOpen()).toBe(true);
+  expect(alphaRow.classList.contains("is-context-target")).toBe(true);
+  expect(betaRow.classList.contains("is-context-target")).toBe(false);
+
+  dispatchFullRightClick(betaRow, 120, 180);
   expect(isTreeContextMenuOpen()).toBe(true);
   expect(alphaRow.classList.contains("is-context-target")).toBe(false);
   expect(betaRow.classList.contains("is-context-target")).toBe(true);

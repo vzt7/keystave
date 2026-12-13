@@ -118,6 +118,11 @@ export function wireOutsideClickDismissal(): void {
     ev.stopImmediatePropagation();
   };
 
+  const isContextMenuTriggerButton = (ev: Event): boolean => {
+    const me = ev as MouseEvent;
+    return me.button === 2 || (me.button === 0 && Boolean(me.ctrlKey) && !me.metaKey && !me.altKey);
+  };
+
   // Capture-phase on window ensures an outside click when `#ks-tree-context-menu` is open
   // ONLY dismisses the menu and consumes the full click gesture without triggering underlying
   // rows, buttons, filters, drags, or drawer/dock dismissals.
@@ -125,7 +130,7 @@ export function wireOutsideClickDismissal(): void {
     "pointerdown",
     (ev) => {
       if (isOutsideOpenTreeContextMenu(ev)) {
-        if ((ev as PointerEvent).button === 2) return;
+        if (isContextMenuTriggerButton(ev)) return;
         closeTreeContextMenu();
         treeCtxSwallowPhase = "pointerdown";
         treeCtxSwallowOrigin = resolveEventElement(ev);
@@ -143,7 +148,7 @@ export function wireOutsideClickDismissal(): void {
   captureHost.addEventListener(
     "mousedown",
     (ev) => {
-      if (treeCtxSwallowPhase === "pointerdown" && (ev as MouseEvent).button !== 2) {
+      if (treeCtxSwallowPhase === "pointerdown" && !isContextMenuTriggerButton(ev)) {
         treeCtxSwallowPhase = "mousedown";
         scheduleTreeCtxSwallowClear(500);
         consumeEvent(ev, true);
@@ -151,7 +156,7 @@ export function wireOutsideClickDismissal(): void {
       }
       if (isOutsideOpenTreeContextMenu(ev)) {
         closeTreeContextMenu();
-        if ((ev as MouseEvent).button === 2) {
+        if (isContextMenuTriggerButton(ev)) {
           clearTreeCtxSwallow();
           consumeEvent(ev, false);
           return;
@@ -174,7 +179,7 @@ export function wireOutsideClickDismissal(): void {
     (ev) => {
       if (
         (treeCtxSwallowPhase === "pointerdown" || treeCtxSwallowPhase === "mousedown") &&
-        (ev as PointerEvent).button !== 2
+        !isContextMenuTriggerButton(ev)
       ) {
         consumeEvent(ev, false);
       }
@@ -187,7 +192,7 @@ export function wireOutsideClickDismissal(): void {
     (ev) => {
       if (
         (treeCtxSwallowPhase === "pointerdown" || treeCtxSwallowPhase === "mousedown") &&
-        (ev as MouseEvent).button !== 2
+        !isContextMenuTriggerButton(ev)
       ) {
         treeCtxSwallowPhase = "mouseup";
         scheduleTreeCtxSwallowClear(0);
@@ -197,23 +202,43 @@ export function wireOutsideClickDismissal(): void {
     true,
   );
 
-  const handleConsumedClick = (ev: Event): void => {
-    if (isOutsideOpenTreeContextMenu(ev)) {
-      closeTreeContextMenu();
-      clearTreeCtxSwallow();
-      consumeEvent(ev, true);
-      return;
-    }
-    if (treeCtxSwallowPhase !== "idle") {
-      const origin = treeCtxSwallowOrigin;
-      clearTreeCtxSwallow();
-      if (isRelatedClickTarget(ev, origin)) {
+  captureHost.addEventListener(
+    "click",
+    (ev) => {
+      if (isContextMenuTriggerButton(ev)) return;
+      if (isOutsideOpenTreeContextMenu(ev)) {
+        closeTreeContextMenu();
+        clearTreeCtxSwallow();
         consumeEvent(ev, true);
+        return;
       }
-    }
-  };
-  captureHost.addEventListener("click", handleConsumedClick, true);
-  captureHost.addEventListener("auxclick", handleConsumedClick, true);
+      if (treeCtxSwallowPhase !== "idle") {
+        const origin = treeCtxSwallowOrigin;
+        clearTreeCtxSwallow();
+        if (isRelatedClickTarget(ev, origin)) {
+          consumeEvent(ev, true);
+        }
+      }
+    },
+    true,
+  );
+
+  captureHost.addEventListener(
+    "auxclick",
+    (ev) => {
+      // Right-click release fires `auxclick(button: 2)` on macOS/Chromium/WebKit right after
+      // `contextmenu` opens `#ks-tree-context-menu`; never close the menu on it.
+      if (isContextMenuTriggerButton(ev)) return;
+      if (treeCtxSwallowPhase !== "idle") {
+        const origin = treeCtxSwallowOrigin;
+        clearTreeCtxSwallow();
+        if (isRelatedClickTarget(ev, origin)) {
+          consumeEvent(ev, true);
+        }
+      }
+    },
+    true,
+  );
 
   captureHost.addEventListener("contextmenu", clearTreeCtxSwallow, true);
   if (typeof window !== "undefined") {

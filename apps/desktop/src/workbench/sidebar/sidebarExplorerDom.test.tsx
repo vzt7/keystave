@@ -460,6 +460,98 @@ test("clicking anywhere inside the docs tab or stopPropagation handles dismisses
   expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
 });
 
+test("context menu highlights right-clicked target row and outside clicks only close the menu without triggering underlying actions", async () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  wireOutsideClickDismissal();
+  render(<SidebarDocsIsland />);
+
+  const listEl = document.getElementById("vault-file-list")!;
+  const alphaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/alpha.md"]')!;
+  const betaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/beta.md"]')!;
+  const casesFolderRow = listEl.querySelector<HTMLElement>('.tree-folder-row[data-folder-tier="cases"]')!;
+  const researchSubdirRow = listEl.querySelector<HTMLElement>('.tree-subfolder-row[data-source-subdir="research"]')!;
+  const casesPill = document.querySelector<HTMLButtonElement>('.tree-scope-pill[data-folder-filter="cases"]')!;
+
+  const dispatchFullClick = (el: Element) => {
+    fireEvent.pointerDown(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.mouseDown(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.pointerUp(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.mouseUp(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.click(el, { button: 0, bubbles: true, cancelable: true });
+  };
+
+  // 1. Right-click highlights only the targeted row across doc -> doc -> tier -> subdir -> blank -> close
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  expect(alphaRow.classList.contains("is-context-target")).toBe(true);
+  expect(alphaRow.getAttribute("data-context-target")).toBe("true");
+  expect(betaRow.classList.contains("is-context-target")).toBe(false);
+
+  // Right-clicking another row directly moves both the menu and `.is-context-target` highlight
+  fireEvent.pointerDown(betaRow, { button: 2, bubbles: true, cancelable: true });
+  fireEvent.mouseDown(betaRow, { button: 2, bubbles: true, cancelable: true });
+  fireEvent.contextMenu(betaRow, { clientX: 120, clientY: 180 });
+  expect(isTreeContextMenuOpen()).toBe(true);
+  expect(alphaRow.classList.contains("is-context-target")).toBe(false);
+  expect(betaRow.classList.contains("is-context-target")).toBe(true);
+
+  fireEvent.contextMenu(casesFolderRow, { clientX: 120, clientY: 200 });
+  expect(betaRow.classList.contains("is-context-target")).toBe(false);
+  expect(casesFolderRow.classList.contains("is-context-target")).toBe(true);
+
+  fireEvent.contextMenu(researchSubdirRow, { clientX: 120, clientY: 220 });
+  expect(casesFolderRow.classList.contains("is-context-target")).toBe(false);
+  expect(researchSubdirRow.classList.contains("is-context-target")).toBe(true);
+
+  fireEvent.contextMenu(listEl, { clientX: 120, clientY: 260 });
+  expect(listEl.querySelectorAll(".is-context-target").length).toBe(0);
+  expect(isTreeContextMenuOpen()).toBe(true);
+
+  act(() => {
+    closeTreeContextMenu();
+  });
+  expect(listEl.querySelectorAll(".is-context-target").length).toBe(0);
+
+  // 2. First outside click on another document row closes the menu WITHOUT opening `beta.md`
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  expect(alphaRow.classList.contains("is-context-target")).toBe(true);
+
+  dispatchFullClick(betaRow);
+  expect(isTreeContextMenuOpen()).toBe(false);
+  expect(alphaRow.classList.contains("is-context-target")).toBe(false);
+  expect(betaRow.classList.contains("active")).toBe(false);
+  expect(calls.some((c) => c.command === "open_markdown_file" && c.payload.rel_path === "sources/beta.md")).toBe(false);
+
+  // Second click now that the menu is closed opens `beta.md` normally
+  dispatchFullClick(betaRow);
+  expect(betaRow.classList.contains("active")).toBe(true);
+  await waitFor(() =>
+    expect(calls.some((c) => c.command === "open_markdown_file" && c.payload.rel_path === "sources/beta.md")).toBe(true),
+  );
+
+  // 3. First outside click on a tier folder or filter pill closes the menu WITHOUT toggling them
+  const initialCollapsed = casesFolderRow.getAttribute("data-folder-collapsed");
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  dispatchFullClick(casesFolderRow);
+  expect(isTreeContextMenuOpen()).toBe(false);
+  expect(casesFolderRow.getAttribute("data-folder-collapsed")).toBe(initialCollapsed);
+
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  dispatchFullClick(casesPill);
+  expect(isTreeContextMenuOpen()).toBe(false);
+  expect(casesPill.classList.contains("active")).toBe(false);
+
+  // 4. Clicking an item INSIDE `#ks-tree-context-menu` still executes its action and clears highlight
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  const ctxExtractBtn = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("#ks-tree-context-menu .ks-tree-ctx-item"),
+  ).find((btn) => btn.textContent?.includes("AI 提炼"))!;
+  expect(ctxExtractBtn).toBeDefined();
+  dispatchFullClick(ctxExtractBtn);
+  expect(isTreeContextMenuOpen()).toBe(false);
+  expect(alphaRow.classList.contains("is-context-target")).toBe(false);
+  expect(isSourceExtractConfirmPopoverOpen()).toBe(true);
+});
+
 test("bindSidebarExternalFileDrop ignores empty-path drag events and only highlights real OS file drops", async () => {
   applySnap(makeSampleSnap("sources/alpha.md"));
   document.body.innerHTML = `

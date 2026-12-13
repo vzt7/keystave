@@ -21,11 +21,18 @@ export interface TreeContextMenuDivider {
 
 export type TreeContextMenuEntry = TreeContextMenuActionItem | TreeContextMenuDivider;
 
+export type TreeContextMenuTarget =
+  | { kind: "tier"; tier: "cases" | "principles" | "sources" }
+  | { kind: "subdir"; subDir: string }
+  | { kind: "doc"; relPath: string }
+  | { kind: "blank" };
+
 export interface TreeContextMenuState {
   open: boolean;
   clientX: number;
   clientY: number;
   entries: TreeContextMenuEntry[];
+  target: TreeContextMenuTarget | null;
 }
 
 export interface SidebarUiState {
@@ -41,6 +48,7 @@ const CLOSED_CONTEXT_MENU: TreeContextMenuState = {
   clientX: 0,
   clientY: 0,
   entries: [],
+  target: null,
 };
 
 function initialSidebarUiState(): SidebarUiState {
@@ -76,6 +84,7 @@ export function openTreeContextMenuState(
   clientX: number,
   clientY: number,
   entries: TreeContextMenuEntry[],
+  target: TreeContextMenuTarget | null = null,
 ): void {
   if (entries.length === 0) return;
   sidebarStore.setState({
@@ -84,6 +93,7 @@ export function openTreeContextMenuState(
       clientX,
       clientY,
       entries,
+      target,
     },
   });
 }

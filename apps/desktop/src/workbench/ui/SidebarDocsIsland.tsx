@@ -396,6 +396,8 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
   const hudLang = useHudStore((s) => s.lang);
   useStore(sidebarStore, (s) => s.docsRev);
   const optimisticActiveFilePath = useStore(sidebarStore, (s) => s.optimisticActiveFilePath);
+  const contextMenu = useStore(sidebarStore, (s) => s.contextMenu);
+  const ctxTarget = contextMenu.open ? contextMenu.target : null;
   const extractPop = useStore(drawerStore, (s) => s.sourceExtractPopover);
   const isBatchExtractOpen = Boolean(extractPop.isOpen && extractPop.mode === "batch");
   const openSingleExtractPath =
@@ -674,12 +676,15 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                   }
                   if (row.kind === "tier-header") {
                     const isTierBatchOpen = row.tier === "sources" && isBatchExtractOpen;
+                    const isContextTarget =
+                      ctxTarget?.kind === "tier" && ctxTarget.tier === row.tier;
                     return (
                       <li
                         key={row.key}
-                        className={`tree-group-header tree-folder-row ${row.tierClass}${isTierBatchOpen ? " is-extract-open" : ""}`}
+                        className={`tree-group-header tree-folder-row ${row.tierClass}${isTierBatchOpen ? " is-extract-open" : ""}${isContextTarget ? " is-context-target" : ""}`}
                         data-folder-tier={row.tier}
                         data-folder-collapsed={row.collapsed ? "true" : "false"}
+                        data-context-target={isContextTarget ? "true" : undefined}
                         onClick={(ev) => {
                           if ((ev.target as HTMLElement | null)?.closest("[data-tree-quick]")) {
                             return;
@@ -772,16 +777,19 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                     );
                   }
                   if (row.kind === "subfolder") {
+                    const isContextTarget =
+                      ctxTarget?.kind === "subdir" && ctxTarget.subDir === row.subDir;
                     return (
                       <li
                         key={row.key}
-                        className="tree-subfolder-row"
+                        className={`tree-subfolder-row${isContextTarget ? " is-context-target" : ""}`}
                         style={{ paddingLeft: `${row.indentPx}px` }}
                         data-source-subdir={row.subDir}
                         data-rel-dir={row.relDir}
                         data-folder-name={row.name}
                         data-file-count={row.fileCount}
                         data-folder-collapsed={row.expanded ? "false" : "true"}
+                        data-context-target={isContextTarget ? "true" : undefined}
                         onClick={(ev) => {
                           if ((ev.target as HTMLElement | null)?.closest("[data-tree-quick]")) {
                             return;
@@ -868,11 +876,13 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                           : "CASE";
 
                   const isExtractOpen = row.isSource && openSingleExtractPath === f.rel_path;
+                  const isContextTarget =
+                    ctxTarget?.kind === "doc" && ctxTarget.relPath === f.rel_path;
 
                   return (
                     <li
                       key={row.key}
-                      className={`tree-item kind-${f.kind}${row.isActive ? " active" : ""}${isExtractOpen ? " is-extract-open" : ""}`}
+                      className={`tree-item kind-${f.kind}${row.isActive ? " active" : ""}${isExtractOpen ? " is-extract-open" : ""}${isContextTarget ? " is-context-target" : ""}`}
                       style={
                         row.indentPx !== null ? { paddingLeft: `${row.indentPx}px` } : undefined
                       }
@@ -886,6 +896,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                       data-tip-chips={row.tipChips.join("|")}
                       data-tip-sub={row.tipSubMeta}
                       data-extraction-state={row.extractionState ?? undefined}
+                      data-context-target={isContextTarget ? "true" : undefined}
                       onClick={(ev) => {
                         if ((ev.target as HTMLElement | null)?.closest("[data-tree-quick]")) {
                           return;
@@ -898,7 +909,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         openExplorerDocumentContextMenu(f.rel_path, f.kind, ev.clientX, ev.clientY);
                       }}
                       onMouseEnter={(ev) => {
-                        if (extractPop.isOpen) return;
+                        if (extractPop.isOpen || contextMenu.open) return;
                         showSidebarHoverTooltip(ev.currentTarget, {
                           badge: kindBadge,
                           badgeTone,
@@ -1002,6 +1013,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                             )
                           }
                           onMouseEnter={(ev) => {
+                            if (contextMenu.open) return;
                             showSidebarHoverTooltip(ev.currentTarget, {
                               badge: `${typeLabel} (${item.nodeId})`,
                               rightMeta: dateLabel,

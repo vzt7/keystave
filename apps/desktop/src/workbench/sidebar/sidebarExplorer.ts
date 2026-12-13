@@ -56,6 +56,7 @@ import {
   type SidebarIconName,
   sidebarStore,
   type TreeContextMenuEntry,
+  type TreeContextMenuTarget,
 } from "./sidebarStore.ts";
 
 export type SidebarExplorerRow =
@@ -135,10 +136,11 @@ function openTreeContextMenuAt(
   clientX: number,
   clientY: number,
   entries: TreeContextMenuEntry[],
+  target: TreeContextMenuTarget | null = null,
 ): void {
   if (entries.length === 0) return;
   hideSidebarHoverTooltip();
-  openTreeContextMenuState(clientX, clientY, entries);
+  openTreeContextMenuState(clientX, clientY, entries, target);
 }
 
 export function pinDocToAgentContext(relPath: string): void {
@@ -465,7 +467,7 @@ export function openExplorerTierContextMenu(
       });
     }
   }
-  openTreeContextMenuAt(clientX, clientY, entries);
+  openTreeContextMenuAt(clientX, clientY, entries, { kind: "tier", tier });
 }
 
 export function toggleExplorerSourceSubdir(subDir: string): void {
@@ -516,7 +518,7 @@ export function openExplorerSubdirContextMenu(
       danger: true,
       onSelect: () => confirmTrashVaultEntry(relDir, true, fileCount),
     },
-  ]);
+  ], { kind: "subdir", subDir });
 }
 
 export function openExplorerDocument(relPath: string, caseId: string, kind: string): void {
@@ -606,7 +608,7 @@ export function openExplorerDocumentContextMenu(
     );
   }
 
-  openTreeContextMenuAt(clientX, clientY, entries);
+  openTreeContextMenuAt(clientX, clientY, entries, { kind: "doc", relPath });
 }
 
 export function openExplorerBlankContextMenu(clientX: number, clientY: number): void {
@@ -629,7 +631,7 @@ export function openExplorerBlankContextMenu(clientX: number, clientY: number): 
       label: t("tree.ctxRevealInFinder"),
       onSelect: () => revealInFileManager(),
     },
-  ]);
+  ], { kind: "blank" });
 }
 
 export function openExplorerChronicleNode(

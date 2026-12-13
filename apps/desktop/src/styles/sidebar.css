@@ -1304,6 +1304,26 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .tree-item.is-context-target,
+  .tree-item.active.is-context-target,
+  .tree-group-header.tree-folder-row.is-context-target,
+  .tree-subfolder-row.is-context-target {
+    background: rgba(129, 140, 248, 0.13);
+    border-color: rgba(129, 140, 248, 0.52);
+    color: var(--text-primary);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+  .tree-item.kind-source.is-context-target .tree-icon,
+  .tree-folder-row.is-context-target .tree-folder-icon,
+  .tree-subfolder-row.is-context-target .tree-subfolder-icon {
+    color: var(--text-primary);
+  }
+  .tree-item.kind-case.is-context-target .tree-icon {
+    color: #7dd3fc;
+  }
+  .tree-item.kind-principle.is-context-target .tree-icon {
+    color: #fbbf24;
+  }
   .ks-tree-context-menu {
     position: fixed;
     z-index: 250;

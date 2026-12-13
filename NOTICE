@@ -14,18 +14,15 @@ Third-Party Notices
 MingCute Icon System
   Source:  https://www.mingcute.com/
   License: Apache License 2.0
-  Usage:   Inline monochrome 24x24 SVG icon paths in apps/desktop/src/icons.ts
-           and apps/desktop/index.html.
+  Usage:   Inline monochrome SVG icons in the desktop HUD.
 
 DiceBear (@dicebear/core, @dicebear/styles)
   Source:  https://github.com/dicebear/dicebear
   License: MIT License (Copyright (c) 2026 Florian Koerner) for core library
            and tooling; CC0 1.0 Universal (Public Domain) for all bundled
-           avatar styles used by Keystave (gaze, lorelei-neutral,
-           notionists-neutral, planets, rings, shapes, thumbs, voxel-bot).
+           avatar styles imported in apps/desktop/src/entityAvatar.ts.
 
 Other Third-Party Dependencies
-  Keystave builds on open-source Rust crates (listed in Cargo.toml and
-  Cargo.lock) and JavaScript/TypeScript packages (listed in
-  apps/desktop/package.json and pnpm-lock.yaml). Each dependency remains
-  governed by its respective open-source license.
+  Keystave builds on open-source Rust crates (Cargo.toml / Cargo.lock) and
+  JavaScript/TypeScript packages (apps/desktop/package.json / pnpm-lock.yaml),
+  each governed by its respective open-source license.

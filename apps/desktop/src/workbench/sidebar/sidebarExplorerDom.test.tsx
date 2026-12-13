@@ -579,6 +579,72 @@ test("context menu highlights right-clicked target row and outside clicks only c
   expect(isSourceExtractConfirmPopoverOpen()).toBe(true);
 });
 
+test("context menu mounts a modal backdrop that absorbs left clicks, blocks hover bleed, and retargets right clicks", () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  wireOutsideClickDismissal();
+  render(<SidebarDocsIsland />);
+
+  const listEl = document.getElementById("vault-file-list")!;
+  const alphaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/alpha.md"]')!;
+  const betaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/beta.md"]')!;
+
+  const dispatchFullClick = (el: Element) => {
+    fireEvent.pointerDown(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.mouseDown(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.pointerUp(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.mouseUp(el, { button: 0, bubbles: true, cancelable: true });
+    fireEvent.click(el, { button: 0, bubbles: true, cancelable: true });
+  };
+
+  // 1. Opening context menu mounts `#ks-tree-context-backdrop` inside `#ks-react-portal`
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  const backdrop = document.querySelector<HTMLElement>("#ks-react-portal #ks-tree-context-backdrop");
+  expect(backdrop).not.toBeNull();
+  expect(document.querySelector("#ks-react-portal #ks-tree-context-menu")).not.toBeNull();
+
+  // 2. Left-clicking the backdrop closes both menu and backdrop and clears `.is-context-target`
+  dispatchFullClick(backdrop!);
+  expect(isTreeContextMenuOpen()).toBe(false);
+  expect(document.getElementById("ks-tree-context-backdrop")).toBeNull();
+  expect(document.getElementById("ks-tree-context-menu")).toBeNull();
+  expect(alphaRow.classList.contains("is-context-target")).toBe(false);
+
+  // 3. Right-clicking the backdrop probes elementFromPoint and switches target if inside `#vault-file-list`
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  const openBackdrop = document.getElementById("ks-tree-context-backdrop")!;
+  expect(openBackdrop).not.toBeNull();
+
+  const prevElementFromPoint = document.elementFromPoint;
+  let currentProbe: Element | null = betaRow;
+  document.elementFromPoint = () => currentProbe;
+  try {
+    fireEvent.pointerDown(openBackdrop, { button: 2, clientX: 120, clientY: 185, bubbles: true, cancelable: true });
+    fireEvent.mouseDown(openBackdrop, { button: 2, clientX: 120, clientY: 185, bubbles: true, cancelable: true });
+    fireEvent.contextMenu(openBackdrop, { button: 2, clientX: 120, clientY: 185, bubbles: true, cancelable: true });
+    fireEvent.pointerUp(openBackdrop, { button: 2, clientX: 120, clientY: 185, bubbles: true, cancelable: true });
+    fireEvent.mouseUp(openBackdrop, { button: 2, clientX: 120, clientY: 185, bubbles: true, cancelable: true });
+    fireEvent(openBackdrop, new MouseEvent("auxclick", { button: 2, clientX: 120, clientY: 185, bubbles: true, cancelable: true }));
+
+    expect(isTreeContextMenuOpen()).toBe(true);
+    expect(alphaRow.classList.contains("is-context-target")).toBe(false);
+    expect(betaRow.classList.contains("is-context-target")).toBe(true);
+    expect(document.getElementById("ks-tree-context-backdrop")).not.toBeNull();
+    expect(document.getElementById("ks-tree-context-backdrop")!.style.pointerEvents).toBe("");
+
+    // 4. Right-clicking backdrop when elementFromPoint is outside `#vault-file-list` closes cleanly
+    currentProbe = document.body;
+    const retargetedBackdrop = document.getElementById("ks-tree-context-backdrop")!;
+    fireEvent.pointerDown(retargetedBackdrop, { button: 2, clientX: 500, clientY: 300, bubbles: true, cancelable: true });
+    fireEvent.mouseDown(retargetedBackdrop, { button: 2, clientX: 500, clientY: 300, bubbles: true, cancelable: true });
+    fireEvent.contextMenu(retargetedBackdrop, { button: 2, clientX: 500, clientY: 300, bubbles: true, cancelable: true });
+    expect(isTreeContextMenuOpen()).toBe(false);
+    expect(document.getElementById("ks-tree-context-backdrop")).toBeNull();
+    expect(betaRow.classList.contains("is-context-target")).toBe(false);
+  } finally {
+    document.elementFromPoint = prevElementFromPoint;
+  }
+});
+
 test("bindSidebarExternalFileDrop ignores empty-path drag events and only highlights real OS file drops", async () => {
   applySnap(makeSampleSnap("sources/alpha.md"));
   document.body.innerHTML = `

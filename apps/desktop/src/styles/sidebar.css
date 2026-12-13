@@ -1324,6 +1324,13 @@
   .tree-item.kind-principle.is-context-target .tree-icon {
     color: #fbbf24;
   }
+  .ks-tree-context-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 249;
+    background: transparent;
+    cursor: default;
+  }
   .ks-tree-context-menu {
     position: fixed;
     z-index: 250;

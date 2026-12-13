@@ -183,51 +183,100 @@ function TreeContextMenuPortal() {
   if (!portalTarget || !menu.open || menu.entries.length === 0) return null;
 
   return createPortal(
-    <div
-      ref={menuRef}
-      className="ks-tree-context-menu open"
-      id="ks-tree-context-menu"
-      role="menu"
-      data-open="true"
-      data-has-hover-pill="true"
-      style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      onPointerOver={(ev) => handlePointerMove(ev.target)}
-      onMouseOver={(ev) => handlePointerMove(ev.target)}
-      onMouseLeave={() => {
-        if (menuRef.current) glideMenuHoverPillToItem(menuRef.current, null);
-      }}
-    >
-      <div className="ks-menu-hover-pill" aria-hidden="true" />
-      {menu.entries.map((entry, idx) => {
-        if (entry.kind === "divider") {
-          return <div key={`div-${idx}`} className="ks-tree-ctx-divider" role="separator" />;
-        }
-        const isDisabled = Boolean(entry.disabled || !entry.onSelect);
-        return (
-          <button
-            key={`item-${idx}-${entry.label}`}
-            type="button"
-            className={`ks-tree-ctx-item${entry.danger ? " is-danger" : ""}${isDisabled ? " is-disabled" : ""}`}
-            role="menuitem"
-            aria-disabled={isDisabled ? "true" : undefined}
-            disabled={isDisabled}
-            onClick={(ev) => {
-              ev.preventDefault();
-              ev.stopPropagation();
-              if (isDisabled) return;
-              const fn = entry.onSelect;
-              closeTreeContextMenu();
-              if (fn) void fn();
-            }}
-          >
-            <span className="ks-tree-ctx-icon">
-              <Icon name={entry.iconName} />
-            </span>
-            <span className="ks-tree-ctx-label">{entry.label}</span>
-          </button>
-        );
-      })}
-    </div>,
+    <>
+      <div
+        id="ks-tree-context-backdrop"
+        className="ks-tree-context-backdrop"
+        aria-hidden="true"
+        onWheel={(ev) => ev.stopPropagation()}
+        onMouseDown={(ev) => {
+          const me = ev.nativeEvent;
+          if (me.button === 2 || (me.button === 0 && me.ctrlKey && !me.metaKey && !me.altKey)) {
+            return;
+          }
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeTreeContextMenu();
+        }}
+        onContextMenu={(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const backdropEl = ev.currentTarget;
+          const prevPointerEvents = backdropEl.style.pointerEvents;
+          let under: Element | null = null;
+          try {
+            backdropEl.style.pointerEvents = "none";
+            under =
+              typeof document.elementFromPoint === "function"
+                ? document.elementFromPoint(ev.clientX, ev.clientY)
+                : null;
+          } finally {
+            backdropEl.style.pointerEvents = prevPointerEvents;
+          }
+          closeTreeContextMenu();
+          if (under instanceof Element && under.closest("#vault-file-list")) {
+            under.dispatchEvent(
+              new MouseEvent("contextmenu", {
+                bubbles: true,
+                cancelable: true,
+                button: 2,
+                clientX: ev.clientX,
+                clientY: ev.clientY,
+              }),
+            );
+          }
+        }}
+      />
+      <div
+        ref={menuRef}
+        className="ks-tree-context-menu open"
+        id="ks-tree-context-menu"
+        role="menu"
+        data-open="true"
+        data-has-hover-pill="true"
+        style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+        onContextMenu={(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }}
+        onPointerOver={(ev) => handlePointerMove(ev.target)}
+        onMouseOver={(ev) => handlePointerMove(ev.target)}
+        onMouseLeave={() => {
+          if (menuRef.current) glideMenuHoverPillToItem(menuRef.current, null);
+        }}
+      >
+        <div className="ks-menu-hover-pill" aria-hidden="true" />
+        {menu.entries.map((entry, idx) => {
+          if (entry.kind === "divider") {
+            return <div key={`div-${idx}`} className="ks-tree-ctx-divider" role="separator" />;
+          }
+          const isDisabled = Boolean(entry.disabled || !entry.onSelect);
+          return (
+            <button
+              key={`item-${idx}-${entry.label}`}
+              type="button"
+              className={`ks-tree-ctx-item${entry.danger ? " is-danger" : ""}${isDisabled ? " is-disabled" : ""}`}
+              role="menuitem"
+              aria-disabled={isDisabled ? "true" : undefined}
+              disabled={isDisabled}
+              onClick={(ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (isDisabled) return;
+                const fn = entry.onSelect;
+                closeTreeContextMenu();
+                if (fn) void fn();
+              }}
+            >
+              <span className="ks-tree-ctx-icon">
+                <Icon name={entry.iconName} />
+              </span>
+              <span className="ks-tree-ctx-label">{entry.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </>,
     portalTarget,
   );
 }

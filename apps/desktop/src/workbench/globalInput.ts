@@ -155,12 +155,17 @@ export function wireOutsideClickDismissal(): void {
         return;
       }
       if (isOutsideOpenTreeContextMenu(ev)) {
-        closeTreeContextMenu();
         if (isContextMenuTriggerButton(ev)) {
+          // Keep `#ks-tree-context-backdrop` mounted so the immediately following
+          // `contextmenu` event can probe `elementFromPoint` underneath it.
+          if (resolveEventElement(ev)?.id !== "ks-tree-context-backdrop") {
+            closeTreeContextMenu();
+          }
           clearTreeCtxSwallow();
           consumeEvent(ev, false);
           return;
         }
+        closeTreeContextMenu();
         treeCtxSwallowPhase = "mousedown";
         treeCtxSwallowOrigin = resolveEventElement(ev);
         scheduleTreeCtxSwallowClear(500);
@@ -213,9 +218,13 @@ export function wireOutsideClickDismissal(): void {
         return;
       }
       if (treeCtxSwallowPhase !== "idle") {
+        const prevPhase = treeCtxSwallowPhase;
         const origin = treeCtxSwallowOrigin;
         clearTreeCtxSwallow();
-        if (isRelatedClickTarget(ev, origin)) {
+        if (
+          isRelatedClickTarget(ev, origin) ||
+          (prevPhase === "mouseup" && origin?.id === "ks-tree-context-backdrop")
+        ) {
           consumeEvent(ev, true);
         }
       }
@@ -230,9 +239,13 @@ export function wireOutsideClickDismissal(): void {
       // `contextmenu` opens `#ks-tree-context-menu`; never close the menu on it.
       if (isContextMenuTriggerButton(ev)) return;
       if (treeCtxSwallowPhase !== "idle") {
+        const prevPhase = treeCtxSwallowPhase;
         const origin = treeCtxSwallowOrigin;
         clearTreeCtxSwallow();
-        if (isRelatedClickTarget(ev, origin)) {
+        if (
+          isRelatedClickTarget(ev, origin) ||
+          (prevPhase === "mouseup" && origin?.id === "ks-tree-context-backdrop")
+        ) {
           consumeEvent(ev, true);
         }
       }

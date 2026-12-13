@@ -534,9 +534,14 @@ test("step 1 -> step 2 built-in validation, directional motion, key toggle, BYOK
   fireEvent.click(eyeBtn);
   expect(apiKeyEl.type).toBe("password");
 
-  // Enter API key + choose confirm_writes permission -> save sends IPC, clears input, advances to ready.
+  // Enter API key + choose confirm_writes permission -> updates sliding permission index, saves IPC, clears input, advances to ready.
+  expect(byId("onboarding-provider-presets").querySelector(".ks-onb-preset-slider")).not.toBeNull();
+  const agentPermRow = byId("onboarding-agent-permission-row");
+  expect(agentPermRow.querySelector(".ks-onb-perm-slider")).not.toBeNull();
+  expect(agentPermRow.getAttribute("data-active-perm-index")).toBe("2");
   fireEvent.change(apiKeyEl, { target: { value: "sk-deepseek-secret-1234" } });
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-agent-perm="confirm_writes"]')!);
+  expect(agentPermRow.getAttribute("data-active-perm-index")).toBe("1");
   expect(byId("onboarding-topo-perm-meta").textContent).toContain("写入前确认");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
@@ -625,6 +630,7 @@ test("both track walks built-in -> MCP subtab, detected CLI badge, snippet copy,
   expect(byId("onboarding-visual-stage").getAttribute("data-mcp-ready")).toBe("true");
 
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-perm="confirm_writes"]')!);
+  expect(byId("onboarding-mcp-permission-row").getAttribute("data-active-perm-index")).toBe("1");
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await vi.waitFor(() => {
@@ -770,8 +776,11 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   }
   expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("6");
 
-  // Step 2 prioritizes Prompt first, then installed mainstream clients, keeps logos on every tab, and hosts self-check inside code box footer.
+  // Step 2 prioritizes Prompt first, then installed mainstream clients, mounts gliding pill slider, keeps logos on every tab, and hosts self-check inside code box footer.
   fireEvent.click(byId("onboarding-step1-next-btn"));
+  expect(byId("onboarding-mcp-tabs").querySelector(".ks-onb-mcp-tab-slider")).not.toBeNull();
+  expect(byId("onboarding-mcp-permission-row").querySelector(".ks-onb-perm-slider")).not.toBeNull();
+  expect(byId("onboarding-mcp-permission-row").getAttribute("data-active-perm-index")).toBe("2");
   const tabs = [...byId("onboarding-mcp-tabs").querySelectorAll<HTMLElement>("[data-onboarding-mcp-client]")];
   expect(tabs[0]?.getAttribute("data-onboarding-mcp-client")).toBe("prompt");
   expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
@@ -176,6 +176,48 @@ function resolveAsideEditorialCopy(
   };
 }
 
+function syncWrappingTabSlider(
+  container: HTMLElement | null,
+  slider: HTMLElement | null,
+  activeSelector: string,
+  instant: boolean,
+): void {
+  if (!container || !slider) return;
+  const activeEl = container.querySelector<HTMLElement>(activeSelector);
+  if (!activeEl) {
+    slider.style.opacity = "0";
+    delete container.dataset.sliderReady;
+    return;
+  }
+  const w = activeEl.offsetWidth;
+  const h = activeEl.offsetHeight;
+  if (w <= 0 || h <= 0) {
+    delete container.dataset.sliderReady;
+    delete slider.dataset.positioned;
+    return;
+  }
+  const x = activeEl.offsetLeft;
+  const y = activeEl.offsetTop;
+  const needsSnap = instant || slider.dataset.positioned !== "true";
+  if (needsSnap) {
+    slider.style.transition = "none";
+    slider.style.width = `${w}px`;
+    slider.style.height = `${h}px`;
+    slider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    slider.style.opacity = "1";
+    slider.dataset.positioned = "true";
+    container.dataset.sliderReady = "true";
+    void slider.offsetWidth;
+    slider.style.transition = "";
+  } else {
+    slider.style.width = `${w}px`;
+    slider.style.height = `${h}px`;
+    slider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    slider.style.opacity = "1";
+    container.dataset.sliderReady = "true";
+  }
+}
+
 export function FirstRunOnboardingIsland({ container }: { container?: HTMLElement | null }) {
   const s = useStore(firstRunOnboardingStore);
   const storeSnap = useHudStore((st) => st.snapshot);
@@ -185,6 +227,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
 
   const sectionRef = useRef<HTMLElement>(null);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
+  const mcpTabsRef = useRef<HTMLDivElement>(null);
+  const mcpTabSliderRef = useRef<HTMLSpanElement>(null);
+  const presetsRef = useRef<HTMLDivElement>(null);
+  const presetSliderRef = useRef<HTMLSpanElement>(null);
+  const prevMcpVisibleRef = useRef(false);
+  const prevBuiltinVisibleRef = useRef(false);
 
   useEffect(() => {
     const root = sectionRef.current;
@@ -193,6 +241,64 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     const scroller = activePanel?.querySelector<HTMLElement>(".ks-onb-panel-scroll");
     if (scroller) scroller.scrollTop = 0;
   }, [s.step]);
+
+  const effectiveSubtabPre: OnboardingConfigureSubtab =
+    s.track === "mcp" ? "mcp" : s.track === "builtin" ? "builtin" : s.subtab;
+  const overlayShown = s.isOpen || s.closing;
+  const mcpVisible = overlayShown && s.step === "configure" && effectiveSubtabPre === "mcp";
+  const builtinVisible = overlayShown && s.step === "configure" && effectiveSubtabPre === "builtin";
+  const langForLayout = wb.currentLang ?? hudLang;
+
+  useLayoutEffect(() => {
+    const wasVisible = prevMcpVisibleRef.current;
+    prevMcpVisibleRef.current = mcpVisible;
+    const container = mcpTabsRef.current;
+    const slider = mcpTabSliderRef.current;
+    if (!mcpVisible) {
+      if (slider) delete slider.dataset.positioned;
+      return;
+    }
+    syncWrappingTabSlider(
+      container,
+      slider,
+      '[data-onboarding-mcp-client][aria-selected="true"]',
+      !wasVisible,
+    );
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      syncWrappingTabSlider(
+        mcpTabsRef.current,
+        mcpTabSliderRef.current,
+        '[data-onboarding-mcp-client][aria-selected="true"]',
+        true,
+      );
+    });
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [mcpVisible, s.mcpClient, langForLayout, s.renderTick]);
+
+  useLayoutEffect(() => {
+    const wasVisible = prevBuiltinVisibleRef.current;
+    prevBuiltinVisibleRef.current = builtinVisible;
+    const container = presetsRef.current;
+    const slider = presetSliderRef.current;
+    if (!builtinVisible) {
+      if (slider) delete slider.dataset.positioned;
+      return;
+    }
+    syncWrappingTabSlider(container, slider, ".ks-onb-preset-btn.active", !wasVisible);
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      syncWrappingTabSlider(
+        presetsRef.current,
+        presetSliderRef.current,
+        ".ks-onb-preset-btn.active",
+        true,
+      );
+    });
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [builtinVisible, s.selectedPreset, langForLayout, s.renderTick]);
 
   const targetEl = container ?? (typeof document !== "undefined" ? document.body : null);
   if (!targetEl) return null;
@@ -835,11 +941,13 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   </div>
 
                   <div
+                    ref={presetsRef}
                     className="ks-onb-presets"
-                    id="onboarding-presets-row"
+                    id="onboarding-provider-presets"
                     role="group"
                     aria-label="Provider Presets"
                   >
+                    <span ref={presetSliderRef} className="ks-onb-preset-slider" aria-hidden="true" />
                     {PRESET_BUTTONS.map((preset) => {
                       const isLocalPreset = preset.id === "ollama" || preset.id === "lmstudio";
                       const localReachable =
@@ -1076,9 +1184,14 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     <div
                       className="ks-onb-perm-grid"
                       id="onboarding-agent-permission-row"
+                      data-active-perm-index={Math.max(
+                        0,
+                        AGENT_PERMS.findIndex((p) => p.id === s.agentPermission),
+                      )}
                       role="radiogroup"
                       aria-label="Built-in Agent Permission"
                     >
+                      <span className="ks-onb-perm-slider" aria-hidden="true" />
                       {AGENT_PERMS.map((perm) => {
                         const isActive = s.agentPermission === perm.id;
                         return (
@@ -1099,7 +1212,11 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         );
                       })}
                     </div>
-                    <div className="ks-onb-perm-desc" id="onboarding-agent-perm-desc">
+                    <div
+                      key={s.agentPermission}
+                      className="ks-onb-perm-desc"
+                      id="onboarding-agent-perm-desc"
+                    >
                       {permissionDescriptionText("agent", s.agentPermission)}
                     </div>
                   </div>
@@ -1114,18 +1231,23 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   <div className="ks-onb-mcp-group">
                     <div className="ks-onb-mcp-head">
                       <div className="ks-onb-section-label">{t("onboarding.mcpClientLabel")}</div>
-                      <span className="ks-onb-mcp-mode-tag">
+                      <span
+                        key={s.mcpClient === "prompt" ? "prompt" : "manual"}
+                        className="ks-onb-mcp-mode-tag"
+                      >
                         {s.mcpClient === "prompt"
                           ? t("onboarding.mcpModePromptTag")
                           : t("onboarding.mcpModeManualTag")}
                       </span>
                     </div>
                     <div
+                      ref={mcpTabsRef}
                       className="ks-onb-mcp-tabs"
                       id="onboarding-mcp-tabs"
                       role="tablist"
                       aria-label="External MCP Clients"
                     >
+                      <span ref={mcpTabSliderRef} className="ks-onb-mcp-tab-slider" aria-hidden="true" />
                       {orderedMcpClients.flatMap((client) => {
                         const isActive = s.mcpClient === client.id;
                         const isInstalled = installedIds.has(client.id);
@@ -1167,7 +1289,11 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
 
                     <div className="ks-onb-code-box">
                       <div className="ks-onb-code-head">
-                        <span className="ks-onb-code-hint" id="onboarding-mcp-client-hint">
+                        <span
+                          key={s.mcpClient}
+                          className="ks-onb-code-hint"
+                          id="onboarding-mcp-client-hint"
+                        >
                           {mcpHintTextForClient(s.mcpClient, lang)}
                         </span>
                         <button
@@ -1190,7 +1316,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           </span>
                         </button>
                       </div>
-                      <code className="ks-onb-code-snippet" id="onboarding-mcp-code">
+                      <code key={s.mcpClient} className="ks-onb-code-snippet" id="onboarding-mcp-code">
                         {buildMcpClientSnippet(s.mcpClient)}
                       </code>
                       <div className="ks-onb-code-foot">
@@ -1232,9 +1358,14 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     <div
                       className="ks-onb-perm-grid ks-onb-perm-grid-3"
                       id="onboarding-mcp-permission-row"
+                      data-active-perm-index={Math.max(
+                        0,
+                        MCP_PERMS.findIndex((p) => p.id === s.mcpPermission),
+                      )}
                       role="radiogroup"
                       aria-label="External MCP Permission"
                     >
+                      <span className="ks-onb-perm-slider" aria-hidden="true" />
                       {MCP_PERMS.map((perm) => {
                         const isActive = s.mcpPermission === perm.id;
                         return (
@@ -1255,7 +1386,11 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         );
                       })}
                     </div>
-                    <div className="ks-onb-perm-desc" id="onboarding-mcp-perm-desc">
+                    <div
+                      key={s.mcpPermission}
+                      className="ks-onb-perm-desc"
+                      id="onboarding-mcp-perm-desc"
+                    >
                       {permissionDescriptionText("mcp", s.mcpPermission)}
                     </div>
                   </div>

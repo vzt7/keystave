@@ -1782,11 +1782,15 @@
     border: none;
     background: var(--bg-drawer);
   }
-  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-feed,
-  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-activity {
+  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-feed {
     width: 100%;
     max-width: none;
     padding: 18px 28px 22px 28px;
+  }
+  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-activity {
+    width: 100%;
+    max-width: none;
+    padding: 24px 32px 32px;
   }
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-composer {
     width: 100%;

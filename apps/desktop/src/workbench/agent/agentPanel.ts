@@ -118,7 +118,13 @@ export function tryFocusAgentComposerOnKey(ev: KeyboardEvent): boolean {
   if (!isAgentPanelVisible() || isBlockingOverlayOpen()) return false;
 
   const panelEl = document.getElementById("agent-panel-view");
-  if (!panelEl || panelEl.getAttribute("data-byok-ready") === "false") return false;
+  if (
+    !panelEl ||
+    panelEl.getAttribute("data-byok-ready") === "false" ||
+    panelEl.getAttribute("data-agent-subview") === "activity"
+  ) {
+    return false;
+  }
 
   const input = getAgentComposerInput();
   if (!input || input.disabled || document.activeElement === input) return false;

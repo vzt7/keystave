@@ -13811,3 +13811,39 @@ test("Single-line ellipsis chips expose instant obsidian tooltips while multi-li
     wb.SNAP = prevSnap;
   }
 });
+
+test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules, and localizes new keys", async () => {
+  const { I18N } = await import("./browserEntry.ts");
+  const agentCss = readFileSync(new URL("./styles/agent.css", import.meta.url), "utf8");
+
+  assert.match(
+    WORKBENCH_CSS,
+    /#agent-panel-view\[data-agent-subview="activity"\]\s*>\s*\.ap-composer\s*\{\s*display:\s*none;/,
+    "Activity subview hides the chat composer box",
+  );
+
+  const activityStart = agentCss.indexOf("/* ── Activity Subview (#agent-activity-view) ── */");
+  const activityEnd = agentCss.indexOf("/* ── Composer & Slash / Mention Popover (.ap-composer) ── */");
+  assert.ok(activityStart >= 0 && activityEnd > activityStart);
+  const activityCssSlice = agentCss.slice(activityStart, activityEnd);
+  assert.doesNotMatch(activityCssSlice, /border-left\s*:/i, "Activity CSS uses zero left-border highlights");
+  assert.doesNotMatch(activityCssSlice, /99px|999px/, "Activity CSS avoids stadium pills");
+
+  for (const key of [
+    "agent.activityEmptyTitle",
+    "agent.activityFilterAll",
+    "agent.activityFilterExternal",
+    "agent.activityFilterLocal",
+    "agent.activityFilterEmpty",
+    "agent.activityShowAll",
+    "agent.activityDiff",
+    "agent.activityMcpSettings",
+    "agent.activityMcpWaiting",
+    "agent.activityUnextractedCount",
+    "agent.activityGoChat",
+    "agent.activityCopied",
+    "agent.sourceBuiltin",
+  ]) {
+    assert.ok(I18N.zh[key] && I18N.en[key], `${key} localized in both zh and en`);
+  }
+});

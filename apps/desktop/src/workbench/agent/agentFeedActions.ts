@@ -16,6 +16,7 @@ import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
+import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
 import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
 import { prefillAgentComposer } from "./agentComposer.ts";
@@ -522,7 +523,11 @@ export function undoAgentActivityMutation(mutationId: string): void {
   requestUndoMutationWithConfirm({
     mutationId,
     onConfirm: async () => {
+      if (mutationId && mutationId === wb.activeDiffMutationId) {
+        closeMutationDiffInDrawer();
+      }
       await callIpc("undo_last_mutation", { mutation_id: mutationId });
+      renderWhatIfBottomDock(true);
       showToast(t("agent.undone"), "UNDO");
     },
   });
@@ -541,6 +546,11 @@ export async function onAgentActivityClick(ev: MouseEvent) {
   const focusBtn = target.closest<HTMLElement>("[data-act-focus]");
   if (focusBtn) {
     focusNodeFromAgent(focusBtn.dataset.actFocus ?? "");
+    return;
+  }
+  const diffBtn = target.closest<HTMLElement>("[data-act-diff]");
+  if (diffBtn?.dataset.actDiff) {
+    await openMutationDiffInDrawer(diffBtn.dataset.actDiff);
     return;
   }
   const discussBtn = target.closest<HTMLElement>("[data-act-discuss]");

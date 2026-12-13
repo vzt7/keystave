@@ -40,7 +40,9 @@ import { hudStore } from "../core/hudStore.ts";
 import { closeActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
+import { drawerStore, resetDrawerStoreForTest } from "../drawer/drawerStore.ts";
 import { closeSourceExtractConfirmPopover } from "../editor/sourceCitations.ts";
+import { resetSidebarStoreForTest } from "../sidebar/sidebarStore.ts";
 import { AgentActivityAndMenuIsland } from "./AgentActivityAndMenuIsland.tsx";
 import { AgentQuickConfirmPopoverPortal } from "./AgentLaunchpadIsland.tsx";
 import { SidebarDocsIsland } from "./SidebarDocsIsland.tsx";
@@ -157,6 +159,7 @@ afterEach(() => {
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   wb.SNAP = prevSnap;
   wb.autoFollowExternalAgent = prevAutoFollow;
+  wb.activeDiffMutationId = null;
   closeAgentConversationMenu();
   closeAgentQuickConfirmPopover("close");
   closeSourceExtractConfirmPopover("close");
@@ -165,6 +168,8 @@ afterEach(() => {
   wb.agentDismissedContext = new Set();
   wb.selectedOnboardingSources = new Set();
   wb.agentSubView = "chat";
+  resetDrawerStoreForTest();
+  resetSidebarStoreForTest();
   resetAgentStoreForTest();
   resetAgentSessionFeedsForTest();
 });
@@ -982,4 +987,132 @@ test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm
     piAgentRuntime.hasLlmProvider = origHasProvider;
     piAgentRuntime.runPrompt = origRunPrompt;
   }
+});
+
+test("Activity tab filters sources, shows semantic ops & undone state, opens diff, and renders empty-state actions", async () => {
+  const baseSnap = makeSnap();
+  const richSnap = {
+    ...baseSnap,
+    active_file_path: "cases/c1.md",
+    active_file_content: "# Case 1\n- [decision] #d-7 Updated content\n",
+    mcp_permission: "confirm_writes",
+    vault_files: [
+      { id: "c1", rel_path: "cases/c1.md", title: "Case 1", kind: "case" },
+      { id: "p1", rel_path: "principles/core.md", title: "Core Principles", kind: "principle" },
+      { id: "s1", rel_path: "sources/raw.md", title: "Raw Notes", kind: "source" },
+    ],
+    overview: {
+      ...baseSnap.overview,
+      recent_mutations: [
+        {
+          mutation_id: "mut-ext-1",
+          case_id: "c1",
+          file_path: "cases/c1.md",
+          source_channel: "mcp:claude-code",
+          summary: "Upsert #d-7 into cases/c1.md",
+          undone: false,
+          created_at: "2026-04-01T14:22:10Z",
+          previous_markdown: "# Case 1\n- [decision] #d-7 Old content\n",
+        },
+        {
+          mutation_id: "mut-builtin-1",
+          case_id: "p1",
+          file_path: "principles/core.md",
+          source_channel: "agent-assistant",
+          summary: "Distilled principle #p-1",
+          undone: false,
+          created_at: "2026-04-01T14:20:00Z",
+          previous_markdown: "",
+        },
+        {
+          mutation_id: "mut-local-undone",
+          case_id: "s1",
+          file_path: "sources/raw.md",
+          source_channel: "editor-cm6",
+          summary: "Edited sources/raw.md",
+          undone: true,
+          created_at: "2026-04-01T14:18:00Z",
+          previous_markdown: "",
+        },
+      ],
+    },
+  } as unknown as RuntimeSnapshot;
+
+  wb.SNAP = richSnap;
+  hudStore.getState().setSnapshot(richSnap);
+  wb.agentSubView = "activity";
+
+  document.body.innerHTML = `
+    <div id="agent-panel-view" data-agent-subview="activity" data-byok-ready="true">
+      <div class="drawer-view drawer-view-doc" data-diff-open="false"></div>
+      <div id="agent-chat-feed"></div>
+      <div class="ap-activity" id="agent-activity-view" data-react-island="agent-activity"></div>
+    </div>
+    <div id="ks-react-portal"></div>
+  `;
+
+  render(<AgentActivityAndMenuIsland />);
+
+  // 1. Permission badge & copy prompt feedback
+  expect(document.querySelector(".ap-activity-pill[data-pill-tone='amber']")?.textContent).toContain("MCP 写入需确认");
+  const copyBtn = document.querySelector<HTMLButtonElement>('[data-act-copy-onboard="true"]')!;
+  fireEvent.click(copyBtn);
+  expect(copyBtn.classList.contains("is-copied")).toBe(true);
+
+  // 2. Semantic source classes, operation kinds, and undone item omits undo button
+  expect(document.querySelectorAll("#agent-activity-list .ap-activity-item").length).toBe(3);
+  expect(document.querySelectorAll('#agent-activity-list [data-mut-source="external"]').length).toBe(1);
+  expect(document.querySelectorAll('#agent-activity-list [data-mut-source="builtin"]').length).toBe(1);
+  expect(document.querySelectorAll('#agent-activity-list [data-mut-source="local"]').length).toBe(1);
+  expect(document.querySelector('[data-mut-source="builtin"]')?.getAttribute("data-mut-op")).toBe("distill");
+  const undoneItem = document.querySelector("#agent-activity-list .ap-activity-item.is-undone")!;
+  expect(undoneItem).not.toBeNull();
+  expect(undoneItem.querySelector("[data-act-undo]")).toBeNull();
+
+  // 3. Filter tabs partition external vs built-in/local writes
+  fireEvent.click(document.querySelector('[data-act-filter="external"]')!);
+  expect(document.querySelectorAll("#agent-activity-list .ap-activity-item").length).toBe(1);
+  fireEvent.click(document.querySelector('[data-act-filter="local"]')!);
+  expect(document.querySelectorAll("#agent-activity-list .ap-activity-item").length).toBe(2);
+  fireEvent.click(document.querySelector('[data-act-filter="all"]')!);
+  expect(document.querySelectorAll("#agent-activity-list .ap-activity-item").length).toBe(3);
+
+  // 4. Diff button opens mutation diff in drawerStore
+  fireEvent.click(document.querySelector('[data-act-diff="mut-ext-1"]')!);
+  await waitFor(() => {
+    expect(drawerStore.getState().mutationDiff?.mutationId).toBe("mut-ext-1");
+  });
+
+  // 5. Filtered empty state resets to all, and zero-mutation empty state shows MCP + Chat buttons
+  const onlyLocalSnap = {
+    ...richSnap,
+    overview: {
+      ...richSnap.overview,
+      recent_mutations: richSnap.overview.recent_mutations.slice(1),
+    },
+  } as unknown as RuntimeSnapshot;
+  wb.SNAP = onlyLocalSnap;
+  act(() => {
+    hudStore.getState().setSnapshot(onlyLocalSnap);
+  });
+  fireEvent.click(document.querySelector('[data-act-filter="external"]')!);
+  expect(document.querySelector('[data-act-filter-reset="true"]')).not.toBeNull();
+  fireEvent.click(document.querySelector('[data-act-filter-reset="true"]')!);
+  expect(document.querySelectorAll("#agent-activity-list .ap-activity-item").length).toBe(2);
+
+  const emptySnap = {
+    ...richSnap,
+    overview: {
+      ...richSnap.overview,
+      recent_mutations: [],
+    },
+  } as unknown as RuntimeSnapshot;
+  wb.SNAP = emptySnap;
+  act(() => {
+    hudStore.getState().setSnapshot(emptySnap);
+  });
+  expect(document.querySelector('[data-act-empty-mcp="true"]')).not.toBeNull();
+  const goChatBtn = document.querySelector<HTMLButtonElement>('[data-act-empty-chat="true"]')!;
+  fireEvent.click(goChatBtn);
+  expect(wb.agentSubView).toBe("chat");
 });

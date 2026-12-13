@@ -4,6 +4,16 @@ import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { hudPortalContainer } from "#lib/portal";
 import {
+  classifyActivitySource,
+  extractActivityFocusNodeId,
+  filterActivityMutations,
+  formatActivityTimestamp,
+  resolveActivityDocTier,
+  resolveMcpPermissionBadge,
+  summarizeActivityCounts,
+  type AgentActivityFilter,
+} from "../agent/agentActivityModel.ts";
+import {
   filterConversationMenuItems,
   relativeTime,
   type RelativeTime,
@@ -27,12 +37,14 @@ import {
 } from "../agent/agentSkills.ts";
 import { agentStore } from "../agent/agentStore.ts";
 import {
+  classifyMutationOperation,
   fileBaseName,
   formatDocHumanTitle,
   formatMutationHumanSummary,
 } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
+import { openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import {
   closeComposerModelSwitcherPopover,
   formatFriendlyProviderName,
@@ -73,8 +85,19 @@ export function AgentActivityAndMenuIsland({
   useStore(agentStore, (s) => s.modelSwitcherRev);
 
   const [convSearchQuery, setConvSearchQuery] = useState("");
+  const [activityFilter, setActivityFilter] = useState<AgentActivityFilter>("all");
+  const [copiedOnboard, setCopiedOnboard] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const convMenuRef = useRef<HTMLDivElement | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const snap = storeSnap ?? wb.SNAP;
   const lang = hudLang ?? wb.currentLang;
@@ -109,24 +132,17 @@ export function AgentActivityAndMenuIsland({
     targetModelSwitcher.classList.toggle("open", modelSwitcherOpen);
   }, [targetModelSwitcher, modelSwitcherOpen]);
 
-  // Activity subview calculations
-  const activityOnboardSummary = (() => {
-    if (!snap) return "";
-    const onboard = resolveProjectOnboardingState(snap);
-    const mcpCalls = snap.system_tray?.mcp_call_count ?? 0;
-    const mcpAgent = snap.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
-    const statusText =
-      mcpCalls > 0 && mcpAgent
-        ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
-        : t("agent.launchpadMcpTag");
-    const extraInfo =
-      onboard.unextractedSources > 0
-        ? `${hudLang === "zh" ? "；" : "; "}${tf("agent.onboardImportedBadge", { n: onboard.unextractedSources })}`
-        : "";
-    return statusText + extraInfo;
-  })();
+  // Activity subview derivations
+  const onboard = snap ? resolveProjectOnboardingState(snap) : null;
+  const mcpCalls = snap?.system_tray?.mcp_call_count ?? 0;
+  const mcpAgent = snap?.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
+  const isMcpConnected = Boolean(mcpCalls > 0 && mcpAgent);
+  const mcpPermBadge = resolveMcpPermissionBadge(snap?.mcp_permission, lang);
 
   const recentMuts = snap?.overview?.recent_mutations ?? [];
+  const counts = summarizeActivityCounts(recentMuts);
+  const effectiveFilter: AgentActivityFilter = recentMuts.length === 0 ? "all" : activityFilter;
+  const visibleMuts = filterActivityMutations(recentMuts, effectiveFilter);
   const filteredConvs = filterConversationMenuItems(convMenu.items, convSearchQuery);
   const nowMs = Date.now();
 
@@ -141,124 +157,346 @@ export function AgentActivityAndMenuIsland({
     <>
       {targetActivity
         ? createPortal(
-            <>
+            <div className="ap-activity-inner">
               <div className="ap-activity-head">
-                <span>{t("agent.activity")}</span>
-                <button
-                  type="button"
-                  className={`ap-follow-toggle${wb.autoFollowExternalAgent ? " active" : ""}`}
-                  id="agent-activity-follow-btn"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    toggleAgentAutoFollow();
-                  }}
-                >
-                  <Icon name="target" />
-                  <span>{t(wb.autoFollowExternalAgent ? "agent.followOn" : "agent.followOff")}</span>
-                </button>
+                <div className="ap-activity-title-group">
+                  <span className="ap-activity-title">{t("agent.activity")}</span>
+                  {counts.total > 0 ? (
+                    <span className="ap-activity-count">{counts.total}</span>
+                  ) : null}
+                </div>
+                <div className="ap-activity-head-controls">
+                  <button
+                    type="button"
+                    className={`ap-follow-toggle${wb.autoFollowExternalAgent ? " active" : ""}`}
+                    id="agent-activity-follow-btn"
+                    aria-pressed={wb.autoFollowExternalAgent ? "true" : "false"}
+                    data-ks-tooltip={t("settings.followDesc")}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      toggleAgentAutoFollow();
+                    }}
+                  >
+                    <span className="ap-activity-dot" aria-hidden="true" />
+                    <Icon name="target" />
+                    <span>
+                      {t(wb.autoFollowExternalAgent ? "agent.followOn" : "agent.followOff")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ap-activity-icon-btn"
+                    data-act-open-mcp="true"
+                    aria-label={t("agent.activityMcpSettings")}
+                    data-ks-tooltip={t("agent.activityMcpSettings")}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      openSettingsModalAtTab("mcp");
+                    }}
+                  >
+                    <Icon name="plug" />
+                  </button>
+                </div>
               </div>
 
               <div className="ap-activity-onboard-bar" id="agent-activity-onboard-bar">
                 {snap ? (
                   <>
-                    <span>{activityOnboardSummary}</span>
+                    <div className="ap-activity-onboard-info">
+                      <div className="ap-activity-mcp-status">
+                        <span
+                          className={`ap-activity-live-dot${isMcpConnected ? " is-live" : ""}`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {isMcpConnected
+                            ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
+                            : t("agent.activityMcpWaiting")}
+                        </span>
+                      </div>
+                      {mcpPermBadge || (onboard && onboard.unextractedSources > 0) ? (
+                        <div className="ap-activity-meta-pills">
+                          {mcpPermBadge ? (
+                            <button
+                              type="button"
+                              className="ap-activity-pill is-clickable"
+                              data-pill-tone={mcpPermBadge.tone}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                openSettingsModalAtTab("mcp");
+                              }}
+                            >
+                              <span className="ap-activity-pill-dot" aria-hidden="true" />
+                              <span>{mcpPermBadge.label}</span>
+                            </button>
+                          ) : null}
+                          {onboard && onboard.unextractedSources > 0 ? (
+                            <span className="ap-activity-pill" data-pill-tone="source">
+                              <span className="ap-activity-pill-dot" aria-hidden="true" />
+                              <span>
+                                {tf("agent.activityUnextractedCount", {
+                                  n: onboard.unextractedSources,
+                                })}
+                              </span>
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                     <span className="ap-activity-onboard-btns">
                       <button
                         type="button"
-                        className="ap-mini-btn"
+                        className={`ap-activity-onboard-btn${copiedOnboard ? " is-copied" : ""}`}
                         data-act-copy-onboard="true"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           void copyExternalMcpOnboardPrompt();
+                          setCopiedOnboard(true);
+                          if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+                          copiedTimerRef.current = setTimeout(() => setCopiedOnboard(false), 1600);
                         }}
                       >
-                        <Icon name="sparkles" />
-                        <span>{t("agent.copyOnboardPrompt")}</span>
+                        <Icon name={copiedOnboard ? "check" : "sparkles"} />
+                        <span>
+                          {t(copiedOnboard ? "agent.activityCopied" : "agent.copyOnboardPrompt")}
+                        </span>
                       </button>
                     </span>
                   </>
                 ) : null}
               </div>
 
+              {counts.total > 0 ? (
+                <div className="ap-activity-filter-bar">
+                  <div
+                    className="ap-activity-filters"
+                    role="tablist"
+                    aria-label={t("agent.activity")}
+                  >
+                    {(
+                      [
+                        ["all", t("agent.activityFilterAll"), counts.total],
+                        ["external", t("agent.activityFilterExternal"), counts.external],
+                        ["local", t("agent.activityFilterLocal"), counts.local],
+                      ] as const
+                    ).map(([key, label, count]) => {
+                      const active = effectiveFilter === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          role="tab"
+                          aria-selected={active ? "true" : "false"}
+                          className={`ap-activity-filter-btn${active ? " active" : ""}`}
+                          data-act-filter={key}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            setActivityFilter(key);
+                          }}
+                        >
+                          {key === "external" && counts.external > 0 ? (
+                            <span className="ap-activity-filter-dot" aria-hidden="true" />
+                          ) : null}
+                          <span>{label}</span>
+                          <span className="ap-activity-filter-count">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
               <ul className="ap-activity-list" id="agent-activity-list">
-                {recentMuts.length === 0 ? (
-                  <li className="ap-activity-empty">{t("agent.activityEmpty")}</li>
+                {counts.total === 0 ? (
+                  <li className="ap-activity-empty">
+                    <span className="ap-activity-empty-icon" aria-hidden="true">
+                      <Icon name="activity" />
+                    </span>
+                    <div className="ap-activity-empty-title">{t("agent.activityEmptyTitle")}</div>
+                    <p className="ap-activity-empty-desc">{t("agent.activityEmpty")}</p>
+                    <div className="ap-activity-empty-actions">
+                      <button
+                        type="button"
+                        className="ap-activity-empty-btn"
+                        data-act-empty-mcp="true"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          openSettingsModalAtTab("mcp");
+                        }}
+                      >
+                        <Icon name="plug" />
+                        <span>{t("agent.activityMcpSettings")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ap-activity-empty-btn"
+                        data-act-empty-chat="true"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setAgentSubView("chat");
+                        }}
+                      >
+                        <Icon name="chat" />
+                        <span>{t("agent.activityGoChat")}</span>
+                      </button>
+                    </div>
+                  </li>
+                ) : visibleMuts.length === 0 ? (
+                  <li className="ap-activity-empty is-filtered">
+                    <p className="ap-activity-empty-desc">{t("agent.activityFilterEmpty")}</p>
+                    <button
+                      type="button"
+                      className="ap-activity-empty-btn"
+                      data-act-filter-reset="true"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        setActivityFilter("all");
+                      }}
+                    >
+                      {t("agent.activityShowAll")}
+                    </button>
+                  </li>
                 ) : (
-                  recentMuts.slice(0, 12).map((m) => {
-                    const isExt = m.source_channel.startsWith("mcp:");
-                    const nodeMatch = m.summary.match(/#([a-z0-9_-]+)/i);
-                    const focusNode = nodeMatch ? nodeMatch[1] : "";
-                    const source = isExt
-                      ? m.source_channel.replace(/^mcp:/, "")
-                      : t("agent.sourceLocal");
+                  visibleMuts.slice(0, 12).map((m) => {
+                    const sourceMeta = classifyActivitySource(m.source_channel);
+                    const isExt = sourceMeta.kind === "external";
+                    const isBuiltin = sourceMeta.kind === "builtin";
+                    const isUndone = m.undone === true;
+                    const opMeta = classifyMutationOperation(m, lang);
+                    const focusNode = extractActivityFocusNodeId(m.summary);
+                    const sourceLabel = isExt
+                      ? sourceMeta.clientName
+                      : isBuiltin
+                        ? t("agent.sourceBuiltin")
+                        : t("agent.sourceLocal");
+                    const sourceIcon = isExt ? "plug" : isBuiltin ? "robot" : "edit";
                     const humanSummary = formatMutationHumanSummary(m.summary, lang) || m.summary;
                     const docLabel = formatDocHumanTitle(m.file_path) || fileBaseName(m.file_path);
+                    const baseFile = fileBaseName(m.file_path);
+                    const docTier = resolveActivityDocTier(m.file_path);
+                    const ts = formatActivityTimestamp(m.created_at);
+
                     return (
                       <li
                         key={m.mutation_id}
-                        className={`ap-activity-item${isExt ? " is-external" : ""}`}
+                        className={`ap-activity-item${isExt ? " is-external" : isBuiltin ? " is-builtin" : ""}${isUndone ? " is-undone" : ""}`}
+                        data-mut-op={opMeta.kind}
+                        data-mut-source={sourceMeta.kind}
                       >
-                        <div className="ap-activity-top">
-                          <span className="ap-activity-source">
-                            <Icon name={isExt ? "plug" : "edit"} />
-                            <span>{source}</span>
-                          </span>
-                          <span className="ap-activity-file" title={m.file_path}>
-                            {docLabel}
-                          </span>
-                          <span className="ap-activity-time">
-                            {m.created_at.slice(11, 19) || "LIVE"}
-                          </span>
-                        </div>
-                        <div className="ap-activity-summary" title={m.summary}>
-                          {humanSummary}
-                        </div>
-                        <div className="ap-activity-actions">
-                          {focusNode ? (
-                            <button
-                              type="button"
-                              className="ap-mini-btn"
-                              data-act-focus={focusNode}
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                focusNodeFromAgent(focusNode);
-                              }}
+                        <span
+                          className="ap-activity-op-badge"
+                          title={opMeta.label}
+                          aria-label={opMeta.label}
+                        >
+                          <Icon name={opMeta.iconName} />
+                        </span>
+                        <div className="ap-activity-main">
+                          <div className="ap-activity-top">
+                            <span className="ap-activity-source">
+                              <span className="ap-activity-source-dot" aria-hidden="true" />
+                              <Icon name={sourceIcon} />
+                              <span>{sourceLabel}</span>
+                            </span>
+                            <span className="ap-activity-op-label">{opMeta.label}</span>
+                            {isUndone ? (
+                              <span className="ap-activity-undone-badge">{t("agent.undone")}</span>
+                            ) : null}
+                            <time
+                              className="ap-activity-time"
+                              dateTime={m.created_at}
+                              data-ks-tooltip={ts.fullLabel || undefined}
+                              data-ks-tooltip-mono="true"
+                              title={ts.fullLabel || m.created_at}
                             >
-                              <Icon name="target" />
-                              <span>{t("agent.activityFocus")}</span>
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="ap-mini-btn"
-                            data-act-discuss={m.mutation_id}
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              void discussAgentActivityMutation(m.mutation_id);
-                            }}
-                          >
-                            <Icon name="chat" />
-                            <span>{t("agent.activityDiscuss")}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ap-mini-btn"
-                            data-act-undo={m.mutation_id}
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              undoAgentActivityMutation(m.mutation_id);
-                            }}
-                          >
-                            <Icon name="undo" />
-                            <span>{t("agent.undo")}</span>
-                          </button>
+                              {ts.shortLabel}
+                            </time>
+                          </div>
+                          <div className="ap-activity-summary" title={m.summary}>
+                            {humanSummary}
+                          </div>
+                          <div className="ap-activity-foot">
+                            {m.file_path ? (
+                              <button
+                                type="button"
+                                className="ap-activity-file"
+                                data-doc-tier={docTier}
+                                data-ks-tooltip={m.file_path}
+                                data-ks-tooltip-mono="true"
+                                title={m.file_path}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  void openMutationDiffInDrawer(m.mutation_id);
+                                }}
+                              >
+                                <span className="ap-activity-tier-dot" aria-hidden="true" />
+                                <span className="ap-activity-file-title">{docLabel}</span>
+                                {baseFile && baseFile !== docLabel ? (
+                                  <span className="ap-activity-file-path">{baseFile}</span>
+                                ) : null}
+                              </button>
+                            ) : null}
+                            <div className="ap-activity-actions">
+                              {focusNode ? (
+                                <button
+                                  type="button"
+                                  className="ap-mini-btn"
+                                  data-act-focus={focusNode}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    focusNodeFromAgent(focusNode);
+                                  }}
+                                >
+                                  <Icon name="target" />
+                                  <span>{t("agent.activityFocus")}</span>
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="ap-mini-btn"
+                                data-act-diff={m.mutation_id}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  void openMutationDiffInDrawer(m.mutation_id);
+                                }}
+                              >
+                                <Icon name="code" />
+                                <span>{t("agent.activityDiff")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="ap-mini-btn"
+                                data-act-discuss={m.mutation_id}
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  void discussAgentActivityMutation(m.mutation_id);
+                                }}
+                              >
+                                <Icon name="chat" />
+                                <span>{t("agent.activityDiscuss")}</span>
+                              </button>
+                              {!isUndone ? (
+                                <button
+                                  type="button"
+                                  className="ap-mini-btn danger"
+                                  data-act-undo={m.mutation_id}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    undoAgentActivityMutation(m.mutation_id);
+                                  }}
+                                >
+                                  <Icon name="undo" />
+                                  <span>{t("agent.undo")}</span>
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
                         </div>
                       </li>
                     );
                   })
                 )}
               </ul>
-            </>,
+            </div>,
             targetActivity,
           )
         : null}

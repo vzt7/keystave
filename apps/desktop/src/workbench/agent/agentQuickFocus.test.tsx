@@ -154,4 +154,28 @@ test("Enter keeps native button activation, while / skips when BYOK is unconfigu
   document.body.dispatchEvent(evOff);
   expect(evOff.defaultPrevented).toBe(false);
   expect(document.activeElement).not.toBe(inputOff);
+
+  // When Activity subview is active, Enter and / never focus the hidden composer
+  mountAgentStageDom(true);
+  wb.activeStageMode = "preview";
+  document.getElementById("agent-panel-view")!.setAttribute("data-agent-subview", "activity");
+  const inputAct = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+  const enterAct = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(enterAct);
+  expect(enterAct.defaultPrevented).toBe(false);
+  expect(document.activeElement).not.toBe(inputAct);
+
+  const slashAct = new KeyboardEvent("keydown", {
+    key: "/",
+    code: "Slash",
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(slashAct);
+  expect(slashAct.defaultPrevented).toBe(false);
+  expect(document.activeElement).not.toBe(inputAct);
 });

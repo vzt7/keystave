@@ -38,6 +38,8 @@ export const WORKBENCH_IPC_COMMANDS = [
   "create_what_if_branch",
   "promote_what_if_branch",
   "discard_what_if_branch",
+  "update_what_if_branch_meta",
+  "clone_what_if_branch",
   "upsert_what_if_node",
   "delete_what_if_node",
   "revalidate_stale_node",
@@ -155,6 +157,18 @@ export interface WorkbenchIpcPayloadMap {
   };
   promote_what_if_branch: { branch_id?: string; branch_slug?: string; case_id?: string };
   discard_what_if_branch: { branch_id?: string; branch_slug?: string };
+  update_what_if_branch_meta: {
+    branch_id?: string;
+    branch_slug?: string;
+    title?: string;
+    hypothesis?: string;
+  };
+  clone_what_if_branch: {
+    source_branch_id: string;
+    branch_slug?: string;
+    title?: string;
+    hypothesis?: string;
+  };
   upsert_what_if_node: {
     branch_id?: string;
     branch_slug?: string;
@@ -166,6 +180,14 @@ export interface WorkbenchIpcPayloadMap {
     target_node_id?: string;
     relation?: string;
     event_time?: string;
+    entities?: string[];
+    sources?: string[];
+    causes?: string[];
+    supports?: string[];
+    depends_on?: string[];
+    links?: string[];
+    falsifies?: string[];
+    supersedes?: string[];
   };
   delete_what_if_node: { branch_id?: string; branch_slug?: string; node_id: string };
   revalidate_stale_node: {

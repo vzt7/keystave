@@ -142,6 +142,7 @@ export function initAgentPanelInteractions() {
   if (feed) {
     feed.addEventListener("click", (ev) => void onAgentFeedClick(ev));
     feed.addEventListener("input", (ev) => onAgentFeedInput(ev));
+    feed.addEventListener("change", (ev) => onAgentFeedInput(ev));
     feed.addEventListener("mouseover", (ev) => onAgentFeedHover(ev, true));
     feed.addEventListener("mouseout", (ev) => onAgentFeedHover(ev, false));
     feed.addEventListener(

@@ -1465,4 +1465,97 @@
     border-color: rgba(251, 113, 133, 0.55);
     color: #fff1f2;
   }
+  .whatif-action-btn.icon-only {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px;
+  }
+  .whatif-action-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+  .whatif-compare-metrics {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  .whatif-metric-chip {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    line-height: 1.4;
+    padding: 0 5px;
+    border-radius: 3.5px;
+    background: #121218;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #a1a1aa;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .whatif-metric-chip.is-danger {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.38);
+    color: #fda4af;
+  }
+  .whatif-metric-chip.is-stale {
+    background: rgba(245, 158, 11, 0.12);
+    border-color: rgba(245, 158, 11, 0.38);
+    color: #fde68a;
+  }
+  .whatif-metric-chip.is-ok {
+    background: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.32);
+    color: #6ee7b7;
+  }
+  .whatif-metric-chip.is-baseline-changed {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.44);
+    color: #fbbf24;
+  }
+  .whatif-confirm-impact-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .whatif-confirm-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 8px;
+    border-radius: 7px;
+    background: #0b0b10;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    max-height: 92px;
+    overflow-y: auto;
+  }
+  .whatif-confirm-preview-item {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    font-size: 10.5px;
+    line-height: 1.35;
+    min-width: 0;
+  }
+  .whatif-confirm-preview-id {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: #9696a3;
+    flex-shrink: 0;
+  }
+  .whatif-confirm-preview-text {
+    color: #e4e4e7;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .whatif-confirm-preview-more {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: #9696a3;
+  }
 

@@ -28,6 +28,19 @@ export interface CreateWhatIfDialogState {
   seq: number;
 }
 
+export interface EditWhatIfMetaDialogState {
+  open: boolean;
+  branchId: string;
+  seq: number;
+}
+
+export interface WhatIfConfirmDialogState {
+  open: boolean;
+  action: "promote" | "discard";
+  branchId: string;
+  seq: number;
+}
+
 export interface WhatIfStepDialogState {
   open: boolean;
   branchId: string;
@@ -97,6 +110,8 @@ export interface DialogStoreState {
   actionConfirmCallback: (() => void | Promise<void>) | null;
   createDoc: CreateDocDialogState;
   createWhatIf: CreateWhatIfDialogState;
+  editWhatIfMeta: EditWhatIfMetaDialogState;
+  whatIfConfirm: WhatIfConfirmDialogState;
   whatIfStep: WhatIfStepDialogState;
   createProject: CreateProjectDialogState;
   relocateProject: RelocateProjectDialogState;
@@ -115,6 +130,12 @@ export interface DialogStoreState {
 
   openCreateWhatIf(defaultPivotNodeId?: string): void;
   closeCreateWhatIf(): void;
+
+  openEditWhatIfMeta(branchId: string): void;
+  closeEditWhatIfMeta(): void;
+
+  openWhatIfConfirm(action: "promote" | "discard", branchId: string): void;
+  closeWhatIfConfirm(): void;
 
   openWhatIfStep(input: OpenWhatIfStepDialogInput): void;
   closeWhatIfStep(): void;
@@ -147,6 +168,17 @@ const INITIAL_CREATE_DOC: CreateDocDialogState = { open: false, parentDir: "", s
 const INITIAL_CREATE_WHATIF: CreateWhatIfDialogState = {
   open: false,
   defaultPivotNodeId: "",
+  seq: 0,
+};
+const INITIAL_EDIT_WHATIF_META: EditWhatIfMetaDialogState = {
+  open: false,
+  branchId: "",
+  seq: 0,
+};
+const INITIAL_WHATIF_CONFIRM: WhatIfConfirmDialogState = {
+  open: false,
+  action: "promote",
+  branchId: "",
   seq: 0,
 };
 const INITIAL_WHATIF_STEP: WhatIfStepDialogState = {
@@ -197,6 +229,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   actionConfirmCallback: null,
   createDoc: INITIAL_CREATE_DOC,
   createWhatIf: INITIAL_CREATE_WHATIF,
+  editWhatIfMeta: INITIAL_EDIT_WHATIF_META,
+  whatIfConfirm: INITIAL_WHATIF_CONFIRM,
   whatIfStep: INITIAL_WHATIF_STEP,
   createProject: INITIAL_CREATE_PROJECT,
   relocateProject: INITIAL_RELOCATE_PROJECT,
@@ -240,6 +274,37 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   closeCreateWhatIf: () =>
     set((prev) =>
       prev.createWhatIf.open ? { createWhatIf: { ...prev.createWhatIf, open: false } } : prev,
+    ),
+
+  openEditWhatIfMeta: (branchId) =>
+    set((prev) => ({
+      editWhatIfMeta: {
+        open: true,
+        branchId,
+        seq: prev.editWhatIfMeta.seq + 1,
+      },
+    })),
+
+  closeEditWhatIfMeta: () =>
+    set((prev) =>
+      prev.editWhatIfMeta.open
+        ? { editWhatIfMeta: { ...prev.editWhatIfMeta, open: false } }
+        : prev,
+    ),
+
+  openWhatIfConfirm: (action, branchId) =>
+    set((prev) => ({
+      whatIfConfirm: {
+        open: true,
+        action,
+        branchId,
+        seq: prev.whatIfConfirm.seq + 1,
+      },
+    })),
+
+  closeWhatIfConfirm: () =>
+    set((prev) =>
+      prev.whatIfConfirm.open ? { whatIfConfirm: { ...prev.whatIfConfirm, open: false } } : prev,
     ),
 
   openWhatIfStep: (input) =>
@@ -395,6 +460,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.actionConfirm.isOpen ||
       s.createDoc.open ||
       s.createWhatIf.open ||
+      s.editWhatIfMeta.open ||
+      s.whatIfConfirm.open ||
       s.whatIfStep.open ||
       s.createProject.open ||
       s.relocateProject.open ||
@@ -411,6 +478,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       s.actionConfirmCallback !== null ||
       s.createDoc.open ||
       s.createWhatIf.open ||
+      s.editWhatIfMeta.open ||
+      s.whatIfConfirm.open ||
       s.whatIfStep.open ||
       s.createProject.open ||
       s.relocateProject.open ||
@@ -423,6 +492,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       actionConfirmCallback: null,
       createDoc: { ...s.createDoc, open: false },
       createWhatIf: { ...s.createWhatIf, open: false },
+      editWhatIfMeta: { ...s.editWhatIfMeta, open: false },
+      whatIfConfirm: { ...s.whatIfConfirm, open: false },
       whatIfStep: { ...s.whatIfStep, open: false },
       createProject: { ...s.createProject, open: false, inspection: null },
       relocateProject: { ...s.relocateProject, open: false, projectId: null },

@@ -175,7 +175,8 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
       pivot_node_id: params.pivot_node_id,
       title: params.title || cleanSlug,
       hypothesis: params.hypothesis,
-      decision_content: params.decision_content,
+      ...(params.decision_content.trim() ? { decision_content: params.decision_content } : {}),
+      ...(params.initial_relation ? { initial_relation: params.initial_relation } : {}),
     });
     const branchId =
       nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"

@@ -20,11 +20,13 @@ import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { dockStore } from "../dock/dockStore.ts";
 import {
+  cloneWhatIfBranchAction,
+  discardActiveSandboxBranch,
   promoteActiveSandboxBranch,
   renderWhatIfBottomDock,
   returnToMainlineFromSandboxBar,
 } from "../dock/whatIfDock.ts";
-import { openCreateWhatIfModal } from "../dock/whatIfModals.ts";
+import { openCreateWhatIfModal, openEditWhatIfMetaModal } from "../dock/whatIfModals.ts";
 import {
   formatWhatIfFriendlyName,
   getResolvedWhatIfDetails,
@@ -248,6 +250,30 @@ export function AgentBranchBarIsland({ container }: AgentBranchBarIslandProps = 
       <div className="ap-bb-actions">
         <button
           type="button"
+          className="ap-bb-btn is-icon"
+          data-ap-bb-action="edit-meta"
+          disabled={readOnlyBlocked}
+          title={t("whatif.editMetaBtn")}
+          aria-label={t("whatif.editMetaBtn")}
+          onClick={() => openEditWhatIfMetaModal(activeBranch)}
+        >
+          <Icon name="edit" />
+        </button>
+        <button
+          type="button"
+          className="ap-bb-btn is-icon"
+          data-ap-bb-action="clone"
+          disabled={readOnlyBlocked}
+          title={t("whatif.cloneBtn")}
+          aria-label={t("whatif.cloneBtn")}
+          onClick={() => {
+            void cloneWhatIfBranchAction(activeBranch);
+          }}
+        >
+          <Icon name="copy" />
+        </button>
+        <button
+          type="button"
           className="ap-bb-btn"
           data-ap-bb-action="open-canvas"
           onClick={handleOpenCanvas}
@@ -266,6 +292,17 @@ export function AgentBranchBarIsland({ container }: AgentBranchBarIslandProps = 
         >
           <Icon name="check" />
           <span>{t("whatif.promoteBtn")}</span>
+        </button>
+        <button
+          type="button"
+          className="ap-bb-btn is-discard"
+          data-ap-bb-action="discard"
+          disabled={readOnlyBlocked}
+          title={t("whatif.discardBtn")}
+          aria-label={t("whatif.discardBtn")}
+          onClick={() => discardActiveSandboxBranch(activeBranch)}
+        >
+          <Icon name="close" />
         </button>
         <button
           type="button"

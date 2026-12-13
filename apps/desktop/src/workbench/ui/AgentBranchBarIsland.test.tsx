@@ -233,3 +233,35 @@ test("AgentBranchBarIsland shows active sandbox badge, impact counts, promote gu
     ).toBe(true);
   });
 });
+
+test("AgentBranchBarIsland supports clone action and disables mutations when vault is read-only", async () => {
+  const writableSnap = buildSnap({ activeBranchId: "what-if/scenario-1", branchCount: 1 });
+  wb.SNAP = writableSnap;
+  hudStore.getState().setSnapshot(writableSnap);
+  render(<AgentBranchBarIsland />);
+
+  const cloneBtn = document.querySelector<HTMLButtonElement>('[data-ap-bb-action="clone"]')!;
+  fireEvent.click(cloneBtn);
+  await waitFor(() => {
+    expect(
+      calls.some(
+        (c) =>
+          c.command === "clone_what_if_branch" && c.payload.source_branch_id === "what-if/scenario-1",
+      ),
+    ).toBe(true);
+  });
+
+  cleanup();
+  const readOnlySnap = buildSnap({
+    activeBranchId: "what-if/scenario-1",
+    branchCount: 1,
+    readOnlyNewerFormat: true,
+  });
+  wb.SNAP = readOnlySnap;
+  hudStore.getState().setSnapshot(readOnlySnap);
+  document.body.innerHTML = `<div class="ap-branch-bar" id="agent-branch-bar" hidden></div>`;
+  render(<AgentBranchBarIsland />);
+  expect(document.querySelector<HTMLButtonElement>('[data-ap-bb-action="edit-meta"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-ap-bb-action="clone"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-ap-bb-action="discard"]')?.disabled).toBe(true);
+});

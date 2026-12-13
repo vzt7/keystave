@@ -40,7 +40,7 @@ export interface HostVaultView {
   edges: HostEdge[];
 }
 
-/** One counterfactual step for `upsert_what_if_node` (one polarized edge per step). */
+/** One deduction step for `upsert_what_if_node` (supports multi-edges, entities, sources, and dates). */
 export interface WhatIfStep {
   branch_id: string;
   case_id?: string;
@@ -51,6 +51,13 @@ export interface WhatIfStep {
   relation?: (typeof EDGE_FIELDS)[number];
   event_time?: string;
   entities?: string[];
+  sources?: string[];
+  causes?: string[];
+  supports?: string[];
+  depends_on?: string[];
+  links?: string[];
+  falsifies?: string[];
+  supersedes?: string[];
 }
 
 export interface HostToolDeps {
@@ -233,10 +240,8 @@ export async function hostUpsert(
 
   if (isWhatIf(branch)) {
     if (!deps.upsertWhatIfNode) throw new Error("What-if steps cannot be written here.");
-    const dropped: string[] = [];
     for (const node of nodes) {
       const edges = EDGE_FIELDS.flatMap((f) => (node[f] ?? []).map((target) => ({ relation: f, target })));
-      if (edges.length > 1) dropped.push(`#${node.id}`);
       await deps.upsertWhatIfNode({
         branch_id: branch,
         case_id:
@@ -249,12 +254,18 @@ export async function hostUpsert(
         relation: edges[0]?.relation,
         event_time: node.event_time,
         entities: node.entities,
+        ...(node.sources ? { sources: node.sources } : {}),
+        ...(node.causes ? { causes: node.causes } : {}),
+        ...(node.supports ? { supports: node.supports } : {}),
+        ...(node.depends_on ? { depends_on: node.depends_on } : {}),
+        ...(node.links ? { links: node.links } : {}),
+        ...(node.falsifies ? { falsifies: node.falsifies } : {}),
+        ...(node.supersedes ? { supersedes: node.supersedes } : {}),
       });
     }
     const ids = nodes.map((n) => `#${n.id}`).join(", ");
     return textResult(
-      `Wrote ${ids} into the ${branch} sandbox (persisted in .keystave/what-if/*.md; mainline documents unchanged).` +
-        (dropped.length ? ` A sandbox step keeps one edge; extra edges of ${dropped.join(", ")} were not added.` : ""),
+      `Wrote ${ids} into the ${branch} sandbox (persisted in .keystave/what-if/*.md; mainline documents unchanged).`,
       {
         kind: "write_diff",
         traceDetail: `${branch} (${ids})`,

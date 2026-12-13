@@ -260,4 +260,56 @@ test("WhatIfDockIsland disables sandbox bar edit and delete buttons when vault i
   expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-sb-action="add-step"]')?.disabled).toBe(true);
   expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-edit-node="w-1"]')?.disabled).toBe(true);
   expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-delete-node="w-1"]')?.disabled).toBe(true);
+  expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-sb-action="edit-meta"]')?.disabled).toBe(true);
+  expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-sb-action="clone"]')?.disabled).toBe(true);
+  expect(sandboxBar.querySelector<HTMLButtonElement>('[data-wi-sb-action="discard"]')?.disabled).toBe(true);
+});
+
+test("WhatIfDockIsland renders compare-all metrics strip and clones branches cleanly", async () => {
+  const base = makeSnapshot({ activeBranchId: "main" });
+  const compareSnap = {
+    ...base,
+    scene: {
+      nodes: [
+        ...base.scene.nodes,
+        {
+          node_id: "#d-1",
+          case_id: "case-1",
+          branch_id: "what-if/escrow",
+          kind: "decision",
+          class: "decision",
+          status: "falsified",
+          content: "Baseline decision",
+          x: 0,
+          y: 0,
+          z: 0,
+        },
+      ],
+      edges: base.scene.edges,
+    },
+  } as unknown as RuntimeSnapshot;
+
+  applySnap(compareSnap);
+  render(<WhatIfDockIsland />);
+
+  // Click compare-all button
+  fireEvent.click(document.getElementById("whatif-show-all-toggle-btn")!);
+  await waitFor(() => {
+    expect(document.querySelector('[data-whatif-compare-metrics="what-if/escrow"]')).not.toBeNull();
+  });
+  const metricsRow = document.querySelector<HTMLElement>(
+    '[data-whatif-compare-metrics="what-if/escrow"]',
+  )!;
+  expect(metricsRow.querySelector('[data-metric="falsified"]')?.textContent).toContain("1");
+  expect(metricsRow.querySelector('[data-metric="baseline"]')).not.toBeNull();
+
+  // Click clone button on branch card
+  fireEvent.click(document.querySelector('[data-whatif-clone="what-if/escrow"]')!);
+  await waitFor(() => {
+    expect(
+      calls.some(
+        (c) => c.command === "clone_what_if_branch" && c.payload.source_branch_id === "what-if/escrow",
+      ),
+    ).toBe(true);
+  });
 });

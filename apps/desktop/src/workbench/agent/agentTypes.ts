@@ -55,7 +55,14 @@ export interface AgentResultCard {
   undone?: boolean;
   done?: boolean;
   draft?: AgentPrincipleDraft;
-  branch?: { slug: string; pivot: string; hypothesis: string; decision: string };
+  branch?: {
+    slug: string;
+    title?: string;
+    pivot: string;
+    initialRelation?: "causes" | "falsifies" | "supersedes";
+    hypothesis: string;
+    decision: string;
+  };
 }
 
 /** A tool call that waited for the user's approval, and what they decided. */

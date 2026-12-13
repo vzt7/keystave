@@ -12135,7 +12135,7 @@ test("WORKBENCH_IPC_COMMANDS stays in exact 1:1 parity with Rust dispatch_ipc_in
     if (m) rustCommands.push(m[1]);
   }
 
-  assert.equal(rustCommands.length, 60, "expected all 60 Rust IPC commands");
+  assert.equal(rustCommands.length, 62, "expected all 62 Rust IPC commands");
   assert.equal(new Set(rustCommands).size, rustCommands.length, "Rust IPC commands must be unique");
   assert.equal(
     new Set(WORKBENCH_IPC_COMMANDS).size,
@@ -14436,4 +14436,54 @@ test("deriveAsciiWhatIfSlug allocates unique scenario-N slugs for non-ASCII titl
     deriveAsciiWhatIfSlug("Escrow Guard!", ["main", "what-if/escrow-guard"]),
     "escrow-guard-2",
   );
+});
+
+test("computeWhatIfBranchImpactSummary and computeAllWhatIfBranchMetrics report added nodes and simulated cascade counts", async () => {
+  const { computeAllWhatIfBranchMetrics, computeWhatIfBranchImpactSummary } = await import(
+    "./diffAndWhatIf.ts"
+  );
+  const nodes = [
+    { node_id: "#d-1", branch_id: "main", case_id: "c1", kind: "decision", status: "active", content: "Original plan" },
+    { node_id: "#o-1", branch_id: "main", case_id: "c1", kind: "outcome", status: "active", content: "Projected outcome" },
+    { node_id: "#d-1", branch_id: "what-if/stress", case_id: "c1", kind: "decision", status: "falsified", content: "Original plan" },
+    { node_id: "#o-1", branch_id: "what-if/stress", case_id: "c1", kind: "outcome", status: "stale", content: "Projected outcome" },
+    { node_id: "#w-1", branch_id: "what-if/stress", case_id: "c1", kind: "note", status: "active", content: "Pivot stress premise" },
+    { node_id: "#w-2", branch_id: "what-if/alt", case_id: "c1", kind: "decision", status: "active", content: "Additive buffer step" },
+  ];
+  const edges = [
+    { source_id: "#w-1", target_id: "#d-1", relation: "FALSIFIES", branch_id: "what-if/stress" },
+    { source_id: "#d-1", target_id: "#w-2", relation: "CAUSES", branch_id: "what-if/alt" },
+  ];
+  const details = [
+    { branch_id: "what-if/stress", case_id: "c1", title: "Stress Test", node_count: 1, baseline_changed: false },
+    { branch_id: "what-if/alt", case_id: "c1", title: "Additive Buffer", node_count: 1, baseline_changed: true },
+  ];
+
+  const impact = computeWhatIfBranchImpactSummary({
+    branchId: "what-if/stress",
+    detail: details[0],
+    nodes,
+    edges,
+  });
+  assert.equal(impact.targetRelPath, "cases/c1.md");
+  assert.deepEqual(impact.simulatedFalsifiedIds, ["d-1"]);
+  assert.deepEqual(impact.simulatedStaleIds, ["o-1"]);
+  assert.equal(impact.addedNodes.length, 1);
+  assert.equal(impact.addedNodes[0].relationSummary, "! #d-1");
+
+  const metricsMap = computeAllWhatIfBranchMetrics(details, nodes, edges);
+  assert.deepEqual(metricsMap.get("what-if/stress"), {
+    branchId: "what-if/stress",
+    nodeCount: 1,
+    falsifiedCount: 1,
+    staleCount: 1,
+    baselineChanged: false,
+  });
+  assert.deepEqual(metricsMap.get("what-if/alt"), {
+    branchId: "what-if/alt",
+    nodeCount: 1,
+    falsifiedCount: 0,
+    staleCount: 0,
+    baselineChanged: true,
+  });
 });

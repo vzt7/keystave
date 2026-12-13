@@ -18,7 +18,7 @@ import { openActionConfirmModal } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { bumpWhatIfDockRev, setWhatIfConfirmAnchorLeftPx } from "./dockStore.ts";
 import { syncBottomDockTabSlider } from "./dockTabSlider.ts";
-import { openWhatIfStepModal } from "./whatIfModals.ts";
+import { openWhatIfConfirmModal, openWhatIfStepModal } from "./whatIfModals.ts";
 import { formatWhatIfFriendlyName, getResolvedWhatIfDetails } from "./whatIfModel.ts";
 
 export function closeWhatIfConfirmPopover(reason: "cancel" | "dismiss" = "dismiss"): void {
@@ -274,27 +274,46 @@ export function clearWhatIfHoverBranchIf(branchId: string): void {
 
 export function promoteActiveSandboxBranch(
   branchId: string,
-  friendlyName: string,
-  caseId?: string,
+  _friendlyName?: string,
+  _caseId?: string,
 ): void {
-  openActionConfirmModal({
-    actionKey: `whatif-promote::${branchId}`,
-    tone: "valid",
-    title: t("confirm.promoteWhatIfTitle"),
-    description: t("confirm.promoteWhatIfDesc"),
-    targetBadge: `${friendlyName} (${branchId})`,
-    targetDetail: caseId ? `cases/${caseId}.md` : "",
-    confirmLabel: t("confirm.promoteWhatIfConfirmBtn"),
-    onConfirm: async () => {
-      await callIpc("promote_what_if_branch", {
-        branch_id: branchId,
-        case_id: caseId,
-      });
-      wb.showAllWhatIfBranches = false;
-      renderWhatIfBottomDock(true);
-      showToast(`${friendlyName}：${t("whatif.promotedToast")}`, "PROMOTED");
-    },
+  openWhatIfConfirmModal("promote", branchId);
+}
+
+export function discardActiveSandboxBranch(branchId: string): void {
+  openWhatIfConfirmModal("discard", branchId);
+}
+
+export async function cloneWhatIfBranchAction(sourceBranchId: string): Promise<void> {
+  if (!sourceBranchId || sourceBranchId === "main") return;
+  wb.showAllWhatIfBranches = false;
+  const nextSnap = await callIpc("clone_what_if_branch", {
+    source_branch_id: sourceBranchId,
   });
+  const createdBranch =
+    nextSnap?.active_branch_id && nextSnap.active_branch_id !== "main"
+      ? nextSnap.active_branch_id
+      : "";
+  const createdDetail = createdBranch
+    ? getResolvedWhatIfDetails().find((d) => d.branch_id === createdBranch)
+    : undefined;
+  renderWhatIfBottomDock(true);
+  if (createdBranch) {
+    revealOnCanvas({
+      kind: "whatIf",
+      focus: {
+        kind: "branch",
+        branchId: createdBranch,
+        pivotNodeId: createdDetail?.pivot_node_id,
+      },
+    });
+  }
+  showToast(
+    createdBranch
+      ? `${t("whatif.clonedToast")}: ${formatWhatIfFriendlyName(createdBranch, createdDetail?.title)}`
+      : t("whatif.clonedToast"),
+    "WHAT-IF",
+  );
 }
 
 export async function returnToMainlineFromSandboxBar(): Promise<void> {

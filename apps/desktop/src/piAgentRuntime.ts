@@ -134,6 +134,7 @@ export interface KeystavePiHostAdapter {
     title: string;
     hypothesis: string;
     decision_content: string;
+    initial_relation?: "causes" | "falsifies" | "supersedes";
   }) => Promise<PiWhatIfExecutionResult>;
   executeDistillPrinciple?: (params: {
     title: string;
@@ -345,6 +346,11 @@ export const WhatIfParamsSchema = Type.Object({
   title: Type.String({ description: "Scenario branch title" }),
   hypothesis: Type.String({ description: "Scenario premise or assumption" }),
   decision_content: Type.String({ description: "Simulated action, expected path, or outcome" }),
+  initial_relation: Type.Optional(
+    Type.Union([Type.Literal("causes"), Type.Literal("falsifies"), Type.Literal("supersedes")], {
+      description: "Starting relation to pivot: causes (default), falsifies (stress-test), or supersedes (replace)",
+    }),
+  ),
   auto_execute: Type.Optional(Type.Boolean({ description: "Execute immediately or return proposal card" })),
 });
 
@@ -1637,6 +1643,7 @@ export class KeystavePiAgentRuntime {
             title: params.title,
             hypothesis: params.hypothesis,
             decision_content: params.decision_content,
+            ...(params.initial_relation ? { initial_relation: params.initial_relation } : {}),
           });
         }
         const details = {
@@ -1648,6 +1655,7 @@ export class KeystavePiAgentRuntime {
           whatIfTitle: params.title,
           whatIfHypothesis: params.hypothesis,
           whatIfDecision: params.decision_content,
+          initialRelation: params.initial_relation ?? "causes",
         };
         return {
           content: [

@@ -45,3 +45,24 @@ export function openWhatIfStepModal(options?: {
     defaultRelation: options?.defaultRelation,
   });
 }
+
+export function openEditWhatIfMetaModal(branchId: string): void {
+  if (!wb.SNAP || !branchId || branchId === "main") return;
+  closeAllKsModals();
+  if (typeof document !== "undefined") {
+    hooks.closeHostPopups();
+  }
+  dialogStore.getState().openEditWhatIfMeta(branchId);
+}
+
+export function openWhatIfConfirmModal(
+  action: "promote" | "discard",
+  branchId: string,
+): void {
+  if (!wb.SNAP || !branchId || branchId === "main") return;
+  closeAllKsModals();
+  if (typeof document !== "undefined") {
+    hooks.closeHostPopups();
+  }
+  dialogStore.getState().openWhatIfConfirm(action, branchId);
+}

@@ -1,24 +1,28 @@
-import { type CSSProperties, useLayoutEffect } from "react";
+import { type CSSProperties, useLayoutEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { resolveNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
 import {
+  computeAllWhatIfBranchMetrics,
+  computeWhatIfBranchImpactSummary,
   filterAndOverlayCounterfactualScene,
   resolveCounterfactualStepRelation,
 } from "../../diffAndWhatIf.ts";
 import { prefillAgentComposer } from "../agent/agentComposer.ts";
 import { formatNodeHumanSummary } from "../core/dom.ts";
-import { t } from "../core/i18n.ts";
+import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { dockStore } from "../dock/dockStore.ts";
 import { syncBottomDockTabSlider } from "../dock/dockTabSlider.ts";
 import {
   clearWhatIfHoverBranchIf,
   clickWhatIfStatusPill,
+  cloneWhatIfBranchAction,
   closeWhatIfConfirmPopover,
   confirmDeleteWhatIfSandboxNode,
   confirmWhatIfPopoverAction,
+  discardActiveSandboxBranch,
   focusWhatIfSandboxNode,
   openWhatIfAddStepForBranch,
   openWhatIfConfirmPopover,
@@ -29,7 +33,11 @@ import {
   switchToMainlineWhatIfView,
   toggleShowAllWhatIfView,
 } from "../dock/whatIfDock.ts";
-import { openCreateWhatIfModal, openWhatIfStepModal } from "../dock/whatIfModals.ts";
+import {
+  openCreateWhatIfModal,
+  openEditWhatIfMetaModal,
+  openWhatIfStepModal,
+} from "../dock/whatIfModals.ts";
 import {
   formatWhatIfFriendlyName,
   getResolvedWhatIfDetails,
@@ -159,6 +167,23 @@ export function WhatIfDockIsland({
 
   const readOnlyBlocked = Boolean(snap?.read_only_newer_format);
 
+  const branchMetricsMap = useMemo(
+    () =>
+      snap && details.length > 0
+        ? computeAllWhatIfBranchMetrics(details, snap.scene.nodes ?? [], snap.scene.edges ?? [])
+        : new Map(),
+    [snap, details],
+  );
+  const compareTotals = useMemo(() => {
+    let totalFalsified = 0;
+    let totalStale = 0;
+    for (const m of branchMetricsMap.values()) {
+      totalFalsified += m.falsifiedCount;
+      totalStale += m.staleCount;
+    }
+    return { totalFalsified, totalStale };
+  }, [branchMetricsMap]);
+
   // Sandbox drawer bar step rows (only computed when inspecting a single what-if branch)
   const sandboxSteps =
     activeFiltered && isOnWhatIf
@@ -219,6 +244,16 @@ export function WhatIfDockIsland({
                     <strong>{activeFiltered.simulatedFalsifiedCount}</strong> /{" "}
                     {t("whatif.sandboxImpactStale")}{" "}
                     <strong>{activeFiltered.simulatedStaleCount}</strong>
+                  </span>
+                ) : null}
+                {isShowAll && compareTotals.totalFalsified > 0 ? (
+                  <span className="tl-metric-pill restored-active" data-compare-summary="falsified">
+                    {tf("whatif.compareSummaryFalsified", { n: compareTotals.totalFalsified })}
+                  </span>
+                ) : null}
+                {isShowAll && compareTotals.totalStale > 0 ? (
+                  <span className="tl-metric-pill" data-compare-summary="stale">
+                    {tf("whatif.compareSummaryStale", { n: compareTotals.totalStale })}
                   </span>
                 ) : null}
               </div>
@@ -359,14 +394,20 @@ export function WhatIfDockIsland({
                         "--wi-branch-border": token.badgeBorder,
                       } as CSSProperties;
 
+                      const metrics = branchMetricsMap.get(d.branch_id);
+                      const falsifiedCount = metrics?.falsifiedCount ?? 0;
+                      const staleCount = metrics?.staleCount ?? 0;
+                      const stepCount = metrics?.nodeCount ?? d.node_count;
+
                       return (
                         <div
                           key={d.branch_id}
-                          className={`whatif-branch-card${isActive ? " active" : ""}`}
+                          className={`whatif-branch-card${isActive ? " active" : ""}${isShowAll ? " is-compare" : ""}`}
                           style={cardStyle}
                           data-whatif-branch={d.branch_id}
                           data-whatif-pivot={cleanPivot}
                           data-baseline-changed={baselineChanged ? "true" : "false"}
+                          data-compare-mode={isShowAll ? "true" : "false"}
                           onMouseEnter={() => setWhatIfHoverBranch(d.branch_id)}
                           onMouseLeave={() => clearWhatIfHoverBranchIf(d.branch_id)}
                           onClick={(ev) => {
@@ -401,9 +442,40 @@ export function WhatIfDockIsland({
                               </span>
                             ) : null}
                           </div>
-                          <div className="whatif-card-hypo" title={bodyText}>
-                            {bodyText}
-                          </div>
+                          {isShowAll ? (
+                            <div
+                              className="whatif-compare-metrics"
+                              data-whatif-compare-metrics={d.branch_id}
+                            >
+                              <span className="whatif-metric-chip">
+                                {tf("whatif.metricSteps", { n: stepCount })}
+                              </span>
+                              <span
+                                className={`whatif-metric-chip${falsifiedCount > 0 ? " is-danger" : ""}`}
+                                data-metric="falsified"
+                              >
+                                {t("whatif.sandboxImpactFalsified")} {falsifiedCount}
+                              </span>
+                              <span
+                                className={`whatif-metric-chip${staleCount > 0 ? " is-stale" : ""}`}
+                                data-metric="stale"
+                              >
+                                {t("whatif.sandboxImpactStale")} {staleCount}
+                              </span>
+                              <span
+                                className={`whatif-metric-chip ${baselineChanged ? "is-baseline-changed" : "is-ok"}`}
+                                data-metric="baseline"
+                              >
+                                {baselineChanged
+                                  ? t("whatif.metricBaselineChanged")
+                                  : t("whatif.metricBaselineOk")}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="whatif-card-hypo" title={bodyText}>
+                              {bodyText}
+                            </div>
+                          )}
                           <div className="whatif-card-footer">
                             <button
                               type="button"
@@ -417,6 +489,34 @@ export function WhatIfDockIsland({
                             >
                               <Icon name="plus" />
                               <span>{t("whatif.addStepBtn")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="whatif-action-btn icon-only"
+                              data-whatif-edit-meta={d.branch_id}
+                              disabled={readOnlyBlocked}
+                              title={t("whatif.editMetaBtn")}
+                              aria-label={t("whatif.editMetaBtn")}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                openEditWhatIfMetaModal(d.branch_id);
+                              }}
+                            >
+                              <Icon name="edit" />
+                            </button>
+                            <button
+                              type="button"
+                              className="whatif-action-btn icon-only"
+                              data-whatif-clone={d.branch_id}
+                              disabled={readOnlyBlocked}
+                              title={t("whatif.cloneBtn")}
+                              aria-label={t("whatif.cloneBtn")}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                void cloneWhatIfBranchAction(d.branch_id);
+                              }}
+                            >
+                              <Icon name="copy" />
                             </button>
                             <button
                               type="button"
@@ -489,6 +589,19 @@ export function WhatIfDockIsland({
               : zh
                 ? "将移除该沙盒推演分支（不修改主线文档），后续可在左侧「变更历史」一键撤销恢复。"
                 : "Removes this sandbox branch without touching mainline docs. Undoable anytime from Mutation History.";
+            const popImpact = snap
+              ? computeWhatIfBranchImpactSummary({
+                  branchId,
+                  detail: popDetail,
+                  nodes: snap.scene.nodes ?? [],
+                  edges: snap.scene.edges ?? [],
+                })
+              : null;
+            const popPreviewItems = popImpact?.addedNodes.slice(0, 3) ?? [];
+            const popMoreCount = Math.max(
+              0,
+              (popImpact?.addedNodes.length ?? 0) - popPreviewItems.length,
+            );
             const popStyle = {
               "--wi-pop-accent": isPromote ? "#10B981" : "#F43F5E",
               "--wi-branch-accent": token.accentHex,
@@ -526,6 +639,42 @@ export function WhatIfDockIsland({
                 </div>
                 <div className="whatif-confirm-title">{titleText}</div>
                 <div className="whatif-confirm-desc">{descText}</div>
+                {popImpact ? (
+                  <div className="whatif-confirm-impact-row" data-whatif-popover-impact="true">
+                    <span className="whatif-metric-chip">
+                      {isPromote ? popImpact.targetRelPath : `.keystave/${branchId}.md`}
+                    </span>
+                    {popImpact.simulatedFalsifiedIds.length > 0 ? (
+                      <span className="whatif-metric-chip is-danger">
+                        {tf("whatif.impactFalsifiedLabel", {
+                          n: popImpact.simulatedFalsifiedIds.length,
+                        })}
+                      </span>
+                    ) : null}
+                    {popImpact.simulatedStaleIds.length > 0 ? (
+                      <span className="whatif-metric-chip is-stale">
+                        {tf("whatif.impactStaleLabel", { n: popImpact.simulatedStaleIds.length })}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                {popPreviewItems.length > 0 ? (
+                  <div className="whatif-confirm-preview">
+                    {popPreviewItems.map((item) => (
+                      <div key={item.nodeId} className="whatif-confirm-preview-item">
+                        <span className="whatif-confirm-preview-id">
+                          [{item.kind}] #{item.nodeId}
+                        </span>
+                        <span className="whatif-confirm-preview-text">{item.content}</span>
+                      </div>
+                    ))}
+                    {popMoreCount > 0 ? (
+                      <div className="whatif-confirm-preview-more">
+                        {tf("whatif.impactMoreNodes", { n: popMoreCount })}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div className="whatif-confirm-actions">
                   <button
                     type="button"
@@ -610,6 +759,34 @@ export function WhatIfDockIsland({
                   </button>
                   <button
                     type="button"
+                    className="whatif-action-btn icon-only"
+                    data-wi-sb-action="edit-meta"
+                    disabled={readOnlyBlocked}
+                    title={t("whatif.editMetaBtn")}
+                    aria-label={t("whatif.editMetaBtn")}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      openEditWhatIfMetaModal(activeBranch);
+                    }}
+                  >
+                    <Icon name="edit" />
+                  </button>
+                  <button
+                    type="button"
+                    className="whatif-action-btn icon-only"
+                    data-wi-sb-action="clone"
+                    disabled={readOnlyBlocked}
+                    title={t("whatif.cloneBtn")}
+                    aria-label={t("whatif.cloneBtn")}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      void cloneWhatIfBranchAction(activeBranch);
+                    }}
+                  >
+                    <Icon name="copy" />
+                  </button>
+                  <button
+                    type="button"
                     className="whatif-action-btn promote"
                     data-wi-sb-action="promote"
                     disabled={sbBaselineChanged || readOnlyBlocked}
@@ -620,6 +797,20 @@ export function WhatIfDockIsland({
                   >
                     <Icon name="check" />
                     <span>{t("whatif.promoteBtn")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="whatif-action-btn discard"
+                    data-wi-sb-action="discard"
+                    disabled={readOnlyBlocked}
+                    title={t("whatif.discardBtn")}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      discardActiveSandboxBranch(activeBranch);
+                    }}
+                  >
+                    <Icon name="close" />
+                    <span>{t("whatif.discardBtn")}</span>
                   </button>
                   <button
                     type="button"

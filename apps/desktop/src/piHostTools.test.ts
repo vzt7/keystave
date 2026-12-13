@@ -95,10 +95,21 @@ test("upsert assigns semantic sequential IDs for Chinese mode kinds instead of f
   assert.deepEqual(ids, ["f-101", "c-101", "d-101", "n-101"]);
 });
 
-test("on a what-if branch upsert writes sandbox steps and never mainline Markdown", async () => {
+test("on a what-if branch upsert writes multi-edge sandbox steps with entities, dates, and sources without touching mainline", async () => {
   const { calls, steps, deps } = fakeHost({ active_branch_id: "what-if/a" });
   const result = await hostUpsert(deps, {
-    nodes: [{ id: "w-1", kind: "decision", content: "接受占股", causes: ["d-401"], supports: ["f-102"] }],
+    nodes: [
+      {
+        id: "w-1",
+        kind: "decision",
+        content: "接受占股",
+        event_time: "2027-03-01",
+        entities: ["张三"],
+        sources: ["sources/notes.md#L1-L4"],
+        causes: ["d-401"],
+        supports: ["f-102"],
+      },
+    ],
   });
   assert.equal(calls.length, 0);
   assert.deepEqual(steps[0], {
@@ -109,10 +120,14 @@ test("on a what-if branch upsert writes sandbox steps and never mainline Markdow
     content: "接受占股",
     target_node_id: "d-401",
     relation: "causes",
-    event_time: undefined,
-    entities: undefined,
+    event_time: "2027-03-01",
+    entities: ["张三"],
+    sources: ["sources/notes.md#L1-L4"],
+    causes: ["d-401"],
+    supports: ["f-102"],
   });
-  assert.match(text(result), /sandbox[\s\S]*one edge/);
+  assert.match(text(result), /sandbox/);
+  assert.doesNotMatch(text(result), /were not added/);
 });
 
 test("invalidate finds the case of its target and reports the cascade", async () => {

@@ -576,4 +576,103 @@ impl Vault {
         self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
         Ok(())
     }
+
+    pub fn update_what_if_branch_meta(
+        &mut self,
+        branch_id: &str,
+        title: Option<&str>,
+        hypothesis: Option<&str>,
+    ) -> Result<()> {
+        self.check_writable()?;
+        let (normalized_branch, _rel_path, abs_path) =
+            self.normalize_what_if_branch_and_path(branch_id)?;
+        if !abs_path.is_file() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "what-if branch '{normalized_branch}' does not exist"
+            )));
+        }
+        let raw = fs::read_to_string(&abs_path)?;
+        let mut parsed = parse_what_if_markdown(&raw)?;
+        if let Some(new_title) = title.map(str::trim).filter(|s| !s.is_empty()) {
+            parsed.frontmatter.title = new_title.to_string();
+        }
+        if let Some(new_hyp) = hypothesis {
+            parsed.frontmatter.hypothesis = new_hyp.trim().to_string();
+        }
+        let rendered = render_what_if_markdown(&parsed.frontmatter, &parsed.nodes);
+        atomic_write_string(&abs_path, &rendered)?;
+        let reparsed = parse_what_if_markdown(&rendered)?;
+        let mode_schema = self.active_mode_schema()?;
+        self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
+        Ok(())
+    }
+
+    pub fn clone_what_if_branch(
+        &mut self,
+        source_branch_id: &str,
+        target_branch_id: &str,
+        title: Option<&str>,
+        hypothesis: Option<&str>,
+    ) -> Result<BranchWhatIfResponse> {
+        self.check_writable()?;
+        let (src_branch, _src_rel, src_abs) =
+            self.normalize_what_if_branch_and_path(source_branch_id)?;
+        let (dst_branch, _dst_rel, dst_abs) =
+            self.normalize_what_if_branch_and_path(target_branch_id)?;
+        if src_branch == dst_branch {
+            return Err(KeystaveError::InvalidInput(format!(
+                "cannot clone branch '{src_branch}' onto itself"
+            )));
+        }
+        if !src_abs.is_file() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "source what-if branch '{src_branch}' does not exist"
+            )));
+        }
+        if dst_abs.exists() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "target what-if branch '{dst_branch}' already exists"
+            )));
+        }
+        let raw = fs::read_to_string(&src_abs)?;
+        let parsed = parse_what_if_markdown(&raw)?;
+        let default_title = if parsed.frontmatter.title.trim().is_empty() {
+            dst_branch.trim_start_matches("what-if/").to_string()
+        } else {
+            format!("{} (Copy)", parsed.frontmatter.title.trim())
+        };
+        let resolved_title = title
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(default_title);
+        let resolved_hypothesis = hypothesis
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| parsed.frontmatter.hypothesis.clone());
+
+        let dst_frontmatter = WhatIfFrontmatter {
+            branch: dst_branch.clone(),
+            parent: MAIN_BRANCH.to_string(),
+            case_id: parsed.frontmatter.case_id.clone(),
+            pivot: parsed.frontmatter.pivot.clone(),
+            title: resolved_title,
+            hypothesis: resolved_hypothesis,
+            created_at: local_today(),
+            extra: parsed.frontmatter.extra.clone(),
+        };
+        let inserted_node_ids: Vec<String> = parsed.nodes.iter().map(|n| n.id.clone()).collect();
+        let rendered = render_what_if_markdown(&dst_frontmatter, &parsed.nodes);
+        atomic_write_string(&dst_abs, &rendered)?;
+        let reparsed = parse_what_if_markdown(&rendered)?;
+        let mode_schema = self.active_mode_schema()?;
+        self.db.sync_what_if_doc(&reparsed, &mode_schema)?;
+
+        Ok(BranchWhatIfResponse {
+            branch_id: dst_branch,
+            parent_branch_id: MAIN_BRANCH.to_string(),
+            pivot_node_id: normalize_node_id(&parsed.frontmatter.pivot),
+            inserted_node_ids,
+        })
+    }
 }

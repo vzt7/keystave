@@ -27,7 +27,12 @@ import { SidebarDocsIsland } from "./ui/SidebarDocsIsland.tsx";
 import { SidebarEntitiesIsland } from "./ui/SidebarEntitiesIsland.tsx";
 import { SidebarMutationsIsland } from "./ui/SidebarMutationsIsland.tsx";
 import { TimelineOverlaysIsland } from "./ui/TimelineOverlaysIsland.tsx";
-import { CreateWhatIfDialog, WhatIfStepDialog } from "./ui/WhatIfDialogs.tsx";
+import {
+  CreateWhatIfDialog,
+  EditWhatIfMetaDialog,
+  WhatIfConfirmDialog,
+  WhatIfStepDialog,
+} from "./ui/WhatIfDialogs.tsx";
 import { WhatIfDockIsland } from "./ui/WhatIfDockIsland.tsx";
 import { WorkspaceOverlaysIsland } from "./ui/WorkspaceOverlaysIsland.tsx";
 
@@ -58,6 +63,8 @@ export function HudRoot() {
       <SettingsDialog />
       <CreateDocDialog />
       <CreateWhatIfDialog />
+      <EditWhatIfMetaDialog />
+      <WhatIfConfirmDialog />
       <WhatIfStepDialog />
       <CreateProjectDialog />
       <RelocateProjectDialog />

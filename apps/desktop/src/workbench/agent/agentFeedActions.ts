@@ -314,19 +314,42 @@ export async function onAgentFeedClick(ev: MouseEvent) {
     await executeDistillPrincipleWrite(d.title, d.content, d.sources);
     return;
   }
+  if (action.dataset.cardAction === "set-branch-relation" && card.branch && !card.done) {
+    const nextRel = action.dataset.relation;
+    if (nextRel === "causes" || nextRel === "falsifies" || nextRel === "supersedes") {
+      card.branch.initialRelation = nextRel;
+      bumpAgentFeed();
+      renderAgentChatFeed(true);
+    }
+    return;
+  }
   if (action.dataset.cardAction === "create-branch" && card.branch && !card.done) {
     await executeWhatIfBranch(msg);
   }
 }
 
 export function onAgentFeedInput(ev: Event) {
-  const el = ev.target as HTMLInputElement | HTMLTextAreaElement;
-  const field = el.dataset?.draftField;
-  if (!field) return;
-  const msg = findAgentMessage(el.dataset.msgId);
-  if (!msg?.card?.draft) return;
-  if (field === "title") msg.card.draft.title = el.value;
-  if (field === "content") msg.card.draft.content = el.value;
+  const el = ev.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  const draftField = el.dataset?.draftField;
+  if (draftField) {
+    const msg = findAgentMessage(el.dataset.msgId);
+    if (!msg?.card?.draft) return;
+    if (draftField === "title") msg.card.draft.title = el.value;
+    if (draftField === "content") msg.card.draft.content = el.value;
+    return;
+  }
+  const branchField = el.dataset?.branchField;
+  if (branchField) {
+    const msg = findAgentMessage(el.dataset.msgId);
+    if (!msg?.card?.branch || msg.card.done) return;
+    if (branchField === "title") {
+      msg.card.branch.title = el.value;
+      msg.card.meta = el.value.trim() || msg.card.branch.slug;
+    }
+    if (branchField === "pivot") msg.card.branch.pivot = el.value;
+    if (branchField === "hypothesis") msg.card.branch.hypothesis = el.value;
+    if (branchField === "decision") msg.card.branch.decision = el.value;
+  }
 }
 
 export function onAgentFeedHover(ev: MouseEvent, entering: boolean) {

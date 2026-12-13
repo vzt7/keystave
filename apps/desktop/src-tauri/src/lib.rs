@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{GraphDb, ModeSchema, RecallRequest, Vault, VaultWatcher, ViewportDimension};
-use keystave_renderer::WorkbenchController;
+use keystave_renderer::{WhatIfStepExtras, WorkbenchController};
 use serde_json::{json, Value};
 
 mod ipc_payloads;
@@ -598,6 +598,33 @@ impl TauriHostBridge {
                 let snap = wb.discard_what_if_branch(branch_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "update_what_if_branch_meta" => {
+                let p: ipc_payloads::UpdateWhatIfBranchMetaPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let branch_id = ipc_payloads::require_branch_id(
+                    p.branch_id.as_deref(),
+                    p.branch_slug.as_deref(),
+                )?;
+                let snap = wb.update_what_if_branch_meta(
+                    branch_id,
+                    p.title.as_deref(),
+                    p.hypothesis.as_deref(),
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "clone_what_if_branch" => {
+                let p: ipc_payloads::CloneWhatIfBranchPayload =
+                    ipc_payloads::parse_payload(command, payload)?;
+                let source_branch_id =
+                    ipc_payloads::require_str(&p.source_branch_id, "source_branch_id")?;
+                let snap = wb.clone_what_if_branch(
+                    source_branch_id,
+                    p.branch_slug.as_deref(),
+                    p.title.as_deref(),
+                    p.hypothesis.as_deref(),
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "upsert_what_if_node" => {
                 let p: ipc_payloads::UpsertWhatIfNodePayload =
                     ipc_payloads::parse_payload(command, payload)?;
@@ -609,7 +636,17 @@ impl TauriHostBridge {
                 let content = p.content.as_deref().unwrap_or("补充推演步骤");
                 let target_node_id = p.target_node_id.as_deref().unwrap_or("");
                 let relation = p.relation.as_deref().unwrap_or("causes");
-                let snap = wb.upsert_what_if_node(
+                let extras = WhatIfStepExtras {
+                    entities: p.entities.unwrap_or_default(),
+                    sources: p.sources.unwrap_or_default(),
+                    causes: p.causes.unwrap_or_default(),
+                    supports: p.supports.unwrap_or_default(),
+                    depends_on: p.depends_on.unwrap_or_default(),
+                    links: p.links.unwrap_or_default(),
+                    falsifies: p.falsifies.unwrap_or_default(),
+                    supersedes: p.supersedes.unwrap_or_default(),
+                };
+                let snap = wb.upsert_what_if_step(
                     branch_id,
                     p.case_id,
                     p.node_id,
@@ -618,6 +655,7 @@ impl TauriHostBridge {
                     target_node_id,
                     relation,
                     p.event_time,
+                    extras,
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
@@ -3096,5 +3134,100 @@ kinds:
                 .and_then(|n| n["status"].as_str()),
             Some("active")
         );
+    }
+
+    #[test]
+    fn what_if_p2_update_meta_clone_and_multi_edge_rich_step() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "rich-plan",
+                    "pivot_node_id": "#d-401",
+                    "title": "初始方案",
+                    "hypothesis": "初始假设",
+                    "decision_content": "先签署阶段协议"
+                }),
+            )
+            .expect("create branch");
+
+        let step_snap = bridge
+            .dispatch_ipc_command(
+                "upsert_what_if_node",
+                json!({
+                    "branch_id": "what-if/rich-plan",
+                    "kind": "outcome",
+                    "content": "多因素沙盒演进",
+                    "event_time": "2027-02-01",
+                    "entities": ["张三", "李四"],
+                    "sources": ["sources/memo.md#L1-L4"],
+                    "causes": ["#d-401"],
+                    "supports": ["#f-101"],
+                    "falsifies": ["#i-201"]
+                }),
+            )
+            .expect("upsert rich sandbox step");
+        assert!(
+            step_snap["scene"]["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| {
+                    e["branch_id"] == "what-if/rich-plan"
+                        && e["relation"] == "SUPPORTS"
+                        && e["source_id"] == "f-101"
+                }),
+            "expected multi-edge SUPPORTS preserved in scene"
+        );
+        assert!(
+            step_snap["scene"]["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| {
+                    e["branch_id"] == "what-if/rich-plan"
+                        && e["relation"] == "FALSIFIES"
+                        && e["target_id"] == "i-201"
+                }),
+            "expected multi-edge FALSIFIES preserved in scene"
+        );
+
+        let updated = bridge
+            .dispatch_ipc_command(
+                "update_what_if_branch_meta",
+                json!({
+                    "branch_id": "what-if/rich-plan",
+                    "title": "修订后方案名",
+                    "hypothesis": "修订后的未来推演前提"
+                }),
+            )
+            .expect("update meta");
+        let updated_detail = updated["overview"]["what_if_details"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["branch_id"] == "what-if/rich-plan")
+            .expect("updated detail");
+        assert_eq!(updated_detail["title"], "修订后方案名");
+        assert_eq!(updated_detail["hypothesis"], "修订后的未来推演前提");
+
+        let cloned = bridge
+            .dispatch_ipc_command(
+                "clone_what_if_branch",
+                json!({ "source_branch_id": "what-if/rich-plan" }),
+            )
+            .expect("clone branch");
+        assert_eq!(cloned["active_branch_id"], "what-if/rich-plan-copy");
+        let clone_detail = cloned["overview"]["what_if_details"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["branch_id"] == "what-if/rich-plan-copy")
+            .expect("cloned detail");
+        assert_eq!(clone_detail["title"], "修订后方案名 (Copy)");
+        assert_eq!(clone_detail["node_count"], 3);
     }
 }

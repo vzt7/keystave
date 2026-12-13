@@ -1,12 +1,71 @@
 use std::collections::HashSet;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use keystave_core::{
     local_today, sanitize_project_slug as sanitize_slug, BranchWhatIfRequest, UpsertNodeInput,
 };
 
 use super::{WorkbenchController, WorkbenchHudSnapshot};
 use crate::scene_view::FrameTelemetry;
+
+/// Optional multi-edge and semantic tag metadata attached when writing a What-If sandbox step.
+#[derive(Debug, Default, Clone)]
+pub struct WhatIfStepExtras {
+    pub entities: Vec<String>,
+    pub sources: Vec<String>,
+    pub causes: Vec<String>,
+    pub supports: Vec<String>,
+    pub depends_on: Vec<String>,
+    pub links: Vec<String>,
+    pub falsifies: Vec<String>,
+    pub supersedes: Vec<String>,
+}
+
+fn push_unique_ref(list: &mut Vec<String>, raw: &str) {
+    let clean = raw.trim().trim_start_matches('#');
+    if clean.is_empty() {
+        return;
+    }
+    let formatted = format!("#{clean}");
+    if !list.iter().any(|existing| existing == &formatted) {
+        list.push(formatted);
+    }
+}
+
+fn normalize_ref_list(raw: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        push_unique_ref(&mut out, &item);
+    }
+    out
+}
+
+fn normalize_entity_list(raw: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        let clean = item.trim().trim_start_matches('@').trim();
+        if !clean.is_empty() && !out.iter().any(|e| e == clean) {
+            out.push(clean.to_string());
+        }
+    }
+    out
+}
+
+fn normalize_source_list(raw: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        let trimmed = item.trim();
+        let stripped = trimmed
+            .strip_prefix("- @source:")
+            .or_else(|| trimmed.strip_prefix("@source:"))
+            .unwrap_or(trimmed)
+            .trim();
+        if !stripped.is_empty() && !out.iter().any(|s| s == stripped) {
+            out.push(stripped.to_string());
+        }
+    }
+    out
+}
 
 impl WorkbenchController {
     /// IPC 5: `set_active_branch({ branch_id: string, show_what_if_overlay: boolean })`
@@ -242,10 +301,10 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 14D: Appends or edits an individual counterfactual deduction node inside a `what-if/<slug>` sandbox branch
-    /// without touching mainline `.md` files.
+    /// IPC 14D: Appends or edits an individual deduction node inside a `what-if/<slug>` sandbox branch
+    /// without touching mainline `.md` files. Supports optional multi-edges, `@entity`, `@time`, and `@source`.
     #[allow(clippy::too_many_arguments)]
-    pub fn upsert_what_if_node(
+    pub fn upsert_what_if_step(
         &mut self,
         branch_id: &str,
         case_id: Option<String>,
@@ -255,6 +314,7 @@ impl WorkbenchController {
         target_node_id: &str,
         relation: &str,
         event_time: Option<String>,
+        extras: WhatIfStepExtras,
     ) -> Result<WorkbenchHudSnapshot> {
         let normalized_branch = if branch_id.starts_with("what-if/") {
             branch_id.to_string()
@@ -262,27 +322,22 @@ impl WorkbenchController {
             format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
         };
         let target_clean = target_node_id.trim().trim_start_matches('#');
-        let target_ref = if target_clean.is_empty() {
-            None
-        } else {
-            Some(format!("#{target_clean}"))
-        };
 
-        let mut causes = Vec::new();
-        let mut supports = Vec::new();
-        let mut depends_on = Vec::new();
-        let mut links = Vec::new();
-        let mut falsifies = Vec::new();
-        let mut supersedes = Vec::new();
+        let mut causes = normalize_ref_list(extras.causes);
+        let mut supports = normalize_ref_list(extras.supports);
+        let mut depends_on = normalize_ref_list(extras.depends_on);
+        let mut links = normalize_ref_list(extras.links);
+        let mut falsifies = normalize_ref_list(extras.falsifies);
+        let mut supersedes = normalize_ref_list(extras.supersedes);
 
-        if let Some(t_ref) = target_ref {
+        if !target_clean.is_empty() {
             match relation.trim().to_ascii_lowercase().as_str() {
-                "supports" => supports.push(t_ref),
-                "depends_on" => depends_on.push(t_ref),
-                "links" => links.push(t_ref),
-                "falsifies" => falsifies.push(t_ref),
-                "supersedes" => supersedes.push(t_ref),
-                _ => causes.push(t_ref),
+                "supports" => push_unique_ref(&mut supports, target_clean),
+                "depends_on" => push_unique_ref(&mut depends_on, target_clean),
+                "links" => push_unique_ref(&mut links, target_clean),
+                "falsifies" => push_unique_ref(&mut falsifies, target_clean),
+                "supersedes" => push_unique_ref(&mut supersedes, target_clean),
+                _ => push_unique_ref(&mut causes, target_clean),
             }
         }
 
@@ -326,7 +381,7 @@ impl WorkbenchController {
             },
             maturity: None,
             event_time: Some(ts),
-            entities: vec![],
+            entities: normalize_entity_list(extras.entities),
             is_folded: Some(false),
             recorded_at: None,
             invalidated_at: None,
@@ -337,13 +392,141 @@ impl WorkbenchController {
             links,
             falsifies,
             supersedes,
-            sources: vec![],
+            sources: normalize_source_list(extras.sources),
         };
 
         let vault = self.require_vault_mut()?;
         let _ = vault.upsert_what_if_node(&normalized_branch, case_id.as_deref(), input)?;
         let next_scene = vault.compute_layout(true, true)?;
         self.active_branch_id = normalized_branch;
+        self.show_what_if_overlay = true;
+        self.current_scene = next_scene;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_what_if_node(
+        &mut self,
+        branch_id: &str,
+        case_id: Option<String>,
+        node_id: Option<String>,
+        kind: &str,
+        content: &str,
+        target_node_id: &str,
+        relation: &str,
+        event_time: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        self.upsert_what_if_step(
+            branch_id,
+            case_id,
+            node_id,
+            kind,
+            content,
+            target_node_id,
+            relation,
+            event_time,
+            WhatIfStepExtras::default(),
+        )
+    }
+
+    /// IPC 14F: Updates display `title` and/or `hypothesis` metadata on a `what-if/<slug>` branch.
+    pub fn update_what_if_branch_meta(
+        &mut self,
+        branch_id: &str,
+        title: Option<&str>,
+        hypothesis: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let normalized_branch = if branch_id.starts_with("what-if/") || branch_id == "main" {
+            branch_id.to_string()
+        } else {
+            format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
+        };
+        let show_overlay = self.show_what_if_overlay;
+        let vault = self.require_vault_mut()?;
+        vault.update_what_if_branch_meta(&normalized_branch, title, hypothesis)?;
+        self.current_scene = vault.compute_layout(show_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// IPC 14G: Clones an existing `what-if/<slug>` branch (with all steps, edges, entities, and sources)
+    /// into a new isolated `what-if/<copy-slug>` branch and activates it.
+    pub fn clone_what_if_branch(
+        &mut self,
+        source_branch_id: &str,
+        branch_slug: Option<&str>,
+        title: Option<&str>,
+        hypothesis: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let raw_src = source_branch_id.trim();
+        if raw_src.is_empty() || raw_src == "main" {
+            bail!("clone_what_if_branch requires a non-main what-if/* source branch");
+        }
+        let normalized_src = if raw_src.starts_with("what-if/") {
+            raw_src.to_string()
+        } else {
+            format!("what-if/{}", sanitize_slug(raw_src, "agent-plan"))
+        };
+
+        let existing_branches: HashSet<String> = {
+            let mut set: HashSet<String> = self
+                .current_scene
+                .nodes
+                .iter()
+                .map(|n| n.branch_id.clone())
+                .collect();
+            if let Some(ref vault) = self.vault {
+                if let Ok(ids) = vault.db().what_if_branch_ids() {
+                    set.extend(ids);
+                }
+            }
+            set
+        };
+
+        let req_slug = branch_slug
+            .map(|s| sanitize_slug(s.trim().trim_start_matches("what-if/"), ""))
+            .filter(|s| !s.is_empty());
+        let title_slug = title
+            .map(|t| sanitize_slug(t, ""))
+            .filter(|s| !s.is_empty());
+
+        let dst_slug = if let Some(s) =
+            req_slug.filter(|s| !existing_branches.contains(&format!("what-if/{s}")))
+        {
+            s
+        } else if let Some(s) =
+            title_slug.filter(|s| !existing_branches.contains(&format!("what-if/{s}")))
+        {
+            s
+        } else {
+            let src_slug = normalized_src.trim_start_matches("what-if/");
+            let base = sanitize_slug(&format!("{src_slug}-copy"), "scenario");
+            let mut candidate = base.clone();
+            if existing_branches.contains(&format!("what-if/{candidate}")) {
+                let mut idx = 2usize;
+                loop {
+                    let next = format!("{base}-{idx}");
+                    if !existing_branches.contains(&format!("what-if/{next}")) {
+                        candidate = next;
+                        break;
+                    }
+                    idx += 1;
+                }
+            }
+            candidate
+        };
+        let target_branch_id = format!("what-if/{dst_slug}");
+
+        let vault = self.require_vault_mut()?;
+        let _ =
+            vault.clone_what_if_branch(&normalized_src, &target_branch_id, title, hypothesis)?;
+        let next_scene = vault.compute_layout(true, true)?;
+        self.active_branch_id = target_branch_id;
         self.show_what_if_overlay = true;
         self.current_scene = next_scene;
         self.revisions.scene += 1;

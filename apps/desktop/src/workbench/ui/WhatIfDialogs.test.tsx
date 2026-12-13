@@ -5,9 +5,19 @@ import { hudStore } from "../core/hudStore.ts";
 import { closeAllKsModals, isModalOpen } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
-import { openCreateWhatIfModal, openWhatIfStepModal } from "../dock/whatIfModals.ts";
+import {
+  openCreateWhatIfModal,
+  openEditWhatIfMetaModal,
+  openWhatIfConfirmModal,
+  openWhatIfStepModal,
+} from "../dock/whatIfModals.ts";
 import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
-import { CreateWhatIfDialog, WhatIfStepDialog } from "./WhatIfDialogs.tsx";
+import {
+  CreateWhatIfDialog,
+  EditWhatIfMetaDialog,
+  WhatIfConfirmDialog,
+  WhatIfStepDialog,
+} from "./WhatIfDialogs.tsx";
 
 interface DispatchCall {
   command: string;
@@ -122,6 +132,8 @@ beforeEach(() => {
     rootEl,
     <>
       <CreateWhatIfDialog />
+      <EditWhatIfMetaDialog />
+      <WhatIfConfirmDialog />
       <WhatIfStepDialog />
     </>,
   );
@@ -302,7 +314,7 @@ test("CreateWhatIfDialog derives unique ASCII scenario slug from Chinese title, 
   expect("decision_content" in call.payload).toBe(false);
 });
 
-test("WhatIfStepDialog starts new steps with empty content and reads mode kinds from active_mode_schema", () => {
+test("WhatIfStepDialog starts new steps with empty content and reads mode kinds from active_mode_schema", async () => {
   const base = makeSnapshot(true);
   const modeSnap = {
     ...base,
@@ -330,4 +342,130 @@ test("WhatIfStepDialog starts new steps with empty content and reads mode kinds 
   // Open kind selector dropdown and check custom domain mode kind appears
   fireEvent.click(document.getElementById("whatif-step-type-select")!);
   expect(document.body.textContent).toContain("milestone");
+
+  fireEvent.change(textarea, { target: { value: "Simulate Q1 escrow condition" } });
+  fireEvent.change(document.getElementById("whatif-step-date-input") as HTMLInputElement, {
+    target: { value: "2027-01-15" },
+  });
+  fireEvent.change(document.getElementById("whatif-step-entities-input") as HTMLInputElement, {
+    target: { value: "@Alice, Bob" },
+  });
+  fireEvent.submit(document.getElementById("whatif-step-form") as HTMLFormElement);
+
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "upsert_what_if_node")).toBe(true);
+  });
+  const call = calls.find((c) => c.command === "upsert_what_if_node")!;
+  expect(call.payload).toMatchObject({
+    branch_id: "what-if/alt-pricing",
+    content: "Simulate Q1 escrow condition",
+    event_time: "2027-01-15",
+    entities: ["Alice", "Bob"],
+  });
+});
+
+test("EditWhatIfMetaDialog updates branch title and hypothesis via update_what_if_branch_meta", async () => {
+  const snap = makeSnapshot(true);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  act(() => {
+    openEditWhatIfMetaModal("what-if/alt-pricing");
+  });
+
+  const modal = portal.querySelector<HTMLElement>("#edit-whatif-meta-modal");
+  expect(modal).not.toBeNull();
+  const titleInput = document.getElementById("whatif-edit-title-input") as HTMLInputElement;
+  expect(titleInput.value).toBe("Alt Pricing");
+  fireEvent.change(titleInput, { target: { value: "Usage-Based Pricing Plan B" } });
+  fireEvent.change(document.getElementById("whatif-edit-hypothesis-input") as HTMLTextAreaElement, {
+    target: { value: "Keep legacy floor and add metered overage" },
+  });
+  fireEvent.submit(document.getElementById("edit-whatif-meta-form") as HTMLFormElement);
+
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "update_what_if_branch_meta")).toBe(true);
+  });
+  expect(calls.find((c) => c.command === "update_what_if_branch_meta")?.payload).toEqual({
+    branch_id: "what-if/alt-pricing",
+    title: "Usage-Based Pricing Plan B",
+    hypothesis: "Keep legacy floor and add metered overage",
+  });
+});
+
+test("WhatIfConfirmDialog previews added steps, falsified/stale counts, target file, and dispatches promote", async () => {
+  const base = makeSnapshot(true);
+  const impactSnap = {
+    ...base,
+    scene: {
+      nodes: [
+        ...base.scene.nodes,
+        {
+          node_id: "#n-1",
+          branch_id: "what-if/alt-pricing",
+          case_id: "c1",
+          kind: "decision",
+          class: "decision",
+          status: "falsified",
+          content: "Raise enterprise floor price",
+          line_number: 5,
+          pos_2d: { x: 0, y: 0, z: 0 },
+          pos_2_5d: { x: 0, y: 0, z: 0 },
+          pos_3d: { x: 0, y: 0, z: 0 },
+        },
+        {
+          node_id: "#o-2",
+          branch_id: "main",
+          case_id: "c1",
+          kind: "outcome",
+          class: "outcome",
+          status: "active",
+          content: "Revenue target",
+          line_number: 6,
+          pos_2d: { x: 50, y: 0, z: 0 },
+          pos_2_5d: { x: 50, y: 0, z: 0 },
+          pos_3d: { x: 50, y: 0, z: 0 },
+        },
+        {
+          node_id: "#o-2",
+          branch_id: "what-if/alt-pricing",
+          case_id: "c1",
+          kind: "outcome",
+          class: "outcome",
+          status: "stale",
+          content: "Revenue target",
+          line_number: 6,
+          pos_2d: { x: 50, y: 0, z: 0 },
+          pos_2_5d: { x: 50, y: 0, z: 0 },
+          pos_3d: { x: 50, y: 0, z: 0 },
+        },
+      ],
+      edges: base.scene.edges,
+    },
+  } as unknown as RuntimeSnapshot;
+
+  wb.SNAP = impactSnap;
+  hudStore.getState().setSnapshot(impactSnap);
+
+  act(() => {
+    openWhatIfConfirmModal("promote", "what-if/alt-pricing");
+  });
+
+  const modal = portal.querySelector<HTMLElement>("#whatif-impact-confirm-modal")!;
+  expect(modal).not.toBeNull();
+  expect(document.getElementById("whatif-impact-target-path")?.textContent).toContain("cases/c1.md");
+  expect(modal.querySelector('[data-impact-pill="falsified"]')).not.toBeNull();
+  expect(modal.querySelector('[data-impact-pill="stale"]')).not.toBeNull();
+  expect(document.getElementById("whatif-impact-preview-list")?.textContent).toContain(
+    "Keep legacy tier with usage add-on",
+  );
+
+  fireEvent.click(document.getElementById("submit-whatif-impact-confirm-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "promote_what_if_branch")).toBe(true);
+  });
+  expect(calls.find((c) => c.command === "promote_what_if_branch")?.payload).toEqual({
+    branch_id: "what-if/alt-pricing",
+    case_id: "c1",
+  });
 });

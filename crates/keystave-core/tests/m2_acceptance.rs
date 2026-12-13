@@ -886,3 +886,141 @@ fn test_what_if_invalidation_persists_in_markdown_and_survives_rebuild() {
         "active"
     );
 }
+
+#[test]
+fn test_what_if_update_meta_and_clone_persist_across_rebuild() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init(tmp.path()).unwrap();
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "meta-clone-case".to_string(),
+                case_meta: None,
+                section_heading: Some("Baseline".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "d-1".to_string(),
+                        kind: "decision".to_string(),
+                        maturity: None,
+                        event_time: Some("2026-10-01".to_string()),
+                        entities: vec!["Alice".to_string()],
+                        is_folded: Some(false),
+                        recorded_at: Some("2026-10-01".to_string()),
+                        invalidated_at: None,
+                        content: "Launch initial pricing tier".to_string(),
+                        causes: vec![],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![],
+                    },
+                    UpsertNodeInput {
+                        id: "f-1".to_string(),
+                        kind: "fact".to_string(),
+                        maturity: None,
+                        event_time: Some("2026-10-01".to_string()),
+                        entities: vec![],
+                        is_folded: Some(false),
+                        recorded_at: Some("2026-10-01".to_string()),
+                        invalidated_at: None,
+                        content: "Enterprise procurement cycle takes 60 days".to_string(),
+                        causes: vec![],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![],
+                    },
+                ],
+                promote_node_ids: vec![],
+                principles_file: None,
+                principles: vec![],
+                branch_id: "main".to_string(),
+                allow_replace_edges: false,
+            },
+            "test",
+        )
+        .unwrap();
+
+    vault
+        .branch_what_if(&BranchWhatIfRequest {
+            branch_id: "what-if/base-opt".to_string(),
+            parent_branch_id: "main".to_string(),
+            pivot_node_id: "#d-1".to_string(),
+            case_id: "meta-clone-case".to_string(),
+            title: "Original Title".to_string(),
+            hypothesis: "Original hypothesis".to_string(),
+            nodes: vec![UpsertNodeInput {
+                id: "w-1".to_string(),
+                kind: "outcome".to_string(),
+                maturity: None,
+                event_time: Some("2026-11-15".to_string()),
+                entities: vec!["Bob".to_string()],
+                is_folded: Some(false),
+                recorded_at: None,
+                invalidated_at: None,
+                content: "Close Q4 deals faster with quarterly billing".to_string(),
+                causes: vec!["#d-1".to_string()],
+                supports: vec!["#f-1".to_string()],
+                depends_on: vec![],
+                links: vec![],
+                falsifies: vec![],
+                supersedes: vec![],
+                sources: vec!["sources/q4.md#L1-L5".to_string()],
+            }],
+        })
+        .unwrap();
+
+    vault
+        .update_what_if_branch_meta(
+            "what-if/base-opt",
+            Some("Updated Title"),
+            Some("Updated scenario hypothesis"),
+        )
+        .unwrap();
+
+    let cloned = vault
+        .clone_what_if_branch(
+            "what-if/base-opt",
+            "what-if/base-opt-copy",
+            Some("Cloned Variant B"),
+            None,
+        )
+        .unwrap();
+    assert_eq!(cloned.branch_id, "what-if/base-opt-copy");
+    assert_eq!(cloned.inserted_node_ids, vec!["w-1"]);
+
+    let clone_md =
+        fs::read_to_string(tmp.path().join(".keystave/what-if/base-opt-copy.md")).unwrap();
+    assert!(clone_md.contains("@Bob"), "clone_md={clone_md}");
+    assert!(clone_md.contains("supports: #f-1"), "clone_md={clone_md}");
+    assert!(
+        clone_md.contains("sources/q4.md#L1-L5"),
+        "clone_md={clone_md}"
+    );
+
+    drop(vault);
+    let mut reopened = Vault::open(tmp.path()).unwrap();
+    reopened.rebuild().unwrap();
+    let ov = reopened.overview().unwrap();
+    let base_detail = ov
+        .what_if_details
+        .iter()
+        .find(|d| d.branch_id == "what-if/base-opt")
+        .unwrap();
+    assert_eq!(base_detail.title, "Updated Title");
+    assert_eq!(base_detail.hypothesis, "Updated scenario hypothesis");
+
+    let copy_detail = ov
+        .what_if_details
+        .iter()
+        .find(|d| d.branch_id == "what-if/base-opt-copy")
+        .unwrap();
+    assert_eq!(copy_detail.title, "Cloned Variant B");
+    assert_eq!(copy_detail.hypothesis, "Updated scenario hypothesis");
+    assert_eq!(copy_detail.node_count, 1);
+}

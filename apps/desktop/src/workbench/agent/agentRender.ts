@@ -499,17 +499,89 @@ function renderAgentResultCard(msg: AgentChatMessage): string {
 
   if (card.kind === "branch" && card.branch) {
     const b = card.branch;
-    const actions = card.done
-      ? `<button type="button" class="ap-card-btn" data-chip-kind="switch_branch" data-chip-val="${escapeHtml(b.slug)}" data-chip-extra="">${Icons.gitBranch}<span>${escapeHtml(t("agent.viewOnCanvas"))}</span></button>
-         <button type="button" class="ap-card-btn ghost" data-chip-kind="switch_branch" data-chip-val="main" data-chip-extra="">${Icons.undo}<span>${escapeHtml(t("agent.backToMain"))}</span></button>`
-      : `<button type="button" class="ap-card-btn primary" data-card-action="create-branch" data-msg-id="${mid}">${Icons.gitBranch}<span>${escapeHtml(t("agent.createBranch"))}</span></button>`;
-    return `<div class="ap-card tone-${card.tone}">
+    if (card.done) {
+      const actions = `<button type="button" class="ap-card-btn" data-chip-kind="switch_branch" data-chip-val="${escapeHtml(b.slug)}" data-chip-extra="">${Icons.gitBranch}<span>${escapeHtml(t("agent.viewOnCanvas"))}</span></button>
+         <button type="button" class="ap-card-btn ghost" data-chip-kind="switch_branch" data-chip-val="main" data-chip-extra="">${Icons.undo}<span>${escapeHtml(t("agent.backToMain"))}</span></button>`;
+      return `<div class="ap-card tone-${card.tone}">
+        ${head(Icons.gitBranch)}
+        <div class="ap-card-body">${escapeHtml(b.hypothesis)}</div>
+        ${card.code ? `<pre class="ap-diff">${escapeHtml(card.code)}</pre>` : ""}
+        <div class="ap-card-foot">
+          <span class="ap-card-note">${escapeHtml(t("agent.mainUntouched"))}</span>
+          <span class="ap-card-actions">${actions}</span>
+        </div>
+      </div>`;
+    }
+
+    const rel = b.initialRelation ?? "causes";
+    const mainNodes = (wb.SNAP?.scene?.nodes ?? []).filter(
+      (n) => (n.branch_id || "main") === "main",
+    );
+    const currentPivotClean = b.pivot.trim().replace(/^#/, "");
+    const pivotOptionsList: Array<{ value: string; label: string }> = mainNodes.map((n) => {
+      const cid = n.node_id.replace(/^#/, "");
+      const summary = formatNodeHumanSummary(`#${cid}`, 24);
+      return {
+        value: `#${cid}`,
+        label: summary.startsWith("#") ? `#${cid}` : `${summary} (#${cid})`,
+      };
+    });
+    if (
+      b.pivot.trim() &&
+      !pivotOptionsList.some((o) => o.value.replace(/^#/, "") === currentPivotClean)
+    ) {
+      pivotOptionsList.unshift({
+        value: b.pivot.startsWith("#") ? b.pivot : `#${currentPivotClean}`,
+        label: b.pivot.startsWith("#") ? b.pivot : `#${currentPivotClean}`,
+      });
+    }
+    const pivotSelectHtml =
+      pivotOptionsList.length > 0
+        ? `<select data-branch-field="pivot" data-msg-id="${mid}">${pivotOptionsList
+            .map((opt) => {
+              const selected = opt.value.replace(/^#/, "") === currentPivotClean ? " selected" : "";
+              return `<option value="${escapeHtml(opt.value)}"${selected}>${escapeHtml(opt.label)}</option>`;
+            })
+            .join("")}</select>`
+        : `<input type="text" data-branch-field="pivot" data-msg-id="${mid}" value="${escapeHtml(b.pivot)}" />`;
+
+    const relModes: Array<{ value: "causes" | "falsifies" | "supersedes"; key: string }> = [
+      { value: "causes", key: "whatif.relModeCauses" },
+      { value: "falsifies", key: "whatif.relModeFalsifies" },
+      { value: "supersedes", key: "whatif.relModeSupersedes" },
+    ];
+    const relButtonsHtml = relModes
+      .map(
+        (m) =>
+          `<button type="button" class="ap-branch-rel-chip${rel === m.value ? " is-active" : ""}" data-card-action="set-branch-relation" data-relation="${m.value}" data-msg-id="${mid}">${escapeHtml(t(m.key))}</button>`,
+      )
+      .join("");
+
+    return `<div class="ap-card tone-${card.tone}" data-whatif-proposal="true">
       ${head(Icons.gitBranch)}
-      <div class="ap-card-body">${escapeHtml(b.hypothesis)}</div>
-      ${card.code ? `<pre class="ap-diff">${escapeHtml(card.code)}</pre>` : ""}
+      <label class="ap-field">
+        <span>${escapeHtml(t("agent.branchDraftTitle"))}</span>
+        <input type="text" data-branch-field="title" data-msg-id="${mid}" value="${escapeHtml(b.title ?? "")}" />
+      </label>
+      <label class="ap-field">
+        <span>${escapeHtml(t("agent.branchDraftPivot"))}</span>
+        ${pivotSelectHtml}
+      </label>
+      <div class="ap-field">
+        <span>${escapeHtml(t("agent.branchDraftRelation"))}</span>
+        <div class="ap-branch-rel-group">${relButtonsHtml}</div>
+      </div>
+      <label class="ap-field">
+        <span>${escapeHtml(t("agent.branchDraftHypothesis"))}</span>
+        <textarea data-branch-field="hypothesis" data-msg-id="${mid}" rows="2">${escapeHtml(b.hypothesis)}</textarea>
+      </label>
+      <label class="ap-field">
+        <span>${escapeHtml(t("agent.branchDraftDecision"))}</span>
+        <textarea data-branch-field="decision" data-msg-id="${mid}" rows="2" placeholder="${escapeHtml(t("agent.branchDraftDecisionPlaceholder"))}">${escapeHtml(b.decision)}</textarea>
+      </label>
       <div class="ap-card-foot">
         <span class="ap-card-note">${escapeHtml(t("agent.mainUntouched"))}</span>
-        <span class="ap-card-actions">${actions}</span>
+        <span class="ap-card-actions"><button type="button" class="ap-card-btn primary" data-card-action="create-branch" data-msg-id="${mid}">${Icons.gitBranch}<span>${escapeHtml(t("agent.createBranch"))}</span></button></span>
       </div>
     </div>`;
   }

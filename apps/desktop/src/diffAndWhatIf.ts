@@ -1293,3 +1293,135 @@ export function resolveCounterfactualStepRelation(
   }
   return { targetNodeId: "", relation: "causes" };
 }
+
+export interface WhatIfImpactNodeProbe extends CounterfactualSceneNodeProbe {
+  case_id?: string;
+  kind?: string;
+  content?: string;
+}
+
+export interface WhatIfImpactBranchDetailProbe {
+  branch_id: string;
+  case_id?: string;
+  title?: string;
+  hypothesis?: string;
+  pivot_node_id?: string;
+  node_count?: number;
+  baseline_changed?: boolean;
+}
+
+export interface WhatIfImpactAddedNode {
+  nodeId: string;
+  kind: string;
+  content: string;
+  relationSummary: string;
+}
+
+export interface WhatIfBranchImpactSummary {
+  branchId: string;
+  caseId: string;
+  targetRelPath: string;
+  addedNodes: WhatIfImpactAddedNode[];
+  simulatedFalsifiedIds: string[];
+  simulatedStaleIds: string[];
+  baselineChanged: boolean;
+}
+
+export interface WhatIfBranchMetrics {
+  branchId: string;
+  nodeCount: number;
+  falsifiedCount: number;
+  staleCount: number;
+  baselineChanged: boolean;
+}
+
+function formatCompactRelationPrefix(
+  relInfo: { targetNodeId: string; relation: WhatIfStepRelationKind },
+): string {
+  const target = relInfo.targetNodeId ? `#${relInfo.targetNodeId.replace(/^#/, "")}` : "";
+  if (!target) return "";
+  switch (relInfo.relation) {
+    case "falsifies":
+      return `! ${target}`;
+    case "supersedes":
+      return `~ ${target}`;
+    case "depends_on":
+      return `-> ${target}`;
+    default:
+      return `<- ${target}`;
+  }
+}
+
+export function computeWhatIfBranchImpactSummary<
+  TNode extends WhatIfImpactNodeProbe,
+  TEdge extends CounterfactualSceneEdgeProbe,
+>(params: {
+  branchId: string;
+  detail?: WhatIfImpactBranchDetailProbe | null;
+  nodes: ReadonlyArray<TNode>;
+  edges: ReadonlyArray<TEdge>;
+}): WhatIfBranchImpactSummary {
+  const { branchId, detail, nodes, edges } = params;
+  const filtered = filterAndOverlayCounterfactualScene(nodes, edges, branchId, false);
+  const addedNodes: WhatIfImpactAddedNode[] = filtered.renderableNodes
+    .filter((n) => (n.branch_id || "main") === branchId)
+    .map((n) => {
+      const cleanId = n.node_id.replace(/^#/, "");
+      const relInfo = resolveCounterfactualStepRelation(cleanId, branchId, edges);
+      return {
+        nodeId: cleanId,
+        kind: (n.kind || "note").trim(),
+        content: (n.content || "").trim(),
+        relationSummary: formatCompactRelationPrefix(relInfo),
+      };
+    });
+
+  const simulatedFalsifiedIds: string[] = [];
+  const simulatedStaleIds: string[] = [];
+  for (const [cleanId, ov] of filtered.counterfactualMainStatusOverrides.entries()) {
+    if (ov.status === "falsified") {
+      simulatedFalsifiedIds.push(cleanId);
+    } else if (ov.status === "stale") {
+      simulatedStaleIds.push(cleanId);
+    }
+  }
+
+  const caseId =
+    (detail?.case_id || "").trim() ||
+    (filtered.renderableNodes.find((n) => (n.branch_id || "main") === branchId)?.case_id || "").trim();
+
+  return {
+    branchId,
+    caseId,
+    targetRelPath: caseId ? `cases/${caseId}.md` : "cases/",
+    addedNodes,
+    simulatedFalsifiedIds,
+    simulatedStaleIds,
+    baselineChanged: Boolean(detail?.baseline_changed),
+  };
+}
+
+export function computeAllWhatIfBranchMetrics<
+  TNode extends WhatIfImpactNodeProbe,
+  TEdge extends CounterfactualSceneEdgeProbe,
+>(
+  details: ReadonlyArray<WhatIfImpactBranchDetailProbe>,
+  nodes: ReadonlyArray<TNode>,
+  edges: ReadonlyArray<TEdge>,
+): Map<string, WhatIfBranchMetrics> {
+  const out = new Map<string, WhatIfBranchMetrics>();
+  for (const detail of details) {
+    const filtered = filterAndOverlayCounterfactualScene(nodes, edges, detail.branch_id, false);
+    const localCount = filtered.renderableNodes.filter(
+      (n) => (n.branch_id || "main") === detail.branch_id,
+    ).length;
+    out.set(detail.branch_id, {
+      branchId: detail.branch_id,
+      nodeCount: Math.max(detail.node_count ?? 0, localCount),
+      falsifiedCount: filtered.simulatedFalsifiedCount,
+      staleCount: filtered.simulatedStaleCount,
+      baselineChanged: Boolean(detail.baseline_changed),
+    });
+  }
+  return out;
+}

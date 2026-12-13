@@ -884,6 +884,7 @@
     min-width: 0;
   }
   .ap-field input,
+  .ap-field select,
   .ap-field textarea {
     width: 100%;
     background: #060608;
@@ -898,9 +899,40 @@
     resize: vertical;
     transition: border-color 0.16s ease;
   }
+  .ap-field select {
+    resize: none;
+    cursor: pointer;
+  }
   .ap-field input:focus,
+  .ap-field select:focus,
   .ap-field textarea:focus {
     border-color: #30303d;
+  }
+  .ap-branch-rel-group {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .ap-branch-rel-chip {
+    border: 1px solid #22222b;
+    border-radius: 6px;
+    background: #0a0a0f;
+    color: #9696a3;
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    padding: 5px 7px;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+  }
+  .ap-branch-rel-chip:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #f4f4f8;
+  }
+  .ap-branch-rel-chip.is-active {
+    border-color: rgba(129, 140, 248, 0.56);
+    background: rgba(129, 140, 248, 0.16);
+    color: #e0e7ff;
   }
   .ap-source-list {
     display: flex;
@@ -2112,10 +2144,18 @@
     border-color: rgba(255, 255, 255, 0.2);
     color: var(--text-primary);
   }
+  .ap-bb-btn.is-icon {
+    padding: 0 6px;
+  }
   .ap-bb-btn.is-promote:hover:not(:disabled) {
     background: #0d261d;
     border-color: rgba(16, 185, 129, 0.45);
     color: #6ee7b7;
+  }
+  .ap-bb-btn.is-discard:hover:not(:disabled) {
+    background: #281318;
+    border-color: rgba(244, 63, 94, 0.45);
+    color: #fda4af;
   }
   .ap-bb-btn:disabled {
     opacity: 0.45;

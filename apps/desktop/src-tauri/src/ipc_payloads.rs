@@ -273,6 +273,30 @@ pub(crate) struct BranchRefPayload {
 }
 
 #[derive(Debug, Default, Deserialize)]
+pub(crate) struct UpdateWhatIfBranchMetaPayload {
+    #[serde(default)]
+    pub branch_id: Option<String>,
+    #[serde(default)]
+    pub branch_slug: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub hypothesis: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct CloneWhatIfBranchPayload {
+    #[serde(default)]
+    pub source_branch_id: Option<String>,
+    #[serde(default)]
+    pub branch_slug: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub hypothesis: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct UpsertWhatIfNodePayload {
     #[serde(default)]
     pub branch_id: Option<String>,
@@ -292,6 +316,22 @@ pub(crate) struct UpsertWhatIfNodePayload {
     pub relation: Option<String>,
     #[serde(default)]
     pub event_time: Option<String>,
+    #[serde(default)]
+    pub entities: Option<Vec<String>>,
+    #[serde(default)]
+    pub sources: Option<Vec<String>>,
+    #[serde(default)]
+    pub causes: Option<Vec<String>>,
+    #[serde(default)]
+    pub supports: Option<Vec<String>>,
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
+    #[serde(default)]
+    pub links: Option<Vec<String>>,
+    #[serde(default)]
+    pub falsifies: Option<Vec<String>>,
+    #[serde(default)]
+    pub supersedes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]

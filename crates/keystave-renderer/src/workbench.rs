@@ -29,6 +29,7 @@ mod tests;
 
 pub use helpers::write_project_meta_json;
 pub use types::*;
+pub use what_if::WhatIfStepExtras;
 
 use helpers::{
     combined_themes_signature, default_active_file, empty_overview_response, empty_scene_layout,

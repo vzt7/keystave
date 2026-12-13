@@ -14,5 +14,6 @@ pub use workbench::{
     write_project_meta_json, AppRuntimeMode, BuiltinMcpDispatchResult, ByokConfigSnapshot,
     ByokRouterView, CmdKDumpResult, LiveGrowthTelemetry, ProjectDirectoryInspection,
     ProjectSummary, SystemTrayStatusSnapshot, ThemeSwitchTelemetry, UndoRefreshResult,
-    VaultFileEntry, WorkbenchController, WorkbenchHudSnapshot, WorkbenchRevisions,
+    VaultFileEntry, WhatIfStepExtras, WorkbenchController, WorkbenchHudSnapshot,
+    WorkbenchRevisions,
 };

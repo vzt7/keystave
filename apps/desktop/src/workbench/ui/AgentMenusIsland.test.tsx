@@ -6,7 +6,7 @@ import {
   startAgentConversation,
   switchAgentConversation,
 } from "../agent/agentConversations.ts";
-import { onAgentFeedClick } from "../agent/agentFeedActions.ts";
+import { onAgentFeedClick, onAgentFeedInput } from "../agent/agentFeedActions.ts";
 import {
   agentSessionFeedKey,
   answerAgentConfirmation,
@@ -950,5 +950,140 @@ test("onboard actions & confirm_onboard_execute gate behind #agent-quick-confirm
   } finally {
     piAgentRuntime.hasLlmProvider = origHasProvider;
     piAgentRuntime.runPrompt = origRunPrompt;
+  }
+});
+
+test("Inline-editable /whatif proposal card updates title, relation, hypothesis, and omits blank decision on create", async () => {
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  const recorded: Array<{ command: string; payload: Record<string, unknown> }> = [];
+  (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+    core: {
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "dispatch_ipc") {
+          recorded.push({
+            command: String(args.command ?? ""),
+            payload: (args.payload ?? {}) as Record<string, unknown>,
+          });
+          return { snapshot_omitted: true, result: null, error: null };
+        }
+        return wb.SNAP;
+      },
+    },
+  };
+
+  try {
+    const snap = {
+      active_project_id: "proj-1",
+      active_branch_id: "main",
+      active_file_path: "cases/c1.md",
+      vault_files: [{ id: "c1", rel_path: "cases/c1.md", title: "Case 1", kind: "case" }],
+      overview: { branches: ["main"], what_if_details: [], recent_mutations: [] },
+      scene: {
+        nodes: [
+          {
+            node_id: "#d-1",
+            case_id: "c1",
+            branch_id: "main",
+            kind: "decision",
+            class: "decision",
+            status: "active",
+            content: "Original plan",
+            line_number: 5,
+            pos_2d: { x: 0, y: 0, z: 0 },
+            pos_2_5d: { x: 0, y: 0, z: 0 },
+            pos_3d: { x: 0, y: 0, z: 0 },
+          },
+          {
+            node_id: "#d-2",
+            case_id: "c2",
+            branch_id: "main",
+            kind: "decision",
+            class: "decision",
+            status: "active",
+            content: "Secondary case pivot",
+            line_number: 6,
+            pos_2d: { x: 40, y: 0, z: 0 },
+            pos_2_5d: { x: 40, y: 0, z: 0 },
+            pos_3d: { x: 40, y: 0, z: 0 },
+          },
+        ],
+        edges: [],
+      },
+    } as unknown as RuntimeSnapshot;
+
+    wb.SNAP = snap;
+    wb.currentLang = "zh";
+    hudStore.getState().setSnapshot(snap);
+    hudStore.getState().setLang("zh");
+
+    document.body.innerHTML = `<div id="agent-chat-feed"></div>`;
+    render(<AgentMenusIsland />);
+
+    pushAgentMessage({
+      role: "agent",
+      htmlBody: "<p>已为你生成推演方案草案。</p>",
+      card: {
+        kind: "branch",
+        tone: "indigo",
+        title: "平行推演方案建议",
+        meta: "初版建议",
+        branch: {
+          slug: "what-if/draft-a",
+          title: "初版建议",
+          pivot: "#d-1",
+          initialRelation: "causes",
+          hypothesis: "假设采用缓冲策略",
+          decision: "增加两周冗余窗口",
+        },
+      },
+    });
+    const msg = wb.agentChatHistory[wb.agentChatHistory.length - 1]!;
+    renderAgentChatFeed(true);
+
+    const feed = document.getElementById("agent-chat-feed")!;
+    const cardEl = feed.querySelector<HTMLElement>('[data-whatif-proposal="true"]');
+    expect(cardEl).not.toBeNull();
+
+    const titleInput = feed.querySelector<HTMLInputElement>('[data-branch-field="title"]')!;
+    titleInput.value = "供应商延期压测";
+    onAgentFeedInput({ target: titleInput } as unknown as Event);
+
+    const pivotSelect = feed.querySelector<HTMLSelectElement>('[data-branch-field="pivot"]')!;
+    pivotSelect.value = "#d-2";
+    onAgentFeedInput({ target: pivotSelect } as unknown as Event);
+
+    const falsifiesBtn = feed.querySelector<HTMLButtonElement>(
+      '[data-card-action="set-branch-relation"][data-relation="falsifies"]',
+    )!;
+    await onAgentFeedClick({ target: falsifiesBtn } as unknown as MouseEvent);
+
+    const hypInput = feed.querySelector<HTMLTextAreaElement>('[data-branch-field="hypothesis"]')!;
+    hypInput.value = "如果芯片交期延期四周";
+    onAgentFeedInput({ target: hypInput } as unknown as Event);
+
+    const decInput = feed.querySelector<HTMLTextAreaElement>('[data-branch-field="decision"]')!;
+    decInput.value = "";
+    onAgentFeedInput({ target: decInput } as unknown as Event);
+
+    const createBtn = feed.querySelector<HTMLButtonElement>('[data-card-action="create-branch"]')!;
+    await onAgentFeedClick({ target: createBtn } as unknown as MouseEvent);
+
+    const call = recorded.find((c) => c.command === "create_what_if_branch")!;
+    expect(call).toBeDefined();
+    expect(call.payload).toEqual({
+      branch_slug: "draft-a",
+      case_id: "c2",
+      pivot_node_id: "#d-2",
+      title: "供应商延期压测",
+      hypothesis: "如果芯片交期延期四周",
+      initial_relation: "falsifies",
+    });
+    expect("decision_content" in call.payload).toBe(false);
+    expect(msg.card?.done).toBe(true);
+  } finally {
+    delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
   }
 });

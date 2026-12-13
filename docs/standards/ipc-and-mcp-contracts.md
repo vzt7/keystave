@@ -1,6 +1,6 @@
 # Host IPC & MCP Protocol Contracts
 
-- **Owns**: `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads}.rs`, `apps/desktop/src/workbench/core/{ipc,ipcContracts}.ts` (plus command tables implemented in `apps/desktop/src-tauri/src/{desktop_shell,lib}.rs`)
+- **Entry points**: `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads}.rs`, `apps/desktop/src/workbench/core/{ipc,ipcContracts}.ts` (plus command tables implemented in `apps/desktop/src-tauri/src/{desktop_shell,lib}.rs`)
 - **Tests**: [`mcp_e2e.rs`](../../crates/ks/tests/mcp_e2e.rs), [`agentic_mcp_e2e.rs`](../../crates/ks/tests/agentic_mcp_e2e.rs), [`lint_cli.rs`](../../crates/ks/tests/lint_cli.rs), [`mcp_protocol.rs`](../../crates/keystave-core/tests/mcp_protocol.rs), `mcp_http.rs` & `lib.rs` tests, [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)
 - **Related**: host security boundary & tray lifecycle: [`system-and-host.md`](../arch/system-and-host.md); vault storage & bi-temporal rules: [`storage-and-bitemporal.md`](../arch/storage-and-bitemporal.md); built-in assistant tool risk gate: [`assistant.md`](../modules/assistant.md)
 

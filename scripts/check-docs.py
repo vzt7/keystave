@@ -52,6 +52,7 @@ NON_REPO_FILES = frozenset(
     }
 )
 PATH_TOKEN = re.compile(r"^[A-Za-z0-9_.\-/]+\.(?:ts|tsx|rs|css|json|ya?ml|toml|py|mjs|js|html|md|svg|png)$")
+BRACE_PATH_TOKEN = re.compile(r"^([A-Za-z0-9_.\-/]+)\{([A-Za-z0-9_.\-]+(?:,[A-Za-z0-9_.\-]+)+)\}([A-Za-z0-9_.\-/]*)$")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -153,15 +154,42 @@ def path_exists(token: str, files: list[str], basenames: set[str]) -> bool:
     return any(f.endswith(suffix) for f in files)
 
 
+def dir_exists(token: str) -> bool:
+    rel = token.rstrip("/")
+    candidates = (ROOT / rel, ROOT / "apps/desktop" / rel, ROOT / "apps/desktop/src" / rel)
+    return any(c.is_dir() for c in candidates)
+
+
+def expand_brace_path(token: str) -> list[str]:
+    match = BRACE_PATH_TOKEN.match(token)
+    if not match:
+        return [token]
+    prefix, group, suffix = match.groups()
+    if "/" not in prefix and "/" not in suffix:
+        return [token]
+    return [f"{prefix}{item}{suffix}" for item in group.split(",") if item]
+
+
 def check_code_paths(doc: str, text: str, files: list[str], basenames: set[str]) -> list[Problem]:
     problems = []
     for number, line in prose_lines(text):
         for match in INLINE_CODE.finditer(line):
-            token = match.group(1).strip()
-            if not PATH_TOKEN.match(token) or is_non_repo_path(token):
+            raw = match.group(1).strip()
+            if is_non_repo_path(raw):
                 continue
-            if not path_exists(token, files, basenames):
-                problems.append(Problem(doc, number, f"no such file: {token}"))
+            expanded = expand_brace_path(raw)
+            is_brace = len(expanded) > 1
+            for token in expanded:
+                if is_non_repo_path(token):
+                    continue
+                if is_brace and token.endswith("/"):
+                    if not dir_exists(token):
+                        problems.append(Problem(doc, number, f"no such directory: {token} (from {raw})"))
+                    continue
+                if not PATH_TOKEN.match(token):
+                    continue
+                if not path_exists(token, files, basenames):
+                    problems.append(Problem(doc, number, f"no such file: {token}"))
     return problems
 
 

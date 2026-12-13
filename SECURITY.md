@@ -1,14 +1,5 @@
 # Security Policy
 
-## Supported Versions
-
-Security updates are provided for the latest published release on the `main` branch.
-
-| Version | Supported |
-| :--- | :--- |
-| Latest (`0.1.x`) | Yes |
-| Older releases | No |
-
 ## Reporting a Vulnerability
 
 Please **do not** report security vulnerabilities through public GitHub issues.

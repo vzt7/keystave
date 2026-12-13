@@ -27,6 +27,12 @@
   user-select: none !important;
 }
 
+body.ks-board-dragging {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
 /* ── 1. Board Command Strip (38px) ── */
 .ks-board-toolbar {
   display: flex;
@@ -1263,6 +1269,50 @@
 }
 
 .ks-board-drag-guide-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pointer-drag floating card ghost (never triggers native OS drag/file-drop) */
+.ks-board-drag-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 248px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--surface-popover, rgba(18, 18, 24, 0.96));
+  border: 1px solid rgba(250, 249, 245, 0.28);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72);
+  color: #faf9f5;
+  font-family: var(--font-sans, sans-serif);
+  font-size: 11.5px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.ks-board-drag-ghost-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: #38bdf8;
+}
+
+.ks-board-drag-ghost-id {
+  font-family: var(--font-mono, monospace);
+  font-size: 10.5px;
+  color: var(--text-muted, #a09d96);
+  flex: 0 0 auto;
+}
+
+.ks-board-drag-ghost-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

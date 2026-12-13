@@ -121,7 +121,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-46] Dragging the timeline, canvas, resize grips or sliders selects text across the HUD
 - **Cause**: A `mousedown` without `preventDefault()` lets WebKit start a DOM range selection once the pointer crosses into `.drawer-full-body`, and a `window` `blur` mid-drag skips `mouseup`, leaving drag classes stuck.
-- **Rule**: Every custom drag (`timelineControls.ts`, `pointerDrag.ts`, `leftSidebar.ts`, `documentDrawer.ts`) calls `preventDefault()` on `mousedown`, locks `body` with its drag class (`ks-timeline-dragging`, `ks-canvas-dragging`, `ks-drawer-resizing`) and clears it on both `mouseup` and `window` `blur` ([workbench-and-editor.md](../modules/workbench-and-editor.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md), [canvas-engine.md](../modules/canvas-engine.md)).
+- **Rule**: Every custom drag (`timelineControls.ts`, `pointerDrag.ts`, `leftSidebar.ts`, `documentDrawer.ts`, `boardViewPlugin.ts`) uses pointer events instead of HTML5 `draggable="true"` (which Tauri's native `DragDrop` handler intercepts on WKWebView), locks `body` with its drag class (`ks-timeline-dragging`, `ks-canvas-dragging`, `ks-drawer-resizing`, `ks-board-dragging`), and clears it on `mouseup`/`pointerup`, `Escape`, and `window` `blur` ([workbench-and-editor.md](../modules/workbench-and-editor.md), [timeline-and-what-if.md](../modules/timeline-and-what-if.md), [canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `workbench.test.ts` and `drawerInput.test.tsx` PIT-46 tests.
 
 ### [PIT-47] Clicking inside a popover or droplist closes its parent dock

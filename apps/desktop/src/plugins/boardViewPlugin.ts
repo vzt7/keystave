@@ -562,6 +562,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   let pendingDroppedNodeId: string | null = null;
   let tabTransitionTimer: ReturnType<typeof setTimeout> | null = null;
   let mountRafId: number | null = null;
+  let suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
 
   const scrollTopByColId = new Map<string, number>();
   const statusCycleCursorByCol = new Map<string, number>();
@@ -571,14 +572,31 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const chipPool: BoardChipDom[] = [];
   let suppressColScroll = false;
 
-  // Drag-and-drop & middle/space pan state
-  let activeDragCard: {
+  // Pointer-based Drag-and-Drop (avoids Tauri WebView native HTML5 DragDrop interception) & middle/space pan state
+  let pointerDragCandidate: {
+    pointerId: number;
     cleanId: string;
     caseId: string;
     branchId: string;
     sourceColId: string;
     sourceLabel: string;
+    dotColor: string;
+    snippet: string;
+    cardEl: HTMLElement;
+    startX: number;
+    startY: number;
   } | null = null;
+  let activeDragCard: {
+    pointerId: number;
+    cleanId: string;
+    caseId: string;
+    branchId: string;
+    sourceColId: string;
+    sourceLabel: string;
+    cardEl: HTMLElement;
+  } | null = null;
+  let dragGhostEl: HTMLElement | null = null;
+  let suppressNextClick = false;
   let lastHoveredDropColId: string | null = null;
   let isSpaceHeld = false;
   let panDragSession: { startX: number; startScrollLeft: number } | null = null;
@@ -1109,7 +1127,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       const dragKey = isDraggable ? "true" : "false";
       if (cardDom.lastDraggableKey !== dragKey) {
         cardDom.lastDraggableKey = dragKey;
-        cardDom.el.draggable = isDraggable;
+        // Keep native HTML5 `draggable` false so WKWebView/Tauri never hijacks pointer drags as external OS drops.
+        cardDom.el.draggable = false;
         cardDom.el.setAttribute("data-draggable", dragKey);
       }
       const dragGripKey = isDraggable ? `${groupBy}|${state.lang}` : "";
@@ -2444,7 +2463,102 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     panDragSession = null;
     rootEl.removeAttribute("data-panning");
   };
+  const createDragGhost = (dotColor: string, cleanId: string, snippet: string) => {
+    dragGhostEl?.remove();
+    const ghost = createEl("div", "ks-board-drag-ghost");
+    ghost.setAttribute("aria-hidden", "true");
+    const dot = createEl("span", "ks-board-drag-ghost-dot");
+    dot.style.background = dotColor;
+    const idSpan = createEl("span", "ks-board-drag-ghost-id");
+    idSpan.textContent = `#${cleanId}`;
+    const textSpan = createEl("span", "ks-board-drag-ghost-text");
+    const compact = snippet.replace(/\s+/g, " ").trim();
+    textSpan.textContent = compact.length > 32 ? `${compact.slice(0, 32)}…` : compact;
+    ghost.append(dot, idSpan, textSpan);
+    rootEl.appendChild(ghost);
+    dragGhostEl = ghost;
+  };
+  const positionDragGhost = (clientX: number, clientY: number) => {
+    if (!dragGhostEl) return;
+    const rootRect =
+      typeof rootEl.getBoundingClientRect === "function" ? rootEl.getBoundingClientRect() : null;
+    const baseLeft = rootRect ? rootRect.left : 0;
+    const baseTop = rootRect ? rootRect.top : 0;
+    const x = Math.max(8, (Number.isFinite(clientX) ? clientX : 0) - baseLeft + 12);
+    const y = Math.max(8, (Number.isFinite(clientY) ? clientY : 0) - baseTop + 12);
+    dragGhostEl.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+  };
+  const resolveDropColumnIdAtPointer = (ev: PointerEvent | MouseEvent): string | null => {
+    const cx = ev.clientX;
+    const cy = ev.clientY;
+    if (
+      realDoc &&
+      typeof realDoc.elementFromPoint === "function" &&
+      Number.isFinite(cx) &&
+      Number.isFinite(cy) &&
+      (cx !== 0 || cy !== 0)
+    ) {
+      const hit = realDoc.elementFromPoint(cx, cy) as HTMLElement | null;
+      const hitColId = hit?.closest?.(".ks-board-col")?.getAttribute("data-col-id");
+      if (hitColId) return hitColId;
+    }
+    if (Number.isFinite(cx) && Number.isFinite(cy)) {
+      for (const [colId, colDom] of mountedColumns.entries()) {
+        if (typeof colDom.el.getBoundingClientRect !== "function") continue;
+        const rect = colDom.el.getBoundingClientRect();
+        if (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          cx >= rect.left &&
+          cx <= rect.right &&
+          cy >= rect.top &&
+          cy <= rect.bottom
+        ) {
+          return colId;
+        }
+      }
+    }
+    return (
+      ((ev.target as HTMLElement | null)?.closest?.(".ks-board-col")?.getAttribute("data-col-id") as
+        | string
+        | null) ?? null
+    );
+  };
+  const clearAllDropTargets = () => {
+    for (const colDom of mountedColumns.values()) {
+      colDom.el.removeAttribute("data-drop-target");
+    }
+  };
+  const cleanupPointerDrag = () => {
+    const hadActive = activeDragCard !== null;
+    if (activeDragCard) {
+      activeDragCard.cardEl.removeAttribute("data-dragging");
+      activeDragCard = null;
+    }
+    pointerDragCandidate = null;
+    if (dragGhostEl) {
+      dragGhostEl.remove();
+      dragGhostEl = null;
+    }
+    if (realDoc?.body?.classList) {
+      realDoc.body.classList.remove("ks-board-dragging");
+    }
+    clearAllDropTargets();
+    syncDragVisualState(null);
+    if (hadActive) {
+      api.suppressHoverPeek?.(10);
+    }
+  };
+
+  const realWin = realDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+
   const onDocKeyDown = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape" && (activeDragCard !== null || pointerDragCandidate !== null)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cleanupPointerDrag();
+      return;
+    }
     if (ev.code === "Space" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
       const target = ev.target as HTMLElement | null;
       if (!target?.closest?.("input, textarea")) {
@@ -2466,124 +2580,90 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const onWindowBlur = () => {
     isSpaceHeld = false;
     endPanSession();
+    cleanupPointerDrag();
   };
 
-  if (realDoc && typeof realDoc.addEventListener === "function") {
-    realDoc.addEventListener("keydown", onDocKeyDown);
-    realDoc.addEventListener("keyup", onDocKeyUp);
-  }
-  const realWin = realDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
-  if (realWin && typeof realWin.addEventListener === "function") {
-    realWin.addEventListener("mousemove", onWindowMouseMove);
-    realWin.addEventListener("mouseup", endPanSession);
-    realWin.addEventListener("blur", onWindowBlur);
-  }
+  const handledPointerEvents = new WeakSet<Event>();
+  const onPointerMove = (ev: PointerEvent) => {
+    if (disposed || handledPointerEvents.has(ev)) return;
+    handledPointerEvents.add(ev);
+    const pointerId = typeof ev.pointerId === "number" ? ev.pointerId : 0;
 
-  viewportEl.addEventListener("mousedown", (ev) => {
-    const mouseEv = ev as MouseEvent;
-    if (mouseEv.button === 1 || (mouseEv.button === 0 && isSpaceHeld)) {
-      mouseEv.preventDefault();
-      panDragSession = {
-        startX: mouseEv.clientX,
-        startScrollLeft: viewportEl.scrollLeft,
+    if (!activeDragCard) {
+      const cand = pointerDragCandidate;
+      if (!cand || cand.pointerId !== pointerId) return;
+      const dx = (Number.isFinite(ev.clientX) ? ev.clientX : cand.startX) - cand.startX;
+      const dy = (Number.isFinite(ev.clientY) ? ev.clientY : cand.startY) - cand.startY;
+      if (dx * dx + dy * dy < 36) return;
+
+      activeDragCard = {
+        pointerId: cand.pointerId,
+        cleanId: cand.cleanId,
+        caseId: cand.caseId,
+        branchId: cand.branchId,
+        sourceColId: cand.sourceColId,
+        sourceLabel: cand.sourceLabel,
+        cardEl: cand.cardEl,
       };
-      rootEl.setAttribute("data-panning", "true");
-      api.suppressHoverPeek?.(200);
+      pointerDragCandidate = null;
+      cand.cardEl.setAttribute("data-dragging", "true");
+      if (realDoc?.body?.classList) {
+        realDoc.body.classList.add("ks-board-dragging");
+      }
+      realWin?.getSelection?.()?.removeAllRanges?.();
+      api.suppressHoverPeek?.(0);
+      createDragGhost(cand.dotColor, cand.cleanId, cand.snippet);
     }
-  });
 
-  // Drag-and-Drop (only enabled in `maturity` and `flow` modes on active mainline case nodes)
-  const clearAllDropTargets = () => {
-    for (const colDom of mountedColumns.values()) {
-      colDom.el.removeAttribute("data-drop-target");
+    if (activeDragCard.pointerId !== pointerId) return;
+    positionDragGhost(ev.clientX, ev.clientY);
+
+    if (typeof viewportEl.getBoundingClientRect === "function" && Number.isFinite(ev.clientX)) {
+      const vpRect = viewportEl.getBoundingClientRect();
+      if (vpRect.width > 96) {
+        if (ev.clientX < vpRect.left + 36) {
+          viewportEl.scrollLeft = Math.max(0, viewportEl.scrollLeft - 18);
+        } else if (ev.clientX > vpRect.right - 36) {
+          viewportEl.scrollLeft += 18;
+        }
+      }
     }
+
+    const hoveredColId = resolveDropColumnIdAtPointer(ev);
+    syncDragVisualState(hoveredColId);
   };
-  viewportEl.addEventListener("dragstart", (ev) => {
-    const dragEv = ev as DragEvent;
-    const cardEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-card") as HTMLElement | null;
-    if (!cardEl || cardEl.getAttribute("data-draggable") !== "true") {
-      dragEv.preventDefault();
-      return;
-    }
-    const colEl = cardEl.closest?.(".ks-board-col") as HTMLElement | null;
-    const cleanId = cardEl.dataset.nodeId ?? "";
-    const caseId = cardEl.dataset.caseId ?? "";
-    const branchId = cardEl.dataset.branchId ?? "main";
-    const sourceColId = colEl?.getAttribute("data-col-id") ?? "";
-    if (!cleanId || !sourceColId) {
-      dragEv.preventDefault();
-      return;
-    }
-    const state = api.getState();
-    const proj = ensureSliceProjection(state);
-    const sourceCol = proj.columns.find((c) => c.id === sourceColId);
-    const sourceCard = sourceCol?.cards.find(
-      (c) => c.cleanId === cleanId && c.branchId === branchId,
-    );
-    const sourceLabel =
-      groupBy === "maturity"
-        ? formatMaturityShortLabel(sourceCard?.maturity ?? "working", state.lang)
-        : sourceCol?.title || "";
-    activeDragCard = { cleanId, caseId, branchId, sourceColId, sourceLabel };
-    cardEl.setAttribute("data-dragging", "true");
-    api.suppressHoverPeek?.(0);
-    if (dragEv.dataTransfer) {
-      dragEv.dataTransfer.effectAllowed = "move";
-      try {
-        dragEv.dataTransfer.setData("text/plain", cleanId);
-      } catch {
-        // Ignore headless dataTransfer limits
+
+  const onPointerUp = (ev: PointerEvent) => {
+    if (disposed || handledPointerEvents.has(ev)) return;
+    handledPointerEvents.add(ev);
+    const pointerId = typeof ev.pointerId === "number" ? ev.pointerId : 0;
+
+    if (!activeDragCard) {
+      if (pointerDragCandidate && pointerDragCandidate.pointerId === pointerId) {
+        pointerDragCandidate = null;
       }
-    }
-    syncDragVisualState(null);
-  });
-
-  viewportEl.addEventListener("dragover", (ev) => {
-    if (!activeDragCard) return;
-    const dragEv = ev as DragEvent;
-    const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
-    const targetColId = colEl?.getAttribute("data-col-id") ?? "";
-    if (!colEl || !targetColId || targetColId === activeDragCard.sourceColId) {
-      syncDragVisualState(null);
       return;
     }
-    const proj = ensureSliceProjection(api.getState());
-    const col = proj.columns.find((c) => c.id === targetColId);
-    if (!col || (!col.dropMaturity && !col.dropKind)) {
-      syncDragVisualState(targetColId);
-      return;
-    }
-    dragEv.preventDefault();
-    if (dragEv.dataTransfer) dragEv.dataTransfer.dropEffect = "move";
-    syncDragVisualState(targetColId);
-  });
+    if (activeDragCard.pointerId !== pointerId) return;
 
-  viewportEl.addEventListener("dragleave", (ev) => {
-    const dragEv = ev as DragEvent;
-    const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
-    if (!colEl) return;
-    const rel = dragEv.relatedTarget as Node | null;
-    if (!rel || !colEl.contains?.(rel)) {
-      colEl.removeAttribute("data-drop-target");
-      if (lastHoveredDropColId === colEl.getAttribute("data-col-id")) {
-        syncDragVisualState(null);
-      }
+    suppressNextClick = true;
+    if (suppressClickTimer !== null) {
+      clearTimeout(suppressClickTimer);
     }
-  });
+    suppressClickTimer = setTimeout(() => {
+      suppressClickTimer = null;
+      suppressNextClick = false;
+    }, 80);
 
-  viewportEl.addEventListener("drop", (ev) => {
-    if (!activeDragCard) return;
-    const dragEv = ev as DragEvent;
-    const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
-    const targetColId = colEl?.getAttribute("data-col-id") ?? "";
     const moved = activeDragCard;
-    activeDragCard = null;
-    syncDragVisualState(null);
+    const targetColId = resolveDropColumnIdAtPointer(ev);
+    cleanupPointerDrag();
+
     if (!targetColId || targetColId === moved.sourceColId) return;
     const proj = ensureSliceProjection(api.getState());
     const col = proj.columns.find((c) => c.id === targetColId);
     if (!col || (!col.dropMaturity && !col.dropKind)) return;
-    dragEv.preventDefault();
+
     pendingDroppedNodeId = moved.cleanId;
     const updatePromise = api.updateNodeField?.({
       caseId: moved.caseId,
@@ -2601,18 +2681,109 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     } else {
       pendingDroppedNodeId = null;
     }
+  };
+
+  const onPointerCancel = () => {
+    if (!disposed) {
+      cleanupPointerDrag();
+    }
+  };
+
+  if (realDoc && typeof realDoc.addEventListener === "function") {
+    realDoc.addEventListener("keydown", onDocKeyDown);
+    realDoc.addEventListener("keyup", onDocKeyUp);
+  }
+  if (realWin && typeof realWin.addEventListener === "function") {
+    realWin.addEventListener("mousemove", onWindowMouseMove);
+    realWin.addEventListener("mouseup", endPanSession);
+    realWin.addEventListener("pointermove", onPointerMove as EventListener);
+    realWin.addEventListener("pointerup", onPointerUp as EventListener);
+    realWin.addEventListener("pointercancel", onPointerCancel);
+    realWin.addEventListener("blur", onWindowBlur);
+  }
+  viewportEl.addEventListener("pointermove", onPointerMove as EventListener);
+  viewportEl.addEventListener("pointerup", onPointerUp as EventListener);
+  viewportEl.addEventListener("pointercancel", onPointerCancel);
+
+  viewportEl.addEventListener("mousedown", (ev) => {
+    const mouseEv = ev as MouseEvent;
+    if (mouseEv.button === 1 || (mouseEv.button === 0 && isSpaceHeld)) {
+      mouseEv.preventDefault();
+      panDragSession = {
+        startX: mouseEv.clientX,
+        startScrollLeft: viewportEl.scrollLeft,
+      };
+      rootEl.setAttribute("data-panning", "true");
+      api.suppressHoverPeek?.(200);
+    }
   });
 
-  viewportEl.addEventListener("dragend", (ev) => {
-    const cardEl = (ev.target as HTMLElement | null)?.closest?.(".ks-board-card") as HTMLElement | null;
-    cardEl?.removeAttribute("data-dragging");
-    clearAllDropTargets();
-    activeDragCard = null;
-    syncDragVisualState(null);
-    api.suppressHoverPeek?.(10);
+  // Pointer-based card Drag-and-Drop (only enabled in `maturity` and `flow` modes on active mainline case nodes)
+  viewportEl.addEventListener("pointerdown", (ev) => {
+    const ptrEv = ev as PointerEvent;
+    if (ptrEv.button !== 0 || isSpaceHeld || panDragSession) return;
+    const targetEl = ptrEv.target as HTMLElement | null;
+    if (
+      targetEl?.closest?.(
+        "button, a, input, textarea, .ks-board-chip, .ks-board-src, .ks-board-doc-tag, .ks-board-card-act-btn",
+      )
+    ) {
+      return;
+    }
+    const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
+    if (!cardEl || cardEl.getAttribute("data-draggable") !== "true") return;
+
+    const colEl = cardEl.closest?.(".ks-board-col") as HTMLElement | null;
+    const cleanId = cardEl.dataset.nodeId ?? "";
+    const caseId = cardEl.dataset.caseId ?? "";
+    const branchId = cardEl.dataset.branchId ?? "main";
+    const sourceColId = colEl?.getAttribute("data-col-id") ?? "";
+    if (!cleanId || !sourceColId) return;
+
+    const state = api.getState();
+    const proj = ensureSliceProjection(state);
+    const sourceCol = proj.columns.find((c) => c.id === sourceColId);
+    const sourceCard = sourceCol?.cards.find(
+      (c) => c.cleanId === cleanId && c.branchId === branchId,
+    );
+    const sourceLabel =
+      groupBy === "maturity"
+        ? formatMaturityShortLabel(sourceCard?.maturity ?? "working", state.lang)
+        : sourceCol?.title || "";
+    const dotColor =
+      cardEl.querySelector<HTMLElement>(".ks-board-dot")?.style.background ||
+      sourceCol?.tierColorHint ||
+      "#38bdf8";
+    const snippet =
+      sourceCard?.displayText ||
+      cardEl.querySelector<HTMLElement>(".ks-board-card-body")?.textContent ||
+      cleanId;
+
+    pointerDragCandidate = {
+      pointerId: typeof ptrEv.pointerId === "number" ? ptrEv.pointerId : 0,
+      cleanId,
+      caseId,
+      branchId,
+      sourceColId,
+      sourceLabel,
+      dotColor,
+      snippet,
+      cardEl,
+      startX: Number.isFinite(ptrEv.clientX) ? ptrEv.clientX : 0,
+      startY: Number.isFinite(ptrEv.clientY) ? ptrEv.clientY : 0,
+    };
   });
 
   viewportEl.addEventListener("click", (ev) => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      if (suppressClickTimer !== null) {
+        clearTimeout(suppressClickTimer);
+        suppressClickTimer = null;
+      }
+      ev.stopPropagation();
+      return;
+    }
     const targetEl = ev.target as HTMLElement | null;
 
     // 1. Column `+` quick create button
@@ -3190,7 +3361,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       pulsedNodeId = null;
       pulsedCardKey = null;
       pendingDroppedNodeId = null;
-      activeDragCard = null;
+      suppressNextClick = false;
+      if (suppressClickTimer !== null) {
+        clearTimeout(suppressClickTimer);
+        suppressClickTimer = null;
+      }
+      cleanupPointerDrag();
       lastHoveredDropColId = null;
       if (pulseTimer !== null) {
         clearTimeout(pulseTimer);
@@ -3211,6 +3387,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       if (realWin && typeof realWin.removeEventListener === "function") {
         realWin.removeEventListener("mousemove", onWindowMouseMove);
         realWin.removeEventListener("mouseup", endPanSession);
+        realWin.removeEventListener("pointermove", onPointerMove as EventListener);
+        realWin.removeEventListener("pointerup", onPointerUp as EventListener);
+        realWin.removeEventListener("pointercancel", onPointerCancel);
         realWin.removeEventListener("blur", onWindowBlur);
       }
       sub.dispose();

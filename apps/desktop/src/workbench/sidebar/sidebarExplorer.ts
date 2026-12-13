@@ -1151,8 +1151,13 @@ export function initSidebarExplorerInteractions(): void {
     closeTreeContextMenu();
   });
 
-  // External Finder / OS File & Folder Drag-Drop (`ks://external-file-drop`)
+  void bindSidebarExternalFileDrop();
+}
+
+// External Finder / OS File & Folder Drag-Drop (`ks://external-file-drop`)
+export function bindSidebarExternalFileDrop(): Promise<(() => void) | null> {
   let extHighlightEl: HTMLElement | null = null;
+  let externalDragHasFiles = false;
   const clearExternalDropUi = () => {
     if (extHighlightEl) {
       extHighlightEl.classList.remove("is-drop-target");
@@ -1187,26 +1192,38 @@ export function initSidebarExplorerInteractions(): void {
     return { subDir: "", rowEl: rootRow };
   };
 
-  void listenExternalFileDrop((payload) => {
-    if (payload.phase === "leave") {
+  const applyExternalDropHighlight = (x: number, y: number) => {
+    clearExternalDropUi();
+    document.getElementById("ks-sidebar")?.setAttribute("data-external-drop", "true");
+    const { rowEl } = resolveExternalDropSubDir(x, y);
+    if (rowEl) {
+      extHighlightEl = rowEl;
+      extHighlightEl.classList.add("is-drop-target");
+    }
+  };
+
+  return listenExternalFileDrop((payload) => {
+    if (payload.phase === "leave" || wb.SNAP?.has_active_project === false) {
+      externalDragHasFiles = false;
       clearExternalDropUi();
       return;
     }
-    if (wb.SNAP?.has_active_project === false) {
-      clearExternalDropUi();
-      return;
-    }
-    if (payload.phase === "enter" || payload.phase === "over") {
-      clearExternalDropUi();
-      document.getElementById("ks-sidebar")?.setAttribute("data-external-drop", "true");
-      const { rowEl } = resolveExternalDropSubDir(payload.x, payload.y);
-      if (rowEl) {
-        extHighlightEl = rowEl;
-        extHighlightEl.classList.add("is-drop-target");
+    if (payload.phase === "enter") {
+      externalDragHasFiles = Array.isArray(payload.paths) && payload.paths.length > 0;
+      if (!externalDragHasFiles) {
+        clearExternalDropUi();
+        return;
       }
+      applyExternalDropHighlight(payload.x, payload.y);
+      return;
+    }
+    if (payload.phase === "over") {
+      if (!externalDragHasFiles) return;
+      applyExternalDropHighlight(payload.x, payload.y);
       return;
     }
     if (payload.phase === "drop") {
+      externalDragHasFiles = false;
       const { subDir } = resolveExternalDropSubDir(payload.x, payload.y);
       clearExternalDropUi();
       if (!payload.paths || payload.paths.length === 0) return;

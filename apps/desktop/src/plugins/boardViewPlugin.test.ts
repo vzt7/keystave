@@ -1401,7 +1401,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     );
     assert.equal(emptyBox.hidden, true);
 
-    // 5. Maturity lanes & safe drag-and-drop (active card draggable + explicit grip/banners/guide, stale/falsified non-draggable)
+    // 5. Maturity lanes & safe pointer-based drag-and-drop (no native draggable="true" to avoid WKWebView interception)
     (hostEl.querySelector('[data-board-group="maturity"]') as HTMLElement).dispatchEvent(
       new (win as any).MouseEvent("click", { bubbles: true }),
     );
@@ -1409,6 +1409,7 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     const workingCard = viewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
     const staleCardInMaturity = viewport.querySelector('.ks-board-card[data-node-id="d1"]') as HTMLElement;
     assert.equal(workingCard.getAttribute("data-draggable"), "true");
+    assert.equal(workingCard.draggable, false);
     assert.equal(staleCardInMaturity.getAttribute("data-draggable"), "false");
     assert.equal((workingCard.querySelector(".ks-board-drag-grip") as HTMLElement).hidden, false);
     assert.equal((staleCardInMaturity.querySelector(".ks-board-drag-grip") as HTMLElement).hidden, true);
@@ -1419,29 +1420,69 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     const dragGuideEl = hostEl.querySelector(".ks-board-drag-guide") as HTMLElement;
     assert.equal(dragGuideEl.hidden, true);
 
-    workingCard.dispatchEvent(new (win as any).Event("dragstart", { bubbles: true }));
+    // Sub-threshold pointer press/release does not start drag
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }),
+    );
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointermove", { bubbles: true, clientX: 102, clientY: 102 }),
+    );
+    assert.equal(dragGuideEl.hidden, true);
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 102, clientY: 102 }),
+    );
+    assert.equal(fieldUpdates.length, 0);
+
+    // Full pointer drag >= 6px threshold shows ghost, banners, and guide; dropping onto eligible column updates node
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }),
+    );
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointermove", { bubbles: true, clientX: 160, clientY: 112 }),
+    );
     assert.equal(rootEl.getAttribute("data-board-dragging"), "true");
+    assert.ok(hostEl.querySelector(".ks-board-drag-ghost"));
     assert.equal(dragGuideEl.hidden, false);
     assert.equal(workingCol.getAttribute("data-drop-state"), "source");
     assert.equal(settledCol.getAttribute("data-drop-state"), "eligible");
     assert.equal((settledCol.querySelector(".ks-board-col-drop-banner") as HTMLElement).hidden, false);
     assert.equal(falsifiedCol.getAttribute("data-drop-state"), "disabled");
 
-    falsifiedCol.dispatchEvent(new (win as any).Event("dragover", { bubbles: true, cancelable: true }));
+    falsifiedCol.dispatchEvent(
+      new (win as any).MouseEvent("pointermove", { bubbles: true, clientX: 280, clientY: 112 }),
+    );
     assert.equal(dragGuideEl.getAttribute("data-guide-tone"), "blocked");
     assert.ok(dragGuideEl.textContent?.includes("证伪"));
 
-    settledCol.dispatchEvent(new (win as any).Event("dragover", { bubbles: true, cancelable: true }));
+    settledCol.dispatchEvent(
+      new (win as any).MouseEvent("pointermove", { bubbles: true, clientX: 400, clientY: 112 }),
+    );
     assert.equal(settledCol.getAttribute("data-drop-target"), "true");
     assert.equal(dragGuideEl.getAttribute("data-guide-tone"), "ready");
     assert.ok(settledCol.querySelector(".ks-board-col-drop-banner")?.textContent?.includes("已定稿"));
 
-    settledCol.dispatchEvent(new (win as any).Event("drop", { bubbles: true, cancelable: true }));
+    settledCol.dispatchEvent(
+      new (win as any).MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 400, clientY: 112 }),
+    );
     assert.equal(fieldUpdates.length, 1);
     assert.equal(fieldUpdates[0].nodeId, "f1");
     assert.equal(fieldUpdates[0].maturity, "settled");
+    assert.equal(hostEl.querySelector(".ks-board-drag-ghost"), null);
     assert.equal(dragGuideEl.hidden, true);
     assert.equal(rootEl.getAttribute("data-board-dragging"), null);
+
+    // Pressing Escape mid-drag cancels cleanly without mutating
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 100 }),
+    );
+    workingCard.dispatchEvent(
+      new (win as any).MouseEvent("pointermove", { bubbles: true, clientX: 180, clientY: 120 }),
+    );
+    assert.equal(dragGuideEl.hidden, false);
+    doc.dispatchEvent(new (win as any).KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    assert.equal(dragGuideEl.hidden, true);
+    assert.equal(hostEl.querySelector(".ks-board-drag-ghost"), null);
+    assert.equal(fieldUpdates.length, 1);
 
     // Switch left to `flow` -> directional reverse transition (`from-left`)
     (hostEl.querySelector('[data-board-group="flow"]') as HTMLElement).dispatchEvent(

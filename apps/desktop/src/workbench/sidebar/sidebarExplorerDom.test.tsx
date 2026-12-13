@@ -12,6 +12,7 @@ import {
 import { wireOutsideClickDismissal } from "../globalInput.ts";
 import { SidebarDocsIsland } from "../ui/SidebarDocsIsland.tsx";
 import {
+  bindSidebarExternalFileDrop,
   closeTreeContextMenu,
   isTreeContextMenuOpen,
   startInlineTreeCreate,
@@ -457,4 +458,54 @@ test("clicking anywhere inside the docs tab or stopPropagation handles dismisses
   fireEvent.mouseDown(listEl);
   expect(isSourceExtractConfirmPopoverOpen()).toBe(false);
   expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
+});
+
+test("bindSidebarExternalFileDrop ignores empty-path drag events and only highlights real OS file drops", async () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  document.body.innerHTML = `
+    <aside id="ks-sidebar">
+      <section class="sidebar-tab-panel sidebar-primary-docs" id="sidebar-panel-docs" data-tab-panel="docs" data-react-island="sidebar-docs"></section>
+    </aside>
+    <div id="ks-react-portal"></div>
+  `;
+  render(<SidebarDocsIsland />);
+
+  let dropListener: ((ev: { payload: Record<string, unknown> }) => void) | null = null;
+  const existingTauri = (window as unknown as { __TAURI__?: Record<string, unknown> }).__TAURI__ ?? {};
+  (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+    ...existingTauri,
+    event: {
+      listen: async (
+        eventName: string,
+        cb: (ev: { payload: Record<string, unknown> }) => void,
+      ) => {
+        if (eventName === "ks://external-file-drop") {
+          dropListener = cb;
+        }
+        return () => {};
+      },
+    },
+  };
+
+  await bindSidebarExternalFileDrop();
+  expect(dropListener).not.toBeNull();
+
+  const sidebarEl = document.getElementById("ks-sidebar")!;
+  const sourcesRow = document.querySelector<HTMLElement>('.tree-folder-row[data-folder-tier="sources"]')!;
+  expect(sourcesRow).not.toBeNull();
+
+  // Empty-path internal drag (e.g. text/HTML5 drag inside WKWebView) must NOT highlight sidebar
+  dropListener!({ payload: { phase: "enter", paths: [], x: 40, y: 40 } });
+  dropListener!({ payload: { phase: "over", paths: [], x: 45, y: 45 } });
+  expect(sidebarEl.getAttribute("data-external-drop")).toBeNull();
+  expect(sourcesRow.classList.contains("is-drop-target")).toBe(false);
+
+  // Real Finder file drag (non-empty paths) highlights sidebar and clears on leave
+  dropListener!({ payload: { phase: "enter", paths: ["/tmp/external.md"], x: 40, y: 40 } });
+  expect(sidebarEl.getAttribute("data-external-drop")).toBe("true");
+  dropListener!({ payload: { phase: "over", paths: [], x: 45, y: 45 } });
+  expect(sidebarEl.getAttribute("data-external-drop")).toBe("true");
+  dropListener!({ payload: { phase: "leave", paths: [], x: 0, y: 0 } });
+  expect(sidebarEl.getAttribute("data-external-drop")).toBeNull();
+  expect(sourcesRow.classList.contains("is-drop-target")).toBe(false);
 });

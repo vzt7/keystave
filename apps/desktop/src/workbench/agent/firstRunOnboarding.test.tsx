@@ -379,7 +379,7 @@ test("pure first-run onboarding gating, storage, recommendations, and validation
         { id: "cursor", label: "Cursor", installed: true },
       ],
     }),
-  ).toBe("cursor");
+  ).toBe("prompt");
 
   expect(
     validateOnboardingBuiltinForm({
@@ -770,12 +770,17 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   }
   expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("6");
 
-  // Step 2 puts installed mainstream clients first, keeps logos on every tab, and emits client-specific snippets.
+  // Step 2 prioritizes Prompt first, then installed mainstream clients, keeps logos on every tab, and hosts self-check inside code box footer.
   fireEvent.click(byId("onboarding-step1-next-btn"));
   const tabs = [...byId("onboarding-mcp-tabs").querySelectorAll<HTMLElement>("[data-onboarding-mcp-client]")];
-  expect(tabs.slice(0, 6).every((el) => el.getAttribute("data-cli-installed") === "true")).toBe(true);
-  expect(tabs[6]?.getAttribute("data-onboarding-mcp-client")).toBe("prompt");
+  expect(tabs[0]?.getAttribute("data-onboarding-mcp-client")).toBe("prompt");
+  expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+  expect(byId("onboarding-mcp-code").textContent).toContain("Connect to Keystave MCP");
+  expect(tabs.slice(1, 7).every((el) => el.getAttribute("data-cli-installed") === "true")).toBe(true);
   expect(tabs.every((el) => el.querySelector("[data-agent-brand-logo] svg") !== null)).toBe(true);
+  const codeBox = document.querySelector<HTMLElement>("#onboarding-mcp-panel .ks-onb-code-box")!;
+  const codeFoot = codeBox.querySelector<HTMLElement>(".ks-onb-code-foot")!;
+  expect(codeFoot.contains(byId("onboarding-mcp-selfcheck-btn"))).toBe(true);
 
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="vscode"]')!);
   expect(byId("onboarding-mcp-code").textContent).toContain('"servers"');
@@ -793,7 +798,11 @@ test("mainstream external agent probe renders colored brand logos, prioritizes i
   expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
 });
 
-test("all 17 agent brand logos render valid SVG geometry with globally unique defs IDs", async () => {
+test("all 15 agent brand logos render valid SVG geometry without Cherry Studio or Goose and with unique defs IDs", async () => {
+  expect(ONBOARDING_MCP_CLIENTS).toHaveLength(15);
+  expect(ONBOARDING_MCP_CLIENTS.some((c) => (c.id as string) === "cherry_studio" || (c.id as string) === "goose")).toBe(
+    false,
+  );
   wireFirstRunOnboarding();
   mockProbe = {
     ...mockProbe,

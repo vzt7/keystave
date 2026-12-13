@@ -670,20 +670,6 @@ const EXTERNAL_CLIENT_SPECS: &[ExternalClientSpec] = &[
         win_exes: &["Kiro\\Kiro.exe"],
     },
     ExternalClientSpec {
-        id: "cherry_studio",
-        label: "Cherry Studio",
-        bins: &[],
-        mac_apps: &["Cherry Studio.app"],
-        win_exes: &["Cherry Studio\\Cherry Studio.exe"],
-    },
-    ExternalClientSpec {
-        id: "goose",
-        label: "Goose",
-        bins: &["goose"],
-        mac_apps: &["Goose.app"],
-        win_exes: &[],
-    },
-    ExternalClientSpec {
         id: "dsh",
         label: "DSH",
         bins: &["dsh"],
@@ -1094,11 +1080,13 @@ mod tests {
         let probed = probe_external_clients_in_dirs(&[bin_dir], &[app_dir]);
         let _ = std::fs::remove_dir_all(&root);
 
-        assert_eq!(probed.len(), 16);
+        assert_eq!(probed.len(), 14);
         let by_id: HashMap<&str, bool> = probed
             .iter()
             .map(|c| (c.id.as_str(), c.installed))
             .collect();
+        assert_eq!(by_id.get("cherry_studio"), None);
+        assert_eq!(by_id.get("goose"), None);
         assert_eq!(by_id.get("claude_code"), Some(&true));
         assert_eq!(by_id.get("antigravity"), Some(&true));
         assert_eq!(by_id.get("gemini_cli"), Some(&true));

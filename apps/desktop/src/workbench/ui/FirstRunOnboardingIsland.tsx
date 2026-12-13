@@ -233,7 +233,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const overflowDetectedCount = Math.max(0, installedClis.length - visibleDetectedClis.length);
   const orderedMcpClients = [...ONBOARDING_MCP_CLIENTS].sort((a, b) => {
     const rank = (c: (typeof ONBOARDING_MCP_CLIENTS)[number]) =>
-      installedIds.has(c.id) ? 0 : c.id === "prompt" ? 1 : 2;
+      c.id === "prompt" ? 0 : installedIds.has(c.id) ? 1 : 2;
     return rank(a) - rank(b);
   });
 
@@ -1111,100 +1111,117 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   id="onboarding-mcp-panel"
                   hidden={effectiveSubtab !== "mcp"}
                 >
-                  <div className="ks-onb-section-label">{t("onboarding.mcpClientLabel")}</div>
-                  <div
-                    className="ks-onb-mcp-tabs"
-                    id="onboarding-mcp-tabs"
-                    role="tablist"
-                    aria-label="External MCP Clients"
-                  >
-                    {orderedMcpClients.map((client) => {
-                      const isActive = s.mcpClient === client.id;
-                      const isInstalled = installedIds.has(client.id);
-                      return (
+                  <div className="ks-onb-mcp-group">
+                    <div className="ks-onb-mcp-head">
+                      <div className="ks-onb-section-label">{t("onboarding.mcpClientLabel")}</div>
+                      <span className="ks-onb-mcp-mode-tag">
+                        {s.mcpClient === "prompt"
+                          ? t("onboarding.mcpModePromptTag")
+                          : t("onboarding.mcpModeManualTag")}
+                      </span>
+                    </div>
+                    <div
+                      className="ks-onb-mcp-tabs"
+                      id="onboarding-mcp-tabs"
+                      role="tablist"
+                      aria-label="External MCP Clients"
+                    >
+                      {orderedMcpClients.flatMap((client) => {
+                        const isActive = s.mcpClient === client.id;
+                        const isInstalled = installedIds.has(client.id);
+                        const tabBtn = (
+                          <button
+                            key={client.id}
+                            type="button"
+                            className={`ks-onb-mcp-tab${isActive ? " active" : ""}`}
+                            role="tab"
+                            aria-selected={isActive ? "true" : "false"}
+                            data-onboarding-mcp-client={client.id}
+                            data-mcp-primary={client.id === "prompt" ? "true" : undefined}
+                            data-cli-installed={isInstalled ? "true" : "false"}
+                            title={isInstalled ? t("onboarding.mcpInstalledTip") : undefined}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setOnboardingMcpClient(client.id);
+                            }}
+                          >
+                            <AgentBrandLogo clientId={client.id} className="ks-onb-tab-logo" />
+                            <span>{lang === "zh" ? client.labelZh : client.labelEn}</span>
+                            {isInstalled ? (
+                              <Icon name="check" className="ks-onb-mcp-installed-icon" />
+                            ) : null}
+                          </button>
+                        );
+                        return client.id === "prompt"
+                          ? [
+                              tabBtn,
+                              <span
+                                key="__prompt-sep"
+                                className="ks-onb-mcp-tab-sep"
+                                aria-hidden="true"
+                              />,
+                            ]
+                          : [tabBtn];
+                      })}
+                    </div>
+
+                    <div className="ks-onb-code-box">
+                      <div className="ks-onb-code-head">
+                        <span className="ks-onb-code-hint" id="onboarding-mcp-client-hint">
+                          {mcpHintTextForClient(s.mcpClient, lang)}
+                        </span>
                         <button
-                          key={client.id}
                           type="button"
-                          className={`ks-onb-mcp-tab${isActive ? " active" : ""}`}
-                          role="tab"
-                          aria-selected={isActive ? "true" : "false"}
-                          data-onboarding-mcp-client={client.id}
-                          data-cli-installed={isInstalled ? "true" : "false"}
-                          title={isInstalled ? t("onboarding.mcpInstalledTip") : undefined}
+                          className={`ks-onb-copy-btn${s.copyFlashing ? " is-copied" : ""}`}
+                          id="onboarding-copy-mcp-btn"
+                          data-onboarding-copy-mcp="true"
                           onClick={(ev) => {
                             ev.stopPropagation();
-                            setOnboardingMcpClient(client.id);
+                            void copyOnboardingMcpSnippet();
                           }}
                         >
-                          <AgentBrandLogo clientId={client.id} className="ks-onb-tab-logo" />
-                          <span>
-                            {client.id === "prompt"
-                              ? t("agent.toolPrompt")
-                              : lang === "zh"
-                                ? client.labelZh
-                                : client.labelEn}
+                          <Icon name={s.copyFlashing ? "check" : "copy"} />
+                          <span id="onboarding-copy-mcp-label">
+                            {s.copyFlashing
+                              ? t("onboarding.copiedLabel")
+                              : s.mcpClient === "prompt"
+                                ? t("onboarding.copyPromptBtn")
+                                : t("agent.copyCmd")}
                           </span>
-                          {isInstalled ? (
-                            <Icon name="check" className="ks-onb-mcp-installed-icon" />
-                          ) : null}
                         </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="ks-onb-code-box">
-                    <div className="ks-onb-code-head">
-                      <span className="ks-onb-code-hint" id="onboarding-mcp-client-hint">
-                        {mcpHintTextForClient(s.mcpClient, lang)}
-                      </span>
-                      <button
-                        type="button"
-                        className={`ks-onb-copy-btn${s.copyFlashing ? " is-copied" : ""}`}
-                        id="onboarding-copy-mcp-btn"
-                        data-onboarding-copy-mcp="true"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          void copyOnboardingMcpSnippet();
-                        }}
-                      >
-                        <Icon name={s.copyFlashing ? "check" : "copy"} />
-                        <span id="onboarding-copy-mcp-label">
-                          {s.copyFlashing ? t("onboarding.copiedLabel") : t("agent.copyCmd")}
+                      </div>
+                      <code className="ks-onb-code-snippet" id="onboarding-mcp-code">
+                        {buildMcpClientSnippet(s.mcpClient)}
+                      </code>
+                      <div className="ks-onb-code-foot">
+                        <button
+                          type="button"
+                          className="ks-onb-inline-action"
+                          id="onboarding-mcp-selfcheck-btn"
+                          disabled={s.checkingMcp}
+                          aria-busy={s.checkingMcp ? "true" : "false"}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            void runMcpSelfCheck();
+                          }}
+                        >
+                          <Icon
+                            name={s.checkingMcp ? "sync" : "shieldCheck"}
+                            className={s.checkingMcp ? "ks-onb-spin" : "ks-onb-btn-icon"}
+                          />
+                          <span>{t("onboarding.mcpSelfCheckBtn")}</span>
+                        </button>
+                        <span
+                          className="ks-onb-status-line"
+                          id="onboarding-mcp-status"
+                          data-state={s.mcpStatus.state}
+                          role="status"
+                          aria-live="polite"
+                        >
+                          {s.mcpStatus.text}
                         </span>
-                      </button>
+                      </div>
                     </div>
-                    <code className="ks-onb-code-snippet" id="onboarding-mcp-code">
-                      {buildMcpClientSnippet(s.mcpClient)}
-                    </code>
-                  </div>
-
-                  <div className="ks-onb-probe-bar">
-                    <button
-                      type="button"
-                      className="ks-btn"
-                      id="onboarding-mcp-selfcheck-btn"
-                      disabled={s.checkingMcp}
-                      aria-busy={s.checkingMcp ? "true" : "false"}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        void runMcpSelfCheck();
-                      }}
-                    >
-                      <Icon
-                        name={s.checkingMcp ? "sync" : "shieldCheck"}
-                        className={s.checkingMcp ? "ks-onb-spin" : "ks-onb-btn-icon"}
-                      />
-                      <span>{t("onboarding.mcpSelfCheckBtn")}</span>
-                    </button>
-                    <span
-                      className="ks-onb-status-line"
-                      id="onboarding-mcp-status"
-                      data-state={s.mcpStatus.state}
-                      role="status"
-                      aria-live="polite"
-                    >
-                      {s.mcpStatus.text}
-                    </span>
                   </div>
 
                   <div className="ks-onb-perm-section">

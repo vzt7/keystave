@@ -23,8 +23,6 @@ export type OnboardingMcpClientId =
   | "trae"
   | "opencode"
   | "kiro"
-  | "cherry_studio"
-  | "goose"
   | "dsh"
   | "pi";
 export type OnboardingPresetId =
@@ -119,10 +117,10 @@ export interface OnboardingMcpClientSpec {
 export const ONBOARDING_MCP_CLIENTS: readonly OnboardingMcpClientSpec[] = [
   {
     id: "prompt",
-    labelZh: "通用 Prompt",
-    labelEn: "Prompt",
-    hintZh: "发给 AI Agent 自动完成 MCP 接入",
-    hintEn: "Send to your AI Agent for automatic MCP setup",
+    labelZh: "Prompt 自动接入",
+    labelEn: "Quick Prompt",
+    hintZh: "发给任意 AI Agent，自动完成 MCP 接入",
+    hintEn: "Send to any AI Agent to configure Keystave MCP automatically",
   },
   {
     id: "claude_code",
@@ -207,20 +205,6 @@ export const ONBOARDING_MCP_CLIENTS: readonly OnboardingMcpClientSpec[] = [
     labelEn: "Kiro",
     hintZh: "粘贴到 ~/.kiro/settings/mcp.json",
     hintEn: "Paste into ~/.kiro/settings/mcp.json",
-  },
-  {
-    id: "cherry_studio",
-    labelZh: "Cherry Studio",
-    labelEn: "Cherry Studio",
-    hintZh: "粘贴到 Cherry Studio MCP JSON 配置",
-    hintEn: "Paste into Cherry Studio MCP JSON config",
-  },
-  {
-    id: "goose",
-    labelZh: "Goose",
-    labelEn: "Goose",
-    hintZh: "添加到 ~/.config/goose/config.yaml",
-    hintEn: "Add to ~/.config/goose/config.yaml",
   },
   {
     id: "dsh",
@@ -338,16 +322,11 @@ export function resolveRecommendedOnboardingTrack(
   return "builtin";
 }
 
-/** Selects the first installed external MCP client detected on `PATH`, defaulting to `"prompt"`. */
+/** Prioritizes prompt-based MCP onboarding so any AI agent can configure Keystave automatically. */
 export function resolveDefaultOnboardingMcpClient(
-  probe: AgentEnvironmentProbe | null | undefined,
+  _probe?: AgentEnvironmentProbe | null,
 ): OnboardingMcpClientId {
-  if (!probe) return "prompt";
-  for (const client of probe.external_clients ?? []) {
-    if (client.installed && VALID_MCP_CLIENTS.has(client.id)) {
-      return client.id as OnboardingMcpClientId;
-    }
-  }
+  void VALID_MCP_CLIENTS;
   return "prompt";
 }
 

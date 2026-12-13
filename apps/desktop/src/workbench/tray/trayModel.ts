@@ -195,7 +195,6 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
     case "antigravity":
     case "trae":
     case "kiro":
-    case "cherry_studio":
       return hasExplicitVault
         ? `{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } }`
         : `{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }`;
@@ -207,10 +206,6 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
       return hasExplicitVault
         ? `{ "context_servers": { "keystave": { "command": { "path": "keystave", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } } }`
         : `{ "context_servers": { "keystave": { "command": { "path": "keystave", "args": ["mcp"] } } } }`;
-    case "goose":
-      return hasExplicitVault
-        ? `extensions:\n  keystave:\n    type: stdio\n    cmd: keystave\n    args:\n      - mcp\n      - --vault\n      - ${cleanPath}`
-        : `extensions:\n  keystave:\n    type: stdio\n    cmd: keystave\n    args:\n      - mcp`;
     case "gemini_cli":
       return `gemini mcp add keystave keystave mcp${shellSuffix}`;
     case "codex":

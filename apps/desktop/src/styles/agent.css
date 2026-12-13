@@ -1492,21 +1492,15 @@
   }
   .ap-activity-item:hover .ap-activity-op-badge {
     border-color: var(--border-control);
+    color: var(--secondary-foreground);
   }
   .ap-activity-op-badge > svg,
   .ap-activity-op-badge [data-slot="icon"] > svg {
     width: 13px;
     height: 13px;
   }
-  .ap-activity-item[data-mut-op="upsert"] .ap-activity-op-badge { color: #38bdf8; }
-  .ap-activity-item[data-mut-op="edit"] .ap-activity-op-badge { color: var(--text-secondary); }
-  .ap-activity-item[data-mut-op="invalidate"] .ap-activity-op-badge,
-  .ap-activity-item[data-mut-op="discard"] .ap-activity-op-badge { color: #f43f5e; }
-  .ap-activity-item[data-mut-op="revalidate"] .ap-activity-op-badge,
-  .ap-activity-item[data-mut-op="promote"] .ap-activity-op-badge { color: #10b981; }
-  .ap-activity-item[data-mut-op="distill"] .ap-activity-op-badge { color: #f59e0b; }
-  .ap-activity-item[data-mut-op="extract"] .ap-activity-op-badge { color: #818cf8; }
-  .ap-activity-item.is-undone .ap-activity-op-badge {
+  .ap-activity-item.is-undone .ap-activity-op-badge,
+  .ap-activity-item.is-undone:hover .ap-activity-op-badge {
     color: var(--text-faint);
   }
   .ap-activity-main {

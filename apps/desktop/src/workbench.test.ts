@@ -14061,6 +14061,11 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
     /\.ap-activity-item\.is-builtin\b/,
     "Built-in assistant source tag keeps monochrome neutral styling without chromatic accents",
   );
+  assert.doesNotMatch(
+    activityCssSlice,
+    /\.ap-activity-item\[data-mut-op=/,
+    "Activity leading operation icons stay uniformly monochrome",
+  );
 
   for (const key of [
     "agent.activityEmptyTitle",

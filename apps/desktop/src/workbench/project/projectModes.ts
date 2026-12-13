@@ -193,7 +193,10 @@ export function applyCreateProjectModeSelection(
     });
 
   const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-  const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
+  const descInput = document.getElementById("new-proj-desc") as
+    | HTMLInputElement
+    | HTMLTextAreaElement
+    | null;
   const sampleName = wb.currentLang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
   const sampleDesc = wb.currentLang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
   const examplePrefix = wb.currentLang === "zh" ? "例如：" : "e.g. ";

@@ -13561,7 +13561,18 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
 
   // 2. CreateProjectDialog uses sliding 4-tab switcher, dot-only 5-layer chain, inline detect dot, unboxed footer, and keyed 1-col/2-col grids (PIT-50, PIT-07)
   assert.ok(projectDialogsTsx.includes("ks-proj-theme-slider"), "CreateProjectDialog uses sliding tab pill");
-  assert.ok(projectDialogsTsx.includes("ks-proj-identity-grid"), "CreateProjectDialog pairs name & summary");
+  assert.ok(projectDialogsTsx.includes("ks-proj-identity-grid"), "CreateProjectDialog stacks name & summary");
+  const identityGridRule =
+    modalsCss.match(/\.ks-proj-identity-grid\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(
+    identityGridRule,
+    /grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    "CreateProjectDialog stacks project name and summary into separate full-width rows",
+  );
+  assert.ok(
+    /<Textarea[\s\S]*?id="new-proj-desc"[\s\S]*?rows=\{2\}/.test(projectDialogsTsx),
+    "CreateProjectDialog renders summary with a 2-row Textarea",
+  );
   assert.ok(projectDialogsTsx.includes("ks-proj-detect-inline"), "CreateProjectDialog inlines folder status");
   assert.ok(
     !projectDialogsTsx.includes("TAG_LAYER_CLASSES"),

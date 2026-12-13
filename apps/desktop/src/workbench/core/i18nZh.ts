@@ -410,7 +410,7 @@ export const I18N_ZH: Record<string, string> = {
   "drawer.collapse": "收起",
   "modal.newProjTitle": "新建项目",
   "modal.newProjSubtitle": "选择本地目录并设定场景词汇",
-  "modal.projName": "名称",
+  "modal.projName": "项目名称",
   "modal.projMode": "场景",
   "modal.projDesc": "简介",
   "modal.projNamePlaceholder": "例如：个人全景主库",

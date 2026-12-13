@@ -411,7 +411,7 @@ export const I18N_EN: Record<string, string> = {
   "drawer.collapse": "Collapse",
   "modal.newProjTitle": "New Project",
   "modal.newProjSubtitle": "Choose a local folder and starting mode",
-  "modal.projName": "Name",
+  "modal.projName": "Project Name",
   "modal.projMode": "Mode",
   "modal.projDesc": "Summary",
   "modal.projNamePlaceholder": "e.g. Personal Vault",

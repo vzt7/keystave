@@ -162,14 +162,18 @@ test("new project modal localizes 5-layer node tags and timeless defaults across
       (el) => el.textContent,
     );
   const nameInput = () => document.getElementById("new-proj-name") as HTMLInputElement;
-  const descInput = () => document.getElementById("new-proj-desc") as HTMLInputElement;
+  const descInput = () => document.getElementById("new-proj-desc") as HTMLTextAreaElement;
+  const nameLabel = () => nameInput().closest("label")?.querySelector(".ks-proj-field-label");
 
   act(() => {
     applyLanguage("en");
   });
   expect(pills()).toEqual(["Fact", "Note", "Idea", "Decision", "Principle"]);
+  expect(nameLabel()?.textContent).toBe("Project Name");
   expect(nameInput().value).toBe("Personal Vault");
   expect(nameInput().placeholder).toBe("e.g. Personal Vault");
+  expect(descInput().tagName).toBe("TEXTAREA");
+  expect(descInput().getAttribute("rows")).toBe("2");
   expect(descInput().value).toContain("personal vault");
 
   // Manual user edits stay intact when switching language back
@@ -180,6 +184,7 @@ test("new project modal localizes 5-layer node tags and timeless defaults across
     applyLanguage("zh");
   });
   expect(pills()).toEqual(["记录", "剖析", "灵感", "定夺", "准则"]);
+  expect(nameLabel()?.textContent).toBe("项目名称");
   expect(nameInput().value).toBe("My Custom Workspace");
   expect(nameInput().placeholder).toBe("例如：个人全景主库");
 });

@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "#components/ui/dialog";
 import { Input } from "#components/ui/input";
+import { Textarea } from "#components/ui/textarea";
 import { setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
@@ -415,9 +416,10 @@ export function CreateProjectDialog() {
 
               <label className="ks-proj-field">
                 <span className="ks-proj-field-label">{t("modal.projDesc")}</span>
-                <Input
+                <Textarea
                   id="new-proj-desc"
-                  type="text"
+                  rows={2}
+                  className="ks-proj-desc-textarea"
                   value={description}
                   disabled={!showInitFields}
                   placeholder={descPlaceholder}

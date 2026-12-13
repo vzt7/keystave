@@ -99,18 +99,6 @@
   }
 }
 
-@keyframes ksOnbDotPop {
-  0% {
-    transform: scale(0.6);
-  }
-  65% {
-    transform: scale(1.3);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
 @keyframes ksOnbCheckDraw {
   from {
     stroke-dashoffset: 28;
@@ -444,24 +432,6 @@
   color: #b0b0be;
 }
 
-.ks-onb-step-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #464652;
-  flex-shrink: 0;
-  transition: background-color 0.18s ease, transform 0.22s var(--ease-spring);
-}
-
-.ks-onb-step-btn.active .ks-onb-step-dot {
-  background: #faf9f5;
-}
-
-.ks-onb-step-btn.is-done .ks-onb-step-dot {
-  background: #10b981;
-  animation: ksOnbDotPop 0.3s var(--ease-spring);
-}
-
 .ks-onb-topbar-right {
   display: flex;
   align-items: center;
@@ -563,19 +533,6 @@
   color: #6c6c7a;
 }
 
-.ks-onb-kicker-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #9696a3;
-  flex-shrink: 0;
-  transition: background-color 0.2s ease;
-}
-
-.ks-onboarding-overlay[data-onboarding-step="ready"] .ks-onb-kicker-dot {
-  background: #10b981;
-}
-
 .ks-onb-aside-headline {
   margin: 0;
   font-family: var(--font-display);
@@ -627,65 +584,31 @@
   min-width: 0;
 }
 
+.ks-onb-spec-row[hidden] {
+  display: none !important;
+}
+
 .ks-onb-spec-key {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
   font-size: 11.5px;
-  color: #747482;
+  color: #7a7a88;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.ks-onb-spec-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #383844;
-  flex-shrink: 0;
-  transition: background-color 0.18s ease;
-}
-
-.ks-onboarding-overlay[data-onboarding-active-track="builtin"] [data-spec-row="builtin"] .ks-onb-spec-dot,
-.ks-onboarding-overlay[data-onboarding-active-track="both"] [data-spec-row="builtin"] .ks-onb-spec-dot,
-.ks-onboarding-overlay[data-onboarding-active-track="mcp"] [data-spec-row="mcp"] .ks-onb-spec-dot,
-.ks-onboarding-overlay[data-onboarding-active-track="both"] [data-spec-row="mcp"] .ks-onb-spec-dot {
-  background: #d4d4df;
-}
-
-[data-spec-row="vault"] .ks-onb-spec-dot,
-[data-spec-row="perm"] .ks-onb-spec-dot {
-  background: #6c6c7a;
-}
-
-.ks-onb-visual-stage[data-byok-ready="true"] [data-spec-row="builtin"] .ks-onb-spec-dot,
-.ks-onb-visual-stage[data-mcp-ready="true"] [data-spec-row="mcp"] .ks-onb-spec-dot,
-.ks-onboarding-overlay[data-onboarding-step="ready"] [data-spec-row="vault"] .ks-onb-spec-dot {
-  background: #10b981;
-}
-
 .ks-onb-spec-val {
   font-family: var(--font-mono);
-  font-size: 11px;
-  color: #666674;
+  font-size: 11.5px;
+  color: #dcdce6;
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  transition: color 0.18s ease;
 }
 
-.ks-onboarding-overlay[data-onboarding-active-track="builtin"] [data-spec-row="builtin"] .ks-onb-spec-val,
-.ks-onboarding-overlay[data-onboarding-active-track="both"] [data-spec-row="builtin"] .ks-onb-spec-val,
-.ks-onboarding-overlay[data-onboarding-active-track="mcp"] [data-spec-row="mcp"] .ks-onb-spec-val,
-.ks-onboarding-overlay[data-onboarding-active-track="both"] [data-spec-row="mcp"] .ks-onb-spec-val,
-[data-spec-row="vault"] .ks-onb-spec-val,
-[data-spec-row="perm"] .ks-onb-spec-val {
-  color: #d0d0dc;
-}
-
-/* ── Left Footer: Quiet Probe Strip + Muted Trust Footnotes ── */
+/* ── Left Footer: Muted Trust Footnotes ── */
 .ks-onb-aside-foot {
   margin-top: auto;
   padding-top: 18px;
@@ -696,12 +619,13 @@
 }
 
 .ks-onb-env-strip {
+  margin-top: 6px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   font-size: 11px;
-  color: #6c6c7a;
+  color: #747482;
 }
 
 .ks-onb-env-strip[hidden] {
@@ -711,18 +635,23 @@
 .ks-onb-env-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   max-width: 100%;
   min-width: 0;
   white-space: nowrap;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.065);
-  background: rgba(255, 255, 255, 0.02);
-  color: #9e9eac;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: #b4b4c2;
   font-family: var(--font-mono);
   font-size: 10.5px;
   animation: ksOnbChipIn var(--onb-motion-fast) var(--ease-spring) both;
+}
+
+.ks-onb-track-card.active .ks-onb-env-chip {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.045);
+  color: #d4d4df;
 }
 
 .ks-onb-env-chip > span {
@@ -730,19 +659,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-}
-
-.ks-onb-env-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #10b981;
-  flex-shrink: 0;
-}
-
-.ks-onb-env-strip[data-probing="true"] .ks-onb-env-dot {
-  background: #faf9f5;
-  animation: var(--onb-pulse-anim);
 }
 
 .ks-onb-pillars {
@@ -756,20 +672,6 @@
   font-size: 11.5px;
   color: #686876;
   line-height: 1.45;
-}
-
-.ks-onb-pillar > .ks-onb-pillar-dot {
-  display: inline-block;
-  margin-right: 7px;
-  vertical-align: 0.14em;
-}
-
-.ks-onb-pillar-dot {
-  width: 3.5px;
-  height: 3.5px;
-  border-radius: 50%;
-  background: #464652;
-  flex-shrink: 0;
 }
 
 /* ── Right Single-Focus Workspace Column ── */
@@ -1063,19 +965,6 @@
   font-weight: 600;
 }
 
-.ks-onb-subtab-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #464652;
-  flex-shrink: 0;
-  transition: background-color 0.18s ease;
-}
-
-.ks-onb-subtab-dot.is-ready {
-  background: #10b981;
-}
-
 .ks-onb-subpanel {
   display: flex;
   flex-direction: column;
@@ -1129,16 +1018,7 @@
 .ks-onb-local-info {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
   min-width: 0;
-}
-
-.ks-onb-local-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #10b981;
-  flex-shrink: 0;
 }
 
 .ks-onb-local-text {
@@ -1191,14 +1071,6 @@
   border-color: rgba(255, 255, 255, 0.24);
   color: #faf9f5;
   font-weight: 600;
-}
-
-.ks-onb-preset-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #10b981;
-  flex-shrink: 0;
 }
 
 /* ── Base URL Label Row + Inline Compact Protocol Switcher ── */
@@ -1432,15 +1304,6 @@
   transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
 }
 
-.ks-onb-model-chip-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #464652;
-  flex-shrink: 0;
-  transition: background-color 0.14s ease;
-}
-
 .ks-onb-model-chip:hover {
   border-color: rgba(255, 255, 255, 0.16);
   color: #f4f4f8;
@@ -1451,10 +1314,6 @@
   border-color: rgba(255, 255, 255, 0.26);
   background: #14141c;
   color: #faf9f5;
-}
-
-.ks-onb-model-chip.active .ks-onb-model-chip-dot {
-  background: #10b981;
 }
 
 .ks-onb-probe-bar {
@@ -1578,19 +1437,6 @@
   font-weight: 600;
 }
 
-.ks-onb-perm-rec-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #10b981;
-  flex-shrink: 0;
-  opacity: 0.72;
-}
-
-.ks-onb-perm-btn.active .ks-onb-perm-rec-dot {
-  opacity: 1;
-}
-
 .ks-onb-perm-desc {
   font-size: 11.5px;
   color: #747482;
@@ -1634,15 +1480,6 @@
   border-color: rgba(255, 255, 255, 0.1);
   color: #faf9f5;
   font-weight: 600;
-}
-
-.ks-onb-mcp-tab[data-cli-installed="true"]::after {
-  content: "";
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #10b981;
-  flex-shrink: 0;
 }
 
 .ks-onb-code-box {
@@ -1769,24 +1606,7 @@
 .ks-onb-summary-left {
   display: flex;
   align-items: center;
-  gap: 9px;
   min-width: 0;
-}
-
-.ks-onb-summary-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #52525b;
-  flex-shrink: 0;
-}
-
-.ks-onb-summary-dot.is-ready {
-  background: #10b981;
-}
-
-.ks-onb-summary-dot.is-skipped {
-  background: #6c6c7a;
 }
 
 .ks-onb-summary-title {
@@ -1834,9 +1654,9 @@
 /* ── Optically Integrated Stage Action Row ── */
 .ks-onb-footer {
   width: 100%;
-  margin-top: 6px;
-  padding-top: 18px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: none;
   background: transparent;
 }
 
@@ -1847,14 +1667,6 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-}
-
-.ks-onb-footer-hint {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: #5c5c6a;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
 }
 
 #ks-first-run-onboarding .ks-onb-footer .ks-modal-cancel-btn {

@@ -214,13 +214,19 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
 
   const byokReady = Boolean(snap?.byok && isByokReady(snap.byok));
   const mcpReadyStage = s.mcpStatus.state === "ok" || s.copiedMcpClient !== null;
-  const mcpReadySummary = mcpReadyStage || s.track !== "builtin";
   const editorial = resolveAsideEditorialCopy(s.step, s.track, effectiveSubtab);
 
   const eff = snap?.byok?.effective_config;
   const activeModel = (byokReady && eff?.model ? eff.model : s.model.trim()) || "qwen2.5:14b";
-  const builtinTopoMeta =
-    s.track === "mcp" && !byokReady ? t("onboarding.summaryBuiltinUnset") : activeModel;
+  const showBuiltinSpec = s.track !== "mcp" || byokReady;
+  const showMcpSpec = s.track !== "builtin" || mcpReadyStage;
+  const trackModeLabel =
+    s.track === "mcp"
+      ? t("onboarding.topoModeMcp")
+      : s.track === "builtin"
+        ? t("onboarding.topoModeBuiltin")
+        : t("onboarding.topoModeBoth");
+  const builtinTopoMeta = activeModel;
   const permTopoMeta = tf("onboarding.topoPermSummary", {
     perm:
       effectiveSubtab === "mcp" || s.track === "mcp"
@@ -234,21 +240,9 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const installedClis = (probe?.external_clients ?? []).filter((c) => c.installed);
   const installedIds = new Set(installedClis.map((c) => c.id));
 
-  const envChips: string[] = [];
-  if (local) {
-    envChips.push(
-      tf("onboarding.envLocalRuntime", {
-        runtime: local.runtimeLabel,
-        count: local.models.length,
-      }),
-    );
-  }
-  for (const k of presentKeys.slice(0, 2)) {
-    envChips.push(tf("onboarding.envApiKey", { env: k.env_var }));
-  }
-  for (const cli of installedClis.slice(0, 3)) {
-    envChips.push(tf("onboarding.envCli", { client: cli.label }));
-  }
+  const mcpEnvChips = installedClis
+    .slice(0, 4)
+    .map((cli) => tf("onboarding.envCli", { client: cli.label }));
 
   const builtinTrackHint = local
     ? tf("onboarding.trackHintBuiltinLocal", {
@@ -257,15 +251,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
       })
     : presentKeys[0]
       ? tf("onboarding.trackHintBuiltinEnv", { env: presentKeys[0].env_var })
-      : "";
-  const mcpTrackHint =
-    installedClis.length > 0
-      ? tf("onboarding.trackHintMcpCli", {
-          clients: installedClis
-            .slice(0, 2)
-            .map((c) => c.label)
-            .join(" / "),
-        })
       : "";
   const bothTrackHint =
     (local || presentKeys.length > 0) && installedClis.length > 0
@@ -418,7 +403,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   if (item.step !== s.step) transitionOnboardingStep(item.step);
                 }}
               >
-                <i className="ks-onb-step-dot" aria-hidden="true" />
                 <span>{t(item.labelKey)}</span>
               </button>
             );
@@ -463,7 +447,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
         <aside className="ks-onb-aside">
           <div className="ks-onb-aside-top">
             <div className="ks-onb-kicker">
-              <i className="ks-onb-kicker-dot" aria-hidden="true" />
               <span id="onboarding-aside-kicker">{t(editorial.kickerKey)}</span>
             </div>
             <h2 className="ks-onb-aside-headline" id="onboarding-aside-headline">
@@ -482,18 +465,24 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           >
             <div className="ks-onb-visual-caption">{t("onboarding.topoTitle")}</div>
             <div className="ks-onb-spec-list">
-              <div className="ks-onb-spec-row" data-spec-row="builtin">
+              <div className="ks-onb-spec-row" data-spec-row="mode">
                 <span className="ks-onb-spec-key">
-                  <i className="ks-onb-spec-dot" aria-hidden="true" />
+                  <span>{t("onboarding.topoModeLabel")}</span>
+                </span>
+                <span className="ks-onb-spec-val" id="onboarding-topo-mode-meta">
+                  {trackModeLabel}
+                </span>
+              </div>
+              <div className="ks-onb-spec-row" data-spec-row="builtin" hidden={!showBuiltinSpec}>
+                <span className="ks-onb-spec-key">
                   <span>{t("onboarding.topoBuiltinNode")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-builtin-meta">
                   {builtinTopoMeta}
                 </span>
               </div>
-              <div className="ks-onb-spec-row" data-spec-row="mcp">
+              <div className="ks-onb-spec-row" data-spec-row="mcp" hidden={!showMcpSpec}>
                 <span className="ks-onb-spec-key">
-                  <i className="ks-onb-spec-dot" aria-hidden="true" />
                   <span>{t("onboarding.topoMcpNode")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-mcp-meta">
@@ -502,7 +491,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
               </div>
               <div className="ks-onb-spec-row" data-spec-row="vault">
                 <span className="ks-onb-spec-key">
-                  <i className="ks-onb-spec-dot" aria-hidden="true" />
                   <span>{t("onboarding.topoVaultNode")}</span>
                 </span>
                 <span className="ks-onb-spec-val">
@@ -513,7 +501,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
               </div>
               <div className="ks-onb-spec-row" data-spec-row="perm">
                 <span className="ks-onb-spec-key">
-                  <i className="ks-onb-spec-dot" aria-hidden="true" />
                   <span>{t("onboarding.topoPermLabel")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-perm-meta">
@@ -524,46 +511,14 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           </div>
 
           <div className="ks-onb-aside-foot">
-            <div
-              className="ks-onb-env-strip"
-              id="onboarding-env-strip"
-              data-probing={s.probing && envChips.length === 0 ? "true" : undefined}
-              hidden={!s.probing && envChips.length === 0}
-            >
-              {s.probing && envChips.length === 0 ? (
-                <>
-                  <i className="ks-onb-env-dot" aria-hidden="true" />
-                  <span>{t("onboarding.envScanning")}</span>
-                </>
-              ) : envChips.length > 0 ? (
-                <>
-                  <span>{t("onboarding.envDetectedPrefix")}</span>
-                  {envChips.map((label) => (
-                    <span
-                      key={label}
-                      className="ks-onb-env-chip"
-                      data-ks-tooltip={label}
-                      data-ks-tooltip-mode="overflow"
-                      data-ks-tooltip-mono="true"
-                    >
-                      <i className="ks-onb-env-dot" aria-hidden="true" />
-                      <span>{label}</span>
-                    </span>
-                  ))}
-                </>
-              ) : null}
-            </div>
             <div className="ks-onb-pillars">
               <div className="ks-onb-pillar">
-                <i className="ks-onb-pillar-dot" aria-hidden="true" />
                 <span>{t("onboarding.pillarKeys")}</span>
               </div>
               <div className="ks-onb-pillar">
-                <i className="ks-onb-pillar-dot" aria-hidden="true" />
                 <span>{t("onboarding.pillarMarkdown")}</span>
               </div>
               <div className="ks-onb-pillar">
-                <i className="ks-onb-pillar-dot" aria-hidden="true" />
                 <span>{t("onboarding.pillarUndo")}</span>
               </div>
             </div>
@@ -611,8 +566,30 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         <span className="ks-onb-track-title">{t("onboarding.trackMcpTitle")}</span>
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackMcpDesc")}</div>
-                      <div className="ks-onb-track-hint" id="onboarding-track-mcp-hint">
-                        {mcpTrackHint}
+                      <div
+                        className="ks-onb-env-strip"
+                        id="onboarding-env-strip"
+                        data-probing={s.probing && mcpEnvChips.length === 0 ? "true" : undefined}
+                        hidden={!s.probing && mcpEnvChips.length === 0}
+                      >
+                        {s.probing && mcpEnvChips.length === 0 ? (
+                          <span>{t("onboarding.envScanning")}</span>
+                        ) : mcpEnvChips.length > 0 ? (
+                          <>
+                            <span>{t("onboarding.envDetectedPrefix")}</span>
+                            {mcpEnvChips.map((label) => (
+                              <span
+                                key={label}
+                                className="ks-onb-env-chip"
+                                data-ks-tooltip={label}
+                                data-ks-tooltip-mode="overflow"
+                                data-ks-tooltip-mono="true"
+                              >
+                                <span>{label}</span>
+                              </span>
+                            ))}
+                          </>
+                        ) : null}
                       </div>
                     </div>
                     <span className="ks-onb-track-radio" aria-hidden="true">
@@ -689,9 +666,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
 
                 <div className="ks-onb-footer ks-onb-stagger-3">
                   <div className="ks-onb-footer-inner">
-                    <span className="ks-onb-footer-hint">
-                      {t("onboarding.footerShortcutsMode")}
-                    </span>
                     <div className="ks-onb-footer-actions">
                       <button
                         type="button"
@@ -759,11 +733,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       setOnboardingSubtab("builtin");
                     }}
                   >
-                    <i
-                      className={`ks-onb-subtab-dot${byokReady ? " is-ready" : ""}`}
-                      id="onboarding-subtab-builtin-dot"
-                      aria-hidden="true"
-                    />
                     <span>{t("onboarding.subtabBuiltin")}</span>
                   </button>
                   <button
@@ -777,11 +746,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       setOnboardingSubtab("mcp");
                     }}
                   >
-                    <i
-                      className={`ks-onb-subtab-dot${mcpReadyStage ? " is-ready" : ""}`}
-                      id="onboarding-subtab-mcp-dot"
-                      aria-hidden="true"
-                    />
                     <span>{t("onboarding.subtabMcp")}</span>
                   </button>
                 </div>
@@ -804,7 +768,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         hidden={!local}
                       >
                         <span className="ks-onb-local-info">
-                          <i className="ks-onb-local-dot" aria-hidden="true" />
                           <span className="ks-onb-local-text" id="onboarding-local-detect-text">
                             {local
                               ? tf("onboarding.localDetected", {
@@ -872,9 +835,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             applyOnboardingPreset(preset.id);
                           }}
                         >
-                          {presetReady ? (
-                            <i className="ks-onb-preset-dot" aria-hidden="true" />
-                          ) : null}
                           <span className="ks-onb-preset-name">{preset.label}</span>
                         </button>
                       );
@@ -1016,7 +976,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             setOnboardingModel(m);
                           }}
                         >
-                          <i className="ks-onb-model-chip-dot" aria-hidden="true" />
                           <span>{m}</span>
                         </button>
                       ))}
@@ -1084,9 +1043,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                               setOnboardingAgentPermission(perm.id);
                             }}
                           >
-                            {perm.recommended ? (
-                              <i className="ks-onb-perm-rec-dot" aria-hidden="true" />
-                            ) : null}
                             <span>{t(perm.labelKey)}</span>
                           </button>
                         );
@@ -1213,9 +1169,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                               setOnboardingMcpPermission(perm.id);
                             }}
                           >
-                            {perm.recommended ? (
-                              <i className="ks-onb-perm-rec-dot" aria-hidden="true" />
-                            ) : null}
                             <span>{t(perm.labelKey)}</span>
                           </button>
                         );
@@ -1314,10 +1267,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <div className="ks-onb-summary-left">
-                      <i
-                        className={`ks-onb-summary-dot ${byokReady ? "is-ready" : "is-skipped"}`}
-                        aria-hidden="true"
-                      />
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryBuiltinTitle")}
                       </span>
@@ -1337,7 +1286,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <div className="ks-onb-summary-left">
-                      <i className="ks-onb-summary-dot is-ready" aria-hidden="true" />
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryAgentPermTitle")}
                       </span>
@@ -1357,12 +1305,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <div className="ks-onb-summary-left">
-                      <i
-                        className={`ks-onb-summary-dot ${
-                          mcpReadySummary ? "is-ready" : "is-skipped"
-                        }`}
-                        aria-hidden="true"
-                      />
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryMcpTitle")}
                       </span>

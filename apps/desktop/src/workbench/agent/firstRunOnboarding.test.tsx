@@ -428,6 +428,25 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   ).toBe("true");
   expect(document.querySelectorAll("[data-onboarding-recommended-badge]").length).toBe(0);
 
+  // External CLI probe strip lives inside the External Agent card (not the left rail) and lists external clients only.
+  const mcpCard = document.querySelector<HTMLElement>('[data-onboarding-track="mcp"]')!;
+  const aside = document.querySelector<HTMLElement>(".ks-onb-aside")!;
+  const envStrip = byId("onboarding-env-strip");
+  expect(mcpCard.contains(envStrip)).toBe(true);
+  expect(aside.contains(envStrip)).toBe(false);
+  expect(envStrip.textContent).toContain("Claude Code");
+  expect(envStrip.textContent).not.toContain("Ollama");
+
+  // Left-rail summary hides inactive track rows and removes decorative dot clutter & shortcut hint copy.
+  expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')!.hidden).toBe(true);
+  expect(document.querySelector<HTMLElement>('[data-spec-row="mcp"]')!.hidden).toBe(false);
+  expect(document.querySelectorAll(".ks-onb-footer-hint").length).toBe(0);
+  expect(
+    document.querySelectorAll(
+      ".ks-onb-step-dot, .ks-onb-kicker-dot, .ks-onb-spec-dot, .ks-onb-env-dot, .ks-onb-pillar-dot, .ks-onb-subtab-dot, .ks-onb-local-dot, .ks-onb-preset-dot, .ks-onb-model-chip-dot, .ks-onb-perm-rec-dot, .ks-onb-summary-dot",
+    ).length,
+  ).toBe(0);
+
   // Skip via topbar skip button -> triggers exit dissolve immediately, then hides after 200ms.
   fireEvent.click(byId("onboarding-skip-btn"));
   expect(overlay.getAttribute("data-open")).toBe("false");
@@ -692,6 +711,22 @@ test("default MCP track advances directly to Step 2 MCP panel without extra sele
 
   const overlay = byId("ks-first-run-onboarding");
   expect(overlay.getAttribute("data-onboarding-active-track")).toBe("mcp");
+  expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')!.hidden).toBe(true);
+  expect(document.querySelector<HTMLElement>('[data-spec-row="mcp"]')!.hidden).toBe(false);
+
+  // Switching track via keyboard or click updates active-only summary rows cleanly without visible hint text.
+  fireEvent.keyDown(overlay, { key: "ArrowDown" });
+  expect(overlay.getAttribute("data-onboarding-active-track")).toBe("builtin");
+  expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')!.hidden).toBe(false);
+  expect(document.querySelector<HTMLElement>('[data-spec-row="mcp"]')!.hidden).toBe(true);
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="both"]')!);
+  expect(document.querySelector<HTMLElement>('[data-spec-row="builtin"]')!.hidden).toBe(false);
+  expect(document.querySelector<HTMLElement>('[data-spec-row="mcp"]')!.hidden).toBe(false);
+
+  fireEvent.keyDown(overlay, { key: "ArrowDown" });
+  expect(overlay.getAttribute("data-onboarding-active-track")).toBe("mcp");
+
   fireEvent.click(byId("onboarding-step1-next-btn"));
 
   expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");

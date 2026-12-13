@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules for agents working in this repository. Read §1, then the doc that §2 routes you to for the paths you will change. Docs describe the code as it is now: when a change alters behavior a doc states, update that doc in the same commit (§3).
+Rules for agents working in this repository. Read §1, then the docs §2 routes you to for the areas you will change. Docs describe the code as it is now: when a change alters behavior a doc states, update those docs in the same commit (§3).
 
 ---
 
@@ -41,34 +41,24 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 
 ## 2. Router
 
-`docs/` is organized into four orthogonal dimensions:
-- **`docs/arch/`** — System boundaries, host process & tray lifecycle, three-tier storage & bi-temporal SQLite engine.
-- **`docs/standards/`** — Markdown/mode/theme schemas, Tauri/IPC/MCP protocol contracts, React Islands & canvas visual semantics.
-- **`docs/modules/`** — Core internal designs of the five key subsystems (`canvas-engine`, `workbench-and-editor`, `timeline-and-what-if`, `assistant`, `plugin-kernel`).
-- **`docs/lessons/`** — Recurring regression pitfalls (`PIT-NN`) and active engineering watchpoints / trade-offs.
+`docs/` is organized into four dimensions (`arch/`, `standards/`, `modules/`, `lessons/`). Read **every** doc whose scope touches your change — cross-cutting work often spans multiple docs (for example, editing an assistant island in `workbench/ui/` touches both [`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) and [`assistant.md`](docs/modules/assistant.md); host secrets touch [`storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md), [`assistant.md`](docs/modules/assistant.md), and [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)). Exact per-file ownership lives in each doc's `Owns:` header (`src/` = `apps/desktop/src/`, `workbench/` = `apps/desktop/src/workbench/`).
 
-Find the first row whose paths match the files you will change and read that doc before editing (`workbench/` is `apps/desktop/src/workbench/`, `src/` is `apps/desktop/src/`):
-
-| Paths | Doc |
-| :--- | :--- |
-| `crates/keystave-core/src/{mcp,mcp_confirm,agent_rules}.rs`, `crates/ks/`, `apps/desktop/src-tauri/src/{mcp_http,ipc_payloads}.rs`, `workbench/core/{ipc,ipcContracts}.ts` | [`docs/standards/ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md) |
-| `crates/keystave-core/src/{ast,mode,canvas_theme}*.rs`, `crates/keystave-core/src/canvas_theme/`, `crates/keystave-core/assets/{modes,canvas-themes}/`, `src/modeCatalog.ts`, `workbench/project/{projectModes,builtinModes.generated}.ts`, `workbench/canvas/theme/builtinThemes.generated.ts` | [`docs/standards/schemas-and-modes.md`](docs/standards/schemas-and-modes.md) |
-| `crates/keystave-core/` (rest), `scripts/seed-mock-data.py`, `tests/datasets/` | [`docs/arch/storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md) |
-| `apps/desktop/src-tauri/src/{byok_proxy,agent_sessions,model_catalog}.rs`, `apps/desktop/src-tauri/examples/agent_ipc_stdio.rs`, `src/pi*.ts`, `workbench/agent/`, `workbench/settings/byok*.{ts,tsx}`, `tests/agentic-e2e/` | [`docs/modules/assistant.md`](docs/modules/assistant.md) |
-| `apps/desktop/src-tauri/` (rest), `crates/keystave-renderer/`, `workbench/tray/`, `scripts/{check-version,build-updater-manifest}.py` | [`docs/arch/system-and-host.md`](docs/arch/system-and-host.md) (command tables: [`ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md)) |
-| `src/sdf/nodeForms.ts`, `workbench/canvas/{edgeStyling,edgeBundling,edgeBundleBadges,captionDecorations3d,canvasLegendModel}.ts`, `workbench/hudRoot.tsx`, `workbench/hudRoot.test.tsx`, `workbench/islandGuards.test.tsx`, `workbench/ui/`, `workbench/core/{hudStore.ts,hudStore.test.tsx,dialogStore.ts,pluginModalStore.ts,islands.ts}`, `src/styles/react-islands.css` | [`docs/standards/frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) |
-| `workbench/canvas/`, `workbench/canvasView/`, `workbench/layout/`, `workbench/toolbar/` (except `customSelect.ts`), `workbench/settings/theme*.ts`, `src/{sdf,sdfStudioRenderer.ts,cameraRig3d.ts,meshes3d.ts,canvasStyleTypes.ts}`, `scripts/gen-stress-project.py` | [`docs/modules/canvas-engine.md`](docs/modules/canvas-engine.md) |
-| `src/plugins/`, `src/pluginSystem.ts`, `workbench/pluginHostBootstrap.ts`, `workbench/settings/pluginManager.ts` | [`docs/modules/plugin-kernel.md`](docs/modules/plugin-kernel.md) |
-| `workbench/dock/`, `src/diffAndWhatIf.ts` | [`docs/modules/timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) |
-| `src/styles/`, `src/components/ui/`, `src/components/icon.tsx`, `src/shadcnPrimitives.ts`, `src/icons.ts`, `src/lib/menuHoverPill.ts`, `workbench/toolbar/customSelect.ts` | [`DESIGN.md`](DESIGN.md) |
-| everything else in `apps/desktop/src/` (`src/lib/`, `workbench/{core,sidebar,drawer,editor,overview,project,settings}/`, `codemirrorKeystavePlugin.ts`, `frontmatterParser.ts`, `workspaceSync.ts`, `globalInput.ts`, `language.ts`) and `apps/desktop/index.html` | [`docs/modules/workbench-and-editor.md`](docs/modules/workbench-and-editor.md) |
-
-| Task without a single path | Doc |
-| :--- | :--- |
-| A bug that looks familiar (jitter, clipping, build order, path mismatch, dates) | [`docs/lessons/pitfalls.md`](docs/lessons/pitfalls.md) |
-| Known platform quirks, unguarded invariants & steady-state boundaries | [`docs/lessons/watchlist.md`](docs/lessons/watchlist.md) |
-| Visual tokens, typography, components, motion (easing, what to animate), brand assets (`assets/brand/`) | [`DESIGN.md`](DESIGN.md) |
-| Fixture and stress projects | [`tests/datasets/README.md`](tests/datasets/README.md), [`canvas-engine.md`](docs/modules/canvas-engine.md) |
+| Doc | Scope (read & update when changing) | Primary areas |
+| :--- | :--- | :--- |
+| [`docs/arch/storage-and-bitemporal.md`](docs/arch/storage-and-bitemporal.md) | Vault layout, `.md` sync, SQLite graph/FTS5, bi-temporal queries, undo, secrets storage | `crates/keystave-core/`, `tests/datasets/` |
+| [`docs/arch/system-and-host.md`](docs/arch/system-and-host.md) | Tauri host shell, `keystave-renderer` state, system tray, updater, release scripts | `apps/desktop/src-tauri/`, `crates/keystave-renderer/`, `workbench/tray/` |
+| [`docs/standards/ipc-and-mcp-contracts.md`](docs/standards/ipc-and-mcp-contracts.md) | Tauri/`dispatch_ipc` commands, MCP tools (stdio & HTTP), confirmation flow, bearer auth | `crates/ks/`, `crates/keystave-core/` (MCP), `apps/desktop/src-tauri/` (IPC/MCP), `workbench/core/` (IPC) |
+| [`docs/standards/schemas-and-modes.md`](docs/standards/schemas-and-modes.md) | Markdown AST/frontmatter/edges, domain mode packs, canvas theme manifests & generated catalogs | `crates/keystave-core/` (AST/modes/themes & `assets/`), `workbench/project/` (modes), `workbench/canvas/theme/` |
+| [`docs/standards/frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md) | React Islands baseline, Tailwind coexistence, `wb` vs `hudStore` boundaries, canvas node/edge visual semantics | `workbench/ui/`, `workbench/hudRoot.tsx`, `workbench/core/` (stores), `src/sdf/` & `workbench/canvas/` (semantics) |
+| [`docs/modules/canvas-engine.md`](docs/modules/canvas-engine.md) | 2D/3D canvas rendering, camera, layout, LOD/perf, canvas themes & toolbar, stress benchmarks | `workbench/canvas/`, `workbench/canvasView/`, `workbench/layout/`, `workbench/toolbar/`, `src/sdf/` |
+| [`docs/modules/workbench-and-editor.md`](docs/modules/workbench-and-editor.md) | App shell (`index.html`), left sidebar, right drawer, CodeMirror editor, project/overview/general settings | `apps/desktop/index.html`, `workbench/{core,sidebar,drawer,editor,overview,project,settings}/` |
+| [`docs/modules/timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md) | Bottom dock, timeline scrubber (`as_of_time`), `what-if/*` sandbox UI & diff | `workbench/dock/`, `src/diffAndWhatIf.ts` |
+| [`docs/modules/assistant.md`](docs/modules/assistant.md) | Built-in assistant runtime/tools/permissions, BYOK proxy & settings, onboarding/launchpad, agentic E2E | `workbench/agent/`, `workbench/settings/` (BYOK), `src/pi*.ts`, `apps/desktop/src-tauri/` (BYOK/sessions), `tests/agentic-e2e/` |
+| [`docs/modules/plugin-kernel.md`](docs/modules/plugin-kernel.md) | Bundled plugin kernel, slots, modal host, persistence, built-in plugins & plugin manager | `src/plugins/`, `src/pluginSystem.ts`, `workbench/pluginHostBootstrap.ts`, `workbench/settings/` (plugins) |
+| [`DESIGN.md`](DESIGN.md) | Visual tokens, typography, CSS, Base UI components, icons, motion, brand assets (`assets/brand/`) | `src/styles/`, `src/components/`, `assets/brand/` |
+| [`docs/lessons/pitfalls.md`](docs/lessons/pitfalls.md) | Recurring regressions (`PIT-NN`): jitter, clipping, build order, path mismatch, dates | Cross-cutting |
+| [`docs/lessons/watchlist.md`](docs/lessons/watchlist.md) | Known platform quirks, unguarded invariants & architectural trade-offs | Cross-cutting |
+| [`tests/datasets/README.md`](tests/datasets/README.md) | Fixture vaults & stress project presets (see also [`canvas-engine.md`](docs/modules/canvas-engine.md)) | `tests/datasets/`, `scripts/` |
 
 Local working plans under `docs/plans/` are gitignored and never committed; finished plans and historical records live in git history, not routed specs.
 

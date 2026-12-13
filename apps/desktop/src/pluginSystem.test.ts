@@ -52,6 +52,7 @@ import {
   RISK_RADAR_SERVICE_ID,
   type NodeRiskAssessment,
   type RiskRadarService,
+  buildRiskAuditAgentPrompt,
   matchesRiskAuditQuery,
   resolveRiskRadarNodeDecoration,
 } from "./plugins/riskRadarPlugin.ts";
@@ -4567,8 +4568,12 @@ test("Phase C.3: declarative activationEvents park plugins in dormant and activa
 test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quarantines disposed contexts", async () => {
   const snap = createMockSnapshot();
   const openedPrompts: string[] = [];
+  const selectedCalls: string[][] = [];
   const env: PluginHostEnvironment = {
     ...createMockEnvironment(snap),
+    selectNodes: (ids) => {
+      selectedCalls.push(ids);
+    },
     openAgentWithPrompt: (prompt: string) => {
       openedPrompts.push(prompt);
     },
@@ -4576,11 +4581,14 @@ test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quar
   const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
 
+  const riskSvc = host.slots.getService<RiskRadarService>(RISK_RADAR_SERVICE_ID)!;
+  const alphaAssessment = riskSvc.getRiskAssessment("node-alpha")!;
+
   const rightEntry = host.slots.map("rightDrawer.tab").get("risk-radar");
   assert.ok(rightEntry, "Risk radar right drawer tab must be registered");
 
   let renderedHtml = "";
-  let askClickHandler: ((e: { stopPropagation: () => void }) => void) | null = null;
+  const askHandlers: { click?: (e: { stopPropagation: () => void }) => void } = {};
   const mockContainer = {
     dataset: {} as Record<string, string>,
     set innerHTML(val: string) {
@@ -4596,7 +4604,7 @@ test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quar
           {
             dataset: { auditAskAi: "node-alpha" },
             addEventListener(_ev: string, fn: (e: { stopPropagation: () => void }) => void) {
-              askClickHandler = fn;
+              askHandlers.click = fn;
             },
           },
         ];
@@ -4605,18 +4613,118 @@ test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quar
     },
   } as unknown as HTMLElement;
 
+  rightEntry.ext.renderView!(mockContainer, snap, "zh");
+  assert.ok(renderedHtml.includes("问助理"), "Chinese Risk Radar CTA must read 问助理");
+  assert.strictEqual(
+    renderedHtml.includes("AI 修复建议"),
+    false,
+    "Misleading AI 修复建议 label must be removed",
+  );
+
   rightEntry.ext.renderView!(mockContainer, snap, "en");
   assert.ok(renderedHtml.includes("Ask Agent"), "English Risk Radar CTA must read Ask Agent");
-  assert.ok(askClickHandler, "Risk Radar must wire click handler on [data-audit-ask-ai]");
+  assert.ok(askHandlers.click, "Risk Radar must wire click handler on [data-audit-ask-ai]");
 
   let stopped = false;
-  (askClickHandler as (e: { stopPropagation: () => void }) => void)({
+  askHandlers.click({
     stopPropagation: () => {
       stopped = true;
     },
   });
+  const expectedPrompt = buildRiskAuditAgentPrompt(alphaAssessment, "en");
   assert.strictEqual(stopped, true);
-  assert.deepStrictEqual(openedPrompts, ["/risk #node-alpha"]);
+  assert.deepStrictEqual(selectedCalls, [["node-alpha"]]);
+  assert.strictEqual(expectedPrompt.startsWith("/"), false, "Ask Agent prompt must not trigger slash commands");
+  assert.ok(expectedPrompt.includes("#node-alpha"));
+  assert.deepStrictEqual(openedPrompts, [expectedPrompt]);
+
+  // Verify buildRiskAuditAgentPrompt across all 5 risk profiles in zh & en
+  const baseNode = snap.scene!.nodes[0]!;
+  const profiles: Array<{ label: string; item: NodeRiskAssessment; zhMustMatch: RegExp; enMustMatch: RegExp }> = [
+    {
+      label: "falsified",
+      item: {
+        node: { ...baseNode, node_id: "#f-1", status: "falsified", class: "claim", content: "Old hypothesis" },
+        cleanId: "f-1",
+        riskScore: 94,
+        level: "critical",
+        reasons: ["Falsified"],
+        downstreamIds: ["d-1", "d-2"],
+        upstreamIds: [],
+        hasSourceCitation: false,
+      },
+      zhMustMatch: /已证伪节点 #f-1.*#d-1、#d-2.*缺少 @source/,
+      enMustMatch: /falsified node #f-1.*#d-1, #d-2.*missing @source/i,
+    },
+    {
+      label: "stale",
+      item: {
+        node: { ...baseNode, node_id: "#s-1", status: "stale", class: "decision", content: "Stale plan" },
+        cleanId: "s-1",
+        riskScore: 65,
+        level: "critical",
+        reasons: ["Stale"],
+        downstreamIds: ["d-3"],
+        upstreamIds: ["f-1"],
+        hasSourceCitation: true,
+      },
+      zhMustMatch: /待复核节点 #s-1.*#d-3/,
+      enMustMatch: /stale node #s-1.*#d-3/i,
+    },
+    {
+      label: "ungrounded",
+      item: {
+        node: { ...baseNode, node_id: "#u-1", status: "active", class: "decision", content: "Uncited decision" },
+        cleanId: "u-1",
+        riskScore: 39,
+        level: "warning",
+        reasons: ["Missing citation"],
+        downstreamIds: [],
+        upstreamIds: [],
+        hasSourceCitation: false,
+      },
+      zhMustMatch: /#u-1.*缺少 @source.*sources\//,
+      enMustMatch: /#u-1.*@source.*sources\//i,
+    },
+    {
+      label: "hub",
+      item: {
+        node: { ...baseNode, node_id: "#h-1", status: "active", class: "evidence", content: "Core dependency" },
+        cleanId: "h-1",
+        riskScore: 47,
+        level: "warning",
+        reasons: ["High fan-out"],
+        downstreamIds: ["a1", "a2", "a3", "a4", "a5"],
+        upstreamIds: [],
+        hasSourceCitation: true,
+      },
+      zhMustMatch: /#h-1.*高扇出关键枢纽.*等 5 个节点/,
+      enMustMatch: /#h-1.*high fan-out hub.*\+1 more/i,
+    },
+    {
+      label: "healthy",
+      item: {
+        node: { ...baseNode, node_id: "#ok-1", status: "active", class: "evidence", content: "Verified fact" },
+        cleanId: "ok-1",
+        riskScore: 15,
+        level: "healthy",
+        reasons: [],
+        downstreamIds: [],
+        upstreamIds: [],
+        hasSourceCitation: true,
+      },
+      zhMustMatch: /#ok-1.*论证是否完整/,
+      enMustMatch: /#ok-1.*completeness and potential blind spots/i,
+    },
+  ];
+  for (const profile of profiles) {
+    const zhPrompt = buildRiskAuditAgentPrompt(profile.item, "zh");
+    const enPrompt = buildRiskAuditAgentPrompt(profile.item, "en");
+    assert.strictEqual(zhPrompt.startsWith("/"), false, `${profile.label} zh prompt must not start with '/'`);
+    assert.strictEqual(enPrompt.startsWith("/"), false, `${profile.label} en prompt must not start with '/'`);
+    assert.match(zhPrompt, profile.zhMustMatch, `${profile.label} zh prompt`);
+    assert.match(enPrompt, profile.enMustMatch, `${profile.label} en prompt`);
+  }
 
   // Disposed-context quarantine blocks late calls to ctx.agent.openAgentWithPrompt
   let capturedAgent: { openAgentWithPrompt(prompt: string): void } | null = null;
@@ -4638,7 +4746,7 @@ test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quar
 
   assert.ok(capturedAgent);
   (capturedAgent as { openAgentWithPrompt(prompt: string): void }).openAgentWithPrompt("/active");
-  assert.deepStrictEqual(openedPrompts, ["/risk #node-alpha", "/active"]);
+  assert.deepStrictEqual(openedPrompts, [expectedPrompt, "/active"]);
 
   await host.setPluginEnabled("ext.agent-bridge-quarantine", false);
   assert.throws(
@@ -4652,7 +4760,7 @@ test("AgentBridge.openAgentWithPrompt forwards Risk Radar Ask Agent CTA and quar
   );
   assert.deepStrictEqual(
     openedPrompts,
-    ["/risk #node-alpha", "/active"],
+    [expectedPrompt, "/active"],
     "Disposed plugin context must not invoke env.openAgentWithPrompt",
   );
 });

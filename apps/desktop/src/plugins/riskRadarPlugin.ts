@@ -148,6 +148,71 @@ export function matchesRiskAuditQuery(item: NodeRiskAssessment, rawQuery: string
   return item.reasons.some((r) => r.toLowerCase().includes(q));
 }
 
+/** Builds a context-aware natural-language prompt for the Ask Agent CTA (never starts with `/`). */
+export function buildRiskAuditAgentPrompt(
+  assessment: NodeRiskAssessment,
+  lang: "zh" | "en",
+): string {
+  const id = assessment.cleanId;
+  const rawSnippet = (assessment.node.content ?? "").replace(/\s+/g, " ").trim();
+  const snippet = rawSnippet.length > 32 ? `${rawSnippet.slice(0, 32)}…` : rawSnippet;
+  const snippetNote = snippet
+    ? lang === "zh"
+      ? `（${snippet}）`
+      : ` (${snippet})`
+    : "";
+
+  const down = assessment.downstreamIds;
+  const downstreamPreview = down
+    .slice(0, 4)
+    .map((d) => `#${d}`)
+    .join(lang === "zh" ? "、" : ", ");
+  const downstreamNote =
+    down.length > 0
+      ? lang === "zh"
+        ? `（波及下游 ${downstreamPreview}${down.length > 4 ? ` 等 ${down.length} 个节点` : ""}）`
+        : ` (affecting ${downstreamPreview}${down.length > 4 ? ` +${down.length - 4} more` : ""})`
+      : "";
+
+  const cls = assessment.node.class;
+  const needsSourceCheck =
+    !assessment.hasSourceCitation &&
+    (cls === "decision" || cls === "principle" || cls === "claim");
+  const missingCiteNote = needsSourceCheck
+    ? lang === "zh"
+      ? "（同时缺少 @source 引证）"
+      : " (also missing @source citation)"
+    : "";
+
+  if (assessment.node.status === "falsified") {
+    return lang === "zh"
+      ? `请排查已证伪节点 #${id}${snippetNote}的下游影响${downstreamNote}${missingCiteNote}：逐一评估受波及节点哪些需要证伪、哪些可以修订或另建 what-if 推演分支。`
+      : `Review the falsified node #${id}${snippetNote} and its downstream impact${downstreamNote}${missingCiteNote}: assess which affected nodes should be invalidated, revised, or explored in a what-if branch.`;
+  }
+
+  if (assessment.node.status === "stale") {
+    return lang === "zh"
+      ? `请结合上游变更与原文依据，复核待复核节点 #${id}${snippetNote}${downstreamNote}${missingCiteNote}：判断它是否依然成立，给出复核、修订或证伪建议。`
+      : `Review the stale node #${id}${snippetNote} against upstream changes and source evidence${downstreamNote}${missingCiteNote}: determine whether it still holds and suggest revalidating, revising, or invalidating it.`;
+  }
+
+  if (needsSourceCheck) {
+    return lang === "zh"
+      ? `节点 #${id}${snippetNote}缺少 @source 原始依据${downstreamNote}，请检索项目中的 sources/ 文档帮我定位可引证出处，或指出仍需补充哪些证据。`
+      : `Node #${id}${snippetNote} lacks an @source citation${downstreamNote}. Search sources/ for supporting passages to cite, or highlight what evidence is still missing.`;
+  }
+
+  if (assessment.level !== "healthy") {
+    return lang === "zh"
+      ? `节点 #${id}${snippetNote}是高扇出关键枢纽${downstreamNote}，请分析其前提假设是否稳固，并评估一旦失效可能引发的连锁风险。`
+      : `Node #${id}${snippetNote} is a high fan-out hub${downstreamNote}. Stress-test its underlying assumptions and assess the cascading risk if it fails.`;
+  }
+
+  return lang === "zh"
+    ? `请结合上下游因果链与原文依据，分析并评估节点 #${id}${snippetNote}的论证是否完整、是否存在潜在盲点。`
+    : `Analyze node #${id}${snippetNote} with its causal links and source evidence for completeness and potential blind spots.`;
+}
+
 /** The fixed node status colors (`docs/standards/schemas-and-modes.md` §1 rule 4). */
 const RISK_STATUS_HEX = { stale: "#F59E0B", falsified: "#F43F5E" } as const;
 /** Marks that are not a node status (hubs, unverified nodes): the HUD's secondary zinc. */
@@ -699,7 +764,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                       </button>
                       <button type="button" class="ks-btn" data-audit-ask-ai="${escapePluginHtml(item.cleanId)}">
                         <span class="ks-icon">${Icons.sparkles}</span>
-                        <span>${lang === "zh" ? "AI 修复建议" : "Ask Agent"}</span>
+                        <span>${lang === "zh" ? "问助理" : "Ask Agent"}</span>
                       </button>
                     </div>
                   </div>
@@ -778,7 +843,14 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               e.stopPropagation();
               const targetId = btn.dataset.auditAskAi;
               if (!targetId) return;
-              ctx.agent.openAgentWithPrompt(`/risk #${targetId}`);
+              const targetAssessment = assessments.get(targetId);
+              ctx.canvas.selectNodes([targetId]);
+              const prompt = targetAssessment
+                ? buildRiskAuditAgentPrompt(targetAssessment, lang)
+                : lang === "zh"
+                  ? `请结合因果链与原文依据分析节点 #${targetId}。`
+                  : `Analyze node #${targetId} with its causal links and source evidence.`;
+              ctx.agent.openAgentWithPrompt(prompt);
             });
           });
 

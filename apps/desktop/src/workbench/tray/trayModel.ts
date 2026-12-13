@@ -190,9 +190,29 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
       return `Connect to Keystave MCP (command: keystave mcp${shellSuffix}) and call keystave_overview to inspect all projects in the workspace.`;
     case "cursor":
     case "pi":
+    case "claude_desktop":
+    case "windsurf":
+    case "antigravity":
+    case "trae":
+    case "kiro":
+    case "cherry_studio":
       return hasExplicitVault
         ? `{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } }`
         : `{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }`;
+    case "vscode":
+      return hasExplicitVault
+        ? `{ "servers": { "keystave": { "type": "stdio", "command": "keystave", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } }`
+        : `{ "servers": { "keystave": { "type": "stdio", "command": "keystave", "args": ["mcp"] } } }`;
+    case "zed":
+      return hasExplicitVault
+        ? `{ "context_servers": { "keystave": { "command": { "path": "keystave", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } } }`
+        : `{ "context_servers": { "keystave": { "command": { "path": "keystave", "args": ["mcp"] } } } }`;
+    case "goose":
+      return hasExplicitVault
+        ? `extensions:\n  keystave:\n    type: stdio\n    cmd: keystave\n    args:\n      - mcp\n      - --vault\n      - ${cleanPath}`
+        : `extensions:\n  keystave:\n    type: stdio\n    cmd: keystave\n    args:\n      - mcp`;
+    case "gemini_cli":
+      return `gemini mcp add keystave keystave mcp${shellSuffix}`;
     case "codex":
       return hasExplicitVault
         ? `codex --mcp "keystave mcp --vault ${cleanPath.replace(/"/g, '\\"')}"`

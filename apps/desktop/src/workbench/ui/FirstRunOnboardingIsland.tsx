@@ -47,6 +47,7 @@ import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
+import { AgentBrandLogo } from "./AgentBrandLogo.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 const PRESET_BUTTONS: ReadonlyArray<{ id: OnboardingPresetId; label: string }> = [
@@ -71,24 +72,12 @@ const MCP_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: boo
   { id: "allow_writes", labelKey: "settings.mcpPermAllowWrites", recommended: true },
 ];
 
-function mcpHintKeyForClient(client: OnboardingMcpClientId): string {
-  switch (client) {
-    case "claude_code":
-      return "settings.mcpHintClaude";
-    case "cursor":
-      return "settings.mcpHintCursor";
-    case "codex":
-      return "settings.mcpHintCodex";
-    case "opencode":
-      return "settings.mcpHintOpenCode";
-    case "dsh":
-      return "settings.mcpHintDsh";
-    case "pi":
-      return "settings.mcpHintPi";
-    case "prompt":
-    default:
-      return "settings.mcpHintPrompt";
+function mcpHintTextForClient(client: OnboardingMcpClientId, lang: "zh" | "en"): string {
+  const found = ONBOARDING_MCP_CLIENTS.find((c) => c.id === client);
+  if (!found) {
+    return lang === "zh" ? "发给 AI Agent 自动完成 MCP 接入" : "Send to your AI Agent for automatic MCP setup";
   }
+  return lang === "zh" ? found.hintZh : found.hintEn;
 }
 
 function clientDisplayLabel(client: OnboardingMcpClientId, lang: "zh" | "en"): string {
@@ -240,10 +229,13 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const presentKeys = (probe?.env_keys ?? []).filter((k) => k.present);
   const installedClis = (probe?.external_clients ?? []).filter((c) => c.installed);
   const installedIds = new Set(installedClis.map((c) => c.id));
-
-  const mcpEnvChips = installedClis
-    .slice(0, 4)
-    .map((cli) => tf("onboarding.envCli", { client: cli.label }));
+  const visibleDetectedClis = installedClis.slice(0, 10);
+  const overflowDetectedCount = Math.max(0, installedClis.length - visibleDetectedClis.length);
+  const orderedMcpClients = [...ONBOARDING_MCP_CLIENTS].sort((a, b) => {
+    const rank = (c: (typeof ONBOARDING_MCP_CLIENTS)[number]) =>
+      installedIds.has(c.id) ? 0 : c.id === "prompt" ? 1 : 2;
+    return rank(a) - rank(b);
+  });
 
   const builtinTrackHint = local
     ? tf("onboarding.trackHintBuiltinLocal", {
@@ -585,26 +577,38 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       <div
                         className="ks-onb-env-strip"
                         id="onboarding-env-strip"
-                        data-probing={s.probing && mcpEnvChips.length === 0 ? "true" : undefined}
-                        hidden={!s.probing && mcpEnvChips.length === 0}
+                        data-probing={s.probing && installedClis.length === 0 ? "true" : undefined}
+                        hidden={!s.probing && installedClis.length === 0}
                       >
-                        {s.probing && mcpEnvChips.length === 0 ? (
+                        {s.probing && installedClis.length === 0 ? (
                           <span>{t("onboarding.envScanning")}</span>
-                        ) : mcpEnvChips.length > 0 ? (
+                        ) : installedClis.length > 0 ? (
                           <>
-                            <span>{t("onboarding.envDetectedPrefix")}</span>
-                            {mcpEnvChips.map((label) => (
-                              <span
-                                key={label}
-                                className="ks-onb-env-chip"
-                                data-ks-tooltip={label}
-                                data-ks-tooltip-mode="overflow"
-                                data-ks-tooltip-mono="true"
-                              >
-                                <Icon name="check" className="ks-onb-env-check" />
-                                <span>{label}</span>
+                            <div className="ks-onb-env-head">
+                              <span className="ks-onb-env-label">
+                                {t("onboarding.envDetectedPrefix")}
                               </span>
-                            ))}
+                              <span className="ks-onb-env-count">{installedClis.length}</span>
+                            </div>
+                            <div className="ks-onb-env-chips">
+                              {visibleDetectedClis.map((cli) => (
+                                <span
+                                  key={cli.id}
+                                  className="ks-onb-env-chip"
+                                  data-ks-tooltip={cli.label}
+                                  data-ks-tooltip-mode="overflow"
+                                  data-ks-tooltip-mono="true"
+                                >
+                                  <AgentBrandLogo clientId={cli.id} className="ks-onb-brand-logo" />
+                                  <span>{cli.label}</span>
+                                </span>
+                              ))}
+                              {overflowDetectedCount > 0 ? (
+                                <span className="ks-onb-env-chip ks-onb-env-more">
+                                  <span>{`+${overflowDetectedCount}`}</span>
+                                </span>
+                              ) : null}
+                            </div>
                           </>
                         ) : null}
                       </div>
@@ -1114,7 +1118,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     role="tablist"
                     aria-label="External MCP Clients"
                   >
-                    {ONBOARDING_MCP_CLIENTS.map((client) => {
+                    {orderedMcpClients.map((client) => {
                       const isActive = s.mcpClient === client.id;
                       const isInstalled = installedIds.has(client.id);
                       return (
@@ -1132,6 +1136,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             setOnboardingMcpClient(client.id);
                           }}
                         >
+                          <AgentBrandLogo clientId={client.id} className="ks-onb-tab-logo" />
                           <span>
                             {client.id === "prompt"
                               ? t("agent.toolPrompt")
@@ -1150,7 +1155,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   <div className="ks-onb-code-box">
                     <div className="ks-onb-code-head">
                       <span className="ks-onb-code-hint" id="onboarding-mcp-client-hint">
-                        {t(mcpHintKeyForClient(s.mcpClient))}
+                        {mcpHintTextForClient(s.mcpClient, lang)}
                       </span>
                       <button
                         type="button"

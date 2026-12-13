@@ -12,8 +12,9 @@
 //! stored key while the form still points at the endpoint it was saved for (`draft_router_config`
 //! on the workbench), and they hand back model ids or a status line, never a raw response body.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -444,13 +445,101 @@ fn probe_local_openai_runtime(id: &str, label: &str, base_url: &str) -> LocalMod
     }
 }
 
-fn executable_on_path(bin: &str) -> bool {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
+fn augmented_bin_dirs() -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut dirs = Vec::new();
+    let mut push_dir = |dir: PathBuf| {
+        if !dir.as_os_str().is_empty() && seen.insert(dir.clone()) {
+            dirs.push(dir);
+        }
     };
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(bin);
-        if candidate.is_file() {
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            push_dir(dir);
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        for fixed in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            push_dir(PathBuf::from(fixed));
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for rel in [
+                ".local/bin",
+                ".npm-global/bin",
+                ".bun/bin",
+                ".cargo/bin",
+                ".volta/bin",
+                ".asdf/shims",
+                ".mise/shims",
+                "Library/pnpm",
+            ] {
+                push_dir(home.join(rel));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            push_dir(appdata.join("npm"));
+        }
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            push_dir(local_app_data.join("pnpm"));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+            for rel in [".cargo\\bin", ".local\\bin", ".bun\\bin"] {
+                push_dir(profile.join(rel));
+            }
+        }
+    }
+
+    dirs
+}
+
+fn desktop_app_dirs() -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut dirs = Vec::new();
+    let mut push_dir = |dir: PathBuf| {
+        if !dir.as_os_str().is_empty() && seen.insert(dir.clone()) {
+            dirs.push(dir);
+        }
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        push_dir(PathBuf::from("/Applications"));
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            push_dir(home.join("Applications"));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            push_dir(local_app_data.join("Programs"));
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
+            push_dir(program_files);
+        }
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        push_dir(PathBuf::from("/usr/share/applications"));
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            push_dir(home.join(".local/share/applications"));
+        }
+    }
+
+    dirs
+}
+
+fn executable_in_dirs(bin: &str, dirs: &[PathBuf]) -> bool {
+    for dir in dirs {
+        if dir.join(bin).is_file() {
             return true;
         }
         #[cfg(windows)]
@@ -465,8 +554,174 @@ fn executable_on_path(bin: &str) -> bool {
     false
 }
 
+fn app_installed_in_dirs(mac_apps: &[&str], win_exes: &[&str], app_dirs: &[PathBuf]) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = win_exes;
+        mac_apps
+            .iter()
+            .any(|app| app_dirs.iter().any(|dir| dir.join(app).exists()))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = mac_apps;
+        win_exes
+            .iter()
+            .any(|exe| app_dirs.iter().any(|dir| dir.join(exe).exists()))
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let _ = (mac_apps, win_exes, app_dirs);
+        false
+    }
+}
+
+struct ExternalClientSpec {
+    id: &'static str,
+    label: &'static str,
+    bins: &'static [&'static str],
+    mac_apps: &'static [&'static str],
+    win_exes: &'static [&'static str],
+}
+
+const EXTERNAL_CLIENT_SPECS: &[ExternalClientSpec] = &[
+    ExternalClientSpec {
+        id: "claude_code",
+        label: "Claude Code",
+        bins: &["claude"],
+        mac_apps: &[],
+        win_exes: &[],
+    },
+    ExternalClientSpec {
+        id: "claude_desktop",
+        label: "Claude Desktop",
+        bins: &[],
+        mac_apps: &["Claude.app"],
+        win_exes: &["Claude\\Claude.exe"],
+    },
+    ExternalClientSpec {
+        id: "cursor",
+        label: "Cursor",
+        bins: &["cursor"],
+        mac_apps: &["Cursor.app"],
+        win_exes: &["cursor\\Cursor.exe"],
+    },
+    ExternalClientSpec {
+        id: "codex",
+        label: "Codex",
+        bins: &["codex"],
+        mac_apps: &["Codex.app"],
+        win_exes: &[],
+    },
+    ExternalClientSpec {
+        id: "windsurf",
+        label: "Windsurf",
+        bins: &["windsurf"],
+        mac_apps: &["Windsurf.app"],
+        win_exes: &["Windsurf\\Windsurf.exe"],
+    },
+    ExternalClientSpec {
+        id: "vscode",
+        label: "VS Code",
+        bins: &["code"],
+        mac_apps: &["Visual Studio Code.app"],
+        win_exes: &["Microsoft VS Code\\Code.exe"],
+    },
+    ExternalClientSpec {
+        id: "antigravity",
+        label: "Antigravity",
+        bins: &["agy", "antigravity"],
+        mac_apps: &["Antigravity.app"],
+        win_exes: &["Antigravity\\Antigravity.exe"],
+    },
+    ExternalClientSpec {
+        id: "gemini_cli",
+        label: "Gemini CLI",
+        bins: &["gemini"],
+        mac_apps: &[],
+        win_exes: &[],
+    },
+    ExternalClientSpec {
+        id: "zed",
+        label: "Zed",
+        bins: &["zed"],
+        mac_apps: &["Zed.app"],
+        win_exes: &[],
+    },
+    ExternalClientSpec {
+        id: "trae",
+        label: "Trae",
+        bins: &["trae"],
+        mac_apps: &["Trae.app"],
+        win_exes: &["Trae\\Trae.exe"],
+    },
+    ExternalClientSpec {
+        id: "opencode",
+        label: "OpenCode",
+        bins: &["opencode"],
+        mac_apps: &["OpenCode.app"],
+        win_exes: &[],
+    },
+    ExternalClientSpec {
+        id: "kiro",
+        label: "Kiro",
+        bins: &["kiro"],
+        mac_apps: &["Kiro.app"],
+        win_exes: &["Kiro\\Kiro.exe"],
+    },
+    ExternalClientSpec {
+        id: "cherry_studio",
+        label: "Cherry Studio",
+        bins: &[],
+        mac_apps: &["Cherry Studio.app"],
+        win_exes: &["Cherry Studio\\Cherry Studio.exe"],
+    },
+    ExternalClientSpec {
+        id: "goose",
+        label: "Goose",
+        bins: &["goose"],
+        mac_apps: &["Goose.app"],
+        win_exes: &[],
+    },
+    ExternalClientSpec {
+        id: "dsh",
+        label: "DSH",
+        bins: &["dsh"],
+        mac_apps: &[],
+        win_exes: &[],
+    },
+    ExternalClientSpec {
+        id: "pi",
+        label: "Pi",
+        bins: &["pi"],
+        mac_apps: &[],
+        win_exes: &[],
+    },
+];
+
+fn probe_external_clients_in_dirs(
+    bin_dirs: &[PathBuf],
+    app_dirs: &[PathBuf],
+) -> Vec<ExternalAgentCliProbe> {
+    EXTERNAL_CLIENT_SPECS
+        .iter()
+        .map(|spec| {
+            let cli_found = spec
+                .bins
+                .iter()
+                .any(|bin| executable_in_dirs(bin, bin_dirs));
+            let app_found = app_installed_in_dirs(spec.mac_apps, spec.win_exes, app_dirs);
+            ExternalAgentCliProbe {
+                id: spec.id.to_string(),
+                label: spec.label.to_string(),
+                installed: cli_found || app_found,
+            }
+        })
+        .collect()
+}
+
 /// Probes local model servers (Ollama / LM Studio), env API key presence (booleans only),
-/// and installed external agent CLIs on `PATH`.
+/// and installed mainstream external AI CLIs & desktop apps.
 pub fn probe_agent_environment() -> AgentEnvironmentProbe {
     let local_runtimes = vec![
         probe_local_openai_runtime("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
@@ -487,22 +742,10 @@ pub fn probe_agent_environment() -> AgentEnvironmentProbe {
             .unwrap_or(false),
     })
     .collect();
-    let keystave_cli_installed = executable_on_path("keystave");
-    let external_clients = [
-        ("claude_code", "Claude Code", "claude"),
-        ("cursor", "Cursor", "cursor"),
-        ("dsh", "DSH", "dsh"),
-        ("opencode", "OpenCode", "opencode"),
-        ("codex", "Codex CLI", "codex"),
-        ("pi", "Pi", "pi"),
-    ]
-    .into_iter()
-    .map(|(id, label, bin)| ExternalAgentCliProbe {
-        id: id.to_string(),
-        label: label.to_string(),
-        installed: executable_on_path(bin),
-    })
-    .collect();
+    let bin_dirs = augmented_bin_dirs();
+    let app_dirs = desktop_app_dirs();
+    let keystave_cli_installed = executable_in_dirs("keystave", &bin_dirs);
+    let external_clients = probe_external_clients_in_dirs(&bin_dirs, &app_dirs);
     AgentEnvironmentProbe {
         local_runtimes,
         env_keys,
@@ -814,5 +1057,57 @@ mod tests {
             |_| true,
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn probes_mainstream_external_clis_and_desktop_apps() {
+        let unique = format!(
+            "keystave-probe-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let root = std::env::temp_dir().join(unique);
+        let bin_dir = root.join("bin");
+        let app_dir = root.join("Applications");
+        std::fs::create_dir_all(&bin_dir).expect("bin dir");
+        std::fs::create_dir_all(&app_dir).expect("app dir");
+
+        for bin in ["claude", "agy", "gemini"] {
+            std::fs::write(bin_dir.join(bin), b"#!/bin/sh\n").expect("write bin");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::fs::create_dir_all(app_dir.join("Cursor.app")).expect("Cursor.app");
+            std::fs::create_dir_all(app_dir.join("Claude.app")).expect("Claude.app");
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::fs::create_dir_all(app_dir.join("cursor")).expect("cursor dir");
+            std::fs::write(app_dir.join("cursor\\Cursor.exe"), b"").expect("Cursor.exe");
+            std::fs::create_dir_all(app_dir.join("Claude")).expect("Claude dir");
+            std::fs::write(app_dir.join("Claude\\Claude.exe"), b"").expect("Claude.exe");
+        }
+
+        let probed = probe_external_clients_in_dirs(&[bin_dir], &[app_dir]);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(probed.len(), 16);
+        let by_id: HashMap<&str, bool> = probed
+            .iter()
+            .map(|c| (c.id.as_str(), c.installed))
+            .collect();
+        assert_eq!(by_id.get("claude_code"), Some(&true));
+        assert_eq!(by_id.get("antigravity"), Some(&true));
+        assert_eq!(by_id.get("gemini_cli"), Some(&true));
+        assert_eq!(by_id.get("windsurf"), Some(&false));
+        assert_eq!(by_id.get("vscode"), Some(&false));
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            assert_eq!(by_id.get("cursor"), Some(&true));
+            assert_eq!(by_id.get("claude_desktop"), Some(&true));
+        }
     }
 }

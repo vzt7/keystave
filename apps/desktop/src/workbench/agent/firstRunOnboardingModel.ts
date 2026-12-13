@@ -12,9 +12,19 @@ export type OnboardingConfigureSubtab = "builtin" | "mcp";
 export type OnboardingMcpClientId =
   | "prompt"
   | "claude_code"
+  | "claude_desktop"
   | "cursor"
   | "codex"
+  | "windsurf"
+  | "vscode"
+  | "antigravity"
+  | "gemini_cli"
+  | "zed"
+  | "trae"
   | "opencode"
+  | "kiro"
+  | "cherry_studio"
+  | "goose"
   | "dsh"
   | "pi";
 export type OnboardingPresetId =
@@ -98,18 +108,134 @@ export const ONBOARDING_PROVIDER_PRESETS: readonly OnboardingPresetSpec[] = [
   },
 ];
 
-export const ONBOARDING_MCP_CLIENTS: readonly {
+export interface OnboardingMcpClientSpec {
   id: OnboardingMcpClientId;
   labelZh: string;
   labelEn: string;
-}[] = [
-  { id: "prompt", labelZh: "通用 Prompt", labelEn: "Prompt" },
-  { id: "claude_code", labelZh: "Claude Code", labelEn: "Claude Code" },
-  { id: "cursor", labelZh: "Cursor", labelEn: "Cursor" },
-  { id: "codex", labelZh: "Codex CLI", labelEn: "Codex CLI" },
-  { id: "opencode", labelZh: "OpenCode", labelEn: "OpenCode" },
-  { id: "dsh", labelZh: "DSH", labelEn: "DSH" },
-  { id: "pi", labelZh: "Pi", labelEn: "Pi" },
+  hintZh: string;
+  hintEn: string;
+}
+
+export const ONBOARDING_MCP_CLIENTS: readonly OnboardingMcpClientSpec[] = [
+  {
+    id: "prompt",
+    labelZh: "通用 Prompt",
+    labelEn: "Prompt",
+    hintZh: "发给 AI Agent 自动完成 MCP 接入",
+    hintEn: "Send to your AI Agent for automatic MCP setup",
+  },
+  {
+    id: "claude_code",
+    labelZh: "Claude Code",
+    labelEn: "Claude Code",
+    hintZh: "终端运行以接入 Claude Code",
+    hintEn: "Run in terminal to connect Claude Code",
+  },
+  {
+    id: "claude_desktop",
+    labelZh: "Claude Desktop",
+    labelEn: "Claude Desktop",
+    hintZh: "粘贴到 claude_desktop_config.json",
+    hintEn: "Paste into claude_desktop_config.json",
+  },
+  {
+    id: "cursor",
+    labelZh: "Cursor",
+    labelEn: "Cursor",
+    hintZh: "粘贴到 ~/.cursor/mcp.json",
+    hintEn: "Paste into ~/.cursor/mcp.json",
+  },
+  {
+    id: "codex",
+    labelZh: "Codex",
+    labelEn: "Codex",
+    hintZh: "启动 Codex 时附加 MCP 参数",
+    hintEn: "Pass this flag when launching Codex",
+  },
+  {
+    id: "windsurf",
+    labelZh: "Windsurf",
+    labelEn: "Windsurf",
+    hintZh: "粘贴到 ~/.codeium/windsurf/mcp_config.json",
+    hintEn: "Paste into ~/.codeium/windsurf/mcp_config.json",
+  },
+  {
+    id: "vscode",
+    labelZh: "VS Code",
+    labelEn: "VS Code",
+    hintZh: "粘贴到 .vscode/mcp.json 或用户配置",
+    hintEn: "Paste into .vscode/mcp.json or user settings",
+  },
+  {
+    id: "antigravity",
+    labelZh: "Antigravity",
+    labelEn: "Antigravity",
+    hintZh: "粘贴到 Antigravity MCP 配置文件",
+    hintEn: "Paste into Antigravity mcp_config.json",
+  },
+  {
+    id: "gemini_cli",
+    labelZh: "Gemini CLI",
+    labelEn: "Gemini CLI",
+    hintZh: "终端运行以接入 Gemini CLI",
+    hintEn: "Run in terminal to add Keystave to Gemini CLI",
+  },
+  {
+    id: "zed",
+    labelZh: "Zed",
+    labelEn: "Zed",
+    hintZh: "粘贴到 Zed settings.json",
+    hintEn: "Paste into Zed settings.json",
+  },
+  {
+    id: "trae",
+    labelZh: "Trae",
+    labelEn: "Trae",
+    hintZh: "粘贴到 Trae MCP 配置文件",
+    hintEn: "Paste into Trae MCP config",
+  },
+  {
+    id: "opencode",
+    labelZh: "OpenCode",
+    labelEn: "OpenCode",
+    hintZh: "终端运行以接入 OpenCode",
+    hintEn: "Run in terminal to add Keystave to OpenCode",
+  },
+  {
+    id: "kiro",
+    labelZh: "Kiro",
+    labelEn: "Kiro",
+    hintZh: "粘贴到 ~/.kiro/settings/mcp.json",
+    hintEn: "Paste into ~/.kiro/settings/mcp.json",
+  },
+  {
+    id: "cherry_studio",
+    labelZh: "Cherry Studio",
+    labelEn: "Cherry Studio",
+    hintZh: "粘贴到 Cherry Studio MCP JSON 配置",
+    hintEn: "Paste into Cherry Studio MCP JSON config",
+  },
+  {
+    id: "goose",
+    labelZh: "Goose",
+    labelEn: "Goose",
+    hintZh: "添加到 ~/.config/goose/config.yaml",
+    hintEn: "Add to ~/.config/goose/config.yaml",
+  },
+  {
+    id: "dsh",
+    labelZh: "DSH",
+    labelEn: "DSH",
+    hintZh: "终端运行以接入 DSH",
+    hintEn: "Run in terminal to add Keystave to DSH",
+  },
+  {
+    id: "pi",
+    labelZh: "Pi",
+    labelEn: "Pi",
+    hintZh: "粘贴到 ~/.pi/agent/mcp.json",
+    hintEn: "Paste into ~/.pi/agent/mcp.json",
+  },
 ];
 
 const VALID_TRACKS: ReadonlySet<string> = new Set(["builtin", "mcp", "both"]);

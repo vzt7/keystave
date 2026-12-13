@@ -448,7 +448,7 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
   ).toBe(0);
   expect(document.querySelectorAll('.ks-onb-spec-icon[data-slot="icon"]').length).toBeGreaterThanOrEqual(5);
   expect(document.querySelectorAll('.ks-onb-pillar-icon[data-slot="icon"]').length).toBe(3);
-  expect(envStrip.querySelectorAll('.ks-onb-env-check[data-slot="icon"]').length).toBe(1);
+  expect(envStrip.querySelectorAll('[data-agent-brand-logo="claude_code"] svg').length).toBe(1);
 
   // Skip via topbar skip button -> triggers exit dissolve immediately, then hides after 200ms.
   fireEvent.click(byId("onboarding-skip-btn"));
@@ -736,4 +736,58 @@ test("default MCP track advances directly to Step 2 MCP panel without extra sele
   expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("mcp");
   expect(byId("onboarding-config-subtabs").hidden).toBe(true);
   expect(byId("onboarding-mcp-panel").hidden).toBe(false);
+});
+
+test("mainstream external agent probe renders colored brand logos, prioritizes installed tabs, and builds tailored snippets", async () => {
+  wireFirstRunOnboarding();
+  mockProbe = {
+    ...mockProbe,
+    external_clients: [
+      { id: "claude_code", label: "Claude Code", installed: true },
+      { id: "cursor", label: "Cursor", installed: true },
+      { id: "vscode", label: "VS Code", installed: true },
+      { id: "windsurf", label: "Windsurf", installed: true },
+      { id: "antigravity", label: "Antigravity", installed: true },
+      { id: "gemini_cli", label: "Gemini CLI", installed: true },
+      { id: "zed", label: "Zed", installed: false },
+      { id: "claude_desktop", label: "Claude Desktop", installed: false },
+    ],
+  };
+
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  await vi.waitFor(() => {
+    expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
+    expect(byId("onboarding-env-strip").querySelectorAll("[data-agent-brand-logo]").length).toBe(6);
+  });
+
+  const envStrip = byId("onboarding-env-strip");
+  for (const id of ["claude_code", "cursor", "vscode", "windsurf", "antigravity", "gemini_cli"]) {
+    expect(envStrip.querySelector(`[data-agent-brand-logo="${id}"] svg`)).not.toBeNull();
+  }
+  expect(envStrip.querySelector(".ks-onb-env-count")?.textContent).toBe("6");
+
+  // Step 2 puts installed mainstream clients first, keeps logos on every tab, and emits client-specific snippets.
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  const tabs = [...byId("onboarding-mcp-tabs").querySelectorAll<HTMLElement>("[data-onboarding-mcp-client]")];
+  expect(tabs.slice(0, 6).every((el) => el.getAttribute("data-cli-installed") === "true")).toBe(true);
+  expect(tabs[6]?.getAttribute("data-onboarding-mcp-client")).toBe("prompt");
+  expect(tabs.every((el) => el.querySelector("[data-agent-brand-logo] svg") !== null)).toBe(true);
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="vscode"]')!);
+  expect(byId("onboarding-mcp-code").textContent).toContain('"servers"');
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="gemini_cli"]')!);
+  expect(byId("onboarding-mcp-code").textContent).toContain("gemini mcp add keystave");
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="zed"]')!);
+  expect(byId("onboarding-mcp-code").textContent).toContain('"context_servers"');
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="claude_desktop"]')!);
+  expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="antigravity"]')!);
+  expect(byId("onboarding-mcp-code").textContent).toContain('"mcpServers"');
 });

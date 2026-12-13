@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 UNROUTED_PREFIXES = ("docs/plans/",)
-ROOT_DOCS = ("AGENTS.md", "README.md", "DESIGN.md", "tests/datasets/README.md")
+ROOT_DOCS = ("AGENTS.md", "README.md", "CONTRIBUTING.md", "DESIGN.md", "tests/datasets/README.md")
 MAX_DOC_BYTES = 40_000
 MAX_LINE_CHARS = 800
 
@@ -145,7 +145,7 @@ def path_exists(token: str, files: list[str], basenames: set[str]) -> bool:
     candidates = (ROOT / token, ROOT / "apps/desktop" / token, ROOT / "apps/desktop/src" / token)
     if any(c.exists() for c in candidates):
         return True
-    suffix = "/" + token.lstrip("./")
+    suffix = "/" + (token[2:] if token.startswith("./") else token)
     return any(f.endswith(suffix) for f in files)
 
 

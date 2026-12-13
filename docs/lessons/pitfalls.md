@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-52); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-53); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -55,6 +55,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-49 | HUD | Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons |
 | PIT-50 | HUD | Switching back to the 1-card tab in Create Project leaves a dark vertical stripe slicing through the card |
 | PIT-51 | HUD | Scrollbars float inward instead of hugging container edges |
+| PIT-52 | drawer | Right drawer flashes or restarts from `0px` on top stage tab switch |
 
 ## Build and HUD shell
 
@@ -140,14 +141,14 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 
 ### [PIT-51] Scrollbars float inward instead of hugging container edges
 - **Cause**: Declaring standard `scrollbar-width: thin` or `scrollbar-color` alongside `*::-webkit-scrollbar*` disables `::-webkit-scrollbar` pseudo-element styling in modern WebKit (Safari/WKWebView 26.2+) and Chromium (121+), causing native OS `thin` overlay scrollbars to render inset from container edges; additionally, `canvas`-mode `.drawer-head`/`.drawer-full-body` matched `var(--drawer-w)` without subtracting `.ks-editor-pane`'s `1px` `border-left` (clipping 1px on the right), `.ap-conv-menu` placed horizontal container padding outside `.ap-conv-list`, and `.ap-hijack-prompt-pre`/`.ks-update-notes` repeated bare `scrollbar-width: thin`.
-- **Rule**: Keep unlayered `4px` `*::-webkit-scrollbar*` rules in `tokens.css` and gate `scrollbar-width: thin` / `scrollbar-color` inside `@supports not selector(::-webkit-scrollbar)` (Firefox fallback only); never emit bare `scrollbar-width: thin` or `scrollbar-color` in any stylesheet, always pair `scrollbar-width: none` with `::-webkit-scrollbar { display: none; }`, size `canvas`-mode drawer internals to `calc(var(--drawer-w, 560px) - 1px)`, and put horizontal padding inside scroll viewports rather than outer container wrappers ([DESIGN.md](../../DESIGN.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Rule**: Keep unlayered `4px` `*::-webkit-scrollbar*` rules in `tokens.css` and gate `scrollbar-width: thin` / `scrollbar-color` inside `@supports not selector(::-webkit-scrollbar)` (Firefox fallback only); never emit bare `scrollbar-width: thin` or `scrollbar-color` in any stylesheet, always pair `scrollbar-width: none` with `::-webkit-scrollbar { display: none; }`, keep `.drawer-head`/`.drawer-full-body` at `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px); max-width: none;`, and put horizontal padding inside scroll viewports rather than outer container wrappers ([DESIGN.md](../../DESIGN.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `workbench.test.ts` PIT-51 CSS guards and `reactHouseRules.test.ts`.
 
 ## Drawer and editor
 
 ### [PIT-06] Drawer text re-wraps on every frame while the right drawer opens or closes
 - **Cause**: `#ks-editor-pane` animates `width` between `0px` and `var(--drawer-w)`; content that follows the animated width re-wraps each frame.
-- **Rule**: In `canvas` mode `.drawer-head` and `.drawer-full-body` stay at `calc(var(--drawer-w, 560px) - 1px)` (`width`, `min-width`, `max-width`, accounting for the `1px` `border-left` per PIT-51), so only the pane's clip changes; the canvas side is PIT-44 ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Rule**: Across `canvas` and `preview`, `.drawer-head` and `.drawer-full-body` stay at `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px); max-width: none;` (accounting for the `1px` `border-left` per PIT-51), so only the pane's clip changes below `--drawer-w` while expanding seamlessly above it (PIT-52); the canvas side is PIT-44 ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: None.
 
 ### [PIT-11] Scrolled editor text shows through the line-number gutter
@@ -164,6 +165,11 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Cause**: `requestAnimationFrame` runs before `ResizeObserver`, stretching stale-width buffers, and inconsistent backing-size rounding reallocated twice per frame; focusing a `0px` editor scrolled ancestors. Locking `canvas.style.width/height` inline to `buffer / dpr` while observing `<canvas>` directly also froze `getBoundingClientRect()` when the window resized.
 - **Rule**: Round backing sizes with `Math.max(1, Math.round(...))`, keep `#bitemporal-graph-canvas` out of flex flow (`position: absolute`) with CSS width/height locked to `buffer / dpr`, and observe/measure its `.graph-canvas-wrap` host (`observeCanvasBoundingRect` / `sceneBounds.ts`). Change drawer state only through `applyRightDrawerState` (`wb.drawerTransitionHoldUntilMs`); focus the editor only when asked or in `preview` ([workbench-and-editor.md](../modules/workbench-and-editor.md), [canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `canvasPerf.test.ts` PIT-44 test; `workbench.test.ts` cached bounds check.
+
+### [PIT-52] Right drawer flashes or restarts from `0px` when switching top stage tabs (`Canvas | Chat`)
+- **Cause**: `preview` mode collapsed `.ks-graph-pane` (`flex: 0 0 0px; width: 0`) and flipped `.ks-editor-pane` to `flex: 1` (`flex-basis: 0%`) with `margin-left: var(--sidebar-width)` and a separate `transition` omitting `opacity`, while `canvas` mode returned to `flex: 0 0 var(--drawer-w)` (`flex-basis`) and capped `drawer-head`/`drawer-full-body` at `max-width: calc(var(--drawer-w) - 1px)`. Stage switches reset `flex-basis`, snapped `margin-left`/inner width, or jumped `opacity`, restarting from `0px`; `setStageMode` omitted `wb.drawerTransitionHoldUntilMs`, bubbled `transitionend` cleared it, and `#stage-mode-segmented` was missing from `DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT`.
+- **Rule**: Keep `.ks-graph-pane` `flex: 1 1 0%` (fading only `opacity` in `preview`) and `.ks-editor-pane` right-anchored (`flex: 0 0 auto; margin-left: 0;`) with one `width`/`border-color`/`opacity` transition (`calc(100% - var(--sidebar-width))` in pinned `preview`; `var(--drawer-w)` or `0px` in `canvas`). Size `.drawer-head`/`.drawer-full-body` to `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px); max-width: none;`, arm `wb.drawerTransitionHoldUntilMs` on stage switches (`ev.target === pane` in `transitionend`), pause settled `preview` renders (`frameLoop.ts`), skip `fitCanvasToolbar` in `preview`, and exempt `#stage-mode-segmented` ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Guard**: `workbench.test.ts` PIT-52 test; `canvasPerf.test.ts` stage transition hold & `transitionend` test.
 
 ## Canvas rendering and interaction
 

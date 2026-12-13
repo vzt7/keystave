@@ -1,46 +1,50 @@
   /* ── Pure Document Content Container Drawer & Full-Bleed Preview Stage (.ks-editor-pane) ── */
   .ks-editor-pane {
+    position: relative;
     display: flex;
     flex-direction: column;
+    flex: 0 0 auto;
+    height: 100%;
+    min-width: 0;
+    max-width: none;
+    margin-left: 0;
     /* Single source of truth for the drawer surface: the sticky CodeMirror gutter reuses it
      * (see `.cm-gutters`) so scrolled lines can never bleed through the line numbers. */
     background: var(--bg-drawer);
     overflow: hidden;
+    border-top: none;
+    border-right: none;
+    border-bottom: none;
+    border-left: 1px solid transparent;
+    border-radius: 0;
+    box-shadow: none;
     transition:
-      transform 0.34s var(--ease-spring),
-      box-shadow 0.3s var(--ease-spring),
-      border-color 0.22s ease,
-      opacity 0.22s ease;
+      width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.2s ease,
+      opacity 0.2s ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #unified-main-stage > .ks-editor-pane {
+      transition: none;
+    }
   }
 
   /* ── Item 2: Mode A — Full-Bleed Document Preview & Agent Focus Mode (100% Container Width & Height!) ── */
   .unified-main-stage[data-stage-mode="preview"] .ks-editor-pane {
-    position: relative;
-    flex: 1;
     width: 100%;
-    min-width: 0;
-    max-width: none;
-    height: 100%;
-    transform: translateX(0) !important;
     z-index: 25;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    transition:
-      margin-left 0.2s var(--ease-spring),
-      width 0.2s var(--ease-spring);
+    border-left-width: 0px;
+    border-left-color: transparent;
+    opacity: 1;
+    pointer-events: auto;
   }
   .ks-workspace[data-sidebar-state="pinned"] .unified-main-stage[data-stage-mode="preview"] .ks-editor-pane {
-    margin-left: var(--sidebar-width, 248px);
     width: calc(100% - var(--sidebar-width, 248px));
   }
   .unified-main-stage[data-stage-mode="preview"] .drawer-edge-grip {
     display: none;
   }
   .unified-main-stage[data-stage-mode="preview"] .drawer-full-body {
-    width: 100%;
-    min-width: 0;
-    max-width: none;
     height: 100%;
     flex: 1;
     padding-left: 0;
@@ -75,27 +79,17 @@
    * Occupies real layout width (`--drawer-w`, default 560px, drag-resizable 300-920px) as a
    * full-height flex sibling of `.ks-graph-pane`. When `closed`,
    * shrinks to 0px width so `.ks-graph-pane` expands to 100% of the stage width, while
-   * `.drawer-full-body` and `.drawer-head` maintain `calc(var(--drawer-w, 560px) - 1px)`
+   * `.drawer-full-body` and `.drawer-head` maintain `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px)`
    * (matching `.ks-editor-pane`'s `border-box` content width inside its `1px` `border-left`)
-   * so inner text never re-wraps during transitions and right-edge scrollbars are never clipped (PIT-06, PIT-51).
+   * so inner text never re-wraps during transitions, preview ⇄ canvas never flashes, and
+   * right-edge scrollbars are never clipped (PIT-06, PIT-51, PIT-52).
    */
   .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane {
-    position: relative;
-    height: 100%;
     width: var(--drawer-w, 560px);
-    flex: 0 0 var(--drawer-w, 560px);
-    min-width: 0;
     z-index: 35;
-    border-left: 1px solid var(--border-hairline);
-    border-top: none;
-    border-bottom: none;
-    border-radius: 0;
-    box-shadow: none;
-    transition:
-      width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      flex-basis 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 0.2s ease,
-      opacity 0.2s ease;
+    border-left-width: 1px;
+    border-left-color: var(--border-hairline);
+    opacity: 1;
   }
   .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-resizing="true"] {
     transition: none !important;
@@ -105,11 +99,13 @@
   .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-resizing="true"] {
     border-left-color: rgba(255, 255, 255, 0.14);
   }
+  .unified-main-stage[data-stage-mode="preview"] .drawer-head,
+  .unified-main-stage[data-stage-mode="preview"] .drawer-full-body,
   .unified-main-stage[data-stage-mode="canvas"] .drawer-head,
   .unified-main-stage[data-stage-mode="canvas"] .drawer-full-body {
-    width: calc(var(--drawer-w, 560px) - 1px);
+    width: 100%;
     min-width: calc(var(--drawer-w, 560px) - 1px);
-    max-width: calc(var(--drawer-w, 560px) - 1px);
+    max-width: none;
   }
 
   /* Left Edge Width-Drag Grip (8px hit zone) inside the Document Container. */
@@ -155,16 +151,15 @@
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="closed"] {
-    width: 0px !important;
-    flex: 0 0 0px !important;
+    width: 0px;
     border-left-width: 0px;
+    border-left-color: transparent;
     opacity: 0;
     pointer-events: none;
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane[data-drawer-state="expanded"] {
     width: var(--drawer-w, 560px);
-    flex: 0 0 var(--drawer-w, 560px);
     opacity: 1;
     cursor: default;
   }

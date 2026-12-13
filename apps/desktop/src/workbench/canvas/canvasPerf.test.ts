@@ -32,7 +32,7 @@ import {
   setCanvasRendererMode,
 } from "./gl/glContext.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
-import { applyRightDrawerState } from "../drawer/rightDrawer.ts";
+import { applyRightDrawerState, setStageMode } from "../drawer/rightDrawer.ts";
 import {
   getCachedCanvasBoundingRect,
   notifyCanvasDrawerTransitionStart,
@@ -4049,6 +4049,115 @@ describe("Right drawer transition canvas jitter prevention (PIT-44)", () => {
       } else {
         g.ResizeObserver = prevResizeObserver;
       }
+      if (prevDoc === undefined) {
+        delete g.document;
+      } else {
+        g.document = prevDoc;
+      }
+    }
+  });
+
+  it("arms transition hold on stage mode switches and ignores bubbled child transitionend events (PIT-44, PIT-52)", () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevDoc = g.document;
+    const prevStageMode = wb.activeStageMode;
+    const prevDrawerState = wb.canvasDrawerState;
+    const prevRightDrawerState = { ...wb.rightDrawerState };
+    const listeners = new Map<string, Array<(ev: unknown) => void>>();
+
+    const paneEl = {
+      setAttribute: () => {},
+      removeAttribute: () => {},
+      addEventListener: (type: string, cb: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(cb);
+        listeners.set(type, list);
+      },
+    };
+    const stageEl = {
+      setAttribute: () => {},
+      getBoundingClientRect: () => ({
+        left: 44,
+        top: 44,
+        right: 1484,
+        bottom: 882,
+        width: 1440,
+        height: 838,
+      }),
+    };
+    const dummyCanvas = {
+      parentElement: null,
+      style: { width: "", height: "" },
+      getBoundingClientRect: () => ({
+        left: 44,
+        top: 82,
+        right: 924,
+        bottom: 882,
+        width: 880,
+        height: 800,
+      }),
+    } as unknown as HTMLCanvasElement;
+
+    g.document = {
+      getElementById: (id: string) => {
+        if (id === "ks-editor-pane") return paneEl;
+        if (id === "unified-main-stage") return stageEl;
+        return null;
+      },
+      querySelectorAll: () => [],
+    };
+
+    try {
+      observeCanvasBoundingRect(dummyCanvas);
+      wb.activeStageMode = "canvas";
+      wb.canvasDrawerState = "expanded";
+      wb.drawerTransitionHoldUntilMs = 0;
+
+      // No-op call to already active mode does not arm transition hold
+      setStageMode("canvas");
+      assert.equal(wb.drawerTransitionHoldUntilMs, 0);
+
+      // Switching canvas -> preview arms transition hold
+      setStageMode("preview");
+      assert.ok(wb.drawerTransitionHoldUntilMs > 0);
+
+      // Bubbled transitionend from a child (target !== paneEl) must not clear the hold
+      const transitionHandlers = listeners.get("transitionend") ?? [];
+      assert.ok(transitionHandlers.length > 0);
+      for (const handler of transitionHandlers) {
+        handler({ target: { className: "drawer-seg-slider" }, propertyName: "width" });
+      }
+      assert.ok(wb.drawerTransitionHoldUntilMs > 0);
+
+      // Own transitionend on paneEl clears the hold
+      for (const handler of transitionHandlers) {
+        handler({ target: paneEl, propertyName: "width" });
+      }
+      assert.equal(wb.drawerTransitionHoldUntilMs, 0);
+
+      // Switching preview -> canvas arms transition hold
+      setStageMode("canvas");
+      assert.ok(wb.drawerTransitionHoldUntilMs > 0);
+
+      // Exiting preview via applyRightDrawerState("click_toggle_btn") also arms hold even if drawerState stays closed
+      wb.drawerTransitionHoldUntilMs = 0;
+      wb.activeStageMode = "preview";
+      wb.canvasDrawerState = "closed";
+      wb.rightDrawerState = {
+        ...wb.rightDrawerState,
+        stageMode: "preview",
+        drawerState: "closed",
+        isOpen: true,
+      };
+      applyRightDrawerState("click_toggle_btn", false);
+      assert.equal(wb.activeStageMode, "canvas");
+      assert.equal(wb.canvasDrawerState, "closed");
+      assert.ok(wb.drawerTransitionHoldUntilMs > 0);
+    } finally {
+      wb.drawerTransitionHoldUntilMs = 0;
+      wb.activeStageMode = prevStageMode;
+      wb.canvasDrawerState = prevDrawerState;
+      wb.rightDrawerState = prevRightDrawerState;
       if (prevDoc === undefined) {
         delete g.document;
       } else {

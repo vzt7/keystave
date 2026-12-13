@@ -26,6 +26,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   "#top-open-target-split",
   "#ks-open-target-portal",
   ".ks-modal-backdrop",
+  "#stage-mode-segmented",
   "#stage-toggle-agent",
   "#sidebar-chronicle-toggle-btn",
   "#vault-file-list .tree-item",

@@ -136,7 +136,9 @@ export function applyRightDrawerState(
     action,
     explicitMode,
   );
-  if (wb.activeStageMode !== wb.rightDrawerState.stageMode) {
+  const prevStageMode = wb.activeStageMode;
+  const stageModeChanged = prevStageMode !== wb.rightDrawerState.stageMode;
+  if (stageModeChanged) {
     wb.activeStageMode = wb.rightDrawerState.stageMode;
     if (typeof document !== "undefined") {
       const stageEl = document.getElementById("unified-main-stage");
@@ -148,7 +150,10 @@ export function applyRightDrawerState(
   }
   const prevDrawerState = wb.canvasDrawerState;
   wb.canvasDrawerState = wb.rightDrawerState.drawerState;
-  if (prevDrawerState !== wb.canvasDrawerState && wb.activeStageMode === "canvas") {
+  if (
+    stageModeChanged ||
+    (prevDrawerState !== wb.canvasDrawerState && wb.activeStageMode === "canvas")
+  ) {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     wb.drawerTransitionHoldUntilMs = Math.max(wb.drawerTransitionHoldUntilMs, now + 260);
     wakeCanvasFrameLoop(now);
@@ -279,14 +284,21 @@ export function loadRightDrawerStateFromStorage() {
 }
 
 export function setStageMode(mode: "canvas" | "preview") {
+  const prevMode = wb.activeStageMode;
   wb.activeStageMode = mode;
-  const stageEl = document.getElementById("unified-main-stage");
+  const stageEl = typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
   if (stageEl) {
     stageEl.setAttribute("data-stage-mode", mode);
   }
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
-  wakeCanvasFrameLoop();
+  if (prevMode !== mode) {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    wb.drawerTransitionHoldUntilMs = Math.max(wb.drawerTransitionHoldUntilMs, now + 260);
+    wakeCanvasFrameLoop(now);
+  } else {
+    wakeCanvasFrameLoop();
+  }
 
   if (typeof requestAnimationFrame === "function") {
     if (mode === "preview") {

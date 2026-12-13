@@ -166,6 +166,7 @@ export function startCanvasFrameLoop(
       const rect = getCachedCanvasBoundingRect(canvas);
       const isHiddenOrCollapsed =
         (typeof document !== "undefined" && document.hidden) ||
+        (wb.activeStageMode === "preview" && wb.drawerTransitionHoldUntilMs <= nowMs) ||
         rect.width < 2 ||
         rect.height < 2;
 

@@ -14231,8 +14231,8 @@ test("Global 4px flush scrollbars avoid WebKit/Chromium scrollbar-width conflict
   const drawerEditorCss = readStyle("drawer-editor.css");
   assert.match(
     drawerEditorCss,
-    /\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-head,\s*\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-full-body\s*\{[^}]*width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);[^}]*min-width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);[^}]*max-width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);/,
-    "canvas-mode right drawer subtracts its 1px border-left from .drawer-head/.drawer-full-body so right-edge scrollbars are not clipped",
+    /\.unified-main-stage\[data-stage-mode="preview"\]\s+\.drawer-head,\s*\.unified-main-stage\[data-stage-mode="preview"\]\s+\.drawer-full-body,\s*\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-head,\s*\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-full-body\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);[^}]*max-width:\s*none;/,
+    "right drawer keeps width: 100% with min-width: calc(var(--drawer-w, 560px) - 1px) across preview/canvas so scrollbars are not clipped and transitions never leave a black gap",
   );
 
   const agentCss = readStyle("agent.css");
@@ -14246,4 +14246,77 @@ test("Global 4px flush scrollbars avoid WebKit/Chromium scrollbar-width conflict
     /\.ap-conv-list\s*\{[^}]*padding:\s*0 4px;/,
     ".ap-conv-list carries the 4px horizontal row inset inside its scroll viewport",
   );
+});
+
+test("Top stage tab switch transitions #ks-editor-pane width from current position without flex-basis reset or flash (PIT-52)", () => {
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  const canvasStageCss = readFileSync(new URL("./styles/canvas-stage.css", import.meta.url), "utf8");
+
+  const extractRule = (css: string, selector: RegExp, label: string): string => {
+    const m = css.match(selector);
+    assert.ok(m?.[1], `${label} rule must exist`);
+    return m[1];
+  };
+
+  // 1. `.ks-editor-pane` keeps constant `flex: 0 0 auto` and `margin-left: 0` with one unified width/border/opacity transition.
+  const basePane = extractRule(drawerEditorCss, /(?:^|\n)\s*\.ks-editor-pane\s*\{([^}]+)\}/, ".ks-editor-pane");
+  assert.match(basePane, /flex:\s*0 0 auto;/);
+  assert.match(basePane, /margin-left:\s*0;/);
+  assert.match(basePane, /transition:[\s\S]*width\s+0\.24s cubic-bezier\(0\.22, 1, 0\.36, 1\)/);
+  assert.match(basePane, /transition:[\s\S]*border-color\s+0\.2s ease/);
+  assert.match(basePane, /transition:[\s\S]*opacity\s+0\.2s ease/);
+
+  // 2. Preview mode never switches to `flex: 1` or `margin-left` (pinned sidebar subtracts from width instead).
+  const previewPane = extractRule(
+    drawerEditorCss,
+    /\.unified-main-stage\[data-stage-mode="preview"\]\s+\.ks-editor-pane\s*\{([^}]+)\}/,
+    "preview .ks-editor-pane",
+  );
+  assert.doesNotMatch(previewPane, /\bflex\s*:/);
+  assert.doesNotMatch(previewPane, /\bmargin-left\s*:/);
+  assert.doesNotMatch(previewPane, /\btransition\s*:/);
+
+  const pinnedPreviewPane = extractRule(
+    drawerEditorCss,
+    /\.ks-workspace\[data-sidebar-state="pinned"\]\s+\.unified-main-stage\[data-stage-mode="preview"\]\s+\.ks-editor-pane\s*\{([^}]+)\}/,
+    "pinned preview .ks-editor-pane",
+  );
+  assert.match(pinnedPreviewPane, /width:\s*calc\(100% - var\(--sidebar-width,\s*248px\)\);/);
+  assert.doesNotMatch(pinnedPreviewPane, /\bmargin-left\s*:/);
+
+  // 3. Canvas mode and closed state never override `flex` / `flex-basis` or replace the transition list.
+  const canvasPane = extractRule(
+    drawerEditorCss,
+    /\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.ks-editor-pane\s*\{([^}]+)\}/,
+    "canvas .ks-editor-pane",
+  );
+  assert.doesNotMatch(canvasPane, /\bflex(?:-basis)?\s*:/);
+  assert.doesNotMatch(canvasPane, /\btransition\s*:/);
+
+  const closedCanvasPane = extractRule(
+    drawerEditorCss,
+    /\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.ks-editor-pane\[data-drawer-state="closed"\]\s*\{([^}]+)\}/,
+    "closed canvas .ks-editor-pane",
+  );
+  assert.match(closedCanvasPane, /width:\s*0px;/);
+  assert.doesNotMatch(closedCanvasPane, /\bflex(?:-basis)?\s*:/);
+
+  // 4. `.ks-graph-pane` stays flex-sized in preview mode so `.ks-editor-pane` animates continuously from the right edge.
+  const previewGraphPane = extractRule(
+    canvasStageCss,
+    /\.unified-main-stage\[data-stage-mode="preview"\]\s+\.ks-graph-pane\s*\{([^}]+)\}/,
+    "preview .ks-graph-pane",
+  );
+  assert.doesNotMatch(previewGraphPane, /\bflex(?:-basis)?\s*:/);
+  assert.doesNotMatch(previewGraphPane, /\bwidth\s*:/);
+
+  // 5. Inner `.drawer-head` and `.drawer-full-body` share `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px); max-width: none;`.
+  const sharedDrawerBody = extractRule(
+    drawerEditorCss,
+    /\.unified-main-stage\[data-stage-mode="preview"\]\s+\.drawer-head,\s*\.unified-main-stage\[data-stage-mode="preview"\]\s+\.drawer-full-body,\s*\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-head,\s*\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-full-body\s*\{([^}]+)\}/,
+    "shared preview/canvas .drawer-head/.drawer-full-body",
+  );
+  assert.match(sharedDrawerBody, /width:\s*100%;/);
+  assert.match(sharedDrawerBody, /min-width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);/);
+  assert.match(sharedDrawerBody, /max-width:\s*none;/);
 });

@@ -17,6 +17,9 @@ export function pickCanvasToolbarDensity(
 }
 
 export function fitCanvasToolbar(bar: HTMLElement): void {
+  if (bar.closest?.("#unified-main-stage")?.getAttribute("data-stage-mode") === "preview") {
+    return;
+  }
   const style = getComputedStyle(bar);
   const available = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   // The preview stage collapses the canvas pane to 0px; keep the last density until it comes back.

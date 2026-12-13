@@ -95,7 +95,7 @@ Dialog inputs and textareas sit in recessed `--surface-well` / `--border-well` c
 
 1. Animate `transform` (`translate3d`, `scale`, `rotate`) and `opacity` only; menu items never shift on hover.
 2. Collapse vertical space via a single-child CSS grid (`grid-template-rows: 0fr ⇄ 1fr` + opacity, `min-height: 0; overflow: hidden`).
-3. `#ks-editor-pane` is the sole width transition (`0px ⇄ var(--drawer-w)`); its inner body stays locked to `calc(var(--drawer-w, 560px) - 1px)` (accounting for the `1px` `border-left`) so prose never re-wraps mid-transition and right-edge scrollbars stay unclipped ([PIT-06](docs/lessons/pitfalls.md), [PIT-51](docs/lessons/pitfalls.md)).
+3. `#ks-editor-pane` is the sole width transition (`0px ⇄ var(--drawer-w) ⇄ preview`, staying right-anchored with `flex: 0 0 auto` and `margin-left: 0`); its `.drawer-head` and `.drawer-full-body` use `width: 100%; min-width: calc(var(--drawer-w, 560px) - 1px);` (accounting for the `1px` `border-left`) so prose never re-wraps mid-transition, stage switches never flash or leave gaps, and right-edge scrollbars stay unclipped ([PIT-06](docs/lessons/pitfalls.md), [PIT-51](docs/lessons/pitfalls.md), [PIT-52](docs/lessons/pitfalls.md)).
 
 ### Shadow transitions
 

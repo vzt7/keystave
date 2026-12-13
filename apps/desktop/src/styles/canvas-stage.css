@@ -25,16 +25,17 @@
     overflow: hidden;
     -webkit-user-select: none;
     user-select: none;
-    transition: opacity 0.24s var(--ease-spring);
+    transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .unified-main-stage[data-stage-mode="preview"] .ks-graph-pane {
-    flex: 0 0 0px;
-    width: 0;
-    min-width: 0;
     opacity: 0;
     pointer-events: none;
-    overflow: hidden;
     z-index: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #unified-main-stage > .ks-graph-pane {
+      transition: none;
+    }
   }
 
   .pane-tab-bar {

@@ -172,6 +172,7 @@ function bindEditorPaneTransitionEndListener(): void {
   if (!pane || boundDrawerTransitionPane === pane) return;
   boundDrawerTransitionPane = pane;
   pane.addEventListener("transitionend", (ev) => {
+    if (ev.target && ev.target !== pane) return;
     const prop = (ev as TransitionEvent).propertyName;
     if (!prop || prop === "width" || prop === "flex-basis") {
       wb.drawerTransitionHoldUntilMs = 0;

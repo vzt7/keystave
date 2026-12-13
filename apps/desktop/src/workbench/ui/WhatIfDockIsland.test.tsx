@@ -240,6 +240,8 @@ test("WhatIfDockIsland empty state provides manual create and prefill-only AI bu
     expect(document.querySelector('[data-whatif-open-create="true"]')).not.toBeNull();
 
     const askAiBtn = document.querySelector<HTMLButtonElement>('[data-whatif-ask-ai="true"]')!;
+    expect(askAiBtn.querySelector('svg[data-mgc="mgc_bot_line"]')).not.toBeNull();
+    expect(askAiBtn.querySelector('svg[data-mgc="mgc_sparkles_2_line"]')).toBeNull();
     fireEvent.click(askAiBtn);
 
     expect(composerInput.value).toBe("/whatif #d-1 ");

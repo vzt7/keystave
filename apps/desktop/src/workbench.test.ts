@@ -14487,3 +14487,57 @@ test("computeWhatIfBranchImpactSummary and computeAllWhatIfBranchMetrics report 
     baselineChanged: true,
   });
 });
+
+test("Bottom dock What-If buttons use borderless surface-tint hovers and replace sparkles with robot icon", () => {
+  const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
+  const whatIfDockTsx = readFileSync(
+    new URL("./workbench/ui/WhatIfDockIsland.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.equal(
+    whatIfDockTsx.includes('name="sparkles"'),
+    false,
+    "WhatIfDockIsland must never use the sparkles icon",
+  );
+  assert.ok(
+    whatIfDockTsx.includes('name="robot"'),
+    "WhatIfDockIsland empty-state AI button should use the built-in robot icon",
+  );
+
+  const extractRule = (selector: RegExp, label: string): string => {
+    const m = bottomDockCss.match(selector);
+    assert.ok(m?.[1], `${label} rule must exist`);
+    return m[1];
+  };
+
+  const borderlessHoverRules: Array<[string, RegExp]> = [
+    [".whatif-new-btn:hover", /\.whatif-new-btn:hover\s*\{([^}]+)\}/],
+    [".whatif-empty-btn:hover:not(:disabled)", /\.whatif-empty-btn:hover:not\(:disabled\)\s*\{([^}]+)\}/],
+    [
+      ".whatif-empty-btn.is-primary:hover:not(:disabled)",
+      /\.whatif-empty-btn\.is-primary:hover:not\(:disabled\)\s*\{([^}]+)\}/,
+    ],
+    [
+      ".whatif-action-btn:hover:not(:disabled)",
+      /\.whatif-action-btn:hover:not\(:disabled\),[\s\S]*?\{([^}]+)\}/,
+    ],
+    [
+      ".whatif-action-btn.step:hover:not(:disabled)",
+      /\.whatif-action-btn\.step:hover:not\(:disabled\)\s*\{([^}]+)\}/,
+    ],
+    [
+      ".whatif-action-btn.promote:hover:not(:disabled)",
+      /\.whatif-action-btn\.promote:hover:not\(:disabled\),[\s\S]*?\{([^}]+)\}/,
+    ],
+    [
+      ".whatif-action-btn.discard:hover:not(:disabled)",
+      /\.whatif-action-btn\.discard:hover:not\(:disabled\),[\s\S]*?\{([^}]+)\}/,
+    ],
+  ];
+
+  for (const [label, pattern] of borderlessHoverRules) {
+    const rule = extractRule(pattern, label);
+    assert.match(rule, /border-color:\s*transparent;/, `${label} must keep border-color: transparent`);
+  }
+});

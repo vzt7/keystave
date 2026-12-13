@@ -347,7 +347,7 @@ export function WhatIfDockIsland({
                             prefillAgentComposer(focused ? `/whatif #${focused} ` : "/whatif ");
                           }}
                         >
-                          <Icon name="sparkles" />
+                          <Icon name="robot" />
                           <span>{t("whatif.emptyAskAiBtn")}</span>
                         </button>
                       </div>

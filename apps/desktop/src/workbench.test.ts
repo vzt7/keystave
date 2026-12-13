@@ -10818,12 +10818,12 @@ test("classifyMutationOperation identifies every mutation kind and formatMutatio
     {
       input: { mutation_id: "mut-edit-c1-120", source_channel: "editor-cm6", summary: "Edited principles/core-principles.md" },
       expectedKind: "edit",
-      expectedMgc: "mgc_edit_2_line",
+      expectedMgc: "mgc_edit_4_line",
     },
     {
       input: { mutation_id: "mut-agent-abc123", source_channel: "agent", summary: "Assistant edited cases/2025-w.md" },
       expectedKind: "edit",
-      expectedMgc: "mgc_edit_2_line",
+      expectedMgc: "mgc_edit_4_line",
     },
     {
       input: { mutation_id: "mut-3", source_channel: "mcp", summary: "Invalidated #f-101 (@2026-11-12) with 2 stale downstream node(s)" },

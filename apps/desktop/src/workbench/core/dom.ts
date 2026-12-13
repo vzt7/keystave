@@ -516,7 +516,7 @@ const MUTATION_OPERATION_DEFS: Record<
   { icon: string; iconName: keyof typeof Icons; zh: string; en: string }
 > = {
   upsert: { icon: Icons.plus, iconName: "plus", zh: "写入节点", en: "Upsert Nodes" },
-  edit: { icon: Icons.edit, iconName: "edit", zh: "编辑文档", en: "Edit Document" },
+  edit: { icon: Icons.fileEdit, iconName: "fileEdit", zh: "编辑文档", en: "Edit Document" },
   invalidate: { icon: Icons.octagonAlert, iconName: "octagonAlert", zh: "证伪节点", en: "Invalidate Node" },
   revalidate: { icon: Icons.check, iconName: "check", zh: "复核确认", en: "Revalidate Node" },
   distill: { icon: Icons.scale, iconName: "scale", zh: "沉淀原则", en: "Distill Principle" },

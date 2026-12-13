@@ -159,7 +159,7 @@ test("SidebarMutationsIsland renders local change date-time and MingCute operati
     expect(card).not.toBeNull();
     expect(card?.getAttribute("data-mut-op")).toBe("edit");
     expect(card?.querySelector(".mut-op-icon")?.getAttribute("aria-label")).toBe("编辑文档");
-    expect(card?.querySelector('.mut-op-icon svg[data-mgc="mgc_edit_2_line"]')).not.toBeNull();
+    expect(card?.querySelector('.mut-op-icon svg[data-mgc="mgc_edit_4_line"]')).not.toBeNull();
     const timeEl = card?.querySelector<HTMLElement>(".mut-time");
     expect(timeEl?.textContent).toBe(formatMutationDateTime("2026-11-13 07:21:32"));
     expect(timeEl?.getAttribute("datetime")).toBe("2026-11-13 07:21:32");

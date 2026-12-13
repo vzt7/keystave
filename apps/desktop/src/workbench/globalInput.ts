@@ -20,7 +20,7 @@ import {
 import { eventTargetsElement, hideSidebarHoverTooltip } from "./core/dom.ts";
 import { hooks } from "./core/hooks.ts";
 import { callIpc } from "./core/ipc.ts";
-import { isReactOwned } from "./core/islands.ts";
+import { isInReactPortal } from "./core/islands.ts";
 import { closeAllKsModals, isModalOpen } from "./core/modals.ts";
 import { wb } from "./core/state.ts";
 import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
@@ -64,54 +64,73 @@ import { setOptimisticHighlightedEntity, sidebarStore } from "./sidebar/sidebarS
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
+let boundOutsideClickDoc: Document | null = null;
+
 /** Clicking outside closes the Explorer context menu, source extract popover, what-if confirmation and bottom dock. */
 export function wireOutsideClickDismissal(): void {
-  document.addEventListener("mousedown", (ev) => {
-    const target = ev.target as HTMLElement | null;
-    if (target && isReactOwned(target)) return;
-    if (isTreeContextMenuOpen() && !treeContextMenuContains(target)) {
-      closeTreeContextMenu();
-    }
-    if (isOpenTargetMenuOpen() && !openTargetMenuContains(target)) {
-      closeOpenTargetMenu();
-    }
-    if (isSourceExtractConfirmPopoverOpen()) {
-      const popEl = document.getElementById("source-extract-confirm-popover");
-      const clickedExtractTrigger = target?.closest(
-        '[data-tree-quick="extract-source"], [data-tree-quick="batch-extract"]',
-      );
-      if (target && !eventTargetsElement(ev, popEl) && !clickedExtractTrigger) {
-        closeSourceExtractConfirmPopover("close");
+  if (boundOutsideClickDoc === document) return;
+  boundOutsideClickDoc = document;
+  document.addEventListener(
+    "mousedown",
+    (ev) => {
+      const target =
+        ev.target instanceof Element
+          ? ev.target
+          : ev.target instanceof Node
+            ? ev.target.parentElement
+            : null;
+      if (isTreeContextMenuOpen()) {
+        const menuEl = document.getElementById("ks-tree-context-menu");
+        if (!eventTargetsElement(ev, menuEl) && !treeContextMenuContains(target)) {
+          closeTreeContextMenu();
+        }
       }
-    }
-    if (isAgentQuickConfirmPopoverOpen()) {
-      const popEl = document.getElementById("agent-quick-confirm-popover");
-      const clickedQuickTrigger = target?.closest(
-        '[data-quick-local-enable], [data-onboard], [data-chip-kind="confirm_onboard_execute"]',
-      );
-      if (target && !eventTargetsElement(ev, popEl) && !clickedQuickTrigger) {
-        closeAgentQuickConfirmPopover("close");
+      if (isOpenTargetMenuOpen()) {
+        const openTargetEl = document.getElementById("ks-open-target-portal");
+        if (!eventTargetsElement(ev, openTargetEl) && !openTargetMenuContains(target)) {
+          closeOpenTargetMenu();
+        }
       }
-    }
-    if (wb.whatIfConfirmPopoverState.isOpen) {
-      const popEl = document.getElementById("whatif-confirm-popover");
-      const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
-      if (target && !eventTargetsElement(ev, popEl) && !clickedTrigger) {
-        closeWhatIfConfirmPopover("dismiss");
+      if (isSourceExtractConfirmPopoverOpen()) {
+        const popEl = document.getElementById("source-extract-confirm-popover");
+        const clickedExtractTrigger = target?.closest(
+          '[data-tree-quick="extract-source"], [data-tree-quick="batch-extract"]',
+        );
+        if (target && !eventTargetsElement(ev, popEl) && !clickedExtractTrigger) {
+          closeSourceExtractConfirmPopover("close");
+        }
       }
-    }
-    if (!wb.bottomDockOpenState.isOpen && !wb.bottomDockOpenState.pinnedByClick) return;
-    const aeonDockEl = document.getElementById("aeon-scrubber-dock");
-    if (eventTargetsElement(ev, aeonDockEl)) {
-      return;
-    }
-    if (isTimelineMoreMenuOpen()) {
-      closeTimelineMoreMenu();
-      return;
-    }
-    clearBottomDockHoverCloseTimer();
-    applyBottomDockOpenState("click_outside");
-  });
+      if (isAgentQuickConfirmPopoverOpen()) {
+        const popEl = document.getElementById("agent-quick-confirm-popover");
+        const clickedQuickTrigger = target?.closest(
+          '[data-quick-local-enable], [data-onboard], [data-chip-kind="confirm_onboard_execute"]',
+        );
+        if (target && !eventTargetsElement(ev, popEl) && !clickedQuickTrigger) {
+          closeAgentQuickConfirmPopover("close");
+        }
+      }
+      if (wb.whatIfConfirmPopoverState.isOpen) {
+        const popEl = document.getElementById("whatif-confirm-popover");
+        const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
+        if (target && !eventTargetsElement(ev, popEl) && !clickedTrigger) {
+          closeWhatIfConfirmPopover("dismiss");
+        }
+      }
+      if (!wb.bottomDockOpenState.isOpen && !wb.bottomDockOpenState.pinnedByClick) return;
+      if (target && isInReactPortal(target)) return;
+      const aeonDockEl = document.getElementById("aeon-scrubber-dock");
+      if (eventTargetsElement(ev, aeonDockEl)) {
+        return;
+      }
+      if (isTimelineMoreMenuOpen()) {
+        closeTimelineMoreMenu();
+        return;
+      }
+      clearBottomDockHoverCloseTimer();
+      applyBottomDockOpenState("click_outside");
+    },
+    true,
+  );
 
   // Prevent accidental HTML5 ghost-element drags on icons, avatars and chrome links while keeping
   // native text/selection drags inside inputs and the CodeMirror editor.

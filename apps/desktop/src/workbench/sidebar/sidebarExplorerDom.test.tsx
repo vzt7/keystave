@@ -5,7 +5,11 @@ import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { resetDrawerStoreForTest } from "../drawer/drawerStore.ts";
-import { closeSourceExtractConfirmPopover } from "../editor/sourceCitations.ts";
+import {
+  closeSourceExtractConfirmPopover,
+  isSourceExtractConfirmPopoverOpen,
+} from "../editor/sourceCitations.ts";
+import { wireOutsideClickDismissal } from "../globalInput.ts";
 import { SidebarDocsIsland } from "../ui/SidebarDocsIsland.tsx";
 import {
   closeTreeContextMenu,
@@ -354,4 +358,70 @@ test("SidebarDocsIsland emphasizes MCP copy prompt inside confirmation popover w
   expect(
     pop.querySelector('[data-extract-popover-action="confirm"]')?.classList.contains("is-primary"),
   ).toBe(false);
+});
+
+test("clicking anywhere inside the docs tab or stopPropagation handles dismisses open context menu and extract popover", () => {
+  applySnap(makeSampleSnap("sources/alpha.md"));
+  const resizeHandle = document.createElement("div");
+  resizeHandle.id = "sidebar-resize-handle";
+  resizeHandle.addEventListener("mousedown", (ev) => {
+    ev.stopPropagation();
+  });
+  document.body.prepend(resizeHandle);
+
+  wireOutsideClickDismissal();
+  render(<SidebarDocsIsland />);
+
+  const listEl = document.getElementById("vault-file-list")!;
+  const alphaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/alpha.md"]')!;
+
+  // 1. Clicking inside `#ks-tree-context-menu` keeps it open so the click handler can execute
+  fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+  expect(isTreeContextMenuOpen()).toBe(true);
+  const firstMenuItem = document.querySelector<HTMLElement>(
+    "#ks-react-portal #ks-tree-context-menu .ks-tree-ctx-item",
+  )!;
+  expect(firstMenuItem).not.toBeNull();
+  fireEvent.mouseDown(firstMenuItem);
+  expect(isTreeContextMenuOpen()).toBe(true);
+
+  // 2. Clicking blank space inside `#vault-file-list` (inside `[data-react-island="sidebar-docs"]`) closes it
+  fireEvent.mouseDown(listEl);
+  expect(isTreeContextMenuOpen()).toBe(false);
+  expect(document.getElementById("ks-tree-context-menu")).toBeNull();
+
+  // 3. Clicking any other control inside the docs tab or stopPropagation handles also closes it
+  const dismissTargets: Array<[string, HTMLElement | null]> = [
+    ["tree-vault-root", document.querySelector<HTMLElement>(".tree-vault-root")],
+    ["tree-folder-row", listEl.querySelector<HTMLElement>(".tree-folder-row")],
+    ["other tree-item", listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/beta.md"]')],
+    ["tree-scope-pill", document.querySelector<HTMLElement>('.tree-scope-pill[data-folder-filter="cases"]')],
+    ["sidebar-resize-handle", resizeHandle],
+  ];
+  for (const [label, targetEl] of dismissTargets) {
+    expect(targetEl, label).not.toBeNull();
+    fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
+    expect(isTreeContextMenuOpen(), `${label}: open before mousedown`).toBe(true);
+    fireEvent.mouseDown(targetEl!);
+    expect(isTreeContextMenuOpen(), `${label}: closed after mousedown`).toBe(false);
+    expect(document.getElementById("ks-tree-context-menu"), `${label}: removed from portal`).toBeNull();
+  }
+
+  // 4. Same behavior for `#source-extract-confirm-popover` when clicking inside vs inside docs tab
+  const betaExtractBtn = listEl.querySelector<HTMLButtonElement>(
+    '.tree-extract-action-btn[data-extract-source-path="sources/beta.md"]',
+  )!;
+  fireEvent.click(betaExtractBtn);
+  expect(isSourceExtractConfirmPopoverOpen()).toBe(true);
+  const extractPop = document.querySelector<HTMLElement>(
+    "#ks-react-portal #source-extract-confirm-popover",
+  )!;
+  expect(extractPop).not.toBeNull();
+
+  fireEvent.mouseDown(extractPop);
+  expect(isSourceExtractConfirmPopoverOpen()).toBe(true);
+
+  fireEvent.mouseDown(listEl);
+  expect(isSourceExtractConfirmPopoverOpen()).toBe(false);
+  expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
 });

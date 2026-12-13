@@ -247,7 +247,7 @@ export function isOpenTargetMenuOpen(): boolean {
   return wb.openTargetsMenuOpen;
 }
 
-export function openTargetMenuContains(target: HTMLElement | null): boolean {
+export function openTargetMenuContains(target: Element | null): boolean {
   if (!target) return false;
   return Boolean(
     target.closest(`#${OPEN_TARGET_PORTAL_ID}`) || target.closest("#top-open-target-split"),

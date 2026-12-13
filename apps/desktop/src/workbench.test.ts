@@ -1497,7 +1497,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   // `.project-overview-drawer` uses zero horizontal/bottom padding (`padding: 14px 0 0 0`) and full-bleed `.proj-doc-grid` (`padding: 12px 16px 18px 16px; margin: 0`) so its scrollbar hugs the container edge
   assert.ok(WORKBENCH_CSS.includes("padding: 14px 0 0 0;"));
   assert.ok(WORKBENCH_CSS.includes("padding: 12px 16px 18px 16px;"));
-  // Global unified 4px scrollbar in `tokens.css` (`@layer base`)
+  // Global unified 4px scrollbar in `tokens.css` (unlayered `*::-webkit-scrollbar*` + Firefox `@supports not selector(::-webkit-scrollbar)` fallback inside `@layer base`)
   assert.ok(WORKBENCH_CSS.includes("scrollbar-color: rgba(255, 255, 255, 0.08) transparent;"));
   assert.ok(WORKBENCH_CSS.includes("background: rgba(255, 255, 255, 0.07);"));
 
@@ -14155,4 +14155,99 @@ test("copy alignment: brand tagline, secret-store paths, inspector labels, and i
       `#${elId} title must not contain bilingual parentheticals: ${titleMatch[1]}`,
     );
   }
+});
+
+test("Global 4px flush scrollbars avoid WebKit/Chromium scrollbar-width conflicts and edge clipping (PIT-51)", () => {
+  const stylesDir = new URL("./styles/", import.meta.url);
+  const styleFiles = readdirSync(stylesDir)
+    .filter((name) => name.endsWith(".css"))
+    .sort();
+  const readStyle = (name: string) => readFileSync(new URL(`./styles/${name}`, import.meta.url), "utf8");
+
+  const tokensCss = readStyle("tokens.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const supportsMarker = "@supports not selector(::-webkit-scrollbar)";
+  const supportsIdx = tokensCss.indexOf(supportsMarker);
+  assert.ok(supportsIdx >= 0, "tokens.css gates standard scrollbar-width/color behind @supports not selector(::-webkit-scrollbar)");
+
+  // Find matching closing brace of the `@layer base` block and `@supports` block inside tokens.css
+  const findBlockEnd = (src: string, openBraceIdx: number): number => {
+    let depth = 0;
+    for (let i = openBraceIdx; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}" && --depth === 0) return i;
+    }
+    return -1;
+  };
+  const layerStart = tokensCss.indexOf("@layer base");
+  const layerOpen = tokensCss.indexOf("{", layerStart);
+  const layerEnd = findBlockEnd(tokensCss, layerOpen);
+  const supportsOpen = tokensCss.indexOf("{", supportsIdx);
+  const supportsEnd = findBlockEnd(tokensCss, supportsOpen);
+  assert.ok(layerStart >= 0 && layerEnd > layerStart, "tokens.css keeps @layer base block");
+  assert.ok(supportsOpen > layerOpen && supportsEnd < layerEnd, "standard scrollbar fallback stays inside @layer base");
+
+  const tokensOutsideSupports = tokensCss.slice(0, supportsIdx) + tokensCss.slice(supportsEnd + 1);
+  assert.doesNotMatch(
+    tokensOutsideSupports,
+    /\bscrollbar-(?:width|color)\s*:/,
+    "tokens.css must not emit standard scrollbar-width/color outside @supports not selector(::-webkit-scrollbar)",
+  );
+  const tokensInsideSupports = tokensCss.slice(supportsOpen + 1, supportsEnd);
+  assert.match(tokensInsideSupports, /scrollbar-width:\s*thin;/);
+  assert.match(tokensInsideSupports, /scrollbar-color:\s*rgba\(255,\s*255,\s*255,\s*0\.08\)\s*transparent;/);
+
+  const tokensAfterLayer = tokensCss.slice(layerEnd + 1);
+  assert.match(
+    tokensAfterLayer,
+    /\*::-webkit-scrollbar\s*\{\s*width:\s*4px;\s*height:\s*4px;/,
+    "tokens.css defines unlayered 4px *::-webkit-scrollbar outside @layer base",
+  );
+
+  for (const name of styleFiles) {
+    const css = readStyle(name).replace(/\/\*[\s\S]*?\*\//g, "");
+    if (name !== "tokens.css") {
+      assert.doesNotMatch(
+        css,
+        /\bscrollbar-width\s*:(?!\s*none\b)/,
+        `${name} must not set scrollbar-width other than none (would override WebKit/Chromium ::-webkit-scrollbar)`,
+      );
+      assert.doesNotMatch(
+        css,
+        /\bscrollbar-color\s*:/,
+        `${name} must not set scrollbar-color directly`,
+      );
+    }
+
+    for (const match of css.matchAll(/([^{};]+)\{([^{}]*\bscrollbar-width\s*:\s*none\s*;[^{}]*)\}/g)) {
+      const selectors = match[1]!
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const selector of selectors) {
+        assert.ok(
+          css.includes(`${selector}::-webkit-scrollbar`),
+          `${name}: selector "${selector}" hides scrollbar-width: none without a paired ${selector}::-webkit-scrollbar rule`,
+        );
+      }
+    }
+  }
+
+  const drawerEditorCss = readStyle("drawer-editor.css");
+  assert.match(
+    drawerEditorCss,
+    /\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-head,\s*\.unified-main-stage\[data-stage-mode="canvas"\]\s+\.drawer-full-body\s*\{[^}]*width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);[^}]*min-width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);[^}]*max-width:\s*calc\(var\(--drawer-w,\s*560px\)\s*-\s*1px\);/,
+    "canvas-mode right drawer subtracts its 1px border-left from .drawer-head/.drawer-full-body so right-edge scrollbars are not clipped",
+  );
+
+  const agentCss = readStyle("agent.css");
+  assert.match(
+    agentCss,
+    /\.ap-conv-menu\s*\{[^}]*padding:\s*4px 0;/,
+    ".ap-conv-menu omits horizontal container padding so .ap-conv-list scrollbar hugs the right border",
+  );
+  assert.match(
+    agentCss,
+    /\.ap-conv-list\s*\{[^}]*padding:\s*0 4px;/,
+    ".ap-conv-list carries the 4px horizontal row inset inside its scroll viewport",
+  );
 });

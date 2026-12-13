@@ -63,41 +63,49 @@
 
   /* Layered so Tailwind utilities inside React islands can override it; unlayered legacy rules
      still beat it, exactly as their class selectors beat `*` before.
-     Global unified 4px restrained scrollbar (reused from sidebar tab lists across the entire app). */
+     Standard `scrollbar-width` / `scrollbar-color` disable `::-webkit-scrollbar` on WebKit 26.2+
+     and Chromium 121+ (PIT-51), so gate them behind `@supports not selector(::-webkit-scrollbar)`
+     for Firefox fallback only. */
   @layer base {
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
     }
-    *:hover,
-    :where(.ks-sidebar:hover, .project-overview-drawer:hover) * {
-      scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    @supports not selector(::-webkit-scrollbar) {
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
+      }
+      *:hover,
+      :where(.ks-sidebar:hover, .project-overview-drawer:hover, .ks-editor-pane:hover) * {
+        scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+      }
     }
-    *::-webkit-scrollbar {
-      width: 4px;
-      height: 4px;
-    }
-    *::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    *::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.07);
-      border-radius: 999px;
-    }
-    *:hover::-webkit-scrollbar-thumb,
-    :where(.ks-sidebar:hover, .project-overview-drawer:hover) *::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.16);
-    }
-    *::-webkit-scrollbar-thumb:hover,
-    *:hover::-webkit-scrollbar-thumb:hover {
-      background: rgba(255, 255, 255, 0.28);
-    }
-    *::-webkit-scrollbar-corner {
-      background: transparent;
-    }
+  }
+
+  /* Global unified flush 4px restrained scrollbar on WebKit & Chromium (PIT-51). */
+  *::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 999px;
+  }
+  *:hover::-webkit-scrollbar-thumb,
+  :where(.ks-sidebar:hover, .project-overview-drawer:hover, .ks-editor-pane:hover) *::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+  }
+  *::-webkit-scrollbar-thumb:hover,
+  *:hover::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
   }
   html, body {
     color-scheme: dark;

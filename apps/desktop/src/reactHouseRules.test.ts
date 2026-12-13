@@ -192,7 +192,7 @@ test("legacy CSS has no unlayered rule that would override utilities inside isla
     for (const selector of splitSelectorList(rule.selector)) {
       const compounds = selector.split(/\s*[>+~]\s*|\s+/).filter(Boolean);
       const subject = compounds[compounds.length - 1];
-      if (/^\*(?:::-webkit-scrollbar[\w-]*(?::hover)?)$/.test(subject)) continue;
+      if (/^\*(?::hover)?::-webkit-scrollbar[\w-]*(?::hover)?$/.test(subject)) continue;
       if (subject === "*") {
         // Unlayered `*` beats every utility; only drag-state cursor rules may target it.
         const ok =

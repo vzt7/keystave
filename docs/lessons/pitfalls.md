@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-51); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-52); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -54,6 +54,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-48 | assistant | Long LLM turns fail with "relay request '...' is already streaming" |
 | PIT-49 | HUD | Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons |
 | PIT-50 | HUD | Switching back to the 1-card tab in Create Project leaves a dark vertical stripe slicing through the card |
+| PIT-51 | HUD | Scrollbars float inward instead of hugging container edges |
 
 ## Build and HUD shell
 
@@ -137,11 +138,16 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Rule**: Render only the active tab's cards inside a keyed `.ks-proj-mode-grid` (`key={activeThemeTab}` in `ProjectDialogs.tsx`) whose `data-columns="1"` mode explicitly sets `grid-template-columns: minmax(0, 1fr); gap: 0;` in `modals-and-plugins.css`, with no `hidden` sibling cards and no `grid-column: 1 / -1` span across a 2-column gap ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: `createProjectModal.test.tsx` tab switch/remount assertions and `workbench.test.ts` PIT-50 CSS/TSX assertions.
 
+### [PIT-51] Scrollbars float inward instead of hugging container edges
+- **Cause**: Declaring standard `scrollbar-width: thin` or `scrollbar-color` alongside `*::-webkit-scrollbar*` disables `::-webkit-scrollbar` pseudo-element styling in modern WebKit (Safari/WKWebView 26.2+) and Chromium (121+), causing native OS `thin` overlay scrollbars to render inset from container edges; additionally, `canvas`-mode `.drawer-head`/`.drawer-full-body` matched `var(--drawer-w)` without subtracting `.ks-editor-pane`'s `1px` `border-left` (clipping 1px on the right), `.ap-conv-menu` placed horizontal container padding outside `.ap-conv-list`, and `.ap-hijack-prompt-pre`/`.ks-update-notes` repeated bare `scrollbar-width: thin`.
+- **Rule**: Keep unlayered `4px` `*::-webkit-scrollbar*` rules in `tokens.css` and gate `scrollbar-width: thin` / `scrollbar-color` inside `@supports not selector(::-webkit-scrollbar)` (Firefox fallback only); never emit bare `scrollbar-width: thin` or `scrollbar-color` in any stylesheet, always pair `scrollbar-width: none` with `::-webkit-scrollbar { display: none; }`, size `canvas`-mode drawer internals to `calc(var(--drawer-w, 560px) - 1px)`, and put horizontal padding inside scroll viewports rather than outer container wrappers ([DESIGN.md](../../DESIGN.md), [workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Guard**: `workbench.test.ts` PIT-51 CSS guards and `reactHouseRules.test.ts`.
+
 ## Drawer and editor
 
 ### [PIT-06] Drawer text re-wraps on every frame while the right drawer opens or closes
 - **Cause**: `#ks-editor-pane` animates `width` between `0px` and `var(--drawer-w)`; content that follows the animated width re-wraps each frame.
-- **Rule**: In `canvas` mode `.drawer-head` and `.drawer-full-body` stay at `var(--drawer-w)` (`width`, `min-width`, `max-width`), so only the pane's clip changes; the canvas side is PIT-44 ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Rule**: In `canvas` mode `.drawer-head` and `.drawer-full-body` stay at `calc(var(--drawer-w, 560px) - 1px)` (`width`, `min-width`, `max-width`, accounting for the `1px` `border-left` per PIT-51), so only the pane's clip changes; the canvas side is PIT-44 ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
 - **Guard**: None.
 
 ### [PIT-11] Scrolled editor text shows through the line-number gutter

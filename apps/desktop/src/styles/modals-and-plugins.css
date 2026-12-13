@@ -1835,6 +1835,9 @@
     overflow-x: auto;
     scrollbar-width: none;
   }
+  .ks-plugin-dock-filter-group::-webkit-scrollbar {
+    display: none;
+  }
   .ks-plugin-dock-filter-group .ks-btn,
   .ks-risk-filter-btn {
     display: inline-flex;

@@ -75,8 +75,9 @@
    * Occupies real layout width (`--drawer-w`, default 560px, drag-resizable 300-920px) as a
    * full-height flex sibling of `.ks-graph-pane`. When `closed`,
    * shrinks to 0px width so `.ks-graph-pane` expands to 100% of the stage width, while
-   * `.drawer-full-body` and `.drawer-head` maintain `min-width: var(--drawer-w, 560px)` so inner
-   * text never re-wraps during the collapse/expand transition.
+   * `.drawer-full-body` and `.drawer-head` maintain `calc(var(--drawer-w, 560px) - 1px)`
+   * (matching `.ks-editor-pane`'s `border-box` content width inside its `1px` `border-left`)
+   * so inner text never re-wraps during transitions and right-edge scrollbars are never clipped (PIT-06, PIT-51).
    */
   .unified-main-stage[data-stage-mode="canvas"] .ks-editor-pane {
     position: relative;
@@ -106,9 +107,9 @@
   }
   .unified-main-stage[data-stage-mode="canvas"] .drawer-head,
   .unified-main-stage[data-stage-mode="canvas"] .drawer-full-body {
-    width: var(--drawer-w, 560px);
-    min-width: var(--drawer-w, 560px);
-    max-width: var(--drawer-w, 560px);
+    width: calc(var(--drawer-w, 560px) - 1px);
+    min-width: calc(var(--drawer-w, 560px) - 1px);
+    max-width: calc(var(--drawer-w, 560px) - 1px);
   }
 
   /* Left Edge Width-Drag Grip (8px hit zone) inside the Document Container. */

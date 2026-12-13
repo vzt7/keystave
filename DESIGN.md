@@ -36,7 +36,7 @@ Core traits:
 
 - **Shell & Dialogs**: Out-of-flow left sidebar overlay (`--sidebar-width`), real-width flex-sibling right drawer (`#ks-editor-pane`), and floating 2-layer `#aeon-scrubber-dock`. Dialogs cap by viewport percentages (`vw`/`vh`) with unboxed right-aligned footers and no stacked bordered banners. No CSS width media queries exist beyond `prefers-reduced-motion`: drawer caps ([`workbench-and-editor.md` §4.1](docs/modules/workbench-and-editor.md#41-layout-width-cap--state-machine)) and toolbar density ([`canvas-engine.md` §3](docs/modules/canvas-engine.md#3-toolbar-views-layouts--territories)) are measured in JS.
 - **Elevation**: Docked chrome stays flat with hairline dividers; inputs and segmented tracks sit in recessed wells (`--surface-well`); drop shadows belong strictly to floating surfaces (peeking sidebar, overview drawer, open dock, menus, popovers, dialogs). Z-index layering keeps `#ks-react-portal` (`--z-react-portal`) above menus/autocomplete and `#ks-hud-tooltip` topmost.
-- **Shapes**: Discrete small-radius scale—`4px` micro-pills/badges, `5px` segmented tabs/sliders, `6px` HUD buttons/cards/menu items/chips, `8px` dialog inputs/buttons/tracks, `10px` menus/user bubbles, `14px` dialogs, `50%` circular dots (`4.5–6px`), and `0` square corners on `#ks-editor-pane`. Text chips and badges never use `99px` or `999px` stadium pills.
+- **Shapes & Scrollbars**: Discrete small-radius scale—`4px` micro-pills/badges, `5px` segmented tabs/sliders, `6px` HUD buttons/cards/menu items/chips, `8px` dialog inputs/buttons/tracks, `10px` menus/user bubbles, `14px` dialogs, `50%` circular dots (`4.5–6px`), and `0` square corners on `#ks-editor-pane`. Text chips and badges never use `99px` or `999px` stadium pills. Scrollable containers use flush edge-hugging `4px` `*::-webkit-scrollbar*` thumbs in [`tokens.css`](apps/desktop/src/styles/tokens.css), with standard `scrollbar-width`/`scrollbar-color` gated strictly inside `@supports not selector(::-webkit-scrollbar)` ([PIT-51](docs/lessons/pitfalls.md)).
 
 ## Brand & Icons
 
@@ -95,7 +95,7 @@ Dialog inputs and textareas sit in recessed `--surface-well` / `--border-well` c
 
 1. Animate `transform` (`translate3d`, `scale`, `rotate`) and `opacity` only; menu items never shift on hover.
 2. Collapse vertical space via a single-child CSS grid (`grid-template-rows: 0fr ⇄ 1fr` + opacity, `min-height: 0; overflow: hidden`).
-3. `#ks-editor-pane` is the sole width transition (`0px ⇄ var(--drawer-w)`); its inner body stays locked to `var(--drawer-w)` so prose never re-wraps mid-transition ([PIT-06](docs/lessons/pitfalls.md)).
+3. `#ks-editor-pane` is the sole width transition (`0px ⇄ var(--drawer-w)`); its inner body stays locked to `calc(var(--drawer-w, 560px) - 1px)` (accounting for the `1px` `border-left`) so prose never re-wraps mid-transition and right-edge scrollbars stay unclipped ([PIT-06](docs/lessons/pitfalls.md), [PIT-51](docs/lessons/pitfalls.md)).
 
 ### Shadow transitions
 

@@ -613,8 +613,8 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               : `No risk nodes match "${escapePluginHtml(trimmedQuery)}". Clear the search to view all.`
             : auditKpiFilter !== "all"
               ? lang === "zh"
-                ? "当前筛选条件下暂无风险节点，点击「总扫描节点」查看全部。"
-                : "No nodes match the current filter. Click 'Total Scanned' to view all."
+                ? "当前筛选条件下暂无风险节点，点击「全部节点」查看全部。"
+                : "No nodes match the current filter. Click 'All Nodes' to view all."
               : lang === "zh"
                 ? "当前分支暂无可扫描的因果节点。"
                 : "No causal nodes available to scan on this branch.";
@@ -907,15 +907,15 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           <div class="ks-plugin-drawer-wrap">
             <div class="ks-plugin-kpi-row">
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "critical" ? "active" : ""}" data-audit-kpi-filter="critical">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "高危节点" : "Critical Nodes"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点" : "Critical Nodes"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "高危节点" : "Critical"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点" : "Critical"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="danger">${critCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "warning" ? "active" : ""}" data-audit-kpi-filter="warning">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "待补强" : "Warnings"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "待补强" : "Warnings"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="warning">${warnCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "all" ? "active" : ""}" data-audit-kpi-filter="all">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}" data-ks-tooltip-mode="overflow"><span class="ks-icon">${Icons.gauge}</span><span>${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}</span></span>
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "全部节点" : "All Nodes"}" data-ks-tooltip-mode="overflow"><span class="ks-icon">${Icons.gauge}</span><span>${lang === "zh" ? "全部节点" : "All Nodes"}</span></span>
                 <span class="ks-plugin-kpi-val">${allSorted.length}</span>
               </button>
             </div>
@@ -928,9 +928,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
             <div class="ks-plugin-section-head-row">
               <span class="ks-plugin-section-title">${
-                lang === "zh"
-                  ? "全图高风险因果链路排行（点击条目就地展开详情）"
-                  : "Causal Risk Ranking (click item to expand details inline)"
+                lang === "zh" ? "风险排行" : "Risk Ranking"
               }</span>
               <span class="ks-plugin-section-count" data-audit-section-count>${filteredList.length}</span>
             </div>

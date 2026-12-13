@@ -13006,8 +13006,22 @@ test("Editorial Obsidian rest/hover/active and cool-surface invariants across al
     /\.ks-plugin-rank-item\.selected\s*\{([^}]+)\}/,
     ".ks-plugin-rank-item.selected",
   );
-  assert.match(rankSelected, /background:\s*#181820;/);
-  assert.match(rankSelected, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.16\);/);
+  assert.match(rankSelected, /background:\s*#15151d;/);
+  assert.match(rankSelected, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.075\);/);
+  assert.doesNotMatch(rankSelected, /box-shadow:/);
+  const rankExpanded = ruleBody(
+    modalsCss,
+    /\.ks-plugin-rank-item\.expanded\s*\{([^}]+)\}/,
+    ".ks-plugin-rank-item.expanded",
+  );
+  assert.match(rankExpanded, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.06\);/);
+  const kpiActive = ruleBody(
+    modalsCss,
+    /\.ks-plugin-kpi-box\.active\s*\{([^}]+)\}/,
+    ".ks-plugin-kpi-box.active",
+  );
+  assert.match(kpiActive, /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.085\);/);
+  assert.doesNotMatch(kpiActive, /box-shadow:/);
   const rankDetail = ruleBody(modalsCss, /\.ks-plugin-rank-detail\s*\{([^}]+)\}/, ".ks-plugin-rank-detail");
   assert.match(rankDetail, /background:\s*transparent;/);
   assert.match(rankDetail, /border:\s*none;/);

@@ -60,6 +60,7 @@ import {
   stepAppZoom,
 } from "./settings/appZoom.ts";
 import { setOptimisticHighlightedEntity, sidebarStore } from "./sidebar/sidebarStore.ts";
+import { closeActiveCustomSelect, isCustomSelectOpen } from "./toolbar/customSelect.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
@@ -524,6 +525,10 @@ export function wireGlobalShortcuts(): void {
           type: "close_tray_menu",
         });
         syncSystemTrayAndLightweightUi();
+        return;
+      }
+      if (isCustomSelectOpen()) {
+        closeActiveCustomSelect();
         return;
       }
       if (isOpenTargetMenuOpen()) {

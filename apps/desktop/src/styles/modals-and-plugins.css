@@ -678,6 +678,36 @@
     opacity: 1;
     transform: scale(1);
   }
+  .ks-cs-divider {
+    height: 1px;
+    background: #1d1d25;
+    margin: 3px 4px;
+    flex-shrink: 0;
+  }
+  .ks-cs-action {
+    justify-content: flex-start;
+  }
+  .ks-cs-action-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+  .ks-cs-action-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    transition: color 0.16s ease;
+  }
+  .ks-cs-action:hover .ks-cs-action-icon,
+  .ks-cs-action.is-hovered .ks-cs-action-icon {
+    color: var(--text-primary);
+  }
   .ks-input-affix-wrap {
     display: flex;
     align-items: center;

@@ -14228,6 +14228,8 @@ test("copy alignment: brand tagline, secret-store paths, inspector labels, and i
   }
 
   for (const key of [
+    "top.newProjectTip",
+    "top.switchProjectTip",
     "inspector.kindLabel",
     "inspector.maturityLabel",
     "inspector.maturityDraft",
@@ -14244,11 +14246,18 @@ test("copy alignment: brand tagline, secret-store paths, inspector labels, and i
     );
   }
 
-  for (const [elId, i18nKey] of [
-    ["new-project-btn", "top.newProjectTip"],
-    ["stage-toggle-canvas", "top.stageCanvas"],
+  // New-project action is tucked inside the `#project-select` dropdown menu rather than a standalone topbar button.
+  assert.doesNotMatch(
+    INDEX_HTML,
+    /<button[^>]*id="new-project-btn"[^>]*>/,
+    "Expected standalone #new-project-btn to be moved out of index.html into #project-select menu",
+  );
+
+  for (const [tagName, elId, i18nKey] of [
+    ["select", "project-select", "top.switchProjectTip"],
+    ["button", "stage-toggle-canvas", "top.stageCanvas"],
   ] as const) {
-    const match = INDEX_HTML.match(new RegExp(`<button[^>]*id="${elId}"[^>]*>`));
+    const match = INDEX_HTML.match(new RegExp(`<${tagName}[^>]*id="${elId}"[^>]*>`));
     assert.ok(match, `Expected #${elId} in index.html`);
     const tag = match[0]!;
     assert.match(tag, new RegExp(`data-i18n-title="${i18nKey}"`));

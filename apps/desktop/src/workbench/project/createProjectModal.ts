@@ -1,12 +1,15 @@
 // Trigger bridges for `<CreateProjectDialog />` (`#create-project-modal`) and `<RelocateProjectDialog />` (`#relocate-project-modal`).
+import { Icons } from "../../icons.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
+import { t } from "../core/i18n.ts";
 import { callIpcResult, pickProjectDirectory } from "../core/ipc.ts";
 import { isReactOwned } from "../core/islands.ts";
 import { closeAllKsModals } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { ProjectDirectoryInspection } from "../core/types.ts";
+import { registerCustomSelectFooterActions } from "../toolbar/customSelect.ts";
 
 export function resetCreateProjectModalState(): void {
   wb.pendingProjectDirectoryInspection = null;
@@ -59,12 +62,18 @@ export function openRelocateProjectModal(projectId: string): void {
 }
 
 export function wireCreateProjectModal(): void {
-  const newProjBtn = document.getElementById("new-project-btn");
-  if (newProjBtn) {
-    newProjBtn.onclick = () => {
-      openCreateProjectModal();
-    };
-  }
+  registerCustomSelectFooterActions("project-select", [
+    {
+      id: "new-project",
+      buttonId: "new-project-btn",
+      getLabel: () => t("top.newProjectTip"),
+      getTitle: () => t("top.newProjectTip"),
+      iconSvg: Icons.plus,
+      onSelect: () => {
+        openCreateProjectModal();
+      },
+    },
+  ]);
   const emptyOverlay = document.getElementById("ks-empty-workspace-overlay");
   if (!emptyOverlay || !isReactOwned(emptyOverlay)) {
     const emptyWorkspaceOpenBtn = document.getElementById("empty-workspace-open-btn");

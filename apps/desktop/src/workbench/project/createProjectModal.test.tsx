@@ -8,6 +8,11 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 import { HUD_ROOT_ID, renderRootSync } from "../hudRoot.tsx";
 import { applyLanguage } from "../language.ts";
+import {
+  closeActiveCustomSelect,
+  initCustomSelectsAndMenuHoverTransitions,
+  refreshAllCustomSelects,
+} from "../toolbar/customSelect.ts";
 import { CreateProjectDialog, RelocateProjectDialog } from "../ui/ProjectDialogs.tsx";
 import {
   applyInspectionToCreateProjectModal,
@@ -23,11 +28,13 @@ let unmountRoot: (() => void) | null = null;
 beforeEach(() => {
   wb.currentLang = "zh";
   hudStore.getState().setLang("zh");
+  wb.SNAP = null;
+  hudStore.setState({ snapshot: null });
   wb.pendingProjectDirectoryInspection = null;
   wb.pendingRelocateProjectId = null;
   wb.createProjFieldsManuallyEdited = false;
 
-  document.body.innerHTML = `<button type="button" id="new-project-btn"></button>`;
+  document.body.innerHTML = `<select class="ks-select" id="project-select"><option value="proj-alpha" selected>Alpha (2)</option><option value="proj-beta">Beta (1)</option></select>`;
   portal = document.createElement("div");
   portal.id = HUD_PORTAL_ID;
   document.body.append(portal);
@@ -37,6 +44,7 @@ beforeEach(() => {
   rootEl.hidden = true;
   document.body.append(rootEl);
 
+  initCustomSelectsAndMenuHoverTransitions();
   wireCreateProjectModal();
   const root = renderRootSync(
     rootEl,
@@ -49,12 +57,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  closeActiveCustomSelect();
   closeAllKsModals();
   unmountRoot?.();
   unmountRoot = null;
   cleanup();
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+  wb.SNAP = null;
+  hudStore.setState({ snapshot: null });
   wb.pendingProjectDirectoryInspection = null;
   wb.pendingRelocateProjectId = null;
   wb.createProjFieldsManuallyEdited = false;
@@ -189,7 +200,7 @@ test("new project modal localizes 5-layer node tags and timeless defaults across
   expect(nameInput().placeholder).toBe("例如：个人全景主库");
 });
 
-test("clicking + opens #create-project-modal immediately before folder selection and adapts 3 folder states", () => {
+test("clicking new project inside #project-select dropdown opens #create-project-modal immediately before folder selection and adapts 3 folder states", () => {
   let pickerInvocations = 0;
   (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
     invoke: async (cmd: string) => {
@@ -200,12 +211,29 @@ test("clicking + opens #create-project-modal immediately before folder selection
     },
   };
 
-  const newProjBtn = document.getElementById("new-project-btn") as HTMLButtonElement;
+  const triggerBtn = document.querySelector<HTMLButtonElement>(
+    '.ks-custom-select[data-select-for="project-select"] .ks-custom-select-btn',
+  )!;
+  expect(triggerBtn).not.toBeNull();
 
-  // 1) Clicking `+` opens modal immediately in empty-folder state WITHOUT invoking OS directory picker
+  // 1) Open the project switcher dropdown and click the docked "新建项目" action at the bottom
+  act(() => {
+    triggerBtn.click();
+  });
+  const selectPortal = document.getElementById("ks-custom-select-portal")!;
+  expect(selectPortal.classList.contains("open")).toBe(true);
+  expect(selectPortal.querySelector(".ks-cs-divider")).not.toBeNull();
+  const newProjBtn = selectPortal.querySelector<HTMLButtonElement>(
+    '#new-project-btn[data-cs-action="new-project"]',
+  )!;
+  expect(newProjBtn).not.toBeNull();
+  expect(newProjBtn.textContent?.trim()).toBe("新建项目");
+
+  // Clicking the docked action closes the dropdown and opens modal immediately WITHOUT invoking OS directory picker
   act(() => {
     newProjBtn.click();
   });
+  expect(selectPortal.classList.contains("open")).toBe(false);
   expect(pickerInvocations).toBe(0);
   expect(isModalOpen()).toBe(true);
 
@@ -342,4 +370,53 @@ test("RelocateProjectDialog displays missing path and dispatches remove_project_
   });
   expect(calls[0].payload).toEqual({ project_id: "proj-missing" });
   expect(isModalOpen()).toBe(false);
+});
+
+test("project dropdown footer action localizes live, skips disabled empty placeholder, and stays scoped to #project-select", () => {
+  const triggerBtn = document.querySelector<HTMLButtonElement>(
+    '.ks-custom-select[data-select-for="project-select"] .ks-custom-select-btn',
+  )!;
+
+  act(() => {
+    triggerBtn.click();
+  });
+  const selectPortal = document.getElementById("ks-custom-select-portal")!;
+  expect(selectPortal.querySelector('[data-cs-action="new-project"]')?.textContent?.trim()).toBe(
+    "新建项目",
+  );
+
+  // Language switch refreshes the open dropdown action label cleanly
+  act(() => {
+    applyLanguage("en");
+  });
+  expect(selectPortal.querySelector('[data-cs-action="new-project"]')?.textContent?.trim()).toBe(
+    "New Project",
+  );
+
+  // Empty workspace placeholder (<option disabled>) is omitted from the dropdown list along with the top divider
+  const projSelect = document.getElementById("project-select") as HTMLSelectElement;
+  projSelect.innerHTML = `<option value="" selected disabled>No Active Project</option>`;
+  act(() => {
+    refreshAllCustomSelects();
+  });
+  expect(selectPortal.querySelectorAll('[role="option"]').length).toBe(0);
+  expect(selectPortal.querySelector(".ks-cs-divider")).toBeNull();
+  expect(selectPortal.querySelector('[data-cs-action="new-project"]')?.textContent?.trim()).toBe(
+    "New Project",
+  );
+
+  // Other selects (e.g. #tray-project-select) do not inherit #project-select's footer action
+  const traySelect = document.createElement("select");
+  traySelect.id = "tray-project-select";
+  traySelect.innerHTML = `<option value="all" selected>All Projects</option>`;
+  document.body.append(traySelect);
+  initCustomSelectsAndMenuHoverTransitions();
+  const trayTrigger = document.querySelector<HTMLButtonElement>(
+    '.ks-custom-select[data-select-for="tray-project-select"] .ks-custom-select-btn',
+  )!;
+  act(() => {
+    trayTrigger.click();
+  });
+  expect(selectPortal.querySelector('[data-cs-action="new-project"]')).toBeNull();
+  expect(selectPortal.querySelector(".ks-cs-divider")).toBeNull();
 });

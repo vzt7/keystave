@@ -684,7 +684,19 @@
     overflow: hidden;
     max-height: none;
   }
+  .ks-custom-select-portal.ks-cs-structured > .ks-menu-hover-pill {
+    background: #181820;
+    border-color: rgba(255, 255, 255, 0.06);
+    transition:
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      width 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.14s ease;
+  }
   .ks-cs-search-header {
+    position: relative;
+    z-index: 2;
+    background: #0d0d12;
     padding: 6px 6px 5px;
     border-bottom: 1px solid #1d1d25;
     flex-shrink: 0;
@@ -751,6 +763,7 @@
   }
   .ks-cs-options-scroll {
     position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -758,11 +771,6 @@
     max-height: 248px;
     overflow-y: auto;
     overscroll-behavior: contain;
-  }
-  .ks-cs-options-scroll > .ks-menu-hover-pill,
-  .ks-cs-footer > .ks-menu-hover-pill {
-    background: #181820;
-    border-color: rgba(255, 255, 255, 0.06);
   }
   .ks-cs-empty {
     padding: 14px 10px;
@@ -772,6 +780,8 @@
     user-select: none;
   }
   .ks-cs-footer-divider {
+    position: relative;
+    z-index: 2;
     height: 1px;
     background: #1d1d25;
     margin: 0;
@@ -779,6 +789,7 @@
   }
   .ks-cs-footer {
     position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     gap: 2px;

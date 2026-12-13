@@ -37,6 +37,7 @@ export interface CustomSelectConfig {
 
 interface PortalParts {
   root: HTMLElement;
+  hoverPill: HTMLElement;
   searchHeader: HTMLElement;
   searchIcon: HTMLElement;
   searchInput: HTMLInputElement;
@@ -52,6 +53,7 @@ const customSelectRegistry = new Map<HTMLSelectElement, CustomSelectInstance>();
 const customSelectConfigs = new Map<string, CustomSelectConfig>();
 let activeCustomSelect: CustomSelectInstance | null = null;
 let sharedPortal: PortalParts | null = null;
+let activePortalHoveredItem: HTMLElement | null = null;
 let activePortalQuery = "";
 let activePortalHighlightIdx = -1;
 let globalSelectListenersBound = false;
@@ -139,9 +141,89 @@ export function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
   });
 }
 
-function hidePortalHoverPills(portal: PortalParts) {
-  glideMenuHoverPillToItem(portal.optionsScroll, null);
-  glideMenuHoverPillToItem(portal.footer, null);
+function measurePortalItemGeometry(
+  portal: PortalParts,
+  item: HTMLElement,
+): { top: number; height: number; left: number | null; width: number | null; visible: boolean } {
+  const inScroll = portal.optionsScroll.contains(item);
+  const parentBox = inScroll ? portal.optionsScroll : portal.footer;
+  const left = item.offsetWidth > 0 ? parentBox.offsetLeft + item.offsetLeft : null;
+  const width = item.offsetWidth > 0 ? item.offsetWidth : null;
+
+  if (inScroll) {
+    const viewportTop = portal.optionsScroll.offsetTop;
+    const viewportH = portal.optionsScroll.clientHeight;
+    const rawTop = viewportTop + item.offsetTop - portal.optionsScroll.scrollTop;
+    const rawHeight = item.offsetHeight;
+    if (viewportH > 0 && rawHeight > 0) {
+      const viewportBottom = viewportTop + viewportH;
+      const rawBottom = rawTop + rawHeight;
+      if (rawBottom <= viewportTop || rawTop >= viewportBottom) {
+        return { top: rawTop, height: 0, left, width, visible: false };
+      }
+      const clampedTop = Math.max(viewportTop, rawTop);
+      const clampedBottom = Math.min(viewportBottom, rawBottom);
+      return {
+        top: clampedTop,
+        height: Math.max(0, clampedBottom - clampedTop),
+        left,
+        width,
+        visible: clampedBottom > clampedTop,
+      };
+    }
+    return { top: rawTop, height: rawHeight, left, width, visible: true };
+  }
+
+  return {
+    top: portal.footer.offsetTop + item.offsetTop,
+    height: item.offsetHeight,
+    left,
+    width,
+    visible: true,
+  };
+}
+
+function positionPortalHoverPill(
+  portal: PortalParts,
+  item: HTMLElement | null,
+  opts: { instant?: boolean; visible?: boolean } = {},
+) {
+  const pill = portal.hoverPill;
+  const wantVisible = opts.visible ?? Boolean(item);
+  if (!item) {
+    activePortalHoveredItem = null;
+    pill.style.opacity = "0";
+    return;
+  }
+
+  const geom = measurePortalItemGeometry(portal, item);
+  if (opts.instant) {
+    pill.style.transition = "none";
+  }
+  if (!geom.visible) {
+    pill.style.opacity = "0";
+  } else {
+    pill.style.height = `${geom.height}px`;
+    pill.style.transform = `translate3d(0, ${geom.top}px, 0)`;
+    if (geom.left !== null && geom.width !== null) {
+      pill.style.left = `${geom.left}px`;
+      pill.style.right = "auto";
+      pill.style.width = `${geom.width}px`;
+    } else {
+      pill.style.left = "";
+      pill.style.right = "";
+      pill.style.width = "";
+    }
+    pill.style.opacity = wantVisible ? "1" : "0";
+  }
+  if (opts.instant) {
+    void pill.offsetHeight;
+    pill.style.transition = "";
+  }
+}
+
+function hidePortalHoverPill(portal: PortalParts) {
+  positionPortalHoverPill(portal, null);
 }
 
 function clearKeyboardHighlight(portal: PortalParts) {
@@ -160,18 +242,18 @@ function applyKeyboardHighlight(portal: PortalParts, nextIdx: number, scrollInto
     .forEach((el) => el.classList.remove("is-hovered"));
   if (items.length === 0 || nextIdx < 0) {
     activePortalHighlightIdx = -1;
-    glideMenuHoverPillToItem(portal.optionsScroll, null);
+    hidePortalHoverPill(portal);
     return;
   }
   const wrapped = ((nextIdx % items.length) + items.length) % items.length;
   activePortalHighlightIdx = wrapped;
   const target = items[wrapped]!;
   target.classList.add("is-hovered");
-  glideMenuHoverPillToItem(portal.footer, null);
-  glideMenuHoverPillToItem(portal.optionsScroll, target);
   if (scrollIntoView && typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ block: "nearest" });
   }
+  activePortalHoveredItem = target;
+  positionPortalHoverPill(portal, target, { instant: false, visible: true });
 }
 
 function commitOptionValue(nextVal: string) {
@@ -191,6 +273,7 @@ export function closeActiveCustomSelect() {
     activeCustomSelect.btnEl.setAttribute("aria-expanded", "false");
     activeCustomSelect = null;
   }
+  activePortalHoveredItem = null;
   activePortalQuery = "";
   activePortalHighlightIdx = -1;
   if (sharedPortal) {
@@ -198,7 +281,7 @@ export function closeActiveCustomSelect() {
     sharedPortal.searchInput.value = "";
     sharedPortal.searchClearBtn.hidden = true;
     clearKeyboardHighlight(sharedPortal);
-    hidePortalHoverPills(sharedPortal);
+    hidePortalHoverPill(sharedPortal);
   }
 }
 
@@ -222,15 +305,15 @@ export function refreshAllCustomSelects() {
       const changed = renderCustomSelectPortalContent(activeCustomSelect, {
         preserveScroll: true,
       });
-      if (changed.optionsChanged) {
+      if (changed.optionsChanged || changed.footerChanged) {
+        if (activePortalHoveredItem && !activePortalHoveredItem.isConnected) {
+          activePortalHoveredItem = null;
+        }
         const snapTarget =
           sharedPortal.optionsScroll.querySelector<HTMLElement>(".ks-cs-option.selected") ??
-          sharedPortal.optionsScroll.querySelector<HTMLElement>(".ks-cs-option");
-        snapMenuHoverPillToItem(sharedPortal.optionsScroll, snapTarget);
-      }
-      if (changed.footerChanged) {
-        const firstFooter = sharedPortal.footer.querySelector<HTMLElement>(".ks-cs-option");
-        snapMenuHoverPillToItem(sharedPortal.footer, firstFooter);
+          sharedPortal.optionsScroll.querySelector<HTMLElement>(".ks-cs-option") ??
+          sharedPortal.footer.querySelector<HTMLElement>(".ks-cs-option");
+        positionPortalHoverPill(sharedPortal, snapTarget, { instant: true, visible: false });
       }
     }
   }
@@ -248,6 +331,10 @@ function ensurePortal(): PortalParts {
   root.className = "ks-custom-select-portal ks-cs-structured";
   root.id = "ks-custom-select-portal";
   root.setAttribute("data-has-hover-pill", "true");
+
+  const hoverPill = document.createElement("div");
+  hoverPill.className = "ks-menu-hover-pill";
+  hoverPill.setAttribute("aria-hidden", "true");
 
   const searchHeader = document.createElement("div");
   searchHeader.className = "ks-cs-search-header";
@@ -279,7 +366,6 @@ function ensurePortal(): PortalParts {
   const optionsScroll = document.createElement("div");
   optionsScroll.className = "ks-cs-options-scroll";
   optionsScroll.setAttribute("role", "listbox");
-  optionsScroll.setAttribute("data-has-hover-pill", "true");
 
   const footerDivider = document.createElement("div");
   footerDivider.className = "ks-cs-footer-divider";
@@ -288,14 +374,14 @@ function ensurePortal(): PortalParts {
 
   const footer = document.createElement("div");
   footer.className = "ks-cs-footer";
-  footer.setAttribute("data-has-hover-pill", "true");
   footer.hidden = true;
 
-  root.append(searchHeader, optionsScroll, footerDivider, footer);
+  root.append(hoverPill, searchHeader, optionsScroll, footerDivider, footer);
   document.body.appendChild(root);
 
   const portal: PortalParts = {
     root,
+    hoverPill,
     searchHeader,
     searchIcon,
     searchInput,
@@ -310,27 +396,37 @@ function ensurePortal(): PortalParts {
     const rawTarget = ev.target as HTMLElement | null;
     if (!rawTarget) return;
     const optTarget = rawTarget.closest<HTMLElement>(".ks-cs-option");
-    if (optTarget && optionsScroll.contains(optTarget)) {
+    if (optTarget && root.contains(optTarget)) {
       clearKeyboardHighlight(portal);
-      glideMenuHoverPillToItem(footer, null);
-      glideMenuHoverPillToItem(optionsScroll, optTarget);
+      activePortalHoveredItem = optTarget;
+      positionPortalHoverPill(portal, optTarget, { instant: false, visible: true });
       return;
     }
-    if (optTarget && footer.contains(optTarget)) {
-      glideMenuHoverPillToItem(optionsScroll, null);
-      glideMenuHoverPillToItem(footer, optTarget);
-      return;
-    }
-    if (rawTarget.closest(".ks-cs-search-header, .ks-cs-footer-divider, .ks-cs-empty")) {
-      hidePortalHoverPills(portal);
+    // Keep the pill steady when crossing `.ks-cs-footer-divider` or container padding so it glides
+    // continuously between the project list and the pinned footer action without flickering out.
+    if (rawTarget.closest(".ks-cs-search-header, .ks-cs-empty")) {
+      hidePortalHoverPill(portal);
     }
   };
 
   root.addEventListener("pointerover", handleHover);
   root.addEventListener("mouseover", handleHover);
   root.addEventListener("mouseleave", () => {
-    hidePortalHoverPills(portal);
+    hidePortalHoverPill(portal);
   });
+
+  optionsScroll.addEventListener(
+    "scroll",
+    () => {
+      if (activePortalHoveredItem && optionsScroll.contains(activePortalHoveredItem)) {
+        positionPortalHoverPill(portal, activePortalHoveredItem, {
+          instant: true,
+          visible: true,
+        });
+      }
+    },
+    { passive: true },
+  );
 
   root.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -349,9 +445,10 @@ function ensurePortal(): PortalParts {
         if (selectedBtn && typeof selectedBtn.scrollIntoView === "function") {
           selectedBtn.scrollIntoView({ block: "nearest" });
         }
-        snapMenuHoverPillToItem(
-          optionsScroll,
+        positionPortalHoverPill(
+          portal,
           selectedBtn ?? optionsScroll.querySelector<HTMLElement>(".ks-cs-option"),
+          { instant: true, visible: false },
         );
       }
       searchInput.focus({ preventScroll: true });
@@ -393,8 +490,9 @@ function ensurePortal(): PortalParts {
       clearKeyboardHighlight(portal);
       const selectedBtn =
         optionsScroll.querySelector<HTMLElement>(".ks-cs-option.selected") ??
-        optionsScroll.querySelector<HTMLElement>(".ks-cs-option");
-      snapMenuHoverPillToItem(optionsScroll, selectedBtn);
+        optionsScroll.querySelector<HTMLElement>(".ks-cs-option") ??
+        footer.querySelector<HTMLElement>(".ks-cs-option");
+      positionPortalHoverPill(portal, selectedBtn, { instant: true, visible: false });
     }
   });
 
@@ -518,12 +616,11 @@ function renderCustomSelectPortalContent(
         ? `<div class="ks-cs-empty" role="status">${escapeHtml(searchCfg?.getEmptyText().trim() || "No matches")}</div>`
         : "";
 
-  const nextOptionsHtml = `<div class="ks-menu-hover-pill" aria-hidden="true"></div>${optionsBodyHtml}`;
   let optionsChanged = false;
-  if (portal.optionsScroll.dataset.renderedHtml !== nextOptionsHtml) {
+  if (portal.optionsScroll.dataset.renderedHtml !== optionsBodyHtml) {
     const prevScrollTop = opts.preserveScroll ? portal.optionsScroll.scrollTop : 0;
-    portal.optionsScroll.dataset.renderedHtml = nextOptionsHtml;
-    portal.optionsScroll.innerHTML = nextOptionsHtml;
+    portal.optionsScroll.dataset.renderedHtml = optionsBodyHtml;
+    portal.optionsScroll.innerHTML = optionsBodyHtml;
     if (opts.preserveScroll) {
       portal.optionsScroll.scrollTop = prevScrollTop;
     }
@@ -548,11 +645,10 @@ function renderCustomSelectPortalContent(
     })
     .join("");
 
-  const nextFooterHtml = `<div class="ks-menu-hover-pill" aria-hidden="true"></div>${actionsHtml}`;
   let footerChanged = false;
-  if (portal.footer.dataset.renderedHtml !== nextFooterHtml) {
-    portal.footer.dataset.renderedHtml = nextFooterHtml;
-    portal.footer.innerHTML = nextFooterHtml;
+  if (portal.footer.dataset.renderedHtml !== actionsHtml) {
+    portal.footer.dataset.renderedHtml = actionsHtml;
+    portal.footer.innerHTML = actionsHtml;
     footerChanged = true;
   }
 
@@ -569,6 +665,7 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
   }
 
   activeCustomSelect = inst;
+  activePortalHoveredItem = null;
   activePortalQuery = "";
   activePortalHighlightIdx = -1;
   portal.searchInput.value = "";
@@ -624,13 +721,12 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
     portal.optionsScroll.scrollTop = 0;
   }
 
-  snapMenuHoverPillToItem(
-    portal.optionsScroll,
-    selectedBtn ?? portal.optionsScroll.querySelector<HTMLElement>(".ks-cs-option"),
-  );
-  snapMenuHoverPillToItem(
-    portal.footer,
-    portal.footer.querySelector<HTMLElement>(".ks-cs-option"),
+  positionPortalHoverPill(
+    portal,
+    selectedBtn ??
+      portal.optionsScroll.querySelector<HTMLElement>(".ks-cs-option") ??
+      portal.footer.querySelector<HTMLElement>(".ks-cs-option"),
+    { instant: true, visible: false },
   );
 
   if (layout.hasSearch) {

@@ -533,3 +533,66 @@ test("project dropdown auto-shows search at >= 8 projects, pins footer outside s
     HTMLElement.prototype.scrollIntoView = origScrollIntoView;
   }
 });
+
+test("single shared hover pill glides continuously across the divider between project options and pinned new-project footer", () => {
+  const triggerBtn = document.querySelector<HTMLButtonElement>(
+    '.ks-custom-select[data-select-for="project-select"] .ks-custom-select-btn',
+  )!;
+  act(() => {
+    triggerBtn.click();
+  });
+
+  const selectPortal = document.getElementById("ks-custom-select-portal")!;
+  const optionsScroll = selectPortal.querySelector<HTMLElement>(".ks-cs-options-scroll")!;
+  const footerDivider = selectPortal.querySelector<HTMLElement>(".ks-cs-footer-divider")!;
+  const footerEl = selectPortal.querySelector<HTMLElement>(".ks-cs-footer")!;
+  const optionBtns = Array.from(
+    optionsScroll.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+  );
+  const newProjBtn = footerEl.querySelector<HTMLButtonElement>("#new-project-btn")!;
+
+  // Only one shared hover pill exists at the portal root (no split nested pills)
+  const pills = selectPortal.querySelectorAll<HTMLElement>(".ks-menu-hover-pill");
+  expect(pills.length).toBe(1);
+  const sharedPill = pills[0]!;
+  expect(sharedPill.parentElement).toBe(selectPortal);
+  expect(optionsScroll.querySelector(".ks-menu-hover-pill")).toBeNull();
+  expect(footerEl.querySelector(".ks-menu-hover-pill")).toBeNull();
+
+  // Stub geometry to simulate stacked scroll list + divider + pinned footer
+  Object.defineProperty(optionsScroll, "offsetTop", { value: 0, configurable: true });
+  Object.defineProperty(optionsScroll, "clientHeight", { value: 78, configurable: true });
+  Object.defineProperty(optionBtns[1]!, "offsetTop", { value: 39, configurable: true });
+  Object.defineProperty(optionBtns[1]!, "offsetHeight", { value: 32, configurable: true });
+  Object.defineProperty(footerEl, "offsetTop", { value: 79, configurable: true });
+  Object.defineProperty(newProjBtn, "offsetTop", { value: 5, configurable: true });
+  Object.defineProperty(newProjBtn, "offsetHeight", { value: 32, configurable: true });
+
+  // 1) Hover project option -> shared pill lights up at option Y (39px)
+  fireEvent.pointerOver(optionBtns[1]!);
+  expect(sharedPill.style.opacity).toBe("1");
+  expect(sharedPill.style.transform).toBe("translate3d(0, 39px, 0)");
+  expect(sharedPill.style.height).toBe("32px");
+
+  // 2) Crossing the divider does NOT fade the pill out (zero blink)
+  fireEvent.pointerOver(footerDivider);
+  expect(sharedPill.style.opacity).toBe("1");
+  expect(sharedPill.style.transform).toBe("translate3d(0, 39px, 0)");
+
+  // 3) Entering "+ 新建项目" glides the SAME shared pill continuously to footer Y (79 + 5 = 84px)
+  fireEvent.pointerOver(newProjBtn);
+  expect(sharedPill.style.opacity).toBe("1");
+  expect(sharedPill.style.transform).toBe("translate3d(0, 84px, 0)");
+  expect(sharedPill.style.height).toBe("32px");
+
+  // 4) Scrolling while hovering an option clamps the pill inside optionsScroll so it never bleeds into footer
+  Object.defineProperty(optionBtns[1]!, "offsetTop", { value: 60, configurable: true });
+  fireEvent.pointerOver(optionBtns[1]!);
+  expect(sharedPill.style.opacity).toBe("1");
+  expect(sharedPill.style.transform).toBe("translate3d(0, 60px, 0)");
+  expect(sharedPill.style.height).toBe("18px"); // clamped at viewportBottom (78 - 60)
+
+  // 5) Leaving the portal hides the pill
+  fireEvent.mouseLeave(selectPortal);
+  expect(sharedPill.style.opacity).toBe("0");
+});

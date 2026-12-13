@@ -52,7 +52,7 @@ Panel boundaries (rendered via `sidebarStore.ts` into `[data-react-island]` host
   - `mcp`: lightweight background mode, project scope, permission level, auto-follow, single-client tabbed MCP snippets, and tray display toggles.
   - `about`: signed in-app updater (`appUpdater.ts`), onboarding re-entry, and local storage metadata.
 - **Global Input (`globalInput.ts`), Language & Toasts**: `window` `keydown` skips `ev.defaultPrevented`, blocks non-Escape shortcuts while any modal is open, runs plugin shortcuts first, then app zoom (`Cmd/Ctrl` `+`/`-`/`0`, where `Cmd+0` resets non-100% UI zoom before fitting canvas), `Cmd+K`/`Cmd+J` (assistant), `Cmd+\` (stage mode), `Alt+←` (jump return), and composer quick-focus (`Enter`/`/` in the visible Agent area).
-  - Layered `Esc` dismisses menus/popovers → overview → bottom dock → help popover → modals → onboarding → assistant preview → `temporary` drawer → selection → entity filter. Outside-click dismissal uses `composedPath` ([PIT-47](../lessons/pitfalls.md)). `applyLanguage` (`language.ts`) switches `zh`/`en` across legacy DOM, `hudStore`, and CM6 pills; `showToast` dispatches into `#ks-react-portal`.
+  - Layered `Esc` dismisses menus/popovers → overview → bottom dock → help popover → modals → onboarding → assistant preview → `temporary` drawer → selection → entity filter. Outside-click dismissal uses `composedPath` ([PIT-47](../lessons/pitfalls.md)), and `globalInput.ts` suppresses the native WebView `contextmenu` on app chrome while preserving it in text inputs, `.cm-content`, `[contenteditable]`, and active text selections. `applyLanguage` (`language.ts`) switches `zh`/`en` across legacy DOM, `hudStore`, and CM6 pills; `showToast` dispatches into `#ks-react-portal`.
 
 ---
 

@@ -66,17 +66,110 @@ import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
 
 let boundOutsideClickDoc: Document | null = null;
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+function resolveDomElement(node: EventTarget | Node | null): Element | null {
+  if (node instanceof Element) return node;
+  if (node instanceof Node) return node.parentElement;
+  return null;
+}
+
+/**
+ * Whether a `contextmenu` event should fall through to the WebView's native menu
+ * (Cut/Copy/Paste/Look Up) instead of being suppressed to block browser Reload/Back chrome:
+ * allowed only on explicit opt-ins, editable text inputs/CodeMirror content, or when right-clicking
+ * directly on an active non-empty text selection.
+ */
+export function shouldAllowNativeContextMenu(ev: Event): boolean {
+  const target = resolveDomElement(ev.target);
+  if (!target) return false;
+
+  if (target.closest('[data-allow-native-contextmenu="true"]')) return true;
+  if (target.closest("textarea, .cm-content")) return true;
+
+  const editableEl = target.closest<HTMLElement>(
+    '[contenteditable]:not([contenteditable="false"])',
+  );
+  if (editableEl && editableEl.isContentEditable !== false) return true;
+
+  const inputEl = target.closest("input");
+  if (inputEl) {
+    const inputType = (inputEl.getAttribute("type") || "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(inputType);
+  }
+
+  const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || sel.toString().trim().length === 0) {
+    return false;
+  }
+
+  const nonZeroRects: DOMRect[] = [];
+  let rangeIntersectsTarget = false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    const range = sel.getRangeAt(i);
+    if (!rangeIntersectsTarget && typeof range.intersectsNode === "function") {
+      try {
+        if (range.intersectsNode(target)) rangeIntersectsTarget = true;
+      } catch {
+        // Ignore cross-document range errors.
+      }
+    }
+    if (typeof range.getClientRects !== "function") continue;
+    const rects = range.getClientRects();
+    for (let j = 0; j < rects.length; j++) {
+      const r = rects[j];
+      if (r && (r.width > 0 || r.height > 0)) {
+        nonZeroRects.push(r);
+      }
+    }
+  }
+
+  const anchorEl = resolveDomElement(sel.anchorNode);
+  const focusEl = resolveDomElement(sel.focusNode);
+
+  if (nonZeroRects.length > 0) {
+    const me = ev as Partial<MouseEvent>;
+    if (typeof me.clientX !== "number" || typeof me.clientY !== "number") {
+      return false;
+    }
+    const targetTouchesSelection =
+      (anchorEl && (target === anchorEl || anchorEl.contains(target))) ||
+      (focusEl && (target === focusEl || focusEl.contains(target))) ||
+      rangeIntersectsTarget;
+    if (!targetTouchesSelection) {
+      return false;
+    }
+    const x = me.clientX;
+    const y = me.clientY;
+    return nonZeroRects.some(
+      (r) => x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2,
+    );
+  }
+
+  // Headless DOM fallback when layout rects are absent (e.g. Happy DOM).
+  if (anchorEl && (target === anchorEl || anchorEl.contains(target))) return true;
+  if (focusEl && (target === focusEl || focusEl.contains(target))) return true;
+  if (typeof sel.containsNode === "function" && sel.containsNode(target, false)) return true;
+  return false;
+}
+
 /** Clicking outside closes the Explorer context menu, source extract popover, what-if confirmation and bottom dock. */
 export function wireOutsideClickDismissal(): void {
   if (boundOutsideClickDoc === document) return;
   boundOutsideClickDoc = document;
 
-  const resolveEventElement = (ev: Event): Element | null =>
-    ev.target instanceof Element
-      ? ev.target
-      : ev.target instanceof Node
-        ? ev.target.parentElement
-        : null;
+  const resolveEventElement = (ev: Event): Element | null => resolveDomElement(ev.target);
 
   const captureHost = typeof window !== "undefined" ? window : document;
   let treeCtxSwallowPhase: "idle" | "pointerdown" | "mousedown" | "mouseup" = "idle";
@@ -326,6 +419,14 @@ export function wireOutsideClickDismissal(): void {
     ) {
       return;
     }
+    ev.preventDefault();
+  });
+
+  // Suppress the native WebView right-click menu (Reload/Back/Forward) on app chrome while
+  // preserving native Cut/Copy/Paste in editable inputs, CodeMirror content, and active selections.
+  document.addEventListener("contextmenu", (ev) => {
+    if (ev.defaultPrevented) return;
+    if (shouldAllowNativeContextMenu(ev)) return;
     ev.preventDefault();
   });
 }

@@ -402,7 +402,9 @@ export function AgentActivityAndMenuIsland({
                         <div className="ap-activity-main">
                           <div className="ap-activity-top">
                             <span className="ap-activity-source">
-                              <span className="ap-activity-source-dot" aria-hidden="true" />
+                              {isExt ? (
+                                <span className="ap-activity-source-dot" aria-hidden="true" />
+                              ) : null}
                               <Icon name={sourceIcon} />
                               <span>{sourceLabel}</span>
                             </span>

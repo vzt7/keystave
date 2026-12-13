@@ -14056,6 +14056,11 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
     /\.ap-activity-onboard-bar\s*\{[^}]*background:\s*transparent;/,
     "Activity onboard bar stays flat without a boxed banner background",
   );
+  assert.doesNotMatch(
+    activityCssSlice,
+    /\.ap-activity-item\.is-builtin\b/,
+    "Built-in assistant source tag keeps monochrome neutral styling without chromatic accents",
+  );
 
   for (const key of [
     "agent.activityEmptyTitle",

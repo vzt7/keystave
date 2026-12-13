@@ -1527,6 +1527,15 @@
   .ap-activity-source {
     display: inline-flex;
     align-items: center;
+    gap: 4.5px;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ap-activity-item.is-external .ap-activity-source {
     gap: 5px;
     height: 20px;
     padding: 0 7px;
@@ -1535,42 +1544,28 @@
     background: transparent;
     color: var(--secondary-foreground);
     font-size: var(--fs-2xs);
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    flex-shrink: 0;
   }
   .ap-activity-source-dot {
     width: 4.5px;
     height: 4.5px;
     border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-  }
-  .ap-activity-item.is-external .ap-activity-source-dot {
     background: #10b981;
-  }
-  .ap-activity-item.is-builtin .ap-activity-source-dot {
-    background: #818cf8;
+    flex-shrink: 0;
   }
   .ap-activity-source > svg,
   .ap-activity-source [data-slot="icon"] > svg {
     width: 11.5px;
     height: 11.5px;
-    color: var(--text-muted);
+    color: var(--text-faint);
     flex-shrink: 0;
   }
   .ap-activity-item.is-external .ap-activity-source > svg,
   .ap-activity-item.is-external .ap-activity-source [data-slot="icon"] > svg {
-    color: #10b981;
-  }
-  .ap-activity-item.is-builtin .ap-activity-source > svg,
-  .ap-activity-item.is-builtin .ap-activity-source [data-slot="icon"] > svg {
-    color: #818cf8;
+    color: var(--text-muted);
   }
   .ap-activity-op-label {
     font-size: var(--fs-xs);
-    color: var(--text-muted);
+    color: var(--text-faint);
     white-space: nowrap;
   }
   .ap-activity-undone-badge {

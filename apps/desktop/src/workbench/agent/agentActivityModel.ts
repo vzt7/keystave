@@ -1,3 +1,4 @@
+import type { IconName } from "../../icons.ts";
 import { formatMutationDateTime, localDateString } from "../../lib/localDate.ts";
 
 export type AgentActivityFilter = "all" | "external" | "local";
@@ -39,6 +40,18 @@ export function classifyActivitySource(sourceChannel: string): {
     return { kind: "builtin", clientName: "" };
   }
   return { kind: "local", clientName: "" };
+}
+
+/** Resolves the monochrome MingCute icon representing a mutation's `source_channel`. */
+export function resolveActivityChannelIcon(sourceChannel: string): IconName {
+  const { kind } = classifyActivitySource(sourceChannel);
+  if (kind === "external") return "plug";
+  if (kind === "builtin") return "robot";
+  const lower = (sourceChannel || "").trim().toLowerCase();
+  if (lower.startsWith("what-if:") || lower.startsWith("what-if-")) return "gitBranch";
+  if (lower === "editor-cm6" || lower.startsWith("codemirror")) return "fileText";
+  if (lower === "gui-cmd-k") return "slash";
+  return "user";
 }
 
 /** Resolves the three-tier vault category (`case` | `principle` | `source`) from a relative path. */

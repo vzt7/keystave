@@ -7,6 +7,7 @@ import {
   classifyActivitySource,
   extractActivityFocusNodeId,
   filterActivityMutations,
+  resolveActivityChannelIcon,
   summarizeActivityCounts,
   type AgentActivityFilter,
 } from "../agent/agentActivityModel.ts";
@@ -56,7 +57,6 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
   const counts = summarizeActivityCounts(recentMuts);
   const effectiveFilter: AgentActivityFilter = counts.total === 0 ? "all" : sourceFilter;
   const visibleMuts = filterActivityMutations(recentMuts, effectiveFilter);
-  const latestLabel = recentMuts.length > 0 ? recentMuts[0].source_channel : t("sidebar.ready");
   const diffHintLabel = lang === "zh" ? "点击对比 Diff" : "View Diff";
 
   return createPortal(
@@ -88,11 +88,8 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
             {recentMuts.length}
           </span>
         </span>
-        <span className="mut-header-right">
-          <span className="mut-toggle-latest" id="sidebar-mutation-latest-label">
-            {latestLabel}
-          </span>
-          {recentMuts.length > 0 ? (
+        {recentMuts.length > 0 ? (
+          <span className="mut-header-right">
             <button
               type="button"
               className="mut-clear-btn"
@@ -117,8 +114,8 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
             >
               <Icon name="trash" />
             </button>
-          ) : null}
-        </span>
+          </span>
+        ) : null}
       </div>
       {counts.total > 0 ? (
         <div
@@ -188,6 +185,7 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
           visibleMuts.map((m) => {
             const sourceMeta = classifyActivitySource(m.source_channel);
             const isExt = sourceMeta.kind === "external";
+            const channelIconName = resolveActivityChannelIcon(m.source_channel);
             const isUndone = m.undone === true;
             const opMeta = classifyMutationOperation(m, lang);
             const focusNode = extractActivityFocusNodeId(m.summary);
@@ -233,6 +231,10 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                 </div>
                 <div className="mut-meta">
                   <div className="mut-meta-info">
+                    <span className="mut-channel" title={m.source_channel}>
+                      <Icon name={channelIconName} className="mut-channel-icon" />
+                      <span className="mut-channel-label">{m.source_channel}</span>
+                    </span>
                     {timeDisplay ? (
                       <time
                         className="mut-time"
@@ -242,10 +244,6 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                         {timeDisplay}
                       </time>
                     ) : null}
-                    <span className="mut-channel" title={m.source_channel}>
-                      {isExt ? <span className="mut-source-dot" aria-hidden="true" /> : null}
-                      {m.source_channel}
-                    </span>
                   </div>
                 </div>
                 <div className="mut-actions">

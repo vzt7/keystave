@@ -1792,15 +1792,6 @@
     min-width: 0;
     flex-shrink: 0;
   }
-  .mut-toggle-latest {
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    color: var(--text-faint);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 96px;
-    text-transform: none;
-  }
   .mut-clear-btn {
     display: inline-flex;
     align-items: center;
@@ -1992,21 +1983,76 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    width: 16px;
+    height: 16px;
     flex-shrink: 0;
     color: var(--text-muted);
     transition: color 0.14s ease;
   }
   .mut-op-icon .ks-svg-icon,
   .mut-op-icon [data-slot="icon"] > svg {
-    width: 12.5px;
-    height: 12.5px;
+    width: 13.5px;
+    height: 13.5px;
   }
   .mutation-card:hover .mut-op-icon,
   .mutation-card.active-diff .mut-op-icon {
     color: var(--text-primary);
   }
-  .mutation-card.is-undone .mut-op-icon,
-  .mutation-card.is-undone:hover .mut-op-icon {
+  .mutation-card[data-mut-op="upsert"] .mut-op-icon {
+    color: #38bdf8;
+  }
+  .mutation-card[data-mut-op="upsert"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="upsert"].active-diff .mut-op-icon {
+    color: #7dd3fc;
+  }
+  .mutation-card[data-mut-op="edit"] .mut-op-icon {
+    color: #2dd4bf;
+  }
+  .mutation-card[data-mut-op="edit"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="edit"].active-diff .mut-op-icon {
+    color: #5eead4;
+  }
+  .mutation-card[data-mut-op="extract"] .mut-op-icon {
+    color: #818cf8;
+  }
+  .mutation-card[data-mut-op="extract"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="extract"].active-diff .mut-op-icon {
+    color: #a5b4fc;
+  }
+  .mutation-card[data-mut-op="distill"] .mut-op-icon {
+    color: #f59e0b;
+  }
+  .mutation-card[data-mut-op="distill"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="distill"].active-diff .mut-op-icon {
+    color: #fbbf24;
+  }
+  .mutation-card[data-mut-op="revalidate"] .mut-op-icon,
+  .mutation-card[data-mut-op="promote"] .mut-op-icon {
+    color: #10b981;
+  }
+  .mutation-card[data-mut-op="revalidate"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="revalidate"].active-diff .mut-op-icon,
+  .mutation-card[data-mut-op="promote"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="promote"].active-diff .mut-op-icon {
+    color: #34d399;
+  }
+  .mutation-card[data-mut-op="invalidate"] .mut-op-icon {
+    color: #f43f5e;
+  }
+  .mutation-card[data-mut-op="invalidate"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="invalidate"].active-diff .mut-op-icon {
+    color: #fb7185;
+  }
+  .mutation-card[data-mut-op="discard"] .mut-op-icon {
+    color: #fb923c;
+  }
+  .mutation-card[data-mut-op="discard"]:hover .mut-op-icon,
+  .mutation-card[data-mut-op="discard"].active-diff .mut-op-icon {
+    color: #fdba74;
+  }
+  .mutation-card.is-undone[data-mut-op] .mut-op-icon,
+  .mutation-card.is-undone[data-mut-op]:hover .mut-op-icon,
+  .mutation-card.is-undone[data-mut-op].active-diff .mut-op-icon {
     color: var(--text-faint);
   }
   .mut-summary {
@@ -2086,42 +2132,62 @@
   }
   .mut-meta {
     display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
+    align-items: center;
     gap: 6px;
     color: var(--text-faint);
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
-    white-space: nowrap;
     min-width: 0;
   }
   .mut-meta-info {
     display: flex;
-    flex-direction: column;
-    gap: 1.5px;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
     min-width: 0;
     flex: 1;
-  }
-  .mut-time {
-    color: var(--text-muted);
-    font-variant-numeric: tabular-nums;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .mut-channel {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: var(--text-faint);
+    color: var(--text-muted);
+    min-width: 0;
+    max-width: 100%;
+    transition: color 0.14s ease;
+  }
+  .mutation-card:hover .mut-channel,
+  .mutation-card.active-diff .mut-channel {
+    color: var(--text-secondary);
+  }
+  .mut-channel-icon > svg {
+    width: 11.5px;
+    height: 11.5px;
+    opacity: 0.88;
+  }
+  .mut-channel-label {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .mut-source-dot {
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: #10b981;
-    flex-shrink: 0;
+  .mut-time {
+    color: var(--text-muted);
+    opacity: 0.78;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: color 0.14s ease, opacity 0.14s ease;
+  }
+  .mutation-card:hover .mut-time,
+  .mutation-card.active-diff .mut-time {
+    opacity: 1;
+  }
+  .mutation-card.is-undone .mut-channel,
+  .mutation-card.is-undone .mut-time {
+    color: var(--text-faint);
+    opacity: 0.8;
   }
   .mut-actions {
     display: flex;

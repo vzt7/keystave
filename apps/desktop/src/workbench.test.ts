@@ -14057,10 +14057,27 @@ test("Sidebar Mutations merges Activity features cleanly, obeys Editorial Obsidi
   const mutCssSlice = sidebarCss.slice(mutStart, mutEnd);
   assert.doesNotMatch(mutCssSlice, /border-left\s*:/i, "Sidebar mutations CSS uses zero left-border highlights");
   assert.doesNotMatch(mutCssSlice, /99px|999px/, "Sidebar mutations CSS avoids stadium pills");
-  assert.doesNotMatch(
+  assert.doesNotMatch(mutCssSlice, /\.mut-toggle-latest\b/, "Header raw latest channel readout stays removed");
+  for (const op of [
+    "upsert",
+    "edit",
+    "extract",
+    "distill",
+    "revalidate",
+    "promote",
+    "invalidate",
+    "discard",
+  ]) {
+    assert.match(
+      mutCssSlice,
+      new RegExp(`\\.mutation-card\\[data-mut-op="${op}"\\]\\s+\\.mut-op-icon`),
+      `Sidebar mutations operation "${op}" icon keeps a semantic color rule`,
+    );
+  }
+  assert.match(
     mutCssSlice,
-    /\.mutation-card\[data-mut-op=/,
-    "Sidebar mutations operation icons stay uniformly monochrome",
+    /\.mutation-card\.is-undone\[data-mut-op\]\s+\.mut-op-icon/,
+    "Undone mutation icons override active operation colors with muted tint",
   );
 
   for (const key of [

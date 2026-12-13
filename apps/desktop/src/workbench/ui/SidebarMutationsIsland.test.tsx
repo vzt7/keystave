@@ -159,9 +159,13 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
   );
 
   expect(document.getElementById("sidebar-mutation-count-pill")?.textContent).toBe("1");
-  expect(document.getElementById("sidebar-mutation-latest-label")?.textContent).toBe("mcp");
+  expect(document.getElementById("sidebar-mutation-latest-label")).toBeNull();
   const mut1NodeBefore = document.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-1"]');
   expect(mut1NodeBefore).not.toBeNull();
+  const mut1MetaChildren = Array.from(mut1NodeBefore!.querySelector(".mut-meta-info")!.children);
+  expect(mut1MetaChildren.map((el) => el.className)).toEqual(["mut-channel", "mut-time"]);
+  expect(mut1NodeBefore?.querySelector(".mut-channel")?.textContent).toBe("mcp");
+  expect(mut1NodeBefore?.querySelector('.mut-channel svg[data-mgc="mgc_plug_line"]')).not.toBeNull();
 
   // Open diff on mut-1 -> active-diff class derives from sidebarStore
   await act(async () => {
@@ -186,10 +190,15 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
   });
 
   expect(document.getElementById("sidebar-mutation-count-pill")?.textContent).toBe("2");
-  expect(document.getElementById("sidebar-mutation-latest-label")?.textContent).toBe("editor-cm6");
+  expect(document.getElementById("sidebar-mutation-latest-label")).toBeNull();
   const mut1NodeAfter = document.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-1"]');
   expect(mut1NodeAfter).toBe(mut1NodeBefore);
   expect(mut1NodeAfter?.classList.contains("active-diff")).toBe(true);
+  const mut2Node = document.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-2"]');
+  const mut2MetaChildren = Array.from(mut2Node!.querySelector(".mut-meta-info")!.children);
+  expect(mut2MetaChildren.map((el) => el.className)).toEqual(["mut-channel", "mut-time"]);
+  expect(mut2Node?.querySelector(".mut-channel")?.textContent).toBe("editor-cm6");
+  expect(mut2Node?.querySelector('.mut-channel svg[data-mgc="mgc_document_2_line"]')).not.toBeNull();
 
   // Closing diff clears active-diff
   act(() => {
@@ -253,6 +262,16 @@ test("SidebarMutationsIsland supports MCP filtering, undone badges, node locate,
 
   // 1. Source filter tabs partition external MCP vs local mutations and reset cleanly
   expect(document.querySelectorAll("#sidebar-mutation-list .mutation-card").length).toBe(2);
+  const extCardMetaChildren = Array.from(
+    document.querySelector('.mutation-card[data-mut-id="mut-ext-1"] .mut-meta-info')!.children,
+  );
+  expect(extCardMetaChildren.map((el) => el.className)).toEqual(["mut-channel", "mut-time"]);
+  expect(
+    document.querySelector('.mutation-card[data-mut-id="mut-ext-1"] .mut-channel')?.textContent,
+  ).toBe("mcp:claude-code");
+  expect(
+    document.querySelector('.mutation-card[data-mut-id="mut-ext-1"] .mut-channel svg[data-mgc="mgc_plug_line"]'),
+  ).not.toBeNull();
   fireEvent.click(document.querySelector('[data-mut-filter="external"]')!);
   expect(document.querySelectorAll("#sidebar-mutation-list .mutation-card").length).toBe(1);
   expect(document.querySelector("#sidebar-mutation-list .mutation-card")?.getAttribute("data-mut-id")).toBe("mut-ext-1");
@@ -345,4 +364,29 @@ test("SidebarMutationsIsland supports MCP filtering, undone badges, node locate,
   setActiveSidebarTab("mutations", false);
   expect(wb.agentUnreadActivity).toBe(0);
   expect(document.getElementById("ribbon-mutations-unread-dot")?.hidden).toBe(true);
+});
+
+test("SidebarMutationsIsland places channel icon + label before timestamp for built-in agent entries", () => {
+  const mutAgent: MutationLogEntry = {
+    mutation_id: "mut-agent-1",
+    case_id: "case-1",
+    file_path: "cases/case-1.md",
+    source_channel: "agent",
+    summary: "Upsert node #n-1",
+    undone: false,
+    created_at: "2026-11-13 09:10:00",
+  };
+  const snap = makeSnapshot([mutAgent], true);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  render(<SidebarMutationsIsland />);
+
+  expect(document.getElementById("sidebar-mutation-latest-label")).toBeNull();
+  const agentCard = document.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-agent-1"]');
+  expect(agentCard).not.toBeNull();
+  const metaChildren = Array.from(agentCard!.querySelector(".mut-meta-info")!.children);
+  expect(metaChildren.map((el) => el.className)).toEqual(["mut-channel", "mut-time"]);
+  expect(agentCard?.querySelector(".mut-channel")?.textContent).toBe("agent");
+  expect(agentCard?.querySelector('.mut-channel svg[data-mgc="mgc_bot_line"]')).not.toBeNull();
 });

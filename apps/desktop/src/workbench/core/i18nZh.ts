@@ -288,7 +288,6 @@ export const I18N_ZH: Record<string, string> = {
   "sidebar.mutFilterLocal": "本地",
   "sidebar.mutationsEmpty": "暂无变更记录",
   "sidebar.settings": "偏好设置",
-  "sidebar.ready": "就绪",
   "canvas.scopeHeader": "显示范围",
   "canvas.allDocs": "全部文档",
   "canvas.currentDoc": "当前文档",

@@ -308,7 +308,6 @@ export const I18N_EN: Record<string, string> = {
   "sidebar.mutFilterLocal": "Local",
   "sidebar.mutationsEmpty": "No history yet",
   "sidebar.settings": "Settings",
-  "sidebar.ready": "Ready",
   "canvas.scopeHeader": "Document Scope",
   "canvas.allDocs": "All Docs",
   "canvas.currentDoc": "Current Doc",

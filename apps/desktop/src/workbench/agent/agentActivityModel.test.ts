@@ -6,6 +6,7 @@ import {
   extractActivityFocusNodeId,
   filterActivityMutations,
   formatActivityTimestamp,
+  resolveActivityChannelIcon,
   resolveActivityDocTier,
   summarizeActivityCounts,
   type ActivityMutationLike,
@@ -133,4 +134,19 @@ test("summarizeActivityCounts and filterActivityMutations partition external vs 
 test("extractActivityFocusNodeId handles valid and missing inputs", () => {
   assert.equal(extractActivityFocusNodeId("Upsert #d-7 into cases/c1.md"), "d-7");
   assert.equal(extractActivityFocusNodeId("Edited sources/note.md"), "");
+});
+
+test("resolveActivityChannelIcon maps external MCP, built-in agent, editor, what-if, cmd-k, and fallback channels", () => {
+  assert.equal(resolveActivityChannelIcon("mcp"), "plug");
+  assert.equal(resolveActivityChannelIcon("mcp:claude-code"), "plug");
+  assert.equal(resolveActivityChannelIcon("agent"), "robot");
+  assert.equal(resolveActivityChannelIcon("agent-assistant"), "robot");
+  assert.equal(resolveActivityChannelIcon("source-distiller"), "robot");
+  assert.equal(resolveActivityChannelIcon("editor-cm6"), "fileText");
+  assert.equal(resolveActivityChannelIcon("codemirror-live"), "fileText");
+  assert.equal(resolveActivityChannelIcon("what-if:promote"), "gitBranch");
+  assert.equal(resolveActivityChannelIcon("what-if:discard"), "gitBranch");
+  assert.equal(resolveActivityChannelIcon("gui-cmd-k"), "slash");
+  assert.equal(resolveActivityChannelIcon("ui"), "user");
+  assert.equal(resolveActivityChannelIcon("hud-inspect"), "user");
 });

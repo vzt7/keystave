@@ -929,4 +929,8 @@ test("Step 3 ready hero fuses Keystave brand bridge with halftone dot-matrix che
     el.getAttribute("data-ready-target"),
   );
   expect(targets).toEqual(["cursor", "claude_code"]);
+
+  const summaryText = byId("onboarding-summary-list").textContent ?? "";
+  expect(summaryText).toContain("内置 MCP 已待命（允许写入）");
+  expect(summaryText).not.toMatch(/（[^）]*（|\([^)]*\(/);
 });

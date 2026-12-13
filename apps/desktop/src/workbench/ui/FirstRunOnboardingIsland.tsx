@@ -69,9 +69,9 @@ const AGENT_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: b
 ];
 
 const MCP_PERMS: ReadonlyArray<{ id: string; labelKey: string; recommended?: boolean }> = [
-  { id: "read_only", labelKey: "settings.mcpPermReadOnly" },
-  { id: "confirm_writes", labelKey: "settings.mcpPermConfirmWrites" },
-  { id: "allow_writes", labelKey: "settings.mcpPermAllowWrites", recommended: true },
+  { id: "read_only", labelKey: "onboarding.mcpPermReadOnly" },
+  { id: "confirm_writes", labelKey: "onboarding.mcpPermConfirmWrites" },
+  { id: "allow_writes", labelKey: "onboarding.mcpPermAllowWrites", recommended: true },
 ];
 
 function mcpHintTextForClient(client: OnboardingMcpClientId, lang: "zh" | "en"): string {
@@ -104,12 +104,12 @@ function permissionDisplayLabel(kind: "agent" | "mcp", level: string): string {
   }
   switch (level) {
     case "read_only":
-      return t("settings.mcpPermReadOnly");
+      return t("onboarding.mcpPermReadOnly");
     case "confirm_writes":
-      return t("settings.mcpPermConfirmWrites");
+      return t("onboarding.mcpPermConfirmWrites");
     case "allow_writes":
     default:
-      return t("settings.mcpPermAllowWrites");
+      return t("onboarding.mcpPermAllowWrites");
   }
 }
 

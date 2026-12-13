@@ -111,6 +111,15 @@ impl WorkbenchController {
         })
     }
 
+    /// IPC: Clears recorded `mutation_log` entries in `.keystave/graph.sqlite` without touching `.md` files.
+    pub fn clear_mutation_log(&mut self) -> Result<WorkbenchHudSnapshot> {
+        self.ensure_project_writable()?;
+        let vault = self.require_vault_mut()?;
+        let _deleted = vault.clear_mutation_log()?;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
     /// Confirms that a `stale` node remains valid (`(revalidated @date)`), weaves the revalidation
     /// into `cases/<case_id>.md` with an Undo snapshot, and refreshes the 3D scene and HUD state.
     pub fn revalidate_stale_node(

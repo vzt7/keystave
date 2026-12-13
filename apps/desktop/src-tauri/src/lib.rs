@@ -358,6 +358,10 @@ impl TauriHostBridge {
                 let res = wb.undo_last_mutation(p.mutation_id)?;
                 Ok(serde_json::to_value(res)?)
             }
+            "clear_mutation_log" => {
+                let snap = wb.clear_mutation_log()?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "open_markdown_file" => {
                 let p: ipc_payloads::RelPathPayload =
                     ipc_payloads::parse_payload(command, payload)?;
@@ -2895,6 +2899,45 @@ kinds:
         assert_eq!(
             saved_delta["active_file_content"],
             json!("# Delta Source\nUpdated content.\n")
+        );
+    }
+
+    #[test]
+    fn clear_mutation_log_ipc_empties_history_and_preserves_scene_nodes() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        bridge
+            .dispatch_ipc_command(
+                "submit_cmd_k_dump",
+                json!({ "raw_text": "记录关键推演事实 #f-clear-1" }),
+            )
+            .expect("submit_cmd_k_dump");
+        let before = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot_state before clear");
+        let node_count_before = before["scene"]["nodes"]
+            .as_array()
+            .expect("nodes array")
+            .len();
+        assert!(!before["overview"]["recent_mutations"]
+            .as_array()
+            .expect("mutations array")
+            .is_empty());
+
+        let cleared = bridge
+            .dispatch_ipc_command("clear_mutation_log", json!({}))
+            .expect("clear_mutation_log");
+        assert!(cleared["overview"]["recent_mutations"]
+            .as_array()
+            .expect("mutations array")
+            .is_empty());
+        assert_eq!(
+            cleared["scene"]["nodes"]
+                .as_array()
+                .expect("nodes array")
+                .len(),
+            node_count_before
         );
     }
 }

@@ -11,7 +11,10 @@ import {
 } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
-import { requestUndoMutationWithConfirm } from "../core/modals.ts";
+import {
+  requestClearMutationLogWithConfirm,
+  requestUndoMutationWithConfirm,
+} from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
@@ -70,8 +73,34 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
             {recentMuts.length}
           </span>
         </span>
-        <span className="mut-toggle-latest" id="sidebar-mutation-latest-label">
-          {latestLabel}
+        <span className="mut-header-right">
+          <span className="mut-toggle-latest" id="sidebar-mutation-latest-label">
+            {latestLabel}
+          </span>
+          {recentMuts.length > 0 ? (
+            <button
+              type="button"
+              className="mut-clear-btn"
+              data-sidebar-clear-mutations="true"
+              disabled={snap?.read_only_newer_format === true}
+              aria-label={t("agent.activityClear")}
+              data-ks-tooltip={t("agent.activityClear")}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                requestClearMutationLogWithConfirm({
+                  count: recentMuts.length,
+                  onConfirm: async () => {
+                    closeMutationDiffInDrawer();
+                    await callIpc("clear_mutation_log", {});
+                    renderWhatIfBottomDock(true);
+                    showToast(t("agent.activityClearedToast"), "CLEAR");
+                  },
+                });
+              }}
+            >
+              <Icon name="trash" />
+            </button>
+          ) : null}
         </span>
       </div>
       <ul

@@ -15,6 +15,7 @@ export const WORKBENCH_IPC_COMMANDS = [
   "set_active_branch",
   "submit_cmd_k_dump",
   "undo_last_mutation",
+  "clear_mutation_log",
   "open_markdown_file",
   "save_markdown_file",
   "upsert_structured_node",
@@ -100,6 +101,7 @@ export interface WorkbenchIpcPayloadMap {
   };
   submit_cmd_k_dump: { case_id?: string; raw_text: string };
   undo_last_mutation: { mutation_id?: string };
+  clear_mutation_log: Record<string, never>;
   open_markdown_file: { rel_path: string };
   save_markdown_file: { rel_path: string; content: string };
   upsert_structured_node: {

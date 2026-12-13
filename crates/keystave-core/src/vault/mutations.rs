@@ -603,6 +603,11 @@ impl Vault {
         })
     }
 
+    pub fn clear_mutation_log(&mut self) -> Result<usize> {
+        self.check_writable()?;
+        self.db.clear_mutation_log()
+    }
+
     pub fn recall(&self, req: &RecallRequest) -> Result<RecallResponse> {
         self.db.recall(req)
     }

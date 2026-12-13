@@ -194,6 +194,11 @@ impl GraphDb {
         Ok(())
     }
 
+    pub fn clear_mutation_log(&self) -> Result<usize> {
+        let deleted = self.conn.execute("DELETE FROM mutation_log", [])?;
+        Ok(deleted)
+    }
+
     pub fn snapshot_hash(&self) -> Result<String> {
         let mut hasher = blake3::Hasher::new();
 

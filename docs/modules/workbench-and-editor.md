@@ -39,7 +39,7 @@ A three-track native drag bar (`data-tauri-drag-region="deep"`, intentionally wi
 Panel boundaries (rendered via `sidebarStore.ts` into `[data-react-island]` hosts):
 - **Docs (`<SidebarDocsIsland>`, `sidebarExplorer.ts`, `fileTreeModel.ts`)**: Nested `sources/` explorer with `files` ⇄ `chronicle` view and tier scope filters. `cases/` and `principles/` start collapsed and forbid destructive tree mutations; `sources/` supports inline folder create/rename, OS Trash confirmation (`trash_vault_entry`), drag-move (rewriting `@source` citations via `move_source_entry`), OS external file drop (`ks://external-file-drop`), drag-to-Agent context pinning, and single/batch extraction triggers—all gated through `#source-extract-confirm-popover` (never single-click LLM turns).
 - **Entities (`<SidebarEntitiesIsland>`, `entityAvatar.ts`, `entityAvatarStore.ts`)**: Renders offline built-in DiceBear SVG avatars customizable from the bundled library per project and synced live across canvas, CodeMirror, assistant, inspector, and board view. Hover previews canvas spotlight without moving the camera; click locks `highlight_entity_thread`, frames matches, and surfaces `#ks-entity-filter-pill`.
-- **Mutations (`<SidebarMutationsIsland>`)**: Lists `mutation_log` history; clicking opens the drawer line diff (§4.3), and undo requires confirmation before `undo_last_mutation`.
+- **Mutations (`<SidebarMutationsIsland>`)**: Lists `mutation_log` history; clicking opens the drawer line diff (§4.3), undo requires confirmation before `undo_last_mutation`, and manual clearing requires confirmation before `clear_mutation_log`.
 
 ---
 

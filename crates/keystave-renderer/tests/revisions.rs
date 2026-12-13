@@ -93,6 +93,14 @@ fn mutating_paths_bump_their_domain_revisions() {
     assert!(next.mutations > r.mutations);
     r = next;
 
+    let cleared_snap = wb.clear_mutation_log().expect("clear_mutation_log");
+    let next = wb.snapshot_revisions().expect("revisions");
+    assert!(next.mutations > r.mutations);
+    assert_eq!(next.scene, r.scene);
+    assert_eq!(next.files, r.files);
+    assert!(cleared_snap.overview.recent_mutations.is_empty());
+    r = next;
+
     // 3. File creation & switching
     wb.create_markdown_file("2026-q4-plan", "Q4 Plan")
         .expect("create_markdown_file");

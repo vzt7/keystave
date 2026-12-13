@@ -8,7 +8,7 @@ import {
   stepActionConfirmModalState,
   type ActionConfirmTone,
 } from "./hudModels.ts";
-import { t } from "./i18n.ts";
+import { t, tf } from "./i18n.ts";
 import { isReactOwned } from "./islands.ts";
 import { closeAllPluginModals, pluginModalStore } from "./pluginModalStore.ts";
 import { wb } from "./state.ts";
@@ -104,6 +104,23 @@ export function requestUndoMutationWithConfirm(opts: {
     targetBadge,
     targetDetail,
     confirmLabel: t("confirm.undoMutationConfirmBtn"),
+    onConfirm: opts.onConfirm,
+  });
+}
+
+/** Opens `#ks-action-confirm-modal` before clearing local `mutation_log` entries via `clear_mutation_log`. */
+export function requestClearMutationLogWithConfirm(opts: {
+  count?: number;
+  onConfirm: () => void | Promise<void>;
+}): void {
+  const count = Math.max(0, Math.floor(opts.count ?? 0));
+  openActionConfirmModal({
+    actionKey: "clear-mutation-log",
+    tone: "danger",
+    title: t("confirm.clearMutationsTitle"),
+    description: t("confirm.clearMutationsDesc"),
+    targetBadge: count > 0 ? tf("confirm.clearMutationsBadge", { n: count }) : "",
+    confirmLabel: t("confirm.clearMutationsConfirmBtn"),
     onConfirm: opts.onConfirm,
   });
 }

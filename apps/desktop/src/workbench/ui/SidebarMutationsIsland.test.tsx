@@ -155,4 +155,15 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
   expect(calls.find((c) => c.command === "undo_last_mutation")?.payload).toMatchObject({
     mutation_id: "mut-2",
   });
+
+  // Clicking Clear opens ActionConfirmDialog and confirming dispatches clear_mutation_log
+  const clearBtn = document.querySelector<HTMLButtonElement>('[data-sidebar-clear-mutations="true"]')!;
+  expect(clearBtn).not.toBeNull();
+  fireEvent.click(clearBtn);
+  expect(document.getElementById("ks-action-confirm-modal")).not.toBeNull();
+
+  fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "clear_mutation_log")).toBe(true);
+  });
 });

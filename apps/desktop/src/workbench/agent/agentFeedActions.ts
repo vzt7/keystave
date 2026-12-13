@@ -11,7 +11,10 @@ import {
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
-import { requestUndoMutationWithConfirm } from "../core/modals.ts";
+import {
+  requestClearMutationLogWithConfirm,
+  requestUndoMutationWithConfirm,
+} from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
@@ -33,6 +36,7 @@ import {
   renderAgentActivity,
   renderAgentChatFeed,
   renderAgentContextBar,
+  syncAgentUnreadBadge,
   toggleAgentContextExpanded,
 } from "./agentRender.ts";
 import {
@@ -533,6 +537,21 @@ export function undoAgentActivityMutation(mutationId: string): void {
   });
 }
 
+export function clearAgentActivityMutations(): void {
+  const count = wb.SNAP?.overview?.recent_mutations?.length ?? 0;
+  requestClearMutationLogWithConfirm({
+    count,
+    onConfirm: async () => {
+      closeMutationDiffInDrawer();
+      await callIpc("clear_mutation_log", {});
+      wb.agentUnreadActivity = 0;
+      syncAgentUnreadBadge();
+      renderWhatIfBottomDock(true);
+      showToast(t("agent.activityClearedToast"), "CLEAR");
+    },
+  });
+}
+
 export async function onAgentActivityClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
   if (target.closest("[data-act-copy-onboard]")) {
@@ -541,6 +560,10 @@ export async function onAgentActivityClick(ev: MouseEvent) {
   }
   if (target.closest("#agent-activity-follow-btn")) {
     toggleAgentAutoFollow();
+    return;
+  }
+  if (target.closest("[data-act-clear]")) {
+    clearAgentActivityMutations();
     return;
   }
   const focusBtn = target.closest<HTMLElement>("[data-act-focus]");

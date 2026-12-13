@@ -661,4 +661,80 @@ track: ops
             .unwrap();
         assert_eq!(disk_ver, 99);
     }
+
+    #[test]
+    fn clear_mutation_log_removes_history_without_touching_markdown_and_guards_readonly() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut vault = Vault::init(tmp.path()).unwrap();
+        vault
+            .upsert(
+                &UpsertCaseRequest {
+                    case_id: "clear-test".to_string(),
+                    case_meta: None,
+                    branch_id: MAIN_BRANCH.to_string(),
+                    section_heading: None,
+                    nodes: vec![UpsertNodeInput {
+                        id: "fact-clear-1".to_string(),
+                        kind: "fact".to_string(),
+                        maturity: None,
+                        event_time: None,
+                        entities: vec![],
+                        is_folded: Some(false),
+                        recorded_at: None,
+                        invalidated_at: None,
+                        content: "Keep this Markdown intact".to_string(),
+                        causes: vec![],
+                        supports: vec![],
+                        depends_on: vec![],
+                        links: vec![],
+                        falsifies: vec![],
+                        supersedes: vec![],
+                        sources: vec![],
+                    }],
+                    principles_file: None,
+                    principles: vec![],
+                    promote_node_ids: vec![],
+                    allow_replace_edges: false,
+                },
+                "test",
+            )
+            .expect("upsert succeeds");
+
+        let case_path = tmp.path().join(".keystave/cases/clear-test.md");
+        let md_before = fs::read_to_string(&case_path).expect("case markdown exists");
+        let ov_before = vault.overview().expect("overview before clear");
+        assert!(!ov_before.recent_mutations.is_empty());
+        let active_before = ov_before.active_nodes;
+
+        let deleted = vault
+            .clear_mutation_log()
+            .expect("clear_mutation_log succeeds");
+        assert!(deleted >= 1);
+        assert_eq!(
+            vault.clear_mutation_log().expect("second clear returns 0"),
+            0
+        );
+
+        let ov_after = vault.overview().expect("overview after clear");
+        assert!(ov_after.recent_mutations.is_empty());
+        assert_eq!(ov_after.active_nodes, active_before);
+        assert_eq!(
+            fs::read_to_string(&case_path).expect("case markdown still exists"),
+            md_before
+        );
+        assert!(matches!(
+            vault.undo(),
+            Err(crate::KeystaveError::NothingToUndo)
+        ));
+
+        let sqlite_path = tmp.path().join(".keystave/graph.sqlite");
+        drop(vault);
+        {
+            let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+            conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+        }
+        let mut ro_vault = Vault::open(tmp.path()).expect("newer schema opens read-only");
+        assert!(ro_vault.is_read_only_newer_format());
+        assert!(ro_vault.clear_mutation_log().is_err());
+    }
 }

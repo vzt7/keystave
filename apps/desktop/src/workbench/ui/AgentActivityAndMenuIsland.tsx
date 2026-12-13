@@ -25,6 +25,7 @@ import {
   triggerAgentConversationDelete,
 } from "../agent/agentConversations.ts";
 import {
+  clearAgentActivityMutations,
   discussAgentActivityMutation,
   toggleAgentAutoFollow,
   undoAgentActivityMutation,
@@ -298,6 +299,19 @@ export function AgentActivityAndMenuIsland({
                       );
                     })}
                   </div>
+                  <button
+                    type="button"
+                    className="ap-activity-clear-btn"
+                    data-act-clear="true"
+                    disabled={snap?.read_only_newer_format === true}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      clearAgentActivityMutations();
+                    }}
+                  >
+                    <Icon name="trash" />
+                    <span>{t("agent.activityClear")}</span>
+                  </button>
                 </div>
               ) : null}
 

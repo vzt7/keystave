@@ -43,6 +43,7 @@ import type { RuntimeSnapshot } from "../core/types.ts";
 import { drawerStore, resetDrawerStoreForTest } from "../drawer/drawerStore.ts";
 import { closeSourceExtractConfirmPopover } from "../editor/sourceCitations.ts";
 import { resetSidebarStoreForTest } from "../sidebar/sidebarStore.ts";
+import { ActionConfirmDialog } from "./ActionConfirmDialog.tsx";
 import { AgentActivityAndMenuIsland } from "./AgentActivityAndMenuIsland.tsx";
 import { AgentQuickConfirmPopoverPortal } from "./AgentLaunchpadIsland.tsx";
 import { SidebarDocsIsland } from "./SidebarDocsIsland.tsx";
@@ -1123,4 +1124,44 @@ test("Activity tab filters sources, shows semantic ops & undone state, opens dif
   const goChatBtn = document.querySelector<HTMLButtonElement>('[data-act-empty-chat="true"]')!;
   fireEvent.click(goChatBtn);
   expect(wb.agentSubView).toBe("chat");
+});
+
+test("clearing activity history opens ActionConfirmDialog, dispatches clear_mutation_log, and resets unread state", async () => {
+  const snap = makeSnap();
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+  wb.agentSubView = "activity";
+  wb.agentUnreadActivity = 3;
+  wb.activeDiffMutationId = "mut-ext-1";
+
+  document.body.innerHTML = `
+    <div id="agent-panel-view" data-agent-subview="activity" data-byok-ready="true">
+      <span class="ap-unread visible" id="agent-activity-unread">3</span>
+      <div class="drawer-view drawer-view-doc" data-diff-open="true"></div>
+      <div class="ap-activity" id="agent-activity-view" data-react-island="agent-activity"></div>
+    </div>
+    <div id="ks-react-portal"></div>
+  `;
+
+  render(
+    <>
+      <AgentActivityAndMenuIsland />
+      <ActionConfirmDialog />
+    </>,
+  );
+
+  const clearBtn = document.querySelector<HTMLButtonElement>('[data-act-clear="true"]')!;
+  expect(clearBtn).not.toBeNull();
+  fireEvent.click(clearBtn);
+
+  expect(dialogStore.getState().actionConfirm.isOpen).toBe(true);
+  expect(dialogStore.getState().actionConfirm.actionKey).toBe("clear-mutation-log");
+
+  fireEvent.click(document.getElementById("submit-action-confirm-modal-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "clear_mutation_log")).toBe(true);
+  });
+  expect(wb.agentUnreadActivity).toBe(0);
+  expect(document.getElementById("agent-activity-unread")?.classList.contains("visible")).toBe(false);
+  expect(wb.activeDiffMutationId).toBeNull();
 });

@@ -11998,7 +11998,7 @@ test("WORKBENCH_IPC_COMMANDS stays in exact 1:1 parity with Rust dispatch_ipc_in
     if (m) rustCommands.push(m[1]);
   }
 
-  assert.equal(rustCommands.length, 59, "expected all 59 Rust IPC commands");
+  assert.equal(rustCommands.length, 60, "expected all 60 Rust IPC commands");
   assert.equal(new Set(rustCommands).size, rustCommands.length, "Rust IPC commands must be unique");
   assert.equal(
     new Set(WORKBENCH_IPC_COMMANDS).size,
@@ -13916,7 +13916,13 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
     "agent.activityUnextractedCount",
     "agent.activityGoChat",
     "agent.activityCopied",
+    "agent.activityClear",
+    "agent.activityClearedToast",
     "agent.sourceBuiltin",
+    "confirm.clearMutationsTitle",
+    "confirm.clearMutationsDesc",
+    "confirm.clearMutationsBadge",
+    "confirm.clearMutationsConfirmBtn",
   ]) {
     assert.ok(I18N.zh[key] && I18N.en[key], `${key} localized in both zh and en`);
   }

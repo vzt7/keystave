@@ -1772,6 +1772,13 @@
   }
 
   /* ── Mutation Log Panel inside Left Sidebar (`data-tab-panel="mutations"`) ── */
+  .mut-header-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    flex-shrink: 0;
+  }
   .mut-toggle-latest {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
@@ -1780,6 +1787,34 @@
     text-overflow: ellipsis;
     max-width: 96px;
     text-transform: none;
+  }
+  .mut-clear-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-faint);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .mut-clear-btn > svg,
+  .mut-clear-btn [data-slot="icon"] > svg {
+    width: 11.5px;
+    height: 11.5px;
+  }
+  .mut-clear-btn:hover:not(:disabled) {
+    color: #fb7185;
+    background: #1c1416;
+    border-color: #4a2329;
+  }
+  .mut-clear-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   #sidebar-mutation-list {
     list-style: none;

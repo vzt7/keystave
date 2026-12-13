@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -219,6 +219,8 @@ export function resolveCargoTargetDir({ devHost = false } = {}) {
   return devHost ? path.join(baseDir, "dev-host") : baseDir;
 }
 
+const MACOS_DEV_BUNDLE_IDENTIFIER = "app.keystave.desktop";
+
 const MACOS_DEV_INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -232,7 +234,7 @@ const MACOS_DEV_INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleIconName</key>
   <string>Keystave</string>
   <key>CFBundleIdentifier</key>
-  <string>app.keystave.desktop</string>
+  <string>${MACOS_DEV_BUNDLE_IDENTIFIER}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -249,29 +251,161 @@ const MACOS_DEV_INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `;
 
+let cachedMacosIdentitiesOutput = null;
+
+/**
+ * Parses `security find-identity -v -p codesigning` output into valid `(hash, name)` pairs,
+ * skipping invalid/expired entries tagged with `(CSSMERR_...)`.
+ */
+export function parseMacosCodeSigningIdentities(stdout) {
+  if (typeof stdout !== "string" || !stdout) {
+    return [];
+  }
+  const identities = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.includes("(CSSMERR_")) continue;
+    const match = /^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"]+)"/.exec(line);
+    if (match) {
+      identities.push({ hash: match[1], name: match[2] });
+    }
+  }
+  return identities;
+}
+
+/**
+ * Picks a stable macOS dev signing identity: respects `KEYSTAVE_MACOS_DEV_SIGN_IDENTITY`
+ * (`none`/`off`/`false`/`0` disables signing), or selects the first installed match in
+ * `Keystave Dev` > `Apple Development:` > `Developer ID Application:` order by SHA-1 hash.
+ */
+export function selectMacosDevSignIdentity(
+  identities,
+  envValue = process.env.KEYSTAVE_MACOS_DEV_SIGN_IDENTITY,
+) {
+  if (typeof envValue === "string" && envValue.trim().length > 0) {
+    const trimmed = envValue.trim();
+    if (/^(none|off|false|0)$/i.test(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+  const list = Array.isArray(identities) ? identities : [];
+  const keystaveDev = list.find((id) => id.name.trim().toLowerCase() === "keystave dev");
+  if (keystaveDev) return keystaveDev.hash;
+  const appleDev = list.find((id) => id.name.startsWith("Apple Development:"));
+  if (appleDev) return appleDev.hash;
+  const devId = list.find((id) => id.name.startsWith("Developer ID Application:"));
+  if (devId) return devId.hash;
+  return null;
+}
+
+/**
+ * Resolves the macOS code-signing identity for `Keystave.app` dev runs, caching the local
+ * `security find-identity` lookup once per supervisor process.
+ */
+export function resolveMacosDevSignIdentity({
+  envValue = process.env.KEYSTAVE_MACOS_DEV_SIGN_IDENTITY,
+  listIdentities,
+} = {}) {
+  if (typeof envValue === "string" && envValue.trim().length > 0) {
+    return selectMacosDevSignIdentity([], envValue);
+  }
+  let stdout = "";
+  if (typeof listIdentities === "function") {
+    stdout = listIdentities() ?? "";
+  } else if (process.platform === "darwin") {
+    if (cachedMacosIdentitiesOutput === null) {
+      try {
+        cachedMacosIdentitiesOutput = execFileSync(
+          "security",
+          ["find-identity", "-v", "-p", "codesigning"],
+          {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 3000,
+          },
+        );
+      } catch {
+        cachedMacosIdentitiesOutput = "";
+      }
+    }
+    stdout = cachedMacosIdentitiesOutput;
+  }
+  return selectMacosDevSignIdentity(parseMacosCodeSigningIdentities(stdout), "");
+}
+
+function copyFileCowOrFallback(src, dst) {
+  try {
+    fs.copyFileSync(src, dst, fs.constants.COPYFILE_FICLONE);
+  } catch {
+    fs.copyFileSync(src, dst);
+  }
+}
+
+function defaultSignMacosAppBundle(appBundleDir, signIdentity) {
+  execFileSync(
+    "codesign",
+    [
+      "--force",
+      "--sign",
+      signIdentity,
+      "--identifier",
+      MACOS_DEV_BUNDLE_IDENTIFIER,
+      "--timestamp=none",
+      appBundleDir,
+    ],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15000,
+    },
+  );
+}
+
+function readMacosBundleStamp(stampPath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(stampPath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Materializes `<targetDir>/debug/Keystave.app` around `keystave-desktop-tauri` on macOS so
  * LaunchServices, the Dock, the top-left Menu Bar, and Cmd+Tab display `Keystave` instead of
- * the raw Cargo binary name. Re-links `Contents/MacOS/Keystave` after every Rust build so new
- * inodes produced by incremental linking take effect immediately.
+ * the raw Cargo binary name. Copies `Contents/MacOS/Keystave` on demand (never hard-linking, so
+ * bundle signatures never mutate Cargo's raw binary) and signs with a stable local identity when
+ * available so macOS Keychain ACLs and TCC grants survive incremental Rust rebuilds.
  */
 export function prepareMacosDevAppBundle(
   targetDir,
-  { iconsDir = path.join(DESKTOP_DIR, "src-tauri/icons") } = {},
+  {
+    iconsDir = path.join(DESKTOP_DIR, "src-tauri/icons"),
+    sign = false,
+    signIdentity,
+    listIdentities,
+    runCodesign = defaultSignMacosAppBundle,
+  } = {},
 ) {
   const debugDir = path.join(targetDir, "debug");
   const rawBinPath = path.join(debugDir, "keystave-desktop-tauri");
-  const contentsDir = path.join(debugDir, "Keystave.app", "Contents");
+  const appBundleDir = path.join(debugDir, "Keystave.app");
+  const contentsDir = path.join(appBundleDir, "Contents");
   const macosDir = path.join(contentsDir, "MacOS");
   const resourcesDir = path.join(contentsDir, "Resources");
   const bundleBinPath = path.join(macosDir, "Keystave");
   const plistPath = path.join(contentsDir, "Info.plist");
+  // Stored outside `Keystave.app` so it never alters sealed bundle resources.
+  const stampPath = path.join(debugDir, ".Keystave.app.stamp.json");
 
   fs.mkdirSync(macosDir, { recursive: true });
   fs.mkdirSync(resourcesDir, { recursive: true });
 
+  let bundleChanged = false;
+
   if (!fs.existsSync(plistPath) || fs.readFileSync(plistPath, "utf8") !== MACOS_DEV_INFO_PLIST) {
     fs.writeFileSync(plistPath, MACOS_DEV_INFO_PLIST, "utf8");
+    bundleChanged = true;
   }
 
   for (const assetName of ["icon.icns", "Assets.car"]) {
@@ -282,19 +416,82 @@ export function prepareMacosDevAppBundle(
     const dstSize = fs.existsSync(dstAsset) ? fs.statSync(dstAsset).size : -1;
     if (srcSize !== dstSize) {
       fs.copyFileSync(srcAsset, dstAsset);
+      bundleChanged = true;
     }
   }
 
+  const prevStamp = readMacosBundleStamp(stampPath);
+
   if (fs.existsSync(rawBinPath)) {
+    const rawStat = fs.statSync(rawBinPath, { bigint: true });
+    const rawBinStamp = `${rawStat.ino}:${rawStat.size}:${rawStat.mtimeNs}:${rawStat.ctimeNs}`;
+    let bundleStat = null;
     try {
-      fs.unlinkSync(bundleBinPath);
+      bundleStat = fs.statSync(bundleBinPath, { bigint: true });
     } catch {}
-    try {
-      fs.linkSync(rawBinPath, bundleBinPath);
-    } catch {
-      fs.copyFileSync(rawBinPath, bundleBinPath);
+
+    // Migrate pre-existing hard-linked dev trees before copying so Cargo's binary stays untouched.
+    const isHardLinkedToRaw = Boolean(bundleStat && bundleStat.ino === rawStat.ino);
+    const needsBinaryCopy =
+      !bundleStat || isHardLinkedToRaw || prevStamp?.rawBin !== rawBinStamp;
+
+    let finalRawStat = rawStat;
+    if (needsBinaryCopy) {
+      try {
+        fs.unlinkSync(bundleBinPath);
+      } catch {}
+      copyFileCowOrFallback(rawBinPath, bundleBinPath);
       fs.chmodSync(bundleBinPath, 0o755);
+      bundleChanged = true;
+      // Unlinking a pre-existing hard link updates `rawBin`'s link count and `ctimeNs`.
+      if (isHardLinkedToRaw) {
+        finalRawStat = fs.statSync(rawBinPath, { bigint: true });
+      }
     }
+    const finalRawBinStamp = `${finalRawStat.ino}:${finalRawStat.size}:${finalRawStat.mtimeNs}:${finalRawStat.ctimeNs}`;
+
+    const shouldSign = sign || signIdentity !== undefined;
+    const resolvedIdentity = shouldSign
+      ? signIdentity !== undefined
+        ? signIdentity === null
+          ? null
+          : selectMacosDevSignIdentity([], String(signIdentity))
+        : resolveMacosDevSignIdentity({ listIdentities })
+      : null;
+
+    const codeSigDir = path.join(contentsDir, "_CodeSignature");
+    const codeResourcesPath = path.join(codeSigDir, "CodeResources");
+    let appliedSignIdentity =
+      typeof prevStamp?.signIdentity === "string" ? prevStamp.signIdentity : null;
+
+    if (resolvedIdentity) {
+      const needsSign =
+        bundleChanged ||
+        prevStamp?.signIdentity !== resolvedIdentity ||
+        !fs.existsSync(codeResourcesPath);
+      if (needsSign) {
+        try {
+          runCodesign(appBundleDir, resolvedIdentity);
+          appliedSignIdentity = resolvedIdentity;
+        } catch (err) {
+          fs.rmSync(codeSigDir, { recursive: true, force: true });
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(
+            `[keystave] warning: failed to sign dev Keystave.app (${msg}); continuing unsigned`,
+          );
+          appliedSignIdentity = null;
+        }
+      }
+    } else if (bundleChanged) {
+      fs.rmSync(codeSigDir, { recursive: true, force: true });
+      appliedSignIdentity = null;
+    }
+
+    fs.writeFileSync(
+      stampPath,
+      `${JSON.stringify({ rawBin: finalRawBinStamp, signIdentity: appliedSignIdentity })}\n`,
+      "utf8",
+    );
   }
 
   return bundleBinPath;
@@ -302,7 +499,7 @@ export function prepareMacosDevAppBundle(
 
 function resolveDesktopBinaryPath(targetDir) {
   if (process.platform === "darwin") {
-    return prepareMacosDevAppBundle(targetDir);
+    return prepareMacosDevAppBundle(targetDir, { sign: true });
   }
   const binName =
     process.platform === "win32"

@@ -6316,36 +6316,175 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
 
   const os = await import("node:os");
   const devModuleUrl = new URL("../scripts/dev.mjs", import.meta.url).href;
-  const { prepareMacosDevAppBundle } = (await import(devModuleUrl)) as {
-    prepareMacosDevAppBundle: (targetDir: string, opts?: { iconsDir?: string }) => string;
+  const {
+    parseMacosCodeSigningIdentities,
+    prepareMacosDevAppBundle,
+    selectMacosDevSignIdentity,
+  } = (await import(devModuleUrl)) as {
+    parseMacosCodeSigningIdentities: (stdout: string) => Array<{ hash: string; name: string }>;
+    selectMacosDevSignIdentity: (
+      identities: Array<{ hash: string; name: string }>,
+      envValue?: string,
+    ) => string | null;
+    prepareMacosDevAppBundle: (
+      targetDir: string,
+      opts?: {
+        iconsDir?: string;
+        sign?: boolean;
+        signIdentity?: string | null;
+        listIdentities?: () => string;
+        runCodesign?: (appBundleDir: string, signIdentity: string) => void;
+      },
+    ) => string;
   };
+
+  // Verify identity parsing & priority selection (`Keystave Dev` > `Apple Development:` > `Developer ID Application:`)
+  const sampleIdentitiesOutput = [
+    '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Some Other Cert"',
+    '  2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: Example Corp (TEAM123456)"',
+    '  3) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "Apple Development: Alice Example (TEAM999999)"',
+    '  4) DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD "Apple Development: Expired Cert" (CSSMERR_TP_CERT_EXPIRED)',
+    '  5) EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE "Keystave Dev"',
+  ].join("\n");
+  const parsedIdentities = parseMacosCodeSigningIdentities(sampleIdentitiesOutput);
+  assert.deepEqual(parsedIdentities, [
+    { hash: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", name: "Some Other Cert" },
+    {
+      hash: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      name: "Developer ID Application: Example Corp (TEAM123456)",
+    },
+    {
+      hash: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      name: "Apple Development: Alice Example (TEAM999999)",
+    },
+    { hash: "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE", name: "Keystave Dev" },
+  ]);
+  assert.equal(
+    selectMacosDevSignIdentity(parsedIdentities, ""),
+    "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+  );
+  assert.equal(
+    selectMacosDevSignIdentity(parsedIdentities.slice(0, 3), ""),
+    "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+  );
+  assert.equal(
+    selectMacosDevSignIdentity(parsedIdentities.slice(0, 2), ""),
+    "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+  );
+  assert.equal(selectMacosDevSignIdentity(parsedIdentities.slice(0, 1), ""), null);
+  assert.equal(selectMacosDevSignIdentity([], ""), null);
+  assert.equal(selectMacosDevSignIdentity(parsedIdentities, "Custom Identity"), "Custom Identity");
+  assert.equal(selectMacosDevSignIdentity(parsedIdentities, "-"), "-");
+  for (const disabled of ["none", "NONE", "off", "false", "0"]) {
+    assert.equal(selectMacosDevSignIdentity(parsedIdentities, disabled), null);
+  }
+
   const tmpTargetDir = fs.mkdtempSync(path.join(os.tmpdir(), "ks-dev-bundle-"));
   try {
     const rawBin = path.join(tmpTargetDir, "debug", "keystave-desktop-tauri");
     fs.mkdirSync(path.dirname(rawBin), { recursive: true });
     fs.writeFileSync(rawBin, "#!/bin/sh\necho v1\n", { mode: 0o755 });
+    const appDir = path.join(tmpTargetDir, "debug", "Keystave.app");
+    const contentsDir = path.join(appDir, "Contents");
+    const macosBinDir = path.join(contentsDir, "MacOS");
+    const codeSigDir = path.join(contentsDir, "_CodeSignature");
+    const codeResourcesPath = path.join(codeSigDir, "CodeResources");
+
+    // Pre-seed a hard-linked `Contents/MacOS/Keystave` to verify migration decouples inodes
+    fs.mkdirSync(macosBinDir, { recursive: true });
+    fs.linkSync(rawBin, path.join(macosBinDir, "Keystave"));
+    assert.equal(
+      fs.statSync(path.join(macosBinDir, "Keystave")).ino,
+      fs.statSync(rawBin).ino,
+    );
+
+    const signCalls: Array<{ appBundleDir: string; identity: string }> = [];
+    const mockCodesign = (appBundleDir: string, identity: string) => {
+      signCalls.push({ appBundleDir, identity });
+      fs.mkdirSync(path.join(appBundleDir, "Contents", "_CodeSignature"), { recursive: true });
+      fs.writeFileSync(
+        path.join(appBundleDir, "Contents", "_CodeSignature", "CodeResources"),
+        "<plist/>",
+        "utf8",
+      );
+    };
+
     const bundledBin = prepareMacosDevAppBundle(tmpTargetDir, {
       iconsDir: path.resolve(tauriDir, "icons"),
+      sign: true,
+      listIdentities: () => sampleIdentitiesOutput,
+      runCodesign: mockCodesign,
     });
     assert.ok(bundledBin.endsWith(path.join("Keystave.app", "Contents", "MacOS", "Keystave")));
     assert.equal(fs.readFileSync(bundledBin, "utf8"), "#!/bin/sh\necho v1\n");
-    const bundledPlist = fs.readFileSync(
-      path.join(tmpTargetDir, "debug", "Keystave.app", "Contents", "Info.plist"),
-      "utf8",
-    );
+    assert.notEqual(fs.statSync(bundledBin).ino, fs.statSync(rawBin).ino);
+    assert.equal(signCalls.length, 1);
+    assert.equal(signCalls[0]?.appBundleDir, appDir);
+    assert.equal(signCalls[0]?.identity, "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE");
+
+    const bundledPlist = fs.readFileSync(path.join(contentsDir, "Info.plist"), "utf8");
     assert.ok(bundledPlist.includes("<key>CFBundleDisplayName</key>"));
     assert.ok(bundledPlist.includes("<string>Keystave</string>"));
-    assert.ok(
-      fs.existsSync(
-        path.join(tmpTargetDir, "debug", "Keystave.app", "Contents", "Resources", "icon.icns"),
-      ),
-    );
-    // Simulate incremental Rust link replacing `rawBin` with a new inode: re-running refreshes `Contents/MacOS/Keystave`
+    assert.ok(fs.existsSync(path.join(contentsDir, "Resources", "icon.icns")));
+    // Stamp file must stay outside `Keystave.app` so it never alters sealed resources
+    assert.ok(fs.existsSync(path.join(tmpTargetDir, "debug", ".Keystave.app.stamp.json")));
+    assert.equal(fs.existsSync(path.join(appDir, ".Keystave.app.stamp.json")), false);
+    assert.equal(fs.existsSync(path.join(contentsDir, ".Keystave.app.stamp.json")), false);
+
+    // Repeating with unchanged binary, plist, and identity skips `runCodesign`
+    prepareMacosDevAppBundle(tmpTargetDir, {
+      iconsDir: path.resolve(tauriDir, "icons"),
+      sign: true,
+      listIdentities: () => sampleIdentitiesOutput,
+      runCodesign: mockCodesign,
+    });
+    assert.equal(signCalls.length, 1);
+
+    // Changing `signIdentity` re-signs without needlessly recopying the binary
+    prepareMacosDevAppBundle(tmpTargetDir, {
+      iconsDir: path.resolve(tauriDir, "icons"),
+      sign: true,
+      signIdentity: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      runCodesign: mockCodesign,
+    });
+    assert.equal(signCalls.length, 2);
+    assert.equal(signCalls[1]?.identity, "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC");
+
+    // Simulate incremental Rust link replacing `rawBin` with a new inode: refreshes binary & re-signs
     const nextTmp = `${rawBin}.next`;
     fs.writeFileSync(nextTmp, "#!/bin/sh\necho v2\n", { mode: 0o755 });
     fs.renameSync(nextTmp, rawBin);
-    prepareMacosDevAppBundle(tmpTargetDir, { iconsDir: path.resolve(tauriDir, "icons") });
+    prepareMacosDevAppBundle(tmpTargetDir, {
+      iconsDir: path.resolve(tauriDir, "icons"),
+      sign: true,
+      listIdentities: () => sampleIdentitiesOutput,
+      runCodesign: mockCodesign,
+    });
     assert.equal(fs.readFileSync(bundledBin, "utf8"), "#!/bin/sh\necho v2\n");
+    assert.notEqual(fs.statSync(bundledBin).ino, fs.statSync(rawBin).ino);
+    assert.equal(signCalls.length, 3);
+    assert.ok(fs.existsSync(codeResourcesPath));
+
+    // A failing `codesign` removes stale `_CodeSignature` and falls back cleanly without throwing
+    const failingTmp = `${rawBin}.fail`;
+    fs.writeFileSync(failingTmp, "#!/bin/sh\necho v3\n", { mode: 0o755 });
+    fs.renameSync(failingTmp, rawBin);
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      prepareMacosDevAppBundle(tmpTargetDir, {
+        iconsDir: path.resolve(tauriDir, "icons"),
+        sign: true,
+        listIdentities: () => sampleIdentitiesOutput,
+        runCodesign: () => {
+          throw new Error("keychain locked");
+        },
+      });
+    } finally {
+      console.warn = origWarn;
+    }
+    assert.equal(fs.readFileSync(bundledBin, "utf8"), "#!/bin/sh\necho v3\n");
+    assert.equal(fs.existsSync(codeSigDir), false);
   } finally {
     fs.rmSync(tmpTargetDir, { recursive: true, force: true });
   }

@@ -17,8 +17,10 @@ import {
 } from "./firstRunOnboarding.ts";
 import {
   FIRST_RUN_ONBOARDING_STORAGE_KEY,
+  matchLiveMcpAgentToClientId,
   ONBOARDING_MCP_CLIENTS,
   readFirstRunOnboardingState,
+  resolveConfiguredMcpClientIds,
   resolveDefaultOnboardingMcpClient,
   resolveReadyHeroTargets,
   resolveRecommendedOnboardingTrack,
@@ -840,10 +842,11 @@ test("all 15 agent brand logos render valid SVG geometry without Cherry Studio o
   }
 
   // Step 1 chips, Step 2 tabs, and Step 3 ready hero mount simultaneously; gradient/mask/filter IDs must never collide.
+  // Installed-only tools (without `configured: true`) keep Step 3 on the single `prompt` fallback tile.
   const readyHeroLogos = document.querySelectorAll(
     ".ks-onb-ready-hero [data-agent-brand-logo] svg",
   ).length;
-  expect(readyHeroLogos).toBe(3);
+  expect(readyHeroLogos).toBe(1);
   const allLogoSvgs = document.querySelectorAll("#ks-first-run-onboarding [data-agent-brand-logo] svg");
   expect(allLogoSvgs.length).toBe(10 + ONBOARDING_MCP_CLIENTS.length + readyHeroLogos);
   const svgDefIds: string[] = [];
@@ -858,44 +861,68 @@ test("all 15 agent brand logos render valid SVG geometry without Cherry Studio o
   expect(new Set(svgDefIds).size).toBe(svgDefIds.length);
 });
 
-test("Step 3 ready hero fuses Keystave brand bridge with halftone dot-matrix check and reactive agent tiles", async () => {
+test("Step 3 ready hero fuses unified dot-matrix bridge with genuinely configured & live MCP clients", async () => {
+  expect(matchLiveMcpAgentToClientId("mcp:cursor")).toBe("cursor");
+  expect(matchLiveMcpAgentToClientId("Claude Code")).toBe("claude_code");
+  expect(matchLiveMcpAgentToClientId("antigravity")).toBe("antigravity");
+  expect(matchLiveMcpAgentToClientId("mcp:onboarding-check")).toBeNull();
+  expect(matchLiveMcpAgentToClientId("keystave-tray")).toBeNull();
+
+  expect(
+    resolveConfiguredMcpClientIds({
+      probe: {
+        local_runtimes: [],
+        env_keys: [],
+        keystave_cli_installed: true,
+        external_clients: [
+          { id: "claude_code", label: "Claude Code", installed: true, configured: false },
+          { id: "antigravity", label: "Antigravity", installed: true, configured: true },
+        ],
+      },
+      liveMcpAgent: "mcp:cursor",
+    }),
+  ).toEqual(["antigravity", "cursor"]);
+
   expect(
     resolveReadyHeroTargets({
       track: "builtin",
-      selectedMcpClient: "prompt",
-      copiedMcpClient: null,
-      installedClientIds: ["cursor", "claude_code"],
+      copiedMcpClient: "cursor",
+      configuredClientIds: ["antigravity"],
     }),
   ).toEqual([{ kind: "builtin", id: "builtin" }]);
 
   expect(
     resolveReadyHeroTargets({
       track: "mcp",
-      selectedMcpClient: "windsurf",
-      copiedMcpClient: "cursor",
-      installedClientIds: ["claude_code", "vscode", "codex"],
+      copiedMcpClient: "windsurf",
+      configuredClientIds: ["antigravity", "claude_code"],
     }),
   ).toEqual([
-    { kind: "client", id: "cursor" },
-    { kind: "client", id: "windsurf" },
+    { kind: "client", id: "antigravity" },
     { kind: "client", id: "claude_code" },
   ]);
 
   expect(
     resolveReadyHeroTargets({
       track: "mcp",
-      selectedMcpClient: "prompt",
+      copiedMcpClient: "cursor",
+      configuredClientIds: [],
+    }),
+  ).toEqual([{ kind: "client", id: "cursor" }]);
+
+  expect(
+    resolveReadyHeroTargets({
+      track: "mcp",
       copiedMcpClient: null,
-      installedClientIds: [],
+      configuredClientIds: [],
     }),
   ).toEqual([{ kind: "client", id: "prompt" }]);
 
   expect(
     resolveReadyHeroTargets({
       track: "both",
-      selectedMcpClient: "prompt",
       copiedMcpClient: null,
-      installedClientIds: ["claude_code", "cursor", "codex"],
+      configuredClientIds: ["claude_code", "cursor", "codex"],
     }),
   ).toEqual([
     { kind: "builtin", id: "builtin" },
@@ -914,23 +941,40 @@ test("Step 3 ready hero fuses Keystave brand bridge with halftone dot-matrix che
 
   fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="mcp"]')!);
   fireEvent.click(byId("onboarding-step1-next-btn"));
-  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="cursor"]')!);
+
+  // Simulate user configuring Keystave MCP inside Antigravity & Codex before advancing to Step 3.
+  mockProbe = {
+    ...mockProbe,
+    external_clients: [
+      { id: "claude_code", label: "Claude Code", installed: true, configured: false },
+      { id: "cursor", label: "Cursor", installed: false, configured: false },
+      { id: "codex", label: "Codex", installed: true, configured: true },
+      { id: "antigravity", label: "Antigravity", installed: true, configured: true },
+    ],
+  };
+
   fireEvent.click(byId("onboarding-step2-primary-btn"));
 
   await vi.waitFor(() => {
     expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
+    const heroNow = document.querySelector<HTMLElement>(
+      '.ks-onb-ready-hero[data-ready-hero="unified-dotmatrix-bridge"]',
+    );
+    expect(heroNow?.querySelectorAll("[data-ready-target]").length).toBe(2);
   });
 
-  const hero = document.querySelector<HTMLElement>('.ks-onb-ready-hero[data-ready-hero="bridge-dotmatrix"]')!;
-  expect(hero).not.toBeNull();
+  const hero = document.querySelector<HTMLElement>(
+    '.ks-onb-ready-hero[data-ready-hero="unified-dotmatrix-bridge"]',
+  )!;
   expect(hero.querySelectorAll(".ks-onb-ready-brand-tile svg").length).toBe(1);
-  expect(hero.querySelectorAll(".ks-onb-ready-dot-active").length).toBe(8);
+  expect(hero.querySelectorAll(".ks-onb-ready-dot-check").length).toBe(7);
+  expect(hero.querySelectorAll(".ks-onb-ready-dot-conduit").length).toBe(10);
   const targets = [...hero.querySelectorAll<HTMLElement>("[data-ready-target]")].map((el) =>
     el.getAttribute("data-ready-target"),
   );
-  expect(targets).toEqual(["cursor", "claude_code"]);
+  expect(targets).toEqual(["codex", "antigravity"]);
 
   const summaryText = byId("onboarding-summary-list").textContent ?? "";
-  expect(summaryText).toContain("内置 MCP 已待命（允许写入）");
+  expect(summaryText).toContain("已检测到接入 Codex、Antigravity（允许写入）");
   expect(summaryText).not.toMatch(/（[^）]*（|\([^)]*\(/);
 });

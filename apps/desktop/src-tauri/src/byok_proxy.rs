@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -406,6 +406,8 @@ pub struct ExternalAgentCliProbe {
     pub id: String,
     pub label: String,
     pub installed: bool,
+    #[serde(default)]
+    pub configured: bool,
 }
 
 /// Host-side environment readiness snapshot for the Agent Setup Launchpad.
@@ -685,9 +687,443 @@ const EXTERNAL_CLIENT_SPECS: &[ExternalClientSpec] = &[
     },
 ];
 
-fn probe_external_clients_in_dirs(
+const MAX_MCP_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
+
+fn host_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+fn client_mcp_config_paths(
+    id: &str,
+    home: Option<&Path>,
+    app_support: Option<&Path>,
+    appdata: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    match id {
+        "claude_code" => {
+            if let Some(h) = home {
+                paths.push(h.join(".claude.json"));
+                paths.push(h.join(".claude").join("settings.json"));
+                paths.push(h.join(".claude").join("mcp.json"));
+            }
+        }
+        "claude_desktop" => {
+            if let Some(s) = app_support {
+                paths.push(s.join("Claude").join("claude_desktop_config.json"));
+            }
+            if let Some(a) = appdata {
+                paths.push(a.join("Claude").join("claude_desktop_config.json"));
+            }
+            if let Some(h) = home {
+                paths.push(
+                    h.join(".config")
+                        .join("Claude")
+                        .join("claude_desktop_config.json"),
+                );
+            }
+        }
+        "cursor" => {
+            if let Some(h) = home {
+                paths.push(h.join(".cursor").join("mcp.json"));
+            }
+        }
+        "codex" => {
+            if let Some(h) = home {
+                paths.push(h.join(".codex").join("config.toml"));
+            }
+        }
+        "windsurf" => {
+            if let Some(h) = home {
+                paths.push(h.join(".codeium").join("windsurf").join("mcp_config.json"));
+            }
+        }
+        "vscode" => {
+            if let Some(s) = app_support {
+                paths.push(s.join("Code").join("User").join("mcp.json"));
+                paths.push(s.join("Code").join("User").join("settings.json"));
+            }
+            if let Some(a) = appdata {
+                paths.push(a.join("Code").join("User").join("mcp.json"));
+                paths.push(a.join("Code").join("User").join("settings.json"));
+            }
+            if let Some(h) = home {
+                paths.push(h.join(".config").join("Code").join("User").join("mcp.json"));
+                paths.push(
+                    h.join(".config")
+                        .join("Code")
+                        .join("User")
+                        .join("settings.json"),
+                );
+            }
+        }
+        "antigravity" => {
+            if let Some(h) = home {
+                paths.push(
+                    h.join(".gemini")
+                        .join("antigravity")
+                        .join("mcp_config.json"),
+                );
+            }
+        }
+        "gemini_cli" => {
+            if let Some(h) = home {
+                paths.push(h.join(".gemini").join("settings.json"));
+            }
+        }
+        "zed" => {
+            if let Some(h) = home {
+                paths.push(h.join(".config").join("zed").join("settings.json"));
+            }
+            if let Some(a) = appdata {
+                paths.push(a.join("Zed").join("settings.json"));
+            }
+        }
+        "trae" => {
+            if let Some(s) = app_support {
+                paths.push(s.join("Trae").join("User").join("mcp.json"));
+            }
+            if let Some(a) = appdata {
+                paths.push(a.join("Trae").join("User").join("mcp.json"));
+            }
+            if let Some(h) = home {
+                paths.push(h.join(".config").join("Trae").join("User").join("mcp.json"));
+                paths.push(h.join(".trae").join("mcp.json"));
+            }
+        }
+        "opencode" => {
+            if let Some(h) = home {
+                paths.push(h.join(".config").join("opencode").join("opencode.json"));
+                paths.push(h.join(".config").join("opencode").join("opencode.jsonc"));
+            }
+        }
+        "kiro" => {
+            if let Some(h) = home {
+                paths.push(h.join(".kiro").join("settings").join("mcp.json"));
+            }
+        }
+        "dsh" => {
+            if let Some(h) = home {
+                paths.push(h.join(".dsh").join("mcp.json"));
+                paths.push(h.join(".config").join("dsh").join("mcp.json"));
+            }
+        }
+        "pi" => {
+            if let Some(h) = home {
+                paths.push(h.join(".pi").join("agent").join("mcp.json"));
+                paths.push(h.join(".pi").join("mcp.json"));
+            }
+        }
+        _ => {}
+    }
+    paths
+}
+
+fn strip_jsonc(raw: &str) -> String {
+    // Pass 1: strip `//` line comments and `/* ... */` block comments outside JSON string literals.
+    let mut no_comments = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_string {
+            no_comments.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            no_comments.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            continue;
+        }
+        no_comments.push(ch);
+        i += 1;
+    }
+
+    // Pass 2: strip trailing commas right before `}` or `]` outside strings.
+    let mut clean = String::with_capacity(no_comments.len());
+    let c2: Vec<char> = no_comments.chars().collect();
+    let mut j = 0;
+    in_string = false;
+    escaped = false;
+    while j < c2.len() {
+        let ch = c2[j];
+        if in_string {
+            clean.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            j += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            clean.push(ch);
+            j += 1;
+            continue;
+        }
+        if ch == ',' {
+            let mut k = j + 1;
+            while k < c2.len() && c2[k].is_whitespace() {
+                k += 1;
+            }
+            if k < c2.len() && (c2[k] == '}' || c2[k] == ']') {
+                j += 1;
+                continue;
+            }
+        }
+        clean.push(ch);
+        j += 1;
+    }
+    clean
+}
+
+fn value_mentions_keystave_endpoint(val: &Value) -> bool {
+    let mentions = |s: &str| {
+        let lower = s.to_ascii_lowercase();
+        lower.contains("keystave") || lower.contains(":4319/api/mcp")
+    };
+    match val {
+        Value::String(s) => mentions(s),
+        Value::Array(arr) => arr.iter().filter_map(Value::as_str).any(mentions),
+        Value::Object(map) => {
+            map.get("path")
+                .and_then(Value::as_str)
+                .is_some_and(mentions)
+                || map
+                    .get("args")
+                    .is_some_and(value_mentions_keystave_endpoint)
+        }
+        _ => false,
+    }
+}
+
+fn server_entry_is_keystave(name: &str, cfg: &Value) -> bool {
+    let Some(obj) = cfg.as_object() else {
+        return false;
+    };
+    if obj.get("disabled") == Some(&Value::Bool(true))
+        || obj.get("enabled") == Some(&Value::Bool(false))
+    {
+        return false;
+    }
+    if name.to_ascii_lowercase().contains("keystave") {
+        return true;
+    }
+    ["command", "args", "url", "serverUrl", "httpUrl"]
+        .into_iter()
+        .any(|key| obj.get(key).is_some_and(value_mentions_keystave_endpoint))
+}
+
+fn server_map_has_keystave(val: Option<&Value>, skip_container_keys: bool) -> bool {
+    let Some(map) = val.and_then(Value::as_object) else {
+        return false;
+    };
+    map.iter().any(|(name, cfg)| {
+        if skip_container_keys && (name == "servers" || name == "mcpServers") {
+            return false;
+        }
+        server_entry_is_keystave(name, cfg)
+    })
+}
+
+fn json_value_registers_keystave_mcp(root: &Value) -> bool {
+    if server_map_has_keystave(root.get("mcpServers"), false)
+        || server_map_has_keystave(root.get("servers"), false)
+        || server_map_has_keystave(root.get("context_servers"), false)
+    {
+        return true;
+    }
+    if let Some(mcp_obj) = root.get("mcp").and_then(Value::as_object) {
+        if server_map_has_keystave(Some(root.get("mcp").unwrap_or(&Value::Null)), true)
+            || server_map_has_keystave(mcp_obj.get("servers"), false)
+            || server_map_has_keystave(mcp_obj.get("mcpServers"), false)
+        {
+            return true;
+        }
+    }
+    if let Some(projects) = root.get("projects").and_then(Value::as_object) {
+        for proj in projects.values() {
+            if server_map_has_keystave(proj.get("mcpServers"), false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn strip_toml_line_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_double = true;
+        } else if ch == '\'' {
+            in_single = true;
+        } else if ch == '#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn toml_registers_keystave_mcp(raw: &str) -> bool {
+    let mut in_mcp_section = false;
+    let mut header_mentions_keystave = false;
+    let mut body_mentions_keystave = false;
+    let mut section_disabled = false;
+
+    let flush_section = |in_mcp: bool, header_hit: bool, body_hit: bool, disabled: bool| -> bool {
+        in_mcp && !disabled && (header_hit || body_hit)
+    };
+
+    for raw_line in raw.lines() {
+        let line = strip_toml_line_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            if flush_section(
+                in_mcp_section,
+                header_mentions_keystave,
+                body_mentions_keystave,
+                section_disabled,
+            ) {
+                return true;
+            }
+            let header = line
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim()
+                .to_ascii_lowercase();
+            in_mcp_section = header == "mcp_servers" || header.starts_with("mcp_servers.");
+            header_mentions_keystave = in_mcp_section && header.contains("keystave");
+            body_mentions_keystave = false;
+            section_disabled = false;
+            continue;
+        }
+        if !in_mcp_section {
+            continue;
+        }
+        let Some((raw_key, raw_val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().trim_matches('"').trim_matches('\'');
+        let val = raw_val.trim();
+        if (key == "enabled" && val == "false") || (key == "disabled" && val == "true") {
+            section_disabled = true;
+        } else {
+            let val_lower = val.to_ascii_lowercase();
+            let key_lower = key.to_ascii_lowercase();
+            if key_lower.contains("keystave")
+                || val_lower.contains("keystave")
+                || val_lower.contains(":4319/api/mcp")
+            {
+                body_mentions_keystave = true;
+            }
+        }
+    }
+
+    flush_section(
+        in_mcp_section,
+        header_mentions_keystave,
+        body_mentions_keystave,
+        section_disabled,
+    )
+}
+
+fn client_config_has_keystave(
+    id: &str,
+    home: Option<&Path>,
+    app_support: Option<&Path>,
+    appdata: Option<&Path>,
+) -> bool {
+    for path in client_mcp_config_paths(id, home, app_support, appdata) {
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > MAX_MCP_CONFIG_BYTES {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let is_toml = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("toml"));
+        if is_toml {
+            if toml_registers_keystave_mcp(&raw) {
+                return true;
+            }
+            continue;
+        }
+        let parsed = serde_json::from_str::<Value>(&raw)
+            .or_else(|_| serde_json::from_str::<Value>(&strip_jsonc(&raw)));
+        if let Ok(value) = parsed {
+            if json_value_registers_keystave_mcp(&value) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn probe_external_clients_with_home(
     bin_dirs: &[PathBuf],
     app_dirs: &[PathBuf],
+    home: Option<&Path>,
+    app_support: Option<&Path>,
+    appdata: Option<&Path>,
 ) -> Vec<ExternalAgentCliProbe> {
     EXTERNAL_CLIENT_SPECS
         .iter()
@@ -697,17 +1133,27 @@ fn probe_external_clients_in_dirs(
                 .iter()
                 .any(|bin| executable_in_dirs(bin, bin_dirs));
             let app_found = app_installed_in_dirs(spec.mac_apps, spec.win_exes, app_dirs);
+            let configured = client_config_has_keystave(spec.id, home, app_support, appdata);
             ExternalAgentCliProbe {
                 id: spec.id.to_string(),
                 label: spec.label.to_string(),
                 installed: cli_found || app_found,
+                configured,
             }
         })
         .collect()
 }
 
+#[cfg(test)]
+fn probe_external_clients_in_dirs(
+    bin_dirs: &[PathBuf],
+    app_dirs: &[PathBuf],
+) -> Vec<ExternalAgentCliProbe> {
+    probe_external_clients_with_home(bin_dirs, app_dirs, None, None, None)
+}
+
 /// Probes local model servers (Ollama / LM Studio), env API key presence (booleans only),
-/// and installed mainstream external AI CLIs & desktop apps.
+/// and installed + MCP-configured mainstream external AI CLIs & desktop apps.
 pub fn probe_agent_environment() -> AgentEnvironmentProbe {
     let local_runtimes = vec![
         probe_local_openai_runtime("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
@@ -730,8 +1176,23 @@ pub fn probe_agent_environment() -> AgentEnvironmentProbe {
     .collect();
     let bin_dirs = augmented_bin_dirs();
     let app_dirs = desktop_app_dirs();
+    let home = host_home_dir();
+    #[cfg(target_os = "macos")]
+    let app_support = home.as_ref().map(|h| h.join("Library/Application Support"));
+    #[cfg(not(target_os = "macos"))]
+    let app_support: Option<PathBuf> = None;
+    let appdata = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty());
+
     let keystave_cli_installed = executable_in_dirs("keystave", &bin_dirs);
-    let external_clients = probe_external_clients_in_dirs(&bin_dirs, &app_dirs);
+    let external_clients = probe_external_clients_with_home(
+        &bin_dirs,
+        &app_dirs,
+        home.as_deref(),
+        app_support.as_deref(),
+        appdata.as_deref(),
+    );
     AgentEnvironmentProbe {
         local_runtimes,
         env_keys,
@@ -1097,5 +1558,92 @@ mod tests {
             assert_eq!(by_id.get("cursor"), Some(&true));
             assert_eq!(by_id.get("claude_desktop"), Some(&true));
         }
+    }
+
+    #[test]
+    fn probes_configured_mcp_clients_across_json_jsonc_and_toml_without_false_positives() {
+        let unique = format!(
+            "keystave-mcp-probe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let root = std::env::temp_dir().join(unique);
+        let home = root.join("home");
+        let app_support = root.join("app_support");
+
+        // Cursor JSON: connected
+        std::fs::create_dir_all(home.join(".cursor")).expect("cursor dir");
+        std::fs::write(
+            home.join(".cursor/mcp.json"),
+            r#"{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }"#,
+        )
+        .expect("cursor mcp.json");
+
+        // Claude Code: folder path in `projects` contains "keystave", but NO mcpServers -> must stay false!
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{ "projects": { "/Users/dev/Workspace/keystave": { "mcpServers": {} } } }"#,
+        )
+        .expect(".claude.json");
+
+        // Codex TOML: connected
+        std::fs::create_dir_all(home.join(".codex")).expect("codex dir");
+        std::fs::write(
+            home.join(".codex/config.toml"),
+            "[mcp_servers.keystave]\ncommand = \"keystave\"\nargs = [\"mcp\"]\n",
+        )
+        .expect("codex config.toml");
+
+        // Zed JSONC (with line comment and trailing comma): connected
+        std::fs::create_dir_all(home.join(".config/zed")).expect("zed dir");
+        std::fs::write(
+            home.join(".config/zed/settings.json"),
+            "{\n  // Zed context server\n  \"context_servers\": {\n    \"keystave\": { \"command\": { \"path\": \"keystave\", \"args\": [\"mcp\"] }, },\n  },\n}\n",
+        )
+        .expect("zed settings.json");
+
+        // Antigravity explicitly disabled -> must stay false!
+        std::fs::create_dir_all(home.join(".gemini/antigravity")).expect("ag dir");
+        std::fs::write(
+            home.join(".gemini/antigravity/mcp_config.json"),
+            r#"{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"], "disabled": true } } }"#,
+        )
+        .expect("ag mcp_config.json");
+
+        // OpenCode `mcp.keystave`: connected
+        std::fs::create_dir_all(home.join(".config/opencode")).expect("opencode dir");
+        std::fs::write(
+            home.join(".config/opencode/opencode.json"),
+            r#"{ "mcp": { "keystave": { "type": "local", "command": ["keystave", "mcp"] } } }"#,
+        )
+        .expect("opencode.json");
+
+        // VS Code `servers.keystave` in App Support: connected
+        std::fs::create_dir_all(app_support.join("Code/User")).expect("vscode dir");
+        std::fs::write(
+            app_support.join("Code/User/mcp.json"),
+            r#"{ "servers": { "keystave": { "type": "stdio", "command": "keystave", "args": ["mcp"] } } }"#,
+        )
+        .expect("vscode mcp.json");
+
+        let probed =
+            probe_external_clients_with_home(&[], &[], Some(&home), Some(&app_support), None);
+        let _ = std::fs::remove_dir_all(&root);
+
+        let configured_by_id: HashMap<&str, bool> = probed
+            .iter()
+            .map(|c| (c.id.as_str(), c.configured))
+            .collect();
+        assert_eq!(configured_by_id.get("cursor"), Some(&true));
+        assert_eq!(configured_by_id.get("claude_code"), Some(&false));
+        assert_eq!(configured_by_id.get("codex"), Some(&true));
+        assert_eq!(configured_by_id.get("zed"), Some(&true));
+        assert_eq!(configured_by_id.get("antigravity"), Some(&false));
+        assert_eq!(configured_by_id.get("opencode"), Some(&true));
+        assert_eq!(configured_by_id.get("vscode"), Some(&true));
+        assert_eq!(configured_by_id.get("windsurf"), Some(&false));
     }
 }

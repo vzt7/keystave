@@ -141,20 +141,18 @@
   }
 }
 
-@keyframes ksOnbReadyBeamSlide {
+@keyframes ksOnbReadyConduitPulse {
   0% {
-    opacity: 0;
-    transform: translate3d(-72px, 0, 0);
+    opacity: 0.1;
+    transform: scale(0.75);
   }
-  20% {
-    opacity: 1;
-  }
-  80% {
-    opacity: 1;
+  38% {
+    opacity: 0.95;
+    transform: scale(1.38);
   }
   100% {
-    opacity: 0;
-    transform: translate3d(72px, 0, 0);
+    opacity: 0.42;
+    transform: scale(1);
   }
 }
 
@@ -2009,25 +2007,16 @@
   cursor: not-allowed;
 }
 
-/* ── Step 3: Brand Ecosystem Bridge × Halftone Dot-Matrix Hero ── */
+/* ── Step 3: Brand Ecosystem Bridge × Unified 19x7 Halftone Dot-Matrix Hero ── */
 .ks-onb-ready-hero {
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 10px 4px 8px 0;
-  margin-bottom: 10px;
+  gap: 4px;
+  padding: 8px 0 6px;
+  margin-bottom: 12px;
   width: fit-content;
   isolation: isolate;
-}
-
-.ks-onb-ready-dotfield {
-  position: absolute;
-  left: -18px;
-  top: -8px;
-  width: 336px;
-  height: 92px;
-  pointer-events: none;
-  z-index: 0;
 }
 
 .ks-onb-ready-brand-tile {
@@ -2048,29 +2037,31 @@
   overflow: visible;
 }
 
-.ks-onb-ready-bridge {
+.ks-onb-ready-matrix {
   position: relative;
   z-index: 1;
-  width: 148px;
-  height: 68px;
+  width: 156px;
+  height: 60px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.ks-onb-ready-bridge-svg {
+.ks-onb-ready-matrix-svg {
   display: block;
-  width: 148px;
-  height: 68px;
+  width: 156px;
+  height: 60px;
   overflow: visible;
 }
 
-.ks-onb-ready-beam {
-  opacity: 0;
+.ks-onb-ready-dot-conduit {
+  opacity: 0.42;
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
-.ks-onb-ready-dot-active {
+.ks-onb-ready-dot-check {
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -2132,7 +2123,6 @@
   height: 20px;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-dotfield,
 .ks-onb-panel:not([hidden]) .ks-onb-ready-dot-glow {
   animation: ksOnbReadyFieldIn 1.25s ease 60ms both;
 }
@@ -2142,15 +2132,15 @@
 }
 
 .ks-onb-panel:not([hidden]) .ks-onb-ready-target-tile {
-  animation: ksOnbReadyTargetIn 0.88s var(--onb-ease-spatial) var(--ks-target-delay, 160ms) both;
+  animation: ksOnbReadyTargetIn 0.88s var(--onb-ease-spatial) var(--ks-target-delay, 180ms) both;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-beam {
-  animation: ksOnbReadyBeamSlide 1.45s var(--onb-ease-spatial) 280ms both;
+.ks-onb-panel:not([hidden]) .ks-onb-ready-dot-conduit {
+  animation: ksOnbReadyConduitPulse 0.95s var(--onb-ease-spatial) var(--ks-dot-delay, 200ms) both;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-dot-active {
-  animation: ksOnbReadyDotIgnite 0.82s var(--ease-spring) var(--ks-dot-delay, 440ms) both;
+.ks-onb-panel:not([hidden]) .ks-onb-ready-dot-check {
+  animation: ksOnbReadyDotIgnite 0.85s var(--ease-spring) var(--ks-dot-delay, 560ms) both;
 }
 
 .ks-onb-summary-list {
@@ -2297,12 +2287,11 @@
   #ks-first-run-onboarding .ks-onb-code-hint,
   #ks-first-run-onboarding .ks-onb-mcp-mode-tag,
   #ks-first-run-onboarding .ks-onb-perm-desc,
-  #ks-first-run-onboarding .ks-onb-ready-dotfield,
   #ks-first-run-onboarding .ks-onb-ready-dot-glow,
   #ks-first-run-onboarding .ks-onb-ready-brand-tile,
   #ks-first-run-onboarding .ks-onb-ready-target-tile,
-  #ks-first-run-onboarding .ks-onb-ready-beam,
-  #ks-first-run-onboarding .ks-onb-ready-dot-active {
+  #ks-first-run-onboarding .ks-onb-ready-dot-conduit,
+  #ks-first-run-onboarding .ks-onb-ready-dot-check {
     animation: none;
   }
 }

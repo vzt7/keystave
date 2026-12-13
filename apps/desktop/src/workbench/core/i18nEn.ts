@@ -1215,6 +1215,7 @@ export const I18N_EN: Record<string, string> = {
   "onboarding.summaryAgentPermTitle": "Built-in Agent Permission",
   "onboarding.summaryMcpTitle": "External Agent (MCP)",
   "onboarding.summaryMcpChecked": "Server verified ({perm})",
+  "onboarding.summaryMcpConnected": "Connected: {clients} ({perm})",
   "onboarding.summaryMcpConfigured": "Copied {client} snippet",
   "onboarding.summaryMcpStandby": "Built-in MCP ready ({perm})",
   "onboarding.readyProjectMissingHint": "Next: select or create a local folder for your project workspace (existing notes stay untouched).",

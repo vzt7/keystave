@@ -388,12 +388,67 @@ export type ReadyHeroTarget =
 
 export interface ResolveReadyHeroTargetsInput {
   track: OnboardingAgentTrack;
-  selectedMcpClient: OnboardingMcpClientId;
   copiedMcpClient: OnboardingMcpClientId | null;
-  installedClientIds: readonly string[];
+  configuredClientIds: readonly string[];
+  liveMcpAgent?: string | null;
 }
 
-/** Resolves 1–3 authentic right-side ecosystem tiles for the Step 3 ready hero bridge. */
+/** Maps a runtime `last_mcp_agent` identifier to a known external MCP client ID. */
+export function matchLiveMcpAgentToClientId(
+  lastMcpAgent: string | null | undefined,
+): OnboardingMcpClientId | null {
+  const raw = (lastMcpAgent ?? "").trim().replace(/^mcp:/i, "").toLowerCase();
+  if (!raw) return null;
+  if (
+    raw === "onboarding-check" ||
+    raw === "keystave-tray" ||
+    raw === "tray" ||
+    raw === "mcp-cc"
+  ) {
+    return null;
+  }
+  const normalized = raw.replace(/[_\s]+/g, "-");
+  if (normalized.includes("claude-code")) return "claude_code";
+  if (normalized.includes("claude-desktop") || normalized === "claude") return "claude_desktop";
+  if (normalized.includes("cursor")) return "cursor";
+  if (normalized.includes("codex")) return "codex";
+  if (normalized.includes("windsurf")) return "windsurf";
+  if (normalized.includes("vscode") || normalized.includes("vs-code") || normalized === "code") {
+    return "vscode";
+  }
+  if (normalized.includes("antigravity") || normalized === "agy") return "antigravity";
+  if (normalized.includes("gemini")) return "gemini_cli";
+  if (normalized === "zed" || normalized.includes("zed-")) return "zed";
+  if (normalized.includes("trae")) return "trae";
+  if (normalized.includes("opencode")) return "opencode";
+  if (normalized.includes("kiro")) return "kiro";
+  if (normalized === "dsh" || normalized.includes("dsh-")) return "dsh";
+  if (normalized === "pi" || normalized === "pi-agent") return "pi";
+  return null;
+}
+
+/** Collects deduplicated external client IDs verified via real config files or live MCP traffic. */
+export function resolveConfiguredMcpClientIds(input: {
+  probe?: AgentEnvironmentProbe | null;
+  liveMcpAgent?: string | null;
+}): OnboardingMcpClientId[] {
+  const result: OnboardingMcpClientId[] = [];
+  const push = (raw: string | null | undefined) => {
+    if (!raw || raw === "prompt") return;
+    if (!VALID_MCP_CLIENTS.has(raw as OnboardingMcpClientId)) return;
+    const id = raw as OnboardingMcpClientId;
+    if (!result.includes(id)) result.push(id);
+  };
+  for (const cli of input.probe?.external_clients ?? []) {
+    if (cli.configured === true) {
+      push(cli.id);
+    }
+  }
+  push(matchLiveMcpAgentToClientId(input.liveMcpAgent));
+  return result;
+}
+
+/** Resolves 1–3 honest right-side ecosystem tiles (only truly connected/configured or explicitly copied). */
 export function resolveReadyHeroTargets(
   input: ResolveReadyHeroTargetsInput,
 ): ReadyHeroTarget[] {
@@ -409,10 +464,12 @@ export function resolveReadyHeroTargets(
     if (!realClients.includes(id)) realClients.push(id);
   };
 
-  pushClient(input.copiedMcpClient);
-  pushClient(input.selectedMcpClient);
-  for (const id of input.installedClientIds) {
+  for (const id of input.configuredClientIds) {
     pushClient(id);
+  }
+  pushClient(matchLiveMcpAgentToClientId(input.liveMcpAgent));
+  if (realClients.length === 0) {
+    pushClient(input.copiedMcpClient);
   }
 
   if (input.track === "both") {

@@ -142,6 +142,7 @@ let deps: FirstRunOnboardingDeps = {};
 let hasEvaluatedAutoOpen = false;
 let copyFlashTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
+let probeInFlight = false;
 
 export function normalizeOnboardingAgentPermission(raw: string | undefined): string {
   const clean = raw?.trim() ?? "";
@@ -172,6 +173,9 @@ export function transitionOnboardingStep(nextStep: OnboardingStep): void {
   const stepDirection =
     nextIdx >= 0 && prevIdx >= 0 && nextIdx < prevIdx ? "backward" : "forward";
   firstRunOnboardingStore.setState({ step: nextStep, stepDirection });
+  if (nextStep === "ready") {
+    void refreshProbeForOnboarding({ silent: true });
+  }
 }
 
 export function selectOnboardingTrack(
@@ -395,8 +399,13 @@ export function renderFirstRunOnboardingUi(): void {
   }));
 }
 
-async function refreshProbeForOnboarding(): Promise<void> {
-  firstRunOnboardingStore.setState({ probing: true });
+/** Refreshes host environment probe (local runtimes, env keys, installed & configured MCP clients). */
+export async function refreshProbeForOnboarding(opts?: { silent?: boolean }): Promise<void> {
+  if (probeInFlight) return;
+  probeInFlight = true;
+  if (!opts?.silent) {
+    firstRunOnboardingStore.setState({ probing: true });
+  }
   try {
     const probe = await probeAgentEnvironment();
     if (!probe) return;
@@ -428,7 +437,11 @@ async function refreshProbeForOnboarding(): Promise<void> {
     }
     firstRunOnboardingStore.setState(patch);
   } finally {
-    firstRunOnboardingStore.setState((prev) => ({ probing: false, renderTick: prev.renderTick + 1 }));
+    probeInFlight = false;
+    firstRunOnboardingStore.setState((prev) => ({
+      ...(opts?.silent ? {} : { probing: false }),
+      renderTick: prev.renderTick + 1,
+    }));
   }
 }
 
@@ -824,5 +837,6 @@ export function resetFirstRunOnboardingRuntimeForTest(): void {
   }
   deps = {};
   hasEvaluatedAutoOpen = false;
+  probeInFlight = false;
   firstRunOnboardingStore.setState(createInitialState(), true);
 }

@@ -241,6 +241,7 @@ export interface ExternalAgentCliProbe {
   id: string;
   label: string;
   installed: boolean;
+  configured?: boolean;
 }
 
 export interface AgentEnvironmentProbe {

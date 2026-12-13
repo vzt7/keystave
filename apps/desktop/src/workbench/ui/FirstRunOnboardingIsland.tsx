@@ -17,6 +17,7 @@ import {
   ONBOARDING_STEP_ORDER,
   ONBOARDING_TRACK_ORDER,
   openFullByokSettingsFromOnboarding,
+  refreshProbeForOnboarding,
   runMcpSelfCheck,
   saveBuiltinAndAdvance,
   saveMcpAndAdvance,
@@ -36,6 +37,7 @@ import {
 import {
   isLoopbackBaseUrl,
   ONBOARDING_MCP_CLIENTS,
+  resolveConfiguredMcpClientIds,
   resolveReadyHeroTargets,
   type OnboardingAgentTrack,
   type OnboardingConfigureSubtab,
@@ -247,6 +249,16 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const effectiveSubtabPre: OnboardingConfigureSubtab =
     s.track === "mcp" ? "mcp" : s.track === "builtin" ? "builtin" : s.subtab;
   const overlayShown = s.isOpen || s.closing;
+  const isReadyStepShown = overlayShown && s.step === "ready";
+
+  useEffect(() => {
+    if (!isReadyStepShown || typeof window === "undefined") return;
+    const handleFocus = () => {
+      void refreshProbeForOnboarding({ silent: true });
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [isReadyStepShown]);
   const mcpVisible = overlayShown && s.step === "configure" && effectiveSubtabPre === "mcp";
   const builtinVisible = overlayShown && s.step === "configure" && effectiveSubtabPre === "builtin";
   const langForLayout = wb.currentLang ?? hudLang;
@@ -337,18 +349,29 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const presentKeys = (probe?.env_keys ?? []).filter((k) => k.present);
   const installedClis = (probe?.external_clients ?? []).filter((c) => c.installed);
   const installedIds = new Set(installedClis.map((c) => c.id));
+  const configuredClientList = resolveConfiguredMcpClientIds({
+    probe,
+    liveMcpAgent: snap?.system_tray?.last_mcp_agent,
+  });
+  const configuredIds = new Set<string>(configuredClientList);
   const visibleDetectedClis = installedClis.slice(0, 10);
   const overflowDetectedCount = Math.max(0, installedClis.length - visibleDetectedClis.length);
   const orderedMcpClients = [...ONBOARDING_MCP_CLIENTS].sort((a, b) => {
     const rank = (c: (typeof ONBOARDING_MCP_CLIENTS)[number]) =>
-      c.id === "prompt" ? 0 : installedIds.has(c.id) ? 1 : 2;
+      c.id === "prompt"
+        ? 0
+        : configuredIds.has(c.id)
+          ? 1
+          : installedIds.has(c.id)
+            ? 2
+            : 3;
     return rank(a) - rank(b);
   });
   const readyHeroTargets = resolveReadyHeroTargets({
     track: s.track,
-    selectedMcpClient: s.mcpClient,
     copiedMcpClient: s.copiedMcpClient,
-    installedClientIds: installedClis.map((c) => c.id),
+    configuredClientIds: configuredClientList,
+    liveMcpAgent: snap?.system_tray?.last_mcp_agent,
   });
 
   const builtinTrackHint = local
@@ -400,14 +423,23 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
       : t("onboarding.summaryBuiltinUnset");
   const permSummaryDetail = permissionDisplayLabel("agent", s.agentPermission);
   const mcpPermLabel = permissionDisplayLabel("mcp", s.mcpPermission);
+  const connectedClientsLabel = configuredClientList
+    .slice(0, 3)
+    .map((id) => clientDisplayLabel(id, lang))
+    .join(lang === "zh" ? "、" : ", ");
   const mcpSummaryDetail =
-    s.mcpStatus.state === "ok"
-      ? tf("onboarding.summaryMcpChecked", { perm: mcpPermLabel })
-      : s.copiedMcpClient
-        ? `${tf("onboarding.summaryMcpConfigured", {
-            client: clientDisplayLabel(s.copiedMcpClient, lang),
-          })}${lang === "zh" ? `（${mcpPermLabel}）` : ` (${mcpPermLabel})`}`
-        : tf("onboarding.summaryMcpStandby", { perm: mcpPermLabel });
+    configuredClientList.length > 0
+      ? tf("onboarding.summaryMcpConnected", {
+          clients: connectedClientsLabel,
+          perm: mcpPermLabel,
+        })
+      : s.mcpStatus.state === "ok"
+        ? tf("onboarding.summaryMcpChecked", { perm: mcpPermLabel })
+        : s.copiedMcpClient
+          ? `${tf("onboarding.summaryMcpConfigured", {
+              client: clientDisplayLabel(s.copiedMcpClient, lang),
+            })}${lang === "zh" ? `（${mcpPermLabel}）` : ` (${mcpPermLabel})`}`
+          : tf("onboarding.summaryMcpStandby", { perm: mcpPermLabel });
 
   const hasActiveProject = snap?.has_active_project === true;
   const activeProject =
@@ -1259,6 +1291,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       {orderedMcpClients.flatMap((client) => {
                         const isActive = s.mcpClient === client.id;
                         const isInstalled = installedIds.has(client.id);
+                        const isConfigured = configuredIds.has(client.id);
                         const tabBtn = (
                           <button
                             key={client.id}
@@ -1269,6 +1302,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             data-onboarding-mcp-client={client.id}
                             data-mcp-primary={client.id === "prompt" ? "true" : undefined}
                             data-cli-installed={isInstalled ? "true" : "false"}
+                            data-cli-configured={isConfigured ? "true" : undefined}
                             title={isInstalled ? t("onboarding.mcpInstalledTip") : undefined}
                             onClick={(ev) => {
                               ev.stopPropagation();

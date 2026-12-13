@@ -1213,6 +1213,7 @@ export const I18N_ZH: Record<string, string> = {
   "onboarding.summaryAgentPermTitle": "内置 Agent 操作权限",
   "onboarding.summaryMcpTitle": "外部 Agent (MCP)",
   "onboarding.summaryMcpChecked": "服务自检通过（{perm}）",
+  "onboarding.summaryMcpConnected": "已检测到接入 {clients}（{perm}）",
   "onboarding.summaryMcpConfigured": "已复制 {client} 配置",
   "onboarding.summaryMcpStandby": "内置 MCP 已待命（{perm}）",
   "onboarding.readyProjectMissingHint": "下一步：选择一个本地文件夹作为项目工作区（原有笔记保持不变），即可开始整理与推演。",

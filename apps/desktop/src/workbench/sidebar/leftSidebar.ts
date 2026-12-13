@@ -153,9 +153,20 @@ export function loadSidebarStateFromStorage() {
   }
 }
 
+export function syncMutationsUnreadBadge(): void {
+  if (typeof document === "undefined") return;
+  const dot = document.getElementById("ribbon-mutations-unread-dot");
+  if (!dot) return;
+  dot.hidden = wb.agentUnreadActivity <= 0;
+}
+
 export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
   const prevTab = wb.activeSidebarTab;
   wb.activeSidebarTab = tab;
+  if (tab === "mutations") {
+    wb.agentUnreadActivity = 0;
+    syncMutationsUnreadBadge();
+  }
   if (tab !== "entities" && wb.hoveredEntityName !== null) {
     wb.hoveredEntityName = null;
     wakeCanvasFrameLoop();
@@ -232,6 +243,11 @@ export function setSidebarHoverState(hovered: boolean) {
     }
     hideSidebarHoverTooltip();
   }
+}
+
+export function openMutationsSidebarPanel(): void {
+  setActiveSidebarTab("mutations", true);
+  setSidebarPinnedState(true);
 }
 
 // ── Item 2: Left Sidebar Width Drag-Resize + Far-Left Ribbon 3-Tab Switcher, Active Toggle & Out-of-Flow Hover ──

@@ -9,7 +9,6 @@ import {
   SelectValue,
 } from "#components/ui/select";
 import type { TrayIconStatusMode } from "../../types.ts";
-import { renderAgentActivity } from "../agent/agentRender.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
@@ -215,7 +214,6 @@ export function SettingsMcpIsland({
   const handleFollowChange = (next: string) => {
     wb.autoFollowExternalAgent = next === "on";
     bumpTraySettingsRevision();
-    renderAgentActivity(true);
   };
 
   const handleCopyMcp = async (kind: McpClientRowSpec["kind"]) => {

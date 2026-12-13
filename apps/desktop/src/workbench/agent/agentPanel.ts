@@ -6,8 +6,6 @@ import { closeRightDrawer, expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { autosizeAgentComposer, onAgentComposerInput } from "./agentComposer.ts";
 import { classifyAgentQuickFocusKey } from "./agentComposerModel.ts";
 import { isAgentPanelVisible } from "./agentContext.ts";
-import { setAgentSubView } from "./agentSkills.ts";
-import type { AgentPanelSubView } from "./agentTypes.ts";
 
 const EDITABLE_TARGET_SELECTOR =
   'input, textarea, select, .cm-editor, [contenteditable="true"]';
@@ -118,11 +116,7 @@ export function tryFocusAgentComposerOnKey(ev: KeyboardEvent): boolean {
   if (!isAgentPanelVisible() || isBlockingOverlayOpen()) return false;
 
   const panelEl = document.getElementById("agent-panel-view");
-  if (
-    !panelEl ||
-    panelEl.getAttribute("data-byok-ready") === "false" ||
-    panelEl.getAttribute("data-agent-subview") === "activity"
-  ) {
+  if (!panelEl || panelEl.getAttribute("data-byok-ready") === "false") {
     return false;
   }
 
@@ -166,13 +160,12 @@ export function tryFocusAgentComposerOnKey(ev: KeyboardEvent): boolean {
 }
 
 export function openAgentPanel(
-  opts: { prefill?: string; subView?: AgentPanelSubView; mode?: RightDrawerExpandMode } = {},
+  opts: { prefill?: string; mode?: RightDrawerExpandMode } = {},
 ) {
   expandRightDrawer({ view: "agent", mode: opts.mode });
-  setAgentSubView(opts.subView ?? "chat");
   requestAnimationFrame(() => {
     const input = getAgentComposerInput();
-    if (input && (opts.subView ?? "chat") === "chat") {
+    if (input) {
       if (opts.prefill !== undefined) {
         input.value = opts.prefill;
         onAgentComposerInput();

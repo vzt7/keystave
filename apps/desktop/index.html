@@ -72,6 +72,7 @@
       </div>
       <div class="ribbon-icon" id="ribbon-mutations-btn" data-sidebar-tab="mutations" data-i18n-title="sidebar.mutations" title="变更历史">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+        <span class="ribbon-mutations-unread-dot" id="ribbon-mutations-unread-dot" hidden aria-hidden="true"></span>
       </div>
       <div style="margin-top:auto"></div>
       <div class="ribbon-icon" id="ribbon-settings-btn" data-i18n-title="sidebar.settings" title="偏好设置">
@@ -350,13 +351,7 @@
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg><span data-i18n="panel.agent">助理</span></button>
             <button type="button" class="drawer-seg-btn" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
           </div>
-          <div class="drawer-head-actions active" data-for="agent">
-            <div class="ap-subview-seg" id="agent-subview-seg" role="tablist" data-active-subview="chat">
-              <span class="ap-subview-slider" aria-hidden="true"></span>
-              <button type="button" class="active" data-agent-subview-btn="chat"><span data-i18n="agent.chat">对话</span></button>
-              <button type="button" data-agent-subview-btn="activity"><span data-i18n="agent.activity">活动</span><span class="ap-unread" id="agent-activity-unread"></span></button>
-            </div>
-          </div>
+          <div class="drawer-head-actions active" data-for="agent"></div>
           <div class="drawer-head-actions" data-for="doc"></div>
         </header>
 
@@ -370,7 +365,7 @@
           </div>
 
           <!-- View B: Docked Agent Panel (Dimmed + Hijack Onboarding when BYOK unconfigured; full Agent when ready) -->
-          <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false">
+          <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-byok-ready="false">
             <div class="ap-conv-bar" id="agent-conversation-bar">
               <button type="button" class="ap-conv-switcher" id="agent-conversations-btn" data-i18n-title="agent.conversations" title="对话记录" aria-haspopup="menu" aria-expanded="false" aria-controls="agent-conversation-menu"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_chats_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 9.5a2 2 0 0 1-2 2H7l-4 3.5V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2Z"/><path d="M18 9h1a2 2 0 0 1 2 2v10l-4-3.5h-6a2 2 0 0 1-2-2v-1"/></svg><span class="ap-conv-current" id="agent-conversation-title">新对话</span><svg class="ks-svg-icon mgc-icon ap-conv-chevron" data-mgc="mgc_down_line" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
               <button type="button" class="ap-conv-new-btn" id="agent-conv-new-btn" title="新对话" data-i18n-title="agent.newConversation"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_circle_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg><span data-i18n="agent.newConversation">新对话</span></button>
@@ -380,7 +375,6 @@
             <!-- Dual-Track Agent Launchpad (Equal Built-in Agent + External MCP Agent) when Built-in BYOK is not yet active -->
             <div class="ap-byok-hijack" id="agent-byok-hijack-view" data-byok-hijack-view="dual-agent-launchpad" data-react-island="agent-launchpad"></div>
 
-            <div class="ap-activity" id="agent-activity-view" data-react-island="agent-activity"></div>
             <div class="ap-composer">
               <div class="ap-popover" id="agent-composer-popover" data-react-island="agent-composer-popover"></div>
               <div class="ap-composer-box">

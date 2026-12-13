@@ -19,8 +19,8 @@ import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import {
   expandRightDrawer,
   setStageMode,
-  syncAgentSubviewSlider,
 } from "../drawer/rightDrawer.ts";
+import { syncMutationsUnreadBadge } from "../sidebar/leftSidebar.ts";
 import {
   buildSourceExtractionAgentPrompt,
   type SourceExtractionPromptInput,
@@ -31,7 +31,6 @@ import {
   bumpAgentFeed,
   ensureCanvasStageForAgentAction,
   isAgentByokExplicitlyDisabled,
-  isAgentPanelVisible,
 } from "./agentContext.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
 import { extractionSourceLabel } from "./agentConversationModel.ts";
@@ -57,13 +56,11 @@ import {
   isActiveAgentSessionBusy,
   patchStreamingAgentMessage,
   pushAgentMessage,
-  renderAgentActivity,
   renderAgentChatFeed,
   renderAgentContextBar,
   renderAgentLaunchpadDynamicUi,
   replaceAgentMessage,
   syncAgentProjectScope,
-  syncAgentUnreadBadge,
 } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { setAgentQuickConfirmView } from "./agentStore.ts";
@@ -71,29 +68,10 @@ import { distilledPrincipleId } from "./agentWriteModel.ts";
 import type {
   AgentActionChip,
   AgentChatMessage,
-  AgentPanelSubView,
   AgentPrincipleDraft,
   AgentResultCard,
   AgentToolTrace,
 } from "./agentTypes.ts";
-
-export function setAgentSubView(view: AgentPanelSubView) {
-  wb.agentSubView = view;
-  const root = document.getElementById("agent-panel-view");
-  root?.setAttribute("data-agent-subview", view);
-  const segEl = document.getElementById("agent-subview-seg");
-  segEl?.setAttribute("data-active-subview", view);
-  document.querySelectorAll<HTMLElement>("[data-agent-subview-btn]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.agentSubviewBtn === view);
-  });
-  if (view === "activity") {
-    wb.agentUnreadActivity = 0;
-    wb.agentActivitySignature = "";
-    renderAgentActivity();
-  }
-  syncAgentUnreadBadge();
-  syncAgentSubviewSlider();
-}
 
 function formatLocateNodeChipLabel(nodeId: string): string {
   const cleanId = cleanNodeIdOf(nodeId);
@@ -472,7 +450,6 @@ export async function runSourceExtractionViaAgent(opts?: {
   if (!wb.SNAP) return;
   expandRightDrawer({ view: "agent" });
   syncAgentProjectScope();
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   const requestedPath = opts?.sourcePath?.trim();
   const sourceFile = requestedPath
@@ -743,7 +720,6 @@ export async function runOnboardingScanPlan(
     showToast(t("agent.busy"), "AGENT");
     return false;
   }
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
   const onboard = resolveProjectOnboardingState(wb.SNAP);
   const picked = (selectedSources ?? []).filter(Boolean);
   const scopeKind: ScanPlanScopeKind =
@@ -814,7 +790,6 @@ export async function runBatchSourceExtractionViaAgent(opts?: {
   if (!wb.SNAP) return;
   expandRightDrawer({ view: "agent" });
   syncAgentProjectScope();
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   const picked = (opts?.sourcePaths ?? []).map((p) => p.trim()).filter(Boolean);
   if (picked.length === 0) return;
@@ -853,7 +828,6 @@ export async function runOnboardingExecuteConfirmed(): Promise<boolean> {
     showToast(t("agent.busy"), "AGENT");
     return false;
   }
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
   const prompt = buildColdStartExecutePrompt(wb.currentLang);
   pushAgentMessage({
     role: "user",
@@ -883,7 +857,6 @@ export async function runModeKickoffInterview(): Promise<boolean> {
     showToast(t("agent.busy"), "AGENT");
     return false;
   }
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
   const onboard = resolveProjectOnboardingState(wb.SNAP);
   const prompt = buildModeKickoffInterviewPrompt(
     onboard.projectName,
@@ -931,7 +904,6 @@ export async function runAgentQuickSkill(skillId: string, userRequest?: string) 
     showToast(t("agent.busy"), "AGENT");
     return;
   }
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   if (skillId === "mode_design") {
     const activeProj = wb.SNAP.projects.find((p) => p.project_id === wb.SNAP?.active_project_id);
@@ -1133,12 +1105,17 @@ export function detectExternalAgentMutationAndFollow() {
   if (latest.mutation_id === wb.lastKnownMutationId) return;
   wb.lastKnownMutationId = latest.mutation_id;
 
-  if (!latest.source_channel.startsWith("mcp:")) return;
-  if (!(isAgentPanelVisible() && wb.agentSubView === "activity")) {
+  const channel = latest.source_channel;
+  const isExternalMcp =
+    channel === "mcp" || channel.startsWith("mcp:") || channel.startsWith("mcp-");
+  if (!isExternalMcp) return;
+  const viewingMutations =
+    wb.activeSidebarTab === "mutations" && (wb.sidebarPinnedOpen || wb.sidebarHoverOpen);
+  if (!viewingMutations) {
     wb.agentUnreadActivity++;
-    syncAgentUnreadBadge();
+    syncMutationsUnreadBadge();
   }
-  showToast(latest.summary, latest.source_channel.replace(/^mcp:/, "").toUpperCase());
+  showToast(latest.summary, channel.replace(/^mcp[:\-]?/, "").toUpperCase() || "MCP");
   if (wb.autoFollowExternalAgent) {
     const branchMatch = latest.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
     const nodeMatch = latest.summary.match(/#([a-z0-9_-]+)/i);

@@ -14,7 +14,7 @@ function mountAgentStageDom(byokReady = true) {
     <div id="ks-sidebar"><button id="sidebar-btn" type="button">Sidebar</button></div>
     <div id="ks-graph-pane"><canvas id="bitemporal-graph-canvas"></canvas></div>
     <section id="ks-editor-pane">
-      <div id="agent-panel-view" data-agent-subview="chat" data-byok-ready="${byokReady ? "true" : "false"}">
+      <div id="agent-panel-view" data-byok-ready="${byokReady ? "true" : "false"}">
         <div id="agent-chat-feed">
           <div class="ap-body"><p id="agent-reply-para">Hello</p></div>
           <button id="agent-action-btn" type="button">Action</button>
@@ -154,28 +154,4 @@ test("Enter keeps native button activation, while / skips when BYOK is unconfigu
   document.body.dispatchEvent(evOff);
   expect(evOff.defaultPrevented).toBe(false);
   expect(document.activeElement).not.toBe(inputOff);
-
-  // When Activity subview is active, Enter and / never focus the hidden composer
-  mountAgentStageDom(true);
-  wb.activeStageMode = "preview";
-  document.getElementById("agent-panel-view")!.setAttribute("data-agent-subview", "activity");
-  const inputAct = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
-  const enterAct = new KeyboardEvent("keydown", {
-    key: "Enter",
-    bubbles: true,
-    cancelable: true,
-  });
-  document.body.dispatchEvent(enterAct);
-  expect(enterAct.defaultPrevented).toBe(false);
-  expect(document.activeElement).not.toBe(inputAct);
-
-  const slashAct = new KeyboardEvent("keydown", {
-    key: "/",
-    code: "Slash",
-    bubbles: true,
-    cancelable: true,
-  });
-  document.body.dispatchEvent(slashAct);
-  expect(slashAct.defaultPrevented).toBe(false);
-  expect(document.activeElement).not.toBe(inputAct);
 });

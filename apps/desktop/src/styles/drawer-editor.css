@@ -1614,88 +1614,6 @@
     color: var(--text-primary);
     border-color: transparent;
   }
-  .ap-subview-seg {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    background: transparent;
-    border: none;
-    border-radius: 0;
-    padding: 0;
-    gap: 2px;
-    margin-right: 0;
-  }
-  .ap-subview-slider {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: var(--subview-slider-w, calc(50% - 1px));
-    transform: translate3d(var(--subview-slider-x, 0px), 0, 0);
-    border-radius: 5px;
-    background: #181820;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    box-sizing: border-box;
-    transition:
-      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-    pointer-events: none;
-    z-index: 0;
-  }
-  .ap-subview-seg[data-active-subview="activity"] .ap-subview-slider {
-    transform: translate3d(var(--subview-slider-x, calc(100% + 2px)), 0, 0);
-  }
-  .ap-subview-seg > button {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    height: 26px;
-    padding: 0 9px;
-    box-sizing: border-box;
-    border-radius: 5px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: var(--font-sans);
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    line-height: 1;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background 0.16s ease, color 0.16s ease;
-  }
-  .ap-subview-seg > button:hover:not(.active) {
-    background: var(--bg-hover);
-    color: var(--text-secondary);
-  }
-  .ap-subview-seg > button.active {
-    background: transparent;
-    border-color: transparent;
-    color: var(--text-primary);
-    font-weight: 600;
-  }
-  .ap-unread {
-    display: none;
-    align-items: center;
-    justify-content: center;
-    min-width: 15px;
-    height: 15px;
-    padding: 0 4.5px;
-    border-radius: 4px;
-    background: #141413;
-    border: 1px solid #262522;
-    color: #34d399;
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 1;
-  }
-  .ap-unread.visible {
-    display: inline-flex;
-  }
 
   /* Silky GPU-accelerated Crossfade & Spring Slide between 文档 and 助理 (Zero DOM reflow!) */
   .drawer-view {
@@ -1787,11 +1705,6 @@
     width: 100%;
     max-width: none;
     padding: 18px 28px 22px 28px;
-  }
-  .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-activity {
-    width: 100%;
-    max-width: none;
-    padding: 24px 32px 32px;
   }
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-composer {
     width: 100%;

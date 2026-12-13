@@ -12,7 +12,6 @@ import {
 import { prefillAgentComposer } from "./agent/agentComposer.ts";
 import { isAgentByokExplicitlyDisabled } from "./agent/agentContext.ts";
 import { piAgentRuntime } from "./agent/agentRuntime.ts";
-import { setAgentSubView } from "./agent/agentSkills.ts";
 import type { RightPanelView } from "./agent/agentTypes.ts";
 import { revealOnCanvas } from "./canvasView/reveal.ts";
 import { handleCanvasViewUnregistered, syncCanvasViewsWithHost } from "./canvasView/viewHost.ts";
@@ -316,7 +315,6 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     },
     openAgentWithPrompt: (prompt) => {
       expandRightDrawer({ view: "agent" });
-      setAgentSubView("chat");
       if (isAgentByokExplicitlyDisabled()) {
         showToast(t("agent.requiresByokToast"), "AGENT");
         return;

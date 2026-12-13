@@ -37,7 +37,6 @@ import {
   answerAgentQuestion,
   executeSemanticWeaveToMarkdown,
   runAgentQuickSkill,
-  setAgentSubView,
 } from "./agentSkills.ts";
 import { setAgentComposerPopoverView } from "./agentStore.ts";
 import {
@@ -487,7 +486,6 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
     showToast(t("agent.busy"), "AGENT");
     return;
   }
-  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   const pushUserBubble = () => {
     pushAgentMessage({

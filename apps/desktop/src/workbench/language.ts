@@ -10,7 +10,6 @@ import { wb } from "./core/state.ts";
 import type { LangCode } from "./core/types.ts";
 import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
 import {
-  syncAgentSubviewSlider,
   syncDrawerViewSegSlider,
   syncRightDrawerToggleBtn,
 } from "./drawer/rightDrawer.ts";
@@ -88,7 +87,6 @@ export function applyLanguage(lang: LangCode) {
   renderSettingsPluginsManager();
   refreshAllCustomSelects();
   syncDrawerViewSegSlider(false);
-  syncAgentSubviewSlider();
   syncBottomDockTabSlider(false);
   hooks.renderFirstRunOnboardingUi();
   hooks.syncCanvasViewState();

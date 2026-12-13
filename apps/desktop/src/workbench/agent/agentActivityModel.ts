@@ -29,7 +29,7 @@ export function classifyActivitySource(sourceChannel: string): {
 } {
   const raw = (sourceChannel || "").trim();
   const lower = raw.toLowerCase();
-  if (lower.startsWith("mcp:")) {
+  if (lower.startsWith("mcp:") || lower.startsWith("mcp-")) {
     return { kind: "external", clientName: raw.slice(4).trim() || "MCP" };
   }
   if (lower === "mcp") {

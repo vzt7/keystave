@@ -6,7 +6,6 @@ import { isReactOwned } from "../core/islands.ts";
 import { wb } from "../core/state.ts";
 import {
   expandRightDrawer,
-  syncAgentSubviewSlider,
   syncDrawerViewSegSlider,
 } from "../drawer/rightDrawer.ts";
 import {
@@ -31,7 +30,6 @@ import {
   toggleAgentConversationMenu,
 } from "./agentConversations.ts";
 import {
-  onAgentActivityClick,
   onAgentContextBarClick,
   onAgentFeedClick,
   onAgentFeedHover,
@@ -40,7 +38,6 @@ import {
 } from "./agentFeedActions.ts";
 import {
   isActiveAgentSessionBusy,
-  renderAgentActivity,
   renderAgentIntentHint,
   renderAgentPanel,
 } from "./agentRender.ts";
@@ -51,9 +48,7 @@ import {
   closeAgentQuickConfirmPopover,
   isAgentQuickConfirmPopoverOpen,
   refreshAgentEnvironmentProbe,
-  setAgentSubView,
 } from "./agentSkills.ts";
-import type { AgentPanelSubView } from "./agentTypes.ts";
 import { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath } from "../tray/trayModel.ts";
 
 export { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath };
@@ -113,22 +108,6 @@ export function initAgentPanelInteractions() {
       });
     });
   }
-  document.querySelectorAll<HTMLElement>("[data-agent-subview-btn]").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      setAgentSubView((btn.dataset.agentSubviewBtn as AgentPanelSubView) || "chat");
-    });
-  });
-  const subviewSegEl = document.getElementById("agent-subview-seg");
-  if (subviewSegEl) {
-    if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(() => syncAgentSubviewSlider());
-      ro.observe(subviewSegEl);
-    }
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => syncAgentSubviewSlider());
-    }
-  }
 
   // Dual-Track Launchpad (`#agent-byok-hijack-view`) is React-owned (`AgentLaunchpadIsland.tsx`);
   // only kick off the host environment probe here.
@@ -140,7 +119,6 @@ export function initAgentPanelInteractions() {
   document.getElementById("agent-conv-new-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     if (!startAgentConversation()) return;
-    setAgentSubView("chat");
     renderAgentPanel();
     if (wb.SNAP?.byok?.byok_configured) {
       getAgentComposerInput()?.focus();
@@ -176,11 +154,6 @@ export function initAgentPanelInteractions() {
       { passive: true },
     );
   }
-  const activityEl = document.getElementById("agent-activity-view");
-  if (activityEl && !isReactOwned(activityEl)) {
-    activityEl.addEventListener("click", (ev) => void onAgentActivityClick(ev));
-  }
-
   const input = getAgentComposerInput();
   if (input) {
     input.addEventListener("input", () => onAgentComposerInput());

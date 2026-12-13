@@ -1,4 +1,4 @@
-// Agent feed, context bar and activity click/input handlers.
+// Agent feed and context bar click/input handlers.
 import { revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateCanvasView, listAvailableCanvasViewsForAgent } from "../canvasView/viewHost.ts";
 import {
@@ -11,15 +11,11 @@ import {
 import { hooks } from "../core/hooks.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc, callIpcResult } from "../core/ipc.ts";
-import {
-  requestClearMutationLogWithConfirm,
-  requestUndoMutationWithConfirm,
-} from "../core/modals.ts";
+import { requestUndoMutationWithConfirm } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
-import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
 import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
 import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
 import { prefillAgentComposer } from "./agentComposer.ts";
@@ -35,7 +31,6 @@ import {
   isActiveAgentSessionBusy,
   renderAgentChatFeed,
   renderAgentContextBar,
-  syncAgentUnreadBadge,
   toggleAgentContextExpanded,
 } from "./agentRender.ts";
 import {
@@ -44,7 +39,6 @@ import {
 } from "./agentOnboardingModel.ts";
 import {
   closeAgentQuickConfirmPopover,
-  copyExternalMcpOnboardPrompt,
   executeDistillPrincipleWrite,
   executeWhatIfBranch,
   focusNodeFromAgent,
@@ -53,7 +47,6 @@ import {
   runModeKickoffInterview,
   runOnboardingExecuteConfirmed,
   runOnboardingScanPlan,
-  setAgentSubView,
 } from "./agentSkills.ts";
 import {
   type AgentActionChip,
@@ -481,16 +474,16 @@ async function executeAgentActionChip(
   }
 }
 
-export async function discussAgentActivityMutation(mutationId: string): Promise<void> {
+export async function discussMutationWithAgent(mutationId: string): Promise<void> {
   if (!wb.SNAP) return;
   const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === mutationId);
   if (!m) return;
   if (isAgentByokExplicitlyDisabled()) {
     showToast(t("agent.requiresByokToast"), "AGENT");
-    setAgentSubView("chat");
+    expandRightDrawer({ view: "agent" });
     return;
   }
-  setAgentSubView("chat");
+  expandRightDrawer({ view: "agent" });
   const nodeMatch = m.summary.match(/#([a-z0-9_-]+)/i);
   if (nodeMatch) {
     const nodeId = nodeMatch[1];
@@ -513,64 +506,4 @@ export async function discussAgentActivityMutation(mutationId: string): Promise<
       ? `解释这次写入的影响：${m.summary}`
       : `Explain the impact of this write: ${m.summary}`;
   prefillAgentComposer(prompt, { intentOverride: "ask" });
-}
-
-export function undoAgentActivityMutation(mutationId: string): void {
-  requestUndoMutationWithConfirm({
-    mutationId,
-    onConfirm: async () => {
-      if (mutationId && mutationId === wb.activeDiffMutationId) {
-        closeMutationDiffInDrawer();
-      }
-      await callIpc("undo_last_mutation", { mutation_id: mutationId });
-      renderWhatIfBottomDock(true);
-      showToast(t("agent.undone"), "UNDO");
-    },
-  });
-}
-
-export function clearAgentActivityMutations(): void {
-  const count = wb.SNAP?.overview?.recent_mutations?.length ?? 0;
-  requestClearMutationLogWithConfirm({
-    count,
-    onConfirm: async () => {
-      closeMutationDiffInDrawer();
-      await callIpc("clear_mutation_log", {});
-      wb.agentUnreadActivity = 0;
-      syncAgentUnreadBadge();
-      renderWhatIfBottomDock(true);
-      showToast(t("agent.activityClearedToast"), "CLEAR");
-    },
-  });
-}
-
-export async function onAgentActivityClick(ev: MouseEvent) {
-  const target = ev.target as HTMLElement;
-  if (target.closest("[data-act-copy-onboard]")) {
-    await copyExternalMcpOnboardPrompt();
-    return;
-  }
-  if (target.closest("[data-act-clear]")) {
-    clearAgentActivityMutations();
-    return;
-  }
-  const focusBtn = target.closest<HTMLElement>("[data-act-focus]");
-  if (focusBtn) {
-    focusNodeFromAgent(focusBtn.dataset.actFocus ?? "");
-    return;
-  }
-  const diffBtn = target.closest<HTMLElement>("[data-act-diff]");
-  if (diffBtn?.dataset.actDiff) {
-    await openMutationDiffInDrawer(diffBtn.dataset.actDiff);
-    return;
-  }
-  const discussBtn = target.closest<HTMLElement>("[data-act-discuss]");
-  if (discussBtn?.dataset.actDiscuss) {
-    await discussAgentActivityMutation(discussBtn.dataset.actDiscuss);
-    return;
-  }
-  const undoBtn = target.closest<HTMLElement>("[data-act-undo]");
-  if (undoBtn?.dataset.actUndo) {
-    undoAgentActivityMutation(undoBtn.dataset.actUndo);
-  }
 }

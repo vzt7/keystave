@@ -1,5 +1,5 @@
 // Agent panel conversations controller: start, switch, search, and 2-click delete.
-// Menu markup (`#agent-conversation-menu`) lives in `workbench/ui/AgentActivityAndMenuIsland.tsx`.
+// Menu markup (`#agent-conversation-menu`) lives in `workbench/ui/AgentMenusIsland.tsx`.
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";

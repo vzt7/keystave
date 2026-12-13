@@ -14,12 +14,7 @@ function mountAgentDrawerDom(byokReady: boolean) {
         <button type="button" data-right-view-btn="agent"></button>
         <button type="button" data-right-view-btn="doc" class="active"></button>
       </div>
-      <div id="agent-subview-seg" data-active-subview="activity">
-        <span class="ap-subview-slider"></span>
-        <button type="button" data-agent-subview-btn="chat"></button>
-        <button type="button" data-agent-subview-btn="activity" class="active"></button>
-      </div>
-      <div id="agent-panel-view" data-agent-subview="activity" data-byok-ready="${byokReady ? "true" : "false"}">
+      <div id="agent-panel-view" data-byok-ready="${byokReady ? "true" : "false"}">
         <div class="ap-composer">
           <div class="ap-popover" id="agent-composer-popover"></div>
           <div class="ap-composer-box">
@@ -35,7 +30,6 @@ let prevPluginHost = wb.pluginHost;
 let prevSnap = wb.SNAP;
 let prevStageMode = wb.activeStageMode;
 let prevRightPanelView = wb.rightPanelView;
-let prevAgentSubView = wb.agentSubView;
 let prevCanvasDrawerState = wb.canvasDrawerState;
 let prevDrawerState = wb.rightDrawerState;
 let prevRenderAgentPanel = hooks.renderAgentPanel;
@@ -45,7 +39,6 @@ beforeEach(() => {
   prevSnap = wb.SNAP;
   prevStageMode = wb.activeStageMode;
   prevRightPanelView = wb.rightPanelView;
-  prevAgentSubView = wb.agentSubView;
   prevCanvasDrawerState = wb.canvasDrawerState;
   prevDrawerState = { ...wb.rightDrawerState };
   prevRenderAgentPanel = hooks.renderAgentPanel;
@@ -53,7 +46,6 @@ beforeEach(() => {
   wb.pluginHost = null;
   wb.activeStageMode = "canvas";
   wb.rightPanelView = "doc";
-  wb.agentSubView = "activity";
   wb.canvasDrawerState = "closed";
   wb.rightDrawerState = {
     stageMode: "canvas",
@@ -71,7 +63,6 @@ afterEach(() => {
   wb.SNAP = prevSnap;
   wb.activeStageMode = prevStageMode;
   wb.rightPanelView = prevRightPanelView;
-  wb.agentSubView = prevAgentSubView;
   wb.canvasDrawerState = prevCanvasDrawerState;
   wb.rightDrawerState = prevDrawerState;
   hooks.renderAgentPanel = prevRenderAgentPanel;
@@ -138,13 +129,10 @@ test("bootstrap openAgentWithPrompt expands drawer once, switches activity->chat
   expect(host.executeCommand("ext.test-open-agent.run")).toBe(true);
 
   const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
-  const panel = document.getElementById("agent-panel-view")!;
   const box = input.closest(".ap-composer-box")!;
 
   expect(wb.rightPanelView).toBe("agent");
   expect(wb.rightDrawerState.isOpen).toBe(true);
-  expect(wb.agentSubView).toBe("chat");
-  expect(panel.getAttribute("data-agent-subview")).toBe("chat");
   expect(renderAgentSpy).toHaveBeenCalledTimes(1);
   expect(input.value).toBe("/risk #node-1");
   expect(document.activeElement).toBe(input);
@@ -187,12 +175,9 @@ test("bootstrap openAgentWithPrompt opens chat launchpad and toasts without muta
     expect(host.executeCommand("ext.test-open-agent-byok-off.run")).toBe(true);
 
     const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
-    const panel = document.getElementById("agent-panel-view")!;
 
     expect(wb.rightPanelView).toBe("agent");
     expect(wb.rightDrawerState.isOpen).toBe(true);
-    expect(wb.agentSubView).toBe("chat");
-    expect(panel.getAttribute("data-agent-subview")).toBe("chat");
     expect(input.value).toBe("");
     expect(toastAddSpy).toHaveBeenCalledTimes(1);
   } finally {

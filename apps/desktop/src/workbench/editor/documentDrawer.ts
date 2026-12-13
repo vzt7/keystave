@@ -40,6 +40,7 @@ const DRAWER_OUTSIDE_MOUSEDOWN_EXEMPT = [
   "#ks-tree-context-menu",
   "#ks-empty-workspace-overlay",
   "#ks-first-run-onboarding",
+  "#sidebar-panel-mutations .mut-filter-bar",
   "#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)",
   ".ks-plugin-list-card",
   "#aeon-scrubber-dock",

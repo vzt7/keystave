@@ -16,6 +16,10 @@ test("classifyActivitySource separates external MCP, built-in assistant, and loc
     kind: "external",
     clientName: "claude-code",
   });
+  assert.deepEqual(classifyActivitySource("mcp-cc"), {
+    kind: "external",
+    clientName: "cc",
+  });
   assert.deepEqual(classifyActivitySource("mcp:"), {
     kind: "external",
     clientName: "MCP",

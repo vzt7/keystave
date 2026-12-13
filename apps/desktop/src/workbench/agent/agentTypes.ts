@@ -10,10 +10,9 @@ import { Icons } from "../../icons.ts";
 // - Slash commands replace the old skill buttons; context chips (auto-following canvas selection) replace
 //   the old context sidebar and map 1:1 to `keystave_recall` parameters.
 // - Agent messages = collapsible tool trace + linked body + result card + ≤2 follow-ups.
-// - External MCP writes go to the "Activity" sub-view (never interrupt the chat); MCP config lives in Settings.
+// - External MCP write history lives in Left Sidebar History (`SidebarMutationsIsland.tsx`); MCP config lives in Settings.
 
 export type RightPanelView = "doc" | "agent" | (string & {});
-export type AgentPanelSubView = "chat" | "activity";
 export type AgentIntent = "ask" | "weave";
 
 export interface AgentActionChip {

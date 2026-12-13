@@ -366,29 +366,6 @@ export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
   }
 }
 
-export function syncAgentSubviewSlider() {
-  if (typeof document === "undefined") return;
-  const segEl =
-    document.getElementById("agent-subview-seg") ??
-    document.querySelector<HTMLElement>(".ap-subview-seg");
-  if (!segEl) return;
-  const buttons = Array.from(segEl.querySelectorAll<HTMLElement>("button[data-agent-subview-btn]"));
-  if (buttons.length === 0) return;
-  let activeIdx = buttons.findIndex((b) => b.classList.contains("active"));
-  if (activeIdx < 0) activeIdx = 0;
-  const style = computeDrawerSegSliderStyle(
-    activeIdx,
-    buttons.map((b) => ({
-      offsetLeft: b.offsetLeft,
-      offsetWidth: b.offsetWidth,
-    })),
-  );
-  if (style && style.widthPx > 0) {
-    segEl.style.setProperty("--subview-slider-w", `${style.widthPx}px`);
-    segEl.style.setProperty("--subview-slider-x", `${style.translateXPx}px`);
-  }
-}
-
 export function setRightPanelView(view: RightPanelView) {
   const prevView = wb.rightPanelView;
   wb.rightPanelView = view;
@@ -417,9 +394,6 @@ export function setRightPanelView(view: RightPanelView) {
     // changed while hidden; clearing it here rebuilt the feed and jumped it to the bottom.
     wb.agentContextSignature = "";
     hooks.renderAgentPanel();
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => syncAgentSubviewSlider());
-    }
   } else if (view === "doc") {
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => wb.editorView?.requestMeasure());

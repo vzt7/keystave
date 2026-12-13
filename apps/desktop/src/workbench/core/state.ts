@@ -15,7 +15,6 @@ import type {
   AgentChatMessage,
   AgentContextItem,
   AgentIntent,
-  AgentPanelSubView,
   AgentPopoverItem,
   RightPanelView,
 } from "../agent/agentTypes.ts";
@@ -306,7 +305,6 @@ export class WorkbenchState {
   actionConfirmPendingCallback: (() => void | Promise<void>) | null = null;
 
   rightPanelView: RightPanelView = "agent";
-  agentSubView: AgentPanelSubView = "chat";
   agentEnvProbe: AgentEnvironmentProbe | null = null;
   agentEnvProbeProjectRoot: string | null = null;
   selectedOnboardingSources = new Set<string>();
@@ -319,7 +317,6 @@ export class WorkbenchState {
   agentFeedVersion = 0;
   agentFeedSignature = "";
   agentContextSignature = "";
-  agentActivitySignature = "";
   agentUnreadActivity = 0;
   agentPopoverItems: AgentPopoverItem[] = [];
   autoFollowExternalAgent = true;

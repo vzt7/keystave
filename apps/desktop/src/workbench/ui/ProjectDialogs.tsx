@@ -9,7 +9,6 @@ import {
 } from "#components/ui/dialog";
 import { Input } from "#components/ui/input";
 import { Textarea } from "#components/ui/textarea";
-import { setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
@@ -267,7 +266,6 @@ export function CreateProjectDialog() {
         dialogStore.getState().closeCreateProject();
         setRightPanelView("agent");
         setStageMode("preview");
-        setAgentSubView("chat");
         showToast(inspection.suggested_name, "PROJECT");
         return;
       }
@@ -294,7 +292,6 @@ export function CreateProjectDialog() {
       wb.showAllWhatIfBranches = false;
       setRightPanelView("agent");
       setStageMode("preview");
-      setAgentSubView("chat");
       showToast(resolvedName, "NEW PROJECT");
     } finally {
       setSubmitting(false);

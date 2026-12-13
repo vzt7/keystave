@@ -273,7 +273,9 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
     html.indexOf('data-right-view-btn="agent"') < html.indexOf('data-right-view-btn="doc"'),
     "Drawer tabs must be ordered: 助理 | 文档",
   );
-  assert.ok(html.includes('class="ap-subview-slider"'));
+  assert.equal(html.includes('id="agent-subview-seg"'), false);
+  assert.equal(html.includes('id="agent-activity-view"'), false);
+  assert.ok(html.includes('id="ribbon-mutations-unread-dot"'));
   const agentLaunchpadMarkup = readFileSync(
     new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
     "utf8",
@@ -1075,7 +1077,7 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
   // 1. Unconfigured BYOK keeps Built-in Agent dimmed (`data-byok-ready="false"`) and shows hijack view
   assert.equal(isByokReady({ byok_configured: false, effective_config: { enabled: false } }), false);
   assert.equal(isByokReady({ effective_config: { enabled: false } }), false);
-  assert.ok(INDEX_HTML.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
+  assert.ok(INDEX_HTML.includes('id="agent-panel-view" data-byok-ready="false"'));
   assert.ok(INDEX_HTML.includes('id="agent-byok-hijack-view"'));
   const launchpadMarkupForHijack = readFileSync(
     new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
@@ -8645,18 +8647,12 @@ test("External-agent onboarding is MCP-only without AGENTS.md/CLAUDE.md rules in
     new URL("./workbench/ui/AgentLaunchpadIsland.tsx", import.meta.url),
     "utf8",
   );
-  const activityMarkup = readFileSync(
-    new URL("./workbench/ui/AgentActivityAndMenuIsland.tsx", import.meta.url),
-    "utf8",
-  );
   assert.equal(INDEX_HTML.includes('data-tool-tab="rules"'), false);
   assert.equal(launchpadMarkup.includes('kind: "rules"'), false);
   assert.equal(launchpadMarkup.includes("data-write-project-rules"), false);
   assert.equal(launchpadMarkup.includes("AGENTS.md"), false);
   assert.equal(launchpadMarkup.includes("CLAUDE.md"), false);
   assert.equal(settingsMcpMarkup.includes('kind: "rules"'), false);
-  assert.equal(activityMarkup.includes("data-act-write-rules"), false);
-  assert.equal(activityMarkup.includes("AGENTS.md"), false);
   assert.ok(launchpadMarkup.includes("data-copy-mcp={tab.kind}"));
   assert.ok(settingsMcpMarkup.includes("data-copy-mcp={row.kind}"));
 });
@@ -9312,11 +9308,11 @@ test("agent conversation bar and menu: one switcher, one new button, a body-leve
   assert.doesNotMatch(bar, /data-i18n="[^"]*"[^>]*id="agent-conversation-title"|id="agent-conversation-title"[^>]*data-i18n=/, "the title is rendered, not translated over");
 
   // The drawer translates its views, so a fixed menu inside it would be misplaced:
-  // `#agent-conversation-menu` portals into `#ks-react-portal` after `</main>` via `AgentActivityAndMenuIsland.tsx` (PIT-02).
+  // `#agent-conversation-menu` portals into `#ks-react-portal` after `</main>` via `AgentMenusIsland.tsx` (PIT-02).
   assert.equal(INDEX_HTML.includes('id="agent-conversation-menu"'), false);
   assert.ok(INDEX_HTML.indexOf('id="ks-react-portal"') > INDEX_HTML.indexOf("</main>"), "the portal sits outside the drawer");
   const agentMenuMarkup = readFileSync(
-    new URL("./workbench/ui/AgentActivityAndMenuIsland.tsx", import.meta.url),
+    new URL("./workbench/ui/AgentMenusIsland.tsx", import.meta.url),
     "utf8",
   );
   assert.ok(agentMenuMarkup.includes('id="agent-conversation-menu"'));
@@ -9324,7 +9320,7 @@ test("agent conversation bar and menu: one switcher, one new button, a body-leve
   assert.match(WORKBENCH_CSS, /\.ap-conv-search:focus-within \{[^}]*border-color:/);
   assert.match(WORKBENCH_CSS, /\.ap-conv-dot \{[^}]*width: 5px;[^}]*height: 5px;/);
   assert.doesNotMatch(WORKBENCH_CSS, /\.ap-conv-[a-z-]+[^{]*\{[^}]*border-left:/, "no left-edge highlight on conversation rows");
-  assert.match(WORKBENCH_CSS, /#agent-panel-view\[data-byok-ready="false"\]\[data-agent-subview="chat"\] > \.ap-conv-bar,/);
+  assert.match(WORKBENCH_CSS, /#agent-panel-view\[data-byok-ready="false"\] > \.ap-conv-bar,/);
 
   for (const key of [
     "agent.conversations",
@@ -13825,13 +13821,10 @@ test("Topbar and right-drawer header tabs keep breathing room and avoid double-b
   assert.match(topbarCss, /\.stage-seg-slider\s*\{[^}]*background:\s*#181820;[^}]*border:\s*none;/);
   assert.match(topbarCss, /\.stage-seg-btn\s*\{[^}]*height:\s*22px;[^}]*line-height:\s*1;/);
 
-  // Right drawer header tabs (#drawer-view-seg & #agent-subview-seg): frameless 26px strip tabs matching .pane-tab-bar
+  // Right drawer header tabs (#drawer-view-seg): frameless 26px strip tabs matching .pane-tab-bar
   assert.match(drawerEditorCss, /\.drawer-view-seg\s*\{[^}]*background:\s*transparent;[^}]*border:\s*none;[^}]*padding:\s*0;/);
   assert.match(drawerEditorCss, /\.drawer-seg-slider\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*background:\s*#181820;/);
   assert.match(drawerEditorCss, /\.drawer-seg-btn\s*\{[^}]*height:\s*26px;[^}]*line-height:\s*1;/);
-  assert.match(drawerEditorCss, /\.ap-subview-seg\s*\{[^}]*background:\s*transparent;[^}]*border:\s*none;[^}]*padding:\s*0;/);
-  assert.match(drawerEditorCss, /\.ap-subview-slider\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*background:\s*#181820;/);
-  assert.match(drawerEditorCss, /\.ap-subview-seg\s*>\s*button\s*\{[^}]*height:\s*26px;[^}]*line-height:\s*1;/);
 });
 
 test("Unified cool Editorial Obsidian floating popovers and neutral sidebar triggers (PIT-49)", () => {
@@ -14051,72 +14044,36 @@ test("Single-line ellipsis chips expose instant obsidian tooltips while multi-li
   }
 });
 
-test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules, and localizes new keys", async () => {
+test("Sidebar Mutations merges Activity features cleanly, obeys Editorial Obsidian CSS rules, and removes Agent Activity subview", async () => {
   const { I18N } = await import("./browserEntry.ts");
   const agentCss = readFileSync(new URL("./styles/agent.css", import.meta.url), "utf8");
+  const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
 
-  assert.match(
-    WORKBENCH_CSS,
-    /#agent-panel-view\[data-agent-subview="activity"\]\s*>\s*\.ap-composer\s*\{\s*display:\s*none;/,
-    "Activity subview hides the chat composer box",
-  );
+  assert.doesNotMatch(agentCss, /\.ap-activity\b|data-agent-subview/, "Agent Activity CSS is removed");
 
-  const activityStart = agentCss.indexOf("/* ── Activity Subview (#agent-activity-view) ── */");
-  const activityEnd = agentCss.indexOf("/* ── Composer & Slash / Mention Popover (.ap-composer) ── */");
-  assert.ok(activityStart >= 0 && activityEnd > activityStart);
-  const activityCssSlice = agentCss.slice(activityStart, activityEnd);
-  assert.doesNotMatch(activityCssSlice, /border-left\s*:/i, "Activity CSS uses zero left-border highlights");
-  assert.doesNotMatch(activityCssSlice, /99px|999px/, "Activity CSS avoids stadium pills");
-  assert.match(
-    activityCssSlice,
-    /\.ap-activity-list\s*\{[^}]*gap:\s*0;/,
-    "Activity list has zero row gap so hover borders never expose a seam slit",
-  );
-  assert.match(
-    activityCssSlice,
-    /\.ap-activity-item:hover::after,\s*\.ap-activity-item:has\(\+\s*\.ap-activity-item:hover\)::after\s*\{\s*opacity:\s*0;/,
-    "Hovering an activity item hides both its own bottom divider and the preceding sibling divider",
-  );
-  assert.match(
-    activityCssSlice,
-    /\.ap-activity-head\s*\{[^}]*border-bottom:\s*1px\s+solid\s+var\(--border-hairline\);/,
-    "Activity header uses a single hairline bottom divider without a boxed strip",
-  );
+  const mutStart = sidebarCss.indexOf("/* ── Mutation Log Panel inside Left Sidebar (`data-tab-panel=\"mutations\"`) ── */");
+  const mutEnd = sidebarCss.indexOf("/* Left Sidebar Bottom Settings Trigger Button");
+  assert.ok(mutStart >= 0 && mutEnd > mutStart);
+  const mutCssSlice = sidebarCss.slice(mutStart, mutEnd);
+  assert.doesNotMatch(mutCssSlice, /border-left\s*:/i, "Sidebar mutations CSS uses zero left-border highlights");
+  assert.doesNotMatch(mutCssSlice, /99px|999px/, "Sidebar mutations CSS avoids stadium pills");
   assert.doesNotMatch(
-    activityCssSlice,
-    /\.ap-activity-mcp-link\b|\.ap-activity-pill\b|\.ap-activity-onboard-bar\b/,
-    "Activity CSS omits removed MCP status and metadata pill bars",
-  );
-  assert.doesNotMatch(
-    agentCss,
-    /\.ap-follow-toggle\b/,
-    "Agent CSS removes the deprecated Activity auto-follow toggle styles",
-  );
-  assert.doesNotMatch(
-    activityCssSlice,
-    /\.ap-activity-item\.is-builtin\b/,
-    "Built-in assistant source tag keeps monochrome neutral styling without chromatic accents",
-  );
-  assert.doesNotMatch(
-    activityCssSlice,
-    /\.ap-activity-item\[data-mut-op=/,
-    "Activity leading operation icons stay uniformly monochrome",
+    mutCssSlice,
+    /\.mutation-card\[data-mut-op=/,
+    "Sidebar mutations operation icons stay uniformly monochrome",
   );
 
   for (const key of [
-    "agent.activityEmptyTitle",
+    "sidebar.mutFilterLocal",
+    "sidebar.mutationsEmpty",
     "agent.activityFilterAll",
-    "agent.activityFilterExternal",
-    "agent.activityFilterLocal",
     "agent.activityFilterEmpty",
     "agent.activityShowAll",
-    "agent.activityDiff",
-    "agent.activityMcpSettings",
-    "agent.activityGoChat",
-    "agent.activityCopied",
+    "agent.activityFocus",
+    "agent.activityDiscuss",
     "agent.activityClear",
     "agent.activityClearedToast",
-    "agent.sourceBuiltin",
+    "agent.undone",
     "confirm.clearMutationsTitle",
     "confirm.clearMutationsDesc",
     "confirm.clearMutationsBadge",

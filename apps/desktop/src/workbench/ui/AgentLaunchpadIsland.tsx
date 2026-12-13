@@ -14,8 +14,8 @@ import {
   confirmAgentQuickConfirmPopover,
   copyExternalMcpOnboardPrompt,
   requestEnableLocalModelWithPopover,
-  setAgentSubView,
 } from "../agent/agentSkills.ts";
+import { openMutationsSidebarPanel } from "../sidebar/leftSidebar.ts";
 import { agentStore } from "../agent/agentStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
@@ -633,7 +633,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       id="agent-open-activity-btn"
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        setAgentSubView("activity");
+                        openMutationsSidebarPanel();
                       }}
                     >
                       <span>{t("agent.openActivityConsole")}</span>

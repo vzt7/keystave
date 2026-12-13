@@ -190,7 +190,6 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
   ],
   agent: [
     "rightPanelView",
-    "agentSubView",
     "agentEnvProbe",
     "agentEnvProbeProjectRoot",
     "selectedOnboardingSources",
@@ -203,7 +202,6 @@ export const WORKBENCH_STATE_DOMAIN_KEYS = {
     "agentFeedVersion",
     "agentFeedSignature",
     "agentContextSignature",
-    "agentActivitySignature",
     "agentUnreadActivity",
     "agentPopoverItems",
     "autoFollowExternalAgent",

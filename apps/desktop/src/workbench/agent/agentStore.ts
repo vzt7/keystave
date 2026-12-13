@@ -1,4 +1,4 @@
-// Leaf store for AI Assistant React islands (`AgentLaunchpadIsland`, `AgentActivityAndMenuIsland`, `AgentComposerChromeIsland`).
+// Leaf store for AI Assistant React islands (`AgentLaunchpadIsland`, `AgentMenusIsland`, `AgentComposerChromeIsland`).
 // Pure `.ts` so legacy agent modules and `node --test` can import it without touching `.tsx`.
 import { createStore } from "zustand/vanilla";
 import type { ConversationMenuItem } from "./agentConversationModel.ts";
@@ -46,7 +46,6 @@ export interface AgentComposerPopoverView {
 export interface AgentStoreState {
   launchpadRev: number;
   agentQuickConfirm: AgentQuickConfirmView;
-  activityRev: number;
   conversationMenu: AgentConversationMenuView;
   modelSwitcherOpen: boolean;
   modelSwitcherRev: number;
@@ -96,7 +95,6 @@ const initialComposerPopover: AgentComposerPopoverView = {
 const initialState: AgentStoreState = {
   launchpadRev: 0,
   agentQuickConfirm: { ...initialAgentQuickConfirm },
-  activityRev: 0,
   conversationMenu: { ...initialConversationMenu },
   modelSwitcherOpen: false,
   modelSwitcherRev: 0,
@@ -113,10 +111,6 @@ export function bumpAgentLaunchpadRev(): void {
 
 export function setAgentQuickConfirmView(view: AgentQuickConfirmView): void {
   agentStore.setState({ agentQuickConfirm: view });
-}
-
-export function bumpAgentActivityRev(): void {
-  agentStore.setState((s) => ({ activityRev: s.activityRev + 1 }));
 }
 
 export function setAgentConversationMenuState(
@@ -162,7 +156,6 @@ export function resetAgentStoreForTest(): void {
   agentStore.setState({
     launchpadRev: 0,
     agentQuickConfirm: { ...initialAgentQuickConfirm },
-    activityRev: 0,
     conversationMenu: { ...initialConversationMenu },
     modelSwitcherOpen: false,
     modelSwitcherRev: 0,

@@ -168,5 +168,10 @@ test("AgentLaunchpadIsland renders dual tracks, switches MCP tabs, and gates loc
       ),
     ).toBe(true),
   );
+    const openHistoryBtn = document.getElementById("agent-open-activity-btn")!;
+    expect(openHistoryBtn).not.toBeNull();
+    fireEvent.click(openHistoryBtn);
+    expect(wb.activeSidebarTab).toBe("mutations");
+    expect(wb.sidebarPinnedOpen).toBe(true);
   act(() => bumpAgentLaunchpadRev());
 });

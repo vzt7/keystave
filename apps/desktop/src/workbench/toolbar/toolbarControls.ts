@@ -1,4 +1,3 @@
-import { setAgentSubView } from "../agent/agentSkills.ts";
 import { restoreCanvasViewportForProject, revealOnCanvas } from "../canvasView/reveal.ts";
 import { activateCanvasView, restoreCanvasViewForProject } from "../canvasView/viewHost.ts";
 import { hasCustomDraggedPositionsForActiveLayout } from "../canvas/customPositions.ts";
@@ -155,7 +154,6 @@ export function wireToolbarControls(): void {
     stageBtnAgent.onclick = () => {
       setRightPanelView("agent");
       setStageMode("preview");
-      setAgentSubView("chat");
     };
   }
 
@@ -264,7 +262,6 @@ export function wireOpenCmdKButton(): void {
       } else {
         setRightPanelView("agent");
         setStageMode("preview");
-        setAgentSubView("chat");
       }
     };
   }

@@ -1,4 +1,4 @@
-// Agent panel rendering: context bar, chat feed, result cards, activity.
+// Agent panel rendering: context bar, chat feed, result cards.
 import { extractEntityNameFromToken, renderEntityAvatarImgHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import {
@@ -23,7 +23,7 @@ import { t, tf } from "../core/i18n.ts";
 import { callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ModeChangePreview, ModeDraftValidation } from "../core/types.ts";
-import { syncAgentSubviewSlider } from "../drawer/rightDrawer.ts";
+import { syncMutationsUnreadBadge } from "../sidebar/leftSidebar.ts";
 import {
   getEntityAvatarSelection,
   getEntityAvatarStoreVersion,
@@ -43,7 +43,6 @@ import {
 } from "./agentOnboardingModel.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import {
-  bumpAgentActivityRev,
   bumpAgentLaunchpadRev,
   setAgentContextBarView,
   setAgentIntentHintView,
@@ -160,14 +159,6 @@ export function resetAgentSessionFeedsForTest() {
   pendingStreamPatches.clear();
   conversationBarSignature = "";
   sendBtnSignature = "";
-}
-
-export function syncAgentUnreadBadge() {
-  const badge = document.getElementById("agent-activity-unread");
-  if (!badge) return;
-  badge.textContent = wb.agentUnreadActivity > 9 ? "9+" : String(wb.agentUnreadActivity);
-  badge.classList.toggle("visible", wb.agentUnreadActivity > 0);
-  syncAgentSubviewSlider();
 }
 
 // ── Project Scope & Context Chips ──
@@ -1335,12 +1326,6 @@ piAgentRuntime.onBusyChange(() => {
   syncAgentComposerSendButton();
 });
 
-// ── Activity (External MCP Writes) — rendered by `<AgentActivityAndMenuIsland />` ──
-
-export function renderAgentActivity(_force = false) {
-  bumpAgentActivityRev();
-}
-
 /** Syncs dynamic host-probed hints, MCP live status, and project-rule badges in `<AgentLaunchpadIsland />`. */
 export function renderAgentLaunchpadDynamicUi() {
   bumpAgentLaunchpadRev();
@@ -1350,8 +1335,7 @@ export function renderAgentPanel() {
   renderAgentContextBar();
   renderAgentChatFeed();
   syncAgentComposerSendButton();
-  renderAgentActivity();
   renderAgentIntentHint();
   renderAgentLaunchpadDynamicUi();
-  syncAgentUnreadBadge();
+  syncMutationsUnreadBadge();
 }

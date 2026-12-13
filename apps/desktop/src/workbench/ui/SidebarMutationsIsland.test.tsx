@@ -7,7 +7,9 @@ import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
 
 type MutationLogEntry = RuntimeSnapshot["overview"]["recent_mutations"][number];
+import { piAgentRuntime } from "../agent/agentRuntime.ts";
 import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "../drawer/mutationDiff.ts";
+import { setActiveSidebarTab } from "../sidebar/leftSidebar.ts";
 import { resetSidebarStoreForTest } from "../sidebar/sidebarStore.ts";
 import { ActionConfirmDialog } from "./ActionConfirmDialog.tsx";
 import { SidebarMutationsIsland } from "./SidebarMutationsIsland.tsx";
@@ -19,7 +21,7 @@ interface RecordedIpc {
 
 let calls: RecordedIpc[] = [];
 
-function makeSnapshot(mutations: MutationLogEntry[]): RuntimeSnapshot {
+function makeSnapshot(mutations: MutationLogEntry[], byokEnabled = true): RuntimeSnapshot {
   return {
     active_project_id: "mut-proj",
     active_branch_id: "main",
@@ -40,7 +42,32 @@ function makeSnapshot(mutations: MutationLogEntry[]): RuntimeSnapshot {
       branches: ["main"],
       recent_mutations: mutations,
     },
-    scene: { nodes: [], edges: [] },
+    byok: {
+      byok_configured: byokEnabled,
+      effective_config: {
+        enabled: byokEnabled,
+        provider: "openai",
+        model: "gpt-4.1",
+        models: ["gpt-4.1"],
+        base_url: "https://api.openai.com/v1",
+        api_key_set: byokEnabled,
+      },
+    },
+    scene: {
+      nodes: [
+        {
+          node_id: "#n-1",
+          case_id: "case-1",
+          branch_id: "main",
+          kind: "fact",
+          class: "evidence",
+          status: "active",
+          content: "Alpha",
+          line_number: 2,
+        },
+      ],
+      edges: [],
+    },
   } as unknown as RuntimeSnapshot;
 }
 
@@ -48,13 +75,36 @@ beforeEach(() => {
   calls = [];
   wb.currentLang = "zh";
   wb.activeDiffMutationId = null;
+  wb.agentUnreadActivity = 0;
+  wb.agentPinnedContext = [];
+  wb.agentDismissedContext = new Set();
+  wb.focusedNodeId = null;
+  wb.rightPanelView = "doc";
+  wb.activeSidebarTab = "docs";
   hudStore.getState().setLang("zh");
   resetSidebarStoreForTest();
   closeAllKsModals();
 
   document.body.innerHTML = `
+    <div id="ks-ribbon">
+      <div class="ribbon-icon" id="ribbon-mutations-btn" data-sidebar-tab="mutations">
+        <span class="ribbon-mutations-unread-dot" id="ribbon-mutations-unread-dot" hidden></span>
+      </div>
+    </div>
     <section class="sidebar-tab-panel sidebar-primary-mutations" id="sidebar-panel-mutations" data-tab-panel="mutations" data-react-island="sidebar-mutations"></section>
-    <div class="drawer-view drawer-view-doc" data-diff-open="false"></div>
+    <section id="ks-editor-pane" data-drawer-state="closed" data-right-view="doc">
+      <div class="drawer-view drawer-view-doc" data-diff-open="false"></div>
+      <div id="agent-panel-view" data-byok-ready="true">
+        <div id="agent-chat-feed"></div>
+        <div class="ap-composer">
+          <div class="ap-composer-box">
+            <div class="ap-context-bar empty" id="agent-context-bar"></div>
+            <textarea id="agent-composer-input" rows="1"></textarea>
+            <span class="ap-intent-hint intent-ask" id="agent-intent-hint"></span>
+          </div>
+        </div>
+      </div>
+    </section>
     <div id="${HUD_PORTAL_ID}"></div>
   `;
 
@@ -80,6 +130,10 @@ afterEach(() => {
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   wb.SNAP = null;
   wb.activeDiffMutationId = null;
+  wb.agentUnreadActivity = 0;
+  wb.agentPinnedContext = [];
+  wb.agentDismissedContext = new Set();
+  wb.focusedNodeId = null;
   resetSidebarStoreForTest();
 });
 
@@ -156,7 +210,9 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
     mutation_id: "mut-2",
   });
 
-  // Clicking Clear opens ActionConfirmDialog and confirming dispatches clear_mutation_log
+  // Clicking Clear opens ActionConfirmDialog, dispatches clear_mutation_log, and clears ribbon unread dot
+  wb.agentUnreadActivity = 2;
+  document.getElementById("ribbon-mutations-unread-dot")!.hidden = false;
   const clearBtn = document.querySelector<HTMLButtonElement>('[data-sidebar-clear-mutations="true"]')!;
   expect(clearBtn).not.toBeNull();
   fireEvent.click(clearBtn);
@@ -166,4 +222,127 @@ test("SidebarMutationsIsland preserves keyed row DOM nodes when prepending a mut
   await waitFor(() => {
     expect(calls.some((c) => c.command === "clear_mutation_log")).toBe(true);
   });
+  expect(wb.agentUnreadActivity).toBe(0);
+  expect(document.getElementById("ribbon-mutations-unread-dot")?.hidden).toBe(true);
+});
+
+test("SidebarMutationsIsland supports MCP filtering, undone badges, node locate, Agent Discuss prefill, and unread reset on tab open", async () => {
+  const mutExt: MutationLogEntry = {
+    mutation_id: "mut-ext-1",
+    case_id: "case-1",
+    file_path: "cases/case-1.md",
+    source_channel: "mcp:claude-code",
+    summary: "Upsert node #n-1",
+    undone: false,
+    created_at: "2026-11-13 09:00:00",
+  };
+  const mutLocalUndone: MutationLogEntry = {
+    mutation_id: "mut-local-2",
+    case_id: "case-1",
+    file_path: "cases/case-1.md",
+    source_channel: "editor-cm6",
+    summary: "Edit cases/case-1.md",
+    undone: true,
+    created_at: "2026-11-13 09:05:00",
+  };
+  const snap = makeSnapshot([mutExt, mutLocalUndone], true);
+  wb.SNAP = snap;
+  hudStore.getState().setSnapshot(snap);
+
+  render(<SidebarMutationsIsland />);
+
+  // 1. Source filter tabs partition external MCP vs local mutations and reset cleanly
+  expect(document.querySelectorAll("#sidebar-mutation-list .mutation-card").length).toBe(2);
+  fireEvent.click(document.querySelector('[data-mut-filter="external"]')!);
+  expect(document.querySelectorAll("#sidebar-mutation-list .mutation-card").length).toBe(1);
+  expect(document.querySelector("#sidebar-mutation-list .mutation-card")?.getAttribute("data-mut-id")).toBe("mut-ext-1");
+  fireEvent.click(document.querySelector('[data-mut-filter="local"]')!);
+  expect(document.querySelectorAll("#sidebar-mutation-list .mutation-card").length).toBe(1);
+  const undoneCard = document.querySelector<HTMLElement>('.mutation-card[data-mut-id="mut-local-2"]')!;
+  expect(undoneCard.classList.contains("is-undone")).toBe(true);
+  expect(undoneCard.querySelector(".mut-undone-badge")).not.toBeNull();
+  expect(undoneCard.querySelector(".mut-undo-btn")).toBeNull();
+  fireEvent.click(document.querySelector('[data-mut-filter="all"]')!);
+  expect(document.querySelectorAll("#sidebar-mutation-list .mutation-card").length).toBe(2);
+
+  // Filtered empty state resets to all
+  const onlyLocalSnap = makeSnapshot([mutLocalUndone], true);
+  wb.SNAP = onlyLocalSnap;
+  act(() => {
+    hudStore.getState().setSnapshot(onlyLocalSnap);
+  });
+  fireEvent.click(document.querySelector('[data-mut-filter="external"]')!);
+  expect(document.querySelector('[data-mut-filter-reset="true"]')).not.toBeNull();
+  fireEvent.click(document.querySelector('[data-mut-filter-reset="true"]')!);
+  expect(document.querySelectorAll("#sidebar-mutation-list .mutation-card").length).toBe(1);
+
+  wb.SNAP = snap;
+  act(() => {
+    hudStore.getState().setSnapshot(snap);
+  });
+
+  // 2. Locate button focuses node on canvas without triggering mutation diff
+  const focusBtn = document.querySelector<HTMLButtonElement>('[data-mut-focus="n-1"]')!;
+  expect(focusBtn).not.toBeNull();
+  fireEvent.click(focusBtn);
+  expect(wb.focusedNodeId).toBe("n-1");
+  expect(calls.some((c) => c.command === "mutation_diff")).toBe(false);
+
+  // 3. Discuss opens Agent view, deduplicate-pins #n-1, and prefills composer without invoking piAgentRuntime.runPrompt
+  const origHasProvider = piAgentRuntime.hasLlmProvider.bind(piAgentRuntime);
+  const origRunPrompt = piAgentRuntime.runPrompt.bind(piAgentRuntime);
+  let runPromptCalls = 0;
+  piAgentRuntime.hasLlmProvider = () => true;
+  piAgentRuntime.runPrompt = async (prompt: string) => {
+    runPromptCalls++;
+    return {
+      userText: prompt,
+      assistantMarkdown: "ok",
+      traces: [],
+      toolDetails: [],
+      providerUsed: "openai",
+      modelUsed: "gpt-4.1",
+      totalDurationMs: 1,
+      sessionBranchKey: "mut-proj::main",
+      messageCount: 1,
+    };
+  };
+
+  try {
+    const discussBtn = document.querySelector<HTMLButtonElement>('[data-mut-discuss="mut-ext-1"]')!;
+    fireEvent.click(discussBtn);
+    await waitFor(() => {
+      const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+      expect(input.value).toContain("解释这次写入的影响");
+    });
+    expect(wb.rightPanelView).toBe("agent");
+    expect(wb.agentPinnedContext.filter((c) => c.key === "node:n-1").length).toBe(1);
+    fireEvent.click(discussBtn);
+    expect(wb.agentPinnedContext.filter((c) => c.key === "node:n-1").length).toBe(1);
+    expect(runPromptCalls).toBe(0);
+
+    // When BYOK is explicitly disabled, Discuss skips composer prefill
+    const offSnap = makeSnapshot([mutExt, mutLocalUndone], false);
+    wb.SNAP = offSnap;
+    act(() => {
+      hudStore.getState().setSnapshot(offSnap);
+    });
+    wb.agentPinnedContext = [];
+    const input = document.getElementById("agent-composer-input") as HTMLTextAreaElement;
+    input.value = "";
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-mut-discuss="mut-ext-1"]')!);
+    expect(wb.agentPinnedContext.length).toBe(0);
+    expect(input.value).toBe("");
+    expect(runPromptCalls).toBe(0);
+  } finally {
+    piAgentRuntime.hasLlmProvider = origHasProvider;
+    piAgentRuntime.runPrompt = origRunPrompt;
+  }
+
+  // 4. Opening the mutations sidebar tab clears unread activity badge
+  wb.agentUnreadActivity = 4;
+  document.getElementById("ribbon-mutations-unread-dot")!.hidden = false;
+  setActiveSidebarTab("mutations", false);
+  expect(wb.agentUnreadActivity).toBe(0);
+  expect(document.getElementById("ribbon-mutations-unread-dot")?.hidden).toBe(true);
 });

@@ -146,10 +146,9 @@ export {
   runOnboardingExecuteConfirmed,
   runOnboardingScanPlan,
   runSourceExtractionViaAgent,
-  setAgentSubView,
   type SourceExtractionPromptInput,
 } from "./workbench/agent/agentSkills.ts";
-export { type AgentPanelSubView, type RightPanelView } from "./workbench/agent/agentTypes.ts";
+export { type RightPanelView } from "./workbench/agent/agentTypes.ts";
 export {
   centerCameraOnNode,
   centerCameraOnTerritory,

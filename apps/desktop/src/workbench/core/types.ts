@@ -125,7 +125,7 @@ export interface RouterSectionSnapshot {
   model: string;
   models?: string[];
   base_url: string;
-  /** The host keeps the key; the HUD only sees whether one is stored and a masked hint. */
+  /** The host keeps the key; the HUD only sees boolean presence (`api_key_set`), never any characters of the key. */
   api_key_set?: boolean;
   api_key_hint?: string;
   /** Stored key, or an `api_key_env` variable the host can resolve */

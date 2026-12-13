@@ -124,13 +124,13 @@ export function isByokReady(byok: ByokReadinessInput): boolean {
   return Boolean(byok.byok_configured ?? byok.effective_config.enabled);
 }
 
-/** The key fields a snapshot exposes: the host keeps the key, the HUD sees a flag and a masked hint. */
+/** The key fields a snapshot exposes: the host keeps the key, the HUD sees only boolean presence. */
 export interface ByokStoredKeyInput {
   api_key_set?: boolean;
   api_key_hint?: string;
 }
 
-/** Placeholder for `#settings-byok-apikey-input`: a stored key shows its masked hint, else `fallback`. */
+/** Placeholder for `#settings-byok-apikey-input`: stored keys show a neutral status without revealing key characters. */
 export function resolveByokApiKeyPlaceholder(
   cfg: ByokStoredKeyInput,
   lang: LangCode,
@@ -138,8 +138,8 @@ export function resolveByokApiKeyPlaceholder(
 ): string {
   if (!cfg.api_key_set) return fallback;
   return lang === "zh"
-    ? `已保存 ${cfg.api_key_hint ?? ""}（留空保持不变）`
-    : `Saved ${cfg.api_key_hint ?? ""} (leave empty to keep)`;
+    ? "已保存（留空保持不变）"
+    : "Saved (leave empty to keep)";
 }
 
 /** What the host's `byok_test_connection` command answers. */

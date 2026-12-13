@@ -152,7 +152,7 @@ export interface ByokRouterConfig {
   model: string;
   models?: string[];
   base_url: string;
-  /** The host keeps the key; snapshots only say whether one is stored plus a masked hint. */
+  /** The host keeps the key; snapshots expose only boolean presence (`api_key_set`), never any characters of the key. */
   api_key_set?: boolean;
   api_key_hint?: string;
   /** Stored key, or an `api_key_env` variable the host can resolve */

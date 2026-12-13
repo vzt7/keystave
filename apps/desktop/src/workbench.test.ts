@@ -1086,15 +1086,15 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
   assert.ok(launchpadMarkupForHijack.includes("data-tool-panel={tab.kind}"));
   assert.ok(!INDEX_HTML.includes("Windsurf") && !launchpadMarkupForHijack.includes("Windsurf"));
 
-  // 2. Configured BYOK readiness & masked key placeholder (raw api_key stays host-side)
+  // 2. Configured BYOK readiness & neutral saved-key placeholder (zero key characters cross host snapshots)
   assert.equal(isByokReady({ byok_configured: true, effective_config: { enabled: true } }), true);
   assert.equal(
     resolveByokApiKeyPlaceholder({ api_key_set: true, api_key_hint: "••••toml" }, "zh", "default"),
-    "已保存 ••••toml（留空保持不变）",
+    "已保存（留空保持不变）",
   );
   assert.equal(
     resolveByokApiKeyPlaceholder({ api_key_set: true, api_key_hint: "••••toml" }, "en", "default"),
-    "Saved ••••toml (leave empty to keep)",
+    "Saved (leave empty to keep)",
   );
   assert.equal(resolveByokApiKeyPlaceholder({ api_key_set: false }, "zh", "default"), "default");
 

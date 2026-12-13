@@ -20,10 +20,11 @@ fn router_view_masks_the_key() {
         "sk-live-AbCd\"<>9z",
     ));
     assert!(view.api_key_set);
-    // Last four characters, minus anything that is not a plain key character.
-    assert_eq!(view.api_key_hint, "••••9z");
+    // Zero characters of the stored key enter snapshots.
+    assert_eq!(view.api_key_hint, "");
     let json = serde_json::to_string(&view).expect("json");
     assert!(!json.contains("sk-live"));
+    assert!(!json.contains("9z"));
     assert!(!json.contains("\"api_key\""));
 
     assert!(view.api_key_available);
@@ -515,7 +516,8 @@ permission = "confirm_writes"
     );
     let snap = wb.resolve_byok_snapshot();
     assert!(snap.effective_config.api_key_set);
-    assert_eq!(snap.effective_config.api_key_hint, "••••4242");
+    assert_eq!(snap.effective_config.api_key_hint, "");
+    assert!(!serde_json::to_string(&snap).expect("json").contains("4242"));
     assert!(!snap.secret_storage.store_file.is_empty());
 }
 

@@ -227,7 +227,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const gModelsSig = Array.isArray(globalCfg.models) ? globalCfg.models.join(",") : globalCfg.model;
   const pModelsSig = Array.isArray(projCfg.models) ? projCfg.models.join(",") : projCfg.model;
-  const sig = `${wb.SNAP.active_project_id}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${globalCfg.api_key_hint ?? ""}|${globalCfg.api_key_env ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${projCfg.api_key_hint ?? ""}|${projCfg.api_key_env ?? ""}`;
+  const sig = `${wb.SNAP.active_project_id}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${Boolean(globalCfg.api_key_set)}|${globalCfg.api_key_env ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${Boolean(projCfg.api_key_set)}|${projCfg.api_key_env ?? ""}`;
   if (!forceForm && sig === lastByokFormSignature) {
     // Still refresh placeholder language if language changed without changing backend snapshot.
     const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;

@@ -80,21 +80,6 @@ pub struct ByokRouterView {
 impl From<&RouterSection> for ByokRouterView {
     fn from(cfg: &RouterSection) -> Self {
         let key = cfg.api_key.trim();
-        let api_key_hint = if key.is_empty() {
-            String::new()
-        } else {
-            // Only plain key characters are echoed, so the hint is safe to drop into HTML.
-            let tail: String = key
-                .chars()
-                .rev()
-                .take(4)
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            format!("••••{tail}")
-        };
         Self {
             enabled: cfg.enabled,
             provider: cfg.provider.clone(),
@@ -104,7 +89,8 @@ impl From<&RouterSection> for ByokRouterView {
             api_key_env: cfg.api_key_env.clone(),
             override_global: cfg.override_global,
             api_key_set: !key.is_empty(),
-            api_key_hint,
+            // Never forward any characters of a stored key across snapshots; keep the field empty.
+            api_key_hint: String::new(),
             api_key_available: StructurerRouter::new(cfg.clone())
                 .resolve_api_key()
                 .is_some(),

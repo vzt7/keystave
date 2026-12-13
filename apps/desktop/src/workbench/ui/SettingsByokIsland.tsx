@@ -616,17 +616,48 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           {/* Row 3: API Key / Env Var */}
           <div className="ks-settings-row ks-byok-form-row">
             <div className="ks-settings-label-col">
-              <div className="ks-byok-key-label-row">
-                <label
-                  htmlFor={
-                    state.apiKeyMode === "key"
-                      ? "settings-byok-apikey-input"
-                      : "settings-byok-keyenv-input"
-                  }
-                  className="ks-settings-title"
-                >
-                  {t("settings.byokApiKeyLabel")}
-                </label>
+              <label
+                htmlFor={
+                  state.apiKeyMode === "key"
+                    ? "settings-byok-apikey-input"
+                    : "settings-byok-keyenv-input"
+                }
+                className="ks-settings-title"
+              >
+                {t("settings.byokApiKeyLabel")}
+              </label>
+            </div>
+            <div className="ks-byok-row-control">
+              <div className="ks-byok-key-well">
+                {state.apiKeyMode === "key" ? (
+                  <>
+                    <input
+                      type="password"
+                      id="settings-byok-apikey-input"
+                      className="ks-byok-key-well-input"
+                      placeholder={state.apiKeyPlaceholder}
+                      autoComplete="off"
+                      value={state.apiKey}
+                      onChange={(ev) => setByokApiKey(ev.target.value)}
+                      onBlur={() => {
+                        if (state.apiKey.trim()) commitByokApiKey();
+                      }}
+                    />
+                    <input type="hidden" id="settings-byok-keyenv-input" value="" />
+                  </>
+                ) : (
+                  <input
+                    type="text"
+                    id="settings-byok-keyenv-input"
+                    className="ks-byok-key-well-input"
+                    placeholder={defaultEnvVarForProvider(state.provider)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={state.apiKeyEnv}
+                    onChange={(ev) => setByokApiKeyEnv(ev.target.value)}
+                    onBlur={() => commitByokApiKeyEnv()}
+                  />
+                )}
                 <div
                   className="ks-byok-key-mode-switch"
                   id="byok-key-mode-switch"
@@ -655,53 +686,20 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                   </button>
                 </div>
               </div>
-            </div>
-            <div className="ks-byok-row-control">
-              {state.apiKeyMode === "key" ? (
-                <>
-                  <input
-                    type="password"
-                    id="settings-byok-apikey-input"
-                    className="ks-byok-input"
-                    placeholder={state.apiKeyPlaceholder}
-                    autoComplete="off"
-                    value={state.apiKey}
-                    onChange={(ev) => setByokApiKey(ev.target.value)}
-                    onBlur={() => {
-                      if (state.apiKey.trim()) commitByokApiKey();
-                    }}
-                  />
-                  <input type="hidden" id="settings-byok-keyenv-input" value="" />
-                </>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    id="settings-byok-keyenv-input"
-                    className="ks-byok-input"
-                    placeholder={defaultEnvVarForProvider(state.provider)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={state.apiKeyEnv}
-                    onChange={(ev) => setByokApiKeyEnv(ev.target.value)}
-                    onBlur={() => commitByokApiKeyEnv()}
-                  />
-                  {envMatchesSaved ? (
-                    <span
-                      className={`ks-byok-field-sub ks-byok-env-hint${activeScopeCfg.api_key_available ? " is-ready" : ""}`}
-                      id="byok-keyenv-status-hint"
-                    >
-                      {activeScopeCfg.api_key_available
-                        ? zh
-                          ? `已检测到环境变量 $${activeScopeCfg.api_key_env}`
-                          : `Detected $${activeScopeCfg.api_key_env} in host environment`
-                        : zh
-                          ? `当前进程未设置 $${activeScopeCfg.api_key_env}`
-                          : `$${activeScopeCfg.api_key_env} is not set in host environment`}
-                    </span>
-                  ) : null}
-                </>
-              )}
+              {state.apiKeyMode === "env" && envMatchesSaved ? (
+                <span
+                  className={`ks-byok-field-sub ks-byok-env-hint${activeScopeCfg.api_key_available ? " is-ready" : ""}`}
+                  id="byok-keyenv-status-hint"
+                >
+                  {activeScopeCfg.api_key_available
+                    ? zh
+                      ? `已检测到环境变量 $${activeScopeCfg.api_key_env}`
+                      : `Detected $${activeScopeCfg.api_key_env} in host environment`
+                    : zh
+                      ? `当前进程未设置 $${activeScopeCfg.api_key_env}`
+                      : `$${activeScopeCfg.api_key_env} is not set in host environment`}
+                </span>
+              ) : null}
             </div>
           </div>
 

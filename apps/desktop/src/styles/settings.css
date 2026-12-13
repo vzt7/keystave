@@ -1133,42 +1133,76 @@
     border-color: #3a3a4a;
     background: #0c0c10;
   }
-  .ks-byok-key-label-row {
-    display: inline-flex;
+  .ks-byok-key-well {
+    display: flex;
     align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    height: 32px;
+    background: #060608;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    padding-right: 3px;
+    gap: 4px;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+  }
+  .ks-byok-key-well:hover {
+    border-color: #2c2c38;
+  }
+  .ks-byok-key-well:focus-within {
+    border-color: #3a3a4a;
+    background: #0c0c10;
+  }
+  .ks-byok-key-well-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    background: transparent;
+    color: #f4f4f8;
+    border: none;
+    padding: 0 4px 0 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
   }
   .ks-byok-key-mode-switch {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 0;
-    border-radius: 5px;
-    background: transparent;
-    border: none;
+    height: 24px;
+    padding: 2px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    flex-shrink: 0;
+    -webkit-user-select: none;
+    user-select: none;
   }
   .ks-byok-key-mode-btn {
     appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 18px;
+    padding: 0 7px;
+    border-radius: 4px;
     border: 1px solid transparent;
     background: transparent;
-    color: #6c6c7a;
+    color: #747482;
     font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 500;
-    line-height: 1.2;
-    padding: 2px 6px;
-    border-radius: 4px;
+    line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
-    transition: color 0.14s ease, background-color 0.14s ease;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
   }
-  .ks-byok-key-mode-btn:hover {
-    color: #d4d4df;
+  .ks-byok-key-mode-btn:hover:not(.active) {
+    color: #c8c8d4;
   }
   .ks-byok-key-mode-btn.active {
-    background: rgba(255, 255, 255, 0.065);
-    border-color: transparent;
-    color: #d4d4df;
+    background: rgba(255, 255, 255, 0.085);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #f4f4f8;
+    font-weight: 550;
   }
   .ks-byok-field-sub {
     font-size: 11px;

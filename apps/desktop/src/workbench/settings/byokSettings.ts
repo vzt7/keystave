@@ -34,8 +34,8 @@ export function formatFriendlyProviderName(provRaw: string | undefined, lang = w
 
 function defaultApiKeyPlaceholder(lang = wb.currentLang): string {
   return lang === "zh"
-    ? "输入 sk-... 密钥，本地免密服务可留空"
-    : "Enter sk-... key (optional for keyless local server)";
+    ? "sk-...（本地免密可留空）"
+    : "sk-... (optional for local)";
 }
 
 /** Keeps the provider segmented preset slider synced in store and standalone test fixtures. */

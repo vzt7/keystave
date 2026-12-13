@@ -78,7 +78,7 @@ function initialByokSettingsState(): ByokSettingsUiState {
     apiKeyMode: "key",
     apiKey: "",
     apiKeyEnv: "",
-    apiKeyPlaceholder: "输入 sk-... 密钥，本地免密服务可留空",
+    apiKeyPlaceholder: "sk-...（本地免密可留空）",
     secretStorage: null,
     models: ["qwen2.5:14b"],
     activeModel: "qwen2.5:14b",

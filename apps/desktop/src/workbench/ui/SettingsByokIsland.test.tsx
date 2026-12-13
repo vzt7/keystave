@@ -241,9 +241,15 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(statusEl.getAttribute("data-storage-backend")).toBe("macos_keychain");
   expect(statusEl.textContent).toContain("AES-256-GCM");
 
+  // Unified API Key input well houses both the input and Key | Env Var mode switch.
+  const keyWell = document.querySelector(".ks-byok-key-well");
+  expect(keyWell?.contains(document.getElementById("settings-byok-apikey-input"))).toBe(true);
+  expect(keyWell?.contains(document.getElementById("byok-key-mode-switch"))).toBe(true);
+
   // Switch to Environment Variable mode -> footer switches to env-only no-secret-on-disk indicator.
   fireEvent.click(document.querySelector('[data-byok-key-mode="env"]')!);
   const envInput = document.getElementById("settings-byok-keyenv-input") as HTMLInputElement;
+  expect(keyWell?.contains(envInput)).toBe(true);
   expect(envInput.type).toBe("text");
   expect(envInput.value).toBe("OPENAI_API_KEY");
   expect(document.getElementById("byok-secret-storage-status")?.getAttribute("data-storage-backend")).toBe("env");

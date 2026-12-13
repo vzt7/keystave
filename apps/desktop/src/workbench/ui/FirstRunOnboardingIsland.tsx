@@ -1497,7 +1497,13 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <div className="ks-onb-panel-scroll">
               <div className="ks-onb-panel-inner">
                 <div className="ks-onb-head ks-onb-stagger-1">
-                  <OnboardingReadyHero targets={readyHeroTargets} />
+                  <OnboardingReadyHero
+                    targets={readyHeroTargets}
+                    hubSubtitle={t("onboarding.readyHeroHubSubtitle")}
+                    builtinLabel={t("onboarding.readyHeroBuiltinLabel")}
+                    mcpFallbackLabel={t("onboarding.readyHeroMcpFallbackLabel")}
+                    lang={langForLayout}
+                  />
                   <h2 className="ks-onb-title">{t("onboarding.readyTitle")}</h2>
                   <p className="ks-onb-subtitle">{t("onboarding.readySubtitle")}</p>
                 </div>

@@ -143,6 +143,12 @@ export function switchCreateProjectThemeTab(
   const modalEl = document.getElementById("create-project-modal");
   modalEl?.setAttribute("data-active-theme-tab", validTab);
 
+  const gridEl = document.querySelector<HTMLElement>("#new-proj-mode-cards .ks-proj-mode-grid");
+  if (gridEl) {
+    const tabModeCount = HUMANISTIC_PROJECT_MODES.filter((m) => m.themeTab === validTab).length;
+    gridEl.setAttribute("data-columns", tabModeCount === 1 ? "1" : "2");
+  }
+
   document
     .querySelectorAll<HTMLElement>("#new-proj-theme-tabs [data-proj-theme-tab]")
     .forEach((btn) => {

@@ -67,37 +67,87 @@ test("new project modal theme tabs switch cleanly without mismatch between strat
   });
 
   const modal = document.getElementById("create-project-modal");
+  const tabList = document.getElementById("new-proj-theme-tabs")!;
   const tabs = document.querySelectorAll<HTMLButtonElement>("#new-proj-theme-tabs [data-proj-theme-tab]");
   const [tabUniversal, tabStrategy, tabHumanistic, tabCreative] = Array.from(tabs);
 
-  const adrCard = document.querySelector<HTMLElement>('[data-proj-mode-card="adr_architect"]');
-  const researchCard = document.querySelector<HTMLElement>('[data-proj-mode-card="research_inquiry"]');
+  const getGrid = () => document.querySelector<HTMLElement>("#new-proj-mode-cards .ks-proj-mode-grid");
+  const getVisibleModeIds = () =>
+    Array.from(document.querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")).map(
+      (el) => el.dataset.projModeCard,
+    );
 
   expect(tabUniversal.dataset.projThemeTab).toBe("universal");
   expect(tabStrategy.dataset.projThemeTab).toBe("strategy");
   expect(tabHumanistic.dataset.projThemeTab).toBe("humanistic");
   expect(tabCreative.dataset.projThemeTab).toBe("creative");
 
+  // 1) Initial universal tab uses a dedicated 1-column grid with only universal_core (no is-full-span)
+  const initialGrid = getGrid();
+  expect(initialGrid?.getAttribute("data-columns")).toBe("1");
+  expect(getVisibleModeIds()).toEqual(["universal_core"]);
+  expect(document.querySelector('[data-proj-mode-card="universal_core"]')?.classList.contains("is-full-span")).toBe(
+    false,
+  );
+  expect(document.querySelector('[data-proj-mode-card="universal_core"]')?.getAttribute("aria-checked")).toBe("true");
+
+  // 2) Strategy tab renders 2 cards in a 2-column grid; re-clicking the active tab preserves selection of card #2
   fireEvent.click(tabStrategy);
   expect(modal?.getAttribute("data-active-theme-tab")).toBe("strategy");
   expect(tabStrategy.getAttribute("aria-selected")).toBe("true");
   expect(tabHumanistic.getAttribute("aria-selected")).toBe("false");
-  expect(adrCard?.hidden).toBe(false);
-  expect(researchCard?.hidden).toBe(true);
+  expect(getGrid()?.getAttribute("data-columns")).toBe("2");
+  expect(getVisibleModeIds()).toEqual(["adr_architect", "venture_decision"]);
+  expect(document.querySelector('[data-proj-mode-card="research_inquiry"]')).toBeNull();
 
+  const ventureCard = document.querySelector<HTMLElement>('[data-proj-mode-card="venture_decision"]')!;
+  fireEvent.click(ventureCard);
+  expect(ventureCard.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(tabStrategy);
+  expect(
+    document.querySelector<HTMLElement>('[data-proj-mode-card="venture_decision"]')?.getAttribute("aria-checked"),
+  ).toBe("true");
+
+  // 3) Humanistic tab renders its 2 cards
   fireEvent.click(tabHumanistic);
+  const gridHumanistic = getGrid();
   expect(modal?.getAttribute("data-active-theme-tab")).toBe("humanistic");
   expect(tabHumanistic.getAttribute("aria-selected")).toBe("true");
   expect(tabStrategy.getAttribute("aria-selected")).toBe("false");
-  expect(adrCard?.hidden).toBe(true);
-  expect(researchCard?.hidden).toBe(false);
+  expect(gridHumanistic?.getAttribute("data-columns")).toBe("2");
+  expect(getVisibleModeIds()).toEqual(["research_inquiry", "decision_os"]);
+  expect(document.querySelector('[data-proj-mode-card="adr_architect"]')).toBeNull();
+  expect(document.querySelector('[data-proj-mode-card="research_inquiry"]')?.getAttribute("title")).toBeTruthy();
 
+  // 4) Switching back to universal remounts a fresh 1-column grid DOM node (PIT-50 WebKit repaint guard)
   fireEvent.click(tabUniversal);
+  const gridAfterReturn = getGrid();
   expect(modal?.getAttribute("data-active-theme-tab")).toBe("universal");
   expect(tabUniversal.getAttribute("aria-selected")).toBe("true");
+  expect(gridAfterReturn).not.toBeNull();
+  expect(gridAfterReturn).not.toBe(gridHumanistic);
+  expect(gridAfterReturn?.getAttribute("data-columns")).toBe("1");
+  expect(getVisibleModeIds()).toEqual(["universal_core"]);
+  expect(document.querySelector('[data-proj-mode-card="universal_core"]')?.getAttribute("aria-checked")).toBe("true");
 
-  expect(adrCard?.getAttribute("title")).toBeTruthy();
-  expect(researchCard?.getAttribute("title")).toBeTruthy();
+  // 5) Keyboard roving navigation across #new-proj-theme-tabs (ArrowRight, ArrowLeft, End, Home)
+  tabUniversal.focus();
+  fireEvent.keyDown(tabList, { key: "ArrowRight" });
+  expect(modal?.getAttribute("data-active-theme-tab")).toBe("strategy");
+  expect(document.activeElement).toBe(tabStrategy);
+
+  fireEvent.keyDown(tabList, { key: "ArrowLeft" });
+  expect(modal?.getAttribute("data-active-theme-tab")).toBe("universal");
+  expect(document.activeElement).toBe(tabUniversal);
+
+  fireEvent.keyDown(tabList, { key: "End" });
+  expect(modal?.getAttribute("data-active-theme-tab")).toBe("creative");
+  expect(document.activeElement).toBe(tabCreative);
+  expect(getVisibleModeIds()).toEqual(["knowledge_inquiry", "narrative_engine"]);
+
+  fireEvent.keyDown(tabList, { key: "Home" });
+  expect(modal?.getAttribute("data-active-theme-tab")).toBe("universal");
+  expect(document.activeElement).toBe(tabUniversal);
 });
 
 test("new project modal localizes 5-layer node tags and timeless defaults across zh and en", () => {

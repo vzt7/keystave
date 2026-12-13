@@ -13420,7 +13420,7 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   assert.ok(selectTsx.includes("bg-[#0d0d12]"), "SelectContent matches cool obsidian portal surface");
   assert.ok(inputTsx.includes("bg-[#060608]"), "Input matches recessed cool obsidian well");
 
-  // 2. CreateProjectDialog uses sliding 4-tab switcher, dot-only 5-layer chain, inline detect dot, and unboxed footer
+  // 2. CreateProjectDialog uses sliding 4-tab switcher, dot-only 5-layer chain, inline detect dot, unboxed footer, and keyed 1-col/2-col grids (PIT-50, PIT-07)
   assert.ok(projectDialogsTsx.includes("ks-proj-theme-slider"), "CreateProjectDialog uses sliding tab pill");
   assert.ok(projectDialogsTsx.includes("ks-proj-identity-grid"), "CreateProjectDialog pairs name & summary");
   assert.ok(projectDialogsTsx.includes("ks-proj-detect-inline"), "CreateProjectDialog inlines folder status");
@@ -13431,6 +13431,27 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   assert.ok(
     projectDialogsTsx.includes("ks-modal-submit-btn") && projectDialogsTsx.includes("ks-modal-cancel-btn"),
     "CreateProjectDialog shares primary/ghost modal buttons with SettingsDialog",
+  );
+  assert.ok(
+    projectDialogsTsx.includes("key={activeThemeTab}") &&
+      projectDialogsTsx.includes('data-columns={isSingleColumn ? "1" : "2"}') &&
+      !projectDialogsTsx.includes("is-full-span"),
+    "CreateProjectDialog remounts keyed single/two-column grids instead of toggling hidden cards with is-full-span (PIT-50)",
+  );
+  const singleColGridRule =
+    modalsCss.match(/\.ks-proj-mode-grid\[data-columns="1"\]\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(singleColGridRule, /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.match(singleColGridRule, /gap:\s*0;/);
+  assert.equal(
+    /\.ks-proj-mode-card\.is-full-span\s*\{/.test(modalsCss),
+    false,
+    "modals-and-plugins.css drops .ks-proj-mode-card.is-full-span spanning across 2-col gap (PIT-50)",
+  );
+  const modeCardRule = modalsCss.match(/\.ks-proj-mode-card\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(
+    modeCardRule,
+    /box-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\);/,
+    "CreateProjectDialog mode card keeps transparent inset shadow at rest to avoid shadow jumps (PIT-07)",
   );
 
   // 3. SettingsDialog uses single-row centered-nav header, borderless hover rows, spatial group spacing, and 2-col MCP grid

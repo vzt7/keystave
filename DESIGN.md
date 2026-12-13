@@ -103,7 +103,7 @@ Fading shadows must declare the exact same shadow list (count, order, `inset` po
 
 ### Reduced motion
 
-`prefers-reduced-motion: reduce` disables or collapses decorative/panel motion in [`agent.css`](apps/desktop/src/styles/agent.css), [`onboarding.css`](apps/desktop/src/styles/onboarding.css), and [`node-detail.css`](apps/desktop/src/styles/node-detail.css).
+`prefers-reduced-motion: reduce` disables or collapses decorative/panel motion in [`agent.css`](apps/desktop/src/styles/agent.css), [`onboarding.css`](apps/desktop/src/styles/onboarding.css), [`node-detail.css`](apps/desktop/src/styles/node-detail.css), and [`modals-and-plugins.css`](apps/desktop/src/styles/modals-and-plugins.css).
 
 ## Do's and Don'ts
 

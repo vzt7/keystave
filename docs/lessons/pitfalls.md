@@ -1,6 +1,6 @@
 # Pitfalls Playbook
 
-Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-50); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
+Bugs that came back more than once, and the rules that keep them fixed. Each entry gives the symptom, its cause, the rule (linking the doc that owns the behavior) and the test that fails if it regresses, or "None". A new recurring bug gets the next free id (PIT-51); code, tests and docs cite these ids, so they are never renumbered, merged or reused. Ongoing unguarded constraints live in [`watchlist.md`](watchlist.md).
 
 | Id | Area | Symptom (short) |
 | :--- | :--- | :--- |
@@ -53,6 +53,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-47 | HUD | Clicking inside a popover or droplist closes its parent dock |
 | PIT-48 | assistant | Long LLM turns fail with "relay request '...' is already streaming" |
 | PIT-49 | HUD | Popovers or confirm cards render in mismatched warm brown, or extraction actions diverge from tokens/icons |
+| PIT-50 | HUD | Switching back to the 1-card tab in Create Project leaves a dark vertical stripe slicing through the card |
 
 ## Build and HUD shell
 
@@ -130,6 +131,11 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Cause**: `tokens.css` kept legacy warm-brown shadcn tokens (`--popover: #1c1b19`, `--border: #262522`, `--muted: #141413`, `--ring: #363430`) even after dialogs and menus standardized on cool Editorial Obsidian (`#0d0d12` / `#1f1f27` / `#23232c`), and dead `.ai-convert-confirm-popover` CSS was repeatedly copied into newer popovers (`.source-extract-confirm-popover`, `#agent-quick-confirm-popover`, `.whatif-confirm-popover`, `.timeline-hover-popover`, `.ks-system-tray-popover`); meanwhile extraction actions used generic `sparkles` stars and warm-brown row boxes.
 - **Rule**: Style every floating popover and confirm card exclusively with `tokens.css` cool tokens (`--surface-popover`, `--border-popover`, `--surface-well`, `--border-well`, `--surface-control`, `--shadow-popover`) or Base UI `PopoverContent`; use the standard `extractNodes` (`mgc_workflow_line`) icon at `10.5px` inside compact sidebar buttons, omit duplicate counts on `#sidebar-batch-extract-btn` so it never collides with `.tree-group-count`, and keep both `.tree-batch-extract-btn` and `.tree-extract-action-btn` borderless with restrained indigo hover tints ([DESIGN.md](../../DESIGN.md)).
 - **Guard**: `workbench.test.ts` "Unified cool Editorial Obsidian floating popovers and neutral sidebar triggers (PIT-49)".
+
+### [PIT-50] Switching back to the 1-card tab in Create Project leaves a vertical stripe slicing through the card
+- **Cause**: Keeping all 7 mode cards mounted inside a permanent 2-column CSS Grid (`.ks-proj-mode-grid` with `gap: 8px`) via `hidden` (`display: none !important`) and `.is-full-span` (`grid-column: 1 / -1`) kept the grid's outer bounding box and column tracks unchanged when switching between 2-column tabs (`strategy`/`humanistic`/`creative`) and the 1-card tab (`universal`); inside the fixed/transformed `DialogContent`, macOS WebKit/WKWebView repainted only the two column track rects and left the stale center `column-gap` unpainted over the full-width card.
+- **Rule**: Render only the active tab's cards inside a keyed `.ks-proj-mode-grid` (`key={activeThemeTab}` in `ProjectDialogs.tsx`) whose `data-columns="1"` mode explicitly sets `grid-template-columns: minmax(0, 1fr); gap: 0;` in `modals-and-plugins.css`, with no `hidden` sibling cards and no `grid-column: 1 / -1` span across a 2-column gap ([workbench-and-editor.md](../modules/workbench-and-editor.md)).
+- **Guard**: `createProjectModal.test.tsx` tab switch/remount assertions and `workbench.test.ts` PIT-50 CSS/TSX assertions.
 
 ## Drawer and editor
 

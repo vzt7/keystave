@@ -84,7 +84,13 @@ export function CreateProjectDialog() {
   const repickBtnRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const submitBtnRef = useRef<HTMLButtonElement>(null);
+  const tabBtnRefs = useRef<Partial<Record<ProjectThemeTabId, HTMLButtonElement | null>>>({});
 
+  const visibleModes = useMemo(
+    () => HUMANISTIC_PROJECT_MODES.filter((item) => item.themeTab === activeThemeTab),
+    [activeThemeTab],
+  );
+  const isSingleColumn = visibleModes.length === 1;
   const preset = useMemo(() => resolveProjectModePreset(selectedMode), [selectedMode]);
   const isUserModeSelected = useMemo(
     () => userModes.some((m) => m.id === selectedMode),
@@ -182,11 +188,34 @@ export function CreateProjectDialog() {
   }, [dialog.open, inspection, isExistingProject]);
 
   const handleThemeTabClick = (tabId: ProjectThemeTabId) => {
+    if (tabId === activeThemeTab && !isUserModeSelected) return;
     setActiveThemeTab(tabId);
     const firstInTab = HUMANISTIC_PROJECT_MODES.find((m) => m.themeTab === tabId);
     if (firstInTab) {
       setSelectedMode(firstInTab.modeId);
     }
+  };
+
+  const handleThemeTabKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>) => {
+    const currentIndex = THEME_TABS.findIndex((tab) => tab.id === activeThemeTab);
+    if (currentIndex < 0) return;
+    let nextIndex = currentIndex;
+    if (ev.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % THEME_TABS.length;
+    } else if (ev.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + THEME_TABS.length) % THEME_TABS.length;
+    } else if (ev.key === "Home") {
+      nextIndex = 0;
+    } else if (ev.key === "End") {
+      nextIndex = THEME_TABS.length - 1;
+    } else {
+      return;
+    }
+    ev.preventDefault();
+    const nextTab = THEME_TABS[nextIndex];
+    if (!nextTab) return;
+    handleThemeTabClick(nextTab.id);
+    tabBtnRefs.current[nextTab.id]?.focus();
   };
 
   const handleClose = () => {
@@ -359,7 +388,6 @@ export function CreateProjectDialog() {
                 handlePickFolder();
               }}
             >
-              <Icon name="folder" className="size-3.5" />
               <span id="new-proj-repick-label">
                 {inspection ? t("modal.projRepickBtn") : t("modal.projPickBtn")}
               </span>
@@ -410,6 +438,7 @@ export function CreateProjectDialog() {
                 id="new-proj-theme-tabs"
                 role="tablist"
                 aria-label={t("modal.projMode")}
+                onKeyDown={handleThemeTabKeyDown}
                 className="ks-proj-theme-tabs"
               >
                 <span className="ks-proj-theme-slider" aria-hidden="true" />
@@ -418,9 +447,13 @@ export function CreateProjectDialog() {
                   return (
                     <button
                       key={tab.id}
+                      ref={(el) => {
+                        tabBtnRefs.current[tab.id] = el;
+                      }}
                       type="button"
                       role="tab"
                       aria-selected={isTabSelected ? "true" : "false"}
+                      tabIndex={isTabSelected ? 0 : -1}
                       data-proj-theme-tab={tab.id}
                       onClick={() => handleThemeTabClick(tab.id)}
                       className={`ks-proj-theme-tab${isTabSelected ? " active" : ""}`}
@@ -436,68 +469,88 @@ export function CreateProjectDialog() {
                 id="new-proj-mode-cards"
                 role="radiogroup"
                 aria-label={t("modal.projMode")}
-                className="ks-proj-mode-grid"
+                className="ks-proj-mode-stage"
               >
-                {HUMANISTIC_PROJECT_MODES.map((item) => {
-                  const isVisible = item.themeTab === activeThemeTab;
-                  const isChecked = !isUserModeSelected && selectedMode === item.modeId;
-                  const titleText = t(item.titleKey);
-                  const descText = t(item.descKey);
-                  const entityText = t(item.entityScopeKey);
-                  const tags = lang === "en" ? item.tagsEn : item.tagsZh;
-                  return (
-                    <button
-                      key={item.modeId}
-                      type="button"
-                      role="radio"
-                      aria-checked={isChecked ? "true" : "false"}
-                      data-proj-mode-card={item.modeId}
-                      data-proj-theme-group={item.themeTab}
-                      hidden={!isVisible}
-                      title={descText}
-                      onClick={() => {
-                        setActiveThemeTab(item.themeTab);
-                        setSelectedMode(item.modeId);
-                      }}
-                      className={`ks-proj-mode-card${item.themeTab === "universal" ? " is-full-span" : ""}${isChecked ? " active" : ""}`}
-                    >
-                      <div className="ks-proj-mode-card-head">
-                        <span className="ks-proj-mode-title-wrap">
-                          <Icon
-                            name={MODE_ICON_MAP[item.modeId] ?? "locate"}
-                            className="ks-proj-mode-icon size-3.5"
-                          />
-                          <span title={titleText} className="ks-proj-mode-title">
-                            {titleText}
-                          </span>
-                        </span>
-                        <span className="ks-proj-mode-entity-pill">{entityText}</span>
-                      </div>
-
-                      <div title={descText} className="ks-proj-mode-card-desc">
-                        {descText}
-                      </div>
-
-                      <div className="ks-mode-chain-row" aria-label="5-layer semantic node tags">
-                        {tags.map((tagText, idx) => (
-                          <span key={`${item.modeId}-${idx}`} className="ks-mode-chain-item">
-                            {idx > 0 ? (
-                              <span className="ks-mode-chain-arrow" aria-hidden="true">
-                                ›
+                <div
+                  key={activeThemeTab}
+                  className="ks-proj-mode-grid"
+                  data-columns={isSingleColumn ? "1" : "2"}
+                >
+                  {visibleModes.map((item) => {
+                    const isChecked = !isUserModeSelected && selectedMode === item.modeId;
+                    const titleText = t(item.titleKey);
+                    const descText = t(item.descKey);
+                    const entityText = t(item.entityScopeKey);
+                    const tags = lang === "en" ? item.tagsEn : item.tagsZh;
+                    return (
+                      <button
+                        key={item.modeId}
+                        type="button"
+                        role="radio"
+                        aria-checked={isChecked ? "true" : "false"}
+                        data-proj-mode-card={item.modeId}
+                        data-proj-theme-group={item.themeTab}
+                        title={descText}
+                        onClick={() => {
+                          setActiveThemeTab(item.themeTab);
+                          setSelectedMode(item.modeId);
+                        }}
+                        className={`ks-proj-mode-card${isChecked ? " active" : ""}`}
+                      >
+                        <div className="ks-proj-mode-card-top">
+                          <div className="ks-proj-mode-card-head">
+                            <span className="ks-proj-mode-title-wrap">
+                              <Icon
+                                name={MODE_ICON_MAP[item.modeId] ?? "locate"}
+                                className="ks-proj-mode-icon size-3.5"
+                              />
+                              <span title={titleText} className="ks-proj-mode-title">
+                                {titleText}
                               </span>
-                            ) : null}
-                            <span
-                              data-mode-tag-layer={`l${idx + 1}`}
-                              className={`ks-mode-tag-pill l${idx + 1}`}
-                            >
-                              {tagText}
                             </span>
-                          </span>
-                        ))}
-                      </div>
-                    </button>
-                  );
-                })}
+                            {isSingleColumn ? (
+                              <span className="ks-proj-mode-head-right">
+                                <span title={entityText} className="ks-proj-mode-entity-pill">
+                                  {entityText}
+                                </span>
+                                <span className="ks-proj-mode-radio" aria-hidden="true" />
+                              </span>
+                            ) : (
+                              <span className="ks-proj-mode-radio" aria-hidden="true" />
+                            )}
+                          </div>
+                          {!isSingleColumn ? (
+                            <div title={entityText} className="ks-proj-mode-entity-pill is-subline">
+                              {entityText}
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <div title={descText} className="ks-proj-mode-card-desc">
+                          {descText}
+                        </div>
+
+                        <div className="ks-mode-chain-row" aria-label="5-layer semantic node tags">
+                          {tags.map((tagText, idx) => (
+                            <span key={`${item.modeId}-${idx}`} className="ks-mode-chain-item">
+                              {idx > 0 ? (
+                                <span className="ks-mode-chain-arrow" aria-hidden="true">
+                                  ›
+                                </span>
+                              ) : null}
+                              <span
+                                data-mode-tag-layer={`l${idx + 1}`}
+                                className={`ks-mode-tag-pill l${idx + 1}`}
+                              >
+                                {tagText}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div

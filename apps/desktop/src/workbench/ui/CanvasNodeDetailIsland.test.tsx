@@ -433,3 +433,45 @@ test("Pinned sidebar width is subtracted when resolving bottom dock and narrow s
     hudStore.getState().setLang(prevLang);
   }
 });
+
+test("Floating Inspector and Hover Peek remain active on ext.board-view plugin canvas view", async () => {
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  try {
+    const { pane } = mountStageDom({
+      stageMode: "canvas",
+      drawerState: "closed",
+      canvasWidth: 1120,
+      canvasView: "ext.board-view",
+    });
+    const snap = buildFixtureSnapshot();
+    wb.SNAP = snap;
+    wb.currentLang = "zh";
+    hudStore.getState().setSnapshot(snap);
+    hudStore.getState().setLang("zh");
+    syncNodeDetailSelection({ selectedNodeIds: ["d-301"], focusedNodeId: "d-301" });
+
+    render(<CanvasNodeDetailIsland />);
+    const inspector = document.getElementById("ks-node-detail-inspector")!;
+    expect(inspector.getAttribute("data-open")).toBe("true");
+    expect(inspector.getAttribute("data-dock-mode")).toBe("right");
+    expect(inspector.getAttribute("data-node-id")).toBe("d-301");
+
+    act(() => {
+      notifyCanvasNodePointerHover(
+        "c-201",
+        "main",
+        { left: 120, top: 100, right: 320, bottom: 210, cx: 220, cy: 155 },
+        { immediate: true },
+      );
+    });
+    const peek = document.getElementById("ks-node-hover-peek")!;
+    expect(peek.getAttribute("data-visible")).toBe("true");
+    expect(peek.getAttribute("data-peek-node")).toBe("c-201");
+    expect(pane.getAttribute("data-canvas-view")).toBe("ext.board-view");
+  } finally {
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    hudStore.getState().setLang(prevLang);
+  }
+});

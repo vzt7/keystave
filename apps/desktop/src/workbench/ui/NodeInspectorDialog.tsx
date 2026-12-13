@@ -29,7 +29,12 @@ import {
 } from "../../entityAvatar.ts";
 import { localDateString } from "../../lib/localDate.ts";
 import { listModeCompletionKinds, resolveNodeIdPrefix } from "../../modeCatalog.ts";
-import { collectNodeCardEntities } from "../canvas/detailCard/detailCardModel.ts";
+import {
+  type AuthoredEdgeRelation,
+  type AuthoredNodeEdge,
+  collectNodeCardEntities,
+  reconstructNodeAuthoredEdges,
+} from "../canvas/detailCard/detailCardModel.ts";
 import { dialogStore } from "../core/dialogStore.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -43,18 +48,8 @@ import {
 } from "../sidebar/entityAvatarStore.ts";
 import { useHudStore } from "./useHudStore.ts";
 
-type InspectorEdgeRelation =
-  | "causes"
-  | "supports"
-  | "depends_on"
-  | "links"
-  | "falsifies"
-  | "supersedes";
-
-interface DraftEdge {
-  relation: InspectorEdgeRelation;
-  targetId: string;
-}
+type InspectorEdgeRelation = AuthoredEdgeRelation;
+type DraftEdge = AuthoredNodeEdge;
 
 const EDGE_RELATIONS: readonly InspectorEdgeRelation[] = [
   "causes",
@@ -124,40 +119,6 @@ function relationLabel(rel: InspectorEdgeRelation, lang: "zh" | "en"): string {
     case "supersedes":
       return lang === "zh" ? "! supersedes (取代对方)" : "! supersedes";
   }
-}
-
-function reconstructDraftEdges(
-  snap: RuntimeSnapshot | null,
-  origNodeId: string,
-  branchId: string,
-): DraftEdge[] {
-  if (!snap || !origNodeId) return [];
-  const edges: DraftEdge[] = [];
-  const seen = new Set<string>();
-  for (const e of snap.scene.edges ?? []) {
-    const eb = (e.branch_id || "main").trim() || "main";
-    if (eb !== branchId) continue;
-    const src = cleanId(e.source_id);
-    const dst = cleanId(e.target_id);
-    const rel = (e.relation || "links").trim().toLowerCase() as InspectorEdgeRelation;
-    if (dst === origNodeId && (rel === "causes" || rel === "supports")) {
-      const key = `${rel}::${src}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        edges.push({ relation: rel, targetId: src });
-      }
-    } else if (
-      src === origNodeId &&
-      (rel === "depends_on" || rel === "links" || rel === "falsifies" || rel === "supersedes")
-    ) {
-      const key = `${rel}::${dst}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        edges.push({ relation: rel, targetId: dst });
-      }
-    }
-  }
-  return edges;
 }
 
 export function NodeInspectorDialog() {
@@ -254,12 +215,13 @@ export function NodeInspectorDialog() {
         : undefined;
     const matchedOrigId = matchedNode ? cleanId(matchedNode.node_id) : "";
     const completionKinds = listModeCompletionKinds(activeSnap?.active_mode_schema);
-    const initialKind = matchedNode?.kind || completionKinds[0]?.tag || "fact";
+    const preferredKind = dialog.defaultKind?.trim();
+    const initialKind = matchedNode?.kind || preferredKind || completionKinds[0]?.tag || "fact";
 
     setNodeIdInput(matchedNode ? matchedOrigId : suggestNodeId(initialKind, activeSnap));
     setNodeIdTouched(false);
     setKind(initialKind);
-    setMaturity(matchedNode?.maturity ?? "working");
+    setMaturity(matchedNode?.maturity ?? dialog.defaultMaturity ?? "working");
     setEventDate(
       matchedNode ? (matchedNode.event_time ?? "").slice(0, 10) : localDateString(),
     );
@@ -270,7 +232,7 @@ export function NodeInspectorDialog() {
     );
     setContent(matchedNode?.content ?? "");
     setDraftEdges(
-      matchedNode ? reconstructDraftEdges(activeSnap, matchedOrigId, branchId) : [],
+      matchedNode ? reconstructNodeAuthoredEdges(activeSnap?.scene.edges, matchedOrigId, branchId) : [],
     );
     setEdgeRel("causes");
 

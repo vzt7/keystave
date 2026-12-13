@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { consumePendingBoardViewIntent, setPendingBoardViewIntent } from "../../plugins/boardViewModel.ts";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
 import type { RuntimeSnapshot } from "../core/types.ts";
@@ -250,4 +251,64 @@ test("ProjectOverviewIsland card click dispatches open_markdown_file and reacts 
     rel_path: "sources/notes.md",
   });
   expect(drawerEl.classList.contains("open")).toBe(false);
+});
+
+test("ProjectOverviewIsland supports KPI/tier/search filtering, clickable preview node jumps, and Board View bridges", async () => {
+  setPendingBoardViewIntent(null);
+  act(() => {
+    applyProjectOverviewState("hover_enter");
+    renderProjectOverviewDrawer(true);
+  });
+
+  // 1. Clicking 'stale' KPI pins hover-open overview and filters grid to docs containing stale nodes
+  const staleKpi = drawerEl.querySelector<HTMLElement>('[data-kpi-filter="stale"]')!;
+  fireEvent.click(staleKpi);
+  expect(drawerEl.getAttribute("data-open-source")).toBe("pinned");
+  expect(staleKpi.getAttribute("data-active")).toBe("true");
+  const stalePaths = Array.from(drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card")).map(
+    (el) => el.dataset.relPath,
+  );
+  expect(stalePaths).toEqual(["cases/c1.md"]);
+
+  // Toggle stale KPI back off -> shows all 3 docs
+  fireEvent.click(staleKpi);
+  expect(drawerEl.querySelectorAll(".proj-doc-card").length).toBe(3);
+
+  // 2. Tier filter tab (`source`) + live search (`supplier`)
+  fireEvent.click(drawerEl.querySelector<HTMLElement>('[data-overview-tier="source"]')!);
+  expect(
+    Array.from(drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card")).map(
+      (el) => el.dataset.relPath,
+    ),
+  ).toEqual(["sources/notes.md"]);
+
+  fireEvent.click(drawerEl.querySelector<HTMLElement>('[data-overview-tier="all"]')!);
+  const searchInput = drawerEl.querySelector<HTMLInputElement>(".proj-overview-search-input")!;
+  fireEvent.change(searchInput, { target: { value: "single critical supplier" } });
+  expect(
+    Array.from(drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card")).map(
+      (el) => el.dataset.relPath,
+    ),
+  ).toEqual(["principles/core.md"]);
+  fireEvent.change(searchInput, { target: { value: "" } });
+
+  // 3. Semantic class pill sets pending Board View intent and dismisses overview
+  const decisionClassPill = drawerEl.querySelector<HTMLElement>('[data-overview-class="decision"]')!;
+  expect(decisionClassPill).not.toBeNull();
+  fireEvent.click(decisionClassPill);
+  expect(drawerEl.classList.contains("open")).toBe(false);
+  expect(consumePendingBoardViewIntent()).toEqual({
+    groupBy: "flow",
+    focusColumnId: "decision",
+  });
+
+  // 4. Re-open and click a preview node (#n-2) inside cases/c1.md -> selects #n-2 and closes overview
+  act(() => {
+    applyProjectOverviewState("click_toggle");
+  });
+  const previewBtn = drawerEl.querySelector<HTMLElement>('[data-overview-preview-node="n-2"]')!;
+  expect(previewBtn).not.toBeNull();
+  fireEvent.click(previewBtn);
+  expect(drawerEl.classList.contains("open")).toBe(false);
+  expect(Array.from(wb.selectedNodeIds)).toEqual(["n-2"]);
 });

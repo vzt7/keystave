@@ -406,6 +406,19 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     assert.ok(viewport, "viewport should be mounted");
     setElementDimensions(viewport, 1280, 720);
 
+    // Default grouping is Reasoning Flow (`flow`)
+    const rootEl = hostEl.querySelector(".ks-board-root") as HTMLElement;
+    assert.equal(rootEl.getAttribute("data-board-group"), "flow");
+    const flowColIds = Array.from(viewport.querySelectorAll<HTMLElement>(".ks-board-col")).map(
+      (c) => c.getAttribute("data-col-id"),
+    );
+    assert.deepEqual(flowColIds, ["evidence", "claim", "decision", "principle"]);
+
+    // Switch to Document Columns (`document`) for document-order & scope verification
+    const docGroupBtn = hostEl.querySelector('[data-board-group="document"]') as HTMLElement;
+    docGroupBtn.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.equal(rootEl.getAttribute("data-board-group"), "document");
+
     // 1. Columns order, header counts, and Markdown line_number card order
     const cols = Array.from(viewport.querySelectorAll(".ks-board-col")) as HTMLElement[];
     assert.deepEqual(
@@ -623,6 +636,9 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
       getWhatIfBranches: () => [],
     };
     const spyHandle = boardViewExt.mount(directHost, spyApi);
+    (directHost.querySelector('[data-board-group="document"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
     const directViewport = directHost.querySelector(".ks-board-viewport") as HTMLElement;
     const directColHead = directViewport.querySelector(".ks-board-col-head") as HTMLElement;
     const directCard = directViewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
@@ -676,6 +692,9 @@ test("ext.board-view keeps DOM bounded and responsive (<16ms per interaction) on
     assert.equal(activateCanvasView("ext.board-view", { persist: false, announce: false }), true);
     const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
     setElementDimensions(viewport, 1280, 720);
+    (hostEl.querySelector('[data-board-group="document"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
 
     // Trigger resize so viewport dimensions match 1280x720 window
     hostEl.dispatchEvent(new (win as any).Event("resize"));
@@ -757,10 +776,11 @@ test("ext.board-view keeps DOM bounded and responsive (<16ms per interaction) on
 
 test("ext.board-view keeps zero innerHTML calls and respects Editorial Obsidian CSS rules", () => {
   const pluginSrc = readFileSync(new URL("./boardViewPlugin.ts", import.meta.url), "utf8");
+  const modelSrc = readFileSync(new URL("./boardViewModel.ts", import.meta.url), "utf8");
   assert.equal(
-    pluginSrc.includes("innerHTML"),
+    pluginSrc.includes("innerHTML") || modelSrc.includes("innerHTML"),
     false,
-    "boardViewPlugin.ts must construct all DOM via createElement + textContent without innerHTML",
+    "boardViewPlugin.ts & boardViewModel.ts must construct all DOM safely without innerHTML",
   );
 
   const boardCss = readFileSync(new URL("../styles/board-view.css", import.meta.url), "utf8");
@@ -882,6 +902,9 @@ test("ext.board-view file scope blocks unselectable cards and lets modifier shor
 
   const handle = capturedView.mount(hostEl, api);
   try {
+    (hostEl.querySelector('[data-board-group="document"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
     const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
     const case1Col = viewport.querySelector('.ks-board-col[data-case-id="case-1"]') as HTMLElement;
     const case2Col = viewport.querySelector('.ks-board-col[data-case-id="case-2"]') as HTMLElement;
@@ -1150,6 +1173,253 @@ test("ext.board-view renders built-in entity avatar thumbnails on chips and refr
     setHeadlessTestSnapshot(null);
     wb.pluginHost = prevPluginHost;
     wb.SNAP = prevSnap;
+    win.close();
+  }
+});
+
+test("ext.board-view supports triage/maturity lanes, filters, search, sort, density, causal spotlight, interactive pills, DnD, and empty states", async () => {
+  const win = new Window({ width: 1440, height: 760 });
+  const doc = win.document as unknown as Document;
+  const hostEl = doc.createElement("div") as unknown as HTMLElement;
+  setElementDimensions(hostEl, 1440, 760);
+
+  const ext = createBoardViewExtensionPlugin();
+  let capturedView: any = null;
+  ext.activate({
+    registerCanvasView(viewExt: any) {
+      capturedView = viewExt;
+      return { dispose() {} };
+    },
+  } as any);
+
+  const sampleSnap = buildSampleBoardSnapshot();
+  // Add a negative edge and extra columns to exercise causal falsifies badge & jump rail
+  sampleSnap.scene!.edges.push({
+    source_id: "#f1",
+    target_id: "#n1",
+    branch_id: "main",
+    polarity: "negative",
+    relation: "falsifies",
+  });
+  let selectedSpy: string[] = [];
+  let hoveredSpy: string | null = null;
+  let listener: ((ev: any) => void) | null = null;
+  const entityToggles: string[] = [];
+  const sourceOpens: Array<{ src: string; nodeId?: string }> = [];
+  const inspectorOpens: any[] = [];
+  const revalidates: any[] = [];
+  const fieldUpdates: any[] = [];
+  const discussedGroups: Array<readonly string[]> = [];
+  const locatedGroups: Array<readonly string[]> = [];
+
+  const api: CanvasViewApi = {
+    vault: {} as any,
+    getSnapshot: () => sampleSnap,
+    getState: () => ({
+      projectId: "proj-ux",
+      branchId: "main",
+      showAllWhatIfBranches: false,
+      scrubberTimestamp: null,
+      highlightedEntity: null,
+      scope: "project",
+      activeFilePath: "cases/case-1.md",
+      selectedNodeIds: selectedSpy,
+      focusedNodeId: selectedSpy[selectedSpy.length - 1] ?? null,
+      hoveredNodeId: hoveredSpy,
+      spotlight: null,
+      lang: "zh",
+    }),
+    onChange: (cb) => {
+      listener = cb;
+      return {
+        dispose() {
+          listener = null;
+        },
+      };
+    },
+    select(ids) {
+      selectedSpy = [...ids];
+      listener?.({ state: api.getState(), graphChanged: false, themeChanged: false });
+    },
+    hover(id) {
+      hoveredSpy = id;
+      listener?.({ state: api.getState(), graphChanged: false, themeChanged: false });
+    },
+    openNode: async () => {},
+    openDocument: async () => {},
+    getTokens: () => ({
+      themeId: "cosmos",
+      theme: {
+        "canvas.ground": "#0D0D11",
+        "canvas.grid": "#1B1B22",
+        "accent.primary": "#38BDF8",
+        "accent.core": "#BAE6FD",
+        "surface.wall": "#141418",
+        "surface.wallPrinciple": "#1F1A12",
+        "surface.deck": "#191920",
+        "surface.deckPrinciple": "#262015",
+        "surface.plate3d": "#141413",
+        "surface.card": "#141413",
+        "surface.cardRaised": "#1C1B19",
+        "caption.pillFill": "#141413",
+        "caption.pillStroke": null,
+        "tier.principle": "#F59E0B",
+        "ink.primary": "#FAF9F5",
+        "ink.body": "#D4D2CA",
+        "ink.muted": "#A09D96",
+        "ink.faint": "#6C6A64",
+        "branch.palette": "auto",
+        "motion.transitionSec": "0.3",
+        "material.accentMix": "0.65",
+      },
+      classes: NODE_CLASS_COLORS,
+      status: { active: "#38BDF8", stale: "#F59E0B", falsified: "#F43F5E", folded: "#6C6A64" },
+      relations: {
+        causes: { widthScale: 1, dash: null, fixedHex: null },
+        supports: { widthScale: 0.7, dash: null, fixedHex: null },
+        depends_on: { widthScale: 0.9, dash: { period: 4.2, duty: 0.42 }, fixedHex: null },
+        links: { widthScale: 1, dash: null, fixedHex: null },
+        falsifies: { widthScale: 1, dash: { period: 10, duty: 0.6 }, fixedHex: "#F43F5E" },
+        supersedes: { widthScale: 0.9, dash: { period: 10, duty: 0.6 }, fixedHex: "#A1A1AA" },
+      },
+      branches: [],
+    }),
+    getNodeDecorators: () => [],
+    evaluateDocScope: () => ({ isActiveDoc: true, isDimmedOtherDoc: false, isSelectable: true }),
+    isNodeKnownAtCurrentTime: () => true,
+    isNodeVisibleInActiveBranch: () => true,
+    getNodeStatusAtCurrentTime: (n) => n.status,
+    createNodeDecoratorResolver: () => () => [],
+    getWhatIfBranches: () => [],
+    toggleEntityFilter: (ent) => entityToggles.push(ent),
+    openSourceCitation: async (src, nodeId) => {
+      sourceOpens.push({ src, nodeId });
+    },
+    openNodeInspector: (opts) => inspectorOpens.push(opts),
+    revalidateStaleNode: (params) => revalidates.push(params),
+    updateNodeField: async (params) => {
+      fieldUpdates.push(params);
+      return true;
+    },
+    discussNodesWithAgent: (ids) => discussedGroups.push(ids),
+    locateOnSpatialCanvas: (ids) => locatedGroups.push(ids),
+  };
+
+  const handle = capturedView.mount(hostEl, api);
+  try {
+    const rootEl = hostEl.querySelector(".ks-board-root") as HTMLElement;
+    const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
+
+    // 1. Causal spotlight on hovering #n1 marks #f1 (falsifies), #d1 (downstream), and dims #f2
+    const n1Card = viewport.querySelector('.ks-board-card[data-node-id="n1"]') as HTMLElement;
+    n1Card.dispatchEvent(new (win as any).MouseEvent("mouseover", { bubbles: true }));
+    assert.equal(n1Card.getAttribute("data-causal-rel"), "self");
+    const d1Card = viewport.querySelector('.ks-board-card[data-node-id="d1"]') as HTMLElement;
+    assert.equal(d1Card.getAttribute("data-causal-rel"), "downstream");
+    const f1Card = viewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
+    assert.equal(f1Card.getAttribute("data-causal-rel"), "falsifies");
+    const f2Card = viewport.querySelector('.ks-board-card[data-node-id="f2"]') as HTMLElement;
+    assert.equal(f2Card.getAttribute("data-causal-rel"), "dim");
+    assert.equal(viewport.getAttribute("data-structural-builds"), "1", "causal spotlight never rebuilds index");
+
+    // 2. Interactive sub-elements: @entity chip, @SRC button, hover revalidate, + create
+    const aliceChip = f1Card.querySelector(".ks-board-chip") as HTMLElement;
+    aliceChip.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.deepEqual(entityToggles, ["Alice"]);
+
+    const srcBtn = d1Card.querySelector(".ks-board-src") as HTMLElement;
+    srcBtn.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.equal(sourceOpens.length, 1);
+    assert.equal(sourceOpens[0]!.nodeId, "d1");
+
+    const revalidateBtn = d1Card.querySelector('[data-card-action="revalidate"]') as HTMLElement;
+    assert.equal(revalidateBtn.hidden, false);
+    revalidateBtn.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.equal(revalidates.length, 1);
+    assert.equal(revalidates[0].nodeId, "d1");
+
+    const decisionCol = viewport.querySelector('.ks-board-col[data-col-id="decision"]') as HTMLElement;
+    const addBtn = decisionCol.querySelector("[data-col-add='true']") as HTMLElement;
+    addBtn.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    assert.equal(inspectorOpens.length, 1);
+    assert.equal(inspectorOpens[0].defaultKind, "抉择");
+
+    // 3. Multi-select floating bar (Shift+click -> discussNodesWithAgent & locateOnSpatialCanvas)
+    f1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true }));
+    d1Card.dispatchEvent(new (win as any).MouseEvent("click", { bubbles: true, shiftKey: true }));
+    const selBar = hostEl.querySelector(".ks-board-selection-bar") as HTMLElement;
+    assert.equal(selBar.hidden, false);
+    (selBar.querySelector('[data-board-sel-action="discuss"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    assert.deepEqual(discussedGroups, [["f1", "d1"]]);
+    (selBar.querySelector('[data-board-sel-action="locate"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    assert.deepEqual(locatedGroups, [["f1", "d1"]]);
+
+    // 4. Triage mode + Stale quick filter + Live search + Empty state reset
+    (hostEl.querySelector('[data-board-group="triage"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    const triageColIds = Array.from(viewport.querySelectorAll<HTMLElement>(".ks-board-col")).map(
+      (c) => c.getAttribute("data-col-id"),
+    );
+    assert.deepEqual(triageColIds, [
+      "triage:stale",
+      "triage:risk",
+      "triage:healthy",
+      "triage:falsified",
+    ]);
+    assert.ok(
+      viewport.querySelector('.ks-board-col[data-col-id="triage:risk"] [data-node-id="w1"]'),
+      "Active ungrounded claim #w1 should triage into Ungrounded & Risk",
+    );
+
+    (hostEl.querySelector('[data-board-filter="stale"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    assert.equal(viewport.querySelectorAll(".ks-board-card").length, 1);
+
+    const searchInput = hostEl.querySelector(".ks-board-search-input") as HTMLInputElement;
+    searchInput.value = "nomatch-xyz";
+    searchInput.dispatchEvent(new (win as any).Event("input", { bubbles: true }));
+    const emptyBox = hostEl.querySelector(".ks-board-empty") as HTMLElement;
+    assert.equal(emptyBox.hidden, false);
+    (emptyBox.querySelector('[data-board-empty-action="reset-filters"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    assert.equal(emptyBox.hidden, true);
+
+    // 5. Maturity lanes & safe drag-and-drop (active card draggable, stale/falsified non-draggable)
+    (hostEl.querySelector('[data-board-group="maturity"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    const workingCard = viewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
+    const staleCardInMaturity = viewport.querySelector('.ks-board-card[data-node-id="d1"]') as HTMLElement;
+    assert.equal(workingCard.getAttribute("data-draggable"), "true");
+    assert.equal(staleCardInMaturity.getAttribute("data-draggable"), "false");
+
+    const settledCol = viewport.querySelector('.ks-board-col[data-col-id="maturity:settled"]') as HTMLElement;
+    workingCard.dispatchEvent(new (win as any).Event("dragstart", { bubbles: true }));
+    settledCol.dispatchEvent(new (win as any).Event("dragover", { bubbles: true, cancelable: true }));
+    assert.equal(settledCol.getAttribute("data-drop-target"), "true");
+    settledCol.dispatchEvent(new (win as any).Event("drop", { bubbles: true, cancelable: true }));
+    assert.equal(fieldUpdates.length, 1);
+    assert.equal(fieldUpdates[0].nodeId, "f1");
+    assert.equal(fieldUpdates[0].maturity, "settled");
+
+    // 6. Density toggle & sort cycle
+    (hostEl.querySelector('[data-board-action="toggle-density"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    assert.equal(rootEl.getAttribute("data-board-density"), "compact");
+    (hostEl.querySelector('[data-board-action="cycle-sort"]') as HTMLElement).dispatchEvent(
+      new (win as any).MouseEvent("click", { bubbles: true }),
+    );
+    assert.ok(hostEl.querySelector('[data-board-action="cycle-sort"]')?.textContent);
+  } finally {
+    handle.dispose();
     win.close();
   }
 });

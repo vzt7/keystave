@@ -83,7 +83,7 @@ Dialog inputs and textareas sit in recessed `--surface-well` / `--border-well` c
 
 - **Node hover peek & floating inspector (`#ks-canvas-node-detail-host`, [`node-detail.css`](apps/desktop/src/styles/node-detail.css))**: Frosted obsidian cards with uniform 4-sided borders, `border-right` column divider (zero `border-left`/gradients), selectable body copy, and mono metadata.
 - **Document drawer (`#ks-editor-pane`)**: Flat `--bg-drawer` surface with square corners, subtle resize-grip pill, opaque flush-left `.cm-gutters` ([PIT-11](docs/lessons/pitfalls.md)), and borderless-at-rest provenance chips in `.source-manuscript-bar`.
-- **Overview, dock, board & onboarding**: Flat cool cards in `.project-overview-drawer` and Risk Radar; solid gradient-free `#aeon-scrubber-dock`; Document Board ([`board-view.css`](apps/desktop/src/styles/board-view.css)) with `6px` cards, 4-sided hairlines, and dimmed strikethrough falsified cards; fullscreen architectural split onboarding ([`onboarding.css`](apps/desktop/src/styles/onboarding.css)).
+- **Overview, dock, board & onboarding**: Interactive filter/class strips and flat cool cards in `.project-overview-drawer` and Risk Radar; solid gradient-free `#aeon-scrubber-dock`; Causal Board ([`board-view.css`](apps/desktop/src/styles/board-view.css)) with frosted command strip, column jump rail, multi-select floating bar, `6px` cards, 4-sided hairlines, and dimmed strikethrough falsified cards; fullscreen architectural split onboarding ([`onboarding.css`](apps/desktop/src/styles/onboarding.css)).
 
 ## Motion
 

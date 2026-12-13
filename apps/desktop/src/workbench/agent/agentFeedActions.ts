@@ -507,3 +507,39 @@ export async function discussMutationWithAgent(mutationId: string): Promise<void
       : `Explain the impact of this write: ${m.summary}`;
   prefillAgentComposer(prompt, { intentOverride: "ask" });
 }
+
+export function discussNodesWithAgent(nodeIds: readonly string[]): void {
+  if (!wb.SNAP) return;
+  const cleanIds = Array.from(new Set(nodeIds.map((id) => cleanNodeIdOf(id)).filter(Boolean)));
+  if (cleanIds.length === 0) return;
+  if (isAgentByokExplicitlyDisabled()) {
+    showToast(t("agent.requiresByokToast"), "AGENT");
+    expandRightDrawer({ view: "agent" });
+    return;
+  }
+  expandRightDrawer({ view: "agent" });
+  for (const nodeId of cleanIds) {
+    const ctxKey = `node:${nodeId}`;
+    wb.agentDismissedContext.delete(ctxKey);
+    if (!wb.agentPinnedContext.some((item) => item.key === ctxKey)) {
+      wb.agentPinnedContext.push({
+        key: ctxKey,
+        kind: "node",
+        value: nodeId,
+        label: formatNodeHumanSummary(nodeId, 14),
+        removable: true,
+        pinned: true,
+      });
+    }
+  }
+  renderAgentContextBar(true);
+  const prompt =
+    cleanIds.length === 1
+      ? wb.currentLang === "zh"
+        ? `请结合上下游因果链与原文依据，分析并评估 #${cleanIds[0]}（${formatNodeHumanSummary(cleanIds[0], 24)}）：`
+        : `Analyze #${cleanIds[0]} (${formatNodeHumanSummary(cleanIds[0], 24)}) with its causal links and source evidence:`
+      : wb.currentLang === "zh"
+        ? `请对比并梳理这 ${cleanIds.length} 个节点的因果关联、潜在冲突与下一步推演方向（${cleanIds.map((id) => `#${id}`).join("、")}）：`
+        : `Compare these ${cleanIds.length} nodes across causal links, conflicts, and next steps (${cleanIds.map((id) => `#${id}`).join(", ")}):`;
+  prefillAgentComposer(prompt, { intentOverride: "ask" });
+}

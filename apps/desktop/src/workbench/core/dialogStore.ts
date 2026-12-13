@@ -55,6 +55,8 @@ export interface NodeInspectorDialogState {
   nodeId: string;
   caseId: string;
   branchId: string;
+  defaultKind?: string;
+  defaultMaturity?: "draft" | "working" | "settled";
   seq: number;
 }
 
@@ -79,6 +81,8 @@ export interface OpenNodeInspectorDialogInput {
   nodeId?: string;
   caseId: string;
   branchId: string;
+  defaultKind?: string;
+  defaultMaturity?: "draft" | "working" | "settled";
 }
 
 export interface OpenWhatIfStepDialogInput {
@@ -169,6 +173,8 @@ const INITIAL_NODE_INSPECTOR: NodeInspectorDialogState = {
   nodeId: "",
   caseId: "",
   branchId: "main",
+  defaultKind: undefined,
+  defaultMaturity: undefined,
   seq: 0,
 };
 const INITIAL_SETTINGS: SettingsDialogState = {
@@ -301,6 +307,8 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
         nodeId: input.nodeId ?? "",
         caseId: input.caseId,
         branchId: input.branchId,
+        defaultKind: input.defaultKind,
+        defaultMaturity: input.defaultMaturity,
         seq: prev.nodeInspector.seq + 1,
       },
     })),
@@ -308,7 +316,14 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
   closeNodeInspector: () =>
     set((prev) =>
       prev.nodeInspector.open
-        ? { nodeInspector: { ...prev.nodeInspector, open: false } }
+        ? {
+            nodeInspector: {
+              ...prev.nodeInspector,
+              open: false,
+              defaultKind: undefined,
+              defaultMaturity: undefined,
+            },
+          }
         : prev,
     ),
 
@@ -411,7 +426,12 @@ export const dialogStore = createStore<DialogStoreState>()((set, get) => ({
       whatIfStep: { ...s.whatIfStep, open: false },
       createProject: { ...s.createProject, open: false, inspection: null },
       relocateProject: { ...s.relocateProject, open: false, projectId: null },
-      nodeInspector: { ...s.nodeInspector, open: false },
+      nodeInspector: {
+        ...s.nodeInspector,
+        open: false,
+        defaultKind: undefined,
+        defaultMaturity: undefined,
+      },
       settings: { ...s.settings, open: false },
       entityAvatarPicker: { ...s.entityAvatarPicker, open: false },
     });

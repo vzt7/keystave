@@ -9,13 +9,28 @@ import {
 import { wb } from "../core/state.ts";
 
 export type OverviewCanvasScope = typeof wb.canvasScope;
+export type OverviewTierFilter = "all" | "case" | "principle" | "source" | "attention";
+export type OverviewKpiFilter = "all" | "active" | "stale" | "falsified" | "cross";
 
 export interface ProjectOverviewStoreState {
   openState: ProjectOverviewOpenState;
   canvasScope: OverviewCanvasScope;
+  activeCanvasViewId: string;
+  tierFilter: OverviewTierFilter;
+  kpiFilter: OverviewKpiFilter;
+  searchQuery: string;
   revision: number;
   setOpenState(next: ProjectOverviewOpenState): void;
-  syncFromRuntime(canvasScope: OverviewCanvasScope, bumpRevision: boolean): void;
+  setTierFilter(next: OverviewTierFilter): void;
+  setKpiFilter(next: OverviewKpiFilter): void;
+  toggleKpiFilter(target: Exclude<OverviewKpiFilter, "all">): void;
+  setSearchQuery(query: string): void;
+  resetFilters(): void;
+  syncFromRuntime(
+    canvasScope: OverviewCanvasScope,
+    activeCanvasViewId: string,
+    bumpRevision: boolean,
+  ): void;
   reset(): void;
 }
 
@@ -28,16 +43,41 @@ const INITIAL_OPEN_STATE: ProjectOverviewOpenState = {
 export const projectOverviewStore = createStore<ProjectOverviewStoreState>()((set) => ({
   openState: INITIAL_OPEN_STATE,
   canvasScope: "project",
+  activeCanvasViewId: "builtin",
+  tierFilter: "all",
+  kpiFilter: "all",
+  searchQuery: "",
   revision: 0,
 
   setOpenState: (openState) => set({ openState }),
 
-  syncFromRuntime: (canvasScope, bumpRevision) =>
+  setTierFilter: (tierFilter) => set({ tierFilter }),
+
+  setKpiFilter: (kpiFilter) => set({ kpiFilter }),
+
+  toggleKpiFilter: (target) =>
+    set((prev) => ({
+      kpiFilter: prev.kpiFilter === target ? "all" : target,
+    })),
+
+  setSearchQuery: (searchQuery) => set({ searchQuery }),
+
+  resetFilters: () =>
+    set({
+      tierFilter: "all",
+      kpiFilter: "all",
+      searchQuery: "",
+    }),
+
+  syncFromRuntime: (canvasScope, activeCanvasViewId, bumpRevision) =>
     set((prev) =>
-      prev.canvasScope === canvasScope && !bumpRevision
+      prev.canvasScope === canvasScope &&
+      prev.activeCanvasViewId === activeCanvasViewId &&
+      !bumpRevision
         ? prev
         : {
             canvasScope,
+            activeCanvasViewId,
             revision: bumpRevision ? prev.revision + 1 : prev.revision,
           },
     ),
@@ -46,18 +86,23 @@ export const projectOverviewStore = createStore<ProjectOverviewStoreState>()((se
     set({
       openState: INITIAL_OPEN_STATE,
       canvasScope: "project",
+      activeCanvasViewId: "builtin",
+      tierFilter: "all",
+      kpiFilter: "all",
+      searchQuery: "",
       revision: 0,
     }),
 }));
 
 let lastOverviewRenderSignature = "";
+let lastOverviewProjectId = "";
 
 function estimateOverviewCardExpandedHeight(slot: HTMLElement): number {
   const slotHeight = slot.offsetHeight || 94;
   const titleEl = slot.querySelector<HTMLElement>(".proj-doc-title");
   const expandInnerEl = slot.querySelector<HTMLElement>(".proj-doc-expand-inner");
   const previewCount = slot.querySelectorAll(".proj-doc-node-preview").length;
-  const fallbackExpandInnerH = previewCount >= 2 ? 58 : 38;
+  const fallbackExpandInnerH = previewCount >= 3 ? 80 : previewCount >= 2 ? 58 : 38;
   const measuredExpandInnerH = Math.max(fallbackExpandInnerH, expandInnerEl?.scrollHeight ?? 0);
   const titleWrapsOnHover =
     titleEl && titleEl.clientWidth > 0 && titleEl.scrollWidth > titleEl.clientWidth + 1;
@@ -125,13 +170,31 @@ function syncOverviewContainerAttributes(openState: ProjectOverviewOpenState): v
   }
 }
 
+export function pinProjectOverviewIfHoverOpen(): void {
+  const store = projectOverviewStore.getState();
+  const prev = store.openState;
+  if (!prev.isOpen || prev.pinnedByClick) return;
+  const next: ProjectOverviewOpenState = {
+    hoverOpen: true,
+    pinnedByClick: true,
+    isOpen: true,
+  };
+  wb.showProjectOverviewDrawer = true;
+  store.setOpenState(next);
+  syncOverviewContainerAttributes(next);
+}
+
 export function applyProjectOverviewState(
   action: "hover_enter" | "hover_leave_timeout" | "click_toggle" | "dismiss",
 ): void {
-  const prev = projectOverviewStore.getState().openState;
+  const store = projectOverviewStore.getState();
+  const prev = store.openState;
   const next = stepProjectOverviewOpenState(prev, action);
   wb.showProjectOverviewDrawer = next.isOpen;
-  projectOverviewStore.getState().setOpenState(next);
+  store.setOpenState(next);
+  if (!next.isOpen && (action === "dismiss" || action === "click_toggle" || action === "hover_leave_timeout")) {
+    store.resetFilters();
+  }
   syncOverviewContainerAttributes(next);
   renderProjectOverviewDrawer();
   if (next.isOpen && typeof document !== "undefined") {
@@ -140,14 +203,22 @@ export function applyProjectOverviewState(
 }
 
 export function renderProjectOverviewDrawer(forceRebuild = false): void {
-  const openState = projectOverviewStore.getState().openState;
+  const store = projectOverviewStore.getState();
+  const openState = store.openState;
   syncOverviewContainerAttributes(openState);
   if (!wb.SNAP) return;
 
+  const activeProjectId = wb.SNAP.active_project_id ?? "";
+  if (activeProjectId !== lastOverviewProjectId) {
+    lastOverviewProjectId = activeProjectId;
+    store.resetFilters();
+  }
+
   const overviewSig = [
-    wb.SNAP.active_project_id,
+    activeProjectId,
     wb.SNAP.active_file_path,
     wb.canvasScope,
+    wb.activeCanvasViewId,
     wb.currentLang,
     wb.SNAP.vault_files.map((f) => `${f.id}:${f.rel_path}:${f.title}`).join("|"),
     wb.SNAP.overview.active_nodes,
@@ -163,5 +234,5 @@ export function renderProjectOverviewDrawer(forceRebuild = false): void {
   if (changed) {
     lastOverviewRenderSignature = overviewSig;
   }
-  projectOverviewStore.getState().syncFromRuntime(wb.canvasScope, changed);
+  store.syncFromRuntime(wb.canvasScope, wb.activeCanvasViewId, changed);
 }

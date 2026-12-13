@@ -375,8 +375,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
 
   const isCanvasVisible =
     Boolean(snap) &&
-    metrics.stageMode === "canvas" &&
-    metrics.activeCanvasViewId === "builtin";
+    metrics.stageMode === "canvas";
 
   const focusedNode = useMemo(
     () => (isCanvasVisible && snap ? resolveSceneNode(snap, detailState.focusedNodeId) : null),
@@ -442,7 +441,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           leftInset: metrics.sidebarPinnedWidth,
           rightInset:
             inspectorOpen && dockMode === "right" ? NODE_INSPECTOR_RIGHT_WIDTH + 24 : 0,
-          topInset: 48,
+          topInset: metrics.activeCanvasViewId === "builtin" ? 48 : 92,
           bottomInset: baseBottomInset + bottomInspectorClearance,
         })
       : null;

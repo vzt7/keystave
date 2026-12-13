@@ -3,7 +3,7 @@
 // implementation lives in ./workbench/.
 import { registerPiWebUiCustomElements } from "./piWebUiComponents.ts";
 import { closeAgentConversationMenu } from "./workbench/agent/agentConversations.ts";
-import { navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
+import { discussNodesWithAgent, navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
 import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.ts";
 import {
   renderAgentChatFeed,
@@ -711,6 +711,7 @@ installWorkbenchHooks({
   extractSourceViaAgent: runSourceExtractionViaAgent,
   extractBatchSourcesViaAgent: runBatchSourceExtractionViaAgent,
   openNodeInspector: openNodeInspectorModal,
+  discussNodesWithAgent,
   openFirstRunOnboarding,
   dismissFirstRunOnboarding,
   renderFirstRunOnboardingUi,

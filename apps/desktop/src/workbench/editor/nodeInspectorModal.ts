@@ -48,5 +48,7 @@ export function openNodeInspectorModal(opts: OpenNodeInspectorOptions): void {
     nodeId: targetCleanId,
     caseId,
     branchId,
+    defaultKind: opts.defaultKind,
+    defaultMaturity: opts.defaultMaturity,
   });
 }

@@ -176,6 +176,58 @@ export function collectNodeCardRelations(
   };
 }
 
+export type AuthoredEdgeRelation =
+  | "causes"
+  | "supports"
+  | "depends_on"
+  | "links"
+  | "falsifies"
+  | "supersedes";
+
+export interface AuthoredNodeEdge {
+  relation: AuthoredEdgeRelation;
+  targetId: string;
+}
+
+/**
+ * Reconstructs the authored inline edges owned by `nodeId` on `branchId` so lossless updates
+ * (`upsert_structured_node`) preserve every existing relation (`ast.rs::resolved_edges`).
+ */
+export function reconstructNodeAuthoredEdges(
+  edges: ReadonlyArray<SceneEdgeLike> | undefined,
+  nodeId: string,
+  branchId: string,
+): AuthoredNodeEdge[] {
+  const clean = cleanNodeId(nodeId);
+  if (!edges || !clean) return [];
+  const normBranch = normalizeBranch(branchId);
+  const out: AuthoredNodeEdge[] = [];
+  const seen = new Set<string>();
+  for (const e of edges) {
+    if (normalizeBranch(e.branch_id) !== normBranch) continue;
+    const src = cleanNodeId(e.source_id);
+    const dst = cleanNodeId(e.target_id);
+    const rel = (e.relation || "links").trim().toLowerCase() as AuthoredEdgeRelation;
+    if (dst === clean && (rel === "causes" || rel === "supports")) {
+      const key = `${rel}::${src}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ relation: rel, targetId: src });
+      }
+    } else if (
+      src === clean &&
+      (rel === "depends_on" || rel === "links" || rel === "falsifies" || rel === "supersedes")
+    ) {
+      const key = `${rel}::${dst}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ relation: rel, targetId: dst });
+      }
+    }
+  }
+  return out;
+}
+
 // ── Entities (`@entity` thread ribbons carry the node ids that mention each entity) ──
 
 export type EntityRibbonMap = Record<string, { entity_name?: string; node_ids: string[] }>;

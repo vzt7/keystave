@@ -7,6 +7,8 @@ export interface OpenNodeInspectorOptions {
   nodeId?: string;
   caseId?: string;
   branchId?: string;
+  defaultKind?: string;
+  defaultMaturity?: "draft" | "working" | "settled";
 }
 
 export interface WorkbenchHooks {
@@ -34,6 +36,8 @@ export interface WorkbenchHooks {
   extractBatchSourcesViaAgent(opts?: { sourcePaths?: string[] }): Promise<void>;
   /** Opens `#node-inspector-modal` for structured node creation, editing, edge editing, or principle promotion. */
   openNodeInspector(opts: OpenNodeInspectorOptions): void;
+  /** Pins selected nodes into the Agent composer and prefills a prompt without running a turn. */
+  discussNodesWithAgent(nodeIds: readonly string[]): void;
   /** Closes open legacy menus and popovers before opening a Base UI plugin dialog. */
   closeHostPopups(): void;
   /** Opens the first-run guided Agent onboarding overlay. */
@@ -55,6 +59,7 @@ export const hooks: WorkbenchHooks = {
   extractSourceViaAgent: async () => {},
   extractBatchSourcesViaAgent: async () => {},
   openNodeInspector: () => {},
+  discussNodesWithAgent: () => {},
   closeHostPopups: () => {},
   openFirstRunOnboarding: () => {},
   dismissFirstRunOnboarding: () => false,

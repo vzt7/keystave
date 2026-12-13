@@ -479,6 +479,21 @@ export interface CanvasViewHandle {
   dispose(): void;
 }
 
+export interface CanvasViewHoverAnchor {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly cx: number;
+  readonly cy: number;
+}
+
+export interface CanvasViewRiskSummary {
+  readonly riskScore: number;
+  readonly level: "critical" | "warning" | "healthy";
+  readonly reasons: readonly string[];
+}
+
 /** Host capability surface provided to an active `canvas.view` plugin. */
 export interface CanvasViewApi {
   readonly vault: VaultBridge;
@@ -502,6 +517,36 @@ export interface CanvasViewApi {
   getWhatIfBranches(): WhatIfBranchDetail[];
   /** Returns an offline `data:image/svg+xml` URI for the entity's built-in avatar in the active project. */
   getEntityAvatarDataUri?(entityName: string, size?: number): string;
+  toggleEntityFilter?(entityName: string): void;
+  openSourceCitation?(rawSourceRef: string, originNodeId?: string): Promise<void>;
+  openNodeInspector?(opts: {
+    mode: "create" | "edit";
+    nodeId?: string;
+    caseId?: string;
+    branchId?: string;
+    defaultKind?: string;
+    defaultMaturity?: "draft" | "working" | "settled";
+  }): void;
+  revalidateStaleNode?(params: {
+    caseId: string;
+    nodeId: string;
+    branchId?: string;
+    content?: string;
+  }): void;
+  updateNodeField?(params: {
+    caseId: string;
+    nodeId: string;
+    branchId?: string;
+    maturity?: "draft" | "working" | "settled";
+    kind?: string;
+  }): Promise<boolean>;
+  discussNodesWithAgent?(nodeIds: readonly string[]): void;
+  locateOnSpatialCanvas?(nodeIds: readonly string[]): void;
+  openSidebarDocs?(): void;
+  openAgentStage?(): void;
+  hoverPeek?(nodeId: string | null, branchId?: string, anchor?: CanvasViewHoverAnchor): void;
+  suppressHoverPeek?(autoResumeMs?: number): void;
+  getRiskAssessment?(nodeId: string): CanvasViewRiskSummary | null;
 }
 
 /** Full-pane replacement view slot (`docs/modules/canvas-engine.md`). */

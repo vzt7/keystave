@@ -1,15 +1,30 @@
-// Bundled Read-Only Document Board plugin (`ext.board-view`, `docs/modules/plugin-kernel.md` §5):
-// displays each populated case / principle document as a column of cards in Markdown line order,
-// keeps all DOM updates safe via `textContent` (without HTML string injection), and windows both axes to stay
-// responsive at 60fps on `stress-10k` (120 columns / 10,000 nodes).
-import { isNodeClass, isPrincipleTierNode, resolveNodeKindLabel } from "../modeCatalog.ts";
+// Bundled Causal Board plugin (`ext.board-view`, `docs/modules/plugin-kernel.md` §3):
+// multi-axis causal slices (`flow` | `triage` | `document` | `maturity`), quick filters, live search,
+// cross-column causal spotlight, Hover Peek + Floating Inspector integration, safe maturity/role
+// drag-and-drop, and dual-axis DOM windowing (`<16ms` on `stress-10k`).
+// Constructs all DOM safely via `createElement` + `textContent` and SVG via `createElementNS`.
+import { isNodeClass, resolveNodeKindLabel } from "../modeCatalog.ts";
 import type {
   ModeSchemaManifest,
   NodeClass,
   NodeSpatialLayout,
-  VaultFileEntry,
   WorkbenchSnapshot,
 } from "../types.ts";
+import {
+  type BoardDensity,
+  type BoardGroupBy,
+  type BoardProjectIndex,
+  type BoardQuickFilter,
+  type BoardSliceProjection,
+  type BoardSortBy,
+  type BoardVisibleCard,
+  type BoardVisibleColumn,
+  buildBoardProjectIndex,
+  consumePendingBoardViewIntent,
+  loadBoardViewPrefs,
+  projectBoardColumns,
+  saveBoardViewPrefs,
+} from "./boardViewModel.ts";
 import {
   type CanvasNodeDecoratorResult,
   type CanvasViewApi,
@@ -21,6 +36,28 @@ import {
   defineKeystavePlugin,
 } from "./pluginContracts.ts";
 
+export {
+  buildBoardProjectIndex,
+  consumePendingBoardViewIntent,
+  loadBoardViewPrefs,
+  projectBoardColumns,
+  saveBoardViewPrefs,
+  setPendingBoardViewIntent,
+  type BoardDensity,
+  type BoardGroupBy,
+  type BoardIndexedCard,
+  type BoardIndexedDoc,
+  type BoardProjectIndex,
+  type BoardQuickFilter,
+  type BoardSliceCounts,
+  type BoardSliceProjection,
+  type BoardSortBy,
+  type BoardViewIntent,
+  type BoardViewPrefs,
+  type BoardVisibleCard,
+  type BoardVisibleColumn,
+} from "./boardViewModel.ts";
+
 export const BOARD_PAD_X = 16;
 export const BOARD_COL_WIDTH = 284;
 export const BOARD_COL_GAP = 12;
@@ -29,62 +66,44 @@ export const BOARD_COL_OVERSCAN = 2;
 
 export const BOARD_COL_HEADER_HEIGHT = 44;
 export const BOARD_COL_LIST_PAD_Y = 8;
-export const BOARD_CARD_HEIGHT = 104;
+export const BOARD_CARD_HEIGHT = 118;
 export const BOARD_CARD_GAP = 8;
 export const BOARD_CARD_STRIDE = BOARD_CARD_HEIGHT + BOARD_CARD_GAP;
+export const BOARD_COMPACT_CARD_HEIGHT = 78;
+export const BOARD_COMPACT_CARD_GAP = 6;
+export const BOARD_COMPACT_CARD_STRIDE = BOARD_COMPACT_CARD_HEIGHT + BOARD_COMPACT_CARD_GAP;
 export const BOARD_CARD_OVERSCAN = 3;
 
-const MAX_CARD_ENTITIES = 3;
 const DEFAULT_VIEWPORT_W = 1080;
 const DEFAULT_VIEWPORT_H = 680;
 const PULSE_DURATION_MS = 900;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
-export interface BoardIndexedCard {
-  readonly node: NodeSpatialLayout;
-  readonly cleanId: string;
-  readonly branchId: string;
-  readonly key: string;
-  readonly nodeClass: NodeClass;
-  readonly kindKey: string;
-  readonly displayText: string;
-  readonly eventDate: string | null;
-  readonly entities: readonly string[];
-  readonly allEntities: ReadonlySet<string>;
-  readonly sourceCount: number;
-}
+const GROUP_OPTIONS: readonly { id: BoardGroupBy; zh: string; en: string; keyHint: string }[] = [
+  { id: "flow", zh: "思考流", en: "Flow", keyHint: "1" },
+  { id: "triage", zh: "真值治理", en: "Triage", keyHint: "2" },
+  { id: "document", zh: "文档卷宗", en: "Docs", keyHint: "3" },
+  { id: "maturity", zh: "成熟度", en: "Stage", keyHint: "4" },
+];
 
-export interface BoardIndexedDoc {
-  readonly id: string;
-  readonly relPath: string;
-  readonly title: string;
-  readonly kind: "case" | "principle";
-  readonly cards: readonly BoardIndexedCard[];
-}
+const SORT_ORDER: readonly BoardSortBy[] = ["order", "time", "impact", "risk"];
 
-export interface BoardProjectIndex {
-  readonly docs: readonly BoardIndexedDoc[];
-}
-
-export interface BoardVisibleCard extends BoardIndexedCard {
-  readonly effectiveStatus: string;
-}
-
-export interface BoardVisibleColumn {
-  readonly id: string;
-  readonly relPath: string;
-  readonly title: string;
-  readonly kind: "case" | "principle";
-  readonly cards: readonly BoardVisibleCard[];
-  readonly staleCount: number;
-  readonly falsifiedCount: number;
-}
-
-export interface BoardSliceProjection {
-  readonly key: string;
-  readonly columns: readonly BoardVisibleColumn[];
-  readonly columnIndexById: ReadonlyMap<string, number>;
-  readonly cardLocationById: ReadonlyMap<string, { colIdx: number; rowIdx: number }>;
-  readonly cardLocationByKey: ReadonlyMap<string, { colIdx: number; rowIdx: number }>;
+function cardMetricsForDensity(density: BoardDensity): {
+  height: number;
+  gap: number;
+  stride: number;
+} {
+  return density === "compact"
+    ? {
+        height: BOARD_COMPACT_CARD_HEIGHT,
+        gap: BOARD_COMPACT_CARD_GAP,
+        stride: BOARD_COMPACT_CARD_STRIDE,
+      }
+    : {
+        height: BOARD_CARD_HEIGHT,
+        gap: BOARD_CARD_GAP,
+        stride: BOARD_CARD_STRIDE,
+      };
 }
 
 /** Visible column range `[startCol, endCol)` with overscan for horizontal windowing. */
@@ -95,9 +114,14 @@ export function computeBoardVisibleColumnRange(
 ): { startCol: number; endCol: number } {
   if (columnCount <= 0) return { startCol: 0, endCol: 0 };
   const safeScroll = Math.max(0, Number.isFinite(scrollLeft) ? scrollLeft : 0);
-  const safeWidth = Math.max(BOARD_COL_WIDTH, Number.isFinite(viewportWidth) ? viewportWidth : DEFAULT_VIEWPORT_W);
+  const safeWidth = Math.max(
+    BOARD_COL_WIDTH,
+    Number.isFinite(viewportWidth) ? viewportWidth : DEFAULT_VIEWPORT_W,
+  );
   const firstVisible = Math.floor(Math.max(0, safeScroll - BOARD_PAD_X) / BOARD_COL_STRIDE);
-  const lastVisible = Math.floor(Math.max(0, safeScroll + safeWidth - BOARD_PAD_X) / BOARD_COL_STRIDE);
+  const lastVisible = Math.floor(
+    Math.max(0, safeScroll + safeWidth - BOARD_PAD_X) / BOARD_COL_STRIDE,
+  );
   const startCol = Math.max(0, firstVisible - BOARD_COL_OVERSCAN);
   const endCol = Math.min(columnCount, Math.max(startCol + 1, lastVisible + 1 + BOARD_COL_OVERSCAN));
   return { startCol, endCol };
@@ -108,21 +132,22 @@ export function computeBoardVisibleCardRange(
   scrollTop: number,
   listHeight: number,
   cardCount: number,
+  cardStride = BOARD_CARD_STRIDE,
+  cardHeight = BOARD_CARD_HEIGHT,
 ): { startRow: number; endRow: number } {
   if (cardCount <= 0) return { startRow: 0, endRow: 0 };
   const safeScroll = Math.max(0, Number.isFinite(scrollTop) ? scrollTop : 0);
-  const safeHeight = Math.max(BOARD_CARD_HEIGHT, Number.isFinite(listHeight) ? listHeight : DEFAULT_VIEWPORT_H);
-  const firstVisible = Math.floor(Math.max(0, safeScroll - BOARD_COL_LIST_PAD_Y) / BOARD_CARD_STRIDE);
+  const safeHeight = Math.max(
+    cardHeight,
+    Number.isFinite(listHeight) ? listHeight : DEFAULT_VIEWPORT_H,
+  );
+  const firstVisible = Math.floor(Math.max(0, safeScroll - BOARD_COL_LIST_PAD_Y) / cardStride);
   const lastVisible = Math.floor(
-    Math.max(0, safeScroll + safeHeight - BOARD_COL_LIST_PAD_Y) / BOARD_CARD_STRIDE,
+    Math.max(0, safeScroll + safeHeight - BOARD_COL_LIST_PAD_Y) / cardStride,
   );
   const startRow = Math.max(0, firstVisible - BOARD_CARD_OVERSCAN);
   const endRow = Math.min(cardCount, Math.max(startRow + 1, lastVisible + 1 + BOARD_CARD_OVERSCAN));
   return { startRow, endRow };
-}
-
-function normalizeBoardNodeClass(rawClass: string | undefined): NodeClass {
-  return isNodeClass(rawClass) ? rawClass : "evidence";
 }
 
 function formatBoardNodeKindLabel(
@@ -134,275 +159,13 @@ function formatBoardNodeKindLabel(
   return lang === "en" ? resolved.toUpperCase() : resolved;
 }
 
-const DATE_TOKEN_RE = /^\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?$/;
-const INLINE_AT_RE = /@([^\s@#,;，。；：()（）[\]"']+)/g;
-const SOURCE_CITATION_RE = /@source:\s*[^\n]+/gi;
-const ENTITY_BOUNDARY_RE = /[\s@#,;，。；：、()（）[\]"'.!?！？]/;
-
-function hasExplicitAtMention(content: string, known: string): boolean {
-  const needle = `@${known}`;
-  let fromIndex = 0;
-  while (fromIndex < content.length) {
-    const idx = content.indexOf(needle, fromIndex);
-    if (idx < 0) return false;
-    const prevCh = idx > 0 ? content[idx - 1] : undefined;
-    const nextCh = content[idx + needle.length];
-    if (
-      (prevCh === undefined || ENTITY_BOUNDARY_RE.test(prevCh)) &&
-      (nextCh === undefined || ENTITY_BOUNDARY_RE.test(nextCh))
-    ) {
-      return true;
-    }
-    fromIndex = idx + 1;
-  }
-  return false;
-}
-
-function extractBoardCardEntities(
-  content: string,
-  knownEntityNames: readonly string[],
-): { entities: string[]; allEntities: Set<string> } {
-  const ordered: string[] = [];
-  const all = new Set<string>();
-  const add = (rawName: string) => {
-    const clean = rawName.replace(/^@/, "").trim();
-    if (!clean) return;
-    if (!all.has(clean)) {
-      all.add(clean);
-      if (ordered.length < MAX_CARD_ENTITIES) {
-        ordered.push(clean);
-      }
-    }
-  };
-
-  if (content.includes("@")) {
-    for (const match of content.matchAll(INLINE_AT_RE)) {
-      const atIdx = match.index ?? 0;
-      if (atIdx > 0 && !ENTITY_BOUNDARY_RE.test(content[atIdx - 1]!)) continue;
-      const token = match[1]?.replace(/[.!?！？、]+$/, "");
-      if (!token) continue;
-      if (DATE_TOKEN_RE.test(token)) continue;
-      const lower = token.toLowerCase();
-      if (
-        lower === "source" ||
-        lower.startsWith("source:") ||
-        lower === "risk" ||
-        lower.startsWith("risk(") ||
-        lower === "recorded" ||
-        lower === "falsified"
-      ) {
-        continue;
-      }
-      add(token);
-    }
-
-    for (const known of knownEntityNames) {
-      if (!known || all.has(known)) continue;
-      if (hasExplicitAtMention(content, known)) {
-        add(known);
-      }
-    }
-  }
-
-  return { entities: ordered, allEntities: all };
-}
-
-function formatBoardCardBodyText(rawContent: string): string {
-  const withoutSources = rawContent.replace(SOURCE_CITATION_RE, "").trim();
-  const source = withoutSources || rawContent.trim();
-  if (!source) return "";
-  const lines = source
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (lines.length === 0) return "";
-  return lines.slice(0, 2).join("\n");
-}
-
-function normalizeEventDate(rawEventTime: string | null | undefined): string | null {
-  const clean = String(rawEventTime ?? "").replace(/^@/, "").trim();
-  if (!clean || clean === "1970-01-01" || clean.startsWith("1970-01-01T")) {
-    return null;
-  }
-  return clean;
-}
-
-function countBoardSources(node: NodeSpatialLayout): number {
-  if (Array.isArray(node.sources) && node.sources.length > 0) {
-    return node.sources.length;
-  }
-  if (!node.content || !node.content.includes("@source")) return 0;
-  const matches = node.content.match(/@source:/gi);
-  return matches ? matches.length : 0;
-}
-
-/** Builds the structural document/card index in Markdown document order (`cases` then `principles`). */
-export function buildBoardProjectIndex(snapshot: WorkbenchSnapshot | null | undefined): BoardProjectIndex {
-  const vaultFiles = snapshot?.vault_files ?? [];
-  const sceneNodes = snapshot?.scene?.nodes ?? [];
-  const entityNames = snapshot?.entity_names ?? [];
-
-  const orderedDocFiles: VaultFileEntry[] = [
-    ...vaultFiles.filter((vf) => vf.kind === "case"),
-    ...vaultFiles.filter((vf) => vf.kind === "principle"),
-  ];
-  const firstPrinciple = orderedDocFiles.find((vf) => vf.kind === "principle");
-
-  const docMetaMap = new Map<
-    string,
-    { id: string; relPath: string; title: string; kind: "case" | "principle"; rawCards: BoardIndexedCard[] }
-  >();
-  const orderedDocIds: string[] = [];
-
-  for (const vf of orderedDocFiles) {
-    if (docMetaMap.has(vf.id)) continue;
-    docMetaMap.set(vf.id, {
-      id: vf.id,
-      relPath: vf.rel_path,
-      title: vf.title?.trim() || vf.id,
-      kind: vf.kind === "principle" ? "principle" : "case",
-      rawCards: [],
-    });
-    orderedDocIds.push(vf.id);
-  }
-
-  for (let i = 0; i < sceneNodes.length; i++) {
-    const node = sceneNodes[i];
-    let targetDocId = node.case_id;
-    if (!docMetaMap.has(targetDocId)) {
-      if (firstPrinciple && isPrincipleTierNode(node)) {
-        targetDocId = firstPrinciple.id;
-      } else {
-        const isPrinciple = isPrincipleTierNode(node);
-        const kind: "case" | "principle" = isPrinciple ? "principle" : "case";
-        const fallbackId = targetDocId || "default";
-        targetDocId = fallbackId;
-        if (!docMetaMap.has(fallbackId)) {
-          docMetaMap.set(fallbackId, {
-            id: fallbackId,
-            relPath: `${kind === "principle" ? "principles" : "cases"}/${fallbackId}.md`,
-            title: fallbackId,
-            kind,
-            rawCards: [],
-          });
-          orderedDocIds.push(fallbackId);
-        }
-      }
-    }
-
-    const bucket = docMetaMap.get(targetDocId)!;
-    const cleanId = node.node_id.replace(/^#/, "");
-    const branchId = node.branch_id && node.branch_id.trim() ? node.branch_id : "main";
-    const kindKey = String(node.kind || "evidence").trim();
-    const { entities, allEntities } = extractBoardCardEntities(node.content ?? "", entityNames);
-
-    bucket.rawCards.push({
-      node,
-      cleanId,
-      branchId,
-      key: `${cleanId}::${branchId}`,
-      nodeClass: normalizeBoardNodeClass(node.class),
-      kindKey,
-      displayText: formatBoardCardBodyText(node.content ?? ""),
-      eventDate: normalizeEventDate(node.event_time),
-      entities,
-      allEntities,
-      sourceCount: countBoardSources(node),
-    });
-  }
-
-  const docs: BoardIndexedDoc[] = [];
-  for (const docId of orderedDocIds) {
-    const doc = docMetaMap.get(docId)!;
-    if (doc.rawCards.length === 0) continue;
-    doc.rawCards.sort((a, b) => {
-      const lineDiff = (a.node.line_number ?? 0) - (b.node.line_number ?? 0);
-      if (lineDiff !== 0) return lineDiff;
-      if (a.branchId !== b.branchId) {
-        if (a.branchId === "main") return -1;
-        if (b.branchId === "main") return 1;
-      }
-      return a.cleanId.localeCompare(b.cleanId);
-    });
-    docs.push({
-      id: doc.id,
-      relPath: doc.relPath,
-      title: doc.title,
-      kind: doc.kind,
-      cards: doc.rawCards,
-    });
-  }
-
-  return { docs };
-}
-
-function projectBoardSlice(
-  index: BoardProjectIndex,
-  api: CanvasViewApi,
-  structuralVersion: number,
-  state: CanvasViewState,
-): BoardSliceProjection {
-  const sliceKey = `${structuralVersion}|${state.branchId}|${state.showAllWhatIfBranches ? 1 : 0}|${state.scrubberTimestamp ?? ""}`;
-  const columns: BoardVisibleColumn[] = [];
-  const columnIndexById = new Map<string, number>();
-  const cardLocationById = new Map<string, { colIdx: number; rowIdx: number }>();
-  const cardLocationByKey = new Map<string, { colIdx: number; rowIdx: number }>();
-  const locPriorityById = new Map<string, number>();
-
-  for (const doc of index.docs) {
-    const visibleCards: BoardVisibleCard[] = [];
-    let staleCount = 0;
-    let falsifiedCount = 0;
-
-    for (const card of doc.cards) {
-      if (!api.isNodeVisibleInActiveBranch(card.node) || !api.isNodeKnownAtCurrentTime(card.node)) {
-        continue;
-      }
-      const effectiveStatus = api.getNodeStatusAtCurrentTime(card.node);
-      if (effectiveStatus === "stale") staleCount++;
-      else if (effectiveStatus === "falsified") falsifiedCount++;
-      visibleCards.push({ ...card, effectiveStatus });
-    }
-
-    if (visibleCards.length === 0) continue;
-    const colIdx = columns.length;
-    columns.push({
-      id: doc.id,
-      relPath: doc.relPath,
-      title: doc.title,
-      kind: doc.kind,
-      cards: visibleCards,
-      staleCount,
-      falsifiedCount,
-    });
-    columnIndexById.set(doc.id, colIdx);
-
-    visibleCards.forEach((card, rowIdx) => {
-      cardLocationByKey.set(card.key, { colIdx, rowIdx });
-      const priority = card.branchId === state.branchId ? 2 : card.branchId === "main" ? 1 : 0;
-      const prevPriority = locPriorityById.get(card.cleanId) ?? -1;
-      if (priority > prevPriority) {
-        locPriorityById.set(card.cleanId, priority);
-        cardLocationById.set(card.cleanId, { colIdx, rowIdx });
-      }
-    });
-  }
-
-  return {
-    key: sliceKey,
-    columns,
-    columnIndexById,
-    cardLocationById,
-    cardLocationByKey,
-  };
-}
-
 // ── DOM Element Factory & Windowed Board View Controller ──
 
 function createHeadlessElement(tag: string): HTMLElement {
   const children: HTMLElement[] = [];
   const attrs = new Map<string, string>();
   const dataset: Record<string, string> = {};
+  const classes = new Set<string>();
   let text = "";
   const el: Record<string, unknown> = {
     tagName: tag.toUpperCase(),
@@ -412,9 +175,23 @@ function createHeadlessElement(tag: string): HTMLElement {
     scrollTop: 0,
     clientWidth: DEFAULT_VIEWPORT_W,
     clientHeight: DEFAULT_VIEWPORT_H,
+    value: "",
+    hidden: false,
+    draggable: false,
     dataset,
     children,
     childNodes: children,
+    classList: {
+      add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+      remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+      toggle: (c: string, force?: boolean) => {
+        const on = force === undefined ? !classes.has(c) : force;
+        if (on) classes.add(c);
+        else classes.delete(c);
+        return on;
+      },
+      contains: (c: string) => classes.has(c),
+    },
     style: {
       setProperty() {},
       removeProperty() {},
@@ -437,6 +214,10 @@ function createHeadlessElement(tag: string): HTMLElement {
     },
     removeAttribute(k: string) {
       attrs.delete(k);
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+        delete dataset[camel];
+      }
     },
     append(...nodes: HTMLElement[]) {
       for (const n of nodes) children.push(n);
@@ -453,7 +234,11 @@ function createHeadlessElement(tag: string): HTMLElement {
     addEventListener() {},
     removeEventListener() {},
     focus() {},
+    blur() {},
     closest() {
+      return null;
+    },
+    querySelector() {
       return null;
     },
     querySelectorAll() {
@@ -463,12 +248,106 @@ function createHeadlessElement(tag: string): HTMLElement {
   return el as unknown as HTMLElement;
 }
 
+type BoardIconKind =
+  | "plus"
+  | "search"
+  | "check"
+  | "locate"
+  | "doc"
+  | "agent"
+  | "density"
+  | "close"
+  | "sort"
+  | "back";
+
+function createBoardSvgIcon(realDoc: Document | null, kind: BoardIconKind, size = 12): HTMLElement {
+  if (!realDoc || typeof realDoc.createElementNS !== "function") {
+    return createHeadlessElement("svg");
+  }
+  const svg = realDoc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "ks-svg-icon ks-board-icon");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  const addPath = (d: string) => {
+    const p = realDoc.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  };
+  const addCircle = (cx: string, cy: string, r: string) => {
+    const c = realDoc.createElementNS(SVG_NS, "circle");
+    c.setAttribute("cx", cx);
+    c.setAttribute("cy", cy);
+    c.setAttribute("r", r);
+    svg.appendChild(c);
+  };
+  const addRect = (x: string, y: string, w: string, h: string, rx: string) => {
+    const r = realDoc.createElementNS(SVG_NS, "rect");
+    r.setAttribute("x", x);
+    r.setAttribute("y", y);
+    r.setAttribute("width", w);
+    r.setAttribute("height", h);
+    r.setAttribute("rx", rx);
+    svg.appendChild(r);
+  };
+
+  if (kind === "plus") {
+    addPath("M5 12h14");
+    addPath("M12 5v14");
+  } else if (kind === "search") {
+    addCircle("11", "11", "7");
+    addPath("m20 20-3.5-3.5");
+  } else if (kind === "check") {
+    addPath("M20 6 9 17l-5-5");
+  } else if (kind === "locate") {
+    addCircle("12", "12", "8");
+    addCircle("12", "12", "3");
+    addPath("M12 2v2");
+    addPath("M12 20v2");
+    addPath("M2 12h2");
+    addPath("M20 12h2");
+  } else if (kind === "doc") {
+    addPath("M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z");
+    addPath("M14 3v5a1 1 0 0 0 1 1h5");
+    addPath("M8 13h8");
+    addPath("M8 17h5");
+  } else if (kind === "agent") {
+    addPath("M4 12a8 8 0 0 1 16 0c0 4.418-3.582 8-8 8a8.96 8.96 0 0 1-4.12-.996L4 20l.996-3.88A7.96 7.96 0 0 1 4 12Z");
+    addPath("M8 11h8");
+    addPath("M8 14.5h5");
+  } else if (kind === "density") {
+    addRect("4", "5", "16", "4", "1.5");
+    addRect("4", "12", "16", "7", "1.5");
+  } else if (kind === "sort") {
+    addPath("M4 7h11");
+    addPath("M4 12h8");
+    addPath("M4 17h5");
+    addPath("m17 17 3-3m-3 3-3-3m3 3V7");
+  } else if (kind === "back") {
+    addPath("M19 12H5");
+    addPath("m12 19-7-7 7-7");
+  } else {
+    addPath("M18 6 6 18");
+    addPath("m6 6 12 12");
+  }
+
+  return svg as unknown as HTMLElement;
+}
+
 interface BoardChipDom {
   el: HTMLElement;
   avatarWrapEl: HTMLElement;
   avatarImgEl: HTMLElement;
   labelEl: HTMLElement;
   lastText: string;
+  lastEntityName: string;
   lastAvatarUri: string;
   lastActive: boolean;
 }
@@ -478,7 +357,12 @@ interface MountedCardDom {
   el: HTMLElement;
   dotEl: HTMLElement;
   typeEl: HTMLElement;
+  maturityEl: HTMLElement;
+  docTagBtn: HTMLElement;
   metaRightEl: HTMLElement;
+  causalBadgeEl: HTMLElement;
+  causalDotEl: HTMLElement;
+  causalTextEl: HTMLElement;
   statusBadgeEl: HTMLElement;
   statusDotEl: HTMLElement;
   statusTextEl: HTMLElement;
@@ -488,17 +372,28 @@ interface MountedCardDom {
   decBadgeEl: HTMLElement;
   decDotEl: HTMLElement;
   decTextEl: HTMLElement;
+  sliceBadgeEl: HTMLElement;
   dateEl: HTMLElement;
+  actionsEl: HTMLElement;
+  revalidateBtn: HTMLElement;
+  locateBtn: HTMLElement;
+  openDocBtn: HTMLElement;
   bodyEl: HTMLElement;
   footEl: HTMLElement;
   chipsEl: HTMLElement;
   chipEls: BoardChipDom[];
-  srcEl: HTMLElement;
+  footRightEl: HTMLElement;
+  degEl: HTMLElement;
+  srcBtn: HTMLElement;
   lastTranslateY: number;
   lastNodeId: string;
   lastBranchId: string;
+  lastCaseId: string;
+  lastDocRelPath: string;
+  lastDocTagKey: string;
   lastLang: "zh" | "en" | "";
   lastTypeKey: string;
+  lastMaturityKey: string;
   lastStatus: string;
   lastStatusBadgeKey: string;
   lastSelectedStr: string;
@@ -507,14 +402,21 @@ interface MountedCardDom {
   lastPulsedStr: string;
   lastSpotlightKey: string;
   lastEntityMatchKey: string;
+  lastCausalKey: string;
+  lastSelectableStr: string;
+  lastDimmedStr: string;
+  lastDraggableKey: string;
   lastDotColor: string;
   lastBranchBadgeKey: string;
   lastDecKey: string;
+  lastSliceKey: string;
   lastRingColor: string;
   lastEventDate: string;
   lastBodyText: string;
   lastChipsKey: string;
-  lastSrcText: string;
+  lastDegText: string;
+  lastSrcKey: string;
+  lastActionsKey: string;
 }
 
 interface MountedColumnDom {
@@ -522,15 +424,18 @@ interface MountedColumnDom {
   mounted: boolean;
   el: HTMLElement;
   headEl: HTMLElement;
+  titleBtnEl: HTMLElement;
   tierDotEl: HTMLElement;
   titleEl: HTMLElement;
+  countsEl: HTMLElement;
   totalPillEl: HTMLElement;
-  stalePillEl: HTMLElement;
+  stalePillBtn: HTMLElement;
   staleDotEl: HTMLElement;
   staleCountEl: HTMLElement;
-  falsifiedPillEl: HTMLElement;
+  falsifiedPillBtn: HTMLElement;
   falsifiedDotEl: HTMLElement;
   falsifiedCountEl: HTMLElement;
+  addBtnEl: HTMLElement;
   scrollEl: HTMLElement;
   spacerEl: HTMLElement;
   cards: Map<string, MountedCardDom>;
@@ -543,10 +448,15 @@ interface MountedColumnDom {
   lastTotalStr: string;
   lastStaleKey: string;
   lastFalsifiedKey: string;
+  lastAddKey: string;
   lastSpacerH: number;
 }
 
-function resolveBranchAccentHex(branchId: string, tokens: CanvasViewTokens, branchOrder: readonly string[]): string {
+function resolveBranchAccentHex(
+  branchId: string,
+  tokens: CanvasViewTokens,
+  branchOrder: readonly string[],
+): string {
   if (!branchId || branchId === "main") return tokens.theme["accent.primary"];
   const palette = tokens.branches;
   if (palette.length === 0) return "#818CF8";
@@ -574,9 +484,27 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   let disposed = false;
   let structuralBuildCount = 0;
-  let projectIndex = buildBoardProjectIndex(api.getSnapshot());
+  let projectIndex: BoardProjectIndex = buildBoardProjectIndex(api.getSnapshot());
   structuralBuildCount = 1;
   let sliceProjection: BoardSliceProjection | null = null;
+
+  const initState = api.getState();
+  let lastProjectId = initState.projectId ?? "";
+  let prefs = loadBoardViewPrefs(initState.projectId);
+  let groupBy: BoardGroupBy = prefs.groupBy;
+  let sortBy: BoardSortBy = prefs.sortBy;
+  let density: BoardDensity = prefs.density;
+  let quickFilter: BoardQuickFilter = "all";
+  let searchQuery = "";
+  let pendingFocusColumnId: string | null = null;
+
+  const initialIntent = consumePendingBoardViewIntent();
+  if (initialIntent) {
+    if (initialIntent.groupBy) groupBy = initialIntent.groupBy;
+    if (initialIntent.quickFilter) quickFilter = initialIntent.quickFilter;
+    if (initialIntent.searchQuery !== undefined) searchQuery = initialIntent.searchQuery;
+    if (initialIntent.focusColumnId) pendingFocusColumnId = initialIntent.focusColumnId;
+  }
 
   let viewportW = host.clientWidth > 0 ? host.clientWidth : DEFAULT_VIEWPORT_W;
   let viewportH = host.clientHeight > 0 ? host.clientHeight : DEFAULT_VIEWPORT_H;
@@ -584,15 +512,214 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   let pulsedCardKey: string | null = null;
   let pulseTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const scrollTopByDocId = new Map<string, number>();
+  const scrollTopByColId = new Map<string, number>();
+  const statusCycleCursorByCol = new Map<string, number>();
   const mountedColumns = new Map<string, MountedColumnDom>();
   const columnPool: MountedColumnDom[] = [];
   const cardPool: MountedCardDom[] = [];
   const chipPool: BoardChipDom[] = [];
   let suppressColScroll = false;
 
+  // Drag-and-drop & middle/space pan state
+  let activeDragCard: {
+    cleanId: string;
+    caseId: string;
+    branchId: string;
+    sourceColId: string;
+  } | null = null;
+  let isSpaceHeld = false;
+  let panDragSession: { startX: number; startScrollLeft: number } | null = null;
+
+  // ── Root & Toolbar DOM ──
+  const rootEl = createEl("div", "ks-board-root");
+  rootEl.setAttribute("data-board-group", groupBy);
+  rootEl.setAttribute("data-board-density", density);
+
+  const toolbarEl = createEl("div", "ks-board-toolbar");
+
+  const groupSegEl = createEl("div", "ks-board-group-seg");
+  groupSegEl.setAttribute("role", "tablist");
+  const groupBtns = new Map<BoardGroupBy, HTMLElement>();
+  for (const opt of GROUP_OPTIONS) {
+    const btn = createEl("button", "ks-board-seg-btn");
+    (btn as HTMLButtonElement).type = "button";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("data-board-group", opt.id);
+    groupBtns.set(opt.id, btn);
+    groupSegEl.appendChild(btn);
+  }
+
+  const filterBarEl = createEl("div", "ks-board-filter-chips");
+  const filterSpecs: Array<{ id: BoardQuickFilter }> = [
+    { id: "all" },
+    { id: "stale" },
+    { id: "ungrounded" },
+    { id: "falsified" },
+    { id: "whatif_changed" },
+  ];
+  const filterBtns = new Map<BoardQuickFilter, { btn: HTMLElement; labelEl: HTMLElement; countEl: HTMLElement }>();
+  for (const spec of filterSpecs) {
+    const btn = createEl("button", "ks-board-filter-chip");
+    (btn as HTMLButtonElement).type = "button";
+    btn.setAttribute("data-board-filter", spec.id);
+    const dot = createEl("span", "ks-board-filter-dot");
+    const labelEl = createEl("span", "ks-board-filter-label");
+    const countEl = createEl("span", "ks-board-filter-count");
+    if (spec.id !== "all") {
+      btn.append(dot, labelEl, countEl);
+    } else {
+      btn.append(labelEl, countEl);
+    }
+    filterBtns.set(spec.id, { btn, labelEl, countEl });
+    filterBarEl.appendChild(btn);
+  }
+
+  const toolbarRightEl = createEl("div", "ks-board-toolbar-right");
+  const searchWrapEl = createEl("div", "ks-board-search-wrap");
+  const searchIconEl = createBoardSvgIcon(realDoc, "search", 12);
+  const searchInputEl = createEl("input", "ks-board-search-input") as HTMLInputElement;
+  searchInputEl.type = "text";
+  searchInputEl.value = searchQuery;
+  const searchClearBtn = createEl("button", "ks-board-search-clear");
+  (searchClearBtn as HTMLButtonElement).type = "button";
+  searchClearBtn.hidden = !searchQuery;
+  searchClearBtn.appendChild(createBoardSvgIcon(realDoc, "close", 10));
+  searchWrapEl.append(searchIconEl, searchInputEl, searchClearBtn);
+
+  const sortBtn = createEl("button", "ks-board-tool-btn");
+  (sortBtn as HTMLButtonElement).type = "button";
+  sortBtn.setAttribute("data-board-action", "cycle-sort");
+  const sortLabelEl = createEl("span");
+  sortBtn.append(createBoardSvgIcon(realDoc, "sort", 12), sortLabelEl);
+
+  const densityBtn = createEl("button", "ks-board-tool-btn");
+  (densityBtn as HTMLButtonElement).type = "button";
+  densityBtn.setAttribute("data-board-action", "toggle-density");
+  const densityLabelEl = createEl("span");
+  densityBtn.append(createBoardSvgIcon(realDoc, "density", 12), densityLabelEl);
+
+  const backCanvasBtn = createEl("button", "ks-board-tool-btn");
+  (backCanvasBtn as HTMLButtonElement).type = "button";
+  backCanvasBtn.setAttribute("data-board-action", "back-canvas");
+  const backCanvasLabelEl = createEl("span");
+  backCanvasBtn.append(createBoardSvgIcon(realDoc, "back", 12), backCanvasLabelEl);
+
+  toolbarRightEl.append(searchWrapEl, sortBtn, densityBtn, backCanvasBtn);
+  toolbarEl.append(groupSegEl, filterBarEl, toolbarRightEl);
+
+  const jumpRailEl = createEl("div", "ks-board-jump-rail");
+  jumpRailEl.hidden = true;
+
+  const viewportEl = createEl("div", "ks-board-viewport");
+  viewportEl.tabIndex = 0;
+  viewportEl.setAttribute("data-board-plugin", "ext.board-view");
+  viewportEl.setAttribute("data-structural-builds", String(structuralBuildCount));
+
+  const trackEl = createEl("div", "ks-board-track");
+  const emptyEl = createEl("div", "ks-board-empty");
+  emptyEl.hidden = true;
+  const emptyTitleEl = createEl("div", "ks-board-empty-title");
+  const emptyDescEl = createEl("div", "ks-board-empty-desc");
+  const emptyActionsEl = createEl("div", "ks-board-empty-actions");
+  emptyEl.append(emptyTitleEl, emptyDescEl, emptyActionsEl);
+
+  trackEl.appendChild(emptyEl);
+  viewportEl.appendChild(trackEl);
+
+  // Floating multi-select action bar
+  const selectionBarEl = createEl("div", "ks-board-selection-bar");
+  selectionBarEl.hidden = true;
+  const selectionCountEl = createEl("span", "ks-board-sel-count");
+  const selectionDiscussBtn = createEl("button", "ks-board-sel-btn primary");
+  (selectionDiscussBtn as HTMLButtonElement).type = "button";
+  selectionDiscussBtn.setAttribute("data-board-sel-action", "discuss");
+  const selectionDiscussLabelEl = createEl("span");
+  selectionDiscussBtn.append(createBoardSvgIcon(realDoc, "agent", 12), selectionDiscussLabelEl);
+
+  const selectionLocateBtn = createEl("button", "ks-board-sel-btn");
+  (selectionLocateBtn as HTMLButtonElement).type = "button";
+  selectionLocateBtn.setAttribute("data-board-sel-action", "locate");
+  const selectionLocateLabelEl = createEl("span");
+  selectionLocateBtn.append(createBoardSvgIcon(realDoc, "locate", 12), selectionLocateLabelEl);
+
+  const selectionClearBtn = createEl("button", "ks-board-sel-btn ghost");
+  (selectionClearBtn as HTMLButtonElement).type = "button";
+  selectionClearBtn.setAttribute("data-board-sel-action", "clear");
+
+  selectionBarEl.append(
+    selectionCountEl,
+    selectionDiscussBtn,
+    selectionLocateBtn,
+    selectionClearBtn,
+  );
+
+  rootEl.append(toolbarEl, jumpRailEl, viewportEl, selectionBarEl);
+
+  if (typeof (host as { replaceChildren?: (...n: HTMLElement[]) => void }).replaceChildren === "function") {
+    host.replaceChildren(rootEl);
+  } else {
+    host.appendChild(rootEl);
+  }
+
+  let activeTokens = api.getTokens();
+  const applyThemeTokens = (tokens: CanvasViewTokens) => {
+    activeTokens = tokens;
+    rootEl.style.setProperty("--ks-board-ground", tokens.theme["canvas.ground"]);
+    rootEl.style.setProperty("--ks-board-card", tokens.theme["surface.card"]);
+    rootEl.style.setProperty("--ks-board-card-raised", tokens.theme["surface.cardRaised"]);
+    rootEl.style.setProperty("--ks-board-ink-primary", tokens.theme["ink.primary"]);
+    rootEl.style.setProperty("--ks-board-ink-body", tokens.theme["ink.body"]);
+    rootEl.style.setProperty("--ks-board-ink-muted", tokens.theme["ink.muted"]);
+    rootEl.style.setProperty("--ks-board-ink-faint", tokens.theme["ink.faint"]);
+    rootEl.style.setProperty("--ks-board-principle", tokens.theme["tier.principle"]);
+    rootEl.style.setProperty("--ks-board-stale", tokens.status.stale);
+    rootEl.style.setProperty("--ks-board-falsified", tokens.status.falsified);
+    viewportEl.style.setProperty("--ks-board-ground", tokens.theme["canvas.ground"]);
+    viewportEl.style.setProperty("--ks-board-card", tokens.theme["surface.card"]);
+    viewportEl.style.setProperty("--ks-board-card-raised", tokens.theme["surface.cardRaised"]);
+    viewportEl.style.setProperty("--ks-board-ink-primary", tokens.theme["ink.primary"]);
+    viewportEl.style.setProperty("--ks-board-ink-body", tokens.theme["ink.body"]);
+    viewportEl.style.setProperty("--ks-board-ink-muted", tokens.theme["ink.muted"]);
+    viewportEl.style.setProperty("--ks-board-ink-faint", tokens.theme["ink.faint"]);
+    viewportEl.style.setProperty("--ks-board-principle", tokens.theme["tier.principle"]);
+    viewportEl.style.setProperty("--ks-board-stale", tokens.status.stale);
+    viewportEl.style.setProperty("--ks-board-falsified", tokens.status.falsified);
+  };
+  applyThemeTokens(activeTokens);
+
+  const persistBoardPrefs = (projectId: string | null) => {
+    prefs = { groupBy, sortBy, density };
+    saveBoardViewPrefs(projectId, prefs);
+  };
+
+  const ensureSliceProjection = (state: CanvasViewState): BoardSliceProjection => {
+    const snap = api.getSnapshot();
+    const activeMode =
+      snap?.active_mode_schema ??
+      snap?.projects?.find((p) => p.project_id === snap?.active_project_id)?.mode ??
+      "decision_os";
+    const modeKey = typeof activeMode === "string" ? activeMode : activeMode.id;
+    const trimmedSearch = searchQuery.trim().toLowerCase();
+    const expectedKey = `${structuralBuildCount}|${state.branchId}|${state.showAllWhatIfBranches ? 1 : 0}|${state.scrubberTimestamp ?? ""}|${groupBy}|${quickFilter}|${trimmedSearch}|${sortBy}|${state.lang}|${modeKey}`;
+    if (!sliceProjection || sliceProjection.key !== expectedKey) {
+      sliceProjection = projectBoardColumns({
+        index: projectIndex,
+        api,
+        structuralVersion: structuralBuildCount,
+        state,
+        groupBy,
+        quickFilter,
+        searchQuery,
+        sortBy,
+        modeSchema: activeMode,
+      });
+    }
+    return sliceProjection;
+  };
+
   const createChipDom = (): BoardChipDom => {
-    const el = createEl("span", "ks-board-chip");
+    const el = createEl("button", "ks-board-chip");
+    (el as HTMLButtonElement).type = "button";
     const avatarWrapEl = createEl("span", "ks-board-chip-avatar");
     avatarWrapEl.hidden = true;
     const avatarImgEl = createEl("img", "ks-board-chip-avatar-img");
@@ -610,50 +737,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       avatarImgEl,
       labelEl,
       lastText: "",
+      lastEntityName: "",
       lastAvatarUri: "",
       lastActive: false,
     };
-  };
-
-  const viewportEl = createEl("div", "ks-board-viewport");
-  viewportEl.tabIndex = 0;
-  viewportEl.setAttribute("data-board-plugin", "ext.board-view");
-  viewportEl.setAttribute("data-structural-builds", String(structuralBuildCount));
-
-  const trackEl = createEl("div", "ks-board-track");
-  const emptyEl = createEl("div", "ks-board-empty");
-  emptyEl.hidden = true;
-  trackEl.appendChild(emptyEl);
-  viewportEl.appendChild(trackEl);
-
-  if (typeof (host as { replaceChildren?: (...n: HTMLElement[]) => void }).replaceChildren === "function") {
-    host.replaceChildren(viewportEl);
-  } else {
-    host.appendChild(viewportEl);
-  }
-
-  let activeTokens = api.getTokens();
-  const applyThemeTokens = (tokens: CanvasViewTokens) => {
-    activeTokens = tokens;
-    viewportEl.style.setProperty("--ks-board-ground", tokens.theme["canvas.ground"]);
-    viewportEl.style.setProperty("--ks-board-card", tokens.theme["surface.card"]);
-    viewportEl.style.setProperty("--ks-board-card-raised", tokens.theme["surface.cardRaised"]);
-    viewportEl.style.setProperty("--ks-board-ink-primary", tokens.theme["ink.primary"]);
-    viewportEl.style.setProperty("--ks-board-ink-body", tokens.theme["ink.body"]);
-    viewportEl.style.setProperty("--ks-board-ink-muted", tokens.theme["ink.muted"]);
-    viewportEl.style.setProperty("--ks-board-ink-faint", tokens.theme["ink.faint"]);
-    viewportEl.style.setProperty("--ks-board-principle", tokens.theme["tier.principle"]);
-    viewportEl.style.setProperty("--ks-board-stale", tokens.status.stale);
-    viewportEl.style.setProperty("--ks-board-falsified", tokens.status.falsified);
-  };
-  applyThemeTokens(activeTokens);
-
-  const ensureSliceProjection = (state: CanvasViewState): BoardSliceProjection => {
-    const key = `${structuralBuildCount}|${state.branchId}|${state.showAllWhatIfBranches ? 1 : 0}|${state.scrubberTimestamp ?? ""}`;
-    if (!sliceProjection || sliceProjection.key !== key) {
-      sliceProjection = projectBoardSlice(projectIndex, api, structuralBuildCount, state);
-    }
-    return sliceProjection;
   };
 
   const createCardDom = (key: string): MountedCardDom => {
@@ -662,9 +749,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const metaLeftEl = createEl("div", "ks-board-card-meta-left");
     const dotEl = createEl("span", "ks-board-dot");
     const typeEl = createEl("span", "ks-board-type");
-    metaLeftEl.append(dotEl, typeEl);
+    const maturityEl = createEl("span", "ks-board-maturity");
+    maturityEl.hidden = true;
+    const docTagBtn = createEl("button", "ks-board-doc-tag");
+    (docTagBtn as HTMLButtonElement).type = "button";
+    docTagBtn.hidden = true;
+    metaLeftEl.append(dotEl, typeEl, maturityEl, docTagBtn);
 
     const metaRightEl = createEl("div", "ks-board-card-meta-right");
+
+    const causalBadgeEl = createEl("span", "ks-board-badge ks-board-causal-badge");
+    causalBadgeEl.hidden = true;
+    const causalDotEl = createEl("span", "ks-board-badge-dot");
+    const causalTextEl = createEl("span");
+    causalBadgeEl.append(causalDotEl, causalTextEl);
+
     const statusBadgeEl = createEl("span", "ks-board-badge");
     statusBadgeEl.hidden = true;
     const statusDotEl = createEl("span", "ks-board-badge-dot");
@@ -683,28 +782,68 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const decTextEl = createEl("span");
     decBadgeEl.append(decDotEl, decTextEl);
 
+    const sliceBadgeEl = createEl("span", "ks-board-badge ks-board-slice-badge");
+    sliceBadgeEl.hidden = true;
+
     const dateEl = createEl("span", "ks-board-date");
     dateEl.hidden = true;
-    metaRightEl.append(decBadgeEl, branchBadgeEl, statusBadgeEl, dateEl);
+
+    metaRightEl.append(
+      causalBadgeEl,
+      decBadgeEl,
+      branchBadgeEl,
+      statusBadgeEl,
+      sliceBadgeEl,
+      dateEl,
+    );
     headEl.append(metaLeftEl, metaRightEl);
+
+    const actionsEl = createEl("div", "ks-board-card-actions");
+    const revalidateBtn = createEl("button", "ks-board-card-act-btn valid");
+    (revalidateBtn as HTMLButtonElement).type = "button";
+    revalidateBtn.setAttribute("data-card-action", "revalidate");
+    revalidateBtn.hidden = true;
+    revalidateBtn.appendChild(createBoardSvgIcon(realDoc, "check", 11));
+
+    const locateBtn = createEl("button", "ks-board-card-act-btn");
+    (locateBtn as HTMLButtonElement).type = "button";
+    locateBtn.setAttribute("data-card-action", "locate");
+    locateBtn.appendChild(createBoardSvgIcon(realDoc, "locate", 11));
+
+    const openDocBtn = createEl("button", "ks-board-card-act-btn");
+    (openDocBtn as HTMLButtonElement).type = "button";
+    openDocBtn.setAttribute("data-card-action", "open-doc");
+    openDocBtn.appendChild(createBoardSvgIcon(realDoc, "doc", 11));
+
+    actionsEl.append(revalidateBtn, locateBtn, openDocBtn);
 
     const bodyEl = createEl("div", "ks-board-card-body");
 
     const footEl = createEl("div", "ks-board-card-foot");
     footEl.hidden = true;
     const chipsEl = createEl("div", "ks-board-chips");
-    const srcEl = createEl("span", "ks-board-src");
-    srcEl.hidden = true;
-    footEl.append(chipsEl, srcEl);
+    const footRightEl = createEl("div", "ks-board-foot-right");
+    const degEl = createEl("span", "ks-board-deg");
+    degEl.hidden = true;
+    const srcBtn = createEl("button", "ks-board-src");
+    (srcBtn as HTMLButtonElement).type = "button";
+    srcBtn.hidden = true;
+    footRightEl.append(degEl, srcBtn);
+    footEl.append(chipsEl, footRightEl);
 
-    el.append(headEl, bodyEl, footEl);
+    el.append(headEl, actionsEl, bodyEl, footEl);
 
     return {
       key,
       el,
       dotEl,
       typeEl,
+      maturityEl,
+      docTagBtn,
       metaRightEl,
+      causalBadgeEl,
+      causalDotEl,
+      causalTextEl,
       statusBadgeEl,
       statusDotEl,
       statusTextEl,
@@ -714,17 +853,28 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       decBadgeEl,
       decDotEl,
       decTextEl,
+      sliceBadgeEl,
       dateEl,
+      actionsEl,
+      revalidateBtn,
+      locateBtn,
+      openDocBtn,
       bodyEl,
       footEl,
       chipsEl,
       chipEls: [],
-      srcEl,
+      footRightEl,
+      degEl,
+      srcBtn,
       lastTranslateY: -1,
       lastNodeId: "",
       lastBranchId: "",
+      lastCaseId: "",
+      lastDocRelPath: "",
+      lastDocTagKey: "",
       lastLang: "",
       lastTypeKey: "",
+      lastMaturityKey: "",
       lastStatus: "",
       lastStatusBadgeKey: "",
       lastSelectedStr: "",
@@ -733,14 +883,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       lastPulsedStr: "",
       lastSpotlightKey: "",
       lastEntityMatchKey: "",
+      lastCausalKey: "",
+      lastSelectableStr: "",
+      lastDimmedStr: "",
+      lastDraggableKey: "",
       lastDotColor: "",
       lastBranchBadgeKey: "",
       lastDecKey: "",
+      lastSliceKey: "",
       lastRingColor: "",
       lastEventDate: "",
       lastBodyText: "",
       lastChipsKey: "",
-      lastSrcText: "",
+      lastDegText: "",
+      lastSrcKey: "",
+      lastActionsKey: "",
     };
   };
 
@@ -753,12 +910,16 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     spotlightSet: ReadonlySet<string> | null,
     cleanHighlightedEntity: string,
     branchOrder: readonly string[],
+    causalAnchorId: string | null,
+    causalNeighbors: ReadonlyMap<string, "upstream" | "downstream" | "falsifies"> | null,
+    readOnlyVault: boolean,
     restoreScrollTop?: number,
-  ) => {
+  ): boolean => {
     const cards = colData.cards;
+    const metrics = cardMetricsForDensity(density);
     const spacerH =
       cards.length > 0
-        ? BOARD_COL_LIST_PAD_Y * 2 + cards.length * BOARD_CARD_STRIDE - BOARD_CARD_GAP
+        ? BOARD_COL_LIST_PAD_Y * 2 + cards.length * metrics.stride - metrics.gap
         : 0;
     if (colDom.lastSpacerH !== spacerH) {
       colDom.lastSpacerH = spacerH;
@@ -773,11 +934,13 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const listH =
       colDom.scrollEl.clientHeight > 0
         ? colDom.scrollEl.clientHeight
-        : Math.max(240, viewportH - BOARD_COL_HEADER_HEIGHT - 24);
+        : Math.max(240, viewportH - BOARD_COL_HEADER_HEIGHT - 64);
     const { startRow, endRow } = computeBoardVisibleCardRange(
       colDom.scrollEl.scrollTop,
       listH,
       cards.length,
+      metrics.stride,
+      metrics.height,
     );
 
     const keepKeys = new Set<string>();
@@ -793,12 +956,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
     let reuseCardIdx = 0;
 
+    const snap = api.getSnapshot();
+    const activeMode =
+      snap?.active_mode_schema ??
+      snap?.projects?.find((p) => p.project_id === snap?.active_project_id)?.mode ??
+      "decision_os";
+    const modeId = typeof activeMode === "string" ? activeMode : activeMode.id;
+    const isHistoricalScrub = Boolean(state.scrubberTimestamp);
+    const isDndGroup = groupBy === "maturity" || groupBy === "flow";
+    let hasAnySelectable = false;
+
     for (let r = startRow; r < endRow; r++) {
       const card = cards[r];
       let cardDom = colDom.cards.get(card.key);
       if (!cardDom) {
         if (reuseCardIdx < reusableCards.length) {
-          // Reuse an already-attached card element in-place (avoids remove/appendChild subtree churn)
           cardDom = reusableCards[reuseCardIdx++];
           cardDom.key = card.key;
           colDom.cards.set(card.key, cardDom);
@@ -810,7 +982,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         }
       }
 
-      const y = BOARD_COL_LIST_PAD_Y + r * BOARD_CARD_STRIDE;
+      const y = BOARD_COL_LIST_PAD_Y + r * metrics.stride;
       if (cardDom.lastTranslateY !== y) {
         cardDom.lastTranslateY = y;
         cardDom.el.style.transform = `translate3d(0, ${y}px, 0)`;
@@ -824,9 +996,46 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.lastBranchId = card.branchId;
         cardDom.el.setAttribute("data-branch-id", card.branchId);
       }
+      if (cardDom.lastCaseId !== card.node.case_id) {
+        cardDom.lastCaseId = card.node.case_id;
+        cardDom.el.setAttribute("data-case-id", card.node.case_id);
+      }
+      if (cardDom.lastDocRelPath !== card.docRelPath) {
+        cardDom.lastDocRelPath = card.docRelPath;
+        cardDom.el.setAttribute("data-doc-rel-path", card.docRelPath);
+      }
       if (cardDom.lastStatus !== card.effectiveStatus) {
         cardDom.lastStatus = card.effectiveStatus;
         cardDom.el.setAttribute("data-status", card.effectiveStatus);
+      }
+
+      // Per-card file scope (especially critical in cross-doc modes: flow, triage, maturity)
+      const cardScope = api.evaluateDocScope(card.node.case_id, card.docRelPath);
+      if (cardScope.isSelectable) hasAnySelectable = true;
+      const selectableStr = cardScope.isSelectable ? "true" : "false";
+      if (cardDom.lastSelectableStr !== selectableStr) {
+        cardDom.lastSelectableStr = selectableStr;
+        cardDom.el.setAttribute("data-selectable", selectableStr);
+      }
+      const cardDimStr = groupBy !== "document" && cardScope.isDimmedOtherDoc ? "true" : "false";
+      if (cardDom.lastDimmedStr !== cardDimStr) {
+        cardDom.lastDimmedStr = cardDimStr;
+        cardDom.el.setAttribute("data-dimmed", cardDimStr);
+      }
+
+      const isDraggable =
+        isDndGroup &&
+        !isHistoricalScrub &&
+        !readOnlyVault &&
+        cardScope.isSelectable &&
+        card.branchId === "main" &&
+        card.docKind !== "principle" &&
+        card.effectiveStatus === "active";
+      const dragKey = isDraggable ? "true" : "false";
+      if (cardDom.lastDraggableKey !== dragKey) {
+        cardDom.lastDraggableKey = dragKey;
+        cardDom.el.draggable = isDraggable;
+        cardDom.el.setAttribute("data-draggable", dragKey);
       }
 
       const isSelected = selectedSet.has(card.cleanId);
@@ -869,7 +1078,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
 
       const entityKey = cleanHighlightedEntity
-        ? (card.allEntities.has(cleanHighlightedEntity) ? "true" : "false")
+        ? card.allEntities.has(cleanHighlightedEntity)
+          ? "true"
+          : "false"
         : "";
       if (cardDom.lastEntityMatchKey !== entityKey) {
         cardDom.lastEntityMatchKey = entityKey;
@@ -879,6 +1090,52 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         } else {
           cardDom.el.removeAttribute("data-entity-match");
           cardDom.el.removeAttribute("data-entity-dim");
+        }
+      }
+
+      // Causal spotlight (when not overridden by plugin spotlight or entity filter)
+      let causalKey = "";
+      let causalRel: "self" | "upstream" | "downstream" | "falsifies" | "dim" | "" = "";
+      if (!spotlightSet && !cleanHighlightedEntity && causalAnchorId && causalNeighbors && causalNeighbors.size > 0) {
+        if (card.cleanId === causalAnchorId) {
+          causalRel = "self";
+        } else {
+          causalRel = causalNeighbors.get(card.cleanId) ?? "dim";
+        }
+        causalKey = `${causalRel}|${state.lang}`;
+      }
+      if (cardDom.lastCausalKey !== causalKey) {
+        cardDom.lastCausalKey = causalKey;
+        if (causalRel) {
+          cardDom.el.setAttribute("data-causal-rel", causalRel);
+        } else {
+          cardDom.el.removeAttribute("data-causal-rel");
+        }
+        if (causalRel === "upstream" || causalRel === "downstream" || causalRel === "falsifies") {
+          cardDom.causalBadgeEl.hidden = false;
+          const badgeColor =
+            causalRel === "falsifies"
+              ? activeTokens.status.falsified
+              : causalRel === "upstream"
+                ? "#4F9FB6"
+                : "#758ED4";
+          cardDom.causalDotEl.style.background = badgeColor;
+          cardDom.causalBadgeEl.style.borderColor = badgeColor;
+          cardDom.causalBadgeEl.style.color = badgeColor;
+          cardDom.causalTextEl.textContent =
+            causalRel === "falsifies"
+              ? state.lang === "zh"
+                ? "! 证伪"
+                : "! CONTRA"
+              : causalRel === "upstream"
+                ? state.lang === "zh"
+                  ? "← 上游"
+                  : "← UP"
+                : state.lang === "zh"
+                  ? "→ 下游"
+                  : "→ DOWN";
+        } else {
+          cardDom.causalBadgeEl.hidden = true;
         }
       }
 
@@ -894,16 +1151,48 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.dotEl.style.background = dotColor;
       }
 
-      const snap = api.getSnapshot();
-      const activeMode =
-        snap?.active_mode_schema ??
-        snap?.projects?.find((p) => p.project_id === snap?.active_project_id)?.mode ??
-        "decision_os";
-      const typeSig = `${typeof activeMode === "string" ? activeMode : activeMode.id}:${card.kindKey}`;
+      const typeSig = `${modeId}:${card.kindKey}`;
       if (cardDom.lastLang !== state.lang || cardDom.lastTypeKey !== typeSig) {
         cardDom.lastLang = state.lang;
         cardDom.lastTypeKey = typeSig;
         cardDom.typeEl.textContent = formatBoardNodeKindLabel(card.kindKey, state.lang, activeMode);
+      }
+
+      const maturityKey =
+        groupBy !== "maturity" && (card.maturity === "draft" || card.maturity === "settled")
+          ? `${card.maturity}|${state.lang}`
+          : "";
+      if (cardDom.lastMaturityKey !== maturityKey) {
+        cardDom.lastMaturityKey = maturityKey;
+        if (maturityKey) {
+          cardDom.maturityEl.hidden = false;
+          cardDom.maturityEl.setAttribute("data-maturity", card.maturity);
+          cardDom.maturityEl.textContent =
+            card.maturity === "draft"
+              ? state.lang === "zh"
+                ? "草案"
+                : "DRAFT"
+              : state.lang === "zh"
+                ? "定稿"
+                : "SETTLED";
+        } else {
+          cardDom.maturityEl.hidden = true;
+        }
+      }
+
+      const docTagKey =
+        groupBy !== "document" ? `${card.docTitle}|${card.docRelPath}|${card.node.line_number}` : "";
+      if (cardDom.lastDocTagKey !== docTagKey) {
+        cardDom.lastDocTagKey = docTagKey;
+        if (docTagKey) {
+          cardDom.docTagBtn.hidden = false;
+          cardDom.docTagBtn.textContent = card.docTitle;
+          cardDom.docTagBtn.setAttribute("data-doc-rel-path", card.docRelPath);
+          cardDom.docTagBtn.setAttribute("data-doc-line", String(card.node.line_number || 1));
+          cardDom.docTagBtn.title = card.docRelPath;
+        } else {
+          cardDom.docTagBtn.hidden = true;
+        }
       }
 
       const stHex =
@@ -974,6 +1263,17 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         }
       }
 
+      const sliceKey = card.isNewAtScrubber ? `new|${state.lang}` : "";
+      if (cardDom.lastSliceKey !== sliceKey) {
+        cardDom.lastSliceKey = sliceKey;
+        if (card.isNewAtScrubber) {
+          cardDom.sliceBadgeEl.hidden = false;
+          cardDom.sliceBadgeEl.textContent = state.lang === "zh" ? "当期" : "NEW";
+        } else {
+          cardDom.sliceBadgeEl.hidden = true;
+        }
+      }
+
       const nextRingColor = !isSelected && !isFocused && !isPulsed && ringColor ? ringColor : "";
       if (cardDom.lastRingColor !== nextRingColor) {
         cardDom.lastRingColor = nextRingColor;
@@ -996,14 +1296,31 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         cardDom.bodyEl.textContent = card.displayText;
       }
 
+      const actionsKey = `${card.effectiveStatus}|${isHistoricalScrub ? 1 : 0}|${readOnlyVault ? 1 : 0}|${state.lang}`;
+      if (cardDom.lastActionsKey !== actionsKey) {
+        cardDom.lastActionsKey = actionsKey;
+        const canRevalidate =
+          card.effectiveStatus === "stale" && !isHistoricalScrub && !readOnlyVault && card.docKind !== "principle";
+        cardDom.revalidateBtn.hidden = !canRevalidate;
+        cardDom.revalidateBtn.title = state.lang === "zh" ? "确认仍然有效" : "Mark still valid";
+        cardDom.locateBtn.title = state.lang === "zh" ? "在空间画布定位" : "Locate on spatial canvas";
+        cardDom.openDocBtn.title = state.lang === "zh" ? "打开对应文档行" : "Open source line";
+      }
+
       const avatarVersion = state.entityAvatarVersion ?? 0;
       const chipsKey =
         card.entities.length > 0
           ? `${card.entities.join("\0")}\u0001${cleanHighlightedEntity}\u0001${avatarVersion}`
           : "";
+      const degText =
+        card.inDegree > 0 || card.outDegree > 0
+          ? `${card.inDegree > 0 ? `←${card.inDegree}` : ""}${card.inDegree > 0 && card.outDegree > 0 ? " · " : ""}${card.outDegree > 0 ? `→${card.outDegree}` : ""}`
+          : "";
       const srcText = card.sourceCount > 0 ? `@SRC ${card.sourceCount}` : "";
-      const prevShowFoot = cardDom.lastChipsKey !== "" || cardDom.lastSrcText !== "";
-      const showFoot = chipsKey !== "" || srcText !== "";
+      const srcKey = `${srcText}|${card.firstSource ?? ""}`;
+      const showFoot = chipsKey !== "" || degText !== "" || srcText !== "";
+      const prevShowFoot =
+        cardDom.lastChipsKey !== "" || cardDom.lastDegText !== "" || cardDom.lastSrcKey !== "";
       if (prevShowFoot !== showFoot) {
         cardDom.footEl.hidden = !showFoot;
       }
@@ -1029,6 +1346,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
             chip.lastText = nextText;
             chip.labelEl.textContent = nextText;
           }
+          if (chip.lastEntityName !== ent) {
+            chip.lastEntityName = ent;
+            chip.el.setAttribute("data-entity-name", ent);
+          }
           const nextAvatarUri = api.getEntityAvatarDataUri?.(ent, 14) ?? "";
           if (chip.lastAvatarUri !== nextAvatarUri) {
             chip.lastAvatarUri = nextAvatarUri;
@@ -1049,13 +1370,29 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         }
       }
 
-      if (cardDom.lastSrcText !== srcText) {
-        cardDom.lastSrcText = srcText;
-        if (srcText) {
-          cardDom.srcEl.hidden = false;
-          cardDom.srcEl.textContent = srcText;
+      if (cardDom.lastDegText !== degText) {
+        cardDom.lastDegText = degText;
+        if (degText) {
+          cardDom.degEl.hidden = false;
+          cardDom.degEl.textContent = degText;
         } else {
-          cardDom.srcEl.hidden = true;
+          cardDom.degEl.hidden = true;
+        }
+      }
+
+      if (cardDom.lastSrcKey !== srcKey) {
+        cardDom.lastSrcKey = srcKey;
+        if (srcText) {
+          cardDom.srcBtn.hidden = false;
+          cardDom.srcBtn.textContent = srcText;
+          if (card.firstSource) {
+            cardDom.srcBtn.setAttribute("data-source-ref", card.firstSource);
+            cardDom.srcBtn.title = card.firstSource;
+          } else {
+            cardDom.srcBtn.removeAttribute("data-source-ref");
+          }
+        } else {
+          cardDom.srcBtn.hidden = true;
         }
       }
     }
@@ -1065,6 +1402,20 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       unusedCard.el.remove();
       cardPool.push(unusedCard);
     }
+
+    if (groupBy !== "document") {
+      // Check whole column selectability lazily if visible slice didn't contain a selectable card
+      if (!hasAnySelectable && cards.length > 0) {
+        for (let i = 0; i < cards.length; i++) {
+          if (api.evaluateDocScope(cards[i].node.case_id, cards[i].docRelPath).isSelectable) {
+            hasAnySelectable = true;
+            break;
+          }
+        }
+      }
+      return hasAnySelectable;
+    }
+    return true;
   };
 
   const acquireColumnDom = (col: BoardVisibleColumn): MountedColumnDom => {
@@ -1078,30 +1429,40 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const el = createEl("section", "ks-board-col");
     el.style.width = `${BOARD_COL_WIDTH}px`;
 
-    const headEl = createEl("button", "ks-board-col-head");
-    (headEl as HTMLButtonElement).type = "button";
+    const headEl = createEl("div", "ks-board-col-head");
+    const titleBtnEl = createEl("button", "ks-board-col-title-btn");
+    (titleBtnEl as HTMLButtonElement).type = "button";
 
-    const titleWrapEl = createEl("span", "ks-board-col-title-wrap");
     const tierDotEl = createEl("span", "ks-board-tier-dot");
     const titleEl = createEl("span", "ks-board-col-title");
-    titleWrapEl.append(tierDotEl, titleEl);
+    titleBtnEl.append(tierDotEl, titleEl);
 
     const countsEl = createEl("span", "ks-board-col-counts");
     const totalPillEl = createEl("span", "ks-board-count-pill");
-    const stalePillEl = createEl("span", "ks-board-count-pill");
-    stalePillEl.hidden = true;
+
+    const stalePillBtn = createEl("button", "ks-board-count-pill clickable");
+    (stalePillBtn as HTMLButtonElement).type = "button";
+    stalePillBtn.setAttribute("data-jump-status", "stale");
+    stalePillBtn.hidden = true;
     const staleDotEl = createEl("span", "ks-board-count-dot");
     const staleCountEl = createEl("span");
-    stalePillEl.append(staleDotEl, staleCountEl);
+    stalePillBtn.append(staleDotEl, staleCountEl);
 
-    const falsifiedPillEl = createEl("span", "ks-board-count-pill");
-    falsifiedPillEl.hidden = true;
+    const falsifiedPillBtn = createEl("button", "ks-board-count-pill clickable");
+    (falsifiedPillBtn as HTMLButtonElement).type = "button";
+    falsifiedPillBtn.setAttribute("data-jump-status", "falsified");
+    falsifiedPillBtn.hidden = true;
     const falsifiedDotEl = createEl("span", "ks-board-count-dot");
     const falsifiedCountEl = createEl("span");
-    falsifiedPillEl.append(falsifiedDotEl, falsifiedCountEl);
+    falsifiedPillBtn.append(falsifiedDotEl, falsifiedCountEl);
 
-    countsEl.append(totalPillEl, stalePillEl, falsifiedPillEl);
-    headEl.append(titleWrapEl, countsEl);
+    const addBtnEl = createEl("button", "ks-board-col-add-btn");
+    (addBtnEl as HTMLButtonElement).type = "button";
+    addBtnEl.setAttribute("data-col-add", "true");
+    addBtnEl.appendChild(createBoardSvgIcon(realDoc, "plus", 12));
+
+    countsEl.append(totalPillEl, stalePillBtn, falsifiedPillBtn, addBtnEl);
+    headEl.append(titleBtnEl, countsEl);
 
     const scrollEl = createEl("div", "ks-board-col-scroll");
     const spacerEl = createEl("div", "ks-board-col-spacer");
@@ -1114,15 +1475,18 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       mounted: true,
       el,
       headEl,
+      titleBtnEl,
       tierDotEl,
       titleEl,
+      countsEl,
       totalPillEl,
-      stalePillEl,
+      stalePillBtn,
       staleDotEl,
       staleCountEl,
-      falsifiedPillEl,
+      falsifiedPillBtn,
       falsifiedDotEl,
       falsifiedCountEl,
+      addBtnEl,
       scrollEl,
       spacerEl,
       cards: new Map(),
@@ -1135,17 +1499,21 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       lastTotalStr: "",
       lastStaleKey: "",
       lastFalsifiedKey: "",
+      lastAddKey: "",
       lastSpacerH: -1,
     };
 
     scrollEl.addEventListener("scroll", () => {
       if (disposed || suppressColScroll || !domRecord.mounted) return;
+      api.suppressHoverPeek?.(180);
       const curId = domRecord.id;
-      scrollTopByDocId.set(curId, scrollEl.scrollTop);
+      scrollTopByColId.set(curId, scrollEl.scrollTop);
       const curState = api.getState();
       const curProj = ensureSliceProjection(curState);
       const curCol = curProj.columns.find((c) => c.id === curId);
       if (!curCol) return;
+      const snap = api.getSnapshot();
+      const readOnlyVault = Boolean((snap as { read_only_newer_format?: boolean }).read_only_newer_format);
       const resolveDec = api.createNodeDecoratorResolver();
       const selectedSet = new Set(curState.selectedNodeIds);
       const spotlightSet =
@@ -1154,6 +1522,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         ? curState.highlightedEntity.replace(/^@/, "").trim()
         : "";
       const branchOrder = api.getWhatIfBranches().map((d) => d.branch_id);
+      const anchorId =
+        curState.hoveredNodeId ?? curState.focusedNodeId ?? curState.selectedNodeIds[0] ?? null;
+      const causalNeighbors = anchorId ? (projectIndex.causalNeighborsById.get(anchorId) ?? null) : null;
       renderColumnCards(
         domRecord,
         curCol,
@@ -1163,10 +1534,186 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         spotlightSet,
         cleanEntity,
         branchOrder,
+        anchorId,
+        causalNeighbors,
+        readOnlyVault,
       );
     });
 
     return domRecord;
+  };
+
+  let lastJumpRailSig = "";
+  const syncToolbarAndChrome = (state: CanvasViewState, proj: BoardSliceProjection) => {
+    const lang = state.lang;
+    rootEl.setAttribute("data-board-group", groupBy);
+    rootEl.setAttribute("data-board-density", density);
+
+    for (const opt of GROUP_OPTIONS) {
+      const btn = groupBtns.get(opt.id);
+      if (!btn) continue;
+      const isActive = groupBy === opt.id;
+      btn.textContent = lang === "zh" ? opt.zh : opt.en;
+      btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      btn.classList.toggle("active", isActive);
+      btn.title = `${lang === "zh" ? opt.zh : opt.en} (${opt.keyHint})`;
+    }
+
+    const showWhatIfChip =
+      state.branchId !== "main" || state.showAllWhatIfBranches || proj.counts.whatIfChanged > 0;
+    const filterMeta: Record<BoardQuickFilter, { zh: string; en: string; count: number; show: boolean }> = {
+      all: { zh: "全部", en: "All", count: proj.counts.total, show: true },
+      stale: { zh: "待复核", en: "Stale", count: proj.counts.stale, show: true },
+      ungrounded: { zh: "缺依据", en: "Ungrounded", count: proj.counts.ungrounded, show: true },
+      falsified: { zh: "已证伪", en: "Falsified", count: proj.counts.falsified, show: true },
+      whatif_changed: {
+        zh: "推演变更",
+        en: "Branch",
+        count: proj.counts.whatIfChanged,
+        show: showWhatIfChip,
+      },
+    };
+    for (const [id, refs] of filterBtns.entries()) {
+      const meta = filterMeta[id];
+      refs.btn.hidden = !meta.show;
+      refs.btn.classList.toggle("active", quickFilter === id);
+      refs.btn.classList.toggle("is-zero", id !== "all" && meta.count === 0);
+      refs.labelEl.textContent = lang === "zh" ? meta.zh : meta.en;
+      refs.countEl.textContent = String(meta.count);
+    }
+
+    searchInputEl.placeholder =
+      lang === "zh" ? "筛选节点、#id 或 @对象 (/)" : "Filter nodes, #id, @entity (/)";
+    searchClearBtn.hidden = searchQuery.length === 0;
+
+    const sortLabels: Record<BoardSortBy, { zh: string; en: string }> = {
+      order: { zh: "默认顺序", en: "Order" },
+      time: { zh: "时间倒序", en: "Newest" },
+      impact: { zh: "影响度", en: "Impact" },
+      risk: { zh: "风险优先", en: "Risk" },
+    };
+    sortLabelEl.textContent = sortLabels[sortBy][lang];
+    sortBtn.title = lang === "zh" ? "切换卡片排序" : "Cycle card sort";
+
+    densityLabelEl.textContent =
+      density === "compact"
+        ? lang === "zh"
+          ? "紧凑"
+          : "Compact"
+        : lang === "zh"
+          ? "标准"
+          : "Standard";
+    densityBtn.title = lang === "zh" ? "切换卡片密度" : "Toggle card density";
+
+    backCanvasLabelEl.textContent = lang === "zh" ? "空间画布" : "Canvas";
+    backCanvasBtn.title = lang === "zh" ? "返回空间画布" : "Return to spatial canvas";
+
+    // Column jump rail (shown when >= 5 columns so large workspaces never get lost horizontally)
+    const showRail = proj.columns.length > 4;
+    jumpRailEl.hidden = !showRail;
+    if (showRail) {
+      const railSig = `${lang}|${proj.columns.map((c) => `${c.id}:${c.title}:${c.cards.length}:${c.staleCount}:${c.falsifiedCount}`).join("|")}`;
+      if (railSig !== lastJumpRailSig) {
+        lastJumpRailSig = railSig;
+        const pills: HTMLElement[] = [];
+        for (let i = 0; i < proj.columns.length; i++) {
+          const col = proj.columns[i];
+          const pill = createEl("button", "ks-board-jump-pill");
+          (pill as HTMLButtonElement).type = "button";
+          pill.setAttribute("data-jump-col-id", col.id);
+          const lbl = createEl("span", "ks-board-jump-label");
+          lbl.textContent = col.title;
+          const cnt = createEl("span", "ks-board-jump-count");
+          cnt.textContent = String(col.cards.length);
+          pill.append(lbl, cnt);
+          if (col.staleCount > 0 || col.falsifiedCount > 0) {
+            const alertDot = createEl("span", "ks-board-jump-alert");
+            alertDot.style.background =
+              col.falsifiedCount > 0 ? activeTokens.status.falsified : activeTokens.status.stale;
+            pill.appendChild(alertDot);
+          }
+          pills.push(pill);
+        }
+        jumpRailEl.replaceChildren(...pills);
+      }
+    } else if (lastJumpRailSig !== "") {
+      lastJumpRailSig = "";
+      jumpRailEl.replaceChildren();
+    }
+
+    // Floating multi-select action bar
+    const selCount = state.selectedNodeIds.length;
+    if (selCount >= 2) {
+      selectionBarEl.hidden = false;
+      selectionCountEl.textContent =
+        lang === "zh" ? `已选 ${selCount} 张卡片` : `${selCount} selected`;
+      selectionDiscussLabelEl.textContent =
+        lang === "zh" ? "带入助理讨论" : "Discuss in Chat";
+      selectionLocateLabelEl.textContent =
+        lang === "zh" ? "在空间画布定位" : "Locate in Canvas";
+      selectionClearBtn.textContent = lang === "zh" ? "清空" : "Clear";
+    } else {
+      selectionBarEl.hidden = true;
+    }
+  };
+
+  const renderEmptyState = (state: CanvasViewState, colsLength: number) => {
+    if (colsLength > 0) {
+      emptyEl.hidden = true;
+      return;
+    }
+    emptyEl.hidden = false;
+    const lang = state.lang;
+    const hasSearchOrFilter = quickFilter !== "all" || searchQuery.trim().length > 0;
+    const btns: HTMLElement[] = [];
+
+    if (hasSearchOrFilter) {
+      emptyTitleEl.textContent =
+        lang === "zh" ? "当前筛选下没有匹配的节点" : "No matching cards in this filter";
+      emptyDescEl.textContent =
+        lang === "zh"
+          ? "可以清除筛选条件或搜索关键词，查看当前切片的全部内容。"
+          : "Reset the active filter or search query to view all cards in this slice.";
+      const resetBtn = createEl("button", "ks-board-empty-btn primary");
+      (resetBtn as HTMLButtonElement).type = "button";
+      resetBtn.setAttribute("data-board-empty-action", "reset-filters");
+      resetBtn.textContent = lang === "zh" ? "重置筛选" : "Reset Filters";
+      btns.push(resetBtn);
+    } else if (projectIndex.sourceFileCount > 0 && projectIndex.allCards.length === 0) {
+      emptyTitleEl.textContent =
+        lang === "zh"
+          ? `项目中有 ${projectIndex.sourceFileCount} 篇原始文档待整理`
+          : `${projectIndex.sourceFileCount} source note(s) ready to structure`;
+      emptyDescEl.textContent =
+        lang === "zh"
+          ? "可在左侧「文档」栏查看或提取节点，或切到对话工作台让助理协助梳理因果脉络。"
+          : "Open Docs in the left sidebar to inspect and extract notes, or switch to Chat to structure them.";
+      const docsBtn = createEl("button", "ks-board-empty-btn primary");
+      (docsBtn as HTMLButtonElement).type = "button";
+      docsBtn.setAttribute("data-board-empty-action", "open-docs");
+      docsBtn.textContent = lang === "zh" ? "打开左侧文档栏" : "Open Docs Sidebar";
+      const chatBtn = createEl("button", "ks-board-empty-btn");
+      (chatBtn as HTMLButtonElement).type = "button";
+      chatBtn.setAttribute("data-board-empty-action", "open-chat");
+      chatBtn.textContent = lang === "zh" ? "前往对话整理" : "Open Chat";
+      btns.push(docsBtn, chatBtn);
+    } else {
+      emptyTitleEl.textContent =
+        lang === "zh" ? "当前视角下暂无可展示的节点" : "No visible nodes in this slice";
+      emptyDescEl.textContent =
+        lang === "zh"
+          ? "可以调整时间轴 / 平行推演分支，或在空间画布中新建结构化节点。"
+          : "Adjust the timeline or branch, or create your first structured node.";
+      if (projectIndex.hasCases && api.openNodeInspector) {
+        const createBtn = createEl("button", "ks-board-empty-btn primary");
+        (createBtn as HTMLButtonElement).type = "button";
+        createBtn.setAttribute("data-board-empty-action", "create-node");
+        createBtn.textContent = lang === "zh" ? "新建节点" : "New Node";
+        btns.push(createBtn);
+      }
+    }
+
+    emptyActionsEl.replaceChildren(...btns);
   };
 
   const renderWindow = () => {
@@ -1174,6 +1721,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const state = api.getState();
     const proj = ensureSliceProjection(state);
     const cols = proj.columns;
+
+    syncToolbarAndChrome(state, proj);
+    renderEmptyState(state, cols.length);
 
     const effW = viewportEl.clientWidth > 0 ? viewportEl.clientWidth : viewportW;
     const effH = viewportEl.clientHeight > 0 ? viewportEl.clientHeight : viewportH;
@@ -1185,14 +1735,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         ? Math.max(effW, BOARD_PAD_X * 2 + cols.length * BOARD_COL_STRIDE - BOARD_COL_GAP)
         : effW;
     trackEl.style.width = `${totalTrackW}px`;
-
-    if (cols.length === 0) {
-      emptyEl.hidden = false;
-      emptyEl.textContent =
-        state.lang === "zh" ? "当前视角下暂无可展示的文档节点" : "No visible document nodes in this slice";
-    } else {
-      emptyEl.hidden = true;
-    }
 
     const { startCol, endCol } = computeBoardVisibleColumnRange(
       viewportEl.scrollLeft,
@@ -1207,7 +1749,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const reusableColumns: MountedColumnDom[] = [];
     for (const [colId, colDom] of mountedColumns.entries()) {
       if (!visibleIds.has(colId)) {
-        scrollTopByDocId.set(colId, colDom.scrollEl.scrollTop);
+        scrollTopByColId.set(colId, colDom.scrollEl.scrollTop);
         colDom.mounted = false;
         mountedColumns.delete(colId);
         reusableColumns.push(colDom);
@@ -1215,6 +1757,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
     let reuseColIdx = 0;
 
+    const snap = api.getSnapshot();
+    const readOnlyVault = Boolean((snap as { read_only_newer_format?: boolean }).read_only_newer_format);
+    const isHistoricalScrub = Boolean(state.scrubberTimestamp);
+    const firstCaseId = snap?.vault_files?.find((f) => f.kind === "case")?.id ?? "";
     const resolveDecorators = api.createNodeDecoratorResolver();
     const selectedSet = new Set(state.selectedNodeIds);
     const spotlightSet =
@@ -1223,6 +1769,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       ? state.highlightedEntity.replace(/^@/, "").trim()
       : "";
     const branchOrder = api.getWhatIfBranches().map((b) => b.branch_id);
+    const causalAnchorId =
+      state.hoveredNodeId ?? state.focusedNodeId ?? state.selectedNodeIds[0] ?? null;
+    const causalNeighbors = causalAnchorId
+      ? (projectIndex.causalNeighborsById.get(causalAnchorId) ?? null)
+      : null;
 
     for (let c = startCol; c < endCol; c++) {
       const col = cols[c];
@@ -1230,7 +1781,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       const isNewMount = !colDom;
       if (!colDom) {
         if (reuseColIdx < reusableColumns.length) {
-          // Reuse an already-attached column and its attached cards in-place
           colDom = reusableColumns[reuseColIdx++];
           colDom.id = col.id;
           colDom.mounted = true;
@@ -1242,13 +1792,22 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         }
       }
 
-      const colKey = `${col.id}|${col.relPath}|${col.kind}`;
+      const colKey = `${col.id}|${col.relPath}|${col.kind}|${groupBy}`;
       if (colDom.lastColKey !== colKey) {
         colDom.lastColKey = colKey;
-        colDom.el.setAttribute("data-case-id", col.id);
-        colDom.el.setAttribute("data-doc-rel-path", col.relPath);
-        colDom.headEl.setAttribute("data-case-id", col.id);
-        colDom.headEl.setAttribute("data-doc-rel-path", col.relPath);
+        colDom.el.setAttribute("data-col-id", col.id);
+        colDom.headEl.setAttribute("data-col-id", col.id);
+        if (groupBy === "document" && (col.kind === "case" || col.kind === "principle")) {
+          colDom.el.setAttribute("data-case-id", col.id);
+          colDom.el.setAttribute("data-doc-rel-path", col.relPath);
+          colDom.headEl.setAttribute("data-case-id", col.id);
+          colDom.headEl.setAttribute("data-doc-rel-path", col.relPath);
+        } else {
+          colDom.el.removeAttribute("data-case-id");
+          colDom.el.removeAttribute("data-doc-rel-path");
+          colDom.headEl.removeAttribute("data-case-id");
+          colDom.headEl.removeAttribute("data-doc-rel-path");
+        }
         colDom.tierDotEl.setAttribute("data-tier", col.kind);
       }
 
@@ -1261,25 +1820,23 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       if (colDom.lastTitle !== col.title) {
         colDom.lastTitle = col.title;
         colDom.titleEl.textContent = col.title;
+        colDom.titleBtnEl.title =
+          col.relPath
+            ? `${col.title} (${col.relPath})`
+            : col.title;
       }
 
-      const tierColor =
-        col.kind === "principle" ? activeTokens.theme["tier.principle"] : "#38bdf8";
+      let tierColor = "#38bdf8";
+      if (col.kind === "principle") {
+        tierColor = activeTokens.theme["tier.principle"];
+      } else if (col.tierColorHint) {
+        tierColor = col.tierColorHint;
+      } else if (groupBy === "flow" && isNodeClass(col.id)) {
+        tierColor = activeTokens.classes[col.id as NodeClass] ?? "#38bdf8";
+      }
       if (colDom.lastTierColor !== tierColor) {
         colDom.lastTierColor = tierColor;
         colDom.tierDotEl.style.background = tierColor;
-      }
-
-      const scopeResult = api.evaluateDocScope(col.id, col.relPath);
-      const dimmedStr = scopeResult.isDimmedOtherDoc ? "true" : "false";
-      if (colDom.lastDimmedStr !== dimmedStr) {
-        colDom.lastDimmedStr = dimmedStr;
-        colDom.el.setAttribute("data-dimmed", dimmedStr);
-      }
-      const selectableStr = scopeResult.isSelectable ? "true" : "false";
-      if (colDom.lastSelectableStr !== selectableStr) {
-        colDom.lastSelectableStr = selectableStr;
-        colDom.el.setAttribute("data-selectable", selectableStr);
       }
 
       const totalStr = String(col.cards.length);
@@ -1288,32 +1845,59 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         colDom.totalPillEl.textContent = totalStr;
       }
 
-      const staleKey = col.staleCount > 0 ? `${col.staleCount}|${activeTokens.status.stale}` : "";
+      const staleKey = col.staleCount > 0 ? `${col.staleCount}|${activeTokens.status.stale}|${state.lang}` : "";
       if (colDom.lastStaleKey !== staleKey) {
         colDom.lastStaleKey = staleKey;
         if (col.staleCount > 0) {
-          colDom.stalePillEl.hidden = false;
+          colDom.stalePillBtn.hidden = false;
           colDom.staleDotEl.style.background = activeTokens.status.stale;
           colDom.staleCountEl.textContent = String(col.staleCount);
+          colDom.stalePillBtn.title =
+            state.lang === "zh" ? "定位到下一张待复核卡片" : "Jump to next stale card";
         } else {
-          colDom.stalePillEl.hidden = true;
+          colDom.stalePillBtn.hidden = true;
         }
       }
 
       const falsifiedKey =
-        col.falsifiedCount > 0 ? `${col.falsifiedCount}|${activeTokens.status.falsified}` : "";
+        col.falsifiedCount > 0
+          ? `${col.falsifiedCount}|${activeTokens.status.falsified}|${state.lang}`
+          : "";
       if (colDom.lastFalsifiedKey !== falsifiedKey) {
         colDom.lastFalsifiedKey = falsifiedKey;
         if (col.falsifiedCount > 0) {
-          colDom.falsifiedPillEl.hidden = false;
+          colDom.falsifiedPillBtn.hidden = false;
           colDom.falsifiedDotEl.style.background = activeTokens.status.falsified;
           colDom.falsifiedCountEl.textContent = String(col.falsifiedCount);
+          colDom.falsifiedPillBtn.title =
+            state.lang === "zh" ? "定位到下一张已证伪卡片" : "Jump to next falsified card";
         } else {
-          colDom.falsifiedPillEl.hidden = true;
+          colDom.falsifiedPillBtn.hidden = true;
         }
       }
 
-      renderColumnCards(
+      const canCreateInCol =
+        Boolean(api.openNodeInspector) &&
+        !isHistoricalScrub &&
+        !readOnlyVault &&
+        col.kind !== "principle" &&
+        col.id !== "triage:stale" &&
+        col.id !== "triage:risk" &&
+        col.id !== "triage:healthy" &&
+        col.id !== "triage:falsified" &&
+        col.id !== "maturity:falsified" &&
+        Boolean(col.createDefaultCaseId || firstCaseId);
+      const addKey = canCreateInCol ? `${col.id}|${state.lang}` : "";
+      if (colDom.lastAddKey !== addKey) {
+        colDom.lastAddKey = addKey;
+        colDom.addBtnEl.hidden = !canCreateInCol;
+        if (canCreateInCol) {
+          colDom.addBtnEl.title =
+            state.lang === "zh" ? `在「${col.title}」新建节点` : `New node in ${col.title}`;
+        }
+      }
+
+      const hasSelectableInCol = renderColumnCards(
         colDom,
         col,
         state,
@@ -1322,8 +1906,30 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         spotlightSet,
         cleanHighlightedEntity,
         branchOrder,
-        isNewMount ? (scrollTopByDocId.get(col.id) ?? 0) : undefined,
+        causalAnchorId,
+        causalNeighbors,
+        readOnlyVault,
+        isNewMount ? (scrollTopByColId.get(col.id) ?? 0) : undefined,
       );
+
+      let dimmedStr = "false";
+      let selectableStr = "true";
+      if (groupBy === "document") {
+        const scopeResult = api.evaluateDocScope(col.id, col.relPath);
+        dimmedStr = scopeResult.isDimmedOtherDoc ? "true" : "false";
+        selectableStr = scopeResult.isSelectable ? "true" : "false";
+      } else if (state.scope === "file" && col.cards.length > 0 && !hasSelectableInCol) {
+        dimmedStr = "true";
+        selectableStr = "false";
+      }
+      if (colDom.lastDimmedStr !== dimmedStr) {
+        colDom.lastDimmedStr = dimmedStr;
+        colDom.el.setAttribute("data-dimmed", dimmedStr);
+      }
+      if (colDom.lastSelectableStr !== selectableStr) {
+        colDom.lastSelectableStr = selectableStr;
+        colDom.el.setAttribute("data-selectable", selectableStr);
+      }
     }
 
     for (let i = reuseColIdx; i < reusableColumns.length; i++) {
@@ -1354,17 +1960,18 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
 
     if (typeof rowIdx === "number" && rowIdx >= 0) {
-      const listH = Math.max(BOARD_CARD_HEIGHT, viewportH - BOARD_COL_HEADER_HEIGHT - 24);
-      const curScrollTop = scrollTopByDocId.get(col.id) ?? 0;
-      const cardTop = BOARD_COL_LIST_PAD_Y + rowIdx * BOARD_CARD_STRIDE;
-      const cardBottom = cardTop + BOARD_CARD_HEIGHT;
+      const metrics = cardMetricsForDensity(density);
+      const listH = Math.max(metrics.height, viewportH - BOARD_COL_HEADER_HEIGHT - 64);
+      const curScrollTop = scrollTopByColId.get(col.id) ?? 0;
+      const cardTop = BOARD_COL_LIST_PAD_Y + rowIdx * metrics.stride;
+      const cardBottom = cardTop + metrics.height;
       let nextScrollTop = curScrollTop;
       if (cardTop < curScrollTop) {
         nextScrollTop = Math.max(0, cardTop - BOARD_COL_LIST_PAD_Y);
       } else if (cardBottom > curScrollTop + listH) {
         nextScrollTop = Math.max(0, cardBottom - listH + BOARD_COL_LIST_PAD_Y);
       }
-      scrollTopByDocId.set(col.id, nextScrollTop);
+      scrollTopByColId.set(col.id, nextScrollTop);
       const mountedCol = mountedColumns.get(col.id);
       if (mountedCol) {
         mountedCol.scrollEl.scrollTop = nextScrollTop;
@@ -1391,13 +1998,380 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }, PULSE_DURATION_MS);
   };
 
-  // Delegated interactions
-  viewportEl.addEventListener("scroll", () => {
+  const applyPendingFocusColumn = () => {
+    if (!pendingFocusColumnId) return;
+    const targetColId = pendingFocusColumnId;
+    pendingFocusColumnId = null;
+    const proj = ensureSliceProjection(api.getState());
+    const idx = proj.columnIndexById.get(targetColId);
+    if (idx !== undefined) {
+      scrollLocationIntoView(idx);
+    }
+  };
+
+  const setGroupByMode = (nextGroup: BoardGroupBy) => {
+    if (groupBy === nextGroup) return;
+    groupBy = nextGroup;
+    sliceProjection = null;
+    scrollTopByColId.clear();
+    statusCycleCursorByCol.clear();
+    viewportEl.scrollLeft = 0;
+    persistBoardPrefs(api.getState().projectId);
     renderWindow();
+  };
+
+  // ── Command Strip & Floating Bar Event Listeners ──
+  toolbarEl.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const groupBtn = target?.closest?.(".ks-board-seg-btn[data-board-group]") as HTMLElement | null;
+    if (groupBtn) {
+      const next = groupBtn.getAttribute("data-board-group") as BoardGroupBy | null;
+      if (next) setGroupByMode(next);
+      return;
+    }
+
+    const filterBtn = target?.closest?.("[data-board-filter]") as HTMLElement | null;
+    if (filterBtn) {
+      const next = filterBtn.getAttribute("data-board-filter") as BoardQuickFilter | null;
+      if (next) {
+        quickFilter = quickFilter === next && next !== "all" ? "all" : next;
+        sliceProjection = null;
+        viewportEl.scrollLeft = 0;
+        renderWindow();
+      }
+      return;
+    }
+
+    if (target?.closest?.(".ks-board-search-clear")) {
+      searchQuery = "";
+      searchInputEl.value = "";
+      sliceProjection = null;
+      renderWindow();
+      searchInputEl.focus?.();
+      return;
+    }
+
+    const actionBtn = target?.closest?.("[data-board-action]") as HTMLElement | null;
+    if (actionBtn) {
+      const act = actionBtn.getAttribute("data-board-action");
+      if (act === "cycle-sort") {
+        const idx = SORT_ORDER.indexOf(sortBy);
+        sortBy = SORT_ORDER[(idx + 1) % SORT_ORDER.length]!;
+        sliceProjection = null;
+        persistBoardPrefs(api.getState().projectId);
+        renderWindow();
+      } else if (act === "toggle-density") {
+        density = density === "standard" ? "compact" : "standard";
+        persistBoardPrefs(api.getState().projectId);
+        renderWindow();
+      } else if (act === "back-canvas") {
+        api.locateOnSpatialCanvas?.([]);
+      }
+    }
+  });
+
+  searchInputEl.addEventListener("input", () => {
+    searchQuery = searchInputEl.value;
+    sliceProjection = null;
+    renderWindow();
+  });
+
+  searchInputEl.addEventListener("keydown", (ev) => {
+    const keyEv = ev as KeyboardEvent;
+    if (keyEv.key === "Escape") {
+      keyEv.preventDefault();
+      keyEv.stopPropagation();
+      if (searchQuery) {
+        searchQuery = "";
+        searchInputEl.value = "";
+        sliceProjection = null;
+        renderWindow();
+      }
+      viewportEl.focus?.({ preventScroll: true });
+    }
+  });
+
+  jumpRailEl.addEventListener("click", (ev) => {
+    const pill = (ev.target as HTMLElement | null)?.closest?.("[data-jump-col-id]") as HTMLElement | null;
+    const colId = pill?.getAttribute("data-jump-col-id");
+    if (!colId) return;
+    const proj = ensureSliceProjection(api.getState());
+    const idx = proj.columnIndexById.get(colId);
+    if (idx !== undefined) {
+      scrollLocationIntoView(idx);
+    }
+  });
+
+  emptyEl.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest?.("[data-board-empty-action]") as HTMLElement | null;
+    const act = btn?.getAttribute("data-board-empty-action");
+    if (!act) return;
+    ev.stopPropagation();
+    if (act === "reset-filters") {
+      quickFilter = "all";
+      searchQuery = "";
+      searchInputEl.value = "";
+      sliceProjection = null;
+      renderWindow();
+    } else if (act === "open-docs") {
+      api.openSidebarDocs?.();
+    } else if (act === "open-chat") {
+      api.openAgentStage?.();
+    } else if (act === "create-node") {
+      const snap = api.getSnapshot();
+      const firstCase = snap?.vault_files?.find((f) => f.kind === "case")?.id;
+      if (firstCase) {
+        api.openNodeInspector?.({
+          mode: "create",
+          caseId: firstCase,
+          branchId: api.getState().branchId || "main",
+        });
+      }
+    }
+  });
+
+  selectionBarEl.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest?.("[data-board-sel-action]") as HTMLElement | null;
+    const act = btn?.getAttribute("data-board-sel-action");
+    if (!act) return;
+    ev.stopPropagation();
+    const ids = api.getState().selectedNodeIds;
+    if (act === "discuss") {
+      api.discussNodesWithAgent?.(ids);
+    } else if (act === "locate") {
+      api.locateOnSpatialCanvas?.(ids);
+    } else if (act === "clear") {
+      api.select([]);
+    }
+  });
+
+  // ── Viewport Delegated Interactions ──
+  viewportEl.addEventListener("scroll", () => {
+    api.suppressHoverPeek?.(180);
+    renderWindow();
+  });
+
+  viewportEl.addEventListener("wheel", (ev) => {
+    const wheelEv = ev as WheelEvent;
+    api.suppressHoverPeek?.(180);
+    if (wheelEv.ctrlKey || wheelEv.metaKey) return;
+    const targetEl = wheelEv.target as HTMLElement | null;
+    const colScroll = targetEl?.closest?.(".ks-board-col-scroll") as HTMLElement | null;
+    const colCanScrollY =
+      colScroll && (colScroll.scrollHeight ?? 0) > (colScroll.clientHeight ?? 0) + 2;
+    if (wheelEv.shiftKey && Math.abs(wheelEv.deltaY) > Math.abs(wheelEv.deltaX)) {
+      wheelEv.preventDefault();
+      viewportEl.scrollLeft += wheelEv.deltaY;
+    } else if (!colCanScrollY && Math.abs(wheelEv.deltaY) > Math.abs(wheelEv.deltaX)) {
+      wheelEv.preventDefault();
+      viewportEl.scrollLeft += wheelEv.deltaY;
+    }
+  });
+
+  // Middle mouse or Space+Left pan
+  const endPanSession = () => {
+    if (!panDragSession) return;
+    panDragSession = null;
+    rootEl.removeAttribute("data-panning");
+  };
+  const onDocKeyDown = (ev: KeyboardEvent) => {
+    if (ev.code === "Space" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      const target = ev.target as HTMLElement | null;
+      if (!target?.closest?.("input, textarea")) {
+        isSpaceHeld = true;
+      }
+    }
+  };
+  const onDocKeyUp = (ev: KeyboardEvent) => {
+    if (ev.code === "Space") {
+      isSpaceHeld = false;
+      endPanSession();
+    }
+  };
+  const onWindowMouseMove = (ev: MouseEvent) => {
+    if (!panDragSession) return;
+    const dx = ev.clientX - panDragSession.startX;
+    viewportEl.scrollLeft = Math.max(0, panDragSession.startScrollLeft - dx);
+  };
+  const onWindowBlur = () => {
+    isSpaceHeld = false;
+    endPanSession();
+  };
+
+  if (realDoc && typeof realDoc.addEventListener === "function") {
+    realDoc.addEventListener("keydown", onDocKeyDown);
+    realDoc.addEventListener("keyup", onDocKeyUp);
+  }
+  const realWin = realDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  if (realWin && typeof realWin.addEventListener === "function") {
+    realWin.addEventListener("mousemove", onWindowMouseMove);
+    realWin.addEventListener("mouseup", endPanSession);
+    realWin.addEventListener("blur", onWindowBlur);
+  }
+
+  viewportEl.addEventListener("mousedown", (ev) => {
+    const mouseEv = ev as MouseEvent;
+    if (mouseEv.button === 1 || (mouseEv.button === 0 && isSpaceHeld)) {
+      mouseEv.preventDefault();
+      panDragSession = {
+        startX: mouseEv.clientX,
+        startScrollLeft: viewportEl.scrollLeft,
+      };
+      rootEl.setAttribute("data-panning", "true");
+      api.suppressHoverPeek?.(200);
+    }
+  });
+
+  // Drag-and-Drop (only enabled in `maturity` and `flow` modes on active mainline case nodes)
+  const clearAllDropTargets = () => {
+    for (const colDom of mountedColumns.values()) {
+      colDom.el.removeAttribute("data-drop-target");
+    }
+  };
+  viewportEl.addEventListener("dragstart", (ev) => {
+    const dragEv = ev as DragEvent;
+    const cardEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-card") as HTMLElement | null;
+    if (!cardEl || cardEl.getAttribute("data-draggable") !== "true") {
+      dragEv.preventDefault();
+      return;
+    }
+    const colEl = cardEl.closest?.(".ks-board-col") as HTMLElement | null;
+    const cleanId = cardEl.dataset.nodeId ?? "";
+    const caseId = cardEl.dataset.caseId ?? "";
+    const branchId = cardEl.dataset.branchId ?? "main";
+    const sourceColId = colEl?.getAttribute("data-col-id") ?? "";
+    if (!cleanId || !sourceColId) {
+      dragEv.preventDefault();
+      return;
+    }
+    activeDragCard = { cleanId, caseId, branchId, sourceColId };
+    cardEl.setAttribute("data-dragging", "true");
+    api.suppressHoverPeek?.(0);
+    if (dragEv.dataTransfer) {
+      dragEv.dataTransfer.effectAllowed = "move";
+      try {
+        dragEv.dataTransfer.setData("text/plain", cleanId);
+      } catch {
+        // Ignore headless dataTransfer limits
+      }
+    }
+  });
+
+  viewportEl.addEventListener("dragover", (ev) => {
+    if (!activeDragCard) return;
+    const dragEv = ev as DragEvent;
+    const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
+    const targetColId = colEl?.getAttribute("data-col-id") ?? "";
+    if (!colEl || !targetColId || targetColId === activeDragCard.sourceColId) return;
+    const proj = ensureSliceProjection(api.getState());
+    const col = proj.columns.find((c) => c.id === targetColId);
+    if (!col || (!col.dropMaturity && !col.dropKind)) return;
+    dragEv.preventDefault();
+    if (dragEv.dataTransfer) dragEv.dataTransfer.dropEffect = "move";
+    clearAllDropTargets();
+    colEl.setAttribute("data-drop-target", "true");
+  });
+
+  viewportEl.addEventListener("dragleave", (ev) => {
+    const colEl = (ev.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
+    if (colEl && !(ev as DragEvent).relatedTarget) {
+      colEl.removeAttribute("data-drop-target");
+    }
+  });
+
+  viewportEl.addEventListener("drop", (ev) => {
+    if (!activeDragCard) return;
+    const dragEv = ev as DragEvent;
+    const colEl = (dragEv.target as HTMLElement | null)?.closest?.(".ks-board-col") as HTMLElement | null;
+    const targetColId = colEl?.getAttribute("data-col-id") ?? "";
+    clearAllDropTargets();
+    if (!targetColId || targetColId === activeDragCard.sourceColId) return;
+    const proj = ensureSliceProjection(api.getState());
+    const col = proj.columns.find((c) => c.id === targetColId);
+    if (!col || (!col.dropMaturity && !col.dropKind)) return;
+    dragEv.preventDefault();
+    const moved = activeDragCard;
+    activeDragCard = null;
+    void api.updateNodeField?.({
+      caseId: moved.caseId,
+      nodeId: moved.cleanId,
+      branchId: moved.branchId,
+      maturity: col.dropMaturity,
+      kind: col.dropKind,
+    });
+  });
+
+  viewportEl.addEventListener("dragend", (ev) => {
+    const cardEl = (ev.target as HTMLElement | null)?.closest?.(".ks-board-card") as HTMLElement | null;
+    cardEl?.removeAttribute("data-dragging");
+    clearAllDropTargets();
+    activeDragCard = null;
+    api.suppressHoverPeek?.(10);
   });
 
   viewportEl.addEventListener("click", (ev) => {
     const targetEl = ev.target as HTMLElement | null;
+
+    // 1. Column `+` quick create button
+    const addBtn = targetEl?.closest?.("[data-col-add='true']") as HTMLElement | null;
+    if (addBtn) {
+      ev.stopPropagation();
+      const colEl = addBtn.closest?.(".ks-board-col") as HTMLElement | null;
+      const colId = colEl?.getAttribute("data-col-id") ?? "";
+      const proj = ensureSliceProjection(api.getState());
+      const col = proj.columns.find((c) => c.id === colId);
+      const snap = api.getSnapshot();
+      const activeDocCase =
+        snap?.active_file_path?.startsWith("cases/")
+          ? snap.active_file_path.replace(/^cases\//, "").replace(/\.md$/, "")
+          : "";
+      const firstCase = snap?.vault_files?.find((f) => f.kind === "case")?.id ?? "";
+      const caseId = col?.createDefaultCaseId || activeDocCase || firstCase;
+      if (caseId) {
+        api.openNodeInspector?.({
+          mode: "create",
+          caseId,
+          branchId: api.getState().branchId || "main",
+          defaultKind: col?.createDefaultKind,
+          defaultMaturity: col?.createDefaultMaturity,
+        });
+      }
+      return;
+    }
+
+    // 2. Column header status jump pills (`stale` / `falsified`)
+    const jumpPill = targetEl?.closest?.("[data-jump-status]") as HTMLElement | null;
+    if (jumpPill) {
+      ev.stopPropagation();
+      const colEl = jumpPill.closest?.(".ks-board-col") as HTMLElement | null;
+      const colId = colEl?.getAttribute("data-col-id") ?? "";
+      const targetStatus = jumpPill.getAttribute("data-jump-status");
+      const proj = ensureSliceProjection(api.getState());
+      const colIdx = proj.columnIndexById.get(colId);
+      const col = colIdx !== undefined ? proj.columns[colIdx] : undefined;
+      if (col && colIdx !== undefined && targetStatus) {
+        const matches: { rowIdx: number; card: BoardVisibleCard }[] = [];
+        for (let r = 0; r < col.cards.length; r++) {
+          if (col.cards[r].effectiveStatus === targetStatus) {
+            matches.push({ rowIdx: r, card: col.cards[r] });
+          }
+        }
+        if (matches.length > 0) {
+          const cursorKey = `${colId}::${targetStatus}`;
+          const nextCursor = (statusCycleCursorByCol.get(cursorKey) ?? -1) + 1;
+          const hit = matches[nextCursor % matches.length]!;
+          statusCycleCursorByCol.set(cursorKey, nextCursor);
+          scrollLocationIntoView(colIdx, hit.rowIdx);
+          triggerPulse(hit.card.cleanId, hit.card.key);
+          if (api.evaluateDocScope(hit.card.node.case_id, hit.card.docRelPath).isSelectable) {
+            api.select([hit.card.cleanId], { pinDetail: false });
+          }
+        }
+      }
+      return;
+    }
+
+    // 3. Column header (opens doc in `document` mode; backward-compatible with clicks on `.ks-board-col-head`)
     const colHead = targetEl?.closest?.(".ks-board-col-head") as HTMLElement | null;
     if (colHead) {
       const relPath = colHead.dataset.docRelPath;
@@ -1405,10 +2379,62 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       return;
     }
 
+    // 4. Interactive sub-elements inside a card
+    const docTagBtn = targetEl?.closest?.(".ks-board-doc-tag") as HTMLElement | null;
+    if (docTagBtn) {
+      ev.stopPropagation();
+      const relPath = docTagBtn.getAttribute("data-doc-rel-path");
+      const line = Number(docTagBtn.getAttribute("data-doc-line") || "1");
+      if (relPath) void api.openDocument(relPath, Number.isFinite(line) ? line : undefined);
+      return;
+    }
+
+    const chipBtn = targetEl?.closest?.(".ks-board-chip") as HTMLElement | null;
+    if (chipBtn) {
+      ev.stopPropagation();
+      const entityName = chipBtn.getAttribute("data-entity-name");
+      if (entityName) api.toggleEntityFilter?.(entityName);
+      return;
+    }
+
+    const srcBtn = targetEl?.closest?.(".ks-board-src") as HTMLElement | null;
+    if (srcBtn) {
+      ev.stopPropagation();
+      const rawSrc = srcBtn.getAttribute("data-source-ref");
+      const parentCard = srcBtn.closest?.(".ks-board-card") as HTMLElement | null;
+      const nodeId = parentCard?.dataset.nodeId;
+      if (rawSrc) void api.openSourceCitation?.(rawSrc, nodeId);
+      return;
+    }
+
+    const cardActBtn = targetEl?.closest?.(".ks-board-card-act-btn") as HTMLElement | null;
+    if (cardActBtn) {
+      ev.stopPropagation();
+      const act = cardActBtn.getAttribute("data-card-action");
+      const parentCard = cardActBtn.closest?.(".ks-board-card") as HTMLElement | null;
+      const nodeId = parentCard?.dataset.nodeId ?? "";
+      const caseId = parentCard?.dataset.caseId ?? "";
+      const branchId = parentCard?.dataset.branchId ?? "main";
+      if (!nodeId) return;
+      if (act === "revalidate") {
+        const bodyText = parentCard?.querySelector(".ks-board-card-body")?.textContent ?? "";
+        api.revalidateStaleNode?.({ caseId, nodeId, branchId, content: bodyText });
+      } else if (act === "locate") {
+        api.locateOnSpatialCanvas?.([nodeId]);
+      } else if (act === "open-doc") {
+        void api.openNode(nodeId);
+      }
+      return;
+    }
+
+    // 5. Card selection
     const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
     if (cardEl) {
       const parentCol = cardEl.closest?.(".ks-board-col") as HTMLElement | null;
-      if (parentCol?.getAttribute("data-selectable") === "false") {
+      if (
+        parentCol?.getAttribute("data-selectable") === "false" ||
+        cardEl.getAttribute("data-selectable") === "false"
+      ) {
         return;
       }
       viewportEl.focus?.({ preventScroll: true });
@@ -1435,9 +2461,17 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   viewportEl.addEventListener("dblclick", (ev) => {
     const targetEl = ev.target as HTMLElement | null;
+    if (
+      targetEl?.closest?.(".ks-board-chip, .ks-board-src, .ks-board-doc-tag, .ks-board-card-act-btn")
+    ) {
+      return;
+    }
     const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
     const parentCol = cardEl?.closest?.(".ks-board-col") as HTMLElement | null;
-    if (parentCol?.getAttribute("data-selectable") === "false") {
+    if (
+      parentCol?.getAttribute("data-selectable") === "false" ||
+      cardEl?.getAttribute("data-selectable") === "false"
+    ) {
       return;
     }
     const nodeId = cardEl?.dataset.nodeId;
@@ -1450,10 +2484,38 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const targetEl = ev.target as HTMLElement | null;
     const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
     const parentCol = cardEl?.closest?.(".ks-board-col") as HTMLElement | null;
-    if (cardEl?.dataset.nodeId && parentCol?.getAttribute("data-selectable") !== "false") {
+    if (
+      cardEl?.dataset.nodeId &&
+      parentCol?.getAttribute("data-selectable") !== "false" &&
+      cardEl.getAttribute("data-selectable") !== "false"
+    ) {
       api.hover(cardEl.dataset.nodeId);
-    } else if (api.getState().hoveredNodeId !== null) {
-      api.hover(null);
+      if (
+        typeof cardEl.getBoundingClientRect === "function" &&
+        !targetEl?.closest?.(".ks-board-card-actions")
+      ) {
+        const cardRect = cardEl.getBoundingClientRect();
+        const paneEl =
+          (host.closest?.("#ks-graph-pane") as HTMLElement | null) ??
+          realDoc?.getElementById("ks-graph-pane") ??
+          null;
+        const paneRect = paneEl?.getBoundingClientRect?.();
+        if (cardRect.width > 0 && paneRect && paneRect.width > 0) {
+          api.hoverPeek?.(cardEl.dataset.nodeId, cardEl.dataset.branchId || "main", {
+            left: cardRect.left - paneRect.left,
+            top: cardRect.top - paneRect.top,
+            right: cardRect.right - paneRect.left,
+            bottom: cardRect.bottom - paneRect.top,
+            cx: cardRect.left - paneRect.left + cardRect.width * 0.5,
+            cy: cardRect.top - paneRect.top + cardRect.height * 0.5,
+          });
+        }
+      }
+    } else {
+      if (api.getState().hoveredNodeId !== null) {
+        api.hover(null);
+      }
+      api.hoverPeek?.(null);
     }
   });
 
@@ -1461,23 +2523,76 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     if (api.getState().hoveredNodeId !== null) {
       api.hover(null);
     }
+    api.hoverPeek?.(null);
   });
 
   viewportEl.addEventListener("keydown", (ev) => {
     const keyEv = ev as KeyboardEvent;
     if (keyEv.metaKey || keyEv.ctrlKey || keyEv.altKey) return;
+    if ((keyEv.target as HTMLElement | null)?.closest?.("input, textarea")) return;
+
+    if (keyEv.key === "/") {
+      keyEv.preventDefault();
+      searchInputEl.focus?.();
+      return;
+    }
+    if (keyEv.key === "1") {
+      keyEv.preventDefault();
+      setGroupByMode("flow");
+      return;
+    }
+    if (keyEv.key === "2") {
+      keyEv.preventDefault();
+      setGroupByMode("triage");
+      return;
+    }
+    if (keyEv.key === "3") {
+      keyEv.preventDefault();
+      setGroupByMode("document");
+      return;
+    }
+    if (keyEv.key === "4") {
+      keyEv.preventDefault();
+      setGroupByMode("maturity");
+      return;
+    }
+    if (keyEv.key === "Escape") {
+      if (searchQuery) {
+        keyEv.preventDefault();
+        searchQuery = "";
+        searchInputEl.value = "";
+        sliceProjection = null;
+        renderWindow();
+        return;
+      }
+      if (quickFilter !== "all") {
+        keyEv.preventDefault();
+        quickFilter = "all";
+        sliceProjection = null;
+        renderWindow();
+        return;
+      }
+      return;
+    }
+
     const state = api.getState();
     const proj = ensureSliceProjection(state);
     if (proj.columns.length === 0) return;
 
+    const isCardSelectable = (card: BoardVisibleCard): boolean =>
+      api.evaluateDocScope(card.node.case_id, card.docRelPath).isSelectable;
     const isColSelectable = (col: BoardVisibleColumn): boolean =>
-      api.evaluateDocScope(col.id, col.relPath).isSelectable;
+      groupBy === "document"
+        ? api.evaluateDocScope(col.id, col.relPath).isSelectable
+        : col.cards.some(isCardSelectable);
+
     const currentId = state.focusedNodeId ?? state.selectedNodeIds[0] ?? null;
 
     if (keyEv.key === "Enter") {
       if (currentId) {
         const curLoc = proj.cardLocationById.get(currentId);
-        if (curLoc && !isColSelectable(proj.columns[curLoc.colIdx])) {
+        const curCard = curLoc ? proj.columns[curLoc.colIdx]?.cards[curLoc.rowIdx] : undefined;
+        if (curCard && !isCardSelectable(curCard)) {
           return;
         }
         keyEv.preventDefault();
@@ -1486,35 +2601,52 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       return;
     }
 
-    if (
-      keyEv.key !== "ArrowDown" &&
-      keyEv.key !== "ArrowUp" &&
-      keyEv.key !== "ArrowRight" &&
-      keyEv.key !== "ArrowLeft"
-    ) {
-      return;
-    }
+    const dir =
+      keyEv.key === "ArrowDown" || keyEv.key === "j"
+        ? "down"
+        : keyEv.key === "ArrowUp" || keyEv.key === "k"
+          ? "up"
+          : keyEv.key === "ArrowRight" || keyEv.key === "l"
+            ? "right"
+            : keyEv.key === "ArrowLeft" || keyEv.key === "h"
+              ? "left"
+              : null;
+    if (!dir) return;
 
     keyEv.preventDefault();
     const loc = currentId ? proj.cardLocationById.get(currentId) : undefined;
-    if (!loc || !isColSelectable(proj.columns[loc.colIdx])) {
-      const firstSelectableColIdx = proj.columns.findIndex(isColSelectable);
-      if (firstSelectableColIdx < 0) return;
-      const firstCard = proj.columns[firstSelectableColIdx].cards[0];
-      if (!firstCard) return;
-      scrollLocationIntoView(firstSelectableColIdx, 0);
-      api.select([firstCard.cleanId], { pinDetail: false });
+    const curCard = loc ? proj.columns[loc.colIdx]?.cards[loc.rowIdx] : undefined;
+    if (!loc || !curCard || !isCardSelectable(curCard)) {
+      for (let c = 0; c < proj.columns.length; c++) {
+        const row = proj.columns[c].cards.findIndex(isCardSelectable);
+        if (row >= 0) {
+          const firstCard = proj.columns[c].cards[row]!;
+          scrollLocationIntoView(c, row);
+          api.select([firstCard.cleanId], { pinDetail: false });
+          return;
+        }
+      }
       return;
     }
 
     let nextColIdx = loc.colIdx;
     let nextRowIdx = loc.rowIdx;
 
-    if (keyEv.key === "ArrowDown") {
-      nextRowIdx = Math.min(proj.columns[nextColIdx].cards.length - 1, nextRowIdx + 1);
-    } else if (keyEv.key === "ArrowUp") {
-      nextRowIdx = Math.max(0, nextRowIdx - 1);
-    } else if (keyEv.key === "ArrowRight") {
+    if (dir === "down") {
+      for (let r = loc.rowIdx + 1; r < proj.columns[nextColIdx].cards.length; r++) {
+        if (isCardSelectable(proj.columns[nextColIdx].cards[r])) {
+          nextRowIdx = r;
+          break;
+        }
+      }
+    } else if (dir === "up") {
+      for (let r = loc.rowIdx - 1; r >= 0; r--) {
+        if (isCardSelectable(proj.columns[nextColIdx].cards[r])) {
+          nextRowIdx = r;
+          break;
+        }
+      }
+    } else if (dir === "right") {
       let foundColIdx = -1;
       for (let c = nextColIdx + 1; c < proj.columns.length; c++) {
         if (isColSelectable(proj.columns[c])) {
@@ -1524,8 +2656,15 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
       if (foundColIdx < 0) return;
       nextColIdx = foundColIdx;
-      nextRowIdx = Math.min(proj.columns[nextColIdx].cards.length - 1, nextRowIdx);
-    } else if (keyEv.key === "ArrowLeft") {
+      const colCards = proj.columns[nextColIdx].cards;
+      const clampedRow = Math.min(colCards.length - 1, nextRowIdx);
+      if (colCards[clampedRow] && isCardSelectable(colCards[clampedRow])) {
+        nextRowIdx = clampedRow;
+      } else {
+        nextRowIdx = colCards.findIndex(isCardSelectable);
+        if (nextRowIdx < 0) return;
+      }
+    } else if (dir === "left") {
       let foundColIdx = -1;
       for (let c = nextColIdx - 1; c >= 0; c--) {
         if (isColSelectable(proj.columns[c])) {
@@ -1535,7 +2674,14 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
       if (foundColIdx < 0) return;
       nextColIdx = foundColIdx;
-      nextRowIdx = Math.min(proj.columns[nextColIdx].cards.length - 1, nextRowIdx);
+      const colCards = proj.columns[nextColIdx].cards;
+      const clampedRow = Math.min(colCards.length - 1, nextRowIdx);
+      if (colCards[clampedRow] && isCardSelectable(colCards[clampedRow])) {
+        nextRowIdx = clampedRow;
+      } else {
+        nextRowIdx = colCards.findIndex(isCardSelectable);
+        if (nextRowIdx < 0) return;
+      }
     }
 
     const targetCard = proj.columns[nextColIdx]?.cards[nextRowIdx];
@@ -1546,6 +2692,29 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   const sub = api.onChange((event) => {
     if (disposed) return;
+    const nextProjectId = event.state.projectId ?? "";
+    if (nextProjectId !== lastProjectId) {
+      lastProjectId = nextProjectId;
+      prefs = loadBoardViewPrefs(nextProjectId);
+      groupBy = prefs.groupBy;
+      sortBy = prefs.sortBy;
+      density = prefs.density;
+      quickFilter = "all";
+      searchQuery = "";
+      searchInputEl.value = "";
+      scrollTopByColId.clear();
+      statusCycleCursorByCol.clear();
+      const pending = consumePendingBoardViewIntent();
+      if (pending) {
+        if (pending.groupBy) groupBy = pending.groupBy;
+        if (pending.quickFilter) quickFilter = pending.quickFilter;
+        if (pending.searchQuery !== undefined) {
+          searchQuery = pending.searchQuery;
+          searchInputEl.value = searchQuery;
+        }
+        if (pending.focusColumnId) pendingFocusColumnId = pending.focusColumnId;
+      }
+    }
     if (event.graphChanged) {
       projectIndex = buildBoardProjectIndex(api.getSnapshot());
       structuralBuildCount++;
@@ -1556,22 +2725,34 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       applyThemeTokens(api.getTokens());
     }
     renderWindow();
+    applyPendingFocusColumn();
   });
 
   renderWindow();
+  applyPendingFocusColumn();
 
   return {
     reveal(target) {
       if (disposed) return;
       const state = api.getState();
-      const proj = ensureSliceProjection(state);
+      let proj = ensureSliceProjection(state);
 
       if (target.kind === "node") {
         const cleanId = target.nodeId.replace(/^#/, "");
         const targetKey = target.branchId ? `${cleanId}::${target.branchId}` : null;
-        const loc = targetKey
+        let loc = targetKey
           ? (proj.cardLocationByKey.get(targetKey) ?? proj.cardLocationById.get(cleanId))
           : proj.cardLocationById.get(cleanId);
+        if (!loc && (quickFilter !== "all" || searchQuery.trim() !== "")) {
+          quickFilter = "all";
+          searchQuery = "";
+          searchInputEl.value = "";
+          sliceProjection = null;
+          proj = ensureSliceProjection(state);
+          loc = targetKey
+            ? (proj.cardLocationByKey.get(targetKey) ?? proj.cardLocationById.get(cleanId))
+            : proj.cardLocationById.get(cleanId);
+        }
         if (loc) {
           const card = proj.columns[loc.colIdx]?.cards[loc.rowIdx];
           scrollLocationIntoView(loc.colIdx, loc.rowIdx);
@@ -1592,6 +2773,18 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           );
         if (idx >= 0) {
           scrollLocationIntoView(idx);
+          return;
+        }
+        // In non-document grouping modes, locate first card belonging to that caseId
+        for (let c = 0; c < proj.columns.length; c++) {
+          const cards = proj.columns[c].cards;
+          for (let r = 0; r < cards.length; r++) {
+            if (cards[r].docId === target.caseId || cards[r].docRelPath === target.caseId) {
+              scrollLocationIntoView(c, r);
+              triggerPulse(cards[r].cleanId, cards[r].key);
+              return;
+            }
+          }
         }
         return;
       }
@@ -1616,9 +2809,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         let targetId = "";
         if (target.focus.kind === "branch") {
           const branchId = target.focus.branchId;
-          const detail = api
-            .getWhatIfBranches()
-            .find((b) => b.branch_id === branchId);
+          const detail = api.getWhatIfBranches().find((b) => b.branch_id === branchId);
           targetId = (target.focus.pivotNodeId ?? detail?.pivot_node_id ?? "").replace(/^#/, "");
           if (!targetId) {
             for (const col of proj.columns) {
@@ -1656,7 +2847,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
       if (target.kind === "fit") {
         viewportEl.scrollLeft = 0;
-        scrollTopByDocId.clear();
+        scrollTopByColId.clear();
         for (const colDom of mountedColumns.values()) {
           colDom.scrollEl.scrollTop = 0;
         }
@@ -1680,13 +2871,23 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         clearTimeout(pulseTimer);
         pulseTimer = null;
       }
+      if (realDoc && typeof realDoc.removeEventListener === "function") {
+        realDoc.removeEventListener("keydown", onDocKeyDown);
+        realDoc.removeEventListener("keyup", onDocKeyUp);
+      }
+      if (realWin && typeof realWin.removeEventListener === "function") {
+        realWin.removeEventListener("mousemove", onWindowMouseMove);
+        realWin.removeEventListener("mouseup", endPanSession);
+        realWin.removeEventListener("blur", onWindowBlur);
+      }
       sub.dispose();
       mountedColumns.clear();
       columnPool.length = 0;
       cardPool.length = 0;
       chipPool.length = 0;
-      scrollTopByDocId.clear();
-      viewportEl.remove();
+      scrollTopByColId.clear();
+      statusCycleCursorByCol.clear();
+      rootEl.remove();
     },
   };
 }
@@ -1695,11 +2896,11 @@ export function createBoardViewExtensionPlugin(): KeystavePluginDefinition {
   return defineKeystavePlugin({
     manifest: {
       id: "ext.board-view",
-      name: { zh: "文档看板", en: "Document Board" },
-      version: "1.0.0",
+      name: { zh: "因果看板", en: "Causal Board" },
+      version: "2.0.0",
       description: {
-        zh: "按文档分列、按书写顺序展示节点卡片的只读看板，支持时间轴、分支与风险联动。",
-        en: "Read-only board grouping cards by document in Markdown order, linked with timeline, branches, and Risk Radar.",
+        zh: "多维因果切片与真值治理看板：支持思考流、待复核分诊、文档卷宗、成熟度流转，以及跨列因果高亮与详查。",
+        en: "Multi-axis Causal Board & Triage Desk: Reasoning Flow, Triage, Documents, and Maturity lanes with causal spotlight and node inspection.",
       },
       author: "Keystave Official",
       trustTier: "official",
@@ -1708,14 +2909,14 @@ export function createBoardViewExtensionPlugin(): KeystavePluginDefinition {
     activate(ctx) {
       ctx.registerCanvasView({
         id: "ext.board-view",
-        label: { zh: "文档看板", en: "Document Board" },
-        shortLabel: { zh: "文档看板", en: "Board" },
+        label: { zh: "因果看板", en: "Causal Board" },
+        shortLabel: { zh: "因果看板", en: "Board" },
         badge: "BOARD",
         icon: "splitPane",
         order: 10,
         description: {
-          zh: "按文档分列、按书写顺序排列节点卡片的只读看板",
-          en: "Read-only board grouping cards by document column in Markdown order",
+          zh: "按思考流、真值治理、文档或成熟度组织的因果节点看板",
+          en: "Causal node board organized by Reasoning Flow, Triage, Document, or Maturity",
         },
         mount: mountBoardView,
       });

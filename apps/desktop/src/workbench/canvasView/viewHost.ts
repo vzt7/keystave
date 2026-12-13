@@ -25,8 +25,19 @@ import {
 import { createVaultBridge } from "../../plugins/vaultGraphIndex.ts";
 import type { NodeSpatialLayout, WhatIfBranchDetail, WorkbenchSnapshot } from "../../types.ts";
 import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import {
+  type AuthoredEdgeRelation,
+  collectNodeCardEntities,
+  reconstructNodeAuthoredEdges,
+  resolveStaleReviewActions,
+} from "../canvas/detailCard/detailCardModel.ts";
+import {
+  notifyCanvasNodePointerHover,
+  notifyCanvasNodePointerLeave,
+  suppressHoverPeekForGesture,
+} from "../canvas/detailCard/nodeDetailStore.ts";
 import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
-import { findVaultFileForCaseId } from "../canvas/canvasNavigation.ts";
+import { findVaultFileForCaseId, pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
 import { NODE_CLASS_COLORS, statusAccentColor } from "../canvas/drawPrimitives.ts";
 import { resolveEdgeRelationStyle } from "../canvas/edgeStyling.ts";
@@ -37,19 +48,22 @@ import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRe
 import { cleanNodeIdOf, hideCanvasHoverTooltip, showToast } from "../core/dom.ts";
 import { hooks, installWorkbenchHooks } from "../core/hooks.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
-import { tf } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { t, tf } from "../core/i18n.ts";
+import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
-import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
+import { expandRightDrawer, setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
 import { jumpToEditorLine } from "../editor/editorCore.ts";
-import { renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
+import { openSourceCitation, renderSourceAndProvenanceBar } from "../editor/sourceCitations.ts";
 import {
   getEntityAvatarSelection,
   getEntityAvatarStoreVersion,
 } from "../sidebar/entityAvatarStore.ts";
+import { setActiveSidebarTab, setSidebarPinnedState } from "../sidebar/leftSidebar.ts";
+import { setOptimisticHighlightedEntity } from "../sidebar/sidebarStore.ts";
+import type { RiskRadarService } from "../../plugins/riskRadarPlugin.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
-import { setActiveCanvasViewHandle } from "./reveal.ts";
+import { revealOnCanvas, setActiveCanvasViewHandle } from "./reveal.ts";
 import type { CanvasViewHandle as DispatcherCanvasViewHandle } from "./types.ts";
 
 export const CANVAS_VIEW_STORAGE_KEY = "keystave_canvas_view_v1";
@@ -498,6 +512,7 @@ function disposeMountedPluginView(): void {
   mountedLabel = "";
   mountedHandle = null;
   mountedStore = null;
+  notifyCanvasNodePointerLeave(true);
   activeResizeObserver = null;
   activeChangeListeners.clear();
   lastNotifiedSnapshotRef = null;
@@ -646,6 +661,139 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
         size,
         getEntityAvatarSelection(wb.SNAP?.active_project_id, entityName),
       ),
+    toggleEntityFilter: (entityName) => {
+      const clean = extractEntityNameFromToken(entityName);
+      if (!clean) return;
+      if (wb.hoveredEntityName !== null) {
+        wb.hoveredEntityName = null;
+        wakeCanvasFrameLoop();
+      }
+      const next =
+        extractEntityNameFromToken(wb.SNAP?.highlighted_entity ?? "") === clean ? null : clean;
+      setOptimisticHighlightedEntity(next);
+      void callIpc("highlight_entity_thread", { entity_name: next });
+      showToast(next ? `@${clean}` : t("canvas.allDocs"), "ENTITY");
+      hooks.renderAgentContextBar();
+    },
+    openSourceCitation: async (rawSourceRef, originNodeId) => {
+      if (!rawSourceRef) return;
+      pushJumpReturnPoint();
+      await openSourceCitation(rawSourceRef, originNodeId);
+    },
+    openNodeInspector: (opts) => {
+      hooks.openNodeInspector(opts);
+    },
+    revalidateStaleNode: ({ caseId, nodeId, branchId = "main", content }) => {
+      const cleanId = cleanNodeIdOf(nodeId);
+      if (!cleanId || !caseId) return;
+      const actions = resolveStaleReviewActions({
+        cleanId,
+        caseId,
+        branchId,
+        content,
+      });
+      const revalidate = actions.find((a) => a.key === "revalidate-stale");
+      if (revalidate) void revalidate.onActivate();
+    },
+    updateNodeField: async ({ caseId, nodeId, branchId = "main", maturity, kind }) => {
+      const snap = wb.SNAP;
+      if (!snap || snap.read_only_newer_format) return false;
+      if (wb.pendingScrubberTimestamp ?? snap.scrubber_timestamp) return false;
+      const cleanId = cleanNodeIdOf(nodeId);
+      const normBranch = branchId.trim() || "main";
+      if (!cleanId || normBranch !== "main") return false;
+      const target = snap.scene?.nodes?.find(
+        (n) => cleanNodeIdOf(n.node_id) === cleanId && (n.branch_id || "main") === normBranch,
+      );
+      if (!target || target.tier === "principle" || target.status !== "active") return false;
+      const nextKind = (kind ?? target.kind).trim() || target.kind;
+      const nextMaturity = maturity ?? target.maturity ?? "working";
+      if (nextKind === target.kind && nextMaturity === (target.maturity ?? "working")) {
+        return false;
+      }
+      const edges = reconstructNodeAuthoredEdges(snap.scene?.edges, cleanId, normBranch);
+      const bucket = (rel: AuthoredEdgeRelation) =>
+        edges.filter((e) => e.relation === rel).map((e) => `#${e.targetId}`);
+      const entities = collectNodeCardEntities(snap.scene?.entity_ribbons, cleanId);
+      const rawEventTime = (target.event_time ?? "").trim();
+      const eventTime =
+        rawEventTime && !rawEventTime.startsWith("1970-01-01") ? rawEventTime.slice(0, 10) : null;
+      const { error } = await callIpcResult("upsert_structured_node", {
+        case_id: caseId || target.case_id,
+        branch_id: normBranch,
+        node: {
+          id: cleanId,
+          kind: nextKind,
+          maturity: nextMaturity,
+          event_time: eventTime,
+          entities,
+          sources: target.sources ?? [],
+          content: target.content,
+          causes: bucket("causes"),
+          supports: bucket("supports"),
+          depends_on: bucket("depends_on"),
+          links: bucket("links"),
+          falsifies: bucket("falsifies"),
+          supersedes: bucket("supersedes"),
+        },
+      });
+      if (error) {
+        showToast(error, "WARN");
+        return false;
+      }
+      showToast(t("inspector.savedToast").replace("{id}", `#${cleanId}`), "SAVED");
+      return true;
+    },
+    discussNodesWithAgent: (nodeIds) => {
+      hooks.discussNodesWithAgent(nodeIds);
+    },
+    locateOnSpatialCanvas: (nodeIds) => {
+      const cleanIds = Array.from(new Set(nodeIds.map((id) => cleanNodeIdOf(id)).filter(Boolean)));
+      activateBuiltinCanvasView({ persist: true });
+      if (cleanIds.length === 1) {
+        setSingleCanvasNodeSelection(cleanIds[0], true);
+        revealOnCanvas({ kind: "node", nodeId: cleanIds[0] }, { motionEnergy: 0.85 });
+      } else if (cleanIds.length > 1) {
+        syncCanvasSelectionState({
+          selectedNodeIds: cleanIds,
+          pinnedDetailNodeIds: cleanIds,
+          focusedNodeId: cleanIds[cleanIds.length - 1],
+        });
+        revealOnCanvas({ kind: "fit", resetOrbit: false }, { motionEnergy: 0.72 });
+      } else {
+        revealOnCanvas({ kind: "fit", resetOrbit: false });
+      }
+    },
+    openSidebarDocs: () => {
+      setActiveSidebarTab("docs", true);
+      setSidebarPinnedState(true, true);
+    },
+    openAgentStage: () => {
+      setRightPanelView("agent");
+      setStageMode("preview");
+    },
+    hoverPeek: (nodeId, branchId = "main", anchor) => {
+      if (!nodeId || !anchor) {
+        notifyCanvasNodePointerLeave();
+        return;
+      }
+      notifyCanvasNodePointerHover(nodeId, branchId, anchor);
+    },
+    suppressHoverPeek: (autoResumeMs = 180) => {
+      suppressHoverPeekForGesture(autoResumeMs);
+    },
+    getRiskAssessment: (nodeId) => {
+      const cleanId = cleanNodeIdOf(nodeId);
+      if (!cleanId) return null;
+      const service = wb.pluginHost?.getService<RiskRadarService>("ext.risk-radar.service");
+      const assessment = service?.getRiskAssessment(cleanId) ?? null;
+      if (!assessment) return null;
+      return {
+        riskScore: assessment.riskScore,
+        level: assessment.level,
+        reasons: assessment.reasons,
+      };
+    },
   };
 
   void pluginId;

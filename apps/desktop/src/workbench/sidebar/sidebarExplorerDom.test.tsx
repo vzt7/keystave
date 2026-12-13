@@ -240,7 +240,7 @@ test("SidebarDocsIsland handles folder filter pills, Chronicle view toggle, inli
     menuEl?.querySelectorAll<HTMLElement>(".ks-tree-ctx-item .ks-tree-ctx-label") ?? [],
   ).map((el) => el.textContent);
   expect(sourceMenuLabels).toEqual([
-    "AI 提炼为画布节点",
+    "AI 提炼",
     "发送到 AI 助理上下文",
     "重命名",
     "在 Finder 中显示",
@@ -343,12 +343,12 @@ test("SidebarDocsIsland unifies single-file, right-click, and batch extraction t
   expect(singleExtractCalls[0]?.sourcePath).toBe("sources/beta.md");
   expect(document.getElementById("source-extract-confirm-popover")).toBeNull();
 
-  // 3. Right-click context menu `AI 提炼为画布节点` also routes through the confirmation popover
+  // 3. Right-click context menu `AI 提炼` also routes through the confirmation popover
   const alphaRow = listEl.querySelector<HTMLElement>('.tree-item[data-rel-path="sources/alpha.md"]')!;
   fireEvent.contextMenu(alphaRow, { clientX: 120, clientY: 160 });
   const ctxExtractBtn = Array.from(
     document.querySelectorAll<HTMLButtonElement>("#ks-tree-context-menu .ks-tree-ctx-item"),
-  ).find((btn) => btn.textContent?.includes("AI 提炼为画布节点"));
+  ).find((btn) => btn.textContent?.includes("AI 提炼"));
   expect(ctxExtractBtn).toBeDefined();
   fireEvent.click(ctxExtractBtn!);
 

@@ -979,7 +979,7 @@ export const I18N_EN: Record<string, string> = {
   "tree.ctxNewNote": "New Document…",
   "tree.ctxNewFolder": "New Subfolder",
   "tree.ctxNewSubfolder": "New Subfolder Here",
-  "tree.ctxExtractToCase": "Extract into Canvas Nodes",
+  "tree.ctxExtractToCase": "AI Extract",
   "tree.ctxBatchExtract": "Batch Extract Pending Notes ({n})",
   "tree.extractRowBtn": "Extract",
   "tree.extractRowTitle": "Extract into canvas nodes",

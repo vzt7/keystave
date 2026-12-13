@@ -977,7 +977,7 @@ export const I18N_ZH: Record<string, string> = {
   "tree.ctxNewNote": "新建文档…",
   "tree.ctxNewFolder": "新建子目录",
   "tree.ctxNewSubfolder": "在此新建子目录",
-  "tree.ctxExtractToCase": "AI 提炼为画布节点",
+  "tree.ctxExtractToCase": "AI 提炼",
   "tree.ctxBatchExtract": "批量梳理待提炼文档（{n}）",
   "tree.extractRowBtn": "提炼",
   "tree.extractRowTitle": "提炼为画布节点",

@@ -391,8 +391,8 @@
   left: 3px;
   width: calc((100% - 10px) / 3);
   border-radius: 6px;
-  background: #14141b;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #16161b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   transition: transform var(--onb-motion-dur) var(--onb-ease-spatial);
   pointer-events: none;
   z-index: 0;
@@ -854,27 +854,30 @@
   width: 100%;
   padding: 15px 16px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.055);
   background: transparent;
   color: #b8b8c6;
   text-align: left;
   cursor: pointer;
   font-family: var(--font-sans);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0);
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease,
-    color 0.15s ease;
+    color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .ks-onb-track-card:hover {
-  background: rgba(255, 255, 255, 0.028);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.022);
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 .ks-onb-track-card.active {
-  background: #12121a;
-  border-color: rgba(255, 255, 255, 0.22);
+  background: #131317;
+  border-color: rgba(255, 255, 255, 0.105);
   color: #faf9f5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
 .ks-onb-track-icon {
@@ -885,9 +888,9 @@
   height: 34px;
   margin-top: 1px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  background: rgba(255, 255, 255, 0.025);
-  color: #828290;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: #101014;
+  color: #7a7a86;
   flex-shrink: 0;
   transition:
     background-color 0.15s ease,
@@ -901,14 +904,14 @@
 }
 
 .ks-onb-track-card:hover .ks-onb-track-icon {
-  border-color: rgba(255, 255, 255, 0.13);
-  color: #c8c8d4;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #c4c4d0;
 }
 
 .ks-onb-track-card.active .ks-onb-track-icon {
-  background: rgba(129, 140, 248, 0.12);
-  border-color: rgba(129, 140, 248, 0.28);
-  color: #a5b4fc;
+  background: #1c1c21;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #93a3fb;
 }
 
 .ks-onb-track-body {
@@ -995,14 +998,14 @@
 }
 
 .ks-onb-track-card.active .ks-onb-track-radio {
-  border-color: #818cf8;
+  border-color: rgba(147, 163, 251, 0.52);
 }
 
 .ks-onb-track-radio-core {
   width: 5.5px;
   height: 5.5px;
   border-radius: 50%;
-  background: #a5b4fc;
+  background: #93a3fb;
   transform: scale(0);
   transition: transform 0.2s var(--ease-spring);
 }
@@ -1035,8 +1038,8 @@
   left: 3px;
   width: calc((100% - 10px) / 2);
   border-radius: 6px;
-  background: #16161f;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #16161b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   transition: transform 0.22s var(--onb-ease-spatial);
   pointer-events: none;
   z-index: 0;
@@ -1211,8 +1214,8 @@
 }
 
 .ks-onb-preset-btn.active {
-  background: #14141c;
-  border-color: rgba(255, 255, 255, 0.24);
+  background: #16161b;
+  border-color: rgba(255, 255, 255, 0.115);
   color: #faf9f5;
   font-weight: 600;
 }
@@ -1255,8 +1258,8 @@
   left: 2px;
   width: calc((100% - 8px) / 3);
   border-radius: 4px;
-  background: #16161f;
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: #16161b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   transition: transform 0.22s var(--onb-ease-spatial);
   pointer-events: none;
   z-index: 0;
@@ -1464,8 +1467,8 @@
 }
 
 .ks-onb-model-chip.active {
-  border-color: rgba(255, 255, 255, 0.26);
-  background: #14141c;
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #16161b;
   color: #faf9f5;
 }
 
@@ -1584,8 +1587,8 @@
 }
 
 .ks-onb-perm-btn.active {
-  background: #16161f;
-  border-color: rgba(255, 255, 255, 0.14);
+  background: #16161b;
+  border-color: rgba(255, 255, 255, 0.09);
   color: #faf9f5;
   font-weight: 600;
 }
@@ -1629,8 +1632,8 @@
 }
 
 .ks-onb-mcp-tab.active {
-  background: rgba(255, 255, 255, 0.065);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: #16161b;
+  border-color: rgba(255, 255, 255, 0.09);
   color: #faf9f5;
   font-weight: 600;
 }
@@ -1714,8 +1717,8 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  border: 1px solid rgba(52, 211, 153, 0.28);
-  background: rgba(52, 211, 153, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #131317;
   color: #34d399;
   display: inline-flex;
   align-items: center;

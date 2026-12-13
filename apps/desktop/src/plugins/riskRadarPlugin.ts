@@ -4,7 +4,6 @@ import {
   type CanvasNodeDecoratorResult,
   type Disposable,
   type KeystavePluginDefinition,
-  type SidebarListItemSpec,
   computeSnapshotCacheSignature,
   defineKeystavePlugin,
   escapePluginHtml,
@@ -136,6 +135,19 @@ export function evaluateSceneRiskAssessments(
   return result;
 }
 
+/** Matches a node risk assessment against the right-drawer Risk Audit search query. */
+export function matchesRiskAuditQuery(item: NodeRiskAssessment, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  if (`#${item.cleanId}`.toLowerCase().includes(q)) return true;
+  if ((item.node.content ?? "").toLowerCase().includes(q)) return true;
+  if ((item.node.case_id ?? "").toLowerCase().includes(q)) return true;
+  if ((item.node.status ?? "").toLowerCase().includes(q)) return true;
+  if (item.level.toLowerCase().includes(q)) return true;
+  if (`risk ${item.riskScore}`.includes(q)) return true;
+  return item.reasons.some((r) => r.toLowerCase().includes(q));
+}
+
 /** The fixed node status colors (`docs/standards/schemas-and-modes.md` §1 rule 4). */
 const RISK_STATUS_HEX = { stale: "#F59E0B", falsified: "#F43F5E" } as const;
 /** Marks that are not a node status (hubs, unverified nodes): the HUD's secondary zinc. */
@@ -182,10 +194,11 @@ export function resolveRiskRadarNodeDecoration(
 export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
   type RiskFilterMode = "all" | "stale" | "falsified" | "unverified" | "hubs";
   let activeRiskFilter: RiskFilterMode = "all";
-  let showOnlyHighRiskInSidebar = false;
   let radarSpotlightActive = false;
   let expandedAuditNodeId: string | null = null;
   let auditKpiFilter: "all" | "critical" | "warning" = "all";
+  let auditSearchQuery = "";
+  let lastAuditProjectId = "";
   let mountedRightDrawerContainer: HTMLElement | null = null;
 
   return defineKeystavePlugin({
@@ -194,13 +207,12 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       name: { zh: "因果风险雷达", en: "Causal Risk Radar" },
       version: "1.3.0",
       description: {
-        zh: "自动扫描待复核、已证伪、缺乏依据的节点与脆弱枢纽，联动侧边栏、底栏与画布标记。",
-        en: "Scans stale cascades, falsified roots, ungrounded decisions, and bottleneck hubs across canvas and panels.",
+        zh: "自动扫描待复核、已证伪、缺乏依据的节点与脆弱枢纽，联动右侧审计抽屉、底栏与画布标记。",
+        en: "Scans stale cascades, falsified roots, ungrounded decisions, and bottleneck hubs across the audit drawer, dock, and canvas.",
       },
       author: "Keystave Official",
       trustTier: "official",
       slots: [
-        "sidebar.tab",
         "bottomDock.tab",
         "rightDrawer.tab",
         "editor.headerAction",
@@ -238,10 +250,11 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
     activate(ctx) {
       activeRiskFilter = "all";
-      showOnlyHighRiskInSidebar = false;
       radarSpotlightActive = false;
       expandedAuditNodeId = null;
       auditKpiFilter = "all";
+      auditSearchQuery = "";
+      lastAuditProjectId = "";
 
       const getCurrentThresholds = (): RiskEvaluationThresholds => ({
         criticalThreshold: ctx.settings.get<number>("criticalThreshold", 60),
@@ -435,107 +448,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         }
       };
 
-      // 1. Left Sidebar Tab (`risk-radar`)
-      ctx.registerSidebarTab({
-        id: "risk-radar",
-        title: { zh: "风险雷达", en: "Risk Radar" },
-        icon: "radar",
-        order: 40,
-        searchable: true,
-        searchPlaceholder: { zh: "搜索风险节点或原因...", en: "Filter risk nodes..." },
-        headerActions: [
-          {
-            id: "toggle-high-risk-only",
-            label: { zh: "仅高危", en: "Critical" },
-            icon: "octagonAlert",
-            active: () => showOnlyHighRiskInSidebar,
-            onClick: () => {
-              showOnlyHighRiskInSidebar = !showOnlyHighRiskInSidebar;
-              ctx.ui.showToast(
-                showOnlyHighRiskInSidebar
-                  ? ctx.getLang() === "zh"
-                    ? "仅显示高危节点"
-                    : "Showing critical risks only"
-                  : ctx.getLang() === "zh"
-                    ? "显示全部风险与枢纽节点"
-                    : "Showing all risk & hub nodes",
-                "RADAR",
-              );
-              ctx.canvas.setSpotlight(null);
-              ctx.ui.refreshPanels();
-            },
-          },
-        ],
-        render: ({ snapshot, lang, renderGroupedList }) => {
-          const assessments = Array.from(evalRisks(snapshot, lang).values());
-          const criticalItems: SidebarListItemSpec[] = [];
-          const warningItems: SidebarListItemSpec[] = [];
-
-          for (const item of assessments.sort((a, b) => b.riskScore - a.riskScore)) {
-            if (item.level === "healthy") continue;
-            if (showOnlyHighRiskInSidebar && item.level !== "critical") continue;
-
-            const primaryReason =
-              item.reasons[0] ??
-              (lang === "zh" ? "存在潜在因果脆弱性" : "Potential causal fragility");
-            const metaSuffix =
-              lang === "zh"
-                ? `波及 ${item.downstreamIds.length}，${item.hasSourceCitation ? "已引证" : "缺 @source"}`
-                : `Blast ${item.downstreamIds.length}, ${item.hasSourceCitation ? "Cited" : "No @source"}`;
-
-            const spec: SidebarListItemSpec = {
-              id: item.cleanId,
-              title: `${item.node.content} (#${item.cleanId})`,
-              subtitle: lang === "zh" ? `${primaryReason}（${metaSuffix}）` : `${primaryReason} (${metaSuffix})`,
-              badgeText: `RISK ${item.riskScore}`,
-              statusDot:
-                item.level === "critical"
-                  ? "falsified"
-                  : item.node.status === "stale"
-                    ? "stale"
-                    : "info",
-              canvasLink: {
-                nodeId: item.cleanId,
-                highlightNodesOnHover: [item.cleanId, ...item.downstreamIds],
-              },
-              onClick: () => {
-                expandedAuditNodeId = item.cleanId;
-                ctx.canvas.focusNode(item.cleanId, { select: true, pinDetailCard: true });
-                ctx.canvas.setSpotlight([item.cleanId, ...item.downstreamIds]);
-                radarSpotlightActive = true;
-                ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
-                ctx.ui.refreshPanels();
-              },
-            };
-
-            if (item.level === "critical") {
-              criticalItems.push(spec);
-            } else {
-              warningItems.push(spec);
-            }
-          }
-
-          renderGroupedList(
-            [
-              {
-                id: "critical",
-                title: lang === "zh" ? "高危阻断与待复核节点" : "Critical & Stale Nodes",
-                items: criticalItems,
-              },
-              {
-                id: "warning",
-                title: lang === "zh" ? "待补强证据与高扇出枢纽" : "Unverified & Hub Bottlenecks",
-                items: warningItems,
-              },
-            ],
-            lang === "zh"
-              ? "当前图谱无高危或待复核节点"
-              : "No critical or stale risk nodes detected",
-          );
-        },
-      });
-
-      // 2. Bottom Dock Tab (`risk-radar`)
+      // 1. Bottom Dock Tab (`risk-radar`)
       ctx.registerBottomDockTab({
         id: "risk-radar",
         title: { zh: "风险聚光灯", en: "Risk Spotlight" },
@@ -659,7 +572,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         },
       });
 
-      // 3. Right Drawer Tab (`risk-radar` — Smooth In-Place Accordion Expansion & Scroll Preservation)
+      // 2. Right Drawer Tab (`risk-radar` — Consolidated Audit Panel with Search, Hover Highlight & Inline Accordion)
       const syncExpandedAuditItemInPlace = (
         container: HTMLElement,
         targetExpandedId: string | null,
@@ -672,227 +585,160 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         });
       };
 
-      const renderRiskDrawerBody = (
+      const filterAssessments = (allSorted: NodeRiskAssessment[]) =>
+        allSorted.filter((item) => {
+          if (auditKpiFilter === "critical" && item.level !== "critical") return false;
+          if (auditKpiFilter === "warning" && item.level !== "warning") return false;
+          return matchesRiskAuditQuery(item, auditSearchQuery);
+        });
+
+      const buildRenderDataKey = (
+        snap: WorkbenchSnapshot,
+        allSorted: NodeRiskAssessment[],
+        lang: "zh" | "en",
+      ) => {
+        const th = getCurrentThresholds();
+        return `${snap.active_project_id || ""}|${snap.active_branch_id}|${allSorted.map((a) => `${a.cleanId}:${a.riskScore}:${a.node.status}`).join(",")}|${lang}|${auditKpiFilter}|${auditSearchQuery}|${th.hubMinDownstream}|${th.criticalThreshold}`;
+      };
+
+      const renderRankingListHtml = (
+        filteredList: NodeRiskAssessment[],
+        lang: "zh" | "en",
+      ): string => {
+        if (filteredList.length === 0) {
+          const trimmedQuery = auditSearchQuery.trim();
+          const emptyMsg = trimmedQuery
+            ? lang === "zh"
+              ? `没有匹配「${escapePluginHtml(trimmedQuery)}」的风险节点，点击清除搜索查看全部。`
+              : `No risk nodes match "${escapePluginHtml(trimmedQuery)}". Clear the search to view all.`
+            : auditKpiFilter !== "all"
+              ? lang === "zh"
+                ? "当前筛选条件下暂无风险节点，点击「总扫描节点」查看全部。"
+                : "No nodes match the current filter. Click 'Total Scanned' to view all."
+              : lang === "zh"
+                ? "当前分支暂无可扫描的因果节点。"
+                : "No causal nodes available to scan on this branch.";
+          return `<div class="ks-plugin-audit-empty">${emptyMsg}</div>`;
+        }
+
+        return filteredList
+          .map((item) => {
+            const isExpanded = expandedAuditNodeId === item.cleanId;
+            const statusLabel =
+              item.node.status === "falsified"
+                ? "FALSIFIED"
+                : item.node.status === "stale"
+                  ? "STALE"
+                  : (item.node.class ?? "evidence").toUpperCase();
+            const reasonsHtml =
+              item.reasons.length > 0
+                ? item.reasons
+                    .map(
+                      (r) =>
+                        `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span><span>${escapePluginHtml(r)}</span></div>`,
+                    )
+                    .join("")
+                : `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="healthy"></span><span>${
+                    lang === "zh"
+                      ? "该节点结构健康，证据链完整。"
+                      : "Node is structurally healthy."
+                  }</span></div>`;
+
+            const downstreamPillsHtml =
+              item.downstreamIds.length > 0
+                ? `<div class="ks-plugin-downstream-row">
+                    <span class="ks-plugin-downstream-label">${
+                      lang === "zh" ? "波及下游:" : "Downstream:"
+                    }</span>
+                    ${item.downstreamIds
+                      .slice(0, 8)
+                      .map(
+                        (dId) =>
+                          `<button type="button" class="ks-plugin-downstream-chip" data-audit-downstream-jump="${escapePluginHtml(dId)}">#${escapePluginHtml(dId)}</button>`,
+                      )
+                      .join("")}
+                  </div>`
+                : "";
+
+            const inlineDetailHtml = `
+              <div class="ks-plugin-rank-detail-collapse" data-expanded-audit-for="${escapePluginHtml(item.cleanId)}">
+                <div class="ks-plugin-rank-detail-inner">
+                  <div class="ks-plugin-rank-detail ks-plugin-audit-card" data-slot="card">
+                    <div class="ks-plugin-audit-reasons">
+                      ${reasonsHtml}
+                    </div>
+                    <div class="ks-plugin-audit-metrics">
+                      <span class="ks-plugin-metric-pill">${
+                        lang === "zh" ? "上游依赖" : "Upstream"
+                      }: ${item.upstreamIds.length}</span>
+                      <span class="ks-plugin-metric-pill">${
+                        lang === "zh" ? "下游波及半径" : "Blast Radius"
+                      }: ${item.downstreamIds.length}</span>
+                      <span class="ks-plugin-metric-pill" data-cite-ok="${item.hasSourceCitation ? "true" : "false"}">${
+                        lang === "zh" ? "证据引用" : "Citations"
+                      }: ${
+                        item.hasSourceCitation
+                          ? lang === "zh"
+                            ? "已关联 @source"
+                            : "OK"
+                          : lang === "zh"
+                            ? "缺失 @source"
+                            : "Missing"
+                      }</span>
+                      <span class="ks-plugin-metric-pill">${escapePluginHtml(item.node.case_id)}:L${item.node.line_number}</span>
+                    </div>
+                    ${downstreamPillsHtml}
+                    <div class="ks-plugin-audit-cta-row">
+                      <button type="button" class="ks-btn" data-audit-spotlight-node="${escapePluginHtml(item.cleanId)}">
+                        <span class="ks-icon">${Icons.spotlight}</span>
+                        <span>${lang === "zh" ? "聚光下游影响链" : "Spotlight Blast Radius"}</span>
+                      </button>
+                      <button type="button" class="ks-btn" data-audit-jump-doc="${escapePluginHtml(item.cleanId)}">
+                        <span class="ks-icon">${Icons.fileText}</span>
+                        <span>${lang === "zh" ? "跳转原文行" : "Jump to Markdown"}</span>
+                      </button>
+                      <button type="button" class="ks-btn" data-audit-ask-ai="${escapePluginHtml(item.cleanId)}">
+                        <span class="ks-icon">${Icons.sparkles}</span>
+                        <span>${lang === "zh" ? "AI 修复建议" : "Ask Agent"}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `;
+
+            return `
+              <div class="ks-plugin-rank-item ${isExpanded ? "expanded" : ""}" data-rank-node="${escapePluginHtml(item.cleanId)}" data-level="${item.level}" aria-expanded="${isExpanded ? "true" : "false"}">
+                <div class="ks-plugin-rank-top">
+                  <span class="ks-plugin-rank-id">
+                    <span class="ks-plugin-rank-chevron"><svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+                    <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span>
+                    <span>#${escapePluginHtml(item.cleanId)}</span>
+                    <span class="ks-plugin-rank-layer-tag" data-status="${escapePluginHtml(item.node.status)}">${escapePluginHtml(statusLabel)}</span>
+                  </span>
+                  <span class="ks-plugin-rank-badge" data-level="${item.level}">RISK ${item.riskScore} / ${item.downstreamIds.length}E</span>
+                </div>
+                <div class="ks-plugin-rank-desc">${escapePluginHtml(item.node.content)}</div>
+                ${
+                  item.reasons[0]
+                    ? `<div class="ks-plugin-rank-reason">${escapePluginHtml(item.reasons[0])}</div>`
+                    : ""
+                }
+                ${inlineDetailHtml}
+              </div>
+            `;
+          })
+          .join("");
+      };
+
+      const wireRankingListHandlers = (
+        root: HTMLElement,
+        assessments: Map<string, NodeRiskAssessment>,
         container: HTMLElement,
         snap: WorkbenchSnapshot,
         lang: "zh" | "en",
-        forceRebuild = false,
       ) => {
-        const assessments = evalRisks(snap, lang);
-        const allSorted = Array.from(assessments.values()).sort(
-          (a, b) => b.riskScore - a.riskScore,
-        );
-        const critCount = allSorted.filter((a) => a.level === "critical").length;
-        const warnCount = allSorted.filter((a) => a.level === "warning").length;
-
-        // If no item is explicitly expanded yet, default-expand the currently selected canvas node or #1 top risk node
-        const selectedIds = ctx.canvas.getSelectedNodeIds();
-        const selectedCleanId = selectedIds[0]?.replace(/^#/, "") ?? null;
-        if (expandedAuditNodeId === null) {
-          if (selectedCleanId && assessments.has(selectedCleanId)) {
-            expandedAuditNodeId = selectedCleanId;
-          } else if (allSorted.length > 0) {
-            expandedAuditNodeId = allSorted[0].cleanId;
-          }
-        } else if (expandedAuditNodeId && !assessments.has(expandedAuditNodeId)) {
-          expandedAuditNodeId = allSorted[0]?.cleanId ?? null;
-        }
-
-        const th = getCurrentThresholds();
-        const renderDataKey = `${snap.active_project_id}|${snap.active_branch_id}|${allSorted.map((a) => `${a.cleanId}:${a.riskScore}:${a.node.status}`).join(",")}|${lang}|${auditKpiFilter}|${th.hubMinDownstream}|${th.criticalThreshold}`;
-        const existingWrap = container.querySelector?.(".ks-plugin-drawer-wrap") as
-          | HTMLElement
-          | null
-          | undefined;
-        if (
-          !forceRebuild &&
-          existingWrap &&
-          container.dataset &&
-          container.dataset.renderedRiskKey === renderDataKey
-        ) {
-          syncExpandedAuditItemInPlace(container, expandedAuditNodeId);
-          return;
-        }
-
-        const prevScrollTop = existingWrap ? existingWrap.scrollTop : 0;
-        if (container.dataset) {
-          container.dataset.renderedRiskKey = renderDataKey;
-        }
-
-        const filteredList = allSorted.filter((item) => {
-          if (auditKpiFilter === "critical") return item.level === "critical";
-          if (auditKpiFilter === "warning") return item.level === "warning";
-          return true;
-        });
-
-        container.innerHTML = `
-          <div class="ks-plugin-drawer-wrap">
-            <div class="ks-plugin-kpi-row">
-              <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "critical" ? "active" : ""}" data-audit-kpi-filter="critical">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "高危节点" : "Critical Nodes"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点" : "Critical Nodes"}</span></span>
-                <span class="ks-plugin-kpi-val" data-tone="danger">${critCount}</span>
-              </button>
-              <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "warning" ? "active" : ""}" data-audit-kpi-filter="warning">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}</span></span>
-                <span class="ks-plugin-kpi-val" data-tone="warning">${warnCount}</span>
-              </button>
-              <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "all" ? "active" : ""}" data-audit-kpi-filter="all">
-                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}" data-ks-tooltip-mode="overflow"><span class="ks-icon">${Icons.gauge}</span><span>${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}</span></span>
-                <span class="ks-plugin-kpi-val">${allSorted.length}</span>
-              </button>
-            </div>
-
-            <div class="ks-plugin-section-head-row">
-              <span class="ks-plugin-section-title">${
-                lang === "zh"
-                  ? "全图高风险因果链路排行（点击条目就地展开详情）"
-                  : "Causal Risk Ranking (click item to expand details inline)"
-              }</span>
-              <span class="ks-plugin-section-count">${filteredList.length}</span>
-            </div>
-
-            <div class="ks-plugin-ranking-list">
-              ${
-                filteredList.length > 0
-                  ? filteredList
-                      .map((item) => {
-                        const isExpanded = expandedAuditNodeId === item.cleanId;
-                        const statusLabel =
-                          item.node.status === "falsified"
-                            ? "FALSIFIED"
-                            : item.node.status === "stale"
-                              ? "STALE"
-                              : (item.node.class ?? "evidence").toUpperCase();
-                        const reasonsHtml =
-                          item.reasons.length > 0
-                            ? item.reasons
-                                .map(
-                                  (r) =>
-                                    `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span><span>${escapePluginHtml(r)}</span></div>`,
-                                )
-                                .join("")
-                            : `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="healthy"></span><span>${
-                                lang === "zh"
-                                  ? "该节点结构健康，证据链完整。"
-                                  : "Node is structurally healthy."
-                              }</span></div>`;
-
-                        const downstreamPillsHtml =
-                          item.downstreamIds.length > 0
-                            ? `<div class="ks-plugin-downstream-row">
-                                <span class="ks-plugin-downstream-label">${
-                                  lang === "zh" ? "波及下游:" : "Downstream:"
-                                }</span>
-                                ${item.downstreamIds
-                                  .slice(0, 8)
-                                  .map(
-                                    (dId) =>
-                                      `<button type="button" class="ks-plugin-downstream-chip" data-audit-downstream-jump="${escapePluginHtml(dId)}">#${escapePluginHtml(dId)}</button>`,
-                                  )
-                                  .join("")}
-                              </div>`
-                            : "";
-
-                        const inlineDetailHtml = `
-                          <div class="ks-plugin-rank-detail-collapse" data-expanded-audit-for="${escapePluginHtml(item.cleanId)}">
-                            <div class="ks-plugin-rank-detail-inner">
-                              <div class="ks-plugin-rank-detail ks-plugin-audit-card" data-slot="card">
-                                <div class="ks-plugin-audit-reasons">
-                                  ${reasonsHtml}
-                                </div>
-                                <div class="ks-plugin-audit-metrics">
-                                  <span class="ks-plugin-metric-pill">${
-                                    lang === "zh" ? "上游依赖" : "Upstream"
-                                  }: ${item.upstreamIds.length}</span>
-                                  <span class="ks-plugin-metric-pill">${
-                                    lang === "zh" ? "下游波及半径" : "Blast Radius"
-                                  }: ${item.downstreamIds.length}</span>
-                                  <span class="ks-plugin-metric-pill" data-cite-ok="${item.hasSourceCitation ? "true" : "false"}">${
-                                    lang === "zh" ? "证据引用" : "Citations"
-                                  }: ${
-                                    item.hasSourceCitation
-                                      ? lang === "zh"
-                                        ? "已关联 @source"
-                                        : "OK"
-                                      : lang === "zh"
-                                        ? "缺失 @source"
-                                        : "Missing"
-                                  }</span>
-                                  <span class="ks-plugin-metric-pill">${escapePluginHtml(item.node.case_id)}:L${item.node.line_number}</span>
-                                </div>
-                                ${downstreamPillsHtml}
-                                <div class="ks-plugin-audit-cta-row">
-                                  <button type="button" class="ks-btn" data-audit-spotlight-node="${escapePluginHtml(item.cleanId)}">
-                                    <span class="ks-icon">${Icons.spotlight}</span>
-                                    <span>${lang === "zh" ? "聚光下游影响链" : "Spotlight Blast Radius"}</span>
-                                  </button>
-                                  <button type="button" class="ks-btn" data-audit-jump-doc="${escapePluginHtml(item.cleanId)}">
-                                    <span class="ks-icon">${Icons.fileText}</span>
-                                    <span>${lang === "zh" ? "跳转原文行" : "Jump to Markdown"}</span>
-                                  </button>
-                                  <button type="button" class="ks-btn" data-audit-ask-ai="${escapePluginHtml(item.cleanId)}">
-                                    <span class="ks-icon">${Icons.sparkles}</span>
-                                    <span>${lang === "zh" ? "AI 修复建议" : "Ask Agent"}</span>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        `;
-
-                        return `
-                          <div class="ks-plugin-rank-item ${isExpanded ? "expanded" : ""}" data-rank-node="${escapePluginHtml(item.cleanId)}" data-level="${item.level}" aria-expanded="${isExpanded ? "true" : "false"}">
-                            <div class="ks-plugin-rank-top">
-                              <span class="ks-plugin-rank-id">
-                                <span class="ks-plugin-rank-chevron"><svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
-                                <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span>
-                                <span>#${escapePluginHtml(item.cleanId)}</span>
-                                <span class="ks-plugin-rank-layer-tag" data-status="${escapePluginHtml(item.node.status)}">${escapePluginHtml(statusLabel)}</span>
-                              </span>
-                              <span class="ks-plugin-rank-badge" data-level="${item.level}">RISK ${item.riskScore} / ${item.downstreamIds.length}E</span>
-                            </div>
-                            <div class="ks-plugin-rank-desc">${escapePluginHtml(item.node.content)}</div>
-                            ${
-                              item.reasons[0]
-                                ? `<div class="ks-plugin-rank-reason">${escapePluginHtml(item.reasons[0])}</div>`
-                                : ""
-                            }
-                            ${inlineDetailHtml}
-                          </div>
-                        `;
-                      })
-                      .join("")
-                  : `<div class="ks-plugin-audit-empty">${
-                      lang === "zh"
-                        ? "当前筛选条件下暂无风险节点，点击「总扫描节点」查看全部。"
-                        : "No nodes match the current filter. Click 'Total Scanned' to view all."
-                    }</div>`
-              }
-            </div>
-          </div>
-        `;
-
-        const newWrap = container.querySelector?.(".ks-plugin-drawer-wrap") as
-          | HTMLElement
-          | null
-          | undefined;
-        if (newWrap && prevScrollTop > 0) {
-          newWrap.scrollTop = prevScrollTop;
-        }
-
-        container
-          .querySelectorAll<HTMLButtonElement>("[data-audit-kpi-filter]")
-          .forEach((kpiBtn) => {
-            kpiBtn.addEventListener("click", (e) => {
-              e.stopPropagation();
-              const nextFilter = kpiBtn.dataset.auditKpiFilter as typeof auditKpiFilter;
-              auditKpiFilter =
-                auditKpiFilter === nextFilter && nextFilter !== "all" ? "all" : nextFilter;
-              renderRiskDrawerBody(container, snap, lang, true);
-            });
-          });
-
-        container
+        root
           .querySelectorAll<HTMLButtonElement>("[data-audit-spotlight-node]")
           .forEach((btn) => {
             btn.addEventListener("click", (e) => {
@@ -913,7 +759,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             });
           });
 
-        container
+        root
           .querySelectorAll<HTMLButtonElement>("[data-audit-jump-doc]")
           .forEach((btn) => {
             btn.addEventListener("click", (e) => {
@@ -925,7 +771,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             });
           });
 
-        container
+        root
           .querySelectorAll<HTMLButtonElement>("[data-audit-ask-ai]")
           .forEach((btn) => {
             btn.addEventListener("click", (e) => {
@@ -936,7 +782,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             });
           });
 
-        container
+        root
           .querySelectorAll<HTMLButtonElement>("[data-audit-downstream-jump]")
           .forEach((btn) => {
             btn.addEventListener("click", (e) => {
@@ -944,8 +790,15 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               const downId = btn.dataset.auditDownstreamJump;
               if (!downId) return;
               expandedAuditNodeId = downId;
-              if (auditKpiFilter !== "all") {
+              const targetItem = assessments.get(downId);
+              const hiddenByKpi =
+                auditKpiFilter !== "all" && targetItem?.level !== auditKpiFilter;
+              const hiddenBySearch =
+                Boolean(auditSearchQuery.trim()) &&
+                (!targetItem || !matchesRiskAuditQuery(targetItem, auditSearchQuery));
+              if (hiddenByKpi || hiddenBySearch) {
                 auditKpiFilter = "all";
+                auditSearchQuery = "";
                 renderRiskDrawerBody(container, snap, lang, true);
               } else {
                 syncExpandedAuditItemInPlace(container, expandedAuditNodeId);
@@ -954,7 +807,25 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             });
           });
 
-        container.querySelectorAll<HTMLElement>("[data-rank-node]").forEach((row) => {
+        root.querySelectorAll<HTMLElement>("[data-rank-node]").forEach((row) => {
+          row.addEventListener("mouseenter", () => {
+            const nodeId = row.dataset.rankNode;
+            const targetAssessment = nodeId ? assessments.get(nodeId) : null;
+            if (!targetAssessment) return;
+            const pulseColor =
+              targetAssessment.level === "critical"
+                ? "#F43F5E"
+                : targetAssessment.node.status === "stale"
+                  ? "#F59E0B"
+                  : targetAssessment.level === "warning"
+                    ? "#38BDF8"
+                    : "#10B981";
+            ctx.canvas.pulseNodes(
+              [targetAssessment.cleanId, ...targetAssessment.downstreamIds],
+              pulseColor,
+            );
+          });
+
           row.addEventListener("click", (e) => {
             const targetEl = e.target as HTMLElement | null;
             if (
@@ -975,6 +846,200 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             }
           });
         });
+      };
+
+      const renderRiskDrawerBody = (
+        container: HTMLElement,
+        snap: WorkbenchSnapshot,
+        lang: "zh" | "en",
+        forceRebuild = false,
+      ) => {
+        const currentProjectId = snap.active_project_id || "";
+        if (currentProjectId !== lastAuditProjectId) {
+          lastAuditProjectId = currentProjectId;
+          auditSearchQuery = "";
+          auditKpiFilter = "all";
+        }
+
+        const assessments = evalRisks(snap, lang);
+        const allSorted = Array.from(assessments.values()).sort(
+          (a, b) => b.riskScore - a.riskScore,
+        );
+        const critCount = allSorted.filter((a) => a.level === "critical").length;
+        const warnCount = allSorted.filter((a) => a.level === "warning").length;
+
+        // If no item is explicitly expanded yet, default-expand the currently selected canvas node or #1 top risk node
+        const selectedIds = ctx.canvas.getSelectedNodeIds();
+        const selectedCleanId = selectedIds[0]?.replace(/^#/, "") ?? null;
+        if (expandedAuditNodeId === null) {
+          if (selectedCleanId && assessments.has(selectedCleanId)) {
+            expandedAuditNodeId = selectedCleanId;
+          } else if (allSorted.length > 0) {
+            expandedAuditNodeId = allSorted[0].cleanId;
+          }
+        } else if (expandedAuditNodeId && !assessments.has(expandedAuditNodeId)) {
+          expandedAuditNodeId = allSorted[0]?.cleanId ?? null;
+        }
+
+        const renderDataKey = buildRenderDataKey(snap, allSorted, lang);
+        const existingWrap = container.querySelector?.(".ks-plugin-drawer-wrap") as
+          | HTMLElement
+          | null
+          | undefined;
+        if (
+          !forceRebuild &&
+          existingWrap &&
+          container.dataset &&
+          container.dataset.renderedRiskKey === renderDataKey
+        ) {
+          syncExpandedAuditItemInPlace(container, expandedAuditNodeId);
+          return;
+        }
+
+        const prevScrollTop = existingWrap ? existingWrap.scrollTop : 0;
+        if (container.dataset) {
+          container.dataset.renderedRiskKey = renderDataKey;
+        }
+
+        const filteredList = filterAssessments(allSorted);
+
+        container.innerHTML = `
+          <div class="ks-plugin-drawer-wrap">
+            <div class="ks-plugin-kpi-row">
+              <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "critical" ? "active" : ""}" data-audit-kpi-filter="critical">
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "高危节点" : "Critical Nodes"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点" : "Critical Nodes"}</span></span>
+                <span class="ks-plugin-kpi-val" data-tone="danger">${critCount}</span>
+              </button>
+              <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "warning" ? "active" : ""}" data-audit-kpi-filter="warning">
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}" data-ks-tooltip-mode="overflow"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱 / 待补强" : "Warnings"}</span></span>
+                <span class="ks-plugin-kpi-val" data-tone="warning">${warnCount}</span>
+              </button>
+              <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "all" ? "active" : ""}" data-audit-kpi-filter="all">
+                <span class="ks-plugin-kpi-label" data-ks-tooltip="${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}" data-ks-tooltip-mode="overflow"><span class="ks-icon">${Icons.gauge}</span><span>${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}</span></span>
+                <span class="ks-plugin-kpi-val">${allSorted.length}</span>
+              </button>
+            </div>
+
+            <div class="ks-plugin-drawer-search-wrap">
+              <span class="ks-icon">${Icons.search}</span>
+              <input type="search" class="ks-plugin-drawer-search" data-audit-search value="${escapePluginHtml(auditSearchQuery)}" placeholder="${lang === "zh" ? "搜索风险节点、#id 或原因..." : "Filter risk nodes, #id, or reason..."}" autocomplete="off" spellcheck="false" />
+              <button type="button" class="ks-plugin-drawer-search-clear" data-audit-search-clear aria-label="${lang === "zh" ? "清除搜索" : "Clear filter"}" ${auditSearchQuery ? "" : "hidden"}>${Icons.close}</button>
+            </div>
+
+            <div class="ks-plugin-section-head-row">
+              <span class="ks-plugin-section-title">${
+                lang === "zh"
+                  ? "全图高风险因果链路排行（点击条目就地展开详情）"
+                  : "Causal Risk Ranking (click item to expand details inline)"
+              }</span>
+              <span class="ks-plugin-section-count" data-audit-section-count>${filteredList.length}</span>
+            </div>
+
+            <div class="ks-plugin-ranking-list" data-audit-ranking-list>
+              ${renderRankingListHtml(filteredList, lang)}
+            </div>
+          </div>
+        `;
+
+        const newWrap = container.querySelector?.(".ks-plugin-drawer-wrap") as
+          | HTMLElement
+          | null
+          | undefined;
+        if (newWrap && prevScrollTop > 0) {
+          newWrap.scrollTop = prevScrollTop;
+        }
+
+        const updateRankingListInPlace = () => {
+          const listEl = container.querySelector?.("[data-audit-ranking-list]") as
+            | HTMLElement
+            | null
+            | undefined;
+          if (!listEl) {
+            renderRiskDrawerBody(container, snap, lang, true);
+            return;
+          }
+          const latestAssessments = evalRisks(snap, lang);
+          const latestSorted = Array.from(latestAssessments.values()).sort(
+            (a, b) => b.riskScore - a.riskScore,
+          );
+          const nextFiltered = filterAssessments(latestSorted);
+          if (container.dataset) {
+            container.dataset.renderedRiskKey = buildRenderDataKey(snap, latestSorted, lang);
+          }
+          const countEl = container.querySelector?.("[data-audit-section-count]") as
+            | HTMLElement
+            | null
+            | undefined;
+          if (countEl) {
+            countEl.textContent = String(nextFiltered.length);
+          }
+          const clearBtnEl = container.querySelector?.("[data-audit-search-clear]") as
+            | HTMLButtonElement
+            | null
+            | undefined;
+          if (clearBtnEl) {
+            clearBtnEl.hidden = !auditSearchQuery;
+          }
+          container.querySelectorAll?.<HTMLButtonElement>("[data-audit-kpi-filter]").forEach((btn) => {
+            btn.classList?.toggle("active", btn.dataset.auditKpiFilter === auditKpiFilter);
+          });
+          listEl.innerHTML = renderRankingListHtml(nextFiltered, lang);
+          wireRankingListHandlers(listEl, latestAssessments, container, snap, lang);
+        };
+
+        container
+          .querySelectorAll<HTMLButtonElement>("[data-audit-kpi-filter]")
+          .forEach((kpiBtn) => {
+            kpiBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const nextFilter = kpiBtn.dataset.auditKpiFilter as typeof auditKpiFilter;
+              auditKpiFilter =
+                auditKpiFilter === nextFilter && nextFilter !== "all" ? "all" : nextFilter;
+              updateRankingListInPlace();
+            });
+          });
+
+        const searchInputEl = container.querySelector?.("[data-audit-search]") as
+          | HTMLInputElement
+          | null
+          | undefined;
+        const clearSearchBtn = container.querySelector?.("[data-audit-search-clear]") as
+          | HTMLButtonElement
+          | null
+          | undefined;
+
+        if (searchInputEl) {
+          searchInputEl.addEventListener("input", () => {
+            auditSearchQuery = searchInputEl.value;
+            updateRankingListInPlace();
+          });
+          searchInputEl.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && auditSearchQuery.length > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              auditSearchQuery = "";
+              searchInputEl.value = "";
+              updateRankingListInPlace();
+            }
+          });
+        }
+
+        if (clearSearchBtn) {
+          clearSearchBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            auditSearchQuery = "";
+            if (searchInputEl) {
+              searchInputEl.value = "";
+              searchInputEl.focus?.();
+            }
+            updateRankingListInPlace();
+          });
+        }
+
+        const initialListRoot =
+          (container.querySelector?.("[data-audit-ranking-list]") as HTMLElement | null | undefined) ??
+          container;
+        wireRankingListHandlers(initialListRoot, assessments, container, snap, lang);
       };
 
       ctx.registerRightDrawerTab({
@@ -1088,6 +1153,12 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                   : "#38BDF8",
             onClick: () => {
               expandedAuditNodeId = cleanId;
+              if (auditKpiFilter !== "all" && item.level !== auditKpiFilter) {
+                auditKpiFilter = "all";
+              }
+              if (auditSearchQuery.trim() && !matchesRiskAuditQuery(item, auditSearchQuery)) {
+                auditSearchQuery = "";
+              }
               ctx.canvas.setSpotlight([cleanId, ...item.downstreamIds]);
               radarSpotlightActive = true;
               ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
@@ -1302,10 +1373,11 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
     deactivate() {
       radarSpotlightActive = false;
-      showOnlyHighRiskInSidebar = false;
       activeRiskFilter = "all";
       expandedAuditNodeId = null;
       auditKpiFilter = "all";
+      auditSearchQuery = "";
+      lastAuditProjectId = "";
       mountedRightDrawerContainer = null;
       clearRiskAssessmentMemoCache();
     },

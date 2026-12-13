@@ -2,6 +2,7 @@
 import { refreshDynamicTokensEffect, setDynamicEditorTokenRules } from "../codemirrorKeystavePlugin.ts";
 import { reassembleMarkdownFrontmatterAndBody, splitMarkdownFrontmatterAndBody } from "../frontmatterParser.ts";
 import {
+  CORE_STATIC_TABS,
   createBoardViewExtensionPlugin,
   createRiskRadarExtensionPlugin,
   KeystavePluginHost,
@@ -433,6 +434,17 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     createRiskRadarExtensionPlugin(),
     createBoardViewExtensionPlugin(),
   ]);
+  const activeSidebarTab = wb.activeSidebarTab;
+  const isCoreSidebarTab = CORE_STATIC_TABS["sidebar.tab"].some((t) => t.id === activeSidebarTab);
+  const isRegisteredSidebarTab = host.slots.map("sidebar.tab").has(activeSidebarTab);
+  const isLazySidebarTab = host.getInstalledPlugins().some(
+    (rec) =>
+      rec.enabled &&
+      rec.definition.manifest.activationEvents?.includes(`onSidebarTab:${activeSidebarTab}`),
+  );
+  if (!isCoreSidebarTab && !isRegisteredSidebarTab && !isLazySidebarTab) {
+    setActiveSidebarTab("docs", true);
+  }
   syncCanvasViewsWithHost();
   if (persistenceBackend) {
     const initialProjectId =

@@ -52,6 +52,7 @@ import {
   RISK_RADAR_SERVICE_ID,
   type NodeRiskAssessment,
   type RiskRadarService,
+  matchesRiskAuditQuery,
   resolveRiskRadarNodeDecoration,
 } from "./plugins/riskRadarPlugin.ts";
 import { hexToOklab } from "./workbench/canvas/theme/themeColor.ts";
@@ -205,8 +206,13 @@ test("KeystavePluginHost registers bundled plugins with slot mapping", async () 
   );
 
   // Check slot registrations
-  assert.ok(host.slots.map("sidebar.tab").has("risk-radar"), "Risk Radar sidebar tab registered");
+  assert.strictEqual(
+    host.slots.map("sidebar.tab").has("risk-radar"),
+    false,
+    "Risk Radar must no longer register a duplicate sidebar tab",
+  );
   assert.ok(host.slots.map("rightDrawer.tab").has("risk-radar"), "Risk Radar right drawer tab registered");
+  assert.ok(host.slots.map("bottomDock.tab").has("risk-radar"), "Risk Radar bottom dock tab registered");
   assert.ok(host.slots.map("agent.slashCommand").has("/risk"), "Risk slash command registered");
 
   // Check card action chips evaluation
@@ -2374,7 +2380,7 @@ test("Round 8: non-blocking hung deactivate, circuit-breaker dependent cascade &
   }
 });
 
-test("Risk Radar UX: sidebar structured cards & header active state, right-drawer inline accordion expansion, and bottom-dock spotlight filter differentiation", async () => {
+test("Risk Radar UX: consolidated right-drawer search, hover pre-highlight, inline accordion expansion, and bottom-dock spotlight", async () => {
   const snap = createMockSnapshot();
   snap.scene!.nodes.push({
     ...snap.scene!.nodes[0],
@@ -2386,72 +2392,46 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     rank: 4,
     sources: [],
   });
-  const env = createMockEnvironment(snap);
+  const pulsedCalls: Array<{ ids: string[]; colorHex?: string }> = [];
+  const baseEnv = createMockEnvironment(snap);
+  const env: PluginHostEnvironment = {
+    ...baseEnv,
+    pulseNodes: (ids, colorHex) => {
+      pulsedCalls.push({ ids, colorHex });
+    },
+  };
   const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
   });
 
-  // 1. Left Sidebar (`risk-radar`): header action `active()` toggle & rich structured item metadata
-  const sidebarEntry = host.slots.map("sidebar.tab").get("risk-radar");
-  assert.ok(sidebarEntry, "Risk radar sidebar tab must be registered");
-  const sidebarExt = sidebarEntry.ext;
-  const highRiskAction = sidebarExt.headerActions?.[0];
-  assert.ok(highRiskAction, "Sidebar header action must be registered");
-  assert.strictEqual(highRiskAction.active?.(), false, "Initial filter toggle must be inactive");
-
-  let capturedGroups: Array<{ id: string; title: string; items: Array<{ subtitle?: string }> }> = [];
-  sidebarExt.render!({
-    container: {} as HTMLElement,
-    snapshot: snap,
-    lang: "zh",
-    filterQuery: "",
-    renderGroupedList: (groups) => {
-      capturedGroups = groups;
-    },
-  });
-  assert.ok(
-    (capturedGroups.find((g) => g.id === "warning")?.items.length ?? 0) > 0,
-    "Should include warning group items initially",
-  );
-  const firstRiskItem = capturedGroups[0].items[0];
-  assert.ok(
-    firstRiskItem.subtitle?.includes("（") || firstRiskItem.subtitle?.includes("("),
-    "Sidebar risk item subtitle must include diagnostic reason + blast radius + citation status",
-  );
-
-  // Toggle 'Only High Risk' header action
-  highRiskAction.onClick();
+  // 1. Left Sidebar (`risk-radar`) is consolidated out of sidebar.tab
   assert.strictEqual(
-    highRiskAction.active?.(),
-    true,
-    "Header action active() must reflect active toggle",
+    host.slots.map("sidebar.tab").has("risk-radar"),
+    false,
+    "Risk Radar must not register a duplicate sidebar.tab",
   );
-  sidebarExt.render!({
-    container: {} as HTMLElement,
-    snapshot: snap,
-    lang: "zh",
-    filterQuery: "",
-    renderGroupedList: (groups) => {
-      capturedGroups = groups;
-    },
-  });
-  assert.strictEqual(
-    capturedGroups.find((g) => g.id === "warning")?.items.length ?? 0,
-    0,
-    "Warning group items must be filtered out when Only High Risk is active",
-  );
-  highRiskAction.onClick();
-  assert.strictEqual(highRiskAction.active?.(), false);
 
-  // 2. Right Drawer (`risk-radar`): inline accordion expansion inside `.ks-plugin-rank-item` with in-place toggle & scroll preservation
+  // Verify pure matchesRiskAuditQuery helper
+  const riskSvc = host.slots.getService<RiskRadarService>(RISK_RADAR_SERVICE_ID)!;
+  const gammaAssessment = riskSvc.getRiskAssessment("node-gamma")!;
+  assert.ok(matchesRiskAuditQuery(gammaAssessment, ""));
+  assert.ok(matchesRiskAuditQuery(gammaAssessment, "#node-gamma"));
+  assert.ok(matchesRiskAuditQuery(gammaAssessment, "unverified"));
+  assert.ok(matchesRiskAuditQuery(gammaAssessment, "case-alpha"));
+  assert.ok(matchesRiskAuditQuery(gammaAssessment, `RISK ${gammaAssessment.riskScore}`));
+  assert.strictEqual(matchesRiskAuditQuery(gammaAssessment, "non-existent-keyword"), false);
+
+  // 2. Right Drawer (`risk-radar`): search input, in-place list filtering, hover pulse, inline accordion expansion & scroll preservation
   const rightEntry = host.slots.map("rightDrawer.tab").get("risk-radar");
   assert.ok(rightEntry, "Risk radar right drawer tab must be registered");
   const rightExt = rightEntry.ext;
   let renderedDrawerHtml = "";
+  let renderedListHtml = "";
   let drawerInnerHtmlWriteCount = 0;
   const mockWrapEl = { scrollTop: 148 };
   const rowClickHandlers = new Map<string, (ev: { target: null }) => void>();
+  const rowHoverHandlers = new Map<string, () => void>();
   const mockRankRows = [
     {
       dataset: { rankNode: "node-alpha" },
@@ -2464,8 +2444,9 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
         },
       },
       setAttribute() {},
-      addEventListener(_ev: string, fn: (ev: { target: null }) => void) {
-        rowClickHandlers.set("node-alpha", fn);
+      addEventListener(ev: string, fn: (arg?: unknown) => void) {
+        if (ev === "click") rowClickHandlers.set("node-alpha", fn as (ev: { target: null }) => void);
+        if (ev === "mouseenter") rowHoverHandlers.set("node-alpha", fn as () => void);
       },
     },
     {
@@ -2479,11 +2460,55 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
         },
       },
       setAttribute() {},
-      addEventListener(_ev: string, fn: (ev: { target: null }) => void) {
-        rowClickHandlers.set("node-beta", fn);
+      addEventListener(ev: string, fn: (arg?: unknown) => void) {
+        if (ev === "click") rowClickHandlers.set("node-beta", fn as (ev: { target: null }) => void);
+        if (ev === "mouseenter") rowHoverHandlers.set("node-beta", fn as () => void);
       },
     },
   ];
+  const mockCountEl = { textContent: "3" };
+  let searchFocused = false;
+  const searchHandlers: {
+    input?: () => void;
+    keydown?: (ev: { key: string; preventDefault: () => void; stopPropagation: () => void }) => void;
+    clear?: (ev: { stopPropagation: () => void }) => void;
+  } = {};
+  const mockSearchInput = {
+    value: "",
+    focus() {
+      searchFocused = true;
+    },
+    addEventListener(ev: string, fn: (...args: any[]) => void) {
+      if (ev === "input") searchHandlers.input = fn as () => void;
+      if (ev === "keydown") {
+        searchHandlers.keydown = fn as (ev: {
+          key: string;
+          preventDefault: () => void;
+          stopPropagation: () => void;
+        }) => void;
+      }
+    },
+  };
+  const mockClearBtn = {
+    hidden: true,
+    addEventListener(ev: string, fn: (ev: { stopPropagation: () => void }) => void) {
+      if (ev === "click") searchHandlers.clear = fn;
+    },
+  };
+  const mockRankingListEl = {
+    set innerHTML(val: string) {
+      renderedListHtml = val;
+    },
+    get innerHTML() {
+      return renderedListHtml;
+    },
+    querySelectorAll(sel: string) {
+      if (sel === "[data-rank-node]") {
+        return mockRankRows;
+      }
+      return [];
+    },
+  };
   const mockDrawerContainer = {
     dataset: {} as Record<string, string>,
     set innerHTML(val: string) {
@@ -2496,6 +2521,18 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     querySelector(sel: string) {
       if (sel === ".ks-plugin-drawer-wrap" && drawerInnerHtmlWriteCount > 0) {
         return mockWrapEl;
+      }
+      if (sel === "[data-audit-ranking-list]" && drawerInnerHtmlWriteCount > 0) {
+        return mockRankingListEl;
+      }
+      if (sel === "[data-audit-section-count]" && drawerInnerHtmlWriteCount > 0) {
+        return mockCountEl;
+      }
+      if (sel === "[data-audit-search]" && drawerInnerHtmlWriteCount > 0) {
+        return mockSearchInput;
+      }
+      if (sel === "[data-audit-search-clear]" && drawerInnerHtmlWriteCount > 0) {
+        return mockClearBtn;
       }
       return null;
     },
@@ -2510,6 +2547,11 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   rightExt.renderView!(mockDrawerContainer, snap, "zh");
   assert.strictEqual(drawerInnerHtmlWriteCount, 1);
   assert.ok(
+    renderedDrawerHtml.includes('data-audit-search') &&
+      renderedDrawerHtml.includes('data-audit-search-clear'),
+    "Right drawer must render search input and clear button",
+  );
+  assert.ok(
     renderedDrawerHtml.includes('class="ks-plugin-rank-item expanded"') &&
       renderedDrawerHtml.includes("ks-plugin-rank-detail-collapse"),
     "Right drawer must expand the active risk item inline via 0fr->1fr .ks-plugin-rank-detail-collapse",
@@ -2523,6 +2565,63 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     false,
     "Separate top inspection card must be removed in favor of inline item expansion",
   );
+
+  // Hover pre-highlight on a ranking row pulses the node and its downstream blast radius
+  rowHoverHandlers.get("node-alpha")?.();
+  assert.ok(
+    pulsedCalls.some(
+      (call) => call.ids.includes("node-alpha") && call.ids.includes("node-beta"),
+    ),
+    "Hovering a Risk Audit item must pulse the node and its downstream dependencies on canvas",
+  );
+
+  // Typing in search input filters ranking list in-place without rewriting outer container innerHTML
+  assert.ok(searchHandlers.input && searchHandlers.keydown && searchHandlers.clear);
+  mockSearchInput.value = "gamma";
+  searchHandlers.input();
+  assert.strictEqual(
+    drawerInnerHtmlWriteCount,
+    1,
+    "Search input must update ranking list in-place without rewriting container innerHTML",
+  );
+  assert.strictEqual(mockCountEl.textContent, "1");
+  assert.strictEqual(mockClearBtn.hidden, false);
+  assert.ok(renderedListHtml.includes("#node-gamma"));
+  assert.strictEqual(renderedListHtml.includes("#node-beta"), false);
+
+  // Pressing Escape clears non-empty search query in-place and stops propagation
+  let escPrevented = false;
+  let escStopped = false;
+  searchHandlers.keydown({
+    key: "Escape",
+    preventDefault: () => {
+      escPrevented = true;
+    },
+    stopPropagation: () => {
+      escStopped = true;
+    },
+  });
+  assert.strictEqual(escPrevented, true);
+  assert.strictEqual(escStopped, true);
+  assert.strictEqual(mockSearchInput.value, "");
+  assert.strictEqual(mockClearBtn.hidden, true);
+  assert.ok(renderedListHtml.includes("#node-beta") && renderedListHtml.includes("#node-gamma"));
+
+  // Clear button resets query, restores list in-place, and refocuses search input
+  mockSearchInput.value = "beta";
+  searchHandlers.input();
+  assert.strictEqual(mockCountEl.textContent, "1");
+  let clearStopped = false;
+  searchHandlers.clear({
+    stopPropagation: () => {
+      clearStopped = true;
+    },
+  });
+  assert.strictEqual(clearStopped, true);
+  assert.strictEqual(mockSearchInput.value, "");
+  assert.strictEqual(searchFocused, true);
+  assert.strictEqual(mockClearBtn.hidden, true);
+  assert.strictEqual(drawerInnerHtmlWriteCount, 1);
 
   // Subsequent renderView with same risk data (e.g. triggered by selection change) must update in-place without overwriting innerHTML or resetting scrollTop
   rightExt.renderView!(mockDrawerContainer, snap, "zh");
@@ -3605,6 +3704,40 @@ test("Phase A: bootstrap guards EditorBridge to writable sources/* and forwards 
     wb.pluginHost = prevPluginHost;
     wb.SNAP = prevSnap;
     wb.editorView = prevEditorView;
+    syncPluginAgentToolsToPiRuntime();
+  }
+});
+
+test("initKeystavePluginSystem falls back stale persisted sidebar tab risk-radar to docs", () => {
+  const prevPluginHost = wb.pluginHost;
+  const prevSnap = wb.SNAP;
+  const prevActiveSidebarTab = wb.activeSidebarTab;
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+  const snap = createMockSnapshot();
+
+  try {
+    (globalThis as Record<string, unknown>).document = {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    wb.pluginHost = null;
+    wb.SNAP = snap as any;
+    wb.activeSidebarTab = "risk-radar" as any;
+
+    initKeystavePluginSystem();
+
+    assert.strictEqual(
+      wb.activeSidebarTab,
+      "docs",
+      "Stale persisted sidebar tab 'risk-radar' must fall back to 'docs' on boot",
+    );
+  } finally {
+    if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDoc;
+    wb.pluginHost = prevPluginHost;
+    wb.SNAP = prevSnap;
+    wb.activeSidebarTab = prevActiveSidebarTab;
     syncPluginAgentToolsToPiRuntime();
   }
 });

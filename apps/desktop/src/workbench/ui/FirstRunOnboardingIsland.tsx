@@ -392,17 +392,15 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <Icon name="brandWordmark" />
             <span className="ks-sr-only">Keystave</span>
           </span>
-          <span className="ks-onb-brand-divider" aria-hidden="true" />
-          <span className="ks-onb-header-tag">{t("onboarding.headerTag")}</span>
         </div>
 
         <div className="ks-onb-steps" role="tablist" aria-label="Onboarding Steps">
           <span className="ks-onb-step-slider" aria-hidden="true" />
           {(
             [
-              { step: "mode", num: "01", labelKey: "onboarding.stepMode" },
-              { step: "configure", num: "02", labelKey: "onboarding.stepConfigure" },
-              { step: "ready", num: "03", labelKey: "onboarding.stepReady" },
+              { step: "mode", labelKey: "onboarding.stepMode" },
+              { step: "configure", labelKey: "onboarding.stepConfigure" },
+              { step: "ready", labelKey: "onboarding.stepReady" },
             ] as const
           ).map((item, idx) => {
             const isActive = s.step === item.step;
@@ -421,7 +419,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 }}
               >
                 <i className="ks-onb-step-dot" aria-hidden="true" />
-                <span className="ks-onb-step-num">{item.num}</span>
                 <span>{t(item.labelKey)}</span>
               </button>
             );
@@ -429,12 +426,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
         </div>
 
         <div className="ks-onb-topbar-right">
-          <span className="ks-onb-step-counter" id="onboarding-step-counter">
+          <span className="ks-sr-only" id="onboarding-step-counter">
             {`0${activeStepIdx + 1} / 0${ONBOARDING_STEP_ORDER.length}`}
           </span>
           <button
             type="button"
-            className="ks-btn"
+            className="ks-onb-topbar-link"
             id="onboarding-lang-toggle-btn"
             onClick={(ev) => {
               ev.stopPropagation();
@@ -445,7 +442,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
           </button>
           <button
             type="button"
-            className="ks-modal-cancel-btn"
+            className="ks-onb-topbar-link"
             id="onboarding-skip-btn"
             onClick={(ev) => {
               ev.stopPropagation();
@@ -462,22 +459,8 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
       </div>
 
       <div className="ks-onb-main">
-        {/* Left Architectural Column */}
+        {/* Left Quiet Editorial & Live Spec Column */}
         <aside className="ks-onb-aside">
-          <svg className="ks-onb-grid-bg" aria-hidden="true">
-            <defs>
-              <pattern
-                id="ks-onb-dot-grid"
-                width="24"
-                height="24"
-                patternUnits="userSpaceOnUse"
-              >
-                <circle cx="1.2" cy="1.2" r="0.75" fill="currentColor" />
-              </pattern>
-            </defs>
-            <rect width="100%" height="100%" fill="url(#ks-onb-dot-grid)" />
-          </svg>
-
           <div className="ks-onb-aside-top">
             <div className="ks-onb-kicker">
               <i className="ks-onb-kicker-dot" aria-hidden="true" />
@@ -497,95 +480,44 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             data-byok-ready={byokReady ? "true" : "false"}
             data-mcp-ready={mcpReadyStage ? "true" : "false"}
           >
-            <div className="ks-onb-visual-caption-row">
-              <span className="ks-onb-visual-caption">{t("onboarding.topoTitle")}</span>
-              <span className="ks-onb-topo-perm-pill">
-                <Icon name="shieldCheck" className="ks-onb-topo-perm-icon" />
-                <span id="onboarding-topo-perm-meta">{permTopoMeta}</span>
-              </span>
-            </div>
-            <div className="ks-onb-topo-canvas">
-              <div className="ks-onb-topo-col-left">
-                <div className="ks-onb-topo-node ks-onb-topo-node-builtin" data-topo-node="builtin">
-                  <div className="ks-onb-topo-node-head">
-                    <i className="ks-onb-topo-dot" aria-hidden="true" />
-                    <Icon name="robot" className="ks-onb-topo-node-icon" />
-                    <span className="ks-onb-topo-node-title">
-                      {t("onboarding.topoBuiltinNode")}
-                    </span>
-                  </div>
-                  <span className="ks-onb-topo-node-meta" id="onboarding-topo-builtin-meta">
-                    {builtinTopoMeta}
-                  </span>
-                  <i className="ks-onb-topo-port ks-onb-topo-port-out" aria-hidden="true" />
-                </div>
-                <div className="ks-onb-topo-node ks-onb-topo-node-mcp" data-topo-node="mcp">
-                  <div className="ks-onb-topo-node-head">
-                    <i className="ks-onb-topo-dot" aria-hidden="true" />
-                    <Icon name="plug" className="ks-onb-topo-node-icon" />
-                    <span className="ks-onb-topo-node-title">{t("onboarding.topoMcpNode")}</span>
-                  </div>
-                  <span className="ks-onb-topo-node-meta" id="onboarding-topo-mcp-meta">
-                    {clientDisplayLabel(s.mcpClient, lang)}
-                  </span>
-                  <i className="ks-onb-topo-port ks-onb-topo-port-out" aria-hidden="true" />
-                </div>
+            <div className="ks-onb-visual-caption">{t("onboarding.topoTitle")}</div>
+            <div className="ks-onb-spec-list">
+              <div className="ks-onb-spec-row" data-spec-row="builtin">
+                <span className="ks-onb-spec-key">
+                  <i className="ks-onb-spec-dot" aria-hidden="true" />
+                  <span>{t("onboarding.topoBuiltinNode")}</span>
+                </span>
+                <span className="ks-onb-spec-val" id="onboarding-topo-builtin-meta">
+                  {builtinTopoMeta}
+                </span>
               </div>
-              <div className="ks-onb-topo-connector" aria-hidden="true">
-                <svg
-                  className="ks-onb-topo-svg"
-                  viewBox="0 0 48 148"
-                  preserveAspectRatio="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    className="ks-onb-topo-base"
-                    vectorEffect="non-scaling-stroke"
-                    d="M 0 36 C 24 36, 24 74, 48 74"
-                  />
-                  <path
-                    className="ks-onb-topo-signal ks-onb-topo-signal-builtin"
-                    vectorEffect="non-scaling-stroke"
-                    d="M 0 36 C 24 36, 24 74, 48 74"
-                  />
-                  <path
-                    className="ks-onb-topo-base"
-                    vectorEffect="non-scaling-stroke"
-                    d="M 0 112 C 24 112, 24 74, 48 74"
-                  />
-                  <path
-                    className="ks-onb-topo-signal ks-onb-topo-signal-mcp"
-                    vectorEffect="non-scaling-stroke"
-                    d="M 0 112 C 24 112, 24 74, 48 74"
-                  />
-                </svg>
+              <div className="ks-onb-spec-row" data-spec-row="mcp">
+                <span className="ks-onb-spec-key">
+                  <i className="ks-onb-spec-dot" aria-hidden="true" />
+                  <span>{t("onboarding.topoMcpNode")}</span>
+                </span>
+                <span className="ks-onb-spec-val" id="onboarding-topo-mcp-meta">
+                  {clientDisplayLabel(s.mcpClient, lang)}
+                </span>
               </div>
-              <div className="ks-onb-topo-node ks-onb-topo-node-vault" data-topo-node="vault">
-                <i className="ks-onb-topo-port ks-onb-topo-port-in" aria-hidden="true" />
-                <div className="ks-onb-topo-node-head">
-                  <i className="ks-onb-topo-dot" aria-hidden="true" />
-                  <Icon name="vault" className="ks-onb-topo-node-icon" />
-                  <span className="ks-onb-topo-node-title">{t("onboarding.topoVaultNode")}</span>
-                </div>
-                <span className="ks-onb-topo-node-meta">
+              <div className="ks-onb-spec-row" data-spec-row="vault">
+                <span className="ks-onb-spec-key">
+                  <i className="ks-onb-spec-dot" aria-hidden="true" />
+                  <span>{t("onboarding.topoVaultNode")}</span>
+                </span>
+                <span className="ks-onb-spec-val">
                   {hasActiveProject && activeProject?.name
                     ? activeProject.name
                     : t("onboarding.topoVaultSubFallback")}
                 </span>
-                <div className="ks-onb-vault-tiers" aria-hidden="true">
-                  <span className="ks-onb-vault-tier-pill">
-                    <i className="ks-onb-tier-dot ks-onb-tier-dot-cases" />
-                    cases
-                  </span>
-                  <span className="ks-onb-vault-tier-pill">
-                    <i className="ks-onb-tier-dot ks-onb-tier-dot-principles" />
-                    principles
-                  </span>
-                  <span className="ks-onb-vault-tier-pill">
-                    <i className="ks-onb-tier-dot ks-onb-tier-dot-sources" />
-                    sources
-                  </span>
-                </div>
+              </div>
+              <div className="ks-onb-spec-row" data-spec-row="perm">
+                <span className="ks-onb-spec-key">
+                  <span>{t("onboarding.topoPermLabel")}</span>
+                </span>
+                <span className="ks-onb-spec-val" id="onboarding-topo-perm-meta">
+                  {permTopoMeta}
+                </span>
               </div>
             </div>
           </div>
@@ -781,8 +713,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             </div>
 
             <div className="ks-onb-footer">
-              <span className="ks-onb-footer-note">{t("onboarding.footerShortcutsMode")}</span>
-              <div className="ks-onb-footer-actions">
+              <div className="ks-onb-footer-inner">
                 <button
                   type="button"
                   className="ks-modal-cancel-btn"
@@ -794,19 +725,20 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 >
                   {t("onboarding.skipBtn")}
                 </button>
-                <button
-                  type="button"
-                  className="ks-modal-submit-btn"
-                  id="onboarding-step1-next-btn"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setOnboardingSubtab(s.track === "mcp" ? "mcp" : "builtin");
-                    transitionOnboardingStep("configure");
-                  }}
-                >
-                  <span>{t("onboarding.nextBtn")}</span>
-                  <Icon name="arrowRight" />
-                </button>
+                <div className="ks-onb-footer-actions">
+                  <button
+                    type="button"
+                    className="ks-modal-submit-btn"
+                    id="onboarding-step1-next-btn"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setOnboardingSubtab(s.track === "mcp" ? "mcp" : "builtin");
+                      transitionOnboardingStep("configure");
+                    }}
+                  >
+                    {t("onboarding.nextBtn")}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -918,7 +850,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     </div>
                   </div>
 
-                  <div className="ks-onb-section-label">{t("onboarding.presetsLabel")}</div>
                   <div
                     className="ks-onb-presets"
                     id="onboarding-presets-row"
@@ -945,13 +876,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           ),
                         );
                       const presetReady = localReachable || envPresetReady;
-                      const presetMetaText = localReachable
-                        ? t("onboarding.presetMetaDetected")
-                        : envPresetReady
-                          ? t("onboarding.presetMetaEnvReady")
-                          : isLocalPreset
-                            ? t("onboarding.presetMetaLocal")
-                            : t("onboarding.presetMetaCloud");
 
                       return (
                         <button
@@ -962,74 +886,101 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           }`}
                           data-onboarding-preset={preset.id}
                           data-preset-ready={presetReady ? "true" : "false"}
+                          title={presetReady ? t("onboarding.presetDetectedTip") : undefined}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             applyOnboardingPreset(preset.id);
                           }}
                         >
-                          <span className="ks-onb-preset-head">
-                            <span className="ks-onb-preset-name">{preset.label}</span>
-                            {presetReady ? (
-                              <i className="ks-onb-preset-dot" aria-hidden="true" />
-                            ) : null}
-                          </span>
-                          <span className="ks-onb-preset-meta">{presetMetaText}</span>
+                          {presetReady ? (
+                            <i className="ks-onb-preset-dot" aria-hidden="true" />
+                          ) : null}
+                          <span className="ks-onb-preset-name">{preset.label}</span>
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="ks-onb-protocol-row">
-                    <div className="ks-onb-section-label">{t("onboarding.protocolLabel")}</div>
-                    <div
-                      className="ks-onb-provider-seg"
-                      id="onboarding-provider-seg"
-                      data-active-onb-provider={s.provider}
-                      role="tablist"
-                      aria-label="API Protocol"
-                    >
-                      <span className="ks-onb-provider-slider" aria-hidden="true" />
-                      {(
-                        [
-                          { id: "openai-compatible", labelKey: "settings.providerCompatTitle" },
-                          { id: "openai", labelKey: "settings.providerOpenaiTitle" },
-                          { id: "anthropic", labelKey: "settings.providerAnthropicTitle" },
-                        ] as const
-                      ).map((prot) => (
-                        <button
-                          key={prot.id}
-                          type="button"
-                          className={`ks-onb-provider-btn${s.provider === prot.id ? " active" : ""}`}
-                          role="tab"
-                          aria-selected={s.provider === prot.id ? "true" : "false"}
-                          data-onboarding-provider={prot.id}
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            applyOnboardingProviderProtocol(normalizePiProvider(prot.id));
-                          }}
-                        >
-                          {t(prot.labelKey)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
                   <div className="ks-onb-form">
+                    <div className="ks-form-field">
+                      <div className="ks-onb-field-head">
+                        <label htmlFor="onboarding-byok-baseurl">{t("agent.quickBaseUrl")}</label>
+                        <div
+                          className="ks-onb-provider-seg"
+                          id="onboarding-provider-seg"
+                          data-active-onb-provider={s.provider}
+                          role="tablist"
+                          aria-label={t("onboarding.protocolLabel")}
+                        >
+                          <span className="ks-onb-provider-slider" aria-hidden="true" />
+                          {(
+                            [
+                              { id: "openai-compatible", labelKey: "settings.providerCompatTitle" },
+                              { id: "openai", labelKey: "settings.providerOpenaiTitle" },
+                              { id: "anthropic", labelKey: "settings.providerAnthropicTitle" },
+                            ] as const
+                          ).map((prot) => (
+                            <button
+                              key={prot.id}
+                              type="button"
+                              className={`ks-onb-provider-btn${s.provider === prot.id ? " active" : ""}`}
+                              role="tab"
+                              aria-selected={s.provider === prot.id ? "true" : "false"}
+                              data-onboarding-provider={prot.id}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                applyOnboardingProviderProtocol(normalizePiProvider(prot.id));
+                              }}
+                            >
+                              {t(prot.labelKey)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        id="onboarding-byok-baseurl"
+                        value={s.baseUrl}
+                        placeholder="https://api.openai.com/v1"
+                        spellCheck={false}
+                        autoComplete="off"
+                        onChange={(ev) => setOnboardingBaseUrl(ev.target.value)}
+                      />
+                    </div>
+
                     <div className="ks-onb-form-grid">
-                      <label className="ks-form-field">
-                        <span>{t("agent.quickBaseUrl")}</span>
-                        <input
-                          type="text"
-                          id="onboarding-byok-baseurl"
-                          value={s.baseUrl}
-                          placeholder="https://api.openai.com/v1"
-                          spellCheck={false}
-                          autoComplete="off"
-                          onChange={(ev) => setOnboardingBaseUrl(ev.target.value)}
-                        />
-                      </label>
-                      <label className="ks-form-field">
-                        <span>{t("agent.quickApiKey")}</span>
+                      <div className="ks-form-field">
+                        <label htmlFor="onboarding-byok-model">{t("onboarding.modelLabel")}</label>
+                        <div className="ks-onb-input-well">
+                          <input
+                            type="text"
+                            id="onboarding-byok-model"
+                            value={s.model}
+                            placeholder="qwen2.5:14b / deepseek-chat"
+                            spellCheck={false}
+                            autoComplete="off"
+                            onChange={(ev) => setOnboardingModel(ev.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="ks-onb-well-btn"
+                            id="onboarding-fetch-models-btn"
+                            disabled={s.fetchingModels}
+                            aria-busy={s.fetchingModels ? "true" : "false"}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void fetchModelsForOnboarding();
+                            }}
+                          >
+                            {s.fetchingModels ? (
+                              <Icon name="sync" className="ks-onb-spin" />
+                            ) : null}
+                            <span>{t("onboarding.fetchModelsBtn")}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="ks-form-field">
+                        <label htmlFor="onboarding-byok-apikey">{t("agent.quickApiKey")}</label>
                         <div className="ks-onb-key-input-wrap">
                           <input
                             ref={apiKeyInputRef}
@@ -1066,61 +1017,29 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         >
                           {apiKeyHintText}
                         </span>
-                      </label>
+                      </div>
                     </div>
 
-                    <label className="ks-form-field">
-                      <span>{t("onboarding.modelLabel")}</span>
-                      <div className="ks-onb-model-row">
-                        <input
-                          type="text"
-                          id="onboarding-byok-model"
-                          value={s.model}
-                          placeholder="qwen2.5:14b / deepseek-chat / gpt-4.1"
-                          spellCheck={false}
-                          autoComplete="off"
-                          onChange={(ev) => setOnboardingModel(ev.target.value)}
-                        />
+                    <div
+                      className="ks-onb-fetched-models"
+                      id="onboarding-fetched-models-row"
+                      hidden={s.fetchedModels.length === 0}
+                    >
+                      {s.fetchedModels.slice(0, 12).map((m) => (
                         <button
+                          key={m}
                           type="button"
-                          className="ks-btn"
-                          id="onboarding-fetch-models-btn"
-                          disabled={s.fetchingModels}
-                          aria-busy={s.fetchingModels ? "true" : "false"}
+                          className={`ks-onb-model-chip${m === s.model.trim() ? " active" : ""}`}
+                          data-onboarding-pick-model={m}
                           onClick={(ev) => {
                             ev.stopPropagation();
-                            void fetchModelsForOnboarding();
+                            setOnboardingModel(m);
                           }}
                         >
-                          <Icon name="sync" className={s.fetchingModels ? "ks-onb-spin" : undefined} />
-                          <span>{t("onboarding.fetchModelsBtn")}</span>
+                          <i className="ks-onb-model-chip-dot" aria-hidden="true" />
+                          <span>{m}</span>
                         </button>
-                      </div>
-                    </label>
-
-                    <div className="ks-onb-fetched-models-wrap" hidden={s.fetchedModels.length === 0}>
-                      <div className="ks-onb-section-label">{t("onboarding.fetchedModelsLabel")}</div>
-                      <div
-                        className="ks-onb-fetched-models"
-                        id="onboarding-fetched-models-row"
-                        hidden={s.fetchedModels.length === 0}
-                      >
-                        {s.fetchedModels.slice(0, 12).map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            className={`ks-onb-model-chip${m === s.model.trim() ? " active" : ""}`}
-                            data-onboarding-pick-model={m}
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              setOnboardingModel(m);
-                            }}
-                          >
-                            <i className="ks-onb-model-chip-dot" aria-hidden="true" />
-                            <span>{m}</span>
-                          </button>
-                        ))}
-                      </div>
+                      ))}
                     </div>
                   </div>
 
@@ -1137,8 +1056,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           void testConnectionForOnboarding();
                         }}
                       >
-                        <Icon name="zap" />
-                        <span>{t("onboarding.testConnectionBtn")}</span>
+                        {t("onboarding.testConnectionBtn")}
                       </button>
                       <button
                         type="button"
@@ -1161,11 +1079,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     >
                       {s.byokStatus.text}
                     </span>
-                  </div>
-
-                  <div className="ks-onb-security-note">
-                    <Icon name="shieldCheck" className="ks-onb-security-icon" />
-                    <span>{t("onboarding.securityNote")}</span>
                   </div>
 
                   <div className="ks-onb-perm-section">
@@ -1253,7 +1166,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       </span>
                       <button
                         type="button"
-                        className={`ks-btn${s.copyFlashing ? " is-copied" : ""}`}
+                        className={`ks-onb-copy-btn${s.copyFlashing ? " is-copied" : ""}`}
                         id="onboarding-copy-mcp-btn"
                         data-onboarding-copy-mcp="true"
                         onClick={(ev) => {
@@ -1284,8 +1197,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         void runMcpSelfCheck();
                       }}
                     >
-                      <Icon name="activity" />
-                      <span>{t("onboarding.mcpSelfCheckBtn")}</span>
+                      {t("onboarding.mcpSelfCheckBtn")}
                     </button>
                     <span
                       className="ks-onb-status-line"
@@ -1338,54 +1250,51 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             </div>
 
             <div className="ks-onb-footer">
-              <button
-                type="button"
-                className="ks-modal-cancel-btn"
-                id="onboarding-step2-back-btn"
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  if (s.track === "both" && s.subtab === "mcp") {
-                    setOnboardingSubtab("builtin");
-                  } else {
-                    transitionOnboardingStep("mode");
-                  }
-                }}
-              >
-                <Icon name="arrowLeft" />
-                <span>{t("onboarding.backBtn")}</span>
-              </button>
-              <span className="ks-onb-footer-note">
-                {t("onboarding.footerShortcutsConfigure")}
-              </span>
-              <div className="ks-onb-footer-actions">
+              <div className="ks-onb-footer-inner">
                 <button
                   type="button"
                   className="ks-modal-cancel-btn"
-                  id="onboarding-step2-skip-btn"
+                  id="onboarding-step2-back-btn"
                   onClick={(ev) => {
                     ev.stopPropagation();
-                    dismissFirstRunOnboarding();
-                  }}
-                >
-                  {t("onboarding.skipStepBtn")}
-                </button>
-                <button
-                  type="button"
-                  className="ks-modal-submit-btn"
-                  id="onboarding-step2-primary-btn"
-                  disabled={s.busy}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    if (effectiveSubtab === "builtin") {
-                      void saveBuiltinAndAdvance();
+                    if (s.track === "both" && s.subtab === "mcp") {
+                      setOnboardingSubtab("builtin");
                     } else {
-                      void saveMcpAndAdvance();
+                      transitionOnboardingStep("mode");
                     }
                   }}
                 >
-                  <span id="onboarding-step2-primary-label">{step2PrimaryLabel}</span>
-                  <Icon name="arrowRight" />
+                  {t("onboarding.backBtn")}
                 </button>
+                <div className="ks-onb-footer-actions">
+                  <button
+                    type="button"
+                    className="ks-modal-cancel-btn"
+                    id="onboarding-step2-skip-btn"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      dismissFirstRunOnboarding();
+                    }}
+                  >
+                    {t("onboarding.skipStepBtn")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ks-modal-submit-btn"
+                    id="onboarding-step2-primary-btn"
+                    disabled={s.busy}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      if (effectiveSubtab === "builtin") {
+                        void saveBuiltinAndAdvance();
+                      } else {
+                        void saveMcpAndAdvance();
+                      }
+                    }}
+                  >
+                    <span id="onboarding-step2-primary-label">{step2PrimaryLabel}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1435,10 +1344,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     </div>
                     <div className="ks-onb-summary-right">
                       <span className="ks-onb-summary-detail">{builtinSummaryDetail}</span>
-                      <span className="ks-onb-summary-edit">
-                        <span>{t("onboarding.summaryEditAction")}</span>
-                        <Icon name="arrowRight" />
-                      </span>
+                      <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
                     </div>
                   </button>
                   <button
@@ -1458,10 +1364,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     </div>
                     <div className="ks-onb-summary-right">
                       <span className="ks-onb-summary-detail">{permSummaryDetail}</span>
-                      <span className="ks-onb-summary-edit">
-                        <span>{t("onboarding.summaryEditAction")}</span>
-                        <Icon name="arrowRight" />
-                      </span>
+                      <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
                     </div>
                   </button>
                   <button
@@ -1486,68 +1389,59 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     </div>
                     <div className="ks-onb-summary-right">
                       <span className="ks-onb-summary-detail">{mcpSummaryDetail}</span>
-                      <span className="ks-onb-summary-edit">
-                        <span>{t("onboarding.summaryEditAction")}</span>
-                        <Icon name="arrowRight" />
-                      </span>
+                      <span className="ks-onb-summary-edit">{t("onboarding.summaryEditAction")}</span>
                     </div>
                   </button>
                 </div>
 
                 <div className="ks-onb-ready-hint ks-onb-stagger-3" id="onboarding-ready-project-hint">
-                  <Icon
-                    name={hasActiveProject ? "chat" : "folderOpen"}
-                    className="ks-onb-ready-hint-icon"
-                  />
-                  <span>{readyProjectHint}</span>
+                  {readyProjectHint}
                 </div>
               </div>
             </div>
 
             <div className="ks-onb-footer">
-              <button
-                type="button"
-                className="ks-modal-cancel-btn"
-                id="onboarding-step3-back-btn"
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  transitionOnboardingStep("configure");
-                }}
-              >
-                <Icon name="arrowLeft" />
-                <span>{t("onboarding.backEditBtn")}</span>
-              </button>
-              <span className="ks-onb-footer-note">{t("onboarding.reopenHint")}</span>
-              <div className="ks-onb-footer-actions">
+              <div className="ks-onb-footer-inner">
                 <button
                   type="button"
-                  className={hasActiveProject ? "ks-modal-submit-btn" : "ks-modal-cancel-btn"}
-                  id="onboarding-finish-btn"
+                  className="ks-modal-cancel-btn"
+                  id="onboarding-step3-back-btn"
                   onClick={(ev) => {
                     ev.stopPropagation();
-                    finishOnboardingEnterWorkbench();
+                    transitionOnboardingStep("configure");
                   }}
                 >
-                  <span id="onboarding-finish-label">
-                    {hasActiveProject
-                      ? t("onboarding.finishEnterChatBtn")
-                      : t("onboarding.finishBtn")}
-                  </span>
-                  {hasActiveProject ? <Icon name="arrowRight" /> : null}
+                  {t("onboarding.backEditBtn")}
                 </button>
-                <button
-                  type="button"
-                  className="ks-modal-submit-btn"
-                  id="onboarding-finish-open-project-btn"
-                  hidden={hasActiveProject}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    finishOnboardingOpenProject();
-                  }}
-                >
-                  <span>{t("onboarding.finishOpenProjectBtn")}</span>
-                  <Icon name="arrowRight" />
-                </button>
+                <div className="ks-onb-footer-actions">
+                  <button
+                    type="button"
+                    className={hasActiveProject ? "ks-modal-submit-btn" : "ks-modal-cancel-btn"}
+                    id="onboarding-finish-btn"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      finishOnboardingEnterWorkbench();
+                    }}
+                  >
+                    <span id="onboarding-finish-label">
+                      {hasActiveProject
+                        ? t("onboarding.finishEnterChatBtn")
+                        : t("onboarding.finishBtn")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ks-modal-submit-btn"
+                    id="onboarding-finish-open-project-btn"
+                    hidden={hasActiveProject}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      finishOnboardingOpenProject();
+                    }}
+                  >
+                    {t("onboarding.finishOpenProjectBtn")}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

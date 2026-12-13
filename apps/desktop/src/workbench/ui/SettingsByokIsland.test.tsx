@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { Toaster, toast } from "#components/ui/toast";
 import { HUD_PORTAL_ID } from "#lib/portal";
 import { hudStore } from "../core/hudStore.ts";
 import { wb } from "../core/state.ts";
@@ -126,6 +127,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  act(() => {
+    toast.close();
+  });
   cleanup();
   delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   wb.SNAP = null;
@@ -134,7 +138,12 @@ afterEach(() => {
 });
 
 test("SettingsByokIsland switches provider presets, manages model chips, saves global config, and clears ephemeral apiKey", async () => {
-  render(<SettingsByokIsland />);
+  render(
+    <>
+      <SettingsByokIsland />
+      <Toaster />
+    </>,
+  );
 
   // Initial global scope and model chips rendered from snapshot
   expect(document.getElementById("byok-provider-preset-cards")?.getAttribute("data-active-provider-preset")).toBe(
@@ -160,15 +169,49 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
     true,
   );
 
-  // Enter an ephemeral API key, click Save, verify IPC payload and immediate key clearing (Invariant 8)
+  // Enter an ephemeral API key, click Save, verify loading state while IPC is pending and toast on resolve
+  let resolveSave!: (val: unknown) => void;
+  const tauri = (window as unknown as {
+    __TAURI__: { core: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
+  }).__TAURI__;
+  const baseInvoke = tauri.core.invoke;
+  tauri.core.invoke = (cmd: string, args: Record<string, unknown> = {}) => {
+    if (cmd === "dispatch_ipc" && String(args.command ?? "") === "configure_byok_provider") {
+      calls.push({
+        command: "configure_byok_provider",
+        payload: (args.payload ?? {}) as Record<string, unknown>,
+      });
+      return new Promise((resolve) => {
+        resolveSave = resolve;
+      });
+    }
+    return baseInvoke(cmd, args);
+  };
+
   fireEvent.change(document.getElementById("settings-byok-apikey-input")!, {
     target: { value: "sk-ephemeral-test-secret" },
   });
   fireEvent.click(document.getElementById("settings-byok-save-btn")!);
 
-  await waitFor(() => {
-    expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
+  const saveBtn = document.getElementById("settings-byok-save-btn") as HTMLButtonElement;
+  expect(saveBtn.disabled).toBe(true);
+  expect(saveBtn.getAttribute("aria-busy")).toBe("true");
+  expect(saveBtn.querySelector(".ks-byok-save-icon")).not.toBeNull();
+  expect(document.getElementById("settings-byok-save-label")?.textContent).toBe("保存设置");
+
+  await act(async () => {
+    resolveSave({ snapshot_omitted: true, result: null, error: null });
   });
+  // Minimum busy hold keeps the spinner steady briefly instead of flickering away immediately.
+  expect(saveBtn.disabled).toBe(true);
+  expect(saveBtn.getAttribute("aria-busy")).toBe("true");
+
+  await waitFor(() => {
+    expect(saveBtn.disabled).toBe(false);
+  });
+  expect(saveBtn.getAttribute("aria-busy")).toBe("false");
+  expect(document.getElementById("settings-byok-save-label")?.textContent).toBe("保存设置");
+
   const saveCall = calls.find((c) => c.command === "configure_byok_provider");
   expect(saveCall?.payload).toMatchObject({
     scope: "global",
@@ -181,6 +224,10 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
   });
   expect(byokSettingsStore.getState().apiKey).toBe("");
   expect((document.getElementById("settings-byok-apikey-input") as HTMLInputElement).value).toBe("");
+
+  const portal = document.getElementById(HUD_PORTAL_ID)!;
+  expect(portal.querySelector('[data-slot="toast-badge"]')?.getAttribute("data-tone")).toBe("success");
+  expect(portal.querySelector('[data-slot="toast-title"]')?.textContent).toBe("已保存全局模型设置");
 });
 
 test("SettingsByokIsland toggles project scope inherit vs custom and updates agent permission via Base UI Select", async () => {
@@ -264,20 +311,31 @@ test("SettingsByokIsland supports env-var API key mode, rejects raw secrets as e
   expect(byokSettingsStore.getState().enabled).toBe(false);
   expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
 
-  // Pasting a raw `sk-...` key into the env var field is blocked client-side before IPC.
+  // Pasting a raw `sk-...` key into the env var field is blocked client-side before IPC and surfaces inline error.
   fireEvent.change(envInput, { target: { value: "sk-raw-secret-mistake" } });
   fireEvent.click(document.getElementById("settings-byok-save-btn")!);
   expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(false);
+  const probeStatus = document.getElementById("byok-probe-status");
+  expect(probeStatus?.getAttribute("data-state")).toBe("error");
+  expect(probeStatus?.hidden).toBe(false);
+  const saveBtn = document.getElementById("settings-byok-save-btn") as HTMLButtonElement;
+  expect(saveBtn.disabled).toBe(false);
+  expect(saveBtn.getAttribute("aria-busy")).toBe("false");
 
-  // Entering a valid env var name dispatches `api_key_env` with no `api_key`.
+  // Entering a valid env var name clears the inline error and dispatches `api_key_env` with no `api_key`.
   fireEvent.change(envInput, { target: { value: "MY_CUSTOM_OPENAI_KEY" } });
-  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
+  fireEvent.click(saveBtn);
   await waitFor(() => {
     expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
   });
   const saveCall = calls.find((c) => c.command === "configure_byok_provider");
   expect(saveCall?.payload.api_key).toBeUndefined();
   expect(saveCall?.payload.api_key_env).toBe("MY_CUSTOM_OPENAI_KEY");
+  expect(probeStatus?.getAttribute("data-state")).not.toBe("error");
+  await waitFor(() => {
+    expect(saveBtn.disabled).toBe(false);
+  });
+  expect(saveBtn.getAttribute("aria-busy")).toBe("false");
 });
 
 test("SettingsByokIsland reverts optimistic enabled state when host configure_byok_provider returns a secret-store error", async () => {
@@ -309,6 +367,22 @@ test("SettingsByokIsland reverts optimistic enabled state when host configure_by
   await waitFor(() => {
     expect(byokSettingsStore.getState().enabled).toBe(false);
   });
+
+  // Saving directly surfaces the host error inline and leaves the save button idle.
+  calls = [];
+  fireEvent.click(document.getElementById("settings-byok-save-btn")!);
+  await waitFor(() => {
+    expect(calls.some((c) => c.command === "configure_byok_provider")).toBe(true);
+  });
+  await waitFor(() => {
+    expect(document.getElementById("byok-probe-status")?.getAttribute("data-state")).toBe("error");
+  });
+  expect(document.getElementById("byok-probe-status")?.textContent).toContain("Keychain is locked");
+  const saveBtn = document.getElementById("settings-byok-save-btn") as HTMLButtonElement;
+  await waitFor(() => {
+    expect(saveBtn.disabled).toBe(false);
+  });
+  expect(saveBtn.getAttribute("aria-busy")).toBe("false");
 });
 
 test("SettingsByokIsland master toggle on Project Inherit preserves Global api_key_env instead of clobbering with project draft", async () => {

@@ -53,6 +53,7 @@ export interface ByokSettingsUiState {
   modelInput: string;
   fetchingModels: boolean;
   testingConnection: boolean;
+  saving: boolean;
   probeStatus: ByokProbeStatus;
   catalogRev: number;
   comboboxOpen: boolean;
@@ -85,6 +86,7 @@ function initialByokSettingsState(): ByokSettingsUiState {
     modelInput: "qwen2.5:14b",
     fetchingModels: false,
     testingConnection: false,
+    saving: false,
     probeStatus: { state: "idle", text: "" },
     catalogRev: 0,
     comboboxOpen: false,

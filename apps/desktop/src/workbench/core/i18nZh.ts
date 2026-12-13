@@ -702,8 +702,6 @@ export const I18N_ZH: Record<string, string> = {
   "settings.byokSaveBtn": "保存设置",
   "settings.byokSaveProjectBtn": "保存当前项目设置",
   "settings.byokApplyInheritBtn": "恢复使用全局默认",
-  "settings.byokSavingBtn": "保存中…",
-  "settings.byokSavedBtn": "已保存",
   "settings.byokSavedGlobal": "已保存全局模型设置",
   "settings.byokSavedProject": "已保存当前项目模型设置",
   "settings.byokSavedInherit": "当前项目已恢复使用全局默认设置",

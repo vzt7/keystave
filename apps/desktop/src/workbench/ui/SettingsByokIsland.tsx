@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
+import { Icon } from "#components/icon";
 import {
   Select,
   SelectContent,
@@ -997,11 +998,16 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           </button>
           <button
             type="button"
-            className="ks-modal-submit-btn"
+            className="ks-modal-submit-btn ks-byok-save-btn"
             id="settings-byok-save-btn"
+            disabled={state.saving}
+            aria-busy={state.saving ? "true" : "false"}
             onClick={() => void saveByokSettings()}
           >
-            <span id="settings-byok-save-label">{saveLabelText}</span>
+            <span id="settings-byok-save-label" className="ks-byok-save-label">
+              {saveLabelText}
+            </span>
+            <Icon name="sync" className="ks-byok-save-icon" />
           </button>
         </div>
       </div>

@@ -1514,6 +1514,37 @@
     gap: 8px;
     margin-left: auto;
   }
+  .ks-byok-save-btn {
+    position: relative;
+    transition: background 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease, opacity 0.16s ease;
+  }
+  .ks-byok-save-btn[aria-busy="true"]:disabled {
+    opacity: 0.78;
+    cursor: progress;
+  }
+  .ks-byok-save-label {
+    transition: opacity 0.16s ease;
+  }
+  .ks-byok-save-btn[aria-busy="true"] .ks-byok-save-label {
+    opacity: 0;
+  }
+  .ks-byok-save-icon {
+    position: absolute;
+    inset: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+  }
+  .ks-byok-save-btn[aria-busy="true"] .ks-byok-save-icon {
+    opacity: 1;
+  }
+  .ks-byok-save-btn[aria-busy="true"] .ks-byok-save-icon svg {
+    animation: ks-byok-probe-spin 0.85s linear infinite;
+  }
   .ks-byok-target-path {
     display: inline-flex;
     align-items: center;
@@ -1996,8 +2027,14 @@
     #ks-settings-modal .ks-mode-lib-collapse,
     #ks-settings-modal .ks-byok-scope-slider,
     #ks-settings-modal .ks-byok-provider-slider,
-    #ks-settings-modal .ks-byok-switch-thumb {
+    #ks-settings-modal .ks-byok-switch-thumb,
+    #ks-settings-modal .ks-byok-save-btn,
+    #ks-settings-modal .ks-byok-save-label,
+    #ks-settings-modal .ks-byok-save-icon {
       transition: none;
+    }
+    #ks-settings-modal .ks-byok-save-btn[aria-busy="true"] .ks-byok-save-icon svg {
+      animation: none;
     }
   }
 

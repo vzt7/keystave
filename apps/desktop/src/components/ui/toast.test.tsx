@@ -158,3 +158,10 @@ test("clicking a toast inside #ks-react-portal does not dismiss a temporary righ
   expect(wb.canvasDrawerState).toBe("expanded");
   expect(wb.bottomDockOpenState.isOpen).toBe(true);
 });
+
+test("ToastViewport renders above modal dialogs (z-[80] > Dialog z-50)", () => {
+  render(<Toaster />);
+  const viewport = portal.querySelector<HTMLElement>('[data-slot="toast-viewport"]');
+  expect(viewport).not.toBeNull();
+  expect(viewport?.className).toContain("z-[80]");
+});

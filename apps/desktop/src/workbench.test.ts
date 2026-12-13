@@ -13221,17 +13221,45 @@ test("Entity highlight zero-jitter header, floating canvas indicator, ribbon dot
 
   const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
   const overviewCss = readFileSync(new URL("./styles/overview-and-hud.css", import.meta.url), "utf8");
+  const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
+  const canvasStageCss = readFileSync(new URL("./styles/canvas-stage.css", import.meta.url), "utf8");
+  const modalsCss = readFileSync(new URL("./styles/modals-and-plugins.css", import.meta.url), "utf8");
   const drawerSrc = readFileSync(new URL("./workbench/editor/documentDrawer.ts", import.meta.url), "utf8");
 
   assert.match(
     sidebarCss,
-    /\.sidebar-primary-entities\s*>\s*\.sidebar-section-header,\s*\.sidebar-primary-mutations\s*>\s*\.sidebar-section-header\s*\{[^}]*height:\s*37px;[^}]*min-height:\s*37px;[^}]*box-sizing:\s*border-box;/,
-    "Entities & Mutations headers keep fixed 37px height so #clear-entity-filter-btn causes zero vertical jitter",
+    /\.ks-sidebar\s*\{[^}]*padding:\s*0;/,
+    "Left sidebar has zero top padding so its tab headers sit flush with right-pane headers",
+  );
+  assert.match(
+    sidebarCss,
+    /\.sidebar-section-header\s*\{[^}]*height:\s*38px;[^}]*min-height:\s*38px;[^}]*box-sizing:\s*border-box;[^}]*margin:\s*0;[^}]*border-bottom:\s*1px solid var\(--border-hairline\);/,
+    "All left sidebar tab headers (Docs, Entities, Mutations, plugins) share uniform 38px border-box height and continuous hairline",
+  );
+  assert.match(
+    drawerEditorCss,
+    /^\s*\.drawer-head\s*\{[^}]*height:\s*38px;/m,
+    "Right drawer header shares 38px height with left sidebar headers",
+  );
+  assert.match(
+    canvasStageCss,
+    /^\s*\.pane-tab-bar\s*\{[^}]*height:\s*38px;/m,
+    "Canvas top toolbar shares 38px height with left sidebar headers",
+  );
+  assert.match(
+    sidebarCss,
+    /\.sidebar-primary-docs\s*>\s*\.sidebar-section-header\s+\.ks-sidebar-action-btn,\s*\.sidebar-primary-docs\s*>\s*\.sidebar-section-header\s+\.ks-sidebar-action-btn\.tree-view-mode-btn\s*\{[^}]*height:\s*26px;[^}]*min-height:\s*26px;[^}]*line-height:\s*1;/,
+    "Docs sidebar header action buttons use 26px height inside the 38px header",
+  );
+  assert.match(
+    modalsCss,
+    /^\s*\.ks-sidebar-action-btn\s*\{[^}]*height:\s*26px;[^}]*min-height:\s*26px;[^}]*line-height:\s*1;/m,
+    "Plugin sidebar header action buttons use 26px height inside the 38px header",
   );
   assert.match(
     sidebarCss,
     /\.entity-clear-filter-btn\s*\{[^}]*height:\s*22px;/,
-    "Entities clear filter button has compact 22px height inside 37px header",
+    "Entities clear filter button has compact 22px height inside 38px header",
   );
   assert.match(
     sidebarCss,
@@ -13257,7 +13285,6 @@ test("Entity highlight zero-jitter header, floating canvas indicator, ribbon dot
   assert.ok(drawerSrc.includes('"#ks-entity-filter-pill"'));
 
   // 4. Canvas top toolbar (.pane-tab-bar) left/right visual parity (buttons, badges, plugin items, menus)
-  const canvasStageCss = readFileSync(new URL("./styles/canvas-stage.css", import.meta.url), "utf8");
   assert.ok(
     canvasStageCss.includes(".scope-doc-count,\n  .ks-trigger-badge {"),
     "top-left scope count badge and top-right view angle badge share one Editorial Obsidian rule",

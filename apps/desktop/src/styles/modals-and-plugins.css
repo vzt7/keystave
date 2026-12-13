@@ -10,8 +10,10 @@
     align-items: center;
     justify-content: center;
     gap: 4.5px;
-    min-height: 28px;
-    padding: 5px 8px;
+    height: 26px;
+    min-height: 26px;
+    padding: 0 8px;
+    box-sizing: border-box;
     border-radius: 6px;
     background: transparent;
     border: 1px solid transparent;
@@ -19,7 +21,7 @@
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
     font-weight: 500;
-    line-height: 1.35;
+    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
@@ -29,6 +31,17 @@
     background: #1c1b19;
     border-color: transparent;
     color: #faf9f5;
+  }
+  .ks-sidebar-action-btn .ks-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .ks-sidebar-action-btn .ks-icon svg {
+    width: 12px;
+    height: 12px;
+    display: block;
   }
   .ks-sidebar-action-dot {
     width: 5px;
@@ -1662,7 +1675,7 @@
     background: #57534e;
   }
   .ks-plugin-sidebar-search-wrap {
-    padding: 0 8px 6px 8px;
+    padding: 6px 8px 6px 8px;
     flex-shrink: 0;
   }
   .ks-plugin-sidebar-search {
@@ -1685,10 +1698,13 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 2px 8px 10px 8px;
+    padding: 6px 8px 10px 8px;
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .ks-plugin-sidebar-search-wrap + .ks-plugin-sidebar-body {
+    padding-top: 2px;
   }
   .ks-plugin-tree-group {
     display: flex;

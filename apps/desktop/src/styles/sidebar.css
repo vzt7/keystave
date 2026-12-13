@@ -109,8 +109,8 @@
     min-height: 0;
     overflow-x: clip;
     overflow-y: hidden;
-    padding: 6px 0 0 0;
-    gap: 8px;
+    padding: 0;
+    gap: 0;
     -webkit-user-select: none;
     user-select: none;
     z-index: 85;
@@ -208,13 +208,16 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    height: 38px;
+    min-height: 38px;
+    box-sizing: border-box;
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.05em;
     color: var(--text-muted);
     text-transform: uppercase;
-    margin: 0 8px 0 8px;
-    padding: 2px 6px 6px 6px;
+    margin: 0;
+    padding: 0 12px;
     border-bottom: 1px solid var(--border-hairline);
     white-space: nowrap;
     flex-shrink: 0;
@@ -232,18 +235,10 @@
     height: 0;
   }
   .sidebar-primary-docs > .sidebar-section-header {
-    margin-top: 0;
-    padding: 2px 2px 6px 2px;
+    padding: 0 8px;
     gap: 4px;
     text-transform: none;
     letter-spacing: 0;
-  }
-  .sidebar-primary-entities > .sidebar-section-header,
-  .sidebar-primary-mutations > .sidebar-section-header {
-    height: 37px;
-    min-height: 37px;
-    padding: 2px 6px 6px 6px;
-    box-sizing: border-box;
   }
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-group {
     display: flex;
@@ -257,8 +252,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 28px;
-    padding: 5px 8px;
+    height: 26px;
+    min-height: 26px;
+    padding: 0 8px;
+    box-sizing: border-box;
     gap: 4px;
     border-radius: 6px;
     background: transparent;
@@ -267,7 +264,7 @@
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
     font-weight: 500;
-    line-height: 1.35;
+    line-height: 1;
   }
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn:hover:not(:disabled):not(.active),
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn.tree-view-mode-btn:hover:not(:disabled):not(.active) {
@@ -294,6 +291,17 @@
     gap: 6px;
     flex-shrink: 0;
     white-space: nowrap;
+  }
+  .sidebar-header-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .sidebar-header-icon svg {
+    width: 13px;
+    height: 13px;
+    display: block;
   }
   .sidebar-count-pill {
     font-family: var(--font-mono);

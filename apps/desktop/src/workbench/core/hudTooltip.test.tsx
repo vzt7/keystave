@@ -504,3 +504,70 @@ test("wireHudTooltips dispatches open_doc, open_source, and trigger_anchor click
   expect(recorded).toHaveLength(4);
   expect(tip.classList.contains("visible")).toBe(false);
 });
+
+test("wireHudTooltips reuses structured node card for Risk Audit downstream chips", () => {
+  wb.currentLang = "zh";
+  wb.SNAP = {
+    active_project_id: "proj-risk",
+    active_branch_id: "main",
+    projects: [],
+    vault_files: [{ rel_path: "cases/q3-loan.md", id: "q3-loan", title: "Q3 过桥贷款复盘", kind: "case" }],
+    scene: {
+      nodes: [
+        {
+          node_id: "#d-202",
+          branch_id: "main",
+          case_id: "q3-loan",
+          kind: "decision",
+          class: "decision",
+          status: "stale",
+          content: "二期放款须待第三方共管协议签署",
+          line_number: 24,
+          sources: ['sources/loan-memo.md#L12-L19 "放款纪要"'],
+        },
+      ],
+      edges: [],
+    },
+  } as any;
+
+  const tip = createTooltipHost();
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "ks-plugin-downstream-chip";
+  chip.setAttribute("data-audit-downstream-jump", "d-202");
+  chip.setAttribute("data-ref-node", "d-202");
+  chip.setAttribute("data-status", "stale");
+  chip.setAttribute("data-ks-tooltip", "#d-202 — 二期放款须待第三方共管协议签署");
+  chip.setAttribute("data-ks-tooltip-mode", "always");
+  chip.innerHTML = `<span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="stale"></span><span>#d-202</span>`;
+  chip.getBoundingClientRect = () =>
+    ({ left: 320, right: 410, top: 260, bottom: 282, width: 90, height: 22 }) as DOMRect;
+  document.body.appendChild(chip);
+
+  const recorded: HudTooltipAction[] = [];
+  disposeTooltip = wireHudTooltips({
+    root: document,
+    hideDelayMs: 0,
+    onAction: (action) => {
+      recorded.push(action);
+    },
+  });
+
+  const labelSpan = chip.querySelector("span:last-child")!;
+  labelSpan.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+
+  expect(tip.classList.contains("visible")).toBe(true);
+  expect(tip.getAttribute("data-layout")).toBe("card");
+  expect(tip.getAttribute("data-interactive")).toBe("true");
+  expect(tip.querySelector(".ks-ht-badge")?.getAttribute("data-tone")).toBe("stale");
+  expect(tip.querySelector(".ks-ht-status")?.textContent).toBe("待复核");
+  expect(tip.querySelector(".ks-ht-right")?.textContent).toBe("#d-202");
+  expect(tip.querySelector(".ks-ht-body")?.textContent).toBe("二期放款须待第三方共管协议签署");
+
+  const metaLinks = [...tip.querySelectorAll<HTMLButtonElement>(".ks-ht-meta-row.is-link")];
+  expect(metaLinks).toHaveLength(2);
+  metaLinks[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(recorded).toEqual([
+    { kind: "open_doc", relPath: "cases/q3-loan.md", lineNumber: 24, nodeId: "d-202" },
+  ]);
+});

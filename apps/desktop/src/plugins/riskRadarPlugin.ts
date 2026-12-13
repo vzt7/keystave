@@ -668,6 +668,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
 
       const renderRankingListHtml = (
         filteredList: NodeRiskAssessment[],
+        assessments: Map<string, NodeRiskAssessment>,
         lang: "zh" | "en",
       ): string => {
         if (filteredList.length === 0) {
@@ -717,10 +718,21 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                     }</span>
                     ${item.downstreamIds
                       .slice(0, 8)
-                      .map(
-                        (dId) =>
-                          `<button type="button" class="ks-plugin-downstream-chip" data-audit-downstream-jump="${escapePluginHtml(dId)}">#${escapePluginHtml(dId)}</button>`,
-                      )
+                      .map((dId) => {
+                        const downItem = assessments.get(dId);
+                        const downStatus = downItem?.node.status ?? "active";
+                        const downContent = (downItem?.node.content ?? "")
+                          .replace(/\s+/g, " ")
+                          .trim();
+                        const fallbackTip = downContent ? `#${dId} — ${downContent}` : `#${dId}`;
+                        const dotTone =
+                          downStatus === "falsified"
+                            ? "falsified"
+                            : downStatus === "stale"
+                              ? "stale"
+                              : "all";
+                        return `<button type="button" class="ks-plugin-downstream-chip" data-audit-downstream-jump="${escapePluginHtml(dId)}" data-ref-node="${escapePluginHtml(dId)}" data-status="${escapePluginHtml(downStatus)}" data-ks-tooltip="${escapePluginHtml(fallbackTip)}" data-ks-tooltip-mode="always"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="${dotTone}"></span><span>#${escapePluginHtml(dId)}</span></button>`;
+                      })
                       .join("")}
                   </div>`
                 : "";
@@ -857,6 +869,19 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         root
           .querySelectorAll<HTMLButtonElement>("[data-audit-downstream-jump]")
           .forEach((btn) => {
+            btn.addEventListener("mouseenter", () => {
+              const downId = btn.dataset.auditDownstreamJump;
+              if (!downId) return;
+              const targetItem = assessments.get(downId);
+              const pulseColor =
+                targetItem?.node.status === "falsified"
+                  ? "#F43F5E"
+                  : targetItem?.node.status === "stale"
+                    ? "#F59E0B"
+                    : "#10B981";
+              ctx.canvas.pulseNodes([downId], pulseColor);
+            });
+
             btn.addEventListener("click", (e) => {
               e.stopPropagation();
               const downId = btn.dataset.auditDownstreamJump;
@@ -1006,7 +1031,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             </div>
 
             <div class="ks-plugin-ranking-list" data-audit-ranking-list>
-              ${renderRankingListHtml(filteredList, lang)}
+              ${renderRankingListHtml(filteredList, assessments, lang)}
             </div>
           </div>
         `;
@@ -1053,7 +1078,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
           container.querySelectorAll?.<HTMLButtonElement>("[data-audit-kpi-filter]").forEach((btn) => {
             btn.classList?.toggle("active", btn.dataset.auditKpiFilter === auditKpiFilter);
           });
-          listEl.innerHTML = renderRankingListHtml(nextFiltered, lang);
+          listEl.innerHTML = renderRankingListHtml(nextFiltered, latestAssessments, lang);
           wireRankingListHandlers(listEl, latestAssessments, container, snap, lang);
         };
 

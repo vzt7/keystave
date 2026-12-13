@@ -2496,6 +2496,15 @@ test("Risk Radar UX: consolidated right-drawer search, hover pre-highlight, inli
       if (ev === "click") searchHandlers.clear = fn;
     },
   };
+  const downstreamHoverHandlers = new Map<string, () => void>();
+  const mockDownstreamBtns = [
+    {
+      dataset: { auditDownstreamJump: "node-beta" },
+      addEventListener(ev: string, fn: () => void) {
+        if (ev === "mouseenter") downstreamHoverHandlers.set("node-beta", fn);
+      },
+    },
+  ];
   const mockRankingListEl = {
     set innerHTML(val: string) {
       renderedListHtml = val;
@@ -2506,6 +2515,9 @@ test("Risk Radar UX: consolidated right-drawer search, hover pre-highlight, inli
     querySelectorAll(sel: string) {
       if (sel === "[data-rank-node]") {
         return mockRankRows;
+      }
+      if (sel === "[data-audit-downstream-jump]") {
+        return mockDownstreamBtns;
       }
       return [];
     },
@@ -2566,6 +2578,13 @@ test("Risk Radar UX: consolidated right-drawer search, hover pre-highlight, inli
     false,
     "Separate top inspection card must be removed in favor of inline item expansion",
   );
+  assert.ok(
+    renderedDrawerHtml.includes('data-audit-downstream-jump="node-beta"') &&
+      renderedDrawerHtml.includes('data-ref-node="node-beta"') &&
+      renderedDrawerHtml.includes('data-ks-tooltip="') &&
+      renderedDrawerHtml.includes('data-ks-tooltip-mode="always"'),
+    "Downstream chips must expose data-ref-node and data-ks-tooltip attributes for HUD hover cards",
+  );
 
   // Hover pre-highlight on a ranking row pulses the node and its downstream blast radius
   rowHoverHandlers.get("node-alpha")?.();
@@ -2574,6 +2593,15 @@ test("Risk Radar UX: consolidated right-drawer search, hover pre-highlight, inli
       (call) => call.ids.includes("node-alpha") && call.ids.includes("node-beta"),
     ),
     "Hovering a Risk Audit item must pulse the node and its downstream dependencies on canvas",
+  );
+
+  // Hovering a downstream chip pulses that specific downstream node with its status color
+  pulsedCalls.length = 0;
+  downstreamHoverHandlers.get("node-beta")?.();
+  assert.deepStrictEqual(
+    pulsedCalls,
+    [{ ids: ["node-beta"], colorHex: "#F43F5E" }],
+    "Hovering a falsified downstream chip must pulse node-beta in #F43F5E",
   );
 
   // Typing in search input filters ranking list in-place without rewriting outer container innerHTML

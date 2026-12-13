@@ -2315,6 +2315,9 @@
     color: var(--text-muted);
   }
   .ks-plugin-downstream-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-family: var(--font-mono);
     font-size: 10.5px;
     padding: 2px 7px;
@@ -2324,6 +2327,10 @@
     color: var(--text-secondary);
     cursor: pointer;
     transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  }
+  .ks-plugin-downstream-chip > .ks-plugin-status-dot {
+    width: 4.5px;
+    height: 4.5px;
   }
   .ks-plugin-downstream-chip:hover {
     background: rgba(255, 255, 255, 0.075);

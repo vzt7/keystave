@@ -172,12 +172,12 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 6px;
-    border: 1px solid var(--border-well);
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid transparent;
     background: transparent;
-    color: var(--text-secondary);
+    color: var(--text-muted);
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
     font-weight: 500;
@@ -189,17 +189,18 @@
   }
   .ap-follow-toggle:hover {
     color: var(--foreground);
-    background: var(--surface-control);
-    border-color: var(--border-control);
+    background: var(--bg-hover);
+    border-color: var(--border-hairline);
   }
   .ap-follow-toggle.active {
-    color: var(--foreground);
-    background: var(--surface-control);
-    border-color: var(--border-control);
+    color: var(--secondary-foreground);
+    background: transparent;
+    border-color: transparent;
   }
   .ap-follow-toggle.active:hover {
-    background: var(--surface-control-hover);
-    border-color: var(--border-control-hover);
+    color: var(--foreground);
+    background: var(--bg-hover);
+    border-color: var(--border-hairline);
   }
   .ap-follow-toggle .ap-activity-dot {
     width: 5px;
@@ -1080,21 +1081,22 @@
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
     min-width: 0;
   }
   .ap-activity-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px 10px;
     min-width: 0;
     flex-wrap: wrap;
   }
   .ap-activity-title-group {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
     min-width: 0;
   }
   .ap-activity-title {
@@ -1105,86 +1107,60 @@
     color: var(--foreground);
   }
   .ap-activity-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 18px;
-    padding: 0 5.5px;
-    border-radius: 4px;
-    border: 1px solid var(--border-well);
-    background: var(--surface-well);
-    color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
+    font-size: var(--fs-xs);
     font-weight: 500;
     line-height: 1;
+    color: var(--text-muted);
   }
   .ap-activity-head-controls {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-shrink: 0;
   }
-  .ap-activity-icon-btn {
+  .ap-activity-mcp-link {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
-    border: 1px solid var(--border-well);
+    gap: 6px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 5px;
+    border: 1px solid transparent;
     background: transparent;
     color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
-    flex-shrink: 0;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
-  .ap-activity-icon-btn:hover {
-    background: var(--surface-control);
-    border-color: var(--border-control);
+  .ap-activity-mcp-link:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hairline);
     color: var(--foreground);
   }
-  .ap-activity-icon-btn > svg,
-  .ap-activity-icon-btn [data-slot="icon"] > svg {
-    width: 13px;
-    height: 13px;
+  .ap-activity-mcp-link.is-live {
+    color: var(--secondary-foreground);
   }
   .ap-activity-onboard-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px 12px;
+    gap: 6px 12px;
     flex-wrap: wrap;
-    padding: 10px 12px;
-    border: 1px solid var(--border-well);
-    border-radius: 8px;
-    background: var(--surface-well);
+    padding: 0 0 10px;
+    border: none;
+    border-bottom: 1px solid var(--border-hairline);
+    border-radius: 0;
+    background: transparent;
     font-size: var(--fs-xs);
-    color: var(--text-secondary);
+    color: var(--text-muted);
   }
   .ap-activity-onboard-bar:empty {
     display: none;
-  }
-  .ap-activity-onboard-info {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    flex: 1 1 210px;
-  }
-  .ap-activity-mcp-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: var(--foreground);
-  }
-  .ap-activity-mcp-status > span:last-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .ap-activity-live-dot {
     width: 5px;
@@ -1201,31 +1177,33 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 4px 12px;
     min-width: 0;
   }
   .ap-activity-pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 20px;
-    padding: 0 7px;
-    border-radius: 4px;
-    border: 1px solid var(--border-well);
+    height: 22px;
+    padding: 0 2px;
+    border-radius: 5px;
+    border: 1px solid transparent;
     background: transparent;
-    color: var(--text-secondary);
+    color: var(--text-muted);
     font-family: var(--font-sans);
-    font-size: var(--fs-2xs);
+    font-size: var(--fs-xs);
     line-height: 1;
     white-space: nowrap;
   }
   .ap-activity-pill.is-clickable {
+    padding: 0 6px;
+    margin-left: -6px;
     cursor: pointer;
     transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
   }
   .ap-activity-pill.is-clickable:hover {
-    background: var(--surface-control);
-    border-color: var(--border-control);
+    background: var(--bg-hover);
+    border-color: var(--border-hairline);
     color: var(--foreground);
   }
   .ap-activity-pill-dot {
@@ -1248,18 +1226,20 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    margin-left: auto;
     flex-shrink: 0;
   }
   .ap-activity-onboard-btn {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid var(--border-control);
-    background: var(--surface-control);
-    color: var(--secondary-foreground);
+    height: 24px;
+    padding: 0 7px;
+    margin-right: -7px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
     font-weight: 500;
@@ -1268,12 +1248,11 @@
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
   .ap-activity-onboard-btn:hover {
-    background: var(--surface-control-hover);
-    border-color: var(--border-control-hover);
+    background: var(--bg-hover);
+    border-color: var(--border-hairline);
     color: var(--foreground);
   }
   .ap-activity-onboard-btn.is-copied {
-    border-color: rgba(16, 185, 129, 0.38);
     color: #34d399;
   }
   .ap-activity-onboard-btn > svg,
@@ -1293,10 +1272,10 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    padding: 2px;
-    border-radius: 7px;
-    border: 1px solid var(--border-well);
-    background: var(--surface-well);
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
     max-width: 100%;
     overflow-x: auto;
     scrollbar-width: none;
@@ -1359,13 +1338,13 @@
     align-items: center;
     text-align: center;
     gap: 8px;
-    padding: 36px 20px;
-    border: 1px solid var(--border-well);
-    border-radius: 8px;
-    background: var(--surface-well);
+    padding: 44px 20px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
   }
   .ap-activity-empty.is-filtered {
-    padding: 28px 18px;
+    padding: 36px 18px;
   }
   .ap-activity-empty-icon {
     display: inline-flex;

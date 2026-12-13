@@ -164,6 +164,29 @@ export function AgentActivityAndMenuIsland({
                   {counts.total > 0 ? (
                     <span className="ap-activity-count">{counts.total}</span>
                   ) : null}
+                  {snap ? (
+                    <button
+                      type="button"
+                      className={`ap-activity-mcp-link${isMcpConnected ? " is-live" : ""}`}
+                      data-act-open-mcp="true"
+                      aria-label={t("agent.activityMcpSettings")}
+                      data-ks-tooltip={t("agent.activityMcpConfigureTip")}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        openSettingsModalAtTab("mcp");
+                      }}
+                    >
+                      <span
+                        className={`ap-activity-live-dot${isMcpConnected ? " is-live" : ""}`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {isMcpConnected
+                          ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
+                          : t("agent.activityMcpWaiting")}
+                      </span>
+                    </button>
+                  ) : null}
                 </div>
                 <div className="ap-activity-head-controls">
                   <button
@@ -183,64 +206,36 @@ export function AgentActivityAndMenuIsland({
                       {t(wb.autoFollowExternalAgent ? "agent.followOn" : "agent.followOff")}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    className="ap-activity-icon-btn"
-                    data-act-open-mcp="true"
-                    aria-label={t("agent.activityMcpSettings")}
-                    data-ks-tooltip={t("agent.activityMcpSettings")}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      openSettingsModalAtTab("mcp");
-                    }}
-                  >
-                    <Icon name="plug" />
-                  </button>
                 </div>
               </div>
 
               <div className="ap-activity-onboard-bar" id="agent-activity-onboard-bar">
                 {snap ? (
                   <>
-                    <div className="ap-activity-onboard-info">
-                      <div className="ap-activity-mcp-status">
-                        <span
-                          className={`ap-activity-live-dot${isMcpConnected ? " is-live" : ""}`}
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {isMcpConnected
-                            ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
-                            : t("agent.activityMcpWaiting")}
+                    <div className="ap-activity-meta-pills">
+                      {mcpPermBadge ? (
+                        <button
+                          type="button"
+                          className="ap-activity-pill is-clickable"
+                          data-pill-tone={mcpPermBadge.tone}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            openSettingsModalAtTab("mcp");
+                          }}
+                        >
+                          <span className="ap-activity-pill-dot" aria-hidden="true" />
+                          <span>{mcpPermBadge.label}</span>
+                        </button>
+                      ) : null}
+                      {onboard && onboard.unextractedSources > 0 ? (
+                        <span className="ap-activity-pill" data-pill-tone="source">
+                          <span className="ap-activity-pill-dot" aria-hidden="true" />
+                          <span>
+                            {tf("agent.activityUnextractedCount", {
+                              n: onboard.unextractedSources,
+                            })}
+                          </span>
                         </span>
-                      </div>
-                      {mcpPermBadge || (onboard && onboard.unextractedSources > 0) ? (
-                        <div className="ap-activity-meta-pills">
-                          {mcpPermBadge ? (
-                            <button
-                              type="button"
-                              className="ap-activity-pill is-clickable"
-                              data-pill-tone={mcpPermBadge.tone}
-                              onClick={(ev) => {
-                                ev.stopPropagation();
-                                openSettingsModalAtTab("mcp");
-                              }}
-                            >
-                              <span className="ap-activity-pill-dot" aria-hidden="true" />
-                              <span>{mcpPermBadge.label}</span>
-                            </button>
-                          ) : null}
-                          {onboard && onboard.unextractedSources > 0 ? (
-                            <span className="ap-activity-pill" data-pill-tone="source">
-                              <span className="ap-activity-pill-dot" aria-hidden="true" />
-                              <span>
-                                {tf("agent.activityUnextractedCount", {
-                                  n: onboard.unextractedSources,
-                                })}
-                              </span>
-                            </span>
-                          ) : null}
-                        </div>
                       ) : null}
                     </div>
                     <span className="ap-activity-onboard-btns">

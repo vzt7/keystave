@@ -1053,7 +1053,10 @@ test("Activity tab filters sources, shows semantic ops & undone state, opens dif
 
   render(<AgentActivityAndMenuIsland />);
 
-  // 1. Permission badge & copy prompt feedback
+  // 1. Header integrates MCP connection status, permission badge stays flat, & copy prompt gives feedback
+  const mcpLink = document.querySelector<HTMLButtonElement>('.ap-activity-head [data-act-open-mcp="true"]')!;
+  expect(mcpLink).not.toBeNull();
+  expect(mcpLink.textContent).toContain("已接入 claude-code");
   expect(document.querySelector(".ap-activity-pill[data-pill-tone='amber']")?.textContent).toContain("MCP 写入需确认");
   const copyBtn = document.querySelector<HTMLButtonElement>('[data-act-copy-onboard="true"]')!;
   fireEvent.click(copyBtn);
@@ -1102,6 +1105,10 @@ test("Activity tab filters sources, shows semantic ops & undone state, opens dif
 
   const emptySnap = {
     ...richSnap,
+    system_tray: {
+      mcp_call_count: 0,
+      last_mcp_agent: "",
+    },
     overview: {
       ...richSnap.overview,
       recent_mutations: [],
@@ -1111,6 +1118,7 @@ test("Activity tab filters sources, shows semantic ops & undone state, opens dif
   act(() => {
     hudStore.getState().setSnapshot(emptySnap);
   });
+  expect(document.querySelector('.ap-activity-head [data-act-open-mcp="true"]')?.textContent).toContain("MCP 未接入");
   expect(document.querySelector('[data-act-empty-mcp="true"]')).not.toBeNull();
   const goChatBtn = document.querySelector<HTMLButtonElement>('[data-act-empty-chat="true"]')!;
   fireEvent.click(goChatBtn);

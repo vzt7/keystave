@@ -13838,6 +13838,11 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
     /\.ap-activity-item:hover::after,\s*\.ap-activity-item:has\(\+\s*\.ap-activity-item:hover\)::after\s*\{\s*opacity:\s*0;/,
     "Hovering an activity item hides both its own bottom divider and the preceding sibling divider",
   );
+  assert.match(
+    activityCssSlice,
+    /\.ap-activity-onboard-bar\s*\{[^}]*background:\s*transparent;/,
+    "Activity onboard bar stays flat without a boxed banner background",
+  );
 
   for (const key of [
     "agent.activityEmptyTitle",
@@ -13849,6 +13854,7 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
     "agent.activityDiff",
     "agent.activityMcpSettings",
     "agent.activityMcpWaiting",
+    "agent.activityMcpConfigureTip",
     "agent.activityUnextractedCount",
     "agent.activityGoChat",
     "agent.activityCopied",

@@ -110,12 +110,14 @@
   }
 }
 
-@keyframes ksOnbRingDraw {
+@keyframes ksOnbEmblemPop {
   from {
-    stroke-dashoffset: 48;
+    opacity: 0;
+    transform: scale(0.82);
   }
   to {
-    stroke-dashoffset: 0;
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -1965,43 +1967,35 @@
 }
 
 /* ── Step 3: Serene Hairline Summary Ledger ── */
+.ks-onb-ready-title-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
 .ks-onb-ready-emblem {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.055);
-  background: #15151a;
-  color: #34d399;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.45),
-    0 10px 26px -10px rgba(0, 0, 0, 0.72);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #10b981;
+  color: #08080a;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  margin-bottom: 8px;
 }
 
-.ks-onb-ready-ring-path {
-  stroke: rgba(255, 255, 255, 0.22);
-  stroke-dasharray: 48;
-  stroke-dashoffset: 0;
+.ks-onb-panel:not([hidden]) .ks-onb-ready-emblem {
+  animation: ksOnbEmblemPop var(--onb-motion-dur) var(--ease-spring) 40ms both;
 }
 
 .ks-onb-ready-check-path {
-  stroke: currentColor;
   stroke-dasharray: 24;
   stroke-dashoffset: 0;
-  filter: drop-shadow(0 0 6px rgba(52, 211, 153, 0.34));
-}
-
-.ks-onb-panel:not([hidden]) .ks-onb-ready-ring-path {
-  animation: ksOnbRingDraw var(--onb-motion-slow) var(--onb-ease-spatial) 40ms both;
 }
 
 .ks-onb-panel:not([hidden]) .ks-onb-ready-check-path {
-  animation: ksOnbCheckDraw var(--onb-motion-dur) var(--ease-spring) 150ms both;
+  animation: ksOnbCheckDraw var(--onb-motion-dur) var(--ease-spring) 120ms both;
 }
 
 .ks-onb-summary-list {
@@ -2148,7 +2142,7 @@
   #ks-first-run-onboarding .ks-onb-code-hint,
   #ks-first-run-onboarding .ks-onb-mcp-mode-tag,
   #ks-first-run-onboarding .ks-onb-perm-desc,
-  #ks-first-run-onboarding .ks-onb-ready-ring-path,
+  #ks-first-run-onboarding .ks-onb-ready-emblem,
   #ks-first-run-onboarding .ks-onb-ready-check-path {
     animation: none;
   }

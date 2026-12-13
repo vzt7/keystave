@@ -222,11 +222,19 @@ test("clicking new project inside #project-select dropdown opens #create-project
   });
   const selectPortal = document.getElementById("ks-custom-select-portal")!;
   expect(selectPortal.classList.contains("open")).toBe(true);
-  expect(selectPortal.querySelector(".ks-cs-divider")).not.toBeNull();
-  const newProjBtn = selectPortal.querySelector<HTMLButtonElement>(
+  const optionsScroll = selectPortal.querySelector<HTMLElement>(".ks-cs-options-scroll")!;
+  const footerDivider = selectPortal.querySelector<HTMLElement>(".ks-cs-footer-divider")!;
+  const footerEl = selectPortal.querySelector<HTMLElement>(".ks-cs-footer")!;
+  const searchHeader = selectPortal.querySelector<HTMLElement>(".ks-cs-search-header")!;
+  expect(searchHeader.hidden).toBe(true);
+  expect(optionsScroll.hidden).toBe(false);
+  expect(footerDivider.hidden).toBe(false);
+  expect(footerEl.hidden).toBe(false);
+  const newProjBtn = footerEl.querySelector<HTMLButtonElement>(
     '#new-project-btn[data-cs-action="new-project"]',
   )!;
   expect(newProjBtn).not.toBeNull();
+  expect(optionsScroll.contains(newProjBtn)).toBe(false);
   expect(newProjBtn.textContent?.trim()).toBe("新建项目");
 
   // Clicking the docked action closes the dropdown and opens modal immediately WITHOUT invoking OS directory picker
@@ -399,13 +407,18 @@ test("project dropdown footer action localizes live, skips disabled empty placeh
   act(() => {
     refreshAllCustomSelects();
   });
-  expect(selectPortal.querySelectorAll('[role="option"]').length).toBe(0);
-  expect(selectPortal.querySelector(".ks-cs-divider")).toBeNull();
-  expect(selectPortal.querySelector('[data-cs-action="new-project"]')?.textContent?.trim()).toBe(
+  const optionsScroll = selectPortal.querySelector<HTMLElement>(".ks-cs-options-scroll")!;
+  const footerDivider = selectPortal.querySelector<HTMLElement>(".ks-cs-footer-divider")!;
+  const footerEl = selectPortal.querySelector<HTMLElement>(".ks-cs-footer")!;
+  expect(optionsScroll.hidden).toBe(true);
+  expect(optionsScroll.querySelectorAll('[role="option"]').length).toBe(0);
+  expect(footerDivider.hidden).toBe(true);
+  expect(footerEl.hidden).toBe(false);
+  expect(footerEl.querySelector('[data-cs-action="new-project"]')?.textContent?.trim()).toBe(
     "New Project",
   );
 
-  // Other selects (e.g. #tray-project-select) do not inherit #project-select's footer action
+  // Other selects (e.g. #tray-project-select) do not inherit #project-select's footer action or search
   const traySelect = document.createElement("select");
   traySelect.id = "tray-project-select";
   traySelect.innerHTML = `<option value="all" selected>All Projects</option>`;
@@ -417,6 +430,106 @@ test("project dropdown footer action localizes live, skips disabled empty placeh
   act(() => {
     trayTrigger.click();
   });
-  expect(selectPortal.querySelector('[data-cs-action="new-project"]')).toBeNull();
-  expect(selectPortal.querySelector(".ks-cs-divider")).toBeNull();
+  expect(selectPortal.querySelector<HTMLElement>(".ks-cs-search-header")?.hidden).toBe(true);
+  expect(footerEl.hidden).toBe(true);
+  expect(footerDivider.hidden).toBe(true);
+  expect(footerEl.querySelector('[data-cs-action="new-project"]')).toBeNull();
+});
+
+test("project dropdown auto-shows search at >= 8 projects, pins footer outside scroll area, scrolls active item into view, and supports keyboard filtering", () => {
+  const projSelect = document.getElementById("project-select") as HTMLSelectElement;
+  projSelect.innerHTML = Array.from({ length: 12 }, (_, idx) => {
+    const n = idx + 1;
+    const selected = n === 11 ? " selected" : "";
+    return `<option value="proj-${n}"${selected}>项目 ${n} (${n})</option>`;
+  }).join("");
+  projSelect.value = "proj-11";
+  refreshAllCustomSelects();
+
+  const triggerBtn = document.querySelector<HTMLButtonElement>(
+    '.ks-custom-select[data-select-for="project-select"] .ks-custom-select-btn',
+  )!;
+  const scrolledTargets: string[] = [];
+  const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolledTargets.push(this.dataset.optValue ?? "");
+  };
+
+  try {
+    // 1) Opening with 12 projects shows top search (auto-focused), scrolls selected #11 into view, and pins footer outside scroll container
+    act(() => {
+      triggerBtn.click();
+    });
+    const selectPortal = document.getElementById("ks-custom-select-portal")!;
+    const searchHeader = selectPortal.querySelector<HTMLElement>(".ks-cs-search-header")!;
+    const searchInput = selectPortal.querySelector<HTMLInputElement>(".ks-cs-search-input")!;
+    const searchClearBtn = selectPortal.querySelector<HTMLButtonElement>(".ks-cs-search-clear")!;
+    const optionsScroll = selectPortal.querySelector<HTMLElement>(".ks-cs-options-scroll")!;
+    const footerEl = selectPortal.querySelector<HTMLElement>(".ks-cs-footer")!;
+    const newProjBtn = footerEl.querySelector<HTMLButtonElement>("#new-project-btn")!;
+
+    expect(selectPortal.dataset.hasSearch).toBe("true");
+    expect(searchHeader.hidden).toBe(false);
+    expect(searchInput.placeholder).toBe("搜索项目…");
+    expect(document.activeElement).toBe(searchInput);
+    expect(searchClearBtn.hidden).toBe(true);
+    expect(optionsScroll.querySelectorAll('[role="option"]').length).toBe(12);
+    expect(scrolledTargets).toContain("proj-11");
+    expect(footerEl.hidden).toBe(false);
+    expect(optionsScroll.contains(newProjBtn)).toBe(false);
+
+    // 2) Typing filters options cleanly; IME Enter does not prematurely commit
+    let changedValues: string[] = [];
+    projSelect.addEventListener("change", () => {
+      changedValues.push(projSelect.value);
+    });
+    fireEvent.input(searchInput, { target: { value: "项目 1" } });
+    expect(searchClearBtn.hidden).toBe(false);
+    const matchedIds = Array.from(
+      optionsScroll.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+    ).map((el) => el.dataset.optValue);
+    expect(matchedIds).toEqual(["proj-1", "proj-10", "proj-11", "proj-12"]);
+
+    fireEvent.keyDown(searchInput, { key: "Enter", isComposing: true });
+    expect(selectPortal.classList.contains("open")).toBe(true);
+    expect(changedValues).toEqual([]);
+
+    // 3) ArrowDown moves highlight from index 0 (proj-1) -> index 1 (proj-10); Enter selects proj-10 and closes dropdown
+    fireEvent.keyDown(searchInput, { key: "ArrowDown" });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    expect(selectPortal.classList.contains("open")).toBe(false);
+    expect(projSelect.value).toBe("proj-10");
+    expect(changedValues).toEqual(["proj-10"]);
+
+    // 4) Re-opening resets search query; no-match query renders empty message while keeping pinned "+ 新建项目" accessible
+    act(() => {
+      triggerBtn.click();
+    });
+    expect(searchInput.value).toBe("");
+    fireEvent.input(searchInput, { target: { value: "不存在的项目" } });
+    expect(optionsScroll.querySelectorAll('[role="option"]').length).toBe(0);
+    expect(optionsScroll.querySelector(".ks-cs-empty")?.textContent).toBe("无匹配项目");
+    expect(footerEl.hidden).toBe(false);
+
+    // Language switch updates search placeholder, empty state, and footer live without closing
+    act(() => {
+      applyLanguage("en");
+    });
+    expect(searchInput.placeholder).toBe("Search projects…");
+    expect(optionsScroll.querySelector(".ks-cs-empty")?.textContent).toBe("No matching projects");
+    expect(footerEl.querySelector("#new-project-btn")?.textContent?.trim()).toBe("New Project");
+
+    // 5) Clear button restores full list and refocuses search input; Escape closes dropdown & returns focus to trigger
+    fireEvent.click(searchClearBtn);
+    expect(searchInput.value).toBe("");
+    expect(searchClearBtn.hidden).toBe(true);
+    expect(optionsScroll.querySelectorAll('[role="option"]').length).toBe(12);
+    expect(document.activeElement).toBe(searchInput);
+
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(selectPortal.classList.contains("open")).toBe(false);
+    expect(document.activeElement).toBe(triggerBtn);
+  } finally {
+    HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+  }
 });

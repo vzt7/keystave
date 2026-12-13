@@ -9,7 +9,9 @@ import { isReactOwned } from "../core/islands.ts";
 import { closeAllKsModals } from "../core/modals.ts";
 import { wb } from "../core/state.ts";
 import type { ProjectDirectoryInspection } from "../core/types.ts";
-import { registerCustomSelectFooterActions } from "../toolbar/customSelect.ts";
+import { configureCustomSelect } from "../toolbar/customSelect.ts";
+
+export const PROJECT_SELECT_SEARCH_THRESHOLD = 8;
 
 export function resetCreateProjectModalState(): void {
   wb.pendingProjectDirectoryInspection = null;
@@ -62,18 +64,28 @@ export function openRelocateProjectModal(projectId: string): void {
 }
 
 export function wireCreateProjectModal(): void {
-  registerCustomSelectFooterActions("project-select", [
-    {
-      id: "new-project",
-      buttonId: "new-project-btn",
-      getLabel: () => t("top.newProjectTip"),
-      getTitle: () => t("top.newProjectTip"),
-      iconSvg: Icons.plus,
-      onSelect: () => {
-        openCreateProjectModal();
-      },
+  configureCustomSelect("project-select", {
+    search: {
+      minOptions: PROJECT_SELECT_SEARCH_THRESHOLD,
+      getPlaceholder: () => t("top.searchProjectsPlaceholder"),
+      getEmptyText: () => t("top.searchProjectsEmpty"),
+      getClearLabel: () => t("top.clearSearch"),
+      searchIconSvg: Icons.search,
+      clearIconSvg: Icons.close,
     },
-  ]);
+    footerActions: [
+      {
+        id: "new-project",
+        buttonId: "new-project-btn",
+        getLabel: () => t("top.newProjectTip"),
+        getTitle: () => t("top.newProjectTip"),
+        iconSvg: Icons.plus,
+        onSelect: () => {
+          openCreateProjectModal();
+        },
+      },
+    ],
+  });
   const emptyOverlay = document.getElementById("ks-empty-workspace-overlay");
   if (!emptyOverlay || !isReactOwned(emptyOverlay)) {
     const emptyWorkspaceOpenBtn = document.getElementById("empty-workspace-open-btn");

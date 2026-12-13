@@ -26,7 +26,7 @@ Every incoming snapshot flows through `applySnapshotToWorkspace` (`workspaceSync
 ### 2.1 Top Bar (`header.ks-topbar`)
 
 A three-track native drag bar (`data-tauri-drag-region="deep"`, intentionally without branch or undo controls):
-- **Left**: brand logo and project switcher dropdown (`path_missing` routes to relocation modal, with the new-project action docked as a footer item inside the dropdown menu).
+- **Left**: brand logo and project switcher dropdown (`path_missing` routes to relocation modal, with an independently scrollable project list, auto-revealed search filter at 8+ projects, and a pinned new-project footer action).
 - **Center**: unified two-tab stage toggle (`#stage-toggle-canvas` | `#stage-toggle-agent` *(default)*, `Cmd+\`) backed by `activeStageMode` (`"canvas" | "preview"`), keeping one layout shell and treating Canvas as a secondary inspection lens.
 - **Right**: external open-target split menu (portaled into `#ks-react-portal` outside `.ks-topbar` so overflow never clips, [PIT-03](../lessons/pitfalls.md)) and right-drawer toggle.
 

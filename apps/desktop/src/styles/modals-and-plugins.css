@@ -285,12 +285,14 @@
   .ks-app-zoom-control {
     display: inline-flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
     flex-shrink: 0;
   }
   .ks-app-zoom-stepper {
     display: inline-flex;
     align-items: center;
+    justify-content: space-between;
     height: 32px;
     padding: 2px;
     border-radius: 8px;
@@ -322,13 +324,21 @@
     cursor: not-allowed;
   }
   #settings-app-zoom-select {
+    flex: 1 1 auto;
+    width: auto;
     height: 26px;
     border-color: transparent;
     background: transparent;
     padding: 0 8px;
+    justify-content: center;
+    gap: 5px;
     font-family: var(--font-mono);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
+  }
+  #settings-app-zoom-select > span {
+    flex: 0 1 auto;
+    text-align: center;
   }
   #settings-app-zoom-select:hover {
     background: #14141c;

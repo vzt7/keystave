@@ -155,7 +155,8 @@
     flex-direction: column;
     gap: 0;
   }
-  #ks-settings-modal .ks-settings-row > [data-slot="select-trigger"] {
+  #ks-settings-modal .ks-settings-row > [data-slot="select-trigger"],
+  #ks-settings-modal .ks-app-zoom-stepper {
     width: clamp(208px, 16.5vw, 248px);
     flex-shrink: 0;
   }
@@ -651,29 +652,29 @@
     color: #fda4af;
   }
 
-  /* ── BYOK Tab: 1. Quiet Status & Master Power Strip ── */
+  /* ── BYOK Tab: 1. Quiet Status & Inline Master Switch ── */
   .ks-byok-effective-strip {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
-    padding: 2px 0 14px;
+    padding: 0 0 14px;
     border-radius: 0;
     background: transparent;
     border: none;
     border-bottom: 1px solid rgba(255, 255, 255, 0.055);
-    margin-bottom: 14px;
+    margin-bottom: 18px;
     flex-wrap: wrap;
   }
   .ks-byok-eff-left {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     min-width: 0;
   }
   .ks-live-dot {
-    width: 6.5px;
-    height: 6.5px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: #10b981;
     flex-shrink: 0;
@@ -688,7 +689,7 @@
   .ks-byok-eff-route {
     display: flex;
     flex-direction: column;
-    gap: 1.5px;
+    gap: 2px;
     font-family: var(--font-sans);
     font-size: 13px;
     font-weight: 600;
@@ -698,7 +699,7 @@
   .ks-byok-eff-url {
     font-weight: 400;
     font-size: 11.5px;
-    color: #7c7c8a;
+    color: #747482;
     line-height: 1.4;
   }
   .ks-byok-eff-right {
@@ -712,10 +713,13 @@
     align-items: center;
     gap: 5px;
     font-family: var(--font-sans);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 500;
-    color: #8b8b99;
+    color: #7c7c8a;
     white-space: nowrap;
+  }
+  .ks-byok-scope-badge[hidden] {
+    display: none;
   }
   .ks-byok-scope-badge::before {
     display: none;
@@ -730,42 +734,78 @@
   .ks-byok-enable-toggle-btn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 12px;
+    gap: 8px;
+    height: 28px;
+    padding: 0 4px 0 8px;
     font-family: var(--font-sans);
     font-size: 12px;
     font-weight: 500;
-    border-radius: 7px;
-    background: #111117;
-    border: 1px solid #24242f;
-    color: #d4d4df;
+    border-radius: 6px;
+    background: transparent;
+    border: none;
+    color: #8b8b99;
     cursor: pointer;
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    -webkit-user-select: none;
+    user-select: none;
+    transition: color 0.14s ease, background-color 0.14s ease;
   }
   .ks-byok-enable-toggle-btn:hover {
-    color: #f4f4f8;
-    border-color: #363646;
-    background: #181822;
+    color: #d4d4df;
+    background: rgba(255, 255, 255, 0.035);
   }
   .ks-byok-enable-toggle-btn.is-enabled {
-    color: #f4f4f8;
-    border-color: #3a3a4c;
-    background: #181822;
-    font-weight: 600;
+    color: #e4e4ec;
+    font-weight: 500;
+  }
+  .ks-byok-switch-track {
+    position: relative;
+    display: inline-block;
+    width: 28px;
+    height: 16px;
+    border-radius: 5px;
+    background: #1a1a23;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    flex-shrink: 0;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+  }
+  .ks-byok-enable-toggle-btn.is-enabled .ks-byok-switch-track {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: rgba(16, 185, 129, 0.45);
+  }
+  .ks-byok-switch-thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: #747482;
+    transform: translate3d(0, 0, 0);
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease;
+  }
+  .ks-byok-enable-toggle-btn.is-enabled .ks-byok-switch-thumb {
+    transform: translate3d(12px, 0, 0);
+    background: #34d399;
   }
 
-  /* ── BYOK Tab: 2. Single Recessed 2-Scope Segmented Switcher (Global Default vs Current Project) ── */
+  /* ── BYOK Tab: 2. Connection Header & Inline 2-Scope Segmented Control ── */
+  .ks-byok-conn-head {
+    margin-bottom: 8px;
+    flex-wrap: nowrap;
+  }
   .ks-byok-scope-switcher {
     position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 4px;
+    width: clamp(216px, 21vw, 256px);
+    height: 28px;
     padding: 2px;
-    border-radius: 8px;
+    border-radius: 7px;
     background: rgba(255, 255, 255, 0.025);
     border: 1px solid rgba(255, 255, 255, 0.06);
-    margin-bottom: 12px;
+    margin-bottom: 0;
+    flex-shrink: 0;
     isolation: isolate;
     -webkit-user-select: none;
     user-select: none;
@@ -776,7 +816,7 @@
     bottom: 2px;
     left: 2px;
     width: calc(50% - 4px);
-    border-radius: 6px;
+    border-radius: 5px;
     background: rgba(255, 255, 255, 0.075);
     border: 1px solid rgba(255, 255, 255, 0.06);
     box-shadow: none;
@@ -793,14 +833,17 @@
     z-index: 1;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5.5px 10px;
-    border-radius: 6px;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 8px;
+    border-radius: 5px;
     background: transparent;
     border: none;
-    color: #9696a3;
-    text-align: left;
+    color: #8b8b99;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    text-align: center;
     cursor: pointer;
     transition: color 0.16s ease;
     min-width: 0;
@@ -810,69 +853,46 @@
   }
   .ks-byok-scope-tab.active {
     color: #f4f4f8;
+    font-weight: 600;
   }
   .ks-byok-scope-tab-title {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    font-size: 12px;
-    font-weight: 600;
+    justify-content: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: inherit;
     color: inherit;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ks-byok-scope-tab-title code {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    color: #9696a3;
-  }
-  .ks-byok-scope-tab-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4.5px;
-    font-family: var(--font-sans);
-    font-size: 11px;
-    font-weight: 500;
-    color: #7c7c8a;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .ks-byok-scope-tab-tag::before {
-    display: none;
-  }
-  .ks-byok-scope-tab-tag.is-project {
-    color: #f4f4f8;
-  }
-  .ks-byok-scope-tab-tag.is-project::before {
-    content: "";
-    display: inline-block;
+  .ks-byok-scope-custom-dot {
     width: 4.5px;
     height: 4.5px;
     border-radius: 50%;
     background: #f59e0b;
     flex-shrink: 0;
   }
-  .ks-byok-scope-tab-meta {
-    display: none;
+  .ks-byok-project-badge {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #70707c;
+    margin-left: 6px;
+    font-weight: 400;
   }
 
   /* ── BYOK Tab: 3. Flat Project Routing Policy Row ── */
   .ks-byok-project-policy-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     gap: 14px;
-    padding: 2px 0 12px;
   }
   .ks-byok-policy-switch {
     display: inline-flex;
     align-items: center;
     gap: 2px;
     padding: 2px;
-    border-radius: 8px;
+    border-radius: 7px;
     background: rgba(255, 255, 255, 0.025);
     border: 1px solid rgba(255, 255, 255, 0.06);
     flex-shrink: 0;
@@ -881,8 +901,8 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 10px;
-    border-radius: 6px;
+    padding: 4.5px 10px;
+    border-radius: 5px;
     background: transparent;
     border: 1px solid transparent;
     color: #8b8b99;
@@ -918,13 +938,14 @@
 
   /* ── BYOK Tab: 4. Quiet Inherited Snapshot View ── */
   .ks-byok-inherited-card {
-    padding: 14px 16px;
+    margin-top: 4px;
+    padding: 13px 15px;
     background: rgba(255, 255, 255, 0.02);
     border: 1px solid rgba(255, 255, 255, 0.065);
-    border-radius: 10px;
+    border-radius: 9px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
   }
   .ks-byok-inherited-head {
     display: flex;
@@ -944,15 +965,15 @@
   .ks-byok-inherited-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 10px 24px;
+    gap: 8px 24px;
   }
   .ks-byok-kv-cell {
-    padding: 4px 0;
+    padding: 3px 0;
     background: transparent;
     border: none;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
     min-width: 0;
   }
   .ks-byok-kv-label {
@@ -981,20 +1002,21 @@
     color: #f4f4f8;
   }
 
-  /* ── BYOK Tab: 5. Flat Endpoint Form Section & Multi-Model Chips ── */
+  /* ── BYOK Tab: 5. Row-Aligned Endpoint Form & Unified Combobox ── */
   .ks-byok-card {
     padding: 0;
     background: transparent;
     border: none;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 2px;
   }
   .ks-byok-editor-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    padding: 2px 0 4px;
     flex-wrap: wrap;
   }
   .ks-byok-editor-head.is-compact {
@@ -1004,18 +1026,31 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: #d4d4df;
+    font-size: 12px;
+    font-weight: 500;
+    color: #9696a3;
+  }
+  .ks-byok-form-row {
+    align-items: center;
+  }
+  .ks-byok-row-control {
+    width: clamp(264px, 30vw, 400px);
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
   .ks-byok-provider-cards {
     position: relative;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
+    width: clamp(264px, 30vw, 400px);
+    flex-shrink: 0;
+    height: 32px;
     padding: 3px;
-    background: rgba(255, 255, 255, 0.025);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.022);
+    border: 1px solid rgba(255, 255, 255, 0.055);
     border-radius: 8px;
     isolation: isolate;
     -webkit-user-select: none;
@@ -1028,8 +1063,8 @@
     left: 3px;
     width: calc((100% - 14px) / 3);
     border-radius: 6px;
-    background: #16161e;
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.07);
     box-shadow: none;
     pointer-events: none;
     z-index: 0;
@@ -1046,15 +1081,15 @@
     position: relative;
     z-index: 1;
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 1.5px;
-    padding: 7px 10px;
-    border-radius: 6px;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
     background: transparent;
     border: 1px solid transparent;
-    color: #9696a3;
-    text-align: left;
+    color: #8b8b99;
+    text-align: center;
     cursor: pointer;
     transition: color 0.16s ease;
     min-width: 0;
@@ -1068,60 +1103,48 @@
     color: #f4f4f8;
   }
   .ks-provider-preset-name {
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: 12px;
+    font-weight: 500;
     color: inherit;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .ks-provider-preset-btn.active .ks-provider-preset-name {
+    font-weight: 600;
+  }
+  .ks-byok-input {
     width: 100%;
-  }
-  .ks-provider-preset-sub {
-    font-family: var(--font-sans);
-    font-size: 10.5px;
-    color: #6c6c7a;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    width: 100%;
-  }
-  .ks-byok-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px 14px;
-  }
-  .ks-byok-field {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-  }
-  .ks-byok-field.span-2 {
-    grid-column: span 2;
-  }
-  .ks-byok-field-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: 22px;
-    flex-wrap: wrap;
-  }
-  .ks-byok-field-label {
+    height: 32px;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    padding: 0 10px;
+    font-family: var(--font-mono);
     font-size: 12px;
-    color: #d4d4df;
-    font-weight: 550;
+    outline: none;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
   }
-  .ks-byok-field-sub {
-    font-size: 11.5px;
-    color: #9696a3;
+  .ks-byok-input:hover {
+    border-color: #2c2c38;
+  }
+  .ks-byok-input:focus {
+    border-color: #3a3a4a;
+    background: #0c0c10;
+  }
+  .ks-byok-key-label-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .ks-byok-key-mode-switch {
     display: inline-flex;
     align-items: center;
     gap: 2px;
     padding: 0;
-    border-radius: 6px;
+    border-radius: 5px;
     background: transparent;
     border: none;
   }
@@ -1129,23 +1152,27 @@
     appearance: none;
     border: 1px solid transparent;
     background: transparent;
-    color: #8b8b99;
+    color: #6c6c7a;
     font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 500;
     line-height: 1.2;
-    padding: 2px 7px;
-    border-radius: 5px;
+    padding: 2px 6px;
+    border-radius: 4px;
     cursor: pointer;
-    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+    transition: color 0.14s ease, background-color 0.14s ease;
   }
   .ks-byok-key-mode-btn:hover {
     color: #d4d4df;
   }
   .ks-byok-key-mode-btn.active {
-    background: rgba(255, 255, 255, 0.075);
+    background: rgba(255, 255, 255, 0.065);
     border-color: transparent;
-    color: #f4f4f8;
+    color: #d4d4df;
+  }
+  .ks-byok-field-sub {
+    font-size: 11px;
+    color: #7c7c8a;
   }
   .ks-byok-env-hint {
     font-family: var(--font-mono);
@@ -1154,30 +1181,29 @@
   .ks-byok-env-hint.is-ready {
     color: #34d399;
   }
-  .ks-byok-field > input {
-    width: 100%;
-    background: #060608;
-    color: #f4f4f8;
-    border: 1px solid #1e1e26;
+  .ks-byok-models-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px 4px;
+    margin: 2px -10px 0;
     border-radius: 8px;
-    padding: 8px 11px;
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    outline: none;
-    transition: border-color 0.16s ease, background-color 0.16s ease;
   }
-  .ks-byok-field > input:focus {
-    border-color: #30303d;
-    background: #0c0c10;
+  .ks-byok-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 24px;
+    flex-wrap: wrap;
   }
   .ks-byok-models-chips {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    min-height: 28px;
+    min-height: 26px;
     align-items: center;
   }
-  .ks-model-chip,
   .ks-blueprint-chip,
   .ks-ui-badge {
     display: inline-flex;
@@ -1193,11 +1219,25 @@
     cursor: pointer;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
+  .ks-model-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3.5px 8px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    color: #9696a3;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
   .ks-ui-badge-dot {
     width: 5px;
     height: 5px;
     border-radius: 50%;
-    background: #6c6a64;
+    background: #5c5c6a;
     flex-shrink: 0;
   }
   .ks-ui-badge-emerald .ks-ui-badge-dot,
@@ -1217,15 +1257,15 @@
     background: #f43f5e;
   }
   .ks-model-chip:hover {
-    background: #14141b;
-    border-color: #30303d;
-    color: #f4f4f8;
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.11);
+    color: #d4d4df;
   }
   .ks-model-chip.active {
-    background: #16161e;
-    border-color: #30303d;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.13);
     color: #f4f4f8;
-    font-weight: 600;
+    font-weight: 550;
   }
   .ks-model-chip-remove,
   .ks-ui-badge-remove {
@@ -1248,38 +1288,48 @@
     background: #20202a;
     color: #fb7185;
   }
+  /* Unified recessed combobox + inline Add well */
   .ks-byok-models-add-row {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 8px;
+    display: flex;
     align-items: center;
+    height: 32px;
+    background: #060608;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    padding-right: 3px;
+    gap: 2px;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
   }
-  /* Model combobox: one input that filters the provider's models or takes a custom id */
+  .ks-byok-models-add-row:hover {
+    border-color: #2c2c38;
+  }
+  .ks-byok-models-add-row:focus-within {
+    border-color: #3a3a4a;
+    background: #0c0c10;
+  }
   .ks-byok-model-combobox {
     position: relative;
     display: flex;
     align-items: center;
+    flex: 1 1 auto;
+    height: 100%;
     min-width: 0;
   }
   .ks-byok-model-combobox > input {
     width: 100%;
-    background: #060608;
+    height: 100%;
+    background: transparent;
     color: #f4f4f8;
-    border: 1px solid #1e1e26;
-    border-radius: 8px;
-    padding: 7.5px 32px 7.5px 11px;
+    border: none;
+    border-radius: 8px 0 0 8px;
+    padding: 0 28px 0 10px;
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: 12px;
     outline: none;
-  }
-  .ks-byok-model-combobox > input:focus,
-  .ks-byok-model-combobox > input[aria-expanded="true"] {
-    border-color: #30303d;
-    background: #0c0c10;
   }
   .ks-byok-model-combobox-toggle {
     position: absolute;
-    right: 4px;
+    right: 2px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1302,6 +1352,24 @@
   }
   .ks-byok-model-combobox:has(input[aria-expanded="true"]) .ks-cs-chevron {
     transform: rotate(180deg);
+  }
+  .ks-byok-inline-add-btn {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: none;
+    background: transparent;
+    color: #9696a3;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, color 0.14s ease;
+  }
+  .ks-byok-inline-add-btn:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #f4f4f8;
   }
   .ks-byok-model-portal {
     max-height: min(380px, 45vh);
@@ -1338,7 +1406,10 @@
   .ks-byok-model-option.is-custom .ks-cs-option-label {
     color: #d4d4df;
   }
-  /* Fetch-models / test-connection buttons and the status line they report into */
+  /* Fetch-models / test-connection buttons and collapsible probe status */
+  .ks-byok-probe-btn[hidden] {
+    display: none;
+  }
   .ks-byok-probe-btn[aria-busy="true"] {
     cursor: progress;
     opacity: 0.6;
@@ -1354,18 +1425,12 @@
       transform: rotate(360deg);
     }
   }
-  .ks-byok-probe-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    min-height: 26px;
-  }
   .ks-byok-probe-status {
     display: inline-flex;
     align-items: center;
     gap: 7px;
     min-width: 0;
+    padding-top: 2px;
     font-family: var(--font-mono);
     font-size: 11.5px;
     color: #8f8d86;
@@ -1373,6 +1438,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .ks-byok-probe-status[hidden],
   .ks-byok-probe-status[data-state="idle"]::before {
     display: none;
   }
@@ -1404,9 +1470,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding-top: 14px;
-    margin-top: 6px;
+    padding-top: 16px;
+    margin-top: 8px;
     flex-wrap: wrap;
+  }
+  .ks-byok-foot-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
   }
   .ks-byok-target-path {
     display: inline-flex;
@@ -1414,10 +1486,10 @@
     gap: 6px;
     font-family: var(--font-sans);
     font-size: 11.5px;
-    color: #7c7c8c;
+    color: #6c6c7a;
   }
   .ks-byok-target-path.is-encrypted {
-    color: #a6a6b8;
+    color: #8b8b99;
   }
   .ks-byok-target-path.is-error {
     color: #fb7185;
@@ -1889,7 +1961,8 @@
     #ks-settings-modal .ks-settings-nav-indicator,
     #ks-settings-modal .ks-mode-lib-collapse,
     #ks-settings-modal .ks-byok-scope-slider,
-    #ks-settings-modal .ks-byok-provider-slider {
+    #ks-settings-modal .ks-byok-provider-slider,
+    #ks-settings-modal .ks-byok-switch-thumb {
       transition: none;
     }
   }

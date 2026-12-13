@@ -13651,6 +13651,21 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   assert.ok(settingsModeLibTsx.includes('className="ks-mode-lib-collapse"'));
   assert.ok(settingsPluginsTsx.includes('className="ks-plugin-slots-details"'));
 
+  const settingsByokTsx = readFileSync(
+    new URL("./workbench/ui/SettingsByokIsland.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(settingsByokTsx.includes("ks-byok-form-row"));
+  assert.ok(settingsByokTsx.includes('className="ks-byok-switch-track"'));
+  assert.ok(settingsByokTsx.includes('className="ks-byok-foot-actions"'));
+  assert.ok(!settingsByokTsx.includes("ks-provider-preset-sub"));
+  assert.ok(!settingsByokTsx.includes("ks-chip-primary-tag"));
+  assert.match(
+    settingsCss,
+    /#ks-settings-modal \.ks-settings-row > \[data-slot="select-trigger"\],\s*#ks-settings-modal \.ks-app-zoom-stepper\s*\{[^}]*width:\s*clamp\(/,
+    "Settings zoom stepper aligns cleanly with right-column select triggers",
+  );
+
   const settingsCardRule = modalsCss.match(/\.ks-settings-card\s*\{([^}]+)\}/)?.[1] ?? "";
   assert.ok(
     settingsCardRule.includes("clamp(") && settingsCardRule.includes("width:") && settingsCardRule.includes("height:"),

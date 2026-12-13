@@ -393,6 +393,16 @@ export function SettingsDialog() {
                   </div>
                 </div>
                 <div className="ks-app-zoom-control" id="settings-app-zoom-control">
+                  <button
+                    type="button"
+                    className="ks-app-zoom-reset-btn"
+                    id="settings-app-zoom-reset-btn"
+                    title={t("settings.appZoomResetTip")}
+                    disabled={isDefaultAppZoom}
+                    onClick={() => resetAppZoom({ notifyToast: true })}
+                  >
+                    <span>{t("settings.appZoomResetBtn")}</span>
+                  </button>
                   <div className="ks-app-zoom-stepper">
                     <button
                       type="button"
@@ -420,7 +430,7 @@ export function SettingsDialog() {
                       <SelectTrigger
                         id="settings-app-zoom-select"
                         title={t("settings.appZoomLabel")}
-                        className="w-[82px]"
+                        className="flex-1"
                       >
                         <SelectValue>{() => selectedAppZoomLabel}</SelectValue>
                       </SelectTrigger>
@@ -459,16 +469,6 @@ export function SettingsDialog() {
                       </svg>
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    className="ks-app-zoom-reset-btn"
-                    id="settings-app-zoom-reset-btn"
-                    title={t("settings.appZoomResetTip")}
-                    disabled={isDefaultAppZoom}
-                    onClick={() => resetAppZoom({ notifyToast: true })}
-                  >
-                    <span>{t("settings.appZoomResetBtn")}</span>
-                  </button>
                 </div>
               </div>
             </div>

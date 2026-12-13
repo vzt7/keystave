@@ -296,7 +296,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
 
   const content = (
     <>
-      {/* 1. Master Switch & Status Strip */}
+      {/* 1. Quiet Status & Master Switch Strip */}
       <div className="ks-byok-effective-strip">
         <div className="ks-byok-eff-left">
           <i
@@ -304,8 +304,16 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
             id="byok-effective-dot"
           />
           <div className="ks-byok-eff-route">
-            <span id="byok-effective-route-summary">{effRouteSummary}</span>
-            <span className="ks-byok-eff-url" id="byok-effective-url-summary">
+            <span
+              id="byok-effective-route-summary"
+              title={isByokConfigured ? eff.base_url : undefined}
+            >
+              {effRouteSummary}
+            </span>
+            <span
+              className={isByokConfigured ? "ks-sr-only" : "ks-byok-eff-url"}
+              id="byok-effective-url-summary"
+            >
               {effUrlSummary}
             </span>
           </div>
@@ -314,6 +322,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           <span
             className={`ks-byok-scope-badge${!isByokConfigured ? " is-unconfigured is-disabled" : ""}${isByokConfigured && isProj ? " is-project" : ""}`}
             id="settings-byok-effective-badge"
+            hidden={!isByokConfigured}
           >
             {effBadgeText}
           </span>
@@ -325,6 +334,8 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           </span>
           <button
             type="button"
+            role="switch"
+            aria-checked={masterToggleEnabled ? "true" : "false"}
             className={`ks-byok-enable-toggle-btn${masterToggleEnabled ? " active is-enabled" : ""}`}
             id="byok-enabled-toggle-btn"
             onClick={() => void toggleByokEnabled()}
@@ -335,326 +346,369 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
             >
               {t(masterToggleEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff")}
             </span>
+            <span className="ks-byok-switch-track" aria-hidden="true">
+              <span className="ks-byok-switch-thumb" />
+            </span>
           </button>
         </div>
       </div>
 
-      {/* 2. Scope Switcher (Global Default vs Current Project) */}
-      <div className="ks-byok-scope-switcher" role="tablist" aria-label="BYOK Configuration Scope">
-        <span className="ks-byok-scope-slider" aria-hidden="true" />
-        <button
-          type="button"
-          className={`ks-byok-scope-tab${isGlobalTab ? " active" : ""}`}
-          data-byok-scope-tab="global"
-          onClick={() => selectByokScopeTab("global")}
-        >
-          <span className="ks-byok-scope-tab-title">
-            <span>{t("settings.byokScopeGlobal")}</span>
-          </span>
-          <span className="ks-byok-scope-tab-tag is-global">
-            {t("settings.byokScopeGlobalTag")}
-          </span>
-          <span className="ks-byok-scope-tab-meta" id="byok-scope-global-summary">
-            {globalTabSummary}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`ks-byok-scope-tab${!isGlobalTab ? " active" : ""}`}
-          data-byok-scope-tab="project"
-          onClick={() => selectByokScopeTab("project")}
-        >
-          <span className="ks-byok-scope-tab-title">
-            <span>{t("settings.byokScopeProject")}</span>
-            <code id="byok-scope-project-id">{state.activeProjectLabel}</code>
-          </span>
-          <span
-            className={`ks-byok-scope-tab-tag${isProj ? " is-project" : ""}`}
-            id="byok-scope-project-tag"
+      {/* 2. Connection Group (Scope Switcher + Policy / Snapshot / Form Rows) */}
+      <div className="ks-settings-group ks-byok-connection-group">
+        <div className="ks-settings-group-bar ks-byok-conn-head">
+          <div className="ks-settings-group-title">{t("settings.byokConnectionGroup")}</div>
+          <div
+            className="ks-byok-scope-switcher"
+            role="tablist"
+            aria-label="BYOK Configuration Scope"
           >
-            {isProj ? (zh ? "独立设置" : "Custom") : zh ? "使用全局" : "Global"}
-          </span>
-          <span className="ks-byok-scope-tab-meta" id="byok-scope-project-summary">
-            {projTabSummary}
-          </span>
-        </button>
-      </div>
-
-      {/* 3. Project Routing Policy Row (Shown only when Scope == Project) */}
-      <div
-        className="ks-byok-project-policy-bar"
-        id="byok-project-policy-bar"
-        style={{ display: isGlobalTab ? "none" : "flex" }}
-      >
-        <div className="ks-settings-label-col">
-          <span className="ks-settings-title">{t("settings.byokPolicyRowLabel")}</span>
-        </div>
-        <div className="ks-byok-policy-switch">
-          <button
-            type="button"
-            className={`ks-byok-policy-btn${state.projectPolicy === "inherit" ? " active" : ""}`}
-            data-byok-proj-policy="inherit"
-            onClick={() => selectByokProjectPolicy("inherit")}
-          >
-            <i className="ks-byok-policy-dot" />
-            <span>{t("settings.byokPolicyInherit")}</span>
-          </button>
-          <button
-            type="button"
-            className={`ks-byok-policy-btn${state.projectPolicy === "custom" ? " active" : ""}`}
-            data-byok-proj-policy="custom"
-            onClick={() => selectByokProjectPolicy("custom")}
-          >
-            <i className="ks-byok-policy-dot" />
-            <span>{t("settings.byokPolicyCustom")}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 4A. Read-Only Inherited Snapshot View */}
-      <div
-        className="ks-byok-inherited-card"
-        id="byok-project-inherited-card"
-        style={{ display: showInheritCard ? "flex" : "none" }}
-      >
-        <div className="ks-byok-inherited-head">
-          <span className="ks-byok-inherited-title">
-            <svg
-              className="ks-svg-icon"
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+            <span className="ks-byok-scope-slider" aria-hidden="true" />
+            <button
+              type="button"
+              className={`ks-byok-scope-tab${isGlobalTab ? " active" : ""}`}
+              data-byok-scope-tab="global"
+              onClick={() => selectByokScopeTab("global")}
             >
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-            </svg>
-            <span>{t("settings.byokInheritedCardTitle")}</span>
-          </span>
-          <button
-            type="button"
-            className="ks-btn ks-settings-ghost-btn"
-            id="byok-jump-global-btn"
-            onClick={() => jumpToGlobalByokScope()}
-          >
-            <span>{t("settings.byokJumpGlobalBtn")}</span>
-          </button>
-        </div>
-        <div className="ks-byok-inherited-grid">
-          <div className="ks-byok-kv-cell">
-            <span className="ks-byok-kv-label">{t("settings.byokProvider")}</span>
-            <span className="ks-byok-kv-val" id="byok-inherit-val-provider">
-              {formatFriendlyProviderName(globalCfg.provider, lang)}
-            </span>
-          </div>
-          <div className="ks-byok-kv-cell">
-            <span className="ks-byok-kv-label">{t("settings.byokModel")}</span>
-            <span className="ks-byok-kv-val" id="byok-inherit-val-model">
-              {inheritModelsText}
-            </span>
-          </div>
-          <div className="ks-byok-kv-cell">
-            <span className="ks-byok-kv-label">{t("settings.byokBaseUrl")}</span>
-            <span className="ks-byok-kv-val" id="byok-inherit-val-url">
-              {globalCfg.base_url}
-            </span>
-          </div>
-          <div className="ks-byok-kv-cell">
-            <span className="ks-byok-kv-label">{t("settings.byokApiKeyLabel")}</span>
-            <span className="ks-byok-kv-val" id="byok-inherit-val-env">
-              {inheritEnvText}
-            </span>
+              <span className="ks-byok-scope-tab-title">
+                <span>{t("settings.byokScopeGlobal")}</span>
+              </span>
+              <span className="ks-sr-only" id="byok-scope-global-summary">
+                {globalTabSummary}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`ks-byok-scope-tab${!isGlobalTab ? " active" : ""}`}
+              data-byok-scope-tab="project"
+              title={state.activeProjectLabel}
+              onClick={() => selectByokScopeTab("project")}
+            >
+              <span className="ks-byok-scope-tab-title">
+                <span>{t("settings.byokScopeProject")}</span>
+                {isProj ? <i className="ks-byok-scope-custom-dot" aria-hidden="true" /> : null}
+                <code id="byok-scope-project-id" className="ks-sr-only">
+                  {state.activeProjectLabel}
+                </code>
+              </span>
+              <span className="ks-sr-only" id="byok-scope-project-tag">
+                {isProj ? (zh ? "独立设置" : "Custom") : zh ? "使用全局" : "Global"}
+              </span>
+              <span className="ks-sr-only" id="byok-scope-project-summary">
+                {projTabSummary}
+              </span>
+            </button>
           </div>
         </div>
+
+        {/* Project Routing Policy Row (Shown only when Scope == Project) */}
         <div
-          className={`ks-byok-inherited-note${pendingRevert ? " is-pending-revert" : ""}`}
-          id="byok-inherited-status-note"
-          hidden={!pendingRevert}
+          className="ks-settings-row ks-byok-project-policy-bar"
+          id="byok-project-policy-bar"
+          style={{ display: isGlobalTab ? "none" : "flex" }}
         >
-          {inheritNoteText}
-        </div>
-      </div>
-
-      {/* 4B. Endpoint Form Section */}
-      <div
-        className="ks-byok-card"
-        id="byok-endpoint-editor-card"
-        style={{ display: showEditorCard ? "flex" : "none" }}
-      >
-        <div className={`ks-byok-editor-head${isGlobalTab ? " is-compact" : ""}`}>
-          <span
-            className={isGlobalTab ? "ks-sr-only" : "ks-byok-editor-title"}
-            id="byok-editor-scope-title"
-          >
-            {editorScopeTitle}
-          </span>
-          <button
-            type="button"
-            className="ks-btn ks-settings-ghost-btn"
-            id="byok-copy-from-global-btn"
-            style={{ display: !isGlobalTab && state.projectPolicy === "custom" ? "inline-flex" : "none" }}
-            onClick={() => copyGlobalByokToProjectForm()}
-          >
-            <span>{t("settings.byokCopyFromGlobal")}</span>
-          </button>
-        </div>
-
-        {/* Single Clean 3-Provider Selector (OpenAI-Compatible / OpenAI / Anthropic) */}
-        <div
-          className="ks-byok-provider-cards"
-          id="byok-provider-preset-cards"
-          data-slot="segmented-control"
-          role="tablist"
-          aria-label="Provider Presets"
-          data-active-provider-preset={state.provider}
-        >
-          <span className="ks-byok-provider-slider" aria-hidden="true" />
-          <button
-            type="button"
-            className={`ks-provider-preset-btn${state.provider === "openai-compatible" ? " active" : ""}`}
-            role="tab"
-            aria-selected={state.provider === "openai-compatible" ? "true" : "false"}
-            data-provider-preset="openai-compatible"
-            onClick={() => selectByokProviderPreset("openai-compatible")}
-          >
-            <span className="ks-provider-preset-name">{t("settings.providerCompatTitle")}</span>
-            <span className="ks-provider-preset-sub">{t("settings.providerCompatSub")}</span>
-          </button>
-          <button
-            type="button"
-            className={`ks-provider-preset-btn${state.provider === "openai" ? " active" : ""}`}
-            role="tab"
-            aria-selected={state.provider === "openai" ? "true" : "false"}
-            data-provider-preset="openai"
-            onClick={() => selectByokProviderPreset("openai")}
-          >
-            <span className="ks-provider-preset-name">{t("settings.providerOpenaiTitle")}</span>
-            <span className="ks-provider-preset-sub">{t("settings.providerOpenaiSub")}</span>
-          </button>
-          <button
-            type="button"
-            className={`ks-provider-preset-btn${state.provider === "anthropic" ? " active" : ""}`}
-            role="tab"
-            aria-selected={state.provider === "anthropic" ? "true" : "false"}
-            data-provider-preset="anthropic"
-            onClick={() => selectByokProviderPreset("anthropic")}
-          >
-            <span className="ks-provider-preset-name">{t("settings.providerAnthropicTitle")}</span>
-            <span className="ks-provider-preset-sub">{t("settings.providerAnthropicSub")}</span>
-          </button>
-        </div>
-
-        {/* Hidden select kept synced for programmatic & test compatibility */}
-        <select
-          id="settings-byok-provider-select"
-          className="ks-sr-only"
-          tabIndex={-1}
-          aria-hidden="true"
-          value={state.provider}
-          onChange={(ev) => selectByokProviderPreset(ev.target.value)}
-        >
-          <option value="openai-compatible">{t("settings.providerCompatTitle")}</option>
-          <option value="openai">OpenAI</option>
-          <option value="anthropic">Anthropic</option>
-        </select>
-
-        <div className="ks-byok-grid">
-          <div className="ks-byok-field">
-            <div className="ks-byok-field-head">
-              <span className="ks-byok-field-label">{t("settings.byokBaseUrl")}</span>
+          <div className="ks-settings-label-col">
+            <div className="ks-settings-title-line">
+              <span className="ks-settings-title">{t("settings.byokPolicyRowLabel")}</span>
+              <code className="ks-byok-project-badge">{state.activeProjectLabel}</code>
             </div>
-            <input
-              type="text"
-              id="settings-byok-baseurl-input"
-              placeholder="http://127.0.0.1:11434/v1"
-              value={state.baseUrl}
-              onChange={(ev) => setByokBaseUrl(ev.target.value)}
-              onBlur={() => commitByokBaseUrl()}
-            />
           </div>
-          <div className="ks-byok-field">
-            <div className="ks-byok-field-head">
-              <span className="ks-byok-field-label">{t("settings.byokApiKeyLabel")}</span>
-              <div
-                className="ks-byok-key-mode-switch"
-                id="byok-key-mode-switch"
-                role="tablist"
-                aria-label={zh ? "密钥来源" : "API Key Source"}
+          <div className="ks-byok-policy-switch">
+            <button
+              type="button"
+              className={`ks-byok-policy-btn${state.projectPolicy === "inherit" ? " active" : ""}`}
+              data-byok-proj-policy="inherit"
+              onClick={() => selectByokProjectPolicy("inherit")}
+            >
+              <i className="ks-byok-policy-dot" />
+              <span>{t("settings.byokPolicyInherit")}</span>
+            </button>
+            <button
+              type="button"
+              className={`ks-byok-policy-btn${state.projectPolicy === "custom" ? " active" : ""}`}
+              data-byok-proj-policy="custom"
+              onClick={() => selectByokProjectPolicy("custom")}
+            >
+              <i className="ks-byok-policy-dot" />
+              <span>{t("settings.byokPolicyCustom")}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Read-Only Inherited Snapshot View */}
+        <div
+          className="ks-byok-inherited-card"
+          id="byok-project-inherited-card"
+          style={{ display: showInheritCard ? "flex" : "none" }}
+        >
+          <div className="ks-byok-inherited-head">
+            <span className="ks-byok-inherited-title">
+              <svg
+                className="ks-svg-icon"
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={state.apiKeyMode === "key" ? "true" : "false"}
-                  data-byok-key-mode="key"
-                  className={`ks-byok-key-mode-btn${state.apiKeyMode === "key" ? " active" : ""}`}
-                  onClick={() => setByokApiKeyMode("key")}
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              <span>{t("settings.byokInheritedCardTitle")}</span>
+            </span>
+            <button
+              type="button"
+              className="ks-btn ks-settings-ghost-btn"
+              id="byok-jump-global-btn"
+              onClick={() => jumpToGlobalByokScope()}
+            >
+              <span>{t("settings.byokJumpGlobalBtn")}</span>
+            </button>
+          </div>
+          <div className="ks-byok-inherited-grid">
+            <div className="ks-byok-kv-cell">
+              <span className="ks-byok-kv-label">{t("settings.byokProvider")}</span>
+              <span className="ks-byok-kv-val" id="byok-inherit-val-provider">
+                {formatFriendlyProviderName(globalCfg.provider, lang)}
+              </span>
+            </div>
+            <div className="ks-byok-kv-cell">
+              <span className="ks-byok-kv-label">{t("settings.byokModel")}</span>
+              <span className="ks-byok-kv-val" id="byok-inherit-val-model">
+                {inheritModelsText}
+              </span>
+            </div>
+            <div className="ks-byok-kv-cell">
+              <span className="ks-byok-kv-label">{t("settings.byokBaseUrl")}</span>
+              <span className="ks-byok-kv-val" id="byok-inherit-val-url">
+                {globalCfg.base_url}
+              </span>
+            </div>
+            <div className="ks-byok-kv-cell">
+              <span className="ks-byok-kv-label">{t("settings.byokApiKeyLabel")}</span>
+              <span className="ks-byok-kv-val" id="byok-inherit-val-env">
+                {inheritEnvText}
+              </span>
+            </div>
+          </div>
+          <div
+            className={`ks-byok-inherited-note${pendingRevert ? " is-pending-revert" : ""}`}
+            id="byok-inherited-status-note"
+            hidden={!pendingRevert}
+          >
+            {inheritNoteText}
+          </div>
+        </div>
+
+        {/* Row-Aligned Endpoint Editor */}
+        <div
+          className="ks-byok-card"
+          id="byok-endpoint-editor-card"
+          style={{ display: showEditorCard ? "flex" : "none" }}
+        >
+          <div className={`ks-byok-editor-head${isGlobalTab ? " is-compact" : ""}`}>
+            <span
+              className={isGlobalTab ? "ks-sr-only" : "ks-byok-editor-title"}
+              id="byok-editor-scope-title"
+            >
+              {editorScopeTitle}
+            </span>
+            <button
+              type="button"
+              className="ks-btn ks-settings-ghost-btn"
+              id="byok-copy-from-global-btn"
+              style={{
+                display: !isGlobalTab && state.projectPolicy === "custom" ? "inline-flex" : "none",
+              }}
+              onClick={() => copyGlobalByokToProjectForm()}
+            >
+              <span>{t("settings.byokCopyFromGlobal")}</span>
+            </button>
+          </div>
+
+          {/* Hidden select kept synced for programmatic & test compatibility */}
+          <select
+            id="settings-byok-provider-select"
+            className="ks-sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            value={state.provider}
+            onChange={(ev) => selectByokProviderPreset(ev.target.value)}
+          >
+            <option value="openai-compatible">{t("settings.providerCompatTitle")}</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+          </select>
+
+          {/* Row 1: Provider */}
+          <div className="ks-settings-row ks-byok-form-row">
+            <div className="ks-settings-label-col">
+              <span className="ks-settings-title">{t("settings.byokProvider")}</span>
+            </div>
+            <div
+              className="ks-byok-provider-cards"
+              id="byok-provider-preset-cards"
+              data-slot="segmented-control"
+              role="tablist"
+              aria-label="Provider Presets"
+              data-active-provider-preset={state.provider}
+            >
+              <span className="ks-byok-provider-slider" aria-hidden="true" />
+              <button
+                type="button"
+                className={`ks-provider-preset-btn${state.provider === "openai-compatible" ? " active" : ""}`}
+                role="tab"
+                aria-selected={state.provider === "openai-compatible" ? "true" : "false"}
+                data-provider-preset="openai-compatible"
+                title={t("settings.providerCompatSub")}
+                onClick={() => selectByokProviderPreset("openai-compatible")}
+              >
+                <span className="ks-provider-preset-name">{t("settings.providerCompatTitle")}</span>
+              </button>
+              <button
+                type="button"
+                className={`ks-provider-preset-btn${state.provider === "openai" ? " active" : ""}`}
+                role="tab"
+                aria-selected={state.provider === "openai" ? "true" : "false"}
+                data-provider-preset="openai"
+                title={t("settings.providerOpenaiSub")}
+                onClick={() => selectByokProviderPreset("openai")}
+              >
+                <span className="ks-provider-preset-name">{t("settings.providerOpenaiTitle")}</span>
+              </button>
+              <button
+                type="button"
+                className={`ks-provider-preset-btn${state.provider === "anthropic" ? " active" : ""}`}
+                role="tab"
+                aria-selected={state.provider === "anthropic" ? "true" : "false"}
+                data-provider-preset="anthropic"
+                title={t("settings.providerAnthropicSub")}
+                onClick={() => selectByokProviderPreset("anthropic")}
+              >
+                <span className="ks-provider-preset-name">{t("settings.providerAnthropicTitle")}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Base URL */}
+          <div className="ks-settings-row ks-byok-form-row">
+            <div className="ks-settings-label-col">
+              <label htmlFor="settings-byok-baseurl-input" className="ks-settings-title">
+                {t("settings.byokBaseUrl")}
+              </label>
+            </div>
+            <div className="ks-byok-row-control">
+              <input
+                type="text"
+                id="settings-byok-baseurl-input"
+                className="ks-byok-input"
+                placeholder="http://127.0.0.1:11434/v1"
+                value={state.baseUrl}
+                onChange={(ev) => setByokBaseUrl(ev.target.value)}
+                onBlur={() => commitByokBaseUrl()}
+              />
+            </div>
+          </div>
+
+          {/* Row 3: API Key / Env Var */}
+          <div className="ks-settings-row ks-byok-form-row">
+            <div className="ks-settings-label-col">
+              <div className="ks-byok-key-label-row">
+                <label
+                  htmlFor={
+                    state.apiKeyMode === "key"
+                      ? "settings-byok-apikey-input"
+                      : "settings-byok-keyenv-input"
+                  }
+                  className="ks-settings-title"
                 >
-                  {t("settings.byokKeyModeDirect")}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={state.apiKeyMode === "env" ? "true" : "false"}
-                  data-byok-key-mode="env"
-                  className={`ks-byok-key-mode-btn${state.apiKeyMode === "env" ? " active" : ""}`}
-                  onClick={() => setByokApiKeyMode("env")}
+                  {t("settings.byokApiKeyLabel")}
+                </label>
+                <div
+                  className="ks-byok-key-mode-switch"
+                  id="byok-key-mode-switch"
+                  role="tablist"
+                  aria-label={zh ? "密钥来源" : "API Key Source"}
                 >
-                  {t("settings.byokKeyModeEnv")}
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.apiKeyMode === "key" ? "true" : "false"}
+                    data-byok-key-mode="key"
+                    className={`ks-byok-key-mode-btn${state.apiKeyMode === "key" ? " active" : ""}`}
+                    onClick={() => setByokApiKeyMode("key")}
+                  >
+                    {t("settings.byokKeyModeDirect")}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.apiKeyMode === "env" ? "true" : "false"}
+                    data-byok-key-mode="env"
+                    className={`ks-byok-key-mode-btn${state.apiKeyMode === "env" ? " active" : ""}`}
+                    onClick={() => setByokApiKeyMode("env")}
+                  >
+                    {t("settings.byokKeyModeEnv")}
+                  </button>
+                </div>
               </div>
             </div>
-            {state.apiKeyMode === "key" ? (
-              <>
-                <input
-                  type="password"
-                  id="settings-byok-apikey-input"
-                  placeholder={state.apiKeyPlaceholder}
-                  autoComplete="off"
-                  value={state.apiKey}
-                  onChange={(ev) => setByokApiKey(ev.target.value)}
-                  onBlur={() => {
-                    if (state.apiKey.trim()) commitByokApiKey();
-                  }}
-                />
-                <input type="hidden" id="settings-byok-keyenv-input" value="" />
-              </>
-            ) : (
-              <>
-                <input
-                  type="text"
-                  id="settings-byok-keyenv-input"
-                  placeholder={defaultEnvVarForProvider(state.provider)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={state.apiKeyEnv}
-                  onChange={(ev) => setByokApiKeyEnv(ev.target.value)}
-                  onBlur={() => commitByokApiKeyEnv()}
-                />
-                {envMatchesSaved ? (
-                  <span
-                    className={`ks-byok-field-sub ks-byok-env-hint${activeScopeCfg.api_key_available ? " is-ready" : ""}`}
-                    id="byok-keyenv-status-hint"
-                  >
-                    {activeScopeCfg.api_key_available
-                      ? zh
-                        ? `已检测到环境变量 $${activeScopeCfg.api_key_env}`
-                        : `Detected $${activeScopeCfg.api_key_env} in host environment`
-                      : zh
-                        ? `当前进程未设置 $${activeScopeCfg.api_key_env}`
-                        : `$${activeScopeCfg.api_key_env} is not set in host environment`}
-                  </span>
-                ) : null}
-              </>
-            )}
+            <div className="ks-byok-row-control">
+              {state.apiKeyMode === "key" ? (
+                <>
+                  <input
+                    type="password"
+                    id="settings-byok-apikey-input"
+                    className="ks-byok-input"
+                    placeholder={state.apiKeyPlaceholder}
+                    autoComplete="off"
+                    value={state.apiKey}
+                    onChange={(ev) => setByokApiKey(ev.target.value)}
+                    onBlur={() => {
+                      if (state.apiKey.trim()) commitByokApiKey();
+                    }}
+                  />
+                  <input type="hidden" id="settings-byok-keyenv-input" value="" />
+                </>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    id="settings-byok-keyenv-input"
+                    className="ks-byok-input"
+                    placeholder={defaultEnvVarForProvider(state.provider)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={state.apiKeyEnv}
+                    onChange={(ev) => setByokApiKeyEnv(ev.target.value)}
+                    onBlur={() => commitByokApiKeyEnv()}
+                  />
+                  {envMatchesSaved ? (
+                    <span
+                      className={`ks-byok-field-sub ks-byok-env-hint${activeScopeCfg.api_key_available ? " is-ready" : ""}`}
+                      id="byok-keyenv-status-hint"
+                    >
+                      {activeScopeCfg.api_key_available
+                        ? zh
+                          ? `已检测到环境变量 $${activeScopeCfg.api_key_env}`
+                          : `Detected $${activeScopeCfg.api_key_env} in host environment`
+                        : zh
+                          ? `当前进程未设置 $${activeScopeCfg.api_key_env}`
+                          : `$${activeScopeCfg.api_key_env} is not set in host environment`}
+                    </span>
+                  ) : null}
+                </>
+              )}
+            </div>
           </div>
-          <div className="ks-byok-field span-2">
+
+          {/* Row 4: Models Block */}
+          <div className="ks-byok-models-block">
             <div className="ks-byok-field-head">
-              <span className="ks-byok-field-label">{t("settings.byokModel")}</span>
+              <span className="ks-settings-title">{t("settings.byokModel")}</span>
               <button
                 type="button"
                 className="ks-btn ks-settings-ghost-btn ks-byok-probe-btn"
@@ -699,9 +753,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                   >
                     <i className="ks-ui-badge-dot" aria-hidden="true" />
                     <span>{modelId}</span>
-                    {isPrimary ? (
-                      <span className="ks-chip-primary-tag">{zh ? "当前" : "ACTIVE"}</span>
-                    ) : null}
                     {displayModels.length > 1 ? (
                       <button
                         type="button"
@@ -825,58 +876,31 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
               </div>
               <button
                 type="button"
-                className="ks-btn"
+                className="ks-byok-inline-add-btn"
                 id="byok-add-model-btn"
                 onClick={() => addByokModel(state.modelInput)}
               >
                 <span>{t("settings.byokAddModelBtn")}</span>
               </button>
             </div>
-            <div className="ks-byok-probe-row">
-              <span
-                className="ks-byok-probe-status"
-                id="byok-probe-status"
-                data-state={state.probeStatus.state}
-                role="status"
-                aria-live="polite"
-                title={state.probeStatus.text}
-              >
-                {state.probeStatus.text}
-              </span>
-              <button
-                type="button"
-                className="ks-btn ks-settings-ghost-btn ks-byok-probe-btn"
-                id="byok-test-connection-btn"
-                disabled={state.testingConnection}
-                aria-busy={state.testingConnection ? "true" : "false"}
-                onClick={() => void testByokConnection()}
-              >
-                <svg
-                  className="ks-svg-icon"
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M9 3v5" />
-                  <path d="M15 3v5" />
-                  <path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z" />
-                  <path d="M12 18v3" />
-                </svg>
-                <span>{t("settings.byokTestBtn")}</span>
-              </button>
-            </div>
+            <span
+              className="ks-byok-probe-status"
+              id="byok-probe-status"
+              data-state={state.probeStatus.state}
+              role="status"
+              aria-live="polite"
+              title={state.probeStatus.text}
+              hidden={state.probeStatus.state === "idle" && !state.probeStatus.text}
+            >
+              {state.probeStatus.text}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* 4b. Assistant permissions */}
+      {/* 3. Agent Permissions */}
       <div className="ks-settings-group" id="settings-agent-permission-group">
+        <div className="ks-settings-group-title">{t("settings.byokPermissionGroup")}</div>
         <div className="ks-settings-row">
           <div className="ks-settings-label-col">
             <span className="ks-settings-title">{t("settings.agentPermissionLabel")}</span>
@@ -910,7 +934,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
         </div>
       </div>
 
-      {/* 5. Action Footer */}
+      {/* 4. Action Footer */}
       <div className="ks-byok-foot">
         <span
           className={`ks-byok-target-path${storageLabel.hasError ? " is-error" : storageLabel.encrypted ? " is-encrypted" : ""}`}
@@ -944,14 +968,44 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
             {targetFileCode}
           </code>
         </span>
-        <button
-          type="button"
-          className="ks-modal-submit-btn"
-          id="settings-byok-save-btn"
-          onClick={() => void saveByokSettings()}
-        >
-          <span id="settings-byok-save-label">{saveLabelText}</span>
-        </button>
+        <div className="ks-byok-foot-actions">
+          <button
+            type="button"
+            className="ks-btn ks-settings-ghost-btn ks-byok-probe-btn"
+            id="byok-test-connection-btn"
+            hidden={!showEditorCard}
+            disabled={state.testingConnection}
+            aria-busy={state.testingConnection ? "true" : "false"}
+            onClick={() => void testByokConnection()}
+          >
+            <svg
+              className="ks-svg-icon"
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 3v5" />
+              <path d="M15 3v5" />
+              <path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z" />
+              <path d="M12 18v3" />
+            </svg>
+            <span>{t("settings.byokTestBtn")}</span>
+          </button>
+          <button
+            type="button"
+            className="ks-modal-submit-btn"
+            id="settings-byok-save-btn"
+            onClick={() => void saveByokSettings()}
+          >
+            <span id="settings-byok-save-label">{saveLabelText}</span>
+          </button>
+        </div>
       </div>
 
       {/* Portal dropdown for BYOK model combobox */}

@@ -201,9 +201,14 @@ test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates w
 
   // Return to workspace tab and update Interface Zoom via stepper buttons, preset Select, and Reset button
   fireEvent.click(document.querySelector('[data-settings-tab="workspace"]')!);
+  const zoomControl = document.getElementById("settings-app-zoom-control")!;
+  const zoomResetBtn = document.getElementById("settings-app-zoom-reset-btn") as HTMLButtonElement;
+  const zoomStepper = zoomControl.querySelector(".ks-app-zoom-stepper") as HTMLElement;
+  expect(
+    Boolean(zoomResetBtn.compareDocumentPosition(zoomStepper) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true);
   const zoomInBtn = document.getElementById("settings-app-zoom-in-btn") as HTMLButtonElement;
   const zoomOutBtn = document.getElementById("settings-app-zoom-out-btn") as HTMLButtonElement;
-  const zoomResetBtn = document.getElementById("settings-app-zoom-reset-btn") as HTMLButtonElement;
   expect(zoomResetBtn.disabled).toBe(true);
 
   fireEvent.click(zoomInBtn);

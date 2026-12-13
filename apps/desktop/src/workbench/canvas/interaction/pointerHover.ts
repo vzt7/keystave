@@ -116,6 +116,19 @@ export function wireCanvasMouseMove(
     prevMoveClientY = e.clientY;
     prevMoveTimeMs = now;
 
+    // Built-in `<canvas>` listeners stay dormant when a plugin `canvas.view` owns the stage
+    // so moving over plugin DOM never wipes `wb.hoveredNodeId` or Hover Peek out of band.
+    const hasActiveBuiltinDrag = Boolean(
+      pointer.draggingSwimlane ||
+        pointer.draggingTerritory ||
+        pointer.draggingNode ||
+        pointer.isOrbitDragging ||
+        pointer.isDragging,
+    );
+    if (wb.activeCanvasViewId !== "builtin" && !hasActiveBuiltinDrag) {
+      return;
+    }
+
     const rect = getCachedCanvasBoundingRect(canvas);
     pointer.lastClientX = e.clientX;
     pointer.lastClientY = e.clientY;

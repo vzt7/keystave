@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import {
@@ -528,4 +530,28 @@ test("Inspector lists all attached pivot branches as individual chips alongside 
     wb.currentLang = prevLang;
     hudStore.getState().setLang(prevLang);
   }
+});
+
+test("Floating inspector rests semi-transparent when open and reveals full opacity on hover", () => {
+  const candidates = [
+    resolve(process.cwd(), "src/styles/node-detail.css"),
+    resolve(process.cwd(), "apps/desktop/src/styles/node-detail.css"),
+  ];
+  const cssPath = candidates.find((p) => existsSync(p))!;
+  const nodeDetailCss = readFileSync(cssPath, "utf8");
+  expect(nodeDetailCss).not.toMatch(/border-left\s*:/i);
+  expect(nodeDetailCss).not.toMatch(/gradient\(/i);
+
+  const openMatch = /\.ks-nd-inspector\[data-open="true"\]\s*\{([^}]+)\}/.exec(nodeDetailCss);
+  expect(openMatch).not.toBeNull();
+  const restOpacityMatch = /opacity:\s*([0-9.]+)\s*;/.exec(openMatch![1]);
+  expect(restOpacityMatch).not.toBeNull();
+  const restOpacity = Number(restOpacityMatch![1]);
+  expect(restOpacity).toBeGreaterThanOrEqual(0.4);
+  expect(restOpacity).toBeLessThan(0.9);
+
+  const hoverMatch =
+    /\.ks-nd-inspector\[data-open="true"\]:hover[\s\S]*?\{([^}]+)\}/.exec(nodeDetailCss);
+  expect(hoverMatch).not.toBeNull();
+  expect(hoverMatch![1]).toMatch(/opacity:\s*1\s*;/);
 });

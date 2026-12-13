@@ -19,7 +19,15 @@ import {
 } from "../pluginSystem.ts";
 import type { NodeSpatialLayout, SceneEdge, WorkbenchSnapshot } from "../types.ts";
 import { NODE_CLASS_COLORS } from "../workbench/canvas/drawPrimitives.ts";
+import {
+  nodeDetailStore,
+  notifyCanvasNodePointerHover,
+  resetNodeDetailStore,
+} from "../workbench/canvas/detailCard/nodeDetailStore.ts";
 import { setHeadlessTestSnapshot } from "../workbench/canvas/headlessSnapshot.ts";
+import { wireCanvasPointerRelease } from "../workbench/canvas/interaction/pointerDrag.ts";
+import { wireCanvasMouseMove } from "../workbench/canvas/interaction/pointerHover.ts";
+import { CanvasPointerState } from "../workbench/canvas/interaction/pointerState.ts";
 import { syncCanvasSelectionState } from "../workbench/canvas/selection.ts";
 import { revealOnCanvas } from "../workbench/canvasView/reveal.ts";
 import {
@@ -1501,6 +1509,150 @@ test("ext.board-view supports triage/maturity lanes, filters, search, sort, dens
     assert.ok(hostEl.querySelector('[data-board-action="cycle-sort"]')?.textContent);
   } finally {
     handle.dispose();
+    win.close();
+  }
+});
+
+test("Causal Board hover highlights clear reliably on every exit path without built-in canvas clobbering (PIT-53)", async () => {
+  const win = new Window({ width: 1280, height: 720 });
+  const doc = win.document as unknown as Document;
+  const graphPane = doc.createElement("section") as unknown as HTMLElement;
+  graphPane.id = "ks-graph-pane";
+  const canvas = doc.createElement("canvas") as unknown as HTMLCanvasElement;
+  canvas.id = "bitemporal-graph-canvas";
+  const hostEl = doc.createElement("div") as unknown as HTMLElement;
+  hostEl.id = "ks-canvas-view-host";
+  setElementDimensions(hostEl, 1280, 720);
+  graphPane.append(canvas as unknown as HTMLElement, hostEl);
+  doc.body.appendChild(graphPane);
+
+  const prevPluginHost = wb.pluginHost;
+  const prevSnap = wb.SNAP;
+  const prevLang = wb.currentLang;
+  const prevScope = wb.canvasScope;
+  const prevHovered = wb.hoveredNodeId;
+  const prevSpotlight = wb.pluginSpotlightSet;
+  const origWin = (globalThis as any).window;
+  const origDoc = (globalThis as any).document;
+
+  try {
+    (globalThis as any).window = win;
+    (globalThis as any).document = doc;
+    resetNodeDetailStore();
+    setCanvasViewHostElementForTest(hostEl);
+    setHeadlessTestSnapshot(buildSampleBoardSnapshot() as any);
+    wb.currentLang = "zh";
+    wb.canvasScope = "project";
+
+    const pointer = new CanvasPointerState();
+    wireCanvasMouseMove(canvas, () => {}, pointer);
+    wireCanvasPointerRelease(canvas, () => {}, pointer);
+
+    const host = new KeystavePluginHost(createHostEnv());
+    wb.pluginHost = host;
+    host.registerBuiltinPlugins([
+      createRiskRadarExtensionPlugin(),
+      createBoardViewExtensionPlugin(),
+    ]);
+
+    assert.equal(activateCanvasView("ext.board-view", { persist: false, announce: false }), true);
+    const viewport = hostEl.querySelector(".ks-board-viewport") as HTMLElement;
+    const toolbar = hostEl.querySelector(".ks-board-toolbar") as HTMLElement;
+    setElementDimensions(viewport, 1280, 720);
+
+    const n1Card = viewport.querySelector('.ks-board-card[data-node-id="n1"]') as HTMLElement;
+    const f1Card = viewport.querySelector('.ks-board-card[data-node-id="f1"]') as HTMLElement;
+    const d1Card = viewport.querySelector('.ks-board-card[data-node-id="d1"]') as HTMLElement;
+    const f2Card = viewport.querySelector('.ks-board-card[data-node-id="f2"]') as HTMLElement;
+    const colEl = n1Card.closest(".ks-board-col") as HTMLElement;
+    const colScroll = n1Card.closest(".ks-board-col-scroll") as HTMLElement;
+
+    const assertCleared = async (label: string) => {
+      assert.equal(wb.hoveredNodeId, null, `${label}: wb.hoveredNodeId must be null`);
+      assert.equal(n1Card.getAttribute("data-hovered"), "false", `${label}: data-hovered cleared`);
+      for (const card of [n1Card, f1Card, d1Card, f2Card]) {
+        assert.equal(card.hasAttribute("data-causal-rel"), false, `${label}: data-causal-rel removed`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      assert.equal(nodeDetailStore.getState().peekNodeId, null, `${label}: hover peek cleared`);
+    };
+
+    const hoverN1 = () => {
+      n1Card.dispatchEvent(new (win as any).MouseEvent("mouseover", { bubbles: true }));
+      notifyCanvasNodePointerHover(
+        "n1",
+        "main",
+        { left: 40, top: 80, right: 240, bottom: 180, cx: 140, cy: 130 },
+        { immediate: true },
+      );
+      assert.equal(wb.hoveredNodeId, "n1");
+      assert.equal(n1Card.getAttribute("data-hovered"), "true");
+      assert.equal(n1Card.getAttribute("data-causal-rel"), "self");
+      assert.equal(f1Card.getAttribute("data-causal-rel"), "upstream");
+      assert.equal(d1Card.getAttribute("data-causal-rel"), "downstream");
+      assert.equal(f2Card.getAttribute("data-causal-rel"), "dim");
+      assert.equal(nodeDetailStore.getState().peekNodeId, "n1");
+    };
+
+    // 1. Built-in canvas global mousemove over board DOM must NOT clobber wb.hoveredNodeId or peek
+    hoverN1();
+    n1Card.dispatchEvent(
+      new (win as any).MouseEvent("mousemove", { bubbles: true, clientX: 140, clientY: 130 }),
+    );
+    assert.equal(wb.hoveredNodeId, "n1");
+    assert.equal(n1Card.getAttribute("data-hovered"), "true");
+    assert.equal(nodeDetailStore.getState().peekNodeId, "n1");
+
+    // 2. mouseout to non-card column element clears immediately
+    n1Card.dispatchEvent(
+      new (win as any).MouseEvent("mouseout", { bubbles: true, relatedTarget: colEl }),
+    );
+    await assertCleared("mouseout-to-column");
+
+    // 3. mouseenter on board toolbar clears immediately
+    hoverN1();
+    toolbar.dispatchEvent(new (win as any).MouseEvent("mouseenter", { bubbles: false }));
+    await assertCleared("toolbar-mouseenter");
+
+    // 4. scrolling a column clears hover immediately and resumes peek after suppression window
+    hoverN1();
+    colScroll.dispatchEvent(new (win as any).Event("scroll", { bubbles: false }));
+    await assertCleared("column-scroll");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(nodeDetailStore.getState().gestureSuppressed, false);
+
+    // 5. window blur clears hover immediately
+    hoverN1();
+    win.dispatchEvent(new (win as any).Event("blur"));
+    await assertCleared("window-blur");
+
+    // 6. pointerleave on viewport clears hover immediately
+    hoverN1();
+    viewport.dispatchEvent(new (win as any).MouseEvent("pointerleave", { bubbles: false }));
+    await assertCleared("viewport-pointerleave");
+
+    // 7. switching away clears hover safely via viewHost
+    hoverN1();
+    activateCanvasView("builtin", { persist: false, announce: false });
+    assert.equal(wb.hoveredNodeId, null);
+    assert.equal(nodeDetailStore.getState().peekNodeId, null);
+  } finally {
+    resetCanvasViewHostForTest();
+    resetNodeDetailStore();
+    setHeadlessTestSnapshot(null);
+    wb.pluginHost = prevPluginHost;
+    wb.SNAP = prevSnap;
+    wb.currentLang = prevLang;
+    wb.canvasScope = prevScope;
+    wb.hoveredNodeId = prevHovered;
+    wb.pluginSpotlightSet = prevSpotlight;
+    wb.selectedNodeIds.clear();
+    wb.pinnedDetailNodeIds.clear();
+    wb.focusedNodeId = null;
+    if (origWin === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = origWin;
+    if (origDoc === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = origDoc;
     win.close();
   }
 });

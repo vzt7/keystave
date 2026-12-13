@@ -777,6 +777,15 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     saveBoardViewPrefs(projectId, prefs);
   };
 
+  let activeHoveredNodeId: string | null = null;
+  const clearBoardHover = () => {
+    if (activeHoveredNodeId !== null || api.getState().hoveredNodeId !== null) {
+      activeHoveredNodeId = null;
+      api.hover(null);
+    }
+    api.hoverPeek?.(null);
+  };
+
   const ensureSliceProjection = (state: CanvasViewState): BoardSliceProjection => {
     const snap = api.getSnapshot();
     const activeMode =
@@ -1629,6 +1638,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
     scrollEl.addEventListener("scroll", () => {
       if (disposed || suppressColScroll || !domRecord.mounted) return;
+      clearBoardHover();
       api.suppressHoverPeek?.(180);
       const curId = domRecord.id;
       scrollTopByColId.set(curId, scrollEl.scrollTop);
@@ -2435,7 +2445,14 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   });
 
   // ── Viewport Delegated Interactions ──
+  toolbarEl.addEventListener("mouseenter", clearBoardHover);
+  jumpRailEl.addEventListener("mouseenter", clearBoardHover);
+  selectionBarEl.addEventListener("mouseenter", clearBoardHover);
+  rootEl.addEventListener("mouseleave", clearBoardHover);
+  rootEl.addEventListener("pointerleave", clearBoardHover);
+
   viewportEl.addEventListener("scroll", () => {
+    clearBoardHover();
     api.suppressHoverPeek?.(180);
     renderWindow();
   });
@@ -2581,6 +2598,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     isSpaceHeld = false;
     endPanSession();
     cleanupPointerDrag();
+    clearBoardHover();
   };
 
   const handledPointerEvents = new WeakSet<Event>();
@@ -2611,6 +2629,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         realDoc.body.classList.add("ks-board-dragging");
       }
       realWin?.getSelection?.()?.removeAllRanges?.();
+      clearBoardHover();
       api.suppressHoverPeek?.(0);
       createDragGhost(cand.dotColor, cand.cleanId, cand.snippet);
     }
@@ -2955,6 +2974,10 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   });
 
   viewportEl.addEventListener("mouseover", (ev) => {
+    if (activeDragCard !== null || panDragSession !== null) {
+      clearBoardHover();
+      return;
+    }
     const targetEl = ev.target as HTMLElement | null;
     const cardEl = targetEl?.closest?.(".ks-board-card") as HTMLElement | null;
     const parentCol = cardEl?.closest?.(".ks-board-col") as HTMLElement | null;
@@ -2963,11 +2986,14 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       parentCol?.getAttribute("data-selectable") !== "false" &&
       cardEl.getAttribute("data-selectable") !== "false"
     ) {
-      api.hover(cardEl.dataset.nodeId);
-      if (
-        typeof cardEl.getBoundingClientRect === "function" &&
-        !targetEl?.closest?.(".ks-board-card-actions")
-      ) {
+      const nextNodeId = cardEl.dataset.nodeId;
+      if (activeHoveredNodeId !== nextNodeId || api.getState().hoveredNodeId !== nextNodeId) {
+        activeHoveredNodeId = nextNodeId;
+        api.hover(nextNodeId);
+      }
+      if (targetEl?.closest?.(".ks-board-card-actions")) {
+        api.hoverPeek?.(null);
+      } else if (typeof cardEl.getBoundingClientRect === "function") {
         const cardRect = cardEl.getBoundingClientRect();
         const paneEl =
           (host.closest?.("#ks-graph-pane") as HTMLElement | null) ??
@@ -2975,7 +3001,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           null;
         const paneRect = paneEl?.getBoundingClientRect?.();
         if (cardRect.width > 0 && paneRect && paneRect.width > 0) {
-          api.hoverPeek?.(cardEl.dataset.nodeId, cardEl.dataset.branchId || "main", {
+          api.hoverPeek?.(nextNodeId, cardEl.dataset.branchId || "main", {
             left: cardRect.left - paneRect.left,
             top: cardRect.top - paneRect.top,
             right: cardRect.right - paneRect.left,
@@ -2986,19 +3012,25 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         }
       }
     } else {
-      if (api.getState().hoveredNodeId !== null) {
-        api.hover(null);
-      }
-      api.hoverPeek?.(null);
+      clearBoardHover();
     }
   });
 
-  viewportEl.addEventListener("mouseleave", () => {
-    if (api.getState().hoveredNodeId !== null) {
-      api.hover(null);
+  viewportEl.addEventListener("mouseout", (ev) => {
+    const related = (ev as MouseEvent).relatedTarget as
+      | (Node & { closest?: (sel: string) => Element | null })
+      | null;
+    if (
+      !related ||
+      (typeof viewportEl.contains === "function" && !viewportEl.contains(related)) ||
+      !related.closest?.(".ks-board-card")
+    ) {
+      clearBoardHover();
     }
-    api.hoverPeek?.(null);
   });
+
+  viewportEl.addEventListener("mouseleave", clearBoardHover);
+  viewportEl.addEventListener("pointerleave", clearBoardHover);
 
   viewportEl.addEventListener("keydown", (ev) => {
     const keyEv = ev as KeyboardEvent;
@@ -3166,6 +3198,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   const sub = api.onChange((event) => {
     if (disposed) return;
+    activeHoveredNodeId = event.state.hoveredNodeId;
     const nextProjectId = event.state.projectId ?? "";
     if (nextProjectId !== lastProjectId) {
       lastProjectId = nextProjectId;
@@ -3392,6 +3425,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         realWin.removeEventListener("pointercancel", onPointerCancel);
         realWin.removeEventListener("blur", onWindowBlur);
       }
+      clearBoardHover();
       sub.dispose();
       mountedColumns.clear();
       columnPool.length = 0;

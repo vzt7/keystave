@@ -513,6 +513,10 @@ function disposeMountedPluginView(): void {
   mountedLabel = "";
   mountedHandle = null;
   mountedStore = null;
+  if (wb.hoveredNodeId !== null) {
+    wb.hoveredNodeId = null;
+    wb.pluginHost?.emitNodeHover(null);
+  }
   notifyCanvasNodePointerLeave(true);
   activeResizeObserver = null;
   activeChangeListeners.clear();
@@ -584,13 +588,17 @@ function buildViewApiForPlugin(pluginId: string, store: DisposableStore): Canvas
     },
     hover: (nodeId) => {
       const cleanId = nodeId ? cleanNodeIdOf(nodeId) : null;
-      if (wb.hoveredNodeId === cleanId) return;
+      const changed = wb.hoveredNodeId !== cleanId;
       wb.hoveredNodeId = cleanId;
-      const node = cleanId
-        ? (wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId) ?? null)
-        : null;
-      wb.pluginHost?.emitNodeHover(node as NodeSpatialLayout | null);
-      notifyCanvasViewHostChange({ skipGraphHash: true });
+      if (changed) {
+        const node = cleanId
+          ? (wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId) ?? null)
+          : null;
+        wb.pluginHost?.emitNodeHover(node as NodeSpatialLayout | null);
+      }
+      if (changed || cleanId === null) {
+        notifyCanvasViewHostChange({ skipGraphHash: true });
+      }
     },
     openNode: async (nodeId) => {
       const cleanId = cleanNodeIdOf(nodeId);
@@ -919,6 +927,10 @@ export function activateCanvasView(
 
   disposeMountedPluginView();
   clearRenderedCanvasHitBoxes();
+  if (wb.hoveredNodeId !== null) {
+    wb.hoveredNodeId = null;
+    wb.pluginHost?.emitNodeHover(null);
+  }
   if (typeof document !== "undefined") {
     hideCanvasHoverTooltip();
   }

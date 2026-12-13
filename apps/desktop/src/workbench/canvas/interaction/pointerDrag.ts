@@ -7,6 +7,7 @@ import {
   notifyCanvasNodePointerLeave,
   releaseHoverPeekGestureSuppression,
 } from "../detailCard/nodeDetailStore.ts";
+import { wakeCanvasFrameLoop } from "../idleThrottle.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import { saveCanvasViewportStateToStorage } from "../viewport.ts";
 import {
@@ -202,6 +203,7 @@ export function wireCanvasPointerRelease(
   pointer: CanvasPointerState,
 ) {
   canvas.addEventListener("mouseleave", () => {
+    if (wb.activeCanvasViewId !== "builtin") return;
     pointer.isPointerOnCanvas = false;
     wb.hoveredCardTooltipKey = null;
     wb.hoveredEdgeBundleKey = null;
@@ -232,6 +234,16 @@ export function wireCanvasPointerRelease(
   });
 
   window.addEventListener("mouseup", () => {
+    const hasActiveBuiltinDrag = Boolean(
+      pointer.draggingSwimlane ||
+        pointer.draggingTerritory ||
+        pointer.draggingNode ||
+        pointer.isDragging ||
+        pointer.isOrbitDragging,
+    );
+    if (wb.activeCanvasViewId !== "builtin" && !hasActiveBuiltinDrag) {
+      return;
+    }
     if (pointer.draggingSwimlane) {
       if (pointer.draggingSwimlane.moved) {
         saveCustomNodePositionsToStorage();
@@ -268,17 +280,26 @@ export function wireCanvasPointerRelease(
 
   window.addEventListener("blur", () => {
     pointer.isPointerOnCanvas = false;
-    wb.hoveredCardTooltipKey = null;
-    wb.hoveredEdgeBundleKey = null;
-    hideCanvasHoverTooltip(canvas);
-    notifyCanvasNodePointerLeave(true);
-    releaseHoverPeekGestureSuppression();
     pointer.draggingSwimlane = null;
     wb.activelyDraggedSwimlaneKey = null;
     pointer.draggingTerritory = null;
     pointer.draggingNode = null;
     pointer.isDragging = false;
     pointer.isOrbitDragging = false;
+    if (wb.activeCanvasViewId !== "builtin") {
+      return;
+    }
+    const prevHoverNodeId = wb.hoveredNodeId;
+    wb.hoveredNodeId = null;
+    if (prevHoverNodeId !== null && wb.pluginHost) {
+      wb.pluginHost.emitNodeHover(null);
+    }
+    wb.hoveredCardTooltipKey = null;
+    wb.hoveredEdgeBundleKey = null;
+    hideCanvasHoverTooltip(canvas);
+    notifyCanvasNodePointerLeave(true);
+    releaseHoverPeekGestureSuppression();
     syncCanvasCursor();
+    wakeCanvasFrameLoop();
   });
 }

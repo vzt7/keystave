@@ -56,6 +56,7 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 | PIT-50 | HUD | Switching back to the 1-card tab in Create Project leaves a dark vertical stripe slicing through the card |
 | PIT-51 | HUD | Scrollbars float inward instead of hugging container edges |
 | PIT-52 | drawer | Right drawer flashes or restarts from `0px` on top stage tab switch |
+| PIT-53 | canvas | Hover highlight stays stuck on Causal Board items on leave |
 
 ## Build and HUD shell
 
@@ -233,6 +234,11 @@ Bugs that came back more than once, and the rules that keep them fixed. Each ent
 - **Rule**: Both canvas modes always paint their ground; `keystave-renderer` holds zero GPU resources (`no wgpu`) ([canvas-engine.md](../modules/canvas-engine.md), [system-and-host.md](../arch/system-and-host.md)).
 - **Why WebView canvas + headless Rust host**: Rust→WASM drops native SQLite WAL/FTS5, filesystem watching, OS tray, and `POST /api/mcp`; a native `wgpu` surface under a transparent WebView causes cross-OS compositing drift, frame-latency desync, and split hit-testing; pure Rust GUI loses CodeMirror 6 CJK/IME editing and CSS typography.
 - **Guard**: `workbench.test.ts` backdrop test; `m3_acceptance.rs` `m3_exit_gate_4_the_host_holds_no_gpu`.
+
+### [PIT-53] Hover highlight stays stuck on Causal Board items on leave
+- **Cause**: Global `window.mousemove` (`pointerHover.ts`) ran while `ext.board-view` was active, zeroing `wb.hoveredNodeId` out of band so exit handlers skipped `api.hover(null)` and left `data-hovered`/`data-causal-rel` stuck.
+- **Rule**: `pointerHover.ts`/`pointerDrag.ts` yield when `wb.activeCanvasViewId !== "builtin"`; `viewHost.ts` resets hover on switch and reconciles `hover(null)`; `boardViewPlugin.ts` clears on `mouseout`/`mouseleave`/`pointerleave`/toolbar/scroll/drag/`blur` ([canvas-engine.md](../modules/canvas-engine.md)).
+- **Guard**: `boardViewPlugin.test.ts` PIT-53 test.
 
 ## Performance
 

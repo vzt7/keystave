@@ -70,7 +70,7 @@ Local working plans under `docs/plans/` are gitignored and never committed; fini
    - Update every doc whose scope or contract you changed, in the same commit. Keep `docs/` converged across `arch/`, `standards/`, `modules/`, and `lessons/` (avoid duplicating code directory listings or protocol tables).
    - One fact lives in one place: elsewhere, link it. Docs state the current behavior; history belongs in git.
    - A recurring bug gets the next `PIT-NN` entry in [`docs/lessons/pitfalls.md`](docs/lessons/pitfalls.md) with its guard test; unguarded constraints and cross-platform watchpoints go in [`docs/lessons/watchlist.md`](docs/lessons/watchlist.md).
-   - `python3 scripts/check-docs.py` must pass: links and heading anchors, file paths (including `assets/`), identifiers written in backticks, router coverage, the lists the code defines (MCP tools, IPC commands, modes, themes; full lists only in their owner doc), and the size budget (40KB per doc, 800 characters per line). A rule about code that does not exist yet is marked "(planned)".
+   - `python3 scripts/check-docs.py` must pass: links and heading anchors, backticked file/directory paths (including `assets/`), `AGENTS.md` §2 router coverage, and the size budget (40KB per doc, 800 characters per line).
 2. **Commit when the gates pass**, without waiting to be asked: inspect `git status` and `git diff --stat`, stage only task-relevant sources, tests and docs (never temporary files, `docs/plans/`, or secrets), use Conventional Commits (`feat(<scope>):`, `fix(<scope>):`, `docs(<scope>):`, `refactor(<scope>):`), and split orthogonal changes into separate commits.
 
 ---

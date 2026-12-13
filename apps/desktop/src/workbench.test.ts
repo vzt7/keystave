@@ -12821,6 +12821,47 @@ test("sidebar entity items (.entity-chip) stay flat and frameless at rest with c
   assert.match(countMatch![1], /background:\s*transparent;/, "plain entity count drops nested box fill");
   assert.match(countMatch![1], /border:\s*1px solid transparent;/, "keeps border box for toned plugin counts");
 
+  const nameMatch = entityCss.match(/\.entity-chip-name\s*\{([^}]+)\}/);
+  assert.ok(nameMatch, "found .entity-chip-name rule");
+  assert.match(nameMatch![1], /overflow:\s*visible;/, "entity name wrapper lets avatar ring/scale breathe");
+  assert.doesNotMatch(nameMatch![1], /overflow:\s*hidden;/, "entity name wrapper must not clip avatar hover ring");
+
+  const labelMatch = entityCss.match(/\.entity-chip-label\s*\{([^}]+)\}/);
+  assert.ok(labelMatch, "found .entity-chip-label rule");
+  assert.match(labelMatch![1], /overflow:\s*hidden;/, "entity label retains overflow ellipsis clipping");
+  assert.match(labelMatch![1], /text-overflow:\s*ellipsis;/);
+
+  const avatarMatch = entityCss.match(/\.ks-entity-avatar\s*\{([^}]+)\}/);
+  assert.ok(avatarMatch, "found .ks-entity-avatar rule");
+  assert.match(avatarMatch![1], /background:\s*transparent;/, "entity avatar drops dark box background");
+  assert.match(
+    avatarMatch![1],
+    /box-shadow:\s*0 0 0 1px rgba\(250,\s*249,\s*245,\s*0\);/,
+    "entity avatar keeps transparent non-inset shadow at rest for PIT-07 interpolation",
+  );
+  assert.doesNotMatch(avatarMatch![1], /\binset\b/i, "entity avatar avoids inset shadow at rest");
+
+  assert.doesNotMatch(
+    entityCss,
+    /\.entity-chip:hover\s+\.ks-entity-avatar\b/,
+    "hovering entity row keeps avatar crisp without row-level scaling",
+  );
+
+  const triggerHoverMatch = entityCss.match(
+    /\.entity-chip\s+\.ks-entity-avatar-trigger:hover,\s*\.entity-chip\s+\.ks-entity-avatar-trigger:focus-visible\s*\{([^}]+)\}/,
+  );
+  assert.ok(triggerHoverMatch, "found .ks-entity-avatar-trigger hover/focus-visible rule");
+  assert.match(
+    triggerHoverMatch![1],
+    /box-shadow:\s*0 0 0 1px rgba\(250,\s*249,\s*245,\s*0\.28\);/,
+    "avatar trigger hover uses matching non-inset outer ring",
+  );
+  assert.doesNotMatch(triggerHoverMatch![1], /\binset\b/i, "avatar trigger hover ring is non-inset");
+
+  const avatarSvgMatch = entityCss.match(/\.ks-entity-avatar-svg\s*\{([^}]+)\}/);
+  assert.ok(avatarSvgMatch, "found .ks-entity-avatar-svg rule");
+  assert.match(avatarSvgMatch![1], /border-radius:\s*inherit;/, "avatar img inherits rounded corners during scale");
+
   assert.doesNotMatch(entityCss, /border-left\s*:/i, "no left-edge highlight bar on entity items");
 });
 

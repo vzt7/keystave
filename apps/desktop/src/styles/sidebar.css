@@ -1452,8 +1452,7 @@
     font-weight: 500;
     color: inherit;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
     white-space: nowrap;
   }
   .entity-chip.active .entity-chip-name {
@@ -1511,9 +1510,9 @@
     height: 20px;
     padding: 0;
     border-radius: 5px;
-    background: #141419;
+    background: transparent;
     border: none;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 1px rgba(250, 249, 245, 0);
     flex-shrink: 0;
     overflow: hidden;
     transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.14s ease;
@@ -1533,24 +1532,21 @@
     height: 13px;
     border-radius: 3px;
   }
-  .entity-chip:hover .ks-entity-avatar,
-  .entity-chip.active .ks-entity-avatar {
-    transform: scale(1.06);
-  }
   .ks-entity-avatar-trigger {
     cursor: pointer;
     appearance: none;
   }
   .entity-chip .ks-entity-avatar-trigger:hover,
   .entity-chip .ks-entity-avatar-trigger:focus-visible {
-    box-shadow: 0 0 0 1px rgba(250, 249, 245, 0.24);
-    transform: scale(1.08);
+    box-shadow: 0 0 0 1px rgba(250, 249, 245, 0.28);
+    transform: scale(1.06);
     outline: none;
   }
   .ks-entity-avatar-svg {
     display: block;
     width: 100%;
     height: 100%;
+    border-radius: inherit;
     object-fit: cover;
   }
   .entity-chip-sub {

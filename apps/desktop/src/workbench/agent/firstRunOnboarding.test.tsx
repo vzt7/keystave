@@ -861,7 +861,7 @@ test("all 15 agent brand logos render valid SVG geometry without Cherry Studio o
   expect(new Set(svgDefIds).size).toBe(svgDefIds.length);
 });
 
-test("Step 3 ready hero renders full-width causal topology canvas with genuinely configured & live MCP clients", async () => {
+test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuinely configured & live MCP clients", async () => {
   expect(matchLiveMcpAgentToClientId("mcp:cursor")).toBe("cursor");
   expect(matchLiveMcpAgentToClientId("Claude Code")).toBe("claude_code");
   expect(matchLiveMcpAgentToClientId("antigravity")).toBe("antigravity");
@@ -958,24 +958,18 @@ test("Step 3 ready hero renders full-width causal topology canvas with genuinely
   await vi.waitFor(() => {
     expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
     const heroNow = document.querySelector<HTMLElement>(
-      '.ks-onb-ready-hero[data-ready-hero="causal-topology-canvas"]',
+      '.ks-onb-ready-hero[data-ready-hero="twin-squircle-pairing"]',
     );
     expect(heroNow?.querySelectorAll("[data-ready-target]").length).toBe(2);
   });
 
   const hero = document.querySelector<HTMLElement>(
-    '.ks-onb-ready-hero[data-ready-hero="causal-topology-canvas"]',
+    '.ks-onb-ready-hero[data-ready-hero="twin-squircle-pairing"]',
   )!;
   expect((hero.textContent ?? "").trim()).toBe("");
+  expect(hero.querySelectorAll(".ks-onb-ready-aura radialGradient[id]").length).toBe(1);
   expect(hero.querySelectorAll(".ks-onb-ready-brand-tile svg").length).toBe(1);
-  expect(hero.querySelectorAll(".ks-onb-ready-grid pattern[id]").length).toBe(1);
-  const branches = [...hero.querySelectorAll<SVGPathElement>(".ks-onb-ready-branch")];
-  expect(branches.length).toBe(2);
-  for (const branch of branches) {
-    expect(branch.getAttribute("stroke-dasharray")).toBeNull();
-    expect(branch.getAttribute("stroke")).toContain("52, 211, 153");
-  }
-  expect(hero.querySelectorAll(".ks-onb-ready-pulse").length).toBe(2);
+  expect(hero.querySelectorAll(".ks-onb-ready-link svg path").length).toBe(2);
   const targets = [...hero.querySelectorAll<HTMLElement>("[data-ready-target]")].map((el) =>
     el.getAttribute("data-ready-target"),
   );

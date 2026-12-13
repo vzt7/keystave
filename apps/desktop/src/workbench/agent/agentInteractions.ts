@@ -171,6 +171,17 @@ export function initAgentPanelInteractions() {
     });
     // Focus opens the box to about three lines; blur folds an empty box back to one line.
     input.addEventListener("focus", () => autosizeAgentComposer(input, true));
+    if (typeof ResizeObserver !== "undefined") {
+      let lastComposerWidth = input.clientWidth;
+      const composerRo = new ResizeObserver(() => {
+        const nextWidth = input.clientWidth;
+        if (nextWidth > 0 && nextWidth !== lastComposerWidth) {
+          lastComposerWidth = nextWidth;
+          autosizeAgentComposer(input);
+        }
+      });
+      composerRo.observe(input);
+    }
   }
   // Pressing a composer button (`/`, `@`, intent hint, model pill, send, popover rows) must not
   // blur the input: the blur would fold the box mid-click, shift the button out from under the

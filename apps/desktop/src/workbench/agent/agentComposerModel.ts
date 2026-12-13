@@ -22,6 +22,53 @@ export function composerTargetHeight(contentPx: number, expanded: boolean): numb
   return Math.min(COMPOSER_MAX_PX, Math.max(floor, content));
 }
 
+/**
+ * Resolves the effective text height from the offscreen mirror and live textarea overflow.
+ * When shrinking, `scrollHeight === clientHeight`, so `realOverflow` stays 0 and smooth
+ * collapse is preserved; when live content genuinely overflows, `realOverflow` prevents clipping.
+ */
+export function resolveComposerContentHeight(
+  measuredPx: number,
+  scrollHeightPx = 0,
+  clientHeightPx = 0,
+): number {
+  const measured = Number.isFinite(measuredPx) && measuredPx > 0 ? measuredPx : 0;
+  const realOverflow =
+    Number.isFinite(scrollHeightPx) &&
+    Number.isFinite(clientHeightPx) &&
+    scrollHeightPx > clientHeightPx
+      ? scrollHeightPx
+      : 0;
+  return Math.max(measured, realOverflow);
+}
+
+/**
+ * Whether `#agent-composer-input` needs `overflow-y: auto` for `contentPx` and `targetPx`
+ * (capped at `COMPOSER_MAX_PX` or genuinely overflowing its rendered box).
+ */
+export function composerShouldScroll(
+  contentPx: number,
+  targetPx: number,
+  scrollHeightPx = 0,
+  clientHeightPx = 0,
+): boolean {
+  if (Number.isFinite(targetPx) && targetPx >= COMPOSER_MAX_PX) {
+    return true;
+  }
+  if (Number.isFinite(contentPx) && Number.isFinite(targetPx) && Math.ceil(contentPx) > targetPx) {
+    return true;
+  }
+  if (
+    Number.isFinite(scrollHeightPx) &&
+    Number.isFinite(clientHeightPx) &&
+    Number.isFinite(targetPx) &&
+    scrollHeightPx > Math.max(targetPx, clientHeightPx) + 1
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export interface PopoverScrollTargetInput {
   scrollTop: number;
   clientHeight: number;

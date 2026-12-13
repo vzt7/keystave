@@ -6,8 +6,10 @@ import {
   COMPOSER_MIN_PX,
   classifyAgentQuickFocusKey,
   composerShouldExpand,
+  composerShouldScroll,
   composerTargetHeight,
   computePopoverScrollTop,
+  resolveComposerContentHeight,
 } from "./agentComposerModel.ts";
 
 test("the composer opens up to about three lines on focus and folds back to one on blur", () => {
@@ -21,6 +23,49 @@ test("longer text grows the composer either way, up to the cap", () => {
   assert.equal(composerTargetHeight(90, true), 90);
   assert.equal(composerTargetHeight(900, true), COMPOSER_MAX_PX);
   assert.equal(composerTargetHeight(Number.NaN, false), COMPOSER_MIN_PX);
+});
+
+test("resolveComposerContentHeight preserves shrinking collapse while catching live overflow", () => {
+  assert.equal(resolveComposerContentHeight(120, 120, 120), 120);
+  assert.equal(
+    resolveComposerContentHeight(48, 120, 120),
+    48,
+    "shrinking from a taller box where scrollHeight === clientHeight keeps mirror height",
+  );
+  assert.equal(
+    resolveComposerContentHeight(144, 192, 144),
+    192,
+    "if live text overflows the mirror estimate, live scrollHeight prevents clipping",
+  );
+  assert.equal(resolveComposerContentHeight(Number.NaN, 0, 0), 0);
+  assert.equal(resolveComposerContentHeight(-10, Number.NaN, 64), 0);
+});
+
+test("composerShouldScroll enables vertical scrolling at the cap or whenever content overflows", () => {
+  assert.equal(composerShouldScroll(64, 64, 64, 64), false);
+  assert.equal(
+    composerShouldScroll(96, 96, 96, 64),
+    false,
+    "mid-transition growth to target 96 while box is still 64px does not flash scrollbars",
+  );
+  assert.equal(
+    composerShouldScroll(24, 64, 64, 120),
+    false,
+    "mid-transition collapse back to 64px does not flash scrollbars",
+  );
+  assert.equal(composerShouldScroll(168, COMPOSER_MAX_PX, 168, 168), true);
+  assert.equal(composerShouldScroll(240, COMPOSER_MAX_PX, 240, 168), true);
+  assert.equal(composerShouldScroll(145, 144, 144, 144), true);
+  assert.equal(
+    composerShouldScroll(120, 120, 144, 120),
+    true,
+    "genuine scrollHeight overflow past target/clientHeight unlocks scrolling",
+  );
+  assert.equal(
+    composerShouldScroll(120, 120, 121, 120),
+    false,
+    "1px sub-pixel rounding slack does not trigger premature scrollbars",
+  );
 });
 
 test("a draft keeps the composer open after blur; an empty or blank box folds", () => {

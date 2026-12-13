@@ -1,5 +1,10 @@
 // Agent composer: input, slash/mention popovers and prompt submission.
-import { COMPOSER_MAX_PX, composerShouldExpand, composerTargetHeight } from "./agentComposerModel.ts";
+import {
+  composerShouldExpand,
+  composerShouldScroll,
+  composerTargetHeight,
+  resolveComposerContentHeight,
+} from "./agentComposerModel.ts";
 import { renderEntityAvatarHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
@@ -56,6 +61,7 @@ let composerMirror: HTMLTextAreaElement | null = null;
  * the visible textarea never collapses to `auto` mid-transition (it can then animate both ways).
  */
 function measureComposerContent(input: HTMLTextAreaElement): number {
+  if (input.clientWidth <= 0) return 0;
   if (!composerMirror) {
     composerMirror = document.createElement("textarea");
     composerMirror.setAttribute("aria-hidden", "true");
@@ -67,21 +73,44 @@ function measureComposerContent(input: HTMLTextAreaElement): number {
       visibility: "hidden",
       height: "0",
       minHeight: "0",
+      maxHeight: "none",
+      border: "none",
+      margin: "0",
       overflow: "hidden",
       pointerEvents: "none",
+      resize: "none",
     });
+  }
+  if (!composerMirror.isConnected) {
     document.body.appendChild(composerMirror);
   }
   const cs = getComputedStyle(input);
+  // Copy explicit font longhands because CSSOM returns `cs.font === ""` whenever a non-normal
+  // Fonts L3 sub-property (such as `font-variant-numeric: tabular-nums`) is inherited.
   Object.assign(composerMirror.style, {
     width: `${input.clientWidth}px`,
     boxSizing: cs.boxSizing,
-    padding: cs.padding,
-    font: cs.font,
+    paddingTop: cs.paddingTop,
+    paddingRight: cs.paddingRight,
+    paddingBottom: cs.paddingBottom,
+    paddingLeft: cs.paddingLeft,
+    border: "none",
+    fontFamily: cs.fontFamily,
+    fontSize: cs.fontSize,
+    fontWeight: cs.fontWeight,
+    fontStyle: cs.fontStyle,
+    fontStretch: cs.fontStretch,
+    fontVariantNumeric: cs.fontVariantNumeric,
+    fontOpticalSizing: cs.fontOpticalSizing,
+    fontKerning: cs.fontKerning,
     lineHeight: cs.lineHeight,
     letterSpacing: cs.letterSpacing,
+    tabSize: cs.tabSize,
+    textIndent: cs.textIndent,
+    textTransform: cs.textTransform,
     whiteSpace: cs.whiteSpace,
     wordBreak: cs.wordBreak,
+    overflowWrap: cs.overflowWrap,
   });
   composerMirror.value = input.value || " ";
   return composerMirror.scrollHeight;
@@ -97,7 +126,12 @@ export function autosizeAgentComposer(
   focused: boolean = document.activeElement === input,
 ) {
   const expanded = composerShouldExpand(focused, input.value);
-  const target = composerTargetHeight(measureComposerContent(input), expanded);
+  const contentPx = resolveComposerContentHeight(
+    measureComposerContent(input),
+    input.scrollHeight,
+    input.clientHeight,
+  );
+  const target = composerTargetHeight(contentPx, expanded);
   // Until the first resize the height is `auto`, and `auto` → px does not transition: pin the
   // rendered height and flush it, so the first focus animates like every later one.
   if (!input.style.height && input.offsetHeight > 0) {
@@ -105,7 +139,14 @@ export function autosizeAgentComposer(
     void input.offsetHeight;
   }
   if (input.style.height !== `${target}px`) input.style.height = `${target}px`;
-  input.style.overflowY = target >= COMPOSER_MAX_PX ? "auto" : "hidden";
+  input.style.overflowY = composerShouldScroll(
+    contentPx,
+    target,
+    input.scrollHeight,
+    input.clientHeight,
+  )
+    ? "auto"
+    : "hidden";
   input.closest(".ap-composer-box")?.setAttribute("data-expanded", expanded ? "true" : "false");
 }
 
@@ -272,6 +313,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
       input.value = before + input.value.slice(caret);
       input.focus();
       input.setSelectionRange(before.length, before.length);
+      autosizeAgentComposer(input, true);
     }
     closeAgentPopover();
     renderAgentContextBar(true);

@@ -9282,9 +9282,19 @@ test("composer: no default ask label, and focus opens the box with an animated h
   assert.doesNotMatch(renderSrc, /agent\.hintAsk/);
   assert.match(WORKBENCH_CSS, /\.ap-intent-hint:not\(:empty\)/, "an empty hint stays hidden");
   assert.match(WORKBENCH_CSS, /#agent-composer-input \{[^}]*max-height: 168px;[^}]*transition: height/);
+  const composerSrc = readFileSync(new URL("./workbench/agent/agentComposer.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(
+    composerSrc,
+    /font:\s*cs\.font/,
+    "mirror must not copy cs.font shorthand which is empty under tabular-nums in WebKit",
+  );
+  assert.match(composerSrc, /fontSize:\s*cs\.fontSize/);
+  assert.match(composerSrc, /fontFamily:\s*cs\.fontFamily/);
+  assert.match(composerSrc, /border:\s*"none"/);
   const wiring = readFileSync(new URL("./workbench/agent/agentInteractions.ts", import.meta.url), "utf8");
   assert.match(wiring, /addEventListener\("focus", \(\) => autosizeAgentComposer\(input, true\)\)/);
   assert.match(wiring, /addEventListener\("blur", \(ev\) => \{[^}]*autosizeAgentComposer\(input, /, "blur re-fits the box");
+  assert.match(wiring, /new ResizeObserver\([\s\S]*?composerRo\.observe\(input\)/);
 });
 
 test("composer: pressing its buttons keeps the input focused, and a refocused input keeps its popover", () => {

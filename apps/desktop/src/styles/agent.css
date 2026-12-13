@@ -168,63 +168,6 @@
   .ap-tool-btn.ap-follow-canvas.active {
     color: #10b981;
   }
-  .ap-follow-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 5px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: var(--font-sans);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    line-height: 1;
-    cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-  }
-  .ap-follow-toggle:hover {
-    color: var(--foreground);
-    background: var(--bg-hover);
-    border-color: var(--border-hairline);
-  }
-  .ap-follow-toggle.active {
-    color: var(--secondary-foreground);
-    background: transparent;
-    border-color: transparent;
-  }
-  .ap-follow-toggle.active:hover {
-    color: var(--foreground);
-    background: var(--bg-hover);
-    border-color: var(--border-hairline);
-  }
-  .ap-follow-toggle .ap-activity-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-    transition: background 0.14s ease;
-  }
-  .ap-follow-toggle.active .ap-activity-dot {
-    background: #10b981;
-  }
-  .ap-follow-toggle > svg,
-  .ap-follow-toggle [data-slot="icon"] > svg {
-    width: 12px;
-    height: 12px;
-    color: var(--text-muted);
-    flex-shrink: 0;
-    transition: color 0.14s ease;
-  }
-  .ap-follow-toggle.active > svg,
-  .ap-follow-toggle.active [data-slot="icon"] > svg {
-    color: #10b981;
-  }
   /* A sent question keeps the context it was asked with, quiet and read-only, above its bubble. */
   .ap-user-ctx {
     display: flex;
@@ -1091,6 +1034,8 @@
     gap: 8px 10px;
     min-width: 0;
     flex-wrap: wrap;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-hairline);
   }
   .ap-activity-title-group {
     display: inline-flex;
@@ -1119,123 +1064,12 @@
     gap: 4px;
     flex-shrink: 0;
   }
-  .ap-activity-mcp-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 5px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: var(--font-sans);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-  }
-  .ap-activity-mcp-link:hover {
-    background: var(--bg-hover);
-    border-color: var(--border-hairline);
-    color: var(--foreground);
-  }
-  .ap-activity-mcp-link.is-live {
-    color: var(--secondary-foreground);
-  }
-  .ap-activity-onboard-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px 12px;
-    flex-wrap: wrap;
-    padding: 0 0 10px;
-    border: none;
-    border-bottom: 1px solid var(--border-hairline);
-    border-radius: 0;
-    background: transparent;
-    font-size: var(--fs-xs);
-    color: var(--text-muted);
-  }
-  .ap-activity-onboard-bar:empty {
-    display: none;
-  }
-  .ap-activity-live-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-  }
-  .ap-activity-live-dot.is-live {
-    background: #10b981;
-    animation: apConvPulse 1.8s ease-in-out infinite;
-  }
-  .ap-activity-meta-pills {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    min-width: 0;
-  }
-  .ap-activity-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 22px;
-    padding: 0 2px;
-    border-radius: 5px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: var(--font-sans);
-    font-size: var(--fs-xs);
-    line-height: 1;
-    white-space: nowrap;
-  }
-  .ap-activity-pill.is-clickable {
-    padding: 0 6px;
-    margin-left: -6px;
-    cursor: pointer;
-    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
-  }
-  .ap-activity-pill.is-clickable:hover {
-    background: var(--bg-hover);
-    border-color: var(--border-hairline);
-    color: var(--foreground);
-  }
-  .ap-activity-pill-dot {
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: var(--text-muted);
-    flex-shrink: 0;
-  }
-  .ap-activity-pill[data-pill-tone="emerald"] .ap-activity-pill-dot {
-    background: #10b981;
-  }
-  .ap-activity-pill[data-pill-tone="amber"] .ap-activity-pill-dot {
-    background: #f59e0b;
-  }
-  .ap-activity-pill[data-pill-tone="source"] .ap-activity-pill-dot {
-    background: #818cf8;
-  }
-  .ap-activity-onboard-btns {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-    flex-shrink: 0;
-  }
   .ap-activity-onboard-btn {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     height: 24px;
-    padding: 0 7px;
-    margin-right: -7px;
+    padding: 0 8px;
     border-radius: 5px;
     border: 1px solid transparent;
     background: transparent;
@@ -1243,6 +1077,7 @@
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
     font-weight: 500;
+    line-height: 1;
     white-space: nowrap;
     cursor: pointer;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -2920,8 +2755,7 @@
     #agent-conversations-btn[data-bg-busy="true"]::after,
     #agent-conversations-btn[data-bg-confirm="true"]::after,
     #agent-conversation-menu .ap-conv-item.is-busy .ap-conv-dot,
-    #agent-conversation-menu .ap-conv-item.is-confirm .ap-conv-dot,
-    .ap-activity-live-dot.is-live {
+    #agent-conversation-menu .ap-conv-item.is-confirm .ap-conv-dot {
       animation: none;
     }
   }

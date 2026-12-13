@@ -14079,8 +14079,18 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
   );
   assert.match(
     activityCssSlice,
-    /\.ap-activity-onboard-bar\s*\{[^}]*background:\s*transparent;/,
-    "Activity onboard bar stays flat without a boxed banner background",
+    /\.ap-activity-head\s*\{[^}]*border-bottom:\s*1px\s+solid\s+var\(--border-hairline\);/,
+    "Activity header uses a single hairline bottom divider without a boxed strip",
+  );
+  assert.doesNotMatch(
+    activityCssSlice,
+    /\.ap-activity-mcp-link\b|\.ap-activity-pill\b|\.ap-activity-onboard-bar\b/,
+    "Activity CSS omits removed MCP status and metadata pill bars",
+  );
+  assert.doesNotMatch(
+    agentCss,
+    /\.ap-follow-toggle\b/,
+    "Agent CSS removes the deprecated Activity auto-follow toggle styles",
   );
   assert.doesNotMatch(
     activityCssSlice,
@@ -14102,9 +14112,6 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
     "agent.activityShowAll",
     "agent.activityDiff",
     "agent.activityMcpSettings",
-    "agent.activityMcpWaiting",
-    "agent.activityMcpConfigureTip",
-    "agent.activityUnextractedCount",
     "agent.activityGoChat",
     "agent.activityCopied",
     "agent.activityClear",

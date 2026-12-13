@@ -9,7 +9,6 @@ import {
   filterActivityMutations,
   formatActivityTimestamp,
   resolveActivityDocTier,
-  resolveMcpPermissionBadge,
   summarizeActivityCounts,
   type AgentActivityFilter,
 } from "../agent/agentActivityModel.ts";
@@ -27,10 +26,8 @@ import {
 import {
   clearAgentActivityMutations,
   discussAgentActivityMutation,
-  toggleAgentAutoFollow,
   undoAgentActivityMutation,
 } from "../agent/agentFeedActions.ts";
-import { resolveProjectOnboardingState } from "../agent/agentOnboardingModel.ts";
 import {
   copyExternalMcpOnboardPrompt,
   focusNodeFromAgent,
@@ -134,12 +131,6 @@ export function AgentActivityAndMenuIsland({
   }, [targetModelSwitcher, modelSwitcherOpen]);
 
   // Activity subview derivations
-  const onboard = snap ? resolveProjectOnboardingState(snap) : null;
-  const mcpCalls = snap?.system_tray?.mcp_call_count ?? 0;
-  const mcpAgent = snap?.system_tray?.last_mcp_agent?.replace(/^mcp:/, "") ?? "";
-  const isMcpConnected = Boolean(mcpCalls > 0 && mcpAgent);
-  const mcpPermBadge = resolveMcpPermissionBadge(snap?.mcp_permission, lang);
-
   const recentMuts = snap?.overview?.recent_mutations ?? [];
   const counts = summarizeActivityCounts(recentMuts);
   const effectiveFilter: AgentActivityFilter = recentMuts.length === 0 ? "all" : activityFilter;
@@ -165,100 +156,27 @@ export function AgentActivityAndMenuIsland({
                   {counts.total > 0 ? (
                     <span className="ap-activity-count">{counts.total}</span>
                   ) : null}
-                  {snap ? (
+                </div>
+                {snap ? (
+                  <div className="ap-activity-head-controls">
                     <button
                       type="button"
-                      className={`ap-activity-mcp-link${isMcpConnected ? " is-live" : ""}`}
-                      data-act-open-mcp="true"
-                      aria-label={t("agent.activityMcpSettings")}
-                      data-ks-tooltip={t("agent.activityMcpConfigureTip")}
+                      className={`ap-activity-onboard-btn${copiedOnboard ? " is-copied" : ""}`}
+                      data-act-copy-onboard="true"
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        openSettingsModalAtTab("mcp");
+                        void copyExternalMcpOnboardPrompt();
+                        setCopiedOnboard(true);
+                        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+                        copiedTimerRef.current = setTimeout(() => setCopiedOnboard(false), 1600);
                       }}
                     >
-                      <span
-                        className={`ap-activity-live-dot${isMcpConnected ? " is-live" : ""}`}
-                        aria-hidden="true"
-                      />
+                      <Icon name={copiedOnboard ? "check" : "sparkles"} />
                       <span>
-                        {isMcpConnected
-                          ? tf("agent.launchpadMcpConnected", { agent: mcpAgent, n: mcpCalls })
-                          : t("agent.activityMcpWaiting")}
+                        {t(copiedOnboard ? "agent.activityCopied" : "agent.copyOnboardPrompt")}
                       </span>
                     </button>
-                  ) : null}
-                </div>
-                <div className="ap-activity-head-controls">
-                  <button
-                    type="button"
-                    className={`ap-follow-toggle${wb.autoFollowExternalAgent ? " active" : ""}`}
-                    id="agent-activity-follow-btn"
-                    aria-pressed={wb.autoFollowExternalAgent ? "true" : "false"}
-                    data-ks-tooltip={t("settings.followDesc")}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      toggleAgentAutoFollow();
-                    }}
-                  >
-                    <span className="ap-activity-dot" aria-hidden="true" />
-                    <Icon name="target" />
-                    <span>
-                      {t(wb.autoFollowExternalAgent ? "agent.followOn" : "agent.followOff")}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="ap-activity-onboard-bar" id="agent-activity-onboard-bar">
-                {snap ? (
-                  <>
-                    <div className="ap-activity-meta-pills">
-                      {mcpPermBadge ? (
-                        <button
-                          type="button"
-                          className="ap-activity-pill is-clickable"
-                          data-pill-tone={mcpPermBadge.tone}
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            openSettingsModalAtTab("mcp");
-                          }}
-                        >
-                          <span className="ap-activity-pill-dot" aria-hidden="true" />
-                          <span>{mcpPermBadge.label}</span>
-                        </button>
-                      ) : null}
-                      {onboard && onboard.unextractedSources > 0 ? (
-                        <span className="ap-activity-pill" data-pill-tone="source">
-                          <span className="ap-activity-pill-dot" aria-hidden="true" />
-                          <span>
-                            {tf("agent.activityUnextractedCount", {
-                              n: onboard.unextractedSources,
-                            })}
-                          </span>
-                        </span>
-                      ) : null}
-                    </div>
-                    <span className="ap-activity-onboard-btns">
-                      <button
-                        type="button"
-                        className={`ap-activity-onboard-btn${copiedOnboard ? " is-copied" : ""}`}
-                        data-act-copy-onboard="true"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          void copyExternalMcpOnboardPrompt();
-                          setCopiedOnboard(true);
-                          if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-                          copiedTimerRef.current = setTimeout(() => setCopiedOnboard(false), 1600);
-                        }}
-                      >
-                        <Icon name={copiedOnboard ? "check" : "sparkles"} />
-                        <span>
-                          {t(copiedOnboard ? "agent.activityCopied" : "agent.copyOnboardPrompt")}
-                        </span>
-                      </button>
-                    </span>
-                  </>
+                  </div>
                 ) : null}
               </div>
 

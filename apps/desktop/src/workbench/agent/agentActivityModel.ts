@@ -108,29 +108,3 @@ export function extractActivityFocusNodeId(summary: string): string {
   const match = (summary || "").match(/#([a-z0-9_-]+)/i);
   return match ? match[1] : "";
 }
-
-/** Formats `[mcp] permission` as a compact status pill tone and localized label. */
-export function resolveMcpPermissionBadge(
-  permission: string | null | undefined,
-  lang: "zh" | "en",
-): { tone: "emerald" | "amber" | "muted"; label: string } | null {
-  switch ((permission || "").trim()) {
-    case "read_only":
-      return {
-        tone: "muted",
-        label: lang === "zh" ? "MCP 只读" : "MCP read-only",
-      };
-    case "confirm_writes":
-      return {
-        tone: "amber",
-        label: lang === "zh" ? "MCP 写入需确认" : "MCP confirm writes",
-      };
-    case "allow_writes":
-      return {
-        tone: "emerald",
-        label: lang === "zh" ? "MCP 允许写入" : "MCP writes on",
-      };
-    default:
-      return null;
-  }
-}

@@ -27,7 +27,6 @@ import {
 } from "../editor/citationModel.ts";
 import { setSaveStatus } from "../editor/editorCore.ts";
 import { isByokReady } from "../settings/byokModel.ts";
-import { bumpTraySettingsRevision } from "../tray/traySettingsStore.ts";
 import {
   bumpAgentFeed,
   ensureCanvasStageForAgentAction,
@@ -1121,10 +1120,6 @@ export async function executeSemanticWeaveToMarkdown(rawText: string) {
     const summaryLabel = newNodeId ? `${formatNodeHumanSummary(newNodeId, 14)} → ` : "";
     showToast(`${summaryLabel}${formatDocHumanTitle(filePath) || fileBaseName(filePath)}`, "WEAVE");
   }
-}
-
-export function syncFollowSettingSelect() {
-  bumpTraySettingsRevision();
 }
 
 export function detectExternalAgentMutationAndFollow() {

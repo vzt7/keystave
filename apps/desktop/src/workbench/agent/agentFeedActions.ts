@@ -33,7 +33,6 @@ import {
 import {
   answerAgentConfirmation,
   isActiveAgentSessionBusy,
-  renderAgentActivity,
   renderAgentChatFeed,
   renderAgentContextBar,
   syncAgentUnreadBadge,
@@ -55,7 +54,6 @@ import {
   runOnboardingExecuteConfirmed,
   runOnboardingScanPlan,
   setAgentSubView,
-  syncFollowSettingSelect,
 } from "./agentSkills.ts";
 import {
   type AgentActionChip,
@@ -483,12 +481,6 @@ async function executeAgentActionChip(
   }
 }
 
-export function toggleAgentAutoFollow(): void {
-  wb.autoFollowExternalAgent = !wb.autoFollowExternalAgent;
-  syncFollowSettingSelect();
-  renderAgentActivity(true);
-}
-
 export async function discussAgentActivityMutation(mutationId: string): Promise<void> {
   if (!wb.SNAP) return;
   const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === mutationId);
@@ -556,10 +548,6 @@ export async function onAgentActivityClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
   if (target.closest("[data-act-copy-onboard]")) {
     await copyExternalMcpOnboardPrompt();
-    return;
-  }
-  if (target.closest("#agent-activity-follow-btn")) {
-    toggleAgentAutoFollow();
     return;
   }
   if (target.closest("[data-act-clear]")) {

@@ -181,10 +181,10 @@ test("AgentActivityAndMenuIsland renders activity mutations, conversation search
 
   render(<AgentActivityAndMenuIsland />);
 
-  // 1. Activity console displays external MCP write, toggles auto-follow, and triggers undo confirm
+  // 1. Activity console displays external MCP write, promotes copy prompt into header without auto-follow, and triggers undo confirm
   expect(document.querySelectorAll("#agent-activity-list .ap-activity-item.is-external").length).toBe(1);
-  fireEvent.click(document.getElementById("agent-activity-follow-btn")!);
-  expect(wb.autoFollowExternalAgent).toBe(false);
+  expect(document.getElementById("agent-activity-follow-btn")).toBeNull();
+  expect(document.querySelector('.ap-activity-head [data-act-copy-onboard="true"]')).not.toBeNull();
   fireEvent.click(document.querySelector('[data-act-undo="mut-ext-1"]')!);
   expect(dialogStore.getState().actionConfirm.isOpen).toBe(true);
 
@@ -1054,12 +1054,13 @@ test("Activity tab filters sources, shows semantic ops & undone state, opens dif
 
   render(<AgentActivityAndMenuIsland />);
 
-  // 1. Header integrates MCP connection status, permission badge stays flat, & copy prompt gives feedback
-  const mcpLink = document.querySelector<HTMLButtonElement>('.ap-activity-head [data-act-open-mcp="true"]')!;
-  expect(mcpLink).not.toBeNull();
-  expect(mcpLink.textContent).toContain("已接入 claude-code");
-  expect(document.querySelector(".ap-activity-pill[data-pill-tone='amber']")?.textContent).toContain("MCP 写入需确认");
-  const copyBtn = document.querySelector<HTMLButtonElement>('[data-act-copy-onboard="true"]')!;
+  // 1. Header omits auto-follow, MCP status, and metadata pills, and keeps copy onboarding prompt in header with feedback
+  expect(document.getElementById("agent-activity-follow-btn")).toBeNull();
+  expect(document.getElementById("agent-activity-onboard-bar")).toBeNull();
+  expect(document.querySelector('[data-act-open-mcp="true"]')).toBeNull();
+  expect(document.querySelector(".ap-activity-pill")).toBeNull();
+  const copyBtn = document.querySelector<HTMLButtonElement>('.ap-activity-head [data-act-copy-onboard="true"]')!;
+  expect(copyBtn).not.toBeNull();
   fireEvent.click(copyBtn);
   expect(copyBtn.classList.contains("is-copied")).toBe(true);
 
@@ -1119,7 +1120,6 @@ test("Activity tab filters sources, shows semantic ops & undone state, opens dif
   act(() => {
     hudStore.getState().setSnapshot(emptySnap);
   });
-  expect(document.querySelector('.ap-activity-head [data-act-open-mcp="true"]')?.textContent).toContain("MCP 未接入");
   expect(document.querySelector('[data-act-empty-mcp="true"]')).not.toBeNull();
   const goChatBtn = document.querySelector<HTMLButtonElement>('[data-act-empty-chat="true"]')!;
   fireEvent.click(goChatBtn);

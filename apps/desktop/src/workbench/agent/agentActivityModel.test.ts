@@ -7,7 +7,6 @@ import {
   filterActivityMutations,
   formatActivityTimestamp,
   resolveActivityDocTier,
-  resolveMcpPermissionBadge,
   summarizeActivityCounts,
   type ActivityMutationLike,
 } from "./agentActivityModel.ts";
@@ -127,22 +126,7 @@ test("summarizeActivityCounts and filterActivityMutations partition external vs 
   );
 });
 
-test("extractActivityFocusNodeId and resolveMcpPermissionBadge handle valid and missing inputs", () => {
+test("extractActivityFocusNodeId handles valid and missing inputs", () => {
   assert.equal(extractActivityFocusNodeId("Upsert #d-7 into cases/c1.md"), "d-7");
   assert.equal(extractActivityFocusNodeId("Edited sources/note.md"), "");
-
-  assert.deepEqual(resolveMcpPermissionBadge("read_only", "zh"), {
-    tone: "muted",
-    label: "MCP 只读",
-  });
-  assert.deepEqual(resolveMcpPermissionBadge("confirm_writes", "en"), {
-    tone: "amber",
-    label: "MCP confirm writes",
-  });
-  assert.deepEqual(resolveMcpPermissionBadge("allow_writes", "zh"), {
-    tone: "emerald",
-    label: "MCP 允许写入",
-  });
-  assert.equal(resolveMcpPermissionBadge("unknown", "en"), null);
-  assert.equal(resolveMcpPermissionBadge(undefined, "zh"), null);
 });

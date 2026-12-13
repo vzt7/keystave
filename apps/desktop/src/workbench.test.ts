@@ -13828,6 +13828,16 @@ test("Agent Activity subview hides composer, obeys Editorial Obsidian CSS rules,
   const activityCssSlice = agentCss.slice(activityStart, activityEnd);
   assert.doesNotMatch(activityCssSlice, /border-left\s*:/i, "Activity CSS uses zero left-border highlights");
   assert.doesNotMatch(activityCssSlice, /99px|999px/, "Activity CSS avoids stadium pills");
+  assert.match(
+    activityCssSlice,
+    /\.ap-activity-list\s*\{[^}]*gap:\s*0;/,
+    "Activity list has zero row gap so hover borders never expose a seam slit",
+  );
+  assert.match(
+    activityCssSlice,
+    /\.ap-activity-item:hover::after,\s*\.ap-activity-item:has\(\+\s*\.ap-activity-item:hover\)::after\s*\{\s*opacity:\s*0;/,
+    "Hovering an activity item hides both its own bottom divider and the preceding sibling divider",
+  );
 
   for (const key of [
     "agent.activityEmptyTitle",

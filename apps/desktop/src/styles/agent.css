@@ -1350,7 +1350,7 @@
     list-style: none;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 0;
     min-width: 0;
   }
   .ap-activity-empty {
@@ -1448,17 +1448,19 @@
     position: absolute;
     left: 10px;
     right: 10px;
-    bottom: -1.5px;
+    bottom: -1px;
     height: 1px;
     background: var(--border-hairline);
     pointer-events: none;
-    transition: opacity 0.14s ease;
+    transition: opacity 0.12s ease;
   }
   .ap-activity-item:hover {
-    background: rgba(255, 255, 255, 0.032);
+    background: rgba(255, 255, 255, 0.036);
     border-color: var(--border-hairline);
+    z-index: 1;
   }
-  .ap-activity-item:hover::after {
+  .ap-activity-item:hover::after,
+  .ap-activity-item:has(+ .ap-activity-item:hover)::after {
     opacity: 0;
   }
   .ap-activity-op-badge {
@@ -1474,6 +1476,9 @@
     color: var(--text-muted);
     flex-shrink: 0;
     transition: border-color 0.14s ease, color 0.14s ease;
+  }
+  .ap-activity-item:hover .ap-activity-op-badge {
+    border-color: var(--border-control);
   }
   .ap-activity-op-badge > svg,
   .ap-activity-op-badge [data-slot="icon"] > svg {

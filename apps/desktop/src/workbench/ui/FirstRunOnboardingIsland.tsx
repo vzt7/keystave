@@ -1455,24 +1455,33 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <div className="ks-onb-panel-scroll">
               <div className="ks-onb-panel-inner">
                 <div className="ks-onb-head ks-onb-stagger-1">
-                  <div className="ks-onb-ready-title-row">
-                    <span className="ks-onb-ready-emblem" aria-hidden="true">
-                      <svg
-                        className="ks-svg-icon"
-                        width="13"
-                        height="13"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.8"
+                  <span className="ks-onb-ready-emblem" aria-hidden="true">
+                    <svg
+                      className="ks-svg-icon ks-onb-ready-svg"
+                      width="56"
+                      height="56"
+                      viewBox="0 0 56 56"
+                      fill="none"
+                    >
+                      <circle
+                        className="ks-onb-ready-orbit"
+                        cx="28"
+                        cy="28"
+                        r="26.5"
+                        strokeWidth="1.2"
+                        transform="rotate(-90 28 28)"
+                      />
+                      <circle className="ks-onb-ready-core" cx="28" cy="28" r="21" />
+                      <path
+                        className="ks-onb-ready-check-path"
+                        d="M19.5 28.5 25.3 34.3 37 22.6"
+                        strokeWidth="2.9"
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                      >
-                        <path className="ks-onb-ready-check-path" d="M5.5 12.5 10 17 18.5 7.5" />
-                      </svg>
-                    </span>
-                    <h2 className="ks-onb-title">{t("onboarding.readyTitle")}</h2>
-                  </div>
+                      />
+                    </svg>
+                  </span>
+                  <h2 className="ks-onb-title">{t("onboarding.readyTitle")}</h2>
                   <p className="ks-onb-subtitle">{t("onboarding.readySubtitle")}</p>
                 </div>
 

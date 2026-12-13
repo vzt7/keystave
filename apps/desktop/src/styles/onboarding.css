@@ -110,7 +110,7 @@
   }
 }
 
-@keyframes ksOnbEmblemPop {
+@keyframes ksOnbReadyCoreIn {
   from {
     opacity: 0;
     transform: scale(0.82);
@@ -121,9 +121,23 @@
   }
 }
 
+@keyframes ksOnbReadyOrbitDraw {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 168;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
 @keyframes ksOnbCheckDraw {
   from {
-    stroke-dashoffset: 24;
+    stroke-dashoffset: 28;
   }
   to {
     stroke-dashoffset: 0;
@@ -1967,35 +1981,51 @@
 }
 
 /* ── Step 3: Serene Hairline Summary Ledger ── */
-.ks-onb-ready-title-row {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-}
-
 .ks-onb-ready-emblem {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #10b981;
-  color: #08080a;
+  width: 56px;
+  height: 56px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  margin-bottom: 12px;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-emblem {
-  animation: ksOnbEmblemPop var(--onb-motion-dur) var(--ease-spring) 40ms both;
+.ks-onb-ready-svg {
+  display: block;
+  width: 56px;
+  height: 56px;
+  vertical-align: middle;
+  overflow: visible;
 }
 
-.ks-onb-ready-check-path {
-  stroke-dasharray: 24;
+.ks-onb-ready-orbit {
+  stroke: rgba(52, 211, 153, 0.3);
+  stroke-dasharray: 168;
   stroke-dashoffset: 0;
 }
 
+.ks-onb-ready-core {
+  fill: #10b981;
+  transform-origin: 28px 28px;
+}
+
+.ks-onb-ready-check-path {
+  stroke: #08080a;
+  stroke-dasharray: 28;
+  stroke-dashoffset: 0;
+}
+
+.ks-onb-panel:not([hidden]) .ks-onb-ready-core {
+  animation: ksOnbReadyCoreIn 0.78s var(--ease-spring) 80ms both;
+}
+
+.ks-onb-panel:not([hidden]) .ks-onb-ready-orbit {
+  animation: ksOnbReadyOrbitDraw 1.15s var(--onb-ease-spatial) 180ms both;
+}
+
 .ks-onb-panel:not([hidden]) .ks-onb-ready-check-path {
-  animation: ksOnbCheckDraw var(--onb-motion-dur) var(--ease-spring) 120ms both;
+  animation: ksOnbCheckDraw 0.85s var(--onb-ease-spatial) 460ms both;
 }
 
 .ks-onb-summary-list {
@@ -2142,7 +2172,8 @@
   #ks-first-run-onboarding .ks-onb-code-hint,
   #ks-first-run-onboarding .ks-onb-mcp-mode-tag,
   #ks-first-run-onboarding .ks-onb-perm-desc,
-  #ks-first-run-onboarding .ks-onb-ready-emblem,
+  #ks-first-run-onboarding .ks-onb-ready-core,
+  #ks-first-run-onboarding .ks-onb-ready-orbit,
   #ks-first-run-onboarding .ks-onb-ready-check-path {
     animation: none;
   }

@@ -420,6 +420,14 @@ test("auto-opens on fresh install and can be skipped and reopened manually", asy
     expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
   });
 
+  // Default track remains MCP even when both local runtime and external CLI are detected, and no "Recommended" badge renders.
+  expect(overlay.getAttribute("data-onboarding-active-track")).toBe("mcp");
+  expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("mcp");
+  expect(
+    document.querySelector<HTMLElement>('[data-onboarding-track="mcp"]')?.getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(document.querySelectorAll("[data-onboarding-recommended-badge]").length).toBe(0);
+
   // Skip via topbar skip button -> triggers exit dissolve immediately, then hides after 200ms.
   fireEvent.click(byId("onboarding-skip-btn"));
   expect(overlay.getAttribute("data-open")).toBe("false");
@@ -669,4 +677,25 @@ test("preset readiness indicators, Step 1 Cmd/Ctrl+Enter, copy flash, and Step 3
   expect(overlay.getAttribute("data-onboarding-dir")).toBe("backward");
   expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("builtin");
   expect(byId("onboarding-builtin-panel").hidden).toBe(false);
+});
+
+test("default MCP track advances directly to Step 2 MCP panel without extra selection", async () => {
+  wireFirstRunOnboarding();
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  await vi.waitFor(() => {
+    expect(byId("onboarding-env-strip").hidden).toBe(false);
+    expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
+  });
+
+  const overlay = byId("ks-first-run-onboarding");
+  expect(overlay.getAttribute("data-onboarding-active-track")).toBe("mcp");
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+
+  expect(overlay.getAttribute("data-onboarding-step")).toBe("configure");
+  expect(overlay.getAttribute("data-onboarding-active-subtab")).toBe("mcp");
+  expect(byId("onboarding-config-subtabs").hidden).toBe(true);
+  expect(byId("onboarding-mcp-panel").hidden).toBe(false);
 });

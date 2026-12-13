@@ -513,6 +513,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
               </div>
               <div className="ks-onb-spec-row" data-spec-row="perm">
                 <span className="ks-onb-spec-key">
+                  <i className="ks-onb-spec-dot" aria-hidden="true" />
                   <span>{t("onboarding.topoPermLabel")}</span>
                 </span>
                 <span className="ks-onb-spec-val" id="onboarding-topo-perm-meta">
@@ -589,6 +590,38 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 >
                   <button
                     type="button"
+                    className={`ks-onb-track-card${s.track === "mcp" ? " active" : ""}`}
+                    role="radio"
+                    aria-checked={s.track === "mcp" ? "true" : "false"}
+                    data-onboarding-track="mcp"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      selectOnboardingTrack("mcp");
+                    }}
+                    onDoubleClick={(ev) => {
+                      ev.stopPropagation();
+                      selectOnboardingTrack("mcp", true);
+                    }}
+                  >
+                    <span className="ks-onb-track-icon" aria-hidden="true">
+                      <Icon name="plug" />
+                    </span>
+                    <div className="ks-onb-track-body">
+                      <div className="ks-onb-track-title-row">
+                        <span className="ks-onb-track-title">{t("onboarding.trackMcpTitle")}</span>
+                      </div>
+                      <div className="ks-onb-track-desc">{t("onboarding.trackMcpDesc")}</div>
+                      <div className="ks-onb-track-hint" id="onboarding-track-mcp-hint">
+                        {mcpTrackHint}
+                      </div>
+                    </div>
+                    <span className="ks-onb-track-radio" aria-hidden="true">
+                      <i className="ks-onb-track-radio-core" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     className={`ks-onb-track-card${s.track === "builtin" ? " active" : ""}`}
                     role="radio"
                     aria-checked={s.track === "builtin" ? "true" : "false"}
@@ -610,58 +643,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                         <span className="ks-onb-track-title">
                           {t("onboarding.trackBuiltinTitle")}
                         </span>
-                        <span
-                          className="ks-onb-track-badge"
-                          data-onboarding-recommended-badge="builtin"
-                          hidden={s.recommendedTrack !== "builtin"}
-                        >
-                          <i className="ks-onb-badge-dot" aria-hidden="true" />
-                          <span>{t("onboarding.trackRecommended")}</span>
-                        </span>
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackBuiltinDesc")}</div>
                       <div className="ks-onb-track-hint" id="onboarding-track-builtin-hint">
                         {builtinTrackHint}
-                      </div>
-                    </div>
-                    <span className="ks-onb-track-radio" aria-hidden="true">
-                      <i className="ks-onb-track-radio-core" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`ks-onb-track-card${s.track === "mcp" ? " active" : ""}`}
-                    role="radio"
-                    aria-checked={s.track === "mcp" ? "true" : "false"}
-                    data-onboarding-track="mcp"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("mcp");
-                    }}
-                    onDoubleClick={(ev) => {
-                      ev.stopPropagation();
-                      selectOnboardingTrack("mcp", true);
-                    }}
-                  >
-                    <span className="ks-onb-track-icon" aria-hidden="true">
-                      <Icon name="plug" />
-                    </span>
-                    <div className="ks-onb-track-body">
-                      <div className="ks-onb-track-title-row">
-                        <span className="ks-onb-track-title">{t("onboarding.trackMcpTitle")}</span>
-                        <span
-                          className="ks-onb-track-badge"
-                          data-onboarding-recommended-badge="mcp"
-                          hidden={s.recommendedTrack !== "mcp"}
-                        >
-                          <i className="ks-onb-badge-dot" aria-hidden="true" />
-                          <span>{t("onboarding.trackRecommended")}</span>
-                        </span>
-                      </div>
-                      <div className="ks-onb-track-desc">{t("onboarding.trackMcpDesc")}</div>
-                      <div className="ks-onb-track-hint" id="onboarding-track-mcp-hint">
-                        {mcpTrackHint}
                       </div>
                     </div>
                     <span className="ks-onb-track-radio" aria-hidden="true">
@@ -690,14 +675,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     <div className="ks-onb-track-body">
                       <div className="ks-onb-track-title-row">
                         <span className="ks-onb-track-title">{t("onboarding.trackBothTitle")}</span>
-                        <span
-                          className="ks-onb-track-badge"
-                          data-onboarding-recommended-badge="both"
-                          hidden={s.recommendedTrack !== "both"}
-                        >
-                          <i className="ks-onb-badge-dot" aria-hidden="true" />
-                          <span>{t("onboarding.trackRecommended")}</span>
-                        </span>
                       </div>
                       <div className="ks-onb-track-desc">{t("onboarding.trackBothDesc")}</div>
                       <div className="ks-onb-track-hint" id="onboarding-track-both-hint">
@@ -709,35 +686,38 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     </span>
                   </button>
                 </div>
-              </div>
-            </div>
 
-            <div className="ks-onb-footer">
-              <div className="ks-onb-footer-inner">
-                <button
-                  type="button"
-                  className="ks-modal-cancel-btn"
-                  id="onboarding-step1-skip-btn"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    dismissFirstRunOnboarding();
-                  }}
-                >
-                  {t("onboarding.skipBtn")}
-                </button>
-                <div className="ks-onb-footer-actions">
-                  <button
-                    type="button"
-                    className="ks-modal-submit-btn"
-                    id="onboarding-step1-next-btn"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      setOnboardingSubtab(s.track === "mcp" ? "mcp" : "builtin");
-                      transitionOnboardingStep("configure");
-                    }}
-                  >
-                    {t("onboarding.nextBtn")}
-                  </button>
+                <div className="ks-onb-footer ks-onb-stagger-3">
+                  <div className="ks-onb-footer-inner">
+                    <span className="ks-onb-footer-hint">
+                      {t("onboarding.footerShortcutsMode")}
+                    </span>
+                    <div className="ks-onb-footer-actions">
+                      <button
+                        type="button"
+                        className="ks-modal-cancel-btn"
+                        id="onboarding-step1-skip-btn"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          dismissFirstRunOnboarding();
+                        }}
+                      >
+                        {t("onboarding.skipStepBtn")}
+                      </button>
+                      <button
+                        type="button"
+                        className="ks-modal-submit-btn"
+                        id="onboarding-step1-next-btn"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setOnboardingSubtab(s.track === "mcp" ? "mcp" : "builtin");
+                          transitionOnboardingStep("configure");
+                        }}
+                      >
+                        {t("onboarding.nextBtn")}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1246,54 +1226,54 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            <div className="ks-onb-footer">
-              <div className="ks-onb-footer-inner">
-                <button
-                  type="button"
-                  className="ks-modal-cancel-btn"
-                  id="onboarding-step2-back-btn"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    if (s.track === "both" && s.subtab === "mcp") {
-                      setOnboardingSubtab("builtin");
-                    } else {
-                      transitionOnboardingStep("mode");
-                    }
-                  }}
-                >
-                  {t("onboarding.backBtn")}
-                </button>
-                <div className="ks-onb-footer-actions">
-                  <button
-                    type="button"
-                    className="ks-modal-cancel-btn"
-                    id="onboarding-step2-skip-btn"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      dismissFirstRunOnboarding();
-                    }}
-                  >
-                    {t("onboarding.skipStepBtn")}
-                  </button>
-                  <button
-                    type="button"
-                    className="ks-modal-submit-btn"
-                    id="onboarding-step2-primary-btn"
-                    disabled={s.busy}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      if (effectiveSubtab === "builtin") {
-                        void saveBuiltinAndAdvance();
-                      } else {
-                        void saveMcpAndAdvance();
-                      }
-                    }}
-                  >
-                    <span id="onboarding-step2-primary-label">{step2PrimaryLabel}</span>
-                  </button>
+                <div className="ks-onb-footer ks-onb-stagger-3">
+                  <div className="ks-onb-footer-inner">
+                    <button
+                      type="button"
+                      className="ks-onb-btn-secondary"
+                      id="onboarding-step2-back-btn"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        if (s.track === "both" && s.subtab === "mcp") {
+                          setOnboardingSubtab("builtin");
+                        } else {
+                          transitionOnboardingStep("mode");
+                        }
+                      }}
+                    >
+                      {t("onboarding.backBtn")}
+                    </button>
+                    <div className="ks-onb-footer-actions">
+                      <button
+                        type="button"
+                        className="ks-modal-cancel-btn"
+                        id="onboarding-step2-skip-btn"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          dismissFirstRunOnboarding();
+                        }}
+                      >
+                        {t("onboarding.skipStepBtn")}
+                      </button>
+                      <button
+                        type="button"
+                        className="ks-modal-submit-btn"
+                        id="onboarding-step2-primary-btn"
+                        disabled={s.busy}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          if (effectiveSubtab === "builtin") {
+                            void saveBuiltinAndAdvance();
+                          } else {
+                            void saveMcpAndAdvance();
+                          }
+                        }}
+                      >
+                        <span id="onboarding-step2-primary-label">{step2PrimaryLabel}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1397,50 +1377,50 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                 <div className="ks-onb-ready-hint ks-onb-stagger-3" id="onboarding-ready-project-hint">
                   {readyProjectHint}
                 </div>
-              </div>
-            </div>
 
-            <div className="ks-onb-footer">
-              <div className="ks-onb-footer-inner">
-                <button
-                  type="button"
-                  className="ks-modal-cancel-btn"
-                  id="onboarding-step3-back-btn"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    transitionOnboardingStep("configure");
-                  }}
-                >
-                  {t("onboarding.backEditBtn")}
-                </button>
-                <div className="ks-onb-footer-actions">
-                  <button
-                    type="button"
-                    className={hasActiveProject ? "ks-modal-submit-btn" : "ks-modal-cancel-btn"}
-                    id="onboarding-finish-btn"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      finishOnboardingEnterWorkbench();
-                    }}
-                  >
-                    <span id="onboarding-finish-label">
-                      {hasActiveProject
-                        ? t("onboarding.finishEnterChatBtn")
-                        : t("onboarding.finishBtn")}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ks-modal-submit-btn"
-                    id="onboarding-finish-open-project-btn"
-                    hidden={hasActiveProject}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      finishOnboardingOpenProject();
-                    }}
-                  >
-                    {t("onboarding.finishOpenProjectBtn")}
-                  </button>
+                <div className="ks-onb-footer ks-onb-stagger-3">
+                  <div className="ks-onb-footer-inner">
+                    <button
+                      type="button"
+                      className="ks-onb-btn-secondary"
+                      id="onboarding-step3-back-btn"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        transitionOnboardingStep("configure");
+                      }}
+                    >
+                      {t("onboarding.backEditBtn")}
+                    </button>
+                    <div className="ks-onb-footer-actions">
+                      <button
+                        type="button"
+                        className={hasActiveProject ? "ks-modal-submit-btn" : "ks-modal-cancel-btn"}
+                        id="onboarding-finish-btn"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          finishOnboardingEnterWorkbench();
+                        }}
+                      >
+                        <span id="onboarding-finish-label">
+                          {hasActiveProject
+                            ? t("onboarding.finishEnterChatBtn")
+                            : t("onboarding.finishBtn")}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ks-modal-submit-btn"
+                        id="onboarding-finish-open-project-btn"
+                        hidden={hasActiveProject}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          finishOnboardingOpenProject();
+                        }}
+                      >
+                        {t("onboarding.finishOpenProjectBtn")}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

@@ -92,7 +92,7 @@ export interface FirstRunOnboardingStoreState {
 }
 
 export const ONBOARDING_STEP_ORDER: readonly OnboardingStep[] = ["mode", "configure", "ready"];
-export const ONBOARDING_TRACK_ORDER: readonly OnboardingAgentTrack[] = ["builtin", "mcp", "both"];
+export const ONBOARDING_TRACK_ORDER: readonly OnboardingAgentTrack[] = ["mcp", "builtin", "both"];
 const VALID_AGENT_PERMS = new Set(["read_only", "confirm_writes", "confirm_risky", "autonomous"]);
 const VALID_MCP_PERMS = new Set(["read_only", "confirm_writes", "allow_writes"]);
 const CLOSE_DISSOLVE_MS = 200;
@@ -105,10 +105,10 @@ function createInitialState(): FirstRunOnboardingStoreState {
     closing: false,
     step: "mode",
     stepDirection: "forward",
-    track: "builtin",
-    recommendedTrack: "builtin",
+    track: "mcp",
+    recommendedTrack: "mcp",
     trackManuallyChosen: false,
-    subtab: "builtin",
+    subtab: "mcp",
     provider: "openai-compatible",
     selectedPreset: "ollama",
     baseUrl: "http://127.0.0.1:11434/v1",
@@ -408,10 +408,6 @@ async function refreshProbeForOnboarding(): Promise<void> {
     const recommendedTrack = resolveRecommendedOnboardingTrack(probe);
     const patch: Partial<FirstRunOnboardingStoreState> = { recommendedTrack };
 
-    if (!prev.trackManuallyChosen && prev.step === "mode") {
-      patch.track = recommendedTrack;
-      patch.subtab = recommendedTrack === "mcp" ? "mcp" : "builtin";
-    }
     if (!prev.mcpClientManuallyChosen) {
       patch.mcpClient = resolveDefaultOnboardingMcpClient(probe);
     }
@@ -732,6 +728,8 @@ export function openFirstRunOnboarding(opts?: OpenFirstRunOnboardingOptions): vo
     patch.stepDirection = "forward";
   }
   if (opts?.source === "manual") {
+    patch.track = "mcp";
+    patch.subtab = "mcp";
     patch.trackManuallyChosen = false;
     patch.mcpClientManuallyChosen = false;
   }

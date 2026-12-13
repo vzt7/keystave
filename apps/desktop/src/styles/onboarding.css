@@ -198,7 +198,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  height: 30px;
   padding: 0 10px;
   border-radius: 7px;
   border: 1px solid transparent;
@@ -207,6 +207,7 @@
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -219,33 +220,62 @@
   color: #f4f4f8;
 }
 
+#ks-first-run-onboarding .ks-onb-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.025);
+  color: #c4c4d0;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+#ks-first-run-onboarding .ks-onb-btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f4f4f8;
+}
+
 #ks-first-run-onboarding .ks-modal-submit-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
+  height: 36px;
+  min-width: 108px;
   padding: 0 18px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: var(--primary);
-  color: var(--primary-foreground);
+  border: 1px solid transparent;
+  background: #eae8e2;
+  color: #141413;
   font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  box-shadow: none;
   transition:
     background-color 0.14s ease,
-    transform 0.12s ease,
-    box-shadow 0.14s ease;
+    transform 0.12s ease;
 }
 
 #ks-first-run-onboarding .ks-modal-submit-btn:hover:not(:disabled) {
-  background: #e8e0d2;
-  color: var(--primary-foreground);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+  background: #faf9f5;
+  color: #141413;
 }
 
 #ks-first-run-onboarding .ks-modal-submit-btn:active:not(:disabled) {
@@ -256,7 +286,6 @@
   opacity: 0.42;
   cursor: not-allowed;
   pointer-events: none;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0);
 }
 
 #ks-first-run-onboarding .ks-form-field {
@@ -309,6 +338,7 @@
 #ks-first-run-onboarding .ks-onb-summary-row:focus-visible,
 #ks-first-run-onboarding .ks-btn:focus-visible,
 #ks-first-run-onboarding .ks-modal-cancel-btn:focus-visible,
+#ks-first-run-onboarding .ks-onb-btn-secondary:focus-visible,
 #ks-first-run-onboarding .ks-modal-submit-btn:focus-visible {
   outline: 1px solid rgba(244, 244, 248, 0.28);
   outline-offset: 2px;
@@ -506,13 +536,13 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 24px;
   min-height: 0;
   overflow-y: auto;
   background: #09090c;
   border-right: 1px solid rgba(255, 255, 255, 0.055);
-  padding: clamp(28px, 4.4vh, 48px) 26px;
+  padding: clamp(32px, 5vh, 52px) 26px clamp(24px, 3.6vh, 36px);
 }
 
 .ks-onb-aside-top {
@@ -549,28 +579,28 @@
 .ks-onb-aside-headline {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 500;
-  letter-spacing: -0.015em;
-  line-height: 1.48;
-  color: #c8c8d4;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+  color: #e4e4ec;
 }
 
 .ks-onb-aside-copy {
   margin: 0;
   font-size: 12px;
-  line-height: 1.65;
-  color: #70707c;
+  line-height: 1.55;
+  color: #787886;
 }
 
 /* ── Hairline Live Spec Ledger (Replaces Boxy Diagram) ── */
 .ks-onb-visual-stage {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 0;
+  gap: 11px;
+  padding: 18px 0 0;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: none;
   background: transparent;
 }
 
@@ -623,7 +653,8 @@
   background: #d4d4df;
 }
 
-[data-spec-row="vault"] .ks-onb-spec-dot {
+[data-spec-row="vault"] .ks-onb-spec-dot,
+[data-spec-row="perm"] .ks-onb-spec-dot {
   background: #6c6c7a;
 }
 
@@ -636,7 +667,7 @@
 .ks-onb-spec-val {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #8b8b99;
+  color: #666674;
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -649,12 +680,16 @@
 .ks-onboarding-overlay[data-onboarding-active-track="both"] [data-spec-row="builtin"] .ks-onb-spec-val,
 .ks-onboarding-overlay[data-onboarding-active-track="mcp"] [data-spec-row="mcp"] .ks-onb-spec-val,
 .ks-onboarding-overlay[data-onboarding-active-track="both"] [data-spec-row="mcp"] .ks-onb-spec-val,
+[data-spec-row="vault"] .ks-onb-spec-val,
 [data-spec-row="perm"] .ks-onb-spec-val {
-  color: #c8c8d4;
+  color: #d0d0dc;
 }
 
 /* ── Left Footer: Quiet Probe Strip + Muted Trust Footnotes ── */
 .ks-onb-aside-foot {
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -713,13 +748,13 @@
 .ks-onb-pillars {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .ks-onb-pillar {
   display: block;
-  font-size: 11px;
-  color: #5c5c6a;
+  font-size: 11.5px;
+  color: #686876;
   line-height: 1.45;
 }
 
@@ -769,7 +804,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: clamp(28px, 4.4vh, 48px) clamp(28px, 4.2vw, 64px) 28px;
+  padding: clamp(28px, 5vh, 52px) clamp(28px, 4.2vw, 64px);
   display: flex;
   flex-direction: column;
 }
@@ -905,32 +940,6 @@
 
 .ks-onb-track-card.active .ks-onb-track-title {
   color: #faf9f5;
-}
-
-.ks-onb-track-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 1.5px 6px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(255, 255, 255, 0.025);
-  color: #b0b0be;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 500;
-}
-
-.ks-onb-track-badge[hidden] {
-  display: none !important;
-}
-
-.ks-onb-badge-dot {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: #10b981;
-  flex-shrink: 0;
 }
 
 .ks-onb-track-desc {
@@ -1822,23 +1831,38 @@
   line-height: 1.55;
 }
 
-/* ── Optically Aligned Workspace Footer ── */
+/* ── Optically Integrated Stage Action Row ── */
 .ks-onb-footer {
-  flex-shrink: 0;
-  padding: 14px clamp(28px, 4.2vw, 64px);
-  border-top: 1px solid rgba(255, 255, 255, 0.055);
-  background: var(--bg-app);
+  width: 100%;
+  margin-top: 6px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: transparent;
 }
 
 .ks-onb-footer-inner {
   width: 100%;
-  max-width: 540px;
-  margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.ks-onb-footer-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #5c5c6a;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+#ks-first-run-onboarding .ks-onb-footer .ks-modal-cancel-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #828290;
 }
 
 .ks-onb-footer-actions {

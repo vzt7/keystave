@@ -1999,56 +1999,56 @@
     color: var(--text-primary);
   }
   .mutation-card[data-mut-op="upsert"] .mut-op-icon {
-    color: #38bdf8;
+    color: #63a4c2;
   }
   .mutation-card[data-mut-op="upsert"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="upsert"].active-diff .mut-op-icon {
-    color: #7dd3fc;
+    color: #8cc5df;
   }
   .mutation-card[data-mut-op="edit"] .mut-op-icon {
-    color: #2dd4bf;
+    color: #a69e90;
   }
   .mutation-card[data-mut-op="edit"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="edit"].active-diff .mut-op-icon {
-    color: #5eead4;
+    color: #ccc4b6;
   }
   .mutation-card[data-mut-op="extract"] .mut-op-icon {
-    color: #818cf8;
+    color: #8a98d4;
   }
   .mutation-card[data-mut-op="extract"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="extract"].active-diff .mut-op-icon {
-    color: #a5b4fc;
+    color: #b1bcf0;
   }
   .mutation-card[data-mut-op="distill"] .mut-op-icon {
-    color: #f59e0b;
+    color: #c79e58;
   }
   .mutation-card[data-mut-op="distill"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="distill"].active-diff .mut-op-icon {
-    color: #fbbf24;
+    color: #e2be7d;
   }
   .mutation-card[data-mut-op="revalidate"] .mut-op-icon,
   .mutation-card[data-mut-op="promote"] .mut-op-icon {
-    color: #10b981;
+    color: #6aa884;
   }
   .mutation-card[data-mut-op="revalidate"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="revalidate"].active-diff .mut-op-icon,
   .mutation-card[data-mut-op="promote"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="promote"].active-diff .mut-op-icon {
-    color: #34d399;
+    color: #90c8a7;
   }
   .mutation-card[data-mut-op="invalidate"] .mut-op-icon {
-    color: #f43f5e;
+    color: #d66b7d;
   }
   .mutation-card[data-mut-op="invalidate"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="invalidate"].active-diff .mut-op-icon {
-    color: #fb7185;
+    color: #ec92a1;
   }
   .mutation-card[data-mut-op="discard"] .mut-op-icon {
-    color: #fb923c;
+    color: #ba7f74;
   }
   .mutation-card[data-mut-op="discard"]:hover .mut-op-icon,
   .mutation-card[data-mut-op="discard"].active-diff .mut-op-icon {
-    color: #fdba74;
+    color: #d6a298;
   }
   .mutation-card.is-undone[data-mut-op] .mut-op-icon,
   .mutation-card.is-undone[data-mut-op]:hover .mut-op-icon,

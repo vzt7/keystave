@@ -150,7 +150,7 @@ export interface ByokConnectionTestResult {
   message: string;
 }
 
-/** `data-state` of `#byok-probe-status`: drives its status dot colour. */
+/** `data-state` of `#byok-probe-status`: drives its semantic status colour. */
 export type ByokProbeState = "idle" | "pending" | "ok" | "warn" | "error";
 
 export interface ByokProbeStatus {

@@ -300,10 +300,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
       {/* 1. Quiet Status & Master Switch Strip */}
       <div className="ks-byok-effective-strip">
         <div className="ks-byok-eff-left">
-          <i
-            className={`ks-live-dot${!isByokConfigured ? " is-unconfigured is-disabled" : ""}${isByokConfigured && isProj ? " is-project" : ""}`}
-            id="byok-effective-dot"
-          />
           <div className="ks-byok-eff-route">
             <span
               id="byok-effective-route-summary"
@@ -707,7 +703,20 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
           {/* Row 4: Models Block */}
           <div className="ks-byok-models-block">
             <div className="ks-byok-field-head">
-              <span className="ks-settings-title">{t("settings.byokModel")}</span>
+              <div className="ks-byok-field-title-group">
+                <span className="ks-settings-title">{t("settings.byokModel")}</span>
+                <span
+                  className="ks-byok-probe-status"
+                  id="byok-probe-status"
+                  data-state={state.probeStatus.state}
+                  role="status"
+                  aria-live="polite"
+                  title={state.probeStatus.text}
+                  hidden={state.probeStatus.state === "idle" && !state.probeStatus.text}
+                >
+                  {state.probeStatus.text}
+                </span>
+              </div>
               <button
                 type="button"
                 className="ks-btn ks-settings-ghost-btn ks-byok-probe-btn"
@@ -882,17 +891,6 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                 <span>{t("settings.byokAddModelBtn")}</span>
               </button>
             </div>
-            <span
-              className="ks-byok-probe-status"
-              id="byok-probe-status"
-              data-state={state.probeStatus.state}
-              role="status"
-              aria-live="polite"
-              title={state.probeStatus.text}
-              hidden={state.probeStatus.state === "idle" && !state.probeStatus.text}
-            >
-              {state.probeStatus.text}
-            </span>
           </div>
         </div>
       </div>

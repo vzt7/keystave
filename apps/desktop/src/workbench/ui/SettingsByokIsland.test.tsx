@@ -146,6 +146,10 @@ test("SettingsByokIsland switches provider presets, manages model chips, saves g
   );
 
   // Initial global scope and model chips rendered from snapshot
+  expect(document.getElementById("byok-effective-dot")).toBeNull();
+  expect(
+    document.querySelector(".ks-byok-field-head")?.contains(document.getElementById("byok-probe-status")),
+  ).toBe(true);
   expect(document.getElementById("byok-provider-preset-cards")?.getAttribute("data-active-provider-preset")).toBe(
     "openai-compatible",
   );

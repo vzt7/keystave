@@ -672,20 +672,6 @@
     gap: 9px;
     min-width: 0;
   }
-  .ks-live-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #10b981;
-    flex-shrink: 0;
-  }
-  .ks-live-dot.is-project {
-    background: #f59e0b;
-  }
-  .ks-live-dot.is-disabled,
-  .ks-live-dot.is-unconfigured {
-    background: #5c5c6a;
-  }
   .ks-byok-eff-route {
     display: flex;
     flex-direction: column;
@@ -1227,9 +1213,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 12px;
     min-height: 24px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+  }
+  .ks-byok-field-title-group {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .ks-byok-field-title-group > .ks-settings-title {
+    flex-shrink: 0;
   }
   .ks-byok-models-chips {
     display: flex;
@@ -1441,6 +1437,9 @@
     color: #d4d4df;
   }
   /* Fetch-models / test-connection buttons and collapsible probe status */
+  .ks-byok-probe-btn {
+    flex-shrink: 0;
+  }
   .ks-byok-probe-btn[hidden] {
     display: none;
   }
@@ -1460,44 +1459,29 @@
     }
   }
   .ks-byok-probe-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
+    display: inline-block;
     min-width: 0;
-    padding-top: 2px;
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-size: 11.5px;
-    color: #8f8d86;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+    color: #747482;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .ks-byok-probe-status[hidden],
-  .ks-byok-probe-status[data-state="idle"]::before {
+  .ks-byok-probe-status[hidden] {
     display: none;
   }
-  .ks-byok-probe-status::before {
-    content: "";
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: #6c6a64;
-  }
   .ks-byok-probe-status[data-state="ok"] {
-    color: #d4d4df;
+    color: #8b8b99;
   }
-  .ks-byok-probe-status[data-state="ok"]::before {
-    background: #10b981;
-  }
-  .ks-byok-probe-status[data-state="warn"]::before {
-    background: #f59e0b;
+  .ks-byok-probe-status[data-state="warn"] {
+    color: #fbbf24;
   }
   .ks-byok-probe-status[data-state="error"] {
     color: #fda4af;
-  }
-  .ks-byok-probe-status[data-state="error"]::before {
-    background: #fb7185;
   }
   .ks-byok-foot {
     display: flex;

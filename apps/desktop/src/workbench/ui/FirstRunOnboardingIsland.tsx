@@ -36,6 +36,7 @@ import {
 import {
   isLoopbackBaseUrl,
   ONBOARDING_MCP_CLIENTS,
+  resolveReadyHeroTargets,
   type OnboardingAgentTrack,
   type OnboardingConfigureSubtab,
   type OnboardingMcpClientId,
@@ -48,6 +49,7 @@ import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
 import { AgentBrandLogo } from "./AgentBrandLogo.tsx";
+import { OnboardingReadyHero } from "./OnboardingReadyHero.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 const PRESET_BUTTONS: ReadonlyArray<{ id: OnboardingPresetId; label: string }> = [
@@ -341,6 +343,12 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
     const rank = (c: (typeof ONBOARDING_MCP_CLIENTS)[number]) =>
       c.id === "prompt" ? 0 : installedIds.has(c.id) ? 1 : 2;
     return rank(a) - rank(b);
+  });
+  const readyHeroTargets = resolveReadyHeroTargets({
+    track: s.track,
+    selectedMcpClient: s.mcpClient,
+    copiedMcpClient: s.copiedMcpClient,
+    installedClientIds: installedClis.map((c) => c.id),
   });
 
   const builtinTrackHint = local
@@ -1455,32 +1463,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <div className="ks-onb-panel-scroll">
               <div className="ks-onb-panel-inner">
                 <div className="ks-onb-head ks-onb-stagger-1">
-                  <span className="ks-onb-ready-emblem" aria-hidden="true">
-                    <svg
-                      className="ks-svg-icon ks-onb-ready-svg"
-                      width="56"
-                      height="56"
-                      viewBox="0 0 56 56"
-                      fill="none"
-                    >
-                      <circle
-                        className="ks-onb-ready-orbit"
-                        cx="28"
-                        cy="28"
-                        r="26.5"
-                        strokeWidth="1.2"
-                        transform="rotate(-90 28 28)"
-                      />
-                      <circle className="ks-onb-ready-core" cx="28" cy="28" r="21" />
-                      <path
-                        className="ks-onb-ready-check-path"
-                        d="M19.5 28.5 25.3 34.3 37 22.6"
-                        strokeWidth="2.9"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
+                  <OnboardingReadyHero targets={readyHeroTargets} />
                   <h2 className="ks-onb-title">{t("onboarding.readyTitle")}</h2>
                   <p className="ks-onb-subtitle">{t("onboarding.readySubtitle")}</p>
                 </div>

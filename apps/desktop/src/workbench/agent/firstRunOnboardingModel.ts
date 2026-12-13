@@ -381,3 +381,50 @@ export function validateOnboardingBuiltinForm(
   }
   return { ok: true };
 }
+
+export type ReadyHeroTarget =
+  | { kind: "builtin"; id: "builtin" }
+  | { kind: "client"; id: OnboardingMcpClientId };
+
+export interface ResolveReadyHeroTargetsInput {
+  track: OnboardingAgentTrack;
+  selectedMcpClient: OnboardingMcpClientId;
+  copiedMcpClient: OnboardingMcpClientId | null;
+  installedClientIds: readonly string[];
+}
+
+/** Resolves 1–3 authentic right-side ecosystem tiles for the Step 3 ready hero bridge. */
+export function resolveReadyHeroTargets(
+  input: ResolveReadyHeroTargetsInput,
+): ReadyHeroTarget[] {
+  if (input.track === "builtin") {
+    return [{ kind: "builtin", id: "builtin" }];
+  }
+
+  const realClients: OnboardingMcpClientId[] = [];
+  const pushClient = (raw: string | null | undefined) => {
+    if (!raw || raw === "prompt") return;
+    if (!VALID_MCP_CLIENTS.has(raw as OnboardingMcpClientId)) return;
+    const id = raw as OnboardingMcpClientId;
+    if (!realClients.includes(id)) realClients.push(id);
+  };
+
+  pushClient(input.copiedMcpClient);
+  pushClient(input.selectedMcpClient);
+  for (const id of input.installedClientIds) {
+    pushClient(id);
+  }
+
+  if (input.track === "both") {
+    const mcpSlice: ReadyHeroTarget[] =
+      realClients.length > 0
+        ? realClients.slice(0, 2).map((id) => ({ kind: "client", id }))
+        : [{ kind: "client", id: "prompt" }];
+    return [{ kind: "builtin", id: "builtin" }, ...mcpSlice];
+  }
+
+  if (realClients.length > 0) {
+    return realClients.slice(0, 3).map((id) => ({ kind: "client", id }));
+  }
+  return [{ kind: "client", id: "prompt" }];
+}

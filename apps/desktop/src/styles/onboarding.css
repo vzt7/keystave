@@ -110,37 +110,66 @@
   }
 }
 
-@keyframes ksOnbReadyCoreIn {
+@keyframes ksOnbReadyFieldIn {
   from {
     opacity: 0;
-    transform: scale(0.82);
   }
   to {
     opacity: 1;
-    transform: scale(1);
   }
 }
 
-@keyframes ksOnbReadyOrbitDraw {
+@keyframes ksOnbReadyTileIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ksOnbReadyTargetIn {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ksOnbReadyBeamSlide {
   0% {
     opacity: 0;
-    stroke-dashoffset: 168;
+    transform: translate3d(-72px, 0, 0);
   }
-  15% {
+  20% {
+    opacity: 1;
+  }
+  80% {
     opacity: 1;
   }
   100% {
-    opacity: 1;
-    stroke-dashoffset: 0;
+    opacity: 0;
+    transform: translate3d(72px, 0, 0);
   }
 }
 
-@keyframes ksOnbCheckDraw {
-  from {
-    stroke-dashoffset: 28;
+@keyframes ksOnbReadyDotIgnite {
+  0% {
+    opacity: 0.12;
+    transform: scale(0.55);
   }
-  to {
-    stroke-dashoffset: 0;
+  65% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -1980,52 +2009,148 @@
   cursor: not-allowed;
 }
 
-/* ── Step 3: Serene Hairline Summary Ledger ── */
-.ks-onb-ready-emblem {
-  width: 56px;
-  height: 56px;
+/* ── Step 3: Brand Ecosystem Bridge × Halftone Dot-Matrix Hero ── */
+.ks-onb-ready-hero {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 4px 8px 0;
+  margin-bottom: 10px;
+  width: fit-content;
+  isolation: isolate;
+}
+
+.ks-onb-ready-dotfield {
+  position: absolute;
+  left: -18px;
+  top: -8px;
+  width: 336px;
+  height: 92px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ks-onb-ready-brand-tile {
+  position: relative;
+  z-index: 1;
+  width: 52px;
+  height: 52px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  margin-bottom: 12px;
 }
 
-.ks-onb-ready-svg {
+.ks-onb-ready-brand-svg {
   display: block;
-  width: 56px;
-  height: 56px;
-  vertical-align: middle;
+  width: 52px;
+  height: 52px;
   overflow: visible;
 }
 
-.ks-onb-ready-orbit {
-  stroke: rgba(52, 211, 153, 0.3);
-  stroke-dasharray: 168;
-  stroke-dashoffset: 0;
+.ks-onb-ready-bridge {
+  position: relative;
+  z-index: 1;
+  width: 148px;
+  height: 68px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
-.ks-onb-ready-core {
-  fill: #10b981;
-  transform-origin: 28px 28px;
+.ks-onb-ready-bridge-svg {
+  display: block;
+  width: 148px;
+  height: 68px;
+  overflow: visible;
 }
 
-.ks-onb-ready-check-path {
-  stroke: #08080a;
-  stroke-dasharray: 28;
-  stroke-dashoffset: 0;
+.ks-onb-ready-beam {
+  opacity: 0;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-core {
-  animation: ksOnbReadyCoreIn 0.78s var(--ease-spring) 80ms both;
+.ks-onb-ready-dot-active {
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-orbit {
-  animation: ksOnbReadyOrbitDraw 1.15s var(--onb-ease-spatial) 180ms both;
+.ks-onb-ready-targets {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 
-.ks-onb-panel:not([hidden]) .ks-onb-ready-check-path {
-  animation: ksOnbCheckDraw 0.85s var(--onb-ease-spatial) 460ms both;
+.ks-onb-ready-target-tile {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.095),
+    0 8px 18px -6px rgba(0, 0, 0, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ks-onb-ready-target-tile.is-stacked {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+}
+
+.ks-onb-ready-target-tile.is-stacked + .ks-onb-ready-target-tile.is-stacked {
+  margin-left: -10px;
+}
+
+.ks-onb-ready-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+}
+
+.ks-onb-ready-brand-logo svg {
+  width: 21px;
+  height: 21px;
+  display: block;
+}
+
+.ks-onb-ready-builtin-icon {
+  color: #faf9f5;
+}
+
+.ks-onb-ready-builtin-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.ks-onb-panel:not([hidden]) .ks-onb-ready-dotfield,
+.ks-onb-panel:not([hidden]) .ks-onb-ready-dot-glow {
+  animation: ksOnbReadyFieldIn 1.25s ease 60ms both;
+}
+
+.ks-onb-panel:not([hidden]) .ks-onb-ready-brand-tile {
+  animation: ksOnbReadyTileIn 0.9s var(--ease-spring) 60ms both;
+}
+
+.ks-onb-panel:not([hidden]) .ks-onb-ready-target-tile {
+  animation: ksOnbReadyTargetIn 0.88s var(--onb-ease-spatial) var(--ks-target-delay, 160ms) both;
+}
+
+.ks-onb-panel:not([hidden]) .ks-onb-ready-beam {
+  animation: ksOnbReadyBeamSlide 1.45s var(--onb-ease-spatial) 280ms both;
+}
+
+.ks-onb-panel:not([hidden]) .ks-onb-ready-dot-active {
+  animation: ksOnbReadyDotIgnite 0.82s var(--ease-spring) var(--ks-dot-delay, 440ms) both;
 }
 
 .ks-onb-summary-list {
@@ -2172,9 +2297,12 @@
   #ks-first-run-onboarding .ks-onb-code-hint,
   #ks-first-run-onboarding .ks-onb-mcp-mode-tag,
   #ks-first-run-onboarding .ks-onb-perm-desc,
-  #ks-first-run-onboarding .ks-onb-ready-core,
-  #ks-first-run-onboarding .ks-onb-ready-orbit,
-  #ks-first-run-onboarding .ks-onb-ready-check-path {
+  #ks-first-run-onboarding .ks-onb-ready-dotfield,
+  #ks-first-run-onboarding .ks-onb-ready-dot-glow,
+  #ks-first-run-onboarding .ks-onb-ready-brand-tile,
+  #ks-first-run-onboarding .ks-onb-ready-target-tile,
+  #ks-first-run-onboarding .ks-onb-ready-beam,
+  #ks-first-run-onboarding .ks-onb-ready-dot-active {
     animation: none;
   }
 }

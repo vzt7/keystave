@@ -20,6 +20,7 @@ import {
   ONBOARDING_MCP_CLIENTS,
   readFirstRunOnboardingState,
   resolveDefaultOnboardingMcpClient,
+  resolveReadyHeroTargets,
   resolveRecommendedOnboardingTrack,
   shouldAutoOpenFirstRunOnboarding,
   validateOnboardingBuiltinForm,
@@ -838,15 +839,94 @@ test("all 15 agent brand logos render valid SVG geometry without Cherry Studio o
     expect(svg!.querySelectorAll("path").length, `expected path geometry for ${client.id}`).toBeGreaterThan(0);
   }
 
-  // Step 1 chips and Step 2 tabs mount simultaneously; gradient/mask IDs must never collide.
+  // Step 1 chips, Step 2 tabs, and Step 3 ready hero mount simultaneously; gradient/mask/filter IDs must never collide.
+  const readyHeroLogos = document.querySelectorAll(
+    ".ks-onb-ready-hero [data-agent-brand-logo] svg",
+  ).length;
+  expect(readyHeroLogos).toBe(3);
   const allLogoSvgs = document.querySelectorAll("#ks-first-run-onboarding [data-agent-brand-logo] svg");
-  expect(allLogoSvgs.length).toBe(10 + ONBOARDING_MCP_CLIENTS.length);
+  expect(allLogoSvgs.length).toBe(10 + ONBOARDING_MCP_CLIENTS.length + readyHeroLogos);
   const svgDefIds: string[] = [];
-  for (const svg of allLogoSvgs) {
-    for (const node of svg.querySelectorAll("mask[id], linearGradient[id], radialGradient[id]")) {
+  for (const svg of document.querySelectorAll("#ks-first-run-onboarding svg")) {
+    for (const node of svg.querySelectorAll(
+      "mask[id], linearGradient[id], radialGradient[id], clipPath[id], filter[id]",
+    )) {
       svgDefIds.push(node.id);
     }
   }
   expect(svgDefIds.length).toBeGreaterThan(0);
   expect(new Set(svgDefIds).size).toBe(svgDefIds.length);
+});
+
+test("Step 3 ready hero fuses Keystave brand bridge with halftone dot-matrix check and reactive agent tiles", async () => {
+  expect(
+    resolveReadyHeroTargets({
+      track: "builtin",
+      selectedMcpClient: "prompt",
+      copiedMcpClient: null,
+      installedClientIds: ["cursor", "claude_code"],
+    }),
+  ).toEqual([{ kind: "builtin", id: "builtin" }]);
+
+  expect(
+    resolveReadyHeroTargets({
+      track: "mcp",
+      selectedMcpClient: "windsurf",
+      copiedMcpClient: "cursor",
+      installedClientIds: ["claude_code", "vscode", "codex"],
+    }),
+  ).toEqual([
+    { kind: "client", id: "cursor" },
+    { kind: "client", id: "windsurf" },
+    { kind: "client", id: "claude_code" },
+  ]);
+
+  expect(
+    resolveReadyHeroTargets({
+      track: "mcp",
+      selectedMcpClient: "prompt",
+      copiedMcpClient: null,
+      installedClientIds: [],
+    }),
+  ).toEqual([{ kind: "client", id: "prompt" }]);
+
+  expect(
+    resolveReadyHeroTargets({
+      track: "both",
+      selectedMcpClient: "prompt",
+      copiedMcpClient: null,
+      installedClientIds: ["claude_code", "cursor", "codex"],
+    }),
+  ).toEqual([
+    { kind: "builtin", id: "builtin" },
+    { kind: "client", id: "claude_code" },
+    { kind: "client", id: "cursor" },
+  ]);
+
+  wireFirstRunOnboarding();
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  await vi.waitFor(() => {
+    expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
+  });
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="mcp"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-mcp-client="cursor"]')!);
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+
+  await vi.waitFor(() => {
+    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
+  });
+
+  const hero = document.querySelector<HTMLElement>('.ks-onb-ready-hero[data-ready-hero="bridge-dotmatrix"]')!;
+  expect(hero).not.toBeNull();
+  expect(hero.querySelectorAll(".ks-onb-ready-brand-tile svg").length).toBe(1);
+  expect(hero.querySelectorAll(".ks-onb-ready-dot-active").length).toBe(8);
+  const targets = [...hero.querySelectorAll<HTMLElement>("[data-ready-target]")].map((el) =>
+    el.getAttribute("data-ready-target"),
+  );
+  expect(targets).toEqual(["cursor", "claude_code"]);
 });

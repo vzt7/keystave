@@ -9391,10 +9391,14 @@ test("composer: the first focus animates too (no auto height to transition from)
   assert.doesNotMatch(btn, /mgc_time_line/, "a clock reads as the timeline, not a conversation list");
 });
 
-test("the model pill shows a processor chip, not the assistant's robot face", () => {
+test("the model pill delegates its icon to the provider-logo island with chip fallback, never a robot face", () => {
   const pill = INDEX_HTML.slice(INDEX_HTML.indexOf('id="agent-model-pill"'), INDEX_HTML.indexOf('id="agent-model-pill-label"'));
-  assert.match(pill, /data-mgc="mgc_chip_line"/);
+  assert.match(pill, /id="agent-model-pill-icon"/);
+  assert.match(pill, /data-react-island="agent-model-pill-icon"/);
   assert.doesNotMatch(pill, /mgc_bot_line/);
+  const menusSrc = readFileSync(new URL("./workbench/ui/AgentMenusIsland.tsx", import.meta.url), "utf8");
+  assert.match(menusSrc, /<Icon name="chip"/);
+  assert.match(menusSrc, /<ModelProviderLogo/);
 });
 
 test("frameLoop.ts reads cached canvas bounds and never calls getBoundingClientRect per frame (T1.6)", () => {

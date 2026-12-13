@@ -49,8 +49,9 @@ import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { normalizePiProvider } from "../settings/byokSettings.ts";
+import { resolveModelProviderBrand } from "../settings/modelProviderBrand.ts";
 import { buildMcpClientSnippet } from "../tray/trayModel.ts";
-import { AgentBrandLogo } from "./AgentBrandLogo.tsx";
+import { AgentBrandLogo, ModelProviderLogo } from "./AgentBrandLogo.tsx";
 import { OnboardingReadyHero } from "./OnboardingReadyHero.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
@@ -414,6 +415,14 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
         : t("onboarding.saveContinueBtn")
       : t("onboarding.continueReadyBtn");
 
+  const builtinBrand =
+    byokReady && eff
+      ? resolveModelProviderBrand({
+          model: eff.model,
+          baseUrl: eff.base_url,
+          provider: eff.provider,
+        })
+      : null;
   const builtinSummaryDetail =
     byokReady && eff
       ? tf("onboarding.summaryBuiltinReady", {
@@ -1024,10 +1033,14 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                             applyOnboardingPreset(preset.id);
                           }}
                         >
+                          <ModelProviderLogo
+                            brandId={preset.id}
+                            className="ks-onb-brand-logo"
+                          />
+                          <span className="ks-onb-preset-name">{preset.label}</span>
                           {presetReady ? (
                             <Icon name="check" className="ks-onb-preset-ready-icon" />
                           ) : null}
-                          <span className="ks-onb-preset-name">{preset.label}</span>
                         </button>
                       );
                     })}
@@ -1497,7 +1510,10 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
             <div className="ks-onb-panel-scroll">
               <div className="ks-onb-panel-inner">
                 <div className="ks-onb-head ks-onb-stagger-1">
-                  <OnboardingReadyHero targets={readyHeroTargets} />
+                  <OnboardingReadyHero
+                    targets={readyHeroTargets}
+                    builtinBrandId={builtinBrand?.id ?? null}
+                  />
                   <h2 className="ks-onb-title">{t("onboarding.readyTitle")}</h2>
                   <p className="ks-onb-subtitle">{t("onboarding.readySubtitle")}</p>
                 </div>
@@ -1513,10 +1529,17 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     }}
                   >
                     <div className="ks-onb-summary-left">
-                      <Icon
-                        name="robot"
-                        className={`ks-onb-summary-icon${byokReady ? " is-ready" : ""}`}
-                      />
+                      {builtinBrand ? (
+                        <ModelProviderLogo
+                          brandId={builtinBrand.id}
+                          className="ks-onb-brand-logo"
+                        />
+                      ) : (
+                        <Icon
+                          name="robot"
+                          className={`ks-onb-summary-icon${byokReady ? " is-ready" : ""}`}
+                        />
+                      )}
                       <span className="ks-onb-summary-title">
                         {t("onboarding.summaryBuiltinTitle")}
                       </span>

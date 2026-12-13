@@ -128,6 +128,10 @@ beforeEach(() => {
       <button type="button" class="ap-conv-switcher" id="agent-conversations-btn"><span id="agent-conversation-title">新对话</span></button>
     </div>
     <div id="agent-chat-feed"></div>
+    <button type="button" class="ap-model-pill" id="agent-model-pill">
+      <span class="ap-model-pill-icon" id="agent-model-pill-icon" data-react-island="agent-model-pill-icon"></span>
+      <span id="agent-model-pill-label">未开启内置模型</span>
+    </button>
     <div class="ap-model-switcher-popover" id="agent-model-switcher-popover" data-react-island="agent-model-switcher"></div>
     <div id="ks-react-portal"></div>
   `;
@@ -1086,4 +1090,102 @@ test("Inline-editable /whatif proposal card updates title, relation, hypothesis,
     wb.SNAP = prevSnap;
     wb.currentLang = prevLang;
   }
+});
+
+test("model pill and switcher render model-maker brand logos with unique defs IDs and chip fallback", () => {
+  const base = makeSnap();
+  const gatewaySnap = {
+    ...base,
+    byok: {
+      ...base.byok!,
+      byok_configured: true,
+      effective_config: {
+        enabled: true,
+        provider: "openai-compatible",
+        model: "google/gemini-2.5-pro",
+        models: [
+          "google/gemini-2.5-pro",
+          "anthropic/claude-sonnet-4",
+          "openai/gpt-4.1",
+          "deepseek/deepseek-r1",
+          "custom-routed-model",
+        ],
+        base_url: "https://openrouter.ai/api/v1",
+        api_key_set: true,
+      },
+    },
+  } as unknown as RuntimeSnapshot;
+
+  wb.SNAP = gatewaySnap;
+  hudStore.getState().setSnapshot(gatewaySnap);
+  render(<AgentMenusIsland />);
+
+  const pillIcon = document.getElementById("agent-model-pill-icon")!;
+  expect(pillIcon.querySelector('[data-model-provider-logo="gemini"] svg')).not.toBeNull();
+
+  const switcher = document.getElementById("agent-model-switcher-popover")!;
+  const items = [...switcher.querySelectorAll<HTMLElement>(".ap-model-switcher-item")];
+  expect(items.map((el) => el.getAttribute("data-model-brand"))).toEqual([
+    "gemini",
+    "anthropic",
+    "openai",
+    "deepseek",
+    "openrouter",
+  ]);
+  expect(items.map((el) => el.querySelector(".ap-ms-provider")?.textContent)).toEqual([
+    "Gemini",
+    "Anthropic",
+    "OpenAI",
+    "DeepSeek",
+    "OpenRouter",
+  ]);
+  expect(items.every((el) => el.querySelector("[data-model-provider-logo] svg") !== null)).toBe(true);
+
+  // Pill and switcher mount Gemini simultaneously; SVG gradient IDs must never collide.
+  const defIds = [
+    ...document.querySelectorAll(
+      "#agent-model-pill-icon [id], #agent-model-switcher-popover [id]",
+    ),
+  ].map((el) => el.id);
+  expect(defIds.length).toBeGreaterThan(0);
+  expect(new Set(defIds).size).toBe(defIds.length);
+
+  // Unknown custom endpoint + unknown model falls back cleanly to the generic processor chip icon.
+  const customSnap = {
+    ...base,
+    byok: {
+      ...base.byok!,
+      byok_configured: true,
+      effective_config: {
+        enabled: true,
+        provider: "openai-compatible",
+        model: "private-internal-model",
+        models: ["private-internal-model"],
+        base_url: "https://internal.corp.example/v1",
+        api_key_set: true,
+      },
+    },
+  } as unknown as RuntimeSnapshot;
+  act(() => {
+    wb.SNAP = customSnap;
+    hudStore.getState().setSnapshot(customSnap);
+  });
+  expect(pillIcon.querySelector('[data-mgc="mgc_chip_line"]')).not.toBeNull();
+  expect(pillIcon.querySelector("[data-model-provider-logo]")).toBeNull();
+  expect(switcher.querySelector('.ap-model-switcher-item [data-mgc="mgc_chip_line"]')).not.toBeNull();
+
+  // Disabled BYOK also shows the chip icon in the pill.
+  const offSnap = {
+    ...base,
+    byok: {
+      ...base.byok!,
+      byok_configured: false,
+      effective_config: { ...base.byok!.effective_config, enabled: false },
+    },
+  } as unknown as RuntimeSnapshot;
+  act(() => {
+    wb.SNAP = offSnap;
+    hudStore.getState().setSnapshot(offSnap);
+  });
+  expect(pillIcon.querySelector('[data-mgc="mgc_chip_line"]')).not.toBeNull();
 });

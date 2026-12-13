@@ -17,12 +17,15 @@ import {
 import { agentStore } from "../agent/agentStore.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
+import { isByokReady } from "../settings/byokModel.ts";
 import {
   closeComposerModelSwitcherPopover,
   formatFriendlyProviderName,
   switchComposerActiveModel,
 } from "../settings/byokSettings.ts";
+import { resolveModelProviderBrand } from "../settings/modelProviderBrand.ts";
 import { openSettingsModalAtTab } from "../settings/settingsModal.ts";
+import { ModelProviderLogo } from "./AgentBrandLogo.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 function formatConversationTimeLabel(rel: RelativeTime): string {
@@ -42,9 +45,13 @@ function formatConversationTimeLabel(rel: RelativeTime): string {
 
 export interface AgentMenusIslandProps {
   modelSwitcherContainer?: HTMLElement | null;
+  modelPillIconContainer?: HTMLElement | null;
 }
 
-export function AgentMenusIsland({ modelSwitcherContainer }: AgentMenusIslandProps = {}) {
+export function AgentMenusIsland({
+  modelSwitcherContainer,
+  modelPillIconContainer,
+}: AgentMenusIslandProps = {}) {
   const storeSnap = useHudStore((s) => s.snapshot);
   const hudLang = useHudStore((s) => s.lang);
   const convMenu = useStore(agentStore, (s) => s.conversationMenu);
@@ -63,6 +70,11 @@ export function AgentMenusIsland({ modelSwitcherContainer }: AgentMenusIslandPro
     modelSwitcherContainer ??
     (typeof document !== "undefined"
       ? document.getElementById("agent-model-switcher-popover")
+      : null);
+  const targetModelPillIcon =
+    modelPillIconContainer ??
+    (typeof document !== "undefined"
+      ? document.getElementById("agent-model-pill-icon")
       : null);
   const portalTarget =
     typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
@@ -89,6 +101,15 @@ export function AgentMenusIsland({ modelSwitcherContainer }: AgentMenusIslandPro
   const nowMs = Date.now();
 
   const effByok = snap?.byok?.effective_config;
+  const isByokActive = snap?.byok ? isByokReady(snap.byok) : false;
+  const activePillBrand =
+    isByokActive && effByok
+      ? resolveModelProviderBrand({
+          model: effByok.model,
+          baseUrl: effByok.base_url,
+          provider: effByok.provider,
+        })
+      : null;
   const switcherModels = effByok
     ? Array.isArray(effByok.models) && effByok.models.length > 0
       ? effByok.models
@@ -248,29 +269,58 @@ export function AgentMenusIsland({ modelSwitcherContainer }: AgentMenusIslandPro
           )
         : null}
 
+      {targetModelPillIcon
+        ? createPortal(
+            activePillBrand ? (
+              <ModelProviderLogo
+                brandId={activePillBrand.id}
+                className="ap-model-pill-brand"
+              />
+            ) : (
+              <Icon name="chip" className="ap-model-pill-fallback-icon" />
+            ),
+            targetModelPillIcon,
+          )
+        : null}
+
       {targetModelSwitcher && effByok
         ? createPortal(
             <div onClick={(ev) => ev.stopPropagation()}>
               <div className="ap-model-switcher-head">
                 {zh ? "切换当前对话模型" : "SWITCH ACTIVE MODEL"}
               </div>
-              {switcherModels.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className={`ap-model-switcher-item${m === effByok.model ? " active" : ""}`}
-                  data-switch-model={m}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    void switchComposerActiveModel(m);
-                  }}
-                >
-                  <span>{m}</span>
-                  <span className="ap-ms-provider">
-                    {formatFriendlyProviderName(effByok.provider, lang)}
-                  </span>
-                </button>
-              ))}
+              {switcherModels.map((m) => {
+                const itemBrand = resolveModelProviderBrand({
+                  model: m,
+                  baseUrl: effByok.base_url,
+                  provider: effByok.provider,
+                });
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`ap-model-switcher-item${m === effByok.model ? " active" : ""}`}
+                    data-switch-model={m}
+                    data-model-brand={itemBrand?.id ?? "generic"}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      void switchComposerActiveModel(m);
+                    }}
+                  >
+                    <span className="ap-ms-icon" aria-hidden="true">
+                      {itemBrand ? (
+                        <ModelProviderLogo brandId={itemBrand.id} className="ap-ms-brand" />
+                      ) : (
+                        <Icon name="chip" className="ap-ms-fallback-icon" />
+                      )}
+                    </span>
+                    <span className="ap-ms-model">{m}</span>
+                    <span className="ap-ms-provider">
+                      {itemBrand?.label ?? formatFriendlyProviderName(effByok.provider, lang)}
+                    </span>
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 className="ap-model-switcher-footer-btn"

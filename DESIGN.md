@@ -44,7 +44,7 @@ Core traits:
   - `KEYSTAVE` wordmark uses Optima Bold SVG path outlines (`brandWordmark` in [`icons.ts`](apps/desktop/src/icons.ts), rendered in `#brand-logo` via `currentColor`; exports in [`keystave-wordmark-dark.svg`](assets/brand/keystave-wordmark-dark.svg) and [`keystave-wordmark-light.svg`](assets/brand/keystave-wordmark-light.svg)).
   - README hero banner ([`keystave-banner.svg`](assets/brand/keystave-banner.svg)) is a pure-vector Editorial Obsidian SVG with zero external font or raster dependencies.
   - App, Dock, and tray icons use the stacked `KEY / STAVE` mark ([`Keystave.icon`](apps/desktop/src-tauri/icons/Keystave.icon)), generated across platforms by [`build-macos-icon.py`](scripts/build-macos-icon.py) into `src-tauri/icons/` and `brand_icon_bitmaps.rs`.
-- **Icons**: Monochrome MingCute stroke SVGs in [`icons.ts`](apps/desktop/src/icons.ts) rendered in React exclusively via `<Icon>` ([`icon.tsx`](apps/desktop/src/components/icon.tsx))—never `lucide-react` and never emoji. Compact full-color SVGs are reserved strictly for native OS / external-open app targets.
+- **Icons**: Monochrome MingCute stroke SVGs in [`icons.ts`](apps/desktop/src/icons.ts) rendered in React exclusively via `<Icon>` ([`icon.tsx`](apps/desktop/src/components/icon.tsx))—never `lucide-react` and never emoji. Compact full-color flat-vector brand SVGs are reserved strictly for native OS / external-open app targets and the unified AI agent & model-provider brand registry ([`sync-brand-logos.mjs`](apps/desktop/scripts/sync-brand-logos.mjs) → [`brandLogos.generated.ts`](apps/desktop/src/workbench/ui/brandLogos.generated.ts) → [`AgentBrandLogo.tsx`](apps/desktop/src/workbench/ui/AgentBrandLogo.tsx), synced from `@lobehub/icons-static-svg` with instance-scoped SVG `<defs>` IDs and zero HTML injection).
 
 ## Components
 
@@ -67,7 +67,7 @@ Core traits:
 
 ### Assistant panel
 
-[`agent.css`](apps/desktop/src/styles/agent.css) styles `#agent-panel-view` in the cool dialog family with a spacious reading scale: filled borderless user bubbles (`.ap-bubble`), boxless assistant replies, borderless wells for thinking and tool traces, bordered `.ap-card` reserved solely for action/result cards, circular status dots, and hairline suggestion rows.
+[`agent.css`](apps/desktop/src/styles/agent.css) styles `#agent-panel-view` in the cool dialog family with a spacious reading scale: filled borderless user bubbles (`.ap-bubble`), boxless assistant replies, borderless wells for thinking and tool traces, bordered `.ap-card` reserved solely for action/result cards, circular status dots, and empty-state welcome content with single-column hairline suggestion rows inside a centered `max-width: 680px` reading column across both docked and full-stage views.
 
 ### Inputs
 

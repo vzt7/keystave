@@ -983,3 +983,45 @@ test("Step 3 ready hero renders frameless twin-squircle logo pairing with genuin
   expect(summaryText).toContain("已检测到接入 Codex、Antigravity（允许写入）");
   expect(summaryText).not.toMatch(/（[^）]*（|\([^)]*\(/);
 });
+
+test("Step 2 built-in presets and Step 3 builtin hero unify on ModelProviderLogo from the brand registry", async () => {
+  wireFirstRunOnboarding();
+  act(() => {
+    openFirstRunOnboarding({ resetToFirstStep: true, source: "manual" });
+  });
+
+  await vi.waitFor(() => {
+    expect(byId("onboarding-env-strip").hasAttribute("data-probing")).toBe(false);
+  });
+
+  fireEvent.click(document.querySelector<HTMLElement>('[data-onboarding-track="builtin"]')!);
+  fireEvent.click(byId("onboarding-step1-next-btn"));
+
+  const presetsRoot = byId("onboarding-provider-presets");
+  for (const presetId of ["ollama", "lmstudio", "deepseek", "openrouter", "openai", "anthropic"]) {
+    const btn = presetsRoot.querySelector<HTMLElement>(`[data-onboarding-preset="${presetId}"]`);
+    expect(btn, `missing preset button for ${presetId}`).not.toBeNull();
+    expect(
+      btn?.querySelector(`[data-model-provider-logo="${presetId}"] svg`),
+      `missing provider logo SVG for ${presetId}`,
+    ).not.toBeNull();
+  }
+
+  // Pick DeepSeek, provide a key, and advance to Step 3: hero & summary show DeepSeek logo.
+  fireEvent.click(presetsRoot.querySelector<HTMLElement>('[data-onboarding-preset="deepseek"]')!);
+  fireEvent.change(byId("onboarding-byok-apikey"), { target: { value: "sk-deepseek-test" } });
+  fireEvent.click(byId("onboarding-step2-primary-btn"));
+
+  await vi.waitFor(() => {
+    expect(byId("ks-first-run-onboarding").getAttribute("data-onboarding-step")).toBe("ready");
+  });
+
+  const hero = document.querySelector<HTMLElement>(
+    '.ks-onb-ready-hero[data-ready-hero="twin-squircle-pairing"]',
+  )!;
+  expect((hero.textContent ?? "").trim()).toBe("");
+  expect(hero.querySelector('[data-ready-target="builtin"] [data-model-provider-logo="deepseek"] svg')).not.toBeNull();
+  expect(
+    document.querySelector('[data-onboarding-edit-section="builtin"] [data-model-provider-logo="deepseek"] svg'),
+  ).not.toBeNull();
+});

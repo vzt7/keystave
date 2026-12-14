@@ -36,6 +36,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 21. The top bar switches `Canvas | Chat` (`#stage-toggle-canvas`, `#stage-toggle-agent` default); in canvas mode the right drawer (`#drawer-view-seg`: `助理 | 文档`) stays a real-width flex sibling with `temporary` and `pinned` modes and fixed dismissal rules; the editor gutter stays opaque and flush left ([workbench-and-editor.md](docs/modules/workbench-and-editor.md)).
 22. While BYOK is unconfigured, the assistant view keeps `data-byok-ready="false"` and renders the flat dual-track Agent Launchpad (Built-in Agent quick-setup alongside External MCP snippets); once active, post-import onboarding guides users through read-only scan → confirmation → extraction ([assistant.md](docs/modules/assistant.md)).
 23. Never trigger an assistant LLM turn directly from a single button, chip, or menu click: quick triggers must either prefill the composer or require secondary confirmation first ([assistant.md](docs/modules/assistant.md)).
+24. Every `role="tablist"` renders a sliding indicator (`[data-slot="tab-slider"]` via `TabsList` or `slidingIndicator.ts`) and every floating `role="menu"` / `role="listbox"` (except `data-hover-pill="exempt"` card grids) wires the unified hover pill (`data-has-hover-pill="true"` via `menuHoverPill.ts`), using canonical motion tokens in `tokens.css` ([DESIGN.md](DESIGN.md)).
 
 ---
 

@@ -286,6 +286,7 @@ body.ks-board-dragging {
   color: var(--text-muted, #8f8d87);
   cursor: pointer;
   padding: 0;
+  transition: background-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
 }
 
 .ks-board-search-clear:hover {
@@ -616,6 +617,7 @@ body.ks-board-dragging {
   border: none;
   border-bottom: 1px solid var(--border-hairline, rgba(255, 255, 255, 0.055));
   background: var(--ks-board-card, #141413);
+  transition: background-color var(--dur-interactive) ease;
 }
 
 .ks-board-col-head[data-doc-rel-path] {

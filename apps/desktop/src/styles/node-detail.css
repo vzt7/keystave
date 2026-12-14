@@ -345,6 +345,7 @@
 
 /* ── Multi-Select Tab Strip ── */
 .ks-nd-tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -353,7 +354,14 @@
   overflow-x: auto;
   flex-shrink: 0;
 }
+.ks-nd-tab-slider {
+  border-radius: 5px;
+  background: var(--surface-hover-pill);
+  border-color: rgba(255, 255, 255, 0.18);
+}
 .ks-nd-tab {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -367,22 +375,25 @@
   cursor: pointer;
   flex-shrink: 0;
   max-width: 148px;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
 }
 .ks-nd-tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ks-nd-tab:hover {
+.ks-nd-tab:hover:not([data-active="true"]) {
   background: rgba(255, 255, 255, 0.045);
   color: #f4f4f6;
 }
 .ks-nd-tab[data-active="true"] {
-  background: #181820;
-  border-color: rgba(255, 255, 255, 0.18);
+  border-color: transparent;
   color: #faf9f5;
   font-weight: 500;
+}
+.ks-nd-tabs:not([data-slider-ready="true"]) .ks-nd-tab[data-active="true"] {
+  background: var(--surface-hover-pill);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 .ks-nd-tab-remove {
   display: inline-flex;
@@ -396,6 +407,7 @@
   color: #70707c;
   cursor: pointer;
   padding: 0;
+  transition: background-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
 }
 .ks-nd-tab-remove:hover {
   background: rgba(255, 255, 255, 0.09);
@@ -600,7 +612,7 @@
   font-family: var(--font-sans);
   font-size: 12px;
   line-height: 1.35;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
 }
 .ks-nd-rel-row:hover,
 .ks-nd-source-row:hover {

@@ -1,3 +1,4 @@
+import { attachSlidingTabIndicator } from "#lib/slidingIndicator";
 import { Icons } from "../icons.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "../types.ts";
 import {
@@ -585,16 +586,41 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
             { id: "hubs", icon: Icons.networkHub, zh: "高扇出枢纽", en: "Bottleneck Hubs", count: hubsCount },
           ];
 
+          const existingGroup = container.querySelector<HTMLElement>(".ks-plugin-dock-filter-group");
+          if (existingGroup) {
+            for (const f of filters) {
+              const btn = existingGroup.querySelector<HTMLButtonElement>(
+                `[data-risk-dock-filter="${f.id}"]`,
+              );
+              if (!btn) continue;
+              const isActive = activeRiskFilter === f.id;
+              btn.classList.toggle("active", isActive);
+              btn.setAttribute("aria-selected", isActive ? "true" : "false");
+              const labelEl = btn.querySelector<HTMLElement>(".ks-risk-filter-label");
+              if (labelEl) labelEl.textContent = lang === "zh" ? f.zh : f.en;
+              const countEl = btn.querySelector<HTMLElement>(".ks-risk-filter-count");
+              if (countEl) countEl.textContent = String(f.count);
+            }
+            const drawerBtnLabel = container.querySelector<HTMLElement>(
+              "#risk-dock-open-drawer-btn .ks-risk-open-drawer-label",
+            );
+            if (drawerBtnLabel) {
+              drawerBtnLabel.textContent = lang === "zh" ? "打开审计报告" : "Audit Report";
+            }
+            return;
+          }
+
           container.innerHTML = `
             <div class="ks-plugin-dock-bar">
-              <div class="ks-plugin-dock-filter-group">
+              <div class="ks-plugin-dock-filter-group" role="tablist" aria-label="${lang === "zh" ? "风险过滤" : "Risk Filters"}">
+                <span class="ks-tab-slider ks-risk-filter-slider" data-slot="tab-slider" aria-hidden="true"></span>
                 ${filters
                   .map(
                     (f) => `
-                  <button type="button" class="ks-btn ks-risk-filter-btn ${activeRiskFilter === f.id ? "active" : ""}" data-risk-dock-filter="${f.id}" data-tone="${f.id}">
+                  <button type="button" role="tab" aria-selected="${activeRiskFilter === f.id ? "true" : "false"}" class="ks-btn ks-risk-filter-btn ${activeRiskFilter === f.id ? "active" : ""}" data-risk-dock-filter="${f.id}" data-tone="${f.id}">
                     <span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="${f.id}"></span>
                     <span class="ks-icon">${f.icon}</span>
-                    <span>${lang === "zh" ? f.zh : f.en}</span>
+                    <span class="ks-risk-filter-label">${lang === "zh" ? f.zh : f.en}</span>
                     <span class="ks-risk-filter-count">${f.count}</span>
                   </button>
                 `,
@@ -604,11 +630,23 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
               <div class="ks-plugin-dock-actions">
                 <button type="button" class="ks-btn" id="risk-dock-open-drawer-btn">
                   <span class="ks-icon">${Icons.shieldAlert}</span>
-                  <span>${lang === "zh" ? "打开审计报告" : "Audit Report"}</span>
+                  <span class="ks-risk-open-drawer-label">${lang === "zh" ? "打开审计报告" : "Audit Report"}</span>
                 </button>
               </div>
             </div>
           `;
+
+          const filterGroupEl = container.querySelector<HTMLElement>(".ks-plugin-dock-filter-group");
+          if (filterGroupEl) {
+            attachSlidingTabIndicator(filterGroupEl, {
+              activeSelector: ".ks-risk-filter-btn.active",
+              axis: "both",
+              scrollActiveIntoView: true,
+              onSync: (activeEl, slider) => {
+                slider.dataset.tone = activeEl?.dataset.tone ?? "all";
+              },
+            });
+          }
 
           container
             .querySelectorAll<HTMLButtonElement>("[data-risk-dock-filter]")

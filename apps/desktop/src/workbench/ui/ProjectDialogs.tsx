@@ -440,7 +440,7 @@ export function CreateProjectDialog() {
                 onKeyDown={handleThemeTabKeyDown}
                 className="ks-proj-theme-tabs"
               >
-                <span className="ks-proj-theme-slider" aria-hidden="true" />
+                <span className="ks-proj-theme-slider" data-slot="tab-slider" aria-hidden="true" />
                 {THEME_TABS.map((tab) => {
                   const isTabSelected = activeThemeTab === tab.id;
                   return (

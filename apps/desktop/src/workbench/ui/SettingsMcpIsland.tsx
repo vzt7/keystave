@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#components/ui/select";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import type { TrayIconStatusMode } from "../../types.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -96,12 +97,22 @@ export function SettingsMcpIsland({
   container?: HTMLElement | null;
 }) {
   const storeSnap = useHudStore((s) => s.snapshot);
-  useHudStore((s) => s.lang);
+  const hudLang = useHudStore((s) => s.lang);
   useStore(traySettingsStore, (s) => s.revision);
   const [activeClient, setActiveClient] = useState<McpClientRowSpec["kind"]>("prompt");
   const [copiedKind, setCopiedKind] = useState<McpClientRowSpec["kind"] | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mcpTabsRef = useRef<HTMLDivElement | null>(null);
   const snap = storeSnap ?? wb.SNAP;
+
+  useSlidingTabIndicator(
+    mcpTabsRef,
+    {
+      activeSelector: '.ks-mcp-client-tab[aria-selected="true"]',
+      axis: "both",
+    },
+    [activeClient, hudLang],
+  );
 
   useEffect(() => {
     return () => {
@@ -345,10 +356,12 @@ export function SettingsMcpIsland({
         <div className="ks-settings-group-title">{t("settings.mcpSection")}</div>
 
         <div
+          ref={mcpTabsRef}
           className="ks-mcp-client-tabs"
           role="tablist"
           aria-label={t("settings.mcpSection")}
         >
+          <span className="ks-tab-slider ks-mcp-client-slider" data-slot="tab-slider" aria-hidden="true" />
           {MCP_CLIENT_ROWS.map((row) => {
             const isSelected = activeClient === row.kind;
             return (

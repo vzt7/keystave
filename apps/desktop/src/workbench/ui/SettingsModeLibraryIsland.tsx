@@ -299,7 +299,13 @@ export function SettingsModeLibraryIsland({
             </button>
           </div>
 
-          <div className="ks-mode-lib-grid" id="mode-library-list" role="listbox" aria-label="Mode Library">
+          <div
+          className="ks-mode-lib-grid"
+          id="mode-library-list"
+          role="listbox"
+          data-hover-pill="exempt"
+          aria-label="Mode Library"
+        >
             {s.entries.map((entry) => {
               const isActive = entry.id === activeId;
               const isSelected = entry.id === effectiveSelectedId;

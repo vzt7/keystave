@@ -3,6 +3,7 @@ import { Fragment, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { useMenuHoverPill } from "#hooks/useMenuHoverPill";
 import { hudPortalContainer } from "#lib/portal";
 import { resolveOpenTargetIconName } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
@@ -21,7 +22,6 @@ import {
   launchProjectWithTarget,
   runPluginVaultExporter,
 } from "../project/projectExport.ts";
-import { glideMenuHoverPillToItem } from "../toolbar/customSelect.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 export function OpenTargetMenuIsland() {
@@ -33,6 +33,18 @@ export function OpenTargetMenuIsland() {
   useHudStore((s) => s.snapshot);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useMenuHoverPill(
+    menuRef,
+    {
+      enabled: open,
+      itemSelector: ".ks-open-target-option",
+      hideOnSelector: ".ks-open-target-group-label",
+      syncHorizontal: true,
+      trackFocus: true,
+    },
+    [open, revision, lang],
+  );
 
   useLayoutEffect(() => {
     const portal = menuRef.current;
@@ -63,15 +75,6 @@ export function OpenTargetMenuIsland() {
   const groups = groupOpenTargets(targets);
   const exporters = wb.pluginHost?.listVaultExporters() ?? [];
 
-  const handlePointerMove = (target: EventTarget | null) => {
-    const portal = menuRef.current;
-    if (!portal || !(target instanceof HTMLElement)) return;
-    const item = target.closest<HTMLElement>(".ks-open-target-option");
-    if (item && portal.contains(item)) {
-      glideMenuHoverPillToItem(portal, item);
-    }
-  };
-
   return createPortal(
     <div
       ref={menuRef}
@@ -83,13 +86,8 @@ export function OpenTargetMenuIsland() {
       style={{ left: `${left}px`, top: `${top}px` }}
       onMouseDown={(ev) => ev.stopPropagation()}
       onClick={(ev) => ev.stopPropagation()}
-      onPointerOver={(ev) => handlePointerMove(ev.target)}
-      onMouseOver={(ev) => handlePointerMove(ev.target)}
-      onMouseLeave={() => {
-        if (menuRef.current) glideMenuHoverPillToItem(menuRef.current, null);
-      }}
     >
-      <div className="ks-menu-hover-pill" aria-hidden="true" />
+      <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
       {groups.map((group, idx) => (
         <Fragment key={group.category}>
           {idx > 0 ? <div className="ks-open-target-sep" /> : null}

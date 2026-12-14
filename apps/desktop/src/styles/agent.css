@@ -1088,26 +1088,46 @@
   }
   .ap-pop-header,
   .ap-model-switcher-head {
+    position: relative;
+    z-index: 1;
     padding: 5px 8px 4px;
     font-size: 12.5px;
     font-weight: 600;
     color: #70707c;
     flex-shrink: 0;
   }
+  .ap-model-switcher-list {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ap-model-switcher-divider {
+    position: relative;
+    z-index: 2;
+    height: 1px;
+    background: #1c1c23;
+    margin: 3px 4px;
+    flex-shrink: 0;
+  }
   .ap-pop-empty {
+    position: relative;
+    z-index: 1;
     padding: 10px 8px;
     font-size: var(--fs-base);
     color: #70707c;
   }
   .ap-pop-item,
   .ap-model-switcher-item {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
     padding: 7px 9px;
     border-radius: 6px;
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
     color: #d4d4df;
     font-family: var(--font-sans);
@@ -1116,13 +1136,18 @@
     cursor: pointer;
     min-width: 0;
     flex-shrink: 0;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition: background var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
   .ap-pop-item:hover,
   .ap-pop-item.active,
   .ap-model-switcher-item:hover {
-    background: #16161e;
     color: #f4f4f8;
+  }
+  .ap-popover:not([data-has-hover-pill="true"]) .ap-pop-item:hover,
+  .ap-popover:not([data-has-hover-pill="true"]) .ap-pop-item.active,
+  .ap-model-switcher-popover:not([data-has-hover-pill="true"]) .ap-model-switcher-item:hover {
+    background: var(--surface-hover-pill);
+    border-color: var(--border-hover-pill);
   }
   .ap-pop-icon {
     display: inline-flex;
@@ -1346,6 +1371,8 @@
     font-size: 13.5px;
   }
   .ap-model-switcher-item.active {
+    background: var(--surface-active-wash);
+    border-color: var(--border-active-wash);
     color: #f4f4f8;
     font-weight: 600;
   }
@@ -1394,25 +1421,29 @@
     flex-shrink: 0;
   }
   .ap-model-switcher-footer-btn {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 7px;
     width: 100%;
-    margin-top: 3px;
-    padding: 7px 8px 5px;
-    border: none;
-    border-top: 1px solid #1c1c23;
-    border-radius: 0 0 6px 6px;
+    padding: 6.5px 9px;
+    border: 1px solid transparent;
+    border-radius: 6px;
     background: transparent;
     color: #9696a3;
     font-family: var(--font-sans);
     font-size: 13.5px;
     text-align: left;
     cursor: pointer;
-    transition: color 0.12s ease;
+    transition: background var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
   .ap-model-switcher-footer-btn:hover {
     color: #f4f4f8;
+  }
+  .ap-model-switcher-popover:not([data-has-hover-pill="true"]) .ap-model-switcher-footer-btn:hover {
+    background: var(--surface-hover-pill);
+    border-color: var(--border-hover-pill);
   }
   .ap-send-btn {
     width: 26px;
@@ -2250,6 +2281,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text-secondary);
+    transition: color var(--dur-interactive) ease;
   }
   .ap-conv-switcher:hover .ap-conv-current,
   .ap-conv-switcher[aria-expanded="true"] .ap-conv-current {
@@ -2372,6 +2404,7 @@
     filter: grayscale(1) brightness(0.7);
   }
   .ap-conv-list {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -2380,11 +2413,15 @@
     min-height: 0;
   }
   .ap-conv-empty {
+    position: relative;
+    z-index: 1;
     padding: 10px 8px;
     font-size: var(--fs-base);
     color: #70707c;
   }
   .ap-conv-item {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -2395,18 +2432,21 @@
     font-size: var(--fs-base);
     cursor: pointer;
     min-width: 0;
-    transition: background 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, color 0.16s ease;
+    transition: background var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
   .ap-conv-item:hover,
   .ap-conv-item:focus-visible {
-    background: #181820;
-    border-color: rgba(255, 255, 255, 0.06);
     color: #f4f4f8;
     outline: none;
   }
+  .ap-conv-list:not([data-has-hover-pill="true"]) .ap-conv-item:hover,
+  .ap-conv-list:not([data-has-hover-pill="true"]) .ap-conv-item:focus-visible {
+    background: var(--surface-hover-pill);
+    border-color: var(--border-hover-pill);
+  }
   .ap-conv-item.active {
-    background: rgba(255, 255, 255, 0.055);
-    border-color: rgba(255, 255, 255, 0.11);
+    background: var(--surface-active-wash);
+    border-color: var(--border-active-wash);
     color: #f4f4f8;
   }
   .ap-conv-dot {
@@ -2415,6 +2455,7 @@
     border-radius: 50%;
     background: #3a3a46;
     flex-shrink: 0;
+    transition: background-color var(--dur-interactive) ease;
   }
   .ap-conv-item.active .ap-conv-dot {
     background: #10b981;

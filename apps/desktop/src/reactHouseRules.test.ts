@@ -302,3 +302,122 @@ test("TypeScript module graph stays acyclic across src/ (AGENTS.md §1.4)", () =
 
   assert.deepEqual(cycles, [], "module import graph must remain acyclic (including import type)");
 });
+
+test("every role=tablist and floating role=menu/listbox wires unified tab-slider or menu-hover-pill (DESIGN.md)", () => {
+  const sources: string[] = [
+    path.join(APP_DIR, "index.html"),
+    ...listFiles(SRC_DIR, ".tsx").filter((f) => !f.endsWith(".test.tsx")),
+    ...listFiles(path.join(SRC_DIR, "plugins"), ".ts").filter((f) => !f.endsWith(".test.ts")),
+  ];
+
+  const missingTabSliders: string[] = [];
+  const missingHoverPills: string[] = [];
+
+  for (const file of sources) {
+    const text = readFileSync(file, "utf8");
+    const rel = relToApp(file);
+    for (const m of text.matchAll(/role=["'](tablist|menu|listbox)["']/g)) {
+      const kind = m[1];
+      const idx = m.index ?? 0;
+      const line = text.slice(0, idx).split("\n").length;
+      const openWindow = text.slice(Math.max(0, idx - 220), Math.min(text.length, idx + 1200));
+      if (kind === "tablist") {
+        const ok =
+          openWindow.includes('data-slot="tab-slider"') ||
+          /data-tab-indicator=["'](?:none|semantic-tint)["']/.test(openWindow);
+        if (!ok) {
+          missingTabSliders.push(`${rel}:${line}`);
+        }
+      } else {
+        const ok =
+          openWindow.includes('data-has-hover-pill="true"') ||
+          openWindow.includes('data-hover-pill="exempt"') ||
+          openWindow.includes("ks-toolbar-droplist");
+        if (!ok) {
+          missingHoverPills.push(`${rel}:${line} (role="${kind}")`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(missingTabSliders, [], "every role=tablist must render [data-slot='tab-slider']");
+  assert.deepEqual(
+    missingHoverPills,
+    [],
+    "every floating role=menu/listbox must wire data-has-hover-pill='true' (or exempt card grids)",
+  );
+
+  // Verify base UI Tabs primitive and imperative autocomplete popovers also wire the shared engines.
+  const tabsTsx = readFileSync(path.join(SRC_DIR, "components", "ui", "tabs.tsx"), "utf8");
+  assert.ok(
+    tabsTsx.includes("useSlidingTabIndicator") && tabsTsx.includes('data-slot="tab-slider"'),
+    "Base UI TabsList must render a unified sliding indicator",
+  );
+  const cmSetupTs = readFileSync(path.join(SRC_DIR, "workbench", "editor", "codeMirrorSetup.ts"), "utf8");
+  assert.ok(
+    cmSetupTs.includes("attachSlidingMenuHoverPill") && cmSetupTs.includes('"data-has-hover-pill"'),
+    "CodeMirror autocomplete must wire the unified sliding menu hover pill",
+  );
+  const composerChromeTsx = readFileSync(
+    path.join(SRC_DIR, "workbench", "ui", "AgentComposerChromeIsland.tsx"),
+    "utf8",
+  );
+  assert.ok(
+    composerChromeTsx.includes("attachSlidingMenuHoverPill") &&
+      composerChromeTsx.includes('data-slot="menu-hover-pill"'),
+    "Agent composer popover must wire the unified sliding menu hover pill",
+  );
+});
+
+test("motion tokens, global reduced-motion, and PIT-07 list row shadows stay unified (DESIGN.md)", () => {
+  const tokensCss = readFileSync(path.join(SRC_DIR, "styles", "tokens.css"), "utf8");
+  for (const token of [
+    "--ease-spatial:",
+    "--dur-interactive:",
+    "--dur-hover-pill:",
+    "--dur-tab-slider:",
+    "--surface-hover-pill:",
+    "--border-hover-pill:",
+    "--surface-hover-pill-danger:",
+    "--border-hover-pill-danger:",
+    "--surface-active-wash:",
+    "--border-active-wash:",
+  ]) {
+    assert.ok(tokensCss.includes(token), `tokens.css must define ${token}`);
+  }
+  assert.match(
+    tokensCss,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*\[data-slot="tab-slider"\][\s\S]*\[data-slot="menu-hover-pill"\][\s\S]*transition:\s*none\s*!important;/,
+    "tokens.css must globally disable tab-slider and menu-hover-pill transitions under prefers-reduced-motion",
+  );
+
+  // Guard persistent list rows with active inset box-shadow against PIT-07 shadow pop-in.
+  const styleFiles = ["sidebar.css", "settings.css", "modals-and-plugins.css"];
+  const rules = styleFiles.flatMap((name) =>
+    parseCssRules(name, readFileSync(path.join(SRC_DIR, "styles", name), "utf8")),
+  );
+  const guardedListRows = [
+    ".tree-item",
+    ".chronicle-node-item",
+    ".entity-chip",
+    ".mutation-card",
+    ".ks-avatar-tile",
+    ".ks-theme-card",
+    ".ks-mode-lib-card",
+    ".ks-risk-dock-node-card",
+  ];
+  for (const sel of guardedListRows) {
+    const baseRule = rules.find((r) => splitSelectorList(r.selector).includes(sel));
+    assert.ok(baseRule, `expected base CSS rule for ${sel}`);
+    assert.match(
+      baseRule.body,
+      /box-shadow:\s*inset\s+0\s+1px\s+0\s+rgba\(\s*255,\s*255,\s*255,\s*0\s*\)/,
+      `${sel} must declare transparent resting inset shadow for smooth PIT-07 active transition`,
+    );
+    assert.match(
+      baseRule.body,
+      /transition:[^;]*box-shadow/,
+      `${sel} must transition box-shadow alongside background/border/color`,
+    );
+  }
+});

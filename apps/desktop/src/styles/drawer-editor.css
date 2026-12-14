@@ -856,7 +856,16 @@
   .cm-ks-autocomplete-menu.open {
     display: flex;
   }
+  .cm-ks-ac-list {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
   .cm-ks-ac-item {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -871,17 +880,19 @@
     font-size: var(--fs-2xs);
     text-align: left;
     cursor: pointer;
-    transition: background 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease, color 0.16s ease;
+    transition: background var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
-  .cm-ks-ac-item:hover {
-    background: #181820;
-    border-color: rgba(255, 255, 255, 0.06);
-    color: #f4f4f8;
-  }
+  .cm-ks-ac-item:hover,
   .cm-ks-ac-item.active {
-    background: rgba(255, 255, 255, 0.055);
-    border-color: rgba(255, 255, 255, 0.11);
     color: #f4f4f8;
+  }
+  .cm-ks-autocomplete-menu:not([data-has-hover-pill="true"]) .cm-ks-ac-item:hover {
+    background: var(--surface-hover-pill);
+    border-color: var(--border-hover-pill);
+  }
+  .cm-ks-autocomplete-menu:not([data-has-hover-pill="true"]) .cm-ks-ac-item.active {
+    background: var(--surface-active-wash);
+    border-color: var(--border-active-wash);
   }
   .cm-ks-ac-left {
     display: inline-flex;

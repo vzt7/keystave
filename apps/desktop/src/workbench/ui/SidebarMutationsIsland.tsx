@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { formatMutationDateTime } from "../../lib/localDate.ts";
 import {
   classifyActivitySource,
@@ -43,6 +44,23 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
   const hudLang = useHudStore((s) => s.lang);
   const activeDiffMutationId = useStore(sidebarStore, (s) => s.activeDiffMutationId);
   const [sourceFilter, setSourceFilter] = useState<AgentActivityFilter>("all");
+  const filterBarRef = useRef<HTMLDivElement | null>(null);
+
+  const lang = hudLang ?? wb.currentLang;
+  const recentMuts = snap?.overview?.recent_mutations ?? [];
+  const counts = summarizeActivityCounts(recentMuts);
+  const effectiveFilter: AgentActivityFilter = counts.total === 0 ? "all" : sourceFilter;
+
+  useSlidingTabIndicator(
+    filterBarRef,
+    {
+      isVisible: counts.total > 0,
+      activeSelector: '.mut-filter-btn[aria-selected="true"]',
+      axis: "both",
+      scrollActiveIntoView: true,
+    },
+    [effectiveFilter, counts.total, counts.external, counts.local, lang],
+  );
 
   const targetEl =
     container ??
@@ -52,10 +70,6 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
       : null);
   if (!targetEl) return null;
 
-  const lang = hudLang ?? wb.currentLang;
-  const recentMuts = snap?.overview?.recent_mutations ?? [];
-  const counts = summarizeActivityCounts(recentMuts);
-  const effectiveFilter: AgentActivityFilter = counts.total === 0 ? "all" : sourceFilter;
   const visibleMuts = filterActivityMutations(recentMuts, effectiveFilter);
   const diffHintLabel = lang === "zh" ? "点击对比 Diff" : "View Diff";
 
@@ -119,10 +133,12 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
       </div>
       {counts.total > 0 ? (
         <div
+          ref={filterBarRef}
           className="mut-filter-bar"
           role="tablist"
           aria-label={t("sidebar.mutations")}
         >
+          <span className="ks-tab-slider mut-filter-slider" data-slot="tab-slider" aria-hidden="true" />
           {(
             [
               ["all", t("agent.activityFilterAll"), counts.total],

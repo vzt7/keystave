@@ -1,6 +1,16 @@
 // Custom `<select>` portal menus and menu hover pills.
+import {
+  attachSlidingMenuHoverPill,
+  ensureMenuHoverPill,
+  glideMenuHoverPillToItem,
+  positionSlidingMenuPill,
+  snapMenuHoverPillToItem,
+} from "#lib/menuHoverPill";
+import { attachSlidingTabIndicator } from "#lib/slidingIndicator";
 import { escapeHtml } from "../core/dom.ts";
 import { isReactOwned } from "../core/islands.ts";
+
+export { glideMenuHoverPillToItem, snapMenuHoverPillToItem };
 
 // ── Item 3: Smooth Sliding Hover Highlight Pill & Progressive-Enhanced Custom Select Controls ──
 
@@ -84,103 +94,12 @@ export function isCustomSelectOpen(): boolean {
   return Boolean(activeCustomSelect && sharedPortal?.root.classList.contains("open"));
 }
 
-function ensureMenuHoverPill(menuEl: HTMLElement): HTMLElement {
-  let pill = menuEl.querySelector<HTMLElement>(":scope > .ks-menu-hover-pill");
-  if (!pill) {
-    pill = document.createElement("div");
-    pill.className = "ks-menu-hover-pill";
-    pill.setAttribute("aria-hidden", "true");
-    menuEl.prepend(pill);
-  }
-  return pill;
-}
-
-export function snapMenuHoverPillToItem(menuEl: HTMLElement, itemEl: HTMLElement | null) {
-  const pill = ensureMenuHoverPill(menuEl);
-  pill.style.transition = "none";
-  pill.style.opacity = "0";
-  if (itemEl) {
-    pill.style.height = `${itemEl.offsetHeight}px`;
-    pill.style.transform = `translate3d(0, ${itemEl.offsetTop}px, 0)`;
-  }
-  void pill.offsetHeight;
-  pill.style.transition = "";
-}
-
-/** Glides the menu's hover pill onto `item` (keyboard highlight), or hides it for `null`. */
-export function glideMenuHoverPillToItem(menuEl: HTMLElement, item: HTMLElement | null) {
-  const pill = ensureMenuHoverPill(menuEl);
-  if (!item) {
-    pill.style.opacity = "0";
-    return;
-  }
-  pill.style.height = `${item.offsetHeight}px`;
-  pill.style.transform = `translate3d(0, ${item.offsetTop}px, 0)`;
-  pill.style.opacity = "1";
-}
-
 export function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
-  ensureMenuHoverPill(menuEl);
-  menuEl.setAttribute("data-has-hover-pill", "true");
-
-  const handleHover = (ev: Event) => {
-    const rawTarget = ev.target as HTMLElement | null;
-    const target = rawTarget?.closest<HTMLElement>(itemSelector);
-    if (target && menuEl.contains(target)) {
-      glideMenuHoverPillToItem(menuEl, target);
-    } else if (rawTarget?.closest(".ks-droplist-angle-section, .ks-scope-docs-section")) {
-      glideMenuHoverPillToItem(menuEl, null);
-    }
-  };
-
-  menuEl.addEventListener("pointerover", handleHover);
-  menuEl.addEventListener("mouseover", handleHover);
-
-  menuEl.addEventListener("mouseleave", () => {
-    glideMenuHoverPillToItem(menuEl, null);
+  attachSlidingMenuHoverPill(menuEl, {
+    itemSelector,
+    hideOnSelector: ".ks-droplist-header, .ks-droplist-angle-section, .ks-scope-docs-section",
+    trackFocus: true,
   });
-}
-
-function measurePortalItemGeometry(
-  portal: PortalParts,
-  item: HTMLElement,
-): { top: number; height: number; left: number | null; width: number | null; visible: boolean } {
-  const inScroll = portal.optionsScroll.contains(item);
-  const parentBox = inScroll ? portal.optionsScroll : portal.footer;
-  const left = item.offsetWidth > 0 ? parentBox.offsetLeft + item.offsetLeft : null;
-  const width = item.offsetWidth > 0 ? item.offsetWidth : null;
-
-  if (inScroll) {
-    const viewportTop = portal.optionsScroll.offsetTop;
-    const viewportH = portal.optionsScroll.clientHeight;
-    const rawTop = viewportTop + item.offsetTop - portal.optionsScroll.scrollTop;
-    const rawHeight = item.offsetHeight;
-    if (viewportH > 0 && rawHeight > 0) {
-      const viewportBottom = viewportTop + viewportH;
-      const rawBottom = rawTop + rawHeight;
-      if (rawBottom <= viewportTop || rawTop >= viewportBottom) {
-        return { top: rawTop, height: 0, left, width, visible: false };
-      }
-      const clampedTop = Math.max(viewportTop, rawTop);
-      const clampedBottom = Math.min(viewportBottom, rawBottom);
-      return {
-        top: clampedTop,
-        height: Math.max(0, clampedBottom - clampedTop),
-        left,
-        width,
-        visible: clampedBottom > clampedTop,
-      };
-    }
-    return { top: rawTop, height: rawHeight, left, width, visible: true };
-  }
-
-  return {
-    top: portal.footer.offsetTop + item.offsetTop,
-    height: item.offsetHeight,
-    left,
-    width,
-    visible: true,
-  };
 }
 
 function positionPortalHoverPill(
@@ -188,38 +107,15 @@ function positionPortalHoverPill(
   item: HTMLElement | null,
   opts: { instant?: boolean; visible?: boolean } = {},
 ) {
-  const pill = portal.hoverPill;
-  const wantVisible = opts.visible ?? Boolean(item);
   if (!item) {
     activePortalHoveredItem = null;
-    pill.style.opacity = "0";
-    return;
   }
-
-  const geom = measurePortalItemGeometry(portal, item);
-  if (opts.instant) {
-    pill.style.transition = "none";
-  }
-  if (!geom.visible) {
-    pill.style.opacity = "0";
-  } else {
-    pill.style.height = `${geom.height}px`;
-    pill.style.transform = `translate3d(0, ${geom.top}px, 0)`;
-    if (geom.left !== null && geom.width !== null) {
-      pill.style.left = `${geom.left}px`;
-      pill.style.right = "auto";
-      pill.style.width = `${geom.width}px`;
-    } else {
-      pill.style.left = "";
-      pill.style.right = "";
-      pill.style.width = "";
-    }
-    pill.style.opacity = wantVisible ? "1" : "0";
-  }
-  if (opts.instant) {
-    void pill.offsetHeight;
-    pill.style.transition = "";
-  }
+  positionSlidingMenuPill(portal.hoverPill, item, portal.root, {
+    instant: opts.instant,
+    visible: opts.visible,
+    scrollViewport: portal.optionsScroll,
+    syncHorizontal: true,
+  });
 }
 
 function hidePortalHoverPill(portal: PortalParts) {
@@ -332,9 +228,7 @@ function ensurePortal(): PortalParts {
   root.id = "ks-custom-select-portal";
   root.setAttribute("data-has-hover-pill", "true");
 
-  const hoverPill = document.createElement("div");
-  hoverPill.className = "ks-menu-hover-pill";
-  hoverPill.setAttribute("aria-hidden", "true");
+  const hoverPill = ensureMenuHoverPill(root);
 
   const searchHeader = document.createElement("div");
   searchHeader.className = "ks-cs-search-header";
@@ -788,9 +682,33 @@ export function initCustomSelectsAndMenuHoverTransitions() {
   // 1. Attach smooth sliding hover indicator pill to toolbar droplists
   document.querySelectorAll<HTMLElement>(".ks-toolbar-droplist").forEach((menuEl) => {
     if (isReactOwned(menuEl)) return;
-    attachMenuHoverPill(menuEl, ".ks-droplist-item");
+    if (menuEl.id === "scope-droplist-menu") {
+      attachSlidingMenuHoverPill(menuEl, {
+        itemSelector: ".ks-droplist-item, .ks-scope-doc-item",
+        scrollViewport: ".ks-scope-docs-scroll",
+        hideOnSelector:
+          ".ks-droplist-header, .ks-scope-docs-header, .ks-scope-search-wrap, .ks-scope-docs-empty, .ks-droplist-angle-section",
+        syncHorizontal: true,
+        trackFocus: true,
+      });
+    } else {
+      attachSlidingMenuHoverPill(menuEl, {
+        itemSelector: ".ks-droplist-item",
+        hideOnSelector: ".ks-droplist-header, .ks-droplist-angle-section",
+        trackFocus: true,
+      });
+    }
     const activeItem = menuEl.querySelector<HTMLElement>(".ks-droplist-item.active");
     snapMenuHoverPillToItem(menuEl, activeItem);
+  });
+
+  // 1b. Attach unified sliding indicators to 2.5D/3D camera angle segmented strips
+  document.querySelectorAll<HTMLElement>(".ks-droplist-angle-seg").forEach((segEl) => {
+    if (isReactOwned(segEl)) return;
+    attachSlidingTabIndicator(segEl, {
+      activeSelector: ".ks-droplist-angle-btn.active",
+      axis: "both",
+    });
   });
 
   // 2. Progressively enhance remaining legacy visible <select> elements with Editorial Obsidian custom select + portal

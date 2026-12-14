@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { useMenuHoverPill } from "#hooks/useMenuHoverPill";
 import { hudPortalContainer } from "#lib/portal";
 import {
   filterConversationMenuItems,
@@ -61,6 +62,8 @@ export function AgentMenusIsland({
   const [convSearchQuery, setConvSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const convMenuRef = useRef<HTMLDivElement | null>(null);
+  const convListRef = useRef<HTMLDivElement | null>(null);
+  const modelSwitcherListRef = useRef<HTMLDivElement | null>(null);
 
   const snap = storeSnap ?? wb.SNAP;
   const lang = hudLang ?? wb.currentLang;
@@ -91,10 +94,14 @@ export function AgentMenusIsland({
     return () => cancelAnimationFrame(raf);
   }, [convMenu.open]);
 
-  // Sync `.open` class on `#agent-model-switcher-popover` host element
+  // Sync `.open` and `data-has-hover-pill` on `#agent-model-switcher-popover` host element
   useLayoutEffect(() => {
     if (!targetModelSwitcher) return;
     targetModelSwitcher.classList.toggle("open", modelSwitcherOpen);
+    targetModelSwitcher.setAttribute("data-has-hover-pill", "true");
+    if (!targetModelSwitcher.getAttribute("role")) {
+      targetModelSwitcher.setAttribute("role", "menu");
+    }
   }, [targetModelSwitcher, modelSwitcherOpen]);
 
   const filteredConvs = filterConversationMenuItems(convMenu.items, convSearchQuery);
@@ -116,6 +123,32 @@ export function AgentMenusIsland({
       : [effByok.model || "qwen2.5:14b"]
     : [];
 
+  useMenuHoverPill(
+    convListRef,
+    {
+      enabled: convMenu.open,
+      itemSelector: ".ap-conv-item",
+      hideOnSelector: ".ap-conv-empty",
+      syncHorizontal: true,
+      trackFocus: true,
+      observeChildList: true,
+    },
+    [convMenu.open, filteredConvs.length],
+  );
+
+  useMenuHoverPill(
+    modelSwitcherListRef,
+    {
+      enabled: Boolean(targetModelSwitcher && effByok && modelSwitcherOpen),
+      itemSelector: ".ap-model-switcher-item, .ap-model-switcher-footer-btn",
+      hideOnSelector: ".ap-model-switcher-head",
+      syncHorizontal: true,
+      trackFocus: true,
+      observeChildList: true,
+    },
+    [modelSwitcherOpen, switcherModels.length, effByok?.model],
+  );
+
   return (
     <>
       {portalTarget && convMenu.open
@@ -125,6 +158,7 @@ export function AgentMenusIsland({
               className="ap-conv-menu open"
               id="agent-conversation-menu"
               role="menu"
+              data-has-hover-pill="true"
               aria-label={t("agent.conversations")}
               style={{ left: `${convMenu.leftPx}px`, top: `${convMenu.topPx}px` }}
               onClick={(ev) => ev.stopPropagation()}
@@ -173,7 +207,8 @@ export function AgentMenusIsland({
                 />
               </label>
 
-              <div className="ap-conv-list" role="group">
+              <div ref={convListRef} className="ap-conv-list" role="group" data-has-hover-pill="true">
+                <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
                 {filteredConvs.length === 0 ? (
                   <div className="ap-conv-empty">
                     {t(
@@ -285,7 +320,13 @@ export function AgentMenusIsland({
 
       {targetModelSwitcher && effByok
         ? createPortal(
-            <div onClick={(ev) => ev.stopPropagation()}>
+            <div
+              ref={modelSwitcherListRef}
+              className="ap-model-switcher-list"
+              data-has-hover-pill="true"
+              onClick={(ev) => ev.stopPropagation()}
+            >
+              <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
               <div className="ap-model-switcher-head">
                 {zh ? "切换当前对话模型" : "SWITCH ACTIVE MODEL"}
               </div>
@@ -299,6 +340,8 @@ export function AgentMenusIsland({
                   <button
                     key={m}
                     type="button"
+                    role="menuitemradio"
+                    aria-checked={m === effByok.model ? "true" : "false"}
                     className={`ap-model-switcher-item${m === effByok.model ? " active" : ""}`}
                     data-switch-model={m}
                     data-model-brand={itemBrand?.id ?? "generic"}
@@ -321,8 +364,10 @@ export function AgentMenusIsland({
                   </button>
                 );
               })}
+              <div className="ap-model-switcher-divider" role="separator" />
               <button
                 type="button"
+                role="menuitem"
                 className="ap-model-switcher-footer-btn"
                 data-open-byok-settings="true"
                 onClick={(ev) => {

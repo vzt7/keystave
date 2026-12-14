@@ -265,13 +265,14 @@
     border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 8px;
     background: rgba(255, 255, 255, 0.018);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0);
     color: #c8c8d4;
     font-family: var(--font-sans);
     text-align: left;
     cursor: pointer;
     -webkit-user-select: none;
     user-select: none;
-    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    transition: background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease, box-shadow var(--dur-interactive) ease;
   }
   .ks-theme-card:hover {
     background: rgba(255, 255, 255, 0.04);
@@ -353,6 +354,7 @@
     border-color: rgba(255, 255, 255, 0.09);
     background: transparent;
     color: #8b8b99;
+    transition: background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
   .ks-theme-card-new:hover {
     border-color: rgba(255, 255, 255, 0.22);
@@ -874,6 +876,7 @@
     gap: 14px;
   }
   .ks-byok-policy-switch {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -883,7 +886,14 @@
     border: 1px solid rgba(255, 255, 255, 0.06);
     flex-shrink: 0;
   }
+  .ks-byok-policy-slider {
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.06);
+  }
   .ks-byok-policy-btn {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -897,16 +907,18 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    transition: background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
   .ks-byok-policy-btn:hover {
     color: #d4d4df;
   }
   .ks-byok-policy-btn.active {
-    background: rgba(255, 255, 255, 0.075);
-    border-color: rgba(255, 255, 255, 0.06);
     color: #f4f4f8;
     font-weight: 600;
+  }
+  .ks-byok-policy-switch:not([data-slider-ready="true"]) .ks-byok-policy-btn.active {
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.06);
   }
   .ks-byok-policy-dot {
     width: 5px;
@@ -914,6 +926,7 @@
     border-radius: 50%;
     background: #5c5c6a;
     flex-shrink: 0;
+    transition: background-color var(--dur-interactive) ease;
   }
   .ks-byok-policy-btn.active[data-byok-proj-policy="inherit"] .ks-byok-policy-dot {
     background: #10b981;
@@ -1150,6 +1163,7 @@
     outline: none;
   }
   .ks-byok-key-mode-switch {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -1162,7 +1176,14 @@
     -webkit-user-select: none;
     user-select: none;
   }
+  .ks-byok-key-mode-slider {
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.085);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
   .ks-byok-key-mode-btn {
+    position: relative;
+    z-index: 1;
     appearance: none;
     display: inline-flex;
     align-items: center;
@@ -1179,16 +1200,18 @@
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
-    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+    transition: color var(--dur-interactive) ease, background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease;
   }
   .ks-byok-key-mode-btn:hover:not(.active) {
     color: #c8c8d4;
   }
   .ks-byok-key-mode-btn.active {
-    background: rgba(255, 255, 255, 0.085);
-    border-color: rgba(255, 255, 255, 0.08);
     color: #f4f4f8;
     font-weight: 550;
+  }
+  .ks-byok-key-mode-switch:not([data-slider-ready="true"]) .ks-byok-key-mode-btn.active {
+    background: rgba(255, 255, 255, 0.085);
+    border-color: rgba(255, 255, 255, 0.08);
   }
   .ks-byok-field-sub {
     font-size: 11px;
@@ -1269,6 +1292,7 @@
     border-radius: 50%;
     background: #5c5c6a;
     flex-shrink: 0;
+    transition: background-color var(--dur-interactive) ease;
   }
   .ks-ui-badge-emerald .ks-ui-badge-dot,
   .ks-model-chip.active .ks-ui-badge-dot {
@@ -1312,6 +1336,7 @@
     font-size: 11px;
     cursor: pointer;
     padding: 0;
+    transition: background-color var(--dur-interactive) ease, color var(--dur-interactive) ease;
   }
   .ks-model-chip-remove:hover,
   .ks-ui-badge-remove:hover {
@@ -1371,6 +1396,7 @@
     background: transparent;
     color: #8f8d86;
     cursor: pointer;
+    transition: color var(--dur-interactive) ease;
   }
   .ks-byok-model-combobox-toggle:hover {
     color: #f4f4f8;
@@ -1548,12 +1574,20 @@
     opacity: 0.85;
   }
   .ks-mcp-client-tabs {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
     margin-bottom: 10px;
   }
+  .ks-mcp-client-slider {
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
   .ks-mcp-client-tab {
+    position: relative;
+    z-index: 1;
     height: 26px;
     padding: 0 9px;
     border-radius: 6px;
@@ -1565,17 +1599,19 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    transition: background-color var(--dur-interactive) ease, color var(--dur-interactive) ease, border-color var(--dur-interactive) ease;
   }
-  .ks-mcp-client-tab:hover {
+  .ks-mcp-client-tab:hover:not(.active) {
     background: rgba(255, 255, 255, 0.04);
     color: #d4d4df;
   }
   .ks-mcp-client-tab.active {
-    background: rgba(255, 255, 255, 0.075);
-    border-color: rgba(255, 255, 255, 0.08);
     color: #f4f4f8;
     font-weight: 600;
+  }
+  .ks-mcp-client-tabs:not([data-slider-ready="true"]) .ks-mcp-client-tab.active {
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.08);
   }
   .ks-mcp-grid {
     display: flex;
@@ -1835,11 +1871,12 @@
     border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 8px;
     background: rgba(255, 255, 255, 0.018);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0);
     color: #c8c8d4;
     font-family: var(--font-sans);
     text-align: left;
     cursor: pointer;
-    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    transition: background-color var(--dur-interactive) ease, border-color var(--dur-interactive) ease, color var(--dur-interactive) ease, box-shadow var(--dur-interactive) ease;
   }
   .ks-mode-lib-card:hover {
     background: rgba(255, 255, 255, 0.04);

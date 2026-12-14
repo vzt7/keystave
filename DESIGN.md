@@ -1,6 +1,6 @@
 # Editorial Obsidian — Design System
 
-- **Entry points**: `apps/desktop/src/styles/` ([`tokens.css`](apps/desktop/src/styles/tokens.css) + per-area sheets), `apps/desktop/src/components/ui/`, [`apps/desktop/src/components/icon.tsx`](apps/desktop/src/components/icon.tsx), [`apps/desktop/src/shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts), [`apps/desktop/src/icons.ts`](apps/desktop/src/icons.ts), [`apps/desktop/src/lib/menuHoverPill.ts`](apps/desktop/src/lib/menuHoverPill.ts), [`apps/desktop/src/workbench/toolbar/customSelect.ts`](apps/desktop/src/workbench/toolbar/customSelect.ts), `assets/brand/`
+- **Entry points**: `apps/desktop/src/styles/` ([`tokens.css`](apps/desktop/src/styles/tokens.css) + per-area sheets), `apps/desktop/src/components/ui/`, [`icon.tsx`](apps/desktop/src/components/icon.tsx), [`shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts), [`icons.ts`](apps/desktop/src/icons.ts), [`menuHoverPill.ts`](apps/desktop/src/lib/menuHoverPill.ts), [`slidingIndicator.ts`](apps/desktop/src/lib/slidingIndicator.ts), `apps/desktop/src/hooks/`, [`customSelect.ts`](apps/desktop/src/workbench/toolbar/customSelect.ts), `assets/brand/`
 - **Related**: React Islands & Tailwind coexistence: [`frontend-and-canvas.md`](docs/standards/frontend-and-canvas.md); canvas theme manifests: [`schemas-and-modes.md` §3](docs/standards/schemas-and-modes.md#3-canvas-theme-manifest-schema-1); workbench shell: [`workbench-and-editor.md`](docs/modules/workbench-and-editor.md); dock: [`timeline-and-what-if.md`](docs/modules/timeline-and-what-if.md); assistant: [`assistant.md`](docs/modules/assistant.md); CSS debt: [`watchlist.md`](docs/lessons/watchlist.md)
 
 ## Overview
@@ -63,7 +63,7 @@ Core traits:
 
 - **Buttons**: One ivory primary CTA (`.ks-modal-submit-btn`) per dialog, ghost secondary, borderless `×` close (no boxed "Esc" button), borderless zoom readout (`#canvas-zoom-label`), and minimal top canvas HUD pills (`#ks-jump-return-pill`, `#ks-entity-filter-pill`).
 - **Dialogs**: Cool obsidian Base UI `Dialog` shell with unboxed footers, zero filler subtitles, and never native `alert`/`confirm`/`prompt`. Settings uses a fluid left-rail navigation shell (`clamp()`-scaled across screen sizes) with a vertical sliding indicator, borderless hover-illuminated rows with right-aligned controls (including the zoom stepper), ghost inline actions, compact horizontal theme swatches, progressive disclosure for Mode Library & plugin capabilities, single-client MCP tabs, and a row-aligned Models tab with an inline master switch and unified combobox well; Create Project pairs a clickable folder-inspection well with a 4-tab scenario grid.
-- **Segmented controls**: Recessed wells with a `translate3d` sliding pill (tight docked chrome strips `#drawer-view-seg` and `#bottom-dock-tabs` sit frameless so borders never crowd bar hairlines).
+- **Segmented controls & tabs**: Recessed wells (or frameless docked chrome strips `#drawer-view-seg` and `#bottom-dock-tabs` so borders never crowd bar hairlines) with a `translate3d` sliding pill (`[data-slot="tab-slider"]` / `.ks-tab-slider`). Dynamic, vertical, and wrapping tablists (`role="tablist"`) share [`slidingIndicator.ts`](apps/desktop/src/lib/slidingIndicator.ts) (`attachSlidingTabIndicator` / `useSlidingTabIndicator`, also built into [`tabs.tsx`](apps/desktop/src/components/ui/tabs.tsx)), snapping silently on first reveal and re-measuring via `ResizeObserver`; guarded by `reactHouseRules.test.ts`.
 
 ### Assistant panel
 
@@ -77,7 +77,7 @@ Dialog inputs and textareas sit in recessed `--surface-well` / `--border-well` c
 
 - **Native baseline ([PIT-04](docs/lessons/pitfalls.md))**: Styled `<select>` uses `appearance: none`, an inset SVG chevron, and right padding clearing the glyph.
 - **Custom & Base UI selects**: Migrated dialogs/settings use Base UI `Select`; legacy `#project-select` upgrades via [`customSelect.ts`](apps/desktop/src/workbench/toolbar/customSelect.ts) into `#ks-custom-select-portal` on `document.body` (call `refreshAllCustomSelects()` after programmatic option updates).
-- **Menus & hover pill ([PIT-13](docs/lessons/pitfalls.md))**: Floating menus share the cool popover surface (`--surface-popover` / `--border-popover`, `10px` radius) with `6px`-radius items that never shift on hover. [`menuHoverPill.ts`](apps/desktop/src/lib/menuHoverPill.ts) glides `.ks-menu-hover-pill` under hovered/focused items—resolving the pill on every move and snapping without transition on menu open (`snapMenuHoverPillToItem`).
+- **Menus & hover pill ([PIT-13](docs/lessons/pitfalls.md))**: Floating menus and listboxes (`role="menu"` / `role="listbox"`, excluding `data-hover-pill="exempt"` card grids) share `--surface-popover` / `--border-popover` (`10px` radius) with `6px` items that never shift on hover. [`menuHoverPill.ts`](apps/desktop/src/lib/menuHoverPill.ts) (`useMenuHoverPill`) is the single engine across Base UI `Select`/`DropdownMenu`, toolbar droplists (including `#scope-droplist-menu` doc lists), `#project-select`, conversation/model/composer/CodeMirror/timeline/context menus—snapping on open and re-entry from hidden, gliding across dividers and clamped scroll viewports, syncing keyboard highlight/focus, and morphing `[data-tone="danger"]` (`reactHouseRules.test.ts`).
 
 ### Spatial workbench panels
 
@@ -89,7 +89,8 @@ Dialog inputs and textareas sit in recessed `--surface-well` / `--border-well` c
 
 ### Easing and durations
 
-- Spatial ease-out (`cubic-bezier(0.22, 1, 0.36, 1)`) for sliders, hover pills, menus, modals, and drawer width; `--ease-spring` (`cubic-bezier(0.16, 1, 0.3, 1)`) for larger layout moves (sidebar, stage margins, dock); `ease` for color/border fades. Canvas motion lives in [`canvas-engine.md`](docs/modules/canvas-engine.md) §2 & §4.
+- [`tokens.css`](apps/desktop/src/styles/tokens.css) owns the canonical HUD motion and indicator tokens: `--ease-spatial` (`cubic-bezier(0.22, 1, 0.36, 1)`) for sliders (`--dur-tab-slider: 220ms`), hover pills (`--dur-hover-pill: 180ms`), menus, modals, and drawer width; `--ease-spring` (`cubic-bezier(0.16, 1, 0.3, 1)`) for larger layout moves (sidebar, stage margins, dock); `--dur-interactive` (`140ms ease`) for per-row color/border/shadow fades (`--surface-hover-pill`, `--border-hover-pill`, `--surface-active-wash`, `--border-active-wash`). Canvas motion lives in [`canvas-engine.md`](docs/modules/canvas-engine.md) §2 & §4.
+- **3-tier interactive transition boundary**: (1) mutually exclusive `role="tablist"` / segmented / rail controls use `[data-slot="tab-slider"]`; (2) floating `role="menu"` / `role="listbox"` overlays use `[data-has-hover-pill="true"]` + `[data-slot="menu-hover-pill"]`; (3) persistent long lists, trees, settings rows, and card grids skip hover pills and use uniform `--dur-interactive` per-row transitions with transparent resting inset shadows ([PIT-07](docs/lessons/pitfalls.md)).
 
 ### What to animate
 
@@ -103,7 +104,7 @@ Fading shadows must declare the exact same shadow list (count, order, `inset` po
 
 ### Reduced motion
 
-`prefers-reduced-motion: reduce` disables or collapses decorative/panel motion in [`agent.css`](apps/desktop/src/styles/agent.css), [`onboarding.css`](apps/desktop/src/styles/onboarding.css), [`node-detail.css`](apps/desktop/src/styles/node-detail.css), and [`modals-and-plugins.css`](apps/desktop/src/styles/modals-and-plugins.css).
+`prefers-reduced-motion: reduce` globally zeroes `--dur-hover-pill` / `--dur-tab-slider` and disables transitions on `[data-slot="tab-slider"]`, `[data-slot="menu-hover-pill"]`, `.ks-tab-slider`, and `.ks-menu-hover-pill` in [`tokens.css`](apps/desktop/src/styles/tokens.css), alongside panel/decorative animation overrides in [`agent.css`](apps/desktop/src/styles/agent.css), [`onboarding.css`](apps/desktop/src/styles/onboarding.css), [`node-detail.css`](apps/desktop/src/styles/node-detail.css), [`board-view.css`](apps/desktop/src/styles/board-view.css), [`settings.css`](apps/desktop/src/styles/settings.css), and [`modals-and-plugins.css`](apps/desktop/src/styles/modals-and-plugins.css).
 
 ## Do's and Don'ts
 

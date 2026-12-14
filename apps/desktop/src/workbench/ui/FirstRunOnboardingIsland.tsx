@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { pickBestLocalRuntime } from "../agent/agentOnboardingModel.ts";
 import {
   applyOnboardingLocalRuntime,
@@ -181,48 +182,6 @@ function resolveAsideEditorialCopy(
   };
 }
 
-function syncWrappingTabSlider(
-  container: HTMLElement | null,
-  slider: HTMLElement | null,
-  activeSelector: string,
-  instant: boolean,
-): void {
-  if (!container || !slider) return;
-  const activeEl = container.querySelector<HTMLElement>(activeSelector);
-  if (!activeEl) {
-    slider.style.opacity = "0";
-    delete container.dataset.sliderReady;
-    return;
-  }
-  const w = activeEl.offsetWidth;
-  const h = activeEl.offsetHeight;
-  if (w <= 0 || h <= 0) {
-    delete container.dataset.sliderReady;
-    delete slider.dataset.positioned;
-    return;
-  }
-  const x = activeEl.offsetLeft;
-  const y = activeEl.offsetTop;
-  const needsSnap = instant || slider.dataset.positioned !== "true";
-  if (needsSnap) {
-    slider.style.transition = "none";
-    slider.style.width = `${w}px`;
-    slider.style.height = `${h}px`;
-    slider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-    slider.style.opacity = "1";
-    slider.dataset.positioned = "true";
-    container.dataset.sliderReady = "true";
-    void slider.offsetWidth;
-    slider.style.transition = "";
-  } else {
-    slider.style.width = `${w}px`;
-    slider.style.height = `${h}px`;
-    slider.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-    slider.style.opacity = "1";
-    container.dataset.sliderReady = "true";
-  }
-}
-
 export function FirstRunOnboardingIsland({ container }: { container?: HTMLElement | null }) {
   const s = useStore(firstRunOnboardingStore);
   const storeSnap = useHudStore((st) => st.snapshot);
@@ -236,8 +195,6 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const mcpTabSliderRef = useRef<HTMLSpanElement>(null);
   const presetsRef = useRef<HTMLDivElement>(null);
   const presetSliderRef = useRef<HTMLSpanElement>(null);
-  const prevMcpVisibleRef = useRef(false);
-  const prevBuiltinVisibleRef = useRef(false);
 
   useEffect(() => {
     const root = sectionRef.current;
@@ -264,56 +221,27 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
   const builtinVisible = overlayShown && s.step === "configure" && effectiveSubtabPre === "builtin";
   const langForLayout = wb.currentLang ?? hudLang;
 
-  useLayoutEffect(() => {
-    const wasVisible = prevMcpVisibleRef.current;
-    prevMcpVisibleRef.current = mcpVisible;
-    const container = mcpTabsRef.current;
-    const slider = mcpTabSliderRef.current;
-    if (!mcpVisible) {
-      if (slider) delete slider.dataset.positioned;
-      return;
-    }
-    syncWrappingTabSlider(
-      container,
-      slider,
-      '[data-onboarding-mcp-client][aria-selected="true"]',
-      !wasVisible,
-    );
-    if (!container || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      syncWrappingTabSlider(
-        mcpTabsRef.current,
-        mcpTabSliderRef.current,
-        '[data-onboarding-mcp-client][aria-selected="true"]',
-        true,
-      );
-    });
-    ro.observe(container);
-    return () => ro.disconnect();
-  }, [mcpVisible, s.mcpClient, langForLayout, s.renderTick]);
+  useSlidingTabIndicator(
+    mcpTabsRef,
+    {
+      isVisible: mcpVisible,
+      sliderRef: mcpTabSliderRef,
+      activeSelector: '[data-onboarding-mcp-client][aria-selected="true"]',
+      axis: "both",
+    },
+    [mcpVisible, s.mcpClient, langForLayout, s.renderTick],
+  );
 
-  useLayoutEffect(() => {
-    const wasVisible = prevBuiltinVisibleRef.current;
-    prevBuiltinVisibleRef.current = builtinVisible;
-    const container = presetsRef.current;
-    const slider = presetSliderRef.current;
-    if (!builtinVisible) {
-      if (slider) delete slider.dataset.positioned;
-      return;
-    }
-    syncWrappingTabSlider(container, slider, ".ks-onb-preset-btn.active", !wasVisible);
-    if (!container || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      syncWrappingTabSlider(
-        presetsRef.current,
-        presetSliderRef.current,
-        ".ks-onb-preset-btn.active",
-        true,
-      );
-    });
-    ro.observe(container);
-    return () => ro.disconnect();
-  }, [builtinVisible, s.selectedPreset, langForLayout, s.renderTick]);
+  useSlidingTabIndicator(
+    presetsRef,
+    {
+      isVisible: builtinVisible,
+      sliderRef: presetSliderRef,
+      activeSelector: ".ks-onb-preset-btn.active",
+      axis: "both",
+    },
+    [builtinVisible, s.selectedPreset, langForLayout, s.renderTick],
+  );
 
   const targetEl = container ?? (typeof document !== "undefined" ? document.body : null);
   if (!targetEl) return null;
@@ -528,7 +456,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
         </div>
 
         <div className="ks-onb-steps" role="tablist" aria-label="Onboarding Steps">
-          <span className="ks-onb-step-slider" aria-hidden="true" />
+          <span className="ks-onb-step-slider" data-slot="tab-slider" aria-hidden="true" />
           {(
             [
               { step: "mode", labelKey: "onboarding.stepMode" },
@@ -908,7 +836,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                   role="tablist"
                   hidden={s.track !== "both"}
                 >
-                  <span className="ks-onb-subtab-slider" aria-hidden="true" />
+                  <span className="ks-onb-subtab-slider" data-slot="tab-slider" aria-hidden="true" />
                   <button
                     type="button"
                     className={`ks-onb-subtab-btn${effectiveSubtab === "builtin" ? " active" : ""}`}
@@ -996,7 +924,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                     role="group"
                     aria-label="Provider Presets"
                   >
-                    <span ref={presetSliderRef} className="ks-onb-preset-slider" aria-hidden="true" />
+                    <span ref={presetSliderRef} className="ks-onb-preset-slider" data-slot="tab-slider" aria-hidden="true" />
                     {PRESET_BUTTONS.map((preset) => {
                       const isLocalPreset = preset.id === "ollama" || preset.id === "lmstudio";
                       const localReachable =
@@ -1057,7 +985,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                           role="tablist"
                           aria-label={t("onboarding.protocolLabel")}
                         >
-                          <span className="ks-onb-provider-slider" aria-hidden="true" />
+                          <span className="ks-onb-provider-slider" data-slot="tab-slider" aria-hidden="true" />
                           {(
                             [
                               { id: "openai-compatible", labelKey: "settings.providerCompatTitle" },
@@ -1244,7 +1172,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       role="radiogroup"
                       aria-label="Built-in Agent Permission"
                     >
-                      <span className="ks-onb-perm-slider" aria-hidden="true" />
+                      <span className="ks-onb-perm-slider" data-slot="tab-slider" aria-hidden="true" />
                       {AGENT_PERMS.map((perm) => {
                         const isActive = s.agentPermission === perm.id;
                         return (
@@ -1300,7 +1228,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       role="tablist"
                       aria-label="External MCP Clients"
                     >
-                      <span ref={mcpTabSliderRef} className="ks-onb-mcp-tab-slider" aria-hidden="true" />
+                      <span ref={mcpTabSliderRef} className="ks-onb-mcp-tab-slider" data-slot="tab-slider" aria-hidden="true" />
                       {orderedMcpClients.flatMap((client) => {
                         const isActive = s.mcpClient === client.id;
                         const isInstalled = installedIds.has(client.id);
@@ -1420,7 +1348,7 @@ export function FirstRunOnboardingIsland({ container }: { container?: HTMLElemen
                       role="radiogroup"
                       aria-label="External MCP Permission"
                     >
-                      <span className="ks-onb-perm-slider" aria-hidden="true" />
+                      <span className="ks-onb-perm-slider" data-slot="tab-slider" aria-hidden="true" />
                       {MCP_PERMS.map((perm) => {
                         const isActive = s.mcpPermission === perm.id;
                         return (

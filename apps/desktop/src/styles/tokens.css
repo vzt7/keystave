@@ -23,6 +23,10 @@
     --fs-md: 15px;
     --fs-lg: 18px;
     --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-spatial: cubic-bezier(0.22, 1, 0.36, 1);
+    --dur-interactive: 140ms;
+    --dur-hover-pill: 180ms;
+    --dur-tab-slider: 220ms;
     /* Canonical Cool Editorial Obsidian Floating Surfaces & Controls (DESIGN.md, PIT-49) */
     --surface-popover: #0d0d12;
     --border-popover: #23232c;
@@ -32,6 +36,12 @@
     --border-control: #24242f;
     --surface-control-hover: #181822;
     --border-control-hover: #363646;
+    --surface-hover-pill: #181820;
+    --border-hover-pill: rgba(255, 255, 255, 0.06);
+    --surface-hover-pill-danger: rgba(244, 63, 94, 0.14);
+    --border-hover-pill-danger: rgba(244, 63, 94, 0.36);
+    --surface-active-wash: rgba(255, 255, 255, 0.055);
+    --border-active-wash: rgba(255, 255, 255, 0.11);
     --shadow-popover:
       0 20px 48px rgba(0, 0, 0, 0.85),
       0 4px 12px rgba(0, 0, 0, 0.55),
@@ -132,5 +142,67 @@
     display: inline-block;
     vertical-align: -2px;
     flex-shrink: 0;
+  }
+
+  /* Unified Editorial Obsidian sliding menu hover pill & tab slider primitives (DESIGN.md). */
+  .ks-menu-hover-pill {
+    position: absolute;
+    left: 5px;
+    right: 5px;
+    top: 0;
+    height: 30px;
+    border-radius: 6px;
+    background: var(--surface-hover-pill);
+    border: 1px solid var(--border-hover-pill);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+    box-sizing: border-box;
+    transition:
+      transform var(--dur-hover-pill) var(--ease-spatial),
+      height var(--dur-hover-pill) var(--ease-spatial),
+      width var(--dur-hover-pill) var(--ease-spatial),
+      opacity var(--dur-interactive) ease,
+      background-color var(--dur-interactive) ease,
+      border-color var(--dur-interactive) ease;
+  }
+  .ks-menu-hover-pill[data-tone="danger"] {
+    background: var(--surface-hover-pill-danger);
+    border-color: var(--border-hover-pill-danger);
+  }
+
+  .ks-tab-slider {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    border-radius: 5px;
+    background: var(--surface-hover-pill);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+    box-sizing: border-box;
+    transition:
+      transform var(--dur-tab-slider) var(--ease-spatial),
+      width var(--dur-tab-slider) var(--ease-spatial),
+      height var(--dur-tab-slider) var(--ease-spatial),
+      opacity var(--dur-interactive) ease,
+      background-color var(--dur-interactive) ease,
+      border-color var(--dur-interactive) ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --dur-hover-pill: 0ms;
+      --dur-tab-slider: 0ms;
+    }
+    [data-slot="tab-slider"],
+    [data-slot="menu-hover-pill"],
+    .ks-tab-slider,
+    .ks-menu-hover-pill {
+      transition: none !important;
+    }
   }
 

@@ -1,4 +1,5 @@
 // Left sidebar: tab panels, width, pinned/hover state and ribbon interactions.
+import { attachSlidingTabIndicator } from "#lib/slidingIndicator";
 import { wakeCanvasFrameLoop } from "../canvas/idleThrottle.ts";
 import { hideSidebarHoverTooltip } from "../core/dom.ts";
 import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_STORAGE_KEY } from "../core/hudModels.ts";
@@ -282,6 +283,10 @@ export function initLeftSidebarAndRibbonInteractions() {
   //      automatically inherit repeat-click collapse and collapsed hover-preview (`data-sidebar-hover="true"`).
   if (ribbonEl && ribbonEl.dataset.delegationBound !== "true") {
     ribbonEl.dataset.delegationBound = "true";
+    attachSlidingTabIndicator(ribbonEl, {
+      activeSelector: ".ribbon-icon[data-sidebar-tab].active",
+      axis: "both",
+    });
 
     ribbonEl.addEventListener("click", (ev) => {
       const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(

@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon, type IconName } from "#components/icon";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { Icons } from "../../icons.ts";
 import {
   extractEntityNameFromToken,
@@ -432,6 +433,18 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
 
   const focusedCleanId = focusedDetail?.model.cleanId ?? null;
   const [inspectorFreshReveal, setInspectorFreshReveal] = useState(false);
+  const ndTabsRef = useRef<HTMLDivElement | null>(null);
+
+  useSlidingTabIndicator(
+    ndTabsRef,
+    {
+      isVisible: inspectorOpen && detailState.selectedNodeIds.length > 1,
+      activeSelector: '.ks-nd-tab[data-active="true"]',
+      axis: "both",
+      scrollActiveIntoView: true,
+    },
+    [inspectorOpen, focusedCleanId, detailState.selectedNodeIds.length, lang],
+  );
 
   useLayoutEffect(() => {
     if (!inspectorOpen || !focusedCleanId) {
@@ -1020,7 +1033,8 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
         {focusedModel ? (
           <>
             {multiSelectNodes.length > 1 ? (
-              <div className="ks-nd-tabs" role="tablist">
+              <div ref={ndTabsRef} className="ks-nd-tabs" role="tablist">
+                <span className="ks-tab-slider ks-nd-tab-slider" data-slot="tab-slider" aria-hidden="true" />
                 {multiSelectNodes.map((item) => {
                   const isActive = item.id === focusedModel.cleanId;
                   return (

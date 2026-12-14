@@ -62,6 +62,7 @@ test("inline form and display primitives render with expected slots", () => {
   expect(container.querySelector('[data-slot="textarea"]')).not.toBeNull()
   expect(container.querySelector('[data-slot="badge"]')?.textContent).toBe("Stale")
   expect(container.querySelector('[data-slot="switch"]')).not.toBeNull()
+  expect(container.querySelector('[data-slot="tabs-list"] [data-slot="tab-slider"]')).not.toBeNull()
   expect(screen.getByText("Panel A")).not.toBeNull()
 })
 

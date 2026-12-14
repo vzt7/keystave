@@ -10672,7 +10672,7 @@ test("2D rest cards omit port dots and avoid nested double borders across GL and
 });
 
 test("left ribbon tab titles carry bare translated labels without parenthetical hints, and mutation history formats local date-time", async () => {
-  const ribbonMatch = INDEX_HTML.match(/<nav class="ks-ribbon" id="ks-ribbon">([\s\S]*?)<\/nav>/);
+  const ribbonMatch = INDEX_HTML.match(/<nav class="ks-ribbon" id="ks-ribbon"[^>]*>([\s\S]*?)<\/nav>/);
   assert.ok(ribbonMatch, "#ks-ribbon exists in index.html");
   const ribbonHtml = ribbonMatch[1]!;
 
@@ -13842,24 +13842,46 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
   );
   const byokIslandSrc = readFileSync(new URL("./workbench/ui/SettingsByokIsland.tsx", import.meta.url), "utf8");
   const sidebarDocsSrc = readFileSync(new URL("./workbench/ui/SidebarDocsIsland.tsx", import.meta.url), "utf8");
+  const agentMenusSrc = readFileSync(new URL("./workbench/ui/AgentMenusIsland.tsx", import.meta.url), "utf8");
+  const timelineOverlaysSrc = readFileSync(
+    new URL("./workbench/ui/TimelineOverlaysIsland.tsx", import.meta.url),
+    "utf8",
+  );
   assert.ok(
     byokIslandSrc.includes('data-has-hover-pill="true"') && byokIslandSrc.includes("glideMenuHoverPillToItem"),
     "BYOK model combobox uses the unified sliding hover pill",
   );
   assert.ok(
-    sidebarDocsSrc.includes('data-has-hover-pill="true"') && sidebarDocsSrc.includes("glideMenuHoverPillToItem"),
+    sidebarDocsSrc.includes('data-has-hover-pill="true"') && sidebarDocsSrc.includes("useMenuHoverPill"),
     "Explorer context menu uses the unified sliding hover pill",
+  );
+  assert.ok(
+    agentMenusSrc.includes('data-has-hover-pill="true"') && agentMenusSrc.includes("useMenuHoverPill"),
+    "Agent conversation menu and model switcher use the unified sliding hover pill",
+  );
+  assert.ok(
+    timelineOverlaysSrc.includes('data-has-hover-pill="true"') && timelineOverlaysSrc.includes("useMenuHoverPill"),
+    "Timeline more menu uses the unified sliding hover pill",
   );
   const sidebarCss = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
   const agentCss = readFileSync(new URL("./styles/agent.css", import.meta.url), "utf8");
   const bottomDockCss = readFileSync(new URL("./styles/bottom-dock.css", import.meta.url), "utf8");
   const drawerEditorCss = readFileSync(new URL("./styles/drawer-editor.css", import.meta.url), "utf8");
   assert.match(sidebarCss, /\.ks-tree-context-menu\s*\{[^}]*background:\s*#0d0d12;/);
-  assert.match(agentCss, /\.ap-conv-item:hover,\s*\.ap-conv-item:focus-visible\s*\{[^}]*background:\s*#181820;/);
+  assert.match(
+    agentCss,
+    /\.ap-conv-list:not\(\[data-has-hover-pill="true"\]\)\s+\.ap-conv-item:hover,\s*\.ap-conv-list:not\(\[data-has-hover-pill="true"\]\)\s+\.ap-conv-item:focus-visible\s*\{[^}]*background:\s*var\(--surface-hover-pill\);/,
+  );
   assert.match(bottomDockCss, /\.timeline-more-menu\s*\{[^}]*background:\s*#0d0d12;/);
-  assert.match(bottomDockCss, /\.tl-more-item:hover\s*\{[^}]*background:\s*#181820;/);
+  assert.match(
+    bottomDockCss,
+    /\.timeline-more-menu:not\(\[data-has-hover-pill="true"\]\)\s+\.tl-more-item:hover\s*\{[^}]*background:\s*var\(--surface-hover-pill\);/,
+  );
   assert.match(drawerEditorCss, /\.cm-ks-autocomplete-menu\s*\{[^}]*background:\s*#0d0d12;/);
-  assert.match(drawerEditorCss, /\.cm-ks-ac-item:hover\s*\{[^}]*background:\s*#181820;/);
+  assert.match(
+    drawerEditorCss,
+    /\.cm-ks-autocomplete-menu:not\(\[data-has-hover-pill="true"\]\)\s+\.cm-ks-ac-item:hover\s*\{[^}]*background:\s*var\(--surface-hover-pill\);/,
+  );
 });
 
 test("Humanized node references: linkifyAgentRefs shows clean summary without prefix text, puts explanation on hover, skips code blocks, and degrades missing IDs", async () => {

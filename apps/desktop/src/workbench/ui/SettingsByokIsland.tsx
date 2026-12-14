@@ -9,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "#components/ui/select";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { hudPortalContainer } from "#lib/portal";
 import { t } from "../core/i18n.ts";
 import {
@@ -46,7 +47,7 @@ import {
   toggleByokEnabled,
 } from "../settings/byokSettings.ts";
 import { byokSettingsStore } from "../settings/byokSettingsStore.ts";
-import { glideMenuHoverPillToItem, snapMenuHoverPillToItem } from "../toolbar/customSelect.ts";
+import { glideMenuHoverPillToItem, snapMenuHoverPillToItem } from "#lib/menuHoverPill";
 import { useHudStore } from "./useHudStore.ts";
 
 const AGENT_PERMISSION_OPTIONS: ReadonlyArray<{ value: string; labelKey: string }> = [
@@ -70,6 +71,8 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
   const comboboxAnchorRef = useRef<HTMLDivElement | null>(null);
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const portalRef = useRef<HTMLDivElement | null>(null);
+  const policySwitchRef = useRef<HTMLDivElement | null>(null);
+  const keyModeSwitchRef = useRef<HTMLDivElement | null>(null);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [portalStyle, setPortalStyle] = useState<{
     top: number;
@@ -164,6 +167,26 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
   const isByokConfigured = state.byokReady;
   const showInheritCard = !isGlobalTab && state.projectPolicy === "inherit";
   const showEditorCard = isGlobalTab || state.projectPolicy === "custom";
+
+  useSlidingTabIndicator(
+    policySwitchRef,
+    {
+      isVisible: !isGlobalTab,
+      activeSelector: ".ks-byok-policy-btn.active",
+      axis: "both",
+    },
+    [state.projectPolicy, isGlobalTab, lang],
+  );
+
+  useSlidingTabIndicator(
+    keyModeSwitchRef,
+    {
+      isVisible: showEditorCard,
+      activeSelector: ".ks-byok-key-mode-btn.active",
+      axis: "both",
+    },
+    [state.apiKeyMode, showEditorCard, lang],
+  );
   const eff = state.effectiveConfig;
   const globalCfg = state.globalConfig;
   const projCfg = state.projectConfig;
@@ -359,7 +382,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
             role="tablist"
             aria-label="BYOK Configuration Scope"
           >
-            <span className="ks-byok-scope-slider" aria-hidden="true" />
+            <span className="ks-byok-scope-slider" data-slot="tab-slider" aria-hidden="true" />
             <button
               type="button"
               className={`ks-byok-scope-tab${isGlobalTab ? " active" : ""}`}
@@ -410,9 +433,17 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
               <code className="ks-byok-project-badge">{state.activeProjectLabel}</code>
             </div>
           </div>
-          <div className="ks-byok-policy-switch">
+          <div
+            ref={policySwitchRef}
+            className="ks-byok-policy-switch"
+            role="tablist"
+            aria-label={t("settings.byokPolicyRowLabel")}
+          >
+            <span className="ks-tab-slider ks-byok-policy-slider" data-slot="tab-slider" aria-hidden="true" />
             <button
               type="button"
+              role="tab"
+              aria-selected={state.projectPolicy === "inherit" ? "true" : "false"}
               className={`ks-byok-policy-btn${state.projectPolicy === "inherit" ? " active" : ""}`}
               data-byok-proj-policy="inherit"
               onClick={() => selectByokProjectPolicy("inherit")}
@@ -422,6 +453,8 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={state.projectPolicy === "custom" ? "true" : "false"}
               className={`ks-byok-policy-btn${state.projectPolicy === "custom" ? " active" : ""}`}
               data-byok-proj-policy="custom"
               onClick={() => selectByokProjectPolicy("custom")}
@@ -553,7 +586,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
               aria-label="Provider Presets"
               data-active-provider-preset={state.provider}
             >
-              <span className="ks-byok-provider-slider" aria-hidden="true" />
+              <span className="ks-byok-provider-slider" data-slot="tab-slider" aria-hidden="true" />
               <button
                 type="button"
                 className={`ks-provider-preset-btn${state.provider === "openai-compatible" ? " active" : ""}`}
@@ -656,11 +689,13 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                   />
                 )}
                 <div
+                  ref={keyModeSwitchRef}
                   className="ks-byok-key-mode-switch"
                   id="byok-key-mode-switch"
                   role="tablist"
                   aria-label={zh ? "密钥来源" : "API Key Source"}
                 >
+                  <span className="ks-tab-slider ks-byok-key-mode-slider" data-slot="tab-slider" aria-hidden="true" />
                   <button
                     type="button"
                     role="tab"
@@ -1031,7 +1066,7 @@ export function SettingsByokIsland({ inline = false, container }: SettingsByokIs
                 if (portalRef.current) glideMenuHoverPillToItem(portalRef.current, null);
               }}
             >
-              <div className="ks-menu-hover-pill" aria-hidden="true" />
+              <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
               <div className="ks-byok-model-portal-head">{comboboxData.sourceLabel}</div>
               {comboboxData.items.length > 0 ? (
                 comboboxData.items.map((option, index) => {

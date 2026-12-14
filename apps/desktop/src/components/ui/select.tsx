@@ -75,7 +75,7 @@ function SelectListWithHoverPill({ children }: { children: React.ReactNode }) {
         ref={pillRef}
         data-slot="menu-hover-pill"
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-0 rounded-[6px] border border-white/[0.06] bg-[#181820] opacity-0 [transition:transform_180ms_cubic-bezier(0.22,1,0.36,1),height_180ms_cubic-bezier(0.22,1,0.36,1),opacity_140ms_ease] motion-reduce:transition-none"
+        className="pointer-events-none absolute inset-x-0 top-0 z-0 rounded-[6px] border border-white/[0.06] bg-[#181820] opacity-0 [transition:transform_var(--dur-hover-pill)_var(--ease-spatial),height_var(--dur-hover-pill)_var(--ease-spatial),opacity_var(--dur-interactive)_ease] motion-reduce:transition-none"
       />
       {children}
     </SelectPrimitive.List>

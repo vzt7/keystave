@@ -1,5 +1,7 @@
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
+import { useMenuHoverPill } from "#hooks/useMenuHoverPill";
 import { shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { isNodeKnownAsOf, statusAsOf } from "../canvas/asOfTime.ts";
 import { evaluateCurrentCanvasDocScope } from "../core/canvasScope.ts";
@@ -40,6 +42,19 @@ export function TimelineOverlaysIsland({
   const targetMetrics =
     metricsContainer ??
     (typeof document !== "undefined" ? document.getElementById("timeline-metrics-strip") : null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useMenuHoverPill(
+    moreMenuRef,
+    {
+      enabled: moreMenu.open,
+      itemSelector: ".tl-more-item",
+      hideOnSelector: ".tl-more-menu-header",
+      syncHorizontal: true,
+      trackFocus: true,
+    },
+    [moreMenu.open],
+  );
 
   const points = wb.timelinePoints;
   const pivotCount = countTimelineMilestones(points);
@@ -161,15 +176,18 @@ export function TimelineOverlaysIsland({
               </div>
 
               <div
+                ref={moreMenuRef}
                 className="timeline-more-menu"
                 id="timeline-more-menu"
                 role="menu"
                 data-react-island="timeline-more-menu"
+                data-has-hover-pill="true"
                 data-open={moreMenu.open ? "true" : "false"}
                 aria-hidden={moreMenu.open ? "false" : "true"}
                 hidden={!moreMenu.open}
                 style={moreMenu.leftPx !== null ? { left: `${moreMenu.leftPx}px` } : undefined}
               >
+                <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
                 <div className="tl-more-menu-header">{t("timeline.moreHeader")}</div>
                 <button
                   type="button"

@@ -2,10 +2,11 @@
 // 1. `#agent-context-bar` (`data-react-island="agent-context-bar"`)
 // 2. `#agent-intent-hint` (`data-react-island="agent-intent-hint"`)
 // 3. `#agent-composer-popover` (`data-react-island="agent-composer-popover"`)
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { attachSlidingMenuHoverPill, type MenuHoverPillHandle } from "#lib/menuHoverPill";
 import {
   normalizeEntitySeed,
   renderEntityAvatarDataUri,
@@ -178,14 +179,45 @@ function AgentComposerPopoverIsland() {
 
   const container =
     typeof document !== "undefined" ? document.getElementById("agent-composer-popover") : null;
+  const pillHandleRef = useRef<MenuHoverPillHandle | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!popover.mode || !container) {
+      wasOpenRef.current = false;
+      pillHandleRef.current?.disconnect();
+      pillHandleRef.current = null;
+      return;
+    }
+    container.setAttribute("role", "listbox");
+    const handle = attachSlidingMenuHoverPill(container, {
+      itemSelector: ".ap-pop-item",
+      highlightSelector: ".ap-pop-item.active",
+      hideOnSelector: ".ap-pop-header, .ap-pop-empty",
+      syncHorizontal: true,
+      observeAttributes: ["class"],
+      observeChildList: true,
+      trackFocus: false,
+    });
+    pillHandleRef.current = handle;
+    return () => {
+      handle.disconnect();
+      if (pillHandleRef.current === handle) {
+        pillHandleRef.current = null;
+      }
+    };
+  }, [Boolean(popover.mode), container]);
 
   useLayoutEffect(() => {
     if (!popover.mode || !container) return;
+    const isFreshOpen = !wasOpenRef.current;
+    wasOpenRef.current = true;
     const activeItem = container.querySelector<HTMLElement>(
       `[data-pop-idx="${popover.activeIndex}"]`,
     );
     if (!activeItem) {
       container.scrollTop = 0;
+      pillHandleRef.current?.hide();
       return;
     }
 
@@ -215,10 +247,11 @@ function AgentComposerPopoverIsland() {
       if (nextScrollTop !== container.scrollTop) {
         container.scrollTop = nextScrollTop;
       }
-      return;
+    } else {
+      activeItem.scrollIntoView?.({ block: "nearest" });
     }
 
-    activeItem.scrollIntoView?.({ block: "nearest" });
+    pillHandleRef.current?.sync(activeItem, { isVisible: true, instant: isFreshOpen });
   }, [popover.mode, popover.activeIndex, popover.rev, container]);
 
   if (!container) return null;
@@ -232,12 +265,15 @@ function AgentComposerPopoverIsland() {
 
   return createPortal(
     <>
+      <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
       <div className="ap-pop-header">{header}</div>
       {items.length > 0 ? (
         items.map((it, idx) => (
           <button
             key={it.key}
             type="button"
+            role="option"
+            aria-selected={idx === popover.activeIndex ? "true" : "false"}
             className={`ap-pop-item ${idx === popover.activeIndex ? "active" : ""}`}
             data-pop-idx={idx}
             title={

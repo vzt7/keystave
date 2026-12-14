@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { hudPortalContainer } from "#lib/portal";
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import {
@@ -199,42 +200,16 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
   const probe = wb.agentEnvProbe;
   const lang = hudLang ?? wb.currentLang;
 
-  const syncSlider = useCallback((scrollActiveIntoView = false) => {
-    const tabsEl = toolTabsRef.current;
-    if (!tabsEl) return;
-    const activeBtn = tabsEl.querySelector<HTMLElement>(".ap-hijack-tab-btn.active");
-    if (!activeBtn || activeBtn.offsetWidth <= 0) return;
-    tabsEl.style.setProperty("--hijack-tab-w", `${activeBtn.offsetWidth}px`);
-    tabsEl.style.setProperty("--hijack-tab-x", `${activeBtn.offsetLeft}px`);
-    tabsEl.setAttribute("data-slider-ready", "true");
-    if (scrollActiveIntoView && tabsEl.scrollWidth > tabsEl.clientWidth) {
-      const btnLeft = activeBtn.offsetLeft;
-      const btnRight = btnLeft + activeBtn.offsetWidth;
-      const viewLeft = tabsEl.scrollLeft;
-      const viewRight = viewLeft + tabsEl.clientWidth;
-      const pad = 8;
-      if (btnLeft - pad < viewLeft) {
-        tabsEl.scrollLeft = Math.max(0, btnLeft - pad);
-      } else if (btnRight + pad > viewRight) {
-        tabsEl.scrollLeft = Math.min(
-          tabsEl.scrollWidth - tabsEl.clientWidth,
-          btnRight - tabsEl.clientWidth + pad,
-        );
-      }
-    }
-  }, []);
-
-  useLayoutEffect(() => {
-    syncSlider(false);
-  }, [activeToolTab, lang, syncSlider]);
-
-  useEffect(() => {
-    const tabsEl = toolTabsRef.current;
-    if (!tabsEl || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => syncSlider(false));
-    ro.observe(tabsEl);
-    return () => ro.disconnect();
-  }, [syncSlider]);
+  const toolTabsSliderHandle = useSlidingTabIndicator(
+    toolTabsRef,
+    {
+      activeSelector: ".ap-hijack-tab-btn.active",
+      axis: "x",
+      scrollActiveIntoView: true,
+      scrollPaddingPx: 8,
+    },
+    [activeToolTab, lang],
+  );
 
   const selectQuickProvider = (prov: PiProviderKind) => {
     setQuickProvider(prov);
@@ -409,7 +384,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                     aria-label="Built-in Provider"
                     data-active-quick-provider={quickProvider}
                   >
-                    <span className="ap-quick-provider-slider" aria-hidden="true" />
+                    <span className="ap-quick-provider-slider" data-slot="tab-slider" aria-hidden="true" />
                     {(
                       [
                         ["openai-compatible", "settings.providerCompatTitle"],
@@ -548,7 +523,7 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                       }
                     }}
                   >
-                    <span className="ap-hijack-tab-slider" aria-hidden="true" />
+                    <span className="ap-hijack-tab-slider" data-slot="tab-slider" aria-hidden="true" />
                     {TOOL_TABS.map((tab) => {
                       const isActive = activeToolTab === tab.kind;
                       return (
@@ -562,7 +537,9 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                           onClick={(ev) => {
                             ev.stopPropagation();
                             setActiveToolTab(tab.kind);
-                            requestAnimationFrame(() => syncSlider(true));
+                            requestAnimationFrame(() =>
+                              toolTabsSliderHandle.current?.sync({ scrollIntoView: true }),
+                            );
                           }}
                         >
                           <span>{tab.tabLabelKey ? t(tab.tabLabelKey) : tab.tabLabelStatic}</span>

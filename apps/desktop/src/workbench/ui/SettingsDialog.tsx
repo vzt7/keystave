@@ -314,7 +314,7 @@ export function SettingsDialog() {
               aria-label="Settings Categories"
             >
               <div className="ks-settings-nav-list">
-                <span className="ks-settings-nav-indicator" aria-hidden="true" />
+                <span className="ks-settings-nav-indicator" data-slot="tab-slider" aria-hidden="true" />
                 {SETTINGS_TABS.map((tab) => (
                   <button
                     key={tab.id}

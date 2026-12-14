@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
 import { Button } from "#components/ui/button";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import {
   Dialog,
   DialogContent,
@@ -61,6 +62,17 @@ export function EntityAvatarPickerDialog() {
 
   const lang = hudLang ?? wb.currentLang;
   const zh = lang === "zh";
+  const styleTabsRef = useRef<HTMLDivElement | null>(null);
+
+  useSlidingTabIndicator(
+    styleTabsRef,
+    {
+      isVisible: dialog.open,
+      activeSelector: ".ks-avatar-style-tab.active",
+      axis: "both",
+    },
+    [activeStyleId, dialog.open, lang],
+  );
 
   const savedSelection = dialog.open
     ? getEntityAvatarSelection(effectiveProjectId, dialog.entityName)
@@ -155,10 +167,12 @@ export function EntityAvatarPickerDialog() {
             <div className="ks-avatar-picker-section">
               <div className="ks-avatar-picker-label">{t("entities.avatarStyleLabel")}</div>
               <div
+                ref={styleTabsRef}
                 className="ks-avatar-picker-styles"
                 role="tablist"
                 aria-label={t("entities.avatarStyleLabel")}
               >
+                <span className="ks-tab-slider ks-avatar-style-slider" data-slot="tab-slider" aria-hidden="true" />
                 {ENTITY_AVATAR_STYLES.map((spec) => {
                   const isTabActive = activeStyleId === spec.id;
                   const tabUri = renderEntityAvatarDataUri(cleanEntity, 16, {

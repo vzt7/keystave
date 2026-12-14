@@ -611,6 +611,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const groupSegEl = createEl("div", "ks-board-group-seg");
   groupSegEl.setAttribute("role", "tablist");
   const segSliderEl = createEl("span", "ks-board-seg-slider");
+  segSliderEl.setAttribute("data-slot", "tab-slider");
   segSliderEl.setAttribute("aria-hidden", "true");
   groupSegEl.appendChild(segSliderEl);
   const groupBtns = new Map<BoardGroupBy, HTMLElement>();
@@ -625,6 +626,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
   const filterBarEl = createEl("div", "ks-board-filter-chips");
   const filterSliderEl = createEl("span", "ks-board-filter-slider");
+  filterSliderEl.setAttribute("data-slot", "tab-slider");
   filterSliderEl.setAttribute("aria-hidden", "true");
   filterBarEl.appendChild(filterSliderEl);
   const filterSpecs: Array<{ id: BoardQuickFilter }> = [

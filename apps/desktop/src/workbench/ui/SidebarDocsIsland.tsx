@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { Icon } from "#components/icon";
+import { useMenuHoverPill } from "#hooks/useMenuHoverPill";
+import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import { hudPortalContainer } from "#lib/portal";
 import { resolveNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
 import {
@@ -10,7 +12,6 @@ import {
   markSidebarScrolling,
   showSidebarHoverTooltip,
 } from "../core/dom.ts";
-import { glideMenuHoverPillToItem, snapMenuHoverPillToItem } from "../toolbar/customSelect.ts";
 import { t, tf } from "../core/i18n.ts";
 import { revealInFileManager } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -154,29 +155,16 @@ function TreeContextMenuPortal() {
     return () => cancelAnimationFrame(raf);
   }, [menu.open, menu.clientX, menu.clientY, menu.entries]);
 
-  useLayoutEffect(() => {
-    if (!menu.open || !menuRef.current) return;
-    const firstEnabled = menuRef.current.querySelector<HTMLElement>(
-      ".ks-tree-ctx-item:not(.is-disabled):not(.is-danger)",
-    );
-    snapMenuHoverPillToItem(menuRef.current, firstEnabled);
-  }, [menu.open, menu.entries]);
-
-  const handlePointerMove = (target: EventTarget | null) => {
-    const menuEl = menuRef.current;
-    if (!menuEl) return;
-    const item = (target as HTMLElement | null)?.closest<HTMLElement>(".ks-tree-ctx-item");
-    if (
-      item &&
-      menuEl.contains(item) &&
-      !item.classList.contains("is-disabled") &&
-      !item.classList.contains("is-danger")
-    ) {
-      glideMenuHoverPillToItem(menuEl, item);
-    } else {
-      glideMenuHoverPillToItem(menuEl, null);
-    }
-  };
+  useMenuHoverPill(
+    menuRef,
+    {
+      enabled: menu.open && menu.entries.length > 0,
+      itemSelector: ".ks-tree-ctx-item",
+      syncHorizontal: true,
+      trackFocus: true,
+    },
+    [menu.open, menu.entries],
+  );
 
   const portalTarget =
     typeof document !== "undefined" ? (hudPortalContainer() ?? document.body) : null;
@@ -239,13 +227,8 @@ function TreeContextMenuPortal() {
           ev.preventDefault();
           ev.stopPropagation();
         }}
-        onPointerOver={(ev) => handlePointerMove(ev.target)}
-        onMouseOver={(ev) => handlePointerMove(ev.target)}
-        onMouseLeave={() => {
-          if (menuRef.current) glideMenuHoverPillToItem(menuRef.current, null);
-        }}
       >
-        <div className="ks-menu-hover-pill" aria-hidden="true" />
+        <div className="ks-menu-hover-pill" data-slot="menu-hover-pill" aria-hidden="true" />
         {menu.entries.map((entry, idx) => {
           if (entry.kind === "divider") {
             return <div key={`div-${idx}`} className="ks-tree-ctx-divider" role="separator" />;
@@ -454,6 +437,25 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
 
   const snap = storeSnap ?? wb.SNAP;
   const snapshotActivePath = snap?.active_file_path ?? null;
+  const lang = hudLang ?? wb.currentLang;
+  const activeFilter = wb.activeSidebarFolderFilter;
+  const activeDocsViewMode = wb.activeSidebarDocsViewMode;
+  const scopePillsRef = useRef<HTMLDivElement | null>(null);
+
+  useSlidingTabIndicator(
+    scopePillsRef,
+    {
+      isVisible: activeDocsViewMode === "files",
+      activeSelector: ".tree-scope-pill.active",
+      axis: "both",
+      scrollActiveIntoView: true,
+      onSync: (activeEl, slider) => {
+        const tier = activeEl?.dataset.folderFilter ?? "all";
+        slider.dataset.tier = tier;
+      },
+    },
+    [activeFilter, activeDocsViewMode, lang],
+  );
 
   // Clear optimistic file highlight once snapshot reconciles the active file path.
   useEffect(() => {
@@ -470,7 +472,6 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
       : null);
   if (!targetEl) return null;
 
-  const lang = hudLang ?? wb.currentLang;
   const zh = lang === "zh";
   const hasActiveProj = snap ? snap.has_active_project !== false : false;
   const activeProjEntry =
@@ -482,8 +483,6 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
     ? `${fileBaseName(activeProjRoot) || activeProjLabel}/`
     : t("top.noActiveProject");
 
-  const activeFilter = wb.activeSidebarFolderFilter;
-  const activeDocsViewMode = wb.activeSidebarDocsViewMode;
   const isChronicleActive = activeDocsViewMode === "chronicle";
   const activeFilePath =
     optimisticActiveFilePath !== undefined ? optimisticActiveFilePath : snapshotActivePath;
@@ -622,10 +621,12 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
 
             {activeDocsViewMode === "files" ? (
               <div
+                ref={scopePillsRef}
                 className="tree-scope-pills"
                 role="tablist"
                 aria-label={t("sidebar.localDir")}
               >
+                <span className="ks-tab-slider tree-scope-slider" data-slot="tab-slider" aria-hidden="true" />
                 <button
                   type="button"
                   className={`tree-scope-pill${activeFilter === "all" ? " active" : ""}`}

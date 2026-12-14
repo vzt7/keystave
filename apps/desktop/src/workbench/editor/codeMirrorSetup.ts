@@ -3,6 +3,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, dropCursor, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { attachSlidingMenuHoverPill, type MenuHoverPillHandle } from "#lib/menuHoverPill";
 import {
   createKeystaveLivePreviewExtension,
   type KeystaveCompletionItem,
@@ -56,6 +57,9 @@ export function syncEditorReadOnlyState(): void {
 
 export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
   let acMenuEl: HTMLElement | null = null;
+  let acListEl: HTMLElement | null = null;
+  let acPillHandle: MenuHoverPillHandle | null = null;
+  let acRenderedSig = "";
   let acItems: KeystaveCompletionItem[] = [];
   let acActiveIndex = 0;
   let acLineFrom = 0;
@@ -64,6 +68,8 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
   function closeAutocompleteMenu() {
     acItems = [];
     acActiveIndex = 0;
+    acRenderedSig = "";
+    acPillHandle?.hide();
     if (acMenuEl) {
       acMenuEl.hidden = true;
       acMenuEl.classList.remove("open");
@@ -89,11 +95,33 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       closeAutocompleteMenu();
       return;
     }
+    const wasClosed = !acMenuEl || acMenuEl.hidden || !acMenuEl.classList.contains("open");
     if (!acMenuEl) {
       acMenuEl = document.createElement("div");
       acMenuEl.className = "cm-ks-autocomplete-menu";
       acMenuEl.setAttribute("role", "listbox");
+      acMenuEl.setAttribute("data-has-hover-pill", "true");
+      acListEl = document.createElement("div");
+      acListEl.className = "cm-ks-ac-list";
+      acMenuEl.appendChild(acListEl);
+      acListEl.addEventListener("mousedown", (ev) => {
+        const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-ac-index]");
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.acIndex ?? "0");
+        if (wb.editorView) {
+          applyAutocompleteItem(wb.editorView, idx);
+        }
+      });
       document.body.appendChild(acMenuEl);
+      acPillHandle = attachSlidingMenuHoverPill(acMenuEl, {
+        itemSelector: ".cm-ks-ac-item",
+        highlightSelector: ".cm-ks-ac-item.active",
+        syncHorizontal: true,
+        observeAttributes: ["class"],
+        trackFocus: false,
+      });
     }
     const anchorPos = acLineFrom + acItems[0].replaceFromOffset;
     const coords = view.coordsAtPos(anchorPos) ?? view.coordsAtPos(acHead);
@@ -104,46 +132,49 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       acMenuEl.style.left = `${Math.round(left)}px`;
       acMenuEl.style.top = `${Math.round(top)}px`;
     }
-    acMenuEl.innerHTML = acItems
-      .map((item, idx) => {
-        const leadingVisual = item.entityName
-          ? renderEntityAvatarImgHtml(
-              item.entityName,
-              16,
-              getEntityAvatarSelection(wb.SNAP?.active_project_id, item.entityName),
-              "ks-entity-avatar-sm",
-            )
-          : `<span class="cm-ks-ac-dot" data-ac-kind="${escapeHtml(item.kind)}" aria-hidden="true"></span>`;
-        return `
-        <button
-          type="button"
-          class="cm-ks-ac-item${idx === acActiveIndex ? " active" : ""}"
-          data-ac-index="${idx}"
-          data-ac-kind="${escapeHtml(item.kind)}"
-          role="option"
-          aria-selected="${idx === acActiveIndex ? "true" : "false"}"
-        >
-          <span class="cm-ks-ac-left">
-            ${leadingVisual}
-            <span class="cm-ks-ac-label">${escapeHtml(item.label)}</span>
-          </span>
-          <span class="cm-ks-ac-detail">${escapeHtml(item.detail)}</span>
-        </button>`;
-      })
-      .join("");
+    const nextSig = acItems.map((it) => `${it.kind}:${it.label}:${it.detail}:${it.entityName ?? ""}`).join("\n");
+    if (acListEl && nextSig !== acRenderedSig) {
+      acRenderedSig = nextSig;
+      acListEl.innerHTML = acItems
+        .map((item, idx) => {
+          const leadingVisual = item.entityName
+            ? renderEntityAvatarImgHtml(
+                item.entityName,
+                16,
+                getEntityAvatarSelection(wb.SNAP?.active_project_id, item.entityName),
+                "ks-entity-avatar-sm",
+              )
+            : `<span class="cm-ks-ac-dot" data-ac-kind="${escapeHtml(item.kind)}" aria-hidden="true"></span>`;
+          return `
+          <button
+            type="button"
+            class="cm-ks-ac-item${idx === acActiveIndex ? " active" : ""}"
+            data-ac-index="${idx}"
+            data-ac-kind="${escapeHtml(item.kind)}"
+            role="option"
+            aria-selected="${idx === acActiveIndex ? "true" : "false"}"
+          >
+            <span class="cm-ks-ac-left">
+              ${leadingVisual}
+              <span class="cm-ks-ac-label">${escapeHtml(item.label)}</span>
+            </span>
+            <span class="cm-ks-ac-detail">${escapeHtml(item.detail)}</span>
+          </button>`;
+        })
+        .join("");
+    } else if (acListEl) {
+      acListEl.querySelectorAll<HTMLElement>("[data-ac-index]").forEach((btn) => {
+        const isActive = Number(btn.dataset.acIndex ?? "-1") === acActiveIndex;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      });
+    }
     acMenuEl.hidden = false;
     acMenuEl.classList.add("open");
 
-    acMenuEl.querySelectorAll<HTMLElement>("[data-ac-index]").forEach((btn) => {
-      btn.addEventListener("mousedown", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const idx = Number(btn.dataset.acIndex ?? "0");
-        if (wb.editorView) {
-          applyAutocompleteItem(wb.editorView, idx);
-        }
-      });
-    });
+    const activeBtn = acListEl?.querySelector<HTMLElement>(`[data-ac-index="${acActiveIndex}"]`) ?? null;
+    activeBtn?.scrollIntoView?.({ block: "nearest" });
+    acPillHandle?.sync(activeBtn, { visible: Boolean(activeBtn), instant: wasClosed });
   }
 
   const startState = EditorState.create({

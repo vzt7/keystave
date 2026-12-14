@@ -256,6 +256,9 @@
     display: none;
   }
   .ks-scope-docs-header {
+    position: relative;
+    z-index: 2;
+    background: #0E0E13;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -277,6 +280,8 @@
   }
   .ks-scope-search-wrap {
     position: relative;
+    z-index: 2;
+    background: #0E0E13;
     display: flex;
     align-items: center;
     margin: 2px 3px 1px 3px;
@@ -333,6 +338,8 @@
     display: none;
   }
   .ks-scope-docs-scroll {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -342,6 +349,8 @@
     padding: 1px 0 2px 0;
   }
   .ks-scope-doc-item {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -356,12 +365,14 @@
     font-family: var(--font-sans);
     text-align: left;
     cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    transition: background var(--dur-interactive) ease, color var(--dur-interactive) ease, border-color var(--dur-interactive) ease;
   }
   .ks-scope-doc-item:hover {
-    background: #181820;
-    border-color: rgba(255, 255, 255, 0.06);
     color: var(--text-primary);
+  }
+  .ks-toolbar-droplist:not([data-has-hover-pill="true"]) .ks-scope-doc-item:hover {
+    background: var(--surface-hover-pill);
+    border-color: var(--border-hover-pill);
   }
   .ks-scope-doc-item.active {
     background: rgba(255, 255, 255, 0.055);
@@ -443,23 +454,7 @@
   .ks-scope-doc-outside[hidden] {
     display: none;
   }
-  .ks-menu-hover-pill {
-    position: absolute;
-    left: 5px;
-    right: 5px;
-    top: 0;
-    height: 30px;
-    border-radius: 6px;
-    background: #181820;
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    opacity: 0;
-    pointer-events: none;
-    z-index: 0;
-    transition:
-      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      height 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 0.14s ease;
-  }
+  /* `.ks-menu-hover-pill` base rule lives in `tokens.css`. */
   .ks-droplist-header {
     position: relative;
     z-index: 1;
@@ -553,6 +548,7 @@
     padding: 2px 6px 1px 6px;
   }
   .ks-droplist-angle-seg {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -561,10 +557,17 @@
     background: transparent;
     border: none;
   }
+  .ks-droplist-angle-slider {
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.06);
+  }
   .ks-droplist-angle-seg[hidden] {
     display: none;
   }
   .ks-droplist-angle-btn {
+    position: relative;
+    z-index: 1;
     flex: 1 1 0;
     min-width: 0;
     padding: 4.5px 6px;
@@ -579,17 +582,19 @@
     white-space: nowrap;
     cursor: pointer;
     transition:
-      background 0.14s ease,
-      color 0.14s ease;
+      background var(--dur-interactive) ease,
+      color var(--dur-interactive) ease;
   }
-  .ks-droplist-angle-btn:hover {
+  .ks-droplist-angle-btn:hover:not(.active) {
     background: rgba(255, 255, 255, 0.05);
     color: var(--text-primary);
   }
   .ks-droplist-angle-btn.active {
-    background: rgba(255, 255, 255, 0.09);
     color: #faf9f5;
     font-weight: 600;
+  }
+  .ks-droplist-angle-seg:not([data-slider-ready="true"]) .ks-droplist-angle-btn.active {
+    background: rgba(255, 255, 255, 0.09);
   }
   /* Vault canvas theme rows, added at runtime; laid out as direct items of the droplist. */
   .ks-droplist-custom {

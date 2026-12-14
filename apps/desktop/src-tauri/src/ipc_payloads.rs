@@ -557,6 +557,16 @@ pub(crate) struct SemanticSeedsPayload {
     #[serde(default)]
     pub queries: Option<Vec<String>>,
     #[serde(default)]
+    pub case_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub as_of_time: Option<String>,
+    #[serde(default)]
+    pub include_principles: Option<bool>,
+    #[serde(default)]
+    pub include_folded: Option<bool>,
+    #[serde(default)]
     pub limit: Option<usize>,
     #[serde(default)]
     pub settings_override: Option<keystave_core::SemanticConfigOverride>,

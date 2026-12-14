@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    inspect_semantic_status, load_semantic_config, search_semantic_seeds, sync_project_vectors,
-    test_semantic_connection, GraphDb, ModeSchema, RecallRequest, SemanticConfigOverride, Vault,
-    VaultWatcher, ViewportDimension,
+    inspect_semantic_status, load_semantic_config, prefetch_mcp_recall_seeds,
+    search_semantic_seeds, sync_project_vectors, test_semantic_connection, GraphDb, ModeSchema,
+    PrecomputedSemanticRecall, RecallRequest, SemanticConfigOverride, Vault, VaultWatcher,
+    ViewportDimension,
 };
 use keystave_renderer::{WhatIfStepExtras, WorkbenchController};
 use serde_json::{json, Value};
@@ -69,6 +70,26 @@ struct SemanticIndexerInner {
 #[derive(Default)]
 struct SemanticIndexerState {
     inner: Mutex<SemanticIndexerInner>,
+    /// Serializes `sync_project_vectors` writes between the background worker and `wait: true` calls.
+    sync_io_lock: Mutex<()>,
+}
+
+struct WorkerRunningGuard {
+    state: Arc<SemanticIndexerState>,
+}
+
+impl Drop for WorkerRunningGuard {
+    fn drop(&mut self) {
+        let mut g = self
+            .state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        g.in_progress = false;
+        g.worker_running = false;
+        g.active_cancel = None;
+        g.active_project = None;
+    }
 }
 
 impl Drop for SemanticIndexerState {
@@ -89,7 +110,13 @@ impl SemanticIndexerState {
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let in_progress = guard.in_progress && guard.active_project.as_deref() == project_root;
+        let active_match = guard.in_progress && guard.active_project.as_deref() == project_root;
+        let pending_match = project_root.is_some()
+            && guard
+                .pending_job
+                .as_ref()
+                .is_some_and(|j| Some(j.project_root.as_path()) == project_root);
+        let in_progress = active_match || pending_match;
         let last_error = if guard.last_error_project.as_deref() == project_root {
             guard.last_error.clone()
         } else {
@@ -107,14 +134,73 @@ impl SemanticIndexerState {
             if let Some(ref cancel) = guard.active_cancel {
                 cancel.store(true, Ordering::Relaxed);
             }
+        }
+        if guard
+            .pending_job
+            .as_ref()
+            .is_some_and(|j| Some(j.project_root.as_path()) != next_root)
+        {
+            guard.pending_job = None;
+        }
+    }
+
+    fn cancel_all(&self) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(ref cancel) = guard.active_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        guard.pending_job = None;
+    }
+
+    fn run_sync_blocking(
+        &self,
+        project_root: &Path,
+        home_dir: &Path,
+        override_cfg: Option<&SemanticConfigOverride>,
+        force_rebuild: bool,
+    ) -> Result<keystave_core::SemanticSyncStats> {
+        {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.active_project.as_deref() == Some(project_root) {
+                if let Some(ref cancel) = guard.active_cancel {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
             if guard
                 .pending_job
                 .as_ref()
-                .is_some_and(|j| Some(j.project_root.as_path()) != next_root)
+                .is_some_and(|j| j.project_root.as_path() == project_root)
             {
                 guard.pending_job = None;
             }
         }
+        let _io = self
+            .sync_io_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let res = sync_project_vectors(project_root, home_dir, override_cfg, force_rebuild, None);
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &res {
+            Ok(_) => {
+                if guard.last_error_project.as_deref() == Some(project_root) {
+                    guard.last_error = None;
+                }
+            }
+            Err(err) => {
+                guard.last_error_project = Some(project_root.to_path_buf());
+                guard.last_error = Some(err.to_string());
+            }
+        }
+        Ok(res?)
     }
 
     fn schedule(
@@ -128,7 +214,10 @@ impl SemanticIndexerState {
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.active_project.as_deref() != Some(project_root.as_path()) || force_rebuild {
+        if guard.active_project.as_deref() != Some(project_root.as_path())
+            || force_rebuild
+            || override_cfg.is_some()
+        {
             if let Some(ref cancel) = guard.active_cancel {
                 cancel.store(true, Ordering::Relaxed);
             }
@@ -153,54 +242,73 @@ impl SemanticIndexerState {
         guard.worker_running = true;
         let state = Arc::clone(self);
         drop(guard);
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("keystave-semantic-indexer".to_string())
-            .spawn(move || loop {
-                let (job, cancel) = {
+            .spawn(move || {
+                let _worker_guard = WorkerRunningGuard {
+                    state: Arc::clone(&state),
+                };
+                loop {
+                    let (job, cancel) = {
+                        let mut g = state
+                            .inner
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let Some(next) = g.pending_job.take() else {
+                            return;
+                        };
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        g.in_progress = true;
+                        g.active_project = Some(next.project_root.clone());
+                        g.active_cancel = Some(Arc::clone(&cancel));
+                        (next, cancel)
+                    };
+
+                    let res = {
+                        let _io = state
+                            .sync_io_lock
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        sync_project_vectors(
+                            &job.project_root,
+                            &job.home_dir,
+                            job.override_cfg.as_ref(),
+                            job.force_rebuild,
+                            Some(&cancel),
+                        )
+                    };
+                    let was_cancelled = cancel.load(Ordering::Relaxed);
                     let mut g = state
                         .inner
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let Some(next) = g.pending_job.take() else {
-                        g.in_progress = false;
-                        g.worker_running = false;
-                        g.active_cancel = None;
-                        g.active_project = None;
-                        return;
-                    };
-                    let cancel = Arc::new(AtomicBool::new(false));
-                    g.in_progress = true;
-                    g.active_project = Some(next.project_root.clone());
-                    g.active_cancel = Some(Arc::clone(&cancel));
-                    (next, cancel)
-                };
-
-                let res = sync_project_vectors(
-                    &job.project_root,
-                    &job.home_dir,
-                    job.override_cfg.as_ref(),
-                    job.force_rebuild,
-                    Some(&cancel),
-                );
-                let was_cancelled = cancel.load(Ordering::Relaxed);
-                let mut g = state
-                    .inner
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if !was_cancelled {
-                    match res {
-                        Ok(_) => {
-                            if g.last_error_project.as_deref() == Some(job.project_root.as_path()) {
-                                g.last_error = None;
+                    if !was_cancelled {
+                        match res {
+                            Ok(_) => {
+                                if g.last_error_project.as_deref()
+                                    == Some(job.project_root.as_path())
+                                {
+                                    g.last_error = None;
+                                }
                             }
-                        }
-                        Err(err) => {
-                            g.last_error_project = Some(job.project_root.clone());
-                            g.last_error = Some(err.to_string());
+                            Err(err) => {
+                                g.last_error_project = Some(job.project_root.clone());
+                                g.last_error = Some(err.to_string());
+                            }
                         }
                     }
                 }
             });
+        if spawned.is_err() {
+            let mut g = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            g.worker_running = false;
+            g.in_progress = false;
+            g.active_cancel = None;
+            g.active_project = None;
+        }
     }
 }
 
@@ -312,14 +420,16 @@ impl TauriHostBridge {
         let controller =
             WorkbenchController::new_with_home(home_dir, initial_vault, width, height)?;
         let read_context = RwLock::new(BridgeReadContext::from_controller(&controller));
-        Ok(Self {
+        let bridge = Self {
             controller: Mutex::new(controller),
             read_context,
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
             semantic_indexer: Arc::new(SemanticIndexerState::default()),
-        })
+        };
+        bridge.maybe_schedule_auto_semantic_sync();
+        Ok(bridge)
     }
 
     pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
@@ -331,14 +441,24 @@ impl TauriHostBridge {
         };
         let controller = WorkbenchController::new(vault, width, height)?;
         let read_context = RwLock::new(BridgeReadContext::from_controller(&controller));
-        Ok(Self {
+        let bridge = Self {
             controller: Mutex::new(controller),
             read_context,
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
             semantic_indexer: Arc::new(SemanticIndexerState::default()),
-        })
+        };
+        bridge.maybe_schedule_auto_semantic_sync();
+        Ok(bridge)
+    }
+
+    /// Invoked after `plugin_state_save` persists `~/.keystave/plugins.json` or
+    /// `.keystave/plugin-state.json` so enabling `ext.semantic-recall` or switching models
+    /// immediately triggers background vector indexing when `autoIndex` is enabled.
+    pub fn notify_plugin_state_saved(&self) {
+        self.semantic_indexer.cancel_all();
+        self.maybe_schedule_auto_semantic_sync();
     }
 
     fn sync_read_context_from(&self, wb: &WorkbenchController) {
@@ -427,12 +547,41 @@ impl TauriHostBridge {
         {
             return fast_result;
         }
+        // Pre-fetch semantic recall seeds for `POST /api/mcp` `keystave_recall` completely off
+        // `WorkbenchController`'s mutex so slow Ollama/OpenAI HTTP calls never freeze desktop IPC.
+        let precomputed_semantic: Option<PrecomputedSemanticRecall> =
+            if command == "dispatch_builtin_mcp_rpc" {
+                let ctx = self
+                    .read_context
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                let rpc_ref = payload.get("rpc").unwrap_or(&payload);
+                let (pre, needs_bg_roots) = prefetch_mcp_recall_seeds(
+                    &ctx.home_dir,
+                    ctx.active_project_root.as_deref(),
+                    rpc_ref,
+                );
+                for bg_root in needs_bg_roots {
+                    self.semantic_indexer
+                        .schedule(bg_root, ctx.home_dir.clone(), None, false);
+                }
+                pre
+            } else {
+                None
+            };
         let mut wb = self
             .controller
             .lock()
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
         let before_revisions = wb.revisions();
-        let mut outcome = Self::dispatch_ipc_locked(&mut wb, command, payload, known_revisions);
+        let mut outcome = Self::dispatch_ipc_locked(
+            &mut wb,
+            command,
+            payload,
+            known_revisions,
+            precomputed_semantic.as_ref(),
+        );
         self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();
         drop(wb);
@@ -450,6 +599,7 @@ impl TauriHostBridge {
         command: &str,
         payload: Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+        precomputed_semantic: Option<&PrecomputedSemanticRecall>,
     ) -> Result<Value> {
         let before_revisions = wb.revisions();
         let can_omit = known_revisions.is_some_and(|known| known == before_revisions);
@@ -1073,7 +1223,11 @@ impl TauriHostBridge {
                 let p: ipc_payloads::DispatchBuiltinMcpRpcPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let rpc_payload = p.rpc.unwrap_or(raw_payload);
-                let res = wb.dispatch_builtin_mcp_rpc(rpc_payload, p.agent_name)?;
+                let res = wb.dispatch_builtin_mcp_rpc_with_semantic(
+                    rpc_payload,
+                    p.agent_name,
+                    precomputed_semantic,
+                )?;
                 Ok(serde_json::to_value(res)?)
             }
             "snapshot_state" => wb.snapshot_state_delta(known_revisions),
@@ -1196,18 +1350,20 @@ impl TauriHostBridge {
                     ipc_payloads::parse_payload(command, payload.clone())?;
                 let force_rebuild = p.force_rebuild.unwrap_or(false);
                 if p.wait.unwrap_or(false) {
-                    let stats = sync_project_vectors(
+                    let stats = self.semantic_indexer.run_sync_blocking(
                         root,
                         &ctx.home_dir,
                         p.settings_override.as_ref(),
                         force_rebuild,
-                        None,
                     )?;
                     return Ok(json!({
                         "snapshot_omitted": true,
                         "revisions": ctx.revisions,
                         "result": serde_json::to_value(stats)?,
                     }));
+                }
+                if !load_semantic_config(&ctx.home_dir, Some(root)).enabled {
+                    bail!("Semantic recall plugin (ext.semantic-recall) is disabled");
                 }
                 self.semantic_indexer.schedule(
                     root.to_path_buf(),
@@ -1262,6 +1418,11 @@ impl TauriHostBridge {
                 let req = RecallRequest {
                     query: p.query,
                     queries: p.queries.unwrap_or_default(),
+                    case_ids: p.case_ids.unwrap_or_default(),
+                    tags: p.tags.unwrap_or_default(),
+                    as_of_time: p.as_of_time,
+                    include_principles: p.include_principles.unwrap_or(true),
+                    include_folded: p.include_folded.unwrap_or(false),
                     branch_id: branch_id.to_string(),
                     ..Default::default()
                 };
@@ -3762,7 +3923,8 @@ kinds:
         assert_eq!(saved["result"]["saved"], json!(true));
         assert_eq!(saved["result"]["has_embedding_api_key"], json!(true));
 
-        let st_after = bridge
+        // Unsaved `settings_override` to a different provider/endpoint must NOT report `dedicated_secret` (anti-exfiltration!)
+        let st_unsaved = bridge
             .dispatch_ipc_command(
                 "semantic_recall_status",
                 json!({
@@ -3773,7 +3935,51 @@ kinds:
                     }
                 }),
             )
-            .expect("status after saving key");
+            .expect("status with unsaved override");
+        assert_eq!(st_unsaved["result"]["has_embedding_api_key"], json!(true));
+        assert_eq!(st_unsaved["result"]["effective_key_source"], json!("none"));
+
+        // Disabled plugin must reject `semantic_recall_sync` even when override passes `enabled: true`
+        let disabled_sync = bridge.dispatch_ipc_command(
+            "semantic_recall_sync",
+            json!({
+                "wait": true,
+                "settings_override": {
+                    "enabled": true,
+                    "provider": "openai_compat",
+                    "baseUrl": "https://api.openai.com/v1"
+                }
+            }),
+        );
+        assert!(disabled_sync.is_err());
+
+        // Release controller lock, persist valid `openai_compat` config to `plugins.json`, then
+        // re-lock controller and verify lock-free `semantic_recall_status` reports `dedicated_secret`.
+        drop(_controller_lock);
+        let ks_home = bridge.read_context.read().unwrap().home_dir.clone();
+        std::fs::write(
+            ks_home.join("plugins.json"),
+            serde_json::to_string_pretty(&json!({
+                "version": 1,
+                "enabled_map": { "ext.semantic-recall": false },
+                "settings": {
+                    "ext.semantic-recall": {
+                        "provider": "openai_compat",
+                        "baseUrl": "https://api.openai.com/v1",
+                        "model": "text-embedding-3-small"
+                    }
+                },
+                "kv": {}
+            }))
+            .unwrap(),
+        )
+        .expect("write plugins.json");
+        bridge.notify_plugin_state_saved();
+
+        let _controller_lock2 = bridge.controller.lock().expect("re-lock controller");
+        let st_after = bridge
+            .dispatch_ipc_command("semantic_recall_status", json!({}))
+            .expect("status after saving config + key");
         assert_eq!(st_after["result"]["has_embedding_api_key"], json!(true));
         assert_eq!(
             st_after["result"]["effective_key_source"],
@@ -3785,7 +3991,7 @@ kinds:
             .expect("clear embedding key");
         assert_eq!(cleared["result"]["has_embedding_api_key"], json!(false));
 
-        // Disabled by default -> semantic_recall_seeds returns empty cleanly without network
+        // Disabled -> semantic_recall_seeds returns empty cleanly without network
         let seeds = bridge
             .dispatch_ipc_command(
                 "semantic_recall_seeds",

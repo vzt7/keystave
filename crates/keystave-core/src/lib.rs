@@ -86,12 +86,14 @@ pub use mode::{
 pub use router::{StructurerRouter, StructuringContext};
 pub use semantic::{
     inspect_semantic_status, is_loopback_http_url, load_semantic_config, normalize_base_url,
-    search_semantic_seeds, sync_project_vectors, test_semantic_connection, vectors_db_path,
-    SemanticConfigOverride, SemanticProviderKind, SemanticRecallConfig, SemanticRecallStatus,
-    SemanticSeedProvider, SemanticSyncStats, SemanticTestResult, DEFAULT_OLLAMA_BASE_URL,
-    DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OPENAI_EMBED_BASE_URL, DEFAULT_OPENAI_EMBED_MODEL,
-    DEFAULT_SEMANTIC_MIN_SCORE, DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K,
-    MIN_SEMANTIC_MIN_SCORE, SEMANTIC_RECALL_PLUGIN_ID, VECTORS_DB_FILE,
+    parse_http_url_origin, prefetch_mcp_recall_seeds, search_semantic_seeds,
+    search_semantic_seeds_with_query_cache, sync_project_vectors, test_semantic_connection,
+    vectors_db_path, PrecomputedSemanticRecall, SemanticConfigOverride, SemanticProviderKind,
+    SemanticQueryVecCache, SemanticRecallConfig, SemanticRecallStatus, SemanticSeedProvider,
+    SemanticSyncStats, SemanticTestResult, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_EMBED_MODEL,
+    DEFAULT_OPENAI_EMBED_BASE_URL, DEFAULT_OPENAI_EMBED_MODEL, DEFAULT_SEMANTIC_MIN_SCORE,
+    DEFAULT_SEMANTIC_TOP_K, MAX_SEMANTIC_MIN_SCORE, MAX_SEMANTIC_TOP_K, MIN_SEMANTIC_MIN_SCORE,
+    SEMANTIC_RECALL_PLUGIN_ID, VECTORS_DB_FILE,
 };
 pub use vault::{
     scan_source_tree, validate_api_key_env_name, AgentSection, McpSection, ModeChangePreview,

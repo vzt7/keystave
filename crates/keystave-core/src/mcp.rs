@@ -154,10 +154,12 @@ impl JsonRpcError {
     }
 }
 
-/// How one request is served: who its writes are attributed to and what the permission allows.
+/// How one request is served: who its writes are attributed to, what the permission allows, and
+/// optional semantic recall seeds precomputed off the desktop controller mutex.
 pub struct McpCallOptions<'a> {
     pub channel: &'a str,
     pub permission: McpPermission,
+    pub precomputed_semantic: Option<&'a crate::PrecomputedSemanticRecall>,
 }
 
 /// Returns `true` when `payload` is a JSON-RPC 2.0 notification (has `method` string, omits `id`)
@@ -419,6 +421,7 @@ fn dispatch_stdio_single<R: BufRead, W: Write>(
     let opts = McpCallOptions {
         channel: "mcp",
         permission,
+        precomputed_semantic: None,
     };
     let in_flight_id = message.get("id").cloned();
     let mut elicit = |tool: &str, args: &Value, protocol_version: &str| {
@@ -539,6 +542,7 @@ pub fn handle_rpc_request_with_channel(
     let opts = McpCallOptions {
         channel,
         permission,
+        precomputed_semantic: None,
     };
     handle_rpc_request_with_options(vault, id, method, params, &opts)
 }
@@ -835,7 +839,13 @@ fn call_tool(
         }
     }
     Ok(
-        match dispatch_tool_call_with_channel(vault, name, args, opts.channel) {
+        match dispatch_tool_call_with_channel_and_semantic(
+            vault,
+            name,
+            args,
+            opts.channel,
+            opts.precomputed_semantic,
+        ) {
             Ok(payload) => tool_result(payload),
             Err(err) => tool_error(format!("Error: {err}")),
         },
@@ -914,6 +924,7 @@ pub fn handle_rpc_value(vault: &mut Vault, payload: &Value, channel: &str) -> Js
     let opts = McpCallOptions {
         channel,
         permission,
+        precomputed_semantic: None,
     };
     handle_rpc_value_with_options(vault, payload, &opts)
 }
@@ -1737,6 +1748,7 @@ fn recall_across_projects(
     current_vault_root: &Path,
     req: &RecallRequest,
     requested_project_ids: &[String],
+    precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
 ) -> Result<RecallResponse> {
     let all_projects = list_projects_in_home(ks_home, Some(current_vault_root));
     let filter_all = requested_project_ids.is_empty()
@@ -1793,20 +1805,40 @@ fn recall_across_projects(
     let mut merged_hint_total_active_nodes = 0usize;
     let mut merged_hint_reason: Option<String> = None;
 
+    let mut query_cache = crate::SemanticQueryVecCache::new();
+    let branch_id = if req.branch_id.trim().is_empty() {
+        crate::MAIN_BRANCH.to_string()
+    } else {
+        req.branch_id.trim().to_string()
+    };
+
     for proj in target_projects {
         let proj_root = PathBuf::from(&proj.root_path);
         let Ok(mut proj_vault) = Vault::open(&proj_root) else {
             continue;
         };
         let _ = proj_vault.sync_all();
-        let recall_res = if let Some(provider) =
-            crate::semantic::SemanticSeedProvider::for_project_if_enabled(&proj_root, ks_home)
-        {
-            proj_vault.recall_with_providers(req, &[&provider])
-        } else {
-            proj_vault.recall(req)
-        };
-        let Ok(mut sub) = recall_res else {
+        let mut proj_req = req.clone();
+        proj_req.external_seeds.clear();
+        if let Some(pre) = precomputed_semantic {
+            if let Some(seeds) = pre.seeds_for_root(&proj_root) {
+                proj_req.external_seeds = seeds.to_vec();
+            }
+        } else if let Ok((seeds, needs_bg)) = crate::search_semantic_seeds_with_query_cache(
+            &proj_root,
+            ks_home,
+            &proj_req,
+            &branch_id,
+            None,
+            None,
+            Some(&mut query_cache),
+        ) {
+            proj_req.external_seeds = seeds;
+            if needs_bg {
+                crate::semantic::schedule_cli_background_sync(&proj_root, ks_home);
+            }
+        }
+        let Ok(mut sub) = proj_vault.recall(&proj_req) else {
             continue;
         };
         let pid = proj.project_id.clone();
@@ -1950,6 +1982,7 @@ fn execute_single_vault_tool(
     args: Value,
     effective_channel: &str,
     project_context: Option<(String, String, Vec<ProjectSummary>)>,
+    precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
 ) -> Result<Value> {
     vault.sync_all()?;
     match tool_name {
@@ -1957,19 +1990,27 @@ fn execute_single_vault_tool(
             let mut req: RecallRequest = serde_json::from_value(args)?;
             // Only the trusted built-in desktop host (`agent` channel) may pass `external_seeds`
             // collected from bundled `recall.seedProvider` plugins; external MCP clients cannot
-            // inject seeds, and instead attach the host SemanticSeedProvider when enabled.
+            // inject seeds, and instead use host-precomputed seeds (off-mutex on HTTP) or attach
+            // `SemanticSeedProvider` directly (stdio CLI) when `ext.semantic-recall` is enabled.
             let mut res = if effective_channel != "agent" {
                 req.external_seeds.clear();
-                let ks_home = effective_ks_home_for_vault(vault.root());
-                if let Some(provider) =
-                    crate::semantic::SemanticSeedProvider::for_project_if_enabled(
-                        vault.root(),
-                        &ks_home,
-                    )
-                {
-                    vault.recall_with_providers(&req, &[&provider])?
-                } else {
+                if let Some(pre) = precomputed_semantic {
+                    if let Some(seeds) = pre.seeds_for_root(vault.root()) {
+                        req.external_seeds = seeds.to_vec();
+                    }
                     vault.recall(&req)?
+                } else {
+                    let ks_home = effective_ks_home_for_vault(vault.root());
+                    if let Some(provider) =
+                        crate::semantic::SemanticSeedProvider::for_project_if_enabled(
+                            vault.root(),
+                            &ks_home,
+                        )
+                    {
+                        vault.recall_with_providers(&req, &[&provider])?
+                    } else {
+                        vault.recall(&req)?
+                    }
                 }
             } else {
                 vault.recall(&req)?
@@ -2056,6 +2097,16 @@ pub fn dispatch_tool_call_with_channel(
     args: Value,
     channel: &str,
 ) -> Result<Value> {
+    dispatch_tool_call_with_channel_and_semantic(vault, tool_name, args, channel, None)
+}
+
+fn dispatch_tool_call_with_channel_and_semantic(
+    vault: &mut Vault,
+    tool_name: &str,
+    args: Value,
+    channel: &str,
+    precomputed_semantic: Option<&crate::PrecomputedSemanticRecall>,
+) -> Result<Value> {
     let effective_channel = if channel.trim().is_empty() {
         "mcp"
     } else {
@@ -2064,7 +2115,7 @@ pub fn dispatch_tool_call_with_channel(
 
     // Built-in assistant runs strictly against the active project's Vault passed by the host.
     if effective_channel == "agent" {
-        return execute_single_vault_tool(vault, tool_name, args, effective_channel, None);
+        return execute_single_vault_tool(vault, tool_name, args, effective_channel, None, None);
     }
 
     let ks_home = effective_ks_home_for_vault(vault.root());
@@ -2116,7 +2167,13 @@ pub fn dispatch_tool_call_with_channel(
         if effective_channel != "agent" {
             req.external_seeds.clear();
         }
-        let res = recall_across_projects(&ks_home, vault.root(), &req, &arg_project_ids)?;
+        let res = recall_across_projects(
+            &ks_home,
+            vault.root(),
+            &req,
+            &arg_project_ids,
+            precomputed_semantic,
+        )?;
         return Ok(serde_json::to_value(res)?);
     }
 
@@ -2188,12 +2245,20 @@ pub fn dispatch_tool_call_with_channel(
                 args,
                 effective_channel,
                 project_context,
+                precomputed_semantic,
             );
         }
         *vault = Vault::open(&target_root)?;
     }
 
-    execute_single_vault_tool(vault, tool_name, args, effective_channel, project_context)
+    execute_single_vault_tool(
+        vault,
+        tool_name,
+        args,
+        effective_channel,
+        project_context,
+        precomputed_semantic,
+    )
 }
 
 pub fn mcp_tool_definitions() -> Value {

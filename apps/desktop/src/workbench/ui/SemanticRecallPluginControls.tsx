@@ -13,6 +13,7 @@ import type {
   SemanticRecallTestResult,
 } from "../core/ipcContracts.ts";
 import { wb } from "../core/state.ts";
+import { useHudStore } from "./useHudStore.ts";
 
 export interface SemanticRecallPluginControlsProps {
   lang: "zh" | "en";
@@ -68,6 +69,8 @@ export function SemanticRecallPluginControls({
   const zh = lang === "zh";
   const settings = readCurrentSemanticSettings();
   const isOpenAi = settings.provider === "openai_compat";
+  const activeProjectId = useHudStore((s) => s.snapshot?.active_project_id ?? "");
+  const sceneRev = useHudStore((s) => s.snapshot?.revisions?.scene ?? 0);
 
   const [status, setStatus] = useState<SemanticRecallStatusResult | null>(null);
   const [testResult, setTestResult] = useState<SemanticRecallTestResult | null>(null);
@@ -76,6 +79,10 @@ export function SemanticRecallPluginControls({
   const [savingKey, setSavingKey] = useState(false);
   const [draftApiKey, setDraftApiKey] = useState("");
   const mountedRef = useRef(true);
+  const statusReqSeqRef = useRef(0);
+  const testReqSeqRef = useRef(0);
+  const lastImmediateKeyRef = useRef("");
+  const prevProjectIdRef = useRef(activeProjectId);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -85,12 +92,14 @@ export function SemanticRecallPluginControls({
   }, []);
 
   const refreshStatus = useCallback(async () => {
+    const reqSeq = ++statusReqSeqRef.current;
     const cur = readCurrentSemanticSettings();
     try {
+      await wb.pluginHost?.flushPersistence?.();
       const res = await callIpcResult("semantic_recall_status", {
         settings_override: toSemanticSettingsOverride(cur, enabled),
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || reqSeq !== statusReqSeqRef.current) return;
       if (!res.error && res.result && typeof res.result === "object") {
         setStatus(res.result as SemanticRecallStatusResult);
       }
@@ -100,8 +109,47 @@ export function SemanticRecallPluginControls({
   }, [enabled]);
 
   useEffect(() => {
-    void refreshStatus();
-  }, [refreshStatus, settingsRevision, settings.provider, settings.baseUrl, settings.model, settings.reuseByokKey, settings.apiKeyEnv]);
+    if (prevProjectIdRef.current !== activeProjectId) {
+      prevProjectIdRef.current = activeProjectId;
+      setStatus(null);
+    }
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    testReqSeqRef.current += 1;
+    setTestResult(null);
+  }, [
+    activeProjectId,
+    settings.provider,
+    settings.baseUrl,
+    settings.model,
+    settings.reuseByokKey,
+    settings.apiKeyEnv,
+  ]);
+
+  useEffect(() => {
+    const immediateKey = `${activeProjectId}|${sceneRev}|${enabled ? 1 : 0}`;
+    if (lastImmediateKeyRef.current !== immediateKey) {
+      lastImmediateKeyRef.current = immediateKey;
+      void refreshStatus();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void refreshStatus();
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [
+    refreshStatus,
+    activeProjectId,
+    sceneRev,
+    enabled,
+    settingsRevision,
+    settings.provider,
+    settings.baseUrl,
+    settings.model,
+    settings.reuseByokKey,
+    settings.apiKeyEnv,
+  ]);
 
   useEffect(() => {
     if (!status?.indexing_in_progress) return;
@@ -151,15 +199,17 @@ export function SemanticRecallPluginControls({
   };
 
   const handleTestConnection = async () => {
+    const reqSeq = ++testReqSeqRef.current;
     setTesting(true);
     setTestResult(null);
     try {
       const cur = readCurrentSemanticSettings();
+      await wb.pluginHost?.flushPersistence?.();
       const res = await callIpcResult("semantic_recall_test", {
         settings_override: toSemanticSettingsOverride(cur, enabled),
         ...(draftApiKey.trim() ? { draft_api_key: draftApiKey.trim() } : {}),
       });
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || reqSeq !== testReqSeqRef.current) return;
       if (res.error) {
         setTestResult({
           ok: false,
@@ -179,9 +229,11 @@ export function SemanticRecallPluginControls({
   };
 
   const handleSync = async (forceRebuild: boolean) => {
+    const syncSeq = ++statusReqSeqRef.current;
     setSyncing(true);
     try {
       const cur = readCurrentSemanticSettings();
+      await wb.pluginHost?.flushPersistence?.();
       const res = await callIpcResult("semantic_recall_sync", {
         force_rebuild: forceRebuild,
         wait: false,
@@ -191,7 +243,7 @@ export function SemanticRecallPluginControls({
       if (res.error) {
         showToast(res.error, "ERROR");
       } else {
-        if (res.result && typeof res.result === "object") {
+        if (syncSeq === statusReqSeqRef.current && res.result && typeof res.result === "object") {
           setStatus(res.result as SemanticRecallStatusResult);
         }
         showToast(

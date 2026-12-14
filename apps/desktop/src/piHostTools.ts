@@ -57,6 +57,8 @@ export interface RecallSeedRequestContext {
   case_ids: string[];
   tags: string[];
   as_of_time?: string;
+  include_principles?: boolean;
+  include_folded?: boolean;
   limit: number;
 }
 
@@ -179,6 +181,7 @@ export async function hostRecall(
         case_ids: params.case_ids ?? [],
         tags,
         as_of_time: asOfTime,
+        include_principles: params.include_principles ?? true,
         limit: safeSeedLimit ?? 24,
       });
       if (Array.isArray(collected)) {

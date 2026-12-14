@@ -711,6 +711,8 @@ export interface RecallSeedQueryContext {
   caseIds: string[];
   tags: string[];
   asOfTime?: string;
+  includePrinciples?: boolean;
+  includeFolded?: boolean;
   limit: number;
 }
 

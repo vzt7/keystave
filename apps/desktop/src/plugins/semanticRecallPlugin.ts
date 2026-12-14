@@ -29,6 +29,11 @@ export interface SemanticSeedsHostRequest {
   branch_id: string;
   query?: string;
   queries?: string[];
+  case_ids?: string[];
+  tags?: string[];
+  as_of_time?: string;
+  include_principles?: boolean;
+  include_folded?: boolean;
   limit: number;
   settings_override: {
     enabled: boolean;
@@ -204,7 +209,9 @@ export function createSemanticRecallExtensionPlugin(
       ctx.registerRecallSeedProvider({
         id: SEMANTIC_RECALL_PLUGIN_ID,
         label: { zh: "语义向量召回", en: "Semantic Recall" },
-        timeoutMs: 2500,
+        // Strictly above Rust's combined 2200ms recall deadline so HTTP timeouts settle cleanly
+        // without needlessly tripping the plugin circuit breaker.
+        timeoutMs: 3000,
         findSeeds: async (queryCtx) => {
           if (!deps?.fetchSeeds) return [];
           const hasQuery = Boolean(
@@ -217,6 +224,15 @@ export function createSemanticRecallExtensionPlugin(
             branch_id: queryCtx.branchId || "main",
             query: queryCtx.query,
             queries: queryCtx.queries,
+            ...(queryCtx.caseIds.length > 0 ? { case_ids: queryCtx.caseIds } : {}),
+            ...(queryCtx.tags.length > 0 ? { tags: queryCtx.tags } : {}),
+            ...(queryCtx.asOfTime ? { as_of_time: queryCtx.asOfTime } : {}),
+            ...(queryCtx.includePrinciples !== undefined
+              ? { include_principles: queryCtx.includePrinciples }
+              : {}),
+            ...(queryCtx.includeFolded !== undefined
+              ? { include_folded: queryCtx.includeFolded }
+              : {}),
             limit: Math.min(queryCtx.limit || settings.topK, settings.topK),
             settings_override: toSemanticSettingsOverride(settings, true),
           });

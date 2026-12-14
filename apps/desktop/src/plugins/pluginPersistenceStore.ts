@@ -115,6 +115,7 @@ function normalizeSettingValue(
   if (schemaField.type === "number") {
     let num = Number(value);
     if (!Number.isFinite(num)) num = Number(schemaField.default) || 0;
+    if (schemaField.step === 1) num = Math.round(num);
     if (typeof schemaField.min === "number") num = Math.max(schemaField.min, num);
     if (typeof schemaField.max === "number") num = Math.min(schemaField.max, num);
     return num;

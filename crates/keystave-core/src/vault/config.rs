@@ -451,14 +451,36 @@ impl Vault {
     }
 
     pub fn has_embedding_api_key_passive_in_ks_dir(ks_dir: &Path) -> bool {
-        secrets::read_secret_bundle_in_ks_dir_passive(ks_dir)
+        Self::read_semantic_passive_secrets_in_ks_dir(ks_dir, "").0
+    }
+
+    /// Single passive secret-store read returning `(has_embedding_api_key, has_global_byok_key, has_project_byok_key)`
+    /// without re-decrypting `secrets.enc` multiple times or triggering OS keyring dialogs.
+    pub fn read_semantic_passive_secrets_in_ks_dir(
+        ks_dir: &Path,
+        project_id: &str,
+    ) -> (bool, bool, bool) {
+        let Some(bundle) = secrets::read_secret_bundle_in_ks_dir_passive(ks_dir)
             .ok()
             .flatten()
-            .is_some_and(|b| {
-                b.embedding_api_key
-                    .as_deref()
-                    .is_some_and(|k| !k.trim().is_empty())
-            })
+        else {
+            return (false, false, false);
+        };
+        let has_emb = bundle
+            .embedding_api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty());
+        let has_global = bundle
+            .global_api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty());
+        let pid = project_id.trim();
+        let has_proj = !pid.is_empty()
+            && bundle
+                .project_api_keys
+                .get(pid)
+                .is_some_and(|k| !k.trim().is_empty());
+        (has_emb, has_global, has_proj)
     }
 
     pub fn try_read_embedding_api_key_from_ks_dir(ks_dir: &Path) -> Result<Option<String>> {

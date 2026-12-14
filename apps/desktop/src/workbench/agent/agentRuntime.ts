@@ -108,6 +108,8 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
           caseIds: ctx.case_ids,
           tags: ctx.tags,
           asOfTime: ctx.as_of_time,
+          includePrinciples: ctx.include_principles,
+          includeFolded: ctx.include_folded,
           limit: ctx.limit,
         })
       : Promise.resolve([]),

@@ -452,6 +452,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     createSemanticRecallExtensionPlugin({
       fetchSeeds: async (req) => {
         if (!isNativeTauriWindow()) return [];
+        await host.flushPersistence();
         const res = await callIpcResult("semantic_recall_seeds", req);
         if (res.error) {
           throw new Error(res.error);

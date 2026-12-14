@@ -8,10 +8,11 @@ use std::thread;
 use std::time::Duration;
 
 use keystave_core::{
-    dispatch_tool_call, inspect_semantic_status, sync_project_vectors, test_semantic_connection,
-    vectors_db_path, BranchWhatIfRequest, CaseMetaPatch, RecallRequest, SemanticConfigOverride,
-    SemanticProviderKind, SemanticSeedProvider, UpsertCaseRequest, UpsertNodeInput, Vault,
-    MAIN_BRANCH, SEMANTIC_RECALL_PLUGIN_ID,
+    dispatch_tool_call, inspect_semantic_status, load_semantic_config, search_semantic_seeds,
+    sync_project_vectors, test_semantic_connection, vectors_db_path, BranchWhatIfRequest,
+    CaseMetaPatch, RecallRequest, SemanticConfigOverride, SemanticProviderKind,
+    SemanticSeedProvider, UpsertCaseRequest, UpsertNodeInput, Vault, MAIN_BRANCH,
+    SEMANTIC_RECALL_PLUGIN_ID,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -243,6 +244,36 @@ fn handle_mock_http_connection(
                 .collect();
             data.reverse();
             write_http_json(stream, 200, &json!({ "object": "list", "data": data }));
+        }
+        ("openai_dup_index", "/v1/embeddings") => {
+            let inputs: Vec<String> = req_val
+                .get("input")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            embed_requests.fetch_add(1, Ordering::Relaxed);
+            let data: Vec<Value> = inputs
+                .iter()
+                .map(|t| {
+                    json!({
+                        "object": "embedding",
+                        "index": 0,
+                        "embedding": concept_vector(t, dims),
+                    })
+                })
+                .collect();
+            write_http_json(stream, 200, &json!({ "object": "list", "data": data }));
+        }
+        ("redirect_302", _) => {
+            embed_requests.fetch_add(1, Ordering::Relaxed);
+            let head = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.flush();
         }
         _ => {
             write_http_json(stream, 404, &json!({ "error": "unknown mock route" }));
@@ -713,4 +744,400 @@ fn openai_compat_secrets_anti_exfiltration_mcp_integration_and_fail_open() {
     )
     .expect("mcp recall must fail open when embedding backend is unreachable");
     assert_eq!(lexical_fallback["nodes"][0]["id"], "f-cold");
+}
+
+#[test]
+fn p0_anti_exfiltration_and_same_origin_byok_reuse() {
+    let saved_server = MockEmbedServer::start("openai", Some("sk-saved-embed-only"));
+    let attacker_server = MockEmbedServer::start("openai", Some("sk-saved-embed-only"));
+    let byok_server = MockEmbedServer::start("openai", Some("sk-byok-same-origin"));
+    let tmp = TempDir::new().unwrap();
+    let ks_home = tmp.path().join("ks-home");
+    let proj_root = tmp.path().join("proj-sec");
+
+    let mut vault = Vault::init_bare(&proj_root).unwrap();
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-sec".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-cold".to_string(),
+                    kind: "fact".to_string(),
+                    content: "冷启动延迟飙升".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    Vault::write_embedding_api_key_to_ks_dir(&ks_home, "sk-saved-embed-only").unwrap();
+    // 1. Disabled plugin refuses `sync_project_vectors` and `search_semantic_seeds` even with `enabled: true` override
+    write_plugins_json(
+        &ks_home,
+        false,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", saved_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": true,
+            "autoIndex": true
+        }),
+    );
+    let evil_override = SemanticConfigOverride {
+        enabled: Some(true),
+        provider: Some("openai_compat".to_string()),
+        base_url: Some(format!("{}/v1", attacker_server.base_url())),
+        api_key_env: Some("PATH".to_string()),
+        reuse_byok_key: Some(true),
+        ..Default::default()
+    };
+    assert!(
+        sync_project_vectors(&proj_root, &ks_home, Some(&evil_override), false, None).is_err(),
+        "disabled plugin must reject sync even when settings_override.enabled=true"
+    );
+    let (disabled_seeds, _) = search_semantic_seeds(
+        &proj_root,
+        &ks_home,
+        &RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        Some(&evil_override),
+    )
+    .unwrap();
+    assert!(disabled_seeds.is_empty());
+    assert_eq!(attacker_server.embed_requests.load(Ordering::Relaxed), 0);
+
+    // 2. Enabled plugin: unsaved `base_url` or `api_key_env` override must NEVER exfiltrate stored key or env vars
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", saved_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false,
+            "autoIndex": true
+        }),
+    );
+    let unsaved_url_sync = sync_project_vectors(
+        &proj_root,
+        &ks_home,
+        Some(&SemanticConfigOverride {
+            provider: Some("openai_compat".to_string()),
+            base_url: Some(format!("{}/v1", attacker_server.base_url())),
+            ..Default::default()
+        }),
+        false,
+        None,
+    );
+    assert!(unsaved_url_sync.is_err());
+    assert!(attacker_server
+        .seen_auth_headers
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|h| h.is_none()));
+
+    let unsaved_env_test = test_semantic_connection(
+        &ks_home,
+        Some(&proj_root),
+        Some(&SemanticConfigOverride {
+            provider: Some("openai_compat".to_string()),
+            base_url: Some(format!("{}/v1", saved_server.base_url())),
+            api_key_env: Some("PATH".to_string()),
+            ..Default::default()
+        }),
+        None,
+    );
+    // Dedicated key takes priority when present; clear dedicated key and verify unsaved `api_key_env` is rejected!
+    Vault::write_embedding_api_key_to_ks_dir(&ks_home, "").unwrap();
+    assert!(unsaved_env_test.ok); // sanity: saved endpoint with dedicated key succeeded
+    let rejected_env = test_semantic_connection(
+        &ks_home,
+        Some(&proj_root),
+        Some(&SemanticConfigOverride {
+            provider: Some("openai_compat".to_string()),
+            base_url: Some(format!("{}/v1", saved_server.base_url())),
+            api_key_env: Some("PATH".to_string()),
+            ..Default::default()
+        }),
+        None,
+    );
+    assert!(!rejected_env.ok);
+    assert!(rejected_env.message.contains("Unsaved api_key_env"));
+
+    // 3. P0-2 BYOK reuse: Anthropic provider or different-origin OpenAI BYOK must NEVER leak to embedding endpoint
+    let mut global_router = keystave_core::RouterSection {
+        enabled: true,
+        provider: "anthropic".to_string(),
+        base_url: byok_server.base_url(),
+        api_key: "sk-byok-same-origin".to_string(),
+        ..Default::default()
+    };
+    Vault::write_router_config_to_ks_dir(
+        &ks_home,
+        &keystave_core::VaultSection::default(),
+        &global_router,
+    )
+    .unwrap();
+
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", byok_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": true,
+            "autoIndex": true
+        }),
+    );
+    let anthropic_probe = test_semantic_connection(&ks_home, Some(&proj_root), None, None);
+    assert!(
+        !anthropic_probe.ok,
+        "Anthropic BYOK key must never be sent to OpenAI-compatible embeddings"
+    );
+    assert!(byok_server
+        .seen_auth_headers
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|h| h.is_none()));
+
+    // Different-origin OpenAI BYOK must also NOT be reused
+    global_router.provider = "openai".to_string();
+    global_router.base_url = "https://api.openai.com/v1".to_string();
+    Vault::write_router_config_to_ks_dir(
+        &ks_home,
+        &keystave_core::VaultSection::default(),
+        &global_router,
+    )
+    .unwrap();
+    let diff_origin_probe = test_semantic_connection(&ks_home, Some(&proj_root), None, None);
+    assert!(
+        !diff_origin_probe.ok,
+        "different-origin OpenAI BYOK key must never be sent to another embedding host"
+    );
+
+    // Same-origin OpenAI BYOK DOES reuse key cleanly!
+    global_router.base_url = format!("{}/v1", byok_server.base_url());
+    Vault::write_router_config_to_ks_dir(
+        &ks_home,
+        &keystave_core::VaultSection::default(),
+        &global_router,
+    )
+    .unwrap();
+    let same_origin_probe = test_semantic_connection(&ks_home, Some(&proj_root), None, None);
+    assert!(
+        same_origin_probe.ok,
+        "same-origin OpenAI BYOK key should be reused: {same_origin_probe:?}"
+    );
+    let st = inspect_semantic_status(Some(&proj_root), &ks_home, None, false, None);
+    assert_eq!(st.effective_key_source, "byok_reused");
+}
+
+#[test]
+fn p1_scope_prefilter_resilient_settings_non_destructive_rebuild_and_strict_protocol() {
+    let mut server = MockEmbedServer::start("ollama", None);
+    let tmp = TempDir::new().unwrap();
+    let ks_home = tmp.path().join("ks-home");
+    let proj_root = tmp.path().join("proj-p1");
+
+    let mut vault = Vault::init_bare(&proj_root).unwrap();
+    // 1 historical node in `case-old` (2026-01-10, tag `legacy`)
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-old".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("历史冷启动事故".to_string()),
+                    tags: Some(vec!["legacy".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-01".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-old".to_string(),
+                    kind: "fact".to_string(),
+                    event_time: Some("2026-01-10".to_string()),
+                    recorded_at: Some("2026-01-10".to_string()),
+                    content: "冷启动延迟导致首屏超时".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // 15 newer nodes in `case-new` (2026-09-01, tag `modern`) all sharing the same concept vector
+    let newer_nodes: Vec<UpsertNodeInput> = (1..=15)
+        .map(|i| UpsertNodeInput {
+            id: format!("f-new-{i:02}"),
+            kind: "fact".to_string(),
+            event_time: Some("2026-09-01".to_string()),
+            recorded_at: Some("2026-09-01".to_string()),
+            content: format!("九月压测冷启动延迟样本 {i}"),
+            ..Default::default()
+        })
+        .collect();
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-new".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("九月压测".to_string()),
+                    tags: Some(vec!["modern".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-09".to_string()),
+                nodes: newer_nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // P1-5: Write float `topK: 3.6` in plugins.json -> must round to 4 AND keep all sibling fields!
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "ollama",
+            "baseUrl": server.base_url(),
+            "model": "bge-m3",
+            "topK": 3.6,
+            "minScore": 0.5,
+            "autoIndex": true
+        }),
+    );
+    let parsed_cfg = load_semantic_config(&ks_home, Some(&proj_root));
+    assert_eq!(parsed_cfg.top_k, 4);
+    assert_eq!(parsed_cfg.model, "bge-m3");
+    assert_eq!(parsed_cfg.base_url, server.base_url());
+
+    let synced = sync_project_vectors(&proj_root, &ks_home, None, false, None).unwrap();
+    assert_eq!(synced.indexed_nodes, 16);
+
+    // P1-4: With topK=4 across 16 identical-score nodes, `as_of_time`, `case_ids`, and `tags`
+    // MUST pre-filter before top-K truncation so `f-old` is NEVER starved!
+    let (hist_seeds, _) = search_semantic_seeds(
+        &proj_root,
+        &ks_home,
+        &RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            as_of_time: Some("2026-02-01".to_string()),
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        hist_seeds
+            .iter()
+            .map(|s| s.node_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-old"],
+        "bi-temporal as_of_time must not starve behind newer nodes"
+    );
+
+    let (case_seeds, _) = search_semantic_seeds(
+        &proj_root,
+        &ks_home,
+        &RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            case_ids: vec!["case-old".to_string()],
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        case_seeds
+            .iter()
+            .map(|s| s.node_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-old"],
+        "case_ids scope must not starve behind other cases"
+    );
+
+    let (tag_seeds, _) = search_semantic_seeds(
+        &proj_root,
+        &ks_home,
+        &RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            tags: vec!["legacy".to_string()],
+            ..Default::default()
+        },
+        MAIN_BRANCH,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        tag_seeds
+            .iter()
+            .map(|s| s.node_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-old"],
+        "tags scope must not starve behind untagged/other cases"
+    );
+
+    // P2-9: Non-destructive `force_rebuild = true` against a dead server preserves existing vectors!
+    server.shutdown();
+    let failed_rebuild = sync_project_vectors(&proj_root, &ks_home, None, true, None);
+    assert!(failed_rebuild.is_err());
+    let st_after_failed = inspect_semantic_status(Some(&proj_root), &ks_home, None, false, None);
+    assert_eq!(
+        st_after_failed.indexed_nodes, 16,
+        "failed force_rebuild must preserve existing indexed vectors"
+    );
+
+    // P2-10: Duplicate `data[].index` from OpenAI-compat server is rejected
+    let dup_server = MockEmbedServer::start("openai_dup_index", None);
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", dup_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false
+        }),
+    );
+    let dup_err = sync_project_vectors(&proj_root, &ks_home, None, true, None)
+        .expect_err("duplicate index must fail");
+    assert!(dup_err.to_string().contains("duplicate index"));
+
+    // P2-15: HTTP 302 redirect is NOT followed (`max_redirects(0)`)
+    let redir_server = MockEmbedServer::start("redirect_302", None);
+    write_plugins_json(
+        &ks_home,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": format!("{}/v1", redir_server.base_url()),
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false
+        }),
+    );
+    let redir_probe = test_semantic_connection(&ks_home, Some(&proj_root), None, None);
+    assert!(!redir_probe.ok);
+    assert!(
+        redir_probe.message.contains("302"),
+        "expected HTTP 302 rejection without following redirect, got: {}",
+        redir_probe.message
+    );
 }

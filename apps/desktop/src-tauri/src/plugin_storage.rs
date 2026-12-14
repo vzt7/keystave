@@ -105,8 +105,18 @@ fn validate_nested_maps(
 ) -> Result<()> {
     for (plugin_id, entries) in map {
         validate_plugin_id(plugin_id).with_context(|| format!("in {label}"))?;
-        for key in entries.keys() {
+        for (key, val) in entries {
             validate_entry_key(key).with_context(|| format!("in {label} for '{plugin_id}'"))?;
+            // Reject raw API keys accidentally pasted into `ext.semantic-recall.apiKeyEnv`
+            // before persisting plaintext JSON to `~/.keystave/plugins.json`.
+            if plugin_id == keystave_core::SEMANTIC_RECALL_PLUGIN_ID
+                && (key == "apiKeyEnv" || key == "api_key_env")
+            {
+                if let Some(raw_env) = val.as_str() {
+                    keystave_core::validate_api_key_env_name(raw_env)
+                        .with_context(|| format!("in {label} for '{plugin_id}.{key}'"))?;
+                }
+            }
         }
     }
     Ok(())
@@ -293,5 +303,27 @@ mod tests {
         );
         assert!(save_global(tmp.path(), &huge).is_err());
         assert!(!global_file_path(tmp.path()).exists());
+    }
+
+    #[test]
+    fn semantic_recall_api_key_env_rejects_raw_secret_strings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut bad = GlobalPluginStateFile::default();
+        bad.settings
+            .entry("ext.semantic-recall".into())
+            .or_default()
+            .insert("apiKeyEnv".into(), json!("sk-raw-secret-key"));
+        assert!(
+            save_global(tmp.path(), &bad).is_err(),
+            "raw API key pasted into apiKeyEnv must be refused by host persistence"
+        );
+        assert!(!global_file_path(tmp.path()).exists());
+
+        let mut good = GlobalPluginStateFile::default();
+        good.settings
+            .entry("ext.semantic-recall".into())
+            .or_default()
+            .insert("apiKeyEnv".into(), json!("OPENAI_API_KEY"));
+        save_global(tmp.path(), &good).expect("valid env var name saves cleanly");
     }
 }

@@ -19,6 +19,8 @@ import {
 import { SemanticRecallPluginControls } from "./SemanticRecallPluginControls.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
+const SEMANTIC_API_KEY_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
 export function SettingsPluginsIsland({
   inline = false,
   container,
@@ -123,6 +125,21 @@ export function SettingsPluginsIsland({
             : SEMANTIC_DEFAULT_OLLAMA_MODEL,
         );
       }
+      renderSettingsPluginsManager();
+      return;
+    }
+    if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "apiKeyEnv") {
+      const trimmed = String(value ?? "").trim();
+      if (trimmed.length > 0 && !SEMANTIC_API_KEY_ENV_RE.test(trimmed)) {
+        showToast(
+          zh
+            ? "环境变量名仅支持字母、数字与下划线；请勿在此粘贴密钥，请使用下方「独立 Embedding 密钥」"
+            : "Env var name may only use letters, digits, and underscores; paste raw API keys into Dedicated Embedding Key below",
+          "ERROR",
+        );
+        return;
+      }
+      wb.pluginHost.setPluginSetting(pid, key, trimmed);
       renderSettingsPluginsManager();
       return;
     }
@@ -303,7 +320,7 @@ export function SettingsPluginsIsland({
                 </div>
               ) : null}
 
-              {(record.active || (record.enabled && record.state === "dormant")) &&
+              {(record.active || record.enabled) &&
               settingsSchema.length > 0 &&
               wb.pluginHost ? (
                 <div className="ks-plugin-card-settings" data-plugin-settings-for={def.id}>
@@ -420,7 +437,7 @@ export function SettingsPluginsIsland({
               ) : null}
 
               {def.id === SEMANTIC_RECALL_PLUGIN_ID &&
-              (record.active || (record.enabled && record.state === "dormant")) &&
+              (record.active || record.enabled) &&
               wb.pluginHost ? (
                 <SemanticRecallPluginControls
                   lang={lang}

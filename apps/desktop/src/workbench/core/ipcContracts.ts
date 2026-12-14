@@ -278,6 +278,11 @@ export interface WorkbenchIpcPayloadMap {
     branch_id?: string;
     query?: string;
     queries?: string[];
+    case_ids?: string[];
+    tags?: string[];
+    as_of_time?: string;
+    include_principles?: boolean;
+    include_folded?: boolean;
     limit?: number;
     settings_override?: SemanticConfigOverridePayload;
   };

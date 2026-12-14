@@ -322,7 +322,9 @@ async fn dispatch_ipc<R: Runtime>(
             }
             Some(val) if val.get("snapshot").is_some() => Ok(val["snapshot"].clone()),
             _ => {
-                if error.is_none() {
+                if error.is_some() && cmd.starts_with("semantic_recall_") {
+                    Ok(json!({ "snapshot_omitted": true }))
+                } else if error.is_none() {
                     bridge.dispatch_ipc_command_with_revisions(
                         "snapshot_state",
                         json!({}),
@@ -355,7 +357,12 @@ async fn dispatch_ipc<R: Runtime>(
                 spawn_shell_task(app, |app| wake_or_mount(app, WakeAction::SyncOnly));
             }
         }
-        "snapshot_state" => {}
+        "snapshot_state"
+        | "semantic_recall_status"
+        | "semantic_recall_set_api_key"
+        | "semantic_recall_test"
+        | "semantic_recall_sync"
+        | "semantic_recall_seeds" => {}
         _ => request_tray_refresh(app),
     }
     let snapshot = snapshot.map_err(|e| e.to_string())?;
@@ -811,7 +818,9 @@ async fn plugin_state_save(
             })
             .await
             .map_err(|e| e.to_string())?
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| format!("{e:#}"))?;
+            state.bridge.notify_plugin_state_saved();
+            Ok(())
         }
         "project" => {
             let pid = project_id
@@ -827,7 +836,9 @@ async fn plugin_state_save(
             })
             .await
             .map_err(|e| e.to_string())?
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| format!("{e:#}"))?;
+            state.bridge.notify_plugin_state_saved();
+            Ok(())
         }
         other => Err(format!("invalid plugin storage scope '{other}'")),
     }

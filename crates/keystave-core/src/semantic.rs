@@ -5,17 +5,24 @@
 //! blobs), zero-duplication `what-if/*` branch delta overlays, and a [`RecallSeedProvider`]
 //! implementation shared across the desktop host and headless MCP (`stdio` & HTTP).
 //!
-//! Design invariants:
+//! Security & design invariants:
 //! - Disabled by default (`ext.semantic-recall` enabled = `false` in `~/.keystave/plugins.json`).
-//! - Never reads or stores secrets in `plugins.json`, `plugin-state.json`, or `config.toml`;
-//!   API keys come strictly from `~/.keystave/secrets.enc` (or `0600` fallback) or `api_key_env`.
-//! - Never attaches stored API keys to `ollama` or plaintext non-loopback `http://` URLs.
+//!   Caller-supplied `settings_override` can NEVER override `saved.enabled == false` for sync/search.
+//! - Secrets live strictly in `~/.keystave/secrets.enc` (or `0600` fallback) or host `api_key_env`;
+//!   persisted secrets and `api_key_env` are ONLY attached when `(provider, normalized_base_url)`
+//!   matches the persisted config (anti-exfiltration).
+//! - `reuse_byok_key` respects `<project>/.keystave/config.toml` `override_global`, refuses
+//!   non-OpenAI-compatible providers (e.g. `anthropic`), and requires an exact scheme+host+port
+//!   origin match between BYOK `base_url` and the embedding `base_url`.
+//! - Never follows HTTP redirects (`max_redirects(0)`), never sends Authorization to `ollama`,
+//!   and refuses plaintext `http://` with an API key to non-loopback hosts.
 //! - Fails open on network, timeout, or schema mismatch so lexical recall never stalls or errors.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OpenFlags};
@@ -23,8 +30,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{KeystaveError, Result};
-use crate::graph::{ExternalRecallSeed, GraphDb, RecallRequest, RecallSeedProvider, MAIN_BRANCH};
-use crate::vault::{validate_api_key_env_name, Vault};
+use crate::graph::{
+    is_visible_at_time, ExternalRecallSeed, GraphDb, RecallRequest, RecallSeedProvider, MAIN_BRANCH,
+};
+use crate::vault::{validate_api_key_env_name, RouterSection, Vault, VaultConfigFile};
 
 pub const SEMANTIC_RECALL_PLUGIN_ID: &str = "ext.semantic-recall";
 pub const VECTORS_DB_FILE: &str = "vectors.sqlite";
@@ -44,12 +53,44 @@ const MAX_QUERY_PHRASES: usize = 6;
 const EMBED_BATCH_SIZE: usize = 32;
 const INLINE_CATCHUP_MAX_DIRTY: usize = 8;
 const MAX_HTTP_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
-const RECALL_CONNECT_TIMEOUT: Duration = Duration::from_millis(1_500);
-const RECALL_GLOBAL_TIMEOUT: Duration = Duration::from_millis(2_500);
+/// Strictly below the desktop plugin `timeoutMs` (`3_000ms`) so healthy local models never trip
+/// the circuit breaker on combined inline-catchup + query embedding calls.
+const RECALL_CONNECT_TIMEOUT: Duration = Duration::from_millis(1_200);
+const RECALL_GLOBAL_TIMEOUT: Duration = Duration::from_millis(2_200);
 const SYNC_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SYNC_GLOBAL_TIMEOUT: Duration = Duration::from_secs(30);
 const TEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const TEST_GLOBAL_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Cache of unit-normalized query embeddings keyed by `(provider, normalized_url, model_key, phrases)`
+/// so cross-project MCP recalls embed identical query phrases at most once.
+pub type SemanticQueryVecCache = HashMap<(String, String, String, Vec<String>), Vec<Vec<f32>>>;
+
+/// Precomputed semantic seeds collected off the `WorkbenchController` mutex before handling
+/// `POST /api/mcp` `keystave_recall` requests, preventing network I/O from stalling desktop IPC.
+#[derive(Debug, Clone, Default)]
+pub struct PrecomputedSemanticRecall {
+    seeds_by_root: HashMap<PathBuf, Vec<ExternalRecallSeed>>,
+}
+
+impl PrecomputedSemanticRecall {
+    pub fn seeds_for_root(&self, root: &Path) -> Option<&[ExternalRecallSeed]> {
+        let key = canonical_or_buf(root);
+        self.seeds_by_root.get(&key).map(Vec::as_slice)
+    }
+
+    pub fn insert(&mut self, root: &Path, seeds: Vec<ExternalRecallSeed>) {
+        self.seeds_by_root.insert(canonical_or_buf(root), seeds);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.seeds_by_root.is_empty()
+    }
+}
+
+fn canonical_or_buf(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,8 +220,8 @@ impl SemanticRecallConfig {
     }
 }
 
-/// Optional partial override supplied by the desktop settings UI or plugin before debounced
-/// persistence flushes to `plugins.json`. Accepts both `snake_case` and `camelCase` keys.
+/// Optional partial override supplied by the desktop settings UI or plugin. Accepts both
+/// `snake_case` and `camelCase` keys and tolerates float numbers for `top_k`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SemanticConfigOverride {
     #[serde(default)]
@@ -195,12 +236,39 @@ pub struct SemanticConfigOverride {
     pub reuse_byok_key: Option<bool>,
     #[serde(default, alias = "apiKeyEnv")]
     pub api_key_env: Option<String>,
-    #[serde(default, alias = "topK")]
+    #[serde(
+        default,
+        alias = "topK",
+        deserialize_with = "deserialize_opt_rounded_usize"
+    )]
     pub top_k: Option<usize>,
     #[serde(default, alias = "minScore")]
     pub min_score: Option<f64>,
     #[serde(default, alias = "autoIndex")]
     pub auto_index: Option<bool>,
+}
+
+fn deserialize_opt_rounded_usize<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<usize>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val: Option<Value> = Option::deserialize(deserializer)?;
+    let Some(v) = val else {
+        return Ok(None);
+    };
+    if let Some(u) = v.as_u64() {
+        return Ok(Some(usize::try_from(u).unwrap_or(MAX_SEMANTIC_TOP_K)));
+    }
+    if let Some(f) = v.as_f64() {
+        if f.is_finite() && f >= 0.0 {
+            return Ok(Some(
+                f.round().clamp(0.0, MAX_SEMANTIC_TOP_K as f64) as usize
+            ));
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -251,6 +319,16 @@ struct IndexableNodeDoc {
     tier: String,
     text: String,
     text_hash: String,
+}
+
+#[derive(Debug, Clone)]
+struct NodeFilterMeta {
+    case_id: String,
+    tier: String,
+    event_time: Option<String>,
+    recorded_at: String,
+    status: String,
+    is_folded: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -323,19 +401,125 @@ pub fn load_semantic_config(ks_home: &Path, project_root: Option<&Path>) -> Sema
     cfg
 }
 
+/// Resilient field-by-field parser so a single malformed value (e.g. a float `topK: 12.5`)
+/// never silently drops valid sibling settings (`provider`, `baseUrl`, `model`, etc.).
 fn apply_settings_json(cfg: &mut SemanticRecallConfig, val: &Value) {
-    if let Ok(ov) = serde_json::from_value::<SemanticConfigOverride>(val.clone()) {
-        // `settings` map never carries `enabled`; guard against stale keys inside `settings`.
-        let sanitized = SemanticConfigOverride {
-            enabled: None,
-            ..ov
-        };
-        cfg.apply_override(&sanitized);
+    let Some(obj) = val.as_object() else {
+        return;
+    };
+    let mut ov = SemanticConfigOverride::default();
+    if let Some(s) = obj.get("provider").and_then(Value::as_str) {
+        ov.provider = Some(s.to_string());
     }
+    if let Some(s) = obj
+        .get("baseUrl")
+        .or_else(|| obj.get("base_url"))
+        .and_then(Value::as_str)
+    {
+        ov.base_url = Some(s.to_string());
+    }
+    if let Some(s) = obj.get("model").and_then(Value::as_str) {
+        ov.model = Some(s.to_string());
+    }
+    if let Some(b) = obj
+        .get("reuseByokKey")
+        .or_else(|| obj.get("reuse_byok_key"))
+        .and_then(Value::as_bool)
+    {
+        ov.reuse_byok_key = Some(b);
+    }
+    if let Some(s) = obj
+        .get("apiKeyEnv")
+        .or_else(|| obj.get("api_key_env"))
+        .and_then(Value::as_str)
+    {
+        ov.api_key_env = Some(s.to_string());
+    }
+    if let Some(v) = obj.get("topK").or_else(|| obj.get("top_k")) {
+        if let Some(u) = v.as_u64() {
+            ov.top_k = Some(usize::try_from(u).unwrap_or(MAX_SEMANTIC_TOP_K));
+        } else if let Some(f) = v.as_f64() {
+            if f.is_finite() && f >= 0.0 {
+                ov.top_k = Some(f.round().clamp(1.0, MAX_SEMANTIC_TOP_K as f64) as usize);
+            }
+        }
+    }
+    if let Some(f) = obj
+        .get("minScore")
+        .or_else(|| obj.get("min_score"))
+        .and_then(Value::as_f64)
+    {
+        if f.is_finite() {
+            ov.min_score = Some(f);
+        }
+    }
+    if let Some(b) = obj
+        .get("autoIndex")
+        .or_else(|| obj.get("auto_index"))
+        .and_then(Value::as_bool)
+    {
+        ov.auto_index = Some(b);
+    }
+    cfg.apply_override(&ov);
+}
+
+/// Extracts canonical `(scheme_lower, host_lower, port)` origin from an `http(s)://` URL.
+/// Rejects userinfo (`@`), invalid IPv6 bracket suffixes, and invalid ports.
+pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
+    let trimmed = url.trim();
+    let (scheme, default_port, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        ("https", 443u16, r)
+    } else {
+        let r = trimmed.strip_prefix("http://")?;
+        ("http", 80u16, r)
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let close_idx = after_open.find(']')?;
+        let host_inner = &after_open[..close_idx];
+        if host_inner.is_empty() {
+            return None;
+        }
+        let suffix = &after_open[close_idx + 1..];
+        let port = if suffix.is_empty() {
+            default_port
+        } else {
+            let port_str = suffix.strip_prefix(':')?;
+            if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            port_str.parse::<u16>().ok()?
+        };
+        return Some((
+            scheme.to_string(),
+            format!("[{}]", host_inner.to_ascii_lowercase()),
+            port,
+        ));
+    }
+    if authority.contains('[') || authority.contains(']') {
+        return None;
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, port_str)) => {
+            if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (h, port_str.parse::<u16>().ok()?)
+        }
+        None => (authority, default_port),
+    };
+    if host.is_empty() || host.contains(':') {
+        return None;
+    }
+    Some((scheme.to_string(), host.to_ascii_lowercase(), port))
 }
 
 /// Validates and normalizes an embedding endpoint URL.
-/// Rejects userinfo (`user:pass@host`), whitespace/control characters, and non-`http(s)` schemes.
+/// Rejects userinfo (`user:pass@host`), query/fragment (`?`/`#`), whitespace/control characters,
+/// malformed hosts/ports, and non-`http(s)` schemes.
 pub fn normalize_base_url(provider: SemanticProviderKind, raw_url: &str) -> Result<String> {
     let trimmed = raw_url.trim();
     let candidate = if trimmed.is_empty() {
@@ -345,25 +529,16 @@ pub fn normalize_base_url(provider: SemanticProviderKind, raw_url: &str) -> Resu
     };
     if candidate
         .chars()
-        .any(|c| c.is_control() || c.is_whitespace())
+        .any(|c| c.is_control() || c.is_whitespace() || c == '?' || c == '#')
     {
         return Err(KeystaveError::InvalidInput(
-            "Embedding base URL must not contain whitespace or control characters".to_string(),
+            "Embedding base URL must not contain whitespace, control characters, query strings, or fragments".to_string(),
         ));
     }
-    let rest = candidate
-        .strip_prefix("https://")
-        .or_else(|| candidate.strip_prefix("http://"))
-        .ok_or_else(|| {
-            KeystaveError::InvalidInput(format!(
-                "Embedding base URL must start with http:// or https://: {candidate}"
-            ))
-        })?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return Err(KeystaveError::InvalidInput(
-            "Embedding base URL has an invalid host or disallowed userinfo".to_string(),
-        ));
+    if parse_http_url_origin(candidate).is_none() {
+        return Err(KeystaveError::InvalidInput(format!(
+            "Embedding base URL must be a valid http:// or https:// URL without userinfo: {candidate}"
+        )));
     }
     let clean = candidate.trim_end_matches('/');
     match provider {
@@ -381,22 +556,8 @@ pub fn normalize_base_url(provider: SemanticProviderKind, raw_url: &str) -> Resu
 }
 
 pub fn is_loopback_http_url(url: &str) -> bool {
-    let Some(rest) = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-    else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return false;
-    }
-    if let Some(bracket_end) = authority.find(']') {
-        let host = &authority[..=bracket_end];
-        return host.eq_ignore_ascii_case("[::1]");
-    }
-    let host = authority.split(':').next().unwrap_or("");
-    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1"
+    parse_http_url_origin(url)
+        .is_some_and(|(_, host, _)| host == "127.0.0.1" || host == "localhost" || host == "[::1]")
 }
 
 fn check_transport_security(
@@ -417,20 +578,79 @@ fn check_transport_security(
     Ok(())
 }
 
+fn read_non_secret_router_toml(ks_dir: &Path) -> RouterSection {
+    fs::read_to_string(ks_dir.join("config.toml"))
+        .ok()
+        .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
+        .map(|cfg| cfg.router)
+        .unwrap_or_default()
+}
+
+/// Resolves the effective non-secret BYOK router metadata (`provider`, `base_url`, `api_key_env`,
+/// and whether it uses a project override key) respecting `<project_root>/.keystave/config.toml`
+/// `override_global`, and checks whether it is OpenAI-compatible and shares the exact origin
+/// `(scheme, host, port)` with `norm_embed_url`.
+fn resolve_matching_byok_router_meta(
+    ks_home: &Path,
+    project_root: Option<&Path>,
+    norm_embed_url: &str,
+) -> Option<(RouterSection, Option<String>)> {
+    let embed_origin = parse_http_url_origin(norm_embed_url)?;
+    let (router, proj_pid) = if let Some(root) = project_root {
+        let proj_router = read_non_secret_router_toml(&root.join(".keystave"));
+        if proj_router.override_global {
+            let pid = crate::mcp::resolve_vault_project_id_from_root(root);
+            (proj_router, (!pid.is_empty()).then_some(pid))
+        } else {
+            (read_non_secret_router_toml(ks_home), None)
+        }
+    } else {
+        (read_non_secret_router_toml(ks_home), None)
+    };
+
+    // Never reuse non-OpenAI-compatible credentials (e.g. Anthropic `x-api-key`) or keys belonging
+    // to a different vendor origin!
+    if router.provider.trim().eq_ignore_ascii_case("anthropic") {
+        return None;
+    }
+    let router_origin = parse_http_url_origin(&router.base_url)?;
+    if router_origin != embed_origin {
+        return None;
+    }
+    Some((router, proj_pid))
+}
+
 fn resolve_embedding_api_key_passive(
     ks_home: &Path,
     project_root: Option<&Path>,
-    cfg: &SemanticRecallConfig,
+    saved: &SemanticRecallConfig,
+    effective: &SemanticRecallConfig,
 ) -> (bool, ResolvedKeySource) {
-    if cfg.provider == SemanticProviderKind::Ollama {
+    if effective.provider == SemanticProviderKind::Ollama {
         return (false, ResolvedKeySource::Local);
     }
-    let has_dedicated = Vault::has_embedding_api_key_passive_in_ks_dir(ks_home);
+    let pid = project_root
+        .map(crate::mcp::resolve_vault_project_id_from_root)
+        .unwrap_or_default();
+    let (has_dedicated, has_global_byok, has_proj_byok) =
+        Vault::read_semantic_passive_secrets_in_ks_dir(ks_home, &pid);
+
+    let Ok(norm_url) = effective.normalized_base_url() else {
+        return (has_dedicated, ResolvedKeySource::None);
+    };
+    let endpoint_matches_saved = saved.provider == effective.provider
+        && saved.normalized_base_url().ok().as_deref() == Some(norm_url.as_str());
+
+    if !endpoint_matches_saved {
+        return (has_dedicated, ResolvedKeySource::None);
+    }
     if has_dedicated {
         return (true, ResolvedKeySource::DedicatedSecret);
     }
-    if !cfg.api_key_env.trim().is_empty() {
-        if let Ok(env_name) = validate_api_key_env_name(&cfg.api_key_env) {
+    if !effective.api_key_env.trim().is_empty()
+        && effective.api_key_env.trim() == saved.api_key_env.trim()
+    {
+        if let Ok(env_name) = validate_api_key_env_name(&effective.api_key_env) {
             if !env_name.is_empty()
                 && std::env::var(&env_name)
                     .ok()
@@ -440,39 +660,65 @@ fn resolve_embedding_api_key_passive(
             }
         }
     }
-    if cfg.reuse_byok_key {
-        let pid = project_root
-            .map(crate::mcp::resolve_vault_project_id_from_root)
-            .unwrap_or_default();
-        let (global_router, proj_key) =
-            Vault::read_router_and_project_key_passive_in_ks_dir(ks_home, &pid);
-        let has_byok = proj_key.is_some()
-            || !global_router.api_key.trim().is_empty()
-            || (!global_router.api_key_env.trim().is_empty()
-                && validate_api_key_env_name(&global_router.api_key_env)
+    if effective.reuse_byok_key {
+        if let Some((router, proj_pid)) =
+            resolve_matching_byok_router_meta(ks_home, project_root, &norm_url)
+        {
+            let has_stored = if proj_pid.is_some() {
+                has_proj_byok
+            } else {
+                has_global_byok
+            };
+            let has_env = !router.api_key_env.trim().is_empty()
+                && validate_api_key_env_name(&router.api_key_env)
                     .ok()
                     .and_then(|n| std::env::var(&n).ok())
-                    .is_some_and(|v| !v.trim().is_empty()));
-        if has_byok {
-            return (false, ResolvedKeySource::ByokReused);
+                    .is_some_and(|v| !v.trim().is_empty());
+            if has_stored || has_env {
+                return (false, ResolvedKeySource::ByokReused);
+            }
         }
     }
     (false, ResolvedKeySource::None)
 }
 
-fn resolve_embedding_api_key_interactive(
+/// Resolves an authorized embedding API key with strict anti-exfiltration enforcement:
+/// - `ollama` never receives any API key.
+/// - `draft_api_key` (only from explicit Test Connection form) is used directly when supplied.
+/// - Persisted secrets (`embedding_api_key` or same-origin OpenAI-compatible BYOK key) and
+///   `api_key_env` are ONLY resolved when `(effective.provider, norm_url)` matches `saved`
+///   (and `effective.api_key_env == saved.api_key_env`), preventing untrusted `settings_override`
+///   payloads from exfiltrating host secrets or arbitrary environment variables.
+fn resolve_authorized_api_key(
     ks_home: &Path,
     project_root: Option<&Path>,
-    cfg: &SemanticRecallConfig,
+    saved: &SemanticRecallConfig,
+    effective: &SemanticRecallConfig,
+    norm_url: &str,
+    draft_api_key: Option<&str>,
 ) -> Result<(Option<String>, ResolvedKeySource)> {
-    if cfg.provider == SemanticProviderKind::Ollama {
+    if effective.provider == SemanticProviderKind::Ollama {
         return Ok((None, ResolvedKeySource::Local));
+    }
+    if let Some(draft) = draft_api_key.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok((Some(draft.to_string()), ResolvedKeySource::DedicatedSecret));
+    }
+    let endpoint_matches_saved = saved.provider == effective.provider
+        && saved.normalized_base_url().ok().as_deref() == Some(norm_url);
+    if !endpoint_matches_saved {
+        return Ok((None, ResolvedKeySource::None));
     }
     if let Some(key) = Vault::try_read_embedding_api_key_from_ks_dir(ks_home)? {
         return Ok((Some(key), ResolvedKeySource::DedicatedSecret));
     }
-    if !cfg.api_key_env.trim().is_empty() {
-        let env_name = validate_api_key_env_name(&cfg.api_key_env)?;
+    if !effective.api_key_env.trim().is_empty() {
+        if effective.api_key_env.trim() != saved.api_key_env.trim() {
+            return Err(KeystaveError::InvalidInput(
+                "Unsaved api_key_env override cannot be read before saving plugin settings"
+                    .to_string(),
+            ));
+        }
+        let env_name = validate_api_key_env_name(&effective.api_key_env)?;
         if !env_name.is_empty() {
             if let Ok(val) = std::env::var(&env_name) {
                 let trimmed = val.trim();
@@ -482,28 +728,31 @@ fn resolve_embedding_api_key_interactive(
             }
         }
     }
-    if cfg.reuse_byok_key {
-        let pid = project_root
-            .map(crate::mcp::resolve_vault_project_id_from_root)
-            .unwrap_or_default();
-        if !pid.is_empty() {
-            if let Some(proj_key) = Vault::try_read_project_api_key_from_ks_dir(ks_home, &pid)? {
-                return Ok((Some(proj_key), ResolvedKeySource::ByokReused));
+    if effective.reuse_byok_key {
+        if let Some((router, proj_pid)) =
+            resolve_matching_byok_router_meta(ks_home, project_root, norm_url)
+        {
+            if let Some(pid) = proj_pid {
+                if let Some(proj_key) = Vault::try_read_project_api_key_from_ks_dir(ks_home, &pid)?
+                {
+                    return Ok((Some(proj_key), ResolvedKeySource::ByokReused));
+                }
+            } else {
+                let global_router = Vault::try_read_router_config_from_ks_dir(ks_home)?;
+                if !global_router.api_key.trim().is_empty() {
+                    return Ok((
+                        Some(global_router.api_key.trim().to_string()),
+                        ResolvedKeySource::ByokReused,
+                    ));
+                }
             }
-        }
-        let global_router = Vault::try_read_router_config_from_ks_dir(ks_home)?;
-        if !global_router.api_key.trim().is_empty() {
-            return Ok((
-                Some(global_router.api_key.trim().to_string()),
-                ResolvedKeySource::ByokReused,
-            ));
-        }
-        if !global_router.api_key_env.trim().is_empty() {
-            if let Ok(env_name) = validate_api_key_env_name(&global_router.api_key_env) {
-                if let Ok(val) = std::env::var(&env_name) {
-                    let trimmed = val.trim();
-                    if !trimmed.is_empty() {
-                        return Ok((Some(trimmed.to_string()), ResolvedKeySource::ByokReused));
+            if !router.api_key_env.trim().is_empty() {
+                if let Ok(env_name) = validate_api_key_env_name(&router.api_key_env) {
+                    if let Ok(val) = std::env::var(&env_name) {
+                        let trimmed = val.trim();
+                        if !trimmed.is_empty() {
+                            return Ok((Some(trimmed.to_string()), ResolvedKeySource::ByokReused));
+                        }
                     }
                 }
             }
@@ -570,7 +819,6 @@ pub(crate) fn f16_to_f32(bits: u16) -> f32 {
         if mant == 0 {
             return f32::from_bits(sign);
         }
-        // Subnormal f16
         let mut m = mant;
         let mut e = -14i32;
         while (m & 0x0400) == 0 {
@@ -639,6 +887,7 @@ fn build_http_agent(connect_timeout: Duration, global_timeout: Duration) -> ureq
     ureq::Agent::config_builder()
         .timeout_connect(Some(connect_timeout))
         .timeout_global(Some(global_timeout))
+        .max_redirects(0)
         .http_status_as_error(false)
         .build()
         .into()
@@ -697,7 +946,7 @@ fn format_ollama_hint(model: &str, err_text: &str) -> Option<String> {
 }
 
 /// Calls Ollama (`/api/embed` with `/api/embeddings` fallback) or OpenAI-compatible (`/v1/embeddings`)
-/// to embed `texts` into unit-normalized `f32` vectors.
+/// to embed `texts` into unit-normalized `f32` vectors within a single deadline budget.
 fn embed_texts(
     provider: SemanticProviderKind,
     normalized_base_url: &str,
@@ -717,13 +966,18 @@ fn embed_texts(
         ));
     }
     check_transport_security(provider, normalized_base_url, api_key.is_some())?;
-    let agent = build_http_agent(connect_timeout, global_timeout);
+    let deadline = Instant::now() + global_timeout;
 
     let raw_vectors = match provider {
-        SemanticProviderKind::Ollama => {
-            embed_via_ollama(&agent, normalized_base_url, clean_model, texts)?
-        }
+        SemanticProviderKind::Ollama => embed_via_ollama(
+            normalized_base_url,
+            clean_model,
+            texts,
+            connect_timeout,
+            deadline,
+        )?,
         SemanticProviderKind::OpenaiCompat => {
+            let agent = build_http_agent(connect_timeout, global_timeout);
             embed_via_openai_compat(&agent, normalized_base_url, clean_model, api_key, texts)?
         }
     };
@@ -754,12 +1008,22 @@ fn embed_texts(
     Ok(normalized)
 }
 
+fn remaining_timeout(deadline: Instant) -> Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| KeystaveError::InvalidInput("Embedding request timed out".to_string()))
+}
+
 fn embed_via_ollama(
-    agent: &ureq::Agent,
     base_url: &str,
     model: &str,
     texts: &[String],
+    connect_timeout: Duration,
+    deadline: Instant,
 ) -> Result<Vec<Vec<f32>>> {
+    let rem = remaining_timeout(deadline)?;
+    let agent = build_http_agent(connect_timeout.min(rem), rem);
     let url = format!("{base_url}/api/embed");
     let body = serde_json::to_vec(&json!({
         "model": model,
@@ -788,17 +1052,19 @@ fn embed_via_ollama(
     }
 
     // Fallback to legacy `/api/embeddings` ONLY if `/api/embed` endpoint itself is missing (404
-    // without a model-not-found body).
+    // without a model-not-found body), respecting the shared `deadline`.
     let snippet = extract_error_snippet(&text);
     if status == 404 && !snippet.to_ascii_lowercase().contains("model") {
         let legacy_url = format!("{base_url}/api/embeddings");
         let mut out = Vec::with_capacity(texts.len());
         for prompt in texts {
+            let step_rem = remaining_timeout(deadline)?;
+            let step_agent = build_http_agent(connect_timeout.min(step_rem), step_rem);
             let legacy_body = serde_json::to_vec(&json!({
                 "model": model,
                 "prompt": prompt,
             }))?;
-            let mut lresp = agent
+            let mut lresp = step_agent
                 .post(&legacy_url)
                 .header("Content-Type", "application/json")
                 .send(legacy_body)
@@ -877,13 +1143,41 @@ fn embed_via_openai_compat(
     let data = val.get("data").and_then(Value::as_array).ok_or_else(|| {
         KeystaveError::InvalidInput("Embedding API response missing `data` array".to_string())
     })?;
-    let mut indexed: Vec<(usize, Vec<f32>)> = Vec::with_capacity(data.len());
+    if data.len() != texts.len() {
+        return Err(KeystaveError::InvalidInput(format!(
+            "Embedding API count mismatch: sent {}, received {}",
+            texts.len(),
+            data.len()
+        )));
+    }
+
+    // Strict bijection check on `data[].index` (reject duplicates, negative, or out-of-range indices).
+    let mut ordered: Vec<Option<Vec<f32>>> = vec![None; texts.len()];
     for (fallback_idx, item) in data.iter().enumerate() {
-        let idx = item
-            .get("index")
-            .and_then(Value::as_u64)
-            .map(|n| n as usize)
-            .unwrap_or(fallback_idx);
+        let idx = match item.get("index") {
+            None => fallback_idx,
+            Some(v) => {
+                let raw = v.as_u64().ok_or_else(|| {
+                    KeystaveError::InvalidInput(
+                        "Embedding API item has invalid non-integer `index`".to_string(),
+                    )
+                })?;
+                usize::try_from(raw).map_err(|_| {
+                    KeystaveError::InvalidInput("Embedding API item `index` out of range".into())
+                })?
+            }
+        };
+        if idx >= texts.len() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Embedding API item index {idx} out of bounds for batch of {}",
+                texts.len()
+            )));
+        }
+        if ordered[idx].is_some() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Embedding API returned duplicate index {idx}"
+            )));
+        }
         let emb_arr = item
             .get("embedding")
             .and_then(Value::as_array)
@@ -892,11 +1186,18 @@ fn embed_via_openai_compat(
                     "Embedding API item missing `embedding` array".to_string(),
                 )
             })?;
-        indexed.push((idx, parse_f32_array(emb_arr)?));
+        ordered[idx] = Some(parse_f32_array(emb_arr)?);
     }
-    // Sort by `index` so gateways returning out-of-order batch entries stay aligned with `texts`.
-    indexed.sort_by_key(|(idx, _)| *idx);
-    Ok(indexed.into_iter().map(|(_, v)| v).collect())
+
+    ordered
+        .into_iter()
+        .enumerate()
+        .map(|(idx, slot)| {
+            slot.ok_or_else(|| {
+                KeystaveError::InvalidInput(format!("Embedding API response missing index {idx}"))
+            })
+        })
+        .collect()
 }
 
 fn parse_f32_array(arr: &[Value]) -> Result<Vec<f32>> {
@@ -931,6 +1232,12 @@ fn open_vectors_db_rw(project_root: &Path) -> Result<Connection> {
     let path = ks_dir.join(VECTORS_DB_FILE);
     let conn = Connection::open(&path)?;
     conn.busy_timeout(Duration::from_millis(5_000))?;
+    let uv: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if uv > VECTORS_DB_VERSION {
+        return Err(KeystaveError::InvalidInput(format!(
+            "vectors.sqlite uses newer schema version {uv} (max supported {VECTORS_DB_VERSION})"
+        )));
+    }
     conn.execute_batch(
         r#"
         PRAGMA journal_mode = WAL;
@@ -1033,15 +1340,26 @@ fn hash_embed_text(text: &str) -> String {
     blake3::hash(text.as_bytes()).to_hex().to_string()
 }
 
+struct GraphIndexSnapshot {
+    /// Storage rows to persist in `vectors.sqlite` (`main` + delta overrides for `what-if/*`).
+    desired_docs: Vec<IndexableNodeDoc>,
+    /// Active `(node_id -> text_hash)` for `only_branch` (or `main` when `only_branch` is `None`).
+    active_branch_hashes: HashMap<String, String>,
+    /// Active `(node_id -> NodeFilterMeta)` for `only_branch` (populated when `only_branch.is_some()`).
+    active_branch_meta: HashMap<String, NodeFilterMeta>,
+    /// `case_id -> lowercase tags` for scoped `tags` pre-filtering.
+    case_tags_lower: HashMap<String, BTreeSet<String>>,
+}
+
 /// Reads indexable nodes (Tier-2 `case` and Tier-3 `principle`) from `graph.sqlite` (read-only).
 /// For `what-if/*` branches, emits only nodes whose `(node_id, text_hash)` differs from `main`
 /// so sandbox branches never pay to re-embed unchanged mainline baseline nodes.
 fn collect_indexable_docs_from_graph(
     graph_conn: &Connection,
     only_branch: Option<&str>,
-) -> Result<(Vec<IndexableNodeDoc>, HashMap<String, String>)> {
-    // Load case titles & tags
+) -> Result<GraphIndexSnapshot> {
     let mut case_meta: HashMap<String, (String, Vec<String>)> = HashMap::new();
+    let mut case_tags_lower: HashMap<String, BTreeSet<String>> = HashMap::new();
     {
         let mut stmt = graph_conn.prepare_cached("SELECT case_id, title, tags_json FROM cases")?;
         let rows = stmt.query_map([], |r| {
@@ -1051,11 +1369,16 @@ fn collect_indexable_docs_from_graph(
         })?;
         for row in rows {
             let (cid, title, tags) = row?;
+            let lowered: BTreeSet<String> = tags
+                .iter()
+                .map(|t| t.trim().to_ascii_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect();
+            case_tags_lower.insert(cid.clone(), lowered);
             case_meta.insert(cid, (title, tags));
         }
     }
 
-    // Load principle titles & tags
     let mut prin_meta: HashMap<String, (String, Vec<String>, String)> = HashMap::new();
     {
         let mut stmt =
@@ -1076,7 +1399,6 @@ fn collect_indexable_docs_from_graph(
         }
     }
 
-    // Load entities per (branch_id, node_id)
     let mut entities_by_node: HashMap<(String, String), Vec<String>> = HashMap::new();
     {
         let mut stmt = graph_conn.prepare_cached(
@@ -1100,15 +1422,15 @@ fn collect_indexable_docs_from_graph(
         }
     }
 
-    // Load nodes from `nodes` table
     let mut main_docs: Vec<IndexableNodeDoc> = Vec::new();
     let mut main_hashes: HashMap<String, String> = HashMap::new();
     let mut branch_raw_docs: Vec<IndexableNodeDoc> = Vec::new();
     let mut active_branch_hashes: HashMap<String, String> = HashMap::new();
+    let mut active_branch_meta: HashMap<String, NodeFilterMeta> = HashMap::new();
 
     {
         let mut stmt = graph_conn.prepare_cached(
-            "SELECT id, branch_id, case_id, tier, kind, content FROM nodes WHERE tier IN ('case', 'principle') ORDER BY branch_id, id",
+            "SELECT id, branch_id, case_id, tier, kind, content, event_time, recorded_at, status, is_folded FROM nodes WHERE tier IN ('case', 'principle') ORDER BY branch_id, id",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -1118,10 +1440,25 @@ fn collect_indexable_docs_from_graph(
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, i64>(9)? != 0,
             ))
         })?;
         for row in rows {
-            let (node_id, branch_id, case_id, tier, kind, content) = row?;
+            let (
+                node_id,
+                branch_id,
+                case_id,
+                tier,
+                kind,
+                content,
+                event_time,
+                recorded_at,
+                status,
+                is_folded,
+            ) = row?;
             if let Some(target_b) = only_branch {
                 if branch_id != target_b && branch_id != MAIN_BRANCH {
                     continue;
@@ -1150,6 +1487,17 @@ fn collect_indexable_docs_from_graph(
             let text_hash = hash_embed_text(&text);
             if only_branch == Some(branch_id.as_str()) {
                 active_branch_hashes.insert(node_id.clone(), text_hash.clone());
+                active_branch_meta.insert(
+                    node_id.clone(),
+                    NodeFilterMeta {
+                        case_id: case_id.clone(),
+                        tier: tier.clone(),
+                        event_time,
+                        recorded_at,
+                        status,
+                        is_folded,
+                    },
+                );
             }
             let doc = IndexableNodeDoc {
                 node_id: node_id.clone(),
@@ -1167,26 +1515,46 @@ fn collect_indexable_docs_from_graph(
         }
     }
 
-    let mut desired = Vec::with_capacity(main_docs.len() + branch_raw_docs.len());
-    if only_branch.is_none() || only_branch == Some(MAIN_BRANCH) {
-        desired.extend(main_docs);
+    // When inspecting a specific `what-if/*` branch, only include `main` docs that are actually
+    // inherited by that branch (matching `text_hash`), plus the branch's own delta overrides, so
+    // unrelated `main` changes never eat into the branch's inline catch-up budget.
+    let mut desired_docs = Vec::with_capacity(main_docs.len() + branch_raw_docs.len());
+    if let Some(target_b) = only_branch {
+        if target_b == MAIN_BRANCH {
+            desired_docs.extend(main_docs);
+        } else {
+            for doc in main_docs {
+                if active_branch_hashes.get(&doc.node_id) == Some(&doc.text_hash) {
+                    desired_docs.push(doc);
+                }
+            }
+            for doc in branch_raw_docs {
+                if main_hashes.get(&doc.node_id) != Some(&doc.text_hash) {
+                    desired_docs.push(doc);
+                }
+            }
+        }
     } else {
-        // When inspecting a specific what-if branch, keep main docs so `main` stays indexed too
-        // alongside the delta overrides for the branch.
-        desired.extend(main_docs);
-    }
-    for doc in branch_raw_docs {
-        if main_hashes.get(&doc.node_id) != Some(&doc.text_hash) {
-            desired.push(doc);
+        desired_docs.extend(main_docs);
+        for doc in branch_raw_docs {
+            if main_hashes.get(&doc.node_id) != Some(&doc.text_hash) {
+                desired_docs.push(doc);
+            }
         }
     }
 
-    let branch_hashes = if only_branch == Some(MAIN_BRANCH) || only_branch.is_none() {
+    let final_hashes = if only_branch.is_none() || only_branch == Some(MAIN_BRANCH) {
         main_hashes
     } else {
         active_branch_hashes
     };
-    Ok((desired, branch_hashes))
+
+    Ok(GraphIndexSnapshot {
+        desired_docs,
+        active_branch_hashes: final_hashes,
+        active_branch_meta,
+        case_tags_lower,
+    })
 }
 
 fn load_stored_vector_meta(
@@ -1219,8 +1587,8 @@ fn load_stored_vector_meta(
     Ok(map)
 }
 
-/// Computes read-only status of the semantic vector index for `project_root` (passive secret read:
-/// never triggers OS keyring prompts during Settings renders or background polling).
+/// Computes read-only status of the semantic vector index for `project_root` (passive single-read
+/// secret lookup: never triggers OS keyring prompts during Settings renders or background polls).
 pub fn inspect_semantic_status(
     project_root: Option<&Path>,
     ks_home: &Path,
@@ -1228,13 +1596,14 @@ pub fn inspect_semantic_status(
     indexing_in_progress: bool,
     last_error: Option<String>,
 ) -> SemanticRecallStatus {
-    let mut cfg = load_semantic_config(ks_home, project_root);
+    let saved = load_semantic_config(ks_home, project_root);
+    let mut cfg = saved.clone();
     if let Some(ov) = override_cfg {
         cfg.apply_override(ov);
     }
     let model_key = cfg.model_key();
     let (has_embedding_api_key, key_source) =
-        resolve_embedding_api_key_passive(ks_home, project_root, &cfg);
+        resolve_embedding_api_key_passive(ks_home, project_root, &saved, &cfg);
     let url_ok = cfg.normalized_base_url().is_ok();
     let env_ok =
         cfg.api_key_env.trim().is_empty() || validate_api_key_env_name(&cfg.api_key_env).is_ok();
@@ -1256,11 +1625,11 @@ pub fn inspect_semantic_status(
     if let Some(root) = project_root {
         let graph_path = root.join(".keystave").join("graph.sqlite");
         if let Ok(graph_db) = GraphDb::open_read_only(&graph_path) {
-            if let Ok((docs, _)) = collect_indexable_docs_from_graph(graph_db.connection(), None) {
-                total_nodes = docs.len();
+            if let Ok(snap) = collect_indexable_docs_from_graph(graph_db.connection(), None) {
+                total_nodes = snap.desired_docs.len();
                 if let Ok(Some(vec_conn)) = open_vectors_db_ro(root) {
                     if let Ok(existing) = load_stored_vector_meta(&vec_conn) {
-                        for doc in &docs {
+                        for doc in &snap.desired_docs {
                             if let Some(meta) =
                                 existing.get(&(doc.node_id.clone(), doc.branch_id.clone()))
                             {
@@ -1298,8 +1667,9 @@ pub fn inspect_semantic_status(
 }
 
 /// Probes connectivity and model availability using one tiny embedding request.
-/// Anti-exfiltration rule: stored secrets are attached ONLY when the draft `(provider, base_url)`
-/// matches the persisted config (unless `draft_api_key` is explicitly supplied by the user).
+/// Anti-exfiltration rule: persisted secrets and `api_key_env` are attached ONLY when the draft
+/// `(provider, normalized_base_url)` matches the persisted config (unless `draft_api_key` is
+/// explicitly supplied by the user).
 pub fn test_semantic_connection(
     ks_home: &Path,
     project_root: Option<&Path>,
@@ -1328,29 +1698,15 @@ pub fn test_semantic_connection(
         }
     };
 
-    let api_key_res: Result<Option<String>> = match effective.provider {
-        SemanticProviderKind::Ollama => Ok(None),
-        SemanticProviderKind::OpenaiCompat => {
-            if let Some(draft) = draft_api_key.map(str::trim).filter(|s| !s.is_empty()) {
-                Ok(Some(draft.to_string()))
-            } else {
-                let saved_url = saved.normalized_base_url().ok();
-                let endpoint_matches_saved =
-                    saved.provider == effective.provider && saved_url.as_deref() == Some(&norm_url);
-                if endpoint_matches_saved {
-                    resolve_embedding_api_key_interactive(ks_home, project_root, &effective)
-                        .map(|(k, _)| k)
-                } else {
-                    // Unsaved endpoint URL: never forward persisted secrets to a different host;
-                    // allow explicit `api_key_env` only if the endpoint matches saved or loopback.
-                    Ok(None)
-                }
-            }
-        }
-    };
-
-    let api_key = match api_key_res {
-        Ok(k) => k,
+    let api_key = match resolve_authorized_api_key(
+        ks_home,
+        project_root,
+        &saved,
+        &effective,
+        &norm_url,
+        draft_api_key,
+    ) {
+        Ok((k, _)) => k,
         Err(err) => {
             return SemanticTestResult {
                 ok: false,
@@ -1393,7 +1749,7 @@ pub fn test_semantic_connection(
                 SemanticProviderKind::OpenaiCompat => {
                     if api_key.is_none() && !is_loopback_http_url(&norm_url) {
                         Some(
-                            "Save the endpoint first or provide an Embedding API Key / enable BYOK key reuse."
+                            "Provide a dedicated Embedding API Key, set apiKeyEnv, or use a same-origin BYOK endpoint."
                                 .to_string(),
                         )
                     } else {
@@ -1415,8 +1771,13 @@ pub fn test_semantic_connection(
 }
 
 /// Incrementally (or fully, when `force_rebuild = true`) embeds dirty nodes for `project_root`
-/// into `<project_root>/.keystave/vectors.sqlite`. Safe to run on a background worker thread:
-/// reads `graph.sqlite` read-only and never locks `WorkbenchController`.
+/// into `<project_root>/.keystave/vectors.sqlite`.
+/// - Refuses to run when persisted `ext.semantic-recall` is disabled (`saved.enabled == false`).
+/// - Enforces anti-exfiltration: persisted secrets / `api_key_env` are never attached to an unsaved
+///   endpoint override.
+/// - Non-destructive `force_rebuild`: overwrites rows in place per batch via `INSERT OR REPLACE`
+///   and only prunes obsolete keys after successful non-cancelled completion, so a network error
+///   never wipes an existing index.
 pub fn sync_project_vectors(
     project_root: &Path,
     ks_home: &Path,
@@ -1424,69 +1785,50 @@ pub fn sync_project_vectors(
     force_rebuild: bool,
     cancel_flag: Option<&AtomicBool>,
 ) -> Result<SemanticSyncStats> {
-    let mut cfg = load_semantic_config(ks_home, Some(project_root));
+    let saved = load_semantic_config(ks_home, Some(project_root));
+    if !saved.enabled {
+        return Err(KeystaveError::InvalidInput(
+            "Semantic recall plugin (ext.semantic-recall) is disabled".to_string(),
+        ));
+    }
+    let mut cfg = saved.clone();
     if let Some(ov) = override_cfg {
-        cfg.apply_override(ov);
+        let mut sanitized = ov.clone();
+        sanitized.enabled = None; // Override can never enable a disabled plugin.
+        cfg.apply_override(&sanitized);
     }
     let norm_url = cfg.normalized_base_url()?;
-    let (api_key, _) = resolve_embedding_api_key_interactive(ks_home, Some(project_root), &cfg)?;
+    let (api_key, _) =
+        resolve_authorized_api_key(ks_home, Some(project_root), &saved, &cfg, &norm_url, None)?;
     check_transport_security(cfg.provider, &norm_url, api_key.is_some())?;
 
     let graph_path = project_root.join(".keystave").join("graph.sqlite");
     let graph_db = GraphDb::open_read_only(&graph_path)?;
-    let (docs, _) = collect_indexable_docs_from_graph(graph_db.connection(), None)?;
+    let snap = collect_indexable_docs_from_graph(graph_db.connection(), None)?;
     drop(graph_db);
 
     let vec_conn = open_vectors_db_rw(project_root)?;
     let model_key = cfg.model_key();
-
-    if force_rebuild {
-        vec_conn.execute_batch("BEGIN IMMEDIATE; DELETE FROM node_vectors; COMMIT;")?;
-    }
-
     let existing = load_stored_vector_meta(&vec_conn)?;
-    let desired_keys: HashSet<(String, String)> = docs
+    let desired_keys: HashSet<(String, String)> = snap
+        .desired_docs
         .iter()
         .map(|d| (d.node_id.clone(), d.branch_id.clone()))
         .collect();
 
-    let to_delete: Vec<(String, String)> = existing
-        .keys()
-        .filter(|k| !desired_keys.contains(*k))
-        .cloned()
-        .collect();
-
-    let mut deleted_stale = 0usize;
-    if !to_delete.is_empty() {
-        vec_conn.execute_batch("BEGIN IMMEDIATE;")?;
-        let del_res = (|| -> Result<()> {
-            let mut stmt = vec_conn
-                .prepare_cached("DELETE FROM node_vectors WHERE node_id = ?1 AND branch_id = ?2")?;
-            for (nid, bid) in &to_delete {
-                deleted_stale += stmt.execute(params![nid, bid])?;
-            }
-            Ok(())
-        })();
-        match del_res {
-            Ok(()) => vec_conn.execute_batch("COMMIT;")?,
-            Err(err) => {
-                let _ = vec_conn.execute_batch("ROLLBACK;");
-                return Err(err);
-            }
-        }
-    }
-
     let mut dims = 0usize;
     let mut already_valid = 0usize;
     let mut dirty: Vec<IndexableNodeDoc> = Vec::new();
-    for doc in docs {
-        if let Some(meta) = existing.get(&(doc.node_id.clone(), doc.branch_id.clone())) {
-            if meta.model_key == model_key && meta.text_hash == doc.text_hash {
-                already_valid += 1;
-                if dims == 0 {
-                    dims = meta.dims;
+    for doc in snap.desired_docs {
+        if !force_rebuild {
+            if let Some(meta) = existing.get(&(doc.node_id.clone(), doc.branch_id.clone())) {
+                if meta.model_key == model_key && meta.text_hash == doc.text_hash {
+                    already_valid += 1;
+                    if dims == 0 {
+                        dims = meta.dims;
+                    }
+                    continue;
                 }
-                continue;
             }
         }
         dirty.push(doc);
@@ -1549,6 +1891,36 @@ pub fn sync_project_vectors(
         }
     }
 
+    // Prune obsolete rows only when sync completed without cancellation (prevents wiping old
+    // vectors if batch 1 failed or the user switched projects mid-rebuild).
+    let mut deleted_stale = 0usize;
+    if !cancelled {
+        let to_delete: Vec<(String, String)> = existing
+            .keys()
+            .filter(|k| !desired_keys.contains(*k))
+            .cloned()
+            .collect();
+        if !to_delete.is_empty() {
+            vec_conn.execute_batch("BEGIN IMMEDIATE;")?;
+            let del_res = (|| -> Result<()> {
+                let mut stmt = vec_conn.prepare_cached(
+                    "DELETE FROM node_vectors WHERE node_id = ?1 AND branch_id = ?2",
+                )?;
+                for (nid, bid) in &to_delete {
+                    deleted_stale += stmt.execute(params![nid, bid])?;
+                }
+                Ok(())
+            })();
+            match del_res {
+                Ok(()) => vec_conn.execute_batch("COMMIT;")?,
+                Err(err) => {
+                    let _ = vec_conn.execute_batch("ROLLBACK;");
+                    return Err(err);
+                }
+            }
+        }
+    }
+
     Ok(SemanticSyncStats {
         total_nodes: already_valid + dirty.len(),
         indexed_nodes: already_valid + embedded_now,
@@ -1581,11 +1953,40 @@ fn collect_query_phrases(req: &RecallRequest) -> Vec<String> {
     phrases
 }
 
+fn node_matches_recall_scope(
+    meta: &NodeFilterMeta,
+    case_id_filter: &BTreeSet<String>,
+    tag_allowed_cases: Option<&BTreeSet<String>>,
+    as_of_time: Option<&str>,
+    include_principles: bool,
+    include_folded: bool,
+) -> bool {
+    if meta.tier == "principle" {
+        return include_principles && case_id_filter.is_empty() && tag_allowed_cases.is_none();
+    }
+    if !case_id_filter.is_empty() && !case_id_filter.contains(&meta.case_id) {
+        return false;
+    }
+    if let Some(allowed) = tag_allowed_cases {
+        if !allowed.contains(&meta.case_id) {
+            return false;
+        }
+    }
+    if !is_visible_at_time(as_of_time, meta.event_time.as_deref(), &meta.recorded_at) {
+        return false;
+    }
+    if meta.is_folded && !include_folded && meta.status == "active" && as_of_time.is_none() {
+        return false;
+    }
+    true
+}
+
 /// Performs semantic seed retrieval against `<project_root>/.keystave/vectors.sqlite`.
-/// - Returns empty immediately when no query phrases are present or no vectors match the active model.
-/// - When `auto_index = true` and `1..=8` nodes are dirty/unindexed, catches them up inline so
-///   newly written nodes are immediately searchable across both Desktop and headless MCP.
-/// - Applies `cfg.min_score` threshold so unrelated queries never pollute results or suppress `vault_hints`.
+/// - Enforces `saved.enabled == true` and anti-exfiltration secret authorization.
+/// - Pre-filters candidates by `case_ids`, `tags`, `as_of_time`, `include_principles`, and
+///   `include_folded` BEFORE truncating to `top_k` (eliminating bi-temporal/scoped starvation).
+/// - Combines small inline catch-up (`1..=8` dirty nodes) and query phrases into ONE batch HTTP
+///   call under a single `2.2s` deadline (fail-fast on error; zero double round-trips).
 pub fn search_semantic_seeds(
     project_root: &Path,
     ks_home: &Path,
@@ -1594,17 +1995,40 @@ pub fn search_semantic_seeds(
     limit_override: Option<usize>,
     override_cfg: Option<&SemanticConfigOverride>,
 ) -> Result<(Vec<ExternalRecallSeed>, bool)> {
+    search_semantic_seeds_with_query_cache(
+        project_root,
+        ks_home,
+        req,
+        branch_id,
+        limit_override,
+        override_cfg,
+        None,
+    )
+}
+
+pub fn search_semantic_seeds_with_query_cache(
+    project_root: &Path,
+    ks_home: &Path,
+    req: &RecallRequest,
+    branch_id: &str,
+    limit_override: Option<usize>,
+    override_cfg: Option<&SemanticConfigOverride>,
+    query_cache: Option<&mut SemanticQueryVecCache>,
+) -> Result<(Vec<ExternalRecallSeed>, bool)> {
     let phrases = collect_query_phrases(req);
     if phrases.is_empty() {
         return Ok((Vec::new(), false));
     }
 
-    let mut cfg = load_semantic_config(ks_home, Some(project_root));
-    if let Some(ov) = override_cfg {
-        cfg.apply_override(ov);
-    }
-    if !cfg.enabled && override_cfg.and_then(|o| o.enabled) != Some(true) {
+    let saved = load_semantic_config(ks_home, Some(project_root));
+    if !saved.enabled {
         return Ok((Vec::new(), false));
+    }
+    let mut cfg = saved.clone();
+    if let Some(ov) = override_cfg {
+        let mut sanitized = ov.clone();
+        sanitized.enabled = None; // Override can never bypass `saved.enabled == false`.
+        cfg.apply_override(&sanitized);
     }
 
     let effective_branch = if branch_id.trim().is_empty() {
@@ -1614,27 +2038,80 @@ pub fn search_semantic_seeds(
     };
     let model_key = cfg.model_key();
     let norm_url = cfg.normalized_base_url()?;
-    let (api_key, _) = resolve_embedding_api_key_interactive(ks_home, Some(project_root), &cfg)?;
+    let (api_key, _) =
+        resolve_authorized_api_key(ks_home, Some(project_root), &saved, &cfg, &norm_url, None)?;
     check_transport_security(cfg.provider, &norm_url, api_key.is_some())?;
 
-    // Inspect graph docs for the target branch (+ main baseline) to support zero-duplication
-    // `what-if/*` lookup and detect small inline catch-up vs bulk background sync.
     let graph_path = project_root.join(".keystave").join("graph.sqlite");
     let graph_db = GraphDb::open_read_only(&graph_path)?;
-    let (desired_docs, active_branch_hashes) =
-        collect_indexable_docs_from_graph(graph_db.connection(), Some(effective_branch))?;
+    let snap = collect_indexable_docs_from_graph(graph_db.connection(), Some(effective_branch))?;
     drop(graph_db);
 
-    if active_branch_hashes.is_empty() {
+    if snap.active_branch_hashes.is_empty() {
         return Ok((Vec::new(), false));
     }
 
-    let existing_meta = open_vectors_db_ro(project_root)?
-        .map(|c| load_stored_vector_meta(&c))
+    // Build scope pre-filter set so bi-temporal (`as_of_time`), `case_ids`, `tags`,
+    // `include_principles`, and `include_folded` never starve behind ineligible top-K nodes.
+    let case_id_filter: BTreeSet<String> = req
+        .case_ids
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let tag_filter_lower: BTreeSet<String> = req
+        .tags
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let tag_allowed_cases: Option<BTreeSet<String>> = if tag_filter_lower.is_empty() {
+        None
+    } else {
+        Some(
+            snap.case_tags_lower
+                .iter()
+                .filter(|(_, ctags)| ctags.iter().any(|t| tag_filter_lower.contains(t)))
+                .map(|(cid, _)| cid.clone())
+                .collect(),
+        )
+    };
+    let as_of_time = req
+        .as_of_time
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let eligible_node_ids: HashSet<String> = snap
+        .active_branch_meta
+        .iter()
+        .filter(|(_, meta)| {
+            node_matches_recall_scope(
+                meta,
+                &case_id_filter,
+                tag_allowed_cases.as_ref(),
+                as_of_time,
+                req.include_principles,
+                req.include_folded,
+            )
+        })
+        .map(|(nid, _)| nid.clone())
+        .collect();
+
+    if eligible_node_ids.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+
+    let ro_conn_opt = open_vectors_db_ro(project_root)?;
+    let existing_meta = ro_conn_opt
+        .as_ref()
+        .map(load_stored_vector_meta)
         .transpose()?
         .unwrap_or_default();
 
-    let dirty_docs: Vec<IndexableNodeDoc> = desired_docs
+    let dirty_docs: Vec<IndexableNodeDoc> = snap
+        .desired_docs
         .into_iter()
         .filter(|doc| {
             !existing_meta
@@ -1643,136 +2120,195 @@ pub fn search_semantic_seeds(
         })
         .collect();
 
+    let existing_eligible_for_model = existing_meta.iter().any(|((nid, bid), m)| {
+        m.model_key == model_key
+            && (bid == effective_branch || bid == MAIN_BRANCH)
+            && eligible_node_ids.contains(nid)
+            && snap.active_branch_hashes.get(nid) == Some(&m.text_hash)
+    });
+
+    let cache_key = (
+        cfg.provider.as_str().to_string(),
+        norm_url.clone(),
+        model_key.clone(),
+        phrases.clone(),
+    );
+
     let mut needs_background_sync = false;
-    if !dirty_docs.is_empty() && cfg.auto_index {
-        if dirty_docs.len() <= INLINE_CATCHUP_MAX_DIRTY {
-            // Fast inline catch-up for a handful of newly written nodes.
-            let texts: Vec<String> = dirty_docs.iter().map(|d| d.text.clone()).collect();
-            if let Ok(vecs) = embed_texts(
-                cfg.provider,
-                &norm_url,
-                &cfg.model,
-                api_key.as_deref(),
-                &texts,
-                RECALL_CONNECT_TIMEOUT,
-                RECALL_GLOBAL_TIMEOUT,
-            ) {
-                if let Ok(rw_conn) = open_vectors_db_rw(project_root) {
-                    let now_ts = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0);
-                    let _ = rw_conn.execute_batch("BEGIN IMMEDIATE;");
-                    let ok = (|| -> Result<()> {
-                        let mut stmt = rw_conn.prepare_cached(
-                            r#"
-                            INSERT OR REPLACE INTO node_vectors (
-                                node_id, branch_id, tier, model_key, text_hash, dims, vector_f16, updated_at
-                            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                            "#,
-                        )?;
-                        for (doc, unit_vec) in dirty_docs.iter().zip(vecs.iter()) {
-                            stmt.execute(params![
-                                doc.node_id,
-                                doc.branch_id,
-                                doc.tier,
-                                model_key,
-                                doc.text_hash,
-                                unit_vec.len() as i64,
-                                encode_unit_f16_le(unit_vec),
-                                now_ts,
-                            ])?;
-                        }
-                        Ok(())
-                    })();
-                    if ok.is_ok() {
-                        let _ = rw_conn.execute_batch("COMMIT;");
-                    } else {
-                        let _ = rw_conn.execute_batch("ROLLBACK;");
+    let query_vecs: Vec<Vec<f32>>;
+    let mut inline_blobs: HashMap<String, (usize, Vec<u8>)> = HashMap::new();
+
+    if !dirty_docs.is_empty() && cfg.auto_index && dirty_docs.len() <= INLINE_CATCHUP_MAX_DIRTY {
+        // Combine dirty nodes + query phrases into ONE HTTP batch call under a single 2.2s deadline!
+        let cached_q = query_cache
+            .as_deref()
+            .and_then(|c| c.get(&cache_key).cloned());
+        let mut combined_texts: Vec<String> = dirty_docs.iter().map(|d| d.text.clone()).collect();
+        let dirty_len = combined_texts.len();
+        if cached_q.is_none() {
+            combined_texts.extend(phrases.iter().cloned());
+        }
+        let all_vecs = embed_texts(
+            cfg.provider,
+            &norm_url,
+            &cfg.model,
+            api_key.as_deref(),
+            &combined_texts,
+            RECALL_CONNECT_TIMEOUT,
+            RECALL_GLOBAL_TIMEOUT,
+        )?;
+        let (doc_vecs, q_slice) = all_vecs.split_at(dirty_len);
+        query_vecs = match cached_q {
+            Some(q) => q,
+            None => {
+                let q = q_slice.to_vec();
+                if let Some(cache) = query_cache {
+                    cache.insert(cache_key, q.clone());
+                }
+                q
+            }
+        };
+
+        // Persist newly embedded dirty nodes in one short transaction and keep blobs in memory
+        // so we don't have to re-open `vectors.sqlite` if it didn't exist before.
+        let now_ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        for (doc, unit_vec) in dirty_docs.iter().zip(doc_vecs.iter()) {
+            let blob = encode_unit_f16_le(unit_vec);
+            if eligible_node_ids.contains(&doc.node_id)
+                && snap.active_branch_hashes.get(&doc.node_id) == Some(&doc.text_hash)
+            {
+                inline_blobs.insert(doc.node_id.clone(), (unit_vec.len(), blob.clone()));
+            }
+        }
+        if let Ok(rw_conn) = open_vectors_db_rw(project_root) {
+            if rw_conn.execute_batch("BEGIN IMMEDIATE;").is_ok() {
+                let ok = (|| -> Result<()> {
+                    let mut stmt = rw_conn.prepare_cached(
+                        r#"
+                        INSERT OR REPLACE INTO node_vectors (
+                            node_id, branch_id, tier, model_key, text_hash, dims, vector_f16, updated_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                        "#,
+                    )?;
+                    for (doc, unit_vec) in dirty_docs.iter().zip(doc_vecs.iter()) {
+                        stmt.execute(params![
+                            doc.node_id,
+                            doc.branch_id,
+                            doc.tier,
+                            model_key,
+                            doc.text_hash,
+                            unit_vec.len() as i64,
+                            encode_unit_f16_le(unit_vec),
+                            now_ts,
+                        ])?;
                     }
+                    Ok(())
+                })();
+                if ok.is_ok() {
+                    let _ = rw_conn.execute_batch("COMMIT;");
+                } else {
+                    let _ = rw_conn.execute_batch("ROLLBACK;");
                 }
             }
-        } else {
+        }
+    } else {
+        if !dirty_docs.is_empty() && cfg.auto_index {
             needs_background_sync = true;
         }
+        if !existing_eligible_for_model {
+            return Ok((Vec::new(), needs_background_sync));
+        }
+        query_vecs = match query_cache
+            .as_deref()
+            .and_then(|c| c.get(&cache_key).cloned())
+        {
+            Some(cached) => cached,
+            None => {
+                let q = embed_texts(
+                    cfg.provider,
+                    &norm_url,
+                    &cfg.model,
+                    api_key.as_deref(),
+                    &phrases,
+                    RECALL_CONNECT_TIMEOUT,
+                    RECALL_GLOBAL_TIMEOUT,
+                )?;
+                if let Some(cache) = query_cache {
+                    cache.insert(cache_key, q.clone());
+                }
+                q
+            }
+        };
     }
 
-    let Some(vec_conn) = open_vectors_db_ro(project_root)? else {
-        return Ok((Vec::new(), needs_background_sync));
-    };
-
-    // Check if there is at least one vector for `model_key` before spending an HTTP query embed.
-    let available_count: i64 = vec_conn.query_row(
-        "SELECT COUNT(*) FROM node_vectors WHERE model_key = ?1 AND (branch_id = ?2 OR branch_id = 'main')",
-        params![model_key, effective_branch],
-        |r| r.get(0),
-    )?;
-    if available_count == 0 {
-        return Ok((Vec::new(), needs_background_sync));
-    }
-
-    let query_vecs = embed_texts(
-        cfg.provider,
-        &norm_url,
-        &cfg.model,
-        api_key.as_deref(),
-        &phrases,
-        RECALL_CONNECT_TIMEOUT,
-        RECALL_GLOBAL_TIMEOUT,
-    )?;
     let Some(q_dims) = query_vecs.first().map(Vec::len) else {
         return Ok((Vec::new(), needs_background_sync));
     };
 
-    // Load candidate vectors for `effective_branch` (falling back to `main` for unchanged what-if nodes).
+    // Load candidate vectors for eligible nodes in `effective_branch` (falling back to `main` for
+    // unchanged what-if nodes), overlaying any freshly computed `inline_blobs`.
     let mut candidate_blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    if effective_branch == MAIN_BRANCH {
-        let mut stmt = vec_conn.prepare_cached(
-            "SELECT node_id, text_hash, vector_f16 FROM node_vectors WHERE branch_id = 'main' AND model_key = ?1 AND dims = ?2",
-        )?;
-        let rows = stmt.query_map(params![model_key, q_dims as i64], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Vec<u8>>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (nid, thash, blob) = row?;
-            if active_branch_hashes.get(&nid) == Some(&thash) {
+    if let Some(ref vec_conn) = ro_conn_opt {
+        if effective_branch == MAIN_BRANCH {
+            let mut stmt = vec_conn.prepare_cached(
+                "SELECT node_id, text_hash, vector_f16 FROM node_vectors WHERE branch_id = 'main' AND model_key = ?1 AND dims = ?2",
+            )?;
+            let rows = stmt.query_map(params![model_key, q_dims as i64], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (nid, thash, blob) = row?;
+                if eligible_node_ids.contains(&nid)
+                    && snap.active_branch_hashes.get(&nid) == Some(&thash)
+                {
+                    candidate_blobs.insert(nid, blob);
+                }
+            }
+        } else {
+            let mut stmt = vec_conn.prepare_cached(
+                "SELECT node_id, branch_id, text_hash, vector_f16 FROM node_vectors WHERE branch_id IN ('main', ?1) AND model_key = ?2 AND dims = ?3",
+            )?;
+            let rows =
+                stmt.query_map(params![effective_branch, model_key, q_dims as i64], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                    ))
+                })?;
+            let mut main_fallbacks = Vec::new();
+            let mut branch_overrides = Vec::new();
+            for row in rows {
+                let (nid, bid, thash, blob) = row?;
+                if !eligible_node_ids.contains(&nid)
+                    || snap.active_branch_hashes.get(&nid) != Some(&thash)
+                {
+                    continue;
+                }
+                if bid == effective_branch {
+                    branch_overrides.push((nid, blob));
+                } else {
+                    main_fallbacks.push((nid, blob));
+                }
+            }
+            for (nid, blob) in main_fallbacks {
+                candidate_blobs.insert(nid, blob);
+            }
+            for (nid, blob) in branch_overrides {
                 candidate_blobs.insert(nid, blob);
             }
         }
-    } else {
-        // First load `main` vectors that still match the branch's unchanged nodes, then overlay branch deltas.
-        let mut stmt = vec_conn.prepare_cached(
-            "SELECT node_id, branch_id, text_hash, vector_f16 FROM node_vectors WHERE branch_id IN ('main', ?1) AND model_key = ?2 AND dims = ?3",
-        )?;
-        let rows = stmt.query_map(params![effective_branch, model_key, q_dims as i64], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Vec<u8>>(3)?,
-            ))
-        })?;
-        let mut main_fallbacks = Vec::new();
-        let mut branch_overrides = Vec::new();
-        for row in rows {
-            let (nid, bid, thash, blob) = row?;
-            if active_branch_hashes.get(&nid) != Some(&thash) {
-                continue;
-            }
-            if bid == effective_branch {
-                branch_overrides.push((nid, blob));
-            } else {
-                main_fallbacks.push((nid, blob));
-            }
-        }
-        for (nid, blob) in main_fallbacks {
-            candidate_blobs.insert(nid, blob);
-        }
-        for (nid, blob) in branch_overrides {
+    }
+    for (nid, (d, blob)) in inline_blobs {
+        if d == q_dims {
             candidate_blobs.insert(nid, blob);
         }
     }
@@ -1816,11 +2352,204 @@ pub fn search_semantic_seeds(
     Ok((seeds, needs_background_sync))
 }
 
-/// [`RecallSeedProvider`] implementation used by headless MCP (`stdio` & `POST /api/mcp`)
+/// Coalesced background indexer for standalone headless CLI (`keystave mcp` stdio) when a vault
+/// with `> 8` dirty nodes is queried with `ext.semantic-recall` enabled and `autoIndex = true`.
+fn cli_bg_sync_inflight() -> &'static Mutex<HashSet<PathBuf>> {
+    static SET: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(crate) fn schedule_cli_background_sync(project_root: &Path, ks_home: &Path) {
+    let key = canonical_or_buf(project_root);
+    let inserted = cli_bg_sync_inflight()
+        .lock()
+        .map(|mut set| set.insert(key.clone()))
+        .unwrap_or(false);
+    if !inserted {
+        return;
+    }
+    let root_owned = project_root.to_path_buf();
+    let home_owned = ks_home.to_path_buf();
+    let spawn = std::thread::Builder::new()
+        .name("keystave-mcp-semantic-sync".to_string())
+        .spawn(move || {
+            struct Guard(PathBuf);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    if let Ok(mut set) = cli_bg_sync_inflight().lock() {
+                        set.remove(&self.0);
+                    }
+                }
+            }
+            let _guard = Guard(key);
+            let _ = sync_project_vectors(&root_owned, &home_owned, None, false, None);
+        });
+    if spawn.is_err() {
+        if let Ok(mut set) = cli_bg_sync_inflight().lock() {
+            set.remove(&canonical_or_buf(project_root));
+        }
+    }
+}
+
+/// Pre-fetches semantic recall seeds for an incoming `POST /api/mcp` JSON-RPC `keystave_recall`
+/// call completely outside `WorkbenchController`'s mutex, sharing one query-embedding cache across
+/// projects and returning any project roots that need background bulk indexing.
+pub fn prefetch_mcp_recall_seeds(
+    ks_home: &Path,
+    active_project_root: Option<&Path>,
+    rpc_payload: &Value,
+) -> (Option<PrecomputedSemanticRecall>, Vec<PathBuf>) {
+    if rpc_payload.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return (None, Vec::new());
+    }
+    let Some(params_obj) = rpc_payload.get("params") else {
+        return (None, Vec::new());
+    };
+    if params_obj.get("name").and_then(Value::as_str) != Some("keystave_recall") {
+        return (None, Vec::new());
+    }
+    let args = params_obj
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let Ok(mut req) = serde_json::from_value::<RecallRequest>(args.clone()) else {
+        return (None, Vec::new());
+    };
+    req.external_seeds.clear();
+    if collect_query_phrases(&req).is_empty() {
+        return (None, Vec::new());
+    }
+
+    // Fast exit if plugin is disabled globally.
+    if !load_semantic_config(ks_home, None).enabled {
+        return (None, Vec::new());
+    }
+
+    let (mcp_project_scope, persisted_active_pid, _, _) =
+        crate::mcp::read_mcp_tray_config_in_home(ks_home);
+    let arg_project_id = args
+        .get("project_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let arg_project_ids: Vec<String> = args
+        .get("project_ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let arg_cross_project = args
+        .get("cross_project")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let is_cross = mcp_project_scope == "all"
+        && (arg_cross_project
+            || !arg_project_ids.is_empty()
+            || matches!(arg_project_id.as_deref(), Some("all" | "*")));
+
+    let mut target_roots: Vec<PathBuf> = Vec::new();
+    if is_cross {
+        let all_projects = crate::mcp::list_projects_in_home(ks_home, active_project_root);
+        let filter_all =
+            arg_project_ids.is_empty() || arg_project_ids.iter().any(|p| p == "all" || p == "*");
+        for proj in all_projects {
+            if proj.path_missing {
+                continue;
+            }
+            if filter_all
+                || arg_project_ids.iter().any(|req_pid| {
+                    let clean = crate::mcp::sanitize_project_slug(req_pid, "");
+                    proj.project_id == *req_pid || (!clean.is_empty() && proj.project_id == clean)
+                })
+            {
+                target_roots.push(PathBuf::from(proj.root_path));
+            }
+        }
+    } else if mcp_project_scope != "all" {
+        if let Some(root) = crate::mcp::resolve_project_root_in_home(
+            ks_home,
+            &mcp_project_scope,
+            active_project_root,
+        ) {
+            target_roots.push(root);
+        }
+    } else if let Some(ref req_pid) = arg_project_id {
+        let clean = crate::mcp::sanitize_project_slug(req_pid, "");
+        if let Some(root) =
+            crate::mcp::resolve_project_root_in_home(ks_home, &clean, active_project_root)
+        {
+            target_roots.push(root);
+        }
+    } else if let Some(ref pid) = persisted_active_pid {
+        if let Some(root) =
+            crate::mcp::resolve_project_root_in_home(ks_home, pid, active_project_root)
+                .filter(|p| crate::mcp::is_initialized_vault_dir(p))
+        {
+            target_roots.push(root);
+        } else if let Some(root) = active_project_root {
+            target_roots.push(root.to_path_buf());
+        }
+    } else if let Some(root) = active_project_root {
+        target_roots.push(root.to_path_buf());
+    }
+
+    if target_roots.is_empty() {
+        return (None, Vec::new());
+    }
+
+    let branch_id = if req.branch_id.trim().is_empty() {
+        MAIN_BRANCH.to_string()
+    } else {
+        req.branch_id.trim().to_string()
+    };
+
+    let mut precomputed = PrecomputedSemanticRecall::default();
+    let mut needs_bg_roots = Vec::new();
+    let mut query_cache = SemanticQueryVecCache::new();
+
+    for root in target_roots {
+        if !crate::mcp::is_initialized_vault_dir(&root) {
+            continue;
+        }
+        match search_semantic_seeds_with_query_cache(
+            &root,
+            ks_home,
+            &req,
+            &branch_id,
+            None,
+            None,
+            Some(&mut query_cache),
+        ) {
+            Ok((seeds, needs_bg)) => {
+                precomputed.insert(&root, seeds);
+                if needs_bg {
+                    needs_bg_roots.push(root);
+                }
+            }
+            Err(_) => {
+                // Fail-open: record empty entry so locked MCP dispatch doesn't retry HTTP!
+                precomputed.insert(&root, Vec::new());
+            }
+        }
+    }
+
+    (Some(precomputed), needs_bg_roots)
+}
+
+/// [`RecallSeedProvider`] implementation used by standalone headless MCP (`keystave mcp` stdio)
 /// when `ext.semantic-recall` is enabled in `~/.keystave/plugins.json`.
 pub struct SemanticSeedProvider {
     project_root: PathBuf,
     ks_home: PathBuf,
+    query_cache: Mutex<SemanticQueryVecCache>,
 }
 
 impl SemanticSeedProvider {
@@ -1832,6 +2561,7 @@ impl SemanticSeedProvider {
         Some(Self {
             project_root: project_root.to_path_buf(),
             ks_home: ks_home.to_path_buf(),
+            query_cache: Mutex::new(SemanticQueryVecCache::new()),
         })
     }
 
@@ -1839,6 +2569,7 @@ impl SemanticSeedProvider {
         Self {
             project_root,
             ks_home,
+            query_cache: Mutex::new(SemanticQueryVecCache::new()),
         }
     }
 }
@@ -1849,14 +2580,19 @@ impl RecallSeedProvider for SemanticSeedProvider {
     }
 
     fn find_seeds(&self, req: &RecallRequest, branch_id: &str) -> Result<Vec<ExternalRecallSeed>> {
-        let (seeds, _) = search_semantic_seeds(
+        let mut cache_guard = self.query_cache.lock().unwrap_or_else(|p| p.into_inner());
+        let (seeds, needs_bg) = search_semantic_seeds_with_query_cache(
             &self.project_root,
             &self.ks_home,
             req,
             branch_id,
             None,
             None,
+            Some(&mut cache_guard),
         )?;
+        if needs_bg {
+            schedule_cli_background_sync(&self.project_root, &self.ks_home);
+        }
         Ok(seeds)
     }
 }
@@ -1883,7 +2619,7 @@ mod tests {
     }
 
     #[test]
-    fn url_normalization_and_loopback_security_checks() {
+    fn url_normalization_origin_and_loopback_security_checks() {
         assert_eq!(
             normalize_base_url(SemanticProviderKind::Ollama, "http://127.0.0.1:11434/v1").unwrap(),
             "http://127.0.0.1:11434"
@@ -1909,10 +2645,29 @@ mod tests {
             "http://127.0.0.1@evil.example/v1"
         )
         .is_err());
+        assert!(normalize_base_url(
+            SemanticProviderKind::OpenaiCompat,
+            "https://api.openai.com/v1?foo=bar"
+        )
+        .is_err());
+        assert!(normalize_base_url(
+            SemanticProviderKind::OpenaiCompat,
+            "https://api.openai.com/v1#frag"
+        )
+        .is_err());
         assert!(is_loopback_http_url("http://127.0.0.1:11434"));
         assert!(is_loopback_http_url("http://localhost:8080/v1"));
         assert!(is_loopback_http_url("http://[::1]:11434"));
+        assert!(!is_loopback_http_url("http://[::1]evil.com"));
         assert!(!is_loopback_http_url("http://127.0.0.1.evil.com/v1"));
+        assert_eq!(
+            parse_http_url_origin("https://api.openai.com/v1"),
+            parse_http_url_origin("https://API.OPENAI.COM:443/v1/chat")
+        );
+        assert_ne!(
+            parse_http_url_origin("https://api.anthropic.com/v1"),
+            parse_http_url_origin("https://api.openai.com/v1")
+        );
         assert!(check_transport_security(
             SemanticProviderKind::OpenaiCompat,
             "http://api.example.com/v1",
@@ -1931,5 +2686,27 @@ mod tests {
             true
         )
         .is_ok());
+    }
+
+    #[test]
+    fn settings_json_parser_tolerates_decimal_top_k_without_dropping_other_fields() {
+        let mut cfg = SemanticRecallConfig::default();
+        apply_settings_json(
+            &mut cfg,
+            &json!({
+                "provider": "openai_compat",
+                "baseUrl": "https://api.siliconflow.cn/v1",
+                "model": "BAAI/bge-m3",
+                "topK": 12.5,
+                "minScore": 0.62,
+                "reuseByokKey": false
+            }),
+        );
+        assert_eq!(cfg.provider, SemanticProviderKind::OpenaiCompat);
+        assert_eq!(cfg.base_url, "https://api.siliconflow.cn/v1");
+        assert_eq!(cfg.model, "BAAI/bge-m3");
+        assert_eq!(cfg.top_k, 13);
+        assert!((cfg.min_score - 0.62).abs() < 1e-6);
+        assert!(!cfg.reuse_byok_key);
     }
 }

@@ -192,7 +192,7 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
       enabled: true,
       active: false,
       state: "dormant",
-      error: null,
+      error: null as string | null,
       definition: pluginDef,
     },
   ];
@@ -237,4 +237,27 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   expect(
     paneEl.querySelector('[data-semantic-privacy-provider="openai_compat"]')?.textContent,
   ).toContain("vectors.sqlite");
+
+  // P2-13: invalid `apiKeyEnv` (e.g. raw `sk-...` key pasted by mistake) must be rejected & never persisted
+  const envInput = paneEl.querySelector<HTMLInputElement>('[data-plugin-setting-key="apiKeyEnv"]')!;
+  await act(async () => {
+    fireEvent.change(envInput, { target: { value: "sk-raw-secret-paste" } });
+    renderSettingsPluginsManager();
+  });
+  expect(settingsMap.get("apiKeyEnv")).toBe("");
+  await act(async () => {
+    fireEvent.change(envInput, { target: { value: "OPENAI_API_KEY" } });
+    renderSettingsPluginsManager();
+  });
+  expect(settingsMap.get("apiKeyEnv")).toBe("OPENAI_API_KEY");
+
+  // P2-12: `circuit-broken` enabled plugin must keep its settings & controls visible for recovery
+  records[0].state = "circuit-broken";
+  records[0].error = "provider timed out 3 times";
+  await act(async () => {
+    renderSettingsPluginsManager();
+  });
+  expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
+  expect(paneEl.querySelector('[data-semantic-recall-controls="true"]')).not.toBeNull();
+  expect(paneEl.querySelector(`[data-plugin-reload="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
 });

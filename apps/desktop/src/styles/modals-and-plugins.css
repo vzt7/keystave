@@ -2905,6 +2905,9 @@
     font-size: 11.5px;
     color: #a1a1aa;
   }
+  .ks-plugin-card[data-plugin-id="ext.semantic-recall"] .ks-plugin-setting-text {
+    width: 240px;
+  }
   .ks-semantic-controls {
     display: flex;
     flex-direction: column;

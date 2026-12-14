@@ -5049,6 +5049,9 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
   host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "baseUrl", "https://api.openai.com/v1");
   host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "model", "text-embedding-3-small");
   host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "minScore", 0.55);
+  // P1-5: integer schema setting (`step: 1`) must round floats cleanly in persistence store
+  host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 11.6);
+  assert.strictEqual(host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 12), 12);
 
   const seeds = await host.collectRecallSeeds({
     projectId: "proj-mock",
@@ -5056,8 +5059,11 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
     query: "startup slow",
     queries: ["performance bottleneck"],
     entities: [],
-    caseIds: [],
-    tags: [],
+    caseIds: ["case-old"],
+    tags: ["legacy"],
+    asOfTime: "2026-02-01",
+    includePrinciples: false,
+    includeFolded: true,
     limit: 20,
   });
   assert.deepStrictEqual(seeds, [
@@ -5067,6 +5073,12 @@ test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecal
   assert.strictEqual((calls[0].settings_override as Record<string, unknown>).provider, "openai_compat");
   assert.strictEqual((calls[0].settings_override as Record<string, unknown>).min_score, 0.55);
   assert.strictEqual(calls[0].limit, 12);
+  // P1-4: scope filters forwarded to host semantic seed IPC
+  assert.deepStrictEqual(calls[0].case_ids, ["case-old"]);
+  assert.deepStrictEqual(calls[0].tags, ["legacy"]);
+  assert.strictEqual(calls[0].as_of_time, "2026-02-01");
+  assert.strictEqual(calls[0].include_principles, false);
+  assert.strictEqual(calls[0].include_folded, true);
 
   // 2b. Fresh boot with persisted `enabledMap` parks in `dormant` until first `onRecall`
   const bootHost = new KeystavePluginHost({

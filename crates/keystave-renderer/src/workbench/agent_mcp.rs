@@ -231,6 +231,15 @@ impl WorkbenchController {
         rpc_payload: Value,
         agent_name: Option<String>,
     ) -> Result<BuiltinMcpDispatchResult> {
+        self.dispatch_builtin_mcp_rpc_with_semantic(rpc_payload, agent_name, None)
+    }
+
+    pub fn dispatch_builtin_mcp_rpc_with_semantic(
+        &mut self,
+        rpc_payload: Value,
+        agent_name: Option<String>,
+        precomputed_semantic: Option<&keystave_core::PrecomputedSemanticRecall>,
+    ) -> Result<BuiltinMcpDispatchResult> {
         let channel = agent_name
             .clone()
             .map(|s| s.trim().to_string())
@@ -275,6 +284,7 @@ impl WorkbenchController {
             channel: &channel,
             permission: McpPermission::parse(&self.mcp_permission)
                 .unwrap_or(McpPermission::AllowWrites),
+            precomputed_semantic,
         };
         let outcome = handle_rpc_message_in_session(self.vault.as_mut(), &rpc_payload, &opts, None);
         let resp = match outcome {

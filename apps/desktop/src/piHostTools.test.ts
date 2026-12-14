@@ -419,4 +419,9 @@ test("hostRecall forwards queries/tags/seed_limit, merges Route-3 plugin externa
   assert.equal(calls.length, 2);
   assert.equal(calls[1].args.external_seeds, undefined);
   assert.equal(fallback.details.externalSeedCount, 0);
+
+  // Invalid negative hop_depth / seed_limit values from LLMs are sanitized cleanly
+  await hostRecall(deps, { query: "冷启动", hop_depth: -3, seed_limit: -10 });
+  assert.equal(calls[2].args.hop_depth, 0);
+  assert.equal(calls[2].args.seed_limit, undefined);
 });

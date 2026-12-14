@@ -4887,6 +4887,36 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
   assert.deepStrictEqual(seeds4, [
     { node_id: "f-cold", score: 0.93, provider: "cloud-vector", max_hops: 1 },
   ]);
+
+  // Per-provider result cap sorts descending by score and bounds IPC payload size to `ctx.limit`
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.chatty-vector-mock",
+        name: "Chatty Vector Mock",
+        version: "1.0.0",
+        description: "Returns many candidates to verify per-provider capping",
+        slots: ["recall.seedProvider"],
+      },
+      activate(ctx) {
+        ctx.registerRecallSeedProvider({
+          id: "chatty-vector",
+          label: "Chatty Vector",
+          findSeeds: () => [
+            { nodeId: "n-low", score: 0.2 },
+            { nodeId: "n-top", score: 0.99 },
+            { nodeId: "n-mid", score: 0.6 },
+          ],
+        });
+      },
+    }),
+    { forceEnable: true },
+  );
+  const capped = await host.collectRecallSeeds({ ...queryCtx, query: "other", limit: 2 });
+  assert.deepStrictEqual(capped, [
+    { node_id: "n-top", score: 0.99, provider: "chatty-vector" },
+    { node_id: "n-mid", score: 0.6, provider: "chatty-vector" },
+  ]);
 });
 
 

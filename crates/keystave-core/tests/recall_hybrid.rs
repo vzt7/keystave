@@ -635,3 +635,215 @@ fn legacy_fts_schema_upgrades_in_place_and_what_if_branch_keeps_baseline_fts() {
         "upgraded FTS must immediately index case_title"
     );
 }
+
+#[test]
+fn scoped_recall_never_starves_past_per_channel_limit_or_principle_crowding() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    // 80 noise nodes in `case-noise` all matching "latency" (> PER_CHANNEL_CANDIDATE_LIMIT = 64)
+    let noise_nodes: Vec<UpsertNodeInput> = (0..80)
+        .map(|i| UpsertNodeInput {
+            id: format!("n-lat-{i:03}"),
+            kind: "note".to_string(),
+            event_time: Some("2026-08-01".to_string()),
+            recorded_at: Some("2026-08-01".to_string()),
+            content: format!("latency latency spike in service batch {i}"),
+            ..Default::default()
+        })
+        .collect();
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-noise".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Noise Latency".to_string()),
+                    tags: Some(vec!["noise".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-08".to_string()),
+                nodes: noise_nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // 1 historical target node in `case-target` matching "latency" AND "guardrail"
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-target".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Historical Target".to_string()),
+                    tags: Some(vec!["target".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2025-05".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-hist-target".to_string(),
+                    kind: "fact".to_string(),
+                    event_time: Some("2025-05-01".to_string()),
+                    recorded_at: Some("2025-05-01".to_string()),
+                    content: "Historical latency guardrail baseline".to_string(),
+                    ..Default::default()
+                }],
+                principles: (0..8)
+                    .map(|i| keystave_core::UpsertPrincipleInput {
+                        id: format!("prin-guard-{i:02}"),
+                        kind: "principle".to_string(),
+                        title: format!("Guardrail Rule {i}"),
+                        content: format!("Always keep guardrail guardrail policy #{i}"),
+                        tags: vec!["guardrail".to_string()],
+                        derived_from: vec![],
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // 1. Scoped by `case_ids` must NOT starve behind 80 matches in `case-noise`
+    let by_case = vault
+        .recall(&RecallRequest {
+            query: Some("latency".to_string()),
+            case_ids: vec!["case-target".to_string()],
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        by_case
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-hist-target"]
+    );
+
+    // 2. Scoped by `as_of_time` must NOT starve behind 80 future matches from 2026-08
+    let by_time = vault
+        .recall(&RecallRequest {
+            query: Some("latency".to_string()),
+            as_of_time: Some("2025-06-01".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        by_time
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-hist-target"]
+    );
+
+    // 3. Matching Tier-3 principles must NOT consume Tier-2 `seed_limit` slots
+    let not_crowded = vault
+        .recall(&RecallRequest {
+            query: Some("guardrail".to_string()),
+            hop_depth: 0,
+            seed_limit: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        not_crowded
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-hist-target"]
+    );
+}
+
+#[test]
+fn like_wildcards_are_escaped_and_what_if_vault_hints_stay_branch_scoped() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = seed_cold_start_vault(&tmp);
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-other-main".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Other Main Case".to_string()),
+                    tags: Some(vec!["other".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-pct".to_string(),
+                        kind: "fact".to_string(),
+                        content: "Margin dropped by 50% after promo".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "f-num".to_string(),
+                        kind: "fact".to_string(),
+                        content: "Timeout increased to 500ms".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Literal "_" must NOT wildcard-match every node in the vault
+    let underscore = vault
+        .recall(&RecallRequest {
+            query: Some("_".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        underscore.nodes.is_empty(),
+        "SQLite LIKE '_' wildcard must be escaped: {:?}",
+        underscore.nodes.iter().map(|n| &n.id).collect::<Vec<_>>()
+    );
+
+    // Literal "50%" matches "50%" (`#f-pct`) and NOT "500ms" (`#f-num`)
+    let pct = vault
+        .recall(&RecallRequest {
+            query: Some("50%".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        pct.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        vec!["f-pct"]
+    );
+
+    // On a what-if branch scoped to `2026-cold-start`, zero-hit `vault_hints` must NOT suggest `2026-other-main`
+    vault
+        .branch_what_if(&BranchWhatIfRequest {
+            branch_id: "what-if/only-cold".to_string(),
+            parent_branch_id: MAIN_BRANCH.to_string(),
+            pivot_node_id: "#f-cold".to_string(),
+            case_id: "2026-cold-start".to_string(),
+            title: "Cold Branch".to_string(),
+            hypothesis: "Only cold-start case exists here".to_string(),
+            nodes: vec![],
+        })
+        .unwrap();
+    let wi_miss = vault
+        .recall(&RecallRequest {
+            branch_id: "what-if/only-cold".to_string(),
+            query: Some("nonexistent topic xyz".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    let wi_hints = wi_miss.vault_hints.expect("what-if miss returns hints");
+    let hinted_cases: Vec<&str> = wi_hints.cases.iter().map(|c| c.case_id.as_str()).collect();
+    assert_eq!(hinted_cases, vec!["2026-cold-start"]);
+}

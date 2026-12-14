@@ -157,6 +157,15 @@ export async function hostRecall(
   const branchId = view.active_branch_id || "main";
   const asOfTime = params.as_of_time ?? view.scrubber_timestamp ?? undefined;
 
+  const safeHopDepth =
+    typeof params.hop_depth === "number" && Number.isFinite(params.hop_depth)
+      ? Math.max(0, Math.min(4, Math.trunc(params.hop_depth)))
+      : 2;
+  const safeSeedLimit =
+    typeof params.seed_limit === "number" && Number.isFinite(params.seed_limit) && params.seed_limit >= 1
+      ? Math.min(128, Math.trunc(params.seed_limit))
+      : undefined;
+
   let externalSeeds: ExternalRecallSeedPayload[] = [];
   if (deps.collectRecallSeeds && (primaryQuery || queries.length > 0)) {
     try {
@@ -169,7 +178,7 @@ export async function hostRecall(
         case_ids: params.case_ids ?? [],
         tags,
         as_of_time: asOfTime,
-        limit: params.seed_limit && params.seed_limit > 0 ? params.seed_limit : 24,
+        limit: safeSeedLimit ?? 24,
       });
       if (Array.isArray(collected)) {
         externalSeeds = collected.filter(
@@ -197,8 +206,8 @@ export async function hostRecall(
     ...(params.classes?.length ? { classes: params.classes } : {}),
     ...(params.maturity?.length ? { maturity: params.maturity } : {}),
     as_of_time: asOfTime,
-    hop_depth: params.hop_depth ?? 2,
-    ...(params.seed_limit ? { seed_limit: params.seed_limit } : {}),
+    hop_depth: safeHopDepth,
+    ...(safeSeedLimit ? { seed_limit: safeSeedLimit } : {}),
     ...(externalSeeds.length ? { external_seeds: externalSeeds } : {}),
     include_principles: params.include_principles ?? true,
     branch_id: branchId,

@@ -1529,7 +1529,9 @@ export class KeystavePluginHost {
               }
               normalized.push(seed);
             }
-            return normalized;
+            const cap = Math.max(1, Math.min(ctx.limit || 24, 64));
+            normalized.sort((a, b) => b.score - a.score || a.node_id.localeCompare(b.node_id));
+            return normalized.slice(0, cap);
           },
         );
         return hookRes.error ? [] : ((hookRes.output as CollectedExternalRecallSeed[]) ?? []);

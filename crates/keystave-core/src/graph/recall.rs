@@ -54,8 +54,14 @@ pub trait RecallSeedProvider: Send + Sync {
 struct FusedSeedEntry {
     rrf_score: f64,
     channels_hit: usize,
-    is_strong: bool,
     max_hops: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeedEligibility {
+    Ineligible,
+    CaseNode,
+    PrincipleNode,
 }
 
 #[derive(Debug, Clone)]
@@ -118,6 +124,20 @@ fn is_cjk_stop_bigram(bg: &str) -> bool {
 
 fn escape_fts_phrase(term: &str) -> String {
     format!("\"{}\"", term.replace('"', "\"\""))
+}
+
+fn escape_sql_like(term: &str) -> String {
+    let mut out = String::with_capacity(term.len() + 4);
+    for ch in term.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn extract_ascii_words(phrase: &str) -> Vec<String> {
@@ -226,7 +246,6 @@ fn record_ranked_list(
     fused: &mut HashMap<String, FusedSeedEntry>,
     ranked_ids: &[String],
     weight: f64,
-    is_strong: bool,
     hop_budget: usize,
 ) {
     let mut seen_in_list = BTreeSet::new();
@@ -239,9 +258,6 @@ fn record_ranked_list(
         let entry = fused.entry(node_id.clone()).or_default();
         entry.rrf_score += delta;
         entry.channels_hit += 1;
-        if is_strong {
-            entry.is_strong = true;
-        }
         entry.max_hops = entry.max_hops.max(hop_budget);
         rank_idx += 1;
     }
@@ -333,7 +349,7 @@ impl GraphDb {
 
         // Cache seed node metadata lookups across all channels during this recall call.
         let mut seed_meta_cache: HashMap<String, Option<SeedMeta>> = HashMap::new();
-        let mut is_seed_eligible = |node_id: &str| -> Result<bool> {
+        let mut classify_seed = |node_id: &str| -> Result<SeedEligibility> {
             if !seed_meta_cache.contains_key(node_id) {
                 let mut stmt = self.conn.prepare_cached(
                     "SELECT case_id, tier, event_time, recorded_at FROM nodes WHERE branch_id = ?1 AND id = ?2",
@@ -351,17 +367,17 @@ impl GraphDb {
                 seed_meta_cache.insert(node_id.to_string(), meta);
             }
             let Some(meta) = seed_meta_cache.get(node_id).and_then(|m| m.as_ref()) else {
-                return Ok(false);
+                return Ok(SeedEligibility::Ineligible);
             };
             if meta.tier == "principle" {
-                return Ok(true);
+                return Ok(SeedEligibility::PrincipleNode);
             }
             if !case_id_filter.is_empty() && !case_id_filter.contains(&meta.case_id) {
-                return Ok(false);
+                return Ok(SeedEligibility::Ineligible);
             }
             if let Some(ref allowed) = tag_allowed_case_ids {
                 if !allowed.contains(&meta.case_id) {
-                    return Ok(false);
+                    return Ok(SeedEligibility::Ineligible);
                 }
             }
             if !is_visible_at_time(
@@ -369,9 +385,9 @@ impl GraphDb {
                 meta.event_time.as_deref(),
                 &meta.recorded_at,
             ) {
-                return Ok(false);
+                return Ok(SeedEligibility::Ineligible);
             }
-            Ok(true)
+            Ok(SeedEligibility::CaseNode)
         };
 
         let mut entity_seed_ids: BTreeSet<String> = BTreeSet::new();
@@ -462,16 +478,23 @@ impl GraphDb {
 
         // 2. Lexical search (`nodes_fts_words` Porter + `nodes_fts` Trigram + CJK n-gram / short-term fallback)
         let mut fused_seeds: HashMap<String, FusedSeedEntry> = HashMap::new();
+        let mut principle_seed_ids: BTreeSet<String> = BTreeSet::new();
         for ent_id in &entity_seed_ids {
             let entry = fused_seeds.entry(ent_id.clone()).or_default();
             entry.rrf_score += 2.0 / (RRF_K + 1.0);
             entry.channels_hit += 1;
-            entry.is_strong = true;
             entry.max_hops = req.hop_depth;
         }
 
         for phrase in &raw_queries {
-            self.score_lexical_phrase(branch_id, phrase, req.hop_depth, &mut fused_seeds)?;
+            self.score_lexical_phrase(
+                branch_id,
+                phrase,
+                req.hop_depth,
+                &mut classify_seed,
+                &mut fused_seeds,
+                &mut principle_seed_ids,
+            )?;
         }
 
         // 3. External / Plugin Semantic Seeds (Route 3 seam: inline `external_seeds` + registered `RecallSeedProvider`s)
@@ -536,8 +559,13 @@ impl GraphDb {
             });
             let mut rank_idx = 0usize;
             for (node_id, _score, hop_cap) in ranked {
-                if !is_seed_eligible(&node_id)? {
-                    continue;
+                match classify_seed(&node_id)? {
+                    SeedEligibility::Ineligible => continue,
+                    SeedEligibility::PrincipleNode => {
+                        principle_seed_ids.insert(node_id);
+                        continue;
+                    }
+                    SeedEligibility::CaseNode => {}
                 }
                 let delta = 1.0 / (RRF_K + (rank_idx as f64) + 1.0);
                 let entry = fused_seeds.entry(node_id).or_default();
@@ -548,8 +576,9 @@ impl GraphDb {
             }
         }
 
-        // Filter fused seeds by branch/case_ids/tags/as_of_time and cap query/external seeds
-        // before N-hop expansion so noisy terms never explode the graph.
+        // Filter fused seeds by branch/case_ids/tags/as_of_time and cap query/external Tier-2 case
+        // seeds before N-hop expansion so noisy terms never explode the graph and Tier-3 principle
+        // hits never evict case seeds.
         let mut active_seeds: Vec<(String, usize, f64)> = Vec::new();
         let is_search_driven = has_query || !req.entities.is_empty() || has_external_seeds;
         if is_search_driven {
@@ -557,8 +586,13 @@ impl GraphDb {
             let mut kept_entity_seeds: Vec<(String, usize, f64)> = Vec::new();
 
             for (node_id, entry) in &fused_seeds {
-                if !is_seed_eligible(node_id)? {
-                    continue;
+                match classify_seed(node_id)? {
+                    SeedEligibility::Ineligible => continue,
+                    SeedEligibility::PrincipleNode => {
+                        principle_seed_ids.insert(node_id.clone());
+                        continue;
+                    }
+                    SeedEligibility::CaseNode => {}
                 }
                 let combined_score = entry.rrf_score + 0.005 * (entry.channels_hit as f64);
                 if entity_seed_ids.contains(node_id) {
@@ -587,6 +621,9 @@ impl GraphDb {
             active_seeds.extend(kept_entity_seeds);
             for (node_id, score, hop_budget) in scored_non_entity.into_iter().take(seed_limit) {
                 active_seeds.push((node_id, hop_budget, score));
+            }
+            for pid in principle_seed_ids {
+                active_seeds.push((pid, req.hop_depth, 0.0));
             }
         } else {
             // 4. Structural fallback when neither `query`/`queries`, `entities`, nor `external_seeds` was given
@@ -1030,13 +1067,18 @@ impl GraphDb {
         Ok(allowed)
     }
 
-    fn score_lexical_phrase(
+    fn score_lexical_phrase<F>(
         &self,
         branch_id: &str,
         phrase: &str,
         hop_depth: usize,
+        classify_seed: &mut F,
         fused: &mut HashMap<String, FusedSeedEntry>,
-    ) -> Result<()> {
+        principle_seeds: &mut BTreeSet<String>,
+    ) -> Result<()>
+    where
+        F: FnMut(&str) -> Result<SeedEligibility>,
+    {
         // Channel A: Porter-stemmed word-boundary FTS5 (`nodes_fts_words`) for Latin/English terms.
         let ascii_words = extract_ascii_words(phrase);
         if !ascii_words.is_empty() {
@@ -1051,9 +1093,11 @@ impl GraphDb {
                     branch_id,
                     &and_expr,
                     PER_CHANNEL_CANDIDATE_LIMIT,
-                );
+                    classify_seed,
+                    principle_seeds,
+                )?;
                 if !hits.is_empty() {
-                    record_ranked_list(fused, &hits, 2.0, true, hop_depth);
+                    record_ranked_list(fused, &hits, 2.0, hop_depth);
                 }
             }
             let or_expr = ascii_words
@@ -1066,9 +1110,11 @@ impl GraphDb {
                 branch_id,
                 &or_expr,
                 PER_CHANNEL_CANDIDATE_LIMIT,
-            );
+                classify_seed,
+                principle_seeds,
+            )?;
             if !hits.is_empty() {
-                record_ranked_list(fused, &hits, 1.25, true, hop_depth);
+                record_ranked_list(fused, &hits, 1.25, hop_depth);
             }
         }
 
@@ -1107,7 +1153,15 @@ impl GraphDb {
                     .query_row(params![branch_id, clean_id], |r| r.get::<_, String>(0))
                     .optional()?
                 {
-                    record_ranked_list(fused, &[exact_id], 3.0, true, hop_depth);
+                    match classify_seed(&exact_id)? {
+                        SeedEligibility::CaseNode => {
+                            record_ranked_list(fused, &[exact_id], 3.0, hop_depth);
+                        }
+                        SeedEligibility::PrincipleNode => {
+                            principle_seeds.insert(exact_id);
+                        }
+                        SeedEligibility::Ineligible => {}
+                    }
                 }
             }
 
@@ -1123,11 +1177,13 @@ impl GraphDb {
                     branch_id,
                     &trigram_expr,
                     PER_CHANNEL_CANDIDATE_LIMIT,
-                );
+                    classify_seed,
+                    principle_seeds,
+                )?;
                 if !hits.is_empty() {
                     term_hits += hits.len();
                     let weight = if has_cjk { 1.8 } else { 1.2 };
-                    record_ranked_list(fused, &hits, weight, true, hop_depth);
+                    record_ranked_list(fused, &hits, weight, hop_depth);
                 }
             }
 
@@ -1143,10 +1199,12 @@ impl GraphDb {
                             branch_id,
                             &escape_fts_phrase(&run),
                             PER_CHANNEL_CANDIDATE_LIMIT,
-                        );
+                            classify_seed,
+                            principle_seeds,
+                        )?;
                         if !hits.is_empty() {
                             run_hits += hits.len();
-                            record_ranked_list(fused, &hits, 1.5, true, hop_depth);
+                            record_ranked_list(fused, &hits, 1.5, hop_depth);
                         }
                     }
 
@@ -1163,10 +1221,12 @@ impl GraphDb {
                                 branch_id,
                                 &expr,
                                 PER_CHANNEL_CANDIDATE_LIMIT,
-                            );
+                                classify_seed,
+                                principle_seeds,
+                            )?;
                             if !hits.is_empty() {
                                 run_hits += hits.len();
-                                record_ranked_list(fused, &hits, 1.2, true, hop_depth);
+                                record_ranked_list(fused, &hits, 1.2, hop_depth);
                             }
                         }
                     }
@@ -1187,11 +1247,13 @@ impl GraphDb {
                                 branch_id,
                                 &bg,
                                 PER_CHANNEL_CANDIDATE_LIMIT,
+                                classify_seed,
+                                principle_seeds,
                             )?;
                             if !hits.is_empty() {
                                 run_hits += hits.len();
                                 let weight = if run_len == 2 { 1.4 } else { 0.85 };
-                                record_ranked_list(fused, &hits, weight, true, hop_depth);
+                                record_ranked_list(fused, &hits, weight, hop_depth);
                             }
                         }
                     }
@@ -1202,15 +1264,27 @@ impl GraphDb {
 
             // Short-term fallback (1-2 chars such as "W", "db", "go", single CJK char, or ASCII substring miss)
             if term_hits == 0 && !has_cjk && char_len >= 1 {
-                let hits = self.query_like_ranked(branch_id, term, PER_CHANNEL_CANDIDATE_LIMIT)?;
+                let hits = self.query_like_ranked(
+                    branch_id,
+                    term,
+                    PER_CHANNEL_CANDIDATE_LIMIT,
+                    classify_seed,
+                    principle_seeds,
+                )?;
                 if !hits.is_empty() {
                     let weight = if char_len == 1 { 0.8 } else { 0.9 };
-                    record_ranked_list(fused, &hits, weight, true, hop_depth);
+                    record_ranked_list(fused, &hits, weight, hop_depth);
                 }
             } else if term_hits == 0 && has_cjk && char_len == 1 {
-                let hits = self.query_like_ranked(branch_id, term, PER_CHANNEL_CANDIDATE_LIMIT)?;
+                let hits = self.query_like_ranked(
+                    branch_id,
+                    term,
+                    PER_CHANNEL_CANDIDATE_LIMIT,
+                    classify_seed,
+                    principle_seeds,
+                )?;
                 if !hits.is_empty() {
-                    record_ranked_list(fused, &hits, 0.8, true, hop_depth);
+                    record_ranked_list(fused, &hits, 0.8, hop_depth);
                 }
             }
         }
@@ -1218,55 +1292,103 @@ impl GraphDb {
         Ok(())
     }
 
-    fn query_fts_ranked(
+    fn query_fts_ranked<F>(
         &self,
         table: &str,
         branch_id: &str,
         match_expr: &str,
         limit: usize,
-    ) -> Vec<String> {
+        classify_seed: &mut F,
+        principle_seeds: &mut BTreeSet<String>,
+    ) -> Result<Vec<String>>
+    where
+        F: FnMut(&str) -> Result<SeedEligibility>,
+    {
         let sql = format!(
-            "SELECT node_id FROM {table} WHERE branch_id = ?1 AND {table} MATCH ?2 ORDER BY bm25({table}, {FTS_BM25_WEIGHTS}) ASC LIMIT ?3"
+            "SELECT node_id FROM {table} WHERE branch_id = ?1 AND {table} MATCH ?2 ORDER BY bm25({table}, {FTS_BM25_WEIGHTS}) ASC"
         );
         let Ok(mut stmt) = self.conn.prepare_cached(&sql) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        let Ok(rows) = stmt.query_map(params![branch_id, match_expr, limit as i64], |r| {
-            r.get::<_, String>(0)
-        }) else {
-            return Vec::new();
+        let Ok(rows) = stmt.query_map(params![branch_id, match_expr], |r| r.get::<_, String>(0))
+        else {
+            return Ok(Vec::new());
         };
-        rows.flatten().collect()
+        let mut eligible = Vec::new();
+        for node_id in rows.flatten() {
+            match classify_seed(&node_id)? {
+                SeedEligibility::Ineligible => continue,
+                SeedEligibility::PrincipleNode => {
+                    principle_seeds.insert(node_id);
+                }
+                SeedEligibility::CaseNode => {
+                    eligible.push(node_id);
+                    if eligible.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(eligible)
     }
 
-    fn query_like_ranked(&self, branch_id: &str, term: &str, limit: usize) -> Result<Vec<String>> {
-        let like_pat = format!("%{term}%");
+    fn query_like_ranked<F>(
+        &self,
+        branch_id: &str,
+        term: &str,
+        limit: usize,
+        classify_seed: &mut F,
+        principle_seeds: &mut BTreeSet<String>,
+    ) -> Result<Vec<String>>
+    where
+        F: FnMut(&str) -> Result<SeedEligibility>,
+    {
+        let escaped = escape_sql_like(term);
+        let like_pat = format!("%{escaped}%");
         let mut stmt = self.conn.prepare_cached(
             r#"
             SELECT node_id FROM (
                 SELECT node_id, 1 AS prio FROM node_entities
-                WHERE branch_id = ?1 AND entity_name LIKE ?2
+                WHERE branch_id = ?1 AND entity_name LIKE ?2 ESCAPE '\'
                 UNION ALL
                 SELECT id AS node_id, 2 AS prio FROM nodes
-                WHERE branch_id = ?1 AND (content LIKE ?2 OR id LIKE ?2 OR case_id LIKE ?2 OR kind LIKE ?2)
+                WHERE branch_id = ?1 AND (
+                    content LIKE ?2 ESCAPE '\'
+                    OR id LIKE ?2 ESCAPE '\'
+                    OR case_id LIKE ?2 ESCAPE '\'
+                    OR kind LIKE ?2 ESCAPE '\'
+                )
                 UNION ALL
                 SELECT n.id AS node_id, 3 AS prio FROM nodes n
                 JOIN cases c ON c.case_id = n.case_id
-                WHERE n.branch_id = ?1 AND (c.title LIKE ?2 OR c.summary LIKE ?2 OR c.tags_json LIKE ?2)
+                WHERE n.branch_id = ?1 AND (
+                    c.title LIKE ?2 ESCAPE '\'
+                    OR c.summary LIKE ?2 ESCAPE '\'
+                    OR c.tags_json LIKE ?2 ESCAPE '\'
+                )
             )
             GROUP BY node_id
             ORDER BY MIN(prio) ASC, node_id ASC
-            LIMIT ?3
             "#,
         )?;
-        let rows = stmt.query_map(params![branch_id, like_pat, limit as i64], |r| {
-            r.get::<_, String>(0)
-        })?;
-        let mut ids = Vec::new();
+        let rows = stmt.query_map(params![branch_id, like_pat], |r| r.get::<_, String>(0))?;
+        let mut eligible = Vec::new();
         for id in rows {
-            ids.push(id?);
+            let node_id = id?;
+            match classify_seed(&node_id)? {
+                SeedEligibility::Ineligible => continue,
+                SeedEligibility::PrincipleNode => {
+                    principle_seeds.insert(node_id);
+                }
+                SeedEligibility::CaseNode => {
+                    eligible.push(node_id);
+                    if eligible.len() >= limit {
+                        break;
+                    }
+                }
+            }
         }
-        Ok(ids)
+        Ok(eligible)
     }
 
     fn build_vault_hints(
@@ -1325,9 +1447,10 @@ impl GraphDb {
         let mut total_cases = 0usize;
         let mut cases = Vec::new();
         let mut tag_set = BTreeSet::new();
+        let scope_to_visible_cases = has_as_of || branch_id != MAIN_BRANCH;
         for c in case_rows {
             let case = c?;
-            if has_as_of && !visible_case_ids.contains(&case.case_id) {
+            if scope_to_visible_cases && !visible_case_ids.contains(&case.case_id) {
                 continue;
             }
             total_cases += 1;

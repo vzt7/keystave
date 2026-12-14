@@ -43,9 +43,10 @@ pub use format_versions::{
     THEME_SCHEMA,
 };
 pub use graph::{
-    BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
-    InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationFileSnapshot, MutationRecord,
-    OverviewResponse, ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode,
+    BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint,
+    ExternalRecallSeed, GraphDb, InvalidateRequest, InvalidateResponse, MatchedPrinciple,
+    MutationFileSnapshot, MutationRecord, OverviewResponse, ProjectSummary, RecallRequest,
+    RecallResponse, RecallSeedProvider, RecallVaultHints, RecalledEdge, RecalledNode,
     RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SchemaFinding, SourceFileSummary,
     SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail, MAIN_BRANCH,
 };

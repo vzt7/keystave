@@ -171,6 +171,7 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
         include_principles: true,
         branch_id: "main".to_string(),
         include_folded: false,
+        ..Default::default()
     };
     let mut recall_elapsed = std::time::Duration::MAX;
     let mut recall_res = vault.recall(&recall_req).unwrap();

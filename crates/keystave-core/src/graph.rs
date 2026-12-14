@@ -15,11 +15,13 @@ mod sync;
 mod types;
 mod what_if;
 
+pub use recall::RecallSeedProvider;
 pub use types::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint,
-    InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationFileSnapshot, MutationRecord,
-    OverviewResponse, ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode,
-    RelatedCaseSummary, RevalidateRequest, RevalidateResponse, SchemaFinding, SourceFileSummary,
+    ExternalRecallSeed, InvalidateRequest, InvalidateResponse, MatchedPrinciple,
+    MutationFileSnapshot, MutationRecord, OverviewResponse, ProjectSummary, RecallRequest,
+    RecallResponse, RecallVaultHints, RecalledEdge, RecalledNode, RelatedCaseSummary,
+    RevalidateRequest, RevalidateResponse, SchemaFinding, SourceFileSummary,
     SourceInventorySummary, UnclassifiedKindUse, WhatIfBranchDetail,
 };
 

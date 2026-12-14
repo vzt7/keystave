@@ -8,6 +8,57 @@ use crate::mode::ModeSchema;
 use super::types::{BranchWhatIfRequest, BranchWhatIfResponse};
 use super::{GraphDb, DETERMINISTIC_EPOCH, MAIN_BRANCH};
 
+fn lookup_case_fts_meta(tx: &rusqlite::Transaction<'_>, case_id: &str) -> (String, String, String) {
+    tx.query_row(
+        "SELECT title, summary, tags_json FROM cases WHERE case_id = ?1",
+        params![case_id],
+        |row| {
+            let title: String = row.get(0)?;
+            let summary: String = row.get(1)?;
+            let tags_json: String = row.get(2)?;
+            let tags_joined = serde_json::from_str::<Vec<String>>(&tags_json)
+                .unwrap_or_default()
+                .join(" ");
+            Ok((title, summary, tags_joined))
+        },
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .unwrap_or_default()
+}
+
+fn copy_case_fts_to_branch(
+    tx: &rusqlite::Transaction<'_>,
+    target_branch: &str,
+    source_branch: &str,
+    case_id: &str,
+) -> Result<()> {
+    tx.execute(
+        r#"
+        INSERT INTO nodes_fts (
+            node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+        )
+        SELECT node_id, ?1, case_id, kind, class, entities, tags, case_title, case_summary, content
+        FROM nodes_fts
+        WHERE branch_id = ?2 AND case_id = ?3
+        "#,
+        params![target_branch, source_branch, case_id],
+    )?;
+    tx.execute(
+        r#"
+        INSERT INTO nodes_fts_words (
+            node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+        )
+        SELECT node_id, ?1, case_id, kind, class, entities, tags, case_title, case_summary, content
+        FROM nodes_fts_words
+        WHERE branch_id = ?2 AND case_id = ?3
+        "#,
+        params![target_branch, source_branch, case_id],
+    )?;
+    Ok(())
+}
+
 impl GraphDb {
     pub fn what_if_branch_ids(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
@@ -32,6 +83,10 @@ impl GraphDb {
         )?;
         tx.execute(
             "DELETE FROM nodes_fts WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts_words WHERE branch_id = ?1",
             params![branch_id],
         )?;
         let deleted = tx.execute(
@@ -70,6 +125,10 @@ impl GraphDb {
         )?;
         tx.execute(
             "DELETE FROM nodes_fts WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts_words WHERE branch_id = ?1",
             params![branch_id],
         )?;
 
@@ -127,6 +186,10 @@ impl GraphDb {
             params![branch_id, doc.frontmatter.case_id],
         )?;
 
+        copy_case_fts_to_branch(&tx, &branch_id, MAIN_BRANCH, &doc.frontmatter.case_id)?;
+        let (case_title, case_summary, case_tags) =
+            lookup_case_fts_meta(&tx, &doc.frontmatter.case_id);
+
         for (idx, ast_node) in doc.nodes.iter().enumerate() {
             let clean_id = normalize_node_id(&ast_node.id);
             tx.execute(
@@ -145,11 +208,17 @@ impl GraphDb {
                 "DELETE FROM nodes_fts WHERE branch_id = ?1 AND node_id = ?2",
                 params![branch_id, clean_id],
             )?;
+            tx.execute(
+                "DELETE FROM nodes_fts_words WHERE branch_id = ?1 AND node_id = ?2",
+                params![branch_id, clean_id],
+            )?;
             Self::insert_ast_node_in_tx(
                 &tx,
                 &doc.frontmatter.case_id,
                 &branch_id,
-                "",
+                &case_tags,
+                &case_title,
+                &case_summary,
                 100 + idx,
                 ast_node,
                 mode_schema,
@@ -235,17 +304,38 @@ impl GraphDb {
             params![branch_id, parent_branch, req.case_id],
         )?;
 
+        tx.execute(
+            "DELETE FROM nodes_fts WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts_words WHERE branch_id = ?1",
+            params![branch_id],
+        )?;
+        copy_case_fts_to_branch(&tx, &branch_id, &parent_branch, &req.case_id)?;
+        let (case_title, case_summary, case_tags) = lookup_case_fts_meta(&tx, &req.case_id);
+
         let mut inserted_ids = Vec::new();
         for (idx, mut input) in req.nodes.iter().cloned().enumerate() {
             input.recorded_at = resolve_recorded_at(input.recorded_at.take(), None);
             let resolved = mode_schema.resolve_kind(&input.kind);
             let ast_node = input.into_ast_node(resolved.maturity_default, None);
             inserted_ids.push(ast_node.id.clone());
+            tx.execute(
+                "DELETE FROM nodes_fts WHERE branch_id = ?1 AND node_id = ?2",
+                params![branch_id, ast_node.id],
+            )?;
+            tx.execute(
+                "DELETE FROM nodes_fts_words WHERE branch_id = ?1 AND node_id = ?2",
+                params![branch_id, ast_node.id],
+            )?;
             Self::insert_ast_node_in_tx(
                 &tx,
                 &req.case_id,
                 &branch_id,
-                "",
+                &case_tags,
+                &case_title,
+                &case_summary,
                 100 + idx,
                 &ast_node,
                 mode_schema,
@@ -387,12 +477,19 @@ impl GraphDb {
             "DELETE FROM nodes_fts WHERE branch_id = ?1 AND node_id = ?2",
             params![branch_id, clean_id],
         )?;
+        tx.execute(
+            "DELETE FROM nodes_fts_words WHERE branch_id = ?1 AND node_id = ?2",
+            params![branch_id, clean_id],
+        )?;
+        let (case_title, case_summary, case_tags) = lookup_case_fts_meta(&tx, case_id);
 
         Self::insert_ast_node_in_tx(
             &tx,
             case_id,
             &branch_id,
-            "",
+            &case_tags,
+            &case_title,
+            &case_summary,
             line_no,
             &ast_node,
             mode_schema,
@@ -446,6 +543,10 @@ impl GraphDb {
         )?;
         tx.execute(
             "DELETE FROM nodes_fts WHERE branch_id = ?1 AND node_id = ?2",
+            params![branch_id, clean_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts_words WHERE branch_id = ?1 AND node_id = ?2",
             params![branch_id, clean_id],
         )?;
         tx.commit()?;

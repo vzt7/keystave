@@ -8,9 +8,37 @@ use crate::mode::{NodeClass, NodeMaturity};
 use super::MAIN_BRANCH;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalRecallSeed {
+    pub node_id: String,
+    /// Positive relevance / similarity score supplied by an external or semantic seed provider.
+    pub score: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    /// Optional causal hop limit for semantic-only seeds (defaults to `1`, clamped to `req.hop_depth`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_hops: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallVaultHints {
+    pub reason: String,
+    pub total_cases: usize,
+    pub total_active_nodes: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<RelatedCaseSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top_entities: Vec<EntityStat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallRequest {
     #[serde(default)]
     pub query: Option<String>,
+    /// Additional search phrases or bilingual/synonym keywords merged with `query`.
+    #[serde(default)]
+    pub queries: Vec<String>,
     #[serde(default)]
     pub entities: Vec<String>,
     #[serde(default)]
@@ -31,6 +59,12 @@ pub struct RecallRequest {
     pub branch_id: String,
     #[serde(default)]
     pub include_folded: bool,
+    /// Optional cap on fused lexical/semantic seeds before N-hop causal expansion (defaults to 24 when query-driven).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_limit: Option<usize>,
+    /// Optional externally-scored seed candidates supplied by semantic/vector recall plugins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external_seeds: Vec<ExternalRecallSeed>,
 }
 
 fn default_hop_depth() -> usize {
@@ -49,6 +83,7 @@ impl Default for RecallRequest {
     fn default() -> Self {
         Self {
             query: None,
+            queries: Vec::new(),
             entities: Vec::new(),
             case_ids: Vec::new(),
             tags: Vec::new(),
@@ -59,6 +94,8 @@ impl Default for RecallRequest {
             include_principles: true,
             branch_id: MAIN_BRANCH.to_string(),
             include_folded: false,
+            seed_limit: None,
+            external_seeds: Vec::new(),
         }
     }
 }
@@ -161,6 +198,9 @@ pub struct RecallResponse {
     pub nodes: Vec<RecalledNode>,
     pub edges: Vec<RecalledEdge>,
     pub related_cases: Vec<RelatedCaseSummary>,
+    /// Compact catalog fallback returned when a scoped/query recall matches zero case nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_hints: Option<RecallVaultHints>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

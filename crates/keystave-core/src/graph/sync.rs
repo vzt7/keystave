@@ -105,6 +105,8 @@ impl GraphDb {
             .execute(params![case_id, MAIN_BRANCH])?;
         tx.prepare_cached("DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2")?
             .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached("DELETE FROM nodes_fts_words WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
 
         for (idx, node) in doc.nodes.iter().enumerate() {
             Self::insert_ast_node_in_tx(
@@ -112,6 +114,8 @@ impl GraphDb {
                 case_id,
                 MAIN_BRANCH,
                 &tags_joined,
+                &doc.frontmatter.title,
+                &doc.frontmatter.summary,
                 idx,
                 node,
                 mode_schema,
@@ -148,6 +152,9 @@ impl GraphDb {
             let mut upd_fts = tx.prepare_cached(
                 "UPDATE nodes_fts SET class = ?1 WHERE node_id = ?2 AND branch_id = ?3",
             )?;
+            let mut upd_fts_words = tx.prepare_cached(
+                "UPDATE nodes_fts_words SET class = ?1 WHERE node_id = ?2 AND branch_id = ?3",
+            )?;
             for (id, branch_id, tier, kind) in rows {
                 let (cls, rank) = if tier == "principle" {
                     (NodeClass::Principle, NodeClass::Principle.default_rank())
@@ -157,17 +164,21 @@ impl GraphDb {
                 };
                 upd.execute(params![cls.as_str(), rank, id, branch_id])?;
                 let _ = upd_fts.execute(params![cls.as_str(), id, branch_id]);
+                let _ = upd_fts_words.execute(params![cls.as_str(), id, branch_id]);
             }
         }
         tx.commit()?;
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn insert_ast_node_in_tx(
         tx: &rusqlite::Transaction<'_>,
         case_id: &str,
         branch_id: &str,
         case_tags_joined: &str,
+        case_title: &str,
+        case_summary: &str,
         idx: usize,
         node: &AstNode,
         mode_schema: &ModeSchema,
@@ -256,8 +267,9 @@ impl GraphDb {
         let entities_joined = node.entities.join(" ");
         tx.prepare_cached(
             r#"
-            INSERT INTO nodes_fts (node_id, branch_id, case_id, kind, class, entities, tags, content)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            INSERT INTO nodes_fts (
+                node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
             "#,
         )?
         .execute(params![
@@ -268,6 +280,28 @@ impl GraphDb {
             resolved.class.as_str(),
             entities_joined,
             case_tags_joined,
+            case_title,
+            case_summary,
+            node.content,
+        ])?;
+
+        tx.prepare_cached(
+            r#"
+            INSERT INTO nodes_fts_words (
+                node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "#,
+        )?
+        .execute(params![
+            node.id,
+            branch_id,
+            case_id,
+            resolved.kind,
+            resolved.class.as_str(),
+            entities_joined,
+            case_tags_joined,
+            case_title,
+            case_summary,
             node.content,
         ])?;
 
@@ -333,7 +367,7 @@ impl GraphDb {
                 "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2 AND tier = 'case'",
                 params![case_id, MAIN_BRANCH],
             )?;
-            for table in ["edges", "node_entities", "nodes_fts"] {
+            for table in ["edges", "node_entities", "nodes_fts", "nodes_fts_words"] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE case_id = ?1 AND branch_id = ?2"),
                     params![case_id, MAIN_BRANCH],
@@ -359,6 +393,10 @@ impl GraphDb {
             )?;
             tx.execute(
                 "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
+                params![set, MAIN_BRANCH],
+            )?;
+            tx.execute(
+                "DELETE FROM nodes_fts_words WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
                 params![set, MAIN_BRANCH],
             )?;
         }
@@ -399,6 +437,10 @@ impl GraphDb {
         )?;
         tx.execute(
             "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
+            params![doc.frontmatter.principles_set, MAIN_BRANCH],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts_words WHERE case_id = ?1 AND branch_id = ?2 AND class = 'principle'",
             params![doc.frontmatter.principles_set, MAIN_BRANCH],
         )?;
 
@@ -457,8 +499,9 @@ impl GraphDb {
 
             tx.execute(
                 r#"
-                INSERT INTO nodes_fts (node_id, branch_id, case_id, kind, class, entities, tags, content)
-                VALUES (?1, ?2, ?3, ?4, 'principle', '', ?5, ?6)
+                INSERT INTO nodes_fts (
+                    node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+                ) VALUES (?1, ?2, ?3, ?4, 'principle', '', ?5, ?6, '', ?7)
                 "#,
                 params![
                     p.id,
@@ -466,6 +509,24 @@ impl GraphDb {
                     doc.frontmatter.principles_set,
                     p.kind,
                     tags_joined,
+                    p.title,
+                    full_text,
+                ],
+            )?;
+
+            tx.execute(
+                r#"
+                INSERT INTO nodes_fts_words (
+                    node_id, branch_id, case_id, kind, class, entities, tags, case_title, case_summary, content
+                ) VALUES (?1, ?2, ?3, ?4, 'principle', '', ?5, ?6, '', ?7)
+                "#,
+                params![
+                    p.id,
+                    MAIN_BRANCH,
+                    doc.frontmatter.principles_set,
+                    p.kind,
+                    tags_joined,
+                    p.title,
                     full_text,
                 ],
             )?;

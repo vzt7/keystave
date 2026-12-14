@@ -1,7 +1,7 @@
 # Three-Tier Storage & Bi-Temporal Graph Architecture
 
 - **Entry points**: `crates/keystave-core/src/{vault,graph}/`, `crates/keystave-core/src/{vault,graph,layout,router,watcher,format_versions}.rs`, [`scripts/seed-mock-data.py`](../../scripts/seed-mock-data.py), `tests/datasets/`
-- **Tests**: [`m1_acceptance.rs`](../../crates/keystave-core/tests/m1_acceptance.rs), [`m2_acceptance.rs`](../../crates/keystave-core/tests/m2_acceptance.rs), [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs), [`external_edits.rs`](../../crates/keystave-core/tests/external_edits.rs), [`upsert_guards.rs`](../../crates/keystave-core/tests/upsert_guards.rs), [`write_dates.rs`](../../crates/keystave-core/tests/write_dates.rs)
+- **Tests**: [`m1_acceptance.rs`](../../crates/keystave-core/tests/m1_acceptance.rs), [`m2_acceptance.rs`](../../crates/keystave-core/tests/m2_acceptance.rs), [`datasets_corpus.rs`](../../crates/keystave-core/tests/datasets_corpus.rs), [`external_edits.rs`](../../crates/keystave-core/tests/external_edits.rs), [`recall_hybrid.rs`](../../crates/keystave-core/tests/recall_hybrid.rs), [`upsert_guards.rs`](../../crates/keystave-core/tests/upsert_guards.rs), [`write_dates.rs`](../../crates/keystave-core/tests/write_dates.rs)
 - **Related**: Markdown AST, mode & theme schemas: [`schemas-and-modes.md`](../standards/schemas-and-modes.md); IPC & MCP write contracts: [`ipc-and-mcp-contracts.md`](../standards/ipc-and-mcp-contracts.md); timeline & `what-if/*` UI: [`timeline-and-what-if.md`](../modules/timeline-and-what-if.md)
 
 ## 1. Colocated Multi-Project Vault Layout
@@ -49,7 +49,8 @@ Authoritative DDL lives in [`crates/keystave-core/src/graph.rs`](../../crates/ke
 | `nodes` | `(id, branch_id)` | `case_id`, `sources_json`, `kind`, `class`, `maturity` (`draft`/`working`/`settled`), `rank`, `mesh_shape`, `event_time`, `recorded_at`, `invalidated_at`, `revalidated_at`, `status` (`active`/`falsified`/`stale`), `is_folded`, `content`, `section_heading`, `line_number`, `layout_x/y/z` |
 | `edges` | `(source_id, target_id, relation, branch_id)` | `polarity` (`positive`/`negative`), `relation` (`CAUSES`/`SUPPORTS`/`DEPENDS_ON`/`LINKS`/`FALSIFIES`/`SUPERSEDES`) |
 | `node_entities` | `(node_id, branch_id, entity_name)` | `case_id`, `event_time` (indexed by entity + branch + time) |
-| `nodes_fts` | Virtual `fts5` | `trigram` index over `case_id`, `kind`, `class`, `entities`, `tags`, `content` |
+| `nodes_fts` | Virtual `fts5` | `trigram` index over `case_id`, `kind`, `class`, `entities`, `tags`, `case_title`, `case_summary`, `content` (CJK / substring / identifier recall) |
+| `nodes_fts_words` | Virtual `fts5` | `porter unicode61` index over the same columns for English stemming & BM25 ranking (upgraded in place alongside `nodes_fts` without dropping `mutation_log`) |
 | `principles` | `id` | `principles_set`, `file_path`, `content_hash`, `kind`, `class` (`principle`), `title`, `tags_json`, `derived_from_json`, `content`, `line_number` |
 | `principle_docs` | `file_path` | `principles_set`, `content_hash` (tracks empty principle files so `sync_all` stays a no-op, [PIT-38](../lessons/pitfalls.md)) |
 | `branches` | `branch_id` | `parent_branch_id`, `case_id`, `pivot_node_id`, `title`, `hypothesis` (`main` or `what-if/<slug>`) |

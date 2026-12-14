@@ -1210,6 +1210,12 @@ fn recall_across_projects(
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut related_cases = Vec::new();
+    let mut merged_hint_cases = Vec::new();
+    let mut merged_hint_entities: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut merged_hint_tags = std::collections::BTreeSet::new();
+    let mut merged_hint_total_cases = 0usize;
+    let mut merged_hint_total_active_nodes = 0usize;
+    let mut merged_hint_reason: Option<String> = None;
 
     for proj in target_projects {
         let proj_root = PathBuf::from(&proj.root_path);
@@ -1248,6 +1254,30 @@ fn recall_across_projects(
             }
             entity_trajectories.entry(ent).or_default().extend(pts);
         }
+
+        if let Some(mut hints) = sub.vault_hints {
+            merged_hint_total_cases += hints.total_cases;
+            merged_hint_total_active_nodes += hints.total_active_nodes;
+            if merged_hint_reason.is_none() {
+                merged_hint_reason = Some(hints.reason);
+            }
+            for c in &mut hints.cases {
+                c.project_id = Some(pid.clone());
+                if merged_hint_cases.len() < 30 {
+                    merged_hint_cases.push(c.clone());
+                }
+            }
+            for ent in hints.top_entities {
+                let entry = merged_hint_entities
+                    .entry(ent.entity_name)
+                    .or_insert((0, 0));
+                entry.0 += ent.node_count;
+                entry.1 += ent.case_count;
+            }
+            for tag in hints.available_tags {
+                merged_hint_tags.insert(tag);
+            }
+        }
     }
 
     for pts in entity_trajectories.values_mut() {
@@ -1269,6 +1299,37 @@ fn recall_across_projects(
         });
     }
 
+    let vault_hints = if nodes.is_empty()
+        && (merged_hint_total_cases > 0 || merged_hint_total_active_nodes > 0)
+    {
+        let mut top_entities: Vec<crate::EntityStat> = merged_hint_entities
+            .into_iter()
+            .map(
+                |(entity_name, (node_count, case_count))| crate::EntityStat {
+                    entity_name,
+                    node_count,
+                    case_count,
+                },
+            )
+            .collect();
+        top_entities.sort_by(|a, b| {
+            b.node_count
+                .cmp(&a.node_count)
+                .then_with(|| a.entity_name.cmp(&b.entity_name))
+        });
+        top_entities.truncate(30);
+        Some(crate::RecallVaultHints {
+            reason: merged_hint_reason.unwrap_or_else(|| "no_matching_nodes".to_string()),
+            total_cases: merged_hint_total_cases,
+            total_active_nodes: merged_hint_total_active_nodes,
+            cases: merged_hint_cases,
+            top_entities,
+            available_tags: merged_hint_tags.into_iter().take(40).collect(),
+        })
+    } else {
+        None
+    };
+
     Ok(RecallResponse {
         project_id: Some("all".to_string()),
         searched_projects,
@@ -1277,6 +1338,7 @@ fn recall_across_projects(
         nodes,
         edges,
         related_cases,
+        vault_hints,
     })
 }
 
@@ -1516,7 +1578,7 @@ pub fn mcp_tool_definitions() -> Value {
         {
             "name": "keystave_recall",
             "title": "Recall vault context",
-            "description": "Call before acting on a task that touches what the vault records (a design change, a choice between options, a recurring failure, an earlier decision). Returns the matching nodes with their causal neighbours, @entity trajectories and principles, each with its status (active, stale, falsified): follow the principles and do not retry falsified approaches. Recalls one project, or several with project_id: 'all', cross_project: true or project_ids: [...].",
+            "description": "Call before acting on a task that touches what the vault records (a design change, a choice between options, a recurring failure, an earlier decision). Returns ranked matching nodes with their causal neighbours, @entity trajectories and principles, each with its status (active, stale, falsified): follow the principles and do not retry falsified approaches. Pass 2-4 concise bilingual or synonym keywords in `queries` when notes may use different wording or language; if `nodes` is empty, inspect `vault_hints` (`cases`, `top_entities`, `available_tags`) and pivot with `case_ids` or `entities`. Recalls one project, or several with project_id: 'all', cross_project: true or project_ids: [...].",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
@@ -1525,7 +1587,8 @@ pub fn mcp_tool_definitions() -> Value {
                     "project_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional list of project IDs to recall across multiple projects simultaneously when MCP project scope is 'all'" },
                     "cross_project": { "type": "boolean", "default": false, "description": "Set true to search across all projects in the workspace simultaneously when MCP project scope is 'all'" },
                     "switch_project": { "type": "boolean", "description": "When a specific project_id is provided, whether to also switch the active default project to it (defaults to true; set false for a one-off read without switching)" },
-                    "query": { "type": "string", "description": "Search keywords or topic phrase (FTS5 + substring match)" },
+                    "query": { "type": "string", "description": "Primary search keywords or topic phrase (BM25 + English stemming + CJK substring match; pair with `queries` for bilingual/synonym expansion)" },
+                    "queries": { "type": "array", "items": { "type": "string" }, "description": "Additional search phrases or bilingual/synonym keywords (e.g. ['cold start', 'startup latency', '冷启动', '延迟']) so lexical recall hits notes written in Chinese or English" },
                     "entities": { "type": "array", "items": { "type": "string" }, "description": "Optional @entity names to recall cross-case trajectories, e.g. ['老张', 'W女士']" },
                     "case_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by case IDs" },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by tags, e.g. ['partnership', 'equity']" },
@@ -1533,6 +1596,7 @@ pub fn mcp_tool_definitions() -> Value {
                     "maturity": { "type": "array", "items": { "type": "string", "enum": ["draft", "working", "settled"] }, "description": "Optional filter by author-declared node maturity" },
                     "as_of_time": { "type": "string", "description": "Optional ISO-8601 cognitive time-travel timestamp to restore historical snapshot" },
                     "hop_depth": { "type": "integer", "default": 2, "description": "Number of causal hops to expand" },
+                    "seed_limit": { "type": "integer", "default": 24, "description": "Optional cap on ranked seed nodes before causal hop expansion" },
                     "include_principles": { "type": "boolean", "default": true, "description": "Whether to automatically include matching principles from principles/*.md" }
                 }
             }

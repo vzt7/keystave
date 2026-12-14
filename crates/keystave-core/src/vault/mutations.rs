@@ -619,6 +619,14 @@ impl Vault {
         self.db.recall(req)
     }
 
+    pub fn recall_with_providers(
+        &self,
+        req: &RecallRequest,
+        providers: &[&dyn crate::graph::RecallSeedProvider],
+    ) -> Result<RecallResponse> {
+        self.db.recall_with_providers(req, providers)
+    }
+
     pub fn grounds_of(
         &self,
         branch_id: &str,

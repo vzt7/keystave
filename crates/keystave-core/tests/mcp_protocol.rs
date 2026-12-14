@@ -348,3 +348,58 @@ fn stdio_answers_requests_and_ignores_notifications_and_responses() {
     assert_eq!(lines[1]["id"], "two");
     assert_eq!(lines[1]["result"]["resultType"], "complete");
 }
+
+#[test]
+fn recall_schema_exposes_queries_and_returns_vault_hints_on_zero_hit() {
+    let (_tmp, mut vault) = fresh_vault();
+
+    let listed = rpc(&mut vault, "tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let recall_def = tools
+        .iter()
+        .find(|t| t["name"] == "keystave_recall")
+        .expect("keystave_recall tool");
+    let props = recall_def["inputSchema"]["properties"].as_object().unwrap();
+    assert!(props.contains_key("queries"));
+    assert!(props.contains_key("seed_limit"));
+    assert!(
+        !props.contains_key("external_seeds"),
+        "external_seeds is an internal host/plugin seam and must not be advertised to LLMs"
+    );
+
+    // Zero-hit English query against the Chinese partnership fixture returns compact `vault_hints`
+    let miss = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_recall", "arguments": { "query": "performance bottleneck" } }),
+    );
+    assert_eq!(miss["result"]["isError"], false);
+    let miss_sc = &miss["result"]["structuredContent"];
+    assert_eq!(miss_sc["nodes"].as_array().unwrap().len(), 0);
+    let hints = miss_sc["vault_hints"]
+        .as_object()
+        .expect("vault_hints present");
+    assert_eq!(hints["reason"], "no_matching_nodes");
+    assert!(hints["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["case_id"] == "2025-w-partnership"));
+
+    // Bilingual multi-query hits immediately and omits `vault_hints`
+    let hit = rpc(
+        &mut vault,
+        "tools/call",
+        json!({
+            "name": "keystave_recall",
+            "arguments": {
+                "query": "oral equity promise",
+                "queries": ["合伙", "失约"]
+            }
+        }),
+    );
+    assert_eq!(hit["result"]["isError"], false);
+    let hit_sc = &hit["result"]["structuredContent"];
+    assert!(!hit_sc["nodes"].as_array().unwrap().is_empty());
+    assert!(hit_sc.get("vault_hints").is_none());
+}

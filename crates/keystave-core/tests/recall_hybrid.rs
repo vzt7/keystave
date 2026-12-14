@@ -1,0 +1,637 @@
+use std::fs;
+
+use keystave_core::{
+    BranchWhatIfRequest, CaseMetaPatch, ExternalRecallSeed, KeystaveError, RecallRequest,
+    RecallSeedProvider, Result, UpsertCaseRequest, UpsertNodeInput, Vault, MAIN_BRANCH,
+};
+use tempfile::TempDir;
+
+fn seed_cold_start_vault(tmp: &TempDir) -> Vault {
+    let mut vault = Vault::init_bare(tmp.path()).expect("init bare");
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-cold-start".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("服务端冷启动治理".to_string()),
+                    track: Some("Perf".to_string()),
+                    tags: Some(vec!["perf".to_string(), "cold-start".to_string()]),
+                    status: Some("active".to_string()),
+                    summary: Some(
+                        "排查并缓解 Serverless 首次请求慢与初始化耗时过长问题".to_string(),
+                    ),
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-05 性能排查".to_string()),
+                nodes: vec![
+                    UpsertNodeInput {
+                        id: "f-cold".to_string(),
+                        kind: "fact".to_string(),
+                        event_time: Some("2026-05-10".to_string()),
+                        recorded_at: Some("2026-05-10".to_string()),
+                        entities: vec!["InitPool".to_string()],
+                        content: "冷启动延迟飙升，首包 P99 从 180ms 恶化到 1.4s".to_string(),
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "d-warm".to_string(),
+                        kind: "decision".to_string(),
+                        event_time: Some("2026-05-11".to_string()),
+                        recorded_at: Some("2026-05-11".to_string()),
+                        entities: vec!["InitPool".to_string()],
+                        content: "启用预热池并延迟加载非关键依赖".to_string(),
+                        causes: vec!["#f-cold".to_string()],
+                        ..Default::default()
+                    },
+                    UpsertNodeInput {
+                        id: "o-drop".to_string(),
+                        kind: "outcome".to_string(),
+                        event_time: Some("2026-05-12".to_string()),
+                        recorded_at: Some("2026-05-12".to_string()),
+                        content: "预热后 P99 稳定回到 210ms".to_string(),
+                        causes: vec!["#d-warm".to_string()],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            "test",
+        )
+        .expect("upsert cold-start case");
+
+    vault
+}
+
+#[test]
+fn unspaced_cjk_phrases_and_bilingual_queries_trigger_causal_expansion() {
+    let tmp = TempDir::new().unwrap();
+    let vault = seed_cold_start_vault(&tmp);
+
+    // 1. Unspaced 4-char CJK phrase ("冷启动慢") where "冷启动" and "慢" are separated in content
+    let unspaced = vault
+        .recall(&RecallRequest {
+            query: Some("冷启动慢".to_string()),
+            ..Default::default()
+        })
+        .expect("unspaced CJK recall");
+    let ids: Vec<&str> = unspaced.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert!(ids.contains(&"f-cold"), "expected #f-cold in {ids:?}");
+    assert!(ids.contains(&"d-warm"), "expected 1-hop #d-warm in {ids:?}");
+    assert!(ids.contains(&"o-drop"), "expected 2-hop #o-drop in {ids:?}");
+    assert!(unspaced.vault_hints.is_none());
+
+    // 2. Unspaced 4-char CJK phrase sharing only 2-char overlap ("启动耗时" -> "启动")
+    let bigram = vault
+        .recall(&RecallRequest {
+            query: Some("启动耗时".to_string()),
+            ..Default::default()
+        })
+        .expect("CJK bigram recall");
+    assert!(bigram.nodes.iter().any(|n| n.id == "f-cold"));
+
+    // 3. Bilingual multi-query (`query` in English + `queries` with Chinese synonyms)
+    let bilingual = vault
+        .recall(&RecallRequest {
+            query: Some("startup slow".to_string()),
+            queries: vec![
+                "performance bottleneck".to_string(),
+                "冷启动".to_string(),
+                "延迟".to_string(),
+            ],
+            ..Default::default()
+        })
+        .expect("bilingual multi-query recall");
+    assert_eq!(
+        bilingual.nodes.first().map(|n| n.id.as_str()),
+        Some("f-cold"),
+        "highest-scoring direct match must surface first before truncation"
+    );
+    assert!(bilingual.nodes.iter().any(|n| n.id == "d-warm"));
+    assert!(bilingual.vault_hints.is_none());
+}
+
+#[test]
+fn english_porter_stemming_and_stopword_guard_prevent_noise_explosion() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    let mut noise_nodes = Vec::new();
+    for i in 0..30 {
+        noise_nodes.push(UpsertNodeInput {
+            id: format!("n-noise-{i:02}"),
+            kind: "note".to_string(),
+            event_time: Some("2026-04-01".to_string()),
+            content: format!("The other routine update stayed there for item {i}"),
+            ..Default::default()
+        });
+    }
+    noise_nodes.push(UpsertNodeInput {
+        id: "f-stem".to_string(),
+        kind: "fact".to_string(),
+        event_time: Some("2026-04-02".to_string()),
+        content: "Connection pool bottleneck caused checkpoint stall during startup".to_string(),
+        ..Default::default()
+    });
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-en-stem".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("Database Pool Audit".to_string()),
+                    tags: Some(vec!["database".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes: noise_nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Plural "bottlenecks" matches singular "bottleneck", and stopword "the" must NOT pull in noise nodes.
+    let res = vault
+        .recall(&RecallRequest {
+            query: Some("the bottlenecks".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let ids: Vec<&str> = res.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, vec!["f-stem"]);
+}
+
+#[test]
+fn case_title_and_summary_are_indexed_and_case_ids_tags_scope_queries() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    // Case A only mentions "冷启动" in its title, not inside node content; tagged `perf`
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-perf".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("边缘节点冷启动优化".to_string()),
+                    tags: Some(vec!["perf".to_string()]),
+                    summary: Some("降低首次连接耗时".to_string()),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Plan".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-a1".to_string(),
+                    kind: "fact".to_string(),
+                    content: "开启连接池预热，latency 降半".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Case B mentions "冷启动" & "latency" in node content; tagged `billing`
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "case-billing".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("账单同步".to_string()),
+                    tags: Some(vec!["billing".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Log".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-b1".to_string(),
+                    kind: "fact".to_string(),
+                    content: "冷启动账单任务 latency 偏高".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Searching "冷启动" must hit BOTH Case A (via indexed case_title, even though Case B matched content!) and Case B
+    let both = vault
+        .recall(&RecallRequest {
+            query: Some("冷启动".to_string()),
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let both_ids: Vec<&str> = both.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert!(
+        both_ids.contains(&"f-a1"),
+        "case_title must not be skipped: {both_ids:?}"
+    );
+    assert!(both_ids.contains(&"f-b1"));
+
+    // Scoping with `case_ids` when `query` is non-empty filters seeds strictly to `case-perf`
+    let by_case = vault
+        .recall(&RecallRequest {
+            query: Some("latency".to_string()),
+            case_ids: vec!["case-perf".to_string()],
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        by_case
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-a1"]
+    );
+
+    // Scoping with `tags` when `query` is non-empty filters seeds strictly to matching cases
+    let by_tag = vault
+        .recall(&RecallRequest {
+            query: Some("latency".to_string()),
+            tags: vec!["billing".to_string()],
+            hop_depth: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        by_tag
+            .nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["f-b1"]
+    );
+}
+
+#[test]
+fn zero_hit_recall_returns_bitemporal_safe_vault_hints() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = seed_cold_start_vault(&tmp);
+
+    // Add a future case recorded later (`2026-09-01`)
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-future-case".to_string(),
+                case_meta: Some(CaseMetaPatch {
+                    title: Some("秋季架构重构".to_string()),
+                    tags: Some(vec!["autumn".to_string()]),
+                    ..Default::default()
+                }),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-09".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-future".to_string(),
+                    kind: "fact".to_string(),
+                    event_time: Some("2026-09-01".to_string()),
+                    recorded_at: Some("2026-09-01".to_string()),
+                    entities: vec!["FutureService".to_string()],
+                    content: "九月才记录的新系统".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Pure English miss against Chinese vault -> returns `vault_hints` with cases, entities, and tags
+    let miss = vault
+        .recall(&RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(miss.nodes.is_empty());
+    let hints = miss
+        .vault_hints
+        .expect("zero-hit query should return vault_hints");
+    assert_eq!(hints.reason, "no_matching_nodes");
+    assert!(hints.cases.iter().any(|c| c.case_id == "2026-cold-start"));
+    assert!(hints
+        .top_entities
+        .iter()
+        .any(|e| e.entity_name == "InitPool"));
+    assert!(hints.available_tags.contains(&"cold-start".to_string()));
+
+    // Historical `as_of_time` miss must NOT leak future case or future entity into `vault_hints`!
+    let past_miss = vault
+        .recall(&RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            as_of_time: Some("2026-06-01".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    let past_hints = past_miss
+        .vault_hints
+        .expect("past zero-hit returns vault_hints");
+    assert_eq!(past_hints.reason, "no_matching_nodes_at_as_of_time");
+    assert!(past_hints
+        .cases
+        .iter()
+        .any(|c| c.case_id == "2026-cold-start"));
+    assert!(
+        !past_hints
+            .cases
+            .iter()
+            .any(|c| c.case_id == "2026-future-case"),
+        "future case must not leak into historical vault_hints"
+    );
+    assert!(
+        !past_hints
+            .top_entities
+            .iter()
+            .any(|e| e.entity_name == "FutureService"),
+        "future entity must not leak into historical vault_hints"
+    );
+}
+
+#[test]
+fn seed_limit_caps_noisy_query_results_and_ranks_best_match_first() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init_bare(tmp.path()).unwrap();
+
+    let mut nodes = Vec::new();
+    for i in 0..35 {
+        nodes.push(UpsertNodeInput {
+            id: format!("n-{i:02}"),
+            kind: "note".to_string(),
+            content: if i == 27 {
+                "cache eviction latency spike during cold start".to_string()
+            } else {
+                format!("generic cache record #{i}")
+            },
+            ..Default::default()
+        });
+    }
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-cache".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("Notes".to_string()),
+                nodes,
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    let res = vault
+        .recall(&RecallRequest {
+            query: Some("cache eviction latency".to_string()),
+            hop_depth: 0,
+            seed_limit: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(res.nodes.len(), 5);
+    assert_eq!(res.nodes[0].id, "n-27");
+}
+
+struct MockSemanticProvider {
+    id: &'static str,
+    seeds: Vec<ExternalRecallSeed>,
+}
+
+impl RecallSeedProvider for MockSemanticProvider {
+    fn provider_id(&self) -> &str {
+        self.id
+    }
+
+    fn find_seeds(
+        &self,
+        _req: &RecallRequest,
+        _branch_id: &str,
+    ) -> Result<Vec<ExternalRecallSeed>> {
+        Ok(self.seeds.clone())
+    }
+}
+
+struct FailingSemanticProvider;
+
+impl RecallSeedProvider for FailingSemanticProvider {
+    fn provider_id(&self) -> &str {
+        "ext.broken-cloud-vector"
+    }
+
+    fn find_seeds(
+        &self,
+        _req: &RecallRequest,
+        _branch_id: &str,
+    ) -> Result<Vec<ExternalRecallSeed>> {
+        Err(KeystaveError::InvalidInput("upstream 503".to_string()))
+    }
+}
+
+#[test]
+fn route3_seed_provider_seam_fuses_seeds_enforces_bitemporal_prefilter_and_caps_hops() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = seed_cold_start_vault(&tmp);
+
+    // Add a future node recorded after our historical cutoff
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "2026-cold-start".to_string(),
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some("2026-11 后续".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "f-future-cold".to_string(),
+                    kind: "fact".to_string(),
+                    event_time: Some("2026-11-01".to_string()),
+                    recorded_at: Some("2026-11-01".to_string()),
+                    content: "十一月才记录的新冷启动指标".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+    // Pure English query misses lexically, while the semantic provider bridges to `#f-cold` and `#f-future-cold`.
+    let provider = MockSemanticProvider {
+        id: "ext.cloud-vector",
+        seeds: vec![
+            ExternalRecallSeed {
+                node_id: "#f-future-cold".to_string(),
+                score: 0.99,
+                provider: "ext.cloud-vector".to_string(),
+                max_hops: None,
+            },
+            ExternalRecallSeed {
+                node_id: "#f-cold".to_string(),
+                score: 0.91,
+                provider: "ext.cloud-vector".to_string(),
+                max_hops: None, // semantic-only default hop cap = 1 (instead of full 2)
+            },
+        ],
+    };
+    let failing = FailingSemanticProvider;
+
+    let res = vault
+        .recall_with_providers(
+            &RecallRequest {
+                query: Some("performance bottleneck".to_string()),
+                as_of_time: Some("2026-06-01".to_string()),
+                hop_depth: 2,
+                ..Default::default()
+            },
+            &[&failing, &provider],
+        )
+        .expect("failing provider must fail open");
+
+    let ids: Vec<&str> = res.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert!(
+        !ids.contains(&"f-future-cold"),
+        "bi-temporal pre-filter must exclude future semantic seed: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"f-cold"),
+        "semantic seed #f-cold must be recalled: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"d-warm"),
+        "1-hop neighbor #d-warm must be recalled: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&"o-drop"),
+        "semantic-only seed defaults to 1-hop expansion to limit noise: {ids:?}"
+    );
+
+    // Inline `external_seeds` with explicit `max_hops: Some(2)` expands full 2 hops to `#o-drop`.
+    let deep = vault
+        .recall(&RecallRequest {
+            query: Some("performance bottleneck".to_string()),
+            as_of_time: Some("2026-06-01".to_string()),
+            hop_depth: 2,
+            external_seeds: vec![ExternalRecallSeed {
+                node_id: "f-cold".to_string(),
+                score: 0.95,
+                provider: "ext.ollama".to_string(),
+                max_hops: Some(2),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let deep_ids: Vec<&str> = deep.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert!(
+        deep_ids.contains(&"o-drop"),
+        "explicit max_hops=2 reaches #o-drop: {deep_ids:?}"
+    );
+}
+
+#[test]
+fn legacy_fts_schema_upgrades_in_place_and_what_if_branch_keeps_baseline_fts() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = seed_cold_start_vault(&tmp);
+
+    // Create a what-if branch and verify baseline nodes remain searchable on that branch
+    vault
+        .branch_what_if(&BranchWhatIfRequest {
+            branch_id: "what-if/prewarm-alt".to_string(),
+            parent_branch_id: MAIN_BRANCH.to_string(),
+            pivot_node_id: "#f-cold".to_string(),
+            case_id: "2026-cold-start".to_string(),
+            title: "改用常驻容器".to_string(),
+            hypothesis: "消除冷启动".to_string(),
+            nodes: vec![UpsertNodeInput {
+                id: "w-keep-warm".to_string(),
+                kind: "decision".to_string(),
+                content: "Switch workers to persistent containers to eliminate bottlenecks"
+                    .to_string(),
+                causes: vec!["#f-cold".to_string()],
+                ..Default::default()
+            }],
+        })
+        .unwrap();
+
+    let wi_res = vault
+        .recall(&RecallRequest {
+            branch_id: "what-if/prewarm-alt".to_string(),
+            query: Some("冷启动慢".to_string()),
+            queries: vec!["bottleneck".to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+    let wi_ids: Vec<&str> = wi_res.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert!(
+        wi_ids.contains(&"f-cold"),
+        "what-if branch must search copied baseline FTS: {wi_ids:?}"
+    );
+    assert!(
+        wi_ids.contains(&"w-keep-warm"),
+        "what-if branch must stem English sandbox step: {wi_ids:?}"
+    );
+
+    // Now simulate a pre-upgrade `user_version = 1` SQLite DB missing `case_title` & `nodes_fts_words`,
+    // while keeping an existing `mutation_log` row, and verify in-place upgrade preserves it.
+    let sqlite_path = tmp.path().join(".keystave/graph.sqlite");
+    vault
+        .db()
+        .record_mutation(
+            "mut-keep-fts-upgrade",
+            "2026-cold-start",
+            "cases/2026-cold-start.md",
+            "test",
+            "Keep me across FTS upgrade",
+            "",
+            "hash123",
+        )
+        .unwrap();
+    drop(vault);
+
+    {
+        let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+        conn.execute_batch(
+            r#"
+            DROP TABLE nodes_fts;
+            DROP TABLE nodes_fts_words;
+            CREATE VIRTUAL TABLE nodes_fts USING fts5(
+                node_id UNINDEXED,
+                branch_id UNINDEXED,
+                case_id,
+                kind,
+                class,
+                entities,
+                tags,
+                content,
+                tokenize = 'trigram'
+            );
+            "#,
+        )
+        .unwrap();
+    }
+
+    let reopened = Vault::open(tmp.path()).expect("in-place FTS upgrade succeeds");
+    let preserved: String = reopened
+        .db()
+        .connection()
+        .query_row(
+            "SELECT summary FROM mutation_log WHERE mutation_id = 'mut-keep-fts-upgrade'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("mutation_log preserved across in-place FTS upgrade");
+    assert_eq!(preserved, "Keep me across FTS upgrade");
+    assert!(fs::metadata(&sqlite_path).is_ok());
+
+    let after = reopened
+        .recall(&RecallRequest {
+            query: Some("治理".to_string()), // appears in case_title "服务端冷启动治理"
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        after.nodes.iter().any(|n| n.id == "f-cold"),
+        "upgraded FTS must immediately index case_title"
+    );
+}

@@ -286,16 +286,21 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   });
   expect(urlInput.value).toBe("https://api.openai.com/v1");
 
-  // Round-4 P2-1: empty-port authorities (`http://127.0.0.1:` / `http://[::1]:/v1`) match Rust
-  // validation and are rejected on blur without persisting.
-  for (const badPortUrl of ["http://127.0.0.1:", "http://[::1]:/v1"]) {
+  // Round-4 P2-1 & Round-5 P1-3: empty-port authorities and non-strict scheme slashes
+  // (`https:host`, `http:///host`) match Rust validation and are rejected on blur without persisting.
+  for (const badUrl of [
+    "http://127.0.0.1:",
+    "http://[::1]:/v1",
+    "https:api.openai.com/v1",
+    "http:///127.0.0.1:11434",
+  ]) {
     await act(async () => {
-      fireEvent.change(urlInput, { target: { value: badPortUrl } });
+      fireEvent.change(urlInput, { target: { value: badUrl } });
       fireEvent.blur(urlInput);
       renderSettingsPluginsManager();
     });
     expect(settingsMap.get("baseUrl")).toBe("https://api.openai.com/v1");
-    expect(urlInput.value).toBe(badPortUrl);
+    expect(urlInput.value).toBe(badUrl);
   }
   await act(async () => {
     fireEvent.keyDown(urlInput, { key: "Escape" });

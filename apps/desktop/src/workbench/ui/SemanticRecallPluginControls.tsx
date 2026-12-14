@@ -26,6 +26,7 @@ export interface SemanticRecallPluginControlsProps {
 function isLoopbackUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
     return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
   } catch {
@@ -262,10 +263,10 @@ export function SemanticRecallPluginControls({
 
   const handleSync = async (forceRebuild: boolean) => {
     if (onBeforeAction?.() === false) return;
-    const syncSeq = ++statusReqSeqRef.current;
     setSyncing(true);
     try {
       await wb.pluginHost?.flushPersistence?.();
+      const syncSeq = ++statusReqSeqRef.current;
       const cur = readCurrentSemanticSettings();
       const res = await callIpcResult("semantic_recall_sync", {
         force_rebuild: forceRebuild,
@@ -278,6 +279,8 @@ export function SemanticRecallPluginControls({
       } else {
         if (syncSeq === statusReqSeqRef.current && res.result && typeof res.result === "object") {
           setStatus(res.result as SemanticRecallStatusResult);
+        } else {
+          void refreshStatus();
         }
         await recoverIfCircuitBroken();
         showToast(

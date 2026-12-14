@@ -26,6 +26,7 @@ function isValidSemanticBaseUrlDraft(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
   if (/[\u0000-\u001f\u007f\s?#\\@]/.test(trimmed)) return false;
+  if (!/^https?:\/\/[^/]/i.test(trimmed)) return false;
   if (/^https?:\/\/(?:\[[^\]]+\]|[^/:]+):(?:\/|$)/i.test(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);

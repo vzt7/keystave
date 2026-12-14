@@ -166,7 +166,7 @@ pub fn is_untrusted_project_ks_home(ks_home: &Path, project_root: Option<&Path>)
     project_root.is_some_and(|root| {
         let canon_root = canonical_or_logical_path(root);
         let canon_proj = canonical_or_logical_path(&root.join(".keystave"));
-        canon_home == canon_proj || canon_home.starts_with(&canon_root)
+        canon_home.starts_with(&canon_proj) || canon_home.starts_with(&canon_root)
     })
 }
 
@@ -666,7 +666,12 @@ pub fn parse_http_url_origin(url: &str) -> Option<(String, String, u16)> {
         }
         None => (authority, default_port),
     };
-    if host.is_empty() || host.contains(':') {
+    if host.is_empty()
+        || host.contains(':')
+        || host
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | '"' | '^' | '`' | '{' | '|' | '}' | '%'))
+    {
         return None;
     }
     Some((scheme.to_string(), host.to_ascii_lowercase(), port))
@@ -2435,12 +2440,15 @@ pub fn search_semantic_seeds_detailed(
         .filter(|doc| {
             !existing_meta
                 .get(&(doc.node_id.clone(), doc.branch_id.clone()))
-                .is_some_and(|m| m.model_key == model_key && m.text_hash == doc.text_hash)
+                .is_some_and(|m| {
+                    m.model_key == model_key && m.text_hash == doc.text_hash && m.dims > 0
+                })
         })
         .collect();
 
     let existing_eligible_for_model = existing_meta.iter().any(|((nid, bid), m)| {
         m.model_key == model_key
+            && m.dims > 0
             && (bid == effective_branch || bid == MAIN_BRANCH)
             && eligible_node_ids.contains(nid)
             && snap.active_branch_hashes.get(nid) == Some(&m.text_hash)
@@ -2955,7 +2963,7 @@ pub fn prefetch_mcp_recall_seeds(
             Ok((seeds, needs_bg, needs_force)) => {
                 precomputed.insert(&root, seeds);
                 if needs_bg {
-                    needs_bg_roots.push((root, needs_force));
+                    needs_bg_roots.push((canonical_or_logical_path(&root), needs_force));
                 }
             }
             Err(_) => {

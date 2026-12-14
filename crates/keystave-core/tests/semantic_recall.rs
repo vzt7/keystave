@@ -1491,11 +1491,21 @@ fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
         !is_untrusted_project_ks_home(&legitimate_global, Some(&untrusted_proj)),
         "global ~/.keystave with modes/ library must stay trusted"
     );
-    // Round-4 P2-1: `parse_http_url_origin` rejects whitespace/control chars in authority and empty ports
+    // Round-4 P2-1 & Round-5 P3-1/P3-3: forbidden authority/host chars, empty ports, and nested `.keystave` subdir
+    assert!(
+        is_untrusted_project_ks_home(
+            &untrusted_proj.join(".keystave").join("sub"),
+            Some(&untrusted_proj)
+        ),
+        "subdirectory inside project `.keystave/` must be rejected"
+    );
     assert!(parse_http_url_origin("https://a b/v1").is_none());
     assert!(parse_http_url_origin("https://a\tb/v1").is_none());
     assert!(parse_http_url_origin("http://127.0.0.1:").is_none());
     assert!(parse_http_url_origin("http://[::1]:/v1").is_none());
+    assert!(parse_http_url_origin("https://a^b.example/v1").is_none());
+    assert!(parse_http_url_origin("https://a<b.example/v1").is_none());
+    assert!(parse_http_url_origin("https://a%20b.example/v1").is_none());
     // Layer 1 guard: `dispatch_tool_call` on a `/tmp` vault never reads `<vault>/.keystave/plugins.json`
     let _ = dispatch_tool_call(
         &mut untrusted_vault,

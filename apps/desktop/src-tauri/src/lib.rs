@@ -125,19 +125,25 @@ impl Drop for SemanticIndexerState {
 }
 
 impl SemanticIndexerState {
+    fn canonical_project_path(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
     fn status_for(&self, project_root: Option<&Path>) -> (bool, Option<String>) {
+        let canon = project_root.map(Self::canonical_project_path);
+        let target = canon.as_deref();
         let guard = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let active_match = guard.in_progress && guard.active_project.as_deref() == project_root;
-        let pending_match = project_root.is_some()
+        let active_match = guard.in_progress && guard.active_project.as_deref() == target;
+        let pending_match = target.is_some()
             && guard
                 .pending_jobs
                 .iter()
-                .any(|j| Some(j.project_root.as_path()) == project_root);
+                .any(|j| Some(j.project_root.as_path()) == target);
         let in_progress = active_match || pending_match;
-        let last_error = if guard.last_error_project.as_deref() == project_root {
+        let last_error = if guard.last_error_project.as_deref() == target {
             guard.last_error.clone()
         } else {
             None
@@ -146,28 +152,32 @@ impl SemanticIndexerState {
     }
 
     fn clear_error_for(&self, project_root: Option<&Path>) {
+        let canon = project_root.map(Self::canonical_project_path);
+        let target = canon.as_deref();
         let mut guard = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if project_root.is_none() || guard.last_error_project.as_deref() == project_root {
+        if target.is_none() || guard.last_error_project.as_deref() == target {
             guard.last_error = None;
         }
     }
 
     fn cancel_if_different_project(&self, next_root: Option<&Path>) {
+        let canon = next_root.map(Self::canonical_project_path);
+        let target = canon.as_deref();
         let mut guard = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.active_project.as_deref() != next_root {
+        if guard.active_project.as_deref() != target {
             if let Some(ref cancel) = guard.active_cancel {
                 cancel.store(true, Ordering::Relaxed);
             }
         }
         guard
             .pending_jobs
-            .retain(|j| Some(j.project_root.as_path()) == next_root);
+            .retain(|j| Some(j.project_root.as_path()) == target);
     }
 
     fn cancel_all(&self) {
@@ -188,37 +198,38 @@ impl SemanticIndexerState {
         override_cfg: Option<&SemanticConfigOverride>,
         force_rebuild: bool,
     ) -> Result<keystave_core::SemanticSyncStats> {
+        let canon = Self::canonical_project_path(project_root);
         {
             let mut guard = self
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if guard.active_project.as_deref() == Some(project_root) {
+            if guard.active_project.as_deref() == Some(canon.as_path()) {
                 if let Some(ref cancel) = guard.active_cancel {
                     cancel.store(true, Ordering::Relaxed);
                 }
             }
             guard
                 .pending_jobs
-                .retain(|j| j.project_root.as_path() != project_root);
+                .retain(|j| j.project_root.as_path() != canon.as_path());
         }
         let _io = self
             .sync_io_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let res = sync_project_vectors(project_root, home_dir, override_cfg, force_rebuild, None);
+        let res = sync_project_vectors(&canon, home_dir, override_cfg, force_rebuild, None);
         let mut guard = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match &res {
             Ok(_) => {
-                if guard.last_error_project.as_deref() == Some(project_root) {
+                if guard.last_error_project.as_deref() == Some(canon.as_path()) {
                     guard.last_error = None;
                 }
             }
             Err(err) => {
-                guard.last_error_project = Some(project_root.to_path_buf());
+                guard.last_error_project = Some(canon);
                 guard.last_error = Some(err.to_string());
             }
         }
@@ -240,6 +251,7 @@ impl SemanticIndexerState {
         force_rebuild: bool,
         preempt: bool,
     ) {
+        let project_root = Self::canonical_project_path(&project_root);
         let mut guard = self
             .inner
             .lock()
@@ -257,7 +269,12 @@ impl SemanticIndexerState {
                 if let Some(ref cancel) = guard.active_cancel {
                     cancel.store(true, Ordering::Relaxed);
                 }
-            } else if same_active && !force_rebuild && override_cfg.is_none() {
+            } else if same_active && override_cfg.is_none() {
+                if force_rebuild && guard.active_force_rebuild {
+                    // A full rebuild for this project with current config is already running;
+                    // avoid queueing duplicate back-to-back full rebuilds (Round-5 P2-1).
+                    return;
+                }
                 // Keep the already-running sync/rebuild alive; queue a trailing incremental pass
                 // only if not already queued, preserving any queued `force_rebuild`.
                 if guard
@@ -335,15 +352,41 @@ impl SemanticIndexerState {
                     state: Arc::clone(&state),
                     armed: true,
                 };
+                let mut prev_outcome: Option<(
+                    PathBuf,
+                    bool,
+                    std::result::Result<
+                        keystave_core::SemanticSyncStats,
+                        keystave_core::KeystaveError,
+                    >,
+                )> = None;
                 loop {
                     let (job, cancel) = {
                         let mut g = state
                             .inner
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if let Some((prev_root, was_cancelled, prev_res)) = prev_outcome.take() {
+                            if !was_cancelled {
+                                match prev_res {
+                                    Ok(_) => {
+                                        if g.last_error_project.as_deref()
+                                            == Some(prev_root.as_path())
+                                        {
+                                            g.last_error = None;
+                                        }
+                                    }
+                                    Err(err) => {
+                                        g.last_error_project = Some(prev_root);
+                                        g.last_error = Some(err.to_string());
+                                    }
+                                }
+                            }
+                        }
                         let Some(next) = g.pending_jobs.pop_front() else {
                             // Clear worker state atomically under the SAME mutex hold that
-                            // observed an empty queue (prevents P1-1 lost wakeup).
+                            // recorded `prev_outcome` and observed an empty queue (prevents both
+                            // lost wakeup and the Round-5 P2-2 double-lock transition gap).
                             g.worker_running = false;
                             g.in_progress = false;
                             g.active_cancel = None;
@@ -374,25 +417,7 @@ impl SemanticIndexerState {
                         )
                     };
                     let was_cancelled = cancel.load(Ordering::Relaxed);
-                    let mut g = state
-                        .inner
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if !was_cancelled {
-                        match res {
-                            Ok(_) => {
-                                if g.last_error_project.as_deref()
-                                    == Some(job.project_root.as_path())
-                                {
-                                    g.last_error = None;
-                                }
-                            }
-                            Err(err) => {
-                                g.last_error_project = Some(job.project_root.clone());
-                                g.last_error = Some(err.to_string());
-                            }
-                        }
-                    }
+                    prev_outcome = Some((job.project_root, was_cancelled, res));
                 }
             });
         if spawned.is_err() {
@@ -4245,16 +4270,19 @@ kinds:
     fn semantic_indexer_preserves_active_rebuild_and_drains_multi_project_queue() {
         let tmp = TempDir::new().expect("tempdir");
         let ks_home = tmp.path().join("ks-home");
-        let proj_a = tmp.path().join("proj-a");
-        let proj_b = tmp.path().join("proj-b");
+        let proj_a_raw = tmp.path().join("proj-a");
+        let proj_b_raw = tmp.path().join("proj-b");
         std::fs::create_dir_all(&ks_home).unwrap();
-        std::fs::create_dir_all(&proj_a).unwrap();
-        std::fs::create_dir_all(&proj_b).unwrap();
+        std::fs::create_dir_all(&proj_a_raw).unwrap();
+        std::fs::create_dir_all(&proj_b_raw).unwrap();
+        let proj_a = SemanticIndexerState::canonical_project_path(&proj_a_raw);
+        let proj_b = SemanticIndexerState::canonical_project_path(&proj_b_raw);
 
         let indexer = Arc::new(SemanticIndexerState::default());
         // Simulate an active `force_rebuild` on `proj_a` and verify routine auto-sync (P1-5)
-        // does NOT set its cancel flag or downgrade it, while secondary cross-project scheduling
-        // (P2-1) queues `proj_b` without cancelling `proj_a`.
+        // does NOT set its cancel flag or downgrade it, preempting duplicate `force_rebuild=true`
+        // does NOT queue back-to-back rebuilds (Round-5 P2-1), while secondary cross-project
+        // scheduling queues `proj_b` without cancelling `proj_a`.
         let fake_cancel = Arc::new(AtomicBool::new(false));
         {
             let mut g = indexer.inner.lock().unwrap();
@@ -4264,12 +4292,25 @@ kinds:
             g.active_force_rebuild = true;
             g.active_cancel = Some(Arc::clone(&fake_cancel));
         }
-        indexer.schedule(proj_a.clone(), ks_home.clone(), None, false, true);
+        // Round-5 P2-1: duplicate preempting `force_rebuild=true` while rebuild is active is a no-op
+        indexer.schedule(proj_a_raw.clone(), ks_home.clone(), None, true, true);
+        assert!(
+            !fake_cancel.load(Ordering::Relaxed),
+            "duplicate force_rebuild while rebuild is active must not cancel active rebuild"
+        );
+        assert!(
+            indexer.inner.lock().unwrap().pending_jobs.is_empty(),
+            "duplicate force_rebuild while rebuild is active must not enqueue back-to-back rebuild"
+        );
+        // Round-5 P2-3: raw un-canonicalized path matches canonicalized active project in `status_for`
+        assert!(indexer.status_for(Some(&proj_a_raw)).0);
+
+        indexer.schedule(proj_a_raw.clone(), ks_home.clone(), None, false, true);
         assert!(
             !fake_cancel.load(Ordering::Relaxed),
             "routine incremental auto-sync must not cancel an active same-project rebuild"
         );
-        indexer.schedule(proj_b.clone(), ks_home.clone(), None, false, false);
+        indexer.schedule(proj_b_raw.clone(), ks_home.clone(), None, false, false);
         assert!(
             !fake_cancel.load(Ordering::Relaxed),
             "secondary cross-project sync must not cancel the active project's sync"
@@ -4284,7 +4325,7 @@ kinds:
         // Round-4 P2-2: non-preempting `force_rebuild = true` upgrades an already-queued
         // incremental job in place without cancelling `proj_a`, and enqueues a trailing rebuild
         // when an incremental sync is active on the same project.
-        indexer.schedule(proj_b.clone(), ks_home.clone(), None, true, false);
+        indexer.schedule(proj_b_raw.clone(), ks_home.clone(), None, true, false);
         assert!(
             !fake_cancel.load(Ordering::Relaxed),
             "upgrading queued secondary job to force_rebuild must not cancel active job"
@@ -4308,7 +4349,7 @@ kinds:
             g.active_force_rebuild = false;
             g.pending_jobs.retain(|j| j.project_root != proj_a);
         }
-        indexer.schedule(proj_a.clone(), ks_home.clone(), None, true, false);
+        indexer.schedule(proj_a_raw.clone(), ks_home.clone(), None, true, false);
         assert!(
             !fake_cancel.load(Ordering::Relaxed),
             "non-preempting trailing force_rebuild must not cancel active incremental sync"

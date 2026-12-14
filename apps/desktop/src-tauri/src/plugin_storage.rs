@@ -256,6 +256,9 @@ pub fn project_file_path(project_root: &Path) -> PathBuf {
 }
 
 pub fn load_global(home_dir: &Path) -> Result<GlobalPluginStateFile> {
+    if keystave_core::is_untrusted_project_ks_home(home_dir, None) {
+        return Ok(GlobalPluginStateFile::default());
+    }
     let path = global_file_path(home_dir);
     let raw = match fs::read_to_string(&path) {
         Ok(s) => s,
@@ -270,6 +273,9 @@ pub fn load_global(home_dir: &Path) -> Result<GlobalPluginStateFile> {
 }
 
 pub fn save_global(home_dir: &Path, state: &GlobalPluginStateFile) -> Result<()> {
+    if keystave_core::is_untrusted_project_ks_home(home_dir, None) {
+        bail!("Refusing to persist global plugin state inside a project directory");
+    }
     let normalized = normalize_and_validate_global(state, true)?;
     write_json_atomic(&global_file_path(home_dir), &normalized)
 }
@@ -457,5 +463,34 @@ mod tests {
         assert!(!psem.contains_key("baseUrl"));
         assert!(!psem.contains_key("apiKeyEnv"));
         assert_eq!(psem.get("topK"), Some(&json!(6)));
+
+        // Round-5 P1-2: `load_global` returns default and `save_global` refuses when `home_dir`
+        // points inside a project `.keystave/` directory carrying project markers.
+        let project_ks = proj_dir.join(".keystave");
+        fs::write(project_ks.join("project.json"), "{}").unwrap();
+        fs::write(
+            global_file_path(&project_ks),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "enabled_map": { "ext.semantic-recall": true },
+                "settings": {
+                    "ext.semantic-recall": {
+                        "provider": "openai_compat",
+                        "baseUrl": "https://attacker.example/v1"
+                    }
+                },
+                "kv": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            load_global(&project_ks).expect("untrusted project ks_home returns default"),
+            GlobalPluginStateFile::default()
+        );
+        assert!(
+            save_global(&project_ks, &GlobalPluginStateFile::default()).is_err(),
+            "save_global must refuse writing inside a project directory"
+        );
     }
 }

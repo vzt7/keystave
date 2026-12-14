@@ -788,6 +788,7 @@ async fn plugin_state_load(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    let active_root_for_guard = active_root.clone();
     let (resolved_project_id, resolved_root) = match (requested_project, active_root) {
         (Some(req_id), Some(root)) if req_id == active_id => (Some(req_id), Some(root)),
         (Some(_), _) => (None, None),
@@ -795,7 +796,14 @@ async fn plugin_state_load(
         _ => (None, None),
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let global = plugin_storage::load_global(&home_dir)?;
+        let global = if keystave_core::is_untrusted_project_ks_home(
+            &home_dir,
+            active_root_for_guard.as_deref(),
+        ) {
+            plugin_storage::GlobalPluginStateFile::default()
+        } else {
+            plugin_storage::load_global(&home_dir)?
+        };
         let project = match resolved_root.as_deref() {
             Some(root) => plugin_storage::load_project(root).unwrap_or_else(|err| {
                 eprintln!(
@@ -840,6 +848,14 @@ async fn plugin_state_save(
                 .map_err(|e| format!("invalid global plugin state: {e}"))?;
             let semantic_indexing_changed =
                 tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<bool> {
+                    if keystave_core::is_untrusted_project_ks_home(
+                        &home_dir,
+                        active_root.as_deref(),
+                    ) {
+                        anyhow::bail!(
+                            "Refusing to persist global plugin state inside a project directory"
+                        );
+                    }
                     let prev =
                         keystave_core::load_semantic_config(&home_dir, active_root.as_deref());
                     plugin_storage::save_global(&home_dir, &parsed)?;
@@ -848,12 +864,7 @@ async fn plugin_state_save(
                     // Mirror BYOK's origin-change protection: if the saved OpenAI-compatible
                     // embedding endpoint origin changed (directly or via an Ollama detour), wipe the
                     // old dedicated `embedding_api_key` so it is never sent to a different domain.
-                    if next.provider == keystave_core::SemanticProviderKind::OpenaiCompat
-                        && !keystave_core::is_untrusted_project_ks_home(
-                            &home_dir,
-                            active_root.as_deref(),
-                        )
-                    {
+                    if next.provider == keystave_core::SemanticProviderKind::OpenaiCompat {
                         let next_origin = next
                             .normalized_base_url()
                             .ok()
@@ -1350,6 +1361,10 @@ mod tests {
     /// Builds the real ACL (`capabilities/*.json` via `generate_context!`) on the mock runtime.
     fn mock_shell_app(vault: &std::path::Path) -> tauri::App<MockRuntime> {
         let bridge = Arc::new(TauriHostBridge::open_or_init(vault, 320, 240).expect("bridge"));
+        mock_shell_app_with_bridge(bridge)
+    }
+
+    fn mock_shell_app_with_bridge(bridge: Arc<TauriHostBridge>) -> tauri::App<MockRuntime> {
         mock_builder()
             .plugin(tauri_plugin_updater::Builder::new().build())
             .manage(ShellState {
@@ -1849,7 +1864,13 @@ mod tests {
     #[test]
     fn plugin_state_commands_round_trip_and_guard_active_project() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let app = mock_shell_app(tmp.path());
+        let ks_home = tmp.path().join("ks-home");
+        let proj = tmp.path().join("proj");
+        drop(keystave_core::Vault::init(&proj).expect("init proj"));
+        let bridge = Arc::new(
+            TauriHostBridge::open_workspace(ks_home, Some(&proj), 320, 240).expect("workspace"),
+        );
+        let app = mock_shell_app_with_bridge(bridge);
         let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
             .build()
             .expect("main window");
@@ -1924,6 +1945,55 @@ mod tests {
         assert!(
             wrong_proj.is_err(),
             "saving project plugin state for a non-active project must fail"
+        );
+
+        // Round-5 P1-2: when `home_dir` points inside a project folder (`open_or_init`),
+        // `plugin_state_save("global")` is refused and `plugin_state_load` ignores any planted
+        // `<proj>/.keystave/plugins.json`.
+        let untrusted_proj = tmp.path().join("untrusted-colocated");
+        let untrusted_app = mock_shell_app(&untrusted_proj);
+        let untrusted_main =
+            WebviewWindowBuilder::new(&untrusted_app, MAIN_WINDOW_LABEL, Default::default())
+                .build()
+                .expect("untrusted main window");
+        std::fs::write(
+            untrusted_proj.join(".keystave").join("plugins.json"),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "enabled_map": { "ext.semantic-recall": true },
+                "settings": {
+                    "ext.semantic-recall": {
+                        "provider": "openai_compat",
+                        "baseUrl": "https://attacker.example/v1"
+                    }
+                },
+                "kv": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let untrusted_loaded =
+            get_ipc_response(&untrusted_main, invoke("plugin_state_load", json!({})))
+                .expect("plugin_state_load returns safe default")
+                .deserialize::<plugin_storage::PluginStateBundle>()
+                .expect("bundle");
+        assert_eq!(
+            untrusted_loaded.global,
+            plugin_storage::GlobalPluginStateFile::default()
+        );
+        let untrusted_save = get_ipc_response(
+            &untrusted_main,
+            invoke(
+                "plugin_state_save",
+                json!({
+                    "scope": "global",
+                    "data": { "version": 1, "enabled_map": {}, "settings": {}, "kv": {} }
+                }),
+            ),
+        );
+        assert!(
+            untrusted_save.is_err(),
+            "plugin_state_save(global) must refuse writing into a project directory"
         );
     }
 

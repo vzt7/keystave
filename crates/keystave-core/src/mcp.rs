@@ -1039,18 +1039,29 @@ pub struct RegisteredProjectEntry {
     pub description: String,
 }
 
+fn resolve_keystave_home_dir_from_env(
+    keystave_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    userprofile: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(custom) = keystave_home.filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(custom));
+    }
+    let home_dir = home
+        .filter(|v| !v.is_empty())
+        .or_else(|| userprofile.filter(|v| !v.is_empty()))?;
+    Some(PathBuf::from(home_dir).join(".keystave"))
+}
+
 /// Resolves the global Keystave configuration directory (`$KEYSTAVE_HOME` when set, else
 /// `~/.keystave`). Holds app-wide config (`config.toml`, `tray-config.json`, `projects.json`,
 /// `themes/*.yml`) and zero project data.
 pub fn resolve_keystave_home_dir() -> Option<PathBuf> {
-    if let Some(custom) = std::env::var_os("KEYSTAVE_HOME") {
-        let p = PathBuf::from(custom);
-        if !p.as_os_str().is_empty() {
-            return Some(p);
-        }
-    }
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(PathBuf::from(home).join(".keystave"))
+    resolve_keystave_home_dir_from_env(
+        std::env::var_os("KEYSTAVE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("USERPROFILE").as_deref(),
+    )
 }
 
 pub fn is_ephemeral_temp_path(path: &Path) -> bool {
@@ -2584,6 +2595,42 @@ mod workspace_resolution_tests {
                 && cjk_summary.project_id.len() == "proj-".len() + 6,
             "pure CJK directory name should generate proj-<6hex>, got {}",
             cjk_summary.project_id
+        );
+    }
+
+    #[test]
+    fn resolve_keystave_home_dir_ignores_empty_env_vars_and_never_falls_back_to_cwd() {
+        use std::ffi::OsStr;
+        // Round-5 P1-1: empty `HOME=""` must NOT produce relative `PathBuf::from(".keystave")`
+        assert_eq!(
+            resolve_keystave_home_dir_from_env(None, Some(OsStr::new("")), None),
+            None
+        );
+        assert_eq!(
+            resolve_keystave_home_dir_from_env(
+                Some(OsStr::new("")),
+                Some(OsStr::new("")),
+                Some(OsStr::new("")),
+            ),
+            None
+        );
+        // Empty `HOME=""` falls through to non-empty `USERPROFILE` (Windows/MSYS2)
+        assert_eq!(
+            resolve_keystave_home_dir_from_env(
+                None,
+                Some(OsStr::new("")),
+                Some(OsStr::new("/Users/bob")),
+            ),
+            Some(PathBuf::from("/Users/bob/.keystave"))
+        );
+        // Explicit non-empty `KEYSTAVE_HOME` wins over `HOME`
+        assert_eq!(
+            resolve_keystave_home_dir_from_env(
+                Some(OsStr::new("/custom/ks")),
+                Some(OsStr::new("/Users/bob")),
+                None,
+            ),
+            Some(PathBuf::from("/custom/ks"))
         );
     }
 }

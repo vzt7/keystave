@@ -1,6 +1,13 @@
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { resolveLocalizedText } from "../../pluginSystem.ts";
+import {
+  SEMANTIC_DEFAULT_OLLAMA_MODEL,
+  SEMANTIC_DEFAULT_OLLAMA_URL,
+  SEMANTIC_DEFAULT_OPENAI_MODEL,
+  SEMANTIC_DEFAULT_OPENAI_URL,
+  SEMANTIC_RECALL_PLUGIN_ID,
+  resolveLocalizedText,
+} from "../../pluginSystem.ts";
 import { showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { openActionConfirmModal } from "../core/modals.ts";
@@ -9,6 +16,7 @@ import {
   pluginsSettingsStore,
   renderSettingsPluginsManager,
 } from "../settings/pluginManager.ts";
+import { SemanticRecallPluginControls } from "./SemanticRecallPluginControls.tsx";
 import { useHudStore } from "./useHudStore.ts";
 
 export function SettingsPluginsIsland({
@@ -19,7 +27,7 @@ export function SettingsPluginsIsland({
   container?: HTMLElement | null;
 }) {
   const hudLang = useHudStore((s) => s.lang);
-  useStore(pluginsSettingsStore, (s) => s.revision);
+  const settingsRevision = useStore(pluginsSettingsStore, (s) => s.revision);
   const lang = wb.currentLang === "en" ? "en" : hudLang === "en" ? "en" : "zh";
   const zh = lang === "zh";
 
@@ -80,6 +88,44 @@ export function SettingsPluginsIsland({
     value: boolean | number | string,
   ) => {
     if (!wb.pluginHost) return;
+    if (pid === SEMANTIC_RECALL_PLUGIN_ID && key === "provider") {
+      const nextProvider = value === "openai_compat" ? "openai_compat" : "ollama";
+      const curUrl = String(
+        wb.pluginHost.getPluginSetting(pid, "baseUrl", SEMANTIC_DEFAULT_OLLAMA_URL),
+      ).trim();
+      const curModel = String(
+        wb.pluginHost.getPluginSetting(pid, "model", SEMANTIC_DEFAULT_OLLAMA_MODEL),
+      ).trim();
+      wb.pluginHost.setPluginSetting(pid, key, nextProvider);
+      if (
+        !curUrl ||
+        curUrl === SEMANTIC_DEFAULT_OLLAMA_URL ||
+        curUrl === SEMANTIC_DEFAULT_OPENAI_URL
+      ) {
+        wb.pluginHost.setPluginSetting(
+          pid,
+          "baseUrl",
+          nextProvider === "openai_compat"
+            ? SEMANTIC_DEFAULT_OPENAI_URL
+            : SEMANTIC_DEFAULT_OLLAMA_URL,
+        );
+      }
+      if (
+        !curModel ||
+        curModel === SEMANTIC_DEFAULT_OLLAMA_MODEL ||
+        curModel === SEMANTIC_DEFAULT_OPENAI_MODEL
+      ) {
+        wb.pluginHost.setPluginSetting(
+          pid,
+          "model",
+          nextProvider === "openai_compat"
+            ? SEMANTIC_DEFAULT_OPENAI_MODEL
+            : SEMANTIC_DEFAULT_OLLAMA_MODEL,
+        );
+      }
+      renderSettingsPluginsManager();
+      return;
+    }
     wb.pluginHost.setPluginSetting(pid, key, value);
     renderSettingsPluginsManager();
   };
@@ -257,9 +303,19 @@ export function SettingsPluginsIsland({
                 </div>
               ) : null}
 
-              {record.active && settingsSchema.length > 0 && wb.pluginHost ? (
+              {(record.active || (record.enabled && record.state === "dormant")) &&
+              settingsSchema.length > 0 &&
+              wb.pluginHost ? (
                 <div className="ks-plugin-card-settings" data-plugin-settings-for={def.id}>
                   {settingsSchema.map((field) => {
+                    if (
+                      def.id === SEMANTIC_RECALL_PLUGIN_ID &&
+                      (field.key === "reuseByokKey" || field.key === "apiKeyEnv") &&
+                      wb.pluginHost!.getPluginSetting<string>(def.id, "provider", "ollama") !==
+                        "openai_compat"
+                    ) {
+                      return null;
+                    }
                     const fLabel = resolveLocalizedText(field.label, lang);
                     const curVal = wb.pluginHost!.getPluginSetting(
                       def.id,
@@ -361,6 +417,16 @@ export function SettingsPluginsIsland({
                     {zh ? "恢复默认" : "Reset"}
                   </button>
                 </div>
+              ) : null}
+
+              {def.id === SEMANTIC_RECALL_PLUGIN_ID &&
+              (record.active || (record.enabled && record.state === "dormant")) &&
+              wb.pluginHost ? (
+                <SemanticRecallPluginControls
+                  lang={lang}
+                  enabled={isEnabled}
+                  settingsRevision={settingsRevision}
+                />
               ) : null}
 
               {hasTags ? (

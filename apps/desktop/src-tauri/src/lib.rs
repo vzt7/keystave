@@ -1,8 +1,13 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use anyhow::{bail, Context, Result};
-use keystave_core::{GraphDb, ModeSchema, RecallRequest, Vault, VaultWatcher, ViewportDimension};
+use keystave_core::{
+    inspect_semantic_status, load_semantic_config, search_semantic_seeds, sync_project_vectors,
+    test_semantic_connection, GraphDb, ModeSchema, RecallRequest, SemanticConfigOverride, Vault,
+    VaultWatcher, ViewportDimension,
+};
 use keystave_renderer::{WhatIfStepExtras, WorkbenchController};
 use serde_json::{json, Value};
 
@@ -42,6 +47,163 @@ impl BridgeReadContext {
     }
 }
 
+#[derive(Debug, Clone)]
+struct SemanticSyncJob {
+    project_root: PathBuf,
+    home_dir: PathBuf,
+    override_cfg: Option<SemanticConfigOverride>,
+    force_rebuild: bool,
+}
+
+#[derive(Default)]
+struct SemanticIndexerInner {
+    worker_running: bool,
+    in_progress: bool,
+    active_project: Option<PathBuf>,
+    active_cancel: Option<Arc<AtomicBool>>,
+    pending_job: Option<SemanticSyncJob>,
+    last_error_project: Option<PathBuf>,
+    last_error: Option<String>,
+}
+
+#[derive(Default)]
+struct SemanticIndexerState {
+    inner: Mutex<SemanticIndexerInner>,
+}
+
+impl Drop for SemanticIndexerState {
+    fn drop(&mut self) {
+        let guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(ref cancel) = guard.active_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl SemanticIndexerState {
+    fn status_for(&self, project_root: Option<&Path>) -> (bool, Option<String>) {
+        let guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let in_progress = guard.in_progress && guard.active_project.as_deref() == project_root;
+        let last_error = if guard.last_error_project.as_deref() == project_root {
+            guard.last_error.clone()
+        } else {
+            None
+        };
+        (in_progress, last_error)
+    }
+
+    fn cancel_if_different_project(&self, next_root: Option<&Path>) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.active_project.as_deref() != next_root {
+            if let Some(ref cancel) = guard.active_cancel {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            if guard
+                .pending_job
+                .as_ref()
+                .is_some_and(|j| Some(j.project_root.as_path()) != next_root)
+            {
+                guard.pending_job = None;
+            }
+        }
+    }
+
+    fn schedule(
+        self: &Arc<Self>,
+        project_root: PathBuf,
+        home_dir: PathBuf,
+        override_cfg: Option<SemanticConfigOverride>,
+        force_rebuild: bool,
+    ) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.active_project.as_deref() != Some(project_root.as_path()) || force_rebuild {
+            if let Some(ref cancel) = guard.active_cancel {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        let merged_force = force_rebuild
+            || guard
+                .pending_job
+                .as_ref()
+                .is_some_and(|prev| prev.project_root == project_root && prev.force_rebuild);
+        if guard.last_error_project.as_deref() == Some(project_root.as_path()) {
+            guard.last_error = None;
+        }
+        guard.pending_job = Some(SemanticSyncJob {
+            project_root,
+            home_dir,
+            override_cfg,
+            force_rebuild: merged_force,
+        });
+        if guard.worker_running {
+            return;
+        }
+        guard.worker_running = true;
+        let state = Arc::clone(self);
+        drop(guard);
+        let _ = std::thread::Builder::new()
+            .name("keystave-semantic-indexer".to_string())
+            .spawn(move || loop {
+                let (job, cancel) = {
+                    let mut g = state
+                        .inner
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let Some(next) = g.pending_job.take() else {
+                        g.in_progress = false;
+                        g.worker_running = false;
+                        g.active_cancel = None;
+                        g.active_project = None;
+                        return;
+                    };
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    g.in_progress = true;
+                    g.active_project = Some(next.project_root.clone());
+                    g.active_cancel = Some(Arc::clone(&cancel));
+                    (next, cancel)
+                };
+
+                let res = sync_project_vectors(
+                    &job.project_root,
+                    &job.home_dir,
+                    job.override_cfg.as_ref(),
+                    job.force_rebuild,
+                    Some(&cancel),
+                );
+                let was_cancelled = cancel.load(Ordering::Relaxed);
+                let mut g = state
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !was_cancelled {
+                    match res {
+                        Ok(_) => {
+                            if g.last_error_project.as_deref() == Some(job.project_root.as_path()) {
+                                g.last_error = None;
+                            }
+                        }
+                        Err(err) => {
+                            g.last_error_project = Some(job.project_root.clone());
+                            g.last_error = Some(err.to_string());
+                        }
+                    }
+                }
+            });
+    }
+}
+
 /// Tauri v2 Host Bridge owning the `keystave-renderer` workbench controller and bridging the HUD's
 /// IPC commands (`apps/desktop/src`) to `keystave-core`.
 pub struct TauriHostBridge {
@@ -50,6 +212,7 @@ pub struct TauriHostBridge {
     self_weak: Mutex<Option<Weak<TauriHostBridge>>>,
     active_watcher: Mutex<Option<(PathBuf, VaultWatcher)>>,
     revisions_listener: Mutex<Option<RevisionsListener>>,
+    semantic_indexer: Arc<SemanticIndexerState>,
 }
 
 impl TauriHostBridge {
@@ -122,6 +285,9 @@ impl TauriHostBridge {
                 }) {
                     Ok((before, after)) if after != before => {
                         bridge.emit_revisions_changed(after);
+                        if after.scene != before.scene {
+                            bridge.maybe_schedule_auto_semantic_sync();
+                        }
                     }
                     Ok(_) => {}
                     Err(err) => eprintln!("[keystave] syncing external edits failed: {err:#}"),
@@ -152,6 +318,7 @@ impl TauriHostBridge {
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
+            semantic_indexer: Arc::new(SemanticIndexerState::default()),
         })
     }
 
@@ -170,16 +337,45 @@ impl TauriHostBridge {
             self_weak: Mutex::new(None),
             active_watcher: Mutex::new(None),
             revisions_listener: Mutex::new(None),
+            semantic_indexer: Arc::new(SemanticIndexerState::default()),
         })
     }
 
     fn sync_read_context_from(&self, wb: &WorkbenchController) {
         let next = BridgeReadContext::from_controller(wb);
-        let mut slot = self
+        let prev_root = {
+            let mut slot = self
+                .read_context
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let prev = slot.active_project_root.clone();
+            *slot = next.clone();
+            prev
+        };
+        if prev_root != next.active_project_root {
+            self.semantic_indexer
+                .cancel_if_different_project(next.active_project_root.as_deref());
+            self.maybe_schedule_auto_semantic_sync();
+        }
+    }
+
+    fn maybe_schedule_auto_semantic_sync(&self) {
+        let ctx = self
             .read_context
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *slot = next;
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if ctx.read_only_newer_format {
+            return;
+        }
+        let Some(root) = ctx.active_project_root else {
+            return;
+        };
+        let cfg = load_semantic_config(&ctx.home_dir, Some(&root));
+        if cfg.enabled && cfg.auto_index {
+            self.semantic_indexer
+                .schedule(root, ctx.home_dir, None, false);
+        }
     }
 
     /// Dispatches any of the Tauri v2 IPC commands defined in `docs/standards/ipc-and-mcp-contracts.md` §3.
@@ -235,10 +431,14 @@ impl TauriHostBridge {
             .controller
             .lock()
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+        let before_revisions = wb.revisions();
         let mut outcome = Self::dispatch_ipc_locked(&mut wb, command, payload, known_revisions);
         self.sync_read_context_from(&wb);
         let after_revisions = wb.revisions();
         drop(wb);
+        if after_revisions.scene != before_revisions.scene {
+            self.maybe_schedule_auto_semantic_sync();
+        }
         if let (Ok(ref mut val), Some(known)) = (&mut outcome, known_revisions) {
             compact_snapshot_for_known_revisions(val, known, after_revisions);
         }
@@ -881,6 +1081,21 @@ impl TauriHostBridge {
                 let rev = wb.snapshot_revisions()?;
                 Ok(serde_json::to_value(rev)?)
             }
+            "semantic_recall_status" => {
+                bail!("Command `semantic_recall_status` runs strictly on the lock-free host path")
+            }
+            "semantic_recall_set_api_key" => {
+                bail!("Command `semantic_recall_set_api_key` runs strictly on the lock-free host path")
+            }
+            "semantic_recall_test" => {
+                bail!("Command `semantic_recall_test` runs strictly on the lock-free host path")
+            }
+            "semantic_recall_sync" => {
+                bail!("Command `semantic_recall_sync` runs strictly on the lock-free host path")
+            }
+            "semantic_recall_seeds" => {
+                bail!("Command `semantic_recall_seeds` runs strictly on the lock-free host path")
+            }
             other => bail!("Unknown IPC command: {other}"),
         }
     }
@@ -891,6 +1106,189 @@ impl TauriHostBridge {
         payload: &Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
     ) -> Option<Result<Value>> {
+        if command == "semantic_recall_status" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let res = (|| -> Result<Value> {
+                let p: ipc_payloads::SemanticStatusPayload =
+                    ipc_payloads::parse_payload(command, payload.clone())?;
+                let (in_progress, last_error) = self
+                    .semantic_indexer
+                    .status_for(ctx.active_project_root.as_deref());
+                let status = inspect_semantic_status(
+                    ctx.active_project_root.as_deref(),
+                    &ctx.home_dir,
+                    p.settings_override.as_ref(),
+                    in_progress,
+                    last_error,
+                );
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": ctx.revisions,
+                    "result": serde_json::to_value(status)?,
+                }))
+            })();
+            return Some(res);
+        }
+        if command == "semantic_recall_set_api_key" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let res = (|| -> Result<Value> {
+                let p: ipc_payloads::SemanticSetApiKeyPayload =
+                    ipc_payloads::parse_payload(command, payload.clone())?;
+                let raw_key = p.api_key.as_deref().unwrap_or("");
+                Vault::write_embedding_api_key_to_ks_dir(&ctx.home_dir, raw_key)?;
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": ctx.revisions,
+                    "result": {
+                        "saved": true,
+                        "has_embedding_api_key": !raw_key.trim().is_empty(),
+                    },
+                }))
+            })();
+            return Some(res);
+        }
+        if command == "semantic_recall_test" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let res = (|| -> Result<Value> {
+                let p: ipc_payloads::SemanticTestPayload =
+                    ipc_payloads::parse_payload(command, payload.clone())?;
+                let out = test_semantic_connection(
+                    &ctx.home_dir,
+                    ctx.active_project_root.as_deref(),
+                    p.settings_override.as_ref(),
+                    p.draft_api_key.as_deref(),
+                );
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": ctx.revisions,
+                    "result": serde_json::to_value(out)?,
+                }))
+            })();
+            return Some(res);
+        }
+        if command == "semantic_recall_sync" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let res = (|| -> Result<Value> {
+                if ctx.read_only_newer_format {
+                    bail!("Active project is read-only (newer format)");
+                }
+                let root = ctx
+                    .active_project_root
+                    .as_deref()
+                    .context("No active project open")?;
+                let p: ipc_payloads::SemanticSyncPayload =
+                    ipc_payloads::parse_payload(command, payload.clone())?;
+                let force_rebuild = p.force_rebuild.unwrap_or(false);
+                if p.wait.unwrap_or(false) {
+                    let stats = sync_project_vectors(
+                        root,
+                        &ctx.home_dir,
+                        p.settings_override.as_ref(),
+                        force_rebuild,
+                        None,
+                    )?;
+                    return Ok(json!({
+                        "snapshot_omitted": true,
+                        "revisions": ctx.revisions,
+                        "result": serde_json::to_value(stats)?,
+                    }));
+                }
+                self.semantic_indexer.schedule(
+                    root.to_path_buf(),
+                    ctx.home_dir.clone(),
+                    p.settings_override.clone(),
+                    force_rebuild,
+                );
+                let (_, last_error) = self.semantic_indexer.status_for(Some(root));
+                let status = inspect_semantic_status(
+                    Some(root),
+                    &ctx.home_dir,
+                    p.settings_override.as_ref(),
+                    true,
+                    last_error,
+                );
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": ctx.revisions,
+                    "result": serde_json::to_value(status)?,
+                }))
+            })();
+            return Some(res);
+        }
+        if command == "semantic_recall_seeds" {
+            let ctx = self
+                .read_context
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let res = (|| -> Result<Value> {
+                if ctx.read_only_newer_format {
+                    return Ok(json!({
+                        "snapshot_omitted": true,
+                        "revisions": ctx.revisions,
+                        "result": { "seeds": [] },
+                    }));
+                }
+                let Some(root) = ctx.active_project_root.as_deref() else {
+                    return Ok(json!({
+                        "snapshot_omitted": true,
+                        "revisions": ctx.revisions,
+                        "result": { "seeds": [] },
+                    }));
+                };
+                let p: ipc_payloads::SemanticSeedsPayload =
+                    ipc_payloads::parse_payload(command, payload.clone())?;
+                let branch_id = p
+                    .branch_id
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(keystave_core::MAIN_BRANCH);
+                let req = RecallRequest {
+                    query: p.query,
+                    queries: p.queries.unwrap_or_default(),
+                    branch_id: branch_id.to_string(),
+                    ..Default::default()
+                };
+                let (seeds, needs_bg) = search_semantic_seeds(
+                    root,
+                    &ctx.home_dir,
+                    &req,
+                    branch_id,
+                    p.limit,
+                    p.settings_override.as_ref(),
+                )?;
+                if needs_bg {
+                    self.semantic_indexer.schedule(
+                        root.to_path_buf(),
+                        ctx.home_dir.clone(),
+                        p.settings_override.clone(),
+                        false,
+                    );
+                }
+                Ok(json!({
+                    "snapshot_omitted": true,
+                    "revisions": ctx.revisions,
+                    "result": { "seeds": seeds },
+                }))
+            })();
+            return Some(res);
+        }
         if command == "validate_mode_draft" {
             let ctx = self
                 .read_context
@@ -3337,5 +3735,63 @@ kinds:
             .as_str()
             .unwrap()
             .contains("No project directory"));
+    }
+
+    #[test]
+    fn semantic_recall_ipc_runs_lock_free_and_stores_key_in_host_secrets() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = sample_bridge(tmp.path());
+
+        // Hold the WorkbenchController mutex on the test thread to PROVE semantic_recall_* IPC
+        // never blocks on controller lock!
+        let _controller_lock = bridge.controller.lock().expect("lock controller");
+
+        let st = bridge
+            .dispatch_ipc_command("semantic_recall_status", json!({}))
+            .expect("lock-free semantic_recall_status");
+        assert_eq!(st["snapshot_omitted"], json!(true));
+        assert_eq!(st["result"]["enabled"], json!(false));
+        assert_eq!(st["result"]["has_embedding_api_key"], json!(false));
+
+        let saved = bridge
+            .dispatch_ipc_command(
+                "semantic_recall_set_api_key",
+                json!({ "api_key": "sk-lockfree-embed-test" }),
+            )
+            .expect("lock-free semantic_recall_set_api_key");
+        assert_eq!(saved["result"]["saved"], json!(true));
+        assert_eq!(saved["result"]["has_embedding_api_key"], json!(true));
+
+        let st_after = bridge
+            .dispatch_ipc_command(
+                "semantic_recall_status",
+                json!({
+                    "settings_override": {
+                        "provider": "openai_compat",
+                        "baseUrl": "https://api.openai.com/v1",
+                        "model": "text-embedding-3-small"
+                    }
+                }),
+            )
+            .expect("status after saving key");
+        assert_eq!(st_after["result"]["has_embedding_api_key"], json!(true));
+        assert_eq!(
+            st_after["result"]["effective_key_source"],
+            json!("dedicated_secret")
+        );
+
+        let cleared = bridge
+            .dispatch_ipc_command("semantic_recall_set_api_key", json!({ "api_key": "" }))
+            .expect("clear embedding key");
+        assert_eq!(cleared["result"]["has_embedding_api_key"], json!(false));
+
+        // Disabled by default -> semantic_recall_seeds returns empty cleanly without network
+        let seeds = bridge
+            .dispatch_ipc_command(
+                "semantic_recall_seeds",
+                json!({ "query": "performance bottleneck", "branch_id": "main" }),
+            )
+            .expect("lock-free semantic_recall_seeds");
+        assert_eq!(seeds["result"]["seeds"], json!([]));
     }
 }

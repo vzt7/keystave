@@ -5,9 +5,11 @@ import {
   CORE_STATIC_TABS,
   createBoardViewExtensionPlugin,
   createRiskRadarExtensionPlugin,
+  createSemanticRecallExtensionPlugin,
   KeystavePluginHost,
   type PluginHostEnvironment,
   type PluginPersistenceBackend,
+  type RecallSeedCandidate,
   resolveLocalizedText,
 } from "../pluginSystem.ts";
 import { prefillAgentComposer } from "./agent/agentComposer.ts";
@@ -30,6 +32,7 @@ import { hudStore } from "./core/hudStore.ts";
 import { t } from "./core/i18n.ts";
 import {
   callIpc,
+  callIpcResult,
   isNativeTauriWindow,
   loadPluginHostState,
   savePluginHostState,
@@ -446,6 +449,23 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
   host.registerBuiltinPlugins([
     createRiskRadarExtensionPlugin(),
     createBoardViewExtensionPlugin(),
+    createSemanticRecallExtensionPlugin({
+      fetchSeeds: async (req) => {
+        if (!isNativeTauriWindow()) return [];
+        const res = await callIpcResult("semantic_recall_seeds", req);
+        if (res.error) {
+          throw new Error(res.error);
+        }
+        const rawSeeds = (res.result as { seeds?: Array<{ node_id: string; score: number; max_hops?: number }> } | null)
+          ?.seeds;
+        if (!Array.isArray(rawSeeds)) return [];
+        return rawSeeds.map((s): RecallSeedCandidate => ({
+          nodeId: s.node_id,
+          score: s.score,
+          ...(typeof s.max_hops === "number" ? { maxHops: s.max_hops } : {}),
+        }));
+      },
+    }),
   ]);
   const activeSidebarTab = wb.activeSidebarTab;
   const isCoreSidebarTab = CORE_STATIC_TABS["sidebar.tab"].some((t) => t.id === activeSidebarTab);

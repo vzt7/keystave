@@ -519,6 +519,50 @@ pub(crate) struct CloseToTrayPayload {
 }
 
 #[derive(Debug, Default, Deserialize)]
+pub(crate) struct SemanticStatusPayload {
+    #[serde(default)]
+    pub settings_override: Option<keystave_core::SemanticConfigOverride>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct SemanticSetApiKeyPayload {
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct SemanticTestPayload {
+    #[serde(default)]
+    pub settings_override: Option<keystave_core::SemanticConfigOverride>,
+    #[serde(default)]
+    pub draft_api_key: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct SemanticSyncPayload {
+    #[serde(default)]
+    pub force_rebuild: Option<bool>,
+    #[serde(default)]
+    pub wait: Option<bool>,
+    #[serde(default)]
+    pub settings_override: Option<keystave_core::SemanticConfigOverride>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct SemanticSeedsPayload {
+    #[serde(default)]
+    pub branch_id: Option<String>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub queries: Option<Vec<String>>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub settings_override: Option<keystave_core::SemanticConfigOverride>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct ProjectModePayload {
     #[serde(default)]
     pub mode: Option<String>,

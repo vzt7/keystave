@@ -5,10 +5,12 @@ import {
   type PluginHostEnvironment,
   type PluginSlotKind,
   KeystavePluginHost,
+  SEMANTIC_RECALL_PLUGIN_ID,
   clearRiskAssessmentMemoCache,
   computeSnapshotCacheSignature,
   computeSnapshotStructuralHash,
   createRiskRadarExtensionPlugin,
+  createSemanticRecallExtensionPlugin,
   defineKeystavePlugin,
   escapePluginHtml,
   evaluateSceneNodeDegrees,
@@ -4988,6 +4990,161 @@ test("Route-3 seam: recall.seedProvider lazy onRecall activation, normalization,
   midFlightNextProject = "";
   const closedMidFlight = await host2.collectRecallSeeds({ ...queryCtx, projectId: "default" });
   assert.deepStrictEqual(closedMidFlight, []);
+});
+
+test("Bundled ext.semantic-recall plugin defaults disabled, wakes lazily onRecall, forwards normalized settings, and fails open", async () => {
+  const env = {
+    ...createMockEnvironment(createMockSnapshot()),
+    persistenceBackend: {
+      load: async () => ({
+        global: { version: 1, enabledMap: {}, settings: {}, kv: {} },
+        project: { version: 1, settings: {}, kv: {} },
+        projectId: "proj-mock",
+      }),
+      saveGlobal: async () => {},
+      saveProject: async () => {},
+    },
+  };
+  const host = new KeystavePluginHost(env);
+  const calls: Array<Record<string, unknown>> = [];
+  let shouldFail = false;
+
+  host.registerBuiltinPlugins([
+    createSemanticRecallExtensionPlugin({
+      fetchSeeds: async (req) => {
+        calls.push(req as unknown as Record<string, unknown>);
+        if (shouldFail) {
+          throw new Error("Ollama unavailable");
+        }
+        return [{ nodeId: "#f-cold", score: 0.91, maxHops: 1 }];
+      },
+    }),
+  ]);
+
+  // 1. Default disabled — does not wake or fetch seeds on recall
+  const rec0 = host.getPlugin(SEMANTIC_RECALL_PLUGIN_ID);
+  assert.ok(rec0);
+  assert.strictEqual(rec0.enabled, false);
+  assert.strictEqual(rec0.state, "disabled");
+  assert.deepStrictEqual(
+    await host.collectRecallSeeds({
+      projectId: "proj-mock",
+      branchId: "main",
+      query: "startup slow",
+      queries: ["performance bottleneck"],
+      entities: [],
+      caseIds: [],
+      tags: [],
+      limit: 12,
+    }),
+    [],
+  );
+  assert.strictEqual(calls.length, 0);
+
+  // 2. Enabling interactively activates the plugin and registers its recall.seedProvider slot
+  await host.setPluginEnabled(SEMANTIC_RECALL_PLUGIN_ID, true);
+  assert.strictEqual(host.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state, "active");
+
+  host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "provider", "openai_compat");
+  host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "baseUrl", "https://api.openai.com/v1");
+  host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "model", "text-embedding-3-small");
+  host.setPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "minScore", 0.55);
+
+  const seeds = await host.collectRecallSeeds({
+    projectId: "proj-mock",
+    branchId: "main",
+    query: "startup slow",
+    queries: ["performance bottleneck"],
+    entities: [],
+    caseIds: [],
+    tags: [],
+    limit: 20,
+  });
+  assert.deepStrictEqual(seeds, [
+    { node_id: "f-cold", score: 0.91, provider: SEMANTIC_RECALL_PLUGIN_ID, max_hops: 1 },
+  ]);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual((calls[0].settings_override as Record<string, unknown>).provider, "openai_compat");
+  assert.strictEqual((calls[0].settings_override as Record<string, unknown>).min_score, 0.55);
+  assert.strictEqual(calls[0].limit, 12);
+
+  // 2b. Fresh boot with persisted `enabledMap` parks in `dormant` until first `onRecall`
+  const bootHost = new KeystavePluginHost({
+    ...createMockEnvironment(createMockSnapshot()),
+    persistenceBackend: {
+      load: async () => ({
+        global: {
+          version: 1,
+          enabledMap: { [SEMANTIC_RECALL_PLUGIN_ID]: true },
+          settings: {},
+          kv: {},
+        },
+        project: { version: 1, settings: {}, kv: {} },
+        projectId: "proj-mock",
+      }),
+      saveGlobal: async () => {},
+      saveProject: async () => {},
+    },
+  });
+  let lazyFetchCount = 0;
+  bootHost.registerBuiltinPlugins([
+    createSemanticRecallExtensionPlugin({
+      fetchSeeds: async () => {
+        lazyFetchCount += 1;
+        return [{ nodeId: "f-lazy", score: 0.88 }];
+      },
+    }),
+  ]);
+  await bootHost.hydratePersistenceFromHost("proj-mock");
+  assert.strictEqual(bootHost.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state, "dormant");
+  assert.strictEqual(lazyFetchCount, 0);
+  const lazySeeds = await bootHost.collectRecallSeeds({
+    projectId: "proj-mock",
+    branchId: "main",
+    query: "latency",
+    queries: [],
+    entities: [],
+    caseIds: [],
+    tags: [],
+    limit: 10,
+  });
+  assert.strictEqual(bootHost.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state, "active");
+  assert.strictEqual(lazyFetchCount, 1);
+  assert.deepStrictEqual(lazySeeds, [
+    { node_id: "f-lazy", score: 0.88, provider: SEMANTIC_RECALL_PLUGIN_ID },
+  ]);
+
+  // 3. Structural recall (no query/queries) skips host fetch
+  const emptyStructural = await host.collectRecallSeeds({
+    projectId: "proj-mock",
+    branchId: "main",
+    queries: [],
+    entities: ["Alice"],
+    caseIds: [],
+    tags: [],
+    limit: 12,
+  });
+  assert.deepStrictEqual(emptyStructural, []);
+  assert.strictEqual(calls.length, 1);
+
+  // 4. Three consecutive backend errors fail open and trip circuit breaker
+  shouldFail = true;
+  for (let i = 0; i < 3; i++) {
+    assert.deepStrictEqual(
+      await host.collectRecallSeeds({
+        projectId: "proj-mock",
+        branchId: "main",
+        query: "startup slow",
+        queries: [],
+        entities: [],
+        caseIds: [],
+        tags: [],
+        limit: 12,
+      }),
+      [],
+    );
+  }
+  assert.strictEqual(host.getPlugin(SEMANTIC_RECALL_PLUGIN_ID)?.state, "circuit-broken");
 });
 
 

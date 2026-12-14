@@ -2905,6 +2905,98 @@
     font-size: 11.5px;
     color: #a1a1aa;
   }
+  .ks-semantic-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.02);
+  }
+  .ks-semantic-privacy-note {
+    font-size: 11.5px;
+    color: #9a9aa8;
+    line-height: 1.5;
+  }
+  .ks-semantic-key-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .ks-semantic-key-label {
+    font-size: 12px;
+    color: #c8c8d4;
+  }
+  .ks-semantic-key-input {
+    width: 220px;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
+  }
+  .ks-semantic-key-input:focus {
+    border-color: #3a3a4a;
+  }
+  .ks-semantic-key-badge {
+    font-size: 11px;
+    color: #9a9aa8;
+    padding: 2px 7px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .ks-semantic-status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .ks-semantic-status-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: #d4d4df;
+  }
+  .ks-semantic-status-text {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  .ks-semantic-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .ks-semantic-feedback {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    line-height: 1.45;
+  }
+  .ks-semantic-feedback.is-ok {
+    border-color: rgba(16, 185, 129, 0.34);
+    background: rgba(16, 185, 129, 0.08);
+    color: #a7f3d0;
+  }
+  .ks-semantic-feedback.is-error {
+    border-color: rgba(244, 63, 94, 0.34);
+    background: rgba(244, 63, 94, 0.08);
+    color: #fda4af;
+  }
+  .ks-semantic-feedback-hint {
+    margin-top: 4px;
+    color: #d4d4df;
+  }
 
   /* ── Built-in Headless MCP System Tray & Lightweight Background Mode (`headless_mcp`) ── */
   .ks-system-tray-wrap {

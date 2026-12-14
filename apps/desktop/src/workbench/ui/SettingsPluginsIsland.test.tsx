@@ -169,3 +169,72 @@ test("SettingsPluginsIsland renders builtin/official plugins, toggles, edits set
     "Core Canvas",
   );
 });
+
+test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant and swaps provider defaults", async () => {
+  const { createSemanticRecallExtensionPlugin, SEMANTIC_RECALL_PLUGIN_ID } = await import(
+    "../../pluginSystem.ts"
+  );
+  const pluginDef = createSemanticRecallExtensionPlugin();
+  const settingsMap = new Map<string, unknown>([
+    ["provider", "ollama"],
+    ["baseUrl", "http://127.0.0.1:11434"],
+    ["model", "bge-m3"],
+    ["reuseByokKey", true],
+    ["apiKeyEnv", ""],
+    ["topK", 12],
+    ["minScore", 0.48],
+    ["autoIndex", true],
+  ]);
+
+  const records = [
+    {
+      trustTier: "official",
+      enabled: true,
+      active: false,
+      state: "dormant",
+      error: null,
+      definition: pluginDef,
+    },
+  ];
+
+  wb.pluginHost = {
+    getInstalledPlugins: () => records,
+    getPlugin: (pid: string) => records.find((r) => r.definition.manifest.id === pid),
+    getPluginSetting: (_pid: string, key: string, defVal: unknown) =>
+      settingsMap.get(key) ?? defVal,
+    setPluginEnabled: vi.fn(async () => true),
+    setPluginSetting: vi.fn((_pid: string, key: string, val: unknown) => {
+      settingsMap.set(key, val);
+      return val;
+    }),
+    resetPluginSettings: vi.fn(),
+    reloadPlugin: vi.fn(async () => true),
+  } as unknown as typeof wb.pluginHost;
+
+  const root = renderRootSync(rootEl, <SettingsPluginsIsland />);
+  unmountRoot = () => root.unmount();
+
+  expect(paneEl.querySelector(`[data-plugin-settings-for="${SEMANTIC_RECALL_PLUGIN_ID}"]`)).not.toBeNull();
+  expect(paneEl.querySelector('[data-semantic-recall-controls="true"]')).not.toBeNull();
+  expect(paneEl.querySelector('[data-plugin-setting-key="reuseByokKey"]')).toBeNull();
+  expect(paneEl.querySelector('[data-semantic-key-row="true"]')).toBeNull();
+  expect(paneEl.querySelector('[data-semantic-privacy-provider="ollama"]')?.textContent).toContain(
+    "ollama pull bge-m3",
+  );
+
+  const providerSelect = paneEl.querySelector<HTMLSelectElement>(
+    '[data-plugin-setting-key="provider"]',
+  )!;
+  await act(async () => {
+    fireEvent.change(providerSelect, { target: { value: "openai_compat" } });
+    renderSettingsPluginsManager();
+  });
+
+  expect(settingsMap.get("baseUrl")).toBe("https://api.openai.com/v1");
+  expect(settingsMap.get("model")).toBe("text-embedding-3-small");
+  expect(paneEl.querySelector('[data-semantic-key-row="true"]')).not.toBeNull();
+  expect(paneEl.querySelector('[data-plugin-setting-key="reuseByokKey"]')).not.toBeNull();
+  expect(
+    paneEl.querySelector('[data-semantic-privacy-provider="openai_compat"]')?.textContent,
+  ).toContain("vectors.sqlite");
+});

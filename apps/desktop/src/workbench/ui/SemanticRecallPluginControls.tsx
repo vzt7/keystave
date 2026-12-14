@@ -1,0 +1,368 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  SEMANTIC_DEFAULT_OLLAMA_MODEL,
+  SEMANTIC_DEFAULT_OLLAMA_URL,
+  SEMANTIC_RECALL_PLUGIN_ID,
+  normalizeSemanticRecallSettings,
+  toSemanticSettingsOverride,
+} from "../../pluginSystem.ts";
+import { showToast } from "../core/dom.ts";
+import { callIpcResult } from "../core/ipc.ts";
+import type {
+  SemanticRecallStatusResult,
+  SemanticRecallTestResult,
+} from "../core/ipcContracts.ts";
+import { wb } from "../core/state.ts";
+
+export interface SemanticRecallPluginControlsProps {
+  lang: "zh" | "en";
+  enabled: boolean;
+  settingsRevision: number;
+}
+
+function readCurrentSemanticSettings() {
+  const host = wb.pluginHost;
+  if (!host) {
+    return normalizeSemanticRecallSettings({});
+  }
+  return normalizeSemanticRecallSettings({
+    provider: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "provider", "ollama"),
+    baseUrl: host.getPluginSetting(
+      SEMANTIC_RECALL_PLUGIN_ID,
+      "baseUrl",
+      SEMANTIC_DEFAULT_OLLAMA_URL,
+    ),
+    model: host.getPluginSetting(
+      SEMANTIC_RECALL_PLUGIN_ID,
+      "model",
+      SEMANTIC_DEFAULT_OLLAMA_MODEL,
+    ),
+    reuseByokKey: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "reuseByokKey", true),
+    apiKeyEnv: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "apiKeyEnv", ""),
+    topK: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "topK", 12),
+    minScore: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "minScore", 0.48),
+    autoIndex: host.getPluginSetting(SEMANTIC_RECALL_PLUGIN_ID, "autoIndex", true),
+  });
+}
+
+function keySourceLabel(source: string, zh: boolean): string {
+  switch (source) {
+    case "local":
+      return zh ? "本地离线" : "Local offline";
+    case "dedicated_secret":
+      return zh ? "已存独立密钥" : "Dedicated secret saved";
+    case "byok_reused":
+      return zh ? "复用 BYOK 密钥" : "Reusing BYOK key";
+    case "env":
+      return zh ? "环境变量密钥" : "Env var key";
+    default:
+      return zh ? "未配置密钥" : "No API key";
+  }
+}
+
+export function SemanticRecallPluginControls({
+  lang,
+  enabled,
+  settingsRevision,
+}: SemanticRecallPluginControlsProps) {
+  const zh = lang === "zh";
+  const settings = readCurrentSemanticSettings();
+  const isOpenAi = settings.provider === "openai_compat";
+
+  const [status, setStatus] = useState<SemanticRecallStatusResult | null>(null);
+  const [testResult, setTestResult] = useState<SemanticRecallTestResult | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
+  const [draftApiKey, setDraftApiKey] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    const cur = readCurrentSemanticSettings();
+    try {
+      const res = await callIpcResult("semantic_recall_status", {
+        settings_override: toSemanticSettingsOverride(cur, enabled),
+      });
+      if (!mountedRef.current) return;
+      if (!res.error && res.result && typeof res.result === "object") {
+        setStatus(res.result as SemanticRecallStatusResult);
+      }
+    } catch {
+      // Ignore in non-host environments
+    }
+  }, [enabled]);
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus, settingsRevision, settings.provider, settings.baseUrl, settings.model, settings.reuseByokKey, settings.apiKeyEnv]);
+
+  useEffect(() => {
+    if (!status?.indexing_in_progress) return;
+    const timer = window.setInterval(() => {
+      void refreshStatus();
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [status?.indexing_in_progress, refreshStatus]);
+
+  const handleSaveApiKey = async () => {
+    const key = draftApiKey.trim();
+    if (!key) return;
+    setSavingKey(true);
+    try {
+      const res = await callIpcResult("semantic_recall_set_api_key", { api_key: key });
+      if (!mountedRef.current) return;
+      if (res.error) {
+        showToast(res.error, "ERROR");
+      } else {
+        setDraftApiKey("");
+        showToast(
+          zh ? "Embedding 密钥已加密保存至宿主机密钥库" : "Embedding API key saved to host secret store",
+          "PLUGIN",
+        );
+        await refreshStatus();
+      }
+    } finally {
+      if (mountedRef.current) setSavingKey(false);
+    }
+  };
+
+  const handleClearApiKey = async () => {
+    setSavingKey(true);
+    try {
+      const res = await callIpcResult("semantic_recall_set_api_key", { api_key: "" });
+      if (!mountedRef.current) return;
+      if (res.error) {
+        showToast(res.error, "ERROR");
+      } else {
+        setDraftApiKey("");
+        showToast(zh ? "已清除独立 Embedding 密钥" : "Cleared dedicated embedding API key", "PLUGIN");
+        await refreshStatus();
+      }
+    } finally {
+      if (mountedRef.current) setSavingKey(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const cur = readCurrentSemanticSettings();
+      const res = await callIpcResult("semantic_recall_test", {
+        settings_override: toSemanticSettingsOverride(cur, enabled),
+        ...(draftApiKey.trim() ? { draft_api_key: draftApiKey.trim() } : {}),
+      });
+      if (!mountedRef.current) return;
+      if (res.error) {
+        setTestResult({
+          ok: false,
+          provider: cur.provider,
+          model: cur.model,
+          dims: 0,
+          latency_ms: 0,
+          message: res.error,
+        });
+      } else if (res.result && typeof res.result === "object") {
+        setTestResult(res.result as SemanticRecallTestResult);
+      }
+      await refreshStatus();
+    } finally {
+      if (mountedRef.current) setTesting(false);
+    }
+  };
+
+  const handleSync = async (forceRebuild: boolean) => {
+    setSyncing(true);
+    try {
+      const cur = readCurrentSemanticSettings();
+      const res = await callIpcResult("semantic_recall_sync", {
+        force_rebuild: forceRebuild,
+        wait: false,
+        settings_override: toSemanticSettingsOverride(cur, enabled),
+      });
+      if (!mountedRef.current) return;
+      if (res.error) {
+        showToast(res.error, "ERROR");
+      } else {
+        if (res.result && typeof res.result === "object") {
+          setStatus(res.result as SemanticRecallStatusResult);
+        }
+        showToast(
+          forceRebuild
+            ? zh
+              ? "已启动后台全量向量重建"
+              : "Started background full vector rebuild"
+            : zh
+              ? "已启动后台增量向量索引"
+              : "Started background incremental vector sync",
+          "PLUGIN",
+        );
+      }
+    } finally {
+      if (mountedRef.current) setSyncing(false);
+    }
+  };
+
+  const dotLevel = status?.last_error
+    ? "critical"
+    : status?.indexing_in_progress
+      ? "warning"
+      : status && status.total_nodes > 0 && status.indexed_nodes >= status.total_nodes
+        ? "healthy"
+        : undefined;
+
+  const statusText = status
+    ? status.indexing_in_progress
+      ? zh
+        ? `向量索引同步中… (${status.indexed_nodes} / ${status.total_nodes})`
+        : `Indexing vectors... (${status.indexed_nodes} / ${status.total_nodes})`
+      : zh
+        ? `已索引 ${status.indexed_nodes} / ${status.total_nodes} 节点 · ${status.model}${status.dims > 0 ? ` (${status.dims}维)` : ""}`
+        : `Indexed ${status.indexed_nodes} / ${status.total_nodes} nodes · ${status.model}${status.dims > 0 ? ` (${status.dims}d)` : ""}`
+    : zh
+      ? `模型 ${settings.model} · 等待检测状态`
+      : `Model ${settings.model} · checking status`;
+
+  return (
+    <div className="ks-semantic-controls" data-semantic-recall-controls="true">
+      <div className="ks-semantic-privacy-note" data-semantic-privacy-provider={settings.provider}>
+        {isOpenAi
+          ? zh
+            ? "隐私说明：开启后节点标题、标签与正文会发送至所选 Embedding 接口以生成向量，向量本身保存在本地 .keystave/vectors.sqlite。"
+            : "Privacy: node titles, tags, and text are sent to the configured Embedding endpoint to compute local vectors in .keystave/vectors.sqlite."
+          : zh
+            ? `本地离线计算，节点正文不出本机。若尚未拉取模型，请先运行：ollama pull ${settings.model}`
+            : `Local offline embeddings; node text never leaves this machine. Pull once via: ollama pull ${settings.model}`}
+      </div>
+
+      {isOpenAi ? (
+        <div className="ks-semantic-key-row" data-semantic-key-row="true">
+          <span className="ks-semantic-key-label">
+            {zh ? "独立 Embedding 密钥" : "Dedicated Embedding Key"}
+          </span>
+          <input
+            type="password"
+            className="ks-input ks-semantic-key-input"
+            data-semantic-api-key-input="true"
+            autoComplete="off"
+            spellCheck={false}
+            value={draftApiKey}
+            placeholder={
+              status?.has_embedding_api_key
+                ? zh
+                  ? "已加密保存（输入新密钥可覆盖）"
+                  : "Saved encrypted (enter new key to replace)"
+                : zh
+                  ? "留空则按需复用 BYOK / 环境变量"
+                  : "Leave blank to reuse BYOK / env var"
+            }
+            onChange={(ev) => setDraftApiKey(ev.target.value)}
+          />
+          <button
+            type="button"
+            className="ks-btn plugin-ctrl-btn"
+            data-semantic-save-key-btn="true"
+            disabled={savingKey || !draftApiKey.trim()}
+            onClick={() => void handleSaveApiKey()}
+          >
+            {zh ? "保存密钥" : "Save Key"}
+          </button>
+          {status?.has_embedding_api_key ? (
+            <button
+              type="button"
+              className="ks-btn ks-settings-ghost-btn plugin-ctrl-btn"
+              data-semantic-clear-key-btn="true"
+              disabled={savingKey}
+              onClick={() => void handleClearApiKey()}
+            >
+              {zh ? "清除" : "Clear"}
+            </button>
+          ) : null}
+          {status ? (
+            <span className="ks-semantic-key-badge" data-semantic-key-source={status.effective_key_source}>
+              {keySourceLabel(status.effective_key_source, zh)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="ks-semantic-status-bar">
+        <div className="ks-semantic-status-summary">
+          <span
+            className={`ks-plugin-status-dot ${dotLevel === "critical" ? "error" : dotLevel === "healthy" ? "active" : dotLevel === "warning" ? "standby" : "disabled"}`}
+            data-slot="badge-dot"
+            data-level={dotLevel}
+          />
+          <span className="ks-semantic-status-text" data-semantic-status-text="true">
+            {statusText}
+          </span>
+        </div>
+
+        <div className="ks-semantic-actions">
+          <button
+            type="button"
+            className="ks-btn plugin-ctrl-btn"
+            data-semantic-test-btn="true"
+            disabled={testing}
+            onClick={() => void handleTestConnection()}
+          >
+            {testing
+              ? zh
+                ? "测试中…"
+                : "Testing..."
+              : zh
+                ? "测试连接"
+                : "Test Connection"}
+          </button>
+          <button
+            type="button"
+            className="ks-btn plugin-ctrl-btn"
+            data-semantic-sync-btn="true"
+            disabled={syncing || status?.indexing_in_progress === true}
+            onClick={() => void handleSync(false)}
+          >
+            {zh ? "增量索引" : "Sync Vectors"}
+          </button>
+          <button
+            type="button"
+            className="ks-btn ks-settings-ghost-btn plugin-ctrl-btn"
+            data-semantic-rebuild-btn="true"
+            disabled={syncing || status?.indexing_in_progress === true}
+            onClick={() => void handleSync(true)}
+          >
+            {zh ? "重建索引" : "Rebuild"}
+          </button>
+        </div>
+      </div>
+
+      {testResult ? (
+        <div
+          className={`ks-semantic-feedback ${testResult.ok ? "is-ok" : "is-error"}`}
+          data-semantic-test-result={testResult.ok ? "ok" : "error"}
+        >
+          <div>
+            {testResult.ok
+              ? zh
+                ? `连接成功：${testResult.model}（${testResult.dims} 维，${testResult.latency_ms}ms）`
+                : `Connected: ${testResult.model} (${testResult.dims}d, ${testResult.latency_ms}ms)`
+              : testResult.message}
+          </div>
+          {testResult.hint ? <div className="ks-semantic-feedback-hint">{testResult.hint}</div> : null}
+        </div>
+      ) : null}
+
+      {status?.last_error ? (
+        <div className="ks-semantic-feedback is-error" data-semantic-last-error="true">
+          {status.last_error}
+        </div>
+      ) : null}
+    </div>
+  );
+}

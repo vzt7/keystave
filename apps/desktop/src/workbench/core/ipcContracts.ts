@@ -64,6 +64,11 @@ export const WORKBENCH_IPC_COMMANDS = [
   "set_agent_permission",
   "agent_tool_call",
   "dispatch_builtin_mcp_rpc",
+  "semantic_recall_status",
+  "semantic_recall_set_api_key",
+  "semantic_recall_test",
+  "semantic_recall_sync",
+  "semantic_recall_seeds",
   "snapshot_state",
   "snapshot_revisions",
 ] as const;
@@ -254,6 +259,67 @@ export interface WorkbenchIpcPayloadMap {
   dispatch_builtin_mcp_rpc:
     | { agent_name?: string; rpc: Record<string, unknown> }
     | (Record<string, unknown> & { jsonrpc: string; method: string });
+  semantic_recall_status: {
+    settings_override?: SemanticConfigOverridePayload;
+  };
+  semantic_recall_set_api_key: {
+    api_key: string;
+  };
+  semantic_recall_test: {
+    settings_override?: SemanticConfigOverridePayload;
+    draft_api_key?: string;
+  };
+  semantic_recall_sync: {
+    force_rebuild?: boolean;
+    wait?: boolean;
+    settings_override?: SemanticConfigOverridePayload;
+  };
+  semantic_recall_seeds: {
+    branch_id?: string;
+    query?: string;
+    queries?: string[];
+    limit?: number;
+    settings_override?: SemanticConfigOverridePayload;
+  };
   snapshot_state: Record<string, never>;
   snapshot_revisions: Record<string, never>;
+}
+
+export interface SemanticConfigOverridePayload {
+  enabled?: boolean;
+  provider?: "ollama" | "openai_compat" | string;
+  base_url?: string;
+  model?: string;
+  reuse_byok_key?: boolean;
+  api_key_env?: string;
+  top_k?: number;
+  min_score?: number;
+  auto_index?: boolean;
+}
+
+export interface SemanticRecallStatusResult {
+  enabled: boolean;
+  configured: boolean;
+  provider: "ollama" | "openai_compat";
+  base_url: string;
+  model: string;
+  model_key: string;
+  has_embedding_api_key: boolean;
+  effective_key_source: "local" | "dedicated_secret" | "env" | "byok_reused" | "none" | string;
+  total_nodes: number;
+  indexed_nodes: number;
+  stale_or_missing_nodes: number;
+  dims: number;
+  indexing_in_progress: boolean;
+  last_error?: string | null;
+}
+
+export interface SemanticRecallTestResult {
+  ok: boolean;
+  provider: "ollama" | "openai_compat";
+  model: string;
+  dims: number;
+  latency_ms: number;
+  message: string;
+  hint?: string | null;
 }

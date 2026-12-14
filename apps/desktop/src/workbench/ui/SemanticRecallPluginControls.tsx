@@ -24,11 +24,27 @@ export interface SemanticRecallPluginControlsProps {
 }
 
 function isLoopbackUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (/[\u0000-\u001f\u007f-\u009f\s?#\\@]/.test(trimmed)) return false;
+  if (!/^https?:\/\/[^/]/i.test(trimmed)) return false;
+  if (/^https?:\/\/(?:\[[^\]]+\]|[^/:]+):(?:\/|$)/i.test(trimmed)) return false;
+  const authority = trimmed.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
+  if (/[<>"^`{|}%]/.test(authority)) return false;
   try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port === "0"
+    ) {
+      return false;
+    }
+    const rawHost = authority.startsWith("[")
+      ? parsed.hostname.toLowerCase()
+      : authority.replace(/:\d+$/, "").toLowerCase();
+    return rawHost === "127.0.0.1" || rawHost === "localhost" || rawHost === "::1" || rawHost === "[::1]";
   } catch {
     return false;
   }

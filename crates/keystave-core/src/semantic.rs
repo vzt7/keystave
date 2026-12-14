@@ -97,7 +97,7 @@ impl PrecomputedSemanticRecall {
 /// Ancestor-aware canonicalization: resolves relative paths against the current working directory,
 /// canonicalizes the deepest existing ancestor (handling symlinks such as `/var` -> `/private/var`
 /// even when leaf directories do not exist yet), and replays remaining path components.
-pub(crate) fn canonical_or_logical_path(path: &Path) -> PathBuf {
+pub fn canonical_or_logical_path(path: &Path) -> PathBuf {
     let abs = if path.is_relative() {
         std::env::current_dir()
             .map(|cwd| cwd.join(path))
@@ -151,22 +151,57 @@ fn same_path(a: &Path, b: &Path) -> bool {
     canonical_or_logical_path(a) == canonical_or_logical_path(b)
 }
 
-/// Returns `true` when `ks_home` points inside a project vault (e.g. `<project_root>/.keystave`,
-/// a nested path under `project_root`, or any directory carrying project-vault markers such as
-/// `project.json`, `graph.sqlite`, or `cases/`).
+fn has_project_vault_markers(dir: &Path) -> bool {
+    dir.join("project.json").is_file()
+        || dir.join("graph.sqlite").is_file()
+        || dir.join("cases").is_dir()
+}
+
+fn ancestor_has_project_vault_markers(path: &Path) -> bool {
+    path.ancestors().skip(1).any(|anc| {
+        if has_project_vault_markers(&anc.join(".keystave")) {
+            return true;
+        }
+        anc.file_name() == Some(std::ffi::OsStr::new(".keystave")) && has_project_vault_markers(anc)
+    })
+}
+
+/// Returns `true` when `ks_home` points at or inside a project vault (e.g. `<project_root>`,
+/// `<project_root>/.keystave`, a nested subdir or symlink under `<project_root>`, or any path
+/// whose directory or ancestors carry project-vault markers `project.json`, `graph.sqlite`, or
+/// `cases/`).
 /// Global semantic config & credentials MUST NEVER be read from or stored inside a project folder.
 pub fn is_untrusted_project_ks_home(ks_home: &Path, project_root: Option<&Path>) -> bool {
-    let canon_home = canonical_or_logical_path(ks_home);
-    if canon_home.join("project.json").is_file()
-        || canon_home.join("graph.sqlite").is_file()
-        || canon_home.join("cases").is_dir()
+    let abs_raw = if ks_home.is_relative() {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(ks_home))
+            .unwrap_or_else(|_| ks_home.to_path_buf())
+    } else {
+        ks_home.to_path_buf()
+    };
+    let canon_home = canonical_or_logical_path(&abs_raw);
+    if has_project_vault_markers(&canon_home)
+        || has_project_vault_markers(&canon_home.join(".keystave"))
+        || ancestor_has_project_vault_markers(&canon_home)
+        || ancestor_has_project_vault_markers(&abs_raw)
     {
         return true;
     }
     project_root.is_some_and(|root| {
         let canon_root = canonical_or_logical_path(root);
         let canon_proj = canonical_or_logical_path(&root.join(".keystave"));
-        canon_home.starts_with(&canon_proj) || canon_home.starts_with(&canon_root)
+        if canon_home.starts_with(&canon_proj) || canon_home.starts_with(&canon_root) {
+            return true;
+        }
+        // Also inspect raw parent prefixes so a symlink `<project_root>/.keystave/sub -> /outside`
+        // is caught via its parent prefix `<project_root>/.keystave`.
+        abs_raw.ancestors().skip(1).any(|prefix| {
+            if prefix.parent().is_none() {
+                return false;
+            }
+            let canon_prefix = canonical_or_logical_path(prefix);
+            canon_prefix.starts_with(&canon_proj) || canon_prefix.starts_with(&canon_root)
+        })
     })
 }
 
@@ -1818,19 +1853,24 @@ pub fn inspect_semantic_status(
     let model_key = cfg.model_key();
     let (has_embedding_api_key, key_source) =
         resolve_embedding_api_key_passive(ks_home, project_root, &saved, &cfg);
-    let url_ok = cfg.normalized_base_url().is_ok();
+    let norm_url_opt = cfg.normalized_base_url().ok();
+    let url_ok = norm_url_opt.is_some();
+    let has_remote_key = matches!(
+        key_source,
+        ResolvedKeySource::DedicatedSecret | ResolvedKeySource::Env | ResolvedKeySource::ByokReused
+    );
+    let transport_ok = norm_url_opt
+        .as_deref()
+        .is_some_and(|u| check_transport_security(cfg.provider, u, has_remote_key).is_ok());
     let env_ok =
         cfg.api_key_env.trim().is_empty() || validate_api_key_env_name(&cfg.api_key_env).is_ok();
     let auth_ok = match cfg.provider {
         SemanticProviderKind::Ollama => true,
         SemanticProviderKind::OpenaiCompat => {
-            key_source != ResolvedKeySource::None
-                || cfg
-                    .normalized_base_url()
-                    .is_ok_and(|u| is_loopback_http_url(&u))
+            has_remote_key || norm_url_opt.as_deref().is_some_and(is_loopback_http_url)
         }
     };
-    let configured = url_ok && env_ok && !cfg.model.trim().is_empty() && auth_ok;
+    let configured = url_ok && transport_ok && env_ok && !cfg.model.trim().is_empty() && auth_ok;
 
     let mut total_nodes = 0usize;
     let mut indexed_nodes = 0usize;
@@ -2586,6 +2626,7 @@ pub fn search_semantic_seeds_detailed(
         && cfg.auto_index
         && existing_meta.iter().any(|((nid, bid), m)| {
             m.model_key == model_key
+                && m.dims > 0
                 && m.dims != q_dims
                 && (bid == effective_branch || bid == MAIN_BRANCH)
                 && snap.active_branch_hashes.get(nid) == Some(&m.text_hash)

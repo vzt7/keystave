@@ -1039,17 +1039,21 @@ pub struct RegisteredProjectEntry {
     pub description: String,
 }
 
+fn valid_abs_env_path(v: &std::ffi::OsStr) -> bool {
+    !v.to_string_lossy().trim().is_empty() && Path::new(v).is_absolute()
+}
+
 fn resolve_keystave_home_dir_from_env(
     keystave_home: Option<&std::ffi::OsStr>,
     home: Option<&std::ffi::OsStr>,
     userprofile: Option<&std::ffi::OsStr>,
 ) -> Option<PathBuf> {
-    if let Some(custom) = keystave_home.filter(|v| !v.is_empty()) {
+    if let Some(custom) = keystave_home.filter(|v| valid_abs_env_path(v)) {
         return Some(PathBuf::from(custom));
     }
     let home_dir = home
-        .filter(|v| !v.is_empty())
-        .or_else(|| userprofile.filter(|v| !v.is_empty()))?;
+        .filter(|v| valid_abs_env_path(v))
+        .or_else(|| userprofile.filter(|v| valid_abs_env_path(v)))?;
     Some(PathBuf::from(home_dir).join(".keystave"))
 }
 
@@ -1083,9 +1087,8 @@ pub fn is_ephemeral_temp_path(path: &Path) -> bool {
 /// 3. `~/.keystave` in production.
 pub fn effective_ks_home_for_vault(vault_root: &Path) -> PathBuf {
     if let Some(custom) = std::env::var_os("KEYSTAVE_HOME") {
-        let p = PathBuf::from(custom);
-        if !p.as_os_str().is_empty() {
-            return p;
+        if valid_abs_env_path(custom.as_os_str()) {
+            return PathBuf::from(custom);
         }
     }
     if is_ephemeral_temp_path(vault_root) {
@@ -1094,16 +1097,34 @@ pub fn effective_ks_home_for_vault(vault_root: &Path) -> PathBuf {
     resolve_keystave_home_dir().unwrap_or_else(|| vault_root.join(".keystave"))
 }
 
-/// Resolves the trusted global `ks_home` (`$KEYSTAVE_HOME` or `~/.keystave`) for semantic recall
-/// config & credentials. NEVER falls back to `<vault_root>/.keystave` (e.g. for vaults under `/tmp`
-/// or `$TMPDIR`), preventing untrusted project folders from hijacking semantic endpoints or
-/// exfiltrating host environment secrets (Round-3 P0-1).
-pub fn resolve_trusted_semantic_ks_home(vault_root: &Path) -> Option<PathBuf> {
-    let ks_home = resolve_keystave_home_dir()?;
+fn resolve_trusted_semantic_ks_home_from_env(
+    vault_root: &Path,
+    keystave_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    userprofile: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    let has_explicit_home = keystave_home.is_some_and(valid_abs_env_path);
+    if !has_explicit_home && is_ephemeral_temp_path(vault_root) {
+        return None;
+    }
+    let ks_home = resolve_keystave_home_dir_from_env(keystave_home, home, userprofile)?;
     if crate::semantic::is_untrusted_project_ks_home(&ks_home, Some(vault_root)) {
         return None;
     }
     Some(ks_home)
+}
+
+/// Resolves the trusted global `ks_home` (`$KEYSTAVE_HOME` or `~/.keystave`) for semantic recall
+/// config & credentials. NEVER falls back to `<vault_root>/.keystave`, and isolates ephemeral
+/// `/tmp` / `$TMPDIR` vaults from real `~/.keystave` whenever `$KEYSTAVE_HOME` is unset (mirroring
+/// `effective_ks_home_for_vault` so T0 tests and throwaway vaults never leak into `~/.keystave`).
+pub fn resolve_trusted_semantic_ks_home(vault_root: &Path) -> Option<PathBuf> {
+    resolve_trusted_semantic_ks_home_from_env(
+        vault_root,
+        std::env::var_os("KEYSTAVE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("USERPROFILE").as_deref(),
+    )
 }
 
 /// Returns whether `dir` is an initialized Keystave project root, rather than a bare `~` whose
@@ -2601,36 +2622,88 @@ mod workspace_resolution_tests {
     #[test]
     fn resolve_keystave_home_dir_ignores_empty_env_vars_and_never_falls_back_to_cwd() {
         use std::ffi::OsStr;
-        // Round-5 P1-1: empty `HOME=""` must NOT produce relative `PathBuf::from(".keystave")`
+        #[cfg(windows)]
+        let (abs_bob, abs_custom) = ("C:\\Users\\bob", "C:\\custom\\ks");
+        #[cfg(not(windows))]
+        let (abs_bob, abs_custom) = ("/Users/bob", "/custom/ks");
+
+        // Round-5 P1-1 & Round-6 P2-1: empty, whitespace, or relative env vars must NOT produce
+        // relative `.keystave` paths or override valid absolute fallbacks.
         assert_eq!(
             resolve_keystave_home_dir_from_env(None, Some(OsStr::new("")), None),
             None
         );
         assert_eq!(
             resolve_keystave_home_dir_from_env(
-                Some(OsStr::new("")),
-                Some(OsStr::new("")),
-                Some(OsStr::new("")),
+                Some(OsStr::new(".keystave")),
+                Some(OsStr::new(".")),
+                Some(OsStr::new("   ")),
             ),
             None
         );
-        // Empty `HOME=""` falls through to non-empty `USERPROFILE` (Windows/MSYS2)
+        // Empty or relative `HOME` falls through to absolute `USERPROFILE` (Windows/MSYS2)
         assert_eq!(
             resolve_keystave_home_dir_from_env(
                 None,
                 Some(OsStr::new("")),
-                Some(OsStr::new("/Users/bob")),
+                Some(OsStr::new(abs_bob)),
             ),
-            Some(PathBuf::from("/Users/bob/.keystave"))
+            Some(PathBuf::from(abs_bob).join(".keystave"))
         );
-        // Explicit non-empty `KEYSTAVE_HOME` wins over `HOME`
         assert_eq!(
             resolve_keystave_home_dir_from_env(
-                Some(OsStr::new("/custom/ks")),
-                Some(OsStr::new("/Users/bob")),
+                Some(OsStr::new(".relative")),
+                Some(OsStr::new(".")),
+                Some(OsStr::new(abs_bob)),
+            ),
+            Some(PathBuf::from(abs_bob).join(".keystave"))
+        );
+        // Explicit absolute `KEYSTAVE_HOME` wins over `HOME`
+        assert_eq!(
+            resolve_keystave_home_dir_from_env(
+                Some(OsStr::new(abs_custom)),
+                Some(OsStr::new(abs_bob)),
                 None,
             ),
-            Some(PathBuf::from("/custom/ks"))
+            Some(PathBuf::from(abs_custom))
+        );
+
+        // Round-6 P1-2: ephemeral `/tmp` / `TempDir` vaults stay isolated from `~/.keystave`
+        // whenever `$KEYSTAVE_HOME` is unset, while honoring an explicit non-project `KEYSTAVE_HOME`.
+        let tmp = TempDir::new().expect("tempdir");
+        let tmp_vault = tmp.path().join("ephemeral-vault");
+        let explicit_ks = tmp.path().join("isolated-ks-home");
+        fs::create_dir_all(&tmp_vault).unwrap();
+        fs::create_dir_all(&explicit_ks).unwrap();
+        assert_eq!(
+            resolve_trusted_semantic_ks_home_from_env(
+                &tmp_vault,
+                None,
+                Some(OsStr::new(abs_bob)),
+                None,
+            ),
+            None,
+            "ephemeral temp vault without explicit KEYSTAVE_HOME must never read host ~/.keystave"
+        );
+        assert_eq!(
+            resolve_trusted_semantic_ks_home_from_env(
+                &tmp_vault,
+                Some(explicit_ks.as_os_str()),
+                Some(OsStr::new(abs_bob)),
+                None,
+            ),
+            Some(explicit_ks),
+            "explicit non-project KEYSTAVE_HOME works for temp vaults in integration tests"
+        );
+        assert_eq!(
+            resolve_trusted_semantic_ks_home_from_env(
+                &tmp_vault,
+                Some(tmp_vault.join(".keystave").as_os_str()),
+                Some(OsStr::new(abs_bob)),
+                None,
+            ),
+            None,
+            "KEYSTAVE_HOME pointing inside the vault itself is still rejected"
         );
     }
 }

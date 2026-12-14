@@ -119,14 +119,14 @@ impl Drop for SemanticIndexerState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(ref cancel) = guard.active_cancel {
-            cancel.store(true, Ordering::Relaxed);
+            cancel.store(true, Ordering::Release);
         }
     }
 }
 
 impl SemanticIndexerState {
     fn canonical_project_path(path: &Path) -> PathBuf {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        keystave_core::canonical_or_logical_path(path)
     }
 
     fn status_for(&self, project_root: Option<&Path>) -> (bool, Option<String>) {
@@ -172,7 +172,7 @@ impl SemanticIndexerState {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if guard.active_project.as_deref() != target {
             if let Some(ref cancel) = guard.active_cancel {
-                cancel.store(true, Ordering::Relaxed);
+                cancel.store(true, Ordering::Release);
             }
         }
         guard
@@ -186,7 +186,7 @@ impl SemanticIndexerState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(ref cancel) = guard.active_cancel {
-            cancel.store(true, Ordering::Relaxed);
+            cancel.store(true, Ordering::Release);
         }
         guard.pending_jobs.clear();
     }
@@ -206,7 +206,7 @@ impl SemanticIndexerState {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if guard.active_project.as_deref() == Some(canon.as_path()) {
                 if let Some(ref cancel) = guard.active_cancel {
-                    cancel.store(true, Ordering::Relaxed);
+                    cancel.store(true, Ordering::Release);
                 }
             }
             guard
@@ -267,7 +267,7 @@ impl SemanticIndexerState {
             };
             if need_cancel_active {
                 if let Some(ref cancel) = guard.active_cancel {
-                    cancel.store(true, Ordering::Relaxed);
+                    cancel.store(true, Ordering::Release);
                 }
             } else if same_active && override_cfg.is_none() {
                 if force_rebuild && guard.active_force_rebuild {
@@ -354,7 +354,7 @@ impl SemanticIndexerState {
                 };
                 let mut prev_outcome: Option<(
                     PathBuf,
-                    bool,
+                    Arc<AtomicBool>,
                     std::result::Result<
                         keystave_core::SemanticSyncStats,
                         keystave_core::KeystaveError,
@@ -366,8 +366,8 @@ impl SemanticIndexerState {
                             .inner
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        if let Some((prev_root, was_cancelled, prev_res)) = prev_outcome.take() {
-                            if !was_cancelled {
+                        if let Some((prev_root, prev_cancel, prev_res)) = prev_outcome.take() {
+                            if !prev_cancel.load(Ordering::Acquire) {
                                 match prev_res {
                                     Ok(_) => {
                                         if g.last_error_project.as_deref()
@@ -385,8 +385,8 @@ impl SemanticIndexerState {
                         }
                         let Some(next) = g.pending_jobs.pop_front() else {
                             // Clear worker state atomically under the SAME mutex hold that
-                            // recorded `prev_outcome` and observed an empty queue (prevents both
-                            // lost wakeup and the Round-5 P2-2 double-lock transition gap).
+                            // checked `prev_cancel`, recorded `prev_outcome`, and observed an empty
+                            // queue (prevents lost wakeup & cancel-check race).
                             g.worker_running = false;
                             g.in_progress = false;
                             g.active_cancel = None;
@@ -416,8 +416,7 @@ impl SemanticIndexerState {
                             Some(&cancel),
                         )
                     };
-                    let was_cancelled = cancel.load(Ordering::Relaxed);
-                    prev_outcome = Some((job.project_root, was_cancelled, res));
+                    prev_outcome = Some((job.project_root, cancel, res));
                 }
             });
         if spawned.is_err() {

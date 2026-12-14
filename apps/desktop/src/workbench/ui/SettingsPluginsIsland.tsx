@@ -25,9 +25,11 @@ const SEMANTIC_API_KEY_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 function isValidSemanticBaseUrlDraft(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
-  if (/[\u0000-\u001f\u007f\s?#\\@]/.test(trimmed)) return false;
+  if (/[\u0000-\u001f\u007f-\u009f\s?#\\@]/.test(trimmed)) return false;
   if (!/^https?:\/\/[^/]/i.test(trimmed)) return false;
   if (/^https?:\/\/(?:\[[^\]]+\]|[^/:]+):(?:\/|$)/i.test(trimmed)) return false;
+  const authority = trimmed.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
+  if (/[<>"^`{|}%]/.test(authority)) return false;
   try {
     const parsed = new URL(trimmed);
     return (
@@ -201,6 +203,9 @@ export function SettingsPluginsIsland({
     const rec = wb.pluginHost.getPlugin(pid);
     if (!rec || rec.trustTier === "builtin") return;
     const targetEnabled = !rec.enabled;
+    if (pid === SEMANTIC_RECALL_PLUGIN_ID) {
+      clearAllSemanticDrafts();
+    }
     const ok = await wb.pluginHost.setPluginEnabled(pid, targetEnabled);
     renderSettingsPluginsManager();
     if (!ok) {

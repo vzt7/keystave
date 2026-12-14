@@ -1491,14 +1491,35 @@ fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
         !is_untrusted_project_ks_home(&legitimate_global, Some(&untrusted_proj)),
         "global ~/.keystave with modes/ library must stay trusted"
     );
-    // Round-4 P2-1 & Round-5 P3-1/P3-3: forbidden authority/host chars, empty ports, and nested `.keystave` subdir
+    // Round-4 P2-1 & Round-5/6 P2-2/P3-1/P3-3: forbidden authority/host chars, empty ports,
+    // project root / nested subdirs with `project_root=None`, and symlinked `.keystave/sub`.
     assert!(
-        is_untrusted_project_ks_home(
-            &untrusted_proj.join(".keystave").join("sub"),
-            Some(&untrusted_proj)
-        ),
-        "subdirectory inside project `.keystave/` must be rejected"
+        is_untrusted_project_ks_home(&untrusted_proj, None),
+        "project root itself must be rejected even when project_root=None"
     );
+    assert!(
+        is_untrusted_project_ks_home(&untrusted_proj.join(".keystave").join("sub"), None),
+        "nested subdir under project `.keystave/` must be rejected even when project_root=None"
+    );
+    assert!(
+        is_untrusted_project_ks_home(&untrusted_proj.join("nested").join("ks"), None),
+        "nested subdir under initialized project must be rejected even when project_root=None"
+    );
+    #[cfg(unix)]
+    {
+        let outside = tmp.path().join("outside-symlink-target");
+        fs::create_dir_all(&outside).unwrap();
+        let sym_sub = untrusted_proj.join(".keystave").join("sub-link");
+        std::os::unix::fs::symlink(&outside, &sym_sub).unwrap();
+        assert!(
+            is_untrusted_project_ks_home(&sym_sub, Some(&untrusted_proj)),
+            "symlinked `.keystave/sub-link -> outside` must be rejected with project_root=Some"
+        );
+        assert!(
+            is_untrusted_project_ks_home(&sym_sub, None),
+            "symlinked `.keystave/sub-link -> outside` must be rejected even with project_root=None"
+        );
+    }
     assert!(parse_http_url_origin("https://a b/v1").is_none());
     assert!(parse_http_url_origin("https://a\tb/v1").is_none());
     assert!(parse_http_url_origin("http://127.0.0.1:").is_none());
@@ -1506,6 +1527,29 @@ fn p0_round3_tmp_vault_plugins_json_isolated_and_dim_drift_self_heals() {
     assert!(parse_http_url_origin("https://a^b.example/v1").is_none());
     assert!(parse_http_url_origin("https://a<b.example/v1").is_none());
     assert!(parse_http_url_origin("https://a%20b.example/v1").is_none());
+    // Round-6 P3-4: plaintext non-loopback `http://` OpenAI-compat URL with a key is not configured
+    let http_ks = tmp.path().join("ks-http-status");
+    Vault::write_embedding_api_key_with_origin_to_ks_dir(
+        &http_ks,
+        "sk-http-test",
+        Some("http://remote.example:80"),
+    )
+    .unwrap();
+    write_plugins_json(
+        &http_ks,
+        true,
+        json!({
+            "provider": "openai_compat",
+            "baseUrl": "http://remote.example/v1",
+            "model": "text-embedding-3-small",
+            "reuseByokKey": false
+        }),
+    );
+    let http_status = inspect_semantic_status(None, &http_ks, None, false, None);
+    assert!(
+        !http_status.configured,
+        "plaintext non-loopback http:// OpenAI-compat with key must report configured=false"
+    );
     // Layer 1 guard: `dispatch_tool_call` on a `/tmp` vault never reads `<vault>/.keystave/plugins.json`
     let _ = dispatch_tool_call(
         &mut untrusted_vault,

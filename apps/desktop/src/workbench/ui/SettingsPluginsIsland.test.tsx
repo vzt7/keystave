@@ -286,13 +286,19 @@ test("SettingsPluginsIsland renders ext.semantic-recall settings while dormant a
   });
   expect(urlInput.value).toBe("https://api.openai.com/v1");
 
-  // Round-4 P2-1 & Round-5 P1-3: empty-port authorities and non-strict scheme slashes
-  // (`https:host`, `http:///host`) match Rust validation and are rejected on blur without persisting.
+  // Round-4 P2-1, Round-5 P1-3 & Round-6 P1-1: empty-port authorities, non-strict scheme slashes,
+  // forbidden host chars (`{}`, `"`, `` ` ``, `%`), and C1 control chars match Rust validation
+  // 1:1 and are rejected on blur without poisoning global plugin persistence.
   for (const badUrl of [
     "http://127.0.0.1:",
     "http://[::1]:/v1",
     "https:api.openai.com/v1",
     "http:///127.0.0.1:11434",
+    "https://{resource}.openai.azure.com/v1",
+    'https://api.openai.com"',
+    "https://api.openai.com`",
+    "https://%61pi.openai.com/v1",
+    "https://api.openai.com/v1\u0085",
   ]) {
     await act(async () => {
       fireEvent.change(urlInput, { target: { value: badUrl } });
